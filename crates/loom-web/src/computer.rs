@@ -2192,6 +2192,7 @@ async fn node_computer_for_tenant(
 /// captures, so a node selector can name a screen without consent.
 ///
 /// Legacy Owner entry: the Owner tenant only. It cannot reach a Member-owned node.
+#[allow(dead_code)]
 pub(crate) async fn node_status(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2228,6 +2229,7 @@ pub(crate) async fn node_status_for_tenant(
 }
 
 /// Legacy Owner entry for [`node_preview`].
+#[allow(dead_code)]
 pub(crate) async fn node_preview(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2262,6 +2264,7 @@ pub(crate) async fn node_preview_for_tenant(
 }
 
 /// Legacy Owner entry for [`node_view`].
+#[allow(dead_code)]
 pub(crate) async fn node_view(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2296,6 +2299,7 @@ pub(crate) async fn node_view_for_tenant(
 }
 
 /// Legacy Owner entry for [`node_frame`].
+#[allow(dead_code)]
 pub(crate) async fn node_frame(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2331,6 +2335,7 @@ pub(crate) async fn node_frame_for_tenant(
 }
 
 /// Legacy Owner entry for [`node_control`].
+#[allow(dead_code)]
 pub(crate) async fn node_control(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2365,6 +2370,7 @@ pub(crate) async fn node_control_for_tenant(
 }
 
 /// Legacy Owner entry for [`node_heartbeat`].
+#[allow(dead_code)]
 pub(crate) async fn node_heartbeat(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2399,6 +2405,7 @@ pub(crate) async fn node_heartbeat_for_tenant(
 }
 
 /// Legacy Owner entry for [`node_release`].
+#[allow(dead_code)]
 pub(crate) async fn node_release(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2433,6 +2440,7 @@ pub(crate) async fn node_release_for_tenant(
 }
 
 /// Legacy Owner entry for [`node_stop`].
+#[allow(dead_code)]
 pub(crate) async fn node_stop(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2467,6 +2475,7 @@ pub(crate) async fn node_stop_for_tenant(
 }
 
 /// Legacy Owner entry for [`node_input`].
+#[allow(dead_code)]
 pub(crate) async fn node_input(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,

@@ -836,6 +836,17 @@ async fn cached_remote_workspace(
     if record.owner_role != "remote" {
         return Ok(None);
     }
+    if state
+        .nodes
+        .assert_node_owned_by_tenant(
+            crate::nodes::tenant_scope(session),
+            &record.execution_host_id,
+        )
+        .await
+        .is_err()
+    {
+        return Ok(None);
+    }
     let relative = crate::nodes::workspace_query_relative("remote", &record.worktree_path, relative)
         .map_err(|_| anyhow::anyhow!("outside_authorized_root"))?;
     let request_id = new_token()?;

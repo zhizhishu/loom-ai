@@ -612,9 +612,13 @@ impl Drop for WebServer {
 }
 
 fn routes(state: WebState) -> Router {
-    // Host-global capabilities stay Owner-only. Workspace browsing/file reads
-    // live in the authenticated router below and enforce their Session's tenant
-    // root in the handler. No unisolated node/channel/desktop handler is opened.
+    // Host-global capabilities stay strictly Owner-only: local machine discovery,
+    // shared Owner Core MCP grant/mode controls, the Host's own local desktop
+    // (`/computer/{status,preview,view,frame,control,input,...}`), shared avatars,
+    // and whole-machine updates. Tenant-isolated surfaces (workspaces, files,
+    // per-tenant paired nodes, per-node remote desktop, per-tenant approvals, and
+    // fail-closed tenant channels) live in `authenticated` below and derive their
+    // tenant strictly from the verified Session.
     let host_global = Router::new()
         .route("/native-discovery", post(native_discovery::catalog))
         .route("/native-discovery/preview", post(native_discovery::preview))
@@ -633,14 +637,6 @@ fn routes(state: WebState) -> Router {
             "/computer/agents/mode/status",
             post(computer_agent::control_mode_status),
         )
-        .route(
-            "/computer/agents/approvals/list",
-            post(computer_agent::approvals_list),
-        )
-        .route(
-            "/computer/agents/approvals/decide",
-            post(computer_agent::approvals_decide),
-        )
         .route("/computer/status", post(computer::status))
         .route("/computer/preview", post(computer::preview))
         .route("/computer/view", post(computer::view))
@@ -650,56 +646,10 @@ fn routes(state: WebState) -> Router {
         .route("/computer/control/release", post(computer::release))
         .route("/computer/input", post(computer::input))
         .route("/computer/view/stop", post(computer::stop))
-        // Per-node ports. Same bodies and the same admission code as the local
-        // routes above; only the device behind them is remote. A node id is
-        // resolved against the authenticated node registry, never a URL.
-        .route("/computer/nodes/{node_id}", post(computer::node_status))
-        .route(
-            "/computer/nodes/{node_id}/preview",
-            post(computer::node_preview),
-        )
-        .route("/computer/nodes/{node_id}/view", post(computer::node_view))
-        .route(
-            "/computer/nodes/{node_id}/frame",
-            post(computer::node_frame),
-        )
-        .route(
-            "/computer/nodes/{node_id}/control",
-            post(computer::node_control),
-        )
-        .route(
-            "/computer/nodes/{node_id}/control/heartbeat",
-            post(computer::node_heartbeat),
-        )
-        .route(
-            "/computer/nodes/{node_id}/control/release",
-            post(computer::node_release),
-        )
-        .route(
-            "/computer/nodes/{node_id}/input",
-            post(computer::node_input),
-        )
-        .route(
-            "/computer/nodes/{node_id}/view/stop",
-            post(computer::node_stop),
-        )
-        // The node registry itself: pairing mints a code that is this machine's
-        // admission ticket to remote execution, and every other route here
-        // reaches a paired node's filesystem or process. No node has a
-        // per-identity owner row, so a member never reaches any of them.
-        .route("/nodes", get(nodes::list))
-        .route("/nodes/pair", post(nodes::pair))
-        .route("/nodes/exec", post(nodes::exec))
-        .route("/nodes/tasks/exec", post(nodes::task_exec))
-        .route("/nodes/workspaces", post(nodes::prepare_workspace))
-        .route("/nodes/workspaces/files", post(nodes::workspace_files))
-        .route("/nodes/runs/{run_id}/output/{from}", get(nodes::output))
-        .route("/nodes/{node_id}/revoke", post(nodes::revoke))
         .route(
             "/avatars",
             post(avatars::avatar).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
         )
-        .route("/channels", post(channels::request))
         .route("/updates", post(updates::request))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_owner));
     // The identity surface that must work before any Session exists: the login
@@ -756,6 +706,66 @@ fn routes(state: WebState) -> Router {
         .route("/workspaces/write", post(workspaces::write_file).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/files", post(resources::files))
         .route("/files/bytes", post(resources::binary))
+        // Tenant-isolated approval review queue (host local desktop & MCP grant wiring remain Owner-only).
+        .route(
+            "/computer/agents/approvals/list",
+            post(approvals_list_session),
+        )
+        .route(
+            "/computer/agents/approvals/decide",
+            post(computer_agent::approvals_decide_for_tenant),
+        )
+        // Per-node remote desktop ports: each handler derives the tenant solely from
+        // the verified Session and enforces persisted node ownership (local host node rejected).
+        .route(
+            "/computer/nodes/{node_id}",
+            post(computer::node_status_for_tenant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/preview",
+            post(computer::node_preview_for_tenant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/view",
+            post(computer::node_view_for_tenant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/frame",
+            post(computer::node_frame_for_tenant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/control",
+            post(computer::node_control_for_tenant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/control/heartbeat",
+            post(computer::node_heartbeat_for_tenant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/control/release",
+            post(computer::node_release_for_tenant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/input",
+            post(computer::node_input_for_tenant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/view/stop",
+            post(computer::node_stop_for_tenant),
+        )
+        // Tenant-isolated node registry & execution: every route scopes nodes, pairing
+        // tickets, workspaces and run output strictly by `Session` tenant ownership.
+        .route("/nodes", get(nodes::list))
+        .route("/nodes/pair", post(nodes_pair_session))
+        .route("/nodes/exec", post(nodes::exec))
+        .route("/nodes/tasks/exec", post(nodes::task_exec))
+        .route("/nodes/workspaces", post(nodes::prepare_workspace))
+        .route("/nodes/workspaces/files", post(nodes::workspace_files))
+        .route("/nodes/runs/{run_id}/output/{from}", get(nodes::output))
+        .route("/nodes/{node_id}/revoke", post(nodes::revoke))
+        // Tenant-keyed channel admission: Owner keeps Desktop channels; Member fails
+        // closed (`501 channel_tenant_unsupported`) unless a tenant adapter is mounted.
+        .route("/channels", post(channels_request_session))
         .route("/capabilities", get(capabilities))
         .route("/request", post(request))
         .route("/events", get(events))
@@ -1894,12 +1904,53 @@ fn session_tenant_key(session: &Session) -> Option<&str> {
     (!session.is_cloud_owner()).then_some(session.cloud_user_id.as_str())
 }
 
-// TODO(merge-1b2): switch each capability only alongside its tenant-keyed
-// registry/handler wiring. Existing nodes/computer_agent/channels calls remain
-// Owner-gated and keep their current signatures in this independently buildable track.
-fn member_nodes_enabled() -> bool { false }
-fn member_approval_enabled() -> bool { false }
+// Tenant-isolated node registry and approval queue routes are wired above;
+// Member channels stay honestly `"unsupported"` until a tenant-capable Feishu/
+// DingTalk backend is registered (the `/channels` route still fails closed).
+fn member_nodes_enabled() -> bool { true }
+fn member_approval_enabled() -> bool { true }
 fn member_channels_enabled() -> bool { false }
+
+async fn nodes_pair_session(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    headers: HeaderMap,
+) -> Response {
+    nodes::pair_for_tenant(&state, session_tenant_key(&session), peer.ip(), &headers).await
+}
+
+async fn approvals_list_session(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    body: std::result::Result<
+        Json<computer_agent::ApprovalListBody>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> Response {
+    if session.is_cloud_owner() {
+        computer_agent::approvals_list(State(state), Extension(session), body).await
+    } else {
+        computer_agent::approvals_list_for_tenant(State(state), Extension(session), body).await
+    }
+}
+
+async fn channels_request_session(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    body: std::result::Result<
+        Json<channels::ChannelRequest>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> Response {
+    if state.channels.is_none() {
+        return error(StatusCode::NOT_IMPLEMENTED, "channels_unsupported");
+    }
+    let Ok(Json(request)) = body else {
+        return error(StatusCode::BAD_REQUEST, "operation_not_admitted");
+    };
+    channels::request_for_tenant(&state, session_tenant_key(&session), request).await
+}
 
 async fn capabilities(
     State(state): State<WebState>,
@@ -2217,6 +2268,9 @@ pub fn tenant_core_operation_allowed(method: &str, params: &serde_json::Value) -
                 // Exact-source authorization is internal to the resource handler;
                 // it checks the returned path against the Session's workspace root.
                 | "filePreview.resolveSource"
+                // Internal Host-to-tenant-child RPC used by `POST /api/v1/nodes/exec`
+                // so a Member freezes only its own tenant-core assistant bundle.
+                | "members.runBundle.freeze"
         )
 }
 
@@ -2253,10 +2307,22 @@ async fn member_request(
     session: Arc<Session>,
     mut body: OperationRequest,
 ) -> Response {
-    if !member_operation_allowed(body.operation.method(), &body.params) { return error(StatusCode::FORBIDDEN, "owner_only"); }
     let Some(tenant_key) = session_tenant_key(&session) else {
         return error(StatusCode::FORBIDDEN, "session_required");
     };
+    if matches!(
+        body.operation,
+        operations::Operation::MissionWorkspacePrepareRemote
+    ) {
+        return nodes::prepare_remote_workspace_for_tenant(
+            &state,
+            Some(tenant_key),
+            Some(&session.client_id),
+            body.params,
+        )
+        .await;
+    }
+    if !member_operation_allowed(body.operation.method(), &body.params) { return error(StatusCode::FORBIDDEN, "owner_only"); }
     let root = match state.tenants.workspace_root_dir(tenant_key) {
         Ok(root) => root,
         Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"),

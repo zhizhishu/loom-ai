@@ -518,14 +518,15 @@ fn member_workspace_inspection_projects_only_the_callers_tree() {
 // -- capabilities and the Owner gate ---------------------------------------
 
 #[test]
-fn member_capabilities_keep_nodes_approval_and_channels_closed() {
-    assert!(!member_nodes_enabled());
-    assert!(!member_approval_enabled());
+fn member_capabilities_and_operation_gates_match_wired_tenant_surfaces() {
+    assert!(member_nodes_enabled());
+    assert!(member_approval_enabled());
     assert!(!member_channels_enabled());
-    for method in ["nodes.list", "host.upload.bind", "host.editor.resolve"] {
-        assert!(!member_operation_allowed(method, &json!({})), "{method} is Owner-only");
-        assert!(!member_operation_allowed(method, &json!(null)), "{method} is Owner-only");
+    for method in ["nodes.list", "host.upload.bind", "host.editor.resolve", "members.runBundle.freeze"] {
+        assert!(!member_operation_allowed(method, &json!({})), "{method} is not directly browser-admitted");
+        assert!(!member_operation_allowed(method, &json!(null)), "{method} is not directly browser-admitted");
     }
+    assert!(crate::tenant_core_operation_allowed("members.runBundle.freeze", &json!({})));
     for method in ["tasks.create", "tasks.update", "memory.create", "memory.supersede", "singleChat.open", "singleChat.send", "loom.artifacts.list", "teams.save"] {
         assert!(member_operation_allowed(method, &json!({})), "{method}");
         assert!(crate::tenant_core_operation_allowed(method, &json!({})), "{method}");
@@ -682,30 +683,58 @@ fn anchored_write_cannot_follow_a_replaced_parent_into_another_tenant() {
 /// so this reads the source. It pins only which group each surface is mounted in,
 /// because that decides whether a member can reach it at all.
 #[test]
-fn workspace_files_are_member_reachable_but_nodes_computer_channels_updates_are_not() {
+fn tenant_isolated_routes_are_member_reachable_while_host_local_stays_owner_only() {
     let source = include_str!("lib.rs");
     let host = source.split("let host_global = Router::new()").nth(1).expect("host group")
         .split("// The identity surface").next().expect("host group end");
     assert!(host.contains("require_owner"), "the host group keeps its Owner gate");
-    for route in ["/nodes", "/computer/status", "/computer/input", "/channels", "/updates"] {
+    for route in [
+        "/native-discovery",
+        "/computer/agents/grant",
+        "/computer/agents/mode",
+        "/computer/status",
+        "/computer/input",
+        "/avatars",
+        "/updates",
+    ] {
         assert!(host.contains(format!(".route(\"{route}\"").as_str()), "{route} stays Owner-only");
     }
-    for route in ["/workspaces", "/files", "/files/bytes"] {
-        assert!(!host.contains(format!(".route(\"{route}\"").as_str()), "{route} is not Owner-gated");
+    for route in [
+        "/workspaces",
+        "/files",
+        "/files/bytes",
+        "/nodes",
+        "/nodes/pair",
+        "/computer/nodes/{node_id}",
+        "/computer/agents/approvals/list",
+        "/computer/agents/approvals/decide",
+        "/channels",
+    ] {
+        assert!(!host.contains(format!(".route(\"{route}\"").as_str()), "{route} is tenant-scoped, not Owner-gated");
     }
     let member = source.split("let authenticated: Router<WebState> = Router::new()").nth(1)
         .expect("authenticated group").split("let cloud: Router<WebState>").next()
         .expect("authenticated group end");
     for route in [
         "/workspaces", "/workspaces/inspect", "/workspaces/create", "/workspaces/read",
-        "/workspaces/write", "/files", "/files/bytes", "/capabilities", "/request",
+        "/workspaces/write", "/files", "/files/bytes",
+        "/computer/agents/approvals/list", "/computer/agents/approvals/decide",
+        "/computer/nodes/{node_id}", "/computer/nodes/{node_id}/input",
+        "/nodes", "/nodes/pair", "/nodes/exec", "/nodes/tasks/exec",
+        "/nodes/workspaces", "/nodes/workspaces/files",
+        "/nodes/runs/{run_id}/output/{from}", "/nodes/{node_id}/revoke",
+        "/channels", "/capabilities", "/request",
     ] {
-        assert!(member.contains(format!(".route(\"{route}\"").as_str()),
-            "{route} is reachable with a member Session");
+        assert!(member.contains(format!("\"{route}\"").as_str()),
+            "{route} is mounted in authenticated with session tenant scoping");
     }
-    for route in ["/nodes", "/computer/", "/channels", "/updates"] {
-        assert!(!member.contains(format!(".route(\"{route}\"").as_str()),
+    for route in ["/computer/status", "/computer/input", "/updates", "/native-discovery"] {
+        assert!(!member.contains(format!("\"{route}\"").as_str()),
             "{route} only comes from the merged Owner-gated host group");
     }
+    assert!(member.contains("node_input_for_tenant"), "remote node computer uses tenant-scoped handlers");
+    assert!(member.contains("nodes_pair_session"), "node pairing derives tenant from Session");
+    assert!(member.contains("approvals_decide_for_tenant"), "approval decision derives tenant from Session");
+    assert!(member.contains("channels_request_session"), "channels derive tenant from Session and fail closed");
     assert!(member.contains(".merge(host_global)"), "the host routes are merged, not copied");
 }

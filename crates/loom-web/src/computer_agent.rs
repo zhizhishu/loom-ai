@@ -2847,6 +2847,7 @@ fn pending_approvals_json(
 ///
 /// Legacy Owner entry: the Host Owner's own cards only. A Member is refused here and uses
 /// [`approvals_decide_for_tenant`].
+#[allow(dead_code)]
 pub(crate) async fn approvals_decide(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,

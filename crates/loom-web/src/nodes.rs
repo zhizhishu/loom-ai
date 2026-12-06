@@ -42,7 +42,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io::Read,
     net::{IpAddr, SocketAddr},
-    path::{Path, PathBuf},
+    path::{Path as FsPath, PathBuf},
     sync::{Arc, Mutex as StdMutex, OnceLock, RwLock},
     time::{Duration, Instant},
 };
@@ -454,7 +454,7 @@ impl NodeOwnership {
 /// documents: `Ok(None)` only for a Host that never wrote one, and `Err(())` for
 /// anything this Host could not have written, so a damaged or oversized file is
 /// never half-loaded.
-fn read_tenant_ledger(path: &Path) -> Result<Option<TenantLedgerFile>, ()> {
+fn read_tenant_ledger(path: &FsPath) -> Result<Option<TenantLedgerFile>, ()> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(()),
@@ -2939,6 +2939,7 @@ pub(crate) async fn connect(
         .into_response()
 }
 
+#[allow(dead_code)]
 pub(crate) async fn pair(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(state): State<WebState>,
@@ -3081,11 +3082,12 @@ pub(crate) async fn exec(
         return error(StatusCode::BAD_REQUEST, code);
     }
     let tenant = tenant_scope(&session);
-    // The body's member is the AI assistant the shim will act as, which is Core's
-    // assistant identity and not the caller's login tenant. The proof that the
-    // caller may use it is the multi-user boundary's own ownership record, so a
-    // member can never freeze, or run under, another tenant's assistant.
-    if let Some(member) = body.member_id.as_deref()
+    // On the Owner path (including single-core pre-identity multi-user simulation),
+    // verify ownership via `state.multiuser` and freeze from `state.core`. On a real
+    // Cloud Member path (`tenant.is_some()`), never touch Owner's `state.core`: freeze
+    // exclusively from that Member's own isolated tenant-core.
+    if tenant.is_none()
+        && let Some(member) = body.member_id.as_deref()
         && state.multiuser.enabled()
         && !state.multiuser.agent_owned(&session.cloud_user_id, member)
     {
@@ -3093,15 +3095,37 @@ pub(crate) async fn exec(
     }
     let frozen_bundle = if body.run_id.is_none() {
         if let Some(member_id) = body.member_id.as_ref() {
-            let reply = match tokio::time::timeout(
-                Duration::from_secs(30),
-                state.core.request(
-                    "members.runBundle.freeze",
-                    json!({"memberId":member_id,"runtime":body.runtime}),
-                ),
-            )
-            .await
-            {
+            let freeze_reply = if let Some(tenant_id) = tenant {
+                let Ok(editor) =
+                    loom_core::draft_client::DraftClient::verified_web(&session.client_id)
+                else {
+                    return error(StatusCode::UNAUTHORIZED, "session_required");
+                };
+                let tenant_handle = match state.tenants.get_or_open(tenant_id).await {
+                    Ok(handle) => handle,
+                    Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"),
+                };
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    tenant_handle.core.request_for_editor_as_owner(
+                        "members.runBundle.freeze",
+                        json!({"memberId":member_id,"runtime":body.runtime}),
+                        editor,
+                        false,
+                    ),
+                )
+                .await
+            } else {
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    state.core.request(
+                        "members.runBundle.freeze",
+                        json!({"memberId":member_id,"runtime":body.runtime}),
+                    ),
+                )
+                .await
+            };
+            let reply = match freeze_reply {
                 Ok(Ok(reply)) => reply,
                 _ => return error(StatusCode::SERVICE_UNAVAILABLE, "bundle_source_unavailable"),
             };
@@ -3274,18 +3298,48 @@ fn prepare_remote_params(
 
 /// The Thread a Mission owns, read from the projection Core already keeps. The
 /// Web Host does not invent a `campId` for a Mission it was only given the id of.
+/// For a Member (`tenant_id.is_some()`), this queries that Member's own isolated
+/// tenant-core and never the Owner's `state.core`.
 async fn mission_thread(
     state: &WebState,
+    tenant_id: Option<&str>,
+    editor_client_id: Option<&str>,
     mission_id: &str,
 ) -> Result<String, (StatusCode, &'static str)> {
-    let reply = match tokio::time::timeout(
-        Duration::from_secs(30),
-        state.core.request("missions.get", json!({ "missionId": mission_id })),
-    )
-    .await
-    {
-        Ok(Ok(reply)) => reply,
-        _ => return Err((StatusCode::SERVICE_UNAVAILABLE, "core_unavailable")),
+    let reply = if let Some(tenant_id) = tenant_id {
+        let client_id =
+            editor_client_id.ok_or((StatusCode::UNAUTHORIZED, "session_required"))?;
+        let editor = loom_core::draft_client::DraftClient::verified_web(client_id)
+            .map_err(|_| (StatusCode::UNAUTHORIZED, "session_required"))?;
+        let tenant = state
+            .tenants
+            .get_or_open(tenant_id)
+            .await
+            .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"))?;
+        match tokio::time::timeout(
+            Duration::from_secs(30),
+            tenant.core.request_for_editor_as_owner(
+                "missions.get",
+                json!({ "missionId": mission_id }),
+                editor,
+                false,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(reply)) => reply,
+            _ => return Err((StatusCode::SERVICE_UNAVAILABLE, "core_unavailable")),
+        }
+    } else {
+        match tokio::time::timeout(
+            Duration::from_secs(30),
+            state.core.request("missions.get", json!({ "missionId": mission_id })),
+        )
+        .await
+        {
+            Ok(Ok(reply)) => reply,
+            _ => return Err((StatusCode::SERVICE_UNAVAILABLE, "core_unavailable")),
+        }
     };
     if reply.error.is_some() {
         return Err((StatusCode::NOT_FOUND, "mission_not_found"));
@@ -3321,7 +3375,7 @@ pub(crate) async fn prepare_workspace(
 pub(crate) async fn prepare_remote_workspace(state: &WebState, params: Value) -> Response {
     // The boundary admits this operation only for the Owner, which is why it
     // carries no session and prepares as the Owner's own tenant.
-    prepare_remote_workspace_for_tenant(state, None, params).await
+    prepare_remote_workspace_for_tenant(state, None, None, params).await
 }
 
 /// The same operation for one tenant. The Owner's call above is this function
@@ -3329,11 +3383,12 @@ pub(crate) async fn prepare_remote_workspace(state: &WebState, params: Value) ->
 pub(crate) async fn prepare_remote_workspace_for_tenant(
     state: &WebState,
     tenant_id: Option<&str>,
+    editor_client_id: Option<&str>,
     params: Value,
 ) -> Response {
     let prepared = async {
         let request = prepare_remote_params(params)?;
-        let camp_id = mission_thread(state, &request.mission_id).await?;
+        let camp_id = mission_thread(state, tenant_id, editor_client_id, &request.mission_id).await?;
         prepare_workspace_record(
             state,
             tenant_id,

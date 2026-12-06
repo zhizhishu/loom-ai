@@ -121,6 +121,7 @@ fn refuse(code: &'static str) -> ChannelFuture<'static> {
     Box::pin(async move { Err(code) })
 }
 
+#[allow(dead_code)]
 pub(crate) async fn request(
     State(state): State<WebState>,
     body: Result<Json<ChannelRequest>, axum::extract::rejection::JsonRejection>,
