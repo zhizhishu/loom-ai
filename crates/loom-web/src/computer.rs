@@ -107,6 +107,7 @@ fn wall_clock() -> u64 {
 fn http_status(code: &'static str) -> StatusCode {
     match code {
         "session_required" => StatusCode::UNAUTHORIZED,
+        "computer_owner_session_required" | "computer_tenant_local_denied" => StatusCode::FORBIDDEN,
         "computer_invalid_request" | "computer_input_invalid" => StatusCode::BAD_REQUEST,
         "computer_consent_required" => StatusCode::FORBIDDEN,
         "computer_view_unknown" => StatusCode::NOT_FOUND,
@@ -129,6 +130,34 @@ fn http_status(code: &'static str) -> StatusCode {
 
 fn reject(code: &'static str) -> Response {
     error(http_status(code), code)
+}
+
+/// The trusted tenant of one authenticated browser session.
+///
+/// `None` is the Host Owner's own tenant and `Some(id)` is exactly one member tenant. This
+/// is the only place a tenant id is derived, and it reads the verified [`Session`] alone:
+/// no request body, path segment, header or grant id can supply or choose one.
+pub(crate) fn tenant_of(session: &Session) -> Option<&str> {
+    (!session.is_cloud_owner()).then_some(session.cloud_user_id.as_str())
+}
+
+/// The legacy Owner entries of this module. A Member holds a real session but is never the
+/// Owner, so every old entry refuses it before reading a node, a device or a lease.
+pub(crate) fn owner_only(session: &Session) -> Result<(), &'static str> {
+    if session.is_cloud_owner() {
+        Ok(())
+    } else {
+        Err("computer_owner_session_required")
+    }
+}
+
+/// The Host's own desktop belongs to the Owner tenant. A `Some(_)` tenant is a Member and
+/// may only drive its own paired node; this machine's screen and input stay closed to it.
+pub(crate) fn tenant_local_allowed(tenant_id: Option<&str>) -> Result<(), &'static str> {
+    match tenant_id {
+        None => Ok(()),
+        Some(_) => Err("computer_tenant_local_denied"),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1997,6 +2026,9 @@ pub(crate) async fn status(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
     match blocking(&state.computer, move || computer.status(&sessions, &session)).await {
         Ok(value) => Json(value).into_response(),
@@ -2009,6 +2041,9 @@ pub(crate) async fn preview(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<PreviewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
     match blocking(&state.computer, move || computer.preview(&sessions, &session, body)).await {
@@ -2022,6 +2057,9 @@ pub(crate) async fn view(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<ViewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
     match blocking(&state.computer, move || computer.start_view(&sessions, &session, body)).await {
@@ -2035,6 +2073,9 @@ pub(crate) async fn frame(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<FrameBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let body = body!(body);
     let view_id = body.view_id.clone();
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
@@ -2049,6 +2090,9 @@ pub(crate) async fn control(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<ControlBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
     match blocking(&state.computer, move || computer.acquire(&sessions, &session, body)).await {
@@ -2062,6 +2106,9 @@ pub(crate) async fn heartbeat(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<HeartbeatBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
     match blocking(&state.computer, move || computer.heartbeat(&sessions, &session, body)).await {
@@ -2075,6 +2122,9 @@ pub(crate) async fn release(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<ReleaseBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
     match blocking(&state.computer, move || computer.release_control(&sessions, &session, body)).await {
@@ -2088,6 +2138,9 @@ pub(crate) async fn stop(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<StopBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
     match blocking(&state.computer, move || computer.stop_view(&sessions, &session, body)).await {
@@ -2101,6 +2154,9 @@ pub(crate) async fn input(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<InputBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = tenant_local_allowed(tenant_of(&session)) {
+        return reject(code);
+    }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
     match blocking(&state.computer, move || computer.input(&sessions, &session, body)).await {
@@ -2109,26 +2165,53 @@ pub(crate) async fn input(
     }
 }
 
-/// Resolve the device a request targets. A caller supplies only a node id; the
-/// Host resolves it to a paired, online node that advertised the computer
-/// transport on its *current* connection generation. No URL, host or port is
-/// ever taken from a request, and a stale generation is discarded instead of
+/// Resolve the device a request targets, inside exactly one tenant.
+///
+/// A caller supplies only a node id; the Host resolves it to a paired, online node that
+/// advertised the computer transport on its *current* connection generation. No URL, host
+/// or port is ever taken from a request, and a stale generation is discarded instead of
 /// reused.
-async fn node_computer(state: &WebState, node_id: &str) -> Result<Arc<Computer>, &'static str> {
-    if node_id.is_empty() || node_id.len() > 80 {
-        return Err("node_not_found");
-    }
+///
+/// The node registry is the ownership authority and compares the owner exactly: the Owner
+/// tenant owns only its own nodes, a member tenant only the nodes it paired, and a node
+/// another tenant owns answers like an id this Host never paired. This is the only ownership
+/// check a computer route performs, so no route can name another tenant's node.
+async fn node_computer_for_tenant(
+    state: &WebState,
+    tenant_id: Option<&str>,
+    node_id: &str,
+) -> Result<Arc<Computer>, &'static str> {
+    state
+        .nodes
+        .assert_node_owned_by_tenant(tenant_id, node_id)
+        .await?;
     state.node_computers.for_node(&state.nodes, node_id).await
 }
 
 /// Per-node port of `status`. Metadata only: it probes the device and never
 /// captures, so a node selector can name a screen without consent.
+///
+/// Legacy Owner entry: the Owner tenant only. It cannot reach a Member-owned node.
 pub(crate) async fn node_status(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
 ) -> Response {
-    let computer = match node_computer(&state, &node_id).await {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_status_for_tenant(State(state), Extension(session), Path(node_id)).await
+}
+
+/// Tenant-scoped [`node_status`]. The tenant comes from the verified session, so the same
+/// route serves a Member for its own node and nothing else.
+pub(crate) async fn node_status_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };
@@ -2144,14 +2227,29 @@ pub(crate) async fn node_status(
     }
 }
 
+/// Legacy Owner entry for [`node_preview`].
 pub(crate) async fn node_preview(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<PreviewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_preview_for_tenant(State(state), Extension(session), Path(node_id), body).await
+}
+
+/// Tenant-scoped [`node_preview`].
+pub(crate) async fn node_preview_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+    body: Result<Json<PreviewBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
     let body = body!(body);
-    let computer = match node_computer(&state, &node_id).await {
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };
@@ -2163,14 +2261,29 @@ pub(crate) async fn node_preview(
     }
 }
 
+/// Legacy Owner entry for [`node_view`].
 pub(crate) async fn node_view(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<ViewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_view_for_tenant(State(state), Extension(session), Path(node_id), body).await
+}
+
+/// Tenant-scoped [`node_view`].
+pub(crate) async fn node_view_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+    body: Result<Json<ViewBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
     let body = body!(body);
-    let computer = match node_computer(&state, &node_id).await {
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };
@@ -2182,15 +2295,30 @@ pub(crate) async fn node_view(
     }
 }
 
+/// Legacy Owner entry for [`node_frame`].
 pub(crate) async fn node_frame(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<FrameBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_frame_for_tenant(State(state), Extension(session), Path(node_id), body).await
+}
+
+/// Tenant-scoped [`node_frame`].
+pub(crate) async fn node_frame_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+    body: Result<Json<FrameBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
     let body = body!(body);
     let view_id = body.view_id.clone();
-    let computer = match node_computer(&state, &node_id).await {
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };
@@ -2202,14 +2330,29 @@ pub(crate) async fn node_frame(
     }
 }
 
+/// Legacy Owner entry for [`node_control`].
 pub(crate) async fn node_control(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<ControlBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_control_for_tenant(State(state), Extension(session), Path(node_id), body).await
+}
+
+/// Tenant-scoped [`node_control`].
+pub(crate) async fn node_control_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+    body: Result<Json<ControlBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
     let body = body!(body);
-    let computer = match node_computer(&state, &node_id).await {
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };
@@ -2221,14 +2364,29 @@ pub(crate) async fn node_control(
     }
 }
 
+/// Legacy Owner entry for [`node_heartbeat`].
 pub(crate) async fn node_heartbeat(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<HeartbeatBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_heartbeat_for_tenant(State(state), Extension(session), Path(node_id), body).await
+}
+
+/// Tenant-scoped [`node_heartbeat`].
+pub(crate) async fn node_heartbeat_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+    body: Result<Json<HeartbeatBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
     let body = body!(body);
-    let computer = match node_computer(&state, &node_id).await {
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };
@@ -2240,14 +2398,29 @@ pub(crate) async fn node_heartbeat(
     }
 }
 
+/// Legacy Owner entry for [`node_release`].
 pub(crate) async fn node_release(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<ReleaseBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_release_for_tenant(State(state), Extension(session), Path(node_id), body).await
+}
+
+/// Tenant-scoped [`node_release`].
+pub(crate) async fn node_release_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+    body: Result<Json<ReleaseBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
     let body = body!(body);
-    let computer = match node_computer(&state, &node_id).await {
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };
@@ -2259,14 +2432,29 @@ pub(crate) async fn node_release(
     }
 }
 
+/// Legacy Owner entry for [`node_stop`].
 pub(crate) async fn node_stop(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<StopBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_stop_for_tenant(State(state), Extension(session), Path(node_id), body).await
+}
+
+/// Tenant-scoped [`node_stop`].
+pub(crate) async fn node_stop_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+    body: Result<Json<StopBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
     let body = body!(body);
-    let computer = match node_computer(&state, &node_id).await {
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };
@@ -2278,14 +2466,29 @@ pub(crate) async fn node_stop(
     }
 }
 
+/// Legacy Owner entry for [`node_input`].
 pub(crate) async fn node_input(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<InputBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    node_input_for_tenant(State(state), Extension(session), Path(node_id), body).await
+}
+
+/// Tenant-scoped [`node_input`].
+pub(crate) async fn node_input_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(node_id): Path<String>,
+    body: Result<Json<InputBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
     let body = body!(body);
-    let computer = match node_computer(&state, &node_id).await {
+    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
         Ok(computer) => computer,
         Err(code) => return reject(code),
     };

@@ -34,12 +34,15 @@ use loom_core::execution_node::{
     CliRecord, DispatchRecord, NextAttempt, NodeStore, OutputWrite, RevokeResult, TaskHost,
     WorkspaceRecord,
 };
-use serde::Deserialize;
+use loom_core::platform::{atomic_write_private_bytes, open_private_read_file};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    io::Read,
     net::{IpAddr, SocketAddr},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex as StdMutex, OnceLock, RwLock},
     time::{Duration, Instant},
 };
@@ -62,6 +65,32 @@ const OUTBOUND_QUEUE: usize = 64;
 const NODE_KIND: &[u8] = b"loom-node-v1\0";
 const RUN_KIND: &[u8] = b"loom-node-run-v1\0";
 const PAIRING_KIND: &[u8] = b"loom-node-pairing-v1\0";
+
+/// The private side table that binds every paired node and every dispatched run
+/// to the tenant that created it. `loom-core`'s node store owns its own database
+/// and schema and has no tenant column, so ownership lives in this Host's own
+/// private file beside that store rather than in memory, where a restart would
+/// turn one member's node back into an Owner node.
+const TENANT_LEDGER_FILE: &str = "node-tenants.json";
+const TENANT_LEDGER_VERSION: u32 = 1;
+/// A side table larger than this was not written by this Host. It is refused
+/// whole, because a partial read could silently drop a binding.
+const MAX_TENANT_LEDGER_BYTES: u64 = 512 * 1024;
+/// The two node id shapes. A member-paired node carries the member marker; a node
+/// the Owner paired keeps the original shape. A uuid is hexadecimal and never
+/// spells `t`, so the shapes cannot collide, and the marker is the durable fact
+/// that keeps a member's node from being read as the Owner's when its binding is
+/// lost.
+const NODE_ID_PREFIX: &str = "node_";
+const NODE_ID_MEMBER_PREFIX: &str = "node_t";
+
+/// The two run id shapes, with the same meaning as the node ones: a run a member
+/// started carries the member marker, and every run the Owner started (including
+/// every run that predates ownership) keeps the original shape. A run's tenant is
+/// read from the node it ran on, never from the AI assistant the shim acted as:
+/// that member id is Core's assistant identity, not a login tenant.
+const RUN_ID_PREFIX: &str = "run_";
+const RUN_ID_MEMBER_PREFIX: &str = "run_t";
 
 /// Failed pairing attempts allowed from one TCP peer inside [`PAIRING_WINDOW`].
 const PAIRING_FAILURES_PER_ADDRESS: usize = 8;
@@ -157,18 +186,21 @@ struct FsWait {
     done: oneshot::Sender<ClientMessage>,
 }
 
+/// What one run is dispatched under. `member_id` is Core's AI assistant identity,
+/// not the login tenant: the tenant a run belongs to comes from the node it runs
+/// on, and the assistant ownership proof belongs to the HTTP admission.
 #[derive(Clone, Default)]
-struct RunScope {
-    mission_id: Option<String>,
-    member_id: Option<String>,
-    frozen_bundle: Option<FrozenMemberBundle>,
+pub(crate) struct RunScope {
+    pub(crate) mission_id: Option<String>,
+    pub(crate) member_id: Option<String>,
+    pub(crate) frozen_bundle: Option<FrozenMemberBundle>,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FrozenMemberBundle {
-    bundle: RunBundleV1,
-    manifest: Value,
+pub(crate) struct FrozenMemberBundle {
+    pub(crate) bundle: RunBundleV1,
+    pub(crate) manifest: Value,
 }
 
 fn bundle_for_attempt(
@@ -203,15 +235,15 @@ fn bundle_for_attempt(
     Ok(bound)
 }
 
-struct RunOutcome {
-    exit_code: i32,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+pub(crate) struct RunOutcome {
+    pub(crate) exit_code: i32,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
 }
 
-struct Issued {
-    node_id: String,
-    token: String,
+pub(crate) struct Issued {
+    pub(crate) node_id: String,
+    pub(crate) token: String,
 }
 
 struct PairingLimiter {
@@ -252,11 +284,242 @@ impl PairingLimiter {
     }
 }
 
+/// One outstanding pairing code. `owner_tenant_id` is what the node that this
+/// code pairs becomes: `None` is the Owner's own machine, `Some(member)` is that
+/// member's machine. It is fixed when the code is minted, so the node can never
+/// choose a tenant at redemption time.
+struct PairingTicket {
+    expires_at: Instant,
+    owner_tenant_id: Option<String>,
+}
+
+/// One persisted ownership binding.
+///
+/// `owner_tenant_id` is `None` only when the Owner itself is the owner, and a
+/// missing key loads as `None` for compatibility with a document written before
+/// this field existed. That never widens anything: a member is admitted only by
+/// an exact `Some(member)` entry, so an absent or null binding can only ever
+/// remove a member's access.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+struct TenantBinding {
+    #[serde(default)]
+    owner_tenant_id: Option<String>,
+}
+
+/// The document this Host keeps in [`TENANT_LEDGER_FILE`].
+///
+/// Node entries are the ownership of one paired node. Runs need no entry: a run's
+/// tenant is read from the node it ran on (see `run_owner_tenant`), so there is
+/// nothing to evict and a finished member's output can never turn into the Owner's.
+/// The `runs` key is still accepted when an older document has one.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+struct TenantLedgerFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    nodes: BTreeMap<String, TenantBinding>,
+}
+
+/// Node and run ownership, loaded once from the private side table and mutated in
+/// memory but published only by [`Self::persist`].
+struct TenantLedger {
+    /// `None` while this Host has no data directory to own a file in (or one
+    /// built over an in-memory store). A member binding is never held in that
+    /// state: it is refused, because a binding that only lives in memory is a
+    /// binding that could come back as an Owner node after a restart.
+    path: Option<PathBuf>,
+    loaded: bool,
+    /// The file exists and cannot be trusted. Nothing is written over it and no
+    /// ownership answer is invented, so a damaged side table can never be
+    /// rewritten, or read, into "these were all Owner nodes".
+    poisoned: bool,
+    file: TenantLedgerFile,
+}
+
+impl TenantLedger {
+    /// Read the side table once. A missing file is an empty table: this Host has
+    /// paired nothing yet, which is where every Host starts.
+    fn load(&mut self, path: PathBuf) {
+        self.loaded = true;
+        match read_tenant_ledger(&path) {
+            Ok(Some(file)) => {
+                self.file = file;
+                self.path = Some(path);
+            }
+            Ok(None) => self.path = Some(path),
+            Err(()) => {
+                self.path = Some(path);
+                self.poisoned = true;
+            }
+        }
+    }
+
+    /// Every node binding, or `None` when this Host cannot read the side table.
+    /// The caller decides what an unreadable table means; it is never an empty
+    /// map, because an empty map would say "no member owns anything here".
+    fn node_bindings(&self) -> Option<HashMap<String, Option<String>>> {
+        if self.poisoned {
+            return None;
+        }
+        Some(
+            self.file
+                .nodes
+                .iter()
+                .map(|(node_id, binding)| (node_id.clone(), binding.owner_tenant_id.clone()))
+                .collect(),
+        )
+    }
+
+    /// Record that `tenant_id` paired `node_id`, before that node exists, and only
+    /// for the id shape a member-paired node is minted with. Only an entry already
+    /// on disk counts: there is no in-memory fallback.
+    fn bind_node(&mut self, node_id: &str, tenant_id: &str) -> Result<(), &'static str> {
+        if !is_member_node_id(node_id) {
+            // This Host mints a member's node with the member marker, so a
+            // member binding for any other id could not have been written here.
+            return Err("node_tenant_unavailable");
+        }
+        self.file.nodes.insert(
+            node_id.to_owned(),
+            TenantBinding {
+                owner_tenant_id: Some(tenant_id.to_owned()),
+            },
+        );
+        self.persist()
+    }
+
+    fn persist(&mut self) -> Result<(), &'static str> {
+        if self.poisoned {
+            return Err("node_tenant_unavailable");
+        }
+        let Some(path) = self.path.clone() else {
+            // No private file to publish into, so this Host cannot promise the
+            // binding survives its own restart.
+            return Err("node_tenant_unavailable");
+        };
+        self.file.version = TENANT_LEDGER_VERSION;
+        let bytes = serde_json::to_vec(&self.file).map_err(|_| "node_tenant_unavailable")?;
+        if bytes.len() as u64 > MAX_TENANT_LEDGER_BYTES {
+            return Err("node_tenant_unavailable");
+        }
+        atomic_write_private_bytes(&path, &bytes).map_err(|_| "node_tenant_unavailable")
+    }
+}
+
+/// The node ownership one decision sees, read from the side table once so a query
+/// can never see two answers for the same node.
+struct NodeOwnership {
+    /// `None` when this Host cannot read the side table at all.
+    bindings: Option<HashMap<String, Option<String>>>,
+}
+
+impl NodeOwnership {
+    /// Who owns one node, or `Err` when this Host cannot say.
+    ///
+    /// The id itself is evidence: a member-paired node is minted with
+    /// [`NODE_ID_MEMBER_PREFIX`], so a marked id whose binding is gone belongs to
+    /// nobody this Host can name and is refused, while an unmarked id is the
+    /// Owner's own node and stays usable even when the side table is unreadable.
+    /// Neither reading can hand a member's machine to the Owner.
+    fn owner(&self, node_id: &str) -> Result<Option<String>, &'static str> {
+        let member_node = is_member_node_id(node_id);
+        let Some(bindings) = self.bindings.as_ref() else {
+            return if member_node {
+                Err("node_tenant_unavailable")
+            } else {
+                Ok(None)
+            };
+        };
+        match bindings.get(node_id).cloned().flatten() {
+            Some(tenant) => Ok(Some(tenant)),
+            // A marked id with no usable binding, and a null binding for one, are
+            // both "owner unknown", never the Owner.
+            None if member_node => Err("node_not_found"),
+            None => Ok(None),
+        }
+    }
+
+    /// Admission for one node: the tenant has to be the owner, exactly. `None` is
+    /// one tenant, the Owner's, and it owns only the unmarked nodes this Host
+    /// hosts its own work on.
+    fn reaches(&self, tenant_id: Option<&str>, node_id: &str) -> bool {
+        self.owner(node_id)
+            .is_ok_and(|owner| owner.as_deref() == tenant_id)
+    }
+}
+
+/// Reads the side table with the same admission policy as the other private
+/// documents: `Ok(None)` only for a Host that never wrote one, and `Err(())` for
+/// anything this Host could not have written, so a damaged or oversized file is
+/// never half-loaded.
+fn read_tenant_ledger(path: &Path) -> Result<Option<TenantLedgerFile>, ()> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+        Ok(metadata) if !metadata.is_file() || metadata.file_type().is_symlink() => {
+            return Err(());
+        }
+        Ok(_) => {}
+    }
+    let mut bytes = Vec::new();
+    open_private_read_file(path)
+        .map_err(|_| ())?
+        .take(MAX_TENANT_LEDGER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ())?;
+    if bytes.len() as u64 > MAX_TENANT_LEDGER_BYTES {
+        return Err(());
+    }
+    let file: TenantLedgerFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    // A newer version may mean something this Host cannot read. Refusing is the
+    // only answer that cannot downgrade a member's node to the Owner.
+    if file.version > TENANT_LEDGER_VERSION {
+        return Err(());
+    }
+    Ok(Some(file))
+}
+
+/// `None` is the Owner Host itself. `Some(member)` is exactly one member's
+/// tenant, spelled the same way that member's own sessions and database spell
+/// it. Whitespace is refused rather than trimmed and the Owner sentinel is never
+/// a member tenant, so a caller cannot write the Owner with a string and skip the
+/// one check that `None` is the only Owner.
+fn member_tenant(tenant_id: &str) -> Result<String, &'static str> {
+    let tenant = tenant_id.trim();
+    if tenant.is_empty()
+        || tenant.len() > 80
+        || tenant != tenant_id
+        || tenant.chars().any(char::is_control)
+        || tenant.eq_ignore_ascii_case(crate::auth::CLOUD_OWNER_ID)
+    {
+        return Err("invalid_node_tenant");
+    }
+    Ok(tenant.to_owned())
+}
+
+/// One admission rule for every path, and it is equality: a tenant reaches only
+/// what records exactly that tenant as the owner. `None` is the Owner's tenant
+/// and reaches only the Owner's own nodes and runs, so every legacy zero-argument
+/// entry point is confined to Owner data instead of reaching across tenants.
+fn tenant_reaches(tenant_id: Option<&str>, owner_tenant_id: Option<&str>) -> bool {
+    tenant_id == owner_tenant_id
+}
+
+fn is_member_node_id(node_id: &str) -> bool {
+    node_id.starts_with(NODE_ID_MEMBER_PREFIX)
+}
+
+fn is_member_run_id(run_id: &str) -> bool {
+    run_id.starts_with(RUN_ID_MEMBER_PREFIX)
+}
 struct Inner {
-    /// Keyed digest of each outstanding code and its expiry. The plaintext is
-    /// only ever the value returned by `issue_pairing`; redeeming or expiry
-    /// drops the digest, so nothing here can reproduce the code for display.
-    pairings: HashMap<[u8; 32], Instant>,
+    /// Keyed digest of each outstanding code, its expiry and the tenant the
+    /// paired node will belong to. The plaintext is only ever the value returned
+    /// by `issue_pairing`; redeeming or expiry drops the digest, so nothing here
+    /// can reproduce the code for display.
+    pairings: HashMap<[u8; 32], PairingTicket>,
     pairing_failures: PairingLimiter,
     nodes: HashMap<String, Node>,
     runs: HashMap<String, Run>,
@@ -286,6 +549,11 @@ pub struct Hub {
     workspace_prepare: Mutex<()>,
     builtin_jobs: Arc<tokio::sync::Semaphore>,
     inner: Mutex<Inner>,
+    /// Who paired each node and who started each run, kept in the private side
+    /// table so ownership is the same fact across a restart. This lock only ever
+    /// covers an in-memory lookup plus, on the two write paths, one bounded
+    /// private-file publish, and it is never held across an `.await`.
+    tenants: StdMutex<TenantLedger>,
     /// Test-only pause after a hello is accepted and before the socket is registered.
     #[cfg(test)]
     attach_gate: Mutex<Option<Arc<AttachGate>>>,
@@ -334,23 +602,193 @@ impl Hub {
                 computer_waits: HashMap::new(),
                 revoked: HashSet::new(),
             }),
+            tenants: StdMutex::new(TenantLedger {
+                path: None,
+                loaded: false,
+                poisoned: false,
+                file: TenantLedgerFile::default(),
+            }),
             #[cfg(test)]
             attach_gate: Mutex::new(None),
         }
     }
 
-    /// Every call mints a fresh code and returns its plaintext exactly once.
-    /// Only the keyed digest and the expiry are kept, so a later call cannot
-    /// repeat an earlier code, and each code stays redeemable for its own full
-    /// [`PAIRING_TTL`] until it is used or expires.
+    /// The private file the ownership side table lives in: this Host's own data
+    /// directory when it has one, otherwise the directory the node store itself
+    /// was opened from. An in-memory store has neither, and then this Host has no
+    /// durable home for an ownership binding at all.
+    fn tenant_ledger_path(&self) -> Option<PathBuf> {
+        if let Some(directory) = self.runtime_directory.get() {
+            return Some(directory.join(TENANT_LEDGER_FILE));
+        }
+        self.store
+            .sqlite_directory()
+            .ok()
+            .map(|directory| directory.join(TENANT_LEDGER_FILE))
+    }
+
+    /// The ownership side table, read once from its private file on first use.
+    ///
+    /// Reading is deferred because a Hub can exist before its data directory is
+    /// installed; the first decision that needs ownership is always after that.
+    fn tenants(&self) -> Result<std::sync::MutexGuard<'_, TenantLedger>, &'static str> {
+        let mut ledger = self
+            .tenants
+            .lock()
+            .map_err(|_| "node_tenant_unavailable")?;
+        if !ledger.loaded
+            && let Some(path) = self.tenant_ledger_path()
+        {
+            ledger.load(path);
+        }
+        Ok(ledger)
+    }
+
+    /// Test-only: point the ownership side table at one private file. A Hub under
+    /// test has no data directory and its store is in memory, so this is the only
+    /// way a test can prove an ownership binding outlives the Hub that wrote it.
+    #[cfg(test)]
+    fn use_tenant_ledger_file(&self, path: PathBuf) -> Result<(), &'static str> {
+        let mut ledger = self
+            .tenants
+            .lock()
+            .map_err(|_| "node_tenant_unavailable")?;
+        ledger.load(path);
+        Ok(())
+    }
+
+    /// Node ownership as one decision sees it, read from the side table once.
+    fn node_ownership(&self) -> Result<NodeOwnership, &'static str> {
+        Ok(NodeOwnership {
+            bindings: self.tenants()?.node_bindings(),
+        })
+    }
+
+    /// The tenant that created `node_id`, or `Err` when this Host cannot say. The
+    /// Owner is `Ok(None)` only for the unmarked ids this Host hosts its own work
+    /// on: a member-paired id is never read as the Owner's, not even when its
+    /// binding is gone.
+    fn node_owner_tenant(&self, node_id: &str) -> Result<Option<String>, &'static str> {
+        self.node_ownership()?.owner(node_id)
+    }
+
+    /// The tenant that started `run_id`.
+    ///
+    /// A run belongs to the owner of the node it ran on, and the run id says
+    /// whether it can be a member's at all. The run credential's member is
+    /// deliberately not used: that id is Core's AI assistant identity, not a login
+    /// tenant, and reading it as one would both hand a member's old output to the
+    /// Owner and attribute the Owner's own assistant runs to a member.
+    ///
+    /// `Ok(None)` is the Owner's run. A member-marked run whose node is not a
+    /// member's is inconsistent and is refused rather than read as the Owner's.
+    fn run_owner_tenant(&self, run_id: &str) -> Result<Option<String>, &'static str> {
+        if !is_member_run_id(run_id) {
+            // Every run the Owner started, and every run that predates ownership.
+            return Ok(None);
+        }
+        let Some(node_id) = self.run_node(run_id)? else {
+            // A member-marked id this Host cannot resolve to a run belongs to
+            // nobody it can name.
+            return Err("node_run_not_found");
+        };
+        match self.node_owner_tenant(&node_id)? {
+            Some(tenant) => Ok(Some(tenant)),
+            None => Err("node_run_not_found"),
+        }
+    }
+
+    /// The node one run ran on, from the durable dispatch row. `output_from` is the
+    /// only run-to-node read the node store exposes; it is bounded by the same
+    /// output ceiling as a normal read and is asked for the first page only.
+    fn run_node(&self, run_id: &str) -> Result<Option<String>, &'static str> {
+        Ok(self
+            .store
+            .output_from(run_id, 1)
+            .map_err(|_| "node_store_unavailable")?
+            .map(|(dispatch, _frames)| dispatch.node_id))
+    }
+
+    /// The Owner's own zero-argument pairing entry point: every call mints a
+    /// fresh code and returns its plaintext exactly once. Only the keyed digest
+    /// and the expiry are kept, so a later call cannot repeat an earlier code,
+    /// and each code stays redeemable for its own full [`PAIRING_TTL`] until it
+    /// is used or expires. Production handlers pass their session's tenant
+    /// instead, so this stays the default an owner-only caller can rely on.
+    #[allow(dead_code)]
     async fn issue_pairing(&self) -> (String, u64) {
+        self.mint_pairing(None).await
+    }
+
+    /// Mint one code for the Owner's own machine. `tenant_id == None` is the
+    /// Owner; `Some(member)` is exactly one member's tenant, and the node that
+    /// redeems this code becomes that member's node and no one else's.
+    pub async fn create_pairing_ticket_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
+    ) -> Result<(String, u64), &'static str> {
+        let owner_tenant_id = match tenant_id {
+            Some(tenant) => Some(member_tenant(tenant)?),
+            None => None,
+        };
+        Ok(self.mint_pairing(owner_tenant_id).await)
+    }
+
+    async fn mint_pairing(&self, owner_tenant_id: Option<String>) -> (String, u64) {
         let mut inner = self.inner.lock().await;
         let now = Instant::now();
-        inner.pairings.retain(|_, expiry| *expiry > now);
+        inner.pairings.retain(|_, ticket| ticket.expires_at > now);
         let ttl = pairing_ttl();
         let code = random_pairing_code();
-        inner.pairings.insert(keyed_digest(PAIRING_KIND, &code), now + ttl);
+        inner.pairings.insert(
+            keyed_digest(PAIRING_KIND, &code),
+            PairingTicket {
+                expires_at: now + ttl,
+                owner_tenant_id,
+            },
+        );
         (code, ttl.as_secs())
+    }
+
+    /// Consume one ticket *as one tenant*.
+    ///
+    /// The ticket's tenant has to be exactly `tenant_id`; otherwise the code is
+    /// refused with `pairing_tenant_denied` and left redeemable, so a wrong tenant
+    /// can never spend, or learn anything else about, another tenant's ticket. The
+    /// check and the consumption share one lock, so no second caller can slip in
+    /// between them.
+    ///
+    /// This is the tenant-explicit form. The socket path ([`Self::redeem`]) keeps
+    /// the capability model: an unauthenticated node presents the code and inherits
+    /// the tenant that minted it, which is why a code is minted by the tenant whose
+    /// machine it may become and never by anyone else.
+    pub(crate) async fn redeem_pairing_ticket_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
+        code: &str,
+        peer: IpAddr,
+    ) -> Result<Issued, &'static str> {
+        let mut inner = self.inner.lock().await;
+        let now = Instant::now();
+        if inner.pairing_failures.limited(peer, now) {
+            return Err("pairing_rate_limited");
+        }
+        let digest = keyed_digest(PAIRING_KIND, code);
+        match inner.pairings.get(&digest) {
+            Some(ticket) if ticket.owner_tenant_id.as_deref() == tenant_id => {}
+            Some(_) => return Err("pairing_tenant_denied"),
+            None => {
+                inner.pairing_failures.record(peer, now);
+                return Err("pairing_invalid");
+            }
+        }
+        match self.redeem_code(&mut inner, code) {
+            Ok(issued) => Ok(issued),
+            Err(code) => {
+                inner.pairing_failures.record(peer, now);
+                Err(code)
+            }
+        }
     }
 
     async fn redeem(&self, code: &str, peer: IpAddr) -> Result<Issued, &'static str> {
@@ -378,15 +816,38 @@ impl Hub {
             return Err("administrator_rejected");
         }
         let digest = keyed_digest(PAIRING_KIND, code);
-        let node_id = format!("node_{}", uuid::Uuid::new_v4().simple());
-        let display_name = format!("node-{}", &node_id[5..13]);
-        let token = crate::new_token().map_err(|_| "token_unavailable")?;
-        let token_digest = digest_hex(&token);
-        let Some(expiry) = inner.pairings.remove(&digest) else {
+        // The tenant is read from the ticket the node is about to consume, so the
+        // id shape and the binding are decided together and the node itself never
+        // chooses a tenant.
+        let Some(owner_tenant_id) = inner
+            .pairings
+            .get(&digest)
+            .map(|ticket| ticket.owner_tenant_id.clone())
+        else {
             return Err("pairing_invalid");
         };
-        if expiry <= Instant::now() {
+        let node_uuid = uuid::Uuid::new_v4().simple();
+        let node_id = match owner_tenant_id.as_deref() {
+            // A member's node is minted with the marker, so losing the side table
+            // can never make it read as an Owner node.
+            Some(_) => format!("{}{node_uuid}", NODE_ID_MEMBER_PREFIX),
+            None => format!("{}{node_uuid}", NODE_ID_PREFIX),
+        };
+        let display_name = format!("node-{}", &node_id[node_id.len() - 8..]);
+        let token = crate::new_token().map_err(|_| "token_unavailable")?;
+        let token_digest = digest_hex(&token);
+        let Some(ticket) = inner.pairings.remove(&digest) else {
             return Err("pairing_invalid");
+        };
+        if ticket.expires_at <= Instant::now() {
+            return Err("pairing_invalid");
+        }
+        // The node inherits the ticket's tenant, and the binding is on disk
+        // before the node exists in the store: a member's node that this Host
+        // could not record would be an unowned node after a restart, so the
+        // pairing is refused instead and no node is created.
+        if let Some(tenant) = ticket.owner_tenant_id.as_deref() {
+            self.tenants()?.bind_node(&node_id, tenant)?;
         }
         self.store
             .insert_remote(&node_id, &display_name, &token_digest)
@@ -712,11 +1173,15 @@ impl Hub {
     async fn expire(&self) {
         let mut inner = self.inner.lock().await;
         let now = Instant::now();
-        inner.pairings.retain(|_, expiry| *expiry > now);
+        inner.pairings.retain(|_, ticket| ticket.expires_at > now);
         inner.pairing_failures.prune(now);
         inner.fs_waiters.retain(|_, wait| wait.deadline > now);
     }
 
+    /// The Owner's zero-argument entry point for every Owner path and test that
+    /// names no tenant. Production handlers pass their session's tenant instead,
+    /// so this stays as the default an owner-only caller can rely on.
+    #[allow(dead_code)]
     async fn dispatch(
         &self,
         runtime: &str,
@@ -725,10 +1190,31 @@ impl Hub {
         existing_run: Option<&str>,
         scope: &RunScope,
     ) -> Result<(String, RunOutcome), &'static str> {
+        self.dispatch_for_tenant(None, runtime, cwd, args, existing_run, scope)
+            .await
+    }
+
+    /// Run on whichever node this tenant reaches. `tenant_id == None` is the Owner;
+    /// `Some(member)` runs only on a node that member paired, and the run it starts
+    /// is minted with the member marker so its output is that member's for good.
+    pub(crate) async fn dispatch_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
+        runtime: &str,
+        cwd: &str,
+        args: &[String],
+        existing_run: Option<&str>,
+        scope: &RunScope,
+    ) -> Result<(String, RunOutcome), &'static str> {
+        // `scope.member_id` is the AI assistant the shim acts as, never the login
+        // tenant, so it is neither compared with the tenant nor filled from it: the
+        // assistant ownership proof belongs to the HTTP admission that has the
+        // session (see `exec`), and the run's tenant comes from the node it runs on.
+
         let deadline = Instant::now() + NODE_WAIT;
         let (run_id, rx) = loop {
             match self
-                .try_dispatch(runtime, cwd, args, existing_run, scope, None)
+                .try_dispatch(tenant_id, runtime, cwd, args, existing_run, scope, None)
                 .await?
             {
                 Some(started) => break started,
@@ -766,6 +1252,7 @@ impl Hub {
 
     async fn try_dispatch(
         &self,
+        tenant_id: Option<&str>,
         runtime: &str,
         cwd: &str,
         args: &[String],
@@ -775,11 +1262,22 @@ impl Hub {
     ) -> Result<Option<(String, oneshot::Receiver<Result<RunOutcome, &'static str>>)>, &'static str>
     {
         if let Some(run_id) = existing_run {
+            // A retry is only ever the original tenant's: another tenant that
+            // guessed the id gets the same answer as an id that never existed.
+            self.assert_run_owned_by_tenant(tenant_id, run_id)?;
             return self
-                .try_redispatch(run_id, runtime, cwd, args, scope)
+                .try_redispatch(tenant_id, run_id, runtime, cwd, args, scope)
                 .await
                 .map(Some);
         }
+        // A node the caller pinned must be this tenant's before anything is
+        // selected, and an unpinned dispatch may only consider that tenant's own
+        // nodes. Both answers are strict equality against the persisted ownership,
+        // so a restart cannot widen either one.
+        if let Some(node_id) = only_node {
+            self.assert_node_owned_by_tenant(tenant_id, node_id).await?;
+        }
+        let ownership = self.node_ownership()?;
         let mut inner = self.inner.lock().await;
         let mut connected = false;
         let mut unsupported_bundle = false;
@@ -809,6 +1307,11 @@ impl Hub {
             if only_node.is_some() {
                 break;
             }
+            // An unpinned dispatch is this tenant's own pool, never every socket
+            // this Host happens to hold.
+            if !ownership.reaches(tenant_id, id) {
+                continue;
+            }
             let Some(outbound) = node.outbound.clone() else {
                 continue;
             };
@@ -834,7 +1337,14 @@ impl Hub {
             }
             return Ok(None);
         };
-        let run_id = format!("run_{}", uuid::Uuid::new_v4().simple());
+        let run_uuid = uuid::Uuid::new_v4().simple();
+        // The id shape carries who can own this run: a member's run is minted with
+        // the member marker, so nothing later has to trust the assistant id in the
+        // run credential to decide who may read the output.
+        let run_id = match tenant_id {
+            Some(_) => format!("{}{run_uuid}", RUN_ID_MEMBER_PREFIX),
+            None => format!("{}{run_uuid}", RUN_ID_PREFIX),
+        };
         let bundle = scope
             .frozen_bundle
             .as_ref()
@@ -911,6 +1421,7 @@ impl Hub {
 
     async fn try_redispatch(
         &self,
+        tenant_id: Option<&str>,
         run_id: &str,
         runtime: &str,
         cwd: &str,
@@ -974,6 +1485,16 @@ impl Hub {
         if stored_runtime != runtime {
             let _ = self.store.interrupt(run_id, attempt);
             return Err("invalid_node_exec");
+        }
+        // The node is the one the original attempt recorded, so a retry cannot
+        // move a run. It still has to be this tenant's node: a run recorded
+        // before ownership existed must not become a member's way onto the
+        // Owner's machine.
+        if tenant_id.is_some()
+            && let Err(code) = self.assert_node_owned_by_tenant(tenant_id, &node_id).await
+        {
+            let _ = self.store.interrupt(run_id, attempt);
+            return Err(code);
         }
         let mut inner = self.inner.lock().await;
         let Some(node) = inner.nodes.get(&node_id) else {
@@ -1075,8 +1596,27 @@ impl Hub {
         Ok((run_id.to_owned(), rx))
     }
 
+    /// The Owner's zero-argument entry point for every Owner path and test that
+    /// names no tenant. Production handlers pass their session's tenant instead,
+    /// so this stays as the default an owner-only caller can rely on.
+    #[allow(dead_code)]
     async fn dispatch_task(
         &self,
+        task_id: &str,
+        runtime: &str,
+        cwd: &str,
+        args: &[String],
+    ) -> Result<(String, RunOutcome), &'static str> {
+        self.dispatch_task_for_tenant(None, task_id, runtime, cwd, args)
+            .await
+    }
+
+    /// The task's own pin decides the node, and that node still has to be this
+    /// tenant's: a member cannot run another tenant's pinned task, and the
+    /// Owner's tasks keep working on the Owner's machines.
+    pub(crate) async fn dispatch_task_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
         task_id: &str,
         runtime: &str,
         cwd: &str,
@@ -1091,7 +1631,7 @@ impl Hub {
             TaskHost::Unpinned => return Err("task_host_unpinned"),
             TaskHost::Pinned(host) => host,
         };
-        self.dispatch_pinned(&host, runtime, cwd, args, &RunScope::default())
+        self.dispatch_pinned(tenant_id, &host, runtime, cwd, args, &RunScope::default())
             .await
     }
 
@@ -1100,12 +1640,16 @@ impl Hub {
     /// when the task names it.
     async fn dispatch_pinned(
         &self,
+        tenant_id: Option<&str>,
         node_id: &str,
         runtime: &str,
         cwd: &str,
         args: &[String],
         scope: &RunScope,
     ) -> Result<(String, RunOutcome), &'static str> {
+        // Who owns the node decides before its role does, so a member learns the
+        // same thing about a node it does not own as about one that is not here.
+        self.assert_node_owned_by_tenant(tenant_id, node_id).await?;
         let role = self
             .store
             .node_role(node_id)
@@ -1118,7 +1662,7 @@ impl Hub {
             return self.spawn_local(node_id, runtime, cwd, args).await;
         }
         let Some((run_id, rx)) = self
-            .try_dispatch(runtime, cwd, args, None, scope, Some(node_id))
+            .try_dispatch(tenant_id, runtime, cwd, args, None, scope, Some(node_id))
             .await?
         else {
             return Err("node_runtime_unavailable");
@@ -1138,6 +1682,8 @@ impl Hub {
             return Err("invalid_node_exec");
         }
         let run_id = format!("run_{}", uuid::Uuid::new_v4().simple());
+        // A local run belongs to the Owner: the local node is the Owner's, so only
+        // the Owner reaches this path and no run binding is needed.
         self.store
             .begin_dispatch(&run_id, 1, node_id, runtime)
             .map_err(|_| "node_runtime_unavailable")?;
@@ -1386,8 +1932,129 @@ impl Hub {
         // Generic old-peer errors and unknown outcomes never permit another spawn.
     }
 
+    /// Admit one control operation against one node.
+    ///
+    /// `tenant_id == None` is the Owner's own tenant; `Some(member)` is exactly
+    /// one member's tenant. `Ok(())` means the node is live (paired, not revoked)
+    /// and its owner is exactly that tenant, so the Owner reaches its own nodes
+    /// and never a member's. Every other outcome, including a node another tenant
+    /// owns, a member-paired node whose binding is gone, and a node this Host
+    /// never paired, is `Err("node_not_found")`: a wrong guess is never an
+    /// existence oracle. An ownership side table this Host cannot read is
+    /// `Err("node_tenant_unavailable")` rather than a pass.
+    pub async fn assert_node_owned_by_tenant(
+        &self,
+        tenant_id: Option<&str>,
+        node_id: &str,
+    ) -> Result<(), &'static str> {
+        if node_id.is_empty() || node_id.len() > 80 {
+            return Err("node_not_found");
+        }
+        // Ownership first: no tenant is told anything about a node it does not
+        // own, not even whether this Host has one by that id.
+        let ownership = self.node_ownership()?;
+        let owner = ownership.owner(node_id)?;
+        if owner.as_deref() != tenant_id {
+            return Err("node_not_found");
+        }
+        match self.store.active_node_role(node_id) {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err("node_not_found"),
+            Err(_) => return Err("node_store_unavailable"),
+        }
+        if self.inner.lock().await.revoked.contains(node_id) {
+            return Err("node_not_found");
+        }
+        Ok(())
+    }
+
+    /// Admit one run: every tenant, the Owner included, reads and retries only
+    /// the runs its own tenant started. Every other answer is the same
+    /// `node_run_not_found` that a run this Host never dispatched gets.
+    pub fn assert_run_owned_by_tenant(
+        &self,
+        tenant_id: Option<&str>,
+        run_id: &str,
+    ) -> Result<(), &'static str> {
+        match self.run_owner_tenant(run_id) {
+            Ok(owner) if tenant_reaches(tenant_id, owner.as_deref()) => Ok(()),
+            // A run whose owner cannot be named answers exactly like a run this
+            // Host never dispatched; only a broken store or side table says 503.
+            Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => Err(code),
+            _ => Err("node_run_not_found"),
+        }
+    }
+
+    /// The node list as one tenant sees it: exactly the nodes that tenant owns.
+    /// The Owner's view is the Owner's own nodes, so a node a member paired is not
+    /// in it, and a member-paired node whose binding is gone is in nobody's.
+    pub async fn list_nodes_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
+    ) -> Result<Value, &'static str> {
+        let ownership = self.node_ownership()?;
+        if ownership.bindings.is_none() && tenant_id.is_some() {
+            // A member's answer can only come from the side table, so an
+            // unreadable one is a refusal rather than "you own nothing".
+            return Err("node_tenant_unavailable");
+        }
+        let rows: Vec<Value> = self
+            .node_views()
+            .await?
+            .into_iter()
+            .filter(|(node_id, _)| ownership.reaches(tenant_id, node_id))
+            .map(|(node_id, mut view)| {
+                // Additive ownership fact, and the same value the admission just
+                // compared: `null` is the Owner's own node.
+                if let Ok(owner) = ownership.owner(&node_id) {
+                    view["ownerTenantId"] = json!(owner);
+                }
+                view
+            })
+            .collect();
+        Ok(json!({ "nodes": rows }))
+    }
+
+    /// One node, in the same shape [`Self::list_nodes_for_tenant`] returns. A node
+    /// another tenant owns answers `node_not_found`, exactly like an id this Host
+    /// never paired.
+    pub async fn get_node_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
+        node_id: &str,
+    ) -> Result<Value, &'static str> {
+        if node_id.is_empty() || node_id.len() > 80 {
+            return Err("node_not_found");
+        }
+        let ownership = self.node_ownership()?;
+        let owner = ownership.owner(node_id)?;
+        if owner.as_deref() != tenant_id {
+            return Err("node_not_found");
+        }
+        let Some((_, mut view)) = self
+            .node_views()
+            .await?
+            .into_iter()
+            .find(|(id, _)| id == node_id)
+        else {
+            return Err("node_not_found");
+        };
+        view["ownerTenantId"] = json!(owner);
+        Ok(view)
+    }
+
+    /// The Owner's own view: the nodes the Owner paired, never a member's. This is
+    /// the zero-argument entry point an Owner-only caller relies on; production
+    /// handlers pass their session's tenant instead.
+    #[allow(dead_code)]
     #[allow(clippy::question_mark)]
     async fn list_nodes(&self) -> Result<Value, &'static str> {
+        self.list_nodes_for_tenant(None).await
+    }
+
+    /// Every registered node in the JSON shape the list and the single-node
+    /// answer share, with its live capability view.
+    async fn node_views(&self) -> Result<Vec<(String, Value)>, &'static str> {
         let nodes = self
             .store
             .list_nodes()
@@ -1412,11 +2079,12 @@ impl Hub {
                 })
                 .collect::<HashMap<_, _>>()
         };
-        let rows: Vec<Value> = nodes
+        Ok(nodes
             .into_iter()
             .map(|node| {
                 let live_kinds = live.get(&node.node_id);
-                json!({                    "nodeId": node.node_id,
+                let node_id = node.node_id.clone();
+                let view = json!({                    "nodeId": node.node_id,
                     "displayName": node.display_name,
                     "role": node.role,
                     "revocable": node.revocable,
@@ -1447,13 +2115,29 @@ impl Hub {
                         "advertised": live_kinds.is_some_and(|(_, computer)| *computer),
                         "version": COMPUTER_VERSION,
                     },
-                })
+                });
+                (node_id, view)
             })
-            .collect();
-        Ok(json!({ "nodes": rows }))
+            .collect())
     }
 
+    /// The Owner's zero-argument entry point for every Owner path and test that
+    /// names no tenant. Production handlers pass their session's tenant instead,
+    /// so this stays as the default an owner-only caller can rely on.
+    #[allow(dead_code)]
     fn output_from(&self, run_id: &str, from_seq: u64) -> Result<Value, &'static str> {
+        self.output_from_for_tenant(None, run_id, from_seq)
+    }
+
+    /// One run's output as its own tenant sees it. Another tenant's run reads as
+    /// `node_run_not_found`, whether the id exists or not.
+    pub fn output_from_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
+        run_id: &str,
+        from_seq: u64,
+    ) -> Result<Value, &'static str> {
+        self.assert_run_owned_by_tenant(tenant_id, run_id)?;
         let Some((dispatch, mut frames)) = self
             .store
             .output_from(run_id, from_seq)
@@ -1484,7 +2168,31 @@ impl Hub {
         }))
     }
 
+    /// The Owner's zero-argument entry point for every Owner path and test that
+    /// names no tenant. Production handlers pass their session's tenant instead,
+    /// so this stays as the default an owner-only caller can rely on.
+    #[allow(dead_code)]
     async fn revoke(&self, node_id: &str) -> Result<Value, &'static str> {
+        self.revoke_node_for_tenant(None, node_id).await
+    }
+
+    /// Revoke one node as its own tenant would. Another tenant's node answers
+    /// `node_not_found` and stays paired and usable, so guessing an id can never
+    /// take a machine away from the member that paired it.
+    pub async fn revoke_node_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
+        node_id: &str,
+    ) -> Result<Value, &'static str> {
+        if node_id.is_empty() || node_id.len() > 80 {
+            return Err("node_not_found");
+        }
+        // Ownership decides before the store does anything, including for a node
+        // that is already revoked, so no tenant can revoke another tenant's node
+        // by guessing its id - the Owner included.
+        if !self.node_ownership()?.reaches(tenant_id, node_id) {
+            return Err("node_not_found");
+        }
         let result = self
             .store
             .revoke(node_id)
@@ -2246,15 +2954,46 @@ pub(crate) async fn pair(
     ) {
         return error(StatusCode::FORBIDDEN, code);
     }
-    // A code is this machine's admission ticket to remote execution, so only the
-    // Owner may mint one; every member is told the same small denial.
+    // A code is this machine's admission ticket to remote execution, so this route
+    // mints only the Owner's; every member is told the same small denial. A caller
+    // that has already admitted a member (lib.rs) uses [`pair_for_tenant`] with that
+    // member's tenant instead of re-deriving it from a session here.
     if !session.is_cloud_owner() {
         return error(StatusCode::FORBIDDEN, "node_pair_owner_only");
     }
+    pair_for_tenant(&state, None, peer.ip(), &headers).await
+}
+
+/// One pairing response for one tenant. `tenant_id == None` is the Owner, which is
+/// what [`pair`] passes after its own gate; a caller holding an admitted member
+/// passes that member's tenant and the node it pairs becomes that member's.
+pub(crate) async fn pair_for_tenant(
+    state: &WebState,
+    tenant_id: Option<&str>,
+    peer: IpAddr,
+    headers: &HeaderMap,
+) -> Response {
+    if let Err(code) = node_channel_transport(
+        state.network.listen,
+        state.network.public_origin(),
+        header_str(headers, header::HOST),
+        header_str(headers, header::ORIGIN),
+        peer,
+    ) {
+        return error(StatusCode::FORBIDDEN, code);
+    }
     // This response is the only place the plaintext code exists. The hub keeps
-    // its keyed digest, so a later request mints a new code instead of
-    // returning this one again.
-    let (code, expires_in_seconds) = state.nodes.issue_pairing().await;
+    // its keyed digest, so a later request mints a new code instead of returning
+    // this one again. The code carries its minting tenant, so the node it pairs can
+    // never be claimed by another one.
+    let (code, expires_in_seconds) = match state
+        .nodes
+        .create_pairing_ticket_for_tenant(tenant_id)
+        .await
+    {
+        Ok(ticket) => ticket,
+        Err(code) => return error(StatusCode::SERVICE_UNAVAILABLE, code),
+    };
     let (connect_url, reachability_warning) =
         connect_target(state.network.listen, state.network.public_origin());
     Json(json!({
@@ -2268,9 +3007,9 @@ pub(crate) async fn pair(
 
 pub(crate) async fn list(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
 ) -> Response {
-    match state.nodes.list_nodes().await {
+    match state.nodes.list_nodes_for_tenant(tenant_scope(&session)).await {
         Ok(body) => Json(body).into_response(),
         Err(code) => error(StatusCode::SERVICE_UNAVAILABLE, code),
     }
@@ -2278,13 +3017,16 @@ pub(crate) async fn list(
 
 pub(crate) async fn output(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     Path((run_id, from)): Path<(String, u64)>,
 ) -> Response {
     if run_id.is_empty() || run_id.len() > 80 {
         return error(StatusCode::NOT_FOUND, "node_run_not_found");
     }
-    match state.nodes.output_from(&run_id, from) {
+    match state
+        .nodes
+        .output_from_for_tenant(tenant_scope(&session), &run_id, from)
+    {
         Ok(body) => Json(body).into_response(),
         Err("node_run_not_found") => error(StatusCode::NOT_FOUND, "node_run_not_found"),
         Err(code) => error(StatusCode::SERVICE_UNAVAILABLE, code),
@@ -2293,13 +3035,17 @@ pub(crate) async fn output(
 
 pub(crate) async fn revoke(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
 ) -> Response {
     if node_id.is_empty() || node_id.len() > 80 {
         return error(StatusCode::NOT_FOUND, "node_not_found");
     }
-    match state.nodes.revoke(&node_id).await {
+    match state
+        .nodes
+        .revoke_node_for_tenant(tenant_scope(&session), &node_id)
+        .await
+    {
         Ok(body) => Json(body).into_response(),
         Err("node_not_found") => error(StatusCode::NOT_FOUND, "node_not_found"),
         Err("node_not_revocable") => error(StatusCode::CONFLICT, "node_not_revocable"),
@@ -2325,7 +3071,7 @@ pub(crate) struct ExecRequest {
 
 pub(crate) async fn exec(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     body: Result<Json<ExecRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
@@ -2333,6 +3079,17 @@ pub(crate) async fn exec(
     };
     if let Err(code) = validate_exec(&body) {
         return error(StatusCode::BAD_REQUEST, code);
+    }
+    let tenant = tenant_scope(&session);
+    // The body's member is the AI assistant the shim will act as, which is Core's
+    // assistant identity and not the caller's login tenant. The proof that the
+    // caller may use it is the multi-user boundary's own ownership record, so a
+    // member can never freeze, or run under, another tenant's assistant.
+    if let Some(member) = body.member_id.as_deref()
+        && state.multiuser.enabled()
+        && !state.multiuser.agent_owned(&session.cloud_user_id, member)
+    {
+        return error(StatusCode::FORBIDDEN, "node_tenant_denied");
     }
     let frozen_bundle = if body.run_id.is_none() {
         if let Some(member_id) = body.member_id.as_ref() {
@@ -2381,7 +3138,8 @@ pub(crate) async fn exec(
     };
     match state
         .nodes
-        .dispatch(
+        .dispatch_for_tenant(
+            tenant,
             &body.runtime,
             &body.cwd,
             &body.args,
@@ -2544,13 +3302,13 @@ async fn mission_thread(
 
 pub(crate) async fn prepare_workspace(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     body: Result<Json<PrepareWorkspaceRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
         return workspace_error(StatusCode::BAD_REQUEST, "invalid_workspace");
     };
-    match prepare_workspace_record(&state, body.into()).await {
+    match prepare_workspace_record(&state, tenant_scope(&session), body.into()).await {
         Ok(workspace) => Json(workspace).into_response(),
         Err((status, code)) => workspace_error(status, code),
     }
@@ -2561,11 +3319,24 @@ pub(crate) async fn prepare_workspace(
 /// envelope with the identical workspace projection, so a browser sees exactly
 /// the fields `POST /api/v1/nodes/workspaces` returns.
 pub(crate) async fn prepare_remote_workspace(state: &WebState, params: Value) -> Response {
+    // The boundary admits this operation only for the Owner, which is why it
+    // carries no session and prepares as the Owner's own tenant.
+    prepare_remote_workspace_for_tenant(state, None, params).await
+}
+
+/// The same operation for one tenant. The Owner's call above is this function
+/// with `None`, so there is one prepare and one ownership rule for both.
+pub(crate) async fn prepare_remote_workspace_for_tenant(
+    state: &WebState,
+    tenant_id: Option<&str>,
+    params: Value,
+) -> Response {
     let prepared = async {
         let request = prepare_remote_params(params)?;
         let camp_id = mission_thread(state, &request.mission_id).await?;
         prepare_workspace_record(
             state,
+            tenant_id,
             PrepareWorkspace {
                 mission_id: request.mission_id,
                 camp_id,
@@ -2593,12 +3364,26 @@ pub(crate) async fn prepare_remote_workspace(state: &WebState, params: Value) ->
 
 async fn prepare_workspace_record(
     state: &WebState,
+    tenant_id: Option<&str>,
     request: PrepareWorkspace,
 ) -> Result<Value, (StatusCode, &'static str)> {
     let role = match state.nodes.store.active_node_role(&request.node_id) {
         Ok(role) => role,
         Err(_) => return Err((StatusCode::SERVICE_UNAVAILABLE, "node_store_unavailable")),
     };
+    // The node has to be this tenant's before its role decides anything, and a
+    // member never learns whether a node it does not own exists at all.
+    match state
+        .nodes
+        .assert_node_owned_by_tenant(tenant_id, &request.node_id)
+        .await
+    {
+        Ok(()) => {}
+        Err(code @ ("node_store_unavailable" | "node_tenant_unavailable")) => {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, code));
+        }
+        Err(_) => return Err((StatusCode::NOT_FOUND, "node_not_found")),
+    }
     let role = admit_workspace_prepare(&request, role.as_deref())?;
     // A row on another host is a different execution root. Only the same Mission
     // on the same node is already prepared, so a local row neither answers a
@@ -2740,7 +3525,7 @@ pub(crate) fn workspace_query_relative(role: &str, root: &str, raw: &str) -> Res
 
 pub(crate) async fn workspace_files(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     body: Result<Json<WorkspaceFilesQuery>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let Ok(Json(query)) = body else {
@@ -2766,6 +3551,18 @@ pub(crate) async fn workspace_files(
             return workspace_error(StatusCode::SERVICE_UNAVAILABLE, "node_store_unavailable");
         }
     };
+    // A row belongs to the tenant that prepared it on its own node, and the rule is
+    // the same one for every tenant: a member never reads a row on a node it did not
+    // pair, and the Owner never reads a row on a member's node. The Owner's own rows
+    // (including the local Host's) answer exactly as before.
+    if state
+        .nodes
+        .assert_node_owned_by_tenant(tenant_scope(&session), &record.execution_host_id)
+        .await
+        .is_err()
+    {
+        return workspace_error(StatusCode::NOT_FOUND, "workspace_not_found");
+    }
     let relative = match workspace_query_relative(&record.owner_role, &record.worktree_path, &query.relative) {
         Ok(relative) => relative,
         Err(code) => return workspace_error(StatusCode::BAD_REQUEST, code),
@@ -2923,7 +3720,7 @@ fn leak_code(code: &str) -> &'static str {
 
 pub(crate) async fn task_exec(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     body: Result<Json<TaskExecRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
@@ -2945,7 +3742,13 @@ pub(crate) async fn task_exec(
     }
     match state
         .nodes
-        .dispatch_task(&body.task_id, &body.runtime, &body.cwd, &body.args)
+        .dispatch_task_for_tenant(
+            tenant_scope(&session),
+            &body.task_id,
+            &body.runtime,
+            &body.cwd,
+            &body.args,
+        )
         .await
     {
         Ok((run_id, outcome)) => Json(json!({
@@ -3000,6 +3803,15 @@ fn validate_exec(body: &ExecRequest) -> Result<(), &'static str> {
         return Err("invalid_node_exec");
     }
     Ok(())
+}
+
+/// The tenant a session acts for: `None` is the Owner Host itself, `Some` is
+/// exactly one member's tenant. A handler that admits a node, a run or a pairing
+/// ticket passes this and never a scope a caller could have sent. Every other
+/// node-facing surface in this crate (the computer transport, a workspace file
+/// read) has to derive it the same way before it calls the hub's guards.
+pub(crate) fn tenant_scope(session: &Session) -> Option<&str> {
+    (!session.is_cloud_owner()).then_some(session.cloud_user_id.as_str())
 }
 
 fn valid_scope_id(value: &str, max: usize) -> bool {
@@ -3069,6 +3881,7 @@ fn rejection_proves_no_process(code: &str) -> bool {
 fn exec_error(code: &'static str) -> Response {
     let status = match code {
         "invalid_node_exec" => StatusCode::BAD_REQUEST,
+        "node_tenant_denied" => StatusCode::FORBIDDEN,
         code if code.starts_with("bundle_") => StatusCode::UNPROCESSABLE_ENTITY,
         "node_runtime_unavailable"
         | "node_run_still_active"
@@ -3361,10 +4174,31 @@ mod tests {
         assert!(receive_outbound(&mut urgent_rx, &mut regular_rx).await.is_none());
     }
 
+    /// One private directory for every test Hub's ownership side table. A Hub under
+    /// test has an in-memory store, so this is the only durable home it can have.
+    fn test_tenant_root() -> &'static std::path::Path {
+        static ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+        ROOT.get_or_init(|| {
+            let root = std::fs::canonicalize(std::env::temp_dir())
+                .unwrap()
+                .join("loom-node-tenants-tests");
+            loom_core::platform::prepare_private_directory(&root).unwrap();
+            root
+        })
+    }
+
     fn test_hub() -> Hub {
         let admin = crate::new_token().unwrap();
         let sessions = Arc::new(Sessions::new(&admin).unwrap());
-        Hub::new(sessions, NodeStore::open_ephemeral().unwrap())
+        let hub = Hub::new(sessions, NodeStore::open_ephemeral().unwrap());
+        // A hub whose side table has no home refuses to record an ownership that
+        // only lives in memory, which is the behaviour the member tests prove; a
+        // plain hub gets a real file so the Owner paths keep working as before.
+        hub.use_tenant_ledger_file(
+            test_tenant_root().join(format!("{}.json", uuid::Uuid::new_v4().simple())),
+        )
+        .unwrap();
+        hub
     }
 
     #[tokio::test]
@@ -3488,7 +4322,7 @@ mod tests {
         let hub = test_hub();
         let started = Instant::now();
         let pending = hub
-            .try_dispatch("codex-cli", "/work", &[], None, &RunScope::default(), None)
+            .try_dispatch(None, "codex-cli", "/work", &[], None, &RunScope::default(), None)
             .await
             .unwrap();
         assert!(pending.is_none());
@@ -3702,7 +4536,7 @@ mod tests {
         };
         let args = vec!["exec".to_string(), "fixture task".to_string()];
         assert!(matches!(
-            hub.try_dispatch("codex-cli", "/work", &args, None, &scope, Some(&node_id))
+            hub.try_dispatch(None, "codex-cli", "/work", &args, None, &scope, Some(&node_id))
                 .await,
             Err("bundle_version_unsupported")
         ));
@@ -3711,7 +4545,7 @@ mod tests {
         hub.set_run_bundle_versions(&node_id, generation, vec![RUN_BUNDLE_VERSION])
             .await;
         let (run_id, _result) = hub
-            .try_dispatch("codex-cli", "/work", &args, None, &scope, Some(&node_id))
+            .try_dispatch(None, "codex-cli", "/work", &args, None, &scope, Some(&node_id))
             .await
             .unwrap()
             .unwrap();
@@ -3743,13 +4577,14 @@ mod tests {
             .bundle
             .selection_revision = "changed".into();
         assert!(matches!(
-            hub.try_redispatch(&run_id, "codex-cli", "/work", &args, &scope)
+            hub.try_redispatch(None, &run_id, "codex-cli", "/work", &args, &scope)
                 .await,
             Err("bundle_member_mismatch")
         ));
         let changed_args = vec!["exec".to_string(), "changed task".to_string()];
         assert!(matches!(
             hub.try_redispatch(
+                None,
                 &run_id,
                 "codex-cli",
                 "/work",
@@ -3764,12 +4599,12 @@ mod tests {
             ..RunScope::default()
         };
         assert!(matches!(
-            hub.try_redispatch(&run_id, "codex-cli", "/work", &args, &changed_scope)
+            hub.try_redispatch(None, &run_id, "codex-cli", "/work", &args, &changed_scope)
                 .await,
             Err("bundle_scope_mismatch")
         ));
         let (_run, _result) = hub
-            .try_redispatch(&run_id, "codex-cli", "/work", &args, &RunScope::default())
+            .try_redispatch(None, &run_id, "codex-cli", "/work", &args, &RunScope::default())
             .await
             .unwrap();
         let retry = match frames.recv().await.unwrap() {
@@ -3809,7 +4644,7 @@ mod tests {
         let (node_id, mut frames) = attach_reports(&hub,
             vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
         let generation = hub.inner.lock().await.nodes[&node_id].generation;
-        let (run_id, rx) = hub.try_dispatch("codex-cli", "/work", &[],
+        let (run_id, rx) = hub.try_dispatch(None, "codex-cli", "/work", &[],
             None, &RunScope::default(), Some(&node_id)).await.unwrap().unwrap();
         frames.recv().await.unwrap();
         assert!(matches!(hub.await_legacy_dispatch(run_id.clone(), rx,
@@ -3836,7 +4671,7 @@ mod tests {
         // Only an exact, positive no-spawn receipt opens the explicit next try.
         hub.note_rejection(&node_id, generation, &run_id, 1,
             "legacy_no_process").await;
-        let (_id, _rx) = hub.try_redispatch(&run_id, "codex-cli", "/work", &[],
+        let (_id, _rx) = hub.try_redispatch(None, &run_id, "codex-cli", "/work", &[],
             &RunScope::default()).await.unwrap();
         frames.recv().await.unwrap();
         hub.note_rejection(&node_id, generation, &run_id, 1,
@@ -3861,7 +4696,7 @@ mod tests {
         let (node_id, mut frames) = attach_reports(&hub,
             vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
         let generation = hub.inner.lock().await.nodes[&node_id].generation;
-        let (run_id, mut rx) = hub.try_dispatch("codex-cli", "/work", &[], None,
+        let (run_id, mut rx) = hub.try_dispatch(None, "codex-cli", "/work", &[], None,
             &RunScope::default(), Some(&node_id)).await.unwrap().unwrap();
         frames.recv().await.unwrap();
         for code in ["legacy_start_conflict", "legacy_start_pending", "legacy_attempt_conflict"] {
@@ -3887,7 +4722,7 @@ mod tests {
         let (node_id, mut frames) = attach_reports(&hub,
             vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
         let generation = hub.inner.lock().await.nodes[&node_id].generation;
-        let (run_id, _rx) = hub.try_dispatch("codex-cli", "/work", &[], None,
+        let (run_id, _rx) = hub.try_dispatch(None, "codex-cli", "/work", &[], None,
             &RunScope::default(), Some(&node_id)).await.unwrap().unwrap();
         frames.recv().await.unwrap();
         for code in ["bundle_digest", "program_not_allowed", "legacy_prepare_failed"] {
@@ -3899,7 +4734,7 @@ mod tests {
             NextAttempt::StillRunning { attempt: 1 }));
         // Exercise Sender::send's actual closed-channel, unqueued-value path.
         drop(frames);
-        let failed = hub.try_dispatch("codex-cli", "/work", &[], None,
+        let failed = hub.try_dispatch(None, "codex-cli", "/work", &[], None,
             &RunScope::default(), Some(&node_id)).await;
         assert!(matches!(failed, Err("node_disconnected")));
         assert_eq!(hub.store.running_for_node(&node_id).unwrap().len(), 1);
@@ -3911,7 +4746,7 @@ mod tests {
         let (node_id, mut frames) = attach_reports(&hub,
             vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
         let generation = hub.inner.lock().await.nodes[&node_id].generation;
-        let (run_id, rx) = hub.try_dispatch("codex-cli", "/work", &[], None,
+        let (run_id, rx) = hub.try_dispatch(None, "codex-cli", "/work", &[], None,
             &RunScope::default(), Some(&node_id)).await.unwrap().unwrap();
         frames.recv().await.unwrap();
         hub.apply_exit(&node_id, generation, &run_id, 1, 0).await;
@@ -4398,16 +5233,21 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             let inner = hub.inner.lock().await;
             assert_eq!(inner.pairings.len(), 2, "one digest per issued code");
             for code in [first.as_str(), second.as_str()] {
-                let expiry = inner
+                let ticket = inner
                     .pairings
                     .get(&keyed_digest(PAIRING_KIND, code))
-                    .copied()
                     .expect("the keyed digest is the only stored form of a code");
-                assert!(expiry > Instant::now(), "issued code is still inside its TTL");
                 assert!(
-                    expiry <= Instant::now() + PAIRING_TTL,
+                    ticket.expires_at > Instant::now(),
+                    "issued code is still inside its TTL"
+                );
+                assert!(
+                    ticket.expires_at <= Instant::now() + PAIRING_TTL,
                     "no issued code outlives the 10 minute TTL"
                 );
+                // The Owner's own ticket cannot name a tenant, so the node it
+                // pairs stays the Owner's and every member is kept out of it.
+                assert_eq!(ticket.owner_tenant_id, None);
             }
         }
         // The caller holds the plaintext; the hub only holds digests, so both
@@ -4435,7 +5275,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             let mut inner = hub.inner.lock().await;
             inner.pairings.insert(
                 keyed_digest(PAIRING_KIND, &code),
-                Instant::now() - Duration::from_millis(1),
+                PairingTicket {
+                    expires_at: Instant::now() - Duration::from_millis(1),
+                    owner_tenant_id: None,
+                },
             );
         }
         hub.expire().await;
@@ -4770,5 +5613,769 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let (loopback, warn) = connect_target(v6, Some("  "));
         assert_eq!(loopback, "ws://[::1]:8767/api/v1/nodes/connect");
         assert!(warn);
+    }
+
+    /// A Hub over an in-memory node store and a *real* private ownership side
+    /// table, so a test can prove an ownership binding outlives the Hub that
+    /// wrote it. The directory is private and removed when the fixture drops.
+    struct TenantFixture {
+        root: std::path::PathBuf,
+        hub: Hub,
+        peer: IpAddr,
+    }
+
+    impl Drop for TenantFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    impl TenantFixture {
+        fn ledger_path(&self) -> std::path::PathBuf {
+            self.root.join(TENANT_LEDGER_FILE)
+        }
+
+        fn ledger_document(&self) -> Value {
+            let text =
+                std::fs::read_to_string(self.ledger_path()).expect("ownership side table");
+            serde_json::from_str(&text).expect("ownership side table is JSON")
+        }
+
+        /// One pairing code for `tenant_id`, redeemed by the node it pairs, then
+        /// registered with its hello: the whole path a real node walks.
+        async fn pair_and_attach(
+            &self,
+            tenant_id: Option<&str>,
+            clis: Vec<CliReport>,
+        ) -> (Issued, mpsc::Receiver<Outbound>) {
+            let (code, _) = self
+                .hub
+                .create_pairing_ticket_for_tenant(tenant_id)
+                .await
+                .expect("mint one ticket");
+            let issued = self.hub.redeem(&code, self.peer).await.expect("pair");
+            let (tx, rx) = mpsc::channel(8);
+            let (cancel_tx, _cancel_rx) = oneshot::channel();
+            self.hub
+                .attach(
+                    &issued.node_id,
+                    Outbox {
+                        tx,
+                        urgent: None,
+                        acks: Arc::new(StdMutex::new(HashMap::new())),
+                    },
+                    cancel_tx,
+                    "linux",
+                    "x86_64",
+                    clis,
+                )
+                .await
+                .expect("attach");
+            (issued, rx)
+        }
+    }
+
+    fn tenant_fixture() -> TenantFixture {
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "loom-node-tenants-{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let hub = Hub::new(
+            Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
+            NodeStore::open_ephemeral().unwrap(),
+        );
+        hub.use_tenant_ledger_file(root.join(TENANT_LEDGER_FILE))
+            .expect("install the ownership side table");
+        TenantFixture {
+            root,
+            hub,
+            peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        }
+    }
+
+    fn node_count(listed: &Value) -> usize {
+        listed["nodes"].as_array().expect("nodes array").len()
+    }
+
+    /// A node a member paired belongs to that member and to no one else: the Owner
+    /// reaches only its own nodes, in both directions.
+    #[tokio::test]
+    async fn a_member_paired_node_is_reachable_only_by_that_member() {
+        let fixture = tenant_fixture();
+        let (issued, mut frames) = fixture
+            .pair_and_attach(
+                Some("member_a"),
+                vec![cli_report("codex-cli", "/opt/codex", true)],
+            )
+            .await;
+        let node_id = issued.node_id.clone();
+
+        // The Owner's own view is the Owner's nodes: a node a member paired is
+        // not in it, and the Owner cannot name, read, revoke or execute on it.
+        let owner_list = fixture.hub.list_nodes_for_tenant(None).await.unwrap();
+        assert_eq!(node_count(&owner_list), 0);
+        assert_eq!(
+            fixture
+                .hub
+                .get_node_for_tenant(None, &node_id)
+                .await
+                .err(),
+            Some("node_not_found")
+        );
+        assert_eq!(
+            fixture.hub.assert_node_owned_by_tenant(None, &node_id).await,
+            Err("node_not_found")
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .revoke_node_for_tenant(None, &node_id)
+                .await
+                .err(),
+            Some("node_not_found")
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .try_dispatch(
+                    None,
+                    "codex-cli",
+                    "/work",
+                    &[],
+                    None,
+                    &RunScope::default(),
+                    Some(&node_id),
+                )
+                .await
+                .err(),
+            Some("node_not_found")
+        );
+        // ... and the Owner's unpinned pool never selects it either.
+        assert!(
+            fixture
+                .hub
+                .try_dispatch(
+                    None,
+                    "codex-cli",
+                    "/work",
+                    &[],
+                    None,
+                    &RunScope::default(),
+                    None,
+                )
+                .await
+                .unwrap()
+                .is_none(),
+            "the Owner's unpinned dispatch selected a member's node"
+        );
+        // A member sees exactly its own node.
+        let member_list = fixture
+            .hub
+            .list_nodes_for_tenant(Some("member_a"))
+            .await
+            .unwrap();
+        assert_eq!(node_count(&member_list), 1);
+        assert_eq!(member_list["nodes"][0]["nodeId"], node_id.as_str());
+        assert_eq!(member_list["nodes"][0]["ownerTenantId"], "member_a");
+        // Another member sees nothing and cannot name, read or reach it.
+        let other_list = fixture
+            .hub
+            .list_nodes_for_tenant(Some("member_b"))
+            .await
+            .unwrap();
+        assert_eq!(node_count(&other_list), 0);
+        assert_eq!(
+            fixture
+                .hub
+                .get_node_for_tenant(Some("member_b"), &node_id)
+                .await
+                .err(),
+            Some("node_not_found")
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .get_node_for_tenant(Some("member_a"), &node_id)
+                .await
+                .unwrap()["ownerTenantId"],
+            "member_a"
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .assert_node_owned_by_tenant(Some("member_b"), &node_id)
+                .await,
+            Err("node_not_found")
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .assert_node_owned_by_tenant(Some("member_a"), &node_id)
+                .await,
+            Ok(())
+        );
+
+        // Execution follows the same rule, pinned and unpinned.
+        let (run_id, _rx) = fixture
+            .hub
+            .try_dispatch(
+                Some("member_a"),
+                "codex-cli",
+                "/work",
+                &[],
+                None,
+                &RunScope::default(),
+                Some(&node_id),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            frames.try_recv().is_ok(),
+            "member A's Start reached its own node"
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .try_dispatch(
+                    Some("member_b"),
+                    "codex-cli",
+                    "/work",
+                    &[],
+                    None,
+                    &RunScope::default(),
+                    Some(&node_id),
+                )
+                .await
+                .err(),
+            Some("node_not_found")
+        );
+        assert!(
+            frames.try_recv().is_err(),
+            "the refused dispatch queued nothing on member A's node"
+        );
+        // The unpinned pool is the member's own nodes, so the second member
+        // never selects A's machine.
+        assert!(
+            fixture
+                .hub
+                .try_dispatch(
+                    Some("member_b"),
+                    "codex-cli",
+                    "/work",
+                    &[],
+                    None,
+                    &RunScope::default(),
+                    None,
+                )
+                .await
+                .unwrap()
+                .is_none(),
+            "member B's unpinned dispatch selected another tenant's node"
+        );
+        // The run belongs to A, and both bindings are on disk.
+        assert_eq!(
+            fixture.hub.run_owner_tenant(&run_id).unwrap().as_deref(),
+            Some("member_a")
+        );
+        // The run id says it can only be a member's, and its tenant is read from
+        // the node it ran on, so the side table holds no run entry to lose.
+        assert!(is_member_run_id(&run_id));
+        let document = fixture.ledger_document();
+        assert_eq!(document["nodes"][node_id.as_str()]["ownerTenantId"], "member_a");
+        assert!(document.get("runs").is_none());
+    }
+
+    /// A node the Owner paired stays the Owner's and no member reaches it. This is
+    /// also the rule for every node that predates ownership being recorded.
+    #[tokio::test]
+    async fn an_owner_paired_node_stays_the_owners_and_every_member_is_refused() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture
+            .pair_and_attach(None, vec![cli_report("codex-cli", "/opt/codex", true)])
+            .await;
+        let node_id = issued.node_id.clone();
+        let owner_list = fixture.hub.list_nodes_for_tenant(None).await.unwrap();
+        assert_eq!(
+            remote_node(&owner_list, &node_id)["ownerTenantId"],
+            Value::Null
+        );
+        for tenant in ["member_a", "member_b"] {
+            assert_eq!(
+                node_count(
+                    &fixture
+                        .hub
+                        .list_nodes_for_tenant(Some(tenant))
+                        .await
+                        .unwrap()
+                ),
+                0
+            );
+            assert_eq!(
+                fixture
+                    .hub
+                    .get_node_for_tenant(Some(tenant), &node_id)
+                    .await
+                    .err(),
+                Some("node_not_found")
+            );
+            assert_eq!(
+                fixture
+                    .hub
+                    .assert_node_owned_by_tenant(Some(tenant), &node_id)
+                    .await,
+                Err("node_not_found")
+            );
+            assert_eq!(
+                fixture
+                    .hub
+                    .revoke_node_for_tenant(Some(tenant), &node_id)
+                    .await
+                    .err(),
+                Some("node_not_found")
+            );
+            assert_eq!(
+                fixture
+                    .hub
+                    .try_dispatch(
+                        Some(tenant),
+                        "codex-cli",
+                        "/work",
+                        &[],
+                        None,
+                        &RunScope::default(),
+                        Some(&node_id),
+                    )
+                    .await
+                    .err(),
+                Some("node_not_found")
+            );
+        }
+        // Every refused revoke left the Owner's node paired and live.
+        assert_eq!(
+            fixture.hub.assert_node_owned_by_tenant(None, &node_id).await,
+            Ok(())
+        );
+        assert!(
+            fixture
+                .hub
+                .revoke_node_for_tenant(None, &node_id)
+                .await
+                .is_ok()
+        );
+        assert_eq!(
+            fixture.hub.assert_node_owned_by_tenant(None, &node_id).await,
+            Err("node_not_found")
+        );
+    }
+
+    /// Ownership is the node's, not the token's: a node token only ever proves its
+    /// own node, and a new Hub is not allowed to promote a member's node.
+    #[tokio::test]
+    async fn a_member_node_stays_the_members_across_a_new_hub() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+        assert!(
+            fixture
+                .hub
+                .authorize(&issued.node_id, &issued.token)
+                .await
+                .is_ok()
+        );
+        let reopened = Hub::new(
+            Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
+            fixture.hub.store.clone(),
+        );
+        reopened
+            .use_tenant_ledger_file(fixture.ledger_path())
+            .unwrap();
+        // A fresh Hub reads ownership from the private file, not from memory.
+        assert_eq!(
+            reopened
+                .node_owner_tenant(&issued.node_id)
+                .unwrap()
+                .as_deref(),
+            Some("member_a")
+        );
+        assert!(
+            reopened
+                .authorize(&issued.node_id, &issued.token)
+                .await
+                .is_ok(),
+            "the node token still authenticates its own node"
+        );
+        assert_eq!(
+            reopened
+                .assert_node_owned_by_tenant(Some("member_a"), &issued.node_id)
+                .await,
+            Ok(())
+        );
+        assert_eq!(
+            reopened
+                .assert_node_owned_by_tenant(Some("member_b"), &issued.node_id)
+                .await,
+            Err("node_not_found")
+        );
+        assert_eq!(
+            reopened
+                .assert_node_owned_by_tenant(None, &issued.node_id)
+                .await,
+            Err("node_not_found"),
+            "a new Hub promoted the member's node to the Owner"
+        );
+        assert_eq!(
+            reopened
+                .get_node_for_tenant(Some("member_b"), &issued.node_id)
+                .await
+                .err(),
+            Some("node_not_found")
+        );
+        let document = fixture.ledger_document();
+        assert_eq!(document["version"], json!(TENANT_LEDGER_VERSION));
+        assert_eq!(
+            document["nodes"][issued.node_id.as_str()]["ownerTenantId"],
+            "member_a"
+        );
+    }
+
+    /// A run belongs to the member that started it: its output, its retry and its
+    /// existence are one refusal for every other tenant.
+    #[tokio::test]
+    async fn a_member_run_output_and_retry_are_scoped_to_that_member() {
+        let fixture = tenant_fixture();
+        let (issued, mut frames) = fixture
+            .pair_and_attach(
+                Some("member_a"),
+                vec![cli_report("codex-cli", "/opt/codex", true)],
+            )
+            .await;
+        let node_id = issued.node_id;
+        let generation = fixture.hub.inner.lock().await.nodes[&node_id].generation;
+        let (run_id, rx) = fixture
+            .hub
+            .try_dispatch(
+                Some("member_a"),
+                "codex-cli",
+                "/work",
+                &[],
+                None,
+                &RunScope::default(),
+                Some(&node_id),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        frames.recv().await.expect("Start");
+        fixture
+            .hub
+            .apply_output(
+                &node_id,
+                generation,
+                &run_id,
+                OutputStream::Stdout,
+                1,
+                &STANDARD.encode(b"member a output"),
+            )
+            .await;
+        fixture
+            .hub
+            .apply_exit(&node_id, generation, &run_id, 2, 0)
+            .await;
+        assert_eq!(rx.await.unwrap().unwrap().stdout, b"member a output");
+
+        let own = fixture
+            .hub
+            .output_from_for_tenant(Some("member_a"), &run_id, 0)
+            .unwrap();
+        assert_eq!(own["runId"], run_id.as_str());
+        assert_eq!(
+            fixture
+                .hub
+                .output_from_for_tenant(Some("member_b"), &run_id, 0)
+                .err(),
+            Some("node_run_not_found")
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .assert_run_owned_by_tenant(Some("member_b"), &run_id)
+                .err(),
+            Some("node_run_not_found")
+        );
+        // The reverse direction too: the Owner does not read a member's output.
+        assert_eq!(
+            fixture
+                .hub
+                .output_from_for_tenant(None, &run_id, 0)
+                .err(),
+            Some("node_run_not_found")
+        );
+        // The other member cannot retry it, and a guessed id answers the same.
+        assert_eq!(
+            fixture
+                .hub
+                .try_dispatch(
+                    Some("member_b"),
+                    "codex-cli",
+                    "/work",
+                    &[],
+                    Some(&run_id),
+                    &RunScope::default(),
+                    None,
+                )
+                .await
+                .err(),
+            Some("node_run_not_found")
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .try_dispatch(
+                    Some("member_b"),
+                    "codex-cli",
+                    "/work",
+                    &[],
+                    Some("run_never_dispatched"),
+                    &RunScope::default(),
+                    None,
+                )
+                .await
+                .err(),
+            Some("node_run_not_found")
+        );
+        // A new Hub reads the run's owner from the same side table.
+        let reopened = Hub::new(
+            Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
+            fixture.hub.store.clone(),
+        );
+        reopened
+            .use_tenant_ledger_file(fixture.ledger_path())
+            .unwrap();
+        assert!(
+            reopened
+                .output_from_for_tenant(Some("member_a"), &run_id, 0)
+                .is_ok()
+        );
+        assert_eq!(
+            reopened
+                .output_from_for_tenant(Some("member_b"), &run_id, 0)
+                .err(),
+            Some("node_run_not_found")
+        );
+    }
+
+    /// A side table this Host cannot read refuses every member, and it is never
+    /// rewritten into "these were all Owner nodes".
+    #[tokio::test]
+    async fn an_unreadable_ownership_side_table_refuses_members_and_is_never_rewritten() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+        let path = fixture.ledger_path();
+        std::fs::write(&path, b"{not json").unwrap();
+        let reopened = Hub::new(
+            Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
+            fixture.hub.store.clone(),
+        );
+        reopened.use_tenant_ledger_file(path.clone()).unwrap();
+        assert_eq!(
+            reopened
+                .list_nodes_for_tenant(Some("member_a"))
+                .await
+                .err(),
+            Some("node_tenant_unavailable")
+        );
+        assert_eq!(
+            reopened
+                .assert_node_owned_by_tenant(Some("member_a"), &issued.node_id)
+                .await,
+            Err("node_tenant_unavailable")
+        );
+        assert_eq!(
+            reopened
+                .get_node_for_tenant(Some("member_a"), &issued.node_id)
+                .await
+                .err(),
+            Some("node_tenant_unavailable")
+        );
+        // The Owner is refused it too: a damaged table cannot make it the Owner's.
+        assert_eq!(
+            reopened
+                .assert_node_owned_by_tenant(None, &issued.node_id)
+                .await,
+            Err("node_tenant_unavailable")
+        );
+        // A member cannot pair a node into a table that cannot hold the binding.
+        let (code, _) = reopened
+            .create_pairing_ticket_for_tenant(Some("member_b"))
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened.redeem(&code, fixture.peer).await.err(),
+            Some("node_tenant_unavailable")
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"{not json",
+            "a damaged side table was overwritten"
+        );
+        // The Owner still sees the Host it owns; only members are closed.
+        assert!(reopened.list_nodes_for_tenant(None).await.is_ok());
+    }
+
+    /// The downgrade this file exists to prevent: a member-paired node whose
+    /// binding is gone belongs to nobody, so it is refused to every tenant rather
+    /// than handed to the Owner, and it is never listed as the Owner's.
+    #[tokio::test]
+    async fn a_member_node_with_a_lost_binding_never_becomes_the_owners() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+        // The node keeps its id and its token; only the ownership record is gone.
+        std::fs::remove_file(fixture.ledger_path()).unwrap();
+        let reopened = Hub::new(
+            Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
+            fixture.hub.store.clone(),
+        );
+        reopened
+            .use_tenant_ledger_file(fixture.ledger_path())
+            .unwrap();
+        assert!(
+            reopened
+                .authorize(&issued.node_id, &issued.token)
+                .await
+                .is_ok(),
+            "the token still proves the node it was issued for"
+        );
+        assert_eq!(
+            reopened
+                .assert_node_owned_by_tenant(None, &issued.node_id)
+                .await,
+            Err("node_not_found"),
+            "a lost binding made the Owner the member's node"
+        );
+        assert_eq!(
+            reopened
+                .assert_node_owned_by_tenant(Some("member_a"), &issued.node_id)
+                .await,
+            Err("node_not_found")
+        );
+        assert_eq!(
+            reopened
+                .get_node_for_tenant(None, &issued.node_id)
+                .await
+                .err(),
+            Some("node_not_found")
+        );
+        assert_eq!(
+            reopened
+                .revoke_node_for_tenant(None, &issued.node_id)
+                .await
+                .err(),
+            Some("node_not_found")
+        );
+        let owner_list = reopened.list_nodes_for_tenant(None).await.unwrap();
+        assert_eq!(node_count(&owner_list), 0);
+        assert!(
+            reopened.store.node_role(&issued.node_id).unwrap().is_some(),
+            "the node row itself is untouched; only ownership is unknown"
+        );
+    }
+
+    /// A ticket is minted for exactly one tenant and can only be spent by it. A
+    /// refusal is a refusal, not a consumption: the code stays redeemable, so a
+    /// wrong tenant can neither pair the machine nor destroy the ticket.
+    #[tokio::test]
+    async fn a_ticket_can_only_be_spent_by_the_tenant_that_minted_it() {
+        let fixture = tenant_fixture();
+        let (code, _) = fixture
+            .hub
+            .create_pairing_ticket_for_tenant(Some("member_a"))
+            .await
+            .unwrap();
+        for tenant in [Some("member_b"), None] {
+            assert_eq!(
+                fixture
+                    .hub
+                    .redeem_pairing_ticket_for_tenant(tenant, &code, fixture.peer)
+                    .await
+                    .err(),
+                Some("pairing_tenant_denied")
+            );
+        }
+        let issued = fixture
+            .hub
+            .redeem_pairing_ticket_for_tenant(Some("member_a"), &code, fixture.peer)
+            .await
+            .expect("its own tenant can still spend it");
+        assert!(is_member_node_id(&issued.node_id));
+        assert_eq!(
+            fixture.ledger_document()["nodes"][issued.node_id.as_str()]["ownerTenantId"],
+            "member_a"
+        );
+        // The mirror image: a member cannot spend the Owner's ticket either.
+        let (owner_code, _) = fixture.hub.issue_pairing().await;
+        assert_eq!(
+            fixture
+                .hub
+                .redeem_pairing_ticket_for_tenant(Some("member_a"), &owner_code, fixture.peer)
+                .await
+                .err(),
+            Some("pairing_tenant_denied")
+        );
+        let owner_node = fixture
+            .hub
+            .redeem_pairing_ticket_for_tenant(None, &owner_code, fixture.peer)
+            .await
+            .unwrap();
+        assert!(!is_member_node_id(&owner_node.node_id));
+    }
+
+    /// The tenant spelling itself: the Owner is only ever `None`, and no string a
+    /// caller can write becomes the Owner.
+    #[tokio::test]
+    async fn a_tenant_cannot_spell_itself_as_the_owner() {
+        assert_eq!(member_tenant("member_a").as_deref(), Ok("member_a"));
+        let mut invalid = vec![
+            String::new(),
+            " owner".to_owned(),
+            "owner ".to_owned(),
+            "owner".to_owned(),
+            "Owner".to_owned(),
+            "OWNER".to_owned(),
+            "member\0a".to_owned(),
+        ];
+        invalid.push("m".repeat(81));
+        for tenant in &invalid {
+            assert_eq!(
+                member_tenant(tenant),
+                Err("invalid_node_tenant"),
+                "{tenant:?} was accepted as a member tenant"
+            );
+        }
+        // Equality, in both directions: the Owner reaches only Owner data.
+        assert!(tenant_reaches(None, None));
+        assert!(tenant_reaches(Some("member_a"), Some("member_a")));
+        assert!(!tenant_reaches(None, Some("member_a")));
+        assert!(!tenant_reaches(Some("member_a"), None));
+        assert!(!tenant_reaches(Some("member_b"), Some("member_a")));
+        assert!(!tenant_reaches(Some("member_b"), None));
+        // The id shapes are disjoint, so a lost binding is never the Owner's.
+        assert!(!is_member_node_id("node_0123456789abcdef0123456789abcdef"));
+        assert!(is_member_node_id("node_t0123456789abcdef0123456789abcdef"));
+        assert!(!is_member_run_id("run_0123456789abcdef0123456789abcdef"));
+        assert!(is_member_run_id("run_t0123456789abcdef0123456789abcdef"));
+        let hub = test_hub();
+        assert_eq!(
+            hub.create_pairing_ticket_for_tenant(Some("owner"))
+                .await
+                .err(),
+            Some("invalid_node_tenant")
+        );
+        // The Owner's own zero-argument ticket path is untouched.
+        let (code, ttl) = hub.issue_pairing().await;
+        assert_eq!(code.len(), 8);
+        assert_eq!(ttl, pairing_ttl().as_secs());
     }
 }

@@ -52,7 +52,7 @@
 use crate::auth::{Session, Sessions};
 use crate::computer::{
     self, Computer, ControlBody, EventBody, EventKind, FrameBody, InputBody, ReleaseBody, StopBody,
-    ViewBody, WireButton, WireKey,
+    ViewBody, WireButton, WireKey, tenant_local_allowed, tenant_of,
 };
 use crate::{WebState, error};
 use axum::{
@@ -172,6 +172,8 @@ fn http_status(code: &'static str) -> StatusCode {
         | "computer_agent_scope_denied"
         | "computer_agent_origin_denied"
         | "computer_agent_runtime_unsupported"
+        | "computer_agent_tenant_local_denied"
+        | "computer_agent_tenant_mismatch"
         | "computer_agent_target_unsupported" => StatusCode::FORBIDDEN,
         "computer_agent_grant_unknown_for_owner"
         | "computer_agent_assistant_unknown"
@@ -201,6 +203,30 @@ fn http_status(code: &'static str) -> StatusCode {
 
 fn reject(code: &'static str) -> Response {
     error(http_status(code), code)
+}
+
+/// The legacy Owner entries of this bridge. A Member holds a real session but is never the
+/// Owner, so every old entry refuses it before reading a grant, a card or a node.
+fn owner_only(session: &Session) -> Result<(), &'static str> {
+    if session.is_cloud_owner() {
+        Ok(())
+    } else {
+        Err("computer_agent_owner_session_required")
+    }
+}
+
+/// The explicit tenant a tenant entry was called with must be exactly the one its verified
+/// session holds.
+///
+/// The tenant entries take an `Option<&str>` so a route can name the tenant it serves, but
+/// that value is never trusted on its own: an in-process caller cannot mint a grant, or
+/// resolve a device, for a tenant its session does not hold.
+fn tenant_checked(session: &Session, tenant_id: Option<&str>) -> Result<(), &'static str> {
+    if tenant_of(session) == tenant_id {
+        Ok(())
+    } else {
+        Err("computer_agent_tenant_mismatch")
+    }
 }
 
 fn rpc_error(request_id: &str, code: &'static str) -> Response {
@@ -692,6 +718,15 @@ impl ApprovalStatus {
 
 struct Approval {
     id: String,
+    /// The tenant that owns this card. `None` is the Host Owner's own tenant and
+    /// `Some(id)` is exactly one member tenant. It is recorded from the authenticated
+    /// session that minted the grant — never from a request body — and every list and every
+    /// decision compares it exactly, so one tenant can neither see nor answer another's
+    /// card.
+    owner_tenant_id: Option<String>,
+    /// The paired node the reviewed grant targets, inherited from the grant. `None` is the
+    /// local screen. A decision can never move the grant onto another device.
+    node_id: Option<String>,
     digest: String,
     assistant_id: String,
     grant_id: String,
@@ -709,6 +744,12 @@ struct Approval {
 fn approval_json(item: &Approval) -> Value {
     json!({
         "approvalId": item.id,
+        // Additive: the tenant that owns this card (`null` for the Host Owner's own) and
+        // the paired node the reviewed grant targets (`null` for the local screen). Both
+        // are recorded at queue time, so a card can never be shown for one tenant or one
+        // device and answered for another.
+        "ownerTenantId": item.owner_tenant_id,
+        "nodeId": item.node_id,
         "assistantId": item.assistant_id,
         "grantId": item.grant_id,
         "runId": Value::Null,
@@ -805,6 +846,11 @@ pub(crate) struct Grant {
     /// The paired node that owns [`Grant::target`], or `None` for the local screen. Recorded
     /// so a revocation, the sweep and the report name the same device the user reviewed.
     node_id: Option<String>,
+    /// The tenant that consented: `None` for the Host Owner and `Some(id)` for exactly one
+    /// member tenant. Taken from the authenticated session at creation and re-proved against
+    /// the node registry on every call; no request body can supply, replace or widen it. A
+    /// `Some(_)` tenant never drives this Host's own desktop.
+    owner_tenant_id: Option<String>,
     /// The identity this grant was minted for. Every tool call is re-authorized against
     /// it, and nothing in a request body can supply or widen it.
     authority: Authority,
@@ -929,6 +975,13 @@ impl Drop for Grant {
 fn admit(grant: &Grant, browser: &Sessions) -> Result<(), &'static str> {
     if grant.revoked.load(Ordering::Acquire) {
         return Err("computer_agent_grant_revoked");
+    }
+    // A tenant that is not the Host Owner never drives this machine's own screen. Creation
+    // already refuses that shape; this is the same refusal at the physical boundary, so a
+    // forged, migrated or otherwise unexpected grant can never use the local device.
+    if grant.node_id.is_none() {
+        tenant_local_allowed(grant.owner_tenant_id.as_deref())
+            .map_err(|_| "computer_agent_tenant_local_denied")?;
     }
     admit_pending(grant, browser)
 }
@@ -1575,9 +1628,12 @@ impl AgentGrants {
             .approvals
             .lock()
             .map_err(|_| Failure::code("computer_agent_endpoint_busy"))?;
+        // The cap is per tenant: one tenant's queue can never fill up and refuse another
+        // tenant's review.
         let pending = approvals
             .iter()
             .filter(|item| item.status == ApprovalStatus::Pending)
+            .filter(|item| item.owner_tenant_id.as_deref() == grant.owner_tenant_id.as_deref())
             .count();
         if pending >= MAX_APPROVALS {
             return Err(Failure::code("computer_agent_request_capacity"));
@@ -1586,6 +1642,10 @@ impl AgentGrants {
         let digest = approval_digest(&id, tool, event, step, rect.as_ref());
         approvals.push(Approval {
             id: id.clone(),
+            // Both are inherited from the reviewed grant, never from a tool call or a
+            // request body: the tenant that queued the card and the one device it covers.
+            owner_tenant_id: grant.owner_tenant_id.clone(),
+            node_id: grant.node_id.clone(),
             digest,
             assistant_id: grant.authority.bot_id.clone(),
             grant_id: grant.id.clone(),
@@ -1654,8 +1714,27 @@ impl AgentGrants {
         }
     }
 
+    /// The legacy Owner decision entry: exactly the Host Owner's own cards.
     fn decide_approval(
         &self,
+        approval_id: &str,
+        digest: &str,
+        approve: bool,
+        run_scope: bool,
+    ) -> Result<Value, &'static str> {
+        self.resolve_approval_for_tenant(None, approval_id, digest, approve, run_scope)
+    }
+
+    /// Answer one pending card inside exactly one tenant.
+    ///
+    /// `tenant_id` must come from the authenticated session (`None` = the Host Owner's own
+    /// tenant); a body field can never choose it. The tenant is compared before the status,
+    /// the deadline and the digest, so another tenant that guesses an id learns exactly what
+    /// an unknown id tells it: nothing. A card is consumed by its first decision, so a
+    /// repeated decision is refused whether it comes from the same tenant or another one.
+    pub(crate) fn resolve_approval_for_tenant(
+        &self,
+        tenant_id: Option<&str>,
         approval_id: &str,
         digest: &str,
         approve: bool,
@@ -1668,6 +1747,11 @@ impl AgentGrants {
         let Some(pos) = approvals.iter().position(|item| item.id == approval_id) else {
             return Err("computer_agent_approval_unknown");
         };
+        // Tenant membership is decided first, and an outsider sees the same code an unknown
+        // id produces: guessing an id is never enough to learn that a card exists.
+        if approvals[pos].owner_tenant_id.as_deref() != tenant_id {
+            return Err("computer_agent_approval_unknown");
+        }
         let item = &mut approvals[pos];
         if item.status != ApprovalStatus::Pending {
             return Err("computer_agent_approval_decided");
@@ -1697,12 +1781,33 @@ impl AgentGrants {
         Ok(out)
     }
 
+    /// Pending cards of exactly one tenant, for the tenant-scoped review queue.
+    ///
+    /// `tenant_id` must come from the authenticated session, never from a request body. A
+    /// card minted for another tenant is absent, not redacted.
+    pub(crate) fn list_pending_approvals_for_tenant(&self, tenant_id: Option<&str>) -> Vec<Value> {
+        self.approvals
+            .lock()
+            .map(|approvals| {
+                approvals
+                    .iter()
+                    .filter(|item| item.status == ApprovalStatus::Pending)
+                    .filter(|item| item.owner_tenant_id.as_deref() == tenant_id)
+                    .map(approval_json)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The legacy Owner list: only the Host Owner's own cards, whatever status they are in,
+    /// so an old entry can never show a Member's review.
     fn list_approvals(&self, assistant_id: Option<&str>) -> Vec<Value> {
         self.approvals
             .lock()
             .map(|approvals| {
                 approvals
                     .iter()
+                    .filter(|item| item.owner_tenant_id.is_none())
                     .filter(|item| assistant_id.is_none_or(|id| item.assistant_id == id))
                     .map(approval_json)
                     .collect()
@@ -2045,7 +2150,7 @@ fn fence(computer: &Computer, grant: &Grant) -> bool {
     fenced
 }
 
-/// Resolve the device a grant is being minted for.
+/// Resolve the device a grant is being minted for, inside exactly one tenant.
 ///
 /// The page names either the local screen or one paired node. A node is resolved through
 /// the authenticated node registry (`Hub`), so a caller can never name a URL, a host or a
@@ -2053,13 +2158,23 @@ fn fence(computer: &Computer, grant: &Grant) -> bool {
 /// id the browser reviewed must be the device's own id: it is echoed back through
 /// [`public_grant`] and every later tool call is fenced against the same computer, so a
 /// consent answered for one screen can never drive another.
+///
+/// `tenant_id` comes from the authenticated session. The Host's own desktop is the Owner
+/// tenant's alone, and a paired node must be owned by exactly that tenant; a node outside
+/// it is reported like a node that does not exist.
 async fn resolve_target(
     state: &WebState,
     session: &Arc<Session>,
+    tenant_id: Option<&str>,
     node_id: Option<&str>,
     device_id: &str,
 ) -> Result<(Arc<Computer>, String, Option<String>), &'static str> {
+    // A caller can never resolve a device for a tenant its own session does not hold.
+    tenant_checked(session, tenant_id)?;
     let Some(node_id) = node_id.filter(|id| !id.is_empty()) else {
+        // A Member tenant never reaches this Host's own screen: its computer use is its own
+        // paired node and nothing else.
+        tenant_local_allowed(tenant_id).map_err(|_| "computer_agent_tenant_local_denied")?;
         let status = state
             .computer
             .status(&state.sessions, session)
@@ -2074,6 +2189,16 @@ async fn resolve_target(
         return Ok((state.computer.clone(), local.to_owned(), None));
     };
     let node_id = node_key(node_id)?;
+    // The node registry is the ownership authority and compares the owner exactly: the
+    // Owner tenant owns only its own nodes, a member tenant only the nodes it paired, and a
+    // node another tenant owns answers like an id this Host never paired. Every failure is
+    // folded into the same refusal as an unknown or offline device, so a caller can never
+    // tell "another tenant's node" from "no such node".
+    state
+        .nodes
+        .assert_node_owned_by_tenant(tenant_id, node_id)
+        .await
+        .map_err(|_| "computer_agent_device_unavailable")?;
     let target = state
         .node_computers
         .for_node(&state.nodes, node_id)
@@ -2122,8 +2247,20 @@ fn node_key(node_id: &str) -> Result<&str, &'static str> {
 /// stored instance, whose fence reports the loss instead of admitting anything.
 async fn current_target(state: &WebState, grant: &Grant) -> Result<Arc<Computer>, &'static str> {
     let Some(node_id) = grant.node_id.as_deref() else {
+        // The Host's own desktop belongs to the Owner tenant. Creation already refuses the
+        // other shape; this keeps the boundary on every call.
+        tenant_local_allowed(grant.owner_tenant_id.as_deref())
+            .map_err(|_| "computer_agent_tenant_local_denied")?;
         return Ok(grant.target.clone());
     };
+    // Re-proved on every call against the same strict ownership comparison: a node that was
+    // re-paired to another tenant, revoked or removed stops serving this grant instead of
+    // being driven by it.
+    state
+        .nodes
+        .assert_node_owned_by_tenant(grant.owner_tenant_id.as_deref(), node_id)
+        .await
+        .map_err(|_| "computer_agent_device_unavailable")?;
     let Ok(current) = state.node_computers.for_node(&state.nodes, node_id).await else {
         return Ok(grant.target.clone());
     };
@@ -2173,10 +2310,58 @@ fn scope_holds(grant: &Grant, node_id: &str, device_id: &str) -> Result<(), &'st
 
 // ------------------------------------------------------------------ handlers
 
+/// Mint one computer grant.
+///
+/// Legacy Owner entry: the Host Owner tenant only. A Member is refused here rather than
+/// silently served the Owner's tenant; its own grants come from [`grant_for_tenant`].
 pub(crate) async fn grant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<GrantBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    grant_for_tenant(state, session, body, None).await
+}
+
+/// Tenant entry for [`grant`]: the tenant is an explicit `Option<&str>` (`None` = the Host
+/// Owner's own tenant; `Some(id)` = exactly one member tenant).
+///
+/// The value is not trusted on its own: it must equal [`tenant_of`] of the same verified
+/// session, so an in-process caller can never mint a grant for a tenant its session does
+/// not hold. `GrantBody` has no tenant field and denies unknown fields, so a request body
+/// can never supply or widen it either.
+pub(crate) async fn grant_for_tenant(
+    state: WebState,
+    session: Arc<Session>,
+    body: Result<Json<GrantBody>, axum::extract::rejection::JsonRejection>,
+    tenant_id: Option<&str>,
+) -> Response {
+    if let Err(code) = tenant_checked(&session, tenant_id) {
+        return reject(code);
+    }
+    grant_in(state, session, body, tenant_id.map(str::to_owned)).await
+}
+
+/// Route-compatible sibling of [`grant_for_tenant`]: the same tenant, derived from the
+/// verified session for an axum handler. This is the function to wire for a route that must
+/// serve both the Owner and Members.
+#[allow(dead_code)]
+pub(crate) async fn grant_for_session(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    body: Result<Json<GrantBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
+    grant_for_tenant(state, session, body, tenant.as_deref()).await
+}
+
+async fn grant_in(
+    state: WebState,
+    session: Arc<Session>,
+    body: Result<Json<GrantBody>, axum::extract::rejection::JsonRejection>,
+    tenant_id: Option<String>,
 ) -> Response {
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
@@ -2195,16 +2380,32 @@ pub(crate) async fn grant(
     if !state.sessions.is_live(&session) {
         return reject("session_required");
     }
+    // A member tenant may only grant an assistant the Host's own ownership record assigns to
+    // that tenant. This is read here — not from the body — and answered exactly like an
+    // unknown assistant, so one tenant can never mint a grant for another tenant's assistant
+    // (in particular the Owner's) through the shared Core configuration.
+    if let Some(tenant) = tenant_id.as_deref()
+        && !state.multiuser.agent_owned(tenant, &body.assistant_id)
+    {
+        return reject("computer_agent_assistant_unknown");
+    }
     agents.retire_due(wall_clock()).await;
     // The reviewed device, resolved before anything is minted: the local screen, or the
     // desktop of the one paired node the page named. A node that is unknown, offline or
     // without a desktop has no device and is refused rather than falling back to the local
     // screen, so the consent review can never be answered by a different machine.
-    let (target, device_id, node_id) =
-        match resolve_target(&state, &session, body.node_id.as_deref(), &body.device_id).await {
-            Ok(resolved) => resolved,
-            Err(code) => return reject(code),
-        };
+    let (target, device_id, node_id) = match resolve_target(
+        &state,
+        &session,
+        tenant_id.as_deref(),
+        body.node_id.as_deref(),
+        &body.device_id,
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(code) => return reject(code),
+    };
     let transport_origin = match state.network.public_origin() {
         Some(origin) => origin.to_owned(),
         None => match state.network.addresses() {
@@ -2349,6 +2550,7 @@ pub(crate) async fn grant(
         owner_sessions: state.sessions.clone(),
         target: target.clone(),
         node_id: node_id.clone(),
+        owner_tenant_id: tenant_id.clone(),
         authority,
         created_server_id: Mutex::new(String::new()),
         transport_origin,
@@ -2397,6 +2599,7 @@ pub(crate) async fn grant(
                 owner_sessions: pending.owner_sessions.clone(),
                 target: pending.target.clone(),
                 node_id: pending.node_id.clone(),
+                owner_tenant_id: pending.owner_tenant_id.clone(),
                 authority: pending.authority.clone(),
                 created_server_id: Mutex::new(server_id),
                 transport_origin: pending.transport_origin.clone(),
@@ -2532,9 +2735,14 @@ pub(crate) async fn revoke(
 
 pub(crate) async fn set_control_mode(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     body: Result<Json<ModeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    // Approval policy is per assistant and global to this Host: a Member must never answer
+    // for the Owner's assistants, so the legacy entry serves the Owner tenant alone.
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
     };
@@ -2560,9 +2768,12 @@ pub(crate) async fn set_control_mode(
 
 pub(crate) async fn control_mode_status(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     body: Result<Json<ModeStatusBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
     };
@@ -2573,11 +2784,18 @@ pub(crate) async fn control_mode_status(
     Json(json!({"assistantId": body.assistant_id, "mode": mode.label()})).into_response()
 }
 
+/// The pending review queue.
+///
+/// Legacy Owner entry: only the Host Owner's own cards. A Member is refused here and uses
+/// [`approvals_list_for_tenant`], so no old entry can ever show another tenant's review.
 pub(crate) async fn approvals_list(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
     body: Result<Json<ApprovalListBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
     };
@@ -2585,9 +2803,78 @@ pub(crate) async fn approvals_list(
     Json(json!({"items": items})).into_response()
 }
 
+/// Tenant-scoped [`approvals_list`].
+///
+/// The tenant comes from the verified session alone: [`ApprovalListBody`] has no tenant
+/// field and denies unknown fields, so a body can never widen or switch the queue. This is
+/// the review queue of one tenant, so only pending cards are reported; the legacy Owner
+/// entry above keeps reporting every status exactly as before.
+///
+/// The route owner wires this next to the legacy entry; keeping both published is what
+/// makes that a one-line change instead of a re-implementation.
+#[allow(dead_code)]
+pub(crate) async fn approvals_list_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    body: Result<Json<ApprovalListBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return reject("computer_agent_invalid_request");
+    };
+    let items = pending_approvals_json(
+        &state.agents,
+        tenant_of(&session),
+        body.assistant_id.as_deref(),
+    );
+    Json(json!({"items": items})).into_response()
+}
+
+/// The tenant's pending cards, optionally narrowed to one assistant (a display filter, not
+/// an authorization one: the tenant scope was already applied).
+fn pending_approvals_json(
+    agents: &AgentGrants,
+    tenant_id: Option<&str>,
+    assistant_id: Option<&str>,
+) -> Vec<Value> {
+    agents
+        .list_pending_approvals_for_tenant(tenant_id)
+        .into_iter()
+        .filter(|item| assistant_id.is_none_or(|id| item["assistantId"].as_str() == Some(id)))
+        .collect()
+}
+
+/// Answer one pending card.
+///
+/// Legacy Owner entry: the Host Owner's own cards only. A Member is refused here and uses
+/// [`approvals_decide_for_tenant`].
 pub(crate) async fn approvals_decide(
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
+    body: Result<Json<ApprovalDecisionBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
+    approvals_decide_for_tenant(State(state), Extension(session), body).await
+}
+
+/// Tenant-scoped [`approvals_decide`].
+///
+/// The tenant comes from the verified session alone, and is compared before the card's
+/// status, deadline and digest, so another tenant's id is answered exactly like an unknown
+/// one. A card is consumed by its first decision; a replay is refused.
+pub(crate) async fn approvals_decide_for_tenant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    body: Result<Json<ApprovalDecisionBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
+    approvals_decide_in(&state, tenant.as_deref(), body)
+}
+
+fn approvals_decide_in(
+    state: &WebState,
+    tenant_id: Option<&str>,
     body: Result<Json<ApprovalDecisionBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
@@ -2606,10 +2893,13 @@ pub(crate) async fn approvals_decide(
     let Some(digest) = body.digest.as_deref() else {
         return reject("computer_agent_invalid_request");
     };
-    match state
-        .agents
-        .decide_approval(&body.approval_id, digest, approve, run_scope)
-    {
+    match state.agents.resolve_approval_for_tenant(
+        tenant_id,
+        &body.approval_id,
+        digest,
+        approve,
+        run_scope,
+    ) {
         Ok(item) => Json(item).into_response(),
         Err(code) => reject(code),
     }
@@ -3399,6 +3689,19 @@ mod tests {
         expires_at: u64,
         revoked: bool,
     ) -> Arc<Grant> {
+        grant_bound_to(browser, owner, None, None, expires_at, revoked)
+    }
+
+    /// The same fixture, bound to one tenant and (optionally) one paired node. `None` is the
+    /// Host Owner tenant and the local screen, exactly as production records them.
+    fn grant_bound_to(
+        browser: &Arc<Sessions>,
+        owner: &Arc<Session>,
+        tenant: Option<&str>,
+        node: Option<&str>,
+        expires_at: u64,
+        revoked: bool,
+    ) -> Arc<Grant> {
         let administrator = crate::new_token().unwrap();
         let registry = Arc::new(Sessions::new(&administrator).unwrap());
         // `LoginFailure` deliberately has no `Debug`, so these cannot be `unwrap`ped.
@@ -3413,7 +3716,8 @@ mod tests {
             owner: owner.clone(),
             owner_sessions: browser.clone(),
             target: Arc::new(Computer::from_env()),
-            node_id: None,
+            node_id: node.map(str::to_owned),
+            owner_tenant_id: tenant.map(str::to_owned),
             authority: fixture_authority(owner, Scope::Control),
             created_server_id: Mutex::new("server-abc12345".to_owned()),
             transport_origin: "http://127.0.0.1:8443".to_owned(),
@@ -3607,6 +3911,286 @@ mod tests {
                 .is_ok()
         );
         assert!(agents.list_approvals(Some("assistant-1")).is_empty());
+    }
+
+    /// Owner, A and B each get their own card, and each queue only ever shows its own. A
+    /// tenant that guesses another tenant's approval id is answered exactly like an unknown
+    /// id, and the card stays pending for the tenant that owns it.
+    #[test]
+    fn approvals_are_isolated_per_tenant_and_cross_tenant_guesses_are_unknown() {
+        let (browser, owner, _) = browser();
+        let agents = AgentGrants::for_test(FakeMcp::new());
+        let expires = wall_clock() + 300_000;
+        let owner_grant = grant_for(&browser, &owner, expires, false);
+        let a_grant = grant_bound_to(
+            &browser,
+            &owner,
+            Some("tenant-a"),
+            Some("node-a"),
+            expires,
+            false,
+        );
+        let b_grant = grant_bound_to(
+            &browser,
+            &owner,
+            Some("tenant-b"),
+            Some("node-b"),
+            expires,
+            false,
+        );
+
+        let owner_id = agents
+            .queue_approval(
+                &owner_grant,
+                Tool::MouseClick,
+                &approval_event(),
+                Some("owner"),
+            )
+            .expect("the Owner card must queue");
+        let a_id = agents
+            .queue_approval(&a_grant, Tool::MouseClick, &approval_event(), Some("a"))
+            .expect("tenant A card must queue");
+        let b_id = agents
+            .queue_approval(&b_grant, Tool::MouseClick, &approval_event(), Some("b"))
+            .expect("tenant B card must queue");
+
+        // Each queue holds exactly its own card, with the grant's node inherited.
+        let owner_items = agents.list_pending_approvals_for_tenant(None);
+        assert_eq!(owner_items.len(), 1);
+        assert_eq!(owner_items[0]["approvalId"], owner_id);
+        assert_eq!(owner_items[0]["ownerTenantId"], Value::Null);
+        assert_eq!(owner_items[0]["nodeId"], Value::Null);
+
+        let a_items = agents.list_pending_approvals_for_tenant(Some("tenant-a"));
+        assert_eq!(a_items.len(), 1);
+        assert_eq!(a_items[0]["approvalId"], a_id);
+        assert_eq!(a_items[0]["ownerTenantId"], "tenant-a");
+        assert_eq!(a_items[0]["nodeId"], "node-a");
+
+        let b_items = agents.list_pending_approvals_for_tenant(Some("tenant-b"));
+        assert_eq!(b_items.len(), 1);
+        assert_eq!(b_items[0]["approvalId"], b_id);
+        assert_eq!(b_items[0]["nodeId"], "node-b");
+
+        // The legacy Owner entry shows the Owner's card and never a Member's.
+        let legacy = agents.list_approvals(None);
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0]["approvalId"], owner_id);
+
+        let a_digest = a_items[0]["digest"].as_str().unwrap().to_owned();
+        // Another tenant guessing the id — even with the right digest — learns and changes
+        // nothing, and the Owner guessing a member id is refused the same way.
+        assert_eq!(
+            agents
+                .resolve_approval_for_tenant(Some("tenant-b"), &a_id, &a_digest, true, false)
+                .err(),
+            Some("computer_agent_approval_unknown")
+        );
+        assert_eq!(
+            agents
+                .resolve_approval_for_tenant(None, &a_id, &a_digest, true, false)
+                .err(),
+            Some("computer_agent_approval_unknown")
+        );
+        assert_eq!(
+            agents
+                .resolve_approval_for_tenant(Some("tenant-b"), &a_id, &"0".repeat(64), false, false)
+                .err(),
+            Some("computer_agent_approval_unknown"),
+            "the tenant fence is decided before the digest"
+        );
+        assert_eq!(
+            agents
+                .list_pending_approvals_for_tenant(Some("tenant-a"))
+                .len(),
+            1,
+            "a refused cross-tenant decision must not consume another tenant's card"
+        );
+
+        // Each tenant answers its own card, independently.
+        let decided = agents
+            .resolve_approval_for_tenant(Some("tenant-a"), &a_id, &a_digest, true, false)
+            .expect("tenant A must answer its own card");
+        assert_eq!(decided["status"], "approved");
+        // The card is decided, not free to be decided again. (No waiting request consumes it
+        // here, so the row is still present and the answer is `decided`, not `unknown`.)
+        assert_eq!(
+            agents
+                .resolve_approval_for_tenant(Some("tenant-a"), &a_id, &a_digest, true, false)
+                .err(),
+            Some("computer_agent_approval_decided"),
+            "a decided card is not a second authorization"
+        );
+        let b_digest = b_items[0]["digest"].as_str().unwrap().to_owned();
+        let decided = agents
+            .resolve_approval_for_tenant(Some("tenant-b"), &b_id, &b_digest, false, false)
+            .expect("tenant B must answer its own card");
+        assert_eq!(decided["status"], "denied");
+        assert!(
+            agents
+                .list_pending_approvals_for_tenant(Some("tenant-a"))
+                .is_empty()
+        );
+        assert!(
+            agents
+                .list_pending_approvals_for_tenant(Some("tenant-b"))
+                .is_empty()
+        );
+        assert_eq!(
+            agents.list_pending_approvals_for_tenant(None).len(),
+            1,
+            "neither member's decision may touch the Owner's card"
+        );
+        let owner_digest = owner_items[0]["digest"].as_str().unwrap().to_owned();
+        let decided = agents
+            .resolve_approval_for_tenant(None, &owner_id, &owner_digest, true, false)
+            .expect("the Owner must answer its own card");
+        assert_eq!(decided["status"], "approved");
+    }
+
+    /// One card is one decision: a repeat is refused, and once the waiting request consumes
+    /// the approval the id is gone instead of being reusable.
+    #[test]
+    fn an_approval_is_consumed_exactly_once() {
+        let (browser, owner, _) = browser();
+        let agents = AgentGrants::for_test(FakeMcp::new());
+        let grant = grant_bound_to(
+            &browser,
+            &owner,
+            Some("tenant-a"),
+            Some("node-a"),
+            wall_clock() + 300_000,
+            false,
+        );
+
+        let waiting_agents = agents.clone();
+        let waiting_grant = grant.clone();
+        let waiting_browser = browser.clone();
+        let waiter = std::thread::spawn(move || {
+            waiting_agents.wait_for_approval(
+                &waiting_grant,
+                &waiting_browser,
+                Tool::MouseClick,
+                &approval_event(),
+                Some("点击登录"),
+            )
+        });
+        let item = {
+            let mut found = None;
+            for _ in 0..200 {
+                if let Some(item) = agents
+                    .list_pending_approvals_for_tenant(Some("tenant-a"))
+                    .into_iter()
+                    .next()
+                {
+                    found = Some(item);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            found.expect("the tenant's approval was not queued")
+        };
+        let approval_id = item["approvalId"].as_str().unwrap().to_owned();
+        let digest = item["digest"].as_str().unwrap().to_owned();
+        assert_eq!(
+            agents
+                .resolve_approval_for_tenant(Some("tenant-a"), &approval_id, &digest, true, false)
+                .expect("the owning tenant must be able to approve")["status"],
+            "approved"
+        );
+        assert!(
+            waiter.join().unwrap().is_ok(),
+            "the approved input must be admitted exactly once"
+        );
+        assert_eq!(
+            agents
+                .resolve_approval_for_tenant(Some("tenant-a"), &approval_id, &digest, true, false)
+                .err(),
+            Some("computer_agent_approval_unknown"),
+            "a consumed card must not be replayable"
+        );
+    }
+
+    /// `Some(_)` is always a Member tenant: it never reaches this Host's own screen, while
+    /// the Owner tenant keeps the local desktop.
+    #[test]
+    fn a_member_tenant_never_controls_the_host_local_desktop() {
+        let (browser, owner, _) = browser();
+        let agents = AgentGrants::for_test(FakeMcp::new());
+        let expires = wall_clock() + 60_000;
+        // The shape a Member must never be able to mint or drive: a tenant-bound grant with
+        // no paired node, i.e. the Host's own screen.
+        let member_local = grant_bound_to(&browser, &owner, Some("tenant-a"), None, expires, false);
+        assert_eq!(
+            admit(&member_local, &browser).err(),
+            Some("computer_agent_tenant_local_denied")
+        );
+        let computer = idle_computer();
+        let failure = run_tool(
+            &computer,
+            &browser,
+            Some(&agents),
+            &member_local,
+            Tool::Screenshot,
+            "req-member-local",
+            json!({}),
+        )
+        .expect_err("a Member must not capture the Host screen");
+        assert_eq!(failure.code, "computer_agent_tenant_local_denied");
+
+        // The Owner tenant keeps the very same shape.
+        let owner_local = grant_for(&browser, &owner, expires, false);
+        assert_eq!(admit(&owner_local, &browser), Ok(()));
+    }
+
+    /// The tenant is derived from the verified session alone: a member session maps to its
+    /// own id, the Owner session to `None`, and an explicit tenant entry cannot claim either
+    /// one with the wrong session.
+    #[test]
+    fn a_member_session_maps_to_its_own_tenant_and_the_owner_to_none() {
+        let token = crate::new_token().unwrap();
+        let sessions = Arc::new(Sessions::new(&token).unwrap());
+        let (_, owner) = sessions
+            .login(&token)
+            .expect("the Owner session must be issued");
+        assert_eq!(tenant_of(&owner), None);
+
+        let generation = sessions
+            .authorize_login(&token)
+            .expect("issue must be authorized");
+        let member = crate::auth::CloudUser {
+            id: "tenant-a".to_owned(),
+            display_name: "tenant-a".to_owned(),
+            role: crate::auth::CloudRole::Member,
+        };
+        let (_, member_session) = sessions
+            .issue_cloud(generation, crate::new_token().unwrap(), &member)
+            .expect("a member session must be issued");
+        assert_eq!(tenant_of(&member_session), Some("tenant-a"));
+        assert_eq!(
+            tenant_local_allowed(tenant_of(&member_session)),
+            Err("computer_tenant_local_denied")
+        );
+        assert_eq!(tenant_local_allowed(None), Ok(()));
+
+        // The explicit tenant entries re-check their argument against the same session, so
+        // no caller can name a tenant the session does not hold.
+        assert_eq!(tenant_checked(&owner, None), Ok(()));
+        assert_eq!(
+            tenant_checked(&owner, Some("tenant-a")),
+            Err("computer_agent_tenant_mismatch")
+        );
+        assert_eq!(tenant_checked(&member_session, Some("tenant-a")), Ok(()));
+        assert_eq!(
+            tenant_checked(&member_session, None),
+            Err("computer_agent_tenant_mismatch"),
+            "a Member can never act as the Owner tenant"
+        );
+        assert_eq!(
+            tenant_checked(&member_session, Some("tenant-b")),
+            Err("computer_agent_tenant_mismatch"),
+            "a Member can never act as another Member's tenant"
+        );
     }
 
     #[test]

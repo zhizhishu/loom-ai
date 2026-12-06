@@ -18,7 +18,12 @@ fn credential_failure(error: &anyhow::Error) -> Option<HostControlError> {
 pub struct WebControl {
     core: CoreService,
     data_dir: PathBuf,
+    /// The Owner's Desktop pipe. `HostControl` dispatch/reply stay bound to it.
     channels: Option<Arc<crate::desktop_channels::DesktopChannels>>,
+    /// What the Web boundary sees: the Owner's host plus the tenant-scoped
+    /// admission table. It starts with no registered tenant, so every member
+    /// identity fails closed instead of reaching the Owner's channel coordinator.
+    tenant_channels: Option<Arc<crate::desktop_channels::TenantChannelHosts>>,
     updates: Option<Arc<dyn loom_web::UpdateHost>>,
     state: Mutex<WebControlState>,
 }
@@ -30,9 +35,16 @@ impl WebControl {
         data_dir: PathBuf,
         updates: Option<Arc<dyn loom_web::UpdateHost>>,
     ) -> Arc<Self> {
+        let channels =
+            desktop.then(|| Arc::new(crate::desktop_channels::DesktopChannels::new(core.clone())));
+        let tenant_channels = channels.as_ref().map(|channels| {
+            Arc::new(crate::desktop_channels::TenantChannelHosts::with_owner(
+                channels.clone(),
+            ))
+        });
         Arc::new(Self {
-            channels: desktop
-                .then(|| Arc::new(crate::desktop_channels::DesktopChannels::new(core.clone()))),
+            channels,
+            tenant_channels,
             core,
             data_dir,
             updates,
@@ -41,6 +53,15 @@ impl WebControl {
                 sessions: None,
             }),
         })
+    }
+
+    /// The host handed to the Web boundary. `None` only when this deployment has
+    /// no Desktop channels at all, which is what keeps `/channels` unsupported
+    /// there instead of inventing a service.
+    fn web_channels(&self) -> Option<Arc<dyn loom_web::ChannelHost>> {
+        self.tenant_channels
+            .clone()
+            .map(|channels| channels as Arc<dyn loom_web::ChannelHost>)
     }
 
     pub async fn start(&self, config: WebConfig, token: &str) -> anyhow::Result<Value> {
@@ -52,9 +73,7 @@ impl WebControl {
                 config,
                 &self.data_dir,
                 Some(token),
-                self.channels
-                    .clone()
-                    .map(|channels| channels as Arc<dyn loom_web::ChannelHost>),
+                self.web_channels(),
                 self.updates.clone(),
             )
             .await
@@ -136,7 +155,7 @@ impl HostControl for WebControl {
                     let config: WebConfig =
                         serde_json::from_value(params).map_err(|_| invalid())?;
                     let mut state = self.state.lock().await;
-                    let mut status = state.start(self.core.clone(), config, &self.data_dir, None, self.channels.clone().map(|channels| channels as Arc<dyn loom_web::ChannelHost>), self.updates.clone()).await.map_err(|error| credential_failure(&error).unwrap_or(HostControlError { code: "HOST_WEB_START_FAILED", message: "Web 服务未开启。请检查端口是否被占用、WebUI 是否已构建，以及局域网访问是否已明确开启。".into() }))?;
+                    let mut status = state.start(self.core.clone(), config, &self.data_dir, None, self.web_channels(), self.updates.clone()).await.map_err(|error| credential_failure(&error).unwrap_or(HostControlError { code: "HOST_WEB_START_FAILED", message: "Web 服务未开启。请检查端口是否被占用、WebUI 是否已构建，以及局域网访问是否已明确开启。".into() }))?;
                     // The closed, parent-owned pipe returns this only to the
                     // local manager. It is absent from status and diagnostics.
                     status["administratorToken"] = json!(
