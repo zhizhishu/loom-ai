@@ -5792,6 +5792,7 @@ mod tests {
         let registry = AgentRuntimeAdapterRegistry::default();
         for kind in [
             AdapterKind::CodexCli,
+            AdapterKind::Pi,
             AdapterKind::ClaudeCodeCli,
             AdapterKind::OpencodeCli,
             AdapterKind::CopilotCli,
@@ -5815,7 +5816,10 @@ mod tests {
             assert_eq!(
                 capability.same_name_policy,
                 Some(
-                    if matches!(kind, AdapterKind::CodexCli | AdapterKind::GrokBuild) {
+                    if matches!(
+                        kind,
+                        AdapterKind::CodexCli | AdapterKind::Pi | AdapterKind::GrokBuild
+                    ) {
                         McpSameNamePolicy::NativeWinsSkip
                     } else {
                         McpSameNamePolicy::LoomWins
@@ -5828,7 +5832,6 @@ mod tests {
             );
         }
         for kind in [
-            AdapterKind::Pi,
             AdapterKind::AntigravityApp,
             AdapterKind::CursorAgent,
         ] {

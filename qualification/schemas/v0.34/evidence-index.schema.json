@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/v0.34/evidence-index.schema.json",
-  "title": "Rovai v0.34 Evidence Index",
+  "$id": "https://schemas.loom.invalid/v0.34/evidence-index.schema.json",
+  "title": "LOOM v0.34 Evidence Index",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,7 +16,7 @@
   ],
   "properties": {
     "artifactId": { "$ref": "artifact-envelope.schema.json#/$defs/stableId" },
-    "schemaId": { "const": "rovai.qualification.evidence-index" },
+    "schemaId": { "const": "loom.qualification.evidence-index" },
     "schemaVersion": { "const": "1.0.0" },
     "producer": { "$ref": "artifact-envelope.schema.json#/$defs/producer" },
     "binding": { "$ref": "artifact-envelope.schema.json#/$defs/binding" },

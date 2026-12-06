@@ -531,7 +531,7 @@ describe('assistant identity', () => {
       expect(shown).toMatchObject({
         name: 'Pi primary assistant',
         role: 'Built-in primary assistant',
-        purpose: "Breaks user goals into executable member tasks, tracks actual results, and reports truthfully without accepting outcomes on the user's behalf."
+        purpose: "Breaks user goals into executable member tasks, tracks actual results, and reports truthfully without accepting artifacts on the user's behalf."
       })
       // 一个字段都没改：补丁为空，Core 里的中文种子一字不改。
       expect(editedAssistantIdentityPatch(shown, {})).toEqual({})

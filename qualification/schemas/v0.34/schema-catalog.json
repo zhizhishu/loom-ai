@@ -5,129 +5,129 @@
   "schemas": [
     {
       "file": "artifact-envelope.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/artifact-envelope.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:df95b8c514e3f61b2b8069a2e6085e164e6f2c4d9691c96468a3bacdf19c6d80"
+      "digest": "sha256:20e06a13c6f64fda310e29f74ae96a27d2bdd608e2a0524b728a861e6da944fa"
     },
     {
       "file": "collaboration-ledger.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/collaboration-ledger.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/collaboration-ledger.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:62d139e3d00d2e302f2d2a30470e339a223c41f2dbe8432d7c370d90d8582d45"
+      "digest": "sha256:1a52a0479cc59b3ee0fc5a60a5aeea3e75f26a832d9cc462257fc88f1a5ae8b3"
     },
     {
       "file": "delivered-workspace-snapshot.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/delivered-workspace-snapshot.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/delivered-workspace-snapshot.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:8f591d9c4b020ca2712b5f78ab4d00f61c3818da1af06a3a1b1594ebfd086b34"
+      "digest": "sha256:21784e448b2aa24a69f0ea364978408fd94e22865162f8a384bf3b4a214f033d"
     },
     {
       "file": "evidence-bundle-manifest.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/evidence-bundle-manifest.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/evidence-bundle-manifest.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:833200ff894319e3290bc3dd37a242f34761b5dd217109ecc0e654a4fee969d8"
+      "digest": "sha256:49294ed74687eddf5fba6eb541df9cde31e80b1ae7bed83b154a6f58cb80a23a"
     },
     {
       "file": "evidence-index.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/evidence-index.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/evidence-index.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:a0b5e34ad9f2f4454499d7eb4df72c4c8bed4177915bc0111c9b0cd5bcb0b08a"
+      "digest": "sha256:7018a12c551816855a30f302ceaacad75b92ef696382c810eacdaf0e8f1ec938"
     },
     {
       "file": "intervention-isolation-profile.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/intervention-isolation-profile.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/intervention-isolation-profile.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:03fa570e7be4cd278b6786ac109f900acb76ecb2c412c7a57c282a0da9a0c857"
+      "digest": "sha256:7fd5d1bf47a33581da84f4324914a0e4951d0914b23c478e4e4212fa92335dcc"
     },
     {
       "file": "judge-evidence-pack.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/judge-evidence-pack.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/judge-evidence-pack.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:a075c2b44e97abef21574ad347391de9b586d2d6b377a6d89d557fe2e0f650ab"
+      "digest": "sha256:b43a12fecdd93fdc93d668870681df085820030f18368876ab445c8e752bd3fe"
     },
     {
       "file": "judge-replica-result.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/judge-replica-result.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/judge-replica-result.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:1bee4c58a8fb89235e9bccc3cdf5bcab4dbd8dd8409b7624b00241af37aff92e"
+      "digest": "sha256:eddbc80b8877b66eb840fd37a0693cd606f96413c4e81c245f0d1aa26bf2ff3c"
     },
     {
       "file": "public-benchmark-report.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/public-benchmark-report.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/public-benchmark-report.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:fd6943e9b2745032ad4f61bdfee2f4d1e973426eec866a8707d96c2f61eadcea"
+      "digest": "sha256:d02b77d61cef40e5c411dbde3efb26de8c0cc21f45e26efdade247ba686ea015"
     },
     {
       "file": "qualification-case.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/qualification-case.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/qualification-case.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:b858ea70dd46550329f68f2391d30c25f37f5bc438fc27b1336af74feaed81cd"
+      "digest": "sha256:ead65cfba23ced7ce9b7b082776043e7bcf0495a853db0d6755f8f36cfa8b1a5"
     },
     {
       "file": "qualification-environment-manifest.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/qualification-environment-manifest.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/qualification-environment-manifest.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:ac79b4ca8636fe6eb9b74c79198a46cf81bc88dee04b8aaa5b3c18bef2a81d47"
+      "digest": "sha256:b444c5a52050bbdbadf1c4087af98eba0309c89303efa049c5b15c58a9c1b684"
     },
     {
       "file": "qualification-environment-manifest-v1.1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/qualification-environment-manifest-v1.1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/qualification-environment-manifest-v1.1.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:a5cb93f4413a0f0e718de24a0ef62636951701810a3fbd15537dab90edd4ded8"
+      "digest": "sha256:9f407d0266934bbd259776f0fa7fa42b6c3adbc89d7a55ee90a46aa2b62da480"
     },
     {
       "file": "qualification-suite.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/qualification-suite.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/qualification-suite.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:b45b22d33cb1278bf9599f61b39730f17d47027e0a27e187c1ac3192c52f963b"
+      "digest": "sha256:faaafdc7f3731362a1d0ba4e8e1e477f4ad40269dd789d3afb1361baac2e30c5"
     },
     {
       "file": "qualification-trial.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/qualification-trial.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/qualification-trial.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:14e98f8e3d938a24e7a79d253e733158c556fe41d83690bbb7bd7f42fcac9381"
+      "digest": "sha256:b2eb65d6736fdadb895f4d5c9a33cd19efd523ee666ab076e19783a8c6f655bf"
     },
     {
       "file": "qualification-trial-v1.1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/qualification-trial-v1.1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/qualification-trial-v1.1.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:10eca0cb976381d3d64da7955f1be806d9afb6cc671cb6dcdf330d50cbd5c76f"
+      "digest": "sha256:b62441f4570efe3dfbad66192f903df51c86563317a72426c7efc17c1b5dc9bf"
     },
     {
       "file": "semantic-engineering-review.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/semantic-engineering-review.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/semantic-engineering-review.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:896efa1810d6f7a510600d5cfe2fd04bf7baa6c1b395c85d721f39aaca88ee51"
+      "digest": "sha256:df616a0a12fd1c7f2afed938f37b5b84da3dc8c4fea36f844070b9bec4a9e237"
     },
     {
       "file": "semantic-judge-configuration.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/semantic-judge-configuration.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/semantic-judge-configuration.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:afd3ae2dbe3d62b6e1554fb3c23e439ae71cd3b360489f851614a6545eb2cc96"
+      "digest": "sha256:437fed36b3545135e2f06a7c3f032db16d0780921e3f06cb72b589b2cb80f81c"
     },
     {
       "file": "tool-call-ledger.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/tool-call-ledger.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/tool-call-ledger.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:1b8fea4521c4e80e76ba1db22bf4f1e2fef6f3bdb9a8ec56502a09831165df2a"
+      "digest": "sha256:9894f54fac75cac2ddbbd363399b64f315e505cebe4ae7e7e13a4dce737079a4"
     },
     {
       "file": "verification-catalog.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/verification-catalog.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/verification-catalog.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:13e6129e467e23e70684c312ab452ab2a5f73a271127754858d81cb38fe704f1"
+      "digest": "sha256:d919b172a9a92b2ee8756625b6b050d80e5ad0736c349555cfa510311f8a0277"
     },
     {
       "file": "verifier-observation.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/verifier-observation.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/verifier-observation.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:5aa01e3f2b82632c44693eaa6540c66759c26cbacb718c9962fd8566dc122d2d"
+      "digest": "sha256:c2fe1ec6450239c5b694179373ad828b5583d98856078cc2ce83bbae7a12a515"
     },
     {
       "file": "workspace-mutation-ledger.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.34/workspace-mutation-ledger.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.34/workspace-mutation-ledger.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:3ab22f254c5f94fb6018d911472f8bf4c00531fec008abd4411f32c6605e3b14"
+      "digest": "sha256:d103547c514b211b29454b0fa8dc31ad0829a65cbf749f022690b7bd5d0b7b9f"
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/v0.36/diagnostic-case-public-catalog.schema.json",
-  "title": "Rovai v0.36 Diagnostic Case Public Catalog",
+  "$id": "https://schemas.loom.invalid/v0.36/diagnostic-case-public-catalog.schema.json",
+  "title": "LOOM v0.36 Diagnostic Case Public Catalog",
   "type": "object",
   "additionalProperties": false,
   "required": [

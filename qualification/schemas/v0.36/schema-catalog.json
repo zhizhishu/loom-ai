@@ -5,81 +5,81 @@
   "schemas": [
     {
       "file": "case-admission-v3.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/case-admission-v3.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/case-admission-v3.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:56f2eafbb8402a85aed11455f511ff527ee337618979dae9333dd7948d19e4ca"
+      "digest": "sha256:6d1ce077512b93ecaef7b67f7f61924857b17e6e82d653183129b77ad8bb5200"
     },
     {
       "file": "challenge-manifest.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/challenge-manifest.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/challenge-manifest.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:bd07f637346c63eaf9a7febae4a5d3c14620590ce1e5e9ee82546ac3011b112f"
+      "digest": "sha256:adfe4de02f174158f99e647d73b138a0c44f86dde807b3be4d8c5eacc5dd5ddf"
     },
     {
       "file": "common.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/common.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/common.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:10c1dc860e4046326205598fc9859e0679b29ccdff47b45a26efce13cbfa2540"
+      "digest": "sha256:8543923c0a37e77b463e0c8dfcf7eaeeb3a2b2c206c1f7b2e6f2635591734a79"
     },
     {
       "file": "diagnostic-case-public-catalog.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/diagnostic-case-public-catalog.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/diagnostic-case-public-catalog.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:1d54f096b1869e2254a796976a611966d6371574e0cb4ee1367fc1de7f610e29"
+      "digest": "sha256:abcfd443c8b8048423a373730ec0748a87d1ca015c796c4a4cd51a38b16799a6"
     },
     {
       "file": "diagnostic-portfolio-completion.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/diagnostic-portfolio-completion.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/diagnostic-portfolio-completion.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:67d4dae3ab69603f6ec4fe1a33100acde7d7018eb06dce59586b44632b3d6498"
+      "digest": "sha256:50c0fcec0a6c27d3a28fe2311c45e529dd0f777009163904e5b3b3abb3cd38b0"
     },
     {
       "file": "diagnostic-portfolio-definition.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/diagnostic-portfolio-definition.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/diagnostic-portfolio-definition.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:c5f22a5df28d3a3e0942344a5748b95f7a49e79391362d66de6d8e5ca72df453"
+      "digest": "sha256:b879cd3d720ce2dada0a61d9028624ceee5452592c92ac2181450cd9c883710f"
     },
     {
       "file": "diagnostic-portfolio-ledger-event.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/diagnostic-portfolio-ledger-event.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/diagnostic-portfolio-ledger-event.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:baf752b5cec510e8e1718c731b13b20a93695bafabe7f72610ad35d06b813764"
+      "digest": "sha256:6d233e0e5cb572c1fed1a356f72c2b0030380cf6302934f0c9c769e020b99d84"
     },
     {
       "file": "diagnostic-portfolio-public-report.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/diagnostic-portfolio-public-report.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/diagnostic-portfolio-public-report.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:7c3b9b4aa2ea48966cf987bc040e1f571736afe747a91406770b92a3732fac3a"
+      "digest": "sha256:283158d395c333608fc70fe06762df220f7542bb0e443e20f07b7f02758480ec"
     },
     {
       "file": "hard-outcome-fingerprint.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/hard-outcome-fingerprint.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/hard-outcome-fingerprint.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:62b94f0ceba977bf4d860d6f093790b5785431c1b8cbd4bf05d6ac1df7e022ae"
+      "digest": "sha256:50d3c048711e3ed17206a5ff50dd27873ae85536fab98f418c48141d2ed74e02"
     },
     {
       "file": "non-leakage-report.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/non-leakage-report.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/non-leakage-report.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:027929f654659d25c5af27476d8adf56297b22b1e445e97ce3c58e16b7059b90"
+      "digest": "sha256:97d516beb4ed99a8d9fccd642b71f5c8a1704f565c291809bdbd741a6c7a13ff"
     },
     {
       "file": "qualification-case-v1.1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/qualification-case-v1.1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/qualification-case-v1.1.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:5f02e7b15eb6bcca8688db385551f2eee6faace24116dbb054b256607a43d046"
+      "digest": "sha256:4168c237b07239c9e5f7831012213a40cb4a78363fef0737e68ac11d56af91c1"
     },
     {
       "file": "qualification-case-manifest-v3.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/qualification-case-manifest-v3.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/qualification-case-manifest-v3.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:e9c6872a5797bffbd45e8d48eeb71e8a36c68d29a8eb474d21fd3ae0ea9162cd"
+      "digest": "sha256:653e3f03f5b99434af094978c94d1c38ec574585feddf45ae3d9033366175bf8"
     },
     {
       "file": "verification-catalog-v1.2.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/v0.36/verification-catalog-v1.2.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/v0.36/verification-catalog-v1.2.schema.json",
       "schemaVersion": "1.2.0",
-      "digest": "sha256:fd5caab9999a493a9c1cf5e20e1b8bd70022d8e2ca767c134b03ebaffc77ac0a"
+      "digest": "sha256:c481e91346ad2da0c91bd5eb8e0e3e5095c7169e6c63b69de56353fd35a9a51f"
     }
   ]
 }

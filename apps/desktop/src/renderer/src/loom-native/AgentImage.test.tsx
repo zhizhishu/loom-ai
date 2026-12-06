@@ -12,13 +12,13 @@ const markdown = (text: string): string => render(createElement(AgentMarkdown, {
 const picture = 'https://images.example.test/harbour.jpg'
 
 describe('agent images in the native conversation', () => {
-  it('shows a picture the reply carries as a lazy image, never as a blocking one', () => {
+  it('shows a picture the reply carries as an eager image so scrolled replies settle immediately', () => {
     const html = markdown(`![海港夜景](${picture})`)
     expect(html).toContain('class="ln-agent-image"')
     expect(html).toContain(`src="${picture}"`)
     expect(html).toContain('alt="海港夜景"')
-    expect(html).toContain('loading="lazy"')
-    expect(html).not.toContain('loading="eager"')
+    expect(html).toContain('loading="eager"')
+    expect(html).not.toContain('loading="lazy"')
   })
 
   it('prints the markdown image title under the picture as its caption', () => {

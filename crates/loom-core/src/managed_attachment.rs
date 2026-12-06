@@ -1475,11 +1475,12 @@ mod tests {
     fn fixture() -> (Database, PathBuf, String) {
         let directory =
             std::env::temp_dir().join(format!("loom-managed-attachment-v2-{}", Uuid::new_v4()));
-        fs::create_dir_all(&directory).unwrap();
+        let data_dir = directory.join("data");
+        fs::create_dir_all(&data_dir).unwrap();
         let runtime_root = directory.join("runtime-files");
         let view = ThreadAttachmentViewStore::for_isolated_test_root(&runtime_root).unwrap();
         let mut database = Database::open_with_runtime_camp_files_root(
-            &directory,
+            &data_dir,
             view.root(),
             view.root_identity_digest(),
         )
@@ -1489,7 +1490,7 @@ mod tests {
         view.ensure_empty_camp_ready(&mut database, &camp_id)
             .unwrap();
         drop(view);
-        (database, directory, camp_id)
+        (database, data_dir, camp_id)
     }
 
     #[test]

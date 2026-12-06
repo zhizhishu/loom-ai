@@ -16,7 +16,7 @@ test('v0.34 schema catalog digests, references, and draft 2020-12 metaschemas co
       artifactId: 'json-schema:judge-evidence-pack:1.0.0',
       schemaId: 'loom.qualification.json-schema',
       schemaVersion: '1.0.0',
-      payloadDigest: 'sha256:a075c2b44e97abef21574ad347391de9b586d2d6b377a6d89d557fe2e0f650ab'
+      payloadDigest: 'sha256:b43a12fecdd93fdc93d668870681df085820030f18368876ab445c8e752bd3fe'
     }
   )
 })

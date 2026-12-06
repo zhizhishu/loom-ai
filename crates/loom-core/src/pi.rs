@@ -1068,10 +1068,12 @@ mod tests {
         assert!(!source.contains("ANTHROPIC_AUTH_TOKEN"));
         assert!(!source.contains("mcpTools"));
         assert!(!source.contains("mcpProjectionDigest"));
-        // Exactly one tool is registered: the managed LOOM workflow bridge, and only for the frozen
-        // `workspace_workflow` policy. No MCP bridge and no other tool surface may appear here.
-        assert_eq!(source.matches("pi.registerTool(").count(), 1);
+        // Exactly two governed tools are registered here: the managed LOOM workflow
+        // bridge and the grant-gated share-page tool. No MCP bridge and no other
+        // tool surface may appear here.
+        assert_eq!(source.matches("pi.registerTool(").count(), 2);
         assert!(source.contains("name: LOOM_TOOL_NAME"));
+        assert!(source.contains("name: SHARE_PAGE_TOOL_NAME"));
         assert!(!source.contains("namespacedToolName"));
         assert!(!source.contains("LOOM MCP bridge"));
         assert!(!source.contains("pi.setActiveTools"));

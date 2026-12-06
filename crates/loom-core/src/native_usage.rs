@@ -1934,7 +1934,7 @@ mod tests {
             kimi_workspace_key(
                 "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-observable-kimi-code-cli-QmbRQg/workspace"
             ),
-            "wd_workspace_cbe2b4c8286f"
+            "wd_workspace_ea49e68b0b6f"
         );
         assert_eq!(
             codebuddy_workspace_key("/private/a---b/workspace/"),

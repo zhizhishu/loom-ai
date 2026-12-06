@@ -67,7 +67,7 @@ describe('console transport', () => {
 
   it('refuses the retired v5 Host protocol instead of negotiating a compatible session', async () => {
     const retired = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(retired))
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(retired))
     const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
     // The request itself announces v6; a v5 reply is a foreign Host, not a downgrade.
     await expect(client.login('b'.repeat(64))).rejects.toThrow('网页端与服务的版本不一致，请使用同一版本。')

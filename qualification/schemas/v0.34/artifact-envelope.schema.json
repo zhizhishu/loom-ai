@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json",
-  "title": "Rovai v0.34 Qualification Artifact Shared Types",
+  "$id": "https://schemas.loom.invalid/v0.34/artifact-envelope.schema.json",
+  "title": "LOOM v0.34 Qualification Artifact Shared Types",
   "$defs": {
     "digest": {
       "type": "string",

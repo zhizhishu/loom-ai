@@ -6778,7 +6778,7 @@ mod tests {
         assert_eq!(key, instance_key(path).unwrap());
         assert_eq!(
             key,
-            "v1-17c29d9f4108e665a3b940fb164f2c5914e24a1d4da69e31710e08ad461023a7"
+            "v1-8652717834357d23a3e36a22ca766e889beef833eefc8ff3653a8c6e06825db8"
         );
         assert_ne!(
             key,

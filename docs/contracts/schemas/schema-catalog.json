@@ -19,49 +19,49 @@
       "file": "semantic-judge-view-suite-v1.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/semantic-judge-view-suite-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:c511d61272d310b6632639e616de54a72c1e631c758370fd44e0815a3b7dd232"
+      "digest": "sha256:321bd1fc3070c1f16e8648b625aa383660d45a0d88af215077cd5e066fb4220c"
     },
     {
       "file": "tool-interaction-measurement-v1.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/tool-interaction-measurement-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:f94f12224bc59088da6b2e4110fbfc5fca074312714c452e3235c58e84c8e661"
+      "digest": "sha256:64b89506dc0548d9da46d6cc90c2a1af0d43001017ef608ab6ee3c6cb15421f5"
     },
     {
       "file": "tool-interaction-measurement-v2.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/tool-interaction-measurement-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:93e8221ab1a27f9712402650a75203149291743c4fce8b450cf0c750800b730d"
+      "digest": "sha256:0345c70e53d5667afe7fe52bec2251a770a91a5c43920578669737943e89d878"
     },
     {
       "file": "tool-use-judge-pack-v1.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-judge-pack-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:8b96b7d1516b23eaac2c5f7a5c78668919266ed59f2a7322651919b9179a17e4"
+      "digest": "sha256:5f50e8454565c314faf3d7a52777fc23228219759897f7b9efa54643b03abe19"
     },
     {
       "file": "tool-use-judge-pack-v2.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-judge-pack-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:dc90f1c09fa57eeb1d295315dcafe1a9efb499534878341416ad90e832474b15"
+      "digest": "sha256:f08f284a5558fd99a85dd8d2eebd455077e147979356c06dd0ffc0d7f6b9ca80"
     },
     {
       "file": "tool-use-judge-configuration-v1.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-judge-configuration-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:782db502b9a43371b155d3cf9f59188511b9c2fb6c76c659341aee5ed910d924"
+      "digest": "sha256:91255c0935fe61da3a0411265970a633da831d7d59a7b667cf1d1c3e858e9972"
     },
     {
       "file": "tool-use-judge-replica-result-v1.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-judge-replica-result-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:40ffc5b5e9a8a5698c6e8de6951e323afb6c93c33fd0d3ad3584c7c3d53ae7ae"
+      "digest": "sha256:e6218b62d19433e8a88eb94d8e37bce66aa149bb32ec27a847624589578fd1ff"
     },
     {
       "file": "tool-use-review-v1.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-review-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:713560de86502f77842f5852344b681403a2ef1a7497f440b68bdad6b67a4535"
+      "digest": "sha256:e397545c366e4a343735bf3697b8fad9f655541b21e64b477efc10cf919114f2"
     },
     {
       "file": "resource-measurement-v1.schema.json",
@@ -79,25 +79,25 @@
       "file": "collaboration-ledger-v1.1.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/collaboration-ledger-v1.1.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:0e1b94436acd1d97fa589d7315445c792dc87771d8efbf737c6ceb5ae849058f"
+      "digest": "sha256:cef116e7d963ecd56ba79d3ccf16990ea842b8aab0e0f7861d73ce7dc6c7a861"
     },
     {
       "file": "semantic-judge-configuration-v1.1.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/semantic-judge-configuration-v1.1.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:fc838014e92fad76fe6aa9d888e480d00c4f37a5ca426ccd50cc4de5c9f7c4dc"
+      "digest": "sha256:c38066cee9c51e9119ed7f6a9881fad9aa4d48bb7f0755da893ca11bdeea1864"
     },
     {
       "file": "semantic-judge-view-suite-v2.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/semantic-judge-view-suite-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:8f16c9f06d7e9fc8538437cd368933665b0303b7c821b6f28ec948e0aebb499b"
+      "digest": "sha256:e017ef7c3d6ff03dd093e6ebba7eedfdac16ceaa4b2cacf192f7ed8be4ab1632"
     },
     {
       "file": "public-benchmark-report-v2.schema.json",
       "schemaUri": "https://schemas.loom.invalid/contracts/public-benchmark-report-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:ceae4967c2b453503f83bf9c02cda2614f9941c95d87b9213c3867af9bc3fb6a"
+      "digest": "sha256:15ebfce7363f58441ca419c183a2ceecf73758e15ec745dbc32935f2a558c844"
     }
   ]
 }

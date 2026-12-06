@@ -33,7 +33,7 @@ describe('desktop node channel', () => {
       if (url.endsWith('/api/v1/login')) {
         const body = JSON.parse(String(init?.body))
         expect(body.administratorToken).toBe('a'.repeat(64))
-        expect(body.protocolVersion).toBe(5)
+        expect(body.protocolVersion).toBe(6)
         return Response.json({ token: 'session-token' })
       }
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer session-token')

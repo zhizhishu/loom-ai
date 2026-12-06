@@ -109,7 +109,7 @@ pub struct ServerPaths {
 
 impl ServerPaths {
     pub fn prepare(data_dir: &Path) -> Result<Self> {
-        Self::from_data_dir(data_dir)?;
+        let expected_paths = Self::from_data_dir(data_dir)?;
         crate::camp_attachment_view::reject_existing_symlink_components(data_dir)?;
         if let Ok(metadata) = std::fs::symlink_metadata(data_dir) {
             ensure!(
@@ -117,11 +117,15 @@ impl ServerPaths {
                 "--data-dir must name a directory, not a file or symbolic link"
             );
         }
-        // Before a current LOOM authority exists, only this build's own marker and
-        // its pre-init entries may be present. Once `loom.sqlite` exists the
+        // Before a current LOOM authority exists, only this build's own marker,
+        // its pre-init entries, or a runtime root already admitted by this build
+        // for this data directory may be present. Once `loom.sqlite` exists the
         // authority itself is the marker and database admission owns the checks.
         if !data_dir.join(crate::db::AUTHORITY_MAIN_FILE_NAME).try_exists()? {
-            let entries = crate::database_admission::unmarked_directory_entries(data_dir)
+            let entries = crate::database_admission::unmarked_directory_entries_with_runtime_root(
+                data_dir,
+                Some(&expected_paths.runtime_camp_files_root),
+            )
                 .with_context(|| {
                     format!("failed to inspect data directory {}", data_dir.display())
                 })?;

@@ -496,13 +496,17 @@ impl DatabaseAdmission {
             // Any other entry — a foreign database, a note, an unknown directory
             // — is never adopted, rewritten or deleted, so initialization is
             // refused instead of guessed.
-            let entries = unmarked_directory_entries(lease.data_dir()).map_err(|error| {
+            let mut entries = unmarked_directory_entries(lease.data_dir()).map_err(|error| {
                 AdmissionInfrastructureError::filesystem(
                     "inspect data directory for unmarked entries",
                     lease.data_dir(),
                     &error,
                 )
             })?;
+            if observed.shm.is_some() {
+                let shm_name = format!("{AUTHORITY_MAIN_FILE_NAME}-shm");
+                entries.retain(|entry| entry != &shm_name);
+            }
             if !entries.is_empty() {
                 return Ok(AdmissionAssessment::Blocked(Box::new(
                     AuthorityBlock::NonemptyUnmarkedDirectory {

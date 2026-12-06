@@ -52,7 +52,7 @@ describe('built-in Pi primary seed display copy', () => {
       const seeded = agent()
       expect(displayAgentName(seeded)).toBe('Pi primary assistant')
       expect(displayAgentRole(seeded)).toBe('Built-in primary assistant')
-      expect(displayAgentPurpose(seeded)).toBe("Breaks user goals into executable member tasks, tracks actual results, and reports truthfully without accepting outcomes on the user's behalf.")
+      expect(displayAgentPurpose(seeded)).toBe("Breaks user goals into executable member tasks, tracks actual results, and reports truthfully without accepting artifacts on the user's behalf.")
     } finally {
       await changeInterfaceLanguage(languageTestApi, 'zh-CN')
     }

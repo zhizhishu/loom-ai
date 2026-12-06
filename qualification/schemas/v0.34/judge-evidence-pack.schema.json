@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/v0.34/judge-evidence-pack.schema.json",
-  "title": "Rovai v0.34 Judge Evidence Pack",
+  "$id": "https://schemas.loom.invalid/v0.34/judge-evidence-pack.schema.json",
+  "title": "LOOM v0.34 Judge Evidence Pack",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,7 +16,7 @@
   ],
   "properties": {
     "artifactId": { "$ref": "artifact-envelope.schema.json#/$defs/stableId" },
-    "schemaId": { "const": "rovai.qualification.judge-evidence-pack" },
+    "schemaId": { "const": "loom.qualification.judge-evidence-pack" },
     "schemaVersion": { "const": "1.0.0" },
     "producer": { "$ref": "artifact-envelope.schema.json#/$defs/producer" },
     "binding": { "$ref": "artifact-envelope.schema.json#/$defs/binding" },
