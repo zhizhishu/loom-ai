@@ -18,8 +18,11 @@ import {
   assertSupportedNode,
   bundleManifest,
   commitStagedPi,
+  copyDependencyClosure,
   hostArch,
   hostPlatform,
+  npmPlatformTarget,
+  packagePlatformMismatch,
   stageEmbeddedPi,
   verifyBundledPi
 } from '../package-embedded-pi.mjs'
@@ -46,9 +49,30 @@ if (process.argv.includes('--version')) {
 }
 `
 
+// A store seed npm would not have installed on this host: the packager must drop
+// it and record the skip in pi-bundle.json.
+const FOREIGN_OS = npmPlatformTarget().os === 'linux' ? 'darwin' : 'linux'
+
 function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
+}
+
+/** Minimal installed package: a manifest plus one runtime file. */
+function writePackage(directory, manifest) {
+  writeJson(join(directory, 'package.json'), { version: '1.0.0', main: 'index.js', ...manifest })
+  writeFileSync(join(directory, 'index.js'), 'module.exports = {}\n')
+}
+
+/** Every file below `directory` as posix-style relative paths. */
+function listFiles(directory, prefix = '') {
+  const files = []
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const relative = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`
+    if (entry.isDirectory()) files.push(...listFiles(join(directory, entry.name), relative))
+    else files.push(relative)
+  }
+  return files
 }
 
 /**
@@ -123,6 +147,16 @@ function makeFixtureSource(root, { requestLog, withDependency = true } = {}) {
     dependencies: { alpha: '2.0.0' }
   })
   writeFileSync(join(beta, 'index.js'), "module.exports = { name: 'beta' }\n")
+  // Physically installed, but declared for another OS: npm would never have
+  // installed it here, so the packager must drop it and report the skip.
+  const foreignSeed = join(packageRoot, 'node_modules/@platform/foreign-seed')
+  writeJson(join(foreignSeed, 'package.json'), {
+    name: '@platform/foreign-seed',
+    version: '1.0.0',
+    main: 'index.js',
+    os: [FOREIGN_OS]
+  })
+  writeFileSync(join(foreignSeed, 'index.js'), 'module.exports = { foreign: true }\n')
   return packageRoot
 }
 
@@ -204,6 +238,21 @@ test('manifest digests are reproducible and independent of input order', () => {
   assert.match(first.treeSha256, /^[0-9a-f]{64}$/)
   assert.deepEqual(first.files.map((file) => file.path), [...files.map((file) => file.path)].sort())
   assert.equal(first.closureComplete, true)
+  assert.deepEqual(first.skippedPlatformPackages, [])
+  assert.deepEqual(
+    bundleManifest({
+      files,
+      platform: hostPlatform(),
+      arch: hostArch(),
+      nodeVersion: 'v22.19.0',
+      launcher,
+      node: 'node/node',
+      entry: 'node_modules/x/dist/cli.js',
+      skippedPlatformPackages: ['@platform/b', '@platform/a']
+    }).skippedPlatformPackages,
+    ['@platform/a', '@platform/b'],
+    'excluded native packages are recorded in sorted order'
+  )
   assert.throws(() => bundleManifest({
     files,
     platform: hostPlatform(),
@@ -362,6 +411,371 @@ test('required dependency missing fails hard while optional dependency is report
   }
 })
 
+test('platform filtering normalises both target spellings without changing the manifest contract', () => {
+  // Canonical (manifest/Core) and Node spellings both reach the same npm target.
+  assert.deepEqual(npmPlatformTarget({ platform: 'macos', arch: 'aarch64' }), { os: 'darwin', cpu: 'arm64', libc: null })
+  assert.deepEqual(npmPlatformTarget({ platform: 'darwin', arch: 'arm64' }), { os: 'darwin', cpu: 'arm64', libc: null })
+  assert.deepEqual(npmPlatformTarget({ platform: 'windows', arch: 'x86_64' }), { os: 'win32', cpu: 'x64', libc: null })
+  assert.deepEqual(npmPlatformTarget({ platform: 'win32', arch: 'x64' }), { os: 'win32', cpu: 'x64', libc: null })
+  assert.deepEqual(npmPlatformTarget({ platform: 'linux', arch: 'x86_64' }), { os: 'linux', cpu: 'x64', libc: 'glibc' })
+  assert.deepEqual(npmPlatformTarget({ platform: 'linux', arch: 'riscv64' }), { os: 'linux', cpu: 'riscv64', libc: 'glibc' })
+  // Linux alone has a libc default; an explicit libc always wins.
+  assert.deepEqual(
+    npmPlatformTarget({ platform: 'linux', arch: 'aarch64', libc: 'musl' }),
+    { os: 'linux', cpu: 'arm64', libc: 'musl' }
+  )
+  assert.equal(npmPlatformTarget({ platform: 'macos', arch: 'aarch64', libc: 'glibc' }).libc, 'glibc')
+  assert.deepEqual(npmPlatformTarget(), npmPlatformTarget({ platform: hostPlatform(), arch: hostArch() }))
+  // The manifest keeps recording the names Core compares against.
+  assert.equal(hostPlatform('darwin'), 'macos')
+  assert.equal(hostPlatform('win32'), 'windows')
+  assert.equal(hostArch('x64'), 'x86_64')
+  assert.equal(hostArch('arm64'), 'aarch64')
+})
+
+test('native declarations reject exactly the packages npm would not install', () => {
+  const linuxX64 = npmPlatformTarget({ platform: 'linux', arch: 'x86_64' })
+  const linuxMusl = npmPlatformTarget({ platform: 'linux', arch: 'x86_64', libc: 'musl' })
+  const darwinArm64 = npmPlatformTarget({ platform: 'darwin', arch: 'aarch64' })
+  const windowsX64 = npmPlatformTarget({ platform: 'windows', arch: 'x86_64' })
+  const field = (manifest, target) => packagePlatformMismatch(manifest, target)?.field ?? null
+
+  // Pure JS declares nothing and is installable everywhere.
+  for (const target of [linuxX64, darwinArm64, windowsX64]) {
+    assert.equal(packagePlatformMismatch({}, target), null)
+    assert.equal(packagePlatformMismatch({ os: [], cpu: [], libc: [] }, target), null)
+    assert.equal(field({ os: 'any' }, target), null)
+  }
+  // String declarations are normalised the way npm does.
+  assert.equal(field({ os: 'linux', cpu: 'x64', libc: 'glibc' }, linuxX64), null)
+  assert.equal(field({ os: 'darwin' }, linuxX64), 'os')
+  assert.deepEqual(
+    packagePlatformMismatch({ cpu: ['riscv64'] }, linuxX64),
+    { field: 'cpu', declared: ['riscv64'], expected: 'x64' }
+  )
+  // libc: Linux defaults to glibc, an explicit target libc overrides it, and a
+  // declared libc never silently passes a target with no known libc.
+  assert.equal(field({ os: ['linux'], cpu: ['x64'] }, linuxX64), null)
+  assert.equal(field({ libc: ['glibc'] }, linuxX64), null)
+  assert.equal(field({ libc: ['musl'] }, linuxX64), 'libc')
+  assert.equal(field({ libc: ['musl'] }, linuxMusl), null)
+  assert.equal(field({ libc: ['glibc'] }, linuxMusl), 'libc')
+  assert.deepEqual(
+    packagePlatformMismatch({ libc: ['musl'] }, darwinArm64),
+    { field: 'libc', declared: ['musl'], expected: null }
+  )
+  assert.equal(field({ libc: ['musl'] }, windowsX64), 'libc')
+  assert.equal(
+    field({ libc: ['glibc'] }, npmPlatformTarget({ platform: 'darwin', arch: 'aarch64', libc: 'glibc' })),
+    null
+  )
+  // A sole 'any' admits everything; 'any' inside a longer list is not a wildcard.
+  assert.equal(field({ os: ['any'] }, darwinArm64), null)
+  assert.equal(field({ os: ['any', '!linux'] }, darwinArm64), 'os')
+  assert.equal(field({ os: ['any', '!linux'] }, linuxX64), 'os')
+  // An explicit negative entry vetoes even when a positive entry matches.
+  assert.equal(field({ os: ['linux', '!linux'] }, linuxX64), 'os')
+  assert.equal(field({ os: ['!darwin'] }, linuxX64), null)
+  assert.equal(field({ os: ['!darwin'] }, darwinArm64), 'os')
+  assert.equal(field({ cpu: ['!arm64'] }, darwinArm64), 'cpu')
+  assert.equal(field({ cpu: ['!arm64'] }, linuxX64), null)
+  // A positive list requires a matching entry.
+  assert.equal(field({ os: ['linux', 'darwin'] }, windowsX64), 'os')
+  assert.equal(field({ os: ['linux', '!freebsd'] }, linuxX64), null)
+})
+
+/**
+ * Store fixture for native-platform filtering. Declared packages are hoisted so
+ * only an optional edge can reach them; undeclared ones live in the Pi package's
+ * own store so only the seed scan reaches them.
+ */
+const PLATFORM_PACKAGES = {
+  'linux-x64-glibc': { os: ['linux'], cpu: ['x64'], libc: ['glibc'] },
+  'linux-x64-no-libc': { os: ['linux'], cpu: ['x64'] },
+  'linux-x64-musl': { os: ['linux'], cpu: ['x64'], libc: ['musl'] },
+  'linux-arm64': { os: ['linux'], cpu: ['arm64'] },
+  'linux-riscv64': { os: ['linux'], cpu: ['riscv64'] },
+  'freebsd-arm64': { os: ['freebsd'], cpu: ['arm64'] },
+  'win32-x64': { os: ['win32'], cpu: ['x64'] },
+  'win32-arm64': { os: ['win32'], cpu: ['arm64'] },
+  'darwin-arm64': { os: ['darwin'], cpu: ['arm64'] },
+  'darwin-x64': { os: ['darwin'], cpu: ['x64'] },
+  'darwin-universal': { os: ['darwin'] },
+  'pure-js': {},
+  'not-darwin': { os: ['!darwin'] },
+  'not-arm64': { cpu: ['!arm64'] },
+  'any-os': { os: ['any'] },
+  'musl-only': { libc: ['musl'] }
+}
+
+function makePlatformFixture(root, { declared }) {
+  const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+  const names = Object.keys(PLATFORM_PACKAGES)
+  writeJson(join(packageRoot, 'package.json'), {
+    name: EMBEDDED_PI_PACKAGE,
+    version: EMBEDDED_PI_VERSION,
+    license: 'MIT',
+    ...(declared
+      ? { optionalDependencies: Object.fromEntries(names.map((name) => [`@platform/${name}`, '1.0.0'])) }
+      : {})
+  })
+  const install = (store) => {
+    for (const name of names) {
+      const directory = join(store, '@platform', name)
+      writeJson(join(directory, 'package.json'), {
+        name: `@platform/${name}`,
+        version: '1.0.0',
+        main: 'index.js',
+        ...PLATFORM_PACKAGES[name]
+      })
+      writeFileSync(join(directory, 'index.js'), `module.exports = { platform: ${JSON.stringify(name)} }\n`)
+    }
+  }
+  install(declared ? join(root, 'node_modules') : join(packageRoot, 'node_modules'))
+  return packageRoot
+}
+
+// Expected closure for each bundle target; `keep`/`skip` are the package names
+// below `@platform/`. The brief's matrix is covered verbatim, plus `!`-prefixed
+// declarations, `any`, a universal darwin package and a libc-only package.
+const PLATFORM_MATRIX = [
+  {
+    label: 'linux/x86_64',
+    target: { platform: 'linux', arch: 'x86_64' },
+    keep: ['any-os', 'linux-x64-glibc', 'linux-x64-no-libc', 'not-arm64', 'not-darwin', 'pure-js'],
+    skip: ['darwin-arm64', 'darwin-universal', 'darwin-x64', 'freebsd-arm64', 'linux-arm64', 'linux-riscv64', 'linux-x64-musl', 'musl-only', 'win32-arm64', 'win32-x64']
+  },
+  {
+    label: 'darwin/aarch64',
+    target: { platform: 'darwin', arch: 'aarch64' },
+    keep: ['any-os', 'darwin-arm64', 'darwin-universal', 'pure-js'],
+    skip: ['darwin-x64', 'freebsd-arm64', 'linux-arm64', 'linux-riscv64', 'linux-x64-glibc', 'linux-x64-musl', 'linux-x64-no-libc', 'musl-only', 'not-arm64', 'not-darwin', 'win32-arm64', 'win32-x64']
+  },
+  {
+    label: 'windows/x86_64',
+    target: { platform: 'windows', arch: 'x86_64' },
+    keep: ['any-os', 'not-arm64', 'not-darwin', 'pure-js', 'win32-x64'],
+    skip: ['darwin-arm64', 'darwin-universal', 'darwin-x64', 'freebsd-arm64', 'linux-arm64', 'linux-riscv64', 'linux-x64-glibc', 'linux-x64-musl', 'linux-x64-no-libc', 'musl-only', 'win32-arm64']
+  }
+]
+
+test('seeds and optional dependencies exclude native packages for another platform', async () => {
+  for (const entry of PLATFORM_MATRIX) {
+    for (const declared of [false, true]) {
+      const mode = declared ? 'optional dependency' : 'root-store seed'
+      const root = workspace()
+      try {
+        const source = makePlatformFixture(root, { declared })
+        const destination = join(root, 'closure')
+        const closure = await copyDependencyClosure(source, destination, entry.target)
+        assert.equal(
+          closure.packages.filter((packaged) => packaged.name === EMBEDDED_PI_PACKAGE).length,
+          1,
+          `${entry.label} must always package the Pi root package`
+        )
+        const retained = closure.packages.filter((packaged) => packaged.name !== EMBEDDED_PI_PACKAGE)
+        assert.deepEqual(
+          retained.map((packaged) => packaged.name).sort(),
+          entry.keep.map((name) => `@platform/${name}`).sort(),
+          `${entry.label} ${mode}: only installable packages may be copied`
+        )
+        for (const packaged of retained) {
+          const directory = join(destination, ...packaged.placement.split('/'))
+          assert.ok(existsSync(join(directory, 'package.json')), `${packaged.name} must be copied`)
+          assert.ok(existsSync(join(directory, 'index.js')), `${packaged.name} must keep its runtime file`)
+        }
+        assert.deepEqual(
+          closure.skippedPlatformPackages,
+          entry.skip.map((name) => `@platform/${name}`).sort(),
+          `${entry.label} ${mode}: every foreign-platform package must be reported`
+        )
+        // The report must match the tree: a skipped install may not exist anywhere.
+        const copied = listFiles(destination)
+        for (const name of entry.skip) {
+          assert.equal(
+            copied.some((file) => file.includes(`/@platform/${name}/`)),
+            false,
+            `${entry.label} ${mode}: ${name} must not exist in the staged tree`
+          )
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  }
+})
+
+test('a required copy of a skipped seed keeps another same-name install skipped', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    const store = join(root, 'node_modules')
+    const foreign = { os: ['linux'], cpu: ['x64'] }
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      optionalDependencies: { 'optional-consumer': '1.0.0' }
+    })
+    // Seed `native` declares another platform, yet a pure-JS sibling requires it.
+    writePackage(join(packageRoot, 'node_modules/native'), { name: 'native', ...foreign })
+    writePackage(join(packageRoot, 'node_modules/local-consumer'), {
+      name: 'local-consumer',
+      dependencies: { native: '1.0.0' }
+    })
+    // The hoisted install of the same name is reachable only through an optional
+    // edge, whose nearest lookup lands on that hoisted copy.
+    writePackage(join(store, 'native'), { name: 'native', ...foreign })
+    writePackage(join(store, 'optional-consumer'), {
+      name: 'optional-consumer',
+      optionalDependencies: { native: '1.0.0' }
+    })
+    const destination = join(root, 'closure')
+    const closure = await copyDependencyClosure(packageRoot, destination, { platform: 'darwin', arch: 'aarch64' })
+    const copiedNative = closure.packages.filter((packaged) => packaged.name === 'native')
+    assert.equal(copiedNative.length, 1, 'the required edge must copy the root-store seed')
+    assert.match(copiedNative[0].placement, /pi-coding-agent\/node_modules\/native$/)
+    assert.ok(existsSync(join(destination, ...copiedNative[0].placement.split('/'), 'package.json')))
+    assert.equal(
+      existsSync(join(destination, 'node_modules', 'native')),
+      false,
+      'the skipped hoisted install must not exist'
+    )
+    assert.deepEqual(closure.skippedPlatformPackages, ['native'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a packaged install never masks a same-name install skipped for another platform', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    const store = join(root, 'node_modules')
+    const foreign = { os: ['linux'], cpu: ['x64'] }
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      dependencies: { 'required-consumer': '1.0.0' },
+      optionalDependencies: { 'optional-consumer': '1.0.0' }
+    })
+    // Only this install stays skipped: no required edge reaches the root store.
+    writePackage(join(packageRoot, 'node_modules/native'), { name: 'native', ...foreign })
+    // The hoisted install is skipped by the optional edge and then copied by the
+    // required edge, so the packaged copy must not erase the other skip record.
+    writePackage(join(store, 'native'), { name: 'native', ...foreign })
+    writePackage(join(store, 'optional-consumer'), {
+      name: 'optional-consumer',
+      optionalDependencies: { native: '1.0.0' }
+    })
+    writePackage(join(store, 'required-consumer'), {
+      name: 'required-consumer',
+      dependencies: { native: '1.0.0' }
+    })
+    const destination = join(root, 'closure')
+    const closure = await copyDependencyClosure(packageRoot, destination, { platform: 'darwin', arch: 'aarch64' })
+    assert.ok(
+      existsSync(join(destination, 'node_modules', 'native', 'package.json')),
+      'the required edge must copy the hoisted install'
+    )
+    assert.equal(
+      existsSync(join(destination, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'), 'node_modules', 'native')),
+      false,
+      'the seed no required edge reaches must not exist'
+    )
+    assert.deepEqual(closure.skippedPlatformPackages, ['native'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('an optional dependency overrides the same name declared in dependencies', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    const store = join(root, 'node_modules')
+    const target = { platform: 'darwin', arch: 'aarch64' }
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      dependencies: { 'overlap-native': '1.0.0' },
+      optionalDependencies: { 'overlap-native': '1.0.0' }
+    })
+    // npm treats the overlapped name as optional, so its platform declaration is
+    // honoured instead of being forced in by the required map.
+    writePackage(join(store, 'overlap-native'), { name: 'overlap-native', os: ['linux'], cpu: ['x64'] })
+    const destination = join(root, 'closure')
+    const closure = await copyDependencyClosure(packageRoot, destination, target)
+    assert.deepEqual(closure.packages.map((packaged) => packaged.name), [EMBEDDED_PI_PACKAGE])
+    assert.deepEqual(closure.skippedPlatformPackages, ['overlap-native'])
+    assert.deepEqual(closure.optionalMissing, [])
+    assert.equal(
+      existsSync(join(destination, 'node_modules', 'overlap-native')),
+      false,
+      'a filtered optional install must not exist in the staged tree'
+    )
+
+    // The same overlapped edge stays optional when nothing is installed: reported
+    // as missing-optional, never as a hard required failure (see the required
+    // dependency test above for the genuinely required case).
+    rmSync(join(store, 'overlap-native'), { recursive: true, force: true })
+    const absent = await copyDependencyClosure(packageRoot, join(root, 'absent'), target)
+    assert.deepEqual(absent.optionalMissing, ['overlap-native'])
+    assert.deepEqual(absent.skippedPlatformPackages, [])
+    assert.equal(existsSync(join(root, 'absent', 'node_modules', 'overlap-native')), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('required dependency resolution is never filtered by declared platform', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    const foreign = join(root, 'node_modules', '@platform', 'required-foreign')
+    writeJson(join(foreign, 'package.json'), {
+      name: '@platform/required-foreign',
+      version: '1.0.0',
+      main: 'index.js',
+      os: ['linux'],
+      cpu: ['x64'],
+      libc: ['glibc']
+    })
+    writeFileSync(join(foreign, 'index.js'), 'module.exports = {}\n')
+    const target = { platform: 'darwin', arch: 'aarch64' }
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      dependencies: { '@platform/required-foreign': '1.0.0' }
+    })
+    const closure = await copyDependencyClosure(packageRoot, join(root, 'present'), target)
+    assert.deepEqual(
+      closure.packages.map((packaged) => packaged.name).sort(),
+      [EMBEDDED_PI_PACKAGE, '@platform/required-foreign'].sort(),
+      'a required edge is copied even when the package declares another platform'
+    )
+    assert.deepEqual(closure.skippedPlatformPackages, [])
+
+    // A required dependency that is not installed stays a hard error: a platform
+    // declaration can never downgrade a required edge to a silent skip.
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      dependencies: { '@platform/required-absent': '1.0.0' }
+    })
+    await assert.rejects(
+      copyDependencyClosure(packageRoot, join(root, 'absent'), target),
+      /required Pi dependency is not installed: @platform\/required-absent/
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('stage refuses a non-empty destination and preserves the user files', async () => {
   const root = workspace()
   try {
@@ -421,6 +835,13 @@ describe('staged bundle', () => {
     for (const file of manifest.files) assertPortableRelativePath(file.path)
     assert.ok(!readFileSync(staged.manifestPath, 'utf8').includes(root), 'manifest must not embed machine paths')
     assert.deepEqual(manifest.optionalMissing, ['@mariozechner/clipboard'])
+    assert.deepEqual(manifest.skippedPlatformPackages, ['@platform/foreign-seed'])
+    assert.deepEqual(staged.skippedPlatformPackages, ['@platform/foreign-seed'])
+    assert.equal(
+      manifest.files.some((file) => file.path.includes('foreign-seed')),
+      false,
+      'a native package declared for another platform must not be packaged'
+    )
     assert.ok(existsSync(staged.launcher))
     assert.ok(existsSync(staged.entry))
     assert.ok(existsSync(staged.node))
@@ -484,6 +905,7 @@ describe('staged bundle', () => {
   test('re-verifying the staged bundle succeeds and detects payload tampering', async () => {
     const verified = await verifyBundledPi({ root: destination })
     assert.equal(verified.piVersion, EMBEDDED_PI_VERSION)
+    assert.deepEqual(verified.manifest.skippedPlatformPackages, ['@platform/foreign-seed'])
     const tampered = join(destination, 'node_modules', '@earendil-works/pi-ai', 'dist', 'index.js')
     const original = readFileSync(tampered)
     writeFileSync(tampered, 'module.exports = { tampered: true }\n')
@@ -504,6 +926,21 @@ describe('staged bundle', () => {
     writeFileSync(manifestPath, `${JSON.stringify(escaped, null, 2)}\n`)
     await assert.rejects(verifyBundledPi({ root: destination, launchCheck: false }), /portable path|unsafe segment/)
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+    await verifyBundledPi({ root: destination, launchCheck: false })
+  })
+
+  test('a bundle staged before platform filtering still verifies', async () => {
+    const manifestPath = join(destination, 'pi-bundle.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const legacy = { ...manifest }
+    delete legacy.skippedPlatformPackages
+    writeFileSync(manifestPath, `${JSON.stringify(legacy, null, 2)}\n`)
+    try {
+      const verified = await verifyBundledPi({ root: destination, launchCheck: false })
+      assert.equal(verified.manifest.skippedPlatformPackages, undefined)
+    } finally {
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+    }
     await verifyBundledPi({ root: destination, launchCheck: false })
   })
 

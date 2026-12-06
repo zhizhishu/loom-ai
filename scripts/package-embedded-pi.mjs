@@ -12,6 +12,10 @@
 // - The destination is never deleted. A non-empty destination is refused unless
 //   --verify is used; a successful stage is renamed atomically into place.
 // - The manifest records only portable relative paths, never machine paths.
+// - Native packages that declare another OS, CPU or libc than the bundle target
+//   are excluded from the closure, but only where npm would not have installed
+//   them anyway: root-store seeds and optionalDependencies. A required edge is
+//   never dropped, so a missing required dependency stays a hard failure.
 // - No Pi user state (auth.json / models.json / settings.json / sessions / .pi)
 //   is ever copied. The verify run uses a throwaway private home.
 // - Verification runs the real entry with Node directly (no cmd shell), sends one
@@ -99,6 +103,64 @@ export function hostArch(arch = process.arch) {
   return arch
 }
 
+// npm's `os`/`cpu`/`libc` fields speak Node's spelling (`win32`, `darwin`,
+// `x64`, `arm64`), while this packager records the Rust target names (`windows`,
+// `macos`, `x86_64`, `aarch64`) that Core compares against. Both spellings are
+// accepted here so closure filtering never depends on which one a caller used;
+// anything else (e.g. `riscv64`) passes through unchanged.
+const NPM_OS = { windows: 'win32', macos: 'darwin', darwin: 'darwin' }
+const NPM_CPU = { x86_64: 'x64', aarch64: 'arm64' }
+
+/**
+ * The npm spelling of a bundle target. Only Linux takes a libc default (glibc);
+ * an explicit `libc` always wins, and every other target has no known libc.
+ */
+export function npmPlatformTarget({ platform = hostPlatform(), arch = hostArch(), libc } = {}) {
+  const os = NPM_OS[platform] ?? platform
+  const cpu = NPM_CPU[arch] ?? arch
+  return { os, cpu, libc: libc ?? (os === 'linux' ? 'glibc' : null) }
+}
+
+/** `os`/`cpu`/`libc` is a string or an array; anything else counts as absent. */
+function declaredPlatformList(value) {
+  if (typeof value === 'string') return value.length === 0 ? [] : [value]
+  if (!Array.isArray(value)) return []
+  return value.filter((entry) => typeof entry === 'string' && entry.length > 0)
+}
+
+/**
+ * npm's own platform-list rule: a sole `any` admits everything, an explicit
+ * `!value` vetoes, a positive entry must match, and an all-negative list admits
+ * whatever it does not exclude. `any` inside a longer list is not a wildcard.
+ */
+function platformListAdmits(declared, value) {
+  if (declared.length === 1 && declared[0] === 'any') return true
+  if (declared.includes(`!${value}`)) return false
+  const positive = declared.filter((entry) => !entry.startsWith('!'))
+  if (positive.length === 0) return true
+  return positive.includes(value)
+}
+
+/**
+ * The first declared platform field that rejects this target, or null when the
+ * package is installable there. Undeclared fields mean every platform (pure JS).
+ * A package that declares a libc is native to one libc, so a target with no known
+ * libc (any non-Linux target) rejects it rather than passing it silently.
+ */
+export function packagePlatformMismatch(manifest, target) {
+  for (const field of ['os', 'cpu', 'libc']) {
+    const declared = declaredPlatformList(manifest?.[field])
+    if (declared.length === 0) continue
+    const expected = target[field] ?? null
+    if (expected === null) {
+      if (field === 'libc') return { field, declared, expected: null }
+      continue
+    }
+    if (!platformListAdmits(declared, expected)) return { field, declared, expected }
+  }
+  return null
+}
+
 /** Portable relative path: posix separators, no drive, no parent, no empty part. */
 export function assertPortableRelativePath(value) {
   if (typeof value !== 'string' || value.length === 0) throw new Error('portable path must be a non-empty string')
@@ -175,7 +237,8 @@ export function bundleManifest({
   piVersion = EMBEDDED_PI_VERSION,
   closureComplete = true,
   launchKind = 'native',
-  optionalMissing = []
+  optionalMissing = [],
+  skippedPlatformPackages = []
 }) {
   if (piVersion !== EMBEDDED_PI_VERSION) throw new Error(`embedded Pi must be pinned to ${EMBEDDED_PI_VERSION}`)
   for (const key of [launcher, node, entry]) assertPortableRelativePath(key)
@@ -205,6 +268,7 @@ export function bundleManifest({
     node,
     entry,
     optionalMissing: [...optionalMissing].sort(),
+    skippedPlatformPackages: [...skippedPlatformPackages].sort(),
     files: entries,
     treeSha256: digest.digest('hex')
   }
@@ -325,13 +389,21 @@ function copyFileRecording(file, destinationRoot, stats) {
  * versions of the same package name coexisting. Version selection is never
  * performed here, and a required dependency that cannot be resolved is a hard
  * failure (optional ones are only reported).
+ *
+ * Only the two categories npm may legitimately omit are filtered by declared
+ * `os`/`cpu`/`libc`: root-store seeds (`seed: true`) and optional edges. A
+ * required edge is never dropped, so a foreign-platform package a required
+ * dependency names is still copied and a missing required one still fails hard.
  */
-export async function copyDependencyClosure(source, nodeModulesDestination) {
+export async function copyDependencyClosure(source, nodeModulesDestination, { platform, arch, libc } = {}) {
   const sourceDirectory = realpathSync(resolve(source))
   const store = installedModuleStore(sourceDirectory)
+  const platformTarget = npmPlatformTarget({ platform, arch, libc })
   const stats = []
   const packages = []
   const optionalMissing = []
+  // canonical directory -> package name, for installs skipped on platform grounds
+  const platformSkips = new Map()
   // target relative path -> canonical source directory
   const placements = new Map()
   // `${target}\u0000${canonical}` pairs already copied (bounds cycles and aliases)
@@ -340,10 +412,11 @@ export async function copyDependencyClosure(source, nodeModulesDestination) {
   // re-resolved, so the store boundary it defines cannot exclude it.
   const pending = [{ directory: sourceDirectory, name: EMBEDDED_PI_PACKAGE, optional: false }]
   // Everything physically present in the root package's own store belongs to Pi,
-  // so it is packaged even when no declared edge reaches it. The shared store of
-  // an unrelated global install is never scanned.
+  // so it is packaged even when no declared edge reaches it, unless it declares
+  // another platform. The shared store of an unrelated global install is never
+  // scanned.
   for (const seed of rootPackageStoreSeed(sourceDirectory)) {
-    pending.push({ directory: seed, optional: false })
+    pending.push({ directory: seed, optional: false, seed: true })
   }
   while (pending.length > 0) {
     const request = pending.shift()
@@ -361,6 +434,16 @@ export async function copyDependencyClosure(source, nodeModulesDestination) {
         `resolved dependency is outside the installed Node module store (${store}): ${canonical}`
       )
     }
+    const manifest = readPackageJson(canonical)
+    // Decide before a placement exists, so a required edge that reaches the same
+    // package later still copies it.
+    if (request.seed === true || request.optional === true) {
+      if (packagePlatformMismatch(manifest, platformTarget)) {
+        // Keyed by install, never by name: two installs of one name can differ.
+        platformSkips.set(canonical, manifest.name ?? request.name ?? basename(canonical))
+        continue
+      }
+    }
     const target = placementFor(store, canonical)
     const occupant = placements.get(target)
     if (occupant !== undefined && occupant !== canonical) {
@@ -370,7 +453,6 @@ export async function copyDependencyClosure(source, nodeModulesDestination) {
     const placementKey = `${target}\u0000${canonical}`
     if (copiedPlacements.has(placementKey)) continue
     copiedPlacements.add(placementKey)
-    const manifest = readPackageJson(canonical)
     const allowList = Array.isArray(manifest.files) ? normalizeAllowList(manifest.files) : null
     // Nested stores are copied as their own placements, never inline.
     const files = walkFiles(canonical, { skipDirectories: new Set(['node_modules', '.bin']) })
@@ -397,13 +479,25 @@ export async function copyDependencyClosure(source, nodeModulesDestination) {
     }
     const dependencies = Object.keys(manifest.dependencies ?? {})
     const optionalDependencies = Object.keys(manifest.optionalDependencies ?? {})
-    for (const name of dependencies) pending.push({ name, from: canonical, optional: false })
-    for (const name of optionalDependencies) {
-      if (dependencies.includes(name)) continue
-      pending.push({ name, from: canonical, optional: true })
+    // npm lets `optionalDependencies` override `dependencies` for one name: that
+    // edge is optional, so it may be absent and it is subject to the platform
+    // filter. Only names npm would treat as required stay required here.
+    for (const name of dependencies) {
+      if (optionalDependencies.includes(name)) continue
+      pending.push({ name, from: canonical, optional: false })
     }
+    for (const name of optionalDependencies) pending.push({ name, from: canonical, optional: true })
   }
-  return { packages, files: stats, optionalMissing }
+  // A skipped install can still be packaged through a required edge. Prune by the
+  // canonical directory (never by name, which same-name installs would collapse),
+  // then collapse the survivors to their package names.
+  const packagedDirectories = new Set(placements.values())
+  const skippedPlatformPackages = [...new Set(
+    [...platformSkips]
+      .filter(([canonical]) => !packagedDirectories.has(canonical))
+      .map(([, name]) => name)
+  )].sort()
+  return { packages, files: stats, optionalMissing, skippedPlatformPackages }
 }
 
 /**
@@ -803,7 +897,8 @@ export async function verifyBundledPi({ root, launchCheck = true }) {
     piVersion: manifest.piVersion,
     closureComplete: manifest.closureComplete === true,
     launchKind: manifest.launchKind,
-    optionalMissing: manifest.optionalMissing ?? []
+    optionalMissing: manifest.optionalMissing ?? [],
+    skippedPlatformPackages: manifest.skippedPlatformPackages ?? []
   })
   if (recomputed.treeSha256 !== manifest.treeSha256) {
     throw new Error(`embedded Pi tree digest mismatch: ${recomputed.treeSha256} != ${manifest.treeSha256}`)
@@ -871,6 +966,7 @@ export async function stageEmbeddedPi({
   destination,
   platform = hostPlatform(),
   arch = hostArch(),
+  libc,
   nodeExecutable,
   launcherBuilt,
   allowCommandShim = false,
@@ -908,7 +1004,7 @@ export async function stageEmbeddedPi({
   const staging = `${destinationRoot}.staging-${process.pid}-${Math.random().toString(16).slice(2)}`
   mkdirSync(staging, { recursive: true, mode: 0o700 })
   try {
-    const closure = await copyDependencyClosure(sourceDirectory, staging)
+    const closure = await copyDependencyClosure(sourceDirectory, staging, { platform, arch, libc })
     const stats = closure.files
     mkdirSync(join(staging, NODE_DIRECTORY), { recursive: true })
     const nodePortable = `${NODE_DIRECTORY}/${platform === 'windows' ? 'node.exe' : 'node'}`
@@ -943,7 +1039,8 @@ export async function stageEmbeddedPi({
       launcher: launcher.name,
       node: nodePortable,
       entry: `node_modules/${EMBEDDED_PI_PACKAGE}/${EMBEDDED_PI_ENTRY}`,
-      optionalMissing: closure.optionalMissing
+      optionalMissing: closure.optionalMissing,
+      skippedPlatformPackages: closure.skippedPlatformPackages
     })
     writeFileSync(join(staging, EMBEDDED_PI_MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`)
     if (launchCheck) await verifyBundledPi({ root: staging })
@@ -961,6 +1058,7 @@ export async function stageEmbeddedPi({
       entry: join(destinationRoot, ...manifest.entry.split('/')),
       launchKind: manifest.launchKind,
       optionalMissing: manifest.optionalMissing,
+      skippedPlatformPackages: manifest.skippedPlatformPackages,
       packages: closure.packages
     }
   } finally {
@@ -1024,6 +1122,9 @@ async function main(argv) {
     console.log('warning: this bundle uses a diagnostic .cmd shim; Core will reject it. Build crates/loom-pi-launcher and re-stage with --launcher-built')
   }
   if (result.optionalMissing.length > 0) console.log(`optional dependencies not installed: ${result.optionalMissing.join(', ')}`)
+  if (result.skippedPlatformPackages.length > 0) {
+    console.log(`platform-incompatible packages excluded: ${result.skippedPlatformPackages.join(', ')}`)
+  }
 }
 
 const invokedDirectly = process.argv[1] !== undefined

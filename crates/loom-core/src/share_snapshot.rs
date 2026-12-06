@@ -545,10 +545,24 @@ mod tests {
         let manifest = read_manifest(&root, &receipt.snapshot_id);
         assert_eq!(manifest.entries.len(), 2);
         assert!(manifest.entries.iter().any(|entry| entry.path == "nested/a.txt"));
-        // Tampering is detected.
+        // Tampering is detected. The payload is stored read-only, so an external
+        // writer must clear that first; verification catches the changed bytes.
         let payload = snapshot_payload_root(&root, &receipt.snapshot_id).unwrap();
-        fs::write(payload.join("b.txt"), b"BETA!").unwrap();
+        let tampered = payload.join("b.txt");
+        let mut perms = fs::metadata(&tampered).unwrap().permissions();
+        assert!(perms.readonly(), "snapshot payload must be stored read-only");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            perms.set_mode(0o600);
+        }
+        #[cfg(not(unix))]
+        perms.set_readonly(false);
+        fs::set_permissions(&tampered, perms).unwrap();
+        fs::write(&tampered, b"BETA!").unwrap();
         assert!(!verify_share_snapshot(&root, &receipt.snapshot_id).unwrap());
+        // Release the read-only payload entries before removing the tree.
+        crate::local_attachment_snapshot::make_owned_tree_removable(&root).unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
 
