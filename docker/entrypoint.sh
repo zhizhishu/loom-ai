@@ -22,10 +22,14 @@ if [ "$#" -gt 0 ]; then
   fail "this entrypoint takes no arguments (got: $*); use 'docker exec <container> /opt/loom/loom-server --data-dir ${data_dir} token' to read the token"
 fi
 
-# No implicit credential: the Server mints its Owner token on first start and
-# reads it only from <DATA_DIR>/web-auth.json. It has no token environment
-# input, so a token in the environment is inert and cannot fake an
-# authenticated instance.
+# No implicit credential: a token in the environment would be readable from
+# `docker inspect` and would fake an authenticated instance. The Server mints
+# its Owner token on first start and reads it only from <DATA_DIR>/web-auth.json.
+for name in LOOM_TOKEN LOOM_SERVER_TOKEN LOOM_WEB_TOKEN ADMIN_TOKEN; do
+  if [ -n "$(printenv "$name" 2>/dev/null || true)" ]; then
+    fail "refusing $name: this image has no automatic authentication; run 'loom-server token' instead"
+  fi
+done
 
 # The data root must be an explicit, existing, private directory. The Server
 # itself refuses files, symlinks and non-normalized paths (storage_layout.rs).

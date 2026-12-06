@@ -947,7 +947,7 @@
       "optionalContentSha256": "sha256:03807c9ba8eac7372212f2aaff3136e643e82879b2e4d6ceb4a558157d63c9e1"
     },
     {
-      "path": "scripts/fixtures/hard-cut-e13/external/feishu/\u0072ovai-action-values.json",
+      "path": "scripts/fixtures/hard-cut-e13/external/feishu/legacy-action-values.json",
       "exactText": "\u0072ovai",
       "expectedCount": 4,
       "category": "immutable_source_evidence",
@@ -1439,14 +1439,6 @@
       "reason": "Sealed historical qualification input: the sibling case seal pins the whole fixture tree by digest, so the sealed package name must stay verbatim. It is audit evidence, not a production package.",
       "sourceRef": "qualification/demo/DEMO-005/case-seal.json sealInput.fixtureTreeDigest=20d330a6abc9e3ef579ff949c84c5b01851236a3cfc3fe06b7b7ff95da18afac",
       "optionalContentSha256": "sha256:bc20d47027cafd109e612202f5b11aa8c588815650a22b75a9bf63fc3eed24b2"
-    },
-    {
-      "path": "qualification/acceptance/v0.34/acceptance-registry.json",
-      "exactText": "crates/\u0072ovai-core/src/team_tool.rs",
-      "expectedCount": 3,
-      "category": "immutable_source_evidence",
-      "reason": "Acceptance registry records the original source location each historical check was defined against; rewriting it would sever the check from its recorded evidence.",
-      "sourceRef": "Lead docs decision 2026-12-06 (historical acceptance registry keeps fixed original source facts)"
     },
     {
       "path": "LICENSE",
@@ -3687,6 +3679,741 @@
       "category": "immutable_source_evidence",
       "reason": "Pinned frozen qualification dependency: the exact first-party v0.34 catalog URI / schemaId is byte-frozen in qualification/schemas and must not be rewritten; only this contract's own identifier changes.",
       "sourceRef": "Lead docs decision 2026-12-06; qualification/schemas/v0.34/schema-catalog.json"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/dsh.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/dsh/bootstrap.mjs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/acp.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_fleet.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/monitoring.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_failure.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-minimax-code-v1.json",
+      "exactText": "https://github.com/murray17/\u0072ovai-ai/actions/runs/39118702398",
+      "expectedCount": 1,
+      "category": "upstream_attribution",
+      "reason": "Historical upstream GitHub Actions run URL preserved verbatim as provenance for the original qualification run.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (P/E); qualification/runtime-platform"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-minimax-code-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/acp.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-minimax-code-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/native_usage.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/linux-x64-minimax-code-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_fleet.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/dsh.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/dsh/bootstrap.mjs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/acp.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_fleet.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/monitoring.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_failure.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v2.json",
+      "exactText": "\"crates/\u0072ovai-core/src/dsh.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v2.json",
+      "exactText": "\"crates/\u0072ovai-core/src/dsh/bootstrap.mjs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v2.json",
+      "exactText": "\"crates/\u0072ovai-core/src/acp.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v2.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_fleet.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-arm64-deepseek-harness-v2.json",
+      "exactText": "\"crates/\u0072ovai-core/src/agent_runtime_adapter.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/macos-x64-minimax-code-v1.json",
+      "exactText": "\"\u0072vcamp_01m51xakpdeq0vvbddakjca0pv\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/dsh.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/dsh/bootstrap.mjs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/acp.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_fleet.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/monitoring.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_failure.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/application.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_diff.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/runtime_file_operation.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/skill.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-deepseek-harness-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/agent_runtime_adapter.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-minimax-code-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/acp.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-minimax-code-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/native_usage.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-minimax-code-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/current_input_skill.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-minimax-code-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/managed_skills.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "qualification/runtime-platform/windows-x64-minimax-code-v1.json",
+      "exactText": "\"crates/\u0072ovai-core/src/native_skills.rs\"",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Historical qualification provenance key or recorded thread identifier from the original pre-hard-cut test run; not an active runtime path or compatibility alias.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); crates/loom-core/src/runtime_platform_admission.rs"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/state/manifest.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 25,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json",
+      "optionalContentSha256": "sha256:a57028eafaccc6f9f0f049fc8ee013ce432d40c07f6c878776efd3f5ef5b8575"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/state/node-tokens.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 3,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json",
+      "optionalContentSha256": "sha256:1ca2584dac6ba2c3f50474acfcab97ec64400ad0b32d3dfc290d50bebd487713"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "exactText": "\u0052ovai",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:5df7fd8baac5aae4755577b52a3e3c498c756c3c7a7085dcf3cbdf9c2675c257"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/profile/indexeddb-auth-sessions.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:2a9223133fafd3cc0143fbfca7345e6aa6f7120084641c8a816501a2ff7194be"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/profile/indexeddb-device-identity.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:fb90fbd33a0cde6817807d56a1f6f4ec3da3590fbc522cf42e148705b9c497fc"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/profile/indexeddb-tab-leases.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:5bc4bd0e2452ab571772caf22ac019c5cfeb9c619ed3866a89de10e11dc0d375"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/profile/local-storage-presentation.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:2a6af273dda30a945ce6b1c2c5d70cde8a08ec4be08fe69c331d3fa87799a48b"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/profile/local-storage-tab-released.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:304709015a6f9d3c4b8397b7e4a54094f5512bd006fba280e00eaa104f08e154"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/profile/session-storage-tab-a.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 6,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:8ba51e3c51c98e4ed8cc2c23a4dc4f81f00ab9f014fc01047e490bc1d486fd30"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/profile/session-storage-tab-b.json",
+      "exactText": "\u0072ovai",
+      "expectedCount": 6,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 negative-test fixture pinned byte-for-byte; proves LOOM rejects legacy state, tokens, or browser namespaces without adopting them.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:7ab78be8063c8afcaec2ed2fcccf49617a91a7932793e237c36ba025c3208802"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0052ovai AI 0.5.1`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai-web-auth-v1`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai-web-device-v1`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai-web-tab-owners-v1`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai.web.auth.v1`",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai.web.session.v1`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai.web.tab.v1`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai.web.edits.v1`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai.web.history.v1:<scope>`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai.web.released:<tabId>`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai.web.released:<tabIdA>`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`\u0072ovai.presentation:<origin>/<owner>:general`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/fixtures/hard-cut-e13/web/README.md",
+      "exactText": "`window.history.state.\u0072ovai`",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Frozen pre-hard-cut B0 browser-profile fixture index documenting legacy IndexedDB, localStorage, and sessionStorage keys that LOOM must reject.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json",
+      "optionalContentSha256": "sha256:eafe04db7ee7dd3764e3066ff5d4c610ef6a0288be1f65b4a9e69b97b2b35150"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "\u0072ovaiAction",
+      "expectedCount": 18,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "选择 \u0052ovai 项目",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "\u0072ovai.v1.",
+      "expectedCount": 4,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "\u0072ovai\\.v1\\.",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "data-\u0072ovai-structured-camp-message-v1",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "\u0072ovai:\\/\\/thread\\/\u0072vcamp_",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "\u0072ovai-ai-npm-packages",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "\u0072ovai-personal-linux-x64-0.5.1",
+      "expectedCount": 3,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "\u0072ovai-server-linux-x64-0.5.1",
+      "expectedCount": 3,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-external.test.mjs",
+      "exactText": "\u0072ovai-desktop",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut callback, clipboard, and package metadata bytes; not a runtime compatibility path.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/external/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-state.test.mjs",
+      "exactText": "\u0072ovai.sqlite",
+      "expectedCount": 30,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut SQLite WAL state and legacy node-token digest domains; proves LOOM refuses adoption.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-state.test.mjs",
+      "exactText": "\u0072ovai_data_contract",
+      "expectedCount": 15,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut SQLite WAL state and legacy node-token digest domains; proves LOOM refuses adoption.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-state.test.mjs",
+      "exactText": "crates/\u0072ovai-web/src/nodes.rs",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut SQLite WAL state and legacy node-token digest domains; proves LOOM refuses adoption.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-state.test.mjs",
+      "exactText": "\u0072ovai-node-v1",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut SQLite WAL state and legacy node-token digest domains; proves LOOM refuses adoption.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-state.test.mjs",
+      "exactText": "\u0072ovai-node-run-v1",
+      "expectedCount": 3,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut SQLite WAL state and legacy node-token digest domains; proves LOOM refuses adoption.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-state.test.mjs",
+      "exactText": "\u0072ovai-node-pairing-v1",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut SQLite WAL state and legacy node-token digest domains; proves LOOM refuses adoption.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-state.test.mjs",
+      "exactText": "\u0072ovaiAction",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut SQLite WAL state and legacy node-token digest domains; proves LOOM refuses adoption.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-state.test.mjs",
+      "exactText": "\u0072ovai.v1.",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut fixture verification asserting frozen pre-hard-cut SQLite WAL state and legacy node-token digest domains; proves LOOM refuses adoption.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/state/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "\u0072ovai.web.session.v1",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "\u0072ovai.web.auth.v1",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "\u0072ovai.web.tab.v1",
+      "expectedCount": 3,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "\u0072ovai.web.edits.v1",
+      "expectedCount": 6,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "\u0072ovai.web.released:",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "\u0072ovai.web.history.v1:",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "history_state.\u0072ovai.",
+      "expectedCount": 2,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "\u0072ovai.presentation:",
+      "expectedCount": 4,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "\u0072ovai\\.presentation:",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
+    },
+    {
+      "path": "scripts/lib/hard-cut-web.test.mjs",
+      "exactText": "name => /\u0072ovai/u.test(name)",
+      "expectedCount": 1,
+      "category": "immutable_source_evidence",
+      "reason": "Negative hard-cut browser-storage verification asserting current LOOM readers never open or import frozen legacy IndexedDB/WebStorage namespaces.",
+      "sourceRef": "PLAN_2C_RENAME_MAP.md section 4 (E); scripts/fixtures/hard-cut-e13/web/manifest.json"
     }
   ]
 }

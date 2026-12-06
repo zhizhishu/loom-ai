@@ -404,9 +404,10 @@ test('candidate workflow references only loom-named executables', () => {
   assert.match(workflow, /cargo build --locked -p loom-host -p loom-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
   assert.match(workflow, /\$env:LOOM_HOST_BIN = /)
   assert.match(workflow, /crates\/loom-core\/src\/db\.rs/)
-  // The personal-preview assembly copies exactly the six loom-named programs.
+  // The personal-preview assembly copies exactly the five top-level LOOM
+  // programs (loom-pi-launcher is packaged inside runtime/pi/pi.exe).
   const assembly = workflow.split('      - name: Assemble isolated personal preview only after E3 passes')[1]?.split('      - name:')[0]
   assert.ok(assembly, 'the personal preview assembly step must exist')
-  assert.match(assembly, /@\('loom-host', 'loom-server', 'loom-core', 'loom', 'loom-node', 'loom-pi-launcher'\)/)
-  assertExecutableSet(assembly, new Set(['loom-host.exe', 'loom-server.exe', 'loom-core.exe', 'loom.exe', 'loom-node.exe', 'loom-pi-launcher.exe']), 'personal preview assembly')
+  assert.match(assembly, /@\('loom-host', 'loom-server', 'loom-core', 'loom', 'loom-node'\)/)
+  assertProductExecutables(assembly, 'personal preview assembly')
 })

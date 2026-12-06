@@ -11,7 +11,7 @@ last_updated: 2026-10-23
 # Host Web v9
 
 继承 [v8](host-web-v8.md)，仅补齐 [Composer Draft v19](camp-composer-draft-v19.md) 的 Web 长粘贴入口。
-`protocolVersion` 保持 5，普通文件、图片及 Single Chat 上传规则保持。
+`protocolVersion` 升级为 6（旧 5 明确拒绝），普通文件、图片及 Single Chat 上传规则保持。
 
 ## 生成文本上传
 
