@@ -3,7 +3,7 @@
   "date": "2026-10-14",
   "sourceMessageId": "bb7d8c40-1c3e-4980-b959-4777fd527f4b",
   "baselineCommit": "44ca038df8591f8207f48f821053db01620b6f1e",
-  "scope": "Only Rovai current transports and current installed engines; provider adapters exercised directly, no Core/product suite rerun. Real LLM authorized; Claude uses sub2api.",
+  "scope": "Only LOOM current transports and current installed engines; provider adapters exercised directly, no Core/product suite rerun. Real LLM authorized; Claude uses sub2api.",
   "excluded": [
     "Cursor",
     "Cline",
@@ -1106,7 +1106,7 @@
       },
       "case": "zcode-current-01",
       "runtime": "zcode",
-      "transport": "Rovai official bundled app-server v4 command (kernel-level probe)",
+      "transport": "LOOM official bundled app-server v4 command (kernel-level probe)",
       "result": "same_active_execution",
       "productSteerEnabled": false,
       "reportSha256": "4cf40b3566a0a83529040735a1f0f6b12333876dd1fca2de45e5ea9942456313",
@@ -1257,12 +1257,12 @@
     }
   ],
   "productionSourceHashes": {
-    "crates/rovai-core/src/steer.rs": "bcf2be3916cc76453ef686f65833993c9ba71efaa1f4ac46694af2b49e5f41f4",
-    "crates/rovai-core/src/acp.rs": "850d9664dfd17c691b188f596ed4db2900a9ca6fe0dc8d6f878efd5c07dd67f5",
-    "crates/rovai-core/src/health.rs": "8b30e749f73b27e8e760b904c815d2297784be2d27c6f082c75a01f57def0680",
-    "crates/rovai-core/src/zcode/transport.rs": "4a15f31957108ed5312be9427d0aacd02e26f1aa969acb2508602188964e2202",
-    "crates/rovai-core/src/zcode/stdio-owner.cjs": "7287db0da52f685a4416f6a4ec9460d7eb9c1034483900bbaccea8a7332c1b7b",
-    "crates/rovai-core/src/antigravity.rs": "1a383aff438c6a1d11afa86a5a6b266c59480d9bc5c178d8f88d3819153d57cf"
+    "crates/loom-core/src/steer.rs": "bcf2be3916cc76453ef686f65833993c9ba71efaa1f4ac46694af2b49e5f41f4",
+    "crates/loom-core/src/acp.rs": "850d9664dfd17c691b188f596ed4db2900a9ca6fe0dc8d6f878efd5c07dd67f5",
+    "crates/loom-core/src/health.rs": "8b30e749f73b27e8e760b904c815d2297784be2d27c6f082c75a01f57def0680",
+    "crates/loom-core/src/zcode/transport.rs": "4a15f31957108ed5312be9427d0aacd02e26f1aa969acb2508602188964e2202",
+    "crates/loom-core/src/zcode/stdio-owner.cjs": "7287db0da52f685a4416f6a4ec9460d7eb9c1034483900bbaccea8a7332c1b7b",
+    "crates/loom-core/src/antigravity.rs": "1a383aff438c6a1d11afa86a5a6b266c59480d9bc5c178d8f88d3819153d57cf"
   },
   "scriptHashes": {
     "acp_kiro_discovery.py": "c1c93a0cd728c39cd786da411cff29702cbb02b5b8167137dfcce16fba7c52ea",

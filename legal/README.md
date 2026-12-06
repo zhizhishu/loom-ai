@@ -1,8 +1,15 @@
-# Rovai AI Legal Source Records
+# LOOM Legal Source Records
 
 This directory retains reviewed dependency licenses, source archives,
 provenance notes, and machine-readable snapshots in the source repository.
 `THIRD_PARTY_NOTICES.md` is the repository-level entry point.
+
+These are historical records. Statements written under the earlier project name
+are preserved exactly as recorded; the current product is LOOM. In particular,
+`legal/manifests/rust-release-dependencies.json` records an audit snapshot of
+the pre-rename core crate (version 0.0.1) as its `root_package`; it documents
+that snapshot's third-party versions, licenses and checksums and is not a fresh
+dependency audit of the current LOOM release.
 
 These files are static source records. The project does not run a legal
 generation, preparation, source-check, binary-check, or package-check pipeline,

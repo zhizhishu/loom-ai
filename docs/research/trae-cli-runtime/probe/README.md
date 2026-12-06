@@ -48,7 +48,7 @@ session/update
 `compact` 是 Runtime 内建 Slash Commands；其余 13 项的 name/description 与当时用户已有 Skill 对应：
 `code-review`、`codebase-design`、`documentation-lookup`、`domain-modeling`、`feishu-docs`、`grill-me`、
 `grill-with-docs`、`grilling`、`handoff`、`improve-codebase-architecture`、`mac-performance-doctor`、`officecli`、
-`setup-matt-pocock-skills`。该消息位于 Idle Session，符合 ACP 动态 catalog 语义。旧 Rovai Host 会以
+`setup-matt-pocock-skills`。该消息位于 Idle Session，符合 ACP 动态 catalog 语义。旧版 Host 会以
 “without an active prompt”将它标为协议违规；当前实现路由为 Session metadata，不进入 Prompt output。
 
 ## Skill 路径与扫描时机
@@ -57,8 +57,8 @@ session/update
 
 | 路径 | Advertisement | 精确调用 | 结论 |
 | --- | --- | --- | --- |
-| 项目 `.trae/skills` | pass | pass | Rovai managed delivery `Verified` |
-| 项目 `.agents/skills` | pass | pass | Runtime compatibility discovery；非 Rovai-owned TRAE path |
+| 项目 `.trae/skills` | pass | pass | LOOM managed delivery `Verified` |
+| 项目 `.agents/skills` | pass | pass | Runtime compatibility discovery；非 LOOM-owned TRAE path |
 | 项目 `.traecli/skills` | pass | pass | Runtime compatibility discovery；未见公开文档，不纳入 managed path |
 | 项目 `.coco/skills` | 未出现 | 未执行 | `NotObserved` |
 | 隔离用户 `~/.trae/skills`、`~/.trae-cn/skills`、`~/.traecli/skills`、`~/.agents/skills` | pass | 未完成 | discovery/advertisement `Verified`；隔离 HOME 无模型目录，Prompt 在调用前报 `Models is required`，invocation `Unverified` |
@@ -67,8 +67,8 @@ session/update
 项目 `.trae/skills/documentation-lookup` 与用户 `~/.agents/skills/documentation-lookup` 同名时，catalog description
 及真实调用结果都来自项目唯一 marker。扫描发生在 `session/new` / `session/load`：同一 warm Host 新建 Session
 可见新加入 Skill；已经建立的 Idle Session 在 5 秒内没有 refresh；cold Host `session/load` 可见。只有
-`.trae/skills` 同时具备稳定项目作用域、advertisement 与真实调用证据，因此 Rovai 新增 TRAE delivery group
-只映射该路径。本次 `traecli` help/config 检查没有提供足以把其他目录提升为 Rovai-owned canonical delivery
+`.trae/skills` 同时具备稳定项目作用域、advertisement 与真实调用证据，因此 LOOM 新增 TRAE delivery group
+只映射该路径。本次 `traecli` help/config 检查没有提供足以把其他目录提升为 LOOM-owned canonical delivery
 path 的公开合同；特别是项目 `.traecli/skills` 虽有行为证据，仍只记录为 Runtime compatibility surface。
 
 ## Compaction 观察
@@ -105,7 +105,7 @@ marker 后，Session prompt 能只凭 system message 返回该 marker。含逗�
 string-slice 的 CSV 单项规则编码，否则进程会在 `initialize` 前退出。
 
 这证明 TRAE 具备 native system prompt 追加能力，不证明任意模型都会可靠服从冲突指令：一次
-system/user 冲突实验中，GLM-5.2 仍选择了 user token。Rovai v0.83 因此把它记录为观察到的
+system/user 冲突实验中，GLM-5.2 仍选择了 user token。LOOM v0.83 因此把它记录为观察到的
 capability，但正式 ACP AgentRun 继续沿用已建立的 `FirstPayload` Charter 路径，不把
 `append_system_prompt` 作为唯一正确性边界，也不写用户级或项目级 TRAE 配置。
 
@@ -127,18 +127,18 @@ capability，但正式 ACP AgentRun 继续沿用已建立的 `FirstPayload` Char
 | Protocol hygiene | 全部 Probe 的 stdout 无非 JSON-RPC 行，stderr 无协议污染 |
 | Native system prompt | `append_system_prompt` 形成独立 system message，随机 marker 行为 Probe 通过 |
 
-MCP 结论采用 Rovai 现有 `AdditivePerRun` 语义：保留 Runtime 原生配置，只把本次
+MCP 结论采用 LOOM 现有 `AdditivePerRun` 语义：保留 Runtime 原生配置，只把本次
 AgentRun 的 Definition 放进 `session/new` / `session/load`。不新增 TRAE 专属 Transport、
 配置副本或所谓隔离模式。
 
 ## 正式 Core 验收
 
-- `ROVAI_ACP_SMOKE_ADAPTER=trae-cn-cli pnpm smoke:acp-runtime` 通过 completion、同一 Native
-  Session 的后继 Run、allow-once 精确写入与 Rovai Approval deny；拒绝目标文件不存在。
-- `ROVAI_MISSING_SEND_RECOVERY_ADAPTERS=trae-cn-cli pnpm smoke:missing-send-recovery` 通过
+- `LOOM_ACP_SMOKE_ADAPTER=trae-cn-cli pnpm smoke:acp-runtime` 通过 completion、同一 Native
+  Session 的后继 Run、allow-once 精确写入与 LOOM Approval deny；拒绝目标文件不存在。
+- `LOOM_MISSING_SEND_RECOVERY_ADAPTERS=trae-cn-cli pnpm smoke:missing-send-recovery` 通过
   zero-send publication、accepted-send suppression 与带结构化 tool event 的真实 tool→final 协议 fixture。
-- `ROVAI_MCP_PROJECTION_SMOKE_ADAPTERS=trae-cn-cli pnpm smoke:mcp-projection` 真实调用
-  `rovai_smoke` 并返回 `rovai-projection:trae_cn`，冻结 exposure 为 Ready。
+- `LOOM_MCP_PROJECTION_SMOKE_ADAPTERS=trae-cn-cli pnpm smoke:mcp-projection` 真实调用
+  `loom_smoke` 并返回 `loom-projection:trae_cn`，冻结 exposure 为 Ready。
 
 早期结果暴露并修复了非复用 Host 的终态竞态。当前实现进一步允许 TRAE 兼容 Host 在 terminal 后进入
 IdleWarm；warm successor 直接复用同一 Host Session。Host 被回收或 Core 重启时，新 Host 在当前 prompt 前
@@ -162,7 +162,7 @@ IdleWarm；warm successor 直接复用同一 Host Session。Host 被回收或 Co
 
 - 不传 `--yolo`；默认保存的 native permission mode 为 `default`。
 - TRAE 会读取并通过 ACP catalog 公开多种项目级/用户级 Skill 路径；这是 Runtime discovery/load 能力。
-  Rovai managed projection 是另一层，只把已验证且可安全拥有的项目 `.trae/skills` 作为 TRAE delivery group。
+  LOOM managed projection 是另一层，只把已验证且可安全拥有的项目 `.trae/skills` 作为 TRAE delivery group。
 - 当前兼容 AgentRun 完成后允许 warm Host/Session 复用；cold continuation 使用 exact persisted ID 的受控
   HistoryRestore。禁止 `--resume AUTO`、最近 Session 扫描和 TRAE 私有 `events.jsonl` 解析。
 - Missing-Send Recovery 只接受 `end_turn` 后最后一个无歧义 assistant suffix，并已通过 zero-send、

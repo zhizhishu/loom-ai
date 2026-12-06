@@ -16,7 +16,7 @@ LKG、检查 attempt、Session continuation、公开 failure、自动恢复和 C
 ## Kimi identity 与启动
 
 稳定 wire identity 为 `kimi-code-cli`，canonical executable 为 `kimi`，环境变量覆盖键为
-`ROVAI_KIMI_BIN`。有效 Host 以 `<resolved-executable> acp` 启动，使用 ACP v1 newline-delimited JSON-RPC，
+`LOOM_KIMI_BIN`。有效 Host 以 `<resolved-executable> acp` 启动，使用 ACP v1 newline-delimited JSON-RPC，
 依次完成 `initialize(protocolVersion = 1)` 和 `session/new`。Ready requirements 包含实际观察到的 prompt、
 cancel、session update、permission request、additional roots 和 config option 能力，不包含 External MCP。
 
@@ -27,7 +27,7 @@ resume/load，而新的隔离 home 对旧 ID 返回 `Unknown sessionId`；该诊
 
 ## MiniMax provider 配置
 
-默认配置文件为 `~/.config/rovai/kimi-code.env`，`ROVAI_KIMI_CONFIG` 可以覆盖绝对位置。Core 只接受：
+默认配置文件为 `~/.config/loom/kimi-code.env`，`LOOM_KIMI_CONFIG` 可以覆盖绝对位置。Core 只接受：
 
 ```text
 KIMI_MODEL_NAME
@@ -52,15 +52,15 @@ Kimi 静态权限为 `default | plan | auto | yolo`；Core-enforced read-only wo
 仍必须经过现有 ACP permission request、唯一 Active Prompt 与 execution fencing。没有匹配 one-time
 authorization 的 Client filesystem request fail closed，不能因 Runtime 自称 auto/yolo 绕过 Core。
 
-Rovai 不强制关闭 Kimi 或 MiniMax thinking。MiniMax 或兼容层可能把推理作为 `<think>...</think>` 普通文本
+LOOM 不强制关闭 Kimi 或 MiniMax thinking。MiniMax 或兼容层可能把推理作为 `<think>...</think>` 普通文本
 返回，因此 Kimi streamed agent text 只保留为私有 observation；
 terminal candidate 在公开前剥离所有完整推理块。未闭合推理块不发布任何候选，不能泄露到 Narration、Final
 或 Missing-Send Recovery。
 
 Kimi 支持基于 `end_turn` 的 `IfNoAcceptedSend` Missing-Send candidate，但仍需经过上述清洗和既有 accepted-send
 门禁。Usage/Cost、Compaction、External MCP、History Restore、warm Host reuse 与 native resume 均 Disabled。
-原始 ACP stdio MCP happy path 和相邻 Session 隔离已经实测，但尚未完成 Rovai projection 的 precedence、完整
-定义与 Host compatibility 准入，不能据此开启 External MCP。Rovai managed Skill 投影到项目
+原始 ACP stdio MCP happy path 和相邻 Session 隔离已经实测，但尚未完成 LOOM projection 的 precedence、完整
+定义与 Host compatibility 准入，不能据此开启 External MCP。LOOM managed Skill 投影到项目
 `.kimi-code/skills`；当前加载能力为 Verified，不提升其他禁用能力。
 
 ## 平台准入

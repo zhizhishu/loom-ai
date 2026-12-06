@@ -81,7 +81,7 @@
       "status": "APPROVED_FOR_SOURCE_ONLY"
     },
     {
-      "path": "docs/assets/readme/rovai-architecture.png",
+      "path": "docs/assets/readme/loom-architecture.png",
       "sha256": "69891cccf7c2fbf18d2c9cba7ed08b2ada44c78c94f3982c5c45dfaa887586b7",
       "role": "readme-screenshot",
       "source_classification": "FIRST_PARTY_PROJECT_SCREENSHOT",

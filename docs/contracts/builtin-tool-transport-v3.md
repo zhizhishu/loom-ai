@@ -97,21 +97,21 @@ The twelve fixed commands remain:
 
 | Agent command | Canonical operation |
 | --- | --- |
-| `rovai send` | `camp.message.send` |
-| `rovai task create` | `team.create_task` |
-| `rovai task list` | `team.list_tasks` |
-| `rovai task update` | `team.update_task` |
-| `rovai camp list` | `camp.list` |
-| `rovai camp search` | `camp.search` |
-| `rovai camp read` | `camp.read` |
-| `rovai history search` | `history.search` |
-| `rovai memory search` | `memory.search` |
-| `rovai memory read` | `memory.read` |
-| `rovai memory write` | `memory.write` |
-| `rovai memory propose-hearth` | `memory.propose_hearth` |
+| `loom send` | `camp.message.send` |
+| `loom task create` | `team.create_task` |
+| `loom task list` | `team.list_tasks` |
+| `loom task update` | `team.update_task` |
+| `loom camp list` | `camp.list` |
+| `loom camp search` | `camp.search` |
+| `loom camp read` | `camp.read` |
+| `loom history search` | `history.search` |
+| `loom memory search` | `memory.search` |
+| `loom memory read` | `memory.read` |
+| `loom memory write` | `memory.write` |
+| `loom memory propose-hearth` | `memory.propose_hearth` |
 
-The CLI has no Agent-facing `rovai tool list`, `rovai tool describe`, hidden discovery command,
-`rovai tool invoke`, or `rovai tool call`. Dotted operation names remain internal identity and catalog
+The CLI has no Agent-facing `loom tool list`, `loom tool describe`, hidden discovery command,
+`loom tool invoke`, or `loom tool call`. Dotted operation names remain internal identity and catalog
 keys. A command's `--help` is deliberately short: direct flags, input-source exclusivity, essential
 constraints, and one short example. It does not print a full JSON Schema, Envelope schema, receipt
 preimage, catalog digest, or complete error table.
@@ -235,7 +235,7 @@ or `--full` option re-enables it.
 v0.46 does not accept v0.45 CLI command version, Agent output mode variables, `tool list/describe`,
 generic invocation aliases, or old `camp.message.send` input. A supplied `campId`/`--camp-id` is
 `builtin_tool.invalid_input` with `fix_input`; it is not aliased or silently translated. Old replay
-records and old Rovai-owned App data are outside the contract and may be removed under the managed
+records and old app-owned data are outside the contract and may be removed under the managed
 reset boundary in ADR-0118.
 
 Other cross-Camp read operations retain their explicit `campId` business input; this clean break is
@@ -253,7 +253,7 @@ business information.
 - ADR-0135: Compact Agent Output over Canonical Built-in Tool Envelope
 - [Camp Message Send v2](camp-message-send-v2.md)
 - [Built-in Tool Transport v2 (historical)](builtin-tool-transport-v2.md)
-- ADR-0124: CLI-Only Transport for Rovai Built-in Operations
+- ADR-0124: CLI-Only Transport for LOOM Built-in Operations
 - v0.46 implementation plan
 
 > 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

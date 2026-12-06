@@ -54,7 +54,7 @@ publish an atomic private-file replacement under the registry mutex before retur
 An invalid/unreadable document fails closed without replacing credentials. A write failure returns 503
 `session_storage_unavailable` on HTTP and leaves the prior committed authentication state intact.
 The standalone preview's `server-token` is a bootstrap input only when no unified document exists;
-`rovai-server token` reads the unified document first. An explicit bootstrap Token conflicting with stored state fails.
+`loom-server token` reads the unified document first. An explicit bootstrap Token conflicting with stored state fails.
 Sessions from an older Host that never persisted them cannot survive its first upgrade. The old standalone long Token
 can be imported; an old Desktop process-only Token cannot be recovered after that process exits. The new persistence
 guarantee begins when this version commits the credentials; existing expired/legacy Sessions require manual login.
@@ -143,7 +143,7 @@ with a saved long Token. A 401 clears authentication but retains same-tab edits 
 
 ### Browser authentication and tab drafts
 
-Durable browser IndexedDB `rovai-web-auth-v1` stores one ordinary Session candidate per origin: Bearer, Owner and expiry.
+Durable browser IndexedDB `loom-web-auth-v1` stores one ordinary Session candidate per origin: Bearer, Owner and expiry.
 It contains no editor proof, draft, command or long login Token. Same-tab `sessionStorage` keeps its own authentication
 snapshot separately from editor/proof, unsaved text and unresolved commands. Existing combined v1 snapshots migrate
 on successful recovery; the editor document becomes version 2 without a Bearer.
@@ -277,8 +277,8 @@ classification and prefix-line scans, including open → first read, but does no
 The Host does not cache source bytes or files across requests; the existing size, no-follow, source and generation fences remain.
 
 Binary actions `readBinary`, `readChildImage` and preview `download` use `POST /files/bytes` with the same closed
-`{action, request}` body. Success returns original bytes, MIME, `x-rovai-content-generation`, JSON-valued
-`x-rovai-content-version`, and an encoded Content-Disposition filename for downloads. File failures retain the JSON
+`{action, request}` body. Success returns original bytes, MIME, `x-loom-content-generation`, JSON-valued
+`x-loom-content-version`, and an encoded Content-Disposition filename for downloads. File failures retain the JSON
 operation-result envelope; the JSON `/files` endpoint no longer serves Base64 binary actions. The browser uses a Blob
 or byte array without JSON/Base64 conversion. Blob consumption still buffers the complete bounded response.
 
@@ -366,7 +366,7 @@ Channels are supported in Desktop-hosted Web through the closed adapter below; s
 
 The authenticated login reply and `/api/v1/capabilities` declare `channels: "desktop" | "unsupported"`.
 Standalone Server omits the channel settings navigation; retained routes show:
-“独立 Server 当前不支持飞书／钉钉渠道。渠道功能请使用 Rovai Desktop。” No manual Bot import or credential migration route is added.
+“独立 Server 当前不支持飞书／钉钉渠道。渠道功能请使用 LOOM Desktop。” No manual Bot import or credential migration route is added.
 
 Desktop-hosted Web mounts the production `ChannelSettings` page with an injected channel client. Account connection,
 switching and reauthentication stay on the computer running that Desktop; only genuinely native steps redirect there.
@@ -396,7 +396,7 @@ the legacy aggregate cannot hide another provider's in-flight work or approver c
 from publication status. `published` retains the durable Bot publication fact when a later retry/connection failed. Absent live fields are unknown; persisted records alone cannot establish current connectivity.
 
 Only known expired/mismatched sessions produce `channel_session_expired` and the instruction:
-“请在运行此服务的 Rovai Desktop 中重新连接账号，完成后返回本页重试。” Timeouts, platform approval and ordinary
+“请在运行此服务的 LOOM Desktop 中重新连接账号，完成后返回本页重试。” Timeouts, platform approval and ordinary
 recoverable failures stay in the current page. Existing structured approval candidates use the shared selection form.
 
 Web logout is available once under Settings → Remote connection. It revokes only that Session; Host, tasks, other
@@ -430,14 +430,14 @@ store under its own data root and does not read another Desktop instance's prefe
 
 ## Login presentation and Server updates
 
-The no-store HTML entry contains only `rovai-host-kind=desktop|server` as public presentation metadata.
+The no-store HTML entry contains only `loom-host-kind=desktop|server` as public presentation metadata.
 It selects one Token-help sentence before authentication; it grants no capability. First login, logout and
 expired-session login reuse the same form and heading. Editor proof, drafts, renewal and logout revocation
 retain the authentication contract above.
 
 Desktop-hosted Web/Mobile expose the shared About and Updates page with the current version and bundled,
 version-matched release notes. They expose no check/download/install actions or native updater bridge.
-Standalone `rovai-server` supplies the authenticated `POST /api/v1/updates` capability. The closed request is
+Standalone `loom-server` supplies the authenticated `POST /api/v1/updates` capability. The closed request is
 `{operation:"get"|"check"}` or `{operation:"download"|"install",version:string}`; paths, URLs and commands are
 never browser inputs. Desktop and the legacy headless Host return `updates_unsupported` (501).
 The response is `{result:AppUpdateSnapshot,error:null}` using the shared Desktop presentation states.

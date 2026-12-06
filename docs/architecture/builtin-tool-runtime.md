@@ -10,7 +10,7 @@ last_updated: 2026-10-27
 
 人类用户的主称呼、双别名、结构化搜索与冻结投影边界见 [User Naming v1](../contracts/user-naming-v1.md)。
 
-本文件说明 Rovai built-in operations 的长期组件结构。当前字段与版本以
+本文件说明 LOOM built-in operations 的长期组件结构。当前字段与版本以
 [Built-in Tool Transport v44](../contracts/builtin-tool-transport-v44.md)、
 [Built-in Tool Agent Output Projection v1](../contracts/builtin-tool-agent-output-projection-v1.md)、
 [Camp History v16](../contracts/camp-history-v16.md)、
@@ -63,14 +63,14 @@ Memory 单命令的局部 Transport 决策见
 
 ## Run 中的 CLI 解析
 
-Core 将本次绑定的 CLI 目录放在 Runtime 的 PATH 首位，并注入 `ROVAI_AGENT_CLI` 供诊断。
+Core 将本次绑定的 CLI 目录放在 Runtime 的 PATH 首位，并注入 `LOOM_AGENT_CLI` 供诊断。
 Codex 带 Built-in Tools 的 Host 使用 `allow_login_shell=false`，使原生命令工具的默认调用沿用
-已准备的环境，避免登录初始化将日常安装的另一版 `rovai` 排到前面。它只作用于该 Host，
+已准备的环境，避免登录初始化将日常安装的另一版 `loom` 排到前面。它只作用于该 Host，
 不修改用户 Shell 配置、全局 PATH 或安装版 CLI。显式请求 `login=true` 按 Codex 原生规则拒绝；
 用户显式运行 Shell 子进程仍由其自身初始化决定环境，不作为 CLI 版本绑定保证。
 
-普通命令入口须验证 `rovai --version` 与 Run 绑定版本一致，并实际执行 `rovai send`；
-仅显式调用 `ROVAI_AGENT_CLI` 的成功不能证明 PATH 解析正确。这个修正不改变 Rovai Bootstrap、
+普通命令入口须验证 `loom --version` 与 Run 绑定版本一致，并实际执行 `loom send`；
+仅显式调用 `LOOM_AGENT_CLI` 的成功不能证明 PATH 解析正确。这个修正不改变 LOOM Bootstrap、
 冻结输入、Native Session 兼容键或 Task 开关规则。
 
 ## 总体路径
@@ -79,7 +79,7 @@ Codex 带 Built-in Tools 的 Host 使用 `allow_login_shell=false`，使原生�
 Agent Runtime
     │ fixed business command + process-scoped CLI context
     ▼
-bundled `rovai` CLI
+bundled `loom` CLI
     │ authenticated local IPC v3
     │ Unix Socket | Windows Named Pipe
     ▼
@@ -107,7 +107,7 @@ Domain canonical result
 
 CLI 是运输与投影客户端，不拥有领域逻辑、授权、receipt 或 Replay 真源。Router 验证输入、解析
 active lease、调用既有领域服务，并生成完整 Envelope、结果 Replay 和 Core Activity。Projection
-不能参与 结果 Replay 或授权决策。Rovai-owned 层不按统一字节阈值裁剪成功结果：完整交付才成功，
+不能参与 结果 Replay 或授权决策。LOOM-owned 层不按统一字节阈值裁剪成功结果：完整交付才成功，
 无法完成 framing、serialization 或 transport 时明确失败。
 
 每次 Agent 业务 operation 都必须匹配 current Run、lease、Native Binding 与 Run 冻结的 exact active Thread
@@ -119,7 +119,7 @@ membership version；这一统一 Router fence 覆盖整个 catalog，而不是�
 | 组件 | 拥有的权威 | 不是 |
 | --- | --- | --- |
 | Built-in Tool Catalog | canonical names、输入/结果 schema、`agentOutputSchema`、projection identity、错误合同、CLI mapping、digest | Agent-facing discovery API |
-| `rovai` CLI | 输入来源解析、canonical Schema 校验、IPC、一次完整 Envelope validation、显式 projection、stdout/exit/stderr 安全边界、有限运输重试 | 领域 handler、授权者、receipt 生成者、通用字段删除器 |
+| `loom` CLI | 输入来源解析、canonical Schema 校验、IPC、一次完整 Envelope validation、显式 projection、stdout/exit/stderr 安全边界、有限运输重试 | 领域 handler、授权者、receipt 生成者、通用字段删除器 |
 | BuiltinToolRouter | current lease 解析、operation 分发、完整 Envelope、结果 Replay、Activity | 第二套 Message/Delivery 服务 |
 | Domain Services / Gateway | 可见范围、版本、状态、幂等副作用和业务不变量 | CLI 或 MCP 适配层 |
 | Runtime Fleet | process ownership、exclusive Run lease、reuse、fence、quiescence | Thread 选择或业务 catalog |
@@ -139,19 +139,19 @@ Core 只维护一份 catalog。它服务 IPC 校验、合同测试、Qualificati
 开发诊断；catalog 中的 `agentOutputSchema`、Envelope schema、error contract 和 projection
 identity 不构成 Agent discovery 协议。
 
-Agent Runtime 没有 `rovai tool list`、`rovai tool describe`、隐藏 discovery、`tool invoke` 或
+Agent Runtime 没有 `loom tool list`、`loom tool describe`、隐藏 discovery、`tool invoke` 或
 `tool call`。当前 catalog 删除 Gather；普通 Thread、Single Chat-only history 与 Scheduled Automation 使用：
 
 ```text
-rovai send
-rovai member list|get|create|update
-rovai task create|get|update|list
-rovai thread list|search|read|runs
-rovai history search
-rovai memory view|search|read|write
-rovai mission list|get|update|status
-rovai single-chat history    Single Chat only
-rovai automation list|get|create|run|close|update|delete
+loom send
+loom member list|get|create|update
+loom task create|get|update|list
+loom thread list|search|read|runs
+loom history search
+loom memory view|search|read|write
+loom mission list|get|update|status
+loom single-chat history    Single Chat only
+loom automation list|get|create|run|close|update|delete
 ```
 
 Member 身份读取通过封闭 DTO 与桌面全量 Profile 分离。`list` 只列当前 Thread；`get/update`
@@ -170,22 +170,22 @@ authenticated Run's current Thread. Neither read calls the target Thread mutatio
 `update/status` accept no Mission selector and retain current-public-Mission write authorization. Single Chat
 policy version 2 adds only `mission.list/get`; its historical version 1 allowlist remains frozen.
 
-`rovai single-chat history` 不接受 Conversation、Thread 或 Agent ID。Core 从已认证 Run 的冻结 destination
+`loom single-chat history` 不接受 Conversation、Thread 或 Agent ID。Core 从已认证 Run 的冻结 destination
 推导当前 active Single Chat，并把 exclusive `beforeSequence` 上界限制在 `CURRENT_INPUT` sequence；它只返回
 此前的 user/assistant 正文和分页 cursor，不返回执行身份或 Evidence，也不改变 Conversation 或公共水位。
 
-`rovai automation list|get` 是读取操作；`create|run|close|update|delete` 只有在用户明确要求时调用。
+`loom automation list|get` 是读取操作；`create|run|close|update|delete` 只有在用户明确要求时调用。
 当前 Built-in lease 是必要的运输与执行身份，不构成管理授权。Core 每次仍校验 Run、lease、成员关系、
 Automation ID/version、队员、项目、渠道及输入。`enabled` 只控制计划领取；显式 `run` 可执行关闭的定义，
 但不重新开启计划或修改 `nextRunAt`。
 
-多人协作使用 `rovai send --to <agent> --to <agent>`。成员回复是普通公共消息；Core 不捕获 return、
+多人协作使用 `loom send --to <agent> --to <agent>`。成员回复是普通公共消息；Core 不捕获 return、
 不维护 Barrier，也不创建 completion。历史 Gather 只按[退役说明](durable-gather-barrier.md)读取。
 
-Agent 在 operation 不清楚时使用 `rovai --help`，在本次 invocation 所需 syntax 不清楚时查询所选
+Agent 在 operation 不清楚时使用 `loom --help`，在本次 invocation 所需 syntax 不清楚时查询所选
 operation 的精确 `--help`，并尽量复用当前 Native Session 已有的 help。根 `send` 使用
-`rovai send --help`；普通分组命令必须包含 action，例如 `rovai task create --help`。Task 另有
-`rovai task --help` 的四项 operation 索引；Thread、Memory 等其他 family 不新增教学别名。Help 只列必要 flags、输入来源互斥规则、关键约束
+`loom send --help`；普通分组命令必须包含 action，例如 `loom task create --help`。Task 另有
+`loom task --help` 的四项 operation 索引；Thread、Memory 等其他 family 不新增教学别名。Help 只列必要 flags、输入来源互斥规则、关键约束
 和短示例，不输出完整 JSON Schema、Envelope、receipt 或 catalog。Dotted canonical operation
 仍是 Core 内部语义身份，不能直接变成通用 Agent 命令。
 
@@ -196,18 +196,18 @@ requiredness、const/enum、type、minimum/maximum、长度与 field scope，并
 字段作用域权威。不清晰的 union 回退 ordinary flat help，不猜 discriminator。
 
 Thread History exact help 保持三段职责：目标未知时用 `history.search` 跨公开 Thread 发现消息；目标已知时
-用 `rovai thread search --thread-id` 搜索一个 Thread；获得稳定消息 ID 后用 `rovai thread read --thread-id` 读取。
+用 `loom thread search --thread-id` 搜索一个 Thread；获得稳定消息 ID 后用 `loom thread read --thread-id` 读取。
 省略 `--thread-id` 时只解析当前 Thread，显式当前 ID 与省略等价，不按 message ID 反查会话。
 目标 Thread 的成员关系不是公开历史的读取权限；私有 Conversation 和已删除 Thread 仍不在范围内。
 
-`rovai thread list` 对新 Run 使用当前名称和最新可见消息活动，旧 Run 继续使用已冻结目录。
+`loom thread list` 对新 Run 使用当前名称和最新可见消息活动，旧 Run 继续使用已冻结目录。
 跨 Thread `thread.search` 和 `history.search` 仍受 Run 的全局消息发布边界限制；列表读取不推进这个边界。
 
 `thread.read` exact help 展示 timeline `--limit 20`／`--before CURSOR`、exact item `--message-id MESSAGE_ID`
 和回复链 `--reply-chain MESSAGE_ID --limit 20`。省略 limit 时为 20，显式上限为 100；旧 `--thread` 仅作兼容输入。
 `mode`、`direction`、`around`、`after` 和 generic `cursor` 均不是当前输入字段。
 
-`rovai send --help` 的基础示例分别演示 `--public-only`、Agent-only 与 `--public-only --to-user`。
+`loom send --help` 的基础示例分别演示 `--public-only`、Agent-only 与 `--public-only --to-user`。
 `--to-user` 的精确字段帮助拥有“新产生且未解决的 User 决定、回答或行动”条件，且消息局部不继承、
 不创建 Agent Delivery、不代表批准；`--to-principal` 仅保留兼容别名。结构化提及使用 `@User`，
 旧别名和冻结结果的边界由 [User Naming v1](../contracts/user-naming-v1.md)拥有。
@@ -234,7 +234,7 @@ Operation-specific errors use the same catalog entry both for discovery and for 
 Mission status therefore exposes `sourceMessageId` as optional, omits the retired conditional-required error and
 returns `fix_input` for an explicitly invalid source instead of drifting to the generic `stop` fallback.
 
-`ROVAI_RUN_TMP` 是 Runtime Host 启动时继承的稳定精确路径，不是 process root、Thread workspace 或附件存储。
+`LOOM_RUN_TMP` 是 Runtime Host 启动时继承的稳定精确路径，不是 process root、Thread workspace 或附件存储。
 每次新 lease 在 active context 写入前 fail-closed 清空并重建该目录；unbind/fence 只做 best-effort 清理，后继
 bind 必须再次成功重置。Codex `runtimeWorkspaceRoots`、Claude/Antigravity `--add-dir`、ACP
 `additionalDirectories` 与 Copilot Host 参数都显式加入这一 exact root，不加入其父目录。CLI 从当前 lease context 取得 `executionRoot/runTmp`，外部 Runtime 可读文件在首次 IPC 前私有快照，
@@ -242,7 +242,7 @@ bind 必须再次成功重置。Codex `runtimeWorkspaceRoots`、Claude/Antigravi
 和 exact Run tmp identity。预处理失败清理本次目录，不确定 IPC 保留到 lease 清理；只读目录清理不得跟随链接。
 
 Send v12 的 `body` 缺省为空字符串，`files` 缺省为空数组；领域服务要求 trim 后正文非空或至少一个文件。
-因此 `rovai send --file <path>` 是完整命令，不生成占位正文。Schema/default 只负责 transport shape，跨字段
+因此 `loom send --file <path>` 是完整命令，不生成占位正文。Schema/default 只负责 transport shape，跨字段
 payload 门禁仍在 Domain Service。
 
 `member.create` 只接受 attested active、direct user-triggered AgentRun。Agent 按
@@ -433,7 +433,7 @@ request_id 用于回复，tool_use_id 关联实际工具结果。普通执行权
 具体问卷边界见 [Runtime Launch v67](../contracts/runtime-launch-and-verification-v67.md)。
 普通工具展示状态仍由输出解析器拥有。
 审批不经过 Built-in 业务 IPC、不按工具输入反查身份，也没有累计工具调用额度；用户原有 Hook
-由 Claude 原生配置处理。业务 `rovai send` 继续由现有 Run lease 认证。
+由 Claude 原生配置处理。业务 `loom send` 继续由现有 Run lease 认证。
 
 允许后的同一 tool_use_id 的真实 tool_result 结算 Action；会话结束、stdin 关闭、取消与失败边界由
 [Runtime Launch and Verification v49](../contracts/runtime-launch-and-verification-v49.md) 拥有。
@@ -466,7 +466,7 @@ Core 在 successful terminal transaction 检查该 Run 的任意 accepted `threa
 发布；无 send 且 candidate 合格时写一条 recipient-free ThreadMessage，并且不创建 Delivery。
 候选缺失、超出 32 KiB 或 provenance 不匹配只改变 recovery decision，不改变 AgentRun success。
 该 safety net 不判断进度/最终意图，也不解除 Agent 在需要公开 answer/result/status/summary 时显式
-`rovai send` 的 Charter 义务。
+`loom send` 的 Charter 义务。
 
 ### Dispatch 前 Runtime drift 与 rebind
 
@@ -489,24 +489,24 @@ executable integrity 校验。每个 Run 最多自动 rebind 一次；第二次�
 
 Session Charter 只说明：
 
-- 公开 Thread 正文直接以 `Rovai-ai Session Charter` 为标题，不再包含 `Authority boundaries` 小标题；
+- 公开 Thread 正文直接以 `LOOM Session Charter` 为标题，不再包含 `Authority boundaries` 小标题；
   用简短规则介绍自己与队友、当前 `RUN_INPUT.messages` 的 body／quotes／skills／attachments、User、
   Task 责任、当前证据和已有用户工作保护；引用本身不产生执行请求；
-- CLI contract 标题固定为 `Rovai Built-in CLI Contract`，不显示应用 release/version；
-- 使用 bundled `rovai`；
-- 本地 `rovai` CLI 的稳定入口；用根帮助发现命令，用具体 operation 的精确 `--help` 查询 syntax，
+- CLI contract 标题固定为 `LOOM Built-in CLI Contract`，不显示应用 release/version；
+- 使用 bundled `loom`；
+- 本地 `loom` CLI 的稳定入口；用根帮助发现命令，用具体 operation 的精确 `--help` 查询 syntax，
   复用当前上下文中的 help，不在 Charter 维护业务命令枚举或介绍内部 Session 生命周期；
 - `thread.message.send` 使用当前 Run Thread，不能传入 Thread ID；
 - 对 `explicit_send_only` Runtime，narration/final response 只是私有执行证据；当前责任需要在 Thread
-  公开 answer/result/status/summary 时必须在结束前调用 `rovai send`，只有成功 send 才发布该回复；
-- `rovai send` 永远发布一条公开 ThreadMessage；必须不唤醒 Agent 时使用 `--public-only`，只有当前消息产生
+  公开 answer/result/status/summary 时必须在结束前调用 `loom send`，只有成功 send 才发布该回复；
+- `loom send` 永远发布一条公开 ThreadMessage；必须不唤醒 Agent 时使用 `--public-only`，只有当前消息产生
   新的未解决 User 决定、回答或行动，或履行其明确要求的重要结果通知时才使用 `--to-user`；
 - Agent addressing 不是 CC；acknowledgement、agreement、thanks、closure、standby、no-new-information、
   repeated conclusion 或 courtesy reply 不得创建新 Agent routing；
 - 只有确实无法在收到另一位 Agent 的回复前继续推进时，结束当前 Run，不反复轮询 Thread history 或执行状态；收到回复后再继续。
   该规则在通用正文末尾出现一次，CLI Contract 不重复；
 - Core 可能在 successful zero-send 且 Adapter final boundary 可靠时执行 Missing-Send Recovery，但它不
-  保证完整最终结论公开，也不应被 Agent 当作省略 `rovai send` 的正常路径；
+  保证完整最终结论公开，也不应被 Agent 当作省略 `loom send` 的正常路径；
 - Task responsibility definition belongs to the User or current Thread Default Lead；
 - Public Message、Message Delivery、Memory 和 read 工具保持各自稳定业务原则；
 - 当前公开 Run 以完整 `RUN_INPUT.messages` 表达本次责任，历史通过 `thread.read/search` 按需读取。
@@ -519,7 +519,7 @@ Session Charter 只说明：
 
 Charter revision 22 按已确认的 R2
 精简公共、Single Chat 及 Memory 入口教学。模型文案不要求理解 Core 内部组件；
-发送成功不证明接收者执行的解释留在 `rovai send --help`。Single Chat 仍以当前请求、显式修改条件、
+发送成功不证明接收者执行的解释留在 `loom send --help`。Single Chat 仍以当前请求、显式修改条件、
 封闭操作白名单和冻结读取范围约束行为。Memory 索引只提供 locator，依赖条目前用完整 CLI 读取；
 空索引描述启动时点并引导按需搜索，不更改筛选、预算或授权。
 
@@ -552,9 +552,9 @@ Settings 不提供启停或 Runtime 交付组。工具箱按队员保存选择�
 不再描述当前设置或新 Run 的投递路径。`diagnosing-bugs`、`tdd`、`writing-for-agents` 的旧打包记录
 也不构成当前工具箱清单。
 
-`campfire` 是 Rovai original 工具箱 Skill，按队员配置。
+`campfire` 是 LOOM original 工具箱 Skill，按队员配置。
 只有用户直接请求当前 Default Lead 才能开始新讨论；普通成员不会代为启动或把用户请求发送给 Lead。
-Lead 用一次普通多目标 `rovai send` 邀请 2–3 位成员，尽量收齐本轮受邀成员的普通回复后再汇总；回复未齐时
+Lead 用一次普通多目标 `loom send` 邀请 2–3 位成员，尽量收齐本轮受邀成员的普通回复后再汇总；回复未齐时
 不轮询、不催问，处理完本批其他输入即可结束，后续回复按普通 Delivery 到达后继续。只有一个会改变结论的
 关键分歧可以触发一次邀请 1–2 人的定向回应。Core 不维护回复计数、Barrier、completion 或单次唤醒保证。
 原发起者失去 Default Lead 身份后仍完成本场纪要，但不得再开始第二轮。自然阶段标题不是 Core protocol，
@@ -567,7 +567,7 @@ Lead 用一次普通多目标 `rovai send` 邀请 2–3 位成员，尽量收齐
 每轮包含 1–4 个前提已确认且彼此独立的问题，一条初始 A2A 邀请和一条固定搭档直接回复覆盖全轮；未回答题
 保留稳定编号与建议，改变的问题单独重新复核，当前轮关闭前不混入新题。它们不接入 Gather，也不创建 Core
 持久轮次。普通版排除领域词汇/ADR 维护；文档版把完整执行协议保留在自己的 `SKILL.md`，并随受管目录提供
-domain-modeling、glossary 和 ADR references。面向搭档或用户的当前响应都只在 `rovai send`
+domain-modeling、glossary 和 ADR references。面向搭档或用户的当前响应都只在 `loom send`
 返回 accepted 后结束；accepted 不代表接收方开始或完成。三个 CLI 动作只在各 Skill 的“消息方式”章节
 定义一次，其它阶段只说明本轮内容与推进条件，不复制命令示例。
 
@@ -581,7 +581,7 @@ Core 持久评审对象，也不承诺会话上下文全部丢失后的确定性
 每个轴最多八条 finding，每个字段保持一至两句，完整轴结果目标约 2,000–2,500 个中文字符；超出时标记
 partial 并建议缩小范围。最终报告只列每轴状态、数量、最多三条重要问题和覆盖限制，不重复两轴全文。
 public-only 结果必须没有 effective Agent recipient，定向消息必须只产生预期可信收件人；意外 recipient 的
-消息不能推进评审。`review-duo` 是带原则级 MIT attribution、但无 vendored upstream 的 Rovai original
+消息不能推进评审。`review-duo` 是带原则级 MIT attribution、但无 vendored upstream 的 LOOM original
 Skill；五文件 bundle 只接受双方可解析的 Git-object-backed SHA 范围或用户已提供的稳定共享 patch。
 
 ### 四层 Context 权威
@@ -679,7 +679,7 @@ Runtime Input Delivery，只有该输入的 accepted ACK 才推进 acknowledged 
 callback 必须 fail closed。Runtime detector 矩阵、signal completion 语义和补发 payload 格式由各自
 长期决策与 Runtime compatibility evidence 维护，不能由 Adapter 自行改变这套 ACK 边界。
 
-Runtime 环境开关与 Requirement 属于不同生命周期：前者由 Rovai 版本维护并在 Core process 启动
+Runtime 环境开关与 Requirement 属于不同生命周期：前者由 LOOM 版本维护并在 Core process 启动
 时冻结，只控制新 compaction observation 的准入；后者属于一个 Binding generation，不能被后续
 disable 清除。首次 `disabled -> best_effort` 对既有可复用 Binding 幂等创建一次 Requirement，不轮换
 Native Session。完整语义见 [Session 与 Bootstrap 不变量](foundational-invariants.md#context-session-bootstrap)。
@@ -706,14 +706,14 @@ Runtime compaction callback 使用独立、窄权限且跨 AgentRun 的 Native S
 ## Built-in CLI 与外部 MCP
 
 ```text
-Rovai-owned operations ── rovai CLI ── Core Router
+LOOM-owned operations ── loom CLI ── Core Router
 user-configured MCP    ── Runtime-native MCP Projection
 ```
 
 两条路径不共享 catalog、授权、receipt、生命周期或代理层。外部 MCP 继续由 Library、Assignment、
 Projection 和 Exposure Snapshot 管理；built-in operations 永不进入 `McpProjectionInput`、
-Runtime MCP config 或 MCP runtime-name mapping。`rovai_team` 没有保留语义，同名外部 Server 只是
-普通第三方 MCP。新建 MCP Library 为空，Rovai-ai 不物化或恢复任何产品内置第三方 Server；定义只
+Runtime MCP config 或 MCP runtime-name mapping。`loom_team` 没有保留语义，同名外部 Server 只是
+普通第三方 MCP。新建 MCP Library 为空，LOOM 不物化或恢复任何产品内置第三方 Server；定义只
 来自用户手动添加或确认导入。见
 [外部 MCP 不变量](foundational-invariants.md#skills-external-mcp)。
 

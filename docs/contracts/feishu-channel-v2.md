@@ -182,7 +182,7 @@ remoteAppId` 成为不可换绑身份，`credentialRef` 在首次写入后同样
 
 在尚未取得 `remoteAppId` 的 `failed_recoverable` 之后可以开始一次新的首次发布尝试；一旦任何 intent 已冻结
 `remoteAppId`，后续发布、核对、重试和恢复都只能沿用该 App。当前可写生命周期只有
-`unpublished -> published`；Rovai 不提供管理、停用、关闭、删除或换绑命令。历史数据库中的 `disabled` 仍可读取，且
+`unpublished -> published`；LOOM 不提供管理、停用、关闭、删除或换绑命令。历史数据库中的 `disabled` 仍可读取，且
 只允许使用原 completed intent 进入 `session_verified -> app_created -> ... -> completed` 恢复为 `published`，其中
 `app_created` 表示已核对原 App 身份，不表示新建。恢复要求当前 Developer Session 仍是原 `accountId`，通过普通
 console reconciliation 读取同一 App Secret、配置、版本并验证连接。远端应用生命周期由 Owner 在官方开放平台管理。
@@ -296,7 +296,7 @@ App ID 的 true unknown 仍禁止重试。
 普通发布在创建 intent 和任何 console mutation 前解析 `AgentProfile.avatarRef`。内置引用读取 exact 打包
 `icon-192.png`；managed 引用必须经 Main 受管头像存储的 manifest、尺寸、长度与 SHA-256 校验后读取 icon rendition。
 非空引用未知、缺失或损坏返回 `feishu_member_bot_avatar_ref_invalid | feishu_member_bot_avatar_unavailable`，不得回退成
-其他身份。只有 `avatarRef=null` 使用打包内受控 Rovai App icon。上传后的 URL 必须写入 manifest `avatar_url` 并纳入
+其他身份。只有 `avatarRef=null` 使用打包内受控 LOOM App icon。上传后的 URL 必须写入 manifest `avatar_url` 并纳入
 发布回读验证；Renderer 与 Core 都不接收本地路径。
 
 最终 `verifyMemberBot()` 只核对在线 Bot、Scope、Event、Callback 与 published version；它与真正 WebSocket connect 是
@@ -305,7 +305,7 @@ App ID 的 true unknown 仍禁止重试。
 的可见 failure，不停止其他 Bot。
 
 Main 必须为每个 Bot 记录脱敏的 `ws.connecting/connected/reconnecting/reconnected/error`、SDK policy reject、
-`message.normalized` 与 Rovai handler `message.accepted/rejected` 诊断。App、message、chat ID 只记录 SHA-256 digest，
+`message.normalized` 与 LOOM handler `message.accepted/rejected` 诊断。App、message、chat ID 只记录 SHA-256 digest，
 原因使用固定代码；不得记录 App Secret、Cookie、CSRF、完整外部身份或消息正文。当前 Channel SDK 没有归一化前的 raw
 event hook，因此不得把 `message.normalized` 冒充 `raw_event.received`。
 
@@ -393,7 +393,7 @@ Aggregate identity 是 `provider + tenant + digest(externalMessageId)`，observa
 Finalize 必须重查 Owner、observation 时冻结的 exact binding 与 project/roster readiness。p2p 没有 binding 时自动建立
 Quick Chat generation/Camp；普通群或话题没有 binding 时只追加 PendingCampBinding FIFO 并终结 aggregate，不创建
 ChannelTurnRequest 或业务消息。项目卡 resolve 后创建 Camp：普通群初始成员是父群 roster 中全部 present/published
-Bot；话题初始成员同样是父群 roster 中全部 present/published Rovai Bot，p2p 初始成员才只含当前 targets。默认 Lead
+Bot；话题初始成员同样是父群 roster 中全部 present/published LOOM Bot，p2p 初始成员才只含当前 targets。默认 Lead
 使用稳定 Agent ID order；Camp 同时建立 `feishu` membership source binding。话题首条根消息的初始 AgentRun targets
 必须严格保持为当前 canonical mentions，不能因为 Camp 已含完整 roster 而扩大。
 
@@ -491,7 +491,7 @@ Core 从公开 Execution Evidence、AgentRun 状态、稳定 `startedAt/endedAt`
 execution-console Agent output。运行中与终态都按真实顺序平铺所有 block；终态增加稳定用时，但不得显示“已执行 N 项”、
 查看/收起动作、终态摘要或工具组折叠。
 
-`publicCommand` 必须由 shared presentation 从可信 Execution Evidence 生成，并同时供 Rovai 本机执行台与飞书消费。它保留
+`publicCommand` 必须由 shared presentation 从可信 Execution Evidence 生成，并同时供 LOOM 本机执行台与飞书消费。它保留
 executable、subcommand、flags、相对/绝对路径和非敏感参数，不翻译、不截断成命令名。自由消息正文、Authorization、Secret、
 Token、Cookie 和环境变量值继续按本机规则脱敏。飞书不得从原始 command payload、`detail` 或 output 二次解析；不得显示
 stdin、stdout、stderr、aggregated output、tool input/output JSON、完整消息 body 或完整 patch body，也不得由 stderr 生成

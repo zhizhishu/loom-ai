@@ -84,8 +84,8 @@ Camp、同一队员、不晚于 focus Run 的连续历史；不能查看未来 R
 Fetch Streaming SSE 更新，终态取得最终快照后停止跟随。
 
 URL fragment 不进入 HTTP request、日志或 referrer。Main 只以 token hash 查找 immutable scope，再向 Core 请求公开投影。
-持有 URL、能访问 Rovai 局域网且 Token 尚有效的人可以读取该投影；这不是 Owner 身份认证，也不承诺防御局域网主动
-中间人。IP/端口/网络变化不修复旧卡，新 Run 使用新地址；Rovai 重启使所有旧 Token 失效。
+持有 URL、能访问 LOOM 局域网且 Token 尚有效的人可以读取该投影；这不是 Owner 身份认证，也不承诺防御局域网主动
+中间人。IP/端口/网络变化不修复旧卡，新 Run 使用新地址；LOOM 重启使所有旧 Token 失效。
 
 ## 5. 公开投影与写能力禁止
 

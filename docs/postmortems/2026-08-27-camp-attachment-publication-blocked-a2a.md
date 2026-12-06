@@ -280,7 +280,7 @@ PR #88 采用独立 Managed Attachment v2，而不是继续修改 legacy generat
 1. Migration 112 增加 `managed_attachment`、`camp_message_attachment_ref`、
    `managed_attachment_ingest_intent`，并给 Camp 增加单调 `attachment_revision`；
 2. Composer Draft 在 Send 前仍留在私有 Prepared storage；Agent 文件只从 exact execution workspace 或
-   `ROVAI_RUN_TMP` 准入；
+   `LOOM_RUN_TMP` 准入；
 3. Core 先持久化 intent 和 reservation，再在数据库 mutex 外完成一次 copy、file/tree receipt、fsync、
    opaque final reservation、atomic rename 和 final revalidation；
 4. 最终 SQLite 事务重新授权 Draft revision 或 source Run，并原子提交 available attachment、CampMessage、

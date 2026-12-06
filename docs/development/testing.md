@@ -12,12 +12,12 @@ last_updated: 2026-10-26
 ## 用户 Steer 的 Runtime 验收
 
 普通队列与运行中插话共用 `scripts/smoke-steer.mjs`。真实模型调用先满足
-[本地工作流隔离规则](local-workflow.md)，并取得当前任务的真实 LLM 授权。Core 与配套 `rovai`
+[本地工作流隔离规则](local-workflow.md)，并取得当前任务的真实 LLM 授权。Core 与配套 `loom`
 二进制必须放在同一目录，fixture 必须是新建空绝对路径；脚本打印独立 data、Skills、MCP、cache
 和 workspace，并将目标 Runtime 的原生配置复制到 fixture 的私有目录。凭据不进入 JSON 报告。
 
 ```sh
-node scripts/smoke-steer.mjs /absolute/empty-fixture /absolute/bin/rovai-core qwen-code
+node scripts/smoke-steer.mjs /absolute/empty-fixture /absolute/bin/loom-core qwen-code
 ```
 
 第三参数为 `codex-cli`（默认）、`claude-code-cli`、`pi`、`codebuddy-cli`、`qwen-code`、`grok-build`、`kiro-cli` 、`zcode-app`、`trae-cn-cli` 或 `minimax-code-cli`。
@@ -38,7 +38,7 @@ owner。不增加独立 Rust 测试，真实新版与最低版另以 `probe-stee
 历史版本使用 `scripts/probe-steer-version.mjs`，第四参数必须是已下载的官方历史包绝对入口：
 
 ```sh
-node scripts/probe-steer-version.mjs /absolute/new-fixture /absolute/bin/rovai-core pi /absolute/historical/pi positive
+node scripts/probe-steer-version.mjs /absolute/new-fixture /absolute/bin/loom-core pi /absolute/historical/pi positive
 ```
 
 第五参数 `positive` 验证三个独立 Thread 的同轮连续输入及逐消息 `RUN_INPUT` 引用；
@@ -46,7 +46,7 @@ node scripts/probe-steer-version.mjs /absolute/new-fixture /absolute/bin/rovai-c
 没有及时回执不自动算作最终失败，也不把工具仍运行解释为未收到输入。
 `boundaries` 验证待接收输入／首条回执后停止、普通续接、工具释放附近插话和失效目标；
 `preflight` 仅运行当前生产准入；`ineligible` 验证普通执行可用、Steer 在原生写入前被 Core 排队，
-随后普通后继成功且没有 Steer 输入行。每次使用不同的新目录。`ROVAI_STEER_PROBE_FILTER`
+随后普通后继成功且没有 Steer 输入行。每次使用不同的新目录。`LOOM_STEER_PROBE_FILTER`
 可按 case 名称子串只复查某个异常，必须保留原失败记录，不能把筛选后的通过当成全套通过。
 脚本保存明确的 Runtime 启动路径并核对真实入口，避免自动发现回退到本机新版；不删除生产必传参数，
 不绕过普通 Runtime 或 Steer 门槛。特殊原生配置可通过对应 Runtime 的 Home 环境变量指向隔离副本，
@@ -65,7 +65,7 @@ node scripts/probe-steer-version.mjs /absolute/new-fixture /absolute/bin/rovai-c
 先构建配套 Core/CLI，再用实际安装入口运行：
 
 ```sh
-cargo build -p rovai-core --bins
+cargo build -p loom-core --bins
 node scripts/smoke-minimax-runtime.mjs /absolute/path/to/mcode
 node scripts/smoke-minimax-runtime.mjs /absolute/path/to/mcode --files-only
 node scripts/smoke-minimax-runtime.mjs /absolute/path/to/mcode --completion-only --fixture-root /absolute/empty-fixture
@@ -110,10 +110,10 @@ Rust 不增加平行 owner：模型与 per-model effort 扩展 `grouped_acp_mode
 修复前真实 0.6.12 审批终态无法关联、输出正文被丢弃；新输入矩阵保留跨 Session/Prompt 和私有字段负例。
 
 ```sh
-cargo test -p rovai-core --lib --features extended-tests paired_tools_accept_permission_only_denial_without_crossing_session_or_prompt
-cargo test -p rovai-core --lib --features extended-tests acp_command_output_uses_standard_content_and_allowlisted_raw_fallbacks
-cargo test -p rovai-core --lib --features extended-tests native_
-cargo test -p rovai-core --lib --features extended-tests runtime_catalog_migrations_preserve_rows_and_roll_back_with_their_receipts
+cargo test -p loom-core --lib --features extended-tests paired_tools_accept_permission_only_denial_without_crossing_session_or_prompt
+cargo test -p loom-core --lib --features extended-tests acp_command_output_uses_standard_content_and_allowlisted_raw_fallbacks
+cargo test -p loom-core --lib --features extended-tests native_
+cargo test -p loom-core --lib --features extended-tests runtime_catalog_migrations_preserve_rows_and_roll_back_with_their_receipts
 ```
 
 ## Rust 测试准入与退役门槛
@@ -123,7 +123,7 @@ Hermes 入口/逻辑 Session、Ready、接受账本、compaction 禁用、lease�
 随生产路径删除，不保留失效的 smoke 入口。完整退役与 successor 见 [测试归属](../research/hermes-runtime/README.md#rust-测试归属)。
 当前原生验证入口 `node scripts/smoke-hermes-native-session.mjs <official-source> <prepared-python>`
 使用未补丁官方源码、共享测试用户 Home、预先启动 Gateway、隔离 Core/data/Skills/MCP 与受控 Provider。
-最低 Rust 命令 `cargo test --workspace` 与 `cargo test -p rovai-core --features slow-tests,extended-tests --lib hermes`。
+最低 Rust 命令 `cargo test --workspace` 与 `cargo test -p loom-core --features slow-tests,extended-tests --lib hermes`。
 实际结果见 历史 Hermes 首输入实施记录（版本文档已退役，仅从 Git 历史追溯），不等同真实付费模型或跨平台验收。
 
 Web 长粘贴扩展既有 Host HTTP 与浏览器适配/恢复 owners；schema 161→162 的 DDL 失败回滚
@@ -139,7 +139,7 @@ Web 长粘贴扩展既有 Host HTTP 与浏览器适配/恢复 owners；schema 16
 修复前失败输入、fixture 成本及最小命令见历史中断注意力验收（版本文档已退役，仅从 Git 历史追溯）。
 已存在的单聊终态、retention 和 Portal owner 原地扩展，不新增等价覆盖。
 
-Send 文件输入改动先运行 `cargo test -p rovai-core --bin rovai send_file_`，再运行
+Send 文件输入改动先运行 `cargo test -p loom-core --bin loom send_file_`，再运行
 `pnpm test:send-input-file`。后者构建当前 CLI，以隔离临时目录和本地 IPC 夹具验证请求传递、
 业务拒绝不降级、输入失败零 IPC、继承 stdin 不阻塞和 Unix FIFO/设备/权限拒绝；不启动 Core 或模型。
 Core 的正文、寻址与发布合同继续由 `team_tool::tests` 拥有，真实 Session 行为单独验收。
@@ -158,7 +158,7 @@ owner，而不是继续增加平行 fixture 和断言。
 写入，不能覆盖此回归，因此复用它的私有 Core/DB/Check Manager fixture 增加一个有真实协议进程的 owner；
 单纯测合并谓词无法证明第一次目录回退或持久化成功时间。表中 2／8 个模型分别执行检查先到／目录先到，
 不同重复请求用于证明合并与完整目录幂等，不是性能统计。最小命令：
-`cargo test -p rovai-core --features slow-tests --lib minimax_check_and_catalog`。
+`cargo test -p loom-core --features slow-tests --lib minimax_check_and_catalog`。
 
 其余扩展既有 health、Pi Host、ZCode transport、Adapter 和 Renderer 参数 owner。Grok 旧的“恢复必须执行
 成功”要求随普通检查的恢复演练一同退役，原协议进程测试改验 Grok/Kiro 当前模型与零重复设置；正式恢复
@@ -225,7 +225,7 @@ Migration 测试只有在最低支持升级版本和 fresh-database baseline 已
 和全量命令。可以用以下命令核对数量，但数量只用于解释 diff，不作为通过门槛：
 
 ```bash
-cargo test -p rovai-core --lib -- --list
+cargo test -p loom-core --lib -- --list
 cargo test --workspace -- --list
 ```
 
@@ -265,9 +265,9 @@ ACP 的 `command_code_acp.rs`、System Mod、Cline、共享 ACP、文件证据�
 当前后端继续由 `acp::tests`、`command_code_acp::tests`、`cline::tests` 及
 `scripts/lib/command-code-bootstrap.test.mjs` / `scripts/lib/cline-observer.test.mjs` 负责。
 平台与 Renderer 既有 owner 补充不公开两个产品的断言；历史身份和用量标签保留，未新增独立 Rust 测试。
-最低验证：`cargo test --workspace`、`cargo test -p rovai-core --features extended-tests --lib acp::tests::`、
-`cargo test -p rovai-core --features extended-tests --lib command_code_acp::tests::`、
-`cargo test -p rovai-core --features extended-tests --lib cline::tests::`，以及相关 Renderer/Node 测试、typecheck 与文档门禁。
+最低验证：`cargo test --workspace`、`cargo test -p loom-core --features extended-tests --lib acp::tests::`、
+`cargo test -p loom-core --features extended-tests --lib command_code_acp::tests::`、
+`cargo test -p loom-core --features extended-tests --lib cline::tests::`，以及相关 Renderer/Node 测试、typecheck 与文档门禁。
 以下 2026-10-04 的 headless owner/命令是退役前历史，不能作为当前测试入口。
 
 ## 队员运行环境 owner（2026-10-11）
@@ -290,7 +290,7 @@ ACP 的 `command_code_acp.rs`、System Mod、Cline、共享 ACP、文件证据�
 - `db::member_environment::tests::retirement_needs_no_old_ciphertext_or_key_and_preserves_member_configuration`：
   schema 142 损坏快照及缺 key 仍能退役；私有队员配置和业务数据保留，密钥恢复后原配置可读。
 
-最小命令先 `cargo test -p rovai-core --features extended-tests --lib -- --list` 确认 owner，再以对应
+最小命令先 `cargo test -p loom-core --features extended-tests --lib -- --list` 确认 owner，再以对应
 模块或完整函数名过滤运行。`runtime_startup::tests` 继续负责变量输入规则；`runtime_fleet::tests`
 继续负责同 Camp/成员/当前会话隔离和工作目录兼容；`codex::tests` 的未知输入/原生恢复 owner 不变。
 原生绑定重置复验 slow owner `manual_native_session_restart_keeps_conversation_identity_and_generation`。
@@ -300,9 +300,9 @@ ACP 的 `command_code_acp.rs`、System Mod、Cline、共享 ACP、文件证据�
 Skill Library、MCP 全隔离，CLI 与凭据均为 fixture。`node scripts/smoke-member-environment-ui.mjs`
 使用生产组件验证保存回读、重置 CAS/活动任务拒绝、进程启动文案与双语移动布局，不启动 Core 或真实 Runtime。
 
-升级后原生续接使用 `node scripts/smoke-member-environment-upgrade.mjs /absolute/previous/rovai-core`
-（可加第二个候选 Core 路径，默认 `target/debug/rovai-core`）。旧 Core 必须是 schema 142 且旁边具有其
-配套 `rovai` CLI；候选 Core 从当前源码构建。该 owner 用两个实际版本的 Core 与模拟 Claude/Codex，
+升级后原生续接使用 `node scripts/smoke-member-environment-upgrade.mjs /absolute/previous/loom-core`
+（可加第二个候选 Core 路径，默认 `target/debug/loom-core`）。旧 Core 必须是 schema 142 且旁边具有其
+配套 `loom` CLI；候选 Core 从当前源码构建。该 owner 用两个实际版本的 Core 与模拟 Claude/Codex，
 通过正式保存、发送、执行与重启路径生成旧绑定，默认 Host 同时具有可读取的原生连接。它检查升级后的
 实际 `--resume`/`thread/resume` 携带旧 Session ID、绑定代次保持，以及进程读取当前 Host＋队员配置。
 私有 RPC smoke 没有执行消息，单元/迁移测试只检查记录，均不能替代此跨版本进程边界。
@@ -310,7 +310,7 @@ Skill Library、MCP 全隔离，CLI 与凭据均为 fixture。`node scripts/smok
 
 摘要选择的输入矩阵扩展既有 `agent_profile::slow_tests::discovered_entry_configures_and_freezes_without_health_evidence`，
 覆盖两种 Runtime 的旧绑定、默认 Host 绑定、未知摘要与原权限语义；不新增 Rust fixture owner。
-最小命令为 `cargo test -p rovai-core --lib --features slow-tests discovered_entry_configures_and_freezes_without_health_evidence`。
+最小命令为 `cargo test -p loom-core --lib --features slow-tests discovered_entry_configures_and_freezes_without_health_evidence`。
 
 ## 主干 / Preview Migration 合流（2026-10-08）
 
@@ -320,7 +320,7 @@ Skill Library、MCP 全隔离，CLI 与凭据均为 fixture。`node scripts/smok
 验证结构化 Atom 保留、186 catalog 合流失败回滚及 187/137 重开。继续执行与 Mission 描述既有
 migration owner 保留 frozen evidence、FK 恢复与 receipt failure case。纯 admission owner 补入
 135/136 来源及缺失合流收据。SQLite 结构、事务和重开边界不能由纯 parser 代替；定向命令为
-`cargo test -p rovai-core --features extended-tests --lib migration`，默认门禁仍为 `pnpm test:rust:pr`。
+`cargo test -p loom-core --features extended-tests --lib migration`，默认门禁仍为 `pnpm test:rust:pr`。
 
 ## Cline 官方 ACP 与 Hub 退役 owner（2026-10-08，User 95）
 
@@ -355,7 +355,7 @@ Host 配置/协议/恢复定向测试以 extended-tests 执行，分类全表 ow
   无静态 key、直接引用授权原生源，保留失败记录。既有 diagnostic/recovery fixture 扩展已保存路径与凭据源的 Core 登录路由，
   发现并防止 fresh discovery 丢失已保存配置的回归。Renderer 登录交互的旧 settings-workspace fixture 已退役，没有同形 successor。
 
-最小命令：`cargo test -p rovai-core --features extended-tests --lib cline`。历史 `test:settings-workspace` 已随旧壳退役，非现行命令。
+最小命令：`cargo test -p loom-core --features extended-tests --lib cline`。历史 `test:settings-workspace` 已随旧壳退役，非现行命令。
 真实账号/刷新/并发结论必须来自独立[验收矩阵](../research/cline-runtime/native-account-auth-2026-10-08.md)。
 
 ## Cline 认证简化的测试变更（2026-10-08，User 89）
@@ -369,7 +369,7 @@ Host 配置/协议/恢复定向测试以 extended-tests 执行，分类全表 ow
 原生错误 owner 的 typed-error 传播 case 改用仍有效的原生未登录错误；拒绝/未知/脱敏断言全部保留。
 没有新增 Rust 测试函数，未改动共享进程、Migration、权限或输入重放测试。
 
-最小命令仍为 `cargo test -p rovai-core --features extended-tests --lib cline`。
+最小命令仍为 `cargo test -p loom-core --features extended-tests --lib cline`。
 已有产品脚本增加同源双成员 barrier 与各自审批/发送，并统一验证同 Host warm；BYOK 也直引原生来源。
 真实刷新与首次授权不由模拟 fixture 或既有登录请求推断。
 
@@ -395,10 +395,10 @@ case 保留到 `cline::tests::native_metrics_keep_sparse_usage_and_verified_cont
   属于 extended-tests；只测 JSON 长度不能发现库自身的帧限制。没有模型调用。
 - `cline_hub::tests::installed_hub_known_rejection_and_bounded_history_cold_restore`：显式 ignored 真原生
   protocol fixture，覆盖 native `ok:false` 到 Run 终态的完整链、禁止重发、有界合成历史的同 ID 冷恢复与拒绝无副作用。
-  可通过 `ROVAI_CLINE_HUB_HISTORY_BYTES` 在 1 KiB–32 MiB 范围选择合成大小，默认 1 MiB；超限负例不得算作通过。
+  可通过 `LOOM_CLINE_HUB_HISTORY_BYTES` 在 1 KiB–32 MiB 范围选择合成大小，默认 1 MiB；超限负例不得算作通过。
   只向不存在的 Session 提交失败请求，不执行模型；普通 CI 不依赖安装或私有配置。
 
-最小验证：`cargo test -p rovai-core --features extended-tests --lib cline`；恢复、文件来源与
+最小验证：`cargo test -p loom-core --features extended-tests --lib cline`；恢复、文件来源与
 ACP 的既有扩展 owner 按改动范围执行，最终默认 workspace 门禁仍使用 `pnpm test:rust:pr`。
 Windows 真机编译使用手动 `Full check` 的 `windows-check` scope；不把 macOS 或 Ubuntu 检查当作 Windows 证据。
 
@@ -408,15 +408,15 @@ Windows 真机编译使用手动 `Full check` 的 `windows-check` scope；不把
 
 - 新纯函数 owner `cline_hub::config::tests::native_compaction_preferences_preserve_off_and_reject_unknown_defaults`
   覆盖独立的原生偏好边界：多行 CLI help 默认、明确 off/basic/agentic、非法类型与未知默认。
-  原 ACP observer 不能拥有新原生配置解析；默认层运行 `cargo test -p rovai-core --lib native_compaction_preferences`。
+  原 ACP observer 不能拥有新原生配置解析；默认层运行 `cargo test -p loom-core --lib native_compaction_preferences`。
 - `cline_hub::tests::installed_hub_rule_approval_usage_and_cleanup` 是独立 WS/进程边界 Smoke，归入
-  extended-tests 且带明确凭据/模型费用原因的 ignored。需要 `ROVAI_CLINE_HUB_ACCEPTANCE_EXECUTABLE`
-  和隔离原生 CLINE_DIR/CLINE_DATA_DIR；命令 `cargo test -p rovai-core --features extended-tests --lib
+  extended-tests 且带明确凭据/模型费用原因的 ignored。需要 `LOOM_CLINE_HUB_ACCEPTANCE_EXECUTABLE`
+  和隔离原生 CLINE_DIR/CLINE_DATA_DIR；命令 `cargo test -p loom-core --features extended-tests --lib
   installed_hub_rule_approval_usage_and_cleanup -- --ignored --nocapture`。不将真实模型混入默认层。
 - `agent_profile::cline_backend_tests::backend_provenance_uses_the_current_binding_and_preserves_legacy_acp`
   拥有现有 Binding 的后端查询：旧 ACP 不迁移、新 Hub 保留、错误 digest 不匹配、缺证据阻断、其他
   Runtime 切入走共享重绑。两个最小内存表验证 JOIN，纯枚举测试不能证明该读取边界；默认层运行
-  `cargo test -p rovai-core --lib cline_backend_tests`，不启动完整迁移或进程。
+  `cargo test -p loom-core --lib cline_backend_tests`，不启动完整迁移或进程。
 - `runtime::tests::recovery_boundaries_are_closed_over_the_product_adapter_catalog` 与 runtime_diff/runtime_file_operation 既有
   owner 扩展 Hub/ACP 冻结边界、成功/失败补丁 case；没有复制 SQLite fixture 或删除原 case。
 - 历史 v103/v107 fixture 的封闭 Skill group 列表排除后来引入的 Cline/Command Code；原 Migration
@@ -457,18 +457,18 @@ Windows 真机编译使用手动 `Full check` 的 `windows-check` scope；不把
 `runtime_diff::tests::reported_mutations_preserve_native_fragments_without_claiming_exact_or_full_states`：
 拥有新持久化语义的来源白名单、字段剔除、路径排除和 Evidence 读回；既有 exact mutation owner 不拥有模糊匹配语义。
 它不创建文件、数据库、子进程或真实模型。Cline 配对、Command Code 生命周期、ACP 公共 seam、AgentRun reducer
-和 Renderer 均扩展既有 owner，不复制同一链路。沿现有 Runtime Diff owner 的 extended-tests 层级；定向命令为 `cargo test -p rovai-core --features extended-tests --lib runtime_diff::tests::`。
+和 Renderer 均扩展既有 owner，不复制同一链路。沿现有 Runtime Diff owner 的 extended-tests 层级；定向命令为 `cargo test -p loom-core --features extended-tests --lib runtime_diff::tests::`。
 真实模型与隔离 App 属于单独验收，见研究记录。
 
 Cline 窗口补采扩展既有 observer/config 两个 Rust owner 和 `scripts/lib/cline-observer.test.mjs`：
 覆盖精确 Provider/模型匹配、Host 快照与配置变更栅栏、无 used 的独立窗口、无效值/未知来源回退和私有字段排除。
-未增加独立测试或退役测试；定向命令为 `cargo test -p rovai-core --features extended-tests --lib cline::tests::`
+未增加独立测试或退役测试；定向命令为 `cargo test -p loom-core --features extended-tests --lib cline::tests::`
 与 `node --test scripts/lib/cline-observer.test.mjs`。真实目录、模型调用和 UI 证据见
 [窗口补采](../research/runtime-monitoring/command-cline-context-window-2026-10-05.md)。
 
-最小命令：`cargo test -p rovai-core --features extended-tests --lib command_code::tests::`、
-`cargo test -p rovai-core --features extended-tests --lib cline::tests::`、
-`cargo test -p rovai-core --features extended-tests --lib runtime_catalog_migrations_preserve_rows_and_roll_back_with_their_receipts`；
+最小命令：`cargo test -p loom-core --features extended-tests --lib command_code::tests::`、
+`cargo test -p loom-core --features extended-tests --lib cline::tests::`、
+`cargo test -p loom-core --features extended-tests --lib runtime_catalog_migrations_preserve_rows_and_roll_back_with_their_receipts`；
 其余定向与真实 Smoke 命令见上述验收记录，默认 workspace 门禁仍按下方路由。
 
 ## 2026-10-09 主干合流的回归归属
@@ -482,7 +482,7 @@ Preview/137 缺索引，main/136 有索引但缺 Cline/Command catalog；后者�
 `db::message_mentions::tests::mention_format_upgrade_preserves_frozen_rows_and_is_atomic`：覆盖 Preview/138 的 v32
 升级与 main/137 已有 v33、缺 Preview catalog 的来源，189/schema 139 收敛；验证部分 v33 拒绝、
 收据失败回滚、冻结行摘要与旧 187 收据不变及重开。沿既有 downgrade 链构造旧数据，不新增或退役 owner。
-最低命令为 `cargo test -p rovai-core --features extended-tests --lib db::`。
+最低命令为 `cargo test -p loom-core --features extended-tests --lib db::`。
 完整迁移回归另发现 v104/v105 的旧目录 fixture 从当前 ALL 枚举意外带入 Cline/Command；
 只从其旧来源中排除后加入的两项，原迁移结果、Skill 分配及自定义范围断言不变。
 
@@ -493,7 +493,7 @@ Preview/137 缺索引，main/136 有索引但缺 Cline/Command catalog；后者�
 收据与冻结证据保留及重开。既有 `delivery_queue::tests::user_continuation_preserves_source_and_claims_independent_fifo_batches`
 拥有带历史消息/排队数据的转换。该主干来源 fixture 先移除后加的 191/192 层，避免残留新收据伪装旧来源；
 原有失败回滚与冻结证据断言保持。没有新增或退役 Rust owner；最小命令为
-`cargo test -p rovai-core --features extended-tests --lib continuation_`，并复验 Mention 与 catalog migration owner。
+`cargo test -p loom-core --features extended-tests --lib continuation_`，并复验 Mention 与 catalog migration owner。
 
 
 
@@ -528,10 +528,10 @@ macOS `killpg` 的已退出进程组修正扩展既有
 `managed_process::tests::cancellation_reaps_captured_detached_children_after_parent_exit`，不新增独立 owner：
 复用原真实后代 fixture，检查活跃树、根退出但 detached child 仍活跃、整树确认退出后的 `EPERM`，
 以及其他错误和不完整捕获仍拒绝放行；无关进程存活断言保留。旧错误策略在确认整树退出的正向输入上失败。
-最小命令为 `cargo test -p rovai-core --lib managed_process::tests::cancellation_reaps_captured_detached_children_after_parent_exit -- --exact`；
+最小命令为 `cargo test -p loom-core --lib managed_process::tests::cancellation_reaps_captured_detached_children_after_parent_exit -- --exact`；
 随后运行整个 `managed_process`、`antigravity::tests::` 和默认 workspace。未删除、禁用或放宽现有测试。
 
-最小命令：`cargo test -p rovai-core --features extended-tests --lib` 后分别过滤以上 owner，以及
+最小命令：`cargo test -p loom-core --features extended-tests --lib` 后分别过滤以上 owner，以及
 `managed_process::`、`claude::`、`antigravity::`、`acp::`、`planned_shutdown::`、`continuation_`。
 真实模型、透明代理终止原生进程和隔离数据目录的验收单列于
 历史续做可靠性验收（版本文档已退役，仅从 Git 历史追溯），不以协议夹具替代真实结果。
@@ -540,7 +540,7 @@ macOS `killpg` 的已退出进程组修正扩展既有
 
 `runtime_thinking::tests` 拥有两个纯状态 owner：分片短标题的有界解析与清除，以及 root/child/replay/旧 item
 隔离。修复前仅有无文本 phase 推导，既有 owner 没有原生标题解析状态；因此新增最低成本单元测试，
-不新增数据库夹具。最小命令为 `cargo test -p rovai-core --lib runtime_thinking::tests::`。
+不新增数据库夹具。最小命令为 `cargo test -p loom-core --lib runtime_thinking::tests::`。
 
 Claude/Pi 空思考块和 ACP 订阅协商扩展已有 Runtime owner（`--features extended-tests`）；标题不落库复用
 `execution_text::slow_tests::text_blocks_preserve_interleaving_live_reads_and_shutdown_without_fragment_writes`
@@ -549,7 +549,7 @@ Claude/Pi 空思考块和 ACP 订阅协商扩展已有 Runtime owner（`--featur
 
 显式真实模型验收：`node scripts/smoke-runtime-thinking.mjs codex-cli copilot-cli claude-code-cli pi`。
 脚本使用独立 Core data-dir、Skill Library 与 Workspace，只保留 phase/标题长度和终态元数据。
-Pi 默认未开启思考时可用 `ROVAI_THINKING_PI_MODEL` 指定该机器已配置的原生模型 ID，在隔离成员上设置
+Pi 默认未开启思考时可用 `LOOM_THINKING_PI_MODEL` 指定该机器已配置的原生模型 ID，在隔离成员上设置
 `thinking_level=high`；不修改全局配置。可选标题是否实际产生与原生 Runtime/模型有关，未观察到不能报告标题实测成功。
 
 ## Member CLI
@@ -573,9 +573,9 @@ workspace 不同、同名图片内容不同、失效 epoch／缺失 workspace �
 修复前 update 在 CLI cwd 解析、create 在 Core cwd 解析；本次未新增 Rust owner，沿用已有
 数据库 fixture 验证冻结 Run 的权威，纯路径测试不能证明该 SQL 归属。
 
-最小验证：先 `cargo test -p rovai-core --features extended-tests --lib member_ -- --list` 确认 owner 非零，
+最小验证：先 `cargo test -p loom-core --features extended-tests --lib member_ -- --list` 确认 owner 非零，
 再执行同命令去掉 `-- --list`；租约 owner 使用
-`cargo test -p rovai-core --features extended-tests --lib builtin_tool_runtime::tests::`，
+`cargo test -p loom-core --features extended-tests --lib builtin_tool_runtime::tests::`，
 同样先核对清单；默认 workspace 回归仍执行 `pnpm test:rust:pr`。
 
 ### GIF 队员头像
@@ -585,7 +585,7 @@ workspace 不同、同名图片内容不同、失效 epoch／缺失 workspace �
 新增最低成本纯 codec owner `gif_crop_preserves_transparency_disposal_and_loop_semantics`：修复前透明
 部分帧会留下残影、无循环扩展会变为无限循环；现有持久化 owner 只检查整帧颜色，不拥有部分帧
 disposal 的逐像素状态转换，因此不用完整数据库或重复文件夹具验证此矩阵。最小命令为
-`cargo test -p rovai-core --lib member_avatar::`。
+`cargo test -p loom-core --lib member_avatar::`。
 创建路径复用 `confirmed_user_input_can_create_one_idempotent_member_but_agent_input_cannot`，在现有
 PNG 成员创建/幂等矩阵中增加 Run 相对路径 GIF；认证与 Migration owner 不变。该 owner 需
 `--features extended-tests`，不能用默认构建的同名过滤结果宣称已经执行。
@@ -599,10 +599,10 @@ Desktop/Web 的原始文件检查共用 `packages/contracts/src/member-avatar-im
 ## Thread 执行查询
 
 `thread_runs::tests` 拥有新的输入/游标封闭边界与 Unicode 预览语义；现有 owner 没有执行游标或该截断约定，
-故用两个纯函数测试覆盖空值、过滤绑定、状态和 200 码点边界。最小命令为 `cargo test -p rovai-core --lib thread_runs::tests::`。
+故用两个纯函数测试覆盖空值、过滤绑定、状态和 200 码点边界。最小命令为 `cargo test -p loom-core --lib thread_runs::tests::`。
 `thread_runs::read_tests` 拥有公共 Run/动态队列/冻结输入的 SQL 读取 seam；用最小隔离 SQLite 表验证私有候选排除、
 历史归属、计数不依赖可见性、缺失来源、逻辑状态、游标条目消失和无写入。纯函数不能证明 JOIN、聚合或事务读取，
-现有 claim owner 也不拥有该查询；最小命令为 `cargo test -p rovai-core --features extended-tests --lib thread_runs::read_tests::`。
+现有 claim owner 也不拥有该查询；最小命令为 `cargo test -p loom-core --features extended-tests --lib thread_runs::read_tests::`。
 其中 `candidate_pages_bound_materialization_and_use_thread_indexes` 复用该夹具，独立拥有长历史查询的候选读取上限与索引访问：
 5 万条目标 Run、5 万条其他 Thread Run 和 2,000 条 waiting Delivery 下，SQL 只返回本页加一条；
 同时验证混合时间格式、纳秒与同刻身份排序、深页游标和完整聚合计数。修复前单页会物化全部 50,002 个候选，
@@ -619,7 +619,7 @@ ready、retry、failed、deleted、folder 和 20＋2/FIFO 输入，并新增跨 
 修复前钉钉资源在 observe 被拒绝、tick 不返回附件、complete 只接受飞书 Host；这属于同一个持久队列到
 CampMessage/Delivery 的 seam，继续使用现有隔离 SQLite/文件 fixture。钉钉多 Bot owner 同时验证文本和图文，
 两个接收 Bot 使用不同 downloadCode 时仍冻结首观察 Bot 的 grant，绑定选择和下载完成后仅派发一次。
-最小命令为 `cargo test -p rovai-core --features extended-tests --lib channel::tests::`。
+最小命令为 `cargo test -p loom-core --features extended-tests --lib channel::tests::`。
 
 Lark 入站资源下载扩展既有 `wrong_provider_hosts_are_rejected_by_every_lark_capable_handler` owner：
 同一 provider 世界内验证观察、待下载任务、错误 Host 拒绝、正确 Host 完成与 Camp Source Ref。
@@ -639,7 +639,7 @@ Open API grant 兑换、独立 CDN 请求无 token、取消与丢失 grant 的 s
 `runtime_startup::tests` 扩展封闭输入与旧字段拒绝；Core `runtime_check_environment::tests` 继续验证阻塞读取不妨碍
 本地保存、迟到结果不覆盖新设置，并把旧 API 保存矩阵改为明确拒绝。现有 agent profile owner 保留冻结/重绑定隔离。
 
-最小命令：`cargo test -p rovai-core --features extended-tests --lib runtime_custom_api::`、
+最小命令：`cargo test -p loom-core --features extended-tests --lib runtime_custom_api::`、
 同参数的 `runtime_startup::` 与 `runtime_check_environment::tests::`；冻结 seam 属于 `slow-tests`，
 按既有 owner 单独执行。UI 复用 历史 `test:settings-workspace`（已随旧壳退役，非现行命令），覆盖两种智能体无连接表单、保存一次请求、
 立即结束加载、失败草稿、主题及缩放。已删除专用 API UI/CLI smoke，原生执行回归仍由 Claude/Codex owner 拥有。
@@ -653,21 +653,21 @@ Responses 工具兼容由 `dsh::tests::responses_tool_defaults_preserve_native_o
 拥有：此前显式 `openai-responses` 路由缺少兼容默认值，工具定义省略 `strict`；测试只用临时 settings，
 覆盖默认投影、Provider / Model 显式开关不复制或改写、其他协议不投影、私有字段不进入 patch、解析错误脱敏。
 既有权限 owner 不拥有 Provider 配置投影，因此增加这一个独立 owner；无需数据库或真实模型。
-最小命令：`cargo test -p rovai-core --lib dsh::tests::`。
+最小命令：`cargo test -p loom-core --lib dsh::tests::`。
 构建 Debug Core/CLI 后运行 `node scripts/smoke-dsh-responses-tools.mjs`，用已安装 DSH 与受控本机 Responses
 端点验证实际 wire `strict: false`、原生 Provider / Model 覆盖优先级、真实 shell 副作用与非法空理由仍拒绝。
 该 Smoke 自动隔离 Core data、Skills、MCP 与 DSH Home，不使用真实凭据或远端模型；模型行为仍需真实调用验证。
 
 新增 owner 均使用临时目录，不读取真实凭据、不启动模型；最小命令为
-`cargo test -p rovai-core --lib dsh` 和
-`cargo test -p rovai-core --lib frozen_permissions_preserve_native_values_without_rewriting_native_home`。
+`cargo test -p loom-core --lib dsh` 和
+`cargo test -p loom-core --lib frozen_permissions_preserve_native_values_without_rewriting_native_home`。
 
 - `dsh_version_requires_the_first_acp_release` 拥有 CLI 最低版本边界：旧 rc 与 ACP 自报桥接版本不能取得准入。
   既有版本 owner 依赖其他 Runtime 的版本语义，不能证明本包的首个 ACP rc。
 - `dsh_native_configuration_fences_profile_and_credentials` 拥有原生配置变更 fence：此前遗漏
   `profiles/acp/cordis.yml`，更换该 composition 的模型路由可能继续复用旧 Host；使用临时文件覆盖
   profile/凭据/settings 变化、摘要稳定与不可读拒绝。已有权限 patch owner 不拥有配置输入摘要；
-  最小命令为 `cargo test -p rovai-core --lib dsh_native_configuration`，无需真实进程或数据库。
+  最小命令为 `cargo test -p loom-core --lib dsh_native_configuration`，无需真实进程或数据库。
 - `dsh_observation_is_exact_consumed_once_and_never_infers_exit_from_text` 拥有官方 observer → ACP 的独立文件 seam：
   串 Session、重复消费、非零退出正文伪装成功、write 显式 `before:null` 转 add Diff、edit 双字符串转 update Diff，
   以及缺少 before、edit null 和大文件的路径级回退与缺失用量字段。
@@ -700,7 +700,7 @@ edit `+1/-1`、空文件 edit `+1/-0`；内容不匹配时即使 Diff 正确也�
 不调用 Runtime。Ubuntu 两个原生 runner 与 Debian 12 独立 VM 运行同一包，发布草稿依赖这些 gate。
 既有 `runtime_platform_admission::tests::registry_projects_the_complete_closed_matrix` 扩展 Linux 显式适配范围的 preview
 和 Cursor 阻断行；DeepSeek Harness 的 Linux x64 独立资格也由同一矩阵 owner 绑定自己的 evidence digest，
-不新增重复 Rust owner。最小 Rust 验证为 `cargo test -p rovai-core --lib runtime_platform_admission::tests::`。
+不新增重复 Rust owner。最小 Rust 验证为 `cargo test -p loom-core --lib runtime_platform_admission::tests::`。
 
 
 ### Codex 自定义 Provider 与 Server Runtime
@@ -709,24 +709,24 @@ edit `+1/-1`、空文件 edit `+1/-0`；内容不匹配时即使 Diff 正确也�
 取消回收边界：真实子进程 `setsid` 后，原父进程先退出，已捕获子进程仍须退出，另一个同 UID 对照进程须存活。
 修复前仅 killpg 会留下该子进程。既有 Unix stdio/PID owner 没有后代重挂靠状态，纯 parser 不能证明内核身份和
 信号语义，因此使用有握手、截止时间和清理的最小进程 fixture，不启动 Runtime/数据库。最小命令：
-`cargo test -p rovai-core --lib managed_process`（Linux）。Antigravity 则扩展既有
+`cargo test -p loom-core --lib managed_process`（Linux）。Antigravity 则扩展既有
 `structured_runtime_failure_preserves_sanitized_provider_detail` 的 exit 0/1 输入矩阵，证明明确 ERROR 的语义和脱敏
 不会被非零退出码吞掉；无结构化终点仍由既有 process failure owner 负责，不新增重复测试。
 
 `acp::tests::codebuddy_launch_preserves_native_default_and_explicit_model_selection` 拥有 CodeBuddy 启动模型选择：
 RuntimeDefault 不得作为 `--model` 原生参数，显式模型仍须在 session/new 前传入。修复前传入内部 sentinel
 导致 BYOK 执行被拒绝。现有 launch owner 分别拥有 Kiro/Cursor 权限，未覆盖此模型边界；新 owner 仅检查命令
-构造，不创建进程或数据库。最小命令：`cargo test -p rovai-core --features extended-tests --lib codebuddy_launch_preserves_native_default_and_explicit_model_selection`。
+构造，不创建进程或数据库。最小命令：`cargo test -p loom-core --features extended-tests --lib codebuddy_launch_preserves_native_default_and_explicit_model_selection`。
 
 `health::tests::codex_probe_requires_login_unless_native_provider_explicitly_waives_it` 拥有 Codex 原生认证进程边界：
 同一隔离 fixture 覆盖 OpenAI 登录成功、自定义 Provider 明确免登录，以及 true、缺失、类型错误、RPC 拒绝。
 既有 ACP Native Home owner 使用另一协议，不能证明 `account/read` 的语义。fixture 不修改环境或读取真实凭据，
 故意返回空 capability schema，确保认证通过不会自动变成 Ready。最小命令：
-`cargo test -p rovai-core --features extended-tests --lib codex_probe_requires_login_unless_native_provider_explicitly_waives_it`。
+`cargo test -p loom-core --features extended-tests --lib codex_probe_requires_login_unless_native_provider_explicitly_waives_it`。
 
 既有 `zcode::tests::official_bundle_layouts_reject_launchers_and_missing_resources` 增补官方 Linux 平面布局、
 缺失 App 资源和 kernel symlink 越界拒绝；同时检查 Linux 默认位置不纳入相对 Home，不新增重复 owner。
-最小命令：`cargo test -p rovai-core --lib zcode::tests::official_bundle_layouts_reject_launchers_and_missing_resources`。
+最小命令：`cargo test -p loom-core --lib zcode::tests::official_bundle_layouts_reject_launchers_and_missing_resources`。
 
 `node scripts/smoke-server-runtime.mjs /absolute/server-package codex-cli /absolute/new-fixture` 是显式调用模型的
 包内 HTTP 验收入口，也接受其他显式准入的 Linux Runtime。调用方须提供隔离 HOME 与私有原生 CLI 配置；脚本从新 data-dir
@@ -735,11 +735,11 @@ RuntimeDefault 不得作为 `--model` 原生参数，显式模型仍须在 sessi
 
 ### Web 文件资源开销与一致性
 
-`rovai-web::resources::content::tests::candidate_analysis_bounds_paging_and_preserves_other_digest_checks` 拥有候选完整
+`loom-web::resources::content::tests::candidate_analysis_bounds_paging_and_preserves_other_digest_checks` 拥有候选完整
 分析、分页/定位的读取量与摘要次数、原始修改时间检查、UTF-8 跨块、长行及缩短/空文件的有效位置。
 计数和读取中变化注入只在既有文件夹具中启用。新约定只放宽同候选分页/定位，等大小等修改时间改写
 可以继续读取；新候选、完整正文和父 generation 的摘要验证保留。旧的分页摘要拒绝断言随该合同替换，
-没有删除测试 owner 或其他负向/边界 case。最小命令为 `cargo test -p rovai-web resources::content::tests::`。
+没有删除测试 owner 或其他负向/边界 case。最小命令为 `cargo test -p loom-web resources::content::tests::`。
 
 既有 `host-web.test.mjs` owner 验证上述属性校验与 generation 接线，并保留认证字节、其他读取的摘要拒绝、
 上传取消/拒绝/重放清理与构建缓存边界。Node SQLite fixture 使用有界 busy timeout。
@@ -748,7 +748,7 @@ RuntimeDefault 不得作为 `--model` 原生参数，显式模型仍须在 sessi
 `camp-adapter.test.ts` 和 `file-digest.test.ts` 继续验证通知接线、Host 确认后的本地图片复用及浏览器摘要缓冲上限。
 手机实际 Host 用例检查上传后无原图回传、刷新后恢复 Host 读取；Run 文案由既有执行组件场景验证。
 `node scripts/measure-host-web-resources.mjs` 对独立 Host 执行 20 MiB / 80 页固定工作量，断言内容与行号一致并记录计时；
-`--legacy-json` 可对旧 Host 记录 Base64 膨胀并核对解码后的原始字节。可用 `ROVAI_HOST_BIN` / `ROVAI_WEB_UI` 选择包内产物。
+`--legacy-json` 可对旧 Host 记录 Base64 膨胀并核对解码后的原始字节。可用 `LOOM_HOST_BIN` / `LOOM_WEB_UI` 选择包内产物。
 
 
 ### Pi Windows 工作目录
@@ -756,13 +756,13 @@ RuntimeDefault 不得作为 `--model` 原生参数，显式模型仍须在 sessi
 `pi::host::tests::host_cwd_uses_safe_dos_spelling_and_rejects_extended_only_paths` 拥有 Pi 命令构造边界的
 路径转换矩阵：规范化的本地英文/中文路径必须传为等价 DOS 写法；需要 verbatim 语义的路径必须明确失败。
 既有 argv/Session 参数测试不检查 cwd，因此不能覆盖 Issue #346 的默认 Session 目录命名回归。
-Windows 定向命令为 `cargo test -p rovai-core --features extended-tests --bin rovai-core pi::host::tests::`。
+Windows 定向命令为 `cargo test -p loom-core --features extended-tests --bin loom-core pi::host::tests::`。
 
 独立的 ignored `native_pi_host_starts_with_canonical_workspace` 使用真实 native Pi、Managed Process 和正式
 Host 参数验证 canonical Quick Chat/中文目录上的 `get_state`，不指定 Session 目录、不调用模型，并回收进程。
-运行前将 `ROVAI_PI_STARTUP_SMOKE_EXE` 指向官方 `pi.exe`，将 `ROVAI_PI_STARTUP_SMOKE_ROOT` 指向独立绝对
+运行前将 `LOOM_PI_STARTUP_SMOKE_EXE` 指向官方 `pi.exe`，将 `LOOM_PI_STARTUP_SMOKE_ROOT` 指向独立绝对
 临时目录，`PI_CODING_AGENT_DIR` 必须等于该目录下的 `agent`；Home/AppData 也应隔离，不继承认证环境。
-通过 `cargo test -p rovai-core --features extended-tests --bin rovai-core pi::host::tests::native_pi_host_starts_with_canonical_workspace -- --exact --ignored`
+通过 `cargo test -p loom-core --features extended-tests --bin loom-core pi::host::tests::native_pi_host_starts_with_canonical_workspace -- --exact --ignored`
 显式执行。该 smoke 证明原生进程解释 cwd 的结果，不能由命令字段断言代替。
 
 ### CampOpen 业务读取边界
@@ -778,13 +778,13 @@ Host 参数验证 canonical Quick Chat/中文目录上的 `get_state`，不指�
 完整 Snapshot 的原有排序。最小命令：
 
 ```bash
-cargo test -p rovai-core --features slow-tests --lib camp_open_slow_tests:: -- --nocapture
+cargo test -p loom-core --features slow-tests --lib camp_open_slow_tests:: -- --nocapture
 # test:camp-open-projection（旧壳命令，已退役，不可执行）
 ```
 
 Electron 回归使用生产 adapter、CampWorkspace 与 CSS，验证空事件下的三类卡片、Task 业务原因、已加载
 旧页与 DOM 阅读锚点，以及后台新消息不抢位置。排序/时钟回拨输入矩阵由既有 `App.test.ts` owner 负责。
-夹具创建临时绝对 `userData`，不启动 Core/SQLite/Skill Library/Runtime；`ROVAI_KEEP_CAMP_OPEN_FIXTURE=1`
+夹具创建临时绝对 `userData`，不启动 Core/SQLite/Skill Library/Runtime；`LOOM_KEEP_CAMP_OPEN_FIXTURE=1`
 保留测量和双主题截图。手动 Full check 的 Linux job 使用 旧壳 `xvfb-run -a test:camp-open-projection`（已退役，非现行命令）。这些分别是数据库边界
 和生产组件组合测试，不冒充已安装 App 的真实会话端到端耗时。
 
@@ -796,8 +796,8 @@ Electron 回归使用生产 adapter、CampWorkspace 与 CSS，验证空事件下
 在同一纯转换 owner 内扩展，不新建 SQLite 或进程 fixture。
 最低成本控制准入由 `claude_control::tests::incompatible_initialization_and_missing_tool_identity_never_admit_permission`
 拥有：初始化错误、模式漂移和可选 tool_use_id 缺失必须拒绝，不能自动放行。
-最小命令：`cargo test -p rovai-core --lib claude_permission::tests::`、
-`cargo test -p rovai-core --lib incompatible_initialization_and_missing_tool_identity`。
+最小命令：`cargo test -p loom-core --lib claude_permission::tests::`、
+`cargo test -p loom-core --lib incompatible_initialization_and_missing_tool_identity`。
 
 控制写入并发与关闭由 `claude_control::tests::native_decisions_are_serialized_by_id_and_close_only_after_the_last_idle_result`
 拥有，覆盖 256 次普通工具后、相同输入的独立 ID、NDJSON 串行化、后台任务与多结果收尾。
@@ -807,18 +807,18 @@ Electron 回归使用生产 adapter、CampWorkspace 与 CSS，验证空事件下
 `cancelled_queued_decisions_and_disconnect_never_write_late_allowances` 单独拥有排队响应被撤销的竞态。
 该 owner 使用记忆响应验证取消和断线清理，迟到的永久规则允许也不能写入。
 这两个 seam 无法由 Action 转换纯函数证明，进入 extended-tests；最小命令为
-`cargo test -p rovai-core --features extended-tests --lib claude_control::tests::`。
+`cargo test -p loom-core --features extended-tests --lib claude_control::tests::`。
 `claude::tests::native_permissions_do_not_block_stdout_or_replace_the_last_result` 拥有 reader 与控制通道
 组合边界：未决审批期间普通文本仍可读取，早期 result 不截断后续输出，末轮结果和用量保留。
 writer-only owner 无法覆盖该解析链路，使用 extended-tests 的内存 pipe，不创建进程或数据库；最小命令为
-`cargo test -p rovai-core --features extended-tests --lib native_permissions_do_not_block_stdout`。
+`cargo test -p loom-core --features extended-tests --lib native_permissions_do_not_block_stdout`。
 既有慢速 `action::tests::slow_tests::native_request_resolution_is_the_exact_authorization_delivery_ack`
 扩展未决取消矩阵，验证 Codex/Claude 的审批失效由实际 Runtime actor 署名，复用其唯一 SQLite fixture。
 该署名属于同一 native-resolution 事务，纯控制测试不能证明持久状态；最小命令为
-`cargo test -p rovai-core --features slow-tests --lib native_request_resolution_is_the_exact_authorization_delivery_ack`。
+`cargo test -p loom-core --features slow-tests --lib native_request_resolution_is_the_exact_authorization_delivery_ack`。
 既有 `claude::tests` 进程清理与 stdout owner 改为原生初始化/结构化输入夹具，保留原先的故障、取消、
 多结果和私有文件清理边界。原 Hook/完整工具输入匹配测试随生产路径退出，Git 保留旧实现。
-真实允许、拒绝、取消与 Core receipt 使用 `ROVAI_CLAUDE_APPROVAL_SMOKE=1 node scripts/smoke-claude-runtime.mjs`；
+真实允许、拒绝、取消与 Core receipt 使用 `LOOM_CLAUDE_APPROVAL_SMOKE=1 node scripts/smoke-claude-runtime.mjs`；
 实际 Desktop 点击由 `node scripts/accept-claude-permission.mjs` 在独立 userData/Skill Library/MCP 下验证。
 允许一次、拒绝之后追加原生记忆点击，核对隔离项目的 settings 只保存选中规则，再执行相同命令验证无新增
 Approval 且有本轮 Core send receipt 和 exact message；记忆按钮、scope 与 CLI 版本随证据保存。
@@ -828,7 +828,7 @@ Approval 且有本轮 Core send receipt 和 exact message；记忆按钮、scope
 可执行夹具，不启动真实模型。安装版手工验证使用显式 ignored 测试：
 
 ```bash
-cargo test -p rovai-core --features extended-tests --lib health::claude_catalog_tests::claude_catalog_real_runtime_smoke -- --ignored --nocapture
+cargo test -p loom-core --features extended-tests --lib health::claude_catalog_tests::claude_catalog_real_runtime_smoke -- --ignored --nocapture
 ```
 
 执行前遵守 [本地隔离流程](local-workflow.md)，确认实际 Claude 可执行入口与继承的配置；该命令只发送
@@ -842,7 +842,7 @@ pnpm typecheck
 pnpm skills:test
 pnpm skills:check
 pnpm test
-cargo test -p rovai-core --lib runtime_discovery::
+cargo test -p loom-core --lib runtime_discovery::
 ```
 
 Rust 示例对应 `runtime_discovery.rs`。局部修改直接用 Cargo 名称过滤运行相关 owner；涉及共享基础设施时
@@ -871,9 +871,9 @@ DOCS_BASE_REF=<目标分支 base SHA> pnpm docs:check:ci
 | staged 改动 | 执行命令 |
 | --- | --- |
 | 无 Rust/Cargo 文件 | 跳过 Rust 验证并明确输出 skip 消息 |
-| 仅 `crates/rovai-core/src/bin/rovai.rs` | `pnpm check:rust`、`pnpm test:rust:cli` |
+| 仅 `crates/loom-core/src/bin/loom.rs` | `pnpm check:rust`、`pnpm test:rust:cli` |
 | 仅普通 Library 模块 | `pnpm check:rust`、`pnpm test:rust:lib` |
-| 仅 `rovai-core` Main 或其专属模块 | `pnpm check:rust`、`pnpm test:rust:core` |
+| 仅 `loom-core` Main 或其专属模块 | `pnpm check:rust`、`pnpm test:rust:core` |
 | Cargo/Rust 配置、`src/lib.rs`、多 target、删除/重命名、未知 Rust 路径或分类失败 | `pnpm test:rust:workspace-default` |
 
 `test:rust:core` 保留为共享 library 回归的兼容入口：应用运行层与 Runtime Adapter 单测已随库化迁入
@@ -961,11 +961,11 @@ pnpm build:desktop
 不得通过 macOS `--no-sandbox` 绕过产品安全边界。Linux 不运行该 macOS 探针。
 
 CI 和正式验收不允许嵌套 sandbox 被记为 skip；`CI=true` 或
-`ROVAI_REQUIRE_ELECTRON_INTEGRATION=1` 会将同一环境阻断升级为明确失败。在 macOS 普通 Terminal
+`LOOM_REQUIRE_ELECTRON_INTEGRATION=1` 会将同一环境阻断升级为明确失败。在 macOS 普通 Terminal
 中执行强制验收示例：
 
 ```bash
-ROVAI_REQUIRE_ELECTRON_INTEGRATION=1 pnpm test:desktop-bridge
+LOOM_REQUIRE_ELECTRON_INTEGRATION=1 pnpm test:desktop-bridge
 ```
 
 能力分类由 `pnpm test:electron-sandbox-capability` 独立验证；手动 Full check 也显式启用
@@ -974,7 +974,7 @@ required 模式，防止未来迁移到 macOS runner 时把环境阻断当成通
 执行台的头像轨道与协作投递收件人行运行 历史 `test:execution-avatar-rail`（已随旧壳退役，非现行命令）。夹具挂载真实 CampWorkspace，
 用原生指针和键盘验证队员轨道、来源归属、重复投递去重、0 / 1 / 2 / 16 / 48 人的完整单行与溢出名单，
 以及名单滚动、焦点返回、Escape 层级、承载位置切换和双主题尺寸适配。它只使用临时 `userData` 与封闭
-演示投影，不启动 Core、Skill Library 或模型，不访问日常数据；`ROVAI_KEEP_EXECUTION_AVATAR_FIXTURE=1`
+演示投影，不启动 Core、Skill Library 或模型，不访问日常数据；`LOOM_KEEP_EXECUTION_AVATAR_FIXTURE=1`
 保留截图与 fixture。Core 的投递来源 SQL → DTO seam 由 `read_model::tests::public_delivery_projection_preserves_causal_source_not_target_lineage`
 独立验证，不用 UI 夹具代替数据库读取验证。
 
@@ -984,14 +984,14 @@ required 模式，防止未来迁移到 macOS runner 时把环境阻断当成通
 延后冻结恢复目标与关闭窗口后的迟到读取由 `desktop-session.test.ts` 单独拥有。
 
 夹具创建临时绝对 `userData`，不启动 Core/SQLite/Runtime，也不读取日常数据；它是生产组件组合测试，不冒充真实数据库
-迁移端到端验收。默认删除本次夹具，`ROVAI_KEEP_STARTUP_PRESENTATION_FIXTURE=1` 可保留 Day/Night、最小窗口与
+迁移端到端验收。默认删除本次夹具，`LOOM_KEEP_STARTUP_PRESENTATION_FIXTURE=1` 可保留 Day/Night、最小窗口与
 200%/reduced-motion 截图。手动 Full check 的 Linux job 通过 旧壳 `xvfb-run -a test:startup-presentation`（已退役，非现行命令）执行。
 
 Markdown 代码块复制运行 历史 `test:markdown-code-copy`（已随旧壳退役，非现行命令）。先执行根目录 `pnpm install --frozen-lockfile` 和
-`npm ci --prefix website`；使用本机 Chrome（可由 `ROVAI_TEST_CHROME` 指定）。夹具直接挂载生产会话、文件
+`npm ci --prefix website`；使用本机 Chrome（可由 `LOOM_TEST_CHROME` 指定）。夹具直接挂载生产会话、文件
 预览与代码组件，并构建真实 VitePress 页面，在独立临时浏览器 profile 中验证剪贴板、键盘、失败恢复、
 引用/查找排除、代码更新与页面导航时的异步竞争，以及双主题和窄屏。没有 Chrome 时明确 skip，不能视为通过。
-可设置 `ROVAI_CODE_COPY_OUTPUT=/absolute/path` 保留截图与结果；此入口不启动 Electron、Core 或 Runtime。
+可设置 `LOOM_CODE_COPY_OUTPUT=/absolute/path` 保留截图与结果；此入口不启动 Electron、Core 或 Runtime。
 
 文件预览分栏交互运行 历史 `test:file-preview-layout`（已随旧壳退役，非现行命令）。它在真实 Electron 中挂载生产 `FilePreviewProvider`、
 标题栏、分栏组件、文件 Tab 与 Viewer，以原生鼠标/键盘输入验证拖动提交、回弹、关闭与取消、焦点回退、
@@ -1003,7 +1003,7 @@ Approval/Recovery Dock，验证大屏中 481/480/450/420px 会话的容器断点
 查询行为仍由会话查找测试拥有。纯宽度输入矩阵仍由 `file-preview-layout.test.ts` 拥有；
 静态 Markup/CSS 测试不能替代指针捕获、ResizeObserver 和浏览器布局组合。
 夹具只使用临时绝对 `userData` 与受控文件 API，不启动 Core/SQLite/Skill Library/Runtime，不读取真实 Camp。
-`ROVAI_KEEP_FILE_PREVIEW_FIXTURE=1` 保留双主题、宽/窄窗口、关闭提示和 200%/reduced-motion 截图；
+`LOOM_KEEP_FILE_PREVIEW_FIXTURE=1` 保留双主题、宽/窄窗口、关闭提示和 200%/reduced-motion 截图；
 默认清理本次夹具。手动 Full check 的 Linux job 使用 旧壳 `xvfb-run -a test:file-preview-layout`（已退役，非现行命令）。
 
 消息文件引用运行 历史 `test:file-reference-navigation`（已随旧壳退役，非现行命令）。它在同样隔离的真实 Electron 中挂载生产 Camp、Markdown 与预览，
@@ -1071,7 +1071,7 @@ Windows x64 job 验证。改动还涉及完整桌面挂载和恢复时，在遵�
 | 命令 | 主要范围 | 外部要求 |
 | --- | --- | --- |
 | `pnpm smoke:core` | 全新数据库、普通目录、空 Git 仓库、导航、重启和删除 | Git；不调用模型 |
-| `pnpm smoke:member-config` | 十四种产品目录 identity、Installation、成员 Runtime 配置、Readiness 和重启 | 不调用模型；可用 `ROVAI_*_BIN` 覆盖发现；Cursor/Pi 验证 Catalog/Admission 阻断，不制造正式 Installation 或配置；macOS arm64/x64 Kimi 已准入，在 PATH 隔离 fixture 中按缺少 executable 返回 `runtime_configuration_unavailable`；Settings Preview 不进入该矩阵 |
+| `pnpm smoke:member-config` | 十四种产品目录 identity、Installation、成员 Runtime 配置、Readiness 和重启 | 不调用模型；可用 `LOOM_*_BIN` 覆盖发现；Cursor/Pi 验证 Catalog/Admission 阻断，不制造正式 Installation 或配置；macOS arm64/x64 Kimi 已准入，在 PATH 隔离 fixture 中按缺少 executable 返回 `runtime_configuration_unavailable`；Settings Preview 不进入该矩阵 |
 | `pnpm smoke:memory` | Memory Migration、治理、Revision、导出、投影恢复和权限 | 不调用模型 |
 
 ### 真实 Runtime Smoke
@@ -1082,25 +1082,25 @@ Windows x64 job 验证。改动还涉及完整桌面挂载和恢复时，在遵�
 | 命令 | 默认或支持的 Runtime | 额外说明 |
 | --- | --- | --- |
 | `pnpm smoke:intake` | Codex | 创建 Git fixture；验证 Camp 消息、连续 Conversation、重启和删除 |
-| `pnpm smoke:acp-runtime` | 已完成接入的 ACP Runtime（含 TRAE、Kimi、Grok）| `ROVAI_ACP_SMOKE_ADAPTER` 可选择单一 Runtime；命令矩阵断言公开 command output 进入 `runtime.action.payload.output`。TRAE 覆盖 warm Host/Session 与 exact `session/load` HistoryRestore；Grok `>= 1.0.0` 覆盖 warm Host/Session 与标准 ACP `session/resume`；Kimi/Grok 的普通 ACP agent text（包括 provider `<think>`）原样进入执行台与 final。Grok 正式 Host 使用官方 `$GROK_HOME/config.toml` 和 mode-0600 `.env`；隔离 Probe/Smoke 使用同一官方布局 |
-| `pnpm smoke:claude-runtime` | Claude Code | 验证原生权限、连续性和 Resume；两次无工具回复必须投影公开 narration；随后强制 `Bash` 固定 `printf`，断言公开 output、原生 tool-use ID 与同 Session/Conversation 关联。`ROVAI_CLAUDE_APPROVAL_SMOKE=1` 追加 `acceptEdits` 下真实 `rovai send` 允许一次、拒绝及待审批取消，核对 Action、Run 和消息效果 |
+| `pnpm smoke:acp-runtime` | 已完成接入的 ACP Runtime（含 TRAE、Kimi、Grok）| `LOOM_ACP_SMOKE_ADAPTER` 可选择单一 Runtime；命令矩阵断言公开 command output 进入 `runtime.action.payload.output`。TRAE 覆盖 warm Host/Session 与 exact `session/load` HistoryRestore；Grok `>= 1.0.0` 覆盖 warm Host/Session 与标准 ACP `session/resume`；Kimi/Grok 的普通 ACP agent text（包括 provider `<think>`）原样进入执行台与 final。Grok 正式 Host 使用官方 `$GROK_HOME/config.toml` 和 mode-0600 `.env`；隔离 Probe/Smoke 使用同一官方布局 |
+| `pnpm smoke:claude-runtime` | Claude Code | 验证原生权限、连续性和 Resume；两次无工具回复必须投影公开 narration；随后强制 `Bash` 固定 `printf`，断言公开 output、原生 tool-use ID 与同 Session/Conversation 关联。`LOOM_CLAUDE_APPROVAL_SMOKE=1` 追加 `acceptEdits` 下真实 `loom send` 允许一次、拒绝及待审批取消，核对 Action、Run 和消息效果 |
 | `pnpm smoke:antigravity-runtime` | Antigravity + Codex | 要求 `output.stream_json`，强制原生 `run_command` 固定 `printf` 并断言公开 output/step ID；另覆盖同 Session 续接、私有日志清理和 Antigravity 到 Codex 换绑 |
 | `pnpm smoke:pi-runtime` | Pi 0.84.4+ | 复制官方 Pi auth/settings/models 到临时 0700 `PI_CODING_AGENT_DIR`，隔离 Probe/Native Session/data/workspace；验证 exact cold resume、warm LRU、managed receipt、allow/deny、cancel 无副作用、Action output、locator 隐私与结构化 Usage。自动设置只在 debug Core 有效的 Pi qualification override；结果不是正式平台资格 |
 | `pnpm smoke:action-approval` | Codex | 验证越界动作的 Approval 与唯一副作用 |
 | `pnpm smoke:multi-agent` | Codex | 同一 CampTurn 的两个真实并发 AgentRun |
-| `pnpm smoke:builtin-cli` | 当前可执行 Runtime；平台和 debug 限制以脚本准入为准 | 先导 Run 通过真实 `rovai` lease 产生普通 Public A2A 与附件，另一 Thread 的 Run 以自己的 lease 执行公开历史 search/read，核对消息 identity、附件和输出 Schema。Operation 集合由脚本 `expectedOperations` 维护；覆盖 Automation、Mission、Member、Task、Memory、Thread 及公开发送。另验证旧 send 输入拒绝、冲突 recovery、release fence、Replay 与后续 Run 新 lease；不存在 Gather capture 或 completion 验收。脚本仍覆盖旧 `camp` 输入别名，输出使用当前 Thread 字段。transport-independent indeterminate 由 CLI response-loss test 覆盖；Pi debug 结果不晋升正式资格 |
+| `pnpm smoke:builtin-cli` | 当前可执行 Runtime；平台和 debug 限制以脚本准入为准 | 先导 Run 通过真实 `loom` lease 产生普通 Public A2A 与附件，另一 Thread 的 Run 以自己的 lease 执行公开历史 search/read，核对消息 identity、附件和输出 Schema。Operation 集合由脚本 `expectedOperations` 维护；覆盖 Automation、Mission、Member、Task、Memory、Thread 及公开发送。另验证旧 send 输入拒绝、冲突 recovery、release fence、Replay 与后续 Run 新 lease；不存在 Gather capture 或 completion 验收。脚本仍覆盖旧 `camp` 输入别名，输出使用当前 Thread 字段。transport-independent indeterminate 由 CLI response-loss test 覆盖；Pi debug 结果不晋升正式资格 |
 | `pnpm smoke:skills` | 历史受管 Skill Library 的 Codex 默认／十三 Runtime 矩阵 | 保留旧导入、Revision 与原投递路径的兼容验证；不作为 v1.70 原生 Skills／工具箱新路径通过证据。当前 UI 验收见[桌面 UI 验收](ui-acceptance.md)，模型上下文 Gate 见[评测](evaluation.md)；Cursor `.cursor/skills` 仍为 DocumentationOnly，Pi debug 结果不晋升正式资格 |
 | `pnpm smoke:mcp` | Codex、Claude Code、OpenCode、Copilot；可选 CodeBuddy、Qwen Code | 默认前四种；保留 Runtime 原生配置并逐 Run 追加 MCP；OpenCode 默认使用 `opencode/mimo-v2.5-free` |
 | `pnpm smoke:mcp-projection` | Codex、Claude Code、OpenCode、Copilot、Kiro、Qoder、CodeBuddy、Qwen Code、TRAE、Kimi、Grok | 通过真实 Core、Assignment、AgentRun Projection 与 ContextManifest 验证原生配置保留及 Adapter-specific 同名策略。Grok 使用私有进程 Plugin 并 `NativeWinsSkip`；Kimi 覆盖 stdio、Streamable HTTP 和第二个 stdio Server；默认十一种。Pi 的 External MCP 为 `Unsupported`，不属于本 smoke，保存的 Assignment 在 Pi dispatch 时静默忽略 |
 | `pnpm smoke:memory-runtime` | Codex + Claude Code | 可只选一种；Claude 有 bounded model/budget 配置 |
 | `pnpm smoke:recovery` | OpenCode 默认 | 可选择其他产品 Runtime；创建 Git fixture 并杀死 Core 验证恢复 |
 | `pnpm smoke:missing-send-recovery` | 十三种可执行实现（含 Pi、Kimi、Grok）；Cursor Disabled | 每种 Runtime 使用独立临时 data-dir/Git workspace，真实执行 zero-send 与 accepted-send suppression；ACP 额外执行 tool→final 并生成独立协议 fixture，Pi 额外执行原生 Read Tool→final 并验证 `agent_settled` 专属终点与 Tool Activity。Pi 官方配置与 Session root 同样逐 Runtime 临时复制；debug pass 不晋升正式资格 |
-| `pnpm accept:network-recovery` | Claude Code + OpenCode | macOS 普通交互式终端；使用同一隔离 Core generation 与隔离 Git workspace，先验证 Claude Code 的 `runtime_api_retrying` 原生自恢复，再验证 OpenCode ACP `not_accepted` terminal 由 Rovai 在新 epoch 接管并于 Input accepted 后清除恢复标记。脚本只提示操作者断开／恢复 Wi-Fi，不修改系统网络设置；失败时操作者必须手动恢复网络，fixture 与脱敏报告会保留 |
+| `pnpm accept:network-recovery` | Claude Code + OpenCode | macOS 普通交互式终端；使用同一隔离 Core generation 与隔离 Git workspace，先验证 Claude Code 的 `runtime_api_retrying` 原生自恢复，再验证 OpenCode ACP `not_accepted` terminal 由 LOOM 在新 epoch 接管并于 Input accepted 后清除恢复标记。脚本只提示操作者断开／恢复 Wi-Fi，不修改系统网络设置；失败时操作者必须手动恢复网络，fixture 与脱敏报告会保留 |
 | `pnpm accept:planned-shutdown` | 当前平台正式 Runtime + packaged App | 在隔离 Git workspace/`userData` 中等待真实 input handoff 后退出，验证 5 秒目标、10 秒硬 deadline、400ms 关闭反馈门槛、无伪 terminal、进程 reap、重启 blocker、Run 取消审计与安全退出 modal 截图；运行前在 macOS 执行 `pnpm package:mac`，在 Windows x64 执行 `pnpm package:windows:x64` |
 | `pnpm accept:onboarding-ui` | 本机首个可用正式 Runtime + packaged App | 不调用模型；用全新隔离 `userData` 验证三页断点、真实 provisioning、`初次集结`、Draft-only starter、重启与 `1040×700` 双主题截图 |
 | `pnpm accept:bootstrap-shell-ui` | 无 Runtime；packaged App + 独立未知 authority / 崩溃恢复 fixture | 不调用模型；证明未知 authority 保留、业务树不挂载、显式重试不消耗 crash budget，并验证已保存英文在 Core 阻断时恢复；另在真实 Core 写事务产生 WAL 后强杀该隔离子进程，验证结构化失败字段、自动恢复已提交数据和工作区重挂载；覆盖双主题、窄窗口、200% 等效布局与 reduced motion 截图 |
 
-仅验证启动与故障壳层时可设 `ROVAI_BOOTSTRAP_ACCEPT_SCOPE=bootstrap`；默认 `all` 仍执行崩溃恢复与可选子系统场景。
+仅验证启动与故障壳层时可设 `LOOM_BOOTSTRAP_ACCEPT_SCOPE=bootstrap`；默认 `all` 仍执行崩溃恢复与可选子系统场景。
 
 `pnpm smoke:runtime-permissions` 是 `smoke:action-approval` 与
 `smoke:multi-agent` 的聚合命令。
@@ -1117,7 +1117,7 @@ catalog 只在 host-controlled Qualification/debug 路径使用。Projection 压
 | `pnpm qualification:run` | 执行单一隔离 Trial | 正式模式要求 packaged Release Core |
 | `pnpm qualification:evaluate` | 对保留的同一 Snapshot 恢复评测，或在已有完整性失败证据后显式标记不可恢复 | 不得重新投递团队；`--mark-irrecoverable` 只接受已有失败 attempt 的固定 reason code |
 | `pnpm qualification:suite` | 执行校准和确定性重复矩阵 | 校准失败时不得产生正式 Pass Rate；诊断模式必须引用失败校准 |
-| `pnpm qualification:project` | 从完成的正式 Suite 或显式诊断 3×4 选取清单生成脱敏报告并投影到本地 Rovai Project | 写日常 Core 前要求 App/Core 已停止；使用 `execution=null`，不得制造 AgentRun |
+| `pnpm qualification:project` | 从完成的正式 Suite 或显式诊断 3×4 选取清单生成脱敏报告并投影到本地 LOOM Project | 写日常 Core 前要求 App/Core 已停止；使用 `execution=null`，不得制造 AgentRun |
 
 `qualification:project` 对 `status=completed`、校准通过且 12 个正式 Trial 完整的 Qualification
 Suite 直接使用 Suite 中的 3×4 身份；post-gate 诊断仍必须同时传入显式 selection 与失败的前置
@@ -1134,39 +1134,39 @@ Team Case 可在密封 manifest 中声明 `collaboration` 合同。Runner 将它
 
 | 环境变量 | 使用者 |
 | --- | --- |
-| `ROVAI_ACP_SMOKE_ADAPTER` | `smoke:acp-runtime` |
-| `ROVAI_ACP_COMMAND_OUTPUT_ONLY=1` | `smoke:acp-runtime` 在固定 `printf` output 断言后停止；不替代默认完整 write/deny 回归 |
-| `ROVAI_PI_BIN` | Pi 0.84.4+ executable；Pi 专用与通用 Runtime smoke 都只在 debug Core 对该 Adapter启用本机 qualification override |
-| `ROVAI_PI_CONFIG_SOURCE` | Pi smoke 只读复制的官方配置根，默认 `~/.pi/agent`；副本与测试 Session 位于 fixture root，结束时删除 |
-| `ROVAI_BUILTIN_CLI_ADAPTERS` | Built-in CLI Runtime 列表；选择 Pi 时自动隔离官方配置副本 |
-| `ROVAI_WINDOWS_RUNTIME_QUALIFICATION_ADAPTER` | 仅 Windows debug Core 的逐 Runtime 资格采集；值为一个精确 `AdapterKind`，或仅在跨 Runtime 交接 Smoke / 本机资格 App 中使用逗号分隔的精确 `AdapterKind` 列表。它只允许列出的 Adapter 进入真实检查和执行，并把当前 Windows debug Catalog 中对应行投影为带 `local-debug` evidence 的 `qualified`，使训练营可以继续安装与认证检查；release 构建忽略该变量且仍使用正式平台准入矩阵 |
-| `ROVAI_SKILL_SMOKE_ADAPTERS` | Skill Runtime 列表或 `all` |
-| `ROVAI_SKILL_SMOKE_MODEL` | Skill Smoke 只选一种 Runtime 时要显式验证的模型 ID |
-| `ROVAI_MCP_SMOKE_ADAPTERS` | MCP Runtime 列表 |
-| `ROVAI_MCP_OPENCODE_MODEL` | MCP Smoke 的 OpenCode model；默认 `opencode/mimo-v2.5-free` |
-| `ROVAI_MCP_PROJECTION_SMOKE_ADAPTERS` | 同名 MCP Projection Runtime 列表或 `all` |
-| `ROVAI_MCP_TRAE_MODEL` | TRAE MCP Projection Smoke 的可选显式动态模型 ID；省略时使用 Runtime 当前默认 |
-| `ROVAI_CORE_EXECUTABLE` | 让 MCP Projection Smoke 使用指定 Core，例如 packaged App 内的 Release Core |
-| `ROVAI_MCP_QODER_MODEL` / `ROVAI_MCP_CODEBUDDY_MODEL` / `ROVAI_MCP_QWEN_MODEL` | 同名 MCP Projection Smoke 的显式模型 |
-| `ROVAI_CODEBUDDY_MODEL` | CodeBuddy ACP 资格探测启动时使用的显式模型；自定义模型需使用 CLI 报告的完整 ID（例如 `custom-local:deepseek-v4-flash`）|
-| `ROVAI_MEMORY_RUNTIME_ADAPTERS` | Memory Runtime 列表 |
-| `ROVAI_RECOVERY_ADAPTER` | Recovery Runtime |
-| `ROVAI_MISSING_SEND_RECOVERY_ADAPTERS` | Missing-Send Recovery Runtime 列表或 `all`（默认）|
-| `ROVAI_MISSING_SEND_RECOVERY_REPORT_DIR` | Missing-Send Recovery 的持久 report/protocol fixture 输出目录 |
-| `ROVAI_MISSING_SEND_RECOVERY_MODEL_<ADAPTER_SLUG>` | 为单个 Missing-Send Runtime 选择真实显式模型；Adapter slug 转为大写并把 `-` 换成 `_`，例如 `ROVAI_MISSING_SEND_RECOVERY_MODEL_COPILOT_CLI=gpt-5.6-sol` |
-| `ROVAI_NETWORK_RECOVERY_ACCEPT_FIXTURE_ROOT` | Network Recovery 验收的显式隔离 data/workspace root |
-| `ROVAI_NETWORK_RECOVERY_ACCEPT_OUTPUT_DIR` | Network Recovery 验收的脱敏 JSON 报告目录 |
-| `ROVAI_KEEP_NETWORK_RECOVERY_FIXTURE=1` | 成功后保留 Network Recovery 隔离 fixture；失败 fixture 总是保留以供诊断 |
-| `ROVAI_PLANNED_SHUTDOWN_ACCEPT_FIXTURE_ROOT` | Planned Shutdown 验收的显式隔离 fixture root |
-| `ROVAI_PLANNED_SHUTDOWN_ACCEPT_OUTPUT_DIR` | Planned Shutdown JSON report 与四张截图输出目录 |
-| `ROVAI_KEEP_PLANNED_SHUTDOWN_FIXTURE=1` | 成功后保留 Planned Shutdown 隔离 fixture |
-| `ROVAI_ONBOARDING_ACCEPT_FIXTURE_ROOT` | 首次训练验收的显式隔离 fixture root |
-| `ROVAI_ONBOARDING_ACCEPT_OUTPUT_DIR` | 首次训练验收 JSON report 与截图输出目录 |
-| `ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE` | 首次训练验收用来准备隔离数据根的已安装 Core 路径；缺省用被测 App 同代的包内 Core |
-| `ROVAI_PACKAGE_GENERATION` | App 验收驱动的包代际（`loom` / `rovai`）；缺省由被测 App 的 bundle/镜像名推断，未知名称直接失败 |
-| `ROVAI_RUNTIME_PICKER_FIXTURE` | 模型选择器 Electron 验收的显式隔离临时目录 |
-| `ROVAI_KEEP_RUNTIME_PICKER_FIXTURE=1` | 保留模型选择器验收截图与临时目录 |
-| `ROVAI_KEEP_SMOKE_FIXTURE=1` | 保留 intake fixture 供排查 |
+| `LOOM_ACP_SMOKE_ADAPTER` | `smoke:acp-runtime` |
+| `LOOM_ACP_COMMAND_OUTPUT_ONLY=1` | `smoke:acp-runtime` 在固定 `printf` output 断言后停止；不替代默认完整 write/deny 回归 |
+| `LOOM_PI_BIN` | Pi 0.84.4+ executable；Pi 专用与通用 Runtime smoke 都只在 debug Core 对该 Adapter启用本机 qualification override |
+| `LOOM_PI_CONFIG_SOURCE` | Pi smoke 只读复制的官方配置根，默认 `~/.pi/agent`；副本与测试 Session 位于 fixture root，结束时删除 |
+| `LOOM_BUILTIN_CLI_ADAPTERS` | Built-in CLI Runtime 列表；选择 Pi 时自动隔离官方配置副本 |
+| `LOOM_WINDOWS_RUNTIME_QUALIFICATION_ADAPTER` | 仅 Windows debug Core 的逐 Runtime 资格采集；值为一个精确 `AdapterKind`，或仅在跨 Runtime 交接 Smoke / 本机资格 App 中使用逗号分隔的精确 `AdapterKind` 列表。它只允许列出的 Adapter 进入真实检查和执行，并把当前 Windows debug Catalog 中对应行投影为带 `local-debug` evidence 的 `qualified`，使训练营可以继续安装与认证检查；release 构建忽略该变量且仍使用正式平台准入矩阵 |
+| `LOOM_SKILL_SMOKE_ADAPTERS` | Skill Runtime 列表或 `all` |
+| `LOOM_SKILL_SMOKE_MODEL` | Skill Smoke 只选一种 Runtime 时要显式验证的模型 ID |
+| `LOOM_MCP_SMOKE_ADAPTERS` | MCP Runtime 列表 |
+| `LOOM_MCP_OPENCODE_MODEL` | MCP Smoke 的 OpenCode model；默认 `opencode/mimo-v2.5-free` |
+| `LOOM_MCP_PROJECTION_SMOKE_ADAPTERS` | 同名 MCP Projection Runtime 列表或 `all` |
+| `LOOM_MCP_TRAE_MODEL` | TRAE MCP Projection Smoke 的可选显式动态模型 ID；省略时使用 Runtime 当前默认 |
+| `LOOM_CORE_EXECUTABLE` | 让 MCP Projection Smoke 使用指定 Core，例如 packaged App 内的 Release Core |
+| `LOOM_MCP_QODER_MODEL` / `LOOM_MCP_CODEBUDDY_MODEL` / `LOOM_MCP_QWEN_MODEL` | 同名 MCP Projection Smoke 的显式模型 |
+| `LOOM_CODEBUDDY_MODEL` | CodeBuddy ACP 资格探测启动时使用的显式模型；自定义模型需使用 CLI 报告的完整 ID（例如 `custom-local:deepseek-v4-flash`）|
+| `LOOM_MEMORY_RUNTIME_ADAPTERS` | Memory Runtime 列表 |
+| `LOOM_RECOVERY_ADAPTER` | Recovery Runtime |
+| `LOOM_MISSING_SEND_RECOVERY_ADAPTERS` | Missing-Send Recovery Runtime 列表或 `all`（默认）|
+| `LOOM_MISSING_SEND_RECOVERY_REPORT_DIR` | Missing-Send Recovery 的持久 report/protocol fixture 输出目录 |
+| `LOOM_MISSING_SEND_RECOVERY_MODEL_<ADAPTER_SLUG>` | 为单个 Missing-Send Runtime 选择真实显式模型；Adapter slug 转为大写并把 `-` 换成 `_`，例如 `LOOM_MISSING_SEND_RECOVERY_MODEL_COPILOT_CLI=gpt-5.6-sol` |
+| `LOOM_NETWORK_RECOVERY_ACCEPT_FIXTURE_ROOT` | Network Recovery 验收的显式隔离 data/workspace root |
+| `LOOM_NETWORK_RECOVERY_ACCEPT_OUTPUT_DIR` | Network Recovery 验收的脱敏 JSON 报告目录 |
+| `LOOM_KEEP_NETWORK_RECOVERY_FIXTURE=1` | 成功后保留 Network Recovery 隔离 fixture；失败 fixture 总是保留以供诊断 |
+| `LOOM_PLANNED_SHUTDOWN_ACCEPT_FIXTURE_ROOT` | Planned Shutdown 验收的显式隔离 fixture root |
+| `LOOM_PLANNED_SHUTDOWN_ACCEPT_OUTPUT_DIR` | Planned Shutdown JSON report 与四张截图输出目录 |
+| `LOOM_KEEP_PLANNED_SHUTDOWN_FIXTURE=1` | 成功后保留 Planned Shutdown 隔离 fixture |
+| `LOOM_ONBOARDING_ACCEPT_FIXTURE_ROOT` | 首次训练验收的显式隔离 fixture root |
+| `LOOM_ONBOARDING_ACCEPT_OUTPUT_DIR` | 首次训练验收 JSON report 与截图输出目录 |
+| `LOOM_ONBOARDING_ACCEPT_WINDOWS_CORE` | 首次训练验收用来准备隔离数据根的已安装 Core 路径；缺省用被测 App 同代的包内 Core |
+| `LOOM_PACKAGE_GENERATION` | App 验收驱动的包代际（`loom` / `loom`）；缺省由被测 App 的 bundle/镜像名推断，未知名称直接失败 |
+| `LOOM_RUNTIME_PICKER_FIXTURE` | 模型选择器 Electron 验收的显式隔离临时目录 |
+| `LOOM_KEEP_RUNTIME_PICKER_FIXTURE=1` | 保留模型选择器验收截图与临时目录 |
+| `LOOM_KEEP_SMOKE_FIXTURE=1` | 保留 intake fixture 供排查 |
 
 脚本支持的精确值、默认值和额外模型变量以脚本源码为准。新增 selector 时应在同一改动
 中更新本表。
@@ -1176,7 +1176,7 @@ Team Case 可在密封 manifest 中声明 `collaboration` 合同。Runner 将它
 历史 `test:execution-metrics-ui`（已随旧壳退役，非现行命令）复用 ThreadWorkspace 的隔离 Renderer fixture，独立验证当前指标的
 500 Run 范围读取、可见收起卡片、滚动与展开、面板／页面隐藏、恢复速度基线、有限终态尾读后的
 迟到用量，以及当前 Context 整体换代和删除；夹具数值不是 Runtime 能力证据。
-`ROVAI_KEEP_EXECUTION_METRICS_FIXTURE=1` 保留报告与双主题截图；默认清理本次临时目录。
+`LOOM_KEEP_EXECUTION_METRICS_FIXTURE=1` 保留报告与双主题截图；默认清理本次临时目录。
 最低层 `execution-metrics-reader.test.ts` 拥有确定性时钟、single-flight／trailing、有限重试、引用复用和
 旧代次响应隔离；不通过重复真实网络调用验证刷新次数。
 
@@ -1185,31 +1185,31 @@ Team Case 可在密封 manifest 中声明 `collaboration` 合同。Runner 将它
 一次内存 SQLite 最小表验证跨 Camp／旧 collection 拒绝、指定顺序、空范围、缺失与零、参数化查询及
 终态 batch 通知资格（活动／missing／空范围不命中）；
 不建立完整 Database、迁移或 Runtime fixture。原实现逐 Run 查询的数值结果一致，新增失败语义是批量读取
-改变范围或稀疏语义。最小命令为 `cargo test -p rovai-core --lib execution_usage_batch_keeps_requested_scope`。
+改变范围或稀疏语义。最小命令为 `cargo test -p loom-core --lib execution_usage_batch_keeps_requested_scope`。
 
 历史 `test:runtime-model-picker`（已随旧壳退役，非现行命令）在隔离 Electron 中挂载生产模型、推理强度、权限与运行时选择组件，
 验证队员页和训练营共享字段的默认值、本地搜索、中文输入法、键盘与焦点、目录失败/迟到响应和双主题布局。
 覆盖 1040×700、1440×920、2560×1440 与 200% 缩放。它属于 `test:desktop:integration`；Linux 使用 `xvfb-run -a`。
-不启动 Core、Skill Library 或 Runtime。`ROVAI_KEEP_RUNTIME_PICKER_FIXTURE=1` 保留截图；
-`ROVAI_RUNTIME_PICKER_FIXTURE` 可指定已存在、位于系统临时目录下且以 `rovai-runtime-picker-` 开头的独立绝对路径。
+不启动 Core、Skill Library 或 Runtime。`LOOM_KEEP_RUNTIME_PICKER_FIXTURE=1` 保留截图；
+`LOOM_RUNTIME_PICKER_FIXTURE` 可指定已存在、位于系统临时目录下且以 `loom-runtime-picker-` 开头的独立绝对路径。
 
 历史 `test:notification-attention`（已随旧壳退役，非现行命令）在隔离 Electron 中挂载生产通知 Controller 与 CSS，验证当前公屏 / 精确
 单聊的完成静默、抑制不等于已读、原始来源点击、单卡与手动队列、前后台收敛，以及悬停 / 焦点暂停剩余
-时间。`ROVAI_KEEP_NOTIFICATION_FIXTURE=1` 保留双主题截图。历史 `test:single-chat-pending`（已随旧壳退役，非现行命令）已纳入
+时间。`LOOM_KEEP_NOTIFICATION_FIXTURE=1` 保留双主题截图。历史 `test:single-chat-pending`（已随旧壳退役，非现行命令）已纳入
 `test:desktop:integration`，验证私有待发送撤回的回执恢复、导航围栏与命令重放；
 原 `single-chat-panel` owner 已随旧壳退役；Conversation / Run 定位、结束来源明确失败且不创建后继对话没有同形 successor。历史夹具曾使用临时绝对 userData 和封闭 RPC 投影，不启动 Core、Runtime 或日常 App，不代替真实模型 Smoke。
 
 历史 `test:approval-dock`（已随旧壳退役，非现行命令）使用生产 ApprovalDock/CSS 的独立 Electron fixture，验证原生顺序、标签与
 决定身份，翻页边界与摘要焦点、普通刷新不抢焦点、Reason 精确去重/按审批隔离及无重渲染的容器宽度变化，
 并覆盖双主题、最小窗口与 420px 会话列。临时 `userData` 与日常 App 隔离，不启动 Core 或 Runtime；
-`ROVAI_KEEP_APPROVAL_FIXTURE=1` 保留截图，默认清理。手动 Full check 的 Linux job 使用 `xvfb-run -a`。
+`LOOM_KEEP_APPROVAL_FIXTURE=1` 保留截图，默认清理。手动 Full check 的 Linux job 使用 `xvfb-run -a`。
 
 历史 `test:camp-fast-layout`（已随旧壳退役，非现行命令）使用生产 CampWorkspace/CSS 的独立 Electron fixture，无需打包或 Core。
 关闭的模拟 API 只提供成员偏好与 Draft；临时 userData 与日常 App 完全分离，不调用模型。
 它拥有 Fast 的 1280×720/窄屏/大屏布局、日夜主题、键盘焦点、失败保留、直接静默切换、旧观测不影响偏好与初始默认。
 同一 owner 验证打开/切换零资格请求、三态保存、同成员保存去重、跨成员并发、绑定与迟到回执隔离；
 Claude/Codex 无历史证据仍有入口，其他 Runtime 不显示，原生反馈在 Run 中展示且不反写偏好。
-`ROVAI_KEEP_FAST_FIXTURE=1` 保留本次临时截图供排错；成功默认自动清理。手动 Full check 的 Linux job 通过 `xvfb-run -a` 执行。
+`LOOM_KEEP_FAST_FIXTURE=1` 保留本次临时截图供排错；成功默认自动清理。手动 Full check 的 Linux job 通过 `xvfb-run -a` 执行。
 
 以下命令使用已打包 App 和隔离 `userData`，不调用模型：
 
@@ -1227,7 +1227,7 @@ pnpm accept:task-card-ui
 fixture、截图、窗口尺寸和直接调用 capture 脚本的方法见
 [桌面 UI 验收](ui-acceptance.md)。
 
-侧栏可见窗口可独立运行 `ROVAI_SIDEBAR_ACCEPT_SCOPE=navigation-windows pnpm accept:sidebar-ui`。
+侧栏可见窗口可独立运行 `LOOM_SIDEBAR_ACCEPT_SCOPE=navigation-windows pnpm accept:sidebar-ui`。
 它复用同一隔离 packaged App/Core fixture，覆盖 5 → 15 条、收起重开、第八条改名/删除补位、快速对话、
 项目置顶迁移、重启及双主题小窗口；等待 Core ready 并明确模拟前台。默认 `all` 保留完整菜单/设置/确认
 Dialog 验收，专项结果不能替代默认全套结果。
@@ -1252,7 +1252,7 @@ Issue #891 扩展上述 owner，旧“只有显式重扫才采集”断言随合
 既有 shell capture owner 同时验证交互式登录参数、启动噪声、含空格 PATH、失败与超时清理；Rust 测试函数净增零。
 
 ```bash
-cargo test -p rovai-core --lib --features slow-tests runtime_check_environment::tests
+cargo test -p loom-core --lib --features slow-tests runtime_check_environment::tests
 pnpm exec vitest run apps/desktop/src/renderer/src/runtime-check.test.ts
 # test:settings-workspace（旧壳命令，已退役，不可执行）
 ```
@@ -1263,7 +1263,7 @@ Renderer 复用生产设置组件和既有隔离 Electron fixture，增加恢复
 ### 通用隔离规则
 
 - Smoke 应使用临时 Core `data-dir`、临时工作区和独立配置投影；不得读写日常
-  Rovai-ai SQLite。
+  LOOM SQLite。
 - Runtime Smoke 会继承当前进程可见的上游认证环境，但不应改写用户级 Runtime 配置。
 - 选择 Pi 的 smoke 必须把官方 auth/settings/models 以 0600 复制到测试专用 0700 `PI_CODING_AGENT_DIR`，并让
   Probe 使用自己的 `--session-dir`；禁止把测试 prompt、Session 或 MCP/Skill exposure 写入用户 Pi Session 历史。
@@ -1281,16 +1281,16 @@ Renderer 复用生产设置组件和既有隔离 Electron fixture，增加恢复
 Vitest owner 负责，窗口/代际释放由 Main 既有 service owner 负责，文件布局与查找继续归 `test:file-preview-layout`。
 
 所有浏览器使用临时绝对 userData/profile，Electron 不启动 Core、Runtime 或日常 Skill Library。
-`ROVAI_TEST_CHROME` 指定普通 Chrome 路径；缺失时该项标记未运行，不能宣称跨端验收已通过。
-`ROVAI_HTML_HISTORY_SAMPLE` 和 `ROVAI_HTML_CANVAS_SAMPLE` 可提供两份独立原稿，测试仅复制、核验摘要并验证实际正文与
-子画布联动；`ROVAI_KEEP_HTML_PREVIEW_FIXTURE=1` 保留临时资源和截图。详见
+`LOOM_TEST_CHROME` 指定普通 Chrome 路径；缺失时该项标记未运行，不能宣称跨端验收已通过。
+`LOOM_HTML_HISTORY_SAMPLE` 和 `LOOM_HTML_CANVAS_SAMPLE` 可提供两份独立原稿，测试仅复制、核验摘要并验证实际正文与
+子画布联动；`LOOM_KEEP_HTML_PREVIEW_FIXTURE=1` 保留临时资源和截图。详见
 历史 v1.58 HTML 预览记录（版本文档已退役，仅从 Git 历史追溯）。
 
 ### Web 标签页恢复
 
-续期的时间边界由 `rovai-web::auth` 既有生命周期 owner 和 `apps/web/src/client.test.ts` 使用可控时钟验证，
+续期的时间边界由 `loom-web::auth` 既有生命周期 owner 和 `apps/web/src/client.test.ts` 使用可控时钟验证，
 不等待 30 天，也不提供生产调时接口。`authentication_reopen_preserves_renewals_and_never_resurrects_revocation`
-拥有私有认证文件的写失败、重开和撤销竞争；最小命令为 `cargo test -p rovai-web --lib auth::tests`。
+拥有私有认证文件的写失败、重开和撤销竞争；最小命令为 `cargo test -p loom-web --lib auth::tests`。
 真实 Desktop Host/Server 重启扩展既有 HTTP/entry 测试，浏览器进程重开与双标签页由恢复 smoke 验证。
 
 `apps/web/src/client.test.ts` 拥有 Bearer/proof 恢复、复制材料 fork、过期重登及原命令恢复；`navigation-history.test.ts` 拥有浏览器历史适配的拒绝、刷新与跨 Desktop 上限的浏览器历史。现有 `host-web.test.mjs` 扩展真实 HTTP resume/fork 归属校验，现有 Rust Session 生命周期测试扩展 fork 继承到期时间、独立撤销与撤销后拒绝，不另建 SQLite fixture。
@@ -1298,7 +1298,7 @@ Vitest owner 负责，窗口/代际释放由 Main 既有 service owner 负责，
 构建 Host 与 Web 后，`node scripts/smoke-web-recovery.mjs` 运行真实 Host/生产 Web/隔离 Chrome 验收；只使用独立数据和默认队员，不调用模型。
 
 入口通过一次性 fragment 票据自动登录，检查立即清理地址、StrictMode 仅兑换一次、票据不进入恢复存储，以及刷新后原身份和草稿、复制标签页隔离；
-场景并行利用票据有效窗口后等待真实 120 秒到期并核对拒绝，整个 smoke 至少约两分钟。输出位置可用 `ROVAI_RECOVERY_OUTPUT` 指定。
+场景并行利用票据有效窗口后等待真实 120 秒到期并核对拒绝，整个 smoke 至少约两分钟。输出位置可用 `LOOM_RECOVERY_OUTPUT` 指定。
 票据过期、替换、关闭／轮换和消费竞争的确定性输入矩阵扩展 Rust `auth` 的既有 Session 生命周期 owner，不新增 Core fixture。
 
 默认队伍回归由 `apps/web/src/preferences.test.ts` 覆盖浏览器本地旧值不遮蔽 Host、保存合并与迟到失效请求；
@@ -1317,14 +1317,14 @@ Windows 平台实测独立记录，不能由此 macOS 浏览器结果推断。
 `automation::tests::owner_time_limit_is_frozen_per_occurrence_and_unbounded_runs_still_recover` 拥有 Owner 配置、
 冻结 occurrence、Core 时间到期与重启收口的跨模块持久化边界。修复前显式空时限无法配置且执行会被一小时
 截止；既有普通 Automation owner 没有时间策略切换。两个策略共享同一个隔离数据库，以显式未来时间验证，
-不启动 Runtime、不等待真实时长。最小命令：`cargo test -p rovai-core --lib owner_time_limit_is_frozen_per_occurrence`。
+不启动 Runtime、不等待真实时长。最小命令：`cargo test -p loom-core --lib owner_time_limit_is_frozen_per_occurrence`。
 其余输入矩阵扩展现有 execution_budget、Qualification 和 Host owner；不建立平行数据库 fixture。
 
 
 `db::tests::automation_time_limit_migration_preserves_definitions_and_rolls_back_with_its_receipt` 使用现有快速 schema
 夹具构造真实 schema 104 来源，验证新列与 receipt 同事务回滚、定义版本/Prompt/计划不变以及默认一小时。
 该边界需要 SQLite DDL 与准入记录，纯函数或无关历史迁移不能覆盖。最小命令：
-`cargo test -p rovai-core --features extended-tests --lib automation_time_limit_migration`；原有来源矩阵继续保留全部旧输入。
+`cargo test -p loom-core --features extended-tests --lib automation_time_limit_migration`；原有来源矩阵继续保留全部旧输入。
 
 
 既有 `team_tool::tests::public_send_atomically_persists_one_message_and_canonical_deliveries` 扩展为有限/无限
@@ -1336,7 +1336,7 @@ Windows 平台实测独立记录，不能由此 macOS 浏览器结果推断。
 新增 `db::attachment_paths::tests::attachment_path_schema_and_receipt_commit_atomically` 拥有 schema 105→106
 的 SQLite DDL/迁移回执原子边界；注入最后回执写入失败时，表重建和版本号必须一起回滚，重试成功后拒绝
 仅保留同名空触发器的半成品 schema。该失败不属于旧 v155 Automation 迁移；需要真实 SQLite transaction，
-纯函数无法证明 DDL 回滚。最小命令：`cargo test -p rovai-core --features extended-tests --lib attachment_path_schema_and_receipt`。
+纯函数无法证明 DDL 回滚。最小命令：`cargo test -p loom-core --features extended-tests --lib attachment_path_schema_and_receipt`。
 原有受支持来源、冻结 ContextManifest 和 FK 迁移测试全部保留，升级链补接 v156。
 
 删除 CLI `send_attachments` 的 7 个 active tests，随同删除的生产模块一起退出：
@@ -1353,8 +1353,8 @@ Windows 平台实测独立记录，不能由此 macOS 浏览器结果推断。
 改写既有 `team_tool::tests::attachment_send_keeps_source_path_and_dispatches_without_projection_gate`，
 覆盖工作区、外部只读源、Run 临时源、默认输出、目录、跨 Camp 原路径、替换保存及源消失后内部重放；
 扩展既有 Camp 删除 journal、Pi 当前图片、Desktop file preview、Host HTTP/Chrome HTML 和临时实例清理 owner。
-定向验证：`cargo test -p rovai-core --features extended-tests --lib attachment_send_keeps_source_path`、
-`cargo test -p rovai-core --bin rovai`、`node --test scripts/lib/host-web.test.mjs`；旧 `host-web-html` 脚本已退役。
+定向验证：`cargo test -p loom-core --features extended-tests --lib attachment_send_keeps_source_path`、
+`cargo test -p loom-core --bin loom`、`node --test scripts/lib/host-web.test.mjs`；旧 `host-web-html` 脚本已退役。
 完整 Core library 与 Context slow suite 继续执行，不用删除旧迁移测试换取通过。
 
 ## 原生执行指标 Runtime 验收
@@ -1362,7 +1362,7 @@ Windows 平台实测独立记录，不能由此 macOS 浏览器结果推断。
 2026-10-03 遗漏字段修复沿用 `monitoring::tests::runtime_parsers_emit_sparse_usage_without_antigravity_inference`
 和 `zcode::transport::tests::provider_failure_reaches_core_without_poisoning_the_host` owner：前者增加
 DSH 原生精确 total 与缺失/矛盾分类，后者增加数值 Context、Session 栅栏与终态投递顺序。
-没有新增或退役 Rust owner；最低命令为对应完整测试名的 `cargo test -p rovai-core --features extended-tests --lib`。
+没有新增或退役 Rust owner；最低命令为对应完整测试名的 `cargo test -p loom-core --features extended-tests --lib`。
 `node --test scripts/lib/dsh-host.test.mjs` 继续验证 bootstrap 的数值白名单和内容隔离。
 实测报告必须独立列出字段可用性，不能用 null/null 的对照通过替代采集完整性。
 
@@ -1371,7 +1371,7 @@ Skill Library、MCP 和工作区，执行包含只读工具调用的原生用量
 探针只保存原生字段形态、匿名身份、Token／Gauge 数值、观测时刻及持久化读回，不采集字符数量、
 速度、正文、思考正文或内容哈希；`rendererVerified` 固定为 false，不能作为界面验收。
 
-可选环境变量使用 `ROVAI_METRICS_` 前缀：`CORE` 指定 Core，`MODEL`／`MODEL_OPTIONS` 选择模型，
+可选环境变量使用 `LOOM_METRICS_` 前缀：`CORE` 指定 Core，`MODEL`／`MODEL_OPTIONS` 选择模型，
 `PROMPT_FILE` 指定任务，`THINKING_LEVEL` 配置隔离 Pi／DSH 思考级别，`NATIVE_HOME` 只复制 Grok／DSH
 必要配置到私有夹具，Kimi `SUB2API=1` 使用已授权 Provider 配置。`RESUME=1` 在健康首 Run 后复用同一
 Native Session 再执行一轮；`COLD_RESTART=1` 先关闭隔离 Core，再读回并核对持久化与同一绑定。
@@ -1381,16 +1381,16 @@ Native Session 再执行一轮；`COLD_RESTART=1` 先关闭隔离 Core，再读�
 打包 App 的可重复入口：
 
 ```bash
-ROVAI_RUNTIME_ACTIVITY_ACCEPT_METRICS_STREAM_ONLY=1 node scripts/accept-runtime-activity-ui.mjs <packaged-app>
-ROVAI_RUNTIME_ACTIVITY_ACCEPT_METRICS_REAL=1 node scripts/accept-runtime-activity-ui.mjs <packaged-app>
+LOOM_RUNTIME_ACTIVITY_ACCEPT_METRICS_STREAM_ONLY=1 node scripts/accept-runtime-activity-ui.mjs <packaged-app>
+LOOM_RUNTIME_ACTIVITY_ACCEPT_METRICS_REAL=1 node scripts/accept-runtime-activity-ui.mjs <packaged-app>
 ```
 
 第一项用合成 ACP 流验证途中打开、切历史 Run、运行耗时、终态、迟到 Usage 和私有标记不进入
 数据库、Blob、文件、公开 IPC 或 Renderer。第二项使用 `scripts/fixtures/native-execution-metrics-task.txt`，
-可以用 `ROVAI_METRICS_PROMPT_FILE` 覆盖任务，`ROVAI_METRICS_RUNTIME` 选择 Runtime，
-`ROVAI_METRICS_VERIFY_USAGE=1` 核对落盘四项与气泡，`ROVAI_METRICS_VERIFY_CONTEXT=1` 核对
+可以用 `LOOM_METRICS_PROMPT_FILE` 覆盖任务，`LOOM_METRICS_RUNTIME` 选择 Runtime，
+`LOOM_METRICS_VERIFY_USAGE=1` 核对落盘四项与气泡，`LOOM_METRICS_VERIFY_CONTEXT=1` 核对
 已证实的 Session 数值与圆环／气泡。两者均隔离 App/Core，CDP 请求有 30 秒超时，不结束日常 App。
-`ROVAI_METRICS_VERIFY_LIVE_CONTEXT=1` 额外要求新 Run 仍在 running 时，当前 Session 的非零 used
+`LOOM_METRICS_VERIFY_LIVE_CONTEXT=1` 额外要求新 Run 仍在 running 时，当前 Session 的非零 used
 已落盘且与 Renderer 气泡一致；取值 `used-only` 还要求 window/nativeRatio 保持 null、比例显示未知。
 可搭配 `scripts/fixtures/native-live-context-task.txt` 的独立顺序工具调用与停顿；终态成功不能替代
 运行中证据。仅启用该验收选项时增加测试端的范围读取，不改变产品轮询。
@@ -1419,13 +1419,13 @@ ROVAI_RUNTIME_ACTIVITY_ACCEPT_METRICS_REAL=1 node scripts/accept-runtime-activit
 - Pi `numeric_context_rejects_content_and_stale_run_host_session_or_binding`、Antigravity `native_database_supplements_only_the_current_completed_call` 和 native_usage 既有 owner：独立字段不因缺少分母丢失；显式零窗口交给 latest 层撤下分母，不能继承成旧窗口。
 - `call_normalization_and_request_counts_do_not_depend_on_flush_partition` 保持每调用归一化、未知/零和完整性不受 Context 改动影响。
 
-最低命令为 `pnpm test:rust:pr`，以及 `cargo test -p rovai-core --features extended-tests --lib <owner>`；
+最低命令为 `pnpm test:rust:pr`，以及 `cargo test -p loom-core --features extended-tests --lib <owner>`；
 历史 `test:execution-metrics-ui`（已随旧壳退役，非现行命令）验证隐藏暂停、范围读取、稳定引用和迟到结果，新增时间戳单独变化的引用复用断言。
-打包 App 真实验收使用上述 `METRICS_REAL` 入口；`ROVAI_METRICS_VERIFY_WINDOW_REUSE=1` 在同一 Session 执行两轮，
-`ROVAI_METRICS_MIN_LIVE_UPDATES=2` 强制不同占用至少两次在终态前显示。`ROVAI_METRICS_HELD_FINAL=1` 显式切为
+打包 App 真实验收使用上述 `METRICS_REAL` 入口；`LOOM_METRICS_VERIFY_WINDOW_REUSE=1` 在同一 Session 执行两轮，
+`LOOM_METRICS_MIN_LIVE_UPDATES=2` 强制不同占用至少两次在终态前显示。`LOOM_METRICS_HELD_FINAL=1` 显式切为
 受控 ACP（不能标成真实 Qwen 样本），验证 prepared 输入、used-only、下降和返回旧数值；
-`ROVAI_METRICS_VERIFY_VISIBILITY=1` 隐藏执行面板 5 秒后重新读取当前值。
-`ROVAI_INTERNAL_CONTEXT_ACCEPTANCE_TRACE=1` 仅与隔离实例标记同时存在时输出固定数字/身份/时间白名单，
+`LOOM_METRICS_VERIFY_VISIBILITY=1` 隐藏执行面板 5 秒后重新读取当前值。
+`LOOM_INTERNAL_CONTEXT_ACCEPTANCE_TRACE=1` 仅与隔离实例标记同时存在时输出固定数字/身份/时间白名单，
 记录事务提交和 ZCode snapshot 次数/耗时；默认关闭，不输出 payload、正文、思考或原始错误。
 脚本报告明确区分原生数值返回、Core 收到、提交后时刻、首次数据库读回和 Renderer 采样时间。
 
@@ -1451,11 +1451,11 @@ ROVAI_RUNTIME_ACTIVITY_ACCEPT_METRICS_REAL=1 node scripts/accept-runtime-activit
 本地最低命令：
 
 ```bash
-cargo test -p rovai-core --features extended-tests --lib native_usage::tests::
-cargo test -p rovai-core --features extended-tests --lib monitoring::tests::
-cargo test -p rovai-core --features extended-tests --lib root_call_usage_is_numeric_and_context_pairs_latest_call_with_its_model
-cargo test -p rovai-core --features extended-tests --lib numeric_context_rejects_content_and_stale_run_host_session_or_binding
-cargo test -p rovai-core --features extended-tests --lib grouped_acp_models
+cargo test -p loom-core --features extended-tests --lib native_usage::tests::
+cargo test -p loom-core --features extended-tests --lib monitoring::tests::
+cargo test -p loom-core --features extended-tests --lib root_call_usage_is_numeric_and_context_pairs_latest_call_with_its_model
+cargo test -p loom-core --features extended-tests --lib numeric_context_rejects_content_and_stale_run_host_session_or_binding
+cargo test -p loom-core --features extended-tests --lib grouped_acp_models
 ```
 
 2026-10-01 继续扩展上述 native DTO／cursor／OpenCode owner：Qoder 自定义来源、隐藏用量、
@@ -1483,7 +1483,7 @@ owner，覆盖已安装指标 schema 129 和 main Thread schema 128 两条路径
 冻结 Context 摘要及收据保留、重开后 schema 130 准入。该 owner 使用独立 SQLite 目录及
 `fresh_schema_database_at`，沿用 `extended-tests`；不新增 Rust owner。既有 Session Context 迁移
 owner 继续拥有指标数量保留与 127/128 升级；默认 workspace 与字段级回归另行执行。
-最低命令：`cargo test -p rovai-core --features extended-tests --lib thread_upgrade_preserves_existing_tables_and_rolls_back_on_receipt_failure`。
+最低命令：`cargo test -p loom-core --features extended-tests --lib thread_upgrade_preserves_existing_tables_and_rolls_back_on_receipt_failure`。
 
 ## Command Code 官方 ACP 增量（2026-10-05）
 
@@ -1501,7 +1501,7 @@ owner 继续拥有指标数量保留与 127/128 升级；默认 workspace 与字
 稀疏失败、原生重复失败、权限通知不提前生成审计结果、后续 completed/result 仍保留拒绝结果，以及相同 Tool ID 在不同
 Session/Prompt 的隔离；成功但没有初始输入仍拒绝。
 现有 completion/路径 owner 没有配对状态，不能证明此回归；该测试不启动数据库或进程，沿用 ACP 的
-`extended-tests` 路由。最小命令：`cargo test -p rovai-core --features extended-tests --lib paired_tools_accept_permission_only_denial_without_crossing_session_or_prompt`。
+`extended-tests` 路由。最小命令：`cargo test -p loom-core --features extended-tests --lib paired_tools_accept_permission_only_denial_without_crossing_session_or_prompt`。
 
 Run 权限刷新扩展既有 `kimi_completed_run_keeps_the_warm_session_and_idle_compaction_observer`：
 第二轮冻结 mode 改为 plan，仍断言同 Host/Session，并直接核对原生 RPC 先 default 后 plan。
@@ -1515,7 +1515,7 @@ Cline/Command Code 同样将动态配置移到 AcpRuntime，不再由 Host 保�
 Command 延迟写入且 Run 留在 waiting。现有 client-terminal cancel owner 不经过 Runtime 原生子进程，
 无法覆盖该失败。最小真实进程 fixture 验证非零强杀清理、pending RPC 失败、精确一次退出通知，
 同时保留退出前已写入管道的权威 response；不使用数据库或网络。定向命令：
-`cargo test -p rovai-core --features extended-tests --lib leader_exit_reaps_inherited_pipes_and_preserves_buffered_response`。
+`cargo test -p loom-core --features extended-tests --lib leader_exit_reaps_inherited_pipes_and_preserves_buffered_response`。
 
 另以 `managed_process::macos::tests` 最小真实进程 owner 覆盖 macOS detached 子进程，
 验证 kernel PID version 拒绝替代身份，以及私有 ledger 在原 owner 消失后的回收和重复恢复。
@@ -1525,7 +1525,7 @@ Command 延迟写入且 Run 留在 waiting。现有 client-terminal cancel owner
 扩展 accepted / delivery_unknown / 已 dispatch 的 prepared 三种输入，并分别经过重启和同 Core Runtime loss。
 沿用最小数据库 owner，验证失败、未确认 cleanup、原输入保留、Delivery 收口与重复恢复不再处理，
 并断言完整公开快照仍为 failed、无旧恢复操作，避免 cleanup 记账被误投影为用户取消；不新增平行 DB fixture。
-最小命令：`cargo test -p rovai-core --features extended-tests --lib startup_recovery_terminalizes_an_accepted_unknown_input_without_a_waiting_blocker`。
+最小命令：`cargo test -p loom-core --features extended-tests --lib startup_recovery_terminalizes_an_accepted_unknown_input_without_a_waiting_blocker`。
 
 两项既有 slow `action::tests::slow_tests::runtime_loss_*` 保留审批取消、未执行/unknown、attempt 与 delivery 的
 全部断言，将过时的永久 waiting 预期对齐 v6 的失败终态，并追加 cleanup 仍未确认的断言；未删除或降低覆盖。
@@ -1534,7 +1534,7 @@ runtime owner 移到 test_support 的同一最小输入 helper，不复制数据
 不会命中旧用户取消的公开投影，保留 unknown input 不重放与旧 epoch fence。
 
 既有 ignored 原生 owner `isolated_command_code_acp_bootstrap_gate_and_resident_sessions` 增加不存在完整 ID
-和截短 ID 的恢复反例：官方 Runtime 的 resume/load 静默成功，Rovai 必须在打开前以 session/list 拒绝；
+和截短 ID 的恢复反例：官方 Runtime 的 resume/load 静默成功，LOOM 必须在打开前以 session/list 拒绝；
 复用同一真实 Host 验证没有登记假 Session，不新增默认 fixture 或数据库。真实模型的有效 cold 恢复独立在 App 验收。
 既有 `controlled_native_resume_classifies_only_explicit_rejection_as_incompatible` 同时检查 catalog 明确缺失为
 incompatible、无效响应为 ambiguous，保证后续共享 continuity-lost 回退保留正确失败分类。
@@ -1550,12 +1550,12 @@ incompatible、无效响应为 ambiguous，保证后续共享 continuity-lost �
 `collaboration` 原多目标无 Runtime owner 改为每个目标产生具体失败 Run，保留消息与 Delivery 数量及原子准入断言。
 Antigravity 原取消 owner 同时覆盖初始化期间取消及接收后终止，保留原有进程树和私有日志清理。
 原诊断成功、失败、身份漂移与快照保留测试继续拥有诊断语义，不删除权限、取消、Session 或去重断言。
-最小命令为 `cargo test -p rovai-core --features slow-tests --lib agent_profile::`、
-`cargo test -p rovai-core --features extended-tests --lib codex::`、
-`cargo test -p rovai-core --lib delivery_queue::` 与 `cargo test -p rovai-core --lib antigravity::`。
+最小命令为 `cargo test -p loom-core --features slow-tests --lib agent_profile::`、
+`cargo test -p loom-core --features extended-tests --lib codex::`、
+`cargo test -p loom-core --lib delivery_queue::` 与 `cargo test -p loom-core --lib antigravity::`。
 完整切片结果记录在当前版本实施计划，合成测试不替代真实账户、CLI 与跨平台验收。
 
-`ROVAI_FAST_CHECK_ONLY=1 历史 test:camp-fast-layout（已随旧壳退役，非现行命令）` 使用原隔离 Electron fixture 验证零资格检查、直接三态保存、
+`LOOM_FAST_CHECK_ONLY=1 历史 test:camp-fast-layout（已随旧壳退役，非现行命令）` 使用原隔离 Electron fixture 验证零资格检查、直接三态保存、
 绑定与迟到响应 fence、保存去重、两处界面共享偏好及原生键鼠/主题/响应式布局。默认无此变量时继续执行原有完整布局与 Stop 回归，
 不将旧夹具的其他失败静默跳过；两种范围的结果分别记录。
 
@@ -1570,7 +1570,7 @@ Codex 既有真实 Host owner 增加销毁 Host 后的第二次默认模型执�
 并行 SQL 会被挡住。现有纯身份测试和诊断 manager owner 不拥有这项并发合同，因此复用 `runtime_resolution_test_core`
 而单列此 owner；纯函数无法证明真实 Core 锁和持久化重开。测试以单线程阻塞池和 channel 屏障确定顺序，不依赖文件大小、
 磁盘速度、sleep 或性能阈值；并在 Core 重开后验证同一安装身份的元数据快速路径。最小命令为
-`cargo test -p rovai-core --features slow-tests --lib application::tests::discovered_runtime_verification`。
+`cargo test -p loom-core --features slow-tests --lib application::tests::discovered_runtime_verification`。
 
 
 Fast v3 复用 `camp_fast::tests` 的持久化/冻结 owner，新增无快照首次写入、receipt 重放不覆盖新选择和旧缓存不准入的输入；
@@ -1580,7 +1580,7 @@ Fast v3 复用 `camp_fast::tests` 的持久化/冻结 owner，新增无快照首
 Claude 既有真实进程错误 owner 扩展新建/恢复、显式/默认模型和三态参数矩阵，验证实际临时文件、权限独立、
 version/auth 零调用及一次正文/零重放。Codex 既有真实 Host owner 扩展三态单 Turn、零持久档位、缺失反馈仍执行，
 以及关闭参数被原生协议拒绝时返回错误且不重放。
-最小命令：`cargo test -p rovai-core --features extended-tests --lib camp_fast::`、相同参数的 `claude::`、`codex::`，
+最小命令：`cargo test -p loom-core --features extended-tests --lib camp_fast::`、相同参数的 `claude::`、`codex::`，
 以及 `execution_evidence::tests::` 的字段脱敏、Run/epoch 所属和逻辑执行窗口回归。
 
 
@@ -1593,9 +1593,9 @@ version/auth 零调用及一次正文/零重放。Codex 既有真实 Host owner 
 `db::message_mentions::tests` 拥有 schema 136 → 137 的 DDL 回滚和冻结证据保留；纯投影测试无法证明事务原子性。
 其余作者、三种 read 模式、旧回执、封闭 Schema、输入大小和非 batch 字段扩展既有 owner，不删除或停用测试。
 
-最小命令为 `cargo test -p rovai-core --lib model_mention_tests`、
-`cargo test -p rovai-core --features slow-tests --lib claimed_legacy_batch_keeps_its_format_after_mention_upgrade`、
-`cargo test -p rovai-core --features extended-tests --lib db::message_mentions::`。
+最小命令为 `cargo test -p loom-core --lib model_mention_tests`、
+`cargo test -p loom-core --features slow-tests --lib claimed_legacy_batch_keeps_its_format_after_mention_upgrade`、
+`cargo test -p loom-core --features extended-tests --lib db::message_mentions::`。
 
 ## DSH 逐模型能力缓存
 
@@ -1603,7 +1603,7 @@ version/auth 零调用及一次正文/零重放。Codex 既有真实 Host owner 
 拥有目录事务的逐模型累积、乱序成功时间、普通刷新、来源切换与删除边界。修复前读取 B 会覆盖 A；
 已有 parser 与失败快照 owner 不经过目标目录和完整检查的共同写入位置，因此复用现有 SQLite fixture
 新增这一独立 owner，保持 `slow-tests` 层。没有新增表或迁移测试。最小命令：
-`cargo test -p rovai-core --features slow-tests --lib dsh_catalog_updates_accumulate_capabilities_without_reviving_removed_routes`。
+`cargo test -p loom-core --features slow-tests --lib dsh_catalog_updates_accumulate_capabilities_without_reviving_removed_routes`。
 
 现有 Core 检查队列 owner `codex_catalog_waiters_share_refresh_without_satisfying_full_validation` 验证其他
 Runtime 的合并与检查强度不变；DSH 原生计数和配置变更屏障进入既有
@@ -1617,8 +1617,8 @@ Runtime 的合并与检查强度不变；DSH 原生计数和配置变更屏障�
 环境、旧安装/上下文摘要和坏 Bootstrap，不只检查数据库留存。复用同一隔离 harness 增加模拟 ACP 的
 一次新建成功/失败、误导错误文本、模型请求错误、取消、超时和输入后进程退出，并断言真实 prompt 次数和成功提示。
 Codex 另以真实 `config/read` / `account/read` 请求注入 MCP / 认证错误，要求零新建、零业务输入并保留原 ID。
-最小命令：`node scripts/smoke-member-environment-upgrade.mjs /absolute/schema142/rovai-core`。
-旧二进制可从 `7973c7ffd1b0a360dea02c936458fb69f591c11e` 构建，旁边需配套 `rovai`；候选为当前 debug binaries。
+最小命令：`node scripts/smoke-member-environment-upgrade.mjs /absolute/schema142/loom-core`。
+旧二进制可从 `7973c7ffd1b0a360dea02c936458fb69f591c11e` 构建，旁边需配套 `loom`；候选为当前 debug binaries。
 
 PR #714 补充审查继续扩展同一 owner：Pi 用正式公聊/单聊发送接口交替建立与恢复 S1/S2，在 Warm 和 Core
 重启后检查实际 `switch_session` 路径、Session ID、每条 prompt 次数及各 Conversation 的进程复用。
@@ -1643,8 +1643,8 @@ Display / Debug / anyhow 的普通及 alternate 格式均不暴露凭据；不�
   ACP 的来源传递；resume 的明确拒绝能到达 Core，而初始化、订阅、权限、模型同码不能触发替换。
   原选模成功测试不覆盖错误来源；纯映射测试不足以验证桥接响应与原生请求的关联，不启动真实 CLI。
 
-最小命令：`cargo test -p rovai-core --features extended-tests --lib codebuddy_restore_verifies`、
-`cargo test -p rovai-core --features extended-tests --lib only_the_native_resume_rejection`；相关 ACP、ZCode
+最小命令：`cargo test -p loom-core --features extended-tests --lib codebuddy_restore_verifies`、
+`cargo test -p loom-core --features extended-tests --lib only_the_native_resume_rejection`；相关 ACP、ZCode
 与 native_usage owner 另做定向回归。真实 Runtime 验收和未测范围见
 [15 类 Runtime 实测与五类修复复测](../research/runtime-monitoring/native-session-resume-2026-10-12.md)。
 
@@ -1662,7 +1662,7 @@ Rust 复用原 owner 并保持所有仍有效的保护：
   纯函数不足以证明 SQLite 回滚后旧审计仍在，因此使用最小真实数据库 fixture。既有 async Usage/环境降级
   fixture 先逆转 195，不放宽生产 schema 分类。
 
-定向命令使用 `cargo test -p rovai-core --features slow-tests --lib`，分别过滤 `resume`、`bootstrap`、
+定向命令使用 `cargo test -p loom-core --features slow-tests --lib`，分别过滤 `resume`、`bootstrap`、
 `failed_session_replacement`、`uncertain_input_acknowledgement`、`session_header_scan`、`manual_native_session_restart`。
 PR 默认层仍为 `cargo test --workspace`；Renderer 复用 `SingleChatPanel.test.ts`、`App.test.ts` 与 typecheck。
 不新增真实模型调用、常驻验证进程或永久禁用测试。
@@ -1693,9 +1693,9 @@ Pending invitation owner 将旧 `execution.taskId` 从拒绝分支移到成功�
 CLI 解析与教学 owner 保留文件输入矩阵并覆盖旧 taskId 兼容；`pnpm test:send-input-file` 的唯一进程 owner
 增加缺失/损坏/旧版/未来版/无 lease 投影、关闭错误和帮助零 IPC。普通 Rust/Renderer 通过不能替代该进程检查。
 
-最小定向命令为 `cargo test -p rovai-core --lib --features slow-tests,extended-tests task`、
-`cargo test -p rovai-core --lib --features slow-tests,extended-tests continuation_rechecks_scope_and_selects_safe_session_at_claim`、
-`cargo test -p rovai-core --bin rovai` 和 `pnpm test:send-input-file`。
+最小定向命令为 `cargo test -p loom-core --lib --features slow-tests,extended-tests task`、
+`cargo test -p loom-core --lib --features slow-tests,extended-tests continuation_rechecks_scope_and_selects_safe_session_at_claim`、
+`cargo test -p loom-core --bin loom` 和 `pnpm test:send-input-file`。
 
 ### 当前 Skills 设置的验收归属
 
@@ -1715,7 +1715,7 @@ CLI 解析与教学 owner 保留文件输入矩阵并覆盖旧 taskId 兼容；`
 新增 FK/nullable 字段与 receipt 的 DDL 原子性；现有 catalog owner 验证的是闭集表重建，不能替代它。
 使用既有 seeded database；catalog owner 从 schema 165 验证 Hermes Migration 216，保留原有 rollback 矩阵。
 
-最低命令：`cargo test -p rovai-core --features slow-tests,extended-tests --lib hermes`。
+最低命令：`cargo test -p loom-core --features slow-tests,extended-tests --lib hermes`。
 原 compaction policy owner 验证 Hermes 完成事件不再准入；共享 CLI outbox 的其他 Runtime case 保留。
 原生请求与生产 Core 的边界由 `scripts/smoke-hermes-native-session.mjs` 拥有，使用隔离测试用户 Home；
 合成 usage 只用于触发官方压缩，不作为实际账单或模型效果证明。
@@ -1731,7 +1731,7 @@ CLI 解析与教学 owner 保留文件输入矩阵并覆盖旧 taskId 兼容；`
 2026-10-26 `clarify` 分类修复扩展既有 `approval_selects_the_exact_native_option_id`，不新增 Rust
 测试函数：官方选择题 fixture、开放题、字段缺失/冲突、普通审批及其他 Adapter 不误分类均由该 owner
 负责。修复前 Hermes 两种提问都落入 Execution；最小命令为
-`cargo test -p rovai-core --features extended-tests --lib approval_selects_the_exact_native_option_id`。
+`cargo test -p loom-core --features extended-tests --lib approval_selects_the_exact_native_option_id`。
 共享终态 owner 继续覆盖问卷失败不能被 final/Send 掩盖及原生错误/取消优先。
 上述原生 smoke 追加 `--questionnaires`，仅在一次性测试用户配置启用 clarify，验证真实官方提问、
 精确取消回执、零 Approval、无用户答案、已发送消息保留，以及后继 Core 冷恢复原 Session。
@@ -1785,8 +1785,8 @@ warm 不调用、cold 失败不创建进程/材料。
 `isolated_command_code_acp_direct_bootstrap_and_cold_resume`（原 bootstrap_gate owner 更名），
 基线为 1.88，以实际 ManagedProcess/ACP Host 和本地确定性 Provider 验证逐轮直接交付。
 
-最小命令：`cargo test -p rovai-core --features slow-tests --lib`，分别过滤上述 owner 与 `command_code`；
-Core dispatcher owner 使用 `cargo test -p rovai-core --features slow-tests --lib runtime_configuration_writes`；
+最小命令：`cargo test -p loom-core --features slow-tests --lib`，分别过滤上述 owner 与 `command_code`；
+Core dispatcher owner 使用 `cargo test -p loom-core --features slow-tests --lib runtime_configuration_writes`；
 Node 沿用 `node --test scripts/lib/command-code-bootstrap.test.mjs`。再执行默认 `cargo test --workspace`。
 真实 native Home 仅由验收夹具创建，adapter 本身不得覆盖共享 HOME；真实模型/MCP 与平台资格分别记账。
 
@@ -1808,7 +1808,7 @@ MCP dispatcher/import owner 覆盖保留成员不退役、关闭 Server 的修�
 新增唯一纯函数 owner `command_code_acp::tests::version_gate_accepts_native_release_labels`：
 修复前 `v1.88.0`、`Command Code v1.88.0` 与 `1.88.0+build-name` 会失败；此前 Command 无版本解析
 owner，HOME/binding fixture 不拥有该独立边界。该测试不创建文件或进程，同时保留低版本/预发布/无版本拒绝。
-最小命令为 `cargo test -p rovai-core --features slow-tests --lib version_gate_accepts_native_release_labels`；
+最小命令为 `cargo test -p loom-core --features slow-tests --lib version_gate_accepts_native_release_labels`；
 其余定向命令复用同一入口并过滤上述既有 owner。Rust 测试函数净增 1，无测试文件新增或已有 owner 退役。
 
 stdio 资源跟进新增纯函数 owner
@@ -1817,7 +1817,7 @@ stdio 资源跟进新增纯函数 owner
 该 owner 同时保留 env/header 的单次 wire 转义和含空格／空参数／shell 字面值。现有 HOME/binding 与版本
 owner 不经过 MCP wire，`runtime_mcp` 的原生文件 owner 也不拥有 Command ACP 适配，故不能用它们替代。
 测试不创建文件、进程或数据库；最小命令为
-`cargo test -p rovai-core --lib mcp_wire_uses_session_cwd_without_a_launcher_and_preserves_literals`。
+`cargo test -p loom-core --lib mcp_wire_uses_session_cwd_without_a_launcher_and_preserves_literals`。
 
 2026-10-25 Run 边界收口继续扩展原 owners，不增加 Rust 测试函数或 fixture 文件：
 `native_home_and_run_bootstrap_materials`（原 immutable owner 更名）拥有同 Session 的新 B 覆盖、
@@ -1833,7 +1833,7 @@ owner 不经过 MCP wire，`runtime_mcp` 的原生文件 owner 也不拥有 Comm
 Node Mod owner 验证过滤问卷且保留其余 active tools。
 固定官方 1.88 的 active-tools、真实文件回执、warm B 更新和 cold 同 ID 证据记录在
 历史 Command Code 原生简化实施报告（版本文档已退役，仅从 Git 历史追溯）。
-最小命令沿用 `cargo test -p rovai-core --features extended-tests --lib <owner>`、Node Mod owner 与默认 workspace。
+最小命令沿用 `cargo test -p loom-core --features extended-tests --lib <owner>`、Node Mod owner 与默认 workspace。
 真实 cwd 与进程父子关系由隔离官方 1.88 控制探针验证：CLI 初始 cwd 与 Session cwd 不同，分别执行
 `session/new` 和同 ID 的 `session/load`，检查 MCP `tools/list` 回执及停止后回收；这不替代历史恢复、
 真实模型工具调用或 Windows/Linux 资格。证据追加到已有 Command JSON，不新增测试文件或常驻验收服务。
@@ -1848,14 +1848,14 @@ Node Mod owner 验证过滤问卷且保留其余 active tools。
   已退出根进程、无关当前进程、零 PID 与终止后代；复用已有真实 Job fixture，不新增 Rust 测试函数。
   修复前官方 `.cmd` 入口的根 PID 与 Mod Node PID 不同，实际 Run 被 `command_code_bootstrap_readiness_invalid`
   拦截；纯 ready 解析不能证明 OS Job 归属，因此后者由既有 Windows 进程 owner 拥有。
-  最小命令分别为 `cargo test -p rovai-core --features extended-tests --lib native_home_and_bootstrap_control`
-  与 `cargo test -p rovai-core --features extended-tests --lib windows_bat_entrypoint_job_owns_the_complete_child_tree`。
+  最小命令分别为 `cargo test -p loom-core --features extended-tests --lib native_home_and_bootstrap_control`
+  与 `cargo test -p loom-core --features extended-tests --lib windows_bat_entrypoint_job_owns_the_complete_child_tree`。
 - `history_restore_replay_is_quarantined_and_only_current_prompt_accepts_input` 保留 TRAE/Command 恢复
   回放隔离，扩展生产交付调用：控制 end_turn、usage、mode 仅属准备，错误／cancelled 返回不提交业务
   prompt；成功后只有原业务输入生成接受和终态。复用 Ready 路由与普通 RPC waiter，没有新状态机。
 - 既有真实 ignored owner 更名为 `isolated_command_code_acp_direct_bootstrap_and_cold_resume`。
   使用实际官方 1.88 executable、ManagedProcess、生产 Mod 与 AcpRuntime；保留五种 mode 和本地
-  `rovai-probe/model` 显式 BYOK 选模，同 PID/Session A→B→A、
+  `loom-probe/model` 显式 BYOK 选模，同 PID/Session A→B→A、
   128 KiB 引号正文、新 PID 精确 ID cold，以及四类无效控制参数。每次控制后业务事件为空，每轮原始
   user 输入仅接受一次；Host 材料只含 Mod，shutdown 清除。测试所需隔离 HOME 由调用者提供，不能替代
   完整 Core/App 或跨平台资格。旧文件缺失／坏 SHA 时退出及多 binding 文件断言随唯一生产路径删除；
@@ -1865,9 +1865,9 @@ Node Mod owner 验证过滤问卷且保留其余 active tools。
 - `scripts/lib/command-code-bootstrap.test.mjs` 验证注册完成后才写 ready、A→B→A 直接替换、失败保留旧值、
   固定错误不含输入、完整 128 KiB 和原问卷过滤。删除旧文件读写／SHA／文件名门禁测试。
 
-定向命令仍为 `cargo test -p rovai-core --features extended-tests --lib <owner>` 和上述 Node 文件；
-真实 owner 显式 `--ignored --nocapture`，需 `ROVAI_COMMAND_CODE_SMOKE_ROOT` 与
-`ROVAI_COMMAND_CODE_SMOKE_EXECUTABLE` 指向一次性原生夹具与官方 CLI。默认 workspace 和文档门禁继续运行。
+定向命令仍为 `cargo test -p loom-core --features extended-tests --lib <owner>` 和上述 Node 文件；
+真实 owner 显式 `--ignored --nocapture`，需 `LOOM_COMMAND_CODE_SMOKE_ROOT` 与
+`LOOM_COMMAND_CODE_SMOKE_EXECUTABLE` 指向一次性原生夹具与官方 CLI。默认 workspace 和文档门禁继续运行。
 
 ## clippy 存量 lint 债单（LOOM-1130）
 
@@ -1883,19 +1883,19 @@ constructor 语义属于类型合同，只能在对应 item 上带理由定点 a
 
 | crate/模块 | 压制 lint（存量计数） |
 | --- | --- |
-| rovai-core (lib) | collapsible_if×61, redundant_closure×23, useless_conversion×20, type_complexity×16, too_many_arguments×12, needless_borrow×10, cloned_ref_to_slice_refs×7, manual_range_patterns×6, bool_assert_comparison×5, explicit_auto_deref×4, manual_range_contains×4, manual_contains×4, needless_question_mark×4, empty_line_after_doc_comments×3 |
-| rovai-core (item 级) | large_enum_variant×4（ContextMaterialization、ThoughtSeal、ExplicitEmbeddedPiLead、ExplicitEmbeddedDshLead）, new_ret_no_self×3（返回 `anyhow::Error` 的错误 constructor）, needless_bool×2, needless_borrows_for_generic_args×2, field_reassign_with_default×2, result_large_err×1, default_constructed_unit_structs×1, filter_map_bool_then×1, identity_op×1, int_plus_one×1, into_iter_on_ref×1, manual_strip×1, match_like_matches_macro×1, needless_lifetimes×1, single_element_loop×1, trim_split_whitespace×1, unnecessary_lazy_evaluations×1, collapsible_if×1（bin/rovai） |
+| loom-core (lib) | collapsible_if×61, redundant_closure×23, useless_conversion×20, type_complexity×16, too_many_arguments×12, needless_borrow×10, cloned_ref_to_slice_refs×7, manual_range_patterns×6, bool_assert_comparison×5, explicit_auto_deref×4, manual_range_contains×4, manual_contains×4, needless_question_mark×4, empty_line_after_doc_comments×3 |
+| loom-core (item 级) | large_enum_variant×4（ContextMaterialization、ThoughtSeal、ExplicitEmbeddedPiLead、ExplicitEmbeddedDshLead）, new_ret_no_self×3（返回 `anyhow::Error` 的错误 constructor）, needless_bool×2, needless_borrows_for_generic_args×2, field_reassign_with_default×2, result_large_err×1, default_constructed_unit_structs×1, filter_map_bool_then×1, identity_op×1, int_plus_one×1, into_iter_on_ref×1, manual_strip×1, match_like_matches_macro×1, needless_lifetimes×1, single_element_loop×1, trim_split_whitespace×1, unnecessary_lazy_evaluations×1, collapsible_if×1（bin/loom） |
 | loom-pi-launcher | collapsible_if×1 |
-| rovai-process-boundary | collapsible_if×1 |
+| loom-process-boundary | collapsible_if×1 |
 | loom-node | needless_borrow×10；item 级：too_many_arguments×2, manual_contains×2, while_let_loop×2, unnecessary_map_or×2, collapsible_if×1, collapsible_match×1, clone_on_copy×1, explicit_auto_deref×1, items_after_test_module×1, manual_inspect×1, needless_bool×1, needless_return×1 |
 | loom-protocol | type_complexity×1（v2_domain.rs:446，按 computer_provider.rs 先例定点 allow） |
-| rovai-web | collapsible_if×17, io_other_error×4, manual_pattern_char_comparison×2；item 级：clone_on_copy×1, derivable_impls×1, empty_line_after_doc_comments×1, items_after_test_module×1, question_mark×1, redundant_static_lifetimes×1, result_large_err×1, to_string_in_format_args×1 |
-| rovai-host | items_after_test_module×1 |
+| loom-web | collapsible_if×17, io_other_error×4, manual_pattern_char_comparison×2；item 级：clone_on_copy×1, derivable_impls×1, empty_line_after_doc_comments×1, items_after_test_module×1, question_mark×1, redundant_static_lifetimes×1, result_large_err×1, to_string_in_format_args×1 |
+| loom-host | items_after_test_module×1 |
 
 以上均为纯风格/可读性建议，不涉及行为、协议或安全边界。`large_enum_variant` 的 item 级 allow 保留在
-`loom-protocol` 的 `ServerMessage`/`ProcessPipeCommand` 与 rovai-core 的四个一次性枚举上，理由随定义
+`loom-protocol` 的 `ServerMessage`/`ProcessPipeCommand` 与 loom-core 的四个一次性枚举上，理由随定义
 注释；`manual_div_ceil` 三处（`channel.rs` 的二分中点）已改用 `.div_ceil(2)`，`db.rs` 的
-`needless_borrows_for_generic_args` 已去掉多余 borrow，两者不再需要 allow。rovai-core lib 内原有的
+`needless_borrows_for_generic_args` 已去掉多余 borrow，两者不再需要 allow。loom-core lib 内原有的
 item 级 `#[allow(clippy::too_many_arguments)]` 与新 crate 级压制重复，已合并删除；
 `needless_borrows_for_generic_args` 的 2 处 item 级 allow 覆盖 `Mapping::get(&key)` 的误报：去掉 `&`
 会按值传参、无法满足 `Index`，1.99.1 与 1.100.1 都会误报（1.100.1 只是不再报 `.map(&closure)` 这类

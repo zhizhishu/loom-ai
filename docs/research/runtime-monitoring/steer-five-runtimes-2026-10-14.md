@@ -9,12 +9,12 @@ last_updated: 2026-10-14
 
 User 在消息 `cdabb3b0-53c6-4f19-be8c-8fd6dfb4e19b` 要求接入这五种 Runtime，并授权真实模型测试；
 Claude 使用现有 sub2api 配置。实施基线为 `82352292da8a47df71e08f0d2c264d70ea1b2b32`，
-继续使用 `rovai/mission/064`。加上此前 Codex，产品共开放六种 Runtime 的用户插话。
+继续使用 `loom/mission/064`。加上此前 Codex，产品共开放六种 Runtime 的用户插话。
 Agent 消息、其他 Runtime 的普通队列和原 UI 交互规则保持不变。
 
 ## 实现与实测口径
 
-本轮直接启动真实 Rovai Core，公开用户消息经正常发送 RPC、Delivery、动态上下文和各 Runtime 到达模型，
+本轮直接启动真实 LOOM Core，公开用户消息经正常发送 RPC、Delivery、动态上下文和各 Runtime 到达模型，
 并读取工作区实际文件、逐输入回执和 Run 终态。不是仅调用原生协议的可行性探针。
 macOS 26.6 / arm64；每次尝试使用新的绝对临时根目录、独立 Core data、Skill Library、MCP、cache、
 工作区及目标 Runtime 的私有配置副本。原生密钥不进入报告或证据包。未安装、重启日常 App。
@@ -43,7 +43,7 @@ macOS 26.6 / arm64；每次尝试使用新的绝对临时根目录、独立 Core
 Qwen 的未拉取输入留在当前 Host 的内存运输队列，正文和持久恢复仍归现有 CampMessage/Manifest。
 
 CodeBuddy 和 Grok 没有原生 expectedTurnId，不能声称和 Codex 的原子目标校验相同。
-Rovai 检查 Run/epoch、Session/Prompt、取消 fence，并回收发生过插话的 Host；迟到输入不会进入可复用的
+LOOM 检查 Run/epoch、Session/Prompt、取消 fence，并回收发生过插话的 Host；迟到输入不会进入可复用的
 后继 Host。Pi 使用过 steer 的 Host 同样回收，避免残留原生队列跨执行；Native Session 仍按原逻辑精确恢复。
 未知响应、传输中断和超时不自动重发，不凭错误文本判断未接收。非 Codex Runtime 暂无只读补证入口。
 

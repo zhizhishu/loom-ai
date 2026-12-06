@@ -18,7 +18,7 @@ last_updated: 2026-11-16
 
 | 你想做什么 | 入口 |
 |---|---|
-| 安装和使用 Rovai | [用户指南](guides/README.md) |
+| 安装和使用 LOOM（测试版仅全新安装，不升级、不迁移、不自动清理旧数据） | [用户指南](guides/README.md) |
 | 查看产品界面与实际协作 | [产品展示](product-showcase.md) |
 | 浏览系统架构图解 | [系统架构图解](architecture/system-views.md) |
 | 参与开发 | [开发者指南](development/README.md) |
@@ -58,7 +58,7 @@ last_updated: 2026-11-16
 | 修改渠道 Thread 自动命名、来源前缀或手动重命名展示 | [Channel Camp Naming v1](contracts/channel-camp-naming-v1.md)、[Thread 命名不变量](architecture/foundational-invariants.md#camp-lifecycle)、[App Shell 与统一侧栏](ui/components/app-shell-navigation.md) |
 | 新增或修改 Runtime Activity 映射规则 | [Runtime Activity Mapping 维护指南](runtime-activity/README.md)及[Registry](runtime-activity/registry.md) |
 | 修改内置 Agent CLI、IPC、Envelope、receipt、完整结果运输、Single Chat history、定时 Automation、Mission、队员创建、Agent Send 或幂等合同 | [Built-in Tool Transport v46](contracts/builtin-tool-transport-v46.md)、[Built-in 运输不变量](architecture/foundational-invariants.md#skills-builtin-transport)、[Skill Library 与投影不变量](architecture/foundational-invariants.md#skills-library-projection)、[Camp Message Send v26](contracts/camp-message-send-v26.md)及[Current User Attention v10](contracts/current-user-attention-v10.md) |
-| 修改普通用户 `rovai app`、Workspace inspection、Thread/Run 终端自动化、Diagnostic Trial、双 cursor 或诊断 bundle | [User Automation v6](contracts/user-automation-v6.md)、[User Automation Architecture](architecture/user-automation.md)、[Workspace 与动态 Git 不变量](architecture/foundational-invariants.md#camp-workspace)及[当前决定](decisions/CURRENT.md) |
+| 修改普通用户 `loom app`、Workspace inspection、Thread/Run 终端自动化、Diagnostic Trial、双 cursor 或诊断 bundle | [User Automation v6](contracts/user-automation-v6.md)、[User Automation Architecture](architecture/user-automation.md)、[Workspace 与动态 Git 不变量](architecture/foundational-invariants.md#camp-workspace)及[当前决定](decisions/CURRENT.md) |
 | 修改 Desktop 定时任务、Automation 定义/快照、started/skipped(overlap)、普通 Delivery claim、结果、Owner 通知或 Automation 工作区 | [Scheduled Automation v5](contracts/scheduled-automation-v5.md)、[Scheduled Automation Architecture](architecture/scheduled-automation.md)、[Scheduled Automation 不变量](architecture/foundational-invariants.md#scheduled-automation)及[Automation 工作区](ui/components/automation-workspace.md) |
 | 修改 `camp.search`、`camp.read`、`history.search`、公共读取范围、实时可见性、recipient suppression、撤回过滤、Thread message publication fence 或 Agent read 附件输出 | [Camp History v16](contracts/camp-history-v16.md)、[公共上下文不变量](architecture/foundational-invariants.md#context-public-history)、[History 与寻址不变量](architecture/foundational-invariants.md#collaboration-history-addressing)、[Message Delivery 不变量](architecture/foundational-invariants.md#collaboration-delivery)、[Built-in Tool Runtime](architecture/builtin-tool-runtime.md)及[Public Thread Message/Delivery 架构](architecture/public-a2a-message-delivery.md) |
 | 修改 Memory 在线捕获、complete exact-Scope View、Agent mutation、copyable target、Hearth Review、active body quota、clean break、候选清除、Forget 闭包或审核并发 | [Online Memory Capture 架构](architecture/online-memory-capture.md)、[Memory Capture v3](contracts/memory-capture-v3.md)、[Memory 写入与存储不变量](architecture/foundational-invariants.md#memory-write-store)及[Memory 读取与投影不变量](architecture/foundational-invariants.md#memory-read-projection) |

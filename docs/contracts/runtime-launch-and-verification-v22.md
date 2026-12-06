@@ -11,7 +11,7 @@ last_updated: 2026-08-22
 
 v22 replaces [v21](runtime-launch-and-verification-v21.md). v21 的 launch purpose、identity fencing、Ready、
 LKG、检查 attempt、公开 failure、MiniMax provider secret、thinking 清洗、cold exact continuation fallback 与
-macOS arm64 平台准入保持不变；本版把 Kimi 的多 scope Session home 收敛为一个 Rovai 私有 home，启用兼容
+macOS arm64 平台准入保持不变；本版把 Kimi 的多 scope Session home 收敛为一个 LOOM 私有 home，启用兼容
 warm Host reuse，并在真实产品链路验证后启用 Kimi External MCP。
 
 ## Kimi 全局私有 home
@@ -20,10 +20,10 @@ Kimi 仍以 `<resolved-executable> acp` 启动，使用 ACP v1 newline-delimited
 复用用户 `~/.kimi/config.toml`，也不修改进程的通用 `HOME`。所有 Kimi Host 的 `KIMI_CODE_HOME` 固定为：
 
 ```text
-<Rovai data-dir>/runtime/kimi-code/home
+<LOOM data-dir>/runtime/kimi-code/home
 ```
 
-Rovai 不再按 Camp、成员、Installation 或 auth scope 派生额外目录。该目录是 Kimi 自己管理多个 Native
+LOOM 不再按 Camp、成员、Installation 或 auth scope 派生额外目录。该目录是 Kimi 自己管理多个 Native
 Session 的持久存储，创建后必须保持用户私有权限，不随单个 Host shutdown 删除。Runtime installation、
 binding、model、permission、workspace、MCP 与 attachment 的兼容性仍由既有冻结配置和 Session compatibility
 门禁决定；共享物理 home 不授权不兼容 AgentRun 恢复或复用 Native Session。
@@ -42,7 +42,7 @@ Session ID 时，优先在新 Host 上发送 exact `session/resume`；只有 Run
 
 Kimi 的 External MCP 使用标准 ACP Session 字段，不写 Runtime 用户级配置：
 
-- Projection 为 `AdditivePerRun`，同名策略为 `RovaiWins`；
+- Projection 为 `AdditivePerRun`，同名策略为 `LoomWins`；
 - `session/new`、`session/resume` 和 `session/load` 都接收本次冻结的 `mcpServers` 完整定义；
 - stdio 与 Streamable HTTP 均受支持，环境引用在投影冻结阶段解析；
 - MCP Server 集合与 projection digest 继续进入 Runtime compatibility digest；不兼容集合不得复用 Host；
@@ -71,8 +71,8 @@ discovery、检查和 AgentRun 均不准入。Settings 的 Agent Runtime 目录�
 - 显式停止首个 Host 后，兼容后继 AgentRun 使用不同 Host instance，执行 exact `session/resume` 并保持
   Native Session ID 不变；
 - Kimi capability snapshot 声明 `session.resume/load`、Built-in transport 与
-  `mcp.external_projection.additive_per_run / mcp.same_name_policy.rovai_wins`；
-- 真实 Kimi MCP smoke 同时调用 stdio、Streamable HTTP 和同名 Server，所有结果都来自 Rovai 的完整定义，
+  `mcp.external_projection.additive_per_run / mcp.same_name_policy.loom_wins`；
+- 真实 Kimi MCP smoke 同时调用 stdio、Streamable HTTP 和同名 Server，所有结果都来自 LOOM 的完整定义，
   ContextManifest 中三项均为 `ready`；
 - Kiro 每 Host 临时配置、其他 Runtime continuation 与 External MCP 策略不发生语义变化；
 - Settings Agent Runtime 目录不渲染 Cursor；其内部 identity、历史读取和平台未准入状态仍保留；

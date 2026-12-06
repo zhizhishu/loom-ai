@@ -58,7 +58,7 @@ export
 - Repair and its post-action read are a two-step protocol; mutation success alone is not health success.
 - The legacy-link exception belongs only to explicit `skills.reconcile`: automatic preflight/terminal cleanup preserves
   every project-owned entry, while explicit repair may remove a recorded missing symlink only when its target is exactly
-  `$HOME/.lumen/skills/revisions/<UUID>/<UUID>`.
+  `$HOME/.loom/skills/revisions/<UUID>/<UUID>`.
 - v5 is built from an allowlist and still receives a final recursive redaction pass; raw health/profile/camp objects
   never become export fields.
 

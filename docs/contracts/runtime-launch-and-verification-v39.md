@@ -28,7 +28,7 @@ claude --print --input-format stream-json --output-format stream-json --verbose 
 
 Probe 不覆盖原生 HOME、`CLAUDE_CONFIG_DIR`、Provider、认证、权限模式、model 或 settings；继承调用环境
 和 cwd，与现有统一安装级目录作用域保持一致，不建立项目专属缓存。原生初始化可能运行用户配置的启动
-hooks、联网读取账号目录或初始化本地状态；Rovai 只请求控制初始化，使用 `--no-session-persistence` 禁止
+hooks、联网读取账号目录或初始化本地状态；LOOM 只请求控制初始化，使用 `--no-session-persistence` 禁止
 该探测会话持久化。临时验证必须从隔离验证调用方发起。单次握手 30 秒 deadline，stdout/行长/stderr 有界，
 成功、拒绝、协议错误、EOF、超时和取消均由 `RuntimeProbeProcess` 清理进程树。
 
@@ -50,7 +50,7 @@ Claude 原生单条 model entry 原样保存在 `runtimeMetadata`；不得把周
 - 只从明确的 `supportedEffortLevels` 生成 effort 选项；`supportsEffort=false` 时不提供选项。
   不固定模型家族、不枚举 effort 值、不从别名或名称推断具体模型版本。
 - 空或控制字符标识、重复标识及与内部 sentinel 冲突的条目拒绝整次目录，不静默裁剪成部分成功。
-- Rovai 的“运行时默认”仍使用既有内部 sentinel；它不携带推测的模型能力，也不向 CLI 发送 `--model`。
+- LOOM 的“运行时默认”仍使用既有内部 sentinel；它不携带推测的模型能力，也不向 CLI 发送 `--model`。
   原生目录若返回 `value=default`，作为独立的原生显式选择保留，执行时透传该标识。
 - 显式选择的实际执行仍透传 `--model <id>`，由原生 one-shot 进程确认参数结果。原生 `system.init` 的实际模型
   观察继续走现有 Run 状态/Evidence 路径，不回写候选目录或队员模型配置。

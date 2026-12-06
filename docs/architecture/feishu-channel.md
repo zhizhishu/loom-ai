@@ -59,7 +59,7 @@ Renderer 渠道设置
 Rust Core 是 Owner identity、项目目录投影、渠道会话/执行范围、Camp、消息、Delivery、Run、成员关系、排队和 Outbox 的
 唯一持久权威。
 Electron Main 与 Rust Core 共同位于渠道秘密边界：Main 拥有需要网络的 Feishu Host 与运行期 Cookie/Secret，Core 在
-`rovai.sqlite` 中拥有明文持久 credential/Session。Renderer 只获得设置投影与 Owner 操作，不获得 App
+`loom.sqlite` 中拥有明文持久 credential/Session。Renderer 只获得设置投影与 Owner 操作，不获得 App
 Secret、原始 `userId`、Session Cookie、Host 恢复游标或内部路由事实。
 
 `ExternalPrincipal` 表达消息作者、上下文来源和回复目标。即使它代表已验证 Feishu Owner，也不是 `local_user`，不能
@@ -127,7 +127,7 @@ WebSocket handshake 的阶段与总耗时；日志只含白名单分类和 App d
 承接同一 intent 的 `version_published`，`connection_verified/completed` 又必须回指 exact published Bot。已有 Bot 的
 Core 写路径只更新连接回读、显示字段和 lifecycle status，不更新 App、账号或 credential identity，也不存在换绑命令。
 
-Rovai 不提供 Bot 管理、停用、关闭、删除或换绑命令。已发布行只提供官方开放平台应用详情入口；远端应用的停用、
+LOOM 不提供 Bot 管理、停用、关闭、删除或换绑命令。已发布行只提供官方开放平台应用详情入口；远端应用的停用、
 删除和其他治理由 Owner 在飞书开放平台完成。历史数据库中的 `disabled` 仅作为历史读取状态保留：Owner 连接原开发者
 账号后，可以把同一 completed intent 重新推进到 `session_verified`，由 console reconciliation 核对原 App、重读
 Secret、配置并验证后回到 `completed`；状态机中的 `app_created` 在这条路径表示原 App 已确认。新 intent 和第二次
@@ -136,8 +136,8 @@ create App 均不可用于恢复。发布状态为 `published` 时再次调用�
 
 头像来源与 `AgentProfile.avatarRef` 使用同一受控身份：内置引用由 Main 读取打包内对应 `icon-192.png`，managed 引用
 通过既有 `MemberAvatarAssetService` 校验 manifest、大小、尺寸和 SHA-256 后读取 icon rendition。Main 不接收 Renderer
-路径，也不把绝对路径传给飞书。`avatarRef=null` 才使用打包内 Rovai App icon 作为明确 fallback；非空引用未知、缺失或
-损坏时在任何 console mutation 前失败，不能静默把一名已有头像的队员发布成 Rovai 公共图标。
+路径，也不把绝对路径传给飞书。`avatarRef=null` 才使用打包内 LOOM App icon 作为明确 fallback；非空引用未知、缺失或
+损坏时在任何 console mutation 前失败，不能静默把一名已有头像的队员发布成 LOOM 公共图标。
 
 版本发布以 detail read-back 为最终 authority，而不是 commit/release 的单次 HTTP 结果。release 一旦发出便不得在同一
 attempt 重复提交；除取消和 Developer Session 失效外，即使该请求返回 HTTP/rejected/transport failure，也继续在原
@@ -191,7 +191,7 @@ ExternalPrincipal；后续 App/identity/tenant key 任一冲突都 fail closed�
 `(app_id, open_id)`。Owner 仍以 ExternalPrincipal 写入；non-owner 私聊只允许一次节流提示，群/话题静默停止，
 并且都不能留下 conversation、aggregate、Principal、pending binding、Camp 或 Run。
 
-Core 不再拥有 Owner 手工维护的 Channel ProjectBinding 目录。它从 Rovai 已存在的 directory Camp 事实投影 stable
+Core 不再拥有 Owner 手工维护的 Channel ProjectBinding 目录。它从既有 directory Camp 事实投影 stable
 Project Catalog：卡片只得到 opaque project ID 和 display name，canonical path 始终留在 Core。目录失效或项目退出
 当前事实源会标记 unavailable/archived；旧卡点击必须 fail closed。Camp 一旦创建即冻结当时的
 `project_binding_kind + project_path`，项目目录变化不能自动改派。
@@ -283,7 +283,7 @@ Host 对父群中每个已发布 Bot 调用 `isInChat`，只有完整快照才�
 reconciliation generation 同步。Bot 移出群走同一原子 cutover/reconciliation。
 
 独立话题群的父群 roster 是其全部 Topic Camp 的动态默认协作队员池。新 Topic Camp 首次创建时使用当前全部
-present/published Rovai Bot 建立 membership，但首条消息仍只为明确 mention 的 targets 创建 waiting Delivery；因此“本轮
+present/published LOOM Bot 建立 membership，但首条消息仍只为明确 mention 的 targets 创建 waiting Delivery；因此“本轮
 初始目标”和“Camp 可协作队员”是两个独立集合。父群新增 Bot 后，完整快照通过同一 membership source 把它加入新旧
 Topic Camp；移出 Bot 后，从下一次 AgentRun 起不得再以它为目标，历史消息、历史 Run、Camp 和冻结项目不变。
 
@@ -384,10 +384,10 @@ Core Snapshot 保存 pending aggregate、transport conversation 和 delivery 恢
 Bot 长连接、过期 lease、collecting finalize 与 Outbox。Renderer snapshot 在 Main 中剥离这些 Host-only 字段。
 Main 的 `ChannelHostLifecycle` 等待 Supervisor 的 Core authority 与请求能力同时就绪后启动 Host；同 generation
 不重复启动，authority 丢失后停止，新的 ready generation 再恢复同一 SQLite 绑定和凭据，shutdown 后不再重启。
-Host 为连接阶段、SDK policy reject、归一化 message 和 Rovai handler 接受/拒绝记录结构化诊断；所有 App/message/chat
+Host 为连接阶段、SDK policy reject、归一化 message 和 LOOM handler 接受/拒绝记录结构化诊断；所有 App/message/chat
 identity 都先摘要，消息正文与外部用户 ID 不进入日志。当前 SDK 不提供归一化前 raw-event hook，Host 不虚构该观测层。
 每个 App Secret 只以稳定 credential ref 关联 Bot。Developer Session Cookie jar 和 App Secret 明文存于同一个
-`rovai.sqlite`，只允许 Core/Main 读取；Renderer、日志、Agent Context 和诊断输出仍不得获得 raw payload。Main 启动时通过
+`loom.sqlite`，只允许 Core/Main 读取；Renderer、日志、Agent Context 和诊断输出仍不得获得 raw payload。Main 启动时通过
 一次 `channels.credentials.listPublished` 批量加载所有 Provider 的 published Bot credential，并把运行期对象分发给各 Host；
 普通收发与重连不逐 Bot 查询。旧 `.bin` 不读取、不解密，只允许 Main 按严格已知文件名 best-effort 删除。断开账号只删除
 Developer Session；已发布 Bot credential 与 WebSocket 生命周期保持独立。

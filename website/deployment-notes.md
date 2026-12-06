@@ -1,5 +1,12 @@
 # Deployment documentation delivery notes
 
+> **Historical record — not LOOM test evidence.** This file preserves the
+> publication, verification and capture notes of the earlier product line,
+> including its fixed release tags, pull requests and Actions run URLs. Those
+> links are kept exactly as recorded for traceability. They do not describe the
+> LOOM beta, do not establish any LOOM release or acceptance result, and are not
+> an upgrade or migration path from an earlier installation.
+
 ## Desktop and Server 0.4.16 unified publication
 
 Desktop and Server share [v0.4.16](https://github.com/murray17/rovai-ai/releases/tag/v0.4.16), published at 2026-10-22T05:49:47Z from frozen main commit 11b138a6c4c8e4a0320d0369629eae88ff806d23. All five native release workflows passed on that source. All 16 assets matched their complete local hashes and GitHub digests; anonymous public downloads were checked before promoting the website or Server pointer. Ubuntu 22.04, Ubuntu 24.04 and Debian 12 exercised the same Linux archive, binding manifest SHA-256 9ee5e116b39533d533be17609c8b86ac534876ad9ec058161be48c041f33b789, with runtimeQualification: false.

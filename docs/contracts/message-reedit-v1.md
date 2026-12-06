@@ -23,7 +23,7 @@ last_updated: 2026-10-23
 副本使用独立 `localStorage` 命名空间，每条消息一个 key：
 
 ```text
-rovai.message-reedit.v1:<encodedScope>:<encodedThreadId>:<encodedMessageId>
+loom.message-reedit.v1:<encodedScope>:<encodedThreadId>:<encodedMessageId>
 ```
 
 Desktop 的 profile / Core 由 Electron userData 隔离，scope 为 `desktop:local_user`；Web 复用现有

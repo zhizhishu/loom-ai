@@ -1,6 +1,6 @@
 # Usage 分批刷盘一致性验收（2026-10-03）
 
-本轮为确定性正确性修复；基线 `6682fbc9`，独立 worktree `rovai/runtime-execution-metrics`。
+本轮为确定性正确性修复；基线 `6682fbc9`，独立 worktree `loom/runtime-execution-metrics`。
 以下数据都是合成回放，不是实际模型账单，不更新各 Runtime 的真实支持状态。
 
 ## 复现与修复
@@ -53,7 +53,7 @@ Core 返回 `inputOutputComplete`；SQL 读 owner 验证新完整、部分和旧
 
 ## 自动化与 owner
 
-- 定向：`cargo test -p rovai-core --features extended-tests --lib monitoring::tests::`，13 项通过。
+- 定向：`cargo test -p loom-core --features extended-tests --lib monitoring::tests::`，13 项通过。
 - Renderer：`pnpm exec vitest run apps/desktop/src/renderer/src/execution-metrics-reader.test.ts apps/desktop/src/renderer/src/execution-console-layout.test.ts`，34 项通过。
 - `pnpm typecheck` 通过。
 - 默认 `pnpm test:rust:pr`：447 项通过、0 失败、1 项既有 ignored；新 SQLite owner 按准入进入扩展层。

@@ -13,24 +13,24 @@ last_updated: 2026-09-25
 
 ## 受管闭合集与配置
 
-- 固定平台项按名称排序为 `cli-operations`、`memory-stewardship`；每个新 Native Binding 的 Bootstrap v5 在 `MEMBER_IDENTITY` 后、可选 `MEMORY_ENTRYPOINT` 前输出 `ROVAI_PLATFORM_SKILLS`。
+- 固定平台项按名称排序为 `cli-operations`、`memory-stewardship`；每个新 Native Binding 的 Bootstrap v5 在 `MEMBER_IDENTITY` 后、可选 `MEMORY_ENTRYPOINT` 前输出 `LOOM_PLATFORM_SKILLS`。
 - 工具箱项按名称排序为 `campfire`、`grill-duo`、`grill-duo-with-docs`、`member-studio`、`review-duo`。`member_toolbox_skill(agent_id,skill_name,updated_at)` 只记录已选择项；升级时对每位现存队员插入 `member-studio`，以后新建队员也如此。显式删除该行后不得因重启恢复。
 - 旧 Library `enabled`、Runtime group assignment、导入项、其他 bundled 项及 Harness 原生项不进入平台或动态闭合集。旧 Revision、记录和审计保留。
 
 两个模型索引都在自身 section 内输出一行 JSON：`{"root":"<执行 Host 绝对受管根>","skills":[{"name":"<英文目录名>","desc":"<完整 YAML description>"}]}`。每段 `root` 恰一次，`skills` 按 `name` 确定性排序。`desc` 用标准 YAML 解析 `SKILL.md` frontmatter，完整保留折叠/保留换行、中文、引号与反斜杠；无效或不可读来源不编造说明。动态段即使空集合也输出固定提示与 `skills:[]`：
 
 ```text
-[ROVAI_ADDITIONAL_SKILLS]
-Current for this run; replaces any earlier Rovai Additional Skills.
+[LOOM_ADDITIONAL_SKILLS]
+Current for this run; replaces any earlier LOOM Additional Skills.
 {"root":"<执行 Host 绝对受管根>","skills":[]}
-[/ROVAI_ADDITIONAL_SKILLS]
+[/LOOM_ADDITIONAL_SKILLS]
 ```
 
 动态集合是接收队员当前配置与本批输入显式选择的工具箱项并集；选用不修改长期配置。Core 在 preparation 中冻结完整 section 文本、SHA-256 digest 和未索引项原因；缺源时 `skills:[]` 只表示本 Run 无可索引项。
 
 ## 来源身份与消息
 
-结构化消息保留 `skill_mention {skillId,nameAtSend}` 与可见正文 `/nameAtSend`。`skillId` 为 `rovai:<闭集名称>`、`native:<规范文件路径 SHA-256>` 或历史 UUID；Core 只接受自己发现或历史冻结的实际入口，不能使用客户端任意路径。相同文件的多个入口按 canonical 目标归并；同名不同来源保留独立身份。
+结构化消息保留 `skill_mention {skillId,nameAtSend}` 与可见正文 `/nameAtSend`。`skillId` 为 `loom:<闭集名称>`、`native:<规范文件路径 SHA-256>` 或历史 UUID；Core 只接受自己发现或历史冻结的实际入口，不能使用客户端任意路径。相同文件的多个入口按 canonical 目标归并；同名不同来源保留独立身份。
 
 Selection v2 与 Resolution v2 的 wire shape 为：
 
@@ -38,13 +38,13 @@ Selection v2 与 Resolution v2 的 wire shape 为：
 type SkillSelectionSnapshotV2 = {
   schemaVersion: 2
   entries: Array<{ skillId: string; nameAtSend: string;
-    source: 'rovai' | 'native' | 'legacy'; sourcePath: string | null;
+    source: 'loom' | 'native' | 'legacy'; sourcePath: string | null;
     firstMessageIndex: number; firstSegmentIndex: number }>
 }
 type SkillResolutionV2 = {
   schemaVersion: 2; selectionSnapshotDigest: string
   entries: Array<{ skillId: string; nameAtSend: string;
-    source: 'rovai' | 'native' | 'legacy'; sourcePath: string | null;
+    source: 'loom' | 'native' | 'legacy'; sourcePath: string | null;
     outcome: 'available' | 'unavailable';
     reason?: 'source_missing' | 'source_unreadable' | 'legacy_unresolved' }>
 }
@@ -55,7 +55,7 @@ Selection 按本批消息与 segment 首次出现的位置对来源 ID 去重；
 
 ## 读取和恢复
 
-Settings 的 `nativeSkills.list/read` 只读所选 Runtime 的用户级来源；`nativeSkills.read` 在重新验证 Core 登记的原始入口后，只允许读取该 Skill 目录内的普通文件，返回文件清单、当前文件正文或过大／二进制状态。`toolbox.read` 只读固定工具箱闭集的受管 `SKILL.md` 正文。会话 `skills.candidates` 用当前 Camp 全队配置、各 Runtime 用户级及项目级发现。执行 Host 上的原生目录扫描由 Core 实例共享，最多缓存 32 组 Runtime／项目／解析后目录根的元数据，60 秒过期；Runtime 启动环境变更、显式刷新或实例更换会重扫。全队关联与工具箱配置每次按当前 Camp 重算，缓存不替代 Run 冻结。旧 Rovai 项目投递 observation 中的入口在清理前从原生候选排除。
+Settings 的 `nativeSkills.list/read` 只读所选 Runtime 的用户级来源；`nativeSkills.read` 在重新验证 Core 登记的原始入口后，只允许读取该 Skill 目录内的普通文件，返回文件清单、当前文件正文或过大／二进制状态。`toolbox.read` 只读固定工具箱闭集的受管 `SKILL.md` 正文。会话 `skills.candidates` 用当前 Camp 全队配置、各 Runtime 用户级及项目级发现。执行 Host 上的原生目录扫描由 Core 实例共享，最多缓存 32 组 Runtime／项目／解析后目录根的元数据，60 秒过期；Runtime 启动环境变更、显式刷新或实例更换会重扫。全队关联与工具箱配置每次按当前 Camp 重算，缓存不替代 Run 冻结。历史项目投递 observation 中的入口在清理前从原生候选排除。
 
 会话中点击已发送的 Skill 引用走现有文件预览分栏：`skill_reference {campId,skillId,rawReference:'SKILL.md'}`。Core 仅对活跃 Camp、固定工具箱 ID 或仍能按登记身份验证的原生 ID 授权；历史 UUID、失效文件、其他相对路径均不授予预览。文件预览继续按现有 handle／相对文件规则控制后续读取，重复打开同一 Camp 的同一 Skill 复用标签。
 

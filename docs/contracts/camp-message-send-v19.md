@@ -28,7 +28,7 @@ The `publicOnly` input schema description is exactly:
 Guarantee that this public Camp message addresses no Agent. When true, explicit Agent recipients and taskId are invalid, effectiveRecipients and deliveryIds are empty, and no Agent is woken. This may be combined with mentionUser because Principal attention is not Agent routing.
 ```
 
-The `rovai send --public-only` CLI help is exactly:
+The `loom send --public-only` CLI help is exactly:
 
 ```text
 Guarantee that this public message wakes no Agent.
@@ -73,7 +73,7 @@ an active Feishu conversation binding appends this bullet after the final Built-
 Adapter-specific guidance:
 
 ```md
-- This Camp is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `rovai send` message.
+- This Camp is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `loom send` message.
 ```
 
 ## Version and evidence boundaries

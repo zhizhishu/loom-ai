@@ -8,7 +8,7 @@ last_updated: 2026-08-07
 
 # Built-in Tool Transport v2 Contract
 
-v0.45 对 Rovai-owned built-in operation 做 clean break。Envelope、receipt、错误 recovery、
+v0.45 对 LOOM-owned built-in operation 做 clean break。Envelope、receipt、错误 recovery、
 active lease、Unix IPC 和 CLI 输入来源沿用
 [Built-in Tool Transport v1](builtin-tool-transport-v1.md) 的字段级规则；本合同把 catalog
 major version 提升到 `2`，并明确移除旧的私有 Member Call operation。任何未在本合同列出的
@@ -32,18 +32,18 @@ v1 catalog 兼容。
 
 | CLI command | Canonical Operation | 说明 |
 | --- | --- | --- |
-| `rovai send` | `camp.message.send` | 提交一条公共 A2A Message，并原子创建 `0..N` Deliveries |
-| `rovai task create` | `team.create_task` | 沿用 v1 |
-| `rovai task list` | `team.list_tasks` | 沿用 v1 |
-| `rovai task update` | `team.update_task` | 沿用 v1 |
-| `rovai camp list/search/read` | `camp.list` / `camp.search` / `camp.read` | 沿用 v1 |
-| `rovai history search` | `history.search` | 沿用 v1 |
-| `rovai memory search/read/write/propose-hearth` | 对应 v1 canonical operation | 沿用 v1 |
+| `loom send` | `camp.message.send` | 提交一条公共 A2A Message，并原子创建 `0..N` Deliveries |
+| `loom task create` | `team.create_task` | 沿用 v1 |
+| `loom task list` | `team.list_tasks` | 沿用 v1 |
+| `loom task update` | `team.update_task` | 沿用 v1 |
+| `loom camp list/search/read` | `camp.list` / `camp.search` / `camp.read` | 沿用 v1 |
+| `loom history search` | `history.search` | 沿用 v1 |
+| `loom memory search/read/write/propose-hearth` | 对应 v1 canonical operation | 沿用 v1 |
 
 以下名称在 v2 catalog 中不存在，不提供 alias 或 silent translation：
 
 ```text
-rovai member call
+loom member call
 team.call_member
 private A2A send
 ```
@@ -62,7 +62,7 @@ private A2A send
 
 ## 4. 发现与失败
 
-`rovai tool list` 返回 `contractVersion: 2` 与 v2 `catalogDigest`；
-`rovai tool describe camp.message.send` 返回业务 schema。Agent 收到未知 operation 或旧
+`loom tool list` 返回 `contractVersion: 2` 与 v2 `catalogDigest`；
+`loom tool describe camp.message.send` 返回业务 schema。Agent 收到未知 operation 或旧
 command 错误时必须停止该调用、阅读错误并使用当前 catalog 重新决定，不能自动换成旧私有
 路径。

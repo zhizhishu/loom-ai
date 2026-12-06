@@ -125,7 +125,7 @@ remoteAppId` 成为不可换绑身份，`credentialRef` 在首次写入后同样
 
 在尚未取得 `remoteAppId` 的 `failed_recoverable` 之后可以开始一次新的首次发布尝试；一旦任何 intent 已冻结
 `remoteAppId`，后续发布、核对、重试和恢复都只能沿用该 App。当前可写生命周期只有
-`unpublished -> published`；Rovai 不提供管理、停用、关闭、删除或换绑命令。历史数据库中的 `disabled` 仍可读取，且
+`unpublished -> published`；LOOM 不提供管理、停用、关闭、删除或换绑命令。历史数据库中的 `disabled` 仍可读取，且
 只允许使用原 completed intent 进入 `session_verified -> app_created -> ... -> completed` 恢复为 `published`，其中
 `app_created` 表示已核对原 App 身份，不表示新建。恢复要求当前 Developer Session 仍是原 `accountId`，通过普通
 console reconciliation 读取同一 App Secret、配置、版本并验证连接。远端应用生命周期由 Owner 在官方开放平台管理。
@@ -191,7 +191,7 @@ upload/configure/create-version/commit/release。published status、目标头像
 普通发布在创建 intent 和任何 console mutation 前解析 `AgentProfile.avatarRef`。内置引用读取 exact 打包
 `icon-192.png`；managed 引用必须经 Main 受管头像存储的 manifest、尺寸、长度与 SHA-256 校验后读取 icon rendition。
 非空引用未知、缺失或损坏返回 `feishu_member_bot_avatar_ref_invalid | feishu_member_bot_avatar_unavailable`，不得回退成
-其他身份。只有 `avatarRef=null` 使用打包内受控 Rovai App icon。上传后的 URL 必须写入 manifest `avatar_url` 并纳入
+其他身份。只有 `avatarRef=null` 使用打包内受控 LOOM App icon。上传后的 URL 必须写入 manifest `avatar_url` 并纳入
 发布回读验证；Renderer 与 Core 都不接收本地路径。
 
 Bot 只有 WebSocket 首次握手与 identity 回读成功、credential 已写入 safeStorage 且 Core upsert 成功后才成为
@@ -199,7 +199,7 @@ Bot 只有 WebSocket 首次握手与 identity 回读成功、credential 已写�
 的可见 failure，不停止其他 Bot。
 
 Main 必须为每个 Bot 记录脱敏的 `ws.connecting/connected/reconnecting/reconnected/error`、SDK policy reject、
-`message.normalized` 与 Rovai handler `message.accepted/rejected` 诊断。App、message、chat ID 只记录 SHA-256 digest，
+`message.normalized` 与 LOOM handler `message.accepted/rejected` 诊断。App、message、chat ID 只记录 SHA-256 digest，
 原因使用固定代码；不得记录 App Secret、Cookie、CSRF、完整外部身份或消息正文。当前 Channel SDK 没有归一化前的 raw
 event hook，因此不得把 `message.normalized` 冒充 `raw_event.received`。
 

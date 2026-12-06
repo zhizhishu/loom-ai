@@ -28,7 +28,7 @@ retry generation are eligible for the current completion. Within that eligible s
 generation returns are excluded from v2 Completion Input. A successful member terminal uses its bounded final-output
 fallback only when the current generation has no captured return.
 
-Member Dynamic Context must teach this convention: progress sends are allowed, but the last accepted `rovai send` or
+Member Dynamic Context must teach this convention: progress sends are allowed, but the last accepted `loom send` or
 public `@Lead` return must contain the complete conclusion. A normal Runtime final output is only the zero-capture
 fallback.
 

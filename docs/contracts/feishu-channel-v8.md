@@ -15,13 +15,13 @@ last_updated: 2026-08-31
 
 ## 1. 项目选择卡
 
-保留“选择 Rovai 项目”标题。第一段为“选择一个项目，或直接开始快速对话。”；第二段为
+保留“选择 LOOM 项目”标题。第一段为“选择一个项目，或直接开始快速对话。”；第二段为
 “选择项目后，这个话题之后都会使用该项目；快速对话不绑定项目。”。普通群将“话题”替换为“群聊”。
 有项目时一整行原生 `select_static`，下方一行两个原生按钮：“开始快速对话”“刷新项目”。
-空目录不发送无选项下拉框，保留快速对话与刷新，并说明可先在 Rovai 创建或打开项目。
+空目录不发送无选项下拉框，保留快速对话与刷新，并说明可先在 LOOM 创建或打开项目。
 项目选项仍仅包含 opaque ID 与 bounded display name，不展示或发送本机路径。
 
-Quick Chat 按钮的 `rovaiAction=start_quick_chat` 映射到既有
+Quick Chat 按钮的 `loomAction=start_quick_chat` 映射到既有
 `channels.feishu.pendingBinding.resolve` 的 `action=quick_chat, projectId=null`。
 携带项目 ID 的 Quick Chat 请求拒绝；不使用伪造 Project Catalog ID、不解析回调中的路径。
 正常项目、取消和刷新动作保持。飞书 `cardRevision=4`；既有 pending 旧卡通过当前 revision

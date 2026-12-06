@@ -25,17 +25,17 @@ idempotency 不变。该不兼容输出 shape 使 Agent Output wire 从 3 轮换
 CLI 新增一个只读 family index：
 
 ```text
-rovai task
+loom task
 
   create  Create a durable task.
   get     Read task details and version.
   list    List task summaries.
   update  Update an existing task.
 
-Use rovai task <command> --help for arguments.
+Use loom task <command> --help for arguments.
 ```
 
-`rovai task --help` 输出上述文本并以 0 退出；其他 command family 不增加别名或新的 help 模式。
+`loom task --help` 输出上述文本并以 0 退出；其他 command family 不增加别名或新的 help 模式。
 Session Charter revision 12 删除“command family 没有 help entry”的绝对提示，同时保留根 help、精确
 operation help 与本 Native Session 内复用规则。Bootstrap、Formatter、ContextManifest、operation 数、
 endpoint、IPC、Envelope 与 receipt version 均不改变。

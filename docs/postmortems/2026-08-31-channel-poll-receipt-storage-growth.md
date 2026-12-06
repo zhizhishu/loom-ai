@@ -22,7 +22,7 @@ last_updated: 2026-08-31
 ## 摘要
 
 2026-08-31 上午，用户报告两件事：本地数据库为何达到约 670 MB，以及为何版本升级需要长时间复制数据库。
-只读诊断确认：日常库 `rovai.sqlite` 为 670,191,616 字节，其中 `event_log` 占 313.9 MiB、
+只读诊断确认：日常库 `loom.sqlite` 为 670,191,616 字节，其中 `event_log` 占 313.9 MiB、
 `agent_run_execution_evidence` 占 281.8 MiB，而全部 Camp 消息正文仅约 2.4 MiB。数据库并非损坏，
 `freelist_count` 为 0；体量主要来自持续写入的永久记录。
 
@@ -39,10 +39,10 @@ roster 刷新请求。按当日写入速率（2026-08-30 单日 220,982 条）�
 
 升级慢是另一层问题：旧升级路径对任何需要 schema 迁移的版本执行"创建 staging 副本 → SQLite Backup API
 整库复制 → 在副本上迁移 → 校验 → 再复制一份原库到备份目录 → 原子切换"。复制循环每搬运约 1 MiB
-（256 页）固定 `sleep 25ms`，仅人为等待即约 16 秒；迁移备份目录 `.rovai-authority-migration-backups`
+（256 页）固定 `sleep 25ms`，仅人为等待即约 16 秒；迁移备份目录 `.loom-authority-migration-backups`
 另占约 1.2 GB。升级耗时与磁盘占用随历史库体积增长，与本次 schema 变更量无关。
 
-修复在同日完成于 `rovai/channel-integration` 分支（提交 `cbae7eff`，后经 `201b93d2` 合并最新 main 并
+修复在同日完成于 `loom/channel-integration` 分支（提交 `cbae7eff`，后经 `201b93d2` 合并最新 main 并
 安装到 `/Applications`）：飞书/钉钉共用新的强类型维护接口 `ChannelHostTickRequest`，tick 不再生成
 commandId 或永久回执，投递领取与队列推进保留在同一个 IMMEDIATE 写事务中；Migration 129
 （Data Contract `v1.40 / projection schema 81`）先验证等价唯一索引存在，再原子删除重复索引；
@@ -63,7 +63,7 @@ commandId 或永久回执，投递领取与队列推进保留在同一个 IMMEDI
 | 单日峰值 | 2026-08-30：tick 220,982 行 + roster reconcile 6,503 行 |
 | 诊断时证据表 | 379,753 行 / 529 个 Run；两份等价 `(agent_run_id, sequence)` 索引各 19.5 MiB |
 | 数据完整性 | `quick_check` 通过、freelist 为 0；不存在损坏或未回收删除 |
-| 迁移备份目录 | `.rovai-authority-migration-backups` 约 1.2 GB，无自动保留策略 |
+| 迁移备份目录 | `.loom-authority-migration-backups` 约 1.2 GB，无自动保留策略 |
 | 修复提交 | `cbae7eff`（`perf(storage): migrate authority in place and bound channel maintenance writes`） |
 | 事故持续时间 | 写入自 2026-08-28 12:39 UTC 渠道接入后持续；11:14 诊断、14:04 修复推送远端 |
 
@@ -92,7 +92,7 @@ commandId 或永久回执，投递领取与队列推进保留在同一个 IMMEDI
 "取消轮询本身的永久回执，保留其事务"：维护、FIFO admission 与投递领取仍在同一 IMMEDIATE 事务内，
 失败整笔回滚。12:07 完成两项优化；12:08 用户追加粘贴完整需求文档，要求普通升级改为原位逐版本事务
 迁移；12:59 完成。13:24 合并最新 main（`48a9140f`）并打包安装到 Applications；13:33 记录分支改名；
-14:04 推送远端 `rovai/channel-integration`（时区均为 Asia/Shanghai）。
+14:04 推送远端 `loom/channel-integration`（时区均为 Asia/Shanghai）。
 
 ## 时间线
 
@@ -235,7 +235,7 @@ DomainCommand 网关，网关的默认契约是"每命令一条永久回执"。�
 | CPP-06 | 为 event_log 增长率 vs 业务事件率的常规诊断（不含内容） | Core Observability | P1 | 已计划 | 建议纳入 Diagnostics 规划 |
 | CPP-07 | 迁移备份目录保留策略（至少一份 + 数量/期限上限） | Core Data | P1 | 已计划 | 依赖旧 manifest 生命周期收口 |
 | CPP-08 | 历史 tick 回执与 delta 行的清理/VACUUM 治理决策 | Core Data | P2 | 未开始 | 需独立数据治理批准；本复盘不授权删除 |
-| CPP-09 | 修复仅存在于 `rovai/channel-integration` 分支，尚未合入 main | Release | P1 | 跟踪中 | `cbae7eff`..`0f124a4a`；合入 main 与 PR 待定 |
+| CPP-09 | 修复仅存在于 `loom/channel-integration` 分支，尚未合入 main | Release | P1 | 跟踪中 | `cbae7eff`..`0f124a4a`；合入 main 与 PR 待定 |
 
 ## 复发判据
 
@@ -258,7 +258,7 @@ DomainCommand 网关，网关的默认契约是"每命令一条永久回执"。�
 
 ## 参考资料
 
-- 修复提交 `cbae7eff`（perf(storage): migrate authority in place and bound channel maintenance writes，`rovai/channel-integration` 分支）
+- 修复提交 `cbae7eff`（perf(storage): migrate authority in place and bound channel maintenance writes，`loom/channel-integration` 分支）
 - [Channel Host Maintenance v1](../contracts/channel-host-maintenance-v1.md)
 - [Channel/Main Schema Join v2](../contracts/channel-main-schema-join-v2.md)
 - [Desktop Runtime Availability v2](../contracts/desktop-runtime-availability-v2.md)

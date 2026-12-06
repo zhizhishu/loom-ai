@@ -11,7 +11,7 @@ last_updated: 2026-09-19
 Gather 已从当前 Built-in catalog、CLI、Core 调度、Run Facts、Context 与官方 Skill 中删除。本文件只为冻结历史
 `GatherRecord/GatherItem`、旧 Message Delivery、ContextManifest 与 evidence 提供定位，不定义任何可调用能力。
 
-当前多人协作使用普通多目标 `rovai send`。每个目标获得普通 waiting Delivery，回复作为普通公共消息进入发起者的
+当前多人协作使用普通多目标 `loom send`。每个目标获得普通 waiting Delivery，回复作为普通公共消息进入发起者的
 FIFO，能够合批时合批。Core 不捕获 return、不维护 Barrier、不生成 completion，也不保证收齐后只唤醒一次。
 
 Migration 163 终态化残留的非终态 Gather 和旧 completion 调度状态，但不会伪造 completion。已经公开、未冻结且仍安全

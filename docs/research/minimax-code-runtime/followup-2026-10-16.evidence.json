@@ -23,7 +23,7 @@
     "contextLimit": 65536,
     "maxOutputTokens": 4096,
     "expectedThresholdTokens": 49152,
-    "threadId": "rvcamp_01m52m90h1eqh8gxyfk97wjqss",
+    "threadId": "loomcamp_01m52m90h1eqh8gxyfk97wjqss",
     "nativeSessionId": "mvs_d45aab1abd4b4bd48e5ad26bcb5340c6",
     "historyGenerations": 2,
     "compactions": [
@@ -116,7 +116,7 @@
   },
   "providerRefresh": {
     "status": "passed",
-    "providerIdentity": "custom_provider:rovai-auto (unchanged)",
+    "providerIdentity": "custom_provider:loom-auto (unchanged)",
     "credentialMethod": "synthetic native-facing keys A/B; relays use unchanged authorized upstream credential",
     "changed": [
       "baseURL",
@@ -177,7 +177,7 @@
     ]
   },
   "askUser": {
-    "recommendation": "disable-by-default-for-Rovai-managed-use",
+    "recommendation": "disable-by-default-for-LOOM-managed-use",
     "productDefaultChanged": false,
     "officialSwitch": "askUser.enabled=false",
     "warmSwitch": {

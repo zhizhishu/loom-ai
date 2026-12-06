@@ -35,7 +35,7 @@ whitespace rule. An attachment-only accepted message stores body `""` and no pla
 The canonical direct CLI therefore permits:
 
 ```text
-rovai send --file "$ROVAI_RUN_TMP/report.pdf"
+loom send --file "$LOOM_RUN_TMP/report.pdf"
 ```
 
 Repeatable `--file`, path admission, immutable Authority freeze and all limits remain v11. Empty body has no inline Agent

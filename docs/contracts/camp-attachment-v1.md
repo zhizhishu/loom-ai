@@ -55,12 +55,12 @@ CampSnapshot Read Model 从 schema 28 升为 schema 29，只增加 `kind / fileC
    scalar sequence 的树在两个平台产生相同的 tree bytes。普通目录、空目录、普通文件与 dotfile 原样复制；symlink、
    Windows reparse point、socket、FIFO、device、Win32 保留名/尾随空格或点和其他特殊节点整项拒绝。
 4. 树摘要为 `sha256:` 加 canonical tree bytes 的 SHA-256。canonical bytes 以
-   `rovai-directory-snapshot-v1\0` 开头，随后按 preorder 写入目录记录和按名称排序的子项；
+   `loom-directory-snapshot-v1\0` 开头，随后按 preorder 写入目录记录和按名称排序的子项；
    文件记录包含相对路径、字节数和文件内容 SHA-256，目录记录包含相对路径。
 5. 受管位置固定为
    `<userData>/camp-attachments/<camp-id>/<attachment-id>/<safe-name>`。文件权限为 owner read-only，
    目录权限为 owner read/execute；Attachment parent 与 Camp root 继续不可枚举。
-6. Attachment parent 的 Core-private `.rovai-attachment.json` 保存 schema version、kind、fileCount、
+6. Attachment parent 的 Core-private `.loom-attachment.json` 保存 schema version、kind、fileCount、
    byteSize 与 contentDigest。它不是消息附件内容、Renderer 字段或 Runtime Context 入口。
 
 ## Limits and atomicity
@@ -87,7 +87,7 @@ CampSnapshot Read Model 从 schema 28 升为 schema 29，只增加 `kind / fileC
   直接作为该 attachment 的 content digest。
 - exact `camp.read` 的 attachment metadata 增加 `kind / fileCount`，不返回 storage path。
 - Renderer 图片 preview 只接受既有安全 raster 文件；目录永不进入 preview 读取。
-- 删除 Prepared Attachment、过期 Draft 或 Camp 时，Core 只递归清理 Rovai-owned attachment parent，
+- 删除 Prepared Attachment、过期 Draft 或 Camp 时，Core 只递归清理 LOOM-owned attachment parent，
   不修改原始文件或目录。
 
 ## Failure categories

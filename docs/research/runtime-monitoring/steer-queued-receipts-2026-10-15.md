@@ -8,7 +8,7 @@ last_updated: 2026-10-15
 # Steer 入队回执与阻塞工具实测
 
 本轮由 User seq90–96 触发。以 main `6dcb86f48` 加本次局部修复为代码基线，macOS arm64；
-只测试 Rovai 已接入的通道，使用生产 Core、共同 Builder／Formatter、真实 LLM 和每个场景独立的
+只测试 LOOM 已接入的通道，使用生产 Core、共同 Builder／Formatter、真实 LLM 和每个场景独立的
 data／Skill Library／MCP／native 配置副本。日常数据库和原生会话只读，不取消或重发 User 的真实任务。
 版本缓存／展示由独立会话处理。seq96 复核该分支后，确认它未处理 Pi、Qwen 的启动摘要回归；
 本次另行修复这个 Core 错误，不把两个原因合并解释。
@@ -17,7 +17,7 @@ data／Skill Library／MCP／native 配置副本。日常数据库和原生会�
 
 - ZCode 首次失败：原生 `ProviderBusinessError` 明确报告服务器过载。该 Run 的插话已有消费证据；
   不是插话门禁导致失败。产品只把确认的过载原因映射成固定安全文案，不暴露任意 Provider 错误或重试。
-- ZCode 后续等待：`停止等待` 已在原生 `session_input` 入队，但 Rovai 还等 `steerDrained`。
+- ZCode 后续等待：`停止等待` 已在原生 `session_input` 入队，但 LOOM 还等 `steerDrained`。
   当时工具是 `sleep 60`，实际从 14:59:33.266Z 运行到 15:00:33.411Z；接收与消费被混作一个门槛。
 - TRAE：`_session/steering` 在 14:51:42.823Z 已返回 injected，同一个 Run 随后完成一分钟工具和回复。
   这证明接收发生在本次执行中，也证明该样本没有即时中断等待；不能把“插话”解释成“停止工具”。
@@ -61,7 +61,7 @@ Kiro 尝试记录完整保留：第一次修复后模型自行 touch release，�
 明确 fixture 约束后的第二次及透明协议记录复测，均复现第二条回执未知但 B 结果已完成，不被成功样本覆盖。
 协议记录证明第二条通知正文长度为两条输入之和加分隔符，且两条 RPC 各有 queued=true。
 
-私有证据目录使用 `/tmp/rovai-steer-92-*`、`/tmp/rovai-steer-95-*`，不作为公开附件；
+私有证据目录使用 `/tmp/loom-steer-92-*`、`/tmp/loom-steer-95-*`，不作为公开附件；
 只导出版本、模型、输入状态、文件结果和必要的脱敏错误。本轮原始失败与后续通过分开记录。
 ZCode 修复批次 Core SHA-256 为 `3f55ae803b918fcf9b1cee003f91843da85d10768baf6434ae8e40399918729e`；
 Pi 及初次 Kiro 调整批次为 `68450834c72ecb66a718266ec0909663f5641f59281154ba44581ed14cb84ee4`。
@@ -76,7 +76,7 @@ Kiro 最终三次连续输入与停止复测使用 `0a150aeb` 的代码，Core S
 
 ## 独立版本会话复核
 
-`rvcamp_01m501c22ve4htyd2ngke2ceyx` 的 `49b2dd5ef` 分支保留同路径、同程序指纹的已知版本，
+`loomcamp_01m501c22ve4htyd2ngke2ceyx` 的 `49b2dd5ef` 分支保留同路径、同程序指纹的已知版本，
 并让设置与队员页使用一致的 Core 投影。其作用是避免轻量扫描的空版本盖掉已知版本；涉及缓存和展示，
 并非新增一套启动全量健康检查。程序被替换后不能继续借用旧版本。
 该分支没有修改 `prepare_runtime_identity`，不能据此宣布本轮摘要错误已经解决。

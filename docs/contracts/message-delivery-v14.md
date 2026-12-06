@@ -27,7 +27,7 @@ Manifest、公开 RPC、模型上下文和数据库结构。Agent 消息仍使�
 确认已接受；目录更新、历史 replay、普通 user echo 和无关 metadata 不构成证据。
 
 CodeBuddy/Grok 没有与 Codex 等价的原生 expectedTurnId，不能声称消除了原生结束竞态。
-Rovai 在活跃 owner 内发送；相关响应晚于目标结束时保留未知；发生过这类注入的 Host 在原执行结束后
+LOOM 在活跃 owner 内发送；相关响应晚于目标结束时保留未知；发生过这类注入的 Host 在原执行结束后
 回收，不进入 warm pool。Pi 使用过 steer 的 Host 也回收，避免原生空闲队列进入后继执行。
 逻辑 Native Session 的精确恢复沿用现有适配器，不改变 Conversation 身份。
 

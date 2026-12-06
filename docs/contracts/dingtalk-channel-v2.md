@@ -34,7 +34,7 @@ Client Secret 只保留在 Main 进程内存及到 token endpoint 的 HTTPS cred
 日志和命令行参数均不得出现 Token 或 Secret。
 
 安装包不得包含或启动 DWS；不得保留 DWS version/SHA pin、重签排除、物化目录、subprocess 生命周期或 stdout/stderr 协议。
-macOS 包体检查必须拒绝 `dws`、`dws.gz` 与 `dws.exe`，Windows `extraResources` 同样只能包含 Rovai 自有 sidecar。
+macOS 包体检查必须拒绝 `dws`、`dws.gz` 与 `dws.exe`，Windows `extraResources` 同样只能包含 LOOM 自有 sidecar。
 
 允许的 Gateway operation 闭集为：
 
@@ -76,7 +76,7 @@ refresh token 到期、身份改变或加密存储不可用时 fail closed。
 新 Profile。断开只删除 exact `corpId + userId` 的本地 OAuth profile 并 CAS 更新 Core account；不删除 Bot credential 或
 远端 App。
 
-没有显式 `ROVAI_DINGTALK_OAUTH_CLIENT_ID` 与 `ROVAI_DINGTALK_OAUTH_CLIENT_SECRET` 时，登录固定失败
+没有显式 `LOOM_DINGTALK_OAUTH_CLIENT_ID` 与 `LOOM_DINGTALK_OAUTH_CLIENT_SECRET` 时，登录固定失败
 `dingtalk_oauth_client_unconfigured`。生产不得把该开发环境注入方式误称为完成的 Client 分发方案。
 
 ## 3. Publication Intent 与应用唯一性
@@ -239,7 +239,7 @@ stdin/stdout/stderr、tool JSON、reasoning、patch body 和消息私密正文�
 | 任一 `topic/thread` identity | `dingtalk_topic_not_supported`；不得按普通群继续 |
 | 普通群 canonical mention | 仅 `isInAtList=true` 且 bounded canonical `atUsers` 恰好包含一个直接目标时进入收集；缺失、歧义或多个条目 fail closed |
 | 同消息多个直接 Bot observation | 3 秒观察窗内出现多个 receiving App 时整条 fail closed；不得启动先到的部分 target |
-| 缺 Rovai OAuth Client | `dingtalk_oauth_client_unconfigured` |
+| 缺 LOOM OAuth Client | `dingtalk_oauth_client_unconfigured` |
 | OAuth 不可达/过期/拒绝 | `dingtalk_oauth_unavailable` / `dingtalk_oauth_expired` / `dingtalk_oauth_access_denied` |
 | Developer API 不可达/超时/拒绝 | `dingtalk_open_platform_unavailable` / `dingtalk_open_platform_timeout` / `dingtalk_open_platform_operation_failed` |
 | create outcome 无 App ID | `dingtalk_app_create_unknown_remote_state` 或 response invalid；锁住重建 |

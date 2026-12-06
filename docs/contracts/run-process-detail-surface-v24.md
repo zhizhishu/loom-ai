@@ -33,7 +33,7 @@ Core v2 只保留 Runtime 明确报告的 `title` 作为 `presentationHint`，�
 `commandActions` 中文标题或文件 basename 标题。Renderer 按下列顺序生成当前展示：
 
 - Shell：优先公开 command 的完整安全预览；其次非通用 Runtime title、非通用 toolName；最后“终端操作”。
-  字面命令 `rovai ...` 仍是 Shell Activity，不能因为命令文本换成 Rovai 图标；
+  字面命令 `loom ...` 仍是 Shell Activity，不能因为命令文本换成 LOOM 图标；
 - File：可靠 `runtimeFileOperation.status=available` 的 path，或单文件 available Canonical Diff 的 path，显示
   `修改 <basename>`；否则依次使用 toolName、Runtime title、“文件操作”；
 - `tool.web.search`：固定显示“Web 搜索”；其他 Tool 依次使用 canonical toolName、Runtime title、“工具调用”；
@@ -44,12 +44,12 @@ Core v2 只保留 Runtime 明确报告的 `title` 作为 `presentationHint`，�
 ## 3. 七类类型图标
 
 Tool 行继续使用统一 16px、`currentColor`、单色 SVG 和既有四轨布局，只保留
-`terminal | file | web | tool | rovai | runtime | unknown` 七类类型图标。状态仍由行尾 7px 状态点独立表达。
+`terminal | file | web | tool | loom | runtime | unknown` 七类类型图标。状态仍由行尾 7px 状态点独立表达。
 
-`rovai` 图标是四向星与弧形地平线，使用 `--rail-logo` 色；它只在 Canonical Activity 同时满足
+`loom` 图标是四向星与弧形地平线，使用 `--rail-logo` 色；它只在 Canonical Activity 同时满足
 `activityDomain=tool`、`sourceAuthority=core`、`credibility=core_verified` 且存在经 Catalog 验证的
 `toolName` 时出现。`tool.web.search` 优先使用 Web 图标。任何 display title、Tool 文案或 Shell command
-都不能证明 Rovai identity。
+都不能证明 LOOM identity。
 
 ## 4. 公开搜索词
 
@@ -83,7 +83,7 @@ projection 时不显示空占位。Web 搜索仍是普通 Tool item，必须计�
 - Claude `Grep` 使用 File 图标，Claude `WebSearch` 使用 Web 图标；搜索词 started→terminal 保持精确一致；
 - 单项 query 在详情第一行直接显示且没有“搜索词”标签；多项 query 按顺序用中文逗号连接，`query` 保持首项；
 - Web 搜索与相邻 Tool 一起计入“已执行 N 项操作”，展开后仍使用 Web 图标；
-- Core Catalog 验证的 `camp.read` 使用 Rovai 图标，字面 Shell `rovai camp read ...` 使用 Terminal 图标；
+- Core Catalog 验证的 `camp.read` 使用 LOOM 图标，字面 Shell `loom camp read ...` 使用 Terminal 图标；
 - 可靠 file-operation path 显示 `修改 <basename>`，没有可靠 path 时不从 output 或标题猜路径；
 - `activity-v1` 历史仍可读取，Migration 116 前后的旧 row bytes 不被重写，新 operation 使用 v2；
 - 七类图标在 Day/Night、底部/Inspector 与 hover/focus 下保持 `currentColor` 和既有四轨尺寸；

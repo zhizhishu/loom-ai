@@ -22,7 +22,7 @@ TRAE 的低版本通道通过，产品仍待适配。** 这不是九个“已确
 “完整通过”指本轮当前 Core／Adapter 的三个独立同轮场景，加停止、续接和结束边界场景通过；
 不代表穷尽竞态、附件类型或所有历史版本。模型与环境条件见后文。
 
-| 智能体 | 本轮低版本结果 | 当前 Rovai 接线 | 版本边界与限制 |
+| 智能体 | 本轮低版本结果 | 当前 LOOM 接线 | 版本边界与限制 |
 | --- | --- | --- | --- |
 | **Pi** | **0.99.0 完整通过** | 原生 RPC `steer`，3/3 | 0.87.0 无 `disposition`；0.99.0 的必要字段与实测吻合 |
 | **Qwen Code** | **0.18.4 完整通过，有配置条件** | ACP 结构化 `items/content`，3/3 | 0.18.3 只读旧 `messages` 字符串；0.18.4 需旧版支持的鉴权配置 |
@@ -104,7 +104,7 @@ Copilot、Antigravity 不属于此次降低已支持版本的范围；本轮没�
 | 0.100.0 | `app-server --listen stdio://`，同样 3/3 及边界通过 | 生产准入拒绝：缺 `workspace.additional_roots` 对应的 `runtimeWorkspaceRoots` schema；没有绕过准入 |
 
 [0.99.0 官方发布记录](https://github.com/openai/codex/releases/tag/rust-v0.99.0)证明专用方法的发布点，
-但不能证明整个当前 Rovai 接线从该版本就兼容。当前完整通过版本仍沿用 0.162.1；更低完整边界未锁定。
+但不能证明整个当前 LOOM 接线从该版本就兼容。当前完整通过版本仍沿用 0.162.1；更低完整边界未锁定。
 
 ### Grok Build 1.0.14／1.0.13
 
@@ -202,7 +202,7 @@ Node 22.0.0；入口只选择 Node，不删减当前参数。Node 26 启动旧 J
 接受回执为 `outcome:injected`，在原 `session/prompt` 结束前返回。另分别通过连续两条更正最终采用 B、
 两种停止时点及普通续接无旧副作用、工具释放边界插话；无活跃轮返回 `-32600`，错误 Session 返回 `-32002`。
 
-这两个版本均为**通道通过**；当前 Rovai 没有完成 TRAE Steer 产品投递适配，故完整链路明确为“未适配／未验证”。
+这两个版本均为**通道通过**；当前 LOOM 没有完成 TRAE Steer 产品投递适配，故完整链路明确为“未适配／未验证”。
 协议只含 Session 目标，没有 Codex 式 `expectedTurnId`，产品适配仍需遵守现有活跃执行绑定。
 本轮最早通道正例是 **0.207.1**，0.120.52 至 0.207.1 的完整历史边界仍未知。
 来源：[0.207.1 manifest](https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae-cli/v2/releases/0.207.1/manifest.json)、

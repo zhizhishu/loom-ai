@@ -54,7 +54,7 @@ package version changes; the publisher checks its date against the official GitH
 invalid or missing bundled date remains an explicit unknown, never a build or update-check timestamp.
 
 The GitHub provider may still use the Releases Atom feed to discover a tag. Manifest `releaseNotes` takes precedence over
-the provider's Atom-content fallback, so Rovai does not add a second GitHub REST request or a Renderer network path for
+the provider's Atom-content fallback, so LOOM does not add a second GitHub REST request or a Renderer network path for
 release notes. Provider output remains remote untrusted input after publication; Main and Renderer keep their existing
 normalization and safe-rendering boundaries.
 

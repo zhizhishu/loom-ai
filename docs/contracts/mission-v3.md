@@ -85,7 +85,7 @@ The omitted/default value is `retain`. The delete dialog shows `同时清理 Wor
 workspace record has existed, leaves it unchecked by default, and explains through the adjacent help control:
 `未勾选时，Worktree 和本地分支保留在原位置。`
 
-With `retain`, Camp/Mission deletion leaves the actual worktree and branch where they are. Rovai does not queue,
+With `retain`, Camp/Mission deletion leaves the actual worktree and branch where they are. LOOM does not queue,
 surface or later maintain that retained workspace. With `cleanup`, Core first uses the existing forced-settlement
 flow to stop related execution, then completes both cleanup steps; only a successful cleanup permits Camp,
 Mission, conversation and normal Camp-owned data deletion. Cleanup failure keeps the Mission available for

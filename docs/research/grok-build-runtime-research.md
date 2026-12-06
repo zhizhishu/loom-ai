@@ -10,7 +10,7 @@ last_updated: 2026-08-25
 
 # Grok Build Runtime 接入研究
 
-> 本文按 [`runtime-integration-checklist.md`](https://github.com/murray17/rovai-ai/blob/main/docs/development/runtime-integration-checklist.md) 整理。
+> 本文按 [`runtime-integration-checklist.md`](https://github.com/zhizhishu/loom-ai/blob/main/docs/development/runtime-integration-checklist.md) 整理。
 > xAI 官方文档是主要来源；Multica/Botmux 代码只作为非合同参考，不替代当前 Grok 二进制的真实 Probe。
 
 ## 2026-08-25 `1.0.0` continuation 基线
@@ -33,7 +33,7 @@ Grok `1.0.x` 明确拒绝 Resume 的非空 `additionalDirectories`。因此 `ses
 rules；其他 Runtime 的 Session 参数形状不变。Resume 后 attachment 与 Built-in CLI 是否仍满足运行边界必须由
 真实 cold-continuation 产品 smoke 证明，不能由 capability advertisement 推断。
 
-System Prompt 合同没有变化：只有新 Session 的 `session/new._meta.rules` 携带完全相同的 Rovai Bootstrap；
+System Prompt 合同没有变化：只有新 Session 的 `session/new._meta.rules` 携带完全相同的 LOOM Bootstrap；
 resume 不重新注入 rules，恢复沿用原 Session 的 system prompt。Native Binding compatibility 改为
 `grok-build:resume-v1`，继续包含官方配置摘要与 native-rules revision，因此 Bootstrap generation 改变时仍会
 建立新 Session，未改变时才 resume。
@@ -104,7 +104,7 @@ Transport: stdio / JSON-RPC / ACP
 - Prompt response 后迟到 notification；
 - Compaction lifecycle。
 
-Multica 的当前实现表明这些面可能存在，但只能作为 Probe 提示，不能直接变成 Rovai 合同。
+Multica 的当前实现表明这些面可能存在，但只能作为 Probe 提示，不能直接变成 LOOM 合同。
 
 ## 1. 证据边界
 
@@ -155,7 +155,7 @@ Exact launch command:
 
 Permission launch:
 - 首版不要无条件传 --always-approve
-- 使用 Ask/Runtime permission request，映射 Rovai durable Approval
+- 使用 Ask/Runtime permission request，映射 LOOM durable Approval
 - 最高权限值只有在用户配置和真实 Probe 通过后才可加入 descriptor
 
 是否为常驻 Host: 是
@@ -194,9 +194,9 @@ Possible exact resume: NotObserved
 Fallback: new session after continuity-lost evidence
 ```
 
-不要把 headless CLI 的 `--resume`/`--session-id` 当作 ACP `session/resume` 证据。Rovai 产品路径只能使用目标 Transport 已验证的 Session API。
+不要把 headless CLI 的 `--resume`/`--session-id` 当作 ACP `session/resume` 证据。LOOM 产品路径只能使用目标 Transport 已验证的 Session API。
 
-如果 `session/load` 返回不同 Session ID，Rovai 必须 fail closed；不能像部分参考实现那样静默接受新 ID。
+如果 `session/load` 返回不同 Session ID，LOOM 必须 fail closed；不能像部分参考实现那样静默接受新 ID。
 
 ## 4. Host 与 Session 兼容性
 
@@ -212,7 +212,7 @@ Fallback: new session after continuity-lost evidence
 | Attachment root | 否 | 是 | 建议 | filesystem/network sandbox 与授权根 |
 | Per-Prompt context | 是 | 否 | 否 | 每次 Prompt fencing |
 
-Project `.grok/config.toml` 可以包含 MCP、plugins 和 permission rules。若 Rovai 使用项目 overlay，文件 digest 和 ownership 必须进入 Native Session compatibility；不得改用户 `$GROK_HOME/config.toml`。
+Project `.grok/config.toml` 可以包含 MCP、plugins 和 permission rules。若 LOOM 使用项目 overlay，文件 digest 和 ownership 必须进入 Native Session compatibility；不得改用户 `$GROK_HOME/config.toml`。
 
 ## 5. Ready 语义
 
@@ -240,7 +240,7 @@ Availability Check 可以完成 authenticate 和 `session/new` 而不发送模�
 
 ## 6. 核心能力矩阵
 
-| 能力 | Runtime evidence | Rovai implementation | 边界说明 |
+| 能力 | Runtime evidence | LOOM implementation | 边界说明 |
 | --- | --- | --- | --- |
 | Dynamic model catalog | Unverified | NotImplemented | 官方有 models 命令；ACP catalog shape 未冻结 |
 | Permission / mode catalog | DocumentationOnly | NotImplemented | Ask/Auto/Always-approve + allow/deny |
@@ -249,7 +249,7 @@ Availability Check 可以完成 authenticate 和 `session/new` 而不发送模�
 | Cancellation | DocumentationOnly | NotImplemented | ACP cancel 需终态和迟到通知验证 |
 | Reliable final boundary | Unverified | NotImplemented | Prompt response + bounded notification quiescence 候选 |
 | External MCP | DocumentationOnly | NotImplemented | stdio/HTTP 官方支持；per-Run Session 注入需 Probe |
-| Rovai managed Skill | DocumentationOnly | NotImplemented | `.grok/skills` / `.agents/skills` |
+| LOOM managed Skill | DocumentationOnly | NotImplemented | `.grok/skills` / `.agents/skills` |
 | Runtime advertised commands | Unverified | NotImplemented | Skill slash command存在；ACP update 未确认 |
 | Compaction signal | NotObserved | Disabled | 未发现官方 ACP structured lifecycle |
 | Usage / Token / Cache / Cost | Unverified | Disabled | 参考实现看到 `_meta.usage/cost`，官方未冻结 |
@@ -265,7 +265,7 @@ Availability Check 可以完成 authenticate 和 `session/new` 而不发送模�
 <repo>/.agents/skills/<name>/SKILL.md
 ```
 
-需要证明 cold/warm/new/load 时机，以及是否有 ACP available-command update。Grok 还会读取 Claude Code 兼容目录；Rovai 不应依赖这一兼容层作为 managed Skill 真源。
+需要证明 cold/warm/new/load 时机，以及是否有 ACP available-command update。Grok 还会读取 Claude Code 兼容目录；LOOM 不应依赖这一兼容层作为 managed Skill 真源。
 
 ### MCP
 
@@ -276,14 +276,14 @@ Availability Check 可以完成 authenticate 和 `session/new` 而不发送模�
 - User/Project scope；
 - namespaced tool。
 
-Rovai 要求：
+LOOM 要求：
 
 - 优先 Session-level per-Run 注入；
 - 若只能使用 `.grok/config.toml`，则建立受管项目 overlay；
 - A/B MCP 集合不复用不兼容 Session；
 - 不写用户 `$GROK_HOME`；
 - MCP OAuth/header 不进入公开事件；
-- Built-in `rovai` stdio Server 通过真实调用验证。
+- Built-in `loom` stdio Server 通过真实调用验证。
 
 ### Permission
 
@@ -300,7 +300,7 @@ Rovai 要求：
 固定 marker：
 
 ```text
-printf 'ROVAI_GROK_COMMAND_OK\n'
+printf 'LOOM_GROK_COMMAND_OK\n'
 ```
 
 必须验证：
@@ -335,7 +335,7 @@ printf 'ROVAI_GROK_COMMAND_OK\n'
 
 ```text
 Runtime evidence: Unverified
-Rovai implementation: Disabled
+LOOM implementation: Disabled
 ```
 
 ### Compaction
@@ -345,7 +345,7 @@ Rovai implementation: Disabled
 
 ```text
 接入前 Runtime evidence: NotObserved
-接入前 Rovai detector: Disabled
+接入前 LOOM detector: Disabled
 ```
 
 后续对目标二进制源码与真实 `grok --no-leader agent stdio` 的 debug-arm Probe 找到并验证了 direct live wire：
@@ -356,7 +356,7 @@ Rovai implementation: Disabled
 
 ```text
 当前 Runtime evidence: Verified（0.2.118 / macOS arm64）
-当前 Rovai detector: Implemented / best_effort
+当前 LOOM detector: Implemented / best_effort
 当前 Usage/Cost: Unverified / Disabled
 ```
 
@@ -401,7 +401,7 @@ Process cleanup: Windows Job Object
 11. Missing-Send 三件套。
 12. Process cleanup 和 Windows x64 重复关键路径。
 
-## 11. Rovai 所需改动
+## 11. LOOM 所需改动
 
 - 新增 `AdapterKind::GrokBuild`、Migration、图标、显示名和平台 Admission。
 - 增加 Grok launch policy：`--no-auto-update agent stdio`。

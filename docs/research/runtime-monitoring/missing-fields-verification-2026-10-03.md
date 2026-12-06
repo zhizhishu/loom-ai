@@ -20,7 +20,7 @@ Qoder、Kiro 原生比例有效，即使 used/window 不齐也属于比例可用
 
 | Runtime / 版本 / 模型 | 原始证据与问题 | 修复后同 Session 新 Run / 实际 App |
 | --- | --- | --- |
-| DSH 0.1.5-rc.3 / sub2api gpt-6.1-sol | 原生 committed `data.usage.totalTokens` 已有，Rovai bootstrap 白名单遗漏；`@deepseek-ai/dsh-llm` TokenUsage 明确定义其为含缓存输入加输出，pi-ai adapter 保留原生完整 total | 新 6 个调用：Input 92,636，Output 932，Read 75,904，Write 未知；卡片 **93.6k**，气泡 92.6k / 0.9k / 75.9k / — |
+| DSH 0.1.5-rc.3 / sub2api gpt-6.1-sol | 原生 committed `data.usage.totalTokens` 已有，LOOM bootstrap 白名单遗漏；`@deepseek-ai/dsh-llm` TokenUsage 明确定义其为含缓存输入加输出，pi-ai adapter 保留原生完整 total | 新 6 个调用：Input 92,636，Output 932，Read 75,904，Write 未知；卡片 **93.6k**，气泡 92.6k / 0.9k / 75.9k / — |
 | ZCode 0.16.9 / new-provider gpt-6-sol | 原生 `session/read.runtime.contextUsage.used/size` 已有，旧桥接只提取后台任务、丢弃上下文 | 新 Run Input 73,396，Output 732，Read 54,144；Session **18,807 / 200,000，9.4%**；实际圆环与气泡已显示 |
 
 DSH 以发送前最后原生 seq 建 baseline，只对新 committed 调用求和；`totalTokens - outputTokens`
@@ -51,7 +51,7 @@ Qwen、ZCode、DSH、Qoder、CodeBuddy、TRAE 的 Cache Write 缺失仍保持未
 
 Antigravity [官方 headless 协议](https://antigravity.google/docs/cli/headless/)确认逐 step 和 Session
 终态累计的区别；后者不能充当当前 Run 总量。即使其文档有 status line Context 字段，也不证明
-当前 headless 通道已经向 Rovai 提供这些字段。
+当前 headless 通道已经向 LOOM 提供这些字段。
 
 ## 验证与交接
 
@@ -60,7 +60,7 @@ Antigravity [官方 headless 协议](https://antigravity.google/docs/cli/headles
 - DSH bootstrap 既有测试验证 totalTokens 白名单与正文不进入数值文件。
 - `monitoring::tests::` 12 项、ZCode transport owner 1 项、DSH bootstrap 2 项通过；文档测试、版本/治理与 diff-aware 门禁通过。
 - 通用 App 验收脚本新增 `availability`；只有 used、没有 window/原生比例时不能通过 Context 可用性断言。15 份实际读回与零/缺字段样本核对通过。
-- 真实包复用隔离 `RovaiMetricsAcceptance/all-runtimes-3bff06da`，独立 userData/Skill Library，日常 App 保持运行；复跑 DSH/ZCode，同一个 15 成员 Thread。
+- 真实包复用隔离 `LoomMetricsAcceptance/all-runtimes-3bff06da`，独立 userData/Skill Library，日常 App 保持运行；复跑 DSH/ZCode，同一个 15 成员 Thread。
 - Renderer 逐项检查卡片/四项气泡/Context；一致性和字段可用性分开导出。全矩阵仍未完整通过。
 - 当前验证 Core SHA-256：`59a36e1e4eeb1d8ec1d416e4dde5ade43e23c0e20274f895e499e080864694a8`。
 

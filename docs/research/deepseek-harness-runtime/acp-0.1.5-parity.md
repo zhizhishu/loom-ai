@@ -26,7 +26,7 @@ last_updated: 2026-09-17
 | Tool / Action / Output | committed tool_call、tool_call_update、稳定 callId、kind=other；官方 tools/result 含结构化 shell/file 结果 | 共享 ACP action；已知 dsh tool name 归一通用语义，observer 只补协议丢失的 shell 终态、path 与完整 before/after | DocumentationOnly / NotImplemented | generic kind 需 Adapter 显式映射；不建立专属展示 |
 | Narration / Final / Missing-Send | committed message/thought 分离；prompt stopReason 为终态 | 共享 ACP final、私有 thinking、zero-send recovery | DocumentationOnly / NotImplemented | 非原始 token stream |
 | Permission / Approval / Workspace | 原生 sandbox-policy read-only/workspace-write/danger-full-access；approval ask/never | 原名原值冻结 Host 权限；只承载 DSH 实际请求的 exact option，不合成 Core 安全策略 | DocumentationOnly / NotImplemented | 无 session mode；拒绝非空 additionalDirectories |
-| Built-in rovai CLI | 原生 Bash/PowerShell 可继承进程环境 | 共享 bundled CLI、Run lease 与 process-stable tmp | NotObserved / NotImplemented | 不能以 MCP 成功替代 CLI smoke |
+| Built-in loom CLI | 原生 Bash/PowerShell 可继承进程环境 | 共享 bundled CLI、Run lease 与 process-stable tmp | NotObserved / NotImplemented | 不能以 MCP 成功替代 CLI smoke |
 | Usage / Cache / Cost | ACP usage_update 只输出 used/size 的当前占用 | 映射 context gauge；token/cache/cost 不从占用估算 | DocumentationOnly / NotImplemented | 原生日志有用量不代表 ACP 已公开可归属账单 |
 | Retry / Queue / Cancel / Cleanup | prompt/cancel/close 等待 Agent、updates、descendants、persistence | 共享 accepted-input fencing、取消与受管进程回收 | DocumentationOnly / NotImplemented | 原生重试保持唯一 owner |
 | Ready / Version / Platform | CLI 版本与 ACP agentInfo 版本不同；握手不证明认证/行为 | 固定最低支持版及 DSH 专属证据；逐平台准入 | DocumentationOnly / NotImplemented | 不继承其他 ACP 的平台资格 |
@@ -79,7 +79,7 @@ cgroup 内，并以 2 GiB 整机可用内存、swap 和 OOM 为停止条件；�
 | Tool / Action / Command Output | Verified / Implemented | stdout/stderr/mixed/empty/nonzero/large；read/add/edit/empty；稳定 callId、canonical path、非零失败、4 KiB 公开截断；真实 MiniMax add 为 +1/-0、edit 为 update +1/-1、空文件 edit 为 +1/-0 | observer 只补 shell metadata 与官方完整文件状态；write 显式 `before:null` 变为标准 ACP add Diff，缺字段/类型错误/超限保持路径级回退；edit 必须是 string/string；未知工具保持 other |
 | Narration / Final / Missing-Send | Verified / Implemented | ACP committed public/thought 分流、end_turn 唯一终态；真实 zero-send 发布、accepted-send suppression、tool→final 三组通过 | 不把进程退出或日志末尾当 final；通用 ACP recovery 保留原生 public text |
 | Permission / Approval / Workspace | Verified / Implemented | 六组合原名原值冻结 patch；真实 write/Bash 的 workspace-write/read-only 边界由 DSH 决定；Shell 取消后 32 秒无迟到文件；MCP 不产生 Core 合成审批 | `sandbox_mode`/`approval_policy` 从队员页到 Host 保持一致；Runtime 未请求审批时 Core 不阻断或二次询问；不支持 additionalDirectories |
-| Built-in rovai CLI | Verified / Implemented | 当前 contract-v25 全 22 操作、70 条证据；原生 Bash、三种输入源、精确寻址、Gather、历史/附件、新旧 Run lease fencing、原 Session 续轮 | 共用 bundled CLI 与 private IPC，未走 built-in MCP |
+| Built-in loom CLI | Verified / Implemented | 当前 contract-v25 全 22 操作、70 条证据；原生 Bash、三种输入源、精确寻址、Gather、历史/附件、新旧 Run lease fencing、原 Session 续轮 | 共用 bundled CLI 与 private IPC，未走 built-in MCP |
 | Usage / Cache / Cost | Verified / Implemented | 8 个真实 Run 的逐调用入库；新增真实 Core warm/自动压缩/cold 三轮对账与独立原生 observer 的五类 Token 桶完全一致，无重放计数；context gauge 分开 | cache write/cost 未报告，保持 NULL；MiniMax 未报告 reasoning 也保持 NULL；空闲 manual summary 不归入后续 Run |
 | Retry / Queue / Cancel / Cleanup | Verified / Implemented | 共享 accepted-input/queue/lease；余额/缺 Key 不盲重试；真实 pending-approval 取消及运行中 Shell 严格 cancelled；32 秒无晚到文件；Core crash、正常停止清理进程树 | Native compact fail/cancel 保持 generation；idle 回收的专属结果见 Host 轴 |
 | Ready / Version / Platform | Verified / Implemented | CLI >=0.1.5-rc.2 门槛、原生 executable fingerprint、initialize/new/resume 与 catalog 检查；schema 107/closed catalogs/选择器接通 | 四个 shipped platform keys 分别绑定自己的 DSH digest；Machine Ready 继续独立 fail closed |
@@ -112,7 +112,7 @@ cgroup 内，并以 2 GiB 整机可用内存、swap 和 OOM 为停止条件；�
    不收集摘要正文，空闲手动压缩的 null turn 不归入后续 Run，未知字段保持 NULL。
    工具名在 ingress 仅归一为共享语义：bash/pwsh→execute，read/read_image→read，write→write，edit→edit，
    glob/grep→file_search，web_search→web_search，web_fetch→fetch，skill→tool；未知名称不猜测。
-5. **MCP 与权限**：MCP 采用 RovaiWins whole-definition（与 Grok NativeWinsSkip 不同）；scope-local
+5. **MCP 与权限**：MCP 采用 LoomWins whole-definition（与 Grok NativeWinsSkip 不同）；scope-local
    server 覆盖同名原生全部 Tool，包括 native-only Tool。交互式 preset 不参与受管 Host；`never` 与 `ask` 原样交给
    DSH。只有 DSH 发出原生 `session/request_permission` 时才显示通用审批并原样返回选项。0.1.5-rc.2 的普通 MCP
    ToolDefinition 没有触发该请求，因此 read-only/ask/never 下的 MCP 结果均由 DSH 原生层决定，Core 不根据名称猜安全性。
@@ -124,30 +124,30 @@ cgroup 内，并以 2 GiB 整机可用内存、swap 和 OOM 为停止条件；�
 ### 复跑入口与隔离
 
 先构建 Core；所有脚本使用独立 Core data/Skill/MCP 根。凭据仅通过调用方私有环境或隔离 DSH_HOME 提供。
-`ROVAI_DEEPSEEK_HARNESS_BIN` 指向固定 `0.1.5-rc.2` 可执行文件；正式产品仍继承用户原生 Home。
+`LOOM_DEEPSEEK_HARNESS_BIN` 指向固定 `0.1.5-rc.2` 可执行文件；正式产品仍继承用户原生 Home。
 
 ```bash
 # macOS Desktop sidecar
 pnpm core:build:debug
 
 # Linux Server / target host
-cargo build --locked --package rovai-core --bins
+cargo build --locked --package loom-core --bins
 
-ROVAI_ACP_SMOKE_ADAPTER=deepseek-harness ROVAI_ACP_FILE_OPERATION_MATRIX=1 node scripts/smoke-acp-runtime.mjs
-ROVAI_ACP_SMOKE_ADAPTER=deepseek-harness ROVAI_ACP_FULL_COMMAND_MATRIX=1 ROVAI_ACP_COMMAND_OUTPUT_ONLY=1 node scripts/smoke-acp-runtime.mjs
-ROVAI_BUILTIN_CLI_ADAPTERS=deepseek-harness node scripts/smoke-builtin-cli.mjs
-ROVAI_SKILL_SMOKE_ADAPTERS=deepseek-harness node scripts/smoke-skills.mjs
-ROVAI_MCP_PROJECTION_SMOKE_ADAPTERS=deepseek-harness node scripts/smoke-mcp-projection.mjs
-ROVAI_COLD_RESUME_ADAPTER=deepseek-harness node scripts/smoke-trae-cold-resume.mjs
-ROVAI_MISSING_SEND_RECOVERY_ADAPTERS=deepseek-harness node scripts/smoke-missing-send-recovery.mjs
+LOOM_ACP_SMOKE_ADAPTER=deepseek-harness LOOM_ACP_FILE_OPERATION_MATRIX=1 node scripts/smoke-acp-runtime.mjs
+LOOM_ACP_SMOKE_ADAPTER=deepseek-harness LOOM_ACP_FULL_COMMAND_MATRIX=1 LOOM_ACP_COMMAND_OUTPUT_ONLY=1 node scripts/smoke-acp-runtime.mjs
+LOOM_BUILTIN_CLI_ADAPTERS=deepseek-harness node scripts/smoke-builtin-cli.mjs
+LOOM_SKILL_SMOKE_ADAPTERS=deepseek-harness node scripts/smoke-skills.mjs
+LOOM_MCP_PROJECTION_SMOKE_ADAPTERS=deepseek-harness node scripts/smoke-mcp-projection.mjs
+LOOM_COLD_RESUME_ADAPTER=deepseek-harness node scripts/smoke-trae-cold-resume.mjs
+LOOM_MISSING_SEND_RECOVERY_ADAPTERS=deepseek-harness node scripts/smoke-missing-send-recovery.mjs
 node scripts/probe-dsh-runtime.mjs
 node scripts/smoke-dsh-safety.mjs
 node scripts/smoke-dsh-usage.mjs
-ROVAI_DSH_FLEET_IDLE_CHECK=1 node scripts/smoke-dsh-fleet.mjs
+LOOM_DSH_FLEET_IDLE_CHECK=1 node scripts/smoke-dsh-fleet.mjs
 ```
 
 `probe-dsh-runtime.mjs` 在隔离 Home 内通过官方扩展点降低测试阈值并控制失败/取消；真实 summarizer 与生成仍会
-消耗模型余额。生产 Host 不加载这些控制。`ROVAI_DSH_SCRIPTED_MCP=1` 仅用于 MCP smoke：替代模型请求，
+消耗模型余额。生产 Host 不加载这些控制。`LOOM_DSH_SCRIPTED_MCP=1` 仅用于 MCP smoke：替代模型请求，
 执行实际 Native Tool/Core 权限状态机，不调用 Provider；报告显式写入 modelSource，不能作为真实模型结论。
 Fleet smoke 使用生产 30 分钟 TTL，不降低正式超时；同时验证并发、切回、Core crash 与 planned shutdown。
 Safety smoke 使用 Core 的实际冻结参数，并把越界目标放在自有的 Home 临时目录，避免 OS 临时目录白名单造成误判。
@@ -182,10 +182,10 @@ DSH 生成验证。协议地址见 [MiniMax Anthropic-compatible 文档](https:/
 [{"id":"acp","config":{"provider":"minimax-smoke","model":"MiniMax-M3"}}]
 ```
 
-其中 provider 必须与 `llm-pi-ai.providers` 的 route key 一致。也可由 Rovai 显式选择真实 catalog 的不透明
-模型 ID。隔离 probe/MCP smoke 支持 `ROVAI_DSH_SMOKE_SETTINGS_PATH` 与 `ROVAI_DSH_SMOKE_PATCH_PATH`，
+其中 provider 必须与 `llm-pi-ai.providers` 的 route key 一致。也可由 LOOM 显式选择真实 catalog 的不透明
+模型 ID。隔离 probe/MCP smoke 支持 `LOOM_DSH_SMOKE_SETTINGS_PATH` 与 `LOOM_DSH_SMOKE_PATCH_PATH`，
 分别复制私有 settings 文件与 JSON patch 数组；不会把验收文件投射到生产 Home。其他 Core smoke 继承调用方
-准备的隔离 `DSH_HOME`。`ROVAI_DSH_MODEL` 可为普通 ACP smoke 指定显式 catalog ID。
+准备的隔离 `DSH_HOME`。`LOOM_DSH_MODEL` 可为普通 ACP smoke 指定显式 catalog ID。
 
 ### 收尾门禁
 

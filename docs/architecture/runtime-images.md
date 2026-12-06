@@ -43,7 +43,7 @@ Renderer 在来源 Run 尚未公开发言且未终态时保留已准入图片等
 合进正文后的同一图片区，按原比例和 160–240px 响应式单元呈现；用户消息 variant 在正文前使用 72px 方形
 缩略图，只有缩略图允许 `cover`。图片与普通文件先稳定分区并保持各自内部顺序，永不混排在同一内容行。
 
-显式文件发送继续由 `rovai send --file` 创建不可变 Camp Attachment，再由既有飞书 Outbox/Host 上传。
+显式文件发送继续由 `loom send --file` 创建不可变 Camp Attachment，再由既有飞书 Outbox/Host 上传。
 该链不读取 Runtime 图片来源标记，收紧自动投影不会改变显式图片附件。图片观察不会调用这条发布链，也不增加
 CampMessage 或 AgentRun。飞书原生消息和附件可独立重试；这次不扩展钉钉附件、登录、发布或 Stream 行为。
 

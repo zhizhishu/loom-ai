@@ -8,7 +8,7 @@
     "terminalBackend": "local"
   },
   "controlled": {
-    "fixture": "rovai-hermes-native-session-VmUwPI",
+    "fixture": "loom-hermes-native-session-VmUwPI",
     "command": "node scripts/smoke-hermes-native-session.mjs <official-source> <prepared-python>",
     "provider": "loopback scripted Responses; no paid model",
     "isolation": [
@@ -112,10 +112,10 @@
       "physicalSessionRotationRequired": false
     },
     "wireSha256": "476aaafeae68f1ef43ad97397fc58e03fc4188bc5fdf8202b09cf379859b1d20",
-    "previousSuccessfulFixture": "rovai-hermes-native-session-bFJWnN"
+    "previousSuccessfulFixture": "loom-hermes-native-session-bFJWnN"
   },
   "interpretation": [
-    "Two distinct members execute plain rovai send with no ROVAI_CLI_CONTEXT; Core determines their exact current Run.",
+    "Two distinct members execute plain loom send with no LOOM_CLI_CONTEXT; Core determines their exact current Run.",
     "A0 background invocation first made during A1 belongs to A1 by the approved call-time policy.",
     "No-active and unknown Sessions are rejected without creating a message.",
     "One cancelled Run does not stop the other Session or shared Gateway.",
@@ -133,19 +133,19 @@
   ],
   "diagnosticAttempts": [
     {
-      "fixture": "rovai-hermes-native-session-gMCYDQ",
+      "fixture": "loom-hermes-native-session-gMCYDQ",
       "result": "Retired compaction_recovery envelope still used for input budget reservation; both production reservation sites corrected."
     },
     {
-      "fixture": "rovai-hermes-native-session-l0Ft88",
+      "fixture": "loom-hermes-native-session-l0Ft88",
       "result": "MCP execution succeeded; fixture attempted to search a non-model request without input. Fixture now distinguishes these requests."
     },
     {
-      "fixture": "rovai-hermes-native-session-VmaWcl",
+      "fixture": "loom-hermes-native-session-VmaWcl",
       "result": "Cancellation succeeded; fixture selected the previous cancelled Run before the successor was scheduled. Query now starts after the submission boundary."
     },
     {
-      "fixture": "rovai-hermes-native-session-s53Gti",
+      "fixture": "loom-hermes-native-session-s53Gti",
       "result": "No-active request was rejected, but CLI flattened the IPC error. Native Session failures now use the existing safe business rejection envelope."
     }
   ],

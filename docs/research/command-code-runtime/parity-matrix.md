@@ -17,7 +17,7 @@ last_updated: 2026-10-05
 
 2026-10-05 新调查的 **1.74.1 已有官方 ACP**；真实握手和无模型的同 PID A→B→A 通过，BYOK 模型选择和原生余额出现阻碍。下表的旧版本 headless 证据不代表新 ACP；以[最新 14 轴对照](../runtime-monitoring/command-cline-checklist-2026-10-05.md)区分上游更新、实际修复和未闭合产品链路。
 
-| 能力轴 | Rovai 标准行为 | Command Code 1.64.0 上游能力面 | 候选接入策略 | 当前状态与证据 | 已接受差异 |
+| 能力轴 | LOOM 标准行为 | Command Code 1.64.0 上游能力面 | 候选接入策略 | 当前状态与证据 | 已接受差异 |
 | --- | --- | --- | --- | --- | --- |
 | Auth / Provider / Model | 自身原生认证、默认/显式模型、变化后精确 fence | 原生认证/BYOK、`--model`、`--list-models` | 继承用户原生配置；Probe 区分认证与模型目录，保存后核对显式模型 | `--list-models` 可见隔离 BYOK；headless 仍以退出码 3 拒绝未登录；完整轴未实现 | 无 |
 | Host / Fleet / LRU | 声明进程策略并统一管理生命周期 | `-p` 单次 query 后退出；未见驻留 RPC | 候选 `one_shot_resumable`，每 Run 一个受管进程 | ManagedProcess 传输已实现并通过假 CLI 测试；真实 Runtime 生命周期未验证 | 无 |
@@ -29,16 +29,16 @@ last_updated: 2026-10-05
 | Tool / Action / Output | native ID 唯一生命周期、六类命令输出 | `tool_queued/running/update/completed/errored/denied` 等事件 | 独立 NDJSON parser，按 ID 状态机归一；未知 event 私有忽略或失败 | 本机 fixture 已采集 completed、hook-blocked、denied；Core 事件归约已写，六类命令输出及真实 Tool 未完成 | 无 |
 | Narration / Final / Missing-Send | 私有 thinking、权威终态、zero-send 恢复 | `text_delta`、`message_end` 与最终 `result` | 仅 `result.success` 形成成功；final 只作恢复候选 | fixture 已验证文本与 result；公开事件投影剔除 `run_end.nextState`；Missing-Send 未完成 | 无 |
 | Permission / Approval / Workspace | 唯一审批权威、deny/cancel 零副作用 | headless 无交互；`--yolo`；Shell Hook 非法输出可能放行，Mod confirm 默认拒绝 | 先证明原生无交互模式与错误路径；不声明虚假审批 UI | fixture 中 `dont-ask` 阻止 shell 和私有 MCP；原生 yolo 的私有 MCP 可调用；`--yolo` 与 `dont-ask` 组合仍拒绝 `touch`。真实审批、文件/网络副作用与取消未闭合 | 无 |
-| Built-in `rovai` CLI | 当前 bundled CLI 与每 Run lease | 原生 shell 可执行普通 CLI，未做目标实测 | 复用 Built-in process config，运行完整 operation Smoke | NotObserved / NotImplemented | 无 |
+| Built-in `loom` CLI | 当前 bundled CLI 与每 Run lease | 原生 shell 可执行普通 CLI，未做目标实测 | 复用 Built-in process config，运行完整 operation Smoke | NotObserved / NotImplemented | 无 |
 | Usage / Cache / Cost | 已知字段归入 canonical buckets，未知 NULL | 最终 `result.usage`；具体字段/计数语义未实测 | 只在 scope 与 counter mode 证明后落库 | DocumentationOnly / NotImplemented | 无 |
 | Retry / Queue / Cancel / Cleanup | accepted fence、唯一终态、整树清理 | `run_start/run_end/interrupted`、headless exit codes | 确定 native accepted 点；统一 ManagedProcess 处理取消与 shutdown | 传输层有取消与整树清理；真实 accepted/cancel/恢复语义未验证 | 无 |
 | Ready / Version / Platform | 静态身份、认证 Ready、平台资格分层 | `--version`、`status --json`、Node `>=22`；普通 `--version` 会落盘 | 浅检隔离；深检沿用用户配置；每平台独立证据 | 本机 `DO_NOT_TRACK=1` 浅检未落盘；`status --json` 为未认证；未接产品 Probe | 无 |
 
 ## 1.65.2 真实调用后的证据增量
 
-[真实 BYOK Smoke](real-byok-smoke-2026-09-25.md)把 Auth/显式 Model、原生同 UUID warm 恢复、`read_file`、`edit_file`、`shell_command` stdout/stderr/空输出/非零退出，以及手动 `/compact` 后的原生 cold CLI 恢复从 `NotObserved` 推进到 **upstream Verified on macOS arm64, 1.65.2, one isolated account/session**。`result.usage` 的四个 token 字段已观察到，但 scope、累计方式和 Rovai 归属未验证。`gpt-6-sol` 未出现在当次 `/v1/models` 响应中，却能通过 Command Code 官方 Provider 配置显式调用；catalog/Ready 不能由该列表单独裁定。
+[真实 BYOK Smoke](real-byok-smoke-2026-09-25.md)把 Auth/显式 Model、原生同 UUID warm 恢复、`read_file`、`edit_file`、`shell_command` stdout/stderr/空输出/非零退出，以及手动 `/compact` 后的原生 cold CLI 恢复从 `NotObserved` 推进到 **upstream Verified on macOS arm64, 1.65.2, one isolated account/session**。`result.usage` 的四个 token 字段已观察到，但 scope、累计方式和 LOOM 归属未验证。`gpt-6-sol` 未出现在当次 `/v1/models` 响应中，却能通过 Command Code 官方 Provider 配置显式调用；catalog/Ready 不能由该列表单独裁定。
 
-这些增量没有改变对应 Rovai implementation：Product Adapter、AgentRun dispatch、Native Binding/Input Delivery、App Camp Action/Usage、Builtin CLI、Skills/MCP、Approval/cancel、Compaction redelivery 和逐平台 qualification 仍为 `NotImplemented` 或 `Blocked`。1.65.2 的 `dont-ask` 实测读成功、edit/command 被拒；显式 `--yolo` 则能完成隔离 edit/command。当前内部传输固定 `dont-ask`，直接接 Camp 会阻断写和命令，必须先设计并验收唯一权限权威。原生非零 Shell 退出仍产生 `tool_completed`、CLI 顶层 `result.success`，内部 staged normalizer 已补充按终态文本退出码归为失败，并隐藏 read/edit 的结果正文；实际 App Action 尚未验证。旧表中 `1.64.0` 单元格只描述固定版本 fixture，不能读成 1.65.2 的所有轴已过关。
+这些增量没有改变对应 LOOM implementation：Product Adapter、AgentRun dispatch、Native Binding/Input Delivery、App Camp Action/Usage、Builtin CLI、Skills/MCP、Approval/cancel、Compaction redelivery 和逐平台 qualification 仍为 `NotImplemented` 或 `Blocked`。1.65.2 的 `dont-ask` 实测读成功、edit/command 被拒；显式 `--yolo` 则能完成隔离 edit/command。当前内部传输固定 `dont-ask`，直接接 Camp 会阻断写和命令，必须先设计并验收唯一权限权威。原生非零 Shell 退出仍产生 `tool_completed`、CLI 顶层 `result.success`，内部 staged normalizer 已补充按终态文本退出码归为失败，并隐藏 read/edit 的结果正文；实际 App Action 尚未验证。旧表中 `1.64.0` 单元格只描述固定版本 fixture，不能读成 1.65.2 的所有轴已过关。
 
 ## 1.66.0 真实 Core 数值增量（2026-10-04）
 
@@ -69,7 +69,7 @@ App Diff 验收；不能把两个 Cline 测试队员的界面证据借给它。�
 ## 实施准入顺序
 
 1. 用固定 1.64.0 发布包和隔离工作区记录真实 NDJSON、失败、取消、精确恢复与原生 Tool 事件；确认 Runtime 接受输入的最早可证明时点。
-2. [Prompt 引导 revision 3](prompt-guidance-proposal.md)已二次确认；本机 fixture 已验证首次与精确恢复请求中的普通 user Prompt 位置。继续在正式 AgentRun Context 接线后验证相同字节和 Input Delivery；Mod 失败证据保留，不作为 Rovai Bootstrap 路径。
+2. [Prompt 引导 revision 3](prompt-guidance-proposal.md)已二次确认；本机 fixture 已验证首次与精确恢复请求中的普通 user Prompt 位置。继续在正式 AgentRun Context 接线后验证相同字节和 Input Delivery；Mod 失败证据保留，不作为 LOOM Bootstrap 路径。
 3. 证明成员 A 的 MCP、Skills、Taste 与权限在同 cwd 成员 B 的并发/后继 Run 中不泄漏；没有单次 MCP 注入方案前，保持此轴 `Blocked`。
 4. 在上述隔离与权限策略确定后实现完整 Adapter、Catalog、Probe、dispatch、Usage、Settings/诊断投影；各目标平台运行 Checklist Golden Flows 才可升级资格。
 

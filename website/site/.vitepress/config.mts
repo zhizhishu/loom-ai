@@ -1,7 +1,12 @@
 import { defineConfig } from 'vitepress'
 
+// The public origin is deployment configuration, not a product constant.
+// Set LOOM_SITE_ORIGIN (for example https://example.com) when publishing;
+// when it is unset the build stays origin-agnostic and emits no sitemap.
+const origin = (process.env.LOOM_SITE_ORIGIN || '').replace(/\/+$/, '')
+
 export default defineConfig({
-  title: 'Rovai AI',
+  title: 'LOOM',
   base: '/',
   cleanUrls: false,
   lang: 'en-US',
@@ -14,7 +19,7 @@ export default defineConfig({
     ['link', { rel: 'stylesheet', href: '/assets/site.css' }],
     ['meta', { name: 'theme-color', content: '#fbfbfa' }]
   ],
-  sitemap: { hostname: 'https://rovai.dev' },
+  ...(origin ? { sitemap: { hostname: origin } } : {}),
   transformHtml(html, id) {
     const path = id.replaceAll('\\', '/')
     const page = path.includes('/docs/') ? 'docs' : path.includes('/download/') ? 'download' : 'home'

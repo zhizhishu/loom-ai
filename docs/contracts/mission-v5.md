@@ -27,7 +27,7 @@ attachment paths are never string-replaced.
 
 ## Read operations
 
-All effective authenticated AgentRuns may use both reads across all extant Missions in the Rovai instance. The
+All effective authenticated AgentRuns may use both reads across all extant Missions in the LOOM instance. The
 target Mission's Camp membership is not a read ACL.
 
 ```ts

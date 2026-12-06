@@ -13,7 +13,7 @@
     "preExistingSharedGateway": true,
     "provider": "controlled loopback Responses",
     "realPaidModel": false,
-    "fixtureRoot": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-hermes-native-session-jvtuGH",
+    "fixtureRoot": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-hermes-native-session-jvtuGH",
     "productionTransportChanged": false,
     "dailyHermesConfigurationChanged": false
   },
@@ -161,12 +161,12 @@
   },
   "priorAttempts": [
     {
-      "fixture": "rovai-hermes-native-session-5hdcKf",
+      "fixture": "loom-hermes-native-session-5hdcKf",
       "result": "fixture error after 12 baseline Runs",
       "reason": "test sent string where ModelSelection DTO was required; fixed and rerun"
     },
     {
-      "fixture": "rovai-hermes-native-session-V6h85I",
+      "fixture": "loom-hermes-native-session-V6h85I",
       "result": "15-Run matrix passed; cumulative/failure observations reproduced",
       "limitation": "viewer attached after A6; final run retains it before A6 and adds explicit compaction opt-in/manual probe"
     }

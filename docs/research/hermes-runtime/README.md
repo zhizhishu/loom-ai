@@ -42,7 +42,7 @@ CLI 单次业务请求由 Core 查现有 Conversation/活动 Run/lease，不增�
 [PR #137950](https://github.com/NousResearch/hermes-agent/pull/137950) 在本次查询时仍 Open。
 [标准 ACP 压缩通知](https://agentclientprotocol.com/rfds/session-compaction)已经定义，但 v1 的
 `clientCapabilities.session.compaction: {}` 同时承诺 ID、状态、摘要 patch/chunk 和 replay 语义。
-本轮没有为未发送的事件添加只认 completed 的接收器，也没有宣称 Rovai 已实现完整标准通知能力。
+本轮没有为未发送的事件添加只认 completed 的接收器，也没有宣称 LOOM 已实现完整标准通知能力。
 现有“不补发规则”是产品选择；“无法实时展示压缩”是当前协议接线缺口，两者分别记录。
 
 消费计数确实存在，但不能用简单映射得到可靠的本 Run 用量：
@@ -60,7 +60,7 @@ CLI 单次业务请求由 Core 查现有 Conversation/活动 Run/lease，不增�
 在 usage 返回前抛错。计数是否重置取决于原生 Agent 生命周期，不能从 Core 每轮关闭 ACP 推导。
 测试核对 Core 的消费字段保持 null；“未知”不等于没有消耗。没有费用字段就不估算费用。
 
-本轮没有可靠的仅改 Rovai 映射的生产修复；若保持当前边界，需要官方 ACP 提供可归属当前 prompt
+本轮没有可靠的仅改 LOOM 映射的生产修复；若保持当前边界，需要官方 ACP 提供可归属当前 prompt
 的用量（包含失败前已知计数），或具有明确计数代次的完整基线。压缩需要官方实际发送对应事件。
 不新增 Gateway 第二通道、隐藏 `/usage` 调用、文本猜测、文件采集或 Hook。
 
@@ -96,7 +96,7 @@ CLI 单次业务请求由 Core 查现有 Conversation/活动 Run/lease，不增�
 
 ## 交付与执行边界
 
-独立分支 `rovai/hermes-runtime`，PR [#878](https://github.com/murray17/rovai-ai/pull/878)。
+独立分支 `loom/hermes-runtime`，PR [#878](https://github.com/murray17/rovai-ai/pull/878)。
 生产代码直接替换未上线实验，无旧 Home 导入/回退；日常 App 数据不参与验收。
 验收使用同一测试用户 Home 下的原生 `.hermes`、预先启动的共享 Gateway、独立 Core data/Skill Library/MCP，
 未补丁官方源码。原生会话定位矩阵的 Provider 是本地受控端点，不能算真实付费模型或平台资格矩阵；
@@ -116,7 +116,7 @@ MCP resume 空列表不是已确认撤销。原生 memory/Skills/system 配置�
 
 ## 与 Command 简化原则及 Checklist 的当前对照（2026-10-25）
 
-按 User sequence 93，读取参考 Thread `rvcamp_01m5pwm8ptf0rarmhgg3ckegm0` 的相关记录，
+按 User sequence 93，读取参考 Thread `loomcamp_01m5pwm8ptf0rarmhgg3ckegm0` 的相关记录，
 重点采用 sequence 45/46 的内存直传替换和 48 的收口结论；Command 当前实现已合入本分支基线
 `1028095f6`。此次核对 Hermes `34dd2e2f9`，不把参考 Thread 早期已删除的正文文件、恢复前 list
 或旧更新时机继续算作 Command 当前行为。对应Command 收口记录。
@@ -173,7 +173,7 @@ MCP resume 空列表不是已确认撤销。原生 memory/Skills/system 配置�
 [用量映射](../../../crates/loom-core/src/monitoring.rs)与当前合同。
 
 2026-10-26 补齐原生提问分类与共享不支持处理，见[问卷验收](#原生问卷识别2026-10-26)；
-支持的是准确取消和提示，不是让 User 在 Rovai 填写原生问卷，不能用文件审批通过替代问卷验收。
+支持的是准确取消和提示，不是让 User 在 LOOM 填写原生问卷，不能用文件审批通过替代问卷验收。
 原生记忆、画像、后台能力按用户配置保留，与部分适配器关闭原生自动记忆的策略有差异；共享 Home
 不承诺成员长期记忆隔离。完整 Diff、逐 Run 用量、MCP 自定义 cwd/明确撤销和其他终端后端属于
 能力缺口，不应包装成“必须再增加封装”的整改理由。
@@ -193,11 +193,11 @@ Bootstrap、压缩连续性、全部执行树回收和旧执行来源隔离不�
 | Bootstrap / Context | user 层首条、后继、冷恢复、身份更新与接受账本；原生 env/config/personality 各生效一次 | 不提供 system/developer 优先级；不改共享 B/P 文案和 Formatter |
 | Compaction | 原生 272000/204000 窗口/阈值，真实模型两次自动压缩与冷恢复请求观察；Core 验证通知→下一输入→ACK | 不承诺同 Run 立即恢复；历史/摘要可能仍含旧规则，补发不清理原生历史；取消压缩矩阵未验收 |
 | Skills | 原生 skill_view 实际读取，用户/受信项目索引规则保留 | `.agents` 用户目录需 opt-in；`.env` 独有目录变量的菜单索引不等价 |
-| External MCP | 实际 tool_search/describe/call，精确原 Session 增加、改配置、撤销，同名 Rovai 优先，坏服务拒绝 | HTTP/SSE/OAuth 全矩阵未执行；直接 tools 数组不是全部工具 |
+| External MCP | 实际 tool_search/describe/call，精确原 Session 增加、改配置、撤销，同名 LOOM 优先，坏服务拒绝 | HTTP/SSE/OAuth 全矩阵未执行；直接 tools 数组不是全部工具 |
 | Tool / Action / Output | 原生 raw input/result，成功文件片段和 Core runtimeDiff 入库，失败/空/移动/二进制/大文件边界 | 无完整 before/after 承诺；terminal 任意写入无自动全量 Diff |
 | Narration / Final / Missing-Send | 共享 Explicit SendOnly；实际公开 Send 及修正后唯一 marker | 异常恢复全部组合未穷举 |
 | Permission / Workspace | 原生 edit policy ACK；命令审批经 ACP/Core 保留；clarify 不出现在模型工具列表 | 无 OS sandbox；read-only 无法保证则拒绝 |
-| Built-in CLI | 真 terminal 的 rovai --help / send，冷 Run 更新 lease | 非全部 CLI 操作验收 |
+| Built-in CLI | 真 terminal 的 loom --help / send，冷 Run 更新 lease | 非全部 CLI 操作验收 |
 | Usage / Cache / Cost | Session 累计转 prompt delta；cache read 计入 input；真实暖轮、受控数值与 context gauge | 无原生费用/cache write 时保持未知 |
 | Queue / Cancel / Cleanup | 真实终端取消；Core SIGKILL/重启清理全部已记录后代，已接受输入不重放，无重复 Send | 完整 LRU/TTL/多会话竞态矩阵未完成 |
 | Steer | 原生 queued＋精确 generation ACK，同一 Core Run 接受修正并实际 Send；错轮/迟到拒绝 | 未知运输不重发；不用并发 prompt 排后继轮 |
@@ -237,7 +237,7 @@ ManagedProcess 取消 owners：初始/真实更新、旧 pending 停止消费、
 删除 host.py 的 Python tests 与私有维护 CLI tests，因为对应产品功能本轮删除；不删除数据库迁移或历史读取测试。
 不新增等价测试 fixture、表、锁或恢复框架。
 
-最小命令：`cargo test --workspace`；`cargo test -p rovai-core --features slow-tests,extended-tests --lib hermes`。
+最小命令：`cargo test --workspace`；`cargo test -p loom-core --features slow-tests,extended-tests --lib hermes`。
 原生真实身份与两个成员调用的跨模块语义由上面的隔离 smoke 拥有，不能仅靠纯函数证明。
 
 ## 来源

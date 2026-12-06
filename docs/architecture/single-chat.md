@@ -135,7 +135,7 @@ revision 23 扩展公共会话渠道文件提示，当前 revision 24 删除公�
 
 ## 输出与迟到事件
 
-`responseDelivery` 是 Run 创建时冻结的 terminal route，不从模型正文、是否调用 `rovai send` 或当前 UI surface 推断。
+`responseDelivery` 是 Run 创建时冻结的 terminal route，不从模型正文、是否调用 `loom send` 或当前 UI surface 推断。
 所有 Runtime 回调先绑定具体 Run/epoch 和已认证 Native Binding，再解析 destination Conversation。Conversation ended、Run
 cancelled、epoch 过期、Binding generation 不匹配或 route 不完整时，回调只能进入旧执行/清理证据，不得转投当前同 Agent
 的另一个 Conversation。

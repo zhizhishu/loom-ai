@@ -32,7 +32,7 @@ Enter 保存、Esc 取消；未收到候选时不常驻 Esc 提示。失焦或�
 
 [Desktop Shortcuts v2](../../contracts/desktop-shortcuts-v2.md)拥有字段、校验、并发、输入分发与失败语义。
 `pnpm test:shortcut-settings` 以隔离 Electron 窗口检查生产组件和实际键盘事件；
-`ROVAI_KEEP_SHORTCUT_FIXTURE=1` 可保留日间、夜间、紧凑宽度和英文截图。此 fixture 不启动 Core/Runtime。
+`LOOM_KEEP_SHORTCUT_FIXTURE=1` 可保留日间、夜间、紧凑宽度和英文截图。此 fixture 不启动 Core/Runtime。
 
 会话任务关闭时隐藏任务动作、计数和键位，不消费其键盘或侧键；仅取消该动作的录制。用户可将隐藏任务绑定分配给其他动作，保存时原子清除旧任务绑定，重新开启不抢回。
 

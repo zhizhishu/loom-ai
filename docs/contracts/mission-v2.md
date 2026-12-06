@@ -15,7 +15,7 @@ preparation, cumulative Git changes, cleanup, database schema and Renderer/Web c
 
 ## Agent attachment-read projection
 
-The authenticated current public Camp's `rovai mission get` result is:
+The authenticated current public Camp's `loom mission get` result is:
 
 ```ts
 type MissionAgentInfo = {

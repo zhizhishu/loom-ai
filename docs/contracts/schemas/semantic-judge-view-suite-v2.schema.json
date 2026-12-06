@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/contracts/semantic-judge-view-suite-v2.schema.json",
-  "title": "Rovai Semantic Dual-View Judge Suite with bounded evidence adjudication",
+  "$id": "https://schemas.loom.invalid/contracts/semantic-judge-view-suite-v2.schema.json",
+  "title": "LOOM Semantic Dual-View Judge Suite with bounded evidence adjudication",
   "$defs": {
     "view": {
       "enum": [
@@ -200,7 +200,7 @@
       "$ref": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json#/$defs/stableId"
     },
     "schemaId": {
-      "const": "rovai.qualification.semantic-judge-view-suite"
+      "const": "loom.qualification.semantic-judge-view-suite"
     },
     "schemaVersion": {
       "const": "2.0.0"

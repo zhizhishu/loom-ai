@@ -25,7 +25,7 @@ Renderer 入口。v3 的未变条款继续构成本合同；本版本只增加 A
 
 ## 2. Blocker 内容与动作
 
-Drawer 必须说明：Runtime 已接受任务；Rovai 重启后无法确认最终结果；为避免重复执行不会自动重发；
+Drawer 必须说明：Runtime 已接受任务；LOOM 重启后无法确认最终结果；为避免重复执行不会自动重发；
 用户应先检查当前 Workspace，再结束运行并按需发送新的后续任务。
 
 该 surface 只有一个动作“结束此运行”，调用 `agentRuns.resolveRecoveryBlocker` 的 exact Run/version。

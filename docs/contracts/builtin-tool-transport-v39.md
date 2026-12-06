@@ -30,7 +30,7 @@ type MemberListResult = {
 ```
 
 条目恰好四字段，Schema、SQL 投影、成功输出均不含职责或替代值。原排序、self/away、leave-requested/
-left/removed 处理和 Lead 派生保持，不因读取设置 Lead。用户管理的 `rovai app member list` 仍返回完整资料。
+left/removed 处理和 Lead 派生保持，不因读取设置 Lead。用户管理的 `loom app member list` 仍返回完整资料。
 
 `member get` 输入及完整结果保持 v36：agentId、displayName、teamRole、professionalResponsibilities、
 personalityTraits、workingPrinciples、growthTopic、version、images、imageStatus。职责返回完整已保存文字；

@@ -19,7 +19,7 @@ Unicode-scalar offset, exact self-write, replay and error boundary. It changes o
 Every explicit `campId` and every `history.search.campIds[]` entry must satisfy
 [Camp Identity v1](camp-identity-v1.md). Omitted current-Camp targets continue to resolve from the authenticated AgentRun;
 that resolved value is canonical by construction. Standard UUID, historical placeholder, uppercase or non-UUIDv7
-`rvcamp_...` values fail as invalid input before authorization. Core never guesses, normalizes or queries an alias.
+`loomcamp_...` values fail as invalid input before authorization. Core never guesses, normalizes or queries an alias.
 
 ## Outputs
 
@@ -27,7 +27,7 @@ All Camp identity fields in `camp.list`, `camp.search`, `camp.read` and `history
 
 ```json
 {
-  "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf"
+  "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf"
 }
 ```
 
@@ -40,7 +40,7 @@ candidate selection and body offsets remain exactly v2.
 
 ## Replay and compatibility
 
-Canonical Built-in results and receipts persist the `rvcamp_...` value and replay it byte-for-byte. Camp History contract
+Canonical Built-in results and receipts persist the `loomcamp_...` value and replay it byte-for-byte. Camp History contract
 version is 3 and participates in the Built-in catalog/context compatibility digest through Transport v16. There is no v2
 reader that accepts old Camp UUID targets and no output alias.
 

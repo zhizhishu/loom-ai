@@ -34,10 +34,10 @@ Command Code。15 类 Runtime 都观察到了携带原 Session ID 的冷恢复�
 
 所有行均已成功执行正常冷恢复。最后一列是删除原生历史后实际提交的业务输入次数，含新建降级。
 
-| Runtime / 实测版本 | 冷恢复入口 | 删除历史后的原生结果与 Rovai 行为 | 输入次数 |
+| Runtime / 实测版本 | 冷恢复入口 | 删除历史后的原生结果与 LOOM 行为 | 输入次数 |
 | --- | --- | --- | --- |
 | Pi 1.1.0 | `switch_session`，路径包含原 ID | 既有目标检查发现缺失，创建新 ID、成功执行，发出一次连续性丢失提示 | 1 |
-| CodeBuddy 2.133.1 | `session/load` | 返回成功；同一 ID 新建空历史，Rovai 继续执行且没有提示 | 1 |
+| CodeBuddy 2.133.1 | `session/load` | 返回成功；同一 ID 新建空历史，LOOM 继续执行且没有提示 | 1 |
 | Copilot 1.0.83 | `session/load` | `-32002`，`data.uri` 指向请求的 Session；保留原 ID 报错，没有新建 | 0 |
 | Qwen Code 0.25.0 | `session/resume` | `-32002`，`data.uri=session:<原 ID>`；保留原 ID 报错，没有新建 | 0 |
 | Qoder 1.1.65 | `session/resume` | `-32602` + `data.code=INVALID_SESSION_IDENTIFIER`，Session 与项目均匹配请求；保留原 ID 报错 | 0 |
@@ -50,7 +50,7 @@ Command Code。15 类 Runtime 都观察到了携带原 Session ID 的冷恢复�
 | Kimi Code 2.1.1 | `session/resume` | `-32602` + `data.sessionId`，没有专用原因码；保留原 ID 报错 | 0 |
 | Grok Build 1.0.50 | `session/resume` | `-32603` + `FS_NOT_FOUND`；detail 只有系统文件缺失错误，未指明原生目标；保留原 ID | 0 |
 | DeepSeek Harness 0.2.1-alpha.1 | `session/resume` | 普通 `-32602`，只有文字说明不可恢复；保留原 ID 报错 | 0 |
-| Antigravity 1.3.3 | `--conversation <原 ID>` | CLI 初始化返回另一个 ID，Rovai 在发送输入前拒绝；原绑定保留 | 0 |
+| Antigravity 1.3.3 | `--conversation <原 ID>` | CLI 初始化返回另一个 ID，LOOM 在发送输入前拒绝；原绑定保留 | 0 |
 
 ZCode 使用官方 App 的 Node bundle，版本取自 App 的 `CFBundleShortVersionString`。
 机器上独立 PATH CLI 的 0.16.9 不是本轮被测实现。
@@ -106,7 +106,7 @@ Antigravity 返回另一个 ID 只证明没有加载请求的目标，不能单�
 先按本仓库本机工作流构建 Core，然后在准备好相应 CLI 的环境执行：
 
 ```sh
-cargo build -p rovai-core --bins
+cargo build -p loom-core --bins
 node scripts/probe-native-session-resume.mjs <adapter-kind> <已创建的私有绝对路径>
 ```
 

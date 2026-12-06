@@ -16,11 +16,11 @@ Replay、Agent Output v2、process lease、single-JSON stdout、Task v3、Camp M
 ## Fixed commands and versions
 
 ```text
-rovai send
-rovai task create|get|update|list
-rovai camp list|search|read
-rovai history search
-rovai memory view|search|read|write
+loom send
+loom task create|get|update|list
+loom camp list|search|read
+loom history search
+loom memory view|search|read|write
 ```
 
 固定集合为十三项；没有 generic discovery、`memory.propose_hearth` 或 family help alias。
@@ -44,7 +44,7 @@ capability，不允许同一 App process 暴露 mixed v10/v11 surface。
 CLI mapping：
 
 ```text
-memory.view -> rovai memory view
+memory.view -> loom memory view
 ```
 
 精确 help 至少展示 `--scope hearth|companion|relationship`；Relationship input 还要求

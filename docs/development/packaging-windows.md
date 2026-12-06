@@ -25,7 +25,7 @@ Runtime、Windows 11 client OS、正式 Authenticode/RFC 3161 签名和 SmartScr
 ## 本机构建与验收命令
 
 以下命令必须在 native Windows x64 主机运行；它们使用目标隔离的 sidecar staging，且 acceptance 在发现已有
-Rovai 安装时 fail closed：
+LOOM 安装时 fail closed：
 
 ```powershell
 pnpm build:windows:x64
@@ -37,14 +37,13 @@ pnpm accept:windows:installer
 ```
 
 `package:windows:x64` 生成 unpacked App 并执行 verifier；`dist:windows:x64` 生成 unsigned NSIS installer。外层产品名和安装目录为
-`Rovai AI`，内部兼容可执行文件继续是 `Rovai-ai.exe`，发布 artifact 使用 URL 安全的
-`Rovai-AI-<version>-x64.exe`。两条命令都验证
+`LOOM`，主可执行文件与安装器产物统一为 `LOOM` / `LOOM-<version>-x64.exe`，不提供旧名兼容可执行文件。两条命令都验证
 App/Core/CLI 的 PE32+ 架构、icon/version/manifest、hash、CLI contract 与隔离 Core health。`accept:windows:installer`
 执行 per-user clean install、已安装 App Onboarding、同版本 upgrade、默认卸载和数据保留，并把报告与截图写入
-`dist/windows-installation-acceptance/`。`accept:planned-shutdown` 默认使用 `dist/win-unpacked/Rovai-ai.exe`，
+`dist/windows-installation-acceptance/`。`accept:planned-shutdown` 默认使用 `dist/win-unpacked/LOOM.exe`，
 在隔离 `userData` 中验证真实 Runtime 运行期间的受控退出、子进程回收和重启恢复。正式签名构建使用
 `dist:windows:release:x64`，且必须提供签名材料和
-`ROVAI_WINDOWS_SIGNER_SHA256` allowlist；缺少任一发布条件时 verifier 必须失败。
+`LOOM_WINDOWS_SIGNER_SHA256` allowlist；缺少任一发布条件时 verifier 必须失败。
 
 NSIS Release 还必须同版本上传 installer、`.exe.blockmap` 与 `latest.yml`。verifier 会检查 packaged
 `app-update.yml` 指向官方 GitHub 通道，并核对 `latest.yml` 中 installer 的版本、sha512 和大小。它还从
@@ -68,7 +67,7 @@ GitHub/manifest/内嵌日志保留完整原文的发布流程见[共用发布源
 ## Target-isolated staging
 
 每次构建使用目标专属 sidecar staging，至少区分 macOS 与 Windows x64。Windows App 只接收当前构建生成且经过
-hash/PE/manifest 检查的 `rovai-core.exe` 与 `rovai.exe`；不得复用未清理的 `resources/bin`、从 PATH 拾取同名文件，
+hash/PE/manifest 检查的 `loom-core.exe` 与 `loom.exe`；不得复用未清理的 `resources/bin`、从 PATH 拾取同名文件，
 或让两个 target 的输出互相覆盖。
 
 三个 shipped EXE 都嵌入 `longPathAware` 和正确的 x64/version resources。Host long-path policy 是诊断事实；App 与
@@ -95,16 +94,16 @@ verifier 版本，不能与正式签名发布混用，也不能用 Windows Serve
   进入有界强制回收；若 PowerShell 被策略禁用、无法证明进程路径，安装器只允许手动关闭或安全停止，
   不按映像名强杀；新旧 Core 不并行；
 - downgrade：检测 schema incompatibility 后在启动前阻断，显示当前/目标版本和安全下一步；
-- uninstall：默认保留 `%LOCALAPPDATA%\Rovai AI` 数据；删除数据是未默认选中的显式选项，并二次确认精确范围；
+- uninstall：默认保留 `%LOCALAPPDATA%\LOOM` 数据；删除数据是未默认选中的显式选项，并二次确认精确范围；
 - failure：安装/升级失败保留可审阅日志和回滚结果，不把半替换状态报告为成功；“进程未退出”和“旧版
   卸载程序失败”必须分别记录，不能把后者误报成 App 留在后台。
 
 `accept:windows:installer` 默认验证“当前 installer clean install → 运行已安装 App → 同版本 silent upgrade”，
 并要求升级由自然 Planned Shutdown 完成、原 App/Core/Helper 进程树全部退出。需要验证已发布旧版本时，传入
-精确 baseline installer；脚本仍先确认机器上没有既有 Rovai 安装：
+精确 baseline installer；脚本仍先确认机器上没有既有 LOOM 安装：
 
 ```powershell
-$env:ROVAI_WINDOWS_UPGRADE_BASE_INSTALLER = 'C:\acceptance\Rovai-AI-0.0.1-x64.exe'
+$env:LOOM_WINDOWS_UPGRADE_BASE_INSTALLER = 'C:\acceptance\LOOM-0.0.1-x64.exe'
 pnpm accept:windows:installer
 ```
 
@@ -127,7 +126,7 @@ pnpm accept:windows:installer-shutdown
 
 ## 正式签名与发布验证
 
-正式发布分别 Authenticode-sign Electron EXE、`rovai-core.exe`、`rovai.exe` 和 installer，使用 SHA-256 与 RFC 3161
+正式发布分别 Authenticode-sign Electron EXE、`loom-core.exe`、`loom.exe` 和 installer，使用 SHA-256 与 RFC 3161
 timestamp。release verifier 对每个 PE 检查 x64、long-path manifest、version/icon resources、当前发布 signer allowlist、
 timestamp 与 release-manifest hash。SmartScreen reputation 与签名有效性分别记录，不能用“签名有效”推断 reputation。
 

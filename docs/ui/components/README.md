@@ -5,9 +5,9 @@ status: accepted
 last_updated: 2026-10-25
 ---
 
-# Rovai AI 复杂 UI 组件
+# LOOM 复杂 UI 组件
 
-本目录只保存跨版本、Rovai AI 特有且无法由基础视觉语法充分表达的呈现合同。Button、Input、
+本目录只保存跨版本、LOOM 特有且无法由基础视觉语法充分表达的呈现合同。Button、Input、
 Dialog、Popover 等基础原子遵守根目录 [`DESIGN.md`](../../../DESIGN.md)，不在这里逐个复制。
 
 | 组件合同 | 适用范围 |

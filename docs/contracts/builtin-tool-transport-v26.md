@@ -16,9 +16,9 @@ and command receipts are unchanged. Contract / CLI command version is 26; Runtim
 
 | CLI | Input | Output |
 | --- | --- | --- |
-| `rovai mission get` | `{}` | `{missionId,title,description,status,sourceMessageId}` |
-| `rovai mission update` | `{title?,description?}`, at least one | `{missionId,changed}` |
-| `rovai mission status` | `{status,sourceMessageId?}` | `{missionId,changed}` |
+| `loom mission get` | `{}` | `{missionId,title,description,status,sourceMessageId}` |
+| `loom mission update` | `{title?,description?}`, at least one | `{missionId,changed}` |
+| `loom mission status` | `{status,sourceMessageId?}` | `{missionId,changed}` |
 
 All operations resolve only the authenticated current public Camp's Mission. Inputs never accept Mission
 ID, workspace or version. Current members, including non-leads, may edit; removed/stale membership and

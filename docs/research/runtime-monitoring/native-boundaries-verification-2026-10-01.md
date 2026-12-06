@@ -66,7 +66,7 @@ fixture 的 threadId 由当前 Core binding 匿名化补足，仅用于 parser �
 两次调用分别为 Input 24107／24667、Output 501／29、Cache Read 0／23936。
 不能将“journal 没有 presence”改写为“原始 Provider 没有该字段”。
 
-Qoder 的 journal 归一化会为缺字段补零，Rovai 只读该 journal 时没有 Provider presence。
+Qoder 的 journal 归一化会为缺字段补零，LOOM 只读该 journal 时没有 Provider presence。
 因此这份真实零样本的最终 Cache Write 仍为 `null`；本轮未放宽生产采集资格。
 
 另一个明确标注 `controlled_positive` 的 probe 只把三个完成响应的
@@ -168,14 +168,14 @@ Provider 自然返回正值；其他异常场景需要对应 Runtime、模型与
 未新增、删除、合并或停用 Rust owner。准入与最低命令见[测试记录](../../development/testing.md#原生-usagecontext-测试准入2026-09-30)。
 
 ```bash
-ROVAI_OBSERVABLE_COLD_RESTART=1 \
-ROVAI_OBSERVABLE_PROMPT_FILE=<长任务文件> \
-ROVAI_OBSERVABLE_FOLLOWUP_PROMPT_FILE=<续轮文件> \
+LOOM_OBSERVABLE_COLD_RESTART=1 \
+LOOM_OBSERVABLE_PROMPT_FILE=<长任务文件> \
+LOOM_OBSERVABLE_FOLLOWUP_PROMPT_FILE=<续轮文件> \
 node scripts/probe-observable-output.mjs <runtime-kind>
 ```
 
-该入口拥有临时 Core 与数据目录；Grok 增加 `ROVAI_OBSERVABLE_GROK_COMPACT_AFTER_RESTART=1` 可在
-健康 cold resume 后触发上述原生压缩验收入口。显式 `ROVAI_<RUNTIME>_BIN` 可指向隔离的原生选项
+该入口拥有临时 Core 与数据目录；Grok 增加 `LOOM_OBSERVABLE_GROK_COMPACT_AFTER_RESTART=1` 可在
+健康 cold resume 后触发上述原生压缩验收入口。显式 `LOOM_<RUNTIME>_BIN` 可指向隔离的原生选项
 wrapper，不被 PATH 的默认二进制覆盖。observer 只保存数字、形态和匿名游标，不保存正文或思考内容。
 `observerGeneration`、`itemType` 与压缩数字白名单是本轮结束后完善的入口字段，不回填成已捕获的 raw。
 

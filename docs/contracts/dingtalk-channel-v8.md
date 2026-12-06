@@ -18,9 +18,9 @@ last_updated: 2026-09-01
 
 Stream Robot callback 的 receiving Bot 身份使用 provider 字段 `chatbotUserId`；它必须出现在 `atUsers[].dingtalkId`，
 并同时满足 `isInAtList=true`。不得再用“`atUsers` 恰好只有一项”代替 Bot identity：用户可以在同一消息中同时 @Bot 和
-普通成员，普通成员不增加 Rovai target，也不导致消息静默丢弃。
+普通成员，普通成员不增加 LOOM target，也不导致消息静默丢弃。
 
-同一 external message 若被多个已发布 Rovai App 的独立 Stream 实际接收，仍按 3 秒窗口得到多 App 事实并 fail closed；
+同一 external message 若被多个已发布 LOOM App 的独立 Stream 实际接收，仍按 3 秒窗口得到多 App 事实并 fail closed；
 不得从普通成员的 `staffId/dingtalkId` 推导 Agent。缺少 `chatbotUserId`、Bot identity 不在 `atUsers` 或未明确 @Bot 的群消息
 继续拒绝。普通私聊不依赖该字段，继续按 receiving App 直接创建或复用 Quick Chat；不显示项目选择卡，精确 `/new` 语义不变。
 

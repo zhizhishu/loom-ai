@@ -21,10 +21,10 @@ are removed.
 The public request contract has four direct forms:
 
 ```text
-rovai camp read --limit 20
-rovai camp read --before CURSOR
-rovai camp read --message-id MESSAGE_ID
-rovai camp read --thread MESSAGE_ID --limit 20
+loom camp read --limit 20
+loom camp read --before CURSOR
+loom camp read --message-id MESSAGE_ID
+loom camp read --thread MESSAGE_ID --limit 20
 ```
 
 `campId` may be added to any form to select one authorized Camp. The exact-item form accepts only

@@ -15,7 +15,7 @@ last_updated: 2026-10-08
 Desktop 与已认证 Web User 调用 `agentRuns.continue`：
 
 ```json
-{"commandId":"request-uuid","command":{"threadId":"rvcamp_…","agentRunId":"source-run","useNewSession":false}}
+{"commandId":"request-uuid","command":{"threadId":"loomcamp_…","agentRunId":"source-run","useNewSession":false}}
 ```
 
 `useNewSession` 可省略，默认 false；闭合输入不接收其他字段。只允许 User，Agent Built-in Tool 无入口。

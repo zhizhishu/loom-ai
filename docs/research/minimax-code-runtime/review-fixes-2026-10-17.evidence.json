@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "observedAt": "2026-10-16T16:23:16.868036+00:00",
   "baseCommit": "af13c2fc4d28c14878efa61e2a8a52b93c781abf",
-  "implementation": "changes accompanying this evidence on rovai/minimax-code-acp",
+  "implementation": "changes accompanying this evidence on loom/minimax-code-acp",
   "runtime": {
     "package": "@minimax-ai/code",
     "version": "0.6.12",

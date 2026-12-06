@@ -16,7 +16,7 @@ Agent Output 10 and evidence projection schema 4 are unchanged.
 
 ## Send file input
 
-Only `rovai send --input-file <path>` gains body-file support. Core still receives the
+Only `loom send --input-file <path>` gains body-file support. Core still receives the
 existing closed Send request object. There is no body-file field, format selector or
 Core-side reading or deletion of the client's input file. Other commands' file input
 and Send's JSON stdin/heredoc retain their existing behavior.

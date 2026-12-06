@@ -15,7 +15,7 @@ updater-first staging and platform release verification. It replaces the public 
 
 After `quitAndInstall` synchronously accepts installer handoff, native quit enters the ordinary
 `AppQuitCoordinator`. Renderer-local in-flight input operations follow [Planned Shutdown v7](planned-shutdown-v7.md);
-the coordinator does not persist or restore unsent public Composer content. If local preparation fails, Rovai does not
+the coordinator does not persist or restore unsent public Composer content. If local preparation fails, LOOM does not
 start service drain or claim that installer handoff rolled back; a later native quit may retry.
 
 Installer staging still precedes this coordination. Core must not shut down merely to discover that the platform

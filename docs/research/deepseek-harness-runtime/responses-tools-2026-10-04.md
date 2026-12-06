@@ -55,8 +55,8 @@ data/Skills/MCP/DSH Home 和本机受控 Responses 服务。没有远端模型�
 复现命令：
 
 ```sh
-cargo test -p rovai-core --lib dsh::tests::
-cargo build -p rovai-core --bins
+cargo test -p loom-core --lib dsh::tests::
+cargo build -p loom-core --bins
 node scripts/smoke-dsh-responses-tools.mjs
 node --test scripts/lib/dsh-host.test.mjs
 ```

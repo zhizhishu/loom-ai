@@ -38,7 +38,7 @@ Ubuntu 24.04 的 Server smoke 与 Runtime 准入分别记录：本轮 mcode 的�
 | Bootstrap / Context | 根模型请求高权限层一份 Charter；A/B 隔离、冷恢复、压缩后身份一致 | 原生标题生成另记，不把辅助调用当作根模型请求 |
 | Compaction | 自动阈值、Core 在 checkpoint 中取消及原 Session 后继恢复；手动失败不推进代次，一次受控 overflow 后重试、单次提交及 Core 冷恢复通过 | 64K 原生限额用于真实摘要；受控错误不等于自然耗尽 Provider 窗口，原生管理命令取消限制见下文 |
 | Skills | user/project 原址发现并实际调用；平台/工具箱真实 Read；更新、禁用、同名多来源、删除引用、相邻成员、冷恢复 | 按当前 Skills Rebuild v2，不恢复历史 Library/group 项目投影 |
-| External MCP | stdio、带认证 HTTP、同名整项 RovaiWins、更新/移除/恢复、相邻隔离和冷恢复 | 合成认证不进入模型请求或原生全局配置；MCP 取消观察 37 秒无延迟写入 |
+| External MCP | stdio、带认证 HTTP、同名整项 LoomWins、更新/移除/恢复、相邻隔离和冷恢复 | 合成认证不进入模型请求或原生全局配置；MCP 取消观察 37 秒无延迟写入 |
 | Tool / Action / Output | 原生 Read/Write/Add/Edit、失败 Edit、相对及中文空格路径；stdout/stderr/混合/空/非零/大输出 | 一张每 Run 文件聚合卡；真实 WebUI 打开 Diff 和新增文件内容 |
 | Narration / Final / Missing-Send | 零发送恢复、已发送抑制、工具后 final、发送后空 final、发送后原生错误 | 公开消息只走 bundled CLI；问卷不能用结束文字掩盖 |
 | Permission / Approval / Workspace | 默认最高权限原值传递；原生 allow/deny/cancel 和零副作用；压缩/冷恢复保持权限 | `plan` 是流程模式，搭配显式 bypass 仍可写文件；不宣称 OS 级只读沙箱或 additionalDirectories 支持 |
@@ -77,13 +77,13 @@ Ubuntu 24.04 的 Server smoke 与 Runtime 准入分别记录：本轮 mcode 的�
 先准备独立空绝对目录、匹配的生产 Core/CLI 成品与官方原生 BYOK 配置：
 
 ```sh
-node scripts/qualify-minimax-linux.mjs /absolute/empty-fixture /absolute/package/rovai-host basics
+node scripts/qualify-minimax-linux.mjs /absolute/empty-fixture /absolute/package/loom-host basics
 ```
 
 其他真实 Provider 阶段为 `capabilities`、`cli`、`compaction`、`compaction-manual`、`failures`，每阶段使用新的空目录。
 控制服务沿用 `scripts/smoke-minimax-runtime.mjs`，可用 `--files-only`、`--completion-only`、
 `--questionnaires-only`、`--fleet-only`、`--plan-only`、`--mcp-only`；Fleet 必须等待生产 TTL。
-可通过 `ROVAI_MINIMAX_CONTROL_CORE_EXECUTABLE` 指定同一成品 Core，报告记录指纹。
+可通过 `LOOM_MINIMAX_CONTROL_CORE_EXECUTABLE` 指定同一成品 Core，报告记录指纹。
 浏览器入口为 `scripts/qualify-minimax-linux-web.mjs`，只对已停止的本次验收数据运行。
 
 报告、原生历史和截图是私有诊断，不能原样公开。公开记录只保留版本、SHA、用例结论、数字与必要限制。

@@ -1,8 +1,8 @@
 # 智能体接入
 
-Rovai 通过原生协议连接编程智能体，让它们以队员的身份参与同一份工作。这里记录现有适配、代码入口和尚未补齐的能力。
+LOOM 通过原生协议连接编程智能体，让它们以队员的身份参与同一份工作。这里记录现有适配、代码入口和尚未补齐的能力。
 
-[English](agent-integrations.md) · [智能体接入与注意事项](https://rovai.dev/zh/docs/agent-setup.html)
+[English](agent-integrations.md) · [智能体接入与注意事项](../website/scripts/source/guides/agent-setup.zh.md)
 
 ## 现有接入
 
@@ -31,7 +31,7 @@ Rovai 通过原生协议连接编程智能体，让它们以队员的身份参�
 
 ## 接入方式
 
-**原生结构化协议。** Codex CLI 使用 App Server，Claude Code 使用双向 Stream JSON，Pi 使用 JSONL RPC 与 Rovai 扩展。各自保留原生的认证、模型与会话能力，执行事件由 Rovai 转为统一的界面展示。
+**原生结构化协议。** Codex CLI 使用 App Server，Claude Code 使用双向 Stream JSON，Pi 使用 JSONL RPC 与 LOOM 扩展。各自保留原生的认证、模型与会话能力，执行事件由 LOOM 转为统一的界面展示。
 
 **ACP。** OpenCode、Copilot、Kiro、Qoder、CodeBuddy、Qwen、TRAE、Kimi、Grok 和 DSH 共享 [ACP Host](../crates/loom-core/src/acp.rs)。产品之间的模型选项、权限、MCP 和恢复能力仍有差异；这些差异保留在各自的适配策略中。例如，DSH 通过 `dsh --profile acp` 运行，并有单独的[模型配置准备逻辑](../crates/loom-core/src/dsh.rs)来衔接原生与标准 Web 配置。
 

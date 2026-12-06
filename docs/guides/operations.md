@@ -72,7 +72,7 @@ Member Studio 会起草名称、角色、职责和性格，供你修改或确认
 | Qwen Code | `approval_mode = yolo` |
 | TRAE CLI CN | `permission_mode = bypass_permissions` |
 
-权限决定 Runtime 原生工具可以做什么。Rovai 的审批、运行记录和可观察性不能代替操作系统权限、Runtime 沙箱或项目备份。
+权限决定 Runtime 原生工具可以做什么。LOOM 的审批、运行记录和可观察性不能代替操作系统权限、Runtime 沙箱或项目备份。
 
 ## 4. 创建对话
 
@@ -143,7 +143,7 @@ Member Studio 会起草名称、角色、职责和性格，供你修改或确认
 设置中有两个入口：
 
 - **Skills**：选择 Runtime，查看它在执行端的用户级原生 Skill。支持搜索、刷新、复制入口路径和只读文件预览；安装与管理使用对应 Runtime 的原生方式。
-- **工具箱**：为队员选择 Rovai 提供的协作 Skill。可搜索队员、逐项勾选，或对当前筛选结果全选；“查看说明”可阅读用法。
+- **工具箱**：为队员选择 LOOM 提供的协作 Skill。可搜索队员、逐项勾选，或对当前筛选结果全选；“查看说明”可阅读用法。
 
 在对话输入框键入 `/`，可以选择全队已配置的工具箱项，以及队员 Runtime 环境中的用户级和项目级原生 Skills。同名的不同来源分别显示。
 
@@ -153,7 +153,7 @@ Member Studio 会起草名称、角色、职责和性格，供你修改或确认
 
 在设置的 MCP 页面中可以维护 External MCP，并分配给需要使用它的队员。
 
-大多数 Runtime 会在保留原生 MCP 配置的基础上，为当前 Run 兼容追加 Rovai 分配的 MCP。Antigravity 当前只保留 Runtime 原生 MCP，不追加 Rovai External MCP。
+大多数 Runtime 会在保留原生 MCP 配置的基础上，为当前 Run 兼容追加 LOOM 分配的 MCP。Antigravity 当前只保留 Runtime 原生 MCP，不追加 LOOM External MCP。
 
 添加 MCP 前应确认：
 
@@ -176,7 +176,7 @@ Member Studio 会起草名称、角色、职责和性格，供你修改或确认
 - 缓存读取、写入与命中情况；
 - Runtime 和模型覆盖情况。
 
-只有 Runtime 提供可靠结构化数据时，Rovai 才会显示对应 token 或缓存结论。没有证据的字段会保持未知。
+只有 Runtime 提供可靠结构化数据时，LOOM 才会显示对应 token 或缓存结论。没有证据的字段会保持未知。
 
 ## 10. 留下有用的团队记忆
 

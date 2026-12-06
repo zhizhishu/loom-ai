@@ -36,7 +36,7 @@ target_version: "v1.72"
 | DeepSeek Harness 0.1.5-rc.3 | 隔离 sub2api / gpt-6.1-sol / high；显式 route，模型 wire 未独立留证 | 约 419s 成功；4 段完整正文、3 段完整思考 | 已验证为终稿块，排除当前速度；正值旧探针作为错误准入 regression 留证，修复后约 145s 成功复测，2 段正文与 2 段思考，全程数值读回 null |
 | Qoder 1.1.64 | Core 观测自定义 Provider / gpt-6.1-sol | 8 分钟截止前 2000 正文、274 思考 chunk；思考 32250 单位 | 部分原始流→Core 数值已见；完整成功回合 blocked_unverified，不能写成全面支持 |
 | Cursor Agent | 用户要求不支持 | 本轮未运行 | 排除产品支持范围 |
-| Kimi Code 2.1.1 | 隔离 ROVAI_KIMI_CONFIG 使用 Claude 同一 sub2api / gpt-6.1-sol；Native 只回 env-model 标签 | 约 217s 成功；3098 正文 chunk，没有 thought chunk | 本次思考 raw_absent；先前环境变量被日常 MiniMax provider file 覆盖的失败不作为兼容结论 |
+| Kimi Code 2.1.1 | 隔离 LOOM_KIMI_CONFIG 使用 Claude 同一 sub2api / gpt-6.1-sol；Native 只回 env-model 标签 | 约 217s 成功；3098 正文 chunk，没有 thought chunk | 本次思考 raw_absent；先前环境变量被日常 MiniMax provider file 覆盖的失败不作为兼容结论 |
 | Grok Build 1.0.44 | 隔离原生配置 sub2api；Core 观测 gpt-6.1-sol | 约 236s 成功；2977 正文、37 思考 chunk；Core 思考 7775 单位 | ACP 已交付思考文字→Core 数值通过；未声称还原 Provider 的完整内部推理 |
 | Antigravity 1.2.12 | Runtime 默认模型，Provider 未独立观测 | 长任务成功；当前接入只投影终稿，没有数值快照 | 当前接入无实时速度；未独立截取 Native 原始流，思考上报能力仍未验证 |
 | Kiro 2.21.1 | Core 观测 auto；Provider 未独立观测 | 约 112s 成功；1901 正文 chunk，没有 thought chunk | 本次思考 raw_absent；较长正文速度通过 Core 读回 |

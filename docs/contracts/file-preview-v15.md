@@ -12,7 +12,7 @@ last_updated: 2026-09-16
 继承 [v14](file-preview-v14.md) 的窗口保留、LRU、HTML 沙箱及候选刷新合同。
 附件读取改动由 [Camp Attachment v10](camp-attachment-v10.md) 规定。
 
-已解析本机附件均可展示实际位置，不按 `.rovai`、Application Support 或 Managed 目录隐藏。
+已解析本机附件均可展示实际位置，不按 `.loom`、Application Support 或 Managed 目录隐藏。
 消息标签保持文件名；hover/菜单可查询位置，复制使用完整绝对路径；Native 可定位文件管理器。
 内部 `camp.attachments.location` 复用 exact owner 授权与已存位置，不读取全文；不存在可解析记录时返回 null。
 Web 返回服务器路径，ResolvedFilePreview 可含 absolutePath；它只用于展示与复制，不传入本机文件管理器。

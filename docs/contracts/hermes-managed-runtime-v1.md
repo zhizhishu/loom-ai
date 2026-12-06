@@ -15,20 +15,20 @@ last_updated: 2026-10-26
 ## 安装与进程
 
 最低版本为官方 Hermes **0.22.4**，不锁 commit 或版本上界；实际能力通过当前安装的原生接口验证。
-`ROVAI_HERMES_BIN` 或通用启动设置选定程序，直接执行 `hermes --profile default acp`。
+`LOOM_HERMES_BIN` 或通用启动设置选定程序，直接执行 `hermes --profile default acp`。
 不解析/替换 Python 启动串，不生成 `host.py`。子进程固定 `HERMES_HOME=当前用户 ~/.hermes`，
 清除子进程的 profile 选择，不再识别旧私有 Home 启动变量，不修改 Shell 配置或用户 `.env`。
 
-链路为 **共享 ACP 客户端 → 官方 Hermes ACP → 原生共享 Gateway**。Rovai 只拥有启动的 ACP 连接。
+链路为 **共享 ACP 客户端 → 官方 Hermes ACP → 原生共享 Gateway**。LOOM 只拥有启动的 ACP 连接。
 使用 `ManagedProcessPurpose::RuntimeConnection`，退出、超时和强制清理只作用于客户端根进程，
 不捕获或回收 Gateway 后代，即使 Gateway 是首次连接时由官方客户端启动的。
 不执行 `gateway run --force`，不读取锁 PID 强杀，不逐 Run 重启原生 Gateway。
-Fleet 在 Run 结束时关闭 ACP；原生 Gateway 的存活不等于 Rovai 保留 warm Host。
+Fleet 在 Run 结束时关闭 ACP；原生 Gateway 的存活不等于 LOOM 保留 warm Host。
 ACP initialize 沿用 90 秒预算，超时不自动重放输入。
 
 用户 config、`.env`、Hook、插件、指令文件及 Skills 不由此适配层改写。原生记忆、画像、Skills、
 personality、system prompt 和默认工具集合均由 Hermes 自己处理；不额外禁用，也不强行开启。
-Hermes 正常保存会话、记忆和刷新认证不属于 Rovai 配置覆盖。多个 Session 共享 Home 及原生长期记忆，
+Hermes 正常保存会话、记忆和刷新认证不属于 LOOM 配置覆盖。多个 Session 共享 Home 及原生长期记忆，
 不同 Session ID 只隔离会话，不能承诺成员之间的长期记忆隔离。
 
 版本、入口、安装记录、指纹或普通配置变化只触发探测/进程更新，不单独拒绝精确恢复。
@@ -43,8 +43,8 @@ Run 冻结配置的审计摘要与下述 B 内容摘要继续使用，不作为 
 历史 replay 使用共享隔离阶段。原生目标缺失、不兼容、running、approval、queued 或 unknown
 按原生事实处理，不偷偷新建会话、不重放已接受或结果未知的输入。
 
-完整 Core Bootstrap B 与原任务 P 的 Formatter 不变：首次实际任务是 `[Rovai 协作规则]` B 块加 P；
-同 Session 后继仅 P；B 内容真实变化时使用 `[Rovai 协作规则更新]` B 块加 P。同一次 prompt 提交，
+完整 Core Bootstrap B 与原任务 P 的 Formatter 不变：首次实际任务是 `[LOOM 协作规则]` B 块加 P；
+同 Session 后继仅 P；B 内容真实变化时使用 `[LOOM 协作规则更新]` B 块加 P。同一次 prompt 提交，
 不额外调用模型。首次/更新以既有接受账本和完整 B 摘要判断，不以 PID、Run 或重连次数判断。
 准确正文与授权见 已确认 R2。
 这是 **user 层规则**，不承诺 system/developer 优先级或多次压缩后完整保留。
@@ -64,19 +64,19 @@ Ready 声明 `context.charter.first_payload`、`hermes.native_session_cli`、模
 
 ## 内置 CLI 的原生会话来源
 
-模型继续普通 `rovai send ...`，没有新参数、逐 Run 路径或查询上下文的前置请求。
+模型继续普通 `loom send ...`，没有新参数、逐 Run 路径或查询上下文的前置请求。
 CLI 读取本机原生终端提供的 `HERMES_SESSION_PLATFORM=local` 和逻辑 `HERMES_SESSION_CHAT_ID`；
 不使用可能随压缩旋转的物理 `HERMES_SESSION_ID`，不按 cwd、日志、时间或最新活跃成员猜测。
 旧上下文文件来源仍服务其他 Runtime，不改变其协议。
 
-CLI 通过固定安装入口运行。macOS 安装版 App 在启动初始化时建立 `~/.local/bin/rovai` 到同包 CLI
+CLI 通过固定安装入口运行。macOS 安装版 App 在启动初始化时建立 `~/.local/bin/loom` 到同包 CLI
 的固定链接；同路径 App 更新直接使用新二进制，已有普通文件或不同目标不覆盖，冲突记录安装诊断。
 开发与隔离验收 App 不修改日常入口；隔离原生 smoke 在测试用户 Home 中预先完成 CLI 安装。
 Hermes 每次 Run 不建立、更新或核对链接；没有逐 Run 安装握手、版本检查或后台修复。
 这不是逐 Run wrapper；共享 Gateway 的 PATH 必须能找到该固定入口，不靠给 ACP 设置 PATH 传递。
 Hermes 的 process 配置没有 `context.json` 输出：创建、绑定、Task 刷新/重试、解绑与撤权均不写该文件。
 内存 ActiveLease、Run/epoch、Binding、撤权和回执继续复用共享注册表；`run-tmp` 与实例端点保留。
-Core 在自己的用户数据目录 `Rovai AI/builtin-tools/connection.json` 发布一个私有端点描述；
+Core 在自己的用户数据目录 `LOOM/builtin-tools/connection.json` 发布一个私有端点描述；
 仅含本地 IPC 地址，启动更新、正常退出按自身端点清理。不存 Session/Run 映射或凭据。
 多个隔离 Core 不共享 Home；同一用户端点指向当前发布实例，不扫描/猜测其他实例。
 
@@ -89,7 +89,7 @@ Core 在现有 invocation_gate 内定位唯一 Hermes Conversation，取得其�
 **按调用时归属**：旧后台执行直到下一 Run 才首次调用，会归入下一 Run；不证明原生执行的最初来源。
 排队消息不改变当前 Run。业务请求只派发一次；派发后丢失结果报告未知，不自动重新定位/重发。
 这不是新的认证体系；本机原生 Session 标识是定位输入，业务权限仍由 Core 当前活动执行判断。
-原生 Hermes 调用环境仍禁止用户级 `rovai app`，插件缺失/旧 context 不参与这条链路。
+原生 Hermes 调用环境仍禁止用户级 `loom app`，插件缺失/旧 context 不参与这条链路。
 
 ## 用户明确处理未知执行
 
@@ -111,15 +111,15 @@ Hermes 不可用，也不合成猜测的模型项。原生默认沿用会话状�
 不以通用配置空 ACK 冒充设置成功；reasoning/Fast 沿原生配置。权限请求走共享 ACP，
 文件审批模式不是命令审批或 OS sandbox；CoreEnforced read-only 仍拒绝。
 
-Hermes 自己继续按原生配置加载 Skills。Rovai 的文件候选固定扫描执行 Host 用户 Home 下
+Hermes 自己继续按原生配置加载 Skills。LOOM 的文件候选固定扫描执行 Host 用户 Home 下
 `.hermes/skills`、`.agents/skills`；当前对话另扫描已有项目根下的同名两个目录，不向上找 Git 根。
 全局设置只读用户级，没有项目则不读项目级。公共扫描、缓存、预览、文件去重和显式引用保持原义。
 不解析 Hermes 配置中的外部/创建目录、禁用、平台或信任条件；任意非约定目录不自动加入菜单。
 候选只证明文件已发现，不证明原生启用或加载。未启用文档也可由用户显式引用；未选中项不会
-因扫描加入模型输入。Rovai 不修改 Hermes 配置，原生加载其他目录的行为不受影响。
+因扫描加入模型输入。LOOM 不修改 Hermes 配置，原生加载其他目录的行为不受影响。
 
 MCP 当前分配直接随原生 new/resume 参数提供；不二次发现、不改用户配置排除同名服务。
-同名策略保持未知（`sameNamePolicy: null`），撤下旧 `rovai_wins` 能力，不承诺覆盖原生配置的同名服务。
+同名策略保持未知（`sameNamePolicy: null`），撤下旧 `loom_wins` 能力，不承诺覆盖原生配置的同名服务。
 原生正常返回的部分失败保持可用、日志如实呈现；异常/断线不伪装成部分成功。
 **官方恢复空列表表示保留既有分配，不证明撤销。**当前无 ACP 确认的显式清空能力，不宣称即时撤销；
 用户配置来源的 MCP 继续由原生管理。Gateway 重启后的凭据恢复须由正常 resume 参数重新提供。

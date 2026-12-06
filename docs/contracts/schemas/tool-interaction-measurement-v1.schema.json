@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/contracts/tool-interaction-measurement-v1.schema.json",
-  "title": "Rovai Tool Interaction Measurement v1",
+  "$id": "https://schemas.loom.invalid/contracts/tool-interaction-measurement-v1.schema.json",
+  "title": "LOOM Tool Interaction Measurement v1",
   "type": "object",
   "additionalProperties": false,
   "required": ["artifactId", "schemaId", "schemaVersion", "producer", "binding", "sourceBoundaries", "payloadDigest", "payload"],
   "properties": {
     "artifactId": { "$ref": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json#/$defs/stableId" },
-    "schemaId": { "const": "rovai.qualification.tool-interaction-measurement" },
+    "schemaId": { "const": "loom.qualification.tool-interaction-measurement" },
     "schemaVersion": { "const": "1.0.0" },
     "producer": { "$ref": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json#/$defs/producer" },
     "binding": { "$ref": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json#/$defs/binding" },

@@ -84,7 +84,7 @@ actions 恢复历史浮层。Drawer 打开时也可以按既有临时呈现语�
 v2 的 candidate cursor 提交顺序继续成立。精确 invalidation 与新 signal 必须作为同一批变化成功归约后才
 提交共享 cursor；失败时重读并幂等归约。
 
-Migration 81 把 Rovai Data Contract 提升为 `v0.71 / projection schema 36`，只给 Journal 增加精确
+Migration 81 把 LOOM Data Contract 提升为 `v0.71 / projection schema 36`，只给 Journal 增加精确
 acknowledgement 和 Clear 边界字段并替换相关 triggers。功能尚未上线，不提供 schema v5 alias、双读或旧
 Renderer compatibility branch。
 

@@ -31,7 +31,7 @@ true 或不识别的 suppression 值不得提供该选项。缺少建议、无�
 
 用户选择记忆后，通过原 request_id 返回 allow，updatedInput 保持原 input，updatedPermissions 仅含
 所选原生建议，所有字段和 destination 原样回填。规则保存、优先级、未来匹配和持久期限由 Claude 原生实现
-拥有；Rovai 不另存权限规则，不扩张 pattern，不改写成员配置，不自行写用户 settings。
+拥有；LOOM 不另存权限规则，不扩张 pattern，不改写成员配置，不自行写用户 settings。
 
 记忆选项的 consequence 保留逐条原生 `toolName(ruleContent)` 范围和 destination 元数据，供冻结响应与审计使用。
 Dock 只显示原生按钮标签及其规则范围，不额外展示保存 destination 或配置文件说明；内部 consequence 不展示。

@@ -36,7 +36,7 @@ filesystem access can be revoked per Context.
 ## Ingest and atomic semantic commit
 
 Composer bytes remain in the existing private Prepared Attachment store until Send. Agent files are admitted only from
-the exact execution workspace or `ROVAI_RUN_TMP`. Both sources then use:
+the exact execution workspace or `LOOM_RUN_TMP`. Both sources then use:
 
 ```text
 durable pending intent + quota reservation

@@ -14,9 +14,9 @@
   ],
   "runtimesReviewed": 15,
   "runtimesStartedForProtocolProbe": 12,
-  "method": "Isolated native configuration and project; send an initial sleep-and-ORIGINAL marker task, inject a Chinese correction at a native tool event, observe protocol response order and final output. Qwen positive case supplies one native boundary-drain callback. No Rovai App or Core launched.",
+  "method": "Isolated native configuration and project; send an initial sleep-and-ORIGINAL marker task, inject a Chinese correction at a native tool event, observe protocol response order and final output. Qwen positive case supplies one native boundary-drain callback. No LOOM App or Core launched.",
   "limitations": [
-    "Tests are native protocol experiments; current Rovai adapters do not yet expose the proposed feature.",
+    "Tests are native protocol experiments; current LOOM adapters do not yet expose the proposed feature.",
     "Positive cases establish the observed text correction and event sequence, not all end/stop/crash/compaction/reconnection races.",
     "Only this macOS arm64 installation was tested; no minimum supported versions or cross-platform qualification asserted.",
     "For remaining paths, not verified does not mean the runtime is incapable."
@@ -82,7 +82,7 @@
         "originalFinalEmitted": false,
         "final": "STEER_064_成功",
         "perInputUserMessageIds": true,
-        "note": "Supplement end_turn is an early response; it must not terminate the original Rovai Run."
+        "note": "Supplement end_turn is an early response; it must not terminate the original LOOM Run."
       },
       "probeStartedAt": "2026-10-14T14:43:08+0800"
     },
@@ -112,7 +112,7 @@
         "stopReason": "end_turn",
         "final": "STEER_064_成功",
         "negativeControl": "Concurrent session/prompt instead cancelled the original prompt. The unannotated sleep in that control was rejected; the positive drain probe used intentional-sleep and recorded successful tool completion.",
-        "currentRovaiAdapterNotIntegrated": true
+        "currentLoomAdapterNotIntegrated": true
       },
       "probeStartedAt": "2026-10-14T14:46:54+0800"
     },
@@ -255,7 +255,7 @@
       "evidenceLevel": "repository_evidence_only",
       "conclusion": "not_verified_for_steering",
       "observations": {
-        "currentRovaiTransport": "ACP acp serve",
+        "currentLoomTransport": "ACP acp serve",
         "priorResumeEvidenceDate": "2026-10-12",
         "priorVersionNotRemeasured": "0.120.52",
         "liveSteeringTested": false
@@ -289,15 +289,15 @@
     "https://agentclientprotocol.com/protocol/v1/prompt-turn"
   ],
   "currentCodeReferences": [
-    "crates/rovai-core/src/delivery_queue.rs:110",
-    "crates/rovai-core/src/delivery_queue.rs:1151",
-    "crates/rovai-core/src/context.rs:2531",
-    "crates/rovai-core/src/db.rs:14989",
-    "crates/rovai-core/src/claude_control.rs:142",
-    "crates/rovai-core/src/codex.rs:1040",
-    "crates/rovai-core/src/pi/host.rs:1428",
-    "crates/rovai-core/src/antigravity.rs:648",
-    "crates/rovai-core/src/zcode/transport.rs:773",
+    "crates/loom-core/src/delivery_queue.rs:110",
+    "crates/loom-core/src/delivery_queue.rs:1151",
+    "crates/loom-core/src/context.rs:2531",
+    "crates/loom-core/src/db.rs:14989",
+    "crates/loom-core/src/claude_control.rs:142",
+    "crates/loom-core/src/codex.rs:1040",
+    "crates/loom-core/src/pi/host.rs:1428",
+    "crates/loom-core/src/antigravity.rs:648",
+    "crates/loom-core/src/zcode/transport.rs:773",
     "docs/contracts/input-snapshot-storage-v1.md:15"
   ]
 }

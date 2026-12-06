@@ -9,7 +9,7 @@ last_updated: 2026-11-30
 
 ## 统一侧栏结构
 
-所有一级页面共享默认 270px rail；普通页面可调宽，macOS 与 Web 设置页固定 270px。普通顶行为 50px，会话顶行为 38px。侧栏品牌字标为 `Rovai AI`，不带副标题或通知铃铛；
+所有一级页面共享默认 270px rail；普通页面可调宽，macOS 与 Web 设置页固定 270px。普通顶行为 50px，会话顶行为 38px。侧栏品牌字标为 `LOOM`，不带副标题或通知铃铛；
 普通侧栏在“新对话”后依次提供“队员”“团队”“使命板”“定时任务”一级入口，底部以“设置”为主入口。
 “记忆”位于设置分类，存在待审核项时在设置旁保留带数量的审核快捷入口；存在可操作 App 新版本时，其右侧可以出现独立的紧凑更新状态徽标。
 徽标只深链到“关于与更新”，不改变“设置”主入口恢复最后设置分类的语义。应用内普通提醒只在新动态
@@ -31,7 +31,7 @@ last_updated: 2026-11-30
 - 启动框架复用相同布局偏好；尚未允许交互或正在关闭时禁用按钮与分隔线。
 
 回归命令为 `pnpm test:navigation-shell`，使用隔离 Electron Renderer fixture，覆盖原生拖拽、折叠恢复、键盘、
-偏好持久化、内容挂载与草稿保留；`ROVAI_KEEP_NAVIGATION_FIXTURE=1` 保留截图，不连接 Core、Runtime 或日常 userData。
+偏好持久化、内容挂载与草稿保留；`LOOM_KEEP_NAVIGATION_FIXTURE=1` 保留截图，不连接 Core、Runtime 或日常 userData。
 
 普通侧栏依次显示置顶内容和 Project。每个 Project 行负责展开/折叠，不显示独立折叠图标；
 右侧保留沿用 New Chat 的笔记本与笔图标及三点菜单；两者默认隐藏，悬浮、键盘可见焦点或菜单打开时显示，
@@ -223,7 +223,7 @@ App 启动后立即读取本机 Main Window Session，Core capability ready 后�
 覆盖完整 Renderer 视口的不透明品牌画布：日间使用纯白 `--conversation-surface`，夜间使用 Steel Night 的实心
 `--conversation-surface`，不得透出、模糊或伪造底层页面。
 
-画布中央只显示 48px 完整 Rovai horizon 品牌标记，以 1600ms 的轻微明暗呼吸表达等待；不显示可见文案、Spinner、进度、
+画布中央只显示 48px 完整 LOOM horizon 品牌标记，以 1600ms 的轻微明暗呼吸表达等待；不显示可见文案、Spinner、进度、
 骨架、背景预览或步骤信息。辅助技术仍通过单一 polite busy status 获得“正在打开会话”。`prefers-reduced-motion`
 下品牌标记保持静止；目标真正 ready 后，画布用 180ms 淡出再释放交互与焦点。普通已就绪页面内部的独立加载仍保留
 既有骨架与目标语义。
@@ -318,7 +318,7 @@ Cline 使用共享原生认证引导；正常检查和模型任务不自动启�
 
 macOS 保留 hidden title bar 与受控 drag region；新对话、设置、队员、定时任务和记忆页使用同一个内容列全宽、
 固定 50px 的透明拖拽带，位于顶部的交互控件保留明确的 `no-drag` 点击区域。Windows 隐去包含 App 图标与
-`Rovai AI` 的系统标题文字层和系统 menu bar 呈现，只以 Renderer 投影 `File / Edit / View / Window` 顶层入口；
+`LOOM` 的系统标题文字层和系统 menu bar 呈现，只以 Renderer 投影 `File / Edit / View / Window` 顶层入口；
 入口经受限 IPC 打开既有 Electron 原生 submenu，不重建 command 或 accelerator。顶层菜单行与 Window Controls Overlay
 都使用当前有效 `ThemeId` 的 `--rail` 对应色，caption 图标使用对应 `--ink`；建窗与切换均覆盖五套配色，
 `system` 跟随 Day / Night。行高读取系统 WCO environment value 适配 DPI；侧栏顶部预留仅在 Windows

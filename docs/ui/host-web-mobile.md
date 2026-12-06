@@ -30,7 +30,7 @@ last_updated: 2026-10-25
 沿用 UI-UX-Pro-Max 的触摸和响应式指导，以 [DESIGN](../../DESIGN.md) 与共享主题为视觉依据。
 手机主要阅读面为白 / 黑，身份、状态、证据和控件继续使用语义 token；列表新动态点使用 Desktop 同款 `--conversation-unread`。
 普通主按钮（含“使用此目录”）使用当前主题的共享操作色；状态与链接使用各自语义 Token。
-Web / Mobile 浏览器页签统一为 `Rovai AI`。远程连接中的“退出登录”保持单行，不拉伸字距。
+Web / Mobile 浏览器页签统一为 `LOOM`。远程连接中的“退出登录”保持单行，不拉伸字距。
 普通页面仅保留标题与操作，登录和关于页保留品牌。根页面和普通会话由标题左侧打开统一主菜单抽屉，
 入口、项目与会话沿用 [App Shell 导航](components/app-shell-navigation.md)，底部为“设置”。
 不再显示五项底栏，设置旁不放日夜快捷按钮。切换会话仍在抽屉内完成；打开和关闭抽屉不替换下方工作区，
@@ -157,7 +157,7 @@ Composer 外壳内边距 4px，提示与编辑区同用 6px 起点；提示默�
 | --- | --- | --- |
 | 对话、执行和共享管理 | 当前 Host 授权能力 | 当前 Host 授权能力 |
 | 渠道 | 正式管理页；使用宿主登录态发布、重试与结构化选择 | 隐藏，遗留入口明确不支持 |
-| 连接/切换/重新登录渠道 | 指向运行服务的那台 Rovai Desktop | 不提供导入或替代路径 |
+| 连接/切换/重新登录渠道 | 指向运行服务的那台 LOOM Desktop | 不提供导入或替代路径 |
 | 关于与更新 | 真实版本与 Desktop 标识，只读版本说明，无更新操作 | 真实版本与 Server 标识，共享 Desktop 的检查、下载与安装重启体验 |
 | Web 退出 | 只退出当前会话，不停止 Host、渠道或任务 | 只退出当前会话，不停止 Host 或任务 |
 
@@ -180,9 +180,9 @@ Server 更新通过统一 Rust Host 的认证接口完成，使用独立 Server 
 独立 Server 验证。
 最终紧凑稿的包级检查和本机安装交接见验收记录。
 
-`pnpm build:web` 仍是现行构建入口；历史 `test:host-web-mobile` 已随旧壳退役，不是现行命令。旧验收需要本机已构建的 `rovai-host`、`rovai-server`、macOS Chrome 和已安装的 Codex CLI。
+`pnpm build:web` 仍是现行构建入口；历史 `test:host-web-mobile` 已随旧壳退役，不是现行命令。旧验收需要本机已构建的 `loom-host`、`loom-server`、macOS Chrome 和已安装的 Codex CLI。
 新建使命用例在隔离数据内配置队员使用 Runtime 默认模型，只保存使命，并断言没有启动 Run。
-`ROVAI_MOBILE_OUTPUT=<绝对路径>` 可保留截图与 JSON。测试使用隔离数据根、Skill Library、MCP config 和浏览器目录，
+`LOOM_MOBILE_OUTPUT=<绝对路径>` 可保留截图与 JSON。测试使用隔离数据根、Skill Library、MCP config 和浏览器目录，
 日志记录绝对位置，不使用日常 App 数据，也不启动真实 Runtime。
 
 真实 Host 用例覆盖登录、列表 5 → 10 → 11 → 5、会话抽屉、执行入口、二级面板关闭返回、切换/刷新草稿、Return、@、共享管理和六种计划。

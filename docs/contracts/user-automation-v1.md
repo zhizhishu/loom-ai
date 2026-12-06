@@ -9,7 +9,7 @@ last_updated: 2026-08-23
 
 # User Automation v1
 
-本文冻结普通用户从终端控制正在运行的 Rovai Desktop，以及执行一次 Runtime Diagnostic Trial 的 V1
+本文冻结普通用户从终端控制正在运行的 LOOM Desktop，以及执行一次 Runtime Diagnostic Trial 的 V1
 边界。它不是调试接口，也不是 Agent Runtime 的 Built-in Tool transport。决定理由见
 V1.21-D01和
 V1.21-D02。Runtime 隔离与原子发送的修正理由见
@@ -18,21 +18,21 @@ V1.21-D04。
 
 ## 1. 一个 binary、两条运输
 
-安装包只交付一个 `rovai` binary：
+安装包只交付一个 `loom` binary：
 
 ```text
-rovai send ...       -> Agent CLI transport
-rovai app ...        -> User Automation transport
+loom send ...       -> Agent CLI transport
+loom app ...        -> User Automation transport
 ```
 
 两条运输只共享可执行文件，不共享 endpoint、credential、调用身份、授权、Envelope、receipt 或命令目录。
-`rovai app` 不能使用 AgentRun process-private context，Agent CLI 也不能使用 User Automation credential。
+`loom app` 不能使用 AgentRun process-private context，Agent CLI 也不能使用 User Automation credential。
 Electron Main 拥有 User Automation Server；每条命令是短进程，经当前用户私有的本地 IPC 调用 Main，再由
-Main 调用封闭的 Core method。不存在 `rovai-app` daemon、generic Core invoke 或 schema discovery。
+Main 调用封闭的 Core method。不存在 `loom-app` daemon、generic Core invoke 或 schema discovery。
 
 V1 的 User Automation transport 只在 macOS 交付，使用 Unix Socket。Desktop 未运行、context 过期或 socket
 不可连接时返回 `app_not_running`；命令不得暗中启动 App。未来启动能力必须使用另行定义的显式
-`rovai app launch`。
+`loom app launch`。
 
 ## 2. 本机发现与鉴权
 
@@ -40,15 +40,15 @@ Desktop 每次启动创建随机 `instanceId`、高熵 User Automation credentia
 context 原子写入当前用户应用数据目录的 `automation-v1/connection-v1.json`。目录和 socket 为 `0700`，
 context 为 `0600`；context 至少包含 contract version、instance ID、PID、endpoint 和 credential。
 
-CLI 默认只读标准 Rovai AI 应用数据目录。测试可以显式设置
-`ROVAI_APP_AUTOMATION_CONTEXT` 指向隔离实例；这不是生产远程寻址或任意 endpoint 参数。Server 对每个请求
+CLI 默认只读标准 LOOM 应用数据目录。测试可以显式设置
+`LOOM_APP_AUTOMATION_CONTEXT` 指向隔离实例；这不是生产远程寻址或任意 endpoint 参数。Server 对每个请求
 同时验证 `contractVersion`、`instanceId` 与 credential，限制单帧为 4 MiB，只接受一行完整 JSON，并在
 关闭时移除本实例 socket/context。credential 不进入 stdout、日志、错误 details 或 Trial bundle。
 
 `0700/0600` 只隔离其他 OS 用户，不隔离同一用户下的受管 Runtime。macOS 上，所有 Core-managed Probe、Host、
 one-shot Runtime 及其后代必须由 Managed Process 边界施加 OS 级 file read/write deny，覆盖当前实例完整
-`automation-v1` 树；sandbox 无法建立时在投递输入前 fail closed。Runtime 环境中的 `rovai --help` 不展示
-`app` namespace，直接调用 `rovai app ...` 也稳定拒绝；这只是纵深防御，安全性不能依赖可被子进程修改的环境
+`automation-v1` 树；sandbox 无法建立时在投递输入前 fail closed。Runtime 环境中的 `loom --help` 不展示
+`app` namespace，直接调用 `loom app ...` 也稳定拒绝；这只是纵深防御，安全性不能依赖可被子进程修改的环境
 变量、PATH 或 CLI 分支。普通用户自己启动的同 UID 终端进程仍可使用该 credential，这是 User Automation 的
 目标 principal。
 
@@ -77,30 +77,30 @@ CLI stdout 始终为一个 JSON document；业务拒绝使用非零退出码和�
 V1 只提供以下普通用户命令：
 
 ```text
-rovai app status
-rovai app runtime list
-rovai app runtime check --adapter <adapter>
-rovai app runtime models --adapter <adapter>
-rovai app member list
-rovai app member show --agent-id <id>
-rovai app member create --display-name <name> [--avatar-ref <ref>] [--team-role <role>]
+loom app status
+loom app runtime list
+loom app runtime check --adapter <adapter>
+loom app runtime models --adapter <adapter>
+loom app member list
+loom app member show --agent-id <id>
+loom app member create --display-name <name> [--avatar-ref <ref>] [--team-role <role>]
                         [--professional-responsibilities <text>]
                         [--personality-trait <trait> ...] [--working-principles <text>]
                         [--growth-topic <text>]
-rovai app member runtime set --agent-id <id> --expected-version <version> --adapter <adapter>
+loom app member runtime set --agent-id <id> --expected-version <version> --adapter <adapter>
                              (--runtime-default | --model <model-id>)
                              --permission-schema-version <version> --permissions-json <object>
                              [--model-options-json <object>]
-rovai app member runtime clear --agent-id <id> --expected-version <version>
-rovai app camp create [--name <name>] (--workspace <directory> | --quick-chat)
+loom app member runtime clear --agent-id <id> --expected-version <version>
+loom app camp create [--name <name>] (--workspace <directory> | --quick-chat)
                       --member <id> [--member <id> ...] [--lead <id>]
-rovai app camp send --camp-id <id> --agent-id <id> (--body <text> | --body-file <path>) [budget]
-rovai app camp open --camp-id <id>
-rovai app agent-run show --agent-run-id <id>
-rovai app agent-run watch --agent-run-id <id>
-rovai app agent-run export --agent-run-id <id> --output <directory>
-rovai app agent-run cancel --agent-run-id <id>
-rovai app trial run --agent-id <id> --workspace <directory> --task-file <file> [--timeout 30m]
+loom app camp send --camp-id <id> --agent-id <id> (--body <text> | --body-file <path>) [budget]
+loom app camp open --camp-id <id>
+loom app agent-run show --agent-run-id <id>
+loom app agent-run watch --agent-run-id <id>
+loom app agent-run export --agent-run-id <id> --output <directory>
+loom app agent-run cancel --agent-run-id <id>
+loom app trial run --agent-id <id> --workspace <directory> --task-file <file> [--timeout 30m]
                     [--wait | --no-wait] [--export <directory>] [--open]
 ```
 

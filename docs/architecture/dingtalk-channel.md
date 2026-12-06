@@ -55,7 +55,7 @@ Renderer 渠道设置
 ```
 
 Renderer 只呈现 Provider snapshot 和显式 Owner 动作。它不接触控制台 Cookie/Token、AppSecret、Session 原文、控制面输出、
-transport conversation 或 pending aggregate。Main 拥有外部网络和运行期秘密；Core 在 `rovai.sqlite` 中拥有明文持久
+transport conversation 或 pending aggregate。Main 拥有外部网络和运行期秘密；Core 在 `loom.sqlite` 中拥有明文持久
 Session/credential 以及业务 identity、项目/Camp、admission、
 membership 与 Outbox。DingTalk Host 不直接创建 CampMessage、Delivery 或 AgentRun。
 
@@ -68,8 +68,8 @@ Main 的 `DingTalkLoginProtocol` 从后台入口获取本次认证上下文，�
 Renderer 只传可见矩形，不获得页面或 Session 控制权，不自动替用户选择企业。
 不打开系统浏览器或独立可见登录窗口。取消、完成和父窗口退出会清理页面及隐藏 host；取消是无告警的 no-op。
 `/baseInfo` 的 `corpId + staffId` 仍是 Owner 身份。
-Rovai 不需要预注册 OAuth Client、loopback、设备授权、token broker、第三方 Client Secret 或用户 Chrome Profile。
-平台 SSO 的 OAuth 页面只是平台自身的登录实现，不是 Rovai 的另一条授权链。
+LOOM 不需要预注册 OAuth Client、loopback、设备授权、token broker、第三方 Client Secret 或用户 Chrome Profile。
+平台 SSO 的 OAuth 页面只是平台自身的登录实现，不是 LOOM 的另一条授权链。
 
 `ElectronDingTalkDeveloperSessionService` 拥有非 persist Cookie jar、staged 账号切换、身份串行校验和 SQLite revision/CAS。
 接口扫码使用同一个 API jar 完成身份确认；额外交互/浏览器续接后将允许字段/域名校验的 Snapshot 恢复到 API-only jar，
@@ -86,15 +86,15 @@ Main jar 内。所有完整 URL、Cookie、Secret、response body 与远端错�
 未知 wire shape、redirect、超长响应、timeout 与取消均有明确边界；不自动重放 mutation，不回退 OAuth/MCP。
 控制台内部协议存在漂移风险，不能把它表述为公开 OpenAPI 稳定承诺。Gateway 仍是 Main Adapter，不是 Core domain API。
 
-Desktop 包只携带 Rovai 自己的 Core 与 CLI sidecar，不含第三方钉钉可执行文件、压缩载荷、许可证资源、版本/SHA allowlist、
-重签排除或子进程协议。macOS 打包门禁会拒绝出现 `dws`、`dws.gz` 或 `dws.exe`；Windows extraResources 同样只列 Rovai
+Desktop 包只携带 LOOM 自己的 Core 与 CLI sidecar，不含第三方钉钉可执行文件、压缩载荷、许可证资源、版本/SHA allowlist、
+重签排除或子进程协议。macOS 打包门禁会拒绝出现 `dws`、`dws.gz` 或 `dws.exe`；Windows extraResources 同样只列 LOOM
 sidecar。Stream 从始至终由 Main 内的 `dingtalk-stream` SDK 直接连接，不经过本地转发进程。
 
 切换账号时旧 Session 保持有效：Main 在独立 staged jar 完成新登录并读取完整
 `corpId/userId/userName/corpName`，再调用 `channels.dingtalk.account.commitConnection`，由单一 SQLite 事务同时替换当前
 Developer Session 与 connected account。Core 失败时只丢弃 staged jar，旧 SQLite/内存 Session 均不变。Cookie 轮换
 通过 Session revision CAS 保存；失败的轮换结果暂存在 Main，下次先回读 revision 并补存，不能覆盖新账号或复活断开状态。
-启动恢复同一 Cookie Snapshot；明确登录拒绝时先允许官方 SSO 在隐藏窗口续接，不承诺固定有效天数，也没有 Rovai refresh token。
+启动恢复同一 Cookie Snapshot；明确登录拒绝时先允许官方 SSO 在隐藏窗口续接，不承诺固定有效天数，也没有 LOOM refresh token。
 断网、timeout、未知响应和 SQLite 失败保留 Session；本地加载失败必须可重试，不缓存成未登录。
 只有明确没有 Session、SSO 无法续接的登录失效或身份漂移时才按 account/version expire。断开/明确过期仍在 Core 同一事务
 删除当前 Provider Session 并更新账号状态，不关闭、迁移或删除已发布 Bot。显式连接/断开或 Host stop 使旧启动检查失效。
@@ -112,7 +112,7 @@ agentId
   ↔ credentialRef
 ```
 
-新建应用描述使用与飞书一致的 `Rovai AI Teammate · <teamRole>`，无角色时回退为“协作者”；钉钉控制台可按既有
+新建应用描述使用与飞书一致的 `LOOM Teammate · <teamRole>`，无角色时回退为“协作者”；钉钉控制台可按既有
 字符白名单把中点规范化为空格。completed credential 恢复仍是同一 App 的只读恢复，不为了更新描述修改或重建远端应用。
 
 发布前复核 Web Session 与 intent 冻结的 `corpId + userId digest`。只创建普通 `appType:2` 企业内部应用，不套用 AI 模板。
@@ -131,7 +131,7 @@ completed intent 不替代本地 credential 可用性检查。重试先读取 ex
 
 Gateway 规范化 console 的数字模式/状态、grouped scopes 和无 data 的成功响应，不在上层猜测字段。
 没有额外 business event code 时只使用 SDK Robot/Card topics；未验证事件订阅保持关闭。
-`DING_BPMS + requiredApproval:false` 映射 `NO_APPROVAL` 可直接发布；`SELECT_APPROVER` 必须把远端候选人投影到 Rovai Dialog，由 Owner 明确选择后继续；`AUTO`
+`DING_BPMS + requiredApproval:false` 映射 `NO_APPROVAL` 可直接发布；`SELECT_APPROVER` 必须把远端候选人投影到 LOOM Dialog，由 Owner 明确选择后继续；`AUTO`
 按远端事实处理。提交审批后若状态仍为 audit/review，intent 停在 `awaiting_approval`，不是失败。publish 请求超时或返回
 错误时先读冻结 version status；已 release 就收敛成功，不能重复发布。App current version 自动进入新 INIT draft 不等于发布失败。
 不自动确认敏感权限，不扩大可见范围。只有 create outcome unknown 且没有任何可信 App ID
@@ -227,7 +227,7 @@ Stream callback fast ACK
 
 群 callback 由 exact credential-bound App Stream、已校验的 `robotCode` 与 `isInAtList=true` 共同证明 receiving Bot。
 `chatbotUserId` 与 `atUsers[].dingtalkId` 都是 opaque provider identity，真实 callback 可能使用不同编码，二者不得再做
-相等判断；普通成员 mention 也不得推导 Agent target。多 Rovai Bot 由多个独立 App Stream 的真实接收事实证明，每份
+相等判断；普通成员 mention 也不得推导 Agent target。多 LOOM Bot 由多个独立 App Stream 的真实接收事实证明，每份
 callback 立即合并到同一 SQLite aggregate，目标按首次持久观察顺序冻结，首观察 App 唯一负责 acknowledgement 与项目卡。
 Main 正常存活时在 3 秒后提交完整集合；Main 重启错过定时器时，Core 在 deadline 后以非空且相等的 expected/observed
 集合自动封口。两条路径都只能产生一个 durable inbound receipt、一个 CampMessage 与有序目标 Delivery 集；迟到 callback 不重复发布。

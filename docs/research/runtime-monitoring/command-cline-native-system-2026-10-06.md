@@ -39,7 +39,7 @@ User 消息 `f80961bc-8447-42f1-83e0-a1f02b8107b9` 要求继续原生 MCP、尽�
 | 文件读取与编辑 | 两者用原生工具创建/读取/替换/读回，before60→after60，keep60 保留；沿现有 reported_mutation 展示。在隔离新包实际点击两者的文件变化入口，均打开 +1/−1 面板并显示删除 before60、新增 after60。Command 精确包含末尾换行；Cline apply_patch 未补末尾换行，模型声称“有换行”与实际字节不符，未据回复冒领字节级通过 |
 | Command 原生 stdio | 实际 native server 启动，cwd 等于分配目录；`${literal60}` 作为字面值到达服务器，未被二次展开；schema 被发现 |
 | Command 原生 HTTP | initialize、tools/list 均到达本机服务器；测试请求头含字面 `${literal60}`，检查全为 true |
-| 原生同名优先 | 原生 NATIVE_SAME60 启动；同名 Rovai Assignment 为 skipped_native_name_conflict；ASSIGNED_MUST_NOT_START60 未启动 |
+| 原生同名优先 | 原生 NATIVE_SAME60 启动；同名 LOOM Assignment 为 skipped_native_name_conflict；ASSIGNED_MUST_NOT_START60 未启动 |
 | 原生配置更新 | 后续 Host 启动标记由 NATIVE60_V1 变为 NATIVE60_V2；普通执行和公开发送成功 |
 | 撤销与关闭 | 后续 Command Run 的两个 Assignment 均为 unassigned；清理后的两者新 Run 的 MCP exposure 均为空。旧配置的空闲 Host 仍按共享 30 分钟 TTL 保留，未供新配置复用；正常退出隔离 App 后，Host 及测试 MCP 子进程均为零 |
 | Command MCP 真实调用 | **未通过**：独立官方 ACP 探针和 packaged App 均搜索到 schema，但真正工具调用为零。App 模型还重复搜索，保留为模型未遵守次数限制，不能冒称调用成功 |
@@ -53,7 +53,7 @@ User 消息 `f80961bc-8447-42f1-83e0-a1f02b8107b9` 要求继续原生 MCP、尽�
 由此触发 Command 配置 fence，generation 从 18 变为 19；这次有意配置变化不属于前述 warm/cold 连续性测试。
 隔离开发包已重新打开，测试成员配置保留。
 
-Cline 文件末尾换行反例来自实际 apply_patch，不是 Rovai 擅自改写原文件。本轮再次说明编辑输入只能作为
+Cline 文件末尾换行反例来自实际 apply_patch，不是 LOOM 擅自改写原文件。本轮再次说明编辑输入只能作为
 原生报告片段，不能从模型最终文案或拟议 patch 推出 exact file state；现行 `reported_mutation` 边界保持正确。
 
 Command 的问题并非“官方 ACP 不支持 MCP 注入”：[官方 MCP 文档](https://commandcode.ai/docs/mcp)
@@ -83,11 +83,11 @@ Cline 的正常 Rule 加载已完成，但[固定版本 ACP](https://github.com/
 | Bootstrap / Context | Codex/Claude/Grok native append；Pi/DSH managed System；OpenCode/Copilot 等 first_payload | managed System Mod；有 required readiness/绑定门禁 | **本轮补齐 managed System Rule**；正常加载可靠，未新增 required-plugin 门禁 |
 | Compaction continuity | 各原生引擎不同；System 保护或按完成信号补发 | manual/threshold/随后 cold 已验；overflow/retry、产品进度未全验 | **上游 ACP 未启用引擎**；System Rule 已接，不能声称压缩通过 |
 | Skills | 工具箱索引共享，原生扫描路径各异 | 原生 .commandcode/skills 发现/读取/撤销已有证据 | 原生发现/读取/撤销已有证据；两者完整热更新/并发同名矩阵未全验 |
-| External MCP | Codex/Claude/各 ACP 的交付通道及同名策略不同；Pi 明确不支持 External MCP | **原生私有配置**；发现/更新/撤销/同名边界已接；当前 BYOK 实际调用未过 | 原生私有配置；stdio/HTTP 实际调用已过，Rovai 同名定义优先 |
+| External MCP | Codex/Claude/各 ACP 的交付通道及同名策略不同；Pi 明确不支持 External MCP | **原生私有配置**；发现/更新/撤销/同名边界已接；当前 BYOK 实际调用未过 | 原生私有配置；stdio/HTTP 实际调用已过，LOOM 同名定义优先 |
 | Tool / Action / Output | 复用 Command、文件路径和分级 Diff；上游证据精度不同 | read/edit ±、正常/空/大输出已有证据；结构化非零 exit 不足 | read/edit ±、失败、非零已有证据；原生 patch 不保证完整字节或末尾换行 |
 | Narration / Final / Missing-Send | 显式 send、合格 missing-send 恢复与公开去重共享 | 均已接、主路径及故障后终态已有证据 | 同左；模型结果声明不能代替实际工具验证 |
 | Permission / Approval / Workspace | 原生权限权威、共享审批展示和响应 | 五种原生 mode，allow/deny/cancel 与动态切换已验 | allow/deny/cancel、manual→auto 刷新已验；更多选项组合未全验 |
-| Built-in rovai CLI | 相同租约/身份和精确发送归属 | 新包真实首次、warm、cold 显式发送通过 | 同左；全 operation 矩阵仍未逐项重跑 |
+| Built-in loom CLI | 相同租约/身份和精确发送归属 | 新包真实首次、warm、cold 显式发送通过 | 同左；全 operation 矩阵仍未逐项重跑 |
 | Usage / Cache / Cost | Codex/Claude 等原生字段各不相同，费用分原生/估算 | Prompt 四桶 + ACP Session Gauge；reasoning/Run 原生费用未知 | Plugin 根调用四桶、可选 reasoning、精确配置窗口；费用未知 |
 | Retry / Queue / Cancel / Cleanup | 使用共享恢复与进程 owner；平台能力各异 | 已验 Runtime/Core/App 强杀、无迟到写入、排队恢复；本轮正常重启复验 | 同左；完整网络/过载/压力组合、不可观测后代仍有限制 |
 | Ready / Version / Platform | 机器 Ready 与逐平台资格独立，不能用安装数量推导完整行为资格 | macOS arm64 **Preview**；其余未取得资格 | macOS arm64 **Preview**；其余未取得资格 |

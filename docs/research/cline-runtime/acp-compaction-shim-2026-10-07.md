@@ -17,7 +17,7 @@ last_updated: 2026-10-07
 
 User 消息 `20469780-9f12-408e-bdf7-9b5a2e3aeb8c` 授权试验薄启动 shim。结果：在固定的
 Cline CLI 3.0.68 / 官方 Core 0.0.90 / sub2api `gpt-6-sol` 场景，仅补启动
-`config.compaction` 就能触发原生自动压缩；隔离 Rovai Core 的 Session、Binding、System Rule、
+`config.compaction` 就能触发原生自动压缩；隔离 LOOM Core 的 Session、Binding、System Rule、
 工具和冷恢复验证通过。该结果不构成生产切换或 First-Class 准入，生产仍调用官方 `cline --acp`。
 
 完整数值、原生事件、Run 归属和摘要见[脱敏证据](acp-compaction-shim-2026-10-07.evidence.json)。
@@ -85,9 +85,9 @@ MCP receipt 由测试服务器在实际 `tools/call` 时随机生成，每阶段
 shim 压缩后的一次写文件请求收到 ACP `reject_once`，没有创建文件；cold 的允许请求继续生效。
 每组正常退出后以新 PID `session/load` 同一完整原生 Session ID，再次完成能力检查。
 
-## 隔离 Rovai 产品验证
+## 隔离 LOOM 产品验证
 
-使用此前验收包中未修改的 `rovai-core`，通过正常 Core 命令设置实验启动程序、成员和 Camp。
+使用此前验收包中未修改的 `loom-core`，通过正常 Core 命令设置实验启动程序、成员和 Camp。
 数据目录、原生 Home、Skill Library、MCP、workspace 与 Runtime Files Root 全部隔离。
 没有手写 Binding 或修改数据库；SQLite 仅以只读模式采集证据。
 
@@ -156,4 +156,4 @@ python3 docs/research/cline-runtime/fixtures/compaction_acp_probe.py \
 
 实验说明“启动配置遗漏”是该场景的阻断点。薄的是注入逻辑；部署仍须管理固定 CLI 源码、官方 SDK、
 Bun、依赖锁和版本保护，并不等于已经具备一个稳定生产 adapter。优先推动上游补齐原生 ACP 配置；
-若要采用 Rovai shim，须另行完成产品身份、打包升级和剩余故障矩阵的设计与准入。
+若要采用 LOOM shim，须另行完成产品身份、打包升级和剩余故障矩阵的设计与准入。

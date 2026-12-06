@@ -118,24 +118,24 @@ host-controlled debug 使用，不构成 Agent-facing discovery，也不能经�
 
 | Agent command | Canonical operation |
 | --- | --- |
-| `rovai send` | `camp.message.send` |
-| `rovai task create` | `team.create_task` |
-| `rovai task get` | `team.get_task` |
-| `rovai task update` | `team.update_task` |
-| `rovai task list` | `team.list_tasks` |
-| `rovai camp list` | `camp.list` |
-| `rovai camp search` | `camp.search` |
-| `rovai camp read` | `camp.read` |
-| `rovai history search` | `history.search` |
-| `rovai memory search` | `memory.search` |
-| `rovai memory read` | `memory.read` |
-| `rovai memory write` | `memory.write` |
-| `rovai memory propose-hearth` | `memory.propose_hearth` |
+| `loom send` | `camp.message.send` |
+| `loom task create` | `team.create_task` |
+| `loom task get` | `team.get_task` |
+| `loom task update` | `team.update_task` |
+| `loom task list` | `team.list_tasks` |
+| `loom camp list` | `camp.list` |
+| `loom camp search` | `camp.search` |
+| `loom camp read` | `camp.read` |
+| `loom history search` | `history.search` |
+| `loom memory search` | `memory.search` |
+| `loom memory read` | `memory.read` |
+| `loom memory write` | `memory.write` |
+| `loom memory propose-hearth` | `memory.propose_hearth` |
 
 不增加 `task complete/claim/block/cancel/delete`。这些 Task 状态变化和原子 claim 都通过
-`rovai task update` + `expectedVersion` 完成。
+`loom task update` + `expectedVersion` 完成。
 
-CLI 没有 Agent-facing `rovai tool list`、`tool describe`、隐藏 discovery、`tool invoke` 或
+CLI 没有 Agent-facing `loom tool list`、`tool describe`、隐藏 discovery、`tool invoke` 或
 `tool call`。Dotted operation 是 Core identity，不是 generic command。`<command> --help` 只列
 必要 flags、输入来源互斥、关键限制和短示例，不输出完整 JSON Schema、Envelope、receipt、
 catalog digest 或错误全集。
@@ -270,9 +270,9 @@ Agent-controlled `--full`、output mode 或环境变量。
 
 Session Charter / Bootstrap 只说明：
 
-- 使用 bundled `rovai` 和十三项固定命令；
+- 使用 bundled `loom` 和十三项固定命令；
 - 以 `<command> --help` 查看必要参数；
-- `rovai send` 的 Camp 来自当前 Run，不能输入 Camp ID；
+- `loom send` 的 Camp 来自当前 Run，不能输入 Camp ID；
 - Task mutation 不通知、不启动，Task list/get 不等待、不轮询；
 - Dynamic Context 可能截断，应遵循 canonical `retrieveWith`。
 
@@ -289,12 +289,12 @@ Fleet 在接收 Agent input 前必须证明 bundled CLI 报告 `contract-v4 ipc-
 v0.47 不接受或翻译：
 
 - v3 `contractVersion`、`cliCommandVersion`、`agentOutputContractVersion` 或 Runtime capability；
-- 十二项 catalog 与缺少 `rovai task get` 的 Bootstrap/help；
+- 十二项 catalog 与缺少 `loom task get` 的 Bootstrap/help；
 - v0.46 四态 Task input/result/list shape、动态 `claim:<agentId>` action 或旧 replay；
 - 混用 v4 CLI 与 v3 Core，或 v3 CLI 与 v4 Core；
 - Agent-facing discovery、generic invoke alias、Envelope output mode 或旧 send Camp input。
 
-Rovai-owned App data 按
+App-owned data 按
 ADR-0118执行一次受管
 clean reset；用户 workspace、外部 Runtime Home/config/credentials 与外部 MCP state 不在
 清理范围。
@@ -322,7 +322,7 @@ v3/v4 混跑。外部 MCP 继续经 Runtime-native Projection，永不进入 Bui
 - [Built-in Tool Transport v3 (historical)](builtin-tool-transport-v3.md)
 - [Camp Message Send v2](camp-message-send-v2.md)
 - ADR-0135: Compact Agent Output over Canonical Built-in Tool Envelope
-- ADR-0124: CLI-Only Transport for Rovai Built-in Operations
+- ADR-0124: CLI-Only Transport for LOOM Built-in Operations
 - v0.47 version overview
 
 > 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

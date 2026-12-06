@@ -72,7 +72,7 @@ Member/All-members Mention、Skill 文本降级、部分与反向选区、折叠
 
 ## 分析范围与证据状态
 
-- 仓库：Rovai-ai；分析基线 `origin/main` `8499eba7`（含 PR #92）；PR #92 实施 commit `a0ea7a03`。
+- 仓库：LOOM；分析基线 `origin/main` `8499eba7`（含 PR #92）；PR #92 实施 commit `a0ea7a03`。
 - 用户证据：序列 1–9 中 `123` + 空格立即多份、中文短句整段复制并逐字缩短、用户明确回复“编辑时”。
 - 队员诊断证据：序列 5 奥黛丽确认坏内容已写入 `camp_message`，排除 Core 重复发送，最强嫌疑为
   `compositionend → requestAnimationFrame → syncNativeDom → React 受控回写/selection 恢复` 竞态。

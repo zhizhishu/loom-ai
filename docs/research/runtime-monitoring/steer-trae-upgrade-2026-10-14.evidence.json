@@ -80,7 +80,7 @@
     "correctedOrder": "traecli --permission-mode <configured-value> acp serve",
     "oldVersionInitializeWithCorrectedOrderPassed": true,
     "productSteerImplemented": false,
-    "dailyRovaiAppInstalledOrRestarted": false
+    "dailyLoomAppInstalledOrRestarted": false
   },
   "coreChecks": [
     {
@@ -123,7 +123,7 @@
       "version": "traecli 0.209.1",
       "modelCount": 82,
       "modelSelection": "trae-cn-cli://runtime-default",
-      "output": "ROVAI_TRAE_ACP_OK",
+      "output": "LOOM_TRAE_ACP_OK",
       "cleanup": "rejected: fixture outside the platform temporary directory"
     },
     {
@@ -134,7 +134,7 @@
       "version": "traecli 0.209.1",
       "modelCount": 82,
       "modelSelection": "trae-cn-cli://runtime-default",
-      "output": "ROVAI_TRAE_ACP_OK",
+      "output": "LOOM_TRAE_ACP_OK",
       "cleanup": "passed"
     }
   ],

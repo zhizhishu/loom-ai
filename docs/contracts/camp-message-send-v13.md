@@ -14,7 +14,7 @@ fanout, budget, attachment-only payload and accepted result shapes remain unchan
 Attachment v2.
 
 Before the public transaction, Core derives an idempotent ingest identity from the authenticated Binding and scoped Tool
-Call identity, revalidates each workspace/`ROVAI_RUN_TMP` source, copies it once through private same-filesystem staging,
+Call identity, revalidates each workspace/`LOOM_RUN_TMP` source, copies it once through private same-filesystem staging,
 promotes it under an opaque Camp-scoped identity, and records its verified receipt. Core then re-authorizes the source
 Run/Binding before the send transaction.
 

@@ -8,7 +8,7 @@ last_updated: 2026-10-24
 # Hermes ACP 客户端环境：上游最小修复可行性
 
 User sequence 50 明确保持 CLI，不切 MCP，也不把逐 Run 向模型提供专用 CLI 包装路径作为正式方案。
-本次结论：**方向可行，隔离开发原型已通过真实 Core、两个成员、两轮 `rovai send` 与旧 lease 拒绝验证。**
+本次结论：**方向可行，隔离开发原型已通过真实 Core、两个成员、两轮 `loom send` 与旧 lease 拒绝验证。**
 这不是未修改的 Hermes 已支持，也不是 R2 原生 Home 切换已经完成。生产启动路径、当前合同与正式能力声明未变。
 
 ## 上游关联与必要区别
@@ -48,7 +48,7 @@ Core 为本 Run 配置的 ACP 环境
    使用原生过滤逻辑，不改 personality、`agent.system_prompt` 或 system overlay。
 4. 本地 shell snapshot 排除这些名称。受控测试先复现了“新值被旧 snapshot 覆盖”，补齐排除后通过。
 5. ACP 丢失提交 ACK 后保留原环境和原 input ID。即使进程环境已经变化，同一输入的重试也不获得新授权。
-   这不授权 Rovai 自动重放结果未知的输入。
+   这不授权 LOOM 自动重放结果未知的输入。
 
 本次 Core 只在一次性源码副本中切到直接 ACP，跳过旧私有 `prepare_session`，并发送上述元数据名称。
 内置 CLI、公开 Send、Run/epoch/Binding 校验及 lease 撤销均使用真实的现有实现，没有替换成假认证服务。
@@ -58,7 +58,7 @@ Core 为本 Run 配置的 ACP 环境
 
 - [Hermes 原型补丁](native-client-env-prototype.patch)：基于官方 0.22.4 source
   `4d04303818b61bf3aa09278af48356315515965b`；含对应测试和生成的 RPC schema。
-- [Core 验证接线补丁](core-client-env-probe.patch)：基于 Rovai
+- [Core 验证接线补丁](core-client-env-probe.patch)：基于 LOOM
   `269d73b862bc7cf1a7a42f5a398ec7a203cbba8a`；只用于隔离验证，不是可发布的 R2 实现。
 - [端到端探针](client-env-feasibility-probe.mjs)及[脱敏结果](client-env-feasibility-2026-10-24.json)。
 
@@ -66,7 +66,7 @@ Core 为本 Run 配置的 ACP 环境
 
 macOS arm64；模型使用受控 loopback Responses。整理后的提交版探针独立复跑一次，同样通过。测试者预先准备唯一的临时原生 `.hermes`，
 两个成员共用它；每个成员保有不同 Session。这里的 `HERMES_HOME` 只用于测试隔离，不是生产创建私有 Home。
-预先启动共享 Gateway 时没有 Rovai Run 环境，再启动隔离 Core；Core 数据、Skill Library、工作目录全部独立。
+预先启动共享 Gateway 时没有 LOOM Run 环境，再启动隔离 Core；Core 数据、Skill Library、工作目录全部独立。
 没有补丁日常 Hermes 安装，没有使用日常 Electron 数据或真实付费模型。
 
 Hermes 从一次性源码副本运行，使用已准备的依赖。源码 clone 不含忽略的 `install-stamp.json`，
@@ -76,8 +76,8 @@ Hermes 从一次性源码副本运行，使用已准备的依赖。源码 clone 
 | 检查 | 结果 |
 | --- | --- |
 | 两个成员、不同 Session、同时执行 | A0/B0 的真实 Run 执行区间重叠；互不串会话 |
-| 直接执行 `rovai --version` 与 `rovai send` | 四轮都找到 `rovai 0.4.16 contract-v43 ipc-v3`，四次 Send 成功 |
-| 模型正文 | 检查真实请求，未出现逐 Run 的 context 文件路径；命令仍直接使用 `rovai` |
+| 直接执行 `loom --version` 与 `loom send` | 四轮都找到 `loom 0.4.16 contract-v43 ipc-v3`，四次 Send 成功 |
+| 模型正文 | 检查真实请求，未出现逐 Run 的 context 文件路径；命令仍直接使用 `loom` |
 | 公开消息归属 | 逐条核对 Core 数据库的 Thread、author、source Run；全部精确匹配 |
 | 下一轮与冷恢复 | A1/B1 使用新的 Run 上下文，分别保持 A0/B0 的原 Session ID |
 | 旧后台执行跨到 A1 期间 | 旧进程继承的上下文路径发送失败，退出 2；未取得 A1 权限 |
@@ -96,7 +96,7 @@ Hermes 从一次性源码副本运行，使用已准备的依赖。源码 clone 
 MCP 变更、多平台或付费模型。R2 的压缩策略退役、旧 Home 会话切换及完整进程回收调整仍是独立待实施工作。
 
 复现时，补丁使用零上下文格式，以 `git apply --unidiff-zero <patch>` 应用于各自精确基线的源码副本。
-在一次性目录准备相应 Hermes/Core 源码和开发二进制：`hermes-dev`、`rovai-core`、
-`rovai`；`hermes-dev` 使用该源码版本的原生入口，具备同版安装 stamp 和已准备依赖，不修改日常安装。
-然后运行 `node client-env-feasibility-probe.mjs <sandbox-root> <Rovai-source> <dependency-Home>`。
+在一次性目录准备相应 Hermes/Core 源码和开发二进制：`hermes-dev`、`loom-core`、
+`loom`；`hermes-dev` 使用该源码版本的原生入口，具备同版安装 stamp 和已准备依赖，不修改日常安装。
+然后运行 `node client-env-feasibility-probe.mjs <sandbox-root> <LOOM-source> <dependency-Home>`。
 最后一个参数只读取 `installs/` 依赖位置。原始 wire、临时 context 凭据及个人绝对路径不提交到仓库。

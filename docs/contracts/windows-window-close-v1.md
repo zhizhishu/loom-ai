@@ -35,8 +35,8 @@ Main 在 Electron 私有 userData 下保存 `window-close.json`：`{ schemaVersi
 2. 选择 Tray 前先创建并保有原生图标，验证句柄有效；创建失败保持窗口可见，保留原偏好并允许重试/退出。
 3. remember=false 仅执行本次动作；remember=true 在动作前写入所选偏好。写入失败保留弹窗和勾选，允许取消记住后执行一次。
 4. Tray 动作只 hide 同一 BrowserWindow，不销毁、不重新初始化会话、不请求 Renderer teardown 或 Core shutdown。
-   单击 Tray、“打开 Rovai”和第二次启动显示并聚焦同一窗口，必要时先 restore 普通最小化。
-5. 原生右键菜单仅“打开 Rovai / 退出 Rovai”。后者始终显式退出，忽略 ask/tray 偏好。
+   单击 Tray、“打开 LOOM”和第二次启动显示并聚焦同一窗口，必要时先 restore 普通最小化。
+5. 原生右键菜单仅“打开 LOOM / 退出 LOOM”。后者始终显式退出，忽略 ask/tray 偏好。
 6. 设置改为 ask/exit 时先显示主窗口，保存成功后移除 Tray；保存失败保持原偏好和旧 Tray。选择 exit 本身不会退出。
 7. 显式 quit/update 使未完成的 hide 和弹窗回复失效；等待已提交偏好写入后，执行既有 Renderer preparation 与 Core drain。
    preparation 失败恢复窗口可见并允许重试。最终退出清理 Tray。系统 session-end 不受选择/隐藏拦截；不新增 OS shutdown 延迟保证。

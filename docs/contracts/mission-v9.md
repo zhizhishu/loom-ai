@@ -21,7 +21,7 @@ checkout value is written back to it.
 ## Execution workspace admission
 
 A Mission remains bound to its owned persistent Worktree. Reusing an existing Worktree validates its canonical
-path, repository common directory, Git worktree registration, Rovai owner marker, execution subdirectory and Host
+path, repository common directory, Git worktree registration, LOOM owner marker, execution subdirectory and Host
 ownership. Failure to prove any of those properties rejects execution.
 
 The current checkout is not execution admission. The following observations cannot by themselves reject a new or
@@ -35,7 +35,7 @@ continued Run while the owned Worktree remains valid:
 
 Preparation therefore does not resolve the managed branch OID or Diff base before accepting an existing valid
 Worktree. This rule does not weaken restoration when the Worktree itself is absent, repository/path ownership,
-permissions, execution occupancy or cleanup fencing. Rovai does not switch branches, recreate a valid Worktree,
+permissions, execution occupancy or cleanup fencing. LOOM does not switch branches, recreate a valid Worktree,
 adopt the current branch or rewrite `baseSha` in response to checkout changes.
 
 ## Current checkout and cumulative changes

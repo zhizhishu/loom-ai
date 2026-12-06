@@ -10,7 +10,7 @@ last_updated: 2026-08-22
 
 # Cursor Agent Runtime 接入研究
 
-> 本文按 [`runtime-integration-checklist.md`](https://github.com/murray17/rovai-ai/blob/main/docs/development/runtime-integration-checklist.md) 整理。
+> 本文按 [`runtime-integration-checklist.md`](https://github.com/zhizhishu/loom-ai/blob/main/docs/development/runtime-integration-checklist.md) 整理。
 > 官方文档只能建立候选协议面；正式准入仍要求目标 CLI 版本、目标平台和可复现真实 Smoke。
 
 ## 基本结论
@@ -32,8 +32,8 @@ Transport: stdio / newline-delimited JSON-RPC 2.0 / ACP
 **已进入 Product Runtime Catalog，但在以下行为证据通过前保持逐平台 `not_qualified`：**
 
 1. `session/load` 必须在 warm Host、cold Host 和 Core restart 后保持精确 Session ID。
-2. `cursor/ask_question` 与 `cursor/create_plan` 是阻塞请求，Rovai 必须可靠响应，否则 Agent 会永久等待。
-3. 官方 ACP 页面只明确保证项目/用户 `.cursor/mcp.json`；Rovai 所需的 per-Run additive MCP 注入必须单独证明，不能靠配置文件推断。
+2. `cursor/ask_question` 与 `cursor/create_plan` 是阻塞请求，LOOM 必须可靠响应，否则 Agent 会永久等待。
+3. 官方 ACP 页面只明确保证项目/用户 `.cursor/mcp.json`；LOOM 所需的 per-Run additive MCP 注入必须单独证明，不能靠配置文件推断。
 
 Cursor CLI 默认自动更新，因此 Runtime version/fingerprint 变化必须立即使旧 Ready 和行为资格失效。
 
@@ -74,7 +74,7 @@ Probe 或 AgentRun。平台准入仍由 `AdapterKind × HostPlatformKey` 矩阵�
 
 ### 2026-08-22 本机隔离探测
 
-- `/opt/homebrew/bin/agent --version` 返回 `grok 0.2.118`，证明通用命令名存在真实产品碰撞；因此 Rovai
+- `/opt/homebrew/bin/agent --version` 返回 `grok 0.2.118`，证明通用命令名存在真实产品碰撞；因此 LOOM
   以 `cursor-agent` 为 canonical command，并只在 `agent --version` 严格符合
   `YYYY.MM.DD-<build>` Cursor build identity 时接受兼容别名；
 - 用户现有 `~/.local/bin/cursor-agent` 为 `2025.09.18-7ae6800`，没有 ACP 子命令；
@@ -108,7 +108,7 @@ Discovery candidates:
 ### 私有方法处理要求
 
 - 两个阻塞请求必须有 request ID、Session/epoch fencing、超时和 restart 后 durable state。
-- `ask_question` 映射 Rovai 结构化 Ask；取消/跳过必须返回 Cursor 规定的 outcome。
+- `ask_question` 映射 LOOM 结构化 Ask；取消/跳过必须返回 Cursor 规定的 outcome。
 - `create_plan` 映射独立 Plan Review，不可冒充普通 Tool Permission。
 - 通知方法只进入受审查的私有/公开投影；不自动生成 Action、Final 或 Usage。
 - 未来未知 `cursor/*` 方法先按 vendor extension 隔离；未知阻塞 request 返回 Method not found，不能让 Host 无期限等待。
@@ -154,7 +154,7 @@ Fallback: new_only only after explicit continuity-lost record
 | Attachment root | 否 | 是 | 建议 | generated image/file paths 需要明确授权根 |
 | Per-Prompt context | 是 | 否 | 否 | 每 Prompt 按 delivery/execution epoch 重建 |
 
-如果最终只能通过 `.cursor/mcp.json` 或 `.cursor/skills` 注入资源，这些文件的 digest 必须进入 Native Session compatibility；Rovai 不能修改用户级配置。
+如果最终只能通过 `.cursor/mcp.json` 或 `.cursor/skills` 注入资源，这些文件的 digest 必须进入 Native Session compatibility；LOOM 不能修改用户级配置。
 
 ## 5. Ready 语义
 
@@ -188,7 +188,7 @@ CLI 默认自动更新。建议在真实 `agent --help` 中寻找官方的禁用
 
 ## 6. 核心能力矩阵
 
-| 能力 | Runtime evidence | Rovai implementation | 边界说明 |
+| 能力 | Runtime evidence | LOOM implementation | 边界说明 |
 | --- | --- | --- | --- |
 | Dynamic model catalog | Unverified | Disabled | 只提供 runtime-default；不伪造动态 catalog |
 | Permission / mode catalog | DocumentationOnly | Implemented | 静态 `agent/plan/ask` 与 `default/auto_review/force`；不冒充 Session 证据 |
@@ -197,7 +197,7 @@ CLI 默认自动更新。建议在真实 `agent --help` 中寻找官方的禁用
 | Cancellation | DocumentationOnly | Implemented | 复用 `session/cancel`；真实终态/迟到事件仍未验证 |
 | Reliable final boundary | DocumentationOnly | Implemented | 复用 ACP Prompt response；Missing-Send 保持 Disabled |
 | External MCP | Unverified | Disabled | `.cursor/mcp.json` 已确认；per-Run additive MCP 未确认 |
-| Rovai managed Skill | DocumentationOnly | Implemented | 只投影项目 `.cursor/skills`；load/invocation 未验证 |
+| LOOM managed Skill | DocumentationOnly | Implemented | 只投影项目 `.cursor/skills`；load/invocation 未验证 |
 | Runtime advertised commands | Unverified | NotImplemented | Skill slash command存在，但 ACP update 时机需 Probe |
 | Compaction signal | NotObserved | Disabled | 未发现官方 ACP structured compaction lifecycle |
 | Usage / Token / Cache / Cost | NotObserved | Disabled | Headless 能力不能直接外推到 ACP |
@@ -228,11 +228,11 @@ Cursor 还读取：
 - `AGENTS.md`
 - `CLAUDE.md`
 
-这些是 Session/Prompt 输入，不应与 Rovai managed Skill 混为同一 capability。Rovai 需要记录具体加载阶段和 digest。
+这些是 Session/Prompt 输入，不应与 LOOM managed Skill 混为同一 capability。LOOM 需要记录具体加载阶段和 digest。
 
 ### MCP
 
-官方 ACP 页面保证的是项目级/用户级 `.cursor/mcp.json`，并明确不支持 Team Dashboard MCP。对 Rovai：
+官方 ACP 页面保证的是项目级/用户级 `.cursor/mcp.json`，并明确不支持 Team Dashboard MCP。对 LOOM：
 
 - 不写用户级 MCP；
 - 优先 Probe `session/new.mcpServers` 是否真实生效；
@@ -246,7 +246,7 @@ Cursor 还读取：
 真实 Smoke 必须强制：
 
 ```text
-printf 'ROVAI_CURSOR_COMMAND_OK\n'
+printf 'LOOM_CURSOR_COMMAND_OK\n'
 ```
 
 通过条件：
@@ -264,7 +264,7 @@ printf 'ROVAI_CURSOR_COMMAND_OK\n'
 
 ```text
 Runtime evidence: NotObserved
-Rovai implementation: Disabled
+LOOM implementation: Disabled
 ```
 
 只有在 ACP transcript 中证明 source identity、scope、counter mode 和 bucket semantics 后再接入。
@@ -275,7 +275,7 @@ Rovai implementation: Disabled
 
 ```text
 Runtime structured-signal evidence: NotObserved
-Rovai detector: Disabled
+LOOM detector: Disabled
 ```
 
 ## 9. Windows 平台边界
@@ -321,7 +321,7 @@ Verification: agent --version
 11. Usage/compaction：完整枚举但不预设存在。
 12. Process cleanup 和 Native Windows 重复验证。
 
-## 11. Rovai 所需改动
+## 11. LOOM 所需改动
 
 - 已新增 `AdapterKind::CursorAgent`、Migration 104、图标、显示名和逐平台 Admission。
 - 已增加 executable discovery：首选 `cursor-agent`，严格验证后兼容 `agent`。

@@ -48,8 +48,8 @@ User 消息 80（`c023f19a-9f1c-4558-b4d4-1bbab3ddffe9`）授权将 Cline 改为
   Usage 沿既有证据/监控合同。afterModel 只采 root 模型的稀疏原生数值并核对实际 Provider/model；
   原生 Session totals 与暂定零不作为 Run 用量。
 
-本机 native Bash 会读取用户 `.bashrc` 并重排 PATH，导致裸 `rovai` 可能命中日常旧 CLI。
-Host 只在子进程环境导出 `rovai` shell function，转调共享配置已绑定的 `$ROVAI_AGENT_CLI`；
+本机 native Bash 会读取用户 `.bashrc` 并重排 PATH，导致裸 `loom` 可能命中日常旧 CLI。
+Host 只在子进程环境导出 `loom` shell function，转调共享配置已绑定的 `$LOOM_AGENT_CLI`；
 不修改用户 shell 文件、安装或模型输入。真实验收必须由数据库 `source_operation_id` 证明 bundled CLI
 确实发送，普通最终文本或 Missing-Send fallback 不算通过。
 
@@ -82,7 +82,7 @@ Host temp 已回收，清理自有 Runtime Files Root 和 Provider 副本。最�
 ```sh
 node docs/research/cline-runtime/fixtures/native_hub_product_probe.mjs --extended \
   --root /private/tmp/unique-cline-hub-fixture \
-  --core /absolute/target/debug/rovai-core \
+  --core /absolute/target/debug/loom-core \
   --cline /absolute/selected/cline \
   --settings-source /absolute/authorized/native/settings
 ```
@@ -144,7 +144,7 @@ Node 337 passed / 2 skipped）和三项文档治理门禁。没有以此冒称�
 | 打包 App 主流程 | `pnpm package:mac` 和 ad-hoc 签名验证；真实 Renderer→preload→Core 路径九轮：8 succeeded + 1 cancelled；双成员、warm/cold、add/read/edit、允许/拒绝/取消/后续任务通过 |
 | 产品 basic 长上下文 | 另九轮全部 succeeded；第 7 批完整历史从 44 条/850669 bytes 降为 41 条/846911 bytes；cold 后同 Session/Binding/generation，身份和早期记忆保留，最后历史 40 条/712229 bytes |
 
-长上下文使用已授权 BYOK 原配置，模型目录窗口仍为 272000，没有改写窗口或使用 Rovai 摘要。
+长上下文使用已授权 BYOK 原配置，模型目录窗口仍为 272000，没有改写窗口或使用 LOOM 摘要。
 持久历史最后一条原生 Assistant 的 inputTokens 曾为 550771，cold 后为 460213；这不等于模型窗口就是该数值。
 没有原生 basic 生命周期通知，因此只报告历史收缩及后续执行，不伪造开始/完成事件。
 `--long-context` 有最多十批的边界，`--app` 通过实际打包 Renderer IPC 执行同一 fixture。
@@ -200,18 +200,18 @@ Vitest 2605 passed、Node 337 passed / 2 skipped，typecheck、fmt 与面向 `or
 | Bootstrap / Context | 现有冻结 B → 原生 Rule，动态 P 原 formatter | System 完整 B 恰好一次门禁、身份和早期记忆通过；未增加私有 Charter |
 | Compaction continuity | 原生 sessionConfig off/basic/agentic/default | 产品 basic 历史收缩与 cold 已验；overflow+retry、压缩取消未验；15 MiB 合成历史仍有超时负例 |
 | Skills | 既有受管索引 + 原生 config extension | 原生 skills 实际读取随机 marker 通过；受管索引/压缩后读取未验 |
-| External MCP | 原生定义追加、Rovai assignment 同名完整定义优先 | Core 分配的 stdio 工具实际 tools/call 与随机回执通过；HTTP/更新/撤销未验 |
+| External MCP | 原生定义追加、LOOM assignment 同名完整定义优先 | Core 分配的 stdio 工具实际 tools/call 与随机回执通过；HTTP/更新/撤销未验 |
 | Tool / Action / Command Output | 原生 ID 配对 + Cline typed decoder + 共享证据 | bundled CLI、原生 add/read/edit、共享文件投影 1 文件 +1/-1 通过；保留末尾 LF 负例 |
 | Narration / Final / Missing-Send | 原生文本和匹配 run.start result、共享结算 | 真实发送与成功终态通过；空最终文本保守失败；纯 Missing-Send 产品复验未做 |
 | Permission / Approval / Workspace | native toolPolicies + ActionSafety | 原生 smoke、Core allow/deny 通过；拒绝无写入，也无重复观察 Action |
-| Built-in rovai CLI | 现有 process config/lease/private IPC | 两成员、first/warm/cold 各一条 source_operation_id 回执通过；全操作目录未重跑 |
+| Built-in loom CLI | 现有 process config/lease/private IPC | 两成员、first/warm/cold 各一条 source_operation_id 回执通过；全操作目录未重跑 |
 | Usage / Cache / Cost | root afterModel 稀疏数值、native model window | 合并后 38 次调用四桶逐 Run 对账通过（前后累计保留 109 次），窗口 272000；reasoning 缺失 NULL、费用未知 |
 | Retry / Queue / Cancel / Cleanup | native acceptance/run/epoch fence + run.abort + shared tree | 正常关闭、执行中取消、延迟副作用排除和新任务通过；网络/崩溃完整矩阵未验 |
 | Ready / Version / Platform | 无模型 Hub probe、平台条件编译 | 3.0.3 Ready；Windows workspace 编译已验，Cline 仍只 macOS arm64 Preview |
 
 ## 与其他智能体的区别
 
-| Runtime | Rovai 运输后端 | System / Session 特点 | 当前差异 |
+| Runtime | LOOM 运输后端 | System / Session 特点 | 当前差异 |
 | --- | --- | --- | --- |
 | Cline | 原生 Hub WebSocket，独立认证 daemon | Rule + `sessionConfig.compaction`；原生完整历史恢复 | 本机默认 basic，原生 Hub 没有可用 basic 压缩通知；BYOK/单平台 Preview |
 | Command Code | 官方 ACP | 原生 System Mod / ACP Session | 原生压缩已验；当前 BYOK deferred MCP 实际调用仍未通过，保持 Preview |

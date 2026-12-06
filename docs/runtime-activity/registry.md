@@ -14,7 +14,7 @@ last_updated: 2026-10-26
 | `command-code-cli` | Command Code | 官方 ACP v1 | `run_level` | 按 Session/Prompt/ToolCall 配对，保留同调用标准 locations；过滤原生 proposed diff，成功 edit_file 单次替换为 reported_mutation；明确 edit 新建及 write 空正文到新正文为完整 Diff；失败、replace_all、未知旧状态保持路径回退 | 公共 ACP owner 验证 started/failed 不生成 Diff、成功片段、write 行数与私有字段排除；共享 lifecycle | 1.74.1 + 原生 sub2api/gpt-6-sol 的 read/edit/command、allow/deny/cancel 通过；隔离 App 中文/空格文件、read/edit/read、可点击 +1/−1 与 CLI 发送通过。非零 exit 仍被上游标为 completed 且只在文本中报告；macOS arm64 Preview，未取得 First-Class |
 | `cline-cli` | Cline | `acp-v1` | `run_level` | 共享 ACP tool 配对；run_commands 原生失败与成功 apply_patch/editor reported_mutation | 共享 ACP、Diff/file-operation/recovery owner | macOS arm64 Preview；[当前 ACP 验收](../research/cline-runtime/acp-retirement-2026-10-08.md)，Hub 证据退役 |
 | `codex-cli` | Codex CLI | Codex app-server | `fine_grained` | MCP 使用结构化 `server/tool`；Core v3 不生成 commandActions 标题，但非空、全 read、唯一 path 的 `commandActions` 可形成 typed read；Renderer 从公开 command 生成去 wrapper、保留完整序列并脱敏的 Shell 标题；只有 `item.type=webSearch` 可把 `item.query` 投影为 Search Operation | structured read 正反例、Renderer 跨 Runtime 命令/脱敏/详情、typed query 与普通 query 排除回归通过 | manual completion/config/process + Skill turn 通过；MCP projection 通过；`0.147.0` WebSearch wire 实证通过；`0.153.4` 文件操作矩阵通过 |
-| `pi` | Pi | Pi JSONL RPC v1 | `fine_grained` | 只消费 `tool_execution_start/update/end` 的稳定 `toolCallId`、结构化 name/input/result；同一 ToolCall 的 start/update 精确 `read/write/edit + args.path` 与成功 terminal 可形成 typed read/write；成功 `edit` 的 `result.details.patch` 只有在 old/new header 都与同 ToolCall path 完全一致且包含 hunk 时形成 unified diff；`write` 保持 path-only；update 作为累计预览，唯一 terminal 结算 Action；所有 Built-in/Extension Tool 按 Pi 原生语义执行，Rovai 不审批或阻断 | Tool started→terminal、结束事件省略参数、read/write/edit、edit patch 正例、header mismatch、write/失败 edit 反例、累计输出、重放去重和未知 Tool shape fixture 已建立；Pi 无 Rovai Approval、sandbox 或 MCP proxy | 本机 `0.84.4` + `minimax-cn/MiniMax-M3` 已通过官方配置直连；v1.52 read/write 真实结果已通过；`0.84.4` native session 的 edit patch wire 已核验，本次 post-fix 模型 smoke 未执行 |
+| `pi` | Pi | Pi JSONL RPC v1 | `fine_grained` | 只消费 `tool_execution_start/update/end` 的稳定 `toolCallId`、结构化 name/input/result；同一 ToolCall 的 start/update 精确 `read/write/edit + args.path` 与成功 terminal 可形成 typed read/write；成功 `edit` 的 `result.details.patch` 只有在 old/new header 都与同 ToolCall path 完全一致且包含 hunk 时形成 unified diff；`write` 保持 path-only；update 作为累计预览，唯一 terminal 结算 Action；所有 Built-in/Extension Tool 按 Pi 原生语义执行，LOOM 不审批或阻断 | Tool started→terminal、结束事件省略参数、read/write/edit、edit patch 正例、header mismatch、write/失败 edit 反例、累计输出、重放去重和未知 Tool shape fixture 已建立；Pi 无 LOOM Approval、sandbox 或 MCP proxy | 本机 `0.84.4` + `minimax-cn/MiniMax-M3` 已通过官方配置直连；v1.52 read/write 真实结果已通过；`0.84.4` native session 的 edit patch wire 已核验，本次 post-fix 模型 smoke 未执行 |
 | `opencode-cli` | OpenCode | ACP v1 | `fine_grained` | 使用 ACP 结构化 `kind`；有 `toolName` 才作为精确名，否则显示 Runtime `title` hint；公开 output 只来自文本 Content block 或 `rawOutput.stdout/stderr/output/text`；`1.18.20` write metadata 的 Boolean `exists` 只在同 ToolCall 路径对齐后区分 add/update | 受控 fixture、固定 `printf` 与 metadata 正反例断言已建立 | manual completion + Skill turn 通过；MCP projection 通过；`1.18.20` 文件操作矩阵通过 |
 | `copilot-cli` | GitHub Copilot | ACP v1 | `fine_grained` | 同 ACP 合同；支持标准 `type: content` 嵌套文本；`1.0.79 kind=search + query-only rawInput` 可投影 Web 搜索，`kind=read + pattern` 文件搜索不得准入；逻辑 MCP 名称通过 Context 的 `logicalName → runtimeName` 映射提示解析 | query-only positive、文件搜索 negative、固定 `printf` fixture 已建立 | manual completion + Skill turn + MCP projection 通过；`1.0.79` 真实 Web/file search 与 command-output wire 已核验 |
 | `kiro-cli` | Kiro | ACP v1 | `fine_grained` | 同 ACP 合同；`2.18.1 kind=search + query-only rawInput` 可投影 Web 搜索，`{path,pattern}` 内容搜索与 pattern-only glob 不得准入；成功 Edit/Write 的唯一标准 location 可独立命名文件操作；单 entry Diff 的 rooted-relative path 只在与同 ToolCall location 完全对应时纠正；Team bridge 使用 Kiro/Bedrock 兼容 input schema，不改变 Core canonical 校验 | Search Operation positive/negative、path-only、标准 Diff、精确路径对齐与 mismatch fail-closed fixture 通过 | ACP session + Skill turn + MCP projection 通过；`2.21.1` post-fix 文件操作矩阵通过 |
@@ -90,29 +90,29 @@ mutation，NotebookEdit 与 ApplyPatch 不准入该通道。
 ## 2026-08-17 command output 真实 smoke 记录
 
 - OpenCode `1.18.15` / `opencode/big-pickle`：公开 output 为
-  `ROVAI_OPENCODE_CLI_PRINTF_OK\n`；修正 smoke 未应用自身 `permission=ask` 的配置漂移后，完整
+  `LOOM_OPENCODE_CLI_PRINTF_OK\n`；修正 smoke 未应用自身 `permission=ask` 的配置漂移后，完整
   allow-once/deny 回归也通过，拒绝目标文件未创建；
 - GitHub Copilot CLI `1.0.79` / `claude-sonnet-5`：公开 output 包含
-  `ROVAI_COPILOT_CLI_PRINTF_OK\n` 与结构化 shell terminal 状态；`allow_all=off` 下实际解析 1 次审批；
-- TRAE CLI CN 当前安装 / runtime default：公开 output 为 `ROVAI_TRAE_CN_CLI_PRINTF_OK\n`，实际解析
+  `LOOM_COPILOT_CLI_PRINTF_OK\n` 与结构化 shell terminal 状态；`allow_all=off` 下实际解析 1 次审批；
+- TRAE CLI CN 当前安装 / runtime default：公开 output 为 `LOOM_TRAE_CN_CLI_PRINTF_OK\n`，实际解析
   1 次审批；按 v0.87 静态/执行期验证边界，`reportedVersion=null` 不视为失败；
 - Claude Code `2.1.220` / runtime default：原生 `Bash` tool result 公开
-  `ROVAI_CLAUDE_PRINTF_OK`，保留原生 tool-use ID，第三次 AgentRun 继续复用同一 Native Session 与
+  `LOOM_CLAUDE_PRINTF_OK`，保留原生 tool-use ID，第三次 AgentRun 继续复用同一 Native Session 与
   logical Conversation；
 - Antigravity `agy 1.1.13` / runtime default：`output.stream_json` capability 下原生 `run_command`
-  step 公开 `ROVAI_AGY_PRINTF_OK\n`，使用结构化 step identity；同一 AGY Session 续接、后续换绑 Codex
+  step 公开 `LOOM_AGY_PRINTF_OK\n`，使用结构化 step identity；同一 AGY Session 续接、后续换绑 Codex
   和私有日志清理同时通过。
 
 五组 smoke 均使用临时 Core data-dir、managed Skill Library 与 Git workspace；没有启动、停止或替换
-`/Applications/Rovai AI.app`，也没有读写日常数据库。以上只证明各 Runtime 在本次真实调用中的公开
+`/Applications/LOOM.app`，也没有读写日常数据库。以上只证明各 Runtime 在本次真实调用中的公开
 command output 与生命周期投影，不把一次 pass 扩大为所有模型、版本或未执行工具的能力结论。
 
 ## 2026-08-05 真实联网 smoke 记录
 
 - `cargo test --workspace -- --ignored --test-threads=1 --nocapture`：7 个 manual local Runtime smoke 全部通过（Codex 3、OpenCode、Copilot、Antigravity、Kiro ACP session）。
-- `ROVAI_SKILL_SMOKE_ADAPTERS=kiro-cli pnpm smoke:skills`：Kiro `kiro-cli 2.15.1` 模型 turn 通过，返回 Skill marker；此前的 `runtime_prompt_runtime_error` 已定位为上下文 formatter 版本约束冲突并修复。
-- `ROVAI_MCP_PROJECTION_SMOKE_ADAPTERS=copilot-cli pnpm smoke:mcp-projection`：Copilot `1.0.78` 实际调用 Core 投影工具，返回 `rovai-projection:copilot`，未调用 Runtime 原生同名工具。
-- `ROVAI_MCP_PROJECTION_SMOKE_ADAPTERS=kiro-cli pnpm smoke:mcp-projection`：Kiro `2.15.1` 实际调用 Core 投影工具，返回 `rovai-projection:kiro`。
+- `LOOM_SKILL_SMOKE_ADAPTERS=kiro-cli pnpm smoke:skills`：Kiro `kiro-cli 2.15.1` 模型 turn 通过，返回 Skill marker；此前的 `runtime_prompt_runtime_error` 已定位为上下文 formatter 版本约束冲突并修复。
+- `LOOM_MCP_PROJECTION_SMOKE_ADAPTERS=copilot-cli pnpm smoke:mcp-projection`：Copilot `1.0.78` 实际调用 Core 投影工具，返回 `loom-projection:copilot`，未调用 Runtime 原生同名工具。
+- `LOOM_MCP_PROJECTION_SMOKE_ADAPTERS=kiro-cli pnpm smoke:mcp-projection`：Kiro `2.15.1` 实际调用 Core 投影工具，返回 `loom-projection:kiro`。
 - 此前的 Codex、Claude Code、OpenCode 投影 smoke，以及四 Runtime 原生 MCP smoke 均保持通过。全适配器投影命令随后启动过，但本轮在 Kiro 阶段按用户要求停止，未将该未完成命令记为通过。
 
 以上记录证明真实 Runtime 的连接、会话和可观测边界；它不替代十三 Runtime 的受控 Mapping fixture，也不允许 Core 根据未发生的工具调用补写 Canonical Activity。Cursor 当前只有 run-level 与 private-extension 隔离 fixture，不包含 authenticated Tool smoke；Kimi 已有真实 Shell Evidence，但仍保持保守的 run-level catalog baseline。
@@ -214,7 +214,7 @@ operation Evidence。
 
 Tool output 先读取 `ToolCallContent.type = content` 包裹的公开 text Content block，并兼容旧 adapter 的
 直接 text block。`diff`、image/audio/resource 与 `type = terminal` 都不被解释为命令输出；标准 `diff` 只在
-成功 terminal ToolCall 的独立 v1.29 file-change Evidence 通路中按完整 before/after 处理。Rovai 声明 Client
+成功 terminal ToolCall 的独立 v1.29 file-change Evidence 通路中按完整 before/after 处理。LOOM 声明 Client
 Terminal 不可用，因此不会读取 `terminalId` 或从私有 terminal 猜测 stdout。只有 Content 没有
 公开文本时，才从 `rawOutput` 的顶层 `stdout`、`stderr`、`output`、`text` 字符串白名单回退；其他键只
 参与原有 digest，不进入公开 payload。
@@ -230,14 +230,14 @@ schema 2 operation；真实 `0.84.4` 的结束事件会省略 toolName/args，�
 ToolCall 的 `args.path`、正文至少包含一个 unified hunk，并继续执行路径、大小和 managed-output 门禁；准入后把
 header 改写成规范化 display path，以 `unified_diff_snapshot` 保存真实增删计数。大小写不同、`write`、
 grep/find/ls、失败终态、缺 path/patch、header 冲突和未知 shape 都不准入 Diff；不得从 `details.diff`、result
-文本、Tool input replacement、Rovai Approval 或当前磁盘补证。Pi `write` 没有 before state，因此仍只显示“编辑”
+文本、Tool input replacement、LOOM Approval 或当前磁盘补证。Pi `write` 没有 before state，因此仍只显示“编辑”
 且没有虚构计数或 Diff。
 
 ### Core Team Tool
 
-只有 `sourceAuthority === "core"` 且 `canonicalTool` 通过当前 Rovai Tool Catalog 验证时，
-`canonicalTool` 才成为 `toolName` 并标记 `core_verified`。Renderer 只用这组 canonical identity 选择 Rovai
-图标；display title 或 Shell command 中出现 `rovai` 不构成 Core Tool。其他同名字段都不可信。
+只有 `sourceAuthority === "core"` 且 `canonicalTool` 通过当前 LOOM Tool Catalog 验证时，
+`canonicalTool` 才成为 `toolName` 并标记 `core_verified`。Renderer 只用这组 canonical identity 选择 LOOM
+图标；display title 或 Shell command 中出现 `loom` 不构成 Core Tool。其他同名字段都不可信。
 
 ### Claude Code
 
@@ -329,7 +329,7 @@ Canonical Activity 分类，结构化 kind 仍映射 `shell.execute`。`grep_sea
 这些规则只描述 Runtime 接入所需的协议/传输适配，不改变 Canonical Activity 的语义分类：
 
 - Copilot 的 Core MCP projection 使用稳定逻辑名保留 Evidence 身份，同时在动态 Context 中公布当前 Runtime 实际暴露名；模型必须调用 Context 映射中的 `runtimeName`。
-- Kiro 的 Team bridge 通过 `ROVAI_TEAM_SCHEMA_DIALECT=kiro-bedrock-v1` 暴露 Bedrock 可接受的 `camp.read` input schema；Core 仍使用完整 canonical schema 做输入验证。
+- Kiro 的 Team bridge 通过 `LOOM_TEAM_SCHEMA_DIALECT=kiro-bedrock-v1` 暴露 Bedrock 可接受的 `camp.read` input schema；Core 仍使用完整 canonical schema 做输入验证。
 
 ## ZCode 原生来源
 

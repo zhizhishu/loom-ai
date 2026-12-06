@@ -7,13 +7,13 @@ last_updated: 2026-10-15
 # Steer 版本复核与完整 TRAE 验收
 
 User seq44；代码基线 `d64a1c140b48cd260b87d1db63952842a9253dcf`，当前 Mission 064 工作树。
-macOS arm64；真实 LLM 已获授权。保持 Rovai 当前接入通道、统一 Builder／Formatter 和 RUN_INPUT。
+macOS arm64；真实 LLM 已获授权。保持 LOOM 当前接入通道、统一 Builder／Formatter 和 RUN_INPUT。
 没有修改模型提示词、数据库结构、UI 或全局 Runtime 最低版本。全部尝试见
 [去敏证据](steer-version-followup-2026-10-15.evidence.json)。
 
 ## 当前结论
 
-| 智能体 | Rovai Steer 准入／对外版本 | 本轮结论 |
+| 智能体 | LOOM Steer 准入／对外版本 | 本轮结论 |
 | --- | --- | --- |
 | CodeBuddy | **>=2.109.1，稳定版** | 仅设最低版本。2.167.0 专用 ACP 适配后连续输入 3/3、停止与结束 3/3；2.109.1 新复测 2/3，保留旧路径异常 |
 | ZCode | **官方 App 3.12.2 为最早已测通过包** | User 只需看 App 版本；内部继续核验实际捆绑内核 0.16.5+ 与文件身份 |
@@ -71,13 +71,13 @@ SHA-512 integrity，下载到隔离目录，没有更换本机全局 2.133.1。
 | 3.14.5 | 3.14.5.7961 | 0.16.9 |
 
 因此对 User 直接写 **ZCode App 3.12.2 起**即可，并说明它是最早已测包，不能宣称更早官方包全都失败。
-内部已有的内核版本及文件摘要仍有价值：Rovai 实际执行的就是该内核，运行期间 App／程序替换也要识别。
+内部已有的内核版本及文件摘要仍有价值：LOOM 实际执行的就是该内核，运行期间 App／程序替换也要识别。
 没有新增 App 版本表、Run 存储字段或双重门槛。历史真实模型配对正例沿用
 [低版本报告](steer-low-versions-2026-10-15.md)，本轮没有重跑 ZCode LLM。
 
 ## Claude Code：为何仍是 2.1.83
 
-Rovai 当前依赖的不只是向 stdin 追加 user，还包括必传启动参数、输入 UUID 回显，以及
+LOOM 当前依赖的不只是向 stdin 追加 user，还包括必传启动参数、输入 UUID 回显，以及
 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` 下的 `session_state_changed`：`result` 后须确认 idle，
 才能安全结束原 Run，不能把暂时的 result 当作整个执行结束。
 
@@ -90,7 +90,7 @@ Rovai 当前依赖的不只是向 stdin 追加 user，还包括必传启动参�
 2.1.53／2.1.70／2.1.77／2.1.81 未提供上述结束状态协议。既有 2.1.53 Core 负例见低版本报告。
 本轮 **2.1.83 + sub2api + 实际 gpt-6.1-sol** 三次同轮连续更正全部通过。
 
-结论是 **2.1.83 为当前 Rovai 完整接线边界**，不是 Claude 最早原生 Steer 版本。
+结论是 **2.1.83 为当前 LOOM 完整接线边界**，不是 Claude 最早原生 Steer 版本。
 要兼容更早包，需要另做结束协议适配；本轮不删除参数或放宽结束判断来降低数字。
 
 ## TRAE CN 0.207.1：完整产品验证

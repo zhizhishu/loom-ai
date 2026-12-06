@@ -43,7 +43,7 @@ Envelope 排除继续使用 v13 边界。
 
 - 名称含 `token`、`password/passwd`、`authorization`、`api key`、`secret`、`credential` 的环境赋值和 flag 值；
 - `Authorization:` header 的值；
-- `rovai send --body <value>`、`--body=<value>` 与 positional body。
+- `loom send --body <value>`、`--body=<value>` 与 positional body。
 
 脱敏只替换值，保留 flag/变量名、命令与 Shell 运算符，使复合命令仍可审阅。Runtime 已公开 output 继续按
 既有 Evidence 合同展示；本合同不扩大或重新定义 output 的公开边界。
@@ -63,7 +63,7 @@ lifecycle、credibility、coverage 或 source authority。
 - `/bin/zsh -lc '<command>'` 只显示内部 command，嵌套 wrapper 有界脱壳；
 - `node -e '<script>'` 与 Node heredoc 显示代码开头，长脚本在窄轨视觉省略但展开后完整；
 - 结构化 Codex read/list/search 继续显示中文语义标题；
-- token/password/Authorization/API key 与 `rovai send` 正文不进入标题或命令详情；
+- token/password/Authorization/API key 与 `loom send` 正文不进入标题或命令详情；
 - 展开后命令和输出均存在且顺序稳定，无输出命令仍可展开；
 - 其他九 Runtime 的受控标题矩阵保持不变；
 - Day/Night、底部/Inspector、200% zoom 和 Forced Colors 下四轨无页面级横向溢出。

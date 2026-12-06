@@ -31,7 +31,7 @@ Context 原字节。新 Session 或合格补发时，普通用户 Prompt 是 `B 
 此处 `B` 的完整 section 顺序、原文字节和出现条件沿用当前
 [v1.70 Command Code 基线提案](../command-code-runtime/prompt-guidance-v1.70-proposal.md#变更前当前精确结构与选择)
 列出的共享 Bootstrap v5／Formatter 5／Charter 14：`[SESSION_CHARTER]`、
-`[MEMBER_IDENTITY]`、`[ROVAI_PLATFORM_SKILLS]`、有条件的
+`[MEMBER_IDENTITY]`、`[LOOM_PLATFORM_SKILLS]`、有条件的
 `[MEMORY_ENTRYPOINT]`。`P` 沿用公开 batch 31／Profile 10／Facts 8、非 batch
 27／Profile 7／Facts 5 的完整当前 shape、顺序、选择、预算和遗漏规则；旧 Binding
 只使用自己的冻结 v4 或 v5 `B`，不热更新。此提案不改写这些大段文本。
@@ -39,11 +39,11 @@ Context 原字节。新 Session 或合格补发时，普通用户 Prompt 是 `B 
 ## 变更后：每 Run 原生 System Rule
 
 选用已有 `CharterDeliveryMode::ManagedSystemPrompt`，不引入新 mode。
-Rovai Host 在私有 Cline Plugin 中通过官方 `registerRule` 注册唯一 Rule：
+LOOM Host 在私有 Cline Plugin 中通过官方 `registerRule` 注册唯一 Rule：
 
 ```javascript
 api.registerRule({
-  id: "rovai.session.bootstrap",
+  id: "loom.session.bootstrap",
   source: "plugin",
   content: () => verifiedFrozenBootstrapForThisSessionAndRun.trim(),
 });
@@ -53,7 +53,7 @@ api.registerRule({
 目标 Session ID 和当前 Prompt lease 提供，不从模型历史、项目 `AGENTS.md`、其他成员
 Session 或 Cline native 配置推断。Rule 的函数在 Cline 3.0.65 每次 Session Run
 组合 System Prompt 时解析；Cline 在同一 `systemPrompt` 字段中把非空 Rule 内容用
-`"\n\n"` 与原生 System Prompt 及其他原生 Rule 内容相连。Rovai 交给 Rule 的内容
+`"\n\n"` 与原生 System Prompt 及其他原生 Rule 内容相连。LOOM 交给 Rule 的内容
 精确为 `B.trim()`，同一模型请求必须恰好出现一次，并以原生 System Prompt 身份
 投递；不控制、不覆盖用户自己的原生 System Prompt 或其他 Rule。插件缺失、Rule
 未加载、绑定不匹配、内容缺失／摘要错误或重复时必须在模型调用前失败关闭；产品

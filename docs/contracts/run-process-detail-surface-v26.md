@@ -40,8 +40,8 @@ Web 搜索继续作为普通 Web Tool 使用现有非 Shell 结果面和缩进�
 
 ## 3. 验收
 
-- typed query 为 `Rovai AI`、结果为 `找到 3 条结果` 时，详情精确为
-  `搜索 Rovai AI\n找到 3 条结果`；
+- typed query 为 `LOOM`、结果为 `找到 3 条结果` 时，详情精确为
+  `搜索 LOOM\n找到 3 条结果`；
 - 多项 query 以中文逗号连接在同一 `搜索 ` 首行；没有结果时只显示该首行；
 - malformed/unavailable typed projection 不显示 query prefix，不泄露任意顶层 `query` 或私有 input；
 - Codex webSearch、Claude WebSearch、ACP web_search 与完整 Evidence 恢复路径使用同一 formatter；

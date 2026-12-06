@@ -25,7 +25,7 @@ last_updated: 2026-10-07
 兼容性、retire_after_run 和租约归属。原生 `failed / cancelled / interrupted` 请求 `Stop`，包括未分类错误。
 未知状态不是可信终态。中间 `error` 通知及 `willRetry=false` 不替代原生终态。
 
-Host 资格不从模型回复、工具 401、命令退出值、公开 summary、retryable 或 Rovai 的业务结算结果推导。
+Host 资格不从模型回复、工具 401、命令退出值、公开 summary、retryable 或 LOOM 的业务结算结果推导。
 原生 completed 缺少最终回复时，业务可以失败，但仍按原生 completed 申请安全复用。
 成功资格的静默检查在旧 Run 仍阻止后继 claim 时进行；检查触发停止且未确认回收时，终态事务同样建立清理门禁。
 

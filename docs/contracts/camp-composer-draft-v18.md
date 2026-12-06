@@ -19,7 +19,7 @@ Files and images retain first priority. Otherwise validate and recover the exist
 Only a recovered document containing an actual Member, All Members or Skill Atom bypasses long-text conversion.
 
 A recovered document containing only text uses its own complete text for the existing single-paste threshold,
-even when it arrived as `application/x-rovai-composer+json`. Plain `@name` and `/skill` characters are not Atoms.
+even when it arrived as `application/x-loom-composer+json`. Plain `@name` and `/skill` characters are not Atoms.
 The internal document remains authoritative if the parallel `text/plain` or HTML representation differs.
 References downgraded to visible text by existing clipboard recovery are evaluated as that recovered text.
 Without a valid internal document, use the existing plain-text / HTML-to-text fallback.

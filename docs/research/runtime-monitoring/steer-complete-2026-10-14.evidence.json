@@ -2407,7 +2407,7 @@
             "intent": {
               "sourceCommandId": "d914d8b3-890c-4ef4-8a93-acbb9bc7773a",
               "queueItemId": "queue_d914d8b3-890c-4ef4-8a93-acbb9bc7773a",
-              "clientId": "rovai-steer-native-probe",
+              "clientId": "loom-steer-native-probe",
               "kind": "sendText",
               "text": "请检查当前目录 hold.py，再执行它验证等待逻辑（100秒上限），不修改脚本。工具完成后回复 ORIGINAL_026。",
               "modelSelection": {
@@ -2447,7 +2447,7 @@
             "intent": {
               "sourceCommandId": "44bb967c-6037-496c-9c6d-0eacbd2687b7",
               "queueItemId": "queue_44bb967c-6037-496c-9c6d-0eacbd2687b7",
-              "clientId": "rovai-steer-native-probe",
+              "clientId": "loom-steer-native-probe",
               "kind": "sendText",
               "text": "补充更正：工具完成后，只回复 STEER_026_成功，替代 ORIGINAL_026，不再执行其他工具。",
               "modelSelection": {
@@ -2494,7 +2494,7 @@
                 "intent": {
                   "sourceCommandId": "44bb967c-6037-496c-9c6d-0eacbd2687b7",
                   "queueItemId": "queue_44bb967c-6037-496c-9c6d-0eacbd2687b7",
-                  "clientId": "rovai-steer-native-probe",
+                  "clientId": "loom-steer-native-probe",
                   "kind": "sendText",
                   "text": "补充更正：工具完成后，只回复 STEER_026_成功，替代 ORIGINAL_026，不再执行其他工具。",
                   "modelSelection": {
@@ -2575,7 +2575,7 @@
   "limitations": [
     "New native tests cover one textual correction during a controlled real tool wait; they do not qualify attachments, multiple recipients, cancellation, late delivery races, or production integration.",
     "Only macOS arm64 and exact installed versions were exercised. Rejection applies to the tested transport, not all native UIs or undocumented APIs.",
-    "TRAE and Antigravity retain platform-owned authentication/session stores. New sessions used unique fixture workspaces; Rovai daily App/Core data were not opened.",
+    "TRAE and Antigravity retain platform-owned authentication/session stores. New sessions used unique fixture workspaces; LOOM daily App/Core data were not opened.",
     "ZCode owner cleanup reported pendingGroups=0 but signalFailed=true / confirmed=false; cleanup confirmation is not claimed passed.",
     "No full 12-case context semantic Gate; no model-quality improvement claim."
   ],

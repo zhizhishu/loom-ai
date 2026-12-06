@@ -38,7 +38,7 @@ Runtime 上报 PID 的归属核验也由此边界拥有。Windows 只以本次�
 其他平台继续核对受管根 PID。调用方不通过全局进程枚举、名称或仅有父 PID 关系替代这一证据。
 
 Managed Process 直接启动捕获的 application 与结构化 argv，不配置 User Automation protected tree，
-不增加 Rovai 自有文件访问沙箱。Runtime 原生权限与沙箱由对应 Runtime 控制。
+不增加 LOOM 自有文件访问沙箱。Runtime 原生权限与沙箱由对应 Runtime 控制。
 
 capture 先验证 application 是已存在的绝对文件，再冻结工作目录与显式环境。普通 capture 不按 PATH 或 cwd 解析 bare/
 relative application；调用方必须先完成自身已有的 Runtime discovery 与 entrypoint qualification。argv 始终保持结构化
@@ -138,7 +138,7 @@ shim locator 改写也必须递增 Installation generation、撤销旧 Ready sna
 Job handle 非 inheritable，并由 Core generation 独占。planned shutdown 先执行既有 graceful protocol；deadline
 后关闭/终止 Job 并有界等待 reap。Core crash/force-kill 导致最后 Job handle 关闭时，OS 收口受管后代。
 
-Windows Managed Process 为每次启动创建带随机身份的 `Global\Rovai.Runtime.<UUID>` Job，创建时使用
+Windows Managed Process 为每次启动创建带随机身份的 `Global\LOOM.Runtime.<UUID>` Job，创建时使用
 受保护的当前用户/SYSTEM DACL，拒绝复用已有名字；不设置 breakaway。全局 namespace 使 launch 身份不依赖 Windows
 登录 Session；名称不承担退出证明。控制 handle 仍由启动代际拥有、不可继承。
 本次持有的有效 Job 成功查询 `JobObjectBasicAccountingInformation`，且 `ActiveProcesses == 0`，
@@ -160,7 +160,7 @@ Run/epoch 的回收凭据及既有恢复规则。恢复不按记录中的 PID �
 或重新登录解除门禁。本代 Codex bounded reap 与其他 Windows Managed Process 调用方使用同一 Job 当前状态判据。
 
 Unix 直接启动目标进程并保留 process group、stdio、环境快照与退出回收语义；Windows 保留原子 Job、
-handle list 与受控 entrypoint。所有 Runtime/Probe/derived child 都不经过 Rovai 的 `sandbox-exec` 包装。
+handle list 与受控 entrypoint。所有 Runtime/Probe/derived child 都不经过 LOOM 的 `sandbox-exec` 包装。
 Runtime 可以自行创建原生沙箱，其可用性由 Runtime 配置和实际宿主环境决定。
 
 ACP Host 同时观察受管 leader 的退出和协议管道结束。leader 退出后先终止持有管道的后代，给 reader
@@ -207,7 +207,7 @@ macOS 在信号处理期间仍可能返回 `EPERM`；当前只走上述核验身
 成为不再执行用户代码的 zombie，才允许继续根进程 reap。仍有活跃后代、捕获不完整、查询失败
 或其他信号错误时保留原清理门禁；不增加超时，不把原生输入失败改成成功。
 
-User Automation 的 `rovai app` 防误调用由 CLI 入口拥有，见 [User Automation v5](user-automation-v5.md)。
+User Automation 的 `loom app` 防误调用由 CLI 入口拥有，见 [User Automation v5](user-automation-v5.md)。
 该检查不形成同 UID 恶意进程隔离，不是 Managed Process 的启动前置条件。
 
 稳定错误：
@@ -240,7 +240,7 @@ pipe handle。Main 被强制终止后，Core 必须在 deadline 内通过 stdin 
 - ACP derived child 的 bare/relative command 使用请求最终覆盖后的 PATH/cwd；Windows `.cmd/.bat` 保持
   `CommandShim` identity，不退化为 EXE-only 派生入口；
 - macOS process-group 启动、终止和 Fleet 回归保持；
-- macOS Core 启动后的受管 Probe 可以创建 Runtime 自身的原生沙箱；`rovai app` 防误调用由独立 CLI 测试拥有。
+- macOS Core 启动后的受管 Probe 可以创建 Runtime 自身的原生沙箱；`loom app` 防误调用由独立 CLI 测试拥有。
 
 ## References
 

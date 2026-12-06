@@ -79,7 +79,7 @@ dirty 状态；不得 resolve、canonicalize、stat 或枚举任何历史 Projec
 
 `skills.reconcile` 的旧链接修复是用户显式、窄范围的兼容退役：只删除 Observation 已登记为同一
 `entry_path`、自身仍为 symlink、目标确实不存在，且目标严格匹配
-`$HOME/.lumen/skills/revisions/<UUID>/<UUID>` 的入口；随后按当前 Library desired state 重新投影。
+`$HOME/.loom/skills/revisions/<UUID>/<UUID>` 的入口；随后按当前 Library desired state 重新投影。
 自动 AgentRun preflight、AgentRun terminal reconcile 与 Project cleanup 不启用该策略。普通文件、目录、
 可解析外部链接、其他位置的断链以及未被 Observation 证明的入口全部保持不动并继续报告。
 
@@ -89,7 +89,7 @@ Core Method `diagnostics.export` 返回唯一格式：
 
 ```json
 {
-  "format": "rovai-diagnostics-v5",
+  "format": "loom-diagnostics-v5",
   "exportedAt": "RFC3339",
   "appVersion": "string",
   "redaction": {

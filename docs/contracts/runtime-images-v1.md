@@ -36,7 +36,7 @@ Tool Result 的图片 bytes/path 复制进 Evidence。该过滤也适用于开�
 
 1. inline bytes 存入现有 ManagedBlob；同时有 path 也不丢弃 bytes。
 2. 只有稳定路径时只保存绝对路径引用；不复制，文件改变后读取当前内容，删除后不可用。
-3. 只有当前 Run 的精确 `ROVAI_RUN_TMP` 路径时，在 lease unbind/清理前读取一次保存 Blob。
+3. 只有当前 Run 的精确 `LOOM_RUN_TMP` 路径时，在 lease unbind/清理前读取一次保存 Blob。
    canonicalize 仅用于临时生命周期识别（含链接、系统路径别名），不是授权范围判断。
 
 相对路径按冻结 executionRoot 解析；允许目录外路径及符号链接。读取前及打开后确认目标为普通文件，

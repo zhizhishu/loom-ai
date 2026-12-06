@@ -19,7 +19,7 @@ Agent Output Projection 3 and receipt 1 remain unchanged.
 ## Mission input
 
 Mission facts contain `{missionId,title,status}` plus the optional fixed `updateNotice` defined by
-[Run Facts v4](run-facts-v4.md). Description is read through `rovai mission get`.
+[Run Facts v4](run-facts-v4.md). Description is read through `loom mission get`.
 Only an explicit start proven by the persisted commission record projects
 `{"kind":"mission_start","source":{"type":"user"},"missionId":"…"}` as CURRENT_INPUT. The internal
 input evidence binds Mission, Camp, command and commission. User-authored lookalike JSON remains ordinary
@@ -28,9 +28,9 @@ message text. Ordinary messages and A2A keep their existing projection. No Missi
 Mission Session Charter appends exactly:
 
 ```text
-Rovai Mission Contract
+LOOM Mission Contract
 
-- All current members may use `rovai mission get|update|status` to maintain this Camp's Mission.
+- All current members may use `loom mission get|update|status` to maintain this Camp's Mission.
 - Change status only when the whole Mission's state changes, not merely when your Run ends.
 ```
 

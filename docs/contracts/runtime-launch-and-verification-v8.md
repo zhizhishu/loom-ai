@@ -20,7 +20,7 @@ last_updated: 2026-08-18
 ```ts
 interface RuntimeFailureView {
   runtimeKind: 'claude-code-cli' | 'antigravity-app'
-  origin: 'runtime' | 'compatibility' | 'environment' | 'rovai' | 'unknown'
+  origin: 'runtime' | 'compatibility' | 'environment' | 'loom' | 'unknown'
   phase: 'spawn' | 'authentication' | 'model_catalog' | 'execution' | 'terminal'
   code: string
   summary: string
@@ -30,7 +30,7 @@ interface RuntimeFailureView {
 ```
 
 `origin=runtime` 要求 Runtime 或 Provider 明确返回错误；`compatibility` 表示参数、输出格式或协议与当前
-集成不兼容；`environment` 表示 executable、cwd、权限、附件根或本机条件不可用；`rovai` 只在有明确
+集成不兼容；`environment` 表示 executable、cwd、权限、附件根或本机条件不可用；`loom` 只在有明确
 Core 状态、持久化或配置生成证据时使用；证据不足必须为 `unknown`。任意无法 downcast 为 typed Runtime
 failure 的 `anyhow` error 不得默认升级为 `runtime`。
 

@@ -11,12 +11,12 @@ last_updated: 2026-08-28
 
 v2 replaces [v1](runtime-file-change-observation-v1.md). v1 的三层产品模型、Evidence 语义、Runtime profiles、
 Run projection、读取授权、Renderer presentation、限额与无 Git/无扫描边界全部保持不变。本版只增加一个
-Core-owned negative admission boundary：当前 Runtime Host 的精确 `ROVAI_RUN_TMP` 及其后代是临时交付区，
+Core-owned negative admission boundary：当前 Runtime Host 的精确 `LOOM_RUN_TMP` 及其后代是临时交付区，
 不得成为 Command 文件行、Command Diff 或 AgentRun `Files Changed` 内容。
 
 ## 1. Managed output root identity
 
-Core 为每个 Built-in Tool Process 创建精确的绝对 `run-tmp`，并把同一路径作为 `ROVAI_RUN_TMP` 注入 Runtime。
+Core 为每个 Built-in Tool Process 创建精确的绝对 `run-tmp`，并把同一路径作为 `LOOM_RUN_TMP` 注入 Runtime。
 这个 root：
 
 - 是当前进程配置拥有的 typed path，不从 Runtime payload、环境文本、用户目录名或固定平台前缀猜测；
@@ -77,14 +77,14 @@ recovery 消费同一份已收敛 Evidence。
 Evidence。读取 wire、Camp Open schema、detail blob schema、Command Diff schema 与数据库 schema 均不变，不需要
 dual read、alias、backfill 或 migration。
 
-Published Attachment 是独立的 durable product resource。Runtime 先在 `ROVAI_RUN_TMP` 生成文件、再通过
-`rovai send --file` 发布时，临时源路径不进入文件变化 presentation；成功 ingest 后的受管附件由 Camp Attachment
+Published Attachment 是独立的 durable product resource。Runtime 先在 `LOOM_RUN_TMP` 生成文件、再通过
+`loom send --file` 发布时，临时源路径不进入文件变化 presentation；成功 ingest 后的受管附件由 Camp Attachment
 合同单独展示和授权。
 
 ## 5. Acceptance
 
 - macOS/Linux 的 exact `.../run-tmp/report.html` 与 Windows 的 exact
-  `%LOCALAPPDATA%\Rovai AI\Core\runtime\builtin-tools\<process>\run-tmp\report.html` 不进入 Command 或 Run card；
+  `%LOCALAPPDATA%\LOOM\Core\runtime\builtin-tools\<process>\run-tmp\report.html` 不进入 Command 或 Run card；
 - Windows drive/root 大小写和 `/`/`\` 差异仍命中 exact component containment；`run-tmp-copy` 不命中；
 - 普通 workspace 内文件与 managed output 混合时只展示普通文件；普通 root 外用户文件继续显示绝对路径；
 - path-only、full before/after、exact mutation、Codex move 与 whole-turn snapshot 共享同一 exclusion；

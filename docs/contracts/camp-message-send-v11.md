@@ -30,7 +30,7 @@ The complete input adds one optional field:
 
 `files` defaults to `[]`; the object remains closed and `body` remains required/non-empty. The canonical CLI mapping is
 repeatable `--file <path>`. Each source must resolve, without symlink/reparse or mount escape, inside the authenticated
-AgentRun execution workspace or the exact `ROVAI_RUN_TMP` of the invoking process. Relative paths resolve from the
+AgentRun execution workspace or the exact `LOOM_RUN_TMP` of the invoking process. Relative paths resolve from the
 execution workspace. Authority, Runtime View, another Run tmp and arbitrary absolute paths fail closed.
 
 Each item is frozen to immutable Attachment Authority under the existing file/directory limits: 10 top-level items,

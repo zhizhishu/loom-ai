@@ -16,7 +16,7 @@ bundled-CLI shorthand for the common Timeline read without weakening the canonic
 
 ## CLI default completion
 
-For `camp.read`, the bundled `rovai` CLI applies these defaults:
+For `camp.read`, the bundled `loom` CLI applies these defaults:
 
 ```json
 {
@@ -35,7 +35,7 @@ object and before canonical catalog Schema validation. All three input sources t
 - explicit `item`, `around` or `thread` retains the v3 mode-specific contract; `thread.direction` remains required;
 - explicit `timeline` receives the same omitted `direction` and `limit` completion as an omitted mode.
 
-Thus `rovai camp read` reads the newest 20 visible messages from the authenticated current Camp, and adding
+Thus `loom camp read` reads the newest 20 visible messages from the authenticated current Camp, and adding
 `--camp-id` changes only the single Camp target. `--direction after` begins with the oldest visible page. Pagination
 continues by returning `nextCursor` as `cursor` with the same explicit or completed mode and direction.
 
@@ -52,7 +52,7 @@ pagination, result projection, receipt and replay do not apply or remember trans
 
 ## Help and compatibility
 
-Exact `rovai camp read --help` presents `mode`, Timeline `direction` and Timeline `limit` as optional CLI fields with
+Exact `loom camp read --help` presents `mode`, Timeline `direction` and Timeline `limit` as optional CLI fields with
 their real defaults, while still teaching explicit message-anchored modes and direction/cursor semantics. The operation
 catalog description states the same default and remains the non-discovery canonical description used by Transport
 compatibility.

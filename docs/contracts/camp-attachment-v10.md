@@ -35,7 +35,7 @@ Send 返回有序 `{attachmentId,path}[]`，无附件时 Agent 输出省略该�
 
 | 入口 | 默认生成目录 |
 | --- | --- |
-| macOS/Linux Desktop | `~/.rovai/instances/<instanceKey>/attachments/<campId>/` |
+| macOS/Linux Desktop | `~/.loom/instances/<instanceKey>/attachments/<campId>/` |
 | Windows Desktop | `<CoreDataDir>/attachments/<campId>/` |
 | Server | `<ServerDataDir>/instances/<instanceKey>/attachments/<campId>/` |
 

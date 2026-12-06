@@ -38,7 +38,7 @@ Host 退出、应用重启或容量回收后，新 Host 用精确旧 Session ID 
 
 - 模型 ID 原样传给标准 Session RPC，包括 `provider/model` 和 `@byok-…` 碰撞别名；不用 `acp --model`。
 - 模型、权限通过原生动态 RPC 更新，保留 Host/Session。
-- Rovai 启动设置、安装、成员启动环境与 MCP 分配/定义的显式成功修改，通过已有 Fleet invalidation 应用。
+- LOOM 启动设置、安装、成员启动环境与 MCP 分配/定义的显式成功修改，通过已有 Fleet invalidation 应用。
   空闲 Host 关闭，忙碌 Host 正常结束后退役；后继 Host 恢复原 ID，并传入当前 MCP。
   MCP Store 将本次有效工具发生变化的成员传给既有 Fleet：已启用 Server 的成员集合变更只影响增减成员，
   单成员分配只影响该成员；启用影响新分配成员，停用影响原分配成员。定义/删除/导入替换只影响已启用
@@ -49,7 +49,7 @@ Host 退出、应用重启或容量回收后，新 Host 用精确旧 Session ID 
   现存程序路径、不增加配置 revision 或安装 generation；命令网关 replay 不重复失效。
   成员环境保存复用该操作已读取、解析的旧/新值与继承选项，只有实际变化且命令首次提交成功才退役；
   JSON 排版、键顺序和命令重放不触发退役，不在执行前重新比较环境。
-- 已运行 Host 保留启动环境；外部原生配置编辑按原生规则或用户显式重载生效，不触发 Rovai 扫描或隐式重建。
+- 已运行 Host 保留启动环境；外部原生配置编辑按原生规则或用户显式重载生效，不触发 LOOM 扫描或隐式重建。
 - Command dispatch 保留平台、权限、所属身份及显式禁用/删除安装的准入；磁盘入口、指纹及必要发现刷新
   只在 Fleet acquire 的 cold spawn 分支执行。入口暂时消失或安装观察 generation 改变不妨碍健康 Host
   继续执行。新进程使用当前安装证据和公共启动验证；不重绑已 claim 的 Run，不改变冻结的模型/权限意图
@@ -57,8 +57,8 @@ Host 退出、应用重启或容量回收后，新 Host 用精确旧 Session ID 
 
 ## Bootstrap 交付
 
-每个新 Host 只写一次 `rovai-bootstrap.mjs`，通过官方 `acp --mod <absolute-path>` 加载。
-Mod 注册 `rovai-bootstrap` 控制命令和 System hook 后才写 ready。初始化局部 nonce 经环境传给 Mod；
+每个新 Host 只写一次 `loom-bootstrap.mjs`，通过官方 `acp --mod <absolute-path>` 加载。
+Mod 注册 `loom-bootstrap` 控制命令和 System hook 后才写 ready。初始化局部 nonce 经环境传给 Mod；
 initialize 后只校验一次 revision、nonce 和原生 PID 归属，删除 `ready.json` 并丢弃预期 nonce。
 Windows 通过本次 Managed Process 的精确 Job handle 核对上报 PID 是仍存活的成员，允许 `.cmd` / `.bat`
 包装进程启动的原生 Node 子进程；其他平台仍要求受管根 PID。零值、越界、已退出、无权查询或不属于
@@ -66,7 +66,7 @@ Windows 通过本次 Managed Process 的精确 Job handle 核对上报 PID 是�
 没有 nonce 文件、逐轮探针或长期 nonce map/数据库字段；稳态材料只有该 Mod。
 
 首次、warm、cold 都在建立／恢复 Session 后、发送业务输入前，经已有 ACP `session/prompt`
-调用已注册的 `/rovai-bootstrap <JSON string>`。handler 先将参数解析到局部变量，确认非空字符串和
+调用已注册的 `/loom-bootstrap <JSON string>`。handler 先将参数解析到局部变量，确认非空字符串和
 UTF-8 正文不超过共享 128 KiB 预算，再一次性替换 Mod 内存值；失败只返回固定
 `command_code_bootstrap_invalid`，不转发输入片段或解析异常。命令不返回业务 prompt/message，
 由原生直接回复 `end_turn`，不进入模型执行或聊天历史。Core 等控制成功后才发送原始 P；失败停止本轮
@@ -85,7 +85,7 @@ UTF-8 正文不超过共享 128 KiB 预算，再一次性替换 Mod 内存值；
 同一 Mod 在官方 `onSessionStart` 时使用 `getActiveTools` / `setActiveTools`，只移除
 `ask_user_question`。保留当前启用的其他工具，不以硬编码白名单启用更多工具。1.88 ACP 已验证过滤器
 同时移除模型 schema 并拒绝执行；不叠加 beforeToolCall fallback、运行时能力探测或问卷管理器。
-真正需要 User 输入时使用 Rovai 已有消息渠道，不代选答案。
+真正需要 User 输入时使用 LOOM 已有消息渠道，不代选答案。
 
 Skills 发现复用共享只读来源，同时包含 user/project 的 `.commandcode/skills` 和 `.agents/skills`；
 不复制或链接。原生同名优先级为项目 `.commandcode`、项目 `.agents`、用户 `.commandcode`、用户 `.agents`。

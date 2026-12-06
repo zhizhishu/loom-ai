@@ -26,7 +26,7 @@ Canonical operation and CLI command:
 
 ```text
 single_chat.history
-rovai single-chat history
+loom single-chat history
 ```
 
 Input is a closed object:

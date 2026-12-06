@@ -6,7 +6,7 @@ last_updated: 2026-10-04
 
 # 上下文运行中可用性收口
 
-基线 PR #631 / `58b838d3`，功能分支 `rovai/runtime-live-context`。当前合同为
+基线 PR #631 / `58b838d3`，功能分支 `loom/runtime-live-context`。当前合同为
 [Execution Metrics v7](../../contracts/runtime-execution-metrics-v7.md)；保留
 [前一轮证据](live-context-verification-2026-10-03.md)，不将旧限制改写为当时已经通过。
 
@@ -51,7 +51,7 @@ last_updated: 2026-10-04
 ## App 证据与时间口径
 
 最终构建复验数据见[数值 fixture](fixtures/live-context-usability-2026-10-04.json)。验证实例位于仓库外独立
-`RovaiMetricsAcceptance/context-usability-20261004`，每条路径独立 userData、Skill Library、MCP 和工作区。
+`LoomMetricsAcceptance/context-usability-20261004`，每条路径独立 userData、Skill Library、MCP 和工作区。
 真实任务要求三个顺序只读工具调用，中间两次 12 秒停顿，避免短任务只有终态。
 
 `observedAt` 是 Core 收到/解析数值观测的时间，并非未经捕获的网络包时间；
@@ -94,7 +94,7 @@ ACP 的最终时间取 Core 收到受控 prompt 返回后的输入确认时间�
   这是本机样本及 1 秒测试采样的观测上界，不是所有 Provider 的延迟保证。
 
 截图/完整范围报告在同根 `acp-verified/captures`、`claude-verified/captures`、`zcode-verified/captures`；
-最终副本为 `build-e/Rovai AI.app`。夹具队员固定名为“Codex CLI 验收”，实际 Runtime 以卡头右侧与 JSON 的 runtimeKind 为准。
+最终副本为 `build-e/LOOM.app`。夹具队员固定名为“Codex CLI 验收”，实际 Runtime 以卡头右侧与 JSON 的 runtimeKind 为准。
 测试完成后只退出验收 App/Core，保留这些隔离夹具和数字报告。
 
 中间验收发现 ZCode 同一次原生调用会触发相同 snapshot 两次；最终实现按返回 eventSeq 撤销已经覆盖的待读，
@@ -105,7 +105,7 @@ ACP 的最终时间取 Core 收到受控 prompt 返回后的输入确认时间�
 
 - 单次 Flush 继续使用既有 4 秒节拍；增加的是有效提交后的现有失效通知，不是全量历史查询。仅 freshness 变化不会替换 Renderer 显示对象。
 - ZCode 以事件驱动，多个触发合并；双工测试将第一次读取暂扣，20 次较新触发仅追加一次读取；第二份快照覆盖的 3 个后续触发不再查询，且 prompt 最终响应仍被暂扣。
-- 本机 ZCode 官方 `session/read` 支持 messageLimit；源码读取原生持久化消息/事件后再限制返回条数。Rovai 不反复接收/保存完整聊天，但不能宣称原生内部没有历史读取成本。没有新增定时补偿。
+- 本机 ZCode 官方 `session/read` 支持 messageLimit；源码读取原生持久化消息/事件后再限制返回条数。LOOM 不反复接收/保存完整聊天，但不能宣称原生内部没有历史读取成本。没有新增定时补偿。
 - 原生明确不支持 live read 或拒绝 messageLimit 时保留未知；原有终态收尾参数保持兼容。不为指标建立版本白名单。
 - Pi/Antigravity 的缺字段由合成数值回归证明，未伪称取得新的原生稀疏字段样本。
 - 本轮不重跑全部 Runtime、真实取消/崩溃/压缩/切模型/冷恢复组合。对应绑定/配置/下降边界由现有 owner 的定向回归验证；App 结论仅限下述同次样本。

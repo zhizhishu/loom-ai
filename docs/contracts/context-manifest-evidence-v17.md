@@ -51,7 +51,7 @@ Forward exact compact JSON is:
 Return exact compact JSON is:
 
 ```json
-{"instructions":["This message is a result from your earlier delegation.","Do not route an acknowledgement or confirmation back to the sender.","If it changes the Principal-facing conclusion, publish exactly one Camp update with `rovai send --public-only`.","If it adds no new Camp-visible value, end without sending.","Use Agent routing again only for a concrete new action or blocking question."]}
+{"instructions":["This message is a result from your earlier delegation.","Do not route an acknowledgement or confirmation back to the sender.","If it changes the Principal-facing conclusion, publish exactly one Camp update with `loom send --public-only`.","If it adds no new Camp-visible value, end without sending.","Use Agent routing again only for a concrete new action or blocking question."]}
 ```
 
 The section bytes are exactly header, compact JSON, footer and two final newlines as used by other Formatter sections.

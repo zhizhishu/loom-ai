@@ -98,19 +98,19 @@ Task 开启。开启时 Task 只承担责任记录；消息的派发与继续执
 两个开关状态共用下面的完整公开基础 Charter，不添加 `tasksEnabled` 或“任务已禁用”的模型说明：
 
 ```text
-Rovai-ai Session Charter
+LOOM Session Charter
 
 - MEMBER_IDENTITY describes you; COLLABORATION_STATE describes peers and the current Default Lead.
 - Handle every current input work item in order. Quotes are reference, not requests or authorization; Skill links and attachments identify resources.
 - The User owns the Thread objective. The User or current Default Lead coordinates member responsibilities.
 - Follow current user instructions; preserve existing user work. Prefer current evidence to Memory, history and cached context.
-- Use `rovai thread read` only for needed, missing context. History boundaries do not prove reading or completion.
+- Use `loom thread read` only for needed, missing context. History boundaries do not prove reading or completion.
 - When no work can proceed without another Agent's reply, end the Run and resume on reply. Do not poll history or execution status.
 
-Rovai Built-in CLI Contract
+LOOM Built-in CLI Contract
 
-- Use the local `rovai` CLI for built-in operations. Use `rovai --help` to discover commands and exact command help for syntax; reuse help already in context.
-- `rovai send` publishes one public Thread message. When your responsibility has a Thread-visible answer, result, status or summary, send it successfully before ending; Runtime output is not a Thread message.
+- Use the local `loom` CLI for built-in operations. Use `loom --help` to discover commands and exact command help for syntax; reuse help already in context.
+- `loom send` publishes one public Thread message. When your responsibility has a Thread-visible answer, result, status or summary, send it successfully before ending; Runtime output is not a Thread message.
 - Use `--public-only` when no Agent should wake. Otherwise, `--to` may schedule work. Address Agents only for a concrete new action or blocking question, never as CC, courtesy replies or repeated conclusions.
 - Thread messages are already visible to the User. Use `--to-user` only for a new decision, answer or action needed from them, or an explicitly requested important-result notification.
 ```
@@ -318,13 +318,13 @@ CLI 投影采用现有原子文件写入，刷新失败只记录诊断，后续�
 独立 digest、Profile JSON 或另一套输入副本。历史已物化载荷不重算，详见第 8 节。
 
 `COLLABORATION_STATE`、`WORKSPACE`、`RUN_INPUT`、额外 Skill 索引以及 Run Facts 中未列出的字段，
-内容、顺序和选择规则不变；`ROVAI_PLATFORM_SKILLS` 的描述改动单列于 S01。
+内容、顺序和选择规则不变；`LOOM_PLATFORM_SKILLS` 的描述改动单列于 S01。
 
 ## 4. CLI help 与执行入口
 
 ### 当前问题及推荐控制位置
 
-[bin/rovai.rs](../../crates/loom-core/src/bin/rovai.rs) 目前先处理根 help、Task family help、
+[bin/loom.rs](../../crates/loom-core/src/bin/) 目前先处理根 help、Task family help、
 operation help，再调用 `load_context()`。仅在 Router 拒绝操作不会改变这些帮助。
 [工具目录](../../crates/loom-core/src/builtin_tool_transport.rs) 的 `OnceLock` 缓存也是全量静态目录。
 
@@ -363,27 +363,27 @@ public Run 且功能开启才是 `true`；Single Chat、未绑定、无法确认
 
 | 变更前 | 变更后 | 说明 |
 | --- | --- | --- |
-| `rovai task create\|get\|list\|update` 始终出现在 Agent operations | 关闭时删除这一行；开启时原位置保留 | 关闭时不提供 Task 发现入口，不添加禁用说明 |
+| `loom task create\|get\|list\|update` 始终出现在 Agent operations | 关闭时删除这一行；开启时原位置保留 | 关闭时不提供 Task 发现入口，不添加禁用说明 |
 
 关闭后的完整根 help：
 
 ```text
-Rovai CLI
+LOOM CLI
 
 Agent operations:
-  rovai send
-  rovai member list|get|create|update
-  rovai thread list|search|read|runs
-  rovai history search
-  rovai memory view|search|read|write
-  rovai automation list|get|create|run|close|update|delete
-  rovai mission list|get|update|status
+  loom send
+  loom member list|get|create|update
+  loom thread list|search|read|runs
+  loom history search
+  loom memory view|search|read|write
+  loom automation list|get|create|run|close|update|delete
+  loom mission list|get|update|status
 
 Run an Agent operation's exact `--help` for its closed inputs.
 ```
 
 普通非受管终端继续按现有规则追加 User Automation 段。
-开启时只在原位置加入 `rovai task create|get|list|update`；其余命令不受影响。
+开启时只在原位置加入 `loom task create|get|list|update`；其余命令不受影响。
 
 ### C02：四个 Task operation 的发现与精确 help
 
@@ -392,10 +392,10 @@ Run an Agent operation's exact `--help` for its closed inputs.
 
 | 入口 | 变更前 | 变更后 | 说明 |
 | --- | --- | --- | --- |
-| `team.create_task` / `rovai task create --help` | 全量目录可发现，可读创建 help | 关闭时省略；开启使用唯一静态定义 | 创建描述的统一微调见下表 |
-| `team.get_task` / `rovai task get --help` | 全量目录可发现，可读详情 help | 关闭时省略；开启使用唯一静态定义 | 参数与成功结果保持 |
-| `team.list_tasks` / `rovai task list --help` | 全量目录可发现，可读列表 help | 关闭时省略；开启使用唯一静态定义 | 参数与成功结果保持 |
-| `team.update_task` / `rovai task update --help` | 全量目录可发现，可读更新 help | 关闭时省略；开启使用唯一静态定义 | 参数与成功结果保持 |
+| `team.create_task` / `loom task create --help` | 全量目录可发现，可读创建 help | 关闭时省略；开启使用唯一静态定义 | 创建描述的统一微调见下表 |
+| `team.get_task` / `loom task get --help` | 全量目录可发现，可读详情 help | 关闭时省略；开启使用唯一静态定义 | 参数与成功结果保持 |
+| `team.list_tasks` / `loom task list --help` | 全量目录可发现，可读列表 help | 关闭时省略；开启使用唯一静态定义 | 参数与成功结果保持 |
+| `team.update_task` / `loom task update --help` | 全量目录可发现，可读更新 help | 关闭时省略；开启使用唯一静态定义 | 参数与成功结果保持 |
 
 关闭时直接请求这些 help 返回 C10 的同一份短错误，不输出开启方法。
 
@@ -403,7 +403,7 @@ Run an Agent operation's exact `--help` for its closed inputs.
 
 | 变更前 | 变更后 | 说明 |
 | --- | --- | --- |
-| `Does not notify or start work; use rovai send --task-id.` | `Does not notify or start work; use rovai send --to <assignee>.` | 用普通消息派发工作，不再教已经退役的关联参数 |
+| `Does not notify or start work; use loom send --task-id.` | `Does not notify or start work; use loom send --to <assignee>.` | 用普通消息派发工作，不再教已经退役的关联参数 |
 
 这句同时存在于 catalog 和 `create_task_input_schema` 的描述中；实施时二者复用同一文本来源，
 一起替换，避免公开 Schema 仍保留旧教学。
@@ -425,7 +425,7 @@ CLI 参数表提供 `--task-id`，当前没有为它追加专用参数说明。
 变更后：两个状态都从公开 Schema 删除整个 `properties.taskId`，从 help 删除 `--task-id` 参数行，
 不增加替代字段或参数教学。Send 的定义不再读取 Task 开关。
 说明：发送消息与管理任务分开；创建任务后用普通 `--to` 消息要求队员执行。
-来源：`team_tool.rs::camp_message_send_input_schema` 与 `bin/rovai.rs` 参数渲染。
+来源：`team_tool.rs::camp_message_send_input_schema` 与 `bin/loom.rs` 参数渲染。
 
 Send CLI 保持现有的 direct flags 或 `--input-file` 正文文件加发送 flags，不新增 JSON stdin
 或完整 JSON 文件入口。兼容旧调用的规则也只有一套，与开关无关：
@@ -470,23 +470,23 @@ Send CLI 保持现有的 direct flags 或 `--input-file` 正文文件加发送 f
 
 ### C09：Task family help
 
-变更前，完整 `rovai task --help` 为：
+变更前，完整 `loom task --help` 为：
 
 ```text
-rovai task
+loom task
 
   create  Create a durable task.
   get     Read task details.
   list    List task summaries.
   update  Update an existing task.
 
-Use rovai task <command> --help for arguments.
+Use loom task <command> --help for arguments.
 ```
 
 变更后，关闭时不输出此帮助；开启时完整文本为：
 
 ```text
-rovai task
+loom task
 
 Use Tasks for responsibility that spans Runs and needs independent handoff or acceptance.
 Use messages for one-time coordination. Update Task state before a required handoff, request or result.
@@ -496,7 +496,7 @@ Use messages for one-time coordination. Update Task state before a required hand
   list    List task summaries.
   update  Update an existing task.
 
-Use rovai task <command> --help for arguments.
+Use loom task <command> --help for arguments.
 ```
 
 说明：只增加“何时用 Task”和“交接前维护状态”两行。复用已有 Task、权限、字段与“不自动唤醒”
@@ -529,17 +529,17 @@ CLI 与 Core 共用的 Agent 可见结果：
 变更前，`skills/cli-operations/SKILL.md` 的完整 description 为：
 
 ```text
-Choose among Rovai messages, Tasks, Missions, history and Memory; coordinate parallel member requests, multi-step operations or recovery. For one known operation, use its command help directly.
+Choose among LOOM messages, Tasks, Missions, history and Memory; coordinate parallel member requests, multi-step operations or recovery. For one known operation, use its command help directly.
 ```
 
 变更后，开启/关闭共用：
 
 ```text
-Choose among Rovai messages, Missions, history and Memory; coordinate parallel member requests, multi-step operations or recovery. For one known operation, use its command help directly.
+Choose among LOOM messages, Missions, history and Memory; coordinate parallel member requests, multi-step operations or recovery. For one known operation, use its command help directly.
 ```
 
 说明：只删去 `Tasks, `。Bootstrap 的
-`ROVAI_PLATFORM_SKILLS.skills[name="cli-operations"].desc` 从同一 front matter 读取这段新文字，
+`LOOM_PLATFORM_SKILLS.skills[name="cli-operations"].desc` 从同一 front matter 读取这段新文字，
 `root/name/skills` 结构及其他 Skill 描述保持，不增加能力状态字段或另一份描述。
 
 ### S02–S11：通用 Skill 的逐项删改
@@ -569,7 +569,7 @@ Choose among Rovai messages, Missions, history and Memory; coordinate parallel m
 
 Create a Task only for responsibility that needs tracking across Runs and independent handoff or acceptance. Use ThreadMessage for brief coordination, answers, progress and questions.
 
-Choose an operation with `rovai task --help`, then read its exact help. Reuse an existing Task where possible; put scope and requirements together in `description`.
+Choose an operation with `loom task --help`, then read its exact help. Reuse an existing Task where possible; put scope and requirements together in `description`.
 
 Decide from current Task state; read it when the needed information is missing or stale. Submit only the fields you intend to change.
 
@@ -581,7 +581,7 @@ Tasks preserve responsibility; messages communicate it. Bring the Task to the ap
 ```markdown
 # CLI operations
 
-Use `rovai --help` for available operations and exact command help for syntax.
+Use `loom --help` for available operations and exact command help for syntax.
 ```
 
 说明：不再发布 Task 教程；老会话读旧路径仍能得到有效导航，不产生文件缺失错误。

@@ -54,7 +54,7 @@ Core 的 Camp 图片 metadata 查询是唯一自动展示门：它先要求 `pub
 过滤不删除图片记录。已有 opaque image id 的 Camp-scoped bytes 读取继续执行既有授权与有界读取，但未
 进入 metadata 投影的 id 不会由公屏发现。隐藏图片写入产生的刷新通知可以保留；刷新后的展示集合仍为空。
 
-显式 `rovai send --file` 图片继续走 CampMessage + Managed Attachment 发布链，保持消息附件投影、顺序、
+显式 `loom send --file` 图片继续走 CampMessage + Managed Attachment 发布链，保持消息附件投影、顺序、
 操作和渠道行为；它不读取 `public_display_source`，也不受本合同的自动展示门影响。若已准入 Runtime Blob
 与同 Run 显式图片附件摘要相同，仍只省略 Runtime supplement，底层两份记录都保留。
 

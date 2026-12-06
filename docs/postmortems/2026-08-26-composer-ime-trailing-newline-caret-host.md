@@ -68,7 +68,7 @@ Accessibility tree 都无法可靠表现新行；下一次原生字符会被插�
 
 ## 分析范围与证据状态
 
-- 仓库：Rovai-ai；最初分析基线 `ab943c33bb1ee5fda5752e31ba461c19ef0734c9`。
+- 仓库：LOOM；最初分析基线 `ab943c33bb1ee5fda5752e31ba461c19ef0734c9`。
 - 用户证据：原始症状描述、候选条截图、两次安装后再次复现的反馈。
 - 代码证据：`StructuredMentionComposer.tsx` 的 composition 生命周期、DOM/model 投影、逻辑选区
   映射和 React ownership reset。
@@ -76,7 +76,7 @@ Accessibility tree 都无法可靠表现新行；下一次原生字符会被插�
   `accept-structured-mentions-ui.mjs --ime-newline-only` 的打包 Electron 回归。
 - 平台证据：Chromium DevTools Protocol 的原生 `Input.insertText`，以及 Computer Use 驱动的腾讯
   拼音真实按键与 composition 事件记录。
-- 安装证据：`dist` 与 `/Applications/Rovai AI.app` 的 `app.asar` SHA-256 一致，arm64 和 deep
+- 安装证据：`dist` 与 `/Applications/LOOM.app` 的 `app.asar` SHA-256 一致，arm64 和 deep
   codesign 校验通过；运行中的旧进程没有被强行终止。
 - 限制：CI 不能稳定控制每台 macOS 主机的第三方输入法候选选择，因此系统输入法验证仍是受控
   macOS 验收证据；确定性的字符落点由 Chromium 原生输入回归长期守护。

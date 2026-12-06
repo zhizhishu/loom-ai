@@ -7,23 +7,23 @@ last_updated: 2026-10-14
 
 # Steer 完整实测清单（2026-10-14）
 
-> User seq28 已纠正清单范围。当前支持结论请读[按 Rovai 实际通道重测的清单](steer-current-transport-2026-10-14.md)。
+> User seq28 已纠正清单范围。当前支持结论请读[按 LOOM 实际通道重测的清单](steer-current-transport-2026-10-14.md)。
 > 下文保留 seq26 的跨通道历史记录；Kimi REST、Copilot SDK、OpenCode HTTP 不再作为当前 ACP 支持证据。
 > Kiro 后续已补测其现有 ACP 的 `_session/steer` 并通过，不能继续按下表的普通 Prompt 负例判断其整个 ACP 能力。
 
-**Rovai 当前分支已接入六种 Runtime；另有四种的原生 Steer 本次实测通过，尚未接入 Rovai。**
+**LOOM 当前分支已接入六种 Runtime；另有四种的原生 Steer 本次实测通过，尚未接入 LOOM。**
 十五种纳入核验，Cursor、Cline、Command Code 按用户要求排除。不能把“当前 ACP 入口拒绝插话”
 写成“这个智能体没有 Steer”：Kimi、Copilot、OpenCode 换用其原生接口后均取得了正向证据。
 
 用户消息 `8715914b-298a-4e47-8004-da00e207950a` 要求补测其他 Runtime 并给出完整清单。
-本轮基线 `040980b71642bb34075c3ec2621a8dc97908ca7f`，继续 `rovai/mission/064`；只补原生能力测试和报告，
+本轮基线 `040980b71642bb34075c3ec2621a8dc97908ca7f`，继续 `loom/mission/064`；只补原生能力测试和报告，
 没有把新发现的四种原生路径直接开放为产品能力。逐次尝试见[结构化证据](steer-complete-2026-10-14.evidence.json)。
 
 ## 完整清单
 
-“已接入”指当前代码分支，不代表已安装或发布到日常 App。“未接入”时，Rovai 仍按原逻辑在忙碌时排队、空闲时开始执行。
+“已接入”指当前代码分支，不代表已安装或发布到日常 App。“未接入”时，LOOM 仍按原逻辑在忙碌时排队、空闲时开始执行。
 
-| Runtime | 本机实测版本 | 原生实测结论 | Rovai 用户 Steer |
+| Runtime | 本机实测版本 | 原生实测结论 | LOOM 用户 Steer |
 | --- | --- | --- | --- |
 | Codex | 0.162.1 | `turn/steer` 同轮通过；错误目标及结束后明确拒绝 | **已接入，产品实测通过** |
 | Claude Code | 2.1.287 | 同一 Stream JSON 执行追加用户消息；使用 sub2api | **已接入，产品实测通过** |
@@ -95,14 +95,14 @@ OpenCode 2.0.25 的实际 OpenAPI 明确列出 delivery 的 steer/queue 枚举�
 ## 范围、隔离与后续接入边界
 
 测试平台为 macOS 26.6 arm64，只声明表中实测版本。本轮新增四种正向仅验证了一条文字更正，
-尚未完成 Rovai 的附件、多次输入、多队员、取消、结束竞态、断线 unknown 和后继执行隔离验收。
+尚未完成 LOOM 的附件、多次输入、多队员、取消、结束竞态、断线 unknown 和后继执行隔离验收。
 Kiro、TRAE、DeepSeek Harness 的结论限定于当前 ACP，Qoder 和 Antigravity 的结论限定于本次持续输入方式；
 未穷举它们的交互 UI 或未公开接口。
 
 全部工作区使用逐次独立临时目录；支持原生路径重定向的 Runtime 使用私有配置副本。
 TRAE 仍使用平台拥有的原生认证/Session 存储。Antigravity 虽设置了候选 app-data 环境变量，实测并未隔离其 CLI 存储，
 实际复用了系统钥匙串，在 `.gemini/antigravity-cli` 新建了返回的测试会话；报告明确保留这个限制，
-不声称这两种实现了完整原生配置隔离。未读取其他会话正文、覆盖用户配置、操作日常 Rovai 数据或安装、重启日常 App。
+不声称这两种实现了完整原生配置隔离。未读取其他会话正文、覆盖用户配置、操作日常 LOOM 数据或安装、重启日常 App。
 报告和导出只含白名单证据，不包含复制的认证信息、完整原生日志或配置。
 
 所有探针进程已结束。ZCode owner 清理报告为 pendingGroups=0、signalFailed=true、confirmed=false，

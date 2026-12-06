@@ -30,7 +30,7 @@ COLLABORATION_STATE?
 The only model-shape delta is the value contract of `SHARED_CONVERSATION.campId`:
 
 ```json
-{"campId":"rvcamp_01h47kvsy5fk1shh6w1g60eecf"}
+{"campId":"loomcamp_01h47kvsy5fk1shh6w1g60eecf"}
 ```
 
 Whenever `SHARED_CONVERSATION` is present, `campId` is required and must satisfy
@@ -39,7 +39,7 @@ message. Message fields, Agent audience, bodies, offsets, attachments, omission 
 
 ContextManifest `camp_id`, every `sharedMessageEvidence[].campId` equivalent persisted reference, and every
 `context_manifest_history_camp.camp_id` must carry the same canonical Camp identity. Evidence does not expose a decoded
-UUID, alias or Native Session ID. The complete rendered-payload digest continues to bind the exact `rvcamp_...` bytes.
+UUID, alias or Native Session ID. The complete rendered-payload digest continues to bind the exact `loomcamp_...` bytes.
 
 ## Unchanged model input
 

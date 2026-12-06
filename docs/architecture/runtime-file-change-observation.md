@@ -141,7 +141,7 @@ AgentRun projector 在既有 Evidence 遍历中收集同 Run/epoch 来源，归�
 - Run card 优先使用当前 turn 最新 `turn/diff/updated`，但只在匹配的 `turn/completed` 后以
   `runtime.file_changes.snapshot` Evidence 发布。空 snapshot 是 display root 内的权威 no-change；显式 root 外
   terminal file evidence 不被它吞掉；
-- snapshot 发布前过滤当前 exact `ROVAI_RUN_TMP` sections；普通 root 外用户文件仍保留，全部过滤后保持权威空值；
+- snapshot 发布前过滤当前 exact `LOOM_RUN_TMP` sections；普通 root 外用户文件仍保留，全部过滤后保持权威空值；
 - 没有可解析 snapshot 时使用 terminal fileChange Evidence fallback。`item/fileChange/patchUpdated` 和
   `apply_patch` input 不接入。
 
@@ -198,7 +198,7 @@ read/write/edit 的唯一原生路径可补齐相对 location；共享 normalize
 - 当前 detail Managed Blob 由 projection row 作为 GC root。重算替换的旧 detail 按解除引用时间进入封闭
   `file_change_projection` GC candidate；宽限后复核全部 Managed Blob 外键和在途读取再删除。Camp 删除仍遵循
   既有 Run/Evidence/Blob 引用闭包，历史无标记 Blob 不因本增量扫描；
-- `ROVAI_RUN_TMP` 是可重置的临时交付区；通过 `rovai send --file` 成功发布后的 Managed Attachment 属于独立资源
+- `LOOM_RUN_TMP` 是可重置的临时交付区；通过 `loom send --file` 成功发布后的 Managed Attachment 属于独立资源
   合同，临时源路径不因此成为文件变化；
 - 文件变化 Evidence 不进入模型上下文、Runtime Bootstrap、Camp public message 或 Agent built-in 读取面。
 

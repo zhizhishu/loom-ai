@@ -9,7 +9,7 @@ last_updated: 2026-11-28
 
 # Thread Runs v1
 
-`thread.runs` / `rovai thread runs` returns live public execution and queued-work items from exactly one Thread. It uses the existing Built-in authentication and [Thread read scope](camp-history-v11.md). It does not create, claim, stop, retry or repair work. Single Chat callers are denied by their existing closed operation policy.
+`thread.runs` / `loom thread runs` returns live public execution and queued-work items from exactly one Thread. It uses the existing Built-in authentication and [Thread read scope](camp-history-v11.md). It does not create, claim, stop, retry or repair work. Single Chat callers are denied by their existing closed operation policy.
 
 The same closed `waitReason` projection is also published, keyed by Agent, as `activeRunWaits` on a Mission record; see [Mission projection](#mission-projection).
 
@@ -90,7 +90,7 @@ type MissionRecord = { …; activeRunWaits?: Record<string, WaitReason> }
 - The scope is the same set of items `thread.runs` publishes for that Thread: public Runs owned through `agent_run.camp_id` or, for a non-`batch` Run, through its `camp_turn.camp_id`; plus unclaimed queued work. Single Chat invocations and Single Chat Conversations are excluded.
 - One Agent with several active items publishes one reason. The newest active Run wins, ordered by creation instant (offset-normalized, sub-millisecond precision preserved), then Run ID. Queued work is considered only when that Agent has no classified Run wait.
 - A queued Delivery whose recipient has no provable remote target, an online, local or revoked Node, and every unprovable fact publish nothing for that Agent.
-- The map is absent when it would be empty, and an absent map means "no wait fact", never "this Agent is not waiting". It is recomputed on every read: no wait reason, cause or count is stored, and closing or restarting Rovai changes nothing.
+- The map is absent when it would be empty, and an absent map means "no wait fact", never "this Agent is not waiting". It is recomputed on every read: no wait reason, cause or count is stored, and closing or restarting LOOM changes nothing.
 
 Logical active state does not prove process liveness, Agent availability, old-execution isolation or eligibility to claim later messages. Run state is not Task/Mission completion evidence. A published `waitReason` is a stored-fact summary, not proof that a human action is required or that a recovery will succeed.
 

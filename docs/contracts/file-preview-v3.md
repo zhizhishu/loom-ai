@@ -123,7 +123,7 @@ copyPath({ handleId, format: 'display' | 'absolute' })
 
 `prepareHtml()` 为当前 HTML 或 Markdown handle 签发窗口、Camp、handle、generation 绑定的 `tabToken`；其资源 root
 固定为 `dirname(canonicalFile)`，公开 `assetBasePath` 为空。相对 CSS、脚本、图片、字体与媒体通过
-`rovai-preview://asset/<tab-token>/<segments>` 从该目录解析。
+`loom-preview://asset/<tab-token>/<segments>` 从该目录解析。
 
 资源 handler 只接受 GET，并在每次读取时验证 token、sender、generation、路径段、canonical containment、普通文件、
 大小与 MIME；`..` 不得越过文档目录。HTML iframe 继续无 `allow-same-origin`，禁止网络、连接、表单、顶层导航

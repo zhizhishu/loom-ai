@@ -22,7 +22,7 @@ UI 轮询或历史 Run 结束上下文。现有圆环数字与气泡统一为一
 `chat_model.chat_start_metadata.context_window_metadata.estimated_tokens_used/max_context_tokens`。
 两数必须在同一消息中明确出现，window 为正且 used 不超过 window；只有窗口不能成为 0%。
 
-这是 Antigravity 自身的上下文估计观测，不是 Run 用量或 Rovai 字符估算。使用
+这是 Antigravity 自身的上下文估计观测，不是 Run 用量或 LOOM 字符估算。使用
 `antigravity-native-context-v1 / runtime_private_extension / session / gauge`，
 来源身份为当前 native generator index。缺少本次 native Context 时不拼接其他调用的窗口；
 新有效观测允许占用下降。原生对象与正文不进入公开链路。
@@ -30,7 +30,7 @@ UI 轮询或历史 Run 结束上下文。现有圆环数字与气泡统一为一
 ## TRAE 原生校准占用
 
 原生 `/context` 的 `calibrated` 占用使用最近一次根模型调用的 `prompt_tokens`。
-Rovai 复用当前 Run journal cursor 的根 message Usage；不使用整个 Run 之和，
+LOOM 复用当前 Run journal cursor 的根 message Usage；不使用整个 Run 之和，
 也不加该调用的 `completion_tokens`。`message.extra._source_model` 必须精确匹配
 ACP 已确认的当前模型，且 used 为正；未知来源模型或初始化零值不产生 Context。
 

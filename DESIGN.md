@@ -27,7 +27,7 @@ spacing:
 
 **用户已锁定 LOOM 官方品牌图**：粉发、绿眼、黑色猫耳角色，不是临时占位或机器人。使用 [已批准图片的 256px 本机副本](docs/loom/assets/loom-brand-user-approved-256.webp) 作为 Web/Desktop 标签图标及左侧品牌标识的共同来源；原图与工作副本不可混称同字节。用户自定义助手头像保持独立，不以品牌替代。具体实现和真机验收以当前代码、测试和 `LOOM-IMPLEMENTATION.md` 为准。
 
-用户已确认 Mikka/PiBot 风格和当前 `loom-native` 主布局。后续属于这个方向的产品打磨，不重新发散，也不导入旧 Rovai 页面、主题变量、导航框架或品牌约束。底层权限、持久化与安全合同保留；视觉不被旧代码命名绑住。
+用户已确认 Mikka/PiBot 风格和当前 `loom-native` 主布局。后续属于这个方向的产品打磨，不重新发散，也不导入旧版页面、主题变量、导航框架或品牌约束。底层权限、持久化与安全合同保留；视觉不被旧代码命名绑住。
 
 当前视觉真源：
 
@@ -89,4 +89,4 @@ Loading / Empty / Error / Unsupported / Unsaved / Submitting / Conflict / Unknow
 
 ## 文档分工
 
-产品定义归 `PRODUCT.md`；实施状态和用户纠偏归 `LOOM-IMPLEMENTATION.md`；架构、接口与 Runtime 边界归 `docs/loom/LOOM-ARCHITECTURE.md`；Core权限、数据、冻结和恢复归对应 Contracts。历史Rovai UI文档仅供尚未迁移表面的参考，不得推翻当前已选视觉世界。
+产品定义归 `PRODUCT.md`；实施状态和用户纠偏归 `LOOM-IMPLEMENTATION.md`；架构、接口与 Runtime 边界归 `docs/loom/LOOM-ARCHITECTURE.md`；Core权限、数据、冻结和恢复归对应 Contracts。历史 UI 文档仅供尚未迁移表面的参考，不得推翻当前已选视觉世界。

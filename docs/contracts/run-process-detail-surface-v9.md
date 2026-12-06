@@ -21,13 +21,13 @@ Core 提供的 `origin` 与 `runtimeKind` 映射：
 | origin | Claude Code | Antigravity |
 | --- | --- | --- |
 | `runtime` | Claude Code 返回错误 | Antigravity 返回错误 |
-| `compatibility` | Claude Code 与当前 Rovai 版本不兼容 | Antigravity 与当前 Rovai 版本不兼容 |
+| `compatibility` | Claude Code 与当前 LOOM 版本不兼容 | Antigravity 与当前 LOOM 版本不兼容 |
 | `environment` | Claude Code 的本机运行环境不可用 | Antigravity 的本机运行环境不可用 |
-| `rovai` | Rovai 内部错误 | Rovai 内部错误 |
+| `loom` | LOOM 内部错误 | LOOM 内部错误 |
 | `unknown` | Claude Code 未能完成运行 | Antigravity 未能完成运行 |
 
 Renderer 不读取内部 `error_detail`、stderr、日志或 digest，不从 `code/detail` 文本猜 origin。只有
-`origin=rovai` 可以显示“Rovai 内部错误”。长 summary/detail 必须换行且不使执行台产生横向 overflow。
+`origin=loom` 可以显示“LOOM 内部错误”。长 summary/detail 必须换行且不使执行台产生横向 overflow。
 
 ## 2. Runtime 设置
 
@@ -37,12 +37,12 @@ summary 与可选 detail，不再只显示“需要处理”或“最近一次 R
 位置和其他 Runtime 行保持不变。
 
 启动浅检测不提供 failure 时继续显示既有 machine-state copy；last-known-good 刷新失败继续显示缓存可用，
-Renderer 不制造产品级 Runtime failure。Day/Night 共用同一 DOM，runtime/rovai 使用 danger、compatibility/
+Renderer 不制造产品级 Runtime failure。Day/Night 共用同一 DOM，runtime/loom 使用 danger、compatibility/
 environment 使用 attention、unknown 使用 neutral token，并始终以文字而非颜色表达归因。
 
 ## 3. 验收
 
-- Claude/Agy 的五种 origin 标题逐项精确；只有 rovai 分支包含“Rovai 内部错误”；
+- Claude/Agy 的五种 origin 标题逐项精确；只有 loom 分支包含“LOOM 内部错误”；
 - 无 Evidence 的 failed Run 仍渲染并展开 failure；
 - Runtime 设置页同时显示既有状态与安全 failure summary/detail；
 - 长 CJK/英文 detail 可换行，双主题、200% zoom 与窄执行 Inspector 不横向溢出；

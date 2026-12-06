@@ -15,7 +15,7 @@ last_updated: 2026-09-16
 输入字段不变，文件说明精确为：
 
 ```text
-Optional local file or directory paths to attach, in order. Pass each actual path directly. Rovai registers a reference without copying, moving, linking or changing permissions. Later reads use the current file at that path. Temporary files may become unavailable when their source is cleaned up.
+Optional local file or directory paths to attach, in order. Pass each actual path directly. LOOM registers a reference without copying, moving, linking or changing permissions. Later reads use the current file at that path. Temporary files may become unavailable when their source is cleaned up.
 ```
 
 Agent 成功输出在原 messageId、agentAddressingMode、effectiveRecipients、deliveryIds 之外，有文件时追加

@@ -43,7 +43,7 @@ OpenCode 与 Copilot 的 ACP 终态可能只覆盖最后调用或整个原生 Se
 终态在既有序列化锁内强制读，并以固定 400ms 尾读承接写入竞争；不承诺任意迟到的完整性。
 
 TRAE session metadata 与 journal 都只读、拒绝符号链接、限定大小；首个 prompt 允许原生目录尚未创建，
-记录出现后必须验证元数据。正文、思考、工具参数和 trace 不进入 Rovai 持久化或公开 IPC。
+记录出现后必须验证元数据。正文、思考、工具参数和 trace 不进入 LOOM 持久化或公开 IPC。
 
 Claude 根 `message_delta` 继续按 message ID 归并 `claude-stream-call-usage-v1 / cumulative / model_call`。
 本 Run 新调用的首值从零计入；已收到逐调用 Usage 后不再混加 `result.usage`，原生 Cost 独立保留。

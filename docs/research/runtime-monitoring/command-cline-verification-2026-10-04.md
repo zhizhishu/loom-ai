@@ -6,7 +6,7 @@ last_updated: 2026-10-04
 
 # Command Code 与 Cline：真实模型 Usage / Context 核验
 
-任务分支 `rovai/mission/052` 已合入 `origin/main` 的 `b2c9c976`，合并提交为 `95f7da48`。
+任务分支 `loom/mission/052` 已合入 `origin/main` 的 `b2c9c976`，合并提交为 `95f7da48`。
 适配主干的 [Usage v8](../../contracts/runtime-usage-monitoring-v8.md) 与
 [Execution Metrics v7](../../contracts/runtime-execution-metrics-v7.md)：逐调用消费、独立 Session Gauge、
 原有低频 Flush、稀疏字段及实际模型归属。没有改变模型输入或恢复已退役的输出测速。
@@ -17,7 +17,7 @@ last_updated: 2026-10-04
 
 ## 实际拿到的字段
 
-| 字段 | Command Code | Cline | Rovai 处理 |
+| 字段 | Command Code | Cline | LOOM 处理 |
 | --- | --- | --- | --- |
 | Input | `model_request_end.usage.inputTokens` | Plugin `afterModel` 的 `assistantMessage.metrics.inputTokens` | 含缓存的本次模型输入，逐调用归一化 |
 | Output | `outputTokens` | `outputTokens` | 包括原生报告的 reasoning，不重复相加 |
@@ -85,17 +85,17 @@ JSON 中 `CLINE_METRICS` 对应这 5 个不同 prompt，不能把它们加在一
 真实模型 Smoke 为显式 ignored owner，需要准备独立 Home 和该 Runtime 自己的有效原生配置，
 按[本地隔离流程](../../development/local-workflow.md)运行。Cline 需官方 wrapper、
 `openai-compatible` provider 和包含 `gpt-6-sol` 的原生 models catalog；本次没有配置猜测窗口或价格。
-测试通过 `ROVAI_CLINE_SMOKE_ROOT` / `ROVAI_CLINE_SMOKE_EXECUTABLE`，以及
-`ROVAI_COMMAND_CODE_SMOKE_ROOT` / `ROVAI_COMMAND_CODE_SMOKE_EXECUTABLE` 选择隔离目录与程序。
+测试通过 `LOOM_CLINE_SMOKE_ROOT` / `LOOM_CLINE_SMOKE_EXECUTABLE`，以及
+`LOOM_COMMAND_CODE_SMOKE_ROOT` / `LOOM_COMMAND_CODE_SMOKE_EXECUTABLE` 选择隔离目录与程序。
 密钥不进入 argv 或测试输出。
 
 ```sh
-cargo test -p rovai-core --features extended-tests --lib isolated_command_code_reports_live_calls_and_exact_resume_usage -- --ignored --nocapture
-cargo test -p rovai-core --features extended-tests --lib isolated_cline_acp_host_observes_warm_and_exact_cold_prompts -- --ignored --nocapture
-cargo test -p rovai-core --features extended-tests --lib command_code::tests::
-cargo test -p rovai-core --features extended-tests --lib cline::tests::
-cargo test -p rovai-core --features extended-tests --lib monitoring::tests::
-cargo test -p rovai-core --features extended-tests --lib cline_catalog_migration_preserves_rows_and_rolls_back_with_its_receipt
+cargo test -p loom-core --features extended-tests --lib isolated_command_code_reports_live_calls_and_exact_resume_usage -- --ignored --nocapture
+cargo test -p loom-core --features extended-tests --lib isolated_cline_acp_host_observes_warm_and_exact_cold_prompts -- --ignored --nocapture
+cargo test -p loom-core --features extended-tests --lib command_code::tests::
+cargo test -p loom-core --features extended-tests --lib cline::tests::
+cargo test -p loom-core --features extended-tests --lib monitoring::tests::
+cargo test -p loom-core --features extended-tests --lib cline_catalog_migration_preserves_rows_and_rolls_back_with_its_receipt
 node --test scripts/lib/cline-observer.test.mjs
 ```
 

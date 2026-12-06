@@ -61,7 +61,7 @@ compact 完整连续性、原生配置热更新、Skills、真实账号、完整
 | 文件观察（Tool 子轴） | Read、Write、新建/覆盖/空文件、Edit、失败、相对/中文路径、Diff、Files Changed、重开 | 本次补验 10 个用例＋重开；见第 3 节；Renderer 点击仍待验 |
 | Narration / Final | 公开正文/thinking、权威 final、流/快照去重、zero-send、accepted-send suppression | 共享 ACP；控制服务实际 send 与零发送恢复通过；不将进程退出当 final |
 | Permissions / Workspace | 原名权限、默认值、审批权威、allow/deny/cancel、目录/附件边界 | 原生权限；allow/deny 和取消子进程通过；additionalDirectories 上游拒绝，不声称有额外目录沙箱 |
-| Built-in rovai CLI | 当前 operation 集、每 Run lease、冷恢复、解除、旧 lease 拒绝 | 实际 bundled send 子集通过；尚未跑正式 operation 全集 |
+| Built-in loom CLI | 当前 operation 集、每 Run lease、冷恢复、解除、旧 lease 拒绝 | 实际 bundled send 子集通过；尚未跑正式 operation 全集 |
 | Usage / Cache / Cost | 逐调用/Session、输入缓存语义、去重/baseline、尾部、Context used/window、费用 | journal 数值已接；主动长 Run 取得输入/输出/cache；短 Run/尾部可缺数；不估算 Run cost |
 | Retry / Queue / Cleanup | accepted/unknown、队列、迟到、崩溃、协议错误、取消收敛、进程树 | 共享 owner；单例 cancel/缺 Session/Steer 通过；完整故障矩阵未验 |
 | Ready / Version / Platform | 安装与认证分离、版本/程序指纹、平台资格、目录/UI/迁移 | macOS arm64 Preview；其余三平台 NotQualified；schema 155、安装/成员参数等已接 |
@@ -104,7 +104,7 @@ MiniMax 不需要复制 DSH/Command 的插件门禁或另造“冻结配置”�
 共享 ACP 在发生 Steer 后设置 `retire_after_steer`，故该轮之后换 Host；这与普通 warm 是两个场景。
 
 额外发现：MiniMax 当前没有像 DSH/Grok/Cline/Command 一样接原生配置文件摘要到 Host 兼容键。
-Rovai 成员启动配置/权限变化有既有 fence，但用户在原生 CLI 外部改凭据/Provider 后，原生是否自动刷新仍未验证；
+LOOM 成员启动配置/权限变化有既有 fence，但用户在原生 CLI 外部改凭据/Provider 后，原生是否自动刷新仍未验证；
 不能将“model config ACK 已过”写成“凭据/Provider 热更新已过”。不在本次比较中另建监视器或冻结层。
 
 ## 3. 全 19 款：Command、Read、Write/Add/Edit 与 Diff
@@ -168,24 +168,24 @@ MiniMax 与 Pi 相近的是 **结果 patch 的来源**；MiniMax 覆写额外提
 
 | Runtime | 当前默认权限 | MCP 路线/同名策略 | Skills 原生发现声明 | Usage 主来源/边界 |
 | --- | --- | --- | --- | --- |
-| **MiniMax Code** | bypassPermissions＋Session default；另有 auto/default、plan | ACP Session，RovaiWins；echo/撤销控制验证 | Minimax group，DocumentationOnly | SQLite 精确定位 assistant journal；input/cache/output；尾部可缺失，无完整 Run cost |
+| **MiniMax Code** | bypassPermissions＋Session default；另有 auto/default、plan | ACP Session，LoomWins；echo/撤销控制验证 | Minimax group，DocumentationOnly | SQLite 精确定位 assistant journal；input/cache/output；尾部可缺失，无完整 Run cost |
 | Codex | danger-full-access / never | 原生配置，NativeWinsSkip | Verified | app-server tokenUsage；Context 分开；价格估算只有既有明确准入模型才启用 |
-| Claude Code | bypassPermissions | 私有原生 MCP 配置，RovaiWins | Verified | stream 逐调用＋terminal；已提供费用来源可用 |
-| Pi | `{}`，无 Rovai 审批/sandbox | 产品明确不接 External MCP；不启动 Server | Verified | message_end 原生 usage，Context 数值 RPC；没有凭空估算费用 |
-| DeepSeek Harness | danger-full-access / never | ACP scoped 参数，RovaiWins whole definition | Verified | 官方 committed observer；摘要调用须精确归属；缺 cache/cost 保持未知 |
-| OpenCode | permission=allow | ACP Session，RovaiWins | Verified | 原生数据库/完成事件＋ACP gauge；按当前 native format 归属 |
-| GitHub Copilot | allow_all=on | additional-mcp-config，RovaiWins | Verified | subscribed assistant.usage；不重复加 Session 终态累计 |
-| Kiro | trust_all_tools=on | Host 私有 Agent 配置，RovaiWins | Verified | metadata 比例＋精确模型窗口；独立 Run token/used 仍有来源缺口 |
-| Qoder | bypass_permissions | 原生 additive config，RovaiWins | Verified | 根 journal＋模型窗口；已观测 cache 不代表全部调用完整 |
-| CodeBuddy | bypassPermissions | 原生 mcp-config，RovaiWins | Verified | 根 journal rawUsage＋ACP gauge；自定义模型可能缺窗口 |
-| Qwen Code | approval_mode=yolo | 原生 additive config，RovaiWins | Verified | 私有原生 usage＋ACP gauge；缺失桶不算零 |
-| TRAE CLI CN | bypass_permissions | ACP Session，RovaiWins | Verified | 原生 events.jsonl＋精确模型目录；prompt used 不加 response |
-| Kimi Code | yolo | ACP Session，RovaiWins | Verified | 根 wire step.end.usage＋ACP gauge；缺 reasoning 不补猜 |
+| Claude Code | bypassPermissions | 私有原生 MCP 配置，LoomWins | Verified | stream 逐调用＋terminal；已提供费用来源可用 |
+| Pi | `{}`，无 LOOM 审批/sandbox | 产品明确不接 External MCP；不启动 Server | Verified | message_end 原生 usage，Context 数值 RPC；没有凭空估算费用 |
+| DeepSeek Harness | danger-full-access / never | ACP scoped 参数，LoomWins whole definition | Verified | 官方 committed observer；摘要调用须精确归属；缺 cache/cost 保持未知 |
+| OpenCode | permission=allow | ACP Session，LoomWins | Verified | 原生数据库/完成事件＋ACP gauge；按当前 native format 归属 |
+| GitHub Copilot | allow_all=on | additional-mcp-config，LoomWins | Verified | subscribed assistant.usage；不重复加 Session 终态累计 |
+| Kiro | trust_all_tools=on | Host 私有 Agent 配置，LoomWins | Verified | metadata 比例＋精确模型窗口；独立 Run token/used 仍有来源缺口 |
+| Qoder | bypass_permissions | 原生 additive config，LoomWins | Verified | 根 journal＋模型窗口；已观测 cache 不代表全部调用完整 |
+| CodeBuddy | bypassPermissions | 原生 mcp-config，LoomWins | Verified | 根 journal rawUsage＋ACP gauge；自定义模型可能缺窗口 |
+| Qwen Code | approval_mode=yolo | 原生 additive config，LoomWins | Verified | 私有原生 usage＋ACP gauge；缺失桶不算零 |
+| TRAE CLI CN | bypass_permissions | ACP Session，LoomWins | Verified | 原生 events.jsonl＋精确模型目录；prompt used 不加 response |
+| Kimi Code | yolo | ACP Session，LoomWins | Verified | 根 wire step.end.usage＋ACP gauge；缺 reasoning 不补猜 |
 | Grok Build | bypassPermissions | 私有原生 MCP Plugin，NativeWinsSkip | Verified | turn_completed 原生 usage＋Context metadata；不重复累计 |
-| ZCode | yolo | 原生运输桥内 scoped 投影，RovaiWins | Verified | 原生 turn/model-io 数值映射；缺字段保持未知 |
+| ZCode | yolo | 原生运输桥内 scoped 投影，LoomWins | Verified | 原生 turn/model-io 数值映射；缺字段保持未知 |
 | Antigravity | accept-edits / sandbox off / skip on | 当前不接 External MCP | Verified | 精确根 step stream＋只读原生 SQLite；不是 Session result 累计 |
 | Cursor（未开放） | agent / force | 当前未接，不等于上游永久无 MCP | DocumentationOnly | 当前无合格 Usage 来源，不能从普通文本推断 |
-| Cline（未开放） | act / auto_approve=true | ACP 字段不消费，Host 私有 native config，RovaiWins | DocumentationOnly（有特定版本真实 Skill 记录） | 官方只读 Plugin 数值，观测失败不伪造；不复活退役 Hub |
+| Cline（未开放） | act / auto_approve=true | ACP 字段不消费，Host 私有 native config，LoomWins | DocumentationOnly（有特定版本真实 Skill 记录） | 官方只读 Plugin 数值，观测失败不伪造；不复活退役 Hub |
 | Command Code（未开放） | bypass | Host 私有 mcp.json，NativeWinsSkip | DocumentationOnly（有特定版本真实 Skill 记录） | prompt `_meta.usage`；Session 累计值不重复入账；reasoning/Run cost 有缺口 |
 
 MiniMax 模型目录的具体区别：ACP 广告的完整 provider/model/variant ID 原样保存，通过
@@ -200,10 +200,10 @@ Command 的自定义 BYOK 在普通 CLI 有目录，但所测 ACP 拒绝 set_mod
 | 运行中输入 | `mcode/session/steer`，text/clientRequestId，精确 Turn/steered 回执 | 当前代码另有 Codex、Claude、Pi、CodeBuddy、Qwen、Grok、Kiro、ZCode、TRAE，共十种；其余九种不开放 Steer |
 | 图片 Steer | 附件授权路径 → native read → Provider image_url，控制服务已验证 | Pi 可直接发原生 images[]；其余八个已接 Steer Runtime 同样走授权路径读图；能力受原生工具/模型限制 |
 | 结束竞态 | 使用共同 delivery/Run/epoch；accepted/unknown 不盲目回放 | 各 Runtime receipt 不同；Claude 可处理受管执行后续消息，不承诺与每款原生 Turn 定义相同 |
-| 队列/后台任务 | mcode 自带 queue/goal/delegation 不是 Rovai 的 Task/Mission/Peer | Rovai 协作统一由 bundled CLI/租约与持久消息调度；不能把原生子 Agent 算作新增 Rovai 队员 |
+| 队列/后台任务 | mcode 自带 queue/goal/delegation 不是 LOOM 的 Task/Mission/Peer | LOOM 协作统一由 bundled CLI/租约与持久消息调度；不能把原生子 Agent 算作新增 LOOM 队员 |
 | Final / thinking | ACP prompt stopReason 为终态，thought 私有；send 子集与 Missing-Send 控制通过 | Codex turn completed、Claude result、Pi settled、ZCode 原生终态各有 owner；没有 final 就不能仅凭 stdout 恢复公开消息 |
 | Search/Plan/Ask | 标准 kind/plan 通路；没有 MiniMax 专用 Web/file query 或 ask-user UI 准入 | DSH/Codex/Claude 等有窄的 typed search 来源；MiniMax glob/grep/web 工具不能仅凭名称宣称同等展示 |
-| 当前内置 CLI | 每 Run 使用 bundled rovai；send 与 cold 后 lease 主路径通过 | DSH/Pi 有既有完整 operation 集验收；MiniMax 还没有当前全集、旧 lease/并发全矩阵证据 |
+| 当前内置 CLI | 每 Run 使用 bundled loom；send 与 cold 后 lease 主路径通过 | DSH/Pi 有既有完整 operation 集验收；MiniMax 还没有当前全集、旧 lease/并发全矩阵证据 |
 
 ## 6. 尚需闭合的差异与本轮边界
 

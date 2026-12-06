@@ -9,7 +9,7 @@ last_updated: 2026-10-16
 
 User seq10/11 授权使用真实 MiniMax 额度、官方 Provider 配置接 Sub2API，并保留开发界面。
 本轮为 **mcode 0.6.12 / macOS arm64 / 生产 Core + 真实 Electron 开发 App**；不是脚本模型。
-分支 `rovai/minimax-code-acp`，实现基线 `02e38cfbf55c230b72007931025f252b3f8310fe`。
+分支 `loom/minimax-code-acp`，实现基线 `02e38cfbf55c230b72007931025f252b3f8310fe`。
 本报告覆盖前轮“真实账号未生成”“图片理解未验”“Renderer 未验”等缺口；前轮
 [19 Runtime 全量审计](full-parity-2026-10-16.md)仍保留当时的固定事实，不把旧结果改写成新测试。
 
@@ -18,14 +18,16 @@ User seq10/11 授权使用真实 MiniMax 额度、官方 Provider 配置接 Sub2
 
 ## 本轮环境与认证
 
-- 独立 `pnpm dev`，独立 `userData`、Skill Library、MCP 文件；日常 Rovai App 保持运行。
+- 独立 `pnpm dev`，独立 `userData`、Skill Library、MCP 文件；日常 LOOM App 保持运行。
 - 原生免费账号使用官方 `~/.minimax`，模型为 `MiniMax-M3.1-Flash-Preview`。只复制登录文件到临时 Home
   的初次尝试失败：官方凭据命名空间包含 authHome 摘要。随后使用真正的原生 Home，生成成功。
   认证刷新由 mcode 执行；没有重写或伪造 OAuth 命名空间。
 - 在本机既有 Sub2API 配置中读取 endpoint/key，经官方 `mcode provider add --api-key-env` 配置
-  `custom_provider:sub2api-rovai`，协议 `openai-responses`、模型 `gpt-6`。先在独立 native profile
+  `custom_provider:sub2api-loom`，协议 `openai-responses`、模型 `gpt-6`。
+
+> 硬切说明：本次验收的外部自定义 provider 标签与模型 ID 在记录时含旧产品名；为消除旧品牌残留，正文与同目录证据 JSON 已按同一映射改名，其余数值、结论和采集时间未改。先在独立 native profile
   做 connection test 和真实生成，再保存到原生配置；未使用 `--use` 修改日常默认模型。
-  原 managed provider 内容不变，配置权限 `0600`；Rovai 产品仍只读取 MiniMax 原生配置。
+  原 managed provider 内容不变，配置权限 `0600`；LOOM 产品仍只读取 MiniMax 原生配置。
 - 开发 App 中也完成该 Provider 的显式选模和真实工具执行；不是只测 HTTP 连通性。
 - 后续显式切回官方模型收到 `insufficient balance (1008)`，Core 正确归类为
   `runtime_quota_exceeded`。此后停止该账号测试，使用已验证的 Sub2API 完成剩余验收。
@@ -38,19 +40,19 @@ User seq10/11 授权使用真实 MiniMax 额度、官方 Provider 配置接 Sub2
 
 | 比较项 | 本轮真实结果 | 与其他 Runtime 的区别/边界 |
 | --- | --- | --- |
-| Auth/Provider/Model | 官方账号生成；Sub2API CLI + App 生成；显式模型由 Run 结构化事实核对 | 原生 `custom_provider`，不是另造 Rovai Provider；model ID 保留 provider/model/variant |
+| Auth/Provider/Model | 官方账号生成；Sub2API CLI + App 生成；显式模型由 Run 结构化事实核对 | 原生 `custom_provider`，不是另造 LOOM Provider；model ID 保留 provider/model/variant |
 | System Prompt | `--append-system-prompt-file`；压缩与冷恢复后系统层 Charter 仍恰好一份，Bootstrap 内容摘要不变 | 接近 Claude 的原生 append 文件；Codex 在 start/resume 投递 developerInstructions；Pi/DSH 使用各自正式 System 接缝 |
 | Host/冻结 | 普通连续 Run 观察到相同 Host instance；输入变化不更换 Host | 共享 Fleet，未添加私有池或冻结层；实际 Steer 后沿共享 `retire_after_steer` 回收 Host |
 | Native Session | 开发 App/Core 重启、compact、Provider 选模和 MCP 撤销/恢复均保留精确原 Session ID、generation 1 | 与共享 ACP 精确 resume 一致；不按“最近会话”恢复，不因 Run 摘要变化建新 Session |
 | 模型默认 | 从 Sub2API 切回 `runtime_default` 后，原 Session 仍选择 gpt-6；显式选 MiniMax 才真正切换 | 默认是原生 Session 决策，不是“重置为配置文件全局默认”。遵循共享实际模型观测合同，不推测或偷偷重置 |
-| Compact | 官方 ACP `/compact` 成功：97→1 条消息，71,311→17,827 tokens；随后 App/Core 冷恢复，身份、历史、Skill、MCP 与 send 成功 | 手动命令由独立 native ACP probe 对同一闲置 Session 执行，不宣称 Rovai 已有 MiniMax 压缩按钮/执行台卡片；threshold、overflow+retry、失败/取消未验 |
+| Compact | 官方 ACP `/compact` 成功：97→1 条消息，71,311→17,827 tokens；随后 App/Core 冷恢复，身份、历史、Skill、MCP 与 send 成功 | 手动命令由独立 native ACP probe 对同一闲置 Session 执行，不宣称 LOOM 已有 MiniMax 压缩按钮/执行台卡片；threshold、overflow+retry、失败/取消未验 |
 | Skills | 实际 read 项目 `.agents/skills/.../SKILL.md`；更新 marker 后下一 Run 读到新内容，冷恢复也可读 | 证明项目发现/读取和更新子集；同名、删除、多根优先级与邻 Session 隔离仍待验，不把 shell 读取冒充完整 Skills v2 |
 | MCP | 真实 stdio echo；compact/cold 后再次成功；撤销后 Manifest 不投影且模型报告工具缺席；重新分配后 echo 成功 | ACP per-Session 投影，不写用户 MCP 配置；完整 HTTP/同名/故障矩阵未验 |
 | Command | 六次独立 bash：stdout、stderr、mixed、empty、nonzero 7、100 KB 输出 | 非零 Action 为 failed；大输出 Evidence 标注 truncated，持久化预览有限，不声称保存了全部 100 KB 或 stdout/stderr 独立通道 |
 | Read | 原生 read、相对中文空格路径、Skill 与图片读取成功 | 路径观察不产生 Files Changed；图片走授权路径→原生 read→模型图像输入 |
 | Write/Add | 原生新建、覆盖非空、写已有空文件；文件真实内容核对 | 新建为 add/operation-only；已有空文件是 update +1/-0；缺原生 patch 不编造 Diff |
 | Edit/Diff | 40 行文件只改第 20 行；原生 patch +1/-1；点击 Files Changed，重启后再次打开核对 | 结果 patch 路线类似 Pi；不等同 Codex whole-turn 或 DSH 完整 before/after；不把行号预览当完整文件 |
-| Narration/Final | 多轮实际 bundled `rovai send --public-only`，Core 读回消息与空 Agent recipients/deliveries | 遵循共享公开发送与终态归属，不能以模型回复出现 marker 代替脚本退出码或真实工具回执 |
+| Narration/Final | 多轮实际 bundled `loom send --public-only`，Core 读回消息与空 Agent recipients/deliveries | 遵循共享公开发送与终态归属，不能以模型回复出现 marker 代替脚本退出码或真实工具回执 |
 | Steer | 文本和图片均为同一 Run/epoch，Runtime input accepted；图片数字与颜色/形状正确 | MiniMax 使用 `mcode/session/steer`；Pi 原生 `images[]`，其余已接图片 Steer 多为授权路径读取；其他 Runtime 本轮未重跑 |
 | Usage | 长 Run 取得输入、输出、cache；短 Run 仍可能没有逐调用值；Context gauge 可读 | 原生 journal 异步采样，不拼造缺值/费用；不能将本报告 token 值当账单 |
 | 权限/取消/故障 | 本轮账号额度错误正确归类；前轮受控 allow/deny/cancel 证据继续有效 | 不把本轮 bypassPermissions 下的工具成功算作真实交互审批完整验收 |
@@ -59,7 +61,7 @@ User seq10/11 授权使用真实 MiniMax 额度、官方 Provider 配置接 Sub2
 
 ## 具体证据
 
-- 开发 Thread：`rvcamp_01m52cmtmsfbgbwe4reaxpc759`，显示名 **MiniMax · 真实模型与文件验收**。
+- 开发 Thread：`loomcamp_01m52cmtmsfbgbwe4reaxpc759`，显示名 **MiniMax · 真实模型与文件验收**。
 - Native Session：`mvs_5f813aaad46b4c14930d3a76c9b0bbce`，本开发 Thread 的所有成功恢复/选模保持该 ID。
 - 原生文件 + 文本 Steer：Run `ab95e481-5ffa-4bc8-9270-f598125aa4b5`。
 - 六类命令 + 真实 MCP：Run `52fea1ef-2a25-41da-9820-5507facdd020`。

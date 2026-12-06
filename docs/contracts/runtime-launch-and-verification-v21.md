@@ -17,7 +17,7 @@ LKG、检查 attempt、公开 failure、MiniMax provider secret、thinking 清�
 ## Kimi 私有 Session home
 
 Kimi 仍以 `<resolved-executable> acp` 启动，使用 ACP v1 newline-delimited JSON-RPC。Core 不读取、改写或
-复用用户 `~/.kimi/config.toml`，也不修改进程的通用 `HOME`。`KIMI_CODE_HOME` 指向 Rovai data-dir 内的
+复用用户 `~/.kimi/config.toml`，也不修改进程的通用 `HOME`。`KIMI_CODE_HOME` 指向 LOOM data-dir 内的
 私有 Session home，其稳定 scope 必须至少绑定：
 
 ```text
@@ -56,7 +56,7 @@ Session continuation；本次运行产生 56 条 full-run evidence。因此 macO
 资格集合包含 Kimi。
 
 macOS x64 与 Windows x64 继续为 `not_qualified / runtime_platform.qualification_evidence_missing`。异步
-`available_commands_update` 已由 Host 作为私有 Session metadata 安全路由；Rovai 尚未把它维护为产品权威
+`available_commands_update` 已由 Host 作为私有 Session metadata 安全路由；LOOM 尚未把它维护为产品权威
 catalog snapshot，但这不是 Kimi 启动、continuation、Built-in transport 或 macOS arm64 平台准入的硬阻断。
 
 ## Acceptance

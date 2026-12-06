@@ -47,7 +47,7 @@ TextBlock -> CommandBlock -> CommandBlock -> TextBlock -> CommandBlock -> TextBl
 
 所有结果先做敏感值过滤，再选取行：排除 stdin、Secret/Token/Cookie/Authorization、密码、敏感环境变量值、完整工具
 input/output JSON 和原始 patch。同 Run 所有已知敏感字段和值（包括稍后被截掉的中段）参与过滤，避免其在尾部被原样
-回显。`rovai send` 和 `camp.message.send` 的结果不重复展示消息内容，真实 `--body` 继续隐藏。
+回显。`loom send` 和 `camp.message.send` 的结果不重复展示消息内容，真实 `--body` 继续隐藏。
 推理事件从 Core source 排除，不因结果预览而公开。折叠不是安全边界，所有发往飞书的数据须在发送前完成过滤。
 
 结果不超过 20 行时全部展示；超过时严格为：
@@ -69,7 +69,7 @@ TextBlock 与紧接的第一条 CommandBlock 如能一起放进独立一页，�
 
 同时以序列化后 UTF-8 JSON 28,000 bytes 为保守上限。普通安全命令不会因分页被缩成短命令；结果/文字中的极长单行
 按 512 UTF-8 bytes 内截断并在同行标明。若单条 command 连结果仍过大，先保留完整命令并改为结果不可展示提示；
-连完整命令本身也无法容纳时，该位置明确提示“超出飞书单卡大小限制，请在 Rovai 查看完整记录”，不悄悄改变命令。
+连完整命令本身也无法容纳时，该位置明确提示“超出飞书单卡大小限制，请在 LOOM 查看完整记录”，不悄悄改变命令。
 
 单页没有翻页按钮；多页显示 `第 X / Y 页` 和有意义的上一页/下一页，第一页/末页不提供无效方向。
 保留唯一 action：

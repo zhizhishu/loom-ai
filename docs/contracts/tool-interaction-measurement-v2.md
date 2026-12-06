@@ -14,7 +14,7 @@ last_updated: 2026-08-16
 
 ## 运行时兼容性门禁
 
-`rovai.qualification.tool-measurement-spec@2.0.0` 必须在 dispatch 前冻结：
+`loom.qualification.tool-measurement-spec@2.0.0` 必须在 dispatch 前冻结：
 
 - Case ID/Seal、`development | holdout` partition、private Fixture/Oracle digests；
 - `builtinToolCatalogDigest`、Built-in contract/IPC version；
@@ -89,7 +89,7 @@ sealed oracle alignment、coverage 和 effect binding。Tool-Use Judge 只判断
 
 每个 Opportunity 只启用预注册 applicable items。Judge 使用 v1 冻结的双 Replica、counterbalanced order、
 tool/network/workspace disabled、typed abstention/disagreement 和 Hard Outcome non-interference 协议；Pack 升级为
-`rovai.qualification.tool-use-judge-pack@2.0.0`，但 checklist 与 reconciliation authority 不变。
+`loom.qualification.tool-use-judge-pack@2.0.0`，但 checklist 与 reconciliation authority 不变。
 
 ## A2A 与 Process Evidence
 

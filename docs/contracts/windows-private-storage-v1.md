@@ -14,7 +14,7 @@ ADR-0213。
 ## 1. Data-root layout
 
 ```text
-%LOCALAPPDATA%\Rovai AI\
+%LOCALAPPDATA%\LOOM\
 ├── Core\
 ├── Electron\User Data\
 ├── Electron\Session Data\
@@ -75,7 +75,7 @@ opened identity, publish with the admitted same-volume operation and re-open the
 Security containment and deduplication use opened-handle identities and ancestry, not lowercase path keys or string
 prefixes. A normalized display/search key may be case-insensitive, but it is never authorization evidence.
 
-Electron, `rovai-core.exe` and `rovai.exe` must embed `longPathAware=true`. Startup reports the host `LongPathsEnabled`
+Electron, `loom-core.exe` and `loom.exe` must embed `longPathAware=true`. Startup reports the host `LongPathsEnabled`
 state; the per-user installer never changes it. Qualification records a tested product path/component envelope per
 binary and Runtime. Policy disabled or a path beyond that envelope yields the stable blockers above rather than a claim
 of arbitrary 32K support.

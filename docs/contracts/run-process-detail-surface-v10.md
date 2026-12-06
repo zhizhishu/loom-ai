@@ -24,7 +24,7 @@ AgentRun 局部停止。它不改变 Composer 的 CampTurn 级停止语义。
 Renderer 通过现有 User command envelope 调用：
 
 ```ts
-window.rovai.request('agentRuns.cancel', {
+window.loom.request('agentRuns.cancel', {
   commandId: string,
   command: {
     campId: string,

@@ -72,4 +72,4 @@ repetition 是计划重复，attempt 是修复后的整次尝试。每个 campai
 
 页面仅使用内嵌样式、受 CSP hash 限定的固定交互脚本与 SVG，无 CDN、服务或网络请求。所有数据文本转义；不执行 Markdown HTML 或任务产物脚本。证据只允许报告目录内的相对惰性文件链接，拒绝 scheme、上级目录、编码分隔符与可执行文件。旧报告缺少新评分时明确显示历史口径。
 
-现有 Rovai HTML 预览的无 same-origin sandbox iframe 可显示自包含报告；报告相对证据导航若受预览拦截，使用系统浏览器打开本地文件。不修改 App sandbox 或资源授权。
+现有 LOOM HTML 预览的无 same-origin sandbox iframe 可显示自包含报告；报告相对证据导航若受预览拦截，使用系统浏览器打开本地文件。不修改 App sandbox 或资源授权。

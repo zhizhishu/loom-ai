@@ -10,7 +10,7 @@ last_updated: 2026-10-10
 
 # Send 文件输入：真实 Core 与原生 Session 专项
 
-本次使用真实 Core、bundled `rovai` CLI、Codex CLI 0.162.1 和原生 Session 存储。
+本次使用真实 Core、bundled `loom` CLI、Codex CLI 0.162.1 和原生 Session 存储。
 模型端为脚本驱动的 loopback Provider，不访问真实模型或账号。夹具复用已有原生记忆验收的
 Provider/RPC 工具；不增加生产测试接口，也不改变正文解析或教学。
 
@@ -34,19 +34,19 @@ Provider/RPC 工具；不增加生产测试接口，也不改变正文解析或�
 
 ## 重放
 
-分别在基线和候选 checkout 运行 `cargo build -p rovai-core --bins`，确保每份 Core 的同级
-`rovai` 来自相同源码。输出目录必须尚不存在；脚本为 Core data-dir、Skill Library、MCP、
+分别在基线和候选 checkout 运行 `cargo build -p loom-core --bins`，确保每份 Core 的同级
+`loom` 来自相同源码。输出目录必须尚不存在；脚本为 Core data-dir、Skill Library、MCP、
 原生 HOME/CODEX_HOME 和 Runtime Files Root 创建隔离目录，结束时正常关闭 Core 并保留证据。
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 docs/research/send-input-file/verify.py \
-  --baseline-core /absolute/baseline/target/debug/rovai-core \
-  --candidate-core /absolute/candidate/target/debug/rovai-core \
+  --baseline-core /absolute/baseline/target/debug/loom-core \
+  --candidate-core /absolute/candidate/target/debug/loom-core \
   --codex /absolute/codex \
   --out /new/private/send-file-acceptance
 ```
 
-本机使用 `/private/tmp/rovai-send-file-acceptance-20261010-a1`；未安装或重启日常 App。
+本机使用 `/private/tmp/loom-send-file-acceptance-20261010-a1`；未安装或重启日常 App。
 初次夹具在 Core 启动前遇到系统 Python 3.9 缺少 `hashlib.file_digest`，改为分块摘要；随后一次
 在已成功发布后误读快照字段，改为按正式 `sourceAgentRunId` 计数。两个夹具问题修正后，完整连续场景通过。
 

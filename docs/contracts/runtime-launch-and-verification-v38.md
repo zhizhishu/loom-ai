@@ -21,7 +21,7 @@ last_updated: 2026-09-11
   `managed_config.toml`、`requirements.toml` 或凭据文件；原有官方配置解析和进程级密钥环境注入保留。
 - Kimi 的 `KIMI_MODEL_*` 子进程 overlay 继续由既有专属配置入口提供，不改变其优先级或格式。
 - 一次性工作目录及其中的 attachment/run-tmp 等探测资源保留。Kiro 继续在该临时工作目录生成
-  `.kiro/agents/rovai.json` 并以 `acp --agent rovai` 启动，保持 `includeMcpJson=true` 和当前 Probe 权限。
+  `.kiro/agents/loom.json` 并以 `acp --agent loom` 启动，保持 `includeMcpJson=true` 和当前 Probe 权限。
 - 沿用 `RuntimeProbeProcess` 的有界启动、超时与进程清理。成功、失败和超时后只回收 Probe 所有的
   进程与临时资源，不扫描或删除用户原生 Home、配置或 Session 数据来追求零残留。
 
@@ -48,5 +48,5 @@ Grok 的创建期 rules marker 继续只作为现有 Session 初始化参数，�
 回归、真实模型 smoke 与发布验收继续由调用方提供独立 fixture、测试 Home 和测试凭据；Probe 原样继承
 该测试进程的环境，不自行恢复真实用户 Home。确定性测试不得读取用户凭据或调用真实模型。
 
-Kiro additive agent、Kimi 的 `~/.config/rovai/kimi-code.env`（或 `ROVAI_KIMI_CONFIG`）继续作为明确的
+Kiro additive agent、Kimi 的 `~/.config/loom/kimi-code.env`（或 `LOOM_KIMI_CONFIG`）继续作为明确的
 Adapter 差异保留，分别评估；本版不删除 MCP 追加或新增官方 BYOK 配置迁移。Pi 图片投递不属于本次范围。

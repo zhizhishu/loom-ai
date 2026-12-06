@@ -14,7 +14,7 @@
     "provider": "controlled loopback Responses",
     "realPaidModel": false,
     "desktopUiAcceptance": false,
-    "fixtureRoot": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-hermes-native-session-J3CKxe",
+    "fixtureRoot": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-hermes-native-session-J3CKxe",
     "productionTransportChanged": false,
     "dailyHermesConfigurationChanged": false,
     "fixtureConfigAndEnvUnchangedDuringRuns": true,
@@ -142,17 +142,17 @@
   },
   "attempts": [
     {
-      "fixture": "rovai-hermes-native-session-KhP4h1",
+      "fixture": "loom-hermes-native-session-KhP4h1",
       "result": "fixture assertion failed at Q2",
       "reason": "Test wrongly rejected the legitimate shell-command approval before Send. Q0/Q1 already produced cancelled receipts and unsupported status."
     },
     {
-      "fixture": "rovai-hermes-native-session-JlTmiy",
+      "fixture": "loom-hermes-native-session-JlTmiy",
       "result": "fixture finalization assertion failed",
       "reason": "All four questionnaire cases passed; final common payload verification lacked rules metadata for Q Runs. Added metadata and corrected total Run count and observation-only guards."
     },
     {
-      "fixture": "rovai-hermes-native-session-J3CKxe",
+      "fixture": "loom-hermes-native-session-J3CKxe",
       "result": "passed",
       "exitCode": 0
     }

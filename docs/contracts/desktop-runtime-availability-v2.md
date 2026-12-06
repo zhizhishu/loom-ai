@@ -10,7 +10,7 @@ last_updated: 2026-09-20
 # Desktop Runtime Availability v2 Contract
 
 本合同规定 Desktop 壳层、Full Core Supervisor、SQLite 权威准入、启动迁移与 Renderer 请求错误的当前边界。
-“可用性优先”只允许非权威壳层 fail open；权威数据库不能用空库、空列表或另一个目录继续伪装正常 Rovai。
+“可用性优先”只允许非权威壳层 fail open；权威数据库不能用空库、空列表或另一个目录继续伪装正常 LOOM。
 
 ## 1. Runtime modes and capability gate
 
@@ -93,22 +93,21 @@ Core 持有租约时返回 `owned_by_active_core`，不能执行 SQLite recovery
 
 票据是绑定租约、不可复制、一次消费的能力。消费时重新核对 data directory、main、WAL 与 rollback journal 的
 对象身份、长度和状态；SHM 不要求跨检查字节稳定。没有 main 且存在 WAL/journal 必须阻断；只有孤立 SHM 时，
-可在票据消费时再次核对 exact identity 后删除。`rovai.sqlite` 与 `lumen.sqlite` 同时存在是歧义；只有
-`lumen.sqlite` 时必须精确打开或迁移它，不能顺带创建 `rovai.sqlite`。
+可在票据消费时再次核对 exact identity 后删除。数据根只接受唯一的 `loom.sqlite`；不得按其他库文件推测或迁移 authority，也不得顺带创建第二个数据库。
 
 合同探测优先使用 READ_ONLY/NOFOLLOW，禁止 CREATE。干净 WAL 模式下，SQLite 可能新建零字节 WAL 与 SHM；只有
 main/journal 的完整 identity 未变且 WAL 从缺失变为零字节普通文件时，才接受该探测副作用。新出现的非空 WAL、
 已有 WAL 的改变或 main/journal 改变必须拒绝。票据保存刷新后的 WAL identity，后续消费严格复核，不延续该例外。
 
 精确的 `SQLITE_READONLY_ROLLBACK`（776）与 `SQLITE_READONLY_RECOVERY`（264）不能直接归类为权限拒绝。在 lease
-仍有效、两个 namespace 的 authority artifacts 与观察相符且对应 journal/WAL 存在时，Admission 可以对 exact target
+仍有效、`loom.sqlite` 的 authority artifacts 与观察相符且对应 journal/WAL 存在时，Admission 可以对 exact target
 执行一次 READ_WRITE/NOFOLLOW、无 CREATE、`query_only=ON` 的合同探测，让 SQLite 自己完成正常 journal recovery。
 这只允许引擎恢复，不允许应用写入、schema migration、手动删除 journal、改权限或另建 authority。恢复后复核 main
-对象和仍存在的 sidecar 对象没有被替换、另一 namespace 未变，再完整重新评估并签发新票据。若再次需要恢复，返回
+对象和仍存在的 sidecar 对象没有被替换，再完整重新评估并签发新票据。若再次需要恢复，返回
 可重试 busy；未知合同、损坏和真正权限故障仍按重新评估结果处理。
 
-只有完整确认两个 namespace 都没有 main/WAL/journal 后才能初始化。初始化在私有 staging 数据库中完成 schema、
-seed、checkpoint 和校验，发布前再次确认 absence，并用原子 create-if-absent 提交 `rovai.sqlite`；竞态出现的
+只有完整确认数据根没有 main/WAL/journal 后才能初始化。初始化在私有 staging 数据库中完成 schema、
+seed、checkpoint 和校验，发布前再次确认 absence，并用原子 create-if-absent 提交 `loom.sqlite`；竞态出现的
 canonical target 永不被覆盖。
 
 所有正式连接（existing、initialized、migrated）都必须配置 `journal_mode=WAL`、`synchronous=NORMAL`、
@@ -121,7 +120,7 @@ canonical target 永不被覆盖。
 不增加 planner、strategy/descriptor registry、第二套渠道 migrator 或横跨所有版本的大事务。
 
 执行入口只接受租约绑定的 migration capability，不接受调用方额外拼接的数据库路径。消费前后复核 data-dir/main/
-WAL/journal identity 与另一 namespace 的缺席；使用 `READ_WRITE | NOFOLLOW | NO_MUTEX` 打开，绝不包含 CREATE。
+WAL/journal identity 与数据根内没有其他 authority 文件；使用 `READ_WRITE | NOFOLLOW | NO_MUTEX` 打开，绝不包含 CREATE。
 在 WAL 配置或任何应用写入前，以同一只读事务再次执行 `classify_database_contract` 并核对 ticket 保存的
 contract/schema/classifier、schema cookie 与完整 migration receipts（含 applied_at）。源状态或 identity 漂移返回
 `authority_contract_changed`，不可自动重试，不解释为 corruption、不回退复制、不创建或隔离 authority。
@@ -141,7 +140,7 @@ contract/schema/classifier、schema cookie 与完整 migration receipts（含 ap
 
 ### Legacy snapshot recovery
 
-此前版本留下的 `.rovai-authority-migration-v1.json`、staging 与 backup 仍由既有恢复代码处理；
+此前版本留下的 `.loom-authority-migration-v1.json`、staging 与 backup 仍由既有恢复代码处理；
 生产 Upgrade 不再生成新的 snapshot。路径、backup 边界与记录的文件身份仍严格验证：
 
 - 当前 main 匹配 original identity：恢复已核对的旧 sidecar，删除仅属于该 manifest 且 identity 匹配的 staging，再重新准入；
@@ -157,11 +156,11 @@ contract/schema/classifier、schema cookie 与完整 migration receipts（含 ap
 Preload 对 Renderer 保持 `request<T>(): Promise<T>`。Main 与 Preload 内部使用显式 transport：
 
 ```ts
-type RovaiRequestTransport<T> =
+type LoomRequestTransport<T> =
   | { kind: 'value'; value: T }
-  | { kind: 'failure'; failure: RovaiRequestFailure }
+  | { kind: 'failure'; failure: LoomRequestFailure }
 
-type RovaiRequestFailureKind =
+type LoomRequestFailureKind =
   | 'domain_rejection'
   | 'infrastructure_failure'
   | 'full_core_unavailable'
@@ -169,7 +168,7 @@ type RovaiRequestFailureKind =
 ```
 
 失败还必须保留 `code/message/retryable/generation/details`。Main 不依赖 Electron 对 remote Error 的字符串化来区分
-领域拒绝与基础设施失败；Preload 用普通 `RovaiRequestFailure` 对象拒绝 Promise，不让带自定义字段的 `Error` 跨
+领域拒绝与基础设施失败；Preload 用普通 `LoomRequestFailure` 对象拒绝 Promise，不让带自定义字段的 `Error` 跨
 `contextBridge`。需要 Error 实例时只能在 Renderer 收到对象后构造；统一错误读取函数必须同时识别本地 Error 和普通
 failure 的字符串 `message`。真实 Electron 隔离世界测试必须验证所有字段保留，成功值与公开 `Promise<T>` 不变。
 只有显式 Desktop shutdown 可以失败所有 generation；普通 child error/exit 只能失败其自己的 pending request。
@@ -222,7 +221,7 @@ Camp；已完成领域删除但尚未成功清理的 exact 目录在当前进程
 
 ## 8. Windows pre-ready Bootstrap assessment
 
-Windows 先使用已打包的 `rovai.exe --prepare-windows-bootstrap-root <instance-key>` 建立独立私有壳层布局；该入口
+Windows 先使用已打包的 `loom.exe --prepare-windows-bootstrap-root <instance-key>` 建立独立私有壳层布局；该入口
 不启动 Core、不打开 SQLite、不运行 Runtime。它用 OS LocalAppData Known Folder 与稳定 key，创建时即设置 protected
 DACL，输出只有 Electron User Data / Session Data、Logs、CrashDumps 的封闭布局，绝无 Core path。
 
@@ -256,7 +255,7 @@ Main 在 Runtime storage 准备之前就接收准确的 admitted/migration_requi
 首次已确认 absence 的非瞬时 Runtime preparation 失败不伪装成 existing authority，显式修复后仍能正常首次初始化。
 
 产品保持同一个 400ms 截止时间与既有 rail/顶行/内容区 DOM：不足 400ms 不显示启动提示，超过后以不透明整窗纯色画布
-遮住框架。画布中央只显示完整 Rovai horizon 标记；可见层不显示文案、Spinner、进度、骨架、模糊背景或阶段，辅助技术
+遮住框架。画布中央只显示完整 LOOM horizon 标记；可见层不显示文案、Spinner、进度、骨架、模糊背景或阶段，辅助技术
 通过 polite busy status 获得“正在打开会话”。普通动效为 1600ms 轻呼吸，`prefers-reduced-motion` 下静止；ready 且
 真实目标可用后以 180ms 淡出并释放交互。Renderer 不按 migration/internal phase 切换文案，不显示 SQLite、数据库、
 合同、备份、原库、schema、staging、页数或阶段。

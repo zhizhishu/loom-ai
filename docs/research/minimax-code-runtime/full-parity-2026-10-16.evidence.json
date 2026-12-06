@@ -13,13 +13,13 @@
     "closedRuntimeCount": 19,
     "otherRuntimesNotRerun": true,
     "authorityFiles": [
-      "crates/rovai-core/src/context.rs",
-      "crates/rovai-core/src/acp.rs",
-      "crates/rovai-core/src/agent_runtime_adapter.rs",
-      "crates/rovai-core/src/compaction.rs",
-      "crates/rovai-core/src/steer.rs",
-      "crates/rovai-core/src/native_usage.rs",
-      "crates/rovai-core/src/monitoring.rs",
+      "crates/loom-core/src/context.rs",
+      "crates/loom-core/src/acp.rs",
+      "crates/loom-core/src/agent_runtime_adapter.rs",
+      "crates/loom-core/src/compaction.rs",
+      "crates/loom-core/src/steer.rs",
+      "crates/loom-core/src/native_usage.rs",
+      "crates/loom-core/src/monitoring.rs",
       "docs/runtime-activity/registry.md"
     ]
   },
@@ -810,10 +810,10 @@
       "failed": 0,
       "ignored": 1,
       "byTarget": {
-        "rovaiCoreLib": 427,
-        "rovaiCli": 31,
-        "rovaiHostLib": 4,
-        "rovaiWebLib": 11
+        "loomCoreLib": 427,
+        "loomCli": 31,
+        "loomHostLib": 4,
+        "loomWebLib": 11
       }
     },
     "documentationGates": {

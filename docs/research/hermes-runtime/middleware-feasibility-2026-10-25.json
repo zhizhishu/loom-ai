@@ -1,7 +1,7 @@
 {
   "date": "2026-10-25",
   "scope": "unpatched Hermes plugin research; not production or live Core collaboration qualification",
-  "rovaiBase": "ba136f0ca2778f3c85c02eb64484ebb648121730",
+  "loomBase": "ba136f0ca2778f3c85c02eb64484ebb648121730",
   "hermesCommit": "4d04303818b61bf3aa09278af48356315515965b",
   "hermesVersion": "0.22.4",
   "platform": "macOS arm64",
@@ -10,7 +10,7 @@
   "shell": "/bin/bash",
   "verdict": {
     "commandMarkerInjection": "demonstrated",
-    "validRovaiSend": "not_attempted_without_trusted_binding",
+    "validLoomSend": "not_attempted_without_trusted_binding",
     "nativeExecutionToCoreRunBinding": "not_established",
     "productionSwitch": "not_performed"
   },
@@ -206,11 +206,11 @@
   ],
   "configChanges": {
     "pluginFiles": [
-      "plugins/rovai-middleware-probe/plugin.yaml",
-      "plugins/rovai-middleware-probe/__init__.py"
+      "plugins/loom-middleware-probe/plugin.yaml",
+      "plugins/loom-middleware-probe/__init__.py"
     ],
     "fixtureSetup": [
-      "plugins.entries.rovai-middleware-probe.settings.probe_root"
+      "plugins.entries.loom-middleware-probe.settings.probe_root"
     ],
     "enable": [
       "plugins.enabled",
@@ -223,7 +223,7 @@
   },
   "stageC": "not run: pre-tool trusted execution-to-Run association is missing; background markers do not qualify lease rotation",
   "notVerified": [
-    "two real Core members directly publishing via rovai send",
+    "two real Core members directly publishing via loom send",
     "next Run lease authorization",
     "old credential copy rejection under plugin transport",
     "old native execution starting a new tool after the next Run begins",

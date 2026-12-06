@@ -215,13 +215,13 @@ source.
 ## 10. Concise help
 
 ```text
-rovai send
+loom send
 Publish one public Camp message. --to and inline @agent_id wake Agents; --to-user mentions the current user and creates an Inbox notification. Omit all addressing for a public-only update.
 
 Examples:
-  rovai send --body 'Status update'
-  rovai send --to-user --body 'Please choose A or B'
-  rovai send --to agent_5 --to-user --body 'Please review and decide'
+  loom send --body 'Status update'
+  loom send --to-user --body 'Please choose A or B'
+  loom send --to agent_5 --to-user --body 'Please review and decide'
 ```
 
 Field descriptions:
@@ -231,7 +231,7 @@ Field descriptions:
 --to-user        Mention the current user and create an Inbox notification; creates no Agent delivery.
 ```
 
-Use `rovai send --help` for this operation. `rovai task|camp|memory --help` are not valid family-level teaching
+Use `loom send --help` for this operation. `loom task|camp|memory --help` are not valid family-level teaching
 shortcuts.
 
 ## References

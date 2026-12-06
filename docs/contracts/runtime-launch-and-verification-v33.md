@@ -11,22 +11,22 @@ last_updated: 2026-09-04
 
 v33 replaces [v32](runtime-launch-and-verification-v32.md). v32 的 Pi 独立 JSONL transport、无 Prompt Machine Ready、
 External MCP `Unsupported`、private exact Session locator、Resident Host/Fleet/LRU、Final、Cancel、Usage、platform preview
-与 cleanup 语义保持不变。v33 把正式 Pi Host 从 Rovai 重建的受管空壳改为 Pi 原生运行环境加薄 Rovai extension。
+与 cleanup 语义保持不变。v33 把正式 Pi Host 从自建受管空壳改为 Pi 原生运行环境加薄 LOOM extension。
 
 ## 1. 正式启动与一次降级
 
 正式 AgentRun 首次启动只能使用以下能力参数，并继续继承目标 executable 的用户 Home、Pi 配置、认证与模型：
 
 ```text
-pi --mode rpc --no-themes --extension <private rovai-pi-host-v5>
+pi --mode rpc --no-themes --extension <private loom-pi-host-v5>
 ```
 
 不得追加 `--no-skills`、`--no-context-files`、`--no-prompt-templates`、`--no-builtin-tools`、`--approve` 或
 `--no-approve`。Pi 自己加载 Built-in tools、用户与已信任项目的 Extensions、Skills、Context files、Prompt templates
-和 Settings；Rovai 不重建完整 catalog，也不自动改变 Pi 项目信任。
+和 Settings；LOOM 不重建完整 catalog，也不自动改变 Pi 项目信任。
 
 若自动发现的 Extension 使第一次 Host 在任何 Prompt、steer、follow-up 或 compaction 输入前无法建立 RPC，可且只能重试
-一次 `pi --mode rpc --no-extensions --no-themes --extension <private rovai-pi-host-v5>`。显式 Rovai extension 与 Pi
+一次 `pi --mode rpc --no-extensions --no-themes --extension <private loom-pi-host-v5>`。显式 LOOM extension 与 Pi
 Built-in tools 仍保留。输入一旦可能被接受，禁止透明重试。
 
 Machine Ready 继续使用隔离的 config/session root、private `--session` seed 和 managed-only extension。它只执行
@@ -35,28 +35,28 @@ Machine Ready 继续使用隔离的 config/session root、private `--session` se
 
 ## 2. 薄 managed extension 与部分审批
 
-`rovai-pi-host-v5` 只负责：AgentRun/epoch/binding/Session 身份、Rovai Bootstrap 注入、`bash/edit/write` 调用审批、
-最小输入回执、必要 Session 状态与失败上报。它可以把本轮 Rovai 分配的 `.pi/skills` root 作为额外 skill path；Core
+`loom-pi-host-v5` 只负责：AgentRun/epoch/binding/Session 身份、LOOM Bootstrap 注入、`bash/edit/write` 调用审批、
+最小输入回执、必要 Session 状态与失败上报。它可以把本轮 LOOM 分配的 `.pi/skills` root 作为额外 skill path；Core
 只验证分配 Skill 是实际 catalog 的子集，允许 Pi 加载任意额外原生 Skill。
 
 extension 不得调用 `setActiveTools`，也不拥有完整 Tool、Skill、Extension 或 template catalog。`read/grep/find/ls` 和
-未知 Pi/用户 Extension Tool 按 Pi 原生语义继续；Rovai 只拦截确切名字为 `bash`、`edit`、`write` 的调用。Bash Approval
+未知 Pi/用户 Extension Tool 按 Pi 原生语义继续；LOOM 只拦截确切名字为 `bash`、`edit`、`write` 的调用。Bash Approval
 必须携带 Pi 在当前项目 trust 状态下由 `SettingsManager.getShellPath()` 与 `getShellConfig()` 实际解析出的 shell path、
 args 和 `argv|stdin` transport，Core 不伪造 `/bin/zsh -lc`。
 
 Pi permission mode 为 `partial_managed`。这表示已识别调用具有 best-effort durable Approval，不表示 sandbox、完整
-mutation coverage 或最终 Tool input attestation。后加载的原生 Extension 仍可能改写 Rovai hook 之后的 system prompt、
+mutation coverage 或最终 Tool input attestation。后加载的原生 Extension 仍可能改写 LOOM hook 之后的 system prompt、
 context、Tool input 或 provider payload；产品不得声明覆盖这些变化。
 
 ## 3. Bootstrap 与最小 V2 receipt
 
-每个实际模型 Prompt 在 Rovai `before_agent_start` hook 位置使用：
+每个实际模型 Prompt 在 LOOM `before_agent_start` hook 位置使用：
 
 ```text
 S1 = PiCurrentSystemPrompt + "\n\n" + exactBootstrapFormatter3Bytes
 ```
 
-V2 binding 与 receipt 均为 closed object，`schemaVersion=2`、`extensionVersion=rovai-pi-host-v5`。binding 必须携带
+V2 binding 与 receipt 均为 closed object，`schemaVersion=2`、`extensionVersion=loom-pi-host-v5`。binding 必须携带
 Host/binding generation、Run/epoch、Native Binding/generation、Delivery/Prompt、expected Session、Bootstrap bytes/digest、
 managed Skill root/exposure digest。receipt 只携带并逐字段核对：
 
@@ -65,7 +65,7 @@ managed Skill root/exposure digest。receipt 只携带并逐字段核对：
 - 按 UTF-8 byte order 固定的 `bash/edit/write` 三项 `{name, observable:true}`。
 
 receipt 不含 Session file 或其 digest，也不含完整 Tool、Skill、Extension、template、system-prompt catalog/digest。确认 nonce
-为 `sha256("rovai-pi-managed-input-receipt-v2\n" + canonicalJson(receipt))`。只有 nonce 返回后，Core 才在同一 SQLite
+为 `sha256("loom-pi-managed-input-receipt-v2\n" + canonicalJson(receipt))`。只有 nonce 返回后，Core 才在同一 SQLite
 事务插入 immutable receipt 并把对应 Runtime Input Delivery 改为 `accepted`；不得关闭 foreign keys 或拆开原子提交。
 父 Delivery 的合法 `ON DELETE CASCADE` 必须能删除 receipt，直接 UPDATE 和父仍存在时的直接 DELETE 保持禁止。
 
@@ -101,7 +101,7 @@ response identity 冲突、Session 被其他 Run 接管或无法重同步时标�
 恢复 exact-first：healthy 相同 Host/session 直接复用，否则从 Core 私有 locator 调用 `switch_session(exact file)` 并以
 `get_state` 和 extension Session state 核对 full ID/file/cwd。locator 缺失、文件删除/损坏、cwd/版本不兼容或 switch
 失败时记录 continuity lost，最多创建一个新 Session；新 Session 重新注入同一 Bootstrap，并通过正常 Formatter 22
-恢复 Rovai 可恢复上下文。Core 扫描旧 JSONL 时跳过 Session header 前的未知或单条 malformed 记录；locator 永不公开。
+恢复 LOOM 可恢复上下文。Core 扫描旧 JSONL 时跳过 Session header 前的未知或单条 malformed 记录；locator 永不公开。
 
 ## 6. 并发、RPC 与 MCP
 
@@ -115,7 +115,7 @@ Delivery ID、Native Prompt ID 与 V2 receipt，不能复用旧 receipt；`expor
 
 Pi External MCP 继续为 `Unsupported`：Core 静默忽略 Assignment，不读取/冻结 MCP 配置、不启动 Server、不注册 proxy
 Tool、不调用 `tools/call`，MCP 不参与 compatibility、LRU 或 resume。Pi 自己由原生 Extension 提供的能力仍可使用，但不
-是 Rovai MCP projection，也不进入其证据。其他 Runtime、MCP UI、配置和 Assignment 数据不变。
+是 LOOM MCP projection，也不进入其证据。其他 Runtime、MCP UI、配置和 Assignment 数据不变。
 
 ## 7. 版本与资格
 

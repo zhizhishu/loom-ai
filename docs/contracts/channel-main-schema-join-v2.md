@@ -53,7 +53,7 @@ Fast shape；129 继续自己的唯一约束验证。130 不推进 marker，131 
   main Fast lifetime、joined-128、joined-129 七种来源；同时验证 main 对象不变、业务/credential/Session 保留、
   main119时间戳与资格缓存不被重写、无新 snapshot/manifest/backup。
 - 原子失败测试覆盖当前步骤 DDL/receipt 回滚、之前步骤保留与恢复；真实强杀覆盖 receipt 重映射后、126 提交后，以及
-  新 main119重映射后、130已提交未封口与旧 snapshot 切换前后两侧。路径漂移和重开期间换库必须拒绝，Lumen 来源不产生 Rovai 空库。
+  新 main119重映射后、130已提交未封口与旧 snapshot 切换前后两侧。路径漂移和重开期间换库必须拒绝；LOOM 只为当前数据契约建立 authority，不产生空库。
 - 所有 fixture 为隔离临时数据，不使用日常 SQLite 或真实渠道凭据。
 
 ## References

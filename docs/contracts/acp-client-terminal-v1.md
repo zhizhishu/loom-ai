@@ -9,7 +9,7 @@ last_updated: 2026-08-24
 
 # ACP Client Terminal v1
 
-本合同定义 Rovai ACP Host 向 Runtime 提供标准 Client Terminal 时的 capability、wire、进程与生命周期边界。
+本合同定义 LOOM ACP Host 向 Runtime 提供标准 Client Terminal 时的 capability、wire、进程与生命周期边界。
 它不改变 Runtime 自带 Shell，也不建立云端或 Kimi 私有 Shell transport。
 
 ## Runtime capability policy
@@ -79,7 +79,7 @@ warm reuse。
 - session/load、session/resume、History Restore、Prompt ACK 和现有 `terminal=false` Runtime 行为保持原合同。
 
 当前 macOS arm64 产品证据还包含 Kimi Code 0.38.0 的隔离开发 App/Camp AgentRun：App Deep Probe 为
-authenticated/ready，两次 Bash 分别返回 canonical workspace cwd 与 `ROVAI_KIMI_038_TERMINAL_OK`，Run 成功，
+authenticated/ready，两次 Bash 分别返回 canonical workspace cwd 与 `LOOM_KIMI_038_TERMINAL_OK`，Run 成功，
 终态后没有遗留 Kimi/Terminal 子进程。该证据不外推为其他平台的独立资格运行。
 
 ## References

@@ -1,6 +1,6 @@
 ---
 name: member-studio
-description: Use to create a Rovai member or revise and confirm the unsaved identity card and avatar for that creation. Exclude profile questions, edits to existing members, and character or avatar designs without roster creation.
+description: Use to create a LOOM member or revise and confirm the unsaved identity card and avatar for that creation. Exclude profile questions, edits to existing members, and character or avatar designs without roster creation.
 ---
 
 # Member Studio

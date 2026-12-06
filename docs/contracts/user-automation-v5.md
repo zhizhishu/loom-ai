@@ -16,8 +16,8 @@ last_updated: 2026-09-11
 
 ## Agent CLI 防误调用
 
-`rovai app` 是普通用户控制接口，Agent 应使用已有 Agent CLI。CLI 在解析 `app` 后、读取用户连接上下文或
-连接 IPC 前，检查 `ROVAI_CLI_CONTEXT` 与 `ROVAI_RUN_TMP`：任一标记存在（包括空字符串）即拒绝。
+`loom app` 是普通用户控制接口，Agent 应使用已有 Agent CLI。CLI 在解析 `app` 后、读取用户连接上下文或
+连接 IPC 前，检查 `LOOM_CLI_CONTEXT` 与 `LOOM_RUN_TMP`：任一标记存在（包括空字符串）即拒绝。
 拒绝保持退出码 `2`，输出稳定 JSON：
 
 ```json
@@ -31,7 +31,7 @@ last_updated: 2026-09-11
 
 ## Runtime 启动与本机文件
 
-Core 不配置 User Automation denial root；所有 Runtime、Probe 和派生进程均取消 Rovai 外层
+Core 不配置 User Automation denial root；所有 Runtime、Probe 和派生进程均取消 LOOM 外层
 `sandbox-exec` 包装，见 [Managed Runtime Process v2](managed-runtime-process-v2.md)。不增加替代 sandbox、
 隐藏降级开关或另一套按 Adapter 选择的文件限制；Runtime 自己的权限设置仍由它自身实施。
 

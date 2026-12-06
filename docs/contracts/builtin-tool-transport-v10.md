@@ -16,11 +16,11 @@ Memory revise 输入，使 immutable Scope identity 可见且成为 Core-verifie
 ## Fixed commands and versions
 
 ```text
-rovai send
-rovai task create|get|update|list
-rovai camp list|search|read
-rovai history search
-rovai memory search|read|write
+loom send
+loom task create|get|update|list
+loom camp list|search|read
+loom history search
+loom memory search|read|write
 ```
 
 固定集合仍为十二项；`memory.propose_hearth` 不恢复。

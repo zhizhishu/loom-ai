@@ -673,7 +673,7 @@ Drawer，均不移动 DOM 键盘焦点。Mission 仍先打开“活动”；若 
 
 ### 通知浮层与 AgentRun 精确定位
 
-Rovai 窗口可见且有焦点、当前 surface 是普通 Camp 或 Mission 会话（含使命板抽屉）时，同 Camp 的完成、失败、
+LOOM 窗口可见且有焦点、当前 surface 是普通 Camp 或 Mission 会话（含使命板抽屉）时，同 Camp 的完成、失败、
 未完成、Mention 与审批都不弹临时浮层；切到其他 Camp、其他一级页面或应用失焦后恢复正常。静默只撤下瞬时卡片，
 不把屏幕外消息、Run 或审批伪标为已读，也不清除侧栏未读事实；精确来源进入真实可见视口后才确认。
 
@@ -719,7 +719,7 @@ Task related execution、停止结果和世界地图入口在右侧承载时必�
 [Camp Open v24](../../contracts/camp-open-projection-v24.md)，不把未加载部分当作不存在。Built-in Tool 有唯一已确认
 Shell 载体时，标题使用完整命令的单行预览，展开显示 `$ command` 与下一行原始 JSON／文本输出，保留正文参数
 和多行输入，沿用 Shell Evidence 的按条惰性读取。Core 操作身份、图标和状态保持不变；不新增入参存储。
-缺少可靠关联时回退对应 `rovai` CLI 名称和同一 operation 的 Core 公共 `canonicalInput`，省略投影辅助事实和
+缺少可靠关联时回退对应 `loom` CLI 名称和同一 operation 的 Core 公共 `canonicalInput`，省略投影辅助事实和
 由消息面拥有的 Send 正文或历史 Gather 正文；没有可显示入参时为无箭头静态行，不借用其他调用的结果。
 纯 CLI Shell 的完整成功返回值与其生命周期内唯一 Core 调用精确匹配时，折叠到 Built-in 行；单记录生命周期
 改用同 Run、同 epoch、紧邻序号和精确结果 digest 证明关联。混合命令、帮助、
@@ -773,7 +773,7 @@ Terminal、File Read、File Write、Web 等图标。运行时最右端只有状�
 `activity-v3` 的 Tool 行由 Renderer 统一生成中文 presentation，Core 不再生成本地化默认标题或 Codex
 `commandActions` 中文标题。Shell 行只要同一公开 payload 有 command，就优先使用完整命令预览：去掉外层
 Shell `-c/-lc` 包装，保留参数、Node inline/heredoc 代码开头、全部子命令及
-`&&`、`||`、`|`、`;`、`&`。参数值不进行敏感内容扫描或替换；当前 `rovai send` 与历史 `rovai gather` 证据中的正文参数和静态 stdin 内容保留原值。标题值不做固定字符截断，由名称轨在真实
+`&&`、`||`、`|`、`;`、`&`。参数值不进行敏感内容扫描或替换；当前 `loom send` 与历史 `loom gather` 证据中的正文参数和静态 stdin 内容保留原值。标题值不做固定字符截断，由名称轨在真实
 宽度内单行视觉省略；完整命令值仍可通过 `title` 与辅助技术读取。没有公开 command 的 Runtime 继续使用
 非通用 title/toolName 与“终端操作”。available typed read 显示 `阅读 <basename>`；typed write operation 或
 文件 Diff 明确 add 时显示 `新增 <basename>`，update、path-only write 或无法可靠区分时显示
@@ -786,9 +786,9 @@ Tool 与 Compact 行使用 `16px 类型图标 / 可缩略名称与行内展开�
 不新增重复 icon。可展开行在文字后预留 `>` 提示槽；悬停和键盘聚焦时出现，单条展开后转为向下并保持可见。
 无详情行不显示展开提示。触摸设备常显可用提示、行点击区域至少 44px；桌面仍为 28px，并提供可见键盘焦点。
 窄视口仍显示“移到浮层／移到底部”文字及原方向图标。
-类型图标收敛为 Terminal、File Read、File Write、Web、Tool、Rovai、Runtime 和 Unknown 统一 16px 单色 SVG，不代表状态。
-Rovai 图标使用四向星与弧形地平线及 `--rail-logo` 色，只由 Core Catalog 验证后的
-`sourceAuthority=core + credibility=core_verified + toolName` 选择；Shell command 即使以 `rovai` 开头也仍用
+类型图标收敛为 Terminal、File Read、File Write、Web、Tool、LOOM、Runtime 和 Unknown 统一 16px 单色 SVG，不代表状态。
+LOOM 图标使用四向星与弧形地平线及 `--rail-logo` 色，只由 Core Catalog 验证后的
+`sourceAuthority=core + credibility=core_verified + toolName` 选择；Shell command 即使以 `loom` 开头也仍用
 Terminal 图标，Web semantic kind 优先用 Web 图标。
 Tool 行尾状态同时用形状和颜色表达：执行中为外环、旋转弧线和中心点，等待审批为圆形内暂停线，成功为带勾
 圆形，失败为带叉菱形，停止为圆形内实心方块，跳过为带横线圆形，结果未知为圆形内信息标记；排队时钟只用于
@@ -837,9 +837,9 @@ Evidence 才进入文件操作呈现。成功 read 的可靠单路径显示为�
 Canonical Activity 的 presentation row，明确 add 显示“新增”，其他显示“编辑”；没有可靠内容时不显示
 `+A −D` 或空 disclosure。read 只属于过程事实，永不进入 AgentRun `Files Changed`。
 
-当前 Runtime Host 的精确 `ROVAI_RUN_TMP` 是 Rovai 可重置的临时交付区，不是用户文件面。其目录内的 HTML、
+当前 Runtime Host 的精确 `LOOM_RUN_TMP` 是 LOOM 可重置的临时交付区，不是用户文件面。其目录内的 HTML、
 图片或其他中间产物不显示为 `修改 <basename>`，也不进入 `Files Changed`；mixed 事件只展示其余普通文件。
-已经持久化的历史卡片不重算。临时文件经 `rovai send --file` 发布后，附件由独立的 Camp Attachment UI 呈现。
+已经持久化的历史卡片不重算。临时文件经 `loom send --file` 发布后，附件由独立的 Camp Attachment UI 呈现。
 
 同 Run/epoch 成功 Send 的 `--input-file` 来源由 Core 在生成 Files Changed 时精确排除，卡片与详情统计保持
 一致；全部过滤后不显示卡片。来源可位于任意目录，`--file` 附件不因交付被过滤；原始执行文件行和 Command Diff

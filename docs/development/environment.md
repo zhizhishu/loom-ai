@@ -38,7 +38,7 @@ git --version
 
 ## Git 是动态工作区能力
 
-Rovai-ai 产品工作区可以是：
+LOOM 产品工作区可以是：
 
 - 普通非 Git 目录；
 - 尚无 Commit 的空 Git 仓库；
@@ -49,7 +49,7 @@ Rovai-ai 产品工作区可以是：
 至少一个 Commit。Git 只在某项能力或测试明确需要它时成为前置条件，例如创建 Git
 fixture、采集 Run Git observation 或验证 Git 相关 UI。
 
-开发 Rovai-ai 源码通常仍通过 Git 管理；这与产品工作区是否必须是 Git 仓库是两件事。
+开发 LOOM 源码通常仍通过 Git 管理；这与产品工作区是否必须是 Git 仓库是两件事。
 
 ## Agent Runtime 是按用途选择的能力
 
@@ -67,19 +67,19 @@ CodeBuddy、Qwen Code、TRAE CLI CN、Cursor Agent 和 Kimi Code。各测试只�
 版本、认证和能力。只有在排查 PATH 或覆盖搜索时，才使用 Core 定义的环境变量：
 
 ```text
-ROVAI_CODEX_BIN
-ROVAI_OPENCODE_BIN
-ROVAI_COPILOT_BIN
-ROVAI_CLAUDE_CODE_BIN
-ROVAI_ANTIGRAVITY_BIN
-ROVAI_KIRO_BIN
-ROVAI_QODER_BIN
-ROVAI_CODEBUDDY_BIN
-ROVAI_QWEN_BIN
-ROVAI_TRAE_CN_BIN
-ROVAI_CURSOR_BIN
-ROVAI_KIMI_BIN
-ROVAI_GROK_BIN
+LOOM_CODEX_BIN
+LOOM_OPENCODE_BIN
+LOOM_COPILOT_BIN
+LOOM_CLAUDE_CODE_BIN
+LOOM_ANTIGRAVITY_BIN
+LOOM_KIRO_BIN
+LOOM_QODER_BIN
+LOOM_CODEBUDDY_BIN
+LOOM_QWEN_BIN
+LOOM_TRAE_CN_BIN
+LOOM_CURSOR_BIN
+LOOM_KIMI_BIN
+LOOM_GROK_BIN
 ```
 
 环境变量只改变对应进程的发现输入，不应写入仓库、截图、诊断导出或用户内容。
@@ -87,10 +87,10 @@ ROVAI_GROK_BIN
 Kimi Code 直接使用所选安装的官方 `config.toml`。已设置 `KIMI_CODE_HOME` 时由 Kimi 从该原生
 Home 读取，未设置时由 Kimi 决定默认目录（2.1.1 为 `~/.kimi-code/config.toml`）。BYOK 的
 `providers`、`models` 与 `default_model` 按[官方配置文档](https://moonshotai.github.io/kimi-code/en/configuration/config-files.html)配置。
-Rovai 不再读取 `~/.config/rovai/kimi-code.env` 或 `ROVAI_KIMI_CONFIG`，也不再注入自有 Provider 变量；
+LOOM 不再读取 `~/.config/loom/kimi-code.env` 或 `LOOM_KIMI_CONFIG`，也不再注入自有 Provider 变量；
 旧文件保留但不生效。真实 key 不得写入仓库、测试 fixture、命令行、截图或诊断。
-真实 Kimi 指标验收脚本要求显式 `ROVAI_METRICS_NATIVE_HOME` 指向官方配置来源，复制到测试专用 Home
-后运行；不再通过 `ROVAI_METRICS_SUB2API` 从 Claude 配置生成 Kimi env。
+真实 Kimi 指标验收脚本要求显式 `LOOM_METRICS_NATIVE_HOME` 指向官方配置来源，复制到测试专用 Home
+后运行；不再通过 `LOOM_METRICS_SUB2API` 从 Claude 配置生成 Kimi env。
 
 Grok Build 直接使用官方 `$GROK_HOME/config.toml`（未设置时为 `~/.grok/config.toml`）。例如：
 
@@ -105,7 +105,7 @@ env_key = "MINIMAX_API_KEY"
 api_backend = "chat_completions"
 ```
 
-Rovai 可从 `$GROK_HOME/.env` 读取该 TOML 明确引用的密钥名：
+LOOM 可从 `$GROK_HOME/.env` 读取该 TOML 明确引用的密钥名：
 
 ```text
 MINIMAX_API_KEY=<secret>

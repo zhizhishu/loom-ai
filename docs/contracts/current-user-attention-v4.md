@@ -18,7 +18,7 @@ Mention、message-local `mentionUser`、逐 Occurrence acknowledgement、Episode
 用户不必通过某个特定提醒动作进入。无论通过侧栏、恢复位置还是应用内提醒打开会话，只要以下条件
 同时成立，对应 Active Attention Occurrence 就可以确认：
 
-- Rovai AI 窗口在前台且拥有应用焦点；
+- LOOM 窗口在前台且拥有应用焦点；
 - 当前展示“会话”视图，而不是地图、设置或记忆等其他一级页面；
 - 精确 Message 节点与会话时间线视口相交；
 - 对 CampTurn 终态，至少一个绑定该 `campTurnId` 的精确消息节点可见；

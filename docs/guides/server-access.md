@@ -4,13 +4,13 @@ authority: server-access-guide
 last_updated: 2026-10-18
 ---
 
-# Rovai Server 部署与远程访问指南
+# LOOM Server 部署与远程访问指南
 
 在 Linux 主机上运行服务，通过手机、平板或电脑浏览器访问。项目文件和执行进程保留在服务器上。
 
-> Server **0.4.1**（`server-v0.4.1`）与 Desktop **0.4.1** 分别发布。完整中英文教程见[部署与访问总览](https://rovai.dev/zh/docs/remote.html)。本页保留 Linux 运维配方；桌面入口见[Desktop Web](https://rovai.dev/zh/docs/desktop-web.html)。
+> LOOM 为测试版：Server 与 Desktop 使用同一发布通道，当前版本以 `build/release-metadata.json` 为准；只支持全新安装，不升级旧安装、不迁移旧数据。完整中英文教程见[部署与访问总览](./server-access.md)。本页保留 Linux 运维配方；桌面入口见[Desktop Web](./server-access.md)。
 >
-> **0.4.0 历史问题：** macOS arm64 旧包通过命令快捷链接可能找不到 WebUI，且缺少首次执行所需的内置 Skill。0.4.1 补齐这两处包问题；安装包通过不等于每个 Runtime 都通过验收，详情见[安装指南](https://rovai.dev/zh/docs/server-install.html)。
+> **历史发布记录：** 2026 年的早期 macOS arm64 包曾出现命令快捷链接找不到 WebUI、缺少首次执行所需内置 Skill 的问题，随后一个桥接发布补齐；这只是历史记录，不构成当前安装或升级承诺，安装包通过也不等于每个 Runtime 都通过验收，详情见[安装指南](./installation.md)。
 
 ## 访问方式
 
@@ -22,7 +22,7 @@ last_updated: 2026-10-18
 | --- | --- | --- | --- |
 | [局域网 HTTP](#局域网-http) | 同一家庭或办公网络 | 连接可信局域网 | `http://192.168.1.50:8767` |
 | [Tailscale 私有访问](#tailscale-私有访问) | 跨网络访问自己的主机 | 安装并连接 Tailscale | `https://设备名.网络名.ts.net` |
-| [公网 HTTPS](#公网-https) | 通过固定域名访问公网主机 | 普通浏览器 | `https://rovai.example.com` |
+| [公网 HTTPS](#公网-https) | 通过固定域名访问公网主机 | 普通浏览器 | `https://loom.example.com` |
 
 以下 IP、域名和账号均为示例，请替换为实际值。
 
@@ -30,29 +30,29 @@ last_updated: 2026-10-18
 
 ### 安装公开预编译包
 
-[Server 0.4.1 Release](https://github.com/murray17/rovai-ai/releases/tag/server-v0.4.1) 提供 macOS arm64/x64、Linux x64 GNU 和 Windows x64 包，以及安装脚本和 `SHA256SUMS`。Unix 安装示例：
+LOOM 为测试版：请按全新安装使用。安装包与安装脚本发布在 [GitHub Releases](https://github.com/zhizhishu/loom-ai/releases)，每个 Release 附 `SHA256SUMS`。Unix 安装示例（版本以该 Release 页面实际资产为准）：
 
 ```sh
-curl -fL https://github.com/murray17/rovai-ai/releases/download/server-v0.4.1/install-server.sh -o install-server.sh
-sh install-server.sh --version 0.4.1
+curl -fL https://github.com/zhizhishu/loom-ai/releases/download/<tag>/install-server.sh -o install-server.sh
+sh install-server.sh --version <版本>
 ```
 
-安装器校验归档并管理程序目录，不安装系统服务、不迁移 Desktop 数据。Windows 安装、首次登录、macOS 启动路径与发布包限制见[官网安装教程](https://rovai.dev/zh/docs/server-install.html)。源码构建另见[原生 Server 开发验收](../development/server-preview.md#构建与包内容)。
+安装器校验归档并管理程序目录，不安装系统服务、不迁移 Desktop 数据。全新安装不会升级旧安装、不导入旧数据库或旧浏览器会话、不自动清理旧目录；首次登录需要重新获取 Token 并重新配对客户端。Windows 安装、首次登录、macOS 启动路径与发布包限制见[安装教程](./installation.md)。源码构建另见[原生 Server 开发验收](../development/server-preview.md#构建与包内容)。
 
-0.4.0 已安装程序的更新通道为 `scripts/server-channel.txt`；0.4.1 安装器与程序使用 `scripts/server-release-tag.txt`。本教程固定版本，更新时应同时检查实际 Release 附件与对应渠道指针。
+当前安装器与程序读取 `scripts/server-release-tag.txt` 指向的同一发布通道；历史版本号只作为发布记录，不再提供旧包下载指引。
 
 Linux 发布目标为 **GNU x86_64、glibc 2.35，Ubuntu 22.04+ / Debian 12+**，暂不包含 Alpine/musl 和 Linux ARM64。平台与 Runtime 支持状态分别记录：Runtime 状态见 [Runtime 兼容性清单](../runtime-compatibility.md)，当前入口见[当前决定导航](../decisions/CURRENT.md)；原版本索引已退役，版本实施与资格证据只能从 Git 历史取得。
 
 ### 运行账号与数据目录
 
-使用普通用户安装和运行服务，Runtime 也在同一账号下安装、登录。下文 systemd 模板使用账号 `rovai`；已有其他账号时替换模板中的用户名和主目录。
+使用普通用户安装和运行服务，Runtime 也在同一账号下安装、登录。下文 systemd 模板使用账号 `loom`；已有其他账号时替换模板中的用户名和主目录。
 
-默认数据目录为 `~/.rovai-server`，HTTP 端口为 **8767**。Desktop 托管的 Web 服务默认使用 **8766**，数据和登录凭据属于各自实例。
+默认数据目录为 `~/.loom-server`，HTTP 端口为 **8767**。Desktop 托管的 Web 服务默认使用 **8766**，数据和登录凭据属于各自实例。
 
 可在本机启动后查看登录页：
 
 ```sh
-rovai-server --listen 127.0.0.1:8767
+loom-server --listen 127.0.0.1:8767
 ```
 
 本机浏览器打开 `http://127.0.0.1:8767`；无桌面环境时，在另一个终端检查：
@@ -93,7 +93,7 @@ ip -br -4 addr
 绑定实际局域网 IP，并显式允许 HTTP：
 
 ```sh
-rovai-server \
+loom-server \
   --listen 192.168.1.50:8767 \
   --allow-insecure-lan
 ```
@@ -151,7 +151,7 @@ sudo tailscale serve --bg --https=443 http://127.0.0.1:8767
 tailscale serve status
 ```
 
-首次出现功能授权提示时按提示完成。记下输出的 HTTPS 地址，例如 `https://rovai-box.example-tailnet.ts.net`。
+首次出现功能授权提示时按提示完成。记下输出的 HTTPS 地址，例如 `https://loom-box.example-tailnet.ts.net`。
 
 `--bg` 保持 Serve 后台配置，服务端程序仍需单独启动。此处使用私网 Serve，不启用 Funnel 公网发布；已有 Funnel 配置时先关闭对应公网入口。[Serve CLI 文档](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
@@ -160,9 +160,9 @@ tailscale serve status
 将 `--public-origin` 替换为 Serve 输出的实际地址：
 
 ```sh
-rovai-server \
+loom-server \
   --listen 127.0.0.1:8767 \
-  --public-origin https://rovai-box.example-tailnet.ts.net
+  --public-origin https://loom-box.example-tailnet.ts.net
 ```
 
 该参数用于校验浏览器访问来源，填写协议、域名和可选端口，不带子路径或查询参数。无需 `--allow-insecure-lan`，也不开放公网 `8767`。
@@ -184,7 +184,7 @@ sudo tailscale serve --bg --https=443 off
 ```mermaid
 flowchart LR
     phone[手机或电脑浏览器]
-    dns["域名解析<br/>rovai.example.com"]
+    dns["域名解析<br/>loom.example.com"]
     subgraph host[公网主机]
         caddy["Caddy<br/>HTTPS · 443"]
         server["Server<br/>127.0.0.1:8767"]
@@ -202,12 +202,12 @@ flowchart LR
 
 | 记录类型 | 主机记录 | 指向地址 | 完整域名 |
 | --- | --- | --- | --- |
-| `A` | `rovai` | 服务器公网 IPv4 | `rovai.example.com` |
+| `A` | `loom` | 服务器公网 IPv4 | `loom.example.com` |
 
 也可以使用服务商已分配的有效域名。仅在主机具备可用 IPv6 时添加 AAAA 记录。检查解析：
 
 ```sh
-getent ahosts rovai.example.com
+getent ahosts loom.example.com
 ```
 
 云平台安全组放行 TCP **80、443**，保留 SSH 管理规则。若主机已启用 UFW：
@@ -222,9 +222,9 @@ sudo ufw allow 443/tcp
 ### 2. 启动服务
 
 ```sh
-rovai-server \
+loom-server \
   --listen 127.0.0.1:8767 \
-  --public-origin https://rovai.example.com
+  --public-origin https://loom.example.com
 ```
 
 此处域名应与代理站点和浏览器地址一致。使用独立子域名的根路径，不配置子路径挂载。
@@ -243,7 +243,7 @@ sudo apt install caddy
 向 `/etc/caddy/Caddyfile` 加入以下站点块，替换域名并保留已有站点：
 
 ```caddyfile
-rovai.example.com {
+loom.example.com {
     encode zstd gzip
     reverse_proxy 127.0.0.1:8767
 }
@@ -261,7 +261,7 @@ Caddy 自动申请并续期证书。使用其他代理时，保留原始 `Host`�
 
 ### 4. 浏览器访问
 
-打开 `https://rovai.example.com` 并[登录](#浏览器登录)。证书应正常有效，不需要跳过浏览器安全提示。
+打开 `https://loom.example.com` 并[登录](#浏览器登录)。证书应正常有效，不需要跳过浏览器安全提示。
 
 在服务器检查监听范围：
 
@@ -276,7 +276,7 @@ ss -ltn 'sport = :8767'
 在运行服务的账号下获取登录 Token：
 
 ```sh
-rovai-server token
+loom-server token
 ```
 
 打开所选访问地址，粘贴 Token 登录。自定义数据目录时，查询命令使用相同的 `--data-dir`。
@@ -287,22 +287,22 @@ Token 是实例的管理凭据，与 Linux 密码、模型 API Key 不同。不�
 
 使用 systemd 可在关闭 SSH 后继续运行，并随系统启动。安装器不会自动创建服务。
 
-先停止前台进程，确认安装账号和路径。在管理员终端创建 `/etc/systemd/system/rovai-server.service`：
+先停止前台进程，确认安装账号和路径。在管理员终端创建 `/etc/systemd/system/loom-server.service`：
 
 ```ini
 [Unit]
-Description=Rovai Server
+Description=LOOM Server
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=simple
-User=rovai
-Group=rovai
-WorkingDirectory=/home/rovai
-Environment=HOME=/home/rovai
-Environment=PATH=/home/rovai/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/home/rovai/.local/bin/rovai-server --data-dir /home/rovai/.rovai-server --listen 127.0.0.1:8767 --public-origin https://rovai.example.com
+User=loom
+Group=loom
+WorkingDirectory=/home/loom
+Environment=HOME=/home/loom
+Environment=PATH=/home/loom/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/loom/.local/bin/loom-server --data-dir /home/loom/.loom-server --listen 127.0.0.1:8767 --public-origin https://loom.example.com
 UMask=0077
 Restart=no
 TimeoutStopSec=90
@@ -327,22 +327,22 @@ WantedBy=multi-user.target
 
 ```sh
 sudo systemctl daemon-reload
-sudo systemctl enable --now rovai-server
-sudo systemctl status rovai-server --no-pager
+sudo systemctl enable --now loom-server
+sudo systemctl status loom-server --no-pager
 ```
 
 查询状态、日志和内存：
 
 ```sh
-sudo journalctl -u rovai-server -n 80 --no-pager
-sudo tail -n 80 /home/rovai/.rovai-server/logs/server.log
+sudo journalctl -u loom-server -n 80 --no-pager
+sudo tail -n 80 /home/loom/.loom-server/logs/server.log
 free -h
-sudo systemctl show rovai-server -p MemoryCurrent -p MemoryMax
+sudo systemctl show loom-server -p MemoryCurrent -p MemoryMax
 ```
 
-内存不足或影响其他服务时，执行 `sudo systemctl stop rovai-server`；排查完成后，再执行 `sudo systemctl start rovai-server`。
+内存不足或影响其他服务时，执行 `sudo systemctl stop loom-server`；排查完成后，再执行 `sudo systemctl start loom-server`。
 
-修改服务文件后先执行 `sudo systemctl daemon-reload`。升级与备份见[维护说明](../development/server-preview.md#更新备份与既有-mac-包演练)。
+修改服务文件后先执行 `sudo systemctl daemon-reload`。升级与备份见[维护说明](../development/server-preview.md#更新备份与回退边界)。
 
 ## 故障排查
 

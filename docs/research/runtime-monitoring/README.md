@@ -1,13 +1,13 @@
 ---
-title: "Rovai AI 运行监控指标可采集性审计"
+title: "LOOM 运行监控指标可采集性审计"
 status: "accepted-design-input"
 reviewed_at: "2026-08-17"
-target_repo: "murray17/rovai-ai"
+target_repo: "zhizhishu/loom-ai"
 target_version: "v0.96"
 baseline_ref: "4b4fe088b15ef785cd76f54f221e5d87c9d639a4"
 ---
 
-# Rovai AI 运行监控指标可采集性审计
+# LOOM 运行监控指标可采集性审计
 
 2026-10-15 [Steer 版本复核与完整 TRAE 验收](steer-version-followup-2026-10-15.md)：按 User seq44，
 CodeBuddy 改为连续门槛并适配新版专用 ACP；ZCode 使用 App 版本说明；复核 Claude 当前协议边界，
@@ -91,7 +91,7 @@ Run 总量 13/15、上下文比例 12/15，全矩阵未完整通过。[同会话
 
 此前执行台的字段与 App 证据见[原生压缩、冷恢复与剩余链路验收（2026-10-01）](native-boundaries-verification-2026-10-01.md)。[原生比例与当前占用核验](native-context-ratio-verification-2026-10-01.md)、[原生来源补接](native-usage-context-verification-2026-09-30.md)、[第二轮字段级核验](execution-metrics-verification-2026-09-29.md)、[v3 思考验收](observable-output-v3-verification-2026-09-30.md)与[首轮记录](observable-output-v3-verification-2026-09-29.md)保留各自当时的范围。本文是历史设计输入，版本与支持判断以当次实测记录为准。
 
-> 本文审计设置页“运行监控”原型中的数据是否能由 Rovai 当前事实和 Runtime 原生协议可靠提供。
+> 本文审计设置页“运行监控”原型中的数据是否能由 LOOM 当前事实和 Runtime 原生协议可靠提供。
 > 用户提供的 HTML、Research 报告和 Codex Brief 仅作为需求与候选设计输入，不是仓库权威合同；
 > 结论以当前代码、已有真实 Fixture、当前文档和上游官方协议为准。
 
@@ -102,13 +102,13 @@ Run 总量 13/15、上下文比例 12/15，全矩阵未完整通过。[同会话
 - 运行生命周期、输入交付、首次可见活动、审批、ContextManifest、省略历史、Bootstrap
   redelivery、已观测 Compaction、结构化活动和 Runtime Probe，大部分已有持久化事实，可以直接建立查询。
 - Claude Code、Codex CLI 和 Copilot CLI 的原生通道已经提供足够的结构化 Usage；当前缺口主要是
-  Rovai 尚未解析、归一化和持久化这些字段。
+  LOOM 尚未解析、归一化和持久化这些字段。
 - ACP 标准 `usage_update` 只能稳定表达当前 Context Used、Context Window 和可选的累计 Session Cost，
   而且通知本身是可选能力；不能据此宣称所有 ACP Runtime 都有 Input、Output 和 Cache 桶。
 - OpenCode 1.18.15、CodeBuddy 2.133.1 和 Qwen Code 0.21.5 已完成真实调用并建立脱敏 Usage Fixture；
   Kiro 与 TRAE 的当前真实样本未返回 Token/Cache，Qoder 虽返回终态 Usage 结构但数值全为 0，不能作为
   可靠消耗数据。
-- Antigravity 当前没有可靠的结构化 Token、Cache、Context Token 或真实运行级成本来源。Rovai 可以对
+- Antigravity 当前没有可靠的结构化 Token、Cache、Context Token 或真实运行级成本来源。LOOM 可以对
   已知输入与最终输出做本地 Tokenizer 粗估，但必须单独标为 `tokenizer_estimated`，不能进入原生
   Usage Coverage，也不能据此声称还原了 Cache 或 Provider 费用。
 - Provider 账单通常是时间桶、项目、API Key 或 line item 粒度；没有请求关联或隔离时，不能精确归因到
@@ -139,7 +139,7 @@ v0.96 **不回填任何历史监控指标**：不扫描旧 Runtime transcript，
 状态说明：
 
 - **现成事实**：当前数据库或公开 read model 已有可靠事实，主要工作是查询与聚合。
-- **可补采集**：Runtime/协议已有结构化来源，但 Rovai 尚未解析或持久化。
+- **可补采集**：Runtime/协议已有结构化来源，但 LOOM 尚未解析或持久化。
 - **条件支持**：只对部分 Runtime、版本、事件边界或可观察样本成立。
 - **当前不可得**：没有可靠原生来源；如提供估算，必须使用独立的 estimated quality，不能冒充原生事实。
 
@@ -165,7 +165,7 @@ v0.96 **不回填任何历史监控指标**：不扫描旧 Runtime transcript，
 | Compaction 覆盖率 | 条件支持 | 必须按当时 adapter capability/observer lease 计算 eligible；不支持的 Runtime 不能算“0 次”。 |
 | 结构化 Activity 覆盖 | 现成事实 | Canonical Activity 有 operation identity、phase、coverage level 和 credibility。 |
 | 完整 started + terminal 对 | 条件支持 | 可按 operation identity 计算；缺失、并行和重试必须保留为 partial，不能反推。 |
-| Tool 总耗时 | 条件支持 | Rovai 自有 Tool，以及有稳定 Tool Call ID、started、terminal 的 Runtime 可在改造后精确配对；其余只显示“已覆盖 Tool 耗时”与 Coverage，不宣称全量。并行 Tool 的 wall-clock union 与各调用 duration sum 必须分开。 |
+| Tool 总耗时 | 条件支持 | LOOM 自有 Tool，以及有稳定 Tool Call ID、started、terminal 的 Runtime 可在改造后精确配对；其余只显示“已覆盖 Tool 耗时”与 Coverage，不宣称全量。并行 Tool 的 wall-clock union 与各调用 duration sum 必须分开。 |
 | Runtime Probe、最近成功、认证状态 | 现成事实 | Health/read model 已公开状态、诊断、版本、last attempted/successful probe。 |
 | 活跃 Host 数 | 可补采集 | Fleet 只保存在 Core 内存；cutover 后新增当前快照查询并按需持久化样本，不做历史趋势回填。 |
 | Runtime/成员/状态/时间范围筛选 | 现成事实 | Run 已冻结 adapter/model config；Usage Observation 需保留相同维度。实际模型 reroute 不能只靠配置模型。 |
@@ -202,7 +202,7 @@ v0.96 **不回填任何历史监控指标**：不扫描旧 Runtime transcript，
 | CodeBuddy | **Fixture 已证明，部分** | ACP Context | 未证明 | 2.133.1 私有 `usage_update._meta.usage` 返回 prompt/uncached/cache-read/output/reasoning；同一 request 会重复补发，按 request ID 去重。未上报 cache write。 |
 | Qwen Code | **Fixture 已证明，部分** | 未证明 | 未证明 | 0.21.5 私有 `agent_message_chunk._meta.usage` 返回 input/output/thought/cache-read；Input 含 Cache Read，未上报 uncached input 与 cache write。 |
 | TRAE CLI CN | 当前样本未上报 | 当前样本未上报 | 未证明 | 0.120.52 的真实最小 AgentRun 成功，但 ACP 边界没有 Usage；不能从一般 ACP 能力推断字段。 |
-| Antigravity | 原生不可得；可粗估 I/O | 当前不可得 | 真实成本不可得 | 现有 plain output/受控日志没有 Usage。可对 Rovai 已知输入与最终输出运行版本化本地 Tokenizer，但不能还原 Cache、Provider 实际 Token 或费用；权威数据需要上游 Usage 或可控 Provider Gateway/API 请求关联。 |
+| Antigravity | 原生不可得；可粗估 I/O | 当前不可得 | 真实成本不可得 | 现有 plain output/受控日志没有 Usage。可对 LOOM 已知输入与最终输出运行版本化本地 Tokenizer，但不能还原 Cache、Provider 实际 Token 或费用；权威数据需要上游 Usage 或可控 Provider Gateway/API 请求关联。 |
 
 ### 3.1 Copilot 已有真实证据
 
@@ -298,7 +298,7 @@ Reasoning 属于 Output 子集，不额外计费；结果固定标记 `price_est
 - 为每个 AgentRun + execution epoch 新增 Native Session 一等事实，至少表达 `resumeRequested`、
   `resumeDisposition`、`resumeOutcome`、`fallbackToNewSession` 和稳定 `reasonCode`。`resumeSucceeded` 与
   `resumeRejected` 由互斥 outcome 推导，避免多个布尔字段产生矛盾状态；
-- 为 Rovai 自有 Tool 与具有稳定 operation identity 的 Runtime Activity 持久化可配对 duration，并把
+- 为 LOOM 自有 Tool 与具有稳定 operation identity 的 Runtime Activity 持久化可配对 duration，并把
   covered duration、eligible calls、paired calls 和 Coverage 分开返回；
 - 页面完整支持 available/partial/unavailable、空状态和脱敏导出。
 
@@ -372,19 +372,19 @@ Provider 对账不应阻塞 v0.96 的本地可信监控。
 - AgentRun、Evidence、Delivery、ContextManifest、Approval、Runtime Health contracts：
   [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts)
 - Claude stream-json 启动与当前最小 result parser：
-  [`crates/rovai-core/src/claude.rs`](../../../crates/loom-core/src/claude.rs)
+  [`crates/loom-core/src/claude.rs`](../../../crates/loom-core/src/claude.rs)
 - Codex notification normalization：
-  [`crates/rovai-core/src/codex.rs`](../../../crates/loom-core/src/codex.rs)
+  [`crates/loom-core/src/codex.rs`](../../../crates/loom-core/src/codex.rs)
 - ACP prompt response、`usage_update` normalization：
-  [`crates/rovai-core/src/acp.rs`](../../../crates/loom-core/src/acp.rs)、
-  [`crates/rovai-core/src/main.rs`](../../../crates/loom-core/src/main.rs)
+  [`crates/loom-core/src/acp.rs`](../../../crates/loom-core/src/acp.rs)、
+  [`crates/loom-core/src/main.rs`](../../../crates/loom-core/src/main.rs)
 - Usage 尚未进入 Execution Evidence 持久化白名单：
-  [`crates/rovai-core/src/execution_evidence.rs`](../../../crates/loom-core/src/execution_evidence.rs)
+  [`crates/loom-core/src/execution_evidence.rs`](../../../crates/loom-core/src/execution_evidence.rs)
 - Native Session disposition 与 attempt 持久化：
-  [`crates/rovai-core/src/runtime.rs`](../../../crates/loom-core/src/runtime.rs)、
-  [`crates/rovai-core/src/db.rs`](../../../crates/loom-core/src/db.rs)
+  [`crates/loom-core/src/runtime.rs`](../../../crates/loom-core/src/runtime.rs)、
+  [`crates/loom-core/src/db.rs`](../../../crates/loom-core/src/db.rs)
 - Compaction observation：
-  [`crates/rovai-core/src/compaction.rs`](../../../crates/loom-core/src/compaction.rs)
+  [`crates/loom-core/src/compaction.rs`](../../../crates/loom-core/src/compaction.rs)
 - Copilot 真实 ACP Usage ledger：
   Copilot native turn reconciliation 证据包（v0.64 原始证据，现维护于 [qualification 证据目录](../../../qualification/runtime-platform/evidence/copilot-native-turn-reconciliation-2026-08-12/)）
 - 当前 Runtime 兼容性证据：

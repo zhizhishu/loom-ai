@@ -9,7 +9,7 @@ last_updated: 2026-08-08
 
 # Camp Message Send v2 Contract
 
-This contract is the v0.46 clean break for `camp.message.send` (CLI presentation: `rovai send`). It
+This contract is the v0.46 clean break for `camp.message.send` (CLI presentation: `loom send`). It
 keeps the Public A2A Message, addressing, recipient, fanout, lineage, and Delivery semantics from
 [Camp Message Send v1](camp-message-send-v1.md), but removes Agent selection of the Camp and fixes the
 durable replay identity boundary. Transport output follows
@@ -150,9 +150,9 @@ transport contract and does not expose `requestId`.
 ## 7. Clean-slate data boundary
 
 v0.46 does not migrate, reinterpret, or replay old `camp.message.send` input, old replay records, or
-old Rovai-owned App data. Development cutover may use the managed clean reset defined by
+old app-owned data. Development cutover may use the managed clean reset defined by
 ADR-0118: only its explicit
-Rovai-owned allowlist may be cleared. User workspaces, external Runtime state, Native Homes,
+LOOM-owned allowlist may be cleared. User workspaces, external Runtime state, Native Homes,
 credentials, and MCP configuration are never reset by this contract.
 
 ## 8. Help and examples
@@ -160,10 +160,10 @@ credentials, and MCP configuration are never reset by this contract.
 The only Agent-facing discovery aid is command-local help:
 
 ```sh
-rovai send --help
-rovai send --body "构建已完成，请检查 @agent_27"
-echo '{"body":"只发公共消息"}' | rovai send
-rovai send --input-file request.json
+loom send --help
+loom send --body "构建已完成，请检查 @agent_27"
+echo '{"body":"只发公共消息"}' | loom send
+loom send --input-file request.json
 ```
 
 Examples must never show `campId` or `--camp-id`, and must not instruct the Agent to call a catalog

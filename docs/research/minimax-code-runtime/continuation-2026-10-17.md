@@ -20,7 +20,7 @@ User seq23 要求继续完整修复。本轮接续[批复修复](review-fixes-20
 
 官方公开源码 package/build 当前报告 0.6.5，和 npm 0.6.12 不同步；公开源码的 ACP
 initialize 广告 image=false，而此前安装版图片输入已通过。因此，本轮源码候选不替代用户
-安装版，也没有从该候选授予新的 Rovai Adapter 资格。一次独立 Core 接入候选的试验在
+安装版，也没有从该候选授予新的 LOOM Adapter 资格。一次独立 Core 接入候选的试验在
 模型目录检查阶段返回 `runtime_alternate_candidate_probe_failed`；该失败未被改称通过，
 没有推断其具体根因或借绕过准入来运行。
 

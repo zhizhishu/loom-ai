@@ -18,11 +18,11 @@ Transport/CLI 为 **45**，capability 为 **builtin_cli.transport.v45**，Agent 
 
 | Canonical operation | CLI |
 | --- | --- |
-| loom.workspace.list | rovai workspace list |
-| loom.workspace.read | rovai workspace read |
-| loom.workspace.run | rovai workspace run |
-| loom.workspace.poll | rovai workspace poll |
-| loom.workspace.cancel | rovai workspace cancel |
+| loom.workspace.list | loom workspace list |
+| loom.workspace.read | loom workspace read |
+| loom.workspace.run | loom workspace run |
+| loom.workspace.poll | loom workspace poll |
+| loom.workspace.cancel | loom workspace cancel |
 
 这五项在唯一 catalog、CLI identity、TEAM_TOOL_NAMES、Agent output projection 和 Built-in execution evidence projection 中共同注册。catalog 顺序位于 loom.submit 后、Automation 家族前；当前 canonical 操作共 41 个。它们使用现有 Built-in lease、真实 AgentRun 与 execution epoch 身份，不建立通用 HTTP execute 入口，不接受调用者填写 member、camp、mission、run、node 或本机 root。
 

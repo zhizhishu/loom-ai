@@ -15,7 +15,7 @@ import {parse as parseYaml, stringify as stringifyYaml} from 'yaml'
 
 const [officialSource, executable] = process.argv.slice(2)
 assert([officialSource, executable].every(p => p && isAbsolute(p)))
-const root = await realpath(await mkdtemp(join(tmpdir(), 'rovai-hermes-middleware-')))
+const root = await realpath(await mkdtemp(join(tmpdir(), 'loom-hermes-middleware-')))
 const nativeHome = join(root, '.hermes'), project = join(root, 'project')
 await mkdir(nativeHome, {mode: 0o700}); await mkdir(project)
 await mkdir(join(root, 'shell-home')); await mkdir(join(root, 'no-authority'), {mode: 0o700})
@@ -28,7 +28,7 @@ const bootstrap = `import sys; sys.path.insert(0, ${JSON.stringify(nativeSource)
 const nativeArgs = ['-I', '-B', '-c', bootstrap + "import runpy; runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)"]
 await mkdir(join(nativeHome, 'plugins'))
 await cp(join(dirname(fileURLToPath(import.meta.url)), 'middleware-probe-plugin'),
-  join(nativeHome, 'plugins', 'rovai-middleware-probe'), {recursive: true})
+  join(nativeHome, 'plugins', 'loom-middleware-probe'), {recursive: true})
 const sh = value => "'" + value.replaceAll("'", "'\\''") + "'"
 const now = () => Number(process.hrtime.bigint())
 const exists = async path => {try {await readFile(path); return true} catch {return false}}
@@ -94,12 +94,12 @@ const config = {
   updates: {check: false}, platform_toolsets: {acp: ['terminal', 'no_mcp']},
   agent: {max_turns: 8}, session_title: {enabled: false}, compression: {enabled: false},
   terminal: {backend: 'local', persistent_shell: true},
-  plugins: {enabled: [], disabled: [], entries: {'rovai-middleware-probe': {settings: {probe_root: root}}}},
+  plugins: {enabled: [], disabled: [], entries: {'loom-middleware-probe': {settings: {probe_root: root}}}},
 }
 await writeFile(join(nativeHome, 'config.yaml'), JSON.stringify(config), {mode: 0o600})
 await writeFile(join(nativeHome, '.env'), 'PROBE_SENTINEL=unchanged\n', {mode: 0o600})
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  !key.startsWith('ROVAI_') && !key.startsWith('HERMES_')))
+  !key.startsWith('LOOM_') && !key.startsWith('HERMES_')))
 Object.assign(env, {HOME: join(root, 'shell-home'), HERMES_HOME: nativeHome,
   HERMES_DISABLE_LAZY_INSTALLS: '1', HERMES_NATIVE_PROBE_KEY: 'loopback-only',
   PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/bash'})
@@ -124,8 +124,8 @@ async function selectPlugin(enabled) {
   // Avoid PM install operations against a shared dependency cache. The first
   // exploratory run separately exercised the stock `hermes plugins enable` CLI.
   const path = join(nativeHome, 'config.yaml'), value = parseYaml(await readFile(path, 'utf8'))
-  value.plugins.enabled = enabled ? ['rovai-middleware-probe'] : []
-  value.plugins.disabled = enabled ? [] : ['rovai-middleware-probe']
+  value.plugins.enabled = enabled ? ['loom-middleware-probe'] : []
+  value.plugins.disabled = enabled ? [] : ['loom-middleware-probe']
   await writeFile(path, stringifyYaml(value), {mode: 0o600})
   const code = bootstrap + "import json; from pathlib import Path; from gateway.control_socket import reload_gateway_plugins; print(json.dumps(reload_gateway_plugins(Path(" + JSON.stringify(nativeHome) + "))))"
   return JSON.parse(execFileSync(executable, ['-I', '-B', '-c', code], {cwd: project, env, encoding: 'utf8', timeout: 40000}))
@@ -167,7 +167,7 @@ async function acp(label) {
   }
   clients.push(client)
   await client.request('initialize', {protocolVersion: 1, clientCapabilities: {},
-    clientInfo: {name: 'rovai-middleware-research', version: '0.1'}})
+    clientInfo: {name: 'loom-middleware-research', version: '0.1'}})
   return client
 }
 async function prompt(client, sid, name, commands) {
@@ -181,11 +181,11 @@ async function prompt(client, sid, name, commands) {
   return steps.at(-1)
 }
 const recordEnvironment = name => 'python3 -c ' + sh(
-  `import json,os,pathlib; pathlib.Path(${JSON.stringify(join(root, name + '.json'))}).write_text(json.dumps({**{k:os.environ.get(k) for k in ['ROVAI_MIDDLEWARE_PROBE','ROVAI_CLI_CONTEXT','ROVAI_AGENT_CLI','ROVAI_RUN_TMP','PROBE_ORIGINAL_EXPORT','PATH']},'cwd':os.getcwd()}))`)
+  `import json,os,pathlib; pathlib.Path(${JSON.stringify(join(root, name + '.json'))}).write_text(json.dumps({**{k:os.environ.get(k) for k in ['LOOM_MIDDLEWARE_PROBE','LOOM_CLI_CONTEXT','LOOM_AGENT_CLI','LOOM_RUN_TMP','PROBE_ORIGINAL_EXPORT','PATH']},'cwd':os.getcwd()}))`)
 const readEnvironment = async name => JSON.parse(await readFile(join(root, name + '.json'), 'utf8'))
 const report = {scope: 'authority-free plugin feasibility; not Core Run qualification',
   officialVersion: null, nativeCommit, pluginVersion: '0.1.0', backend: 'local', shell: '/bin/bash',
-  checks: {}, sessions: {}, steps, limitations: ['No trusted native execution -> Rovai Run binding; no live CLI credentials supplied.']}
+  checks: {}, sessions: {}, steps, limitations: ['No trusted native execution -> LOOM Run binding; no live CLI credentials supplied.']}
 console.log(JSON.stringify({fixture: root, nativeHome, project, channel: 'isolated automatic acceptance'}))
 try {
   report.officialVersion = (await runCli(['--version'])).trim()
@@ -204,7 +204,7 @@ try {
   await viewer.request('session/load', {sessionId: sa, cwd: project, mcpServers: []})
   for (const [client, sid] of [[a, sa], [b, sb]]) await client.request('session/set_mode', {sessionId: sid, modeId: 'dont_ask'})
   await prompt(a, sa, 'disabled', [recordEnvironment('disabled')])
-  assert.equal((await readEnvironment('disabled')).ROVAI_CLI_CONTEXT, null)
+  assert.equal((await readEnvironment('disabled')).LOOM_CLI_CONTEXT, null)
   assert.equal((await observations()).filter(r => r.phase === 'tool_request').length, 0)
   report.checks.filesAloneDoNotActivatePlugin = true
   const beforeEnable = await configSnapshot('before_enable')
@@ -248,10 +248,10 @@ try {
   await Promise.all([prompt(a2, sa, 'marker-a', [recordEnvironment('marker-a')]),
     prompt(b, sb, 'marker-b', [recordEnvironment('marker-b')])])
   const ma = await readEnvironment('marker-a'), mb = await readEnvironment('marker-b')
-  assert(ma.ROVAI_MIDDLEWARE_PROBE.startsWith(sa + ':'))
-  assert(mb.ROVAI_MIDDLEWARE_PROBE.startsWith(sb + ':'))
-  assert.notEqual(ma.ROVAI_MIDDLEWARE_PROBE, mb.ROVAI_MIDDLEWARE_PROBE)
-  assert(ma.ROVAI_MIDDLEWARE_PROBE.endsWith(" | quote:' dollar:$HOME newline:\nend"))
+  assert(ma.LOOM_MIDDLEWARE_PROBE.startsWith(sa + ':'))
+  assert(mb.LOOM_MIDDLEWARE_PROBE.startsWith(sb + ':'))
+  assert.notEqual(ma.LOOM_MIDDLEWARE_PROBE, mb.LOOM_MIDDLEWARE_PROBE)
+  assert(ma.LOOM_MIDDLEWARE_PROBE.endsWith(" | quote:' dollar:$HOME newline:\nend"))
   report.checks.twoSessionsReceiveOwnNativeTurnMarkers = true
   // A native background terminal keeps its launch-time marker after a later turn.
   // This is NOT the old-execution-starts-a-new-tool case, and supplies no Core grant.
@@ -264,37 +264,37 @@ try {
     recordEnvironment('marker-background-next') + '; touch ' + sh(join(root, 'release-background'))])
   await until(() => exists(join(root, 'marker-background.json')), 10000)
   const bg = await readEnvironment('marker-background'), nextBg = await readEnvironment('marker-background-next')
-  assert.notEqual(bg.ROVAI_CLI_CONTEXT, nextBg.ROVAI_CLI_CONTEXT)
+  assert.notEqual(bg.LOOM_CLI_CONTEXT, nextBg.LOOM_CLI_CONTEXT)
   assert.equal(bg.cwd, join(project, 'background-workdir'))
   const bgRows = (await observations()).filter(r => r.phase === 'tool_request' && bgStep.fixtureToolIds.includes(r.tool_call_id))
   assert.equal(bgRows.length, 1); assert.equal(bgRows[0].background, true); assert.equal(bgRows[0].timeout, 30)
   const nextRow = (await observations()).find(r => r.phase === 'tool_request' && newStep.fixtureToolIds.includes(r.tool_call_id))
   assert.notEqual(bgRows[0].turn_id, nextRow.turn_id)
-  assert(bg.ROVAI_MIDDLEWARE_PROBE.startsWith(bgRows[0].turn_id))
+  assert(bg.LOOM_MIDDLEWARE_PROBE.startsWith(bgRows[0].turn_id))
   report.checks.backgroundKeepsOldMarkerAcrossNextTurn = true
   report.checks.backgroundWorkdirTimeoutArgumentsPreserved = true
   await state()
   await prompt(a2, sa, 'export-residual', [recordEnvironment('export-residual')])
   const residual = await readEnvironment('export-residual')
-  report.checks.exportRemainsWhenInjectionStops = residual.ROVAI_CLI_CONTEXT === ma.ROVAI_CLI_CONTEXT
+  report.checks.exportRemainsWhenInjectionStops = residual.LOOM_CLI_CONTEXT === ma.LOOM_CLI_CONTEXT
   assert(report.checks.exportRemainsWhenInjectionStops)
   // A distinct ordinary user session must stay untouched, even while marker mode is on.
   const ordinary = await acp('ordinary-user'), so = await session(ordinary)
   await ordinary.request('session/set_mode', {sessionId: so, modeId: 'dont_ask'})
   await state('marker_export', [sa, sb])
   await prompt(ordinary, so, 'ordinary-user', [recordEnvironment('ordinary-user')])
-  assert.equal((await readEnvironment('ordinary-user')).ROVAI_CLI_CONTEXT, null)
+  assert.equal((await readEnvironment('ordinary-user')).LOOM_CLI_CONTEXT, null)
   report.checks.unselectedUserSessionUnchanged = true
   // Subshell is a possible containment experiment, not a semantics-preserving fix.
   const sub = await acp('subshell'), ss = await session(sub)
   await sub.request('session/set_mode', {sessionId: ss, modeId: 'dont_ask'})
   await state('marker_subshell', [ss])
   await prompt(sub, ss, 'subshell', [recordEnvironment('subshell') + '; export PROBE_ORIGINAL_EXPORT=expected'])
-  assert((await readEnvironment('subshell')).ROVAI_CLI_CONTEXT)
+  assert((await readEnvironment('subshell')).LOOM_CLI_CONTEXT)
   await state()
   await prompt(sub, ss, 'subshell-after', [recordEnvironment('subshell-after')])
   const afterSub = await readEnvironment('subshell-after')
-  assert.equal(afterSub.ROVAI_CLI_CONTEXT, null); assert.equal(afterSub.PROBE_ORIGINAL_EXPORT, null)
+  assert.equal(afterSub.LOOM_CLI_CONTEXT, null); assert.equal(afterSub.PROBE_ORIGINAL_EXPORT, null)
   report.checks.subshellContainsMarkerButAlsoLosesOriginalExport = true
   // Existing native exception policy must be observed, not used as an auth gate.
   await state('raise', [ss])
@@ -310,7 +310,7 @@ try {
   const beforeDisabled = (await observations()).filter(r => r.phase === 'tool_request' && r.pid === gateway.pid).length
   await prompt(a2, sa, 'disabled-residual', [recordEnvironment('disabled-residual')])
   assert.equal((await observations()).filter(r => r.phase === 'tool_request' && r.pid === gateway.pid).length, beforeDisabled)
-  assert.equal((await readEnvironment('disabled-residual')).ROVAI_CLI_CONTEXT, ma.ROVAI_CLI_CONTEXT)
+  assert.equal((await readEnvironment('disabled-residual')).LOOM_CLI_CONTEXT, ma.LOOM_CLI_CONTEXT)
   report.checks.disableHotReloadStopsPluginButKeepsSnapshotResidue = true
   for (const client of clients) await client.close()
   assert(alive(gateway)); report.checks.sharedGatewaySurvivesAcpExit = true

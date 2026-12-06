@@ -77,7 +77,7 @@ filePreview.restore(
 ): Promise<FilePreviewOperationResult<OpenFilePreviewResult>>
 ```
 
-IPC channel 为 `rovai:file-preview-restore`。Main 输入解析器拒绝 `child_of_handle` 和 `authorized_root`；Renderer 不得
+IPC channel 为 `loom:file-preview-restore`。Main 输入解析器拒绝 `child_of_handle` 和 `authorized_root`；Renderer 不得
 把 `open` 或 `reopenToken` 当作自动恢复替代品。
 
 | 目标 | 明确用户打开 `open` | 自动 `restore` |

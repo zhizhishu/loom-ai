@@ -17,7 +17,7 @@ target_version: "v1.72"
 | --- | --- | --- |
 | 根 Agent 公开正文 | 经 Execution Evidence 接纳的 `agent.text.delta`，Core 聚合后的 `blockId + textOffset`；同一 Run／代次 | 旧真实样本的流式次数见下表；v3 已在隔离 ACP App fixture 中走通原始帧、Core、读取及 Renderer。只有整段终稿的 Runtime 不具备当前速度。 |
 | Claude Code 明文 `thinking_delta` | `message_start` 必须给出稳定原生 message ID；`thinking` block 的真实流式 delta 按 UTF-16 offset 计数；排除 `parent_tool_use_id` | 安装版 2.1.274、有效模型 gpt-6-sol 的独立 CLI 健康回合真实出现 1 个根明文 delta；parser 脱敏帧自动测试通过。此探针尚未经过 Core 数值读回，不能写成真实 Provider 端到端通过。完整 assistant thinking block 不计。 |
-| ACP `agent_thought_chunk` | 当前 Run／prompt 栅栏、稳定 `messageId`、原生 UTF-16 `textOffset`、无显式子 Agent 身份同时成立 | Rovai 的 ACP 接收序号是本地分配，重放会得到新序号，不能据此去重。隔离打包 App 用合成 Qwen ACP 流验证；该 fixture 不是 Qwen 真实模型能力证明。缺 `messageId`、`textOffset` 或根归属不清的真实方言直接排除。 |
+| ACP `agent_thought_chunk` | 当前 Run／prompt 栅栏、稳定 `messageId`、原生 UTF-16 `textOffset`、无显式子 Agent 身份同时成立 | LOOM 的 ACP 接收序号是本地分配，重放会得到新序号，不能据此去重。隔离打包 App 用合成 Qwen ACP 流验证；该 fixture 不是 Qwen 真实模型能力证明。缺 `messageId`、`textOffset` 或根归属不清的真实方言直接排除。 |
 | Codex `item/reasoning/summaryTextDelta` | 当前只在有同一 item 的真实 UTF-16 `textOffset` 时准入 | 当前 0.157.1 样本只见 `summaryIndex`，它是条目序号而非文本 offset；因此当前实测摘要不计速。不能按到达顺序猜 offset 或把终态摘要补入。 |
 | 完整块、隐藏推理、工具、子 Agent、回放 | 不准入 | 完整块没有实时生成时间；加密推理没有可见文本；工具与子 Agent 不属于根 Agent 当前输出。 |
 

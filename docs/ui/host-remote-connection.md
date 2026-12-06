@@ -82,14 +82,14 @@ Web 的同一菜单显示当前 Host 地址及连接状态，可退出本页登�
 
 ## 远端主机
 
-“设置 → 能力 → 远端主机”紧接“远程连接”，列出这台电脑保存的远端 Rovai Server。列表只保存名称与
+“设置 → 能力 → 远端主机”紧接“远程连接”，列出这台电脑保存的远端 LOOM Server。列表只保存名称与
 Server 根地址（`http(s)://host[:port]`）：地址由 Main 校验并规范化后才写入 userData 的 `remote-hosts.json`，
 带凭据、路径、查询参数、片段或非 http(s) 协议一律拒绝，最多 16 条。页面覆盖读取中、空列表、读取失败
 （可重新读取）、提交中与逐项操作中；添加失败保留已输入的地址与名称，并按错误码就近说明原因
 （格式／协议／凭据／路径／重复／上限／未找到／仅主窗口／未就绪／不支持／未完成）。
 
 “打开”由 Main 按 id 创建独立窗口：无 preload、`nodeIntegration:false`、`contextIsolation:true`、
-`sandbox:true`、`webviewTag:false`，并使用独立 `persist:rovai-remote-host-<id>` partition。因此远端的
+`sandbox:true`、`webviewTag:false`，并使用独立 `persist:loom-remote-host-<id>` partition。因此远端的
 登录 Cookie 与 App 本机会话、其他远端主机互不可见；`window.open` 一律拒绝，离开该 origin 的外链交给
 系统浏览器；`will-navigate` 与 `will-redirect` 只放行该项 origin；权限请求与权限检查全部拒绝；
 `will-attach-webview` 拒绝。同一主机再次打开只聚焦已有窗口，移除后该窗口关闭。
@@ -100,7 +100,7 @@ Server 根地址（`http(s)://host[:port]`）：地址由 Main 校验并规范�
 
 同一页在主机列表之外给出配齐命令 `scripts/provision-remote-runtimes.sh --prefix "$HOME/.npm-global"` 和复制按钮。命令只作为指南：页面不执行安装、不写入账号、不开端口。这里不重新探测，因为列表里的 Server 各有自己的 Core。操作者在该 Server 上执行命令后打开它，到「智能体」点「重新检测」。Web 与独立 Server 没有 `remoteHost`，因此整页包括这条命令都不出现。
 
-Renderer 只能按 id 操作：Main 侧 `ipcMain.handle('rovai:remote-hosts')` 要求发送方是主窗口主框架，
+Renderer 只能按 id 操作：Main 侧 `ipcMain.handle('loom:remote-hosts')` 要求发送方是主窗口主框架，
 renderer 无法让 App 加载任意 URL。渲染端能力白名单是 `business-environment.ts` 的 `remoteHost`；
 Web 与独立 Server 不提供该 API，因此桌面侧栏和移动端设置索引只在 API 存在时列出并显示“远端主机”，
 不会出现空面板。「节点」紧接在它后面，Desktop、Web 和独立 Server 都显示。节点属于当前这份 Core，没有自己的库。隔离夹具断言见 `pnpm test:settings-workspace`。

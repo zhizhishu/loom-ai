@@ -4,9 +4,9 @@ authority: product-showcase
 last_updated: 2026-09-10
 ---
 
-# Rovai AI 产品展示
+# LOOM 产品展示
 
-Rovai AI 将长期队员、共同会话、任务责任与原生 Agent 执行组织在同一个桌面工作台中。以下界面展示多队员如何围绕实际项目协作，以及队员、自动化、Skills、MCP 和运行时的日常管理。
+LOOM 将长期队员、共同会话、任务责任与原生 Agent 执行组织在同一个桌面工作台中。以下界面展示多队员如何围绕实际项目协作，以及队员、自动化、Skills、MCP 和运行时的日常管理。
 
 [下载安装](guides/installation.md) · [操作指南](guides/operations.md) · [系统架构图解](architecture/system-views.md)
 

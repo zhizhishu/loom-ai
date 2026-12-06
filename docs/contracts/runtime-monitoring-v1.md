@@ -483,7 +483,7 @@ tokenizer_price_estimated`。`allocated` 永远保持 allocated，不自动覆�
 
 Antigravity v1 native support snapshot 的 Token/Cache/Context/Cost 全为 false。本地 Tokenizer 若启用：
 
-- 只读取 Rovai 已知的已物化输入 payload 和 Adapter Final Boundary 验证的最终输出；
+- 只读取 LOOM 已知的已物化输入 payload 和 Adapter Final Boundary 验证的最终输出；
 - 保存 tokenizer name/version 与 `source=local_tokenizer`；
 - quality 固定 `tokenizer_estimated`；
 - Cache、Context Window、Provider actual Token 和 runtime/provider cost 仍为 `null`；

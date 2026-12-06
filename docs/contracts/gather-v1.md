@@ -11,7 +11,7 @@ last_updated: 2026-08-16
 
 ## 1. Operation and acceptance
 
-`team.gather -> rovai gather` accepts the closed object `{to:string[],body:string}` from an authenticated active
+`team.gather -> loom gather` accepts the closed object `{to:string[],body:string}` from an authenticated active
 AgentRun. The caller must be the transaction-time Camp Default Lead. `body` is required, non-blank and at most 32 KiB;
 addressing, membership, self/ancestor/depth checks and canonical byte-order dedupe are inherited from
 [Camp Message Send v8](camp-message-send-v8.md). The final recipient count is 1..16. V1 has one shared body and no

@@ -80,7 +80,7 @@ Kiro 的静态和 Ready descriptor 固定为：
 `on` 的真实执行命令为：
 
 ```text
-kiro-cli acp --agent rovai --trust-all-tools
+kiro-cli acp --agent loom --trust-all-tools
 ```
 
 `off` 不传 `--trust-all-tools`。Health Probe、显式 Runtime Check 和 light discovery 永远使用 `off`。

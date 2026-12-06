@@ -11,15 +11,15 @@
   "other18RuntimesRerun": false,
   "app": {
     "channel": "pnpm dev",
-    "threadId": "rvcamp_01m52cmtmsfbgbwe4reaxpc759",
+    "threadId": "loomcamp_01m52cmtmsfbgbwe4reaxpc759",
     "threadName": "MiniMax · 真实模型与文件验收",
     "dailyAppUntouched": true,
     "isolatedUserData": true,
     "isolatedSkillLibrary": true,
     "isolatedMcp": true,
     "retainedForUser": true,
-    "fixtureRoot": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-minimax-live-20261016-42gis255",
-    "currentModel": "m:custom_provider%3Asub2api-rovai:gpt-6:v:thinking"
+    "fixtureRoot": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-minimax-live-20261016-42gis255",
+    "currentModel": "m:custom_provider%3Asub2api-loom:gpt-6:v:thinking"
   },
   "nativeAuthentication": {
     "source": "official native home",
@@ -34,9 +34,9 @@
       "format": "openai-responses",
       "model": "gpt-6",
       "officialProviderConfiguration": true,
-      "isolatedNativeHome": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-minimax-live-20261016-42gis255/sub2api-native",
+      "isolatedNativeHome": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-minimax-live-20261016-42gis255/sub2api-native",
       "providerAddExit": 0,
-      "providerAddSummary": "Provider added and selected: sub2api-rovai",
+      "providerAddSummary": "Provider added and selected: sub2api-loom",
       "generationExit": 0,
       "markerObserved": true,
       "generationResponseBytes": 545
@@ -58,7 +58,7 @@
       "executionEpoch": 1,
       "runtimeModel": {
         "adapterKind": "minimax-code-cli",
-        "modelId": "m:custom_provider%3Asub2api-rovai:gpt-6:v:thinking",
+        "modelId": "m:custom_provider%3Asub2api-loom:gpt-6:v:thinking",
         "reasoningEffort": null
       },
       "failure": null
@@ -88,7 +88,7 @@
       "executionEpoch": 1,
       "runtimeModel": {
         "adapterKind": "minimax-code-cli",
-        "modelId": "m:custom_provider%3Asub2api-rovai:gpt-6:v:thinking",
+        "modelId": "m:custom_provider%3Asub2api-loom:gpt-6:v:thinking",
         "reasoningEffort": null
       },
       "failure": null
@@ -99,7 +99,7 @@
       "executionEpoch": 1,
       "runtimeModel": {
         "adapterKind": "minimax-code-cli",
-        "modelId": "m:custom_provider%3Asub2api-rovai:gpt-6:v:thinking",
+        "modelId": "m:custom_provider%3Asub2api-loom:gpt-6:v:thinking",
         "reasoningEffort": null
       },
       "failure": null
@@ -276,7 +276,7 @@
       "agentRunId": "3ddb2c79-4de0-4a29-85f7-6f14ee86532f",
       "hostInstanceId": "c0337836-ef90-4e83-b397-704d24964761",
       "nativeThreadId": "mvs_5f813aaad46b4c14930d3a76c9b0bbce",
-      "modelId": "m:custom_provider%3Asub2api-rovai:gpt-6:v:thinking",
+      "modelId": "m:custom_provider%3Asub2api-loom:gpt-6:v:thinking",
       "executionEpoch": 1
     },
     {
@@ -297,7 +297,7 @@
       "agentRunId": "28549ad6-f79d-41a5-b66b-77cd68793275",
       "hostInstanceId": "6871ae00-fc63-495e-80b5-76de90ee8352",
       "nativeThreadId": "mvs_5f813aaad46b4c14930d3a76c9b0bbce",
-      "modelId": "m:custom_provider%3Asub2api-rovai:gpt-6:v:thinking",
+      "modelId": "m:custom_provider%3Asub2api-loom:gpt-6:v:thinking",
       "executionEpoch": 1
     }
   ],
@@ -575,7 +575,7 @@
     "bootstrapDigestBefore": "d26a14ef5ebf5d6d2bc9ec6d1320ad963b93250277e5591283955b02cc55e4f8",
     "bootstrapDigestAfter": "d26a14ef5ebf5d6d2bc9ec6d1320ad963b93250277e5591283955b02cc55e4f8",
     "automaticThresholdOverflowRetry": "unverified",
-    "rovaiCompactionUi": "not implemented"
+    "loomCompactionUi": "not implemented"
   },
   "monitoring": {
     "runs": [
@@ -707,7 +707,7 @@
         "agentId": "agent_2",
         "conversationId": "4b1cb16c-39e9-4b86-801b-0ce26b515c78",
         "dialectId": "acp-session-context-gauge-v1",
-        "modelKey": "m:custom_provider%3Asub2api-rovai:gpt-6:v:thinking",
+        "modelKey": "m:custom_provider%3Asub2api-loom:gpt-6:v:thinking",
         "nativeRatio": null,
         "observedAt": "2026-10-16T13:25:49.426344+00:00",
         "runtimeKind": "minimax-code-cli",
@@ -762,7 +762,7 @@
         "thread.search"
       ],
       "historyEvidence": {
-        "threadId": "rvcamp_01m52emhkzesrvw6tenp41m2d5",
+        "threadId": "loomcamp_01m52emhkzesrvw6tenp41m2d5",
         "seedAdapterKind": "minimax-code-cli",
         "publicA2aMessageId": "9b443623-0786-46b7-82c2-840dbd42d44b",
         "publicA2aDeliveryId": "97863a5e-06fa-4b14-b0ce-ff70cde62a77",
@@ -773,7 +773,7 @@
         {
           "adapterKind": "minimax-code-cli",
           "reportedVersion": "0.6.12",
-          "selectedModel": "m:custom_provider%3Asub2api-rovai:gpt-6:v:thinking",
+          "selectedModel": "m:custom_provider%3Asub2api-loom:gpt-6:v:thinking",
           "sourceAgentRunId": "41b34820-3dd3-4913-884e-4dcf5fdf225d",
           "resumedAgentRunId": "2dbf94cb-f2c9-496c-b133-3243cd12d94e",
           "recipientAgentRunId": "960d61d9-51f4-40ad-ae67-5ed77ccbb2d8",
@@ -821,7 +821,7 @@
           "nativeSessionContinued": true
         }
       ],
-      "fixtureRetained": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-GnwvEz"
+      "fixtureRetained": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-GnwvEz"
     },
     "attempts": [
       {
@@ -830,7 +830,7 @@
         "cause": "retired composerDraft API",
         "llm": "official MiniMax when generation was reached",
         "logSha256": "7fa8bbf807ddb09a6921d3d129b81e8a25daee2510e4dc10130438137a94e341",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-8U3KpK"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-8U3KpK"
       },
       {
         "attempt": 2,
@@ -838,7 +838,7 @@
         "cause": "publication event is now camp_message.sent",
         "llm": "official MiniMax when generation was reached",
         "logSha256": "61defb11413a6bd6b2ba4fc45e7b5d6ef69a02f8ce7a091a6145e8079eac444d",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-S3x4xw"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-S3x4xw"
       },
       {
         "attempt": 3,
@@ -846,7 +846,7 @@
         "cause": "retired frozen history list assertion",
         "llm": "official MiniMax when generation was reached",
         "logSha256": "2b7aeb6e998e77aee08b80227d55e4f4458f62f98569b26f8ab7c1f3758135f0",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-SS3Uos"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-SS3Uos"
       },
       {
         "attempt": 4,
@@ -854,7 +854,7 @@
         "cause": "User attention flag/help drift",
         "llm": "official MiniMax when generation was reached",
         "logSha256": "9ba1e10d25865801d6f521c2285032b2ca8f3ccbc6a3d078e67b845d35667dd4",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-ymY7nL"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-ymY7nL"
       },
       {
         "attempt": 5,
@@ -862,7 +862,7 @@
         "cause": "retired Gather help/operation",
         "llm": "official MiniMax when generation was reached",
         "logSha256": "536bc765ed52ad8c77144a66a38335a45568db14fcbf6bdfad3de907be21b2af",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-ewu9am"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-ewu9am"
       },
       {
         "attempt": 6,
@@ -870,7 +870,7 @@
         "cause": "automation admission is now asynchronous",
         "llm": "official MiniMax when generation was reached",
         "logSha256": "0e258e6ed633a4a1c119dd0c365a38f3bcbadfab4f25992f23bd2e504ad53ef5",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-uDHcjW"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-uDHcjW"
       },
       {
         "attempt": 7,
@@ -878,7 +878,7 @@
         "cause": "senderType public message projection",
         "llm": "official MiniMax when generation was reached",
         "logSha256": "37c61ba7d0580ff2edae1958151af5bb45833f8ab083d712eb95cc479ad965dc",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-pVXCfQ"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-pVXCfQ"
       },
       {
         "attempt": 8,
@@ -886,7 +886,7 @@
         "cause": "official account quota exhausted",
         "llm": "official MiniMax when generation was reached",
         "logSha256": "e684e98411ffa16e88fb5592708a3e8ef149f60f96c5903393d47c2ea00d772b",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-oK6s3t"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-oK6s3t"
       },
       {
         "attempt": 9,
@@ -894,7 +894,7 @@
         "cause": "attachment retains actual text/plain media type",
         "llm": "Sub2API gpt-6",
         "logSha256": "6816ed0423510a8fecb8b41bbcc8ff3fd198fa352fa40b70e2fc719d1d2c5140",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-IR8KiC"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-IR8KiC"
       },
       {
         "attempt": 10,
@@ -902,7 +902,7 @@
         "cause": "successor read uses mentions rather than addressing",
         "llm": "Sub2API gpt-6",
         "logSha256": "03b15b601c9d9d4e802a45b2b135c13abd48f73c6b4f2445155e2d259e96b710",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-g96KcH"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-g96KcH"
       },
       {
         "attempt": 11,
@@ -910,7 +910,7 @@
         "cause": "passed",
         "llm": "Sub2API gpt-6",
         "logSha256": "3b6510f1e6e89339b8f33d2dffbb0acad99bcf625ce74fdc07efac569947e095",
-        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-builtin-cli-smoke-GnwvEz"
+        "retainedFixture": "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-builtin-cli-smoke-GnwvEz"
       }
     ]
   },

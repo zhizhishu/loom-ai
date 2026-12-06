@@ -50,7 +50,7 @@ interface DesktopAttachmentTarget {
 }
 ```
 
-The target path MUST NOT enter `RovaiApi`, Renderer state, Camp Message, Context, Evidence, logs intended for UI, or
+The target path MUST NOT enter `LoomApi`, Renderer state, Camp Message, Context, Evidence, logs intended for UI, or
 Agent output. A returned target is a point-in-time authorization; Desktop Main treats disappearance before the native
 Shell call as a safe action failure, not as permission to resolve a replacement path.
 

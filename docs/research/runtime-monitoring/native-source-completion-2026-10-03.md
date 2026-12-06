@@ -24,7 +24,7 @@ Antigravity 的原生 protobuf 描述符来自当前安装二进制。`input_tok
 为互斥输入桶；已识别且非占位的 proto3 Usage 消息中，省略标量的原生默认值为零。
 不能把不存在的 Usage 消息或未知 JSON 字段视作零。只有同 step 的 input/output/read/thinking
 与独立 stream 数值相符才替换原稀疏观测；Input 为三输入桶之和，Output 已含 thinking。
-Context 是原生 `estimated_tokens_used/max_context_tokens`，不是 Rovai 估算或 Run 累计。
+Context 是原生 `estimated_tokens_used/max_context_tokens`，不是 LOOM 估算或 Run 累计。
 本地读取跳过正文、思考、工具参数、提示与响应 header，未把这些内容送入指标 IPC 或保存为 fixture。
 
 先前本地 LanguageServer 探针 401 只说明那次请求缺少认证。本轮在原生子工具已有授权环境下的
@@ -32,7 +32,7 @@ Context 是原生 `estimated_tokens_used/max_context_tokens`，不是 Rovai 估�
 [官方 headless 文档](https://antigravity.google/docs/cli/headless/)仍用于区分 step 与 Session result；
 后者不是当前 Run 用量。
 
-Qoder 当前原生代码的 `SH()` 以 `input_tokens/window` 生成比例。Rovai 分别读取原生 input
+Qoder 当前原生代码的 `SH()` 以 `input_tokens/window` 生成比例。LOOM 分别读取原生 input
 和有效模型配置窗口，再校验与原生比例相符。交互式 `/context` 的会话加载后本地估计可能与最近模型
 调用不同；本轮接的是最近原生调用观测，不声称每次加入本地条目后都实时同步。
 审计时原生 Qoder TUI 自行升级，最终 App 样本版本记录在 fixture，未设置新版本准入门槛。
@@ -95,7 +95,7 @@ Kiro 原来卡头 8%、气泡 7.7% 是两处分别使用整数和一位小数格
 - 新增一个 extended SQLite owner `native_database_supplements_only_the_current_completed_call`，
   拥有原生数据库到 stream observation 替换的独立 seam。原 stream-only owner 无法证明原生数据库
   身份配对、重复 generator、proto3 零/缺失区别及正文不扩散；修复前该输入只有稀疏用量、无 Context。
-  使用临时数据库，无真实 Runtime/凭据。最小命令为 `cargo test -p rovai-core --features extended-tests --lib native_database_supplements_only_the_current_completed_call`。
+  使用临时数据库，无真实 Runtime/凭据。最小命令为 `cargo test -p loom-core --features extended-tests --lib native_database_supplements_only_the_current_completed_call`。
 - TRAE 既有进程 owner 更名为 `trae_execution_uses_one_session_host_and_a_bounded_numeric_catalog`，
   保留单 Session Host、没有 --version 子进程等原断言，增加显式目录 helper 的有界调用及模型/窗口异常矩阵。
 - Qoder/TRAE 扩展既有 native dialect owner；Kiro 扩展既有 native cursor 文件 owner，

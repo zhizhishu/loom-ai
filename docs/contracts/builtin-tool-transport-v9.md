@@ -15,14 +15,14 @@ command set, `memory.write` schema/output and the catalog/Session rollout requir
 ## Fixed commands and versions
 
 ```text
-rovai send
-rovai task create|get|update|list
-rovai camp list|search|read
-rovai history search
-rovai memory search|read|write
+loom send
+loom task create|get|update|list
+loom camp list|search|read
+loom history search
+loom memory search|read|write
 ```
 
-The fixed set contains twelve business commands. `rovai memory propose-hearth` and canonical operation
+The fixed set contains twelve business commands. `loom memory propose-hearth` and canonical operation
 `memory.propose_hearth` do not exist in v9 Agent catalog, root help, exact help, Bootstrap, Skills or schemas.
 
 ```text
@@ -67,22 +67,22 @@ not automatically repeat a stale mutation.
 The v9 exact-help set is:
 
 ```text
-rovai --help
-rovai send --help
-rovai task create --help
-rovai task get --help
-rovai task list --help
-rovai task update --help
-rovai camp list --help
-rovai camp search --help
-rovai camp read --help
-rovai history search --help
-rovai memory search --help
-rovai memory read --help
-rovai memory write --help
+loom --help
+loom send --help
+loom task create --help
+loom task get --help
+loom task list --help
+loom task update --help
+loom camp list --help
+loom camp search --help
+loom camp read --help
+loom history search --help
+loom memory search --help
+loom memory read --help
+loom memory write --help
 ```
 
-There is no `rovai memory --help` teaching alias. Root help names only the three Memory operations. Exact write help
+There is no `loom memory --help` teaching alias. Root help names only the three Memory operations. Exact write help
 states that Hearth produces `review_pending`, not an effective Memory; it points long governance judgment to the
 system-required `memory-stewardship` Skill without embedding that Skill's full decision tree.
 

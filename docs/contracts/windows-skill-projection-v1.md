@@ -83,7 +83,7 @@ staging and backup and the DB observation for `operationId`:
 - crash after DB commit but before `metadata_committed` is idempotently recognized by `operationId`;
 - old-only state restores old final; new-only verified state completes metadata; verified old+new selects according to
   the last proven transition and never deletes either until DB authority is settled;
-- same path and same content with a different NTFS volume/file identity is external replacement, not Rovai ownership;
+- same path and same content with a different NTFS volume/file identity is external replacement, not LOOM ownership;
 - missing, mismatched, project-owned or externally changed evidence is `ambiguous`; the root remains closed and repair
   diagnostics preserve all paths.
 

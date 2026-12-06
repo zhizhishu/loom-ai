@@ -12,7 +12,7 @@ last_updated: 2026-08-26
 
 # Codex MCP 配置冲突与 AgentRun 启动失败
 
-> **爱丽丝的小结：** 这次不是用户把 `context7` 的名字起错了，而是 Rovai 把“我想覆盖配置”
+> **爱丽丝的小结：** 这次不是用户把 `context7` 的名字起错了，而是 LOOM 把“我想覆盖配置”
 > 误当成“Codex 会整表替换”。同名 stdio/HTTP 条目被深度合并，Run 连第一轮都没走到。
 > 事故当时靠 Isolated Home 修住；那是历史方案，今天应以 Native Home 与增量 MCP 为准。
 
@@ -24,9 +24,9 @@ last_updated: 2026-08-26
 
 ## 摘要
 
-2026-08-05，Rovai 启动的一个 Codex AgentRun 在第一次模型轮次前失败。用户的原生
-Codex 配置中有一个名为 `context7` 的 stdio MCP Server，而 Rovai 分配了同一规范名称的
-HTTP MCP Server。Rovai 把自己的 MCP 表作为 Runtime override 传入，并假定整张表会替换
+2026-08-05，LOOM 启动的一个 Codex AgentRun 在第一次模型轮次前失败。用户的原生
+Codex 配置中有一个名为 `context7` 的 stdio MCP Server，而 LOOM 分配了同一规范名称的
+HTTP MCP Server。LOOM 把自己的 MCP 表作为 Runtime override 传入，并假定整张表会替换
 低优先级 MCP 配置；Codex 实际上对同名条目进行了深度合并，生成了一个同时包含 stdio
 `command` 与 HTTP `url` 字段的无效 Server 定义。Codex 因而拒绝有效配置并报错：
 
@@ -35,16 +35,16 @@ failed to load configuration: url is not supported for stdio in mcp_servers.cont
 ```
 
 同一架构还会让无关的用户 MCP 定义留在环境中，即使它们没有导致启动失败。用户配置对于
-原生 Codex 使用完全有效；冲突来自 Rovai 错误的隔离边界，而不是用户选择的 Server 名称或
+原生 Codex 使用完全有效；冲突来自 LOOM 错误的隔离边界，而不是用户选择的 Server 名称或
 transport。
 
 当时的解决方案是：为每个 `(Camp, AgentProfile)` 建立持久 Isolated Codex Home，从隔离副本
-中清除用户顶层 MCP 配置，原子写入 Rovai 拥有的完整 MCP 集合，验证 Codex 的有效配置，
+中清除用户顶层 MCP 配置，原子写入 LOOM 拥有的完整 MCP 集合，验证 Codex 的有效配置，
 并以 AgentRun-scoped 进程替换全局共享的 Codex app-server。用户真实的
 `~/.codex/config.toml` 未被修改。随后用全新打包的 macOS 应用重新验证了原始的跨 transport
 同名冲突场景。
 
-本复盘不归咎个人。基于 Rovai 当时假定的替换语义，相关决定在局部上都有合理性。本文的
+本复盘不归咎个人。基于 LOOM 当时假定的替换语义，相关决定在局部上都有合理性。本文的
 目的，是修正让事故成为可能的系统条件，而不是责怪某位开发者或用户的有效 Codex 配置。
 
 ## 事故元数据
@@ -52,8 +52,8 @@ transport。
 | 字段 | 值 |
 |---|---|
 | 发现方式 | 用户报告本地 Camp 执行失败，并质疑打包应用是否包含最新 Core |
-| 受影响路径 | Rovai 管理的 Codex AgentRun 启动 |
-| 触发条件 | 用户与 Rovai 的 MCP Server 同名，但使用不兼容的 transport |
+| 受影响路径 | LOOM 管理的 Codex AgentRun 启动 |
+| 触发条件 | 用户与 LOOM 的 MCP Server 同名，但使用不兼容的 transport |
 | 用户可见症状 | AgentRun 在产生模型输出前失败 |
 | 数据完整性 | 未发现 Camp 数据损坏，也未修改用户真实的 Codex 配置 |
 | 安全边界 | 环境中的用户 MCP 配置可能进入 Codex 有效配置；本次事故未发现调用或凭据披露 |
@@ -67,7 +67,7 @@ transport。
 AgentRun。其他 Runtime Adapter 不经过这条配置路径。
 
 潜在影响比可见失败更广。旧设计会让用户原生 Codex 配置中名称不同的 MCP Server 继续对
-Rovai AgentRun 可用；即使 Codex 接受配置，这也违反了 Rovai 对外部 MCP 集合的预期所有权。
+LOOM AgentRun 可用；即使 Codex 接受配置，这也违反了 LOOM 对外部 MCP 集合的预期所有权。
 本次事故没有发现非预期 Server 被调用的证据，但仅仅启动成功并不能证明已经隔离。
 
 没有证据表明数据库损坏、Camp 历史丢失、`~/.codex/config.toml` 被修改，或持久化的 Team
@@ -81,9 +81,9 @@ Gateway 凭据被披露。
 - 失败进程实际加载了哪个 `CODEX_HOME`；
 - 哪些配置层共同组成了有效 MCP 条目；
 - 正在运行的 Core 来自当前源码还是旧版打包应用；
-- Rovai 请求的 MCP 表是否与 Codex 有效表精确一致。
+- LOOM 请求的 MCP 表是否与 Codex 有效表精确一致。
 
-调查复现了两个跨 transport 方向：用户 stdio 对 Rovai HTTP，以及用户 HTTP 对 Rovai
+调查复现了两个跨 transport 方向：用户 stdio 对 LOOM HTTP，以及用户 HTTP 对 LOOM
 stdio。这证明缺陷并不只与 Context7 或某一种 transport 有关。进一步检查进程模型后发现，
 即使只修正配置生成，全局 app-server 也无法支持不同成员各自的 Home。
 
@@ -94,9 +94,9 @@ stdio。这证明缺陷并不只与 Context7 或某一种 transport 有关。进
 
 | 时间 | 事件 |
 |---|---|
-| 2026-08-05 之前 | Rovai 使用全局共享的 Codex app-server，继承用户真实的 Codex Home，并以 Runtime override 提供 `mcp_servers`。测试没有依据 Codex 有效配置证明跨 transport 的同名隔离。 |
+| 2026-08-05 之前 | LOOM 使用全局共享的 Codex app-server，继承用户真实的 Codex Home，并以 Runtime override 提供 `mcp_servers`。测试没有依据 Codex 有效配置证明跨 transport 的同名隔离。 |
 | 2026-08-05，时间未记录 | 本地 Codex AgentRun 在第一次模型轮次前因同名 stdio/HTTP MCP 配置错误失败。 |
-| 2026-08-05，时间未记录 | 调查确认 Codex 深度合并了用户与 Rovai 条目，而非替换低优先级条目。可能正在运行旧版打包 Core，也让最初的构建来源不清晰。 |
+| 2026-08-05，时间未记录 | 调查确认 Codex 深度合并了用户与 LOOM 条目，而非替换低优先级条目。可能正在运行旧版打包 Core，也让最初的构建来源不清晰。 |
 | 2026-08-05，时间未记录 | 设计边界被修正：持久状态按 Camp 与 AgentProfile 分键，活跃 app-server 则限定于单个 AgentRun。ADR-0107 与 v0.39 实现合同获接受。 |
 | 2026-08-05，时间未记录 | 实现 Isolated Codex Home manager、精确 MCP 替换、有效配置验证、逐 AgentRun 进程生命周期、清理协议与回归覆盖。 |
 | 2026-08-05 14:20:01 | 最终打包的 arm64 Core 构建完成，Mach-O UUID 为 `83AA9EBD-065F-3D59-B0C2-08A99E63562B`。 |
@@ -105,11 +105,11 @@ stdio。这证明缺陷并不只与 Context7 或某一种 transport 有关。进
 
 ## 技术根因
 
-Rovai 把 Runtime `mcp_servers` override 建模为整表替换，而 Codex 的配置语义会跨来源合并
+LOOM 把 Runtime `mcp_servers` override 建模为整表替换，而 Codex 的配置语义会跨来源合并
 嵌套表。对于同名 Server，两个来源的 transport 专属字段都会保留：
 
 ```text
-用户 ~/.codex/config.toml            Rovai Runtime override
+用户 ~/.codex/config.toml            LOOM Runtime override
 [mcp_servers.context7]               [mcp_servers.context7]
 command = "npx"                      url = "https://..."
                  \                   /
@@ -119,7 +119,7 @@ command = "npx"                      url = "https://..."
                            启动被拒绝
 ```
 
-这个错误的替换假设是直接配置根因。更深层的架构根因是所有权不匹配：Rovai 承诺任务专属的
+这个错误的替换假设是直接配置根因。更深层的架构根因是所有权不匹配：LOOM 承诺任务专属的
 MCP 边界，却在用户拥有的配置根中启动 Codex，并让一个进程跨多个 Camp 和成员复用。
 `CODEX_HOME` 是进程级的，同时包含原生 Session 状态，因此全局进程和用户 Home 无法提供
 所需的隔离与连续性模型。
@@ -128,8 +128,8 @@ MCP 边界，却在用户拥有的配置根中启动 Codex，并让一个进程�
 
 ### 缺少有效配置不变量
 
-Rovai 验证的是自己打算发送的配置，而不是 Codex 实际加载的完整配置。第一次模型轮次前
-没有 `config/read` 断言来证明有效顶层 MCP 集合及每个 transport identity 与冻结的 Rovai
+LOOM 验证的是自己打算发送的配置，而不是 Codex 实际加载的完整配置。第一次模型轮次前
+没有 `config/read` 断言来证明有效顶层 MCP 集合及每个 transport identity 与冻结的 LOOM
 投影精确一致。
 
 ### 冲突覆盖不完整
@@ -139,7 +139,7 @@ Rovai 验证的是自己打算发送的配置，而不是 Codex 实际加载的�
 
 ### 进程与状态生命周期错误耦合
 
-全局 app-server cache 在 Rovai 建立正确的 Home identity 前就优先优化了进程复用。原生 Session
+全局 app-server cache 在 LOOM 建立正确的 Home identity 前就优先优化了进程复用。原生 Session
 连续性因此被隐式绑定到共享进程，而不是持久的 `(Camp, AgentProfile)` 状态根。
 
 ### 打包构建来源不够直观
@@ -155,7 +155,7 @@ Rovai 验证的是自己打算发送的配置，而不是 Codex 实际加载的�
 
 ## 既有防护为何没有阻止事故
 
-- 规范 MCP JSON 与稳定 Assignment identity 定义了 Rovai 想投影什么，却不能证明 Codex 如何
+- 规范 MCP JSON 与稳定 Assignment identity 定义了 LOOM 想投影什么，却不能证明 Codex 如何
   将投影与环境配置组合。
 - 整表 Runtime override 无需修改用户文件，但在 Codex 合并语义下并不是替换原语。
 - 启动失败暴露了无效的混合 transport；名称不同的环境 MCP Server 则可能因不报错而继续
@@ -164,8 +164,8 @@ Rovai 验证的是自己打算发送的配置，而不是 Codex 实际加载的�
 
 ## 不属于根因的事项
 
-- 复用规范 MCP 名称 `context7` 不是错误；Rovai 有责任隔离自己声称拥有的命名空间。
-- Rovai 选择 HTTP、原生 Codex 选择 stdio 不是错误；两项定义在各自环境中都有效。
+- 复用规范 MCP 名称 `context7` 不是错误；LOOM 有责任隔离自己声称拥有的命名空间。
+- LOOM 选择 HTTP、原生 Codex 选择 stdio 不是错误；两项定义在各自环境中都有效。
 - Context7 服务可用性没有导致失败；Codex 在调用任何 Server 前就拒绝了配置。
 - 可能过期的安装包没有制造合并缺陷；在记录打包 Core identity 前，它只让修复验证更不确定。
 
@@ -173,15 +173,15 @@ Rovai 验证的是自己打算发送的配置，而不是 Codex 实际加载的�
 
 当时的修正把持久 identity 与进程生命周期分开：
 
-1. Rovai 创建 `<data>/codex-homes/<camp_id>/<agent_profile_id>/`，并供同一 Camp 中同一成员的
+1. LOOM 创建 `<data>/codex-homes/<camp_id>/<agent_profile_id>/`，并供同一 Camp 中同一成员的
    后续 AgentRun 复用。
-2. 首次创建时，Rovai 复制用户的非 MCP 配置，移除完整顶层 `mcp_servers` 表，把执行项目标为
-   untrusted，写入 Rovai 的完整外部 MCP 集合，并原子发布 owner marker。
+2. 首次创建时，LOOM 复制用户的非 MCP 配置，移除完整顶层 `mcp_servers` 表，把执行项目标为
+   untrusted，写入 LOOM 的完整外部 MCP 集合，并原子发布 owner marker。
 3. 认证和 plugin 状态通过窄共享链接继续可用；用户真实配置从不修改。plugin 提供的 MCP 是
    顶层外部 MCP 保证中的明确例外。
 4. 每个 AgentRun 使用带隔离 `CODEX_HOME` 的新 Codex app-server。Run 终结时关闭进程，后续
    Run 则用同一 Home 恢复原生 thread。
-5. 第一次模型轮次前，Rovai 读取并验证 Codex 有效配置。未知顶层 MCP Server、遗留 transport
+5. 第一次模型轮次前，LOOM 读取并验证 Codex 有效配置。未知顶层 MCP Server、遗留 transport
    字段或活跃 project `.codex` 层都会 fail closed。
 6. 删除 Camp 会进入持久清理队列，并在可能时立即删除其 Home。有效 Camp 保留 Home；未知
    orphan 目录在 72 小时后可清理。
@@ -227,9 +227,9 @@ Rovai 验证的是自己打算发送的配置，而不是 Codex 实际加载的�
 
 ## 复发判据
 
-若任何 Rovai 管理的 Codex AgentRun 出现以下情况，即视为本事故复发：
+若任何 LOOM 管理的 Codex AgentRun 出现以下情况，即视为本事故复发：
 
-- 加载了不在冻结 Rovai 投影中的用户顶层 MCP Server；
+- 加载了不在冻结 LOOM 投影中的用户顶层 MCP Server；
 - 合并了两个同名 MCP 定义的 transport 字段；
 - 在只应保留 `AGENTS.md` 项目指令的工作区启用了 project `.codex` 配置；
 - 跨不同 Isolated Codex Home 复用了同一个活跃 Codex 进程；或
@@ -250,7 +250,7 @@ Runtime 的有效视图验证。持久 Session 状态与活跃进程复用是不
 - v0.39 Codex Isolated Home 实现合同
 - v0.39 实现与验收证据
 - ADR-0103：Canonical MCP JSON 与 Stable Assignment Identity
-- ADR-0104：Rovai-Preferred MCP Projection 与 Non-Blocking External Degradation
+- ADR-0104：LOOM-Preferred MCP Projection 与 Non-Blocking External Degradation
 - [修复 commit `efc50da`](https://github.com/murray17/rovai-ai/commit/efc50daee7a95a078aaa25b8e5fc6cc1e2fa7cc3)
 
 > 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -8,7 +8,7 @@ last_updated: 2026-09-12
 # 钉钉开发者后台扫码协议调查
 
 本文记录当前公开网页实现与隔离请求观察，不将内部网页接口提升为钉钉公开 OpenAPI 的稳定承诺。
-Rovai 的边界由 [DingTalk Channel v13](../contracts/dingtalk-channel-v13.md) 拥有。
+LOOM 的边界由 [DingTalk Channel v13](../contracts/dingtalk-channel-v13.md) 拥有。
 
 ## 来源与调用顺序
 
@@ -30,7 +30,7 @@ SHA-256 为 `4e989a54e5b335d21c263f8235696bf03fd8416780daa63da9d55114097dd344`�
 | 已确认的业务分支 | QRListener 比较字符串 `11021`（等待）、`11041`（已扫码）、`11019`（过期）；`success:true` 进入 afterLogin | 等待响应已匿名实测，已扫码/过期来自官方脚本与模拟验证；不猜数字状态 |
 | 后续交互 | afterLogin 的协议确认、改密、绑定、组织选择、授权等结构化字段 | 由官方脚本核实；需要时交给官方页面，不自动替用户选择企业或同意权限 |
 | 完成认证 | `POST /oauth2/confirm_auth`，同一表单上下文，加 corpId、secondaryValidationResult、原 redirect_uri；响应 result.url 用于跳转 | 官方脚本核实；普通分支不选择企业，secondaryValidationResult 缺失时使用官方函数的空串默认 |
-| 后台交接与身份 | 本次返回的 SSO 回调 → 后台 → `GET /baseInfo` | 回调由实际后台入口声明，身份接口沿用 Rovai 现有实现；手机确认后的网络链路尚未实测 |
+| 后台交接与身份 | 本次返回的 SSO 回调 → 后台 → `GET /baseInfo` | 回调由实际后台入口声明，身份接口沿用 LOOM 现有实现；手机确认后的网络链路尚未实测 |
 
 `/user/qrcode/generate` 在这份官方脚本中用于 `onlineDevice` 设备验证分支，不是本次普通 OAuth 扫码初始化。
 不采用其他应用的 bizScene/sceneId、不令 sceneId=client_id。`/login/login_with_qr` 和应用 registration

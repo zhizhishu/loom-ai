@@ -15,8 +15,8 @@ last_updated: 2026-10-14
 
 ## 引用、资产与兼容
 
-`avatarRef` 继续只接受 `rovai://member-avatar/builtin/{role}/v1` 与
-`rovai://member-avatar/managed/{uuid}`，不能输入任意路径或远程 URL。Profile 不增加半身照字段。
+`avatarRef` 继续只接受 `loom://member-avatar/builtin/{role}/v1` 与
+`loom://member-avatar/managed/{uuid}`，不能输入任意路径或远程 URL。Profile 不增加半身照字段。
 先原子物化不可变受管资产，再由既有版本检查命令提交引用；未提交或替换资产不在本轮自动回收。
 
 | 资产 | 读取与保存 |

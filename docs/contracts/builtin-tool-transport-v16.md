@@ -27,7 +27,7 @@ Every catalog input/output property named `campId`, and every Camp identity nest
 results, must satisfy [Camp Identity v1](camp-identity-v1.md):
 
 ```text
-rvcamp_<26 lowercase canonical Crockford Base32 characters carrying RFC UUIDv7>
+loomcamp_<26 lowercase canonical Crockford Base32 characters carrying RFC UUIDv7>
 ```
 
 This includes `camp.list/search/read`, `history.search`, Task results and any canonical result that identifies its Camp.
@@ -42,7 +42,7 @@ incompatible before invocation. IPC and command count do not change.
 ## Native Session separation
 
 Transport authentication continues to bind Runtime process, Native Binding, AgentRun, Camp and Agent identities. The
-Camp value authenticates only the recorded Rovai scope; it is never sent to a provider Session/thread resume API.
+Camp value authenticates only the recorded LOOM scope; it is never sent to a provider Session/thread resume API.
 `nativeSessionId`, `nativeThreadId`, Native Turn and binding fields retain their existing provider/domain formats.
 
 ## Clean break and replay

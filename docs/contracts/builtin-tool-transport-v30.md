@@ -15,7 +15,7 @@ Contract and CLI command versions are 30; Runtime capability is `builtin_cli.tra
 
 `mission.status` retains the same input and result shapes, but its catalog now describes `sourceMessageId` as an
 optional reference for every status under [Mission v6](mission-v6.md). Exact CLI help includes
-`rovai mission status --status needs_you` without a source message. The current error catalog removes
+`loom mission status --status needs_you` without a source message. The current error catalog removes
 `mission.source_message_required`, retains `mission.invalid_source_message` with `fix_input`, and the Router
 derives the actual invocation recovery from that operation catalog so emitted errors cannot drift to `stop`.
 

@@ -6,13 +6,13 @@ last_updated: 2026-10-03
 
 # 运行中 Context 缺失复核
 
-基线 `79d471de`，修复分支 `rovai/runtime-live-context`。本轮只修 Claude 占用发出时机，
+基线 `79d471de`，修复分支 `loom/runtime-live-context`。本轮只修 Claude 占用发出时机，
 同时审计其余 Runtime 的窗口条件、采样时机和共享持久化栅栏；不重新承诺全字段支持。
 当前合同见 [Execution Metrics v6](../../contracts/runtime-execution-metrics-v6.md)。
 
 ## Claude 现场与根因
 
-用户报告 Thread `rvcamp_01m40ydj03ee1ahky5fj6f8g8f` 的 Claude 上下文缺失。
+用户报告 Thread `loomcamp_01m40ydj03ee1ahky5fj6f8g8f` 的 Claude 上下文缺失。
 只读检查时 Run `8f1c1467-9fad-4827-85ee-c9b13dd1027f` 仍在 running，原生调用用量持续落盘，
 当前 Session 没有 Context 行。Claude Code 2.1.280，配置模型别名 opus，实际原生模型 gpt-6.1-sol，
 使用本机 sub2api 配置。原生根调用在 2026-10-03T13:38:21Z 记录输入 115268、缓存读 0、
@@ -81,7 +81,7 @@ Renderer 气泡；Run 终态的数据不能代替运行中证据。本轮成功�
 - App 0.4.3 / macOS arm64，打包 Core SHA-256 `fbb5426ea181c25df5cf5ca7b72aa19906929ebfbd38e8174e4039a0ef12722e`。
 - Claude Code 2.1.280，沿用本机 sub2api 配置，选择 opus，原生日志 model 为 gpt-6.1-sol。
   当前 Context 投影的 modelKey 仍是配置/Run 的 opus；原生数量与窗口配对使用 message 中的实际 model ID，二者不混称。
-- 新 Thread `rvcamp_01m4137knffs8bp8htqk1dr72k`，Run `c60030c7-4d21-4a85-aa86-6a3cc055e495`；
+- 新 Thread `loomcamp_01m4137knffs8bp8htqk1dr72k`，Run `c60030c7-4d21-4a85-aa86-6a3cc055e495`；
   运行时间 14:38:32–14:40:47 UTC，终态 succeeded。使用独立 userData、Skill Library、MCP 文件和工作区。
 - 运行中共读到 6 个不同最新占用：11148、11437、11556、11676、11904、12608。
   首个持久化观测在采样第 6 秒出现；第 8 秒气泡核对 `11.1k / —`、比例 `—`，Run 仍在 running。
@@ -92,7 +92,7 @@ Renderer 气泡；Run 终态的数据不能代替运行中证据。本轮成功�
   运行中/终态投影与 Renderer 对照。新 fixture 未捕获 raw stdout 的 result 帧，窗口证据来自实际 result 路径的读回与界面；
   原始 result 方言仍由已有 round5 fixture 回归。本轮没有将重建的 stream envelope 冒充原始 wire。
 
-本机完整截图和范围查询报告保留在 `RovaiMetricsAcceptance/live-context-20261003T142538Z/captures-5/`；
+本机完整截图和范围查询报告保留在 `LoomMetricsAcceptance/live-context-20261003T142538Z/captures-5/`；
 独立数据库在同根 `fixture-5/user-data/`。验收脚本已退出它启动的 App/Core；日常实例未被更改。
 
 前置验收还修正了脚本滞后的 Manifest/Run Facts 版本（32/9）、Thread Sidebar target、

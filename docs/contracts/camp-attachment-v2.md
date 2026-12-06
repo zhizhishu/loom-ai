@@ -21,13 +21,13 @@ Authority remains:
 <data_dir>/camp-attachments/<camp-id>/<attachment-id>/<authority-safe-leaf>
 ```
 
-Camp/Attachment parents remain non-enumerable, payloads immutable/read-only, and `.rovai-attachment.json` Core-private.
+Camp/Attachment parents remain non-enumerable, payloads immutable/read-only, and `.loom-attachment.json` Core-private.
 `prepared_attachment` is Draft-private. A successful all-or-none Camp Message transaction consumes its exact ordered set
 into `message_attachment`; that commit makes each item a Published Attachment shared with the whole Camp. Message
 addressing, the current Prompt, Run or Session does not narrow this scope.
 
 No `prepared_attachment.storage_path`, `message_attachment.storage_path`, historical ContextManifest, Managed Blob,
-summary or `contentDigest` is rewritten. Authority never moves into `.rovai`.
+summary or `contentDigest` is rewritten. Authority never moves into `.loom`.
 
 ## 2. Runtime View publication
 
@@ -69,7 +69,7 @@ either Authority or Runtime filesystem paths.
 - Unicode/dotfile/empty-directory fidelity and canonical digest bytes are unchanged.
 - symlink/reparse, socket, FIFO, device, unsafe Windows name, mount/volume escape and copy-time drift remain whole-item
   failures.
-- Prepared removal/expiry and Camp Authority cleanup remain Rovai-owned, never touching original user files.
+- Prepared removal/expiry and Camp Authority cleanup remain LOOM-owned, never touching original user files.
 
 ## References
 

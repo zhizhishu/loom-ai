@@ -11,7 +11,7 @@ last_updated: 2026-08-13
 
 ## 1. 范围
 
-本合同冻结 Rovai-ai 当前用户通知的持久模型、Core Read Side、写入边界、增量刷新、浮层资格和
+本合同冻结 LOOM 当前用户通知的持久模型、Core Read Side、写入边界、增量刷新、浮层资格和
 Renderer 动作接口。普通 Agent 公屏消息只属于 Camp 时间线，不产生通知事实、全局未读或浮层。
 
 通知语义的关闭集合是：
@@ -185,8 +185,8 @@ Preference 默认值全部为 true：总开关、待审批、提到你、本轮�
 
 ## 8. 保留与 clean break
 
-v0.71 不保留尚未上线的旧通知数据或设置。Migration 79 把 Rovai Data Contract 提升为
-`v0.71 / projection schema 34`，只删除 Rovai-owned 旧通知表、trigger、preference
+v0.71 不保留尚未上线的旧通知数据或设置。Migration 79 把 LOOM Data Contract 提升为
+`v0.71 / projection schema 34`，只删除 LOOM-owned 旧通知表、trigger、preference
 和游标，创建新表并写入空 Journal baseline；不回填、不双读、不双写，也不影响 Camp、Message、Turn、
 Approval、Project 或 Runtime-owned 数据。
 

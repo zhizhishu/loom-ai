@@ -26,30 +26,30 @@ Provider overflow，无原生 compaction，没有更高的成功 usage。
 
 | 项目 | 固定值 |
 | --- | --- |
-| Rovai checkout | `9faf819d5e130295c37de70374568a740504d2f0`；该 checkout 的 Runtime 实现最后修改于 `be9bdd3c` |
+| LOOM checkout | `9faf819d5e130295c37de70374568a740504d2f0`；该 checkout 的 Runtime 实现最后修改于 `be9bdd3c` |
 | Cline | 官方 CLI **3.0.65**；[上游固定提交](https://github.com/cline/cline/tree/9131e36429314ea614491bf749678adbacb3d3cb) `9131e36429314ea614491bf749678adbacb3d3cb` |
 | Provider / Model | 沿用已有 sub2api BYOK，Cline 原生 `openai-compatible` / `gpt-6-sol` |
 | 原生模型目录窗口 | **272,000**，测试前后未修改；它不是本次实验证明的 Provider 硬上限 |
-| 入口 | 现有隔离开发包的正常 `thread.messages.send` → Rovai Run → 官方 `cline --acp`；队员甲 `agent_1` |
+| 入口 | 现有隔离开发包的正常 `thread.messages.send` → LOOM Run → 官方 `cline --acp`；队员甲 `agent_1` |
 | Native Session | `1791217949748_FrXN__cli` |
 | Conversation | `74e30826-f072-4773-b2f1-054ad5e70955` |
 | Binding / generation | `301e9573-3a00-4ee3-b84e-7150067f5128` / **13**，全程不变 |
 | Host | 高水位阶段 `a1af7dec-9f76-4b87-a89c-ad8e5288e80a`；冷恢复新 Host `ba84a8d3-d4a9-470a-9468-dd22743c0c73` |
 
 保持现有 Session、Fleet、权限、MCP、System Rule 与 observer。没有发送 `/compact`，没有
-修改上游源码或可执行文件，没有安装测试触发 hook，没有增加 Rovai compaction/retry，没有
+修改上游源码或可执行文件，没有安装测试触发 hook，没有增加 LOOM compaction/retry，没有
 删除历史、替换 Session 或调小窗口。没有调用失败 Run 的手动重试。日常 App / userData 未参与。
 
-`rovai-host` SHA-256 为 `c032615948b76f462165f416846dab2a14fc4242f783fcf03599ed968eb307e4`；
+`loom-host` SHA-256 为 `c032615948b76f462165f416846dab2a14fc4242f783fcf03599ed968eb307e4`；
 Cline 可执行文件 SHA-256 为 `c23a6dc7796a4bb04f6ab0804576a353bc3360b2bac1b2fb16236dd0efae360e`。
 可执行文件、wrapper、providers/models/MCP 配置和生产 Rule/observer 的前后摘要均一致，完整值见证据 JSON。
 
 ## 方法及观测边界
 
 1. 沿用已验收的 Native Session，先植入早期标记 `ROSE66_729f813acb41`。真实模型通过
-   `rovai send --public-only` 回复 **“队员甲：ROSE66_729f813acb41”**，公开消息及 Run 归属已核对。
+   `loom send --public-only` 回复 **“队员甲：ROSE66_729f813acb41”**，公开消息及 Run 归属已核对。
 2. 串行发送 42 批真实用户输入，每批约 32 KB 的不同合成数据，同 Session 持续积累。数据由
-   `base64(sha512("rovai-cline-natural-context66:{round}:{index}"))`、每批 360 项拼接产生，
+   `base64(sha512("loom-cline-natural-context66:{round}:{index}"))`、每批 360 项拼接产生，
    无需文件读取或工具回填。要求模型保留数据、只发送该批 ACK，随后给出普通最终回复；没有请求总结或压缩。
 3. 只读采集生产 observer 的原始数值事件、Core Run/Binding/Context 行，以及 Cline 自有
    session 文件的消息数量、成功 assistant metrics、文件名和摘要。公开证据不含完整 history、

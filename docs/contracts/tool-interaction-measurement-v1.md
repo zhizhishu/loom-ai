@@ -14,7 +14,7 @@ last_updated: 2026-08-13
 
 ## Measurement Spec 与 Opportunity
 
-`rovai.qualification.tool-measurement-spec@1.0.0` 在 dispatch 前绑定 Case ID/Seal、partition
+`loom.qualification.tool-measurement-spec@1.0.0` 在 dispatch 前绑定 Case ID/Seal、partition
 `development | holdout`、private Fixture/Oracle digests、projection policy 和非空 opportunities。每个 opportunity
 的闭合字段为：
 
@@ -65,7 +65,7 @@ Evidence 分页完整、且每个 observed Core Built-in interaction 都存在 s
 
 ## Tool Interaction Measurement artifact
 
-`buildToolInteractionMeasurement` 生成 `rovai.qualification.tool-interaction-measurement@1.0.0`。Payload 包含 source
+`buildToolInteractionMeasurement` 生成 `loom.qualification.tool-interaction-measurement@1.0.0`。Payload 包含 source
 references、opportunities、canonical interactions、逐 opportunity deterministic assessment 与 coverage；禁止
 `score`、`aggregateScore`、`winner`、隐式正向 call count 或 post-hoc opportunity。
 

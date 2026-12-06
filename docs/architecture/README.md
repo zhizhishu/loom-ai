@@ -20,7 +20,7 @@ last_updated: 2026-11-05
 | [Missions](missions.md) | 内部 ID 贯通 Agent、UI 展示编号、全局只读/当前写入、独立状态、Core-owned 启动/执行投影、Team 创建预设、描述个人提及与原子入队、结构化附件、持久工作区与累计 Git Diff |
 | [统一 Rust Host](unified-rust-host.md) | Desktop 与三平台 Server 共用的应用运行层、Web、身份、source refs 和平台验证边界 |
 | [Team 管理](team-management.md) | Thread/Mission 创建预设、共享默认值、不可变启动文本与独立成员生命周期 |
-| [Rovai AI 多 Agent 协作架构](system-views.md) | 系统全景、Peer 与轻量 Lead、身份与 Runtime、Conversation/AgentRun、A2A、协作组织与任务责任、Rovai CLI Toolkit、动态上下文、记忆治理与成长、技术栈与单次 AgentRun 生命周期的可视化介绍 |
+| [LOOM 多 Agent 协作架构](system-views.md) | 系统全景、Peer 与轻量 Lead、身份与 Runtime、Conversation/AgentRun、A2A、协作组织与任务责任、LOOM CLI Toolkit、动态上下文、记忆治理与成长、技术栈与单次 AgentRun 生命周期的可视化介绍 |
 | [Runtime 图片](runtime-images.md) | 结构化观察与保留、Adapter 确认的原生生图公屏来源、混合文件生命周期、Thread-scoped 按需读取、消息内来源合并及作者感知 Gallery variant；与显式渠道文件交付分离 |
 | [双轨执行评测](execution-evaluation.md) | 真实任务 Gate／每周回归、每日只读 Trace、规则曲线与分析 Agent 的权限边界 |
 | [Benchmark Protocol](benchmark-protocol.md) | Core 外的 Adapter/Profile/Execution/Evaluation/Reporting、Process/Outcome/Tool-Use Judge、Tool Interaction、typed Resource 与 paired counterfactual 模块 |
@@ -32,7 +32,7 @@ last_updated: 2026-11-05
 | [Built-in Tool Runtime](builtin-tool-runtime.md) | 无 Gather 的当前 operation catalog、Mission 全局 read seam、完整结果运输、Core Router、Runtime Fleet、Dynamic Context、ContextManifest/ACK 与外部 MCP 的关系 |
 | [Single Chat](single-chat.md) | 复用 Conversation/CampTurn/AgentRun 的私有会话模式、专用 Context、封闭 Built-in policy、公共 Source Refs、Conversation-local FIFO、exact-ID 结束、串行面板刷新与迟到隔离 |
 | [Scheduled Automation](scheduled-automation.md) | Desktop/Core 本机计划、started/skipped(overlap) admission、普通 Delivery claim、occurrence 收口与独立渠道通知 |
-| [Thread Identity](camp-identity.md) | 唯一 `rvcamp_` CampId 的生成、持久化、Context/Tool/path 流转、clean break 与 Native Session identity seam |
+| [Thread Identity](camp-identity.md) | 唯一 `loomcamp_` CampId 的生成、持久化、Context/Tool/path 流转、clean break 与 Native Session identity seam |
 | [动态 Thread 队员关系](dynamic-camp-membership.md) | 添加/移除、membership generation/lifetime、原子 cutover、持久 reconciliation、外部来源绑定与 Renderer 权威预览边界 |
 | [飞书渠道](feishu-channel.md) | Developer Session/队员 Provisioner、Owner-only 入站、Quick Chat/PendingCampBinding、ExternalPrincipal、多 Bot 聚合、统一 Thread admission、群 roster、响应式状态执行卡、LAN 只读执行台、永久输出/附件及 Main secret/Core Outbox 边界 |
 | [Lark 渠道](lark-channel.md) | 与飞书并列的独立 provider：参数化飞书 Host 与 Core 领域逻辑、结构等价的 `lark_*` 表族、按请求名推导 Host actor、可信域与 SDK 域分离、渠道文件交付提示及真实租户验收 gate |
@@ -56,7 +56,7 @@ last_updated: 2026-11-05
 | [Skills 来源、配置与模型投递](skills.md) | 当前平台/工具箱与 Harness 原生来源、队员配置、消息来源身份、Run 冻结、旧投影安全清理和历史恢复 |
 | [Skill Projection Reconciliation（历史）](skill-projection-reconciliation.md) | 旧 Library desired state、项目投递、SkillExposureSnapshot 与旧 Run 审计/清理 |
 | [Structured Run Input Skill Links（历史）](structured-current-input-skill-links.md) | 旧 Library/Exposure 的 Picker SkillMention、claim-time snapshot 与消息链接 |
-| [User Automation](user-automation.md) | 一个 `rovai` binary 下隔离的 Agent/User transport、Main-owned 本机 IPC、封闭 dispatch、Thread navigation、CLI-owned Diagnostic Trial、双 cursor 与安全导出边界 |
+| [User Automation](user-automation.md) | 一个 `loom` binary 下隔离的 Agent/User transport、Main-owned 本机 IPC、封闭 dispatch、Thread navigation、CLI-owned Diagnostic Trial、双 cursor 与安全导出边界 |
 | [Windows Desktop Platform](windows-desktop-platform.md) | Windows x64 host envelope、平台 seam、原子 Job 启动、Transport v14、私有 local storage、hidden title strip + top-level menu projection + native controls、NSIS 与真实 Windows 验收组合 |
 | [Runtime File Change Observation](runtime-file-change-observation.md) | Runtime 文件操作、Command Diff、每 AgentRun/epoch 的版本化文件变化归约、exact managed-output exclusion、Managed Blob、迟到事实重算、恢复与授权读取边界；不扫描工作区或依赖 Git |
 | [消息选文引用](message-quotes.md) | 正文选择、owner 隔离与 Context 投影 |

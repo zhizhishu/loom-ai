@@ -31,7 +31,7 @@ the root access mode.
 
 ## AgentRun source roots
 
-The Agent adapter accepts only the canonical execution workspace or the exact `ROVAI_RUN_TMP` returned by current lease
+The Agent adapter accepts only the canonical execution workspace or the exact `LOOM_RUN_TMP` returned by current lease
 authentication. That Run tmp is a process-stable path whose contents are reset before each lease becomes active; path
 admission is therefore bound to process ID/token, lease ID/generation/token, AgentRun ID, execution epoch and exact root.
 Application Support parents, another process/lease Run tmp, Authority, Runtime View and arbitrary absolute paths fail

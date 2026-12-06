@@ -12,7 +12,7 @@ last_updated: 2026-09-20
 v7 inherits [v6](current-user-attention-v6.md)'s exact visible-source acknowledgement, public / Single Chat
 separation and AgentRun navigation. It replaces only the transient heads-up suppression boundary.
 
-While the Rovai window is visible and focused and the active product surface is a Camp workspace, every heads-up signal
+While the LOOM window is visible and focused and the active product surface is a Camp workspace, every heads-up signal
 whose Episode belongs to that Camp is quiet. This applies equally to ordinary Camps, full Mission conversations and
 Mission conversation drawers, and to approval, failure, incomplete, Mention and completion semantics. A signal omitted
 under this rule is not retained for replay after the user leaves the Camp. Another Camp, another primary page, a blocked

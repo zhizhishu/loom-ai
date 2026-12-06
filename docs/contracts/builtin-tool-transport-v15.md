@@ -30,7 +30,7 @@ Core and CLI drain/update together; no downgrade or dual-stack mode is introduce
 
 ## Send command delta
 
-`rovai send` maps to the closed [Camp Message Send v10](camp-message-send-v10.md) input. The direct argument contract is:
+`loom send` maps to the closed [Camp Message Send v10](camp-message-send-v10.md) input. The direct argument contract is:
 
 ```text
 --body <TEXT>                 required exactly once
@@ -116,9 +116,9 @@ It creates no Agent Delivery, does not represent approval, and may be combined w
 Canonical examples are exactly:
 
 ```text
-rovai send --public-only --body 'Final conclusion: the failure is a client-version regression.'
-rovai send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'
-rovai send --public-only --to-principal --body 'Please choose whether to roll back the client or continue the token investigation.'
+loom send --public-only --body 'Final conclusion: the failure is a client-version regression.'
+loom send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'
+loom send --public-only --to-principal --body 'Please choose whether to roll back the client or continue the token investigation.'
 ```
 
 ## Compatibility and qualification

@@ -31,7 +31,7 @@ same Host、ACP resume、HistoryRestore、New。任何未来 Provider Resume 必
 
 ## 2. TRAE HistoryRestore state machine
 
-HistoryRestore 使用已有 Rovai Native Session ID，顺序固定为：
+HistoryRestore 使用已有 LOOM Native Session ID，顺序固定为：
 
 ```text
 Host initialize

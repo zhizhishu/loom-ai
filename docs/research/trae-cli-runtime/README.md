@@ -1,17 +1,17 @@
 ---
-title: "Rovai AI × TRAE CLI（CN）运行时接入 Research Brief"
+title: "LOOM × TRAE CLI（CN）运行时接入 Research Brief"
 status: "pre-implementation"
 reviewed_at: "2026-08-14"
-target_repo: "murray17/rovai-ai"
+target_repo: "zhizhishu/loom-ai"
 target_adapter: "trae-cn-cli"
 intended_reader: "Codex / implementation agent"
 ---
 
-# Rovai AI × TRAE CLI（CN）运行时接入 Research Brief
+# LOOM × TRAE CLI（CN）运行时接入 Research Brief
 
 > 这是一份给实现 Agent 的开工上下文，不是 TRAE CLI 的完整产品说明。
 >
-> 目标是让 Codex 在开始修改代码前，先知道：哪些事实已经确认、哪些行为必须通过实机 Probe 验证、Rovai 哪些模块是权威边界，以及什么情况下应停止集成而不是“先兼容再说”。
+> 目标是让 Codex 在开始修改代码前，先知道：哪些事实已经确认、哪些行为必须通过实机 Probe 验证、LOOM 哪些模块是权威边界，以及什么情况下应停止集成而不是“先兼容再说”。
 
 ## 0. 使用方式
 
@@ -23,7 +23,7 @@ Codex 开工前应依次完成：
 4. Probe 通过后再接 AgentRun、审批、MCP、会话复用和 UI。
 5. 遇到本文件列出的 Blocker 时停止，不得用文本解析、默认 `--yolo`、静默降级或伪造 Capability 绕过。
 
-本次 Research **没有在真实 TRAE 企业账号和 TRAE CLI 二进制上完成端到端实测**。除“产品存在”“外部 ACP Client 使用的启动命令”“Rovai 当前代码结构”之外，TRAE 的权限、MCP、Session、模型与取消行为均应视为待验证。
+本次 Research **没有在真实 TRAE 企业账号和 TRAE CLI 二进制上完成端到端实测**。除“产品存在”“外部 ACP Client 使用的启动命令”“LOOM 当前代码结构”之外，TRAE 的权限、MCP、Session、模型与取消行为均应视为待验证。
 
 ---
 
@@ -31,7 +31,7 @@ Codex 开工前应依次完成：
 
 ## 1.1 接入形态
 
-将 TRAE CLI CN 作为 Rovai 的一个原生 ACP Runtime Adapter：
+将 TRAE CLI CN 作为 LOOM 的一个原生 ACP Runtime Adapter：
 
 ```rust
 AdapterKind::TraeCnCli
@@ -59,7 +59,7 @@ Protocol:   ACP v1
 Command:    traecli acp serve
 ```
 
-Rovai 已有通用 ACP Host，不应为 TRAE 新建专用 Transport。
+LOOM 已有通用 ACP Host，不应为 TRAE 新建专用 Transport。
 
 ## 1.3 第一版保守策略
 
@@ -74,7 +74,7 @@ Rovai 已有通用 ACP Host，不应为 TRAE 新建专用 Transport。
 | Skill discovery | 未确认目录和格式前返回空/未验证，不写入猜测的目录 |
 | Session recovery | 未证明 `load/resume` 前按“不支持原生恢复”处理 |
 | Compaction hook | 第一版不注入 TRAE 私有 Hook |
-| Client terminal | Rovai 当前声明 `terminal: false`；TRAE 不得依赖 Client Terminal |
+| Client terminal | LOOM 当前声明 `terminal: false`；TRAE 不得依赖 Client Terminal |
 
 ---
 
@@ -86,11 +86,11 @@ Rovai 已有通用 ACP Host，不应为 TRAE 新建专用 Transport。
 |---|---|---|
 | TRAE CN 企业产品提供 CLI 形态，并用于批处理、自动化和 CI/CD | 官方产品页 | 当前目标应限定为 CN 企业版 CLI |
 | 外部 ACP Client `acpx` 将 TRAE 注册为原生 ACP Agent | 第三方公开实现 | TRAE 至少被公开生态当作 ACP Server 使用 |
-| `acpx` 使用 `traecli acp serve` 启动 TRAE | 第三方公开实现 | 可作为 Rovai 命令构造的初始候选 |
-| Rovai 当前 Adapter 是编译期注册，不是动态插件 ABI | Rovai main | 必须同步修改 Rust、TS 合同、Catalog、Probe、测试和迁移 |
-| Rovai 已有通用 ACP v1 Host | Rovai main | TRAE 应复用 `health.rs` + `acp.rs` 的 ACP 路径 |
-| Rovai ACP 初始化声明 Client FS 可配置、Client Terminal 为 false | Rovai main | 若 TRAE 强依赖 ACP Client Terminal，当前不能直接接入 |
-| Rovai 当前 ACP Runtime 参考包括 Qoder、Qwen Code、CodeBuddy、Kiro 等 | Rovai main | 优先复制原生 ACP Adapter 的模式，而不是 Codex/Claude 专用路径 |
+| `acpx` 使用 `traecli acp serve` 启动 TRAE | 第三方公开实现 | 可作为 LOOM 命令构造的初始候选 |
+| LOOM 当前 Adapter 是编译期注册，不是动态插件 ABI | LOOM main | 必须同步修改 Rust、TS 合同、Catalog、Probe、测试和迁移 |
+| LOOM 已有通用 ACP v1 Host | LOOM main | TRAE 应复用 `health.rs` + `acp.rs` 的 ACP 路径 |
+| LOOM ACP 初始化声明 Client FS 可配置、Client Terminal 为 false | LOOM main | 若 TRAE 强依赖 ACP Client Terminal，当前不能直接接入 |
+| LOOM 当前 ACP Runtime 参考包括 Qoder、Qwen Code、CodeBuddy、Kiro 等 | LOOM main | 优先复制原生 ACP Adapter 的模式，而不是 Codex/Claude 专用路径 |
 
 ## 2.2 有线索、但不能当作合同
 
@@ -99,7 +99,7 @@ Rovai 已有通用 ACP Host，不应为 TRAE 新建专用 Transport。
 | 社区样本显示 `trae-cli version 0.120.42` | 版本输出解析样本 | 不是版本稳定性保证 |
 | 社区样本显示企业邮箱登录、tenant security、MCP whitelist | 提醒鉴权与企业策略可能影响 Ready 判定 | 社区帖子不能替代官方协议和实机 Probe |
 | TRAE 交互 CLI 中存在 `/model` 等能力 | 提醒模型选择可能存在 | 不代表 ACP 暴露 `models` 或 `session/set_config_option` |
-| 某些第三方 Host 可能添加 `--yolo` | 解释无 TTY 环境的常见绕过 | 不适合作为 Rovai 的默认安全策略 |
+| 某些第三方 Host 可能添加 `--yolo` | 解释无 TTY 环境的常见绕过 | 不适合作为 LOOM 的默认安全策略 |
 
 ## 2.3 未确认，必须 Probe
 
@@ -117,8 +117,8 @@ Rovai 已有通用 ACP Host，不应为 TRAE 新建专用 Transport。
 - Client 传入 MCP 后，是 additive、覆盖还是被企业白名单拒绝。
 - 多 Session 共用一个 Host 时，cwd、MCP、权限、模型和上下文是否串线。
 - 进程退出后的原生 Session ID 是否仍有效。
-- TRAE 是否要求 Client Terminal；若要求，当前 Rovai 是 Blocker。
-- TRAE 的 Skill、自定义 Agent、Commands 目录和格式是否稳定、是否适合由 Rovai 投影。
+- TRAE 是否要求 Client Terminal；若要求，当前 LOOM 是 Blocker。
+- TRAE 的 Skill、自定义 Agent、Commands 目录和格式是否稳定、是否适合由 LOOM 投影。
 
 ---
 
@@ -165,7 +165,7 @@ Rovai 已有通用 ACP Host，不应为 TRAE 新建专用 Transport。
 - Session List / Close / Resume  
   从 `llms.txt` 中进入对应 v1 页面。
 
-ACP v2 已有 Draft 文档，但 Rovai 当前 Host 明确使用 v1；本任务不要顺手迁移协议版本。
+ACP v2 已有 Draft 文档，但 LOOM 当前 Host 明确使用 v1；本任务不要顺手迁移协议版本。
 
 ## 3.3 外部实现参考
 
@@ -176,7 +176,7 @@ ACP v2 已有 Draft 文档，但 Rovai 当前 Host 明确使用 v1；本任务�
 - `openclaw/acpx` README：  
   <https://github.com/openclaw/acpx>
 
-外部实现只能证明启动入口和生态使用方式，不能证明 Rovai 所需的审批、MCP、取消、恢复和证据合同全部成立。
+外部实现只能证明启动入口和生态使用方式，不能证明 LOOM 所需的审批、MCP、取消、恢复和证据合同全部成立。
 
 ---
 
@@ -226,7 +226,7 @@ traecli acp serve --help
 
 ## 4.2 ACP 最小探测
 
-按 Rovai 当前请求形态发送：
+按 LOOM 当前请求形态发送：
 
 ```json
 {
@@ -243,8 +243,8 @@ traecli acp serve --help
       "terminal": false
     },
     "clientInfo": {
-      "name": "rovai_probe",
-      "title": "Rovai AI Runtime Probe",
+      "name": "loom_probe",
+      "title": "LOOM Runtime Probe",
       "version": "probe"
     }
   }
@@ -270,7 +270,7 @@ session/cancel
 创建一个一次性测试 MCP Server，只暴露一个无副作用工具，例如：
 
 ```text
-rovai_probe.echo({ value }) -> { echoed: value, nonce }
+loom_probe.echo({ value }) -> { echoed: value, nonce }
 ```
 
 要求：
@@ -315,8 +315,8 @@ rovai_probe.echo({ value }) -> { echoed: value, nonce }
 | Prompt 终态 | 每次 Prompt 有可证明的完成、取消或失败边界 |
 | Cancel | `session/cancel` 能停止模型和正在执行的工具 |
 | Tool Call 关联 | Tool Call 有稳定 ID，输入、状态和结果可关联 |
-| 结构化审批 | 风险动作能回到 Rovai Approval；拒绝后不执行 |
-| Workspace 隔离 | 不越过 Rovai 指定的 cwd / roots |
+| 结构化审批 | 风险动作能回到 LOOM Approval；拒绝后不执行 |
+| Workspace 隔离 | 不越过 LOOM 指定的 cwd / roots |
 | 进程退出语义 | 异常退出不得被标成正常完成 |
 
 以下任一情况都是 Blocker：
@@ -324,7 +324,7 @@ rovai_probe.echo({ value }) -> { echoed: value, nonce }
 - 只有 TTY 文本询问，没有 ACP Permission Request；
 - Cancel 只关闭 UI、不停止工具；
 - 无稳定 Tool Call ID，只能靠文本猜；
-- Runtime 必须调用 ACP Client Terminal，而 Rovai 声明 `terminal: false`；
+- Runtime 必须调用 ACP Client Terminal，而 LOOM 声明 `terminal: false`；
 - stdout 混入 banner、进度条或日志，无法可靠解析；
 - Prompt 没有可信终态。
 
@@ -332,7 +332,7 @@ rovai_probe.echo({ value }) -> { echoed: value, nonce }
 
 | 能力 | 可接受的第一版降级 |
 |---|---|
-| Session load/resume | 不支持原生恢复；新建 Session 并由 Rovai Context 重建 |
+| Session load/resume | 不支持原生恢复；新建 Session 并由 LOOM Context 重建 |
 | Model selection | 只提供 Runtime Default |
 | Skill discovery | 不投影原生 Skill |
 | Host reuse | 每个 Run 使用新 Host 或完成后 retire |
@@ -350,18 +350,18 @@ rovai_probe.echo({ value }) -> { echoed: value, nonce }
 
 ---
 
-# 6. Rovai 代码地图
+# 6. LOOM 代码地图
 
 ## 6.1 P0：一定要阅读，基本一定会修改
 
 | 文件 / 模块 | 关注内容 |
 |---|---|
 | `packages/contracts/src/index.ts` | TS `AdapterKind`、Runtime Catalog、Capability、模型与权限合同 |
-| `crates/rovai-core/src/agent_profile.rs` | Rust `AdapterKind`、`as_str`、命令名、显示名、`uses_acp`、环境变量、输出策略 |
-| `crates/rovai-core/src/agent_runtime_adapter.rs` | Adapter Policy、默认权限、Capability Snapshot、Skill/MCP 投影、Runtime Resolution |
-| `crates/rovai-core/src/runtime_discovery.rs` | PATH、Login Shell、Known Location、版本、指纹、手动路径 |
-| `crates/rovai-core/src/health.rs` | ACP Probe、启动参数、Ready/Auth/Missing Capabilities 分类 |
-| `crates/rovai-core/src/acp.rs` | 实际进程启动、initialize、Session、Prompt、消息、审批、取消、MCP 与退出 |
+| `crates/loom-core/src/agent_profile.rs` | Rust `AdapterKind`、`as_str`、命令名、显示名、`uses_acp`、环境变量、输出策略 |
+| `crates/loom-core/src/agent_runtime_adapter.rs` | Adapter Policy、默认权限、Capability Snapshot、Skill/MCP 投影、Runtime Resolution |
+| `crates/loom-core/src/runtime_discovery.rs` | PATH、Login Shell、Known Location、版本、指纹、手动路径 |
+| `crates/loom-core/src/health.rs` | ACP Probe、启动参数、Ready/Auth/Missing Capabilities 分类 |
+| `crates/loom-core/src/acp.rs` | 实际进程启动、initialize、Session、Prompt、消息、审批、取消、MCP 与退出 |
 | 数据库 migrations / fixtures | Adapter 字符串约束、旧数据兼容、契约 Fixture |
 
 建议先运行：
@@ -404,7 +404,7 @@ UI 不应新增 TRAE 专属页面。复用现有 Runtime 安装、成员配置�
 
 ---
 
-# 7. Rovai 当前实现中需要特别警惕的点
+# 7. LOOM 当前实现中需要特别警惕的点
 
 ## 7.1 当前 ACP Probe 有“推断能力”倾向
 
@@ -533,7 +533,7 @@ AntigravityApp
 - Rust / TS 增加 `TraeCnCli`。
 - 增加 `trae-cn-cli` 序列化。
 - 命令名初始为 `traecli`。
-- 环境覆盖变量建议：`ROVAI_TRAE_CN_BIN`。
+- 环境覆盖变量建议：`LOOM_TRAE_CN_BIN`。
 - 接入 Runtime Catalog、安装发现、版本和指纹。
 - 增加 DB / Fixture / Exhaustive Match 测试。
 
@@ -646,7 +646,7 @@ AntigravityApp
 
 ```text
 任务：
-在 Rovai AI 中新增 TRAE CLI 中国企业版 Runtime Adapter。
+在 LOOM 中新增 TRAE CLI 中国企业版 Runtime Adapter。
 
 目标 Adapter：
 - Rust: AdapterKind::TraeCnCli
@@ -659,14 +659,14 @@ AntigravityApp
 架构约束：
 1. 基于现有 Qoder/Qwen/CodeBuddy 的通用 ACP 路径。
 2. 不新增 TRAE 专属 Transport。
-3. 不迁移 Rovai 到 ACP v2。
+3. 不迁移 LOOM 到 ACP v2。
 4. PublicOutputMode 必须保持 ExplicitSendOnly。
 5. MissingSendRecoveryMode 第一版设为 Disabled；只有真实 final boundary 测试通过后才启用。
 6. 第一版禁止 warm Host reuse；只有多 Session 隔离测试通过后才启用。
 7. 不默认使用 --yolo，也不通过文本 TTY 提示模拟结构化 Approval。
 8. 不静态写死模型、Skill 路径、Session 恢复、MCP 或 Permission Capability。
 9. 所有 Capability 必须来自真实 Probe 或明确的、测试覆盖的 Adapter 合同。
-10. 不修改用户已有 TRAE 配置；需要隔离时使用 Rovai 私有临时目录。
+10. 不修改用户已有 TRAE 配置；需要隔离时使用 LOOM 私有临时目录。
 
 开始编码前：
 1. 阅读 docs/research/trae-cli-runtime/ 下的资料和脱敏 Probe。
@@ -682,19 +682,19 @@ D. Probe 通过后接入最小 AgentRun：runtime_default、无 Skill、无 warm
 E. 分别验证并解锁 additive MCP、模型配置、原生恢复、Host reuse、final recovery。
 F. 最后更新 Runtime UI、Diagnostics、文档与集成测试。
 
-必须关注的 Rovai 文件：
+必须关注的 LOOM 文件：
 - packages/contracts/src/index.ts
-- crates/rovai-core/src/agent_profile.rs
-- crates/rovai-core/src/agent_runtime_adapter.rs
-- crates/rovai-core/src/runtime_discovery.rs
-- crates/rovai-core/src/health.rs
-- crates/rovai-core/src/acp.rs
-- crates/rovai-core/src/runtime_fleet.rs
-- crates/rovai-core/src/runtime.rs
-- crates/rovai-core/src/action.rs
-- crates/rovai-core/src/runtime_mcp.rs
-- crates/rovai-core/src/mcp_projection.rs
-- crates/rovai-core/src/skill_projection.rs
+- crates/loom-core/src/agent_profile.rs
+- crates/loom-core/src/agent_runtime_adapter.rs
+- crates/loom-core/src/runtime_discovery.rs
+- crates/loom-core/src/health.rs
+- crates/loom-core/src/acp.rs
+- crates/loom-core/src/runtime_fleet.rs
+- crates/loom-core/src/runtime.rs
+- crates/loom-core/src/action.rs
+- crates/loom-core/src/runtime_mcp.rs
+- crates/loom-core/src/mcp_projection.rs
+- crates/loom-core/src/skill_projection.rs
 - DB migrations、contract fixtures、Core/Renderer tests
 
 主要参考 Adapter：
@@ -715,7 +715,7 @@ Blocker：
 - cancel 不能停止执行；
 - tool call 无稳定 ID；
 - 风险动作无法通过 ACP 返回结构化 permission request；
-- TRAE 必须依赖 ACP Client Terminal，而 Rovai 当前 terminal=false；
+- TRAE 必须依赖 ACP Client Terminal，而 LOOM 当前 terminal=false；
 - MCP 或 Session 状态跨 AgentRun 泄漏。
 
 交付物：

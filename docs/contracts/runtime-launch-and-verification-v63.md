@@ -29,7 +29,7 @@ stdout reader 将本地拒收原因传到 pending RPC 和带 Host / Run / epoch 
 
 | 原因 | 公开 failure code | origin | 安全 detail |
 | --- | --- | --- | --- |
-| 接收帧超过预算 | `pi_rpc_frame_too_large` | `rovai` | 上限与已观察到的字节数下界 |
+| 接收帧超过预算 | `pi_rpc_frame_too_large` | `loom` | 上限与已观察到的字节数下界 |
 | 非法协议记录达到既有阈值或 response correlation 失败 | `pi_rpc_protocol_error` | `compatibility` | 固定协议校验说明 |
 | stdout 读取失败 | `pi_rpc_read_failed` | `environment` | 固定连接读取说明 |
 

@@ -51,7 +51,7 @@ LLM Judge 复用 [Semantic Judge Views v1](semantic-judge-views-v1.md) 的 Proce
 | 工具 | 当前 classifier 的可观测操作；分别统计 Core/Runtime 的窗口内终态、错误类、分母、未知、回放排除与 Run 覆盖；不能合并不同来源的计数 |
 | 记忆 | 第一版 `bodyReads`、`formalRevisions` 为 null/unavailable，待精确逻辑调用去重与正式修订计数交付后接入 |
 
-统计只覆盖保留记录及显式排除后的总体。现有数据不能可靠还原全部执行来源、每个历史 Run 的 Rovai build、所有 Runtime 工具错误或跨来源操作关联，必须在 coverage 中声明。缺数据不填零。当前 Run/Delivery 状态是 `asOf`，不是历史午夜状态；窗口内终态事件与采集时点状态分别解释。
+统计只覆盖保留记录及显式排除后的总体。现有数据不能可靠还原全部执行来源、每个历史 Run 的 LOOM build、所有 Runtime 工具错误或跨来源操作关联，必须在 coverage 中声明。缺数据不填零。当前 Run/Delivery 状态是 `asOf`，不是历史午夜状态；窗口内终态事件与采集时点状态分别解释。
 
 分析输入另按已有 Run 字段汇总 Runtime 版本、观测模型 ID 与 binding digest 的分布，保留所选 Run 总分母及未知数量，不以当前安装版本回填。历史分布变化由代码标注；指标口径可比较不代表两天的模型总体相同，也不支持因果归因。
 

@@ -1,11 +1,11 @@
-# Rovai AI Third-Party Notices and Source Record
+# LOOM Third-Party Notices and Source Record
 
 This file is the entry point for source-repository legal materials.
 Machine-readable exact-version lists and SHA-256 values live under `legal/`.
 
-## 1. Rovai AI License
+## 1. LOOM License
 
-Rovai AI source code is distributed under the MIT License in the repository
+LOOM source code is distributed under the MIT License in the repository
 root `LICENSE`. Third-party components and first-party artwork retain the
 terms and provenance described below; the project MIT License does not replace
 those terms.
@@ -31,7 +31,7 @@ records its source classification.
 
 - `tasteful-ui`, `diagnosing-bugs`, `tdd`, and `writing-for-agents` retain
   their existing exact upstream revision, path, local-change, and MIT records.
-- `grill-duo` and `grill-duo-with-docs` are Rovai-specific translated and
+- `grill-duo` and `grill-duo-with-docs` are LOOM-specific translated and
   adapted rewrites of the pinned `mattpocock/skills` sources identified in
   their NOTICE files. They retain the upstream MIT License.
 - `campfire`, `review-duo`, `analyze-agent-codebase`, `cli-operations`,
@@ -109,7 +109,7 @@ For example, `anyhow 1.0.103` declares `MIT OR Apache-2.0`; its exact
 
 `rusqlite 0.38.0` and `libsqlite3-sys 0.36.0` are MIT-licensed Rust crates.
 The enabled `bundled` feature compiles SQLite 3.51.1. SQLite is public-domain
-software and is not relicensed by Rovai AI under MIT; the packaged statement
+software and is not relicensed by LOOM under MIT; the packaged statement
 quotes the amalgamation's dedication and links the canonical SQLite record.
 
 `option-ext 0.2.0` is unchanged transitive Covered Software under MPL-2.0.
@@ -122,7 +122,7 @@ Recipients may directly copy, inspect, extract, and modify that archive subject
 to MPL-2.0. `legal/sources/rust/README.md` explains source availability and
 future-modification policy.
 
-Independently authored Rovai files remain under their respective licenses. The
+Independently authored LOOM files remain under their respective licenses. The
 MPL-2.0 obligations are preserved for `option-ext` Covered Software; its
 inclusion does not relicense every file in the larger work.
 
@@ -170,7 +170,7 @@ no PiBot runtime, service or packaged bundle is vendored.
 
 ## 11. Product Names and Trademarks
 
-Rovai AI does not claim rights in third-party product names, logos,
+LOOM does not claim rights in third-party product names, logos,
 trademarks, characters, or people merely because a compatibility surface,
 notice, schema, or project artwork refers to them. All such rights remain with
 their respective owners.

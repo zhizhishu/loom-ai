@@ -14,7 +14,7 @@ last_updated: 2026-08-26
 pnpm core:build:debug
 ```
 
-确认 `resources/bin/rovai-core` 的修改时间已更新，再重新启动 `pnpm dev`。开发窗口已经
+确认 `resources/bin/loom-core` 的修改时间已更新，再重新启动 `pnpm dev`。开发窗口已经
 运行时，重新复制二进制不会替换现有 Core 进程。不要改用裸 `electron-vite dev`；标准入口还负责
 隔离开发 `userData` 和拒绝重复开发实例。
 
@@ -63,7 +63,7 @@ cargo clean
 ## Core 报告数据目录已被占用
 
 这表示另一个 Core 已经持有相同 `--data-dir` 的操作系统独占锁。新 Core 会在打开 SQLite 和执行
-startup recovery 前退出，因此不要删除 `.rovai-core-instance.lock`，也不要反复重启绕过失败。
+startup recovery 前退出，因此不要删除 `.loom-core-instance.lock`，也不要反复重启绕过失败。
 
 先只读检查报错中记录的 PID、可执行文件路径和两个 App 的 `--user-data-dir`。日常安装版保留原目录；
 开发、打包验收或截图进程改用新建的隔离目录。确认原拥有者已经退出后，同一目录可以直接重新启动，
@@ -88,10 +88,10 @@ startup recovery 前退出，因此不要删除 `.rovai-core-instance.lock`，�
 
 ```bash
 pnpm package:mac
-ROVAI_APP="$(pwd)/dist/mac-arm64/Rovai AI.app"
+LOOM_APP="$(pwd)/dist/mac-arm64/LOOM.app"
 FIXTURE_ROOT="$(mktemp -d)"
-ROVAI_ALLOW_ISOLATED_INSTANCE=1 \
-"$ROVAI_APP/Contents/MacOS/Rovai AI" \
+LOOM_ALLOW_ISOLATED_INSTANCE=1 \
+"$LOOM_APP/Contents/MacOS/LOOM" \
   --user-data-dir="$FIXTURE_ROOT/user-data"
 ```
 
@@ -151,11 +151,11 @@ App/Core 是否为旧构建，以及冲突 Core 是否曾在升级前打开过�
 
 ## `codesign` 校验失败
 
-先确认目标是本次生成的 `dist/mac-arm64/Rovai AI.app`，再运行：
+先确认目标是本次生成的 `dist/mac-arm64/LOOM.app`，再运行：
 
 ```bash
-codesign --verify --deep --strict "dist/mac-arm64/Rovai AI.app"
-codesign -dv --verbose=4 "dist/mac-arm64/Rovai AI.app"
+codesign --verify --deep --strict "dist/mac-arm64/LOOM.app"
+codesign -dv --verbose=4 "dist/mac-arm64/LOOM.app"
 ```
 
 本地 `package:mac` 是仅供隔离验收的 ad-hoc 签名，不会产生 Notarization 票据，也不得替换日常

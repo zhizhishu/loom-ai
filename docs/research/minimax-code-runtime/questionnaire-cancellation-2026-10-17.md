@@ -13,7 +13,7 @@ User seq35 提议采用“暂不支持原生问答、明确取消、不代答”
 
 ## 实际通路
 
-- Rovai 不广告 ACP elicitation form。MiniMax 普通问卷没有可用的答题通路时，上游执行
+- LOOM 不广告 ACP elicitation form。MiniMax 普通问卷没有可用的答题通路时，上游执行
   `dismissQuestionnaire`。本轮真实数据库均为 `dismissed`，`answered_at`、`reply_payload`、
   `injected_at` 全空，没有问卷表单或合成用户答案。
 - 上游另有简单问卷的 permission fallback，将答案包装为 `allow_once`。现有
@@ -60,7 +60,7 @@ data root 和临时项目；日常 App、日常 MiniMax 配置与此前验收 Th
 
 | Runtime | 当前处理 | 不能据此宣称 |
 | --- | --- | --- |
-| MiniMax | 上游 dismiss；问卷 permission fallback 由 Rovai 明确 cancelled；保留失败终态 | 工具已隐藏、当前轮自动继续、自动改发 Thread |
+| MiniMax | 上游 dismiss；问卷 permission fallback 由 LOOM 明确 cancelled；保留失败终态 | 工具已隐藏、当前轮自动继续、自动改发 Thread |
 | Pi | 不支持的 Extension UI 返回 cancelled；confirm 返回 false | 所有原生提问都被统一禁用 |
 | Cursor | ask_question 返回 skipped；有自己的原生返回语义 | MiniMax 可以复制此返回值 |
 | ZCode | `askUserQuestionAutoResolutionEnabled=false` | ask-user 工具已移除 |
@@ -73,8 +73,8 @@ data root 和临时项目；日常 App、日常 MiniMax 配置与此前验收 Th
 
 ```sh
 node scripts/smoke-minimax-runtime.mjs /absolute/path/to/mcode --questionnaires-only --fixture-root /absolute/empty-fixture
-cargo test -p rovai-core --lib --features extended-tests approval_selects_the_exact_native_option_id
-cargo test -p rovai-core --lib --features extended-tests unsupported_native_extension_ui_is_cancelled_without_managed_interpretation
+cargo test -p loom-core --lib --features extended-tests approval_selects_the_exact_native_option_id
+cargo test -p loom-core --lib --features extended-tests unsupported_native_extension_ui_is_cancelled_without_managed_interpretation
 ```
 
 新矩阵扩展既有脚本，没有新增、删除或禁用 Rust 测试。问卷不可代答的生产修复、共享结束语义

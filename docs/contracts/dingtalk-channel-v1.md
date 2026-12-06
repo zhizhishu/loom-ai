@@ -74,7 +74,7 @@ app.version.publish / app.version.status
 不改旧 Profile；Core upsert 失败且 identity 已改变时必须执行 `profile switch <oldCorpId>:<oldUserId>`。切回不登出新 Profile。
 断开只 `auth logout --profile <exactCorpId>:<exactUserId>` 并 CAS 更新 Core account；不删除 Bot credential 或远端 App。
 
-没有显式 `ROVAI_DINGTALK_OAUTH_CLIENT_ID` 与 `ROVAI_DINGTALK_OAUTH_CLIENT_SECRET` 时，登录固定失败
+没有显式 `LOOM_DINGTALK_OAUTH_CLIENT_ID` 与 `LOOM_DINGTALK_OAUTH_CLIENT_SECRET` 时，登录固定失败
 `dingtalk_oauth_client_unconfigured`。生产不得把该开发环境注入方式误称为完成的 Client 分发方案。
 
 ## 3. Publication Intent 与应用唯一性
@@ -237,7 +237,7 @@ stdin/stdout/stderr、tool JSON、reasoning、patch body 和消息私密正文�
 | 任一 `topic/thread` identity | `dingtalk_topic_not_supported`；不得按普通群继续 |
 | 普通群 canonical mention | 仅 `isInAtList=true` 且 bounded canonical `atUsers` 恰好包含一个直接目标时进入收集；缺失、歧义或多个条目 fail closed |
 | 同消息多个直接 Bot observation | 3 秒观察窗内出现多个 receiving App 时整条 fail closed；不得启动先到的部分 target |
-| 缺 Rovai OAuth Client | `dingtalk_oauth_client_unconfigured` |
+| 缺 LOOM OAuth Client | `dingtalk_oauth_client_unconfigured` |
 | helper 缺失/hash 不符/平台不支持 | `dingtalk_dws_unavailable` / `dingtalk_dws_integrity_failed` / `dingtalk_dws_platform_unsupported` |
 | create outcome 无 App ID | `dingtalk_app_create_unknown_remote_state` 或 response invalid；锁住重建 |
 | frozen App 后配置失败 | recoverable，同 App 重试 |

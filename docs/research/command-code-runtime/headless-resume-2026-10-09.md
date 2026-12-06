@@ -18,7 +18,7 @@ last_updated: 2026-10-09
 
 ## 实际安装与实验范围
 
-主验证使用正常发现的 `/opt/homebrew/bin/command-code`，官方 npm **1.66.0**；Rovai 日常设置没有
+主验证使用正常发现的 `/opt/homebrew/bin/command-code`，官方 npm **1.66.0**；LOOM 日常设置没有
 额外程序路径，数据库中的 Command installation 也为空。选中的是这份实际程序，不是另一份 SDK。
 另复用上一轮已安装的官方 npm **1.79.1** 做模型恢复对照；它不是日常替换安装。
 两份发布包的摘要见 [脱敏证据](headless-resume-2026-10-09.evidence.json)。
@@ -38,14 +38,14 @@ last_updated: 2026-10-09
 | --- | --- | --- |
 | `--list-models` | 列出四个完整自定义 ID | 同左 |
 | A 首轮 | 创建 S，实际到 A/model-a | 同左 |
-| `--resume S --model rovai-b/vendor/shared` | 原 S，到 B/vendor/shared，认证对应 B | 同左 |
-| `--resume S --model rovai-a/model-a` | 原 S，切回 A | 同左 |
+| `--resume S --model loom-b/vendor/shared` | 原 S，到 B/vendor/shared，认证对应 B | 同左 |
+| `--resume S --model loom-a/model-a` | 原 S，切回 A | 同左 |
 | 不存在的完整模型 ID | 明确 Unknown model，退出 1，Provider 零请求 | 同左 |
 | 错误选择后显式 A | 原 S、原记忆仍在 | 同左 |
 | 再切 B 后，仅 `--resume S` | **使用全局默认 A，没有保持 B** | **同样使用 A** |
 
 每次实际请求都核对了 Provider 路径、认证匹配和原始模型 ID；`vendor/shared` 未被截短。
-控制服务观察到第一次随机记忆仍在历史中，每轮新输入各出现一次，Rovai 没有重放旧 Prompt。
+控制服务观察到第一次随机记忆仍在历史中，每轮新输入各出现一次，LOOM 没有重放旧 Prompt。
 错误模型在外层参数检查就退出，没有最终 JSON result 或 Session ID；接入时必须保留这种早期失败。
 它不能被解释为“成功结束”或自动重试。
 

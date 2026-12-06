@@ -238,13 +238,13 @@ source.
 ## 10. Concise help
 
 ```text
-rovai send
+loom send
 Publish one public Camp message. Ordinary Camp messages are already visible to the user. Use --to and inline @agent_id for Agent routing; use --to-user only for a new unresolved user decision, answer, or action, or an explicitly requested important-result notification. Omit addressing for a public-only update.
 
 Examples:
-  rovai send --body 'Status update'
-  rovai send --to agent_5 --body 'Please review and report back'
-  rovai send --to-user --body 'Please choose A or B'
+  loom send --body 'Status update'
+  loom send --to agent_5 --body 'Please review and report back'
+  loom send --to-user --body 'Please choose A or B'
 ```
 
 Field descriptions:
@@ -260,7 +260,7 @@ Field descriptions:
                  User attention is message-local and is never inherited by replies, Tasks, or downstream A2A work. It creates no Agent Delivery and does not represent user approval.
 ```
 
-Use `rovai send --help` for this operation. `rovai task|camp|memory --help` are not valid family-level teaching
+Use `loom send --help` for this operation. `loom task|camp|memory --help` are not valid family-level teaching
 shortcuts.
 
 ## References

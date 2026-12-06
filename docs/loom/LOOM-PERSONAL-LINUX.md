@@ -1,7 +1,7 @@
 # LOOM Personal Linux/WSL preview
 
 This archive is an isolated personal Linux x64 preview. It does not use the
-Rovai desktop installation and keeps personal data outside the program files.
+LOOM desktop installation and keeps personal data outside the program files.
 
 ## Run once
 

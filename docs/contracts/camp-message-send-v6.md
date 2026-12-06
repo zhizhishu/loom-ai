@@ -195,14 +195,14 @@ syntax and explicit `to` values retain structured offending-item errors.
 ## 10. Concise help
 
 ```text
-rovai send
+loom send
 Publish one public Camp message. Use --to agent_N or canonical inline @agent_N for stable Agent routing; an exact
 active Camp member @display-name followed by whitespace or end-of-body is also accepted. Omit addressing for a
 public-only update. Always inspect effectiveRecipients; [] means no Agent was routed.
 ```
 
 `--to <AGENT_ID>` accepts only canonical Agent IDs and remains preferred for stable automation. The separate
-`--to-user` help retains the exact Current User Attention boundary. `rovai send --help` remains the routine operation
+`--to-user` help retains the exact Current User Attention boundary. `loom send --help` remains the routine operation
 authority; no family-level teaching alias is added.
 
 ## References

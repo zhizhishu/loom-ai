@@ -27,7 +27,7 @@ last_updated: 2026-09-01
 新建钉钉队员应用的默认描述与飞书统一为：
 
 ```text
-Rovai AI Teammate · <teamRole 或 协作者>
+LOOM Teammate · <teamRole 或 协作者>
 ```
 
 钉钉控制台仍可按既有字符白名单把中点规范化为空格。该变化只作用于后续新建应用；已发布 Bot、冻结 App identity 和

@@ -16,10 +16,10 @@ v1、v2 的该项继承承诺不再适用。
 
 Client Terminal 仍从已准入 Runtime Host 的 launch snapshot 派生 `RuntimeOneShot`，继承精确环境、
 provider/Built-in CLI、PATH 和平台进程树所有权，再应用请求 env。Core 直接启动派生命令，不配置
-User Automation denial root，也不增加 Rovai 外层沙箱或替代文件限制。Unix process group、Windows Job、
+User Automation denial root，也不增加 LOOM 外层沙箱或替代文件限制。Unix process group、Windows Job、
 stdio、取消和后代回收保持原合同。
 
-`rovai app` 的正常环境防误调用由 [User Automation v5](user-automation-v5.md) 拥有，不承诺抵御同 UID
+`loom app` 的正常环境防误调用由 [User Automation v5](user-automation-v5.md) 拥有，不承诺抵御同 UID
 进程主动清除标记。v2 的其他验收项继续适用；历史平台证据保留原样，不作为本次变更后的独立资格证明。
 取舍见 V1.58-D05。
 

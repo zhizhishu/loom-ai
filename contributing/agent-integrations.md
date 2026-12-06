@@ -1,8 +1,8 @@
 # Agent integration
 
-Rovai connects coding agents through their native protocols so they can work together as teammates. This page maps the existing adapters, their implementations and remaining gaps.
+LOOM connects coding agents through their native protocols so they can work together as teammates. This page maps the existing adapters, their implementations and remaining gaps.
 
-[简体中文](agent-integrations.zh-CN.md) · [Agent setup and notes](https://rovai.dev/docs/agent-setup.html)
+[简体中文](agent-integrations.zh-CN.md) · [Agent setup and notes](../website/scripts/source/guides/agent-setup.en.md)
 
 ## Existing integrations
 
@@ -31,7 +31,7 @@ This reflects main on **2026-10-10**. Platform availability is recorded in the [
 
 ## Integration approaches
 
-**Native structured protocols.** Codex CLI uses App Server, Claude Code uses bidirectional Stream JSON, and Pi uses JSONL RPC with a Rovai extension. Each retains its native authentication, models and sessions; Rovai presents their execution events in a shared interface.
+**Native structured protocols.** Codex CLI uses App Server, Claude Code uses bidirectional Stream JSON, and Pi uses JSONL RPC with a LOOM extension. Each retains its native authentication, models and sessions; LOOM presents their execution events in a shared interface.
 
 **ACP.** OpenCode, Copilot, Kiro, Qoder, CodeBuddy, Qwen, TRAE, Kimi, Grok and DSH share the [ACP Host](../crates/loom-core/src/acp.rs). Models, permissions, MCP and recovery still vary by product and remain part of each adapter’s policy. DSH, for example, runs through `dsh --profile acp` and has separate [model preparation logic](../crates/loom-core/src/dsh.rs) for native and standard Web configuration.
 

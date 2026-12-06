@@ -12,7 +12,7 @@ last_updated: 2026-10-10
 
 Pi 0.84.4 的真实 RPC 验证了同模型重复选模会把恢复后的 high 改为全局 medium；跳过重复选模保留 high。
 显式 off/low/high 均原样回读；清除 override 后不设置仍保持 off；真正切模且无 override 得到原生 medium。
-max 在本次模型上被原生收窄为 high，Rovai 必须按不一致拒绝。当前实现边界由
+max 在本次模型上被原生收窄为 high，LOOM 必须按不一致拒绝。当前实现边界由
 [Runtime Launch v55](../../contracts/runtime-launch-and-verification-v55.md)拥有。
 
 ## 原生证据与边界
@@ -33,8 +33,8 @@ cold exact resume。共 2 个 RPC Host，0 次生成。首次 get_state 约 233 
 不宣称原生初始化完全不落盘。目录与 RPC 命令的脱敏记录见 [evidence.json](evidence.json)。
 
 重放：`node docs/research/pi-thinking-level-2026-10-10/fixture.mjs`，默认使用 `/opt/homebrew/bin/pi`；
-可用 `ROVAI_REAL_PI_EXECUTABLE` 指定相同 npm 包布局的安装，输出保存在本轮临时目录。
-`ROVAI_PI_THINKING_EVIDENCE` 可指定证据路径。重放不要求可用的真实凭据，不发送生成请求。
+可用 `LOOM_REAL_PI_EXECUTABLE` 指定相同 npm 包布局的安装，输出保存在本轮临时目录。
+`LOOM_PI_THINKING_EVIDENCE` 可指定证据路径。重放不要求可用的真实凭据，不发送生成请求。
 
 ## 错误可见性
 
@@ -68,5 +68,5 @@ typecheck、桌面构建和文档门禁通过；兼容性记录的绑定摘要�
 最小 Rust 重放：
 
 ```sh
-cargo test -p rovai-core --features slow-tests --lib -j 2 -- --test-threads=2 activation_preserves_same_model_thinking pi_catalog_observations pi_model_identity runtime_check_activity model_metadata_uses_frozen_options discovered_entry_configures_and_freezes_without_health_evidence machine_ready_probe_never_sends_a_prompt
+cargo test -p loom-core --features slow-tests --lib -j 2 -- --test-threads=2 activation_preserves_same_model_thinking pi_catalog_observations pi_model_identity runtime_check_activity model_metadata_uses_frozen_options discovered_entry_configures_and_freezes_without_health_evidence machine_ready_probe_never_sends_a_prompt
 ```

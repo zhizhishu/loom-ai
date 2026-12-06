@@ -10,19 +10,19 @@ last_updated: 2026-10-10
 
 # 受管原生自动记忆：启动配置与隔离验收
 
-本轮固定关闭 Claude Code / Codex 原生自动记忆，保留 Rovai Memory、项目规则与原生 Session 持久化和恢复。
+本轮固定关闭 Claude Code / Codex 原生自动记忆，保留 LOOM Memory、项目规则与原生 Session 持久化和恢复。
 Claude 使用原有私有 settings 文件及最终子进程 env 双重覆盖；Codex 在 App-Server 启动参数中传入三个 `-c` false。
 只修订 Codex Host 兼容摘要，不改 Native Binding 的兼容摘要，不增加每轮版本/配置检查，不修改 Windows shim。
 完整当前策略由[Runtime 架构](../../architecture/runtime-catalog-boundaries.md#受管执行的原生自动记忆)拥有。
 
-产品改动在 `crates/rovai-core/src/claude.rs`、`codex.rs`；已有证据摘要同步在 `runtime_platform_admission.rs`。
+产品改动在 `crates/loom-core/src/claude.rs`、`codex.rs`；已有证据摘要同步在 `runtime_platform_admission.rs`。
 已有测试随两个 Adapter 一起更新，Windows 扩展测试入口在 `.github/workflows/full-check.yml`。
 当前文档同步 `runtime-catalog-boundaries.md`、`runtime-compatibility.md`、v1.72 的概览与实施计划；
 本目录保留手动隔离夹具和脱敏证据，不接入每轮生产执行。
 
 ## 隔离与实测范围
 
-基线为 `d1dd5cce299b6896b6ea88495aa06d02f6ea91d6`，任务分支 `rovai/disable-native-auto-memory`。
+基线为 `d1dd5cce299b6896b6ea88495aa06d02f6ea91d6`，任务分支 `loom/disable-native-auto-memory`。
 所选程序为 Homebrew 安装的 Claude Code 2.1.280 与 Codex CLI 0.159.2 的真实二进制；程序摘要和脱敏结果见
 [证据文件](evidence.json)。没有升级日常安装、读取或复制日常记忆/认证，也没有重启日常 App。
 
@@ -64,13 +64,13 @@ Native ID 字符串相等本身不被当作恢复成功。
 所以不能仅用该冷恢复现象证明 Codex 的关闭效果；它的新 Thread 开启／关闭对照、启动配置和生成输入资格证据共同支持结论。
 这些历史差异没有通过换 Session 或清空历史消除。
 
-原生 shell 工具调用 bundled `rovai` CLI，通过隔离 Core 完成一次 Companion Memory 写入，后续读取和搜索同一 Memory，
+原生 shell 工具调用 bundled `loom` CLI，通过隔离 Core 完成一次 Companion Memory 写入，后续读取和搜索同一 Memory，
 并产生公开发送回执；cold 后继续读取原结果。MCP 复用仓库现有 echo fixture 和正式配置/Assignment 接口，
 原生模型协议返回正确命名空间的 MCP 调用，服务器调用记录作为执行证据。
 
 ## 复现与测试
 
-先按[本地隔离流程](../../development/local-workflow.md)构建当前分支：`cargo build -p rovai-core --bins`。
+先按[本地隔离流程](../../development/local-workflow.md)构建当前分支：`cargo build -p loom-core --bins`。
 下面两个输出目录必须尚不存在；每次重放生成独立合成存储，程序路径必须指向需要验收的真实安装。
 
 ```sh
@@ -79,8 +79,8 @@ python3 docs/research/native-auto-memory/fixtures/probe.py \
 PYTHONDONTWRITEBYTECODE=1 python3 docs/research/native-auto-memory/fixtures/core_probe.py \
   --repo /absolute/task-worktree --codex /absolute/codex --claude /absolute/claude \
   --out /new/private/managed-probe
-# 升级验收：同一命令另用新输出目录，追加 --old-core /absolute/baseline/target/debug/rovai-core
-CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 cargo test -p rovai-core --features extended-tests --lib -- \
+# 升级验收：同一命令另用新输出目录，追加 --old-core /absolute/baseline/target/debug/loom-core
+CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 cargo test -p loom-core --features extended-tests --lib -- \
   claude::tests:: codex::tests:: runtime_fleet::tests:: camp_fast::tests:: memory_tool::tests:: --test-threads=4
 ```
 
@@ -122,7 +122,7 @@ stderr 读完等待 5 秒；Claude 执行超时后强制退出的回收也限于
 
 本轮真实 Runtime 行为证据限于 macOS arm64 和上述版本；没有 Windows/Linux/macOS x64 官方 CLI、真实账号模型或
 组织管理设置冲突夹具。Claude 自主生成的正向触发未验证，Codex 后台提取/合并的模型质量未测。
-固定策略不声称文件访问隔离，不控制显式文件工具、外部进程或 Rovai 之外启动的 Runtime。
+固定策略不声称文件访问隔离，不控制显式文件工具、外部进程或 LOOM 之外启动的 Runtime。
 新策略从新版 Core 新建的子进程开始生效；旧 Core 与活动 Run 不热更新、不强制退出。
 
 官方语义核对：[Claude 环境变量](https://code.claude.com/docs/en/env-vars)、

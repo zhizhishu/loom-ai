@@ -7,7 +7,7 @@ last_updated: 2026-10-12
 
 # Planned Shutdown
 
-本文组合主动退出、重启和更新时的 Core 生命周期结构。当前产品定义是：退出 Rovai 即取消所有非终态
+本文组合主动退出、重启和更新时的 Core 生命周期结构。当前产品定义是：退出 LOOM 即取消所有非终态
 AgentRun，完成本地收口，再结束进程。精确 wire、字段、幂等和 deadline 由
 [Planned Shutdown v8](../contracts/planned-shutdown-v8.md)拥有；Runtime terminal 与未知外部效果边界由
 [Runtime 恢复与关闭不变量](foundational-invariants.md#runtime-recovery-shutdown)拥有。没有 durable shutdown
@@ -52,7 +52,7 @@ snapshot。
 Run/epoch 及取消状态，不得覆写已提交终态或恢复业务输出。
 
 Core 对 snapshot 中的 active handle 并发发送原生 interrupt/cancel，并记录 `planned_stop_requested`。该动作
-只证明 Rovai 尝试停止对应 Runtime，不移除 handle，也不拥有 AgentRun terminal。控制面只给它 `600ms`
+只证明 LOOM 尝试停止对应 Runtime，不移除 handle，也不拥有 AgentRun terminal。控制面只给它 `600ms`
 grace；超时任务被 abort，后续由有界 Runtime reap 收口进程权。
 
 ## 4. Writer fence 与取消事务
@@ -147,7 +147,7 @@ no-op；已持久的 Camp-local snapshot 不依赖该响应继续存在。外层
 仍只负责 Core 已开始关闭后完全失去响应的最终强制结束，不能伪造领域 terminal。
 
 Renderer 只在准备成功、Core shutdown 已开始后消费 `runtime.state = shutting_down`。它立即建立覆盖当前页面的交互 guard；若关闭在 400ms 内
-完成则不显示反馈，超过门槛才显示可聚焦、无操作按钮的 busy modal：“正在安全退出”。modal 说明 Rovai
+完成则不显示反馈，超过门槛才显示可聚焦、无操作按钮的 busy modal：“正在安全退出”。modal 说明 LOOM
 正在保存本地状态并关闭后台服务，并补充“未完成的任务会取消，未确认的改动保留为待核对记录。”，面向
 用户不暴露 AgentRun 内部术语。进入该状态后 Renderer 停止页面投影刷新，并抑制由关闭拒绝产生的晚到错误横幅与 Toast；
 Renderer 不拥有 shutdown request、deadline、进程信号或取消计数。

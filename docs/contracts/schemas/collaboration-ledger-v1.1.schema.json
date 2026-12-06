@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/contracts/collaboration-ledger-v1.1.schema.json",
-  "title": "Rovai v0.34 Collaboration Ledger",
+  "$id": "https://schemas.loom.invalid/contracts/collaboration-ledger-v1.1.schema.json",
+  "title": "LOOM v0.34 Collaboration Ledger",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,7 +16,7 @@
   ],
   "properties": {
     "artifactId": { "$ref": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json#/$defs/stableId" },
-    "schemaId": { "const": "rovai.qualification.collaboration-ledger" },
+    "schemaId": { "const": "loom.qualification.collaboration-ledger" },
     "schemaVersion": { "const": "1.1.0" },
     "producer": { "$ref": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json#/$defs/producer" },
     "binding": { "$ref": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json#/$defs/binding" },

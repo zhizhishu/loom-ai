@@ -10,9 +10,9 @@ last_updated: 2026-08-07
 
 > 历史基线：v0.45 当前 catalog 已升级到
 > [Built-in Tool Transport v2](builtin-tool-transport-v2.md)。本文保留 v1 的运输字段和历史
-> operation 语义，不构成当前 Agent 可用的 `team.call_member` 或 `rovai member call` 兼容入口。
+> operation 语义，不构成当前 Agent 可用的 `team.call_member` 或 `loom member call` 兼容入口。
 
-本文件是 Rovai-owned built-in operations 的唯一字段级协议真源。实现、fixture、CLI `tool
+本文件是 LOOM-owned built-in operations 的唯一字段级协议真源。实现、fixture、CLI `tool
 describe`、Bootstrap 示例和版本验收必须引用或由本合同生成，不能各自维护变体。
 
 长期架构见 [Built-in Tool Runtime](../architecture/builtin-tool-runtime.md)，决策理由见
@@ -42,20 +42,20 @@ Canonical Operation 是 Core、Dynamic Context、request、receipt、审计和 A
 
 | CLI command | Canonical Operation |
 | --- | --- |
-| `rovai member call` | `team.call_member` |
-| `rovai task create` | `team.create_task` |
-| `rovai task list` | `team.list_tasks` |
-| `rovai task update` | `team.update_task` |
-| `rovai camp list` | `camp.list` |
-| `rovai camp search` | `camp.search` |
-| `rovai camp read` | `camp.read` |
-| `rovai history search` | `history.search` |
-| `rovai memory search` | `memory.search` |
-| `rovai memory read` | `memory.read` |
-| `rovai memory write` | `memory.write` |
-| `rovai memory propose-hearth` | `memory.propose_hearth` |
+| `loom member call` | `team.call_member` |
+| `loom task create` | `team.create_task` |
+| `loom task list` | `team.list_tasks` |
+| `loom task update` | `team.update_task` |
+| `loom camp list` | `camp.list` |
+| `loom camp search` | `camp.search` |
+| `loom camp read` | `camp.read` |
+| `loom history search` | `history.search` |
+| `loom memory search` | `memory.search` |
+| `loom memory read` | `memory.read` |
+| `loom memory write` | `memory.write` |
+| `loom memory propose-hearth` | `memory.propose_hearth` |
 
-`rovai tool call` 不存在。`rovai tool list` 和 `rovai tool describe <canonical-operation>` 仅用于
+`loom tool call` 不存在。`loom tool list` 和 `loom tool describe <canonical-operation>` 仅用于
 发现。每个业务命令另提供由同一 catalog 生成的 `--help`。
 
 ## 3. CLI 输入
@@ -76,7 +76,7 @@ CLI 读取文件后只发送 JSON，IPC 不包含文件路径。输入方式不�
 
 ## 4. Discovery
 
-### 4.1 `rovai tool list`
+### 4.1 `loom tool list`
 
 标准输出：
 
@@ -96,7 +96,7 @@ CLI 读取文件后只发送 JSON，IPC 不包含文件路径。输入方式不�
 
 Operations 按 canonical name 排序。所有 eligible Member 收到完全相同的十二项目录。
 
-### 4.2 `rovai tool describe`
+### 4.2 `loom tool describe`
 
 标准输出：
 
@@ -125,8 +125,8 @@ Schema 与错误定义来自同一 catalog；CLI 或 Adapter 不得手写副本�
 
 Canonical Operation Result 是运输无关的扁平业务对象。它保留既有业务字段，不包含：
 
-- `rovaiTeamTool`；
-- `rovaiTeamReceipt`；
+- `loomTeamTool`；
+- `loomTeamReceipt`；
 - `ok`、`operation`、`requestId`、`receipt`；
 - CLI、IPC、MCP 或 Runtime Adapter 字段。
 
@@ -216,7 +216,7 @@ Receipt 是以下 canonical JSON 的 SHA-256：
 
 ```json
 {
-  "domain": "rovai.builtin-tool-receipt.v1",
+  "domain": "loom.builtin-tool-receipt.v1",
   "contractVersion": 1,
   "operation": "…",
   "requestId": "…",
@@ -232,13 +232,13 @@ Receipt 是以下 canonical JSON 的 SHA-256：
 Runtime 根进程只接收以下环境引用：
 
 ```text
-ROVAI_AGENT_CLI=/absolute/path/to/rovai
-ROVAI_CLI_CONTEXT=/private/process/context.json
-ROVAI_RUN_TMP=/private/process/run-tmp
-PATH=<rovai-directory>:<existing-path>
+LOOM_AGENT_CLI=/absolute/path/to/loom
+LOOM_CLI_CONTEXT=/private/process/context.json
+LOOM_RUN_TMP=/private/process/run-tmp
+PATH=<loom-directory>:<existing-path>
 ```
 
-`ROVAI_CLI_CONTEXT` 是 mode `0600` 的 Rovai-owned JSON：
+`LOOM_CLI_CONTEXT` 是 mode `0600` 的 LOOM-owned JSON：
 
 ```json
 {
@@ -293,7 +293,7 @@ CLI 默认对连接/读取中断使用相同 request 最多重试两次。标准
 
 ## 11. 删除的合同
 
-v1 不包含 `rovai_team` MCP Server、MCP aliases、MCP schema dialect、Antigravity attachment、
+v1 不包含 `loom_team` MCP Server、MCP aliases、MCP schema dialect、Antigravity attachment、
 内置 MCP permission bundle 或 `mcp_legacy`。用户外部 MCP 继续使用 Runtime-native Projection，
 不进入本协议。
 

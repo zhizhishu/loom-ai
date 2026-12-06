@@ -1,6 +1,6 @@
 # Security Policy
 
-Thanks for helping keep Rovai AI and its users safe.
+Thanks for helping keep LOOM and its users safe.
 
 ## Report a vulnerability privately
 
@@ -9,7 +9,7 @@ Please do **not** open a public Issue or Pull Request with vulnerability details
 Use GitHub's private vulnerability reporting form:
 
 ```text
-https://github.com/murray17/rovai-ai/security/advisories/new
+https://github.com/zhizhishu/loom-ai/security/advisories/new
 ```
 
 If the form is unavailable, open a public Issue titled `Security contact request` without technical
@@ -19,7 +19,7 @@ details, logs, screenshots, or reproduction steps. A maintainer will provide a p
 
 A useful report includes:
 
-- the affected Rovai release or commit;
+- the affected LOOM release or commit;
 - operating system and architecture;
 - the affected Agent Runtime and exact version, when relevant;
 - clear reproduction steps using test data;
@@ -38,13 +38,13 @@ Please report problems such as:
 - data leaking across Camps, members, Sessions, or workspaces;
 - path traversal, symlink escape, or attachment-root escape;
 - secrets or private paths appearing in messages, diagnostics, evidence, or exports;
-- built-in `rovai` CLI or private IPC authorization bypass;
+- built-in `loom` CLI or private IPC authorization bypass;
 - Runtime configuration, MCP, Skill, or credential isolation failures;
 - cancellation or recovery repeating an external action whose result is unknown;
 - packaged-app or update integrity problems.
 
 A poor model answer, an unsupported Runtime, or expected behavior after the user explicitly enables
-the highest permission mode is usually not a security vulnerability unless Rovai widened or
+the highest permission mode is usually not a security vulnerability unless LOOM widened or
 misrepresented that permission.
 
 ## What happens next
@@ -57,6 +57,6 @@ coordinate disclosure and credit after the issue is resolved.
 
 ## Supported versions
 
-Rovai AI is currently pre-release. Security fixes are made against the current `main` branch and,
+LOOM is currently pre-release. Security fixes are made against the current `main` branch and,
 after public releases begin, the latest public release. Older pre-release builds may require an
 upgrade to receive a fix.

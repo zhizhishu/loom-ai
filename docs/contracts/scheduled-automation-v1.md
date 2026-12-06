@@ -8,7 +8,7 @@ last_updated: 2026-09-07
 
 # Scheduled Automation v1
 
-本合同定义共享 Rust Host/Core 内的定时 Automation，Desktop 与 Web 共用业务操作。它与普通用户的 `rovai app` IPC Automation 是不同领域；
+本合同定义共享 Rust Host/Core 内的定时 Automation，Desktop 与 Web 共用业务操作。它与普通用户的 `loom app` IPC Automation 是不同领域；
 每次执行仍复用普通 Camp、CampTurn、AgentRun、Runtime 和渠道 Bot。
 
 ## 1. 定义与执行快照
@@ -51,7 +51,7 @@ automationVersion, prompt, memberId, projectRef, scheduledFor, notifyChannels
 `date` 和 `at` 按设备当前时区解释；不存在的本地时间向后寻找第一个有效分钟，重复本地时间选择较早瞬间。
 持久化 occurrence 和 `nextRunAt` 统一为 UTC。
 
-第一版只在 Rovai Desktop/Core 正常运行且设备唤醒时触发，不在退出或休眠期间逐条补跑。恢复后：
+第一版只在 LOOM Desktop/Core 正常运行且设备唤醒时触发，不在退出或休眠期间逐条补跑。恢复后：
 
 - 只为最近一次已错过的 occurrence 写入 `skipped(reason=missed)`，更早 occurrence 不建行，然后直接推进到未来；
 - 到点已有同 Automation 活跃运行时写入 `skipped(reason=overlap)`，不延后补跑；
@@ -76,7 +76,7 @@ UI 主状态只需显示“已跳过”，详情可以区分 missed 和 overlap�
 创建一个 Camp。首条 AgentRun purpose 固定为：
 
 ```text
-This is a scheduled Rovai run. Execute the saved instruction once and return the final result.
+This is a scheduled LOOM run. Execute the saved instruction once and return the final result.
 ```
 
 派发准入前失败可以形成 `failed(runtime_not_ready | dispatch_rejected)`，且不保留未关联的 Camp 图。定义 mutation 采用
@@ -136,7 +136,7 @@ NotificationDelivery；发送前重新检查当前已发布 Bot、凭据和 Owne
 
 ## 7. 管理与 CLI
 
-Rovai 是单用户本地应用，V1 不增加 Principal、Owner 或项目 ACL。Core 每次验证 ID、版本、队员、项目、渠道和参数；
+LOOM 是单用户本地应用，V1 不增加 Principal、Owner 或项目 ACL。Core 每次验证 ID、版本、队员、项目、渠道和参数；
 定时执行授权来自已启用并持久化的定义。Agent CLI 继续受当前 AgentRun、lease、Camp membership 和 CLI 权限边界约束，
 且只有用户明确要求时才调用 `create | run | close | update | delete`。
 
@@ -146,13 +146,13 @@ AutomationRun，不改变 `enabled` 或 `nextRunAt`，也不消费计划 occurre
 CLI 命令为：
 
 ```text
-rovai automation list
-rovai automation get <automation-id|current>
-rovai automation create --prompt ... --repeat ...
-rovai automation run <automation-id|current>
-rovai automation close <automation-id|current> --expected-version N
-rovai automation update <automation-id|current> --expected-version N ...
-rovai automation delete <automation-id|current> --expected-version N
+loom automation list
+loom automation get <automation-id|current>
+loom automation create --prompt ... --repeat ...
+loom automation run <automation-id|current>
+loom automation close <automation-id|current> --expected-version N
+loom automation update <automation-id|current> --expected-version N ...
+loom automation delete <automation-id|current> --expected-version N
 ```
 
 `member=current` 指当前 Agent；`project=current` 继承当前 Camp 的稳定 binding，`quick-chat` 使用托管 Quick Chat，绝对

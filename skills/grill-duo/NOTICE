@@ -1,4 +1,4 @@
-grill-duo is a Rovai-specific translated and adapted rewrite of material from:
+grill-duo is a LOOM-specific translated and adapted rewrite of material from:
 https://github.com/mattpocock/skills
 
 Pinned upstream revision:
@@ -9,9 +9,9 @@ Pinned upstream paths:
 - skills/productivity/grilling/SKILL.md
 
 The local Skill retains the upstream concepts of a persistent, one-question-at-a-time interview,
-explicit recommendations, and confirmation before implementation. Rovai AI rewrites the text for
+explicit recommendations, and confirmation before implementation. LOOM rewrites the text for
 Camp-native fixed-partner review, public A2A delivery, Core-owned routing, and event-driven turns;
 it is not byte-identical vendoring.
 
-The upstream material is licensed under the MIT License in LICENSE. Rovai-specific additions are
+The upstream material is licensed under the MIT License in LICENSE. LOOM-specific additions are
 distributed under the repository's applicable project terms.

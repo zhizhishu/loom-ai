@@ -11,7 +11,7 @@ last_updated: 2026-09-11
 
 v9 replaces [v8](camp-attachment-v8.md) as the current contract. It changes only the Runtime delivery of
 Desktop user-input Source Attachments: every valid Source Ref is now delivered as its exact stored source path.
-Agent `rovai send --file`, Agent-produced artifacts, existing Managed v2 rows and historical legacy rows retain
+Agent `loom send --file`, Agent-produced artifacts, existing Managed v2 rows and historical legacy rows retain
 their preceding contracts.
 
 ## Product model
@@ -49,11 +49,11 @@ binding table is introduced.
 ## Ingress and weak durability
 
 A native `File` path from `webUtils.getPathForFile` is stored directly. If Renderer supplies only bytes or a
-Blob, Main writes them once to `app.getPath('temp')/rovai-<uuid><safe-extension>` and passes that path to Core.
-After Core accepts the reference, Rovai does not delete that file on turn end or App exit; the operating system
+Blob, Main writes them once to `app.getPath('temp')/loom-<uuid><safe-extension>` and passes that path to Core.
+After Core accepts the reference, LOOM does not delete that file on turn end or App exit; the operating system
 owns its lifetime.
 
-Rovai does not copy native sources into `camp-attachments`, Managed v2 or another long-term directory. It does
+LOOM does not copy native sources into `camp-attachments`, Managed v2 or another long-term directory. It does
 not hash, freeze, monitor, repair or search for a replacement. A Source Attachment is a live reference, not a
 snapshot, and receives no additional read-only protection. Consequently:
 
@@ -128,7 +128,7 @@ nested symlinks, dangling symlinks or special nodes do not reject the attachment
 
 After a successful check, the resolver returns the exact stored `sourcePath` string. It does not canonicalize the
 path, compare it with `executionRoot`, create a filesystem symlink, copy a file or directory, or create
-`ROVAI_RUN_TMP/source-attachments`. Workspace and non-workspace paths have identical delivery semantics.
+`LOOM_RUN_TMP/source-attachments`. Workspace and non-workspace paths have identical delivery semantics.
 
 The host check does not prove that the target Runtime can read the path. Source projection does not change the
 Agent working directory, grant another read root, widen OS or Runtime permissions, or add Runtime preflight. If the

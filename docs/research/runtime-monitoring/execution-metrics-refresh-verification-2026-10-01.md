@@ -29,8 +29,8 @@ baseline_ref: e3bd6b626d746f5773b334a4660756dfaaab1863
 
 ```bash
 pnpm exec vitest run apps/desktop/src/renderer/src/execution-metrics-reader.test.ts
-cargo test -p rovai-core --lib execution_usage_batch_keeps_requested_scope
-ROVAI_KEEP_EXECUTION_METRICS_FIXTURE=1 pnpm test:execution-metrics-ui
+cargo test -p loom-core --lib execution_usage_batch_keeps_requested_scope
+LOOM_KEEP_EXECUTION_METRICS_FIXTURE=1 pnpm test:execution-metrics-ui
 ```
 
 UI 入口挂载生产 ThreadWorkspace/CSS，复用已有封闭 Fixture API；Electron 使用本次临时 userData 和

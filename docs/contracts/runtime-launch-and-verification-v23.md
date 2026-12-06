@@ -12,7 +12,7 @@ last_updated: 2026-08-23
 v23 replaces [v22](runtime-launch-and-verification-v22.md). v22 的 launch purpose、identity fencing、Ready、
 LKG、检查 attempt、公开 failure、MiniMax provider secret、thinking 清洗、warm Host reuse、cold exact
 continuation、Kimi External MCP、Cursor 默认隐藏及逐平台准入保持不变；本版停止为正式 Kimi AgentRun
-创建 Rovai 私有 state home，改为继承用户原生 Kimi Home，并明确正式运行与一次性 Probe 的隔离边界。
+创建 LOOM 私有 state home，改为继承用户原生 Kimi Home，并明确正式运行与一次性 Probe 的隔离边界。
 
 ## Kimi 用户原生 Home
 
@@ -22,7 +22,7 @@ Kimi 仍以 `<resolved-executable> acp` 启动，使用 ACP v1 newline-delimited
 - 父进程已有 `KIMI_CODE_HOME` 时，Kimi 子进程原样继承；
 - 父进程未设置时，由 Kimi 自身解析其默认 Home；
 - Core 不复制、合并或改写该 Home 内的 `config.toml`、认证、Session、Skill 或日志；
-- 权限收窄的 Rovai provider 文件仍只把六个 allowlisted `KIMI_MODEL_*` 变量注入目标子进程。该
+- 权限收窄的 LOOM provider 文件仍只把六个 allowlisted `KIMI_MODEL_*` 变量注入目标子进程。该
   process-local provider overlay 不构成 state/config Home 隔离，也不得持久化到用户 Kimi 配置。
 
 这一行为与其他正式 Product Runtime 的默认原则一致：除非存在单独确认的产品隔离需求、生命周期合同和
@@ -55,7 +55,7 @@ resume、但支持 `session.load` 时才进入既有 History Restore replay quar
 
 Kimi 的 External MCP 使用标准 ACP Session 字段，不写 Runtime 用户级配置：
 
-- Projection 为 `AdditivePerRun`，同名策略为 `RovaiWins`；
+- Projection 为 `AdditivePerRun`，同名策略为 `LoomWins`；
 - `session/new`、`session/resume` 和 `session/load` 都接收本次冻结的 `mcpServers` 完整定义；
 - stdio 与 Streamable HTTP 均受支持，环境引用在投影冻结阶段解析；
 - 完整解析后的 MCP Server 集合继续进入 Runtime compatibility digest；Kimi 的 projection/evidence digest 含
@@ -90,8 +90,8 @@ discovery、检查和 AgentRun 均不准入。Settings 的 Agent Runtime 目录�
   `session/resume` 并保持 Native Session ID 不变；
 - v22 旧私有 Home 中的 Session 不可见时只触发一次既有 continuity-lost replacement，不复制或删除用户数据；
 - Kimi capability snapshot 声明 `session.resume/load`、Built-in transport 与
-  `mcp.external_projection.additive_per_run / mcp.same_name_policy.rovai_wins`；
-- 真实 Kimi MCP smoke 同时调用 stdio、Streamable HTTP 和同名 Server，所有结果都来自 Rovai 的完整定义，
+  `mcp.external_projection.additive_per_run / mcp.same_name_policy.loom_wins`；
+- 真实 Kimi MCP smoke 同时调用 stdio、Streamable HTTP 和同名 Server，所有结果都来自 LOOM 的完整定义，
   ContextManifest 中三项均为 `ready`；
 - Kiro 每 Host 临时配置、其他 Runtime continuation 与 External MCP 策略不发生语义变化；
 - Settings Agent Runtime 目录不渲染 Cursor；其内部 identity、历史读取和平台未准入状态仍保留；

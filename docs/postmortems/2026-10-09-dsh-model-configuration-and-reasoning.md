@@ -35,7 +35,7 @@ Web 配置的模型不出现在 ACP 目录、`sub2api / gpt-6.1-sol` 被设置�
 
 | 用户可见现象 | 已确认的对应缺陷 |
 | --- | --- |
-| Web 已配置模型，Rovai 目录却看不到 | Profile 配置不自动等同于 ACP 的有效模型配置，缺少受控补充 |
+| Web 已配置模型，LOOM 目录却看不到 | Profile 配置不自动等同于 ACP 的有效模型配置，缺少受控补充 |
 | Web 补充失败，原本可用的原生模型也被拒绝 | 拒绝名单与局部原生 Provider 集合被误当成全部路由的权威 |
 | 修改 Web 无关设置后，执行提示配置过期 | Host 指纹与显式选模时的全文件校验口径不一致 |
 | 目标模型报 `unknown reasoning effort ... max` | 把初始 ACP 模型的档位及默认值扩散给其他模型 |
@@ -60,11 +60,11 @@ Bundle、Profile、Home Patch、命令行 Patch；插件行的 `config` 是整�
 [DSH 固定版本 CLI 说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-alpha.1/apps/cli/reference/README.md)
 
 修复将 Provider 准备集中到 [models.mjs](../../crates/loom-core/src/dsh/models.mjs)，由探测和实际 Host 共同使用。
-DSH 完成原生初始化／需要的原生迁移后，Rovai 才准备完整的 Web 补充和既有 Responses 兼容参数，并应用到内存配置。
-最终模型目录仍来自原生 ACP，不由 Rovai 从 YAML 另造一份目录。
+DSH 完成原生初始化／需要的原生迁移后，LOOM 才准备完整的 Web 补充和既有 Responses 兼容参数，并应用到内存配置。
+最终模型目录仍来自原生 ACP，不由 LOOM 从 YAML 另造一份目录。
 
 冲突以 Provider 为边界：保留原生明确用户配置与显式禁用，允许 Web 明确配置补充内置默认；
-同名 Provider 不拼接端点、密钥和模型数组，表达式与凭据仍交给 DSH 解析。迁移归 DSH，Rovai 只隔离自己的临时模型覆盖。
+同名 Provider 不拼接端点、密钥和模型数组，表达式与凭据仍交给 DSH 解析。迁移归 DSH，LOOM 只隔离自己的临时模型覆盖。
 实现与原生迁移、删除后不残留的验收见 [PR #679](https://github.com/murray17/rovai-ai/pull/679)。
 
 ### 2. 补充配置的失败边界扩大，误伤原生能力

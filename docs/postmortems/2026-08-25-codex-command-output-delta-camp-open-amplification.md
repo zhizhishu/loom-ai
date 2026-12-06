@@ -33,7 +33,7 @@ Run 的全部 Execution Evidence。
 Evidence，其中 97,893 条为命令输出增量。SQLite 备份通过 `quick_check`；故障属于读取与投影
 放大，而非数据库损坏。
 
-Rovai 曾把每一个 Codex 输出 frame 都当作 append-only 语义 Evidence 持久化，尽管 Codex 终态
+LOOM 曾把每一个 Codex 输出 frame 都当作 append-only 语义 Evidence 持久化，尽管 Codex 终态
 `item/completed.commandExecution.aggregatedOutput` 已提供权威 Command 结果。同一批 frame 也
 进入 Renderer live state。事务批处理减少了写入开销，却仍为每个 frame 保留一条持久记录和
 一个 UI event。Camp open 又刻意为每个非终态 Run 加载完整 Evidence，最终把 recovery-blocked

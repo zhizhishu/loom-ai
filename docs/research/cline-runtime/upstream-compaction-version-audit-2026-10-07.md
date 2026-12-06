@@ -58,9 +58,9 @@ GitHub 固定提交文件；完整时间、提交、文件摘要和证据边界�
 上游另有 imported-history 的一次性压缩和已有 compaction sidecar 的投影分支；本结论
 不外推为所有历史来源、插件、入口或未来版本都不可能压缩。
 
-## Rovai 后续判断
+## LOOM 后续判断
 
-- 本轮不提高最低 Cline 版本，也不修改 Rovai Host、Runtime 配置或原生 Session。
+- 本轮不提高最低 Cline 版本，也不修改 LOOM Host、Runtime 配置或原生 Session。
 - 仍需上游修复 ACP 的 compaction 配置传递。候选修复应复用现有 CLI 配置解析，明确默认值及
   `off/basic/agentic` 行为；这里只定位缺口，尚未提交上游 Issue/PR，也没有证明候选修复已通过。
 - 上游发布修复后，先在隔离环境验证 threshold、overflow recovery 和首次/warm/cold 的 System

@@ -14,10 +14,10 @@ last_updated: 2026-08-20
 Desktop 必须显式传入绝对 `--runtime-camp-files-root`。macOS root 为：
 
 ```text
-<canonical-home>/.rovai/instances/v1-<64-lowercase-sha256-hex>/runtime-files
+<canonical-home>/.loom/instances/v1-<64-lowercase-sha256-hex>/runtime-files
 ```
 
-digest 输入为 `rovai-runtime-camp-files-instance-v1\0 || utf8(canonicalUserDataPath)`。Windows root 固定为
+digest 输入为 `loom-runtime-camp-files-instance-v1\0 || utf8(canonicalUserDataPath)`。Windows root 固定为
 `<data_dir>\runtime-files`；其他实例、开发和显式 user-data 必须使用各自 root。Core 不推断共享 Home root。
 
 ```text
@@ -40,7 +40,7 @@ Runtime 只接收 `<root>/camps/<current-camp-id>/attachments`，绝不接收 ro
 ## 2. View Entry 与 catalog
 
 一个 Published Attachment 在 Camp View 中恰有一个稳定 Entry。Entry payload 不包含 Authority
-`.rovai-attachment.json`、display metadata、receipt、index、ACL/xattr/resource fork 或 executable mode。
+`.loom-attachment.json`、display metadata、receipt、index、ACL/xattr/resource fork 或 executable mode。
 普通文件和目录都从 Authority no-follow handle 复制为新节点；symlink/reparse、hardlink source、socket、FIFO、
 device、mount escape、类型/identity drift 或摘要不符整项拒绝。
 
@@ -89,7 +89,7 @@ Manifest 使用 `CampAttachmentViewReceiptV1`：
 ```json
 {
   "schemaVersion": 1,
-  "campId": "rvcamp_...",
+  "campId": "loomcamp_...",
   "publishedAttachmentRoot": "/absolute/current-camp/attachments",
   "rootIdentityDigest": "sha256:...",
   "minimumReadyGeneration": 2,
@@ -105,7 +105,7 @@ Runtime Input Delivery 使用 `RuntimeAttachmentAuthReceiptV1`：
 ```json
 {
   "schemaVersion": 1,
-  "campId": "rvcamp_...",
+  "campId": "loomcamp_...",
   "publishedAttachmentRoot": "/absolute/current-camp/attachments",
   "rootIdentityDigest": "sha256:...",
   "dispatchGeneration": 2,

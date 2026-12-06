@@ -51,7 +51,7 @@ http://<private-ip>:<port>/execution/<focusRunId>#t=<token>
 
 ## 3. 全局服务与端口设置
 
-Rovai Desktop 最多启动一个 `ExecutionViewService`，所有 Camp、队员和 AgentRun 共用同一端口。配置是 Main 私有的
+LOOM Desktop 最多启动一个 `ExecutionViewService`，所有 Camp、队员和 AgentRun 共用同一端口。配置是 Main 私有的
 精确 schema：
 
 ```json
@@ -88,9 +88,9 @@ maxRunCreatedAt
 提交、替换或扩大 scope。Core 重新校验 focus Run 的归属、时间、渠道/App、当前 Camp 与成员关系，再据此读取同
 Camp/队员历史；Camp 删除、成员移除或数据清理后返回不可用，Main 随即撤销 Token。
 
-Token 与明文只存在 Main 内存。关闭服务、recall 对应卡、Rovai 退出或重启均使其失效；不新增 Grant 数据库表、撤销表、
+Token 与明文只存在 Main 内存。关闭服务、recall 对应卡、LOOM 退出或重启均使其失效；不新增 Grant 数据库表、撤销表、
 Owner binding revision、一次性消费状态机或持久 Capability 子系统。直接 `open_url` 的权限语义是：能够看到或获得链接、
-能够访问 Rovai 所在局域网且 Token 仍有效的人，可以查看该只读投影；不得描述为“仅 Owner 可以打开”。
+能够访问 LOOM 所在局域网且 Token 仍有效的人，可以查看该只读投影；不得描述为“仅 Owner 可以打开”。
 
 ## 5. HTTP、实时流与公开投影
 
@@ -109,7 +109,7 @@ Core 可返回 Run 状态、触发消息摘要、Agent 公开正文、安全 com
 投影。Main 继续复用共享 redactor/projector，禁止返回终端输入、写文件入口、继续对话、停止/审批操作、任意文件读取、
 隐藏推理、完整工具输入、原始 patch、敏感环境变量、Cookie、Token 或未脱敏 detail。
 
-Web 执行台遵循当前 Rovai 双主题，并同时适配桌面与手机。触发消息位于顶部，同一 Camp/队员的授权历史 Run 按时间连续
+Web 执行台遵循当前 LOOM 双主题，并同时适配桌面与手机。触发消息位于顶部，同一 Camp/队员的授权历史 Run 按时间连续
 展示。每个 AgentRun 有独立过程 disclosure；当前 Run 默认展开、历史 Run 默认收起，用户均可手动切换。连续操作组与每个
 有公开 detail 的 command 继续使用与生产执行台相同的嵌套 disclosure，彼此独立展开或收起。页面不提供分页或写操作；
 选择某个 Run 只切换顶部触发消息摘要，不替代该 Run 自己的折叠入口。

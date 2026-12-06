@@ -69,7 +69,7 @@ Rust workspace 门禁 473 项通过、1 项既有 ignored；6 个定向 owner �
 
 ## 保留的判断
 
-- 不新增 MiniMax 专属 Auth/Provider 内容摘要。此前 A/B 证明的是 Rovai 每轮设置 permissionMode
+- 不新增 MiniMax 专属 Auth/Provider 内容摘要。此前 A/B 证明的是 LOOM 每轮设置 permissionMode
   的完整调用链；将来优化 setter 或升级 mcode 时重跑。启动 System Prompt 内容兼容 fence 保留，精确 resume 不变。
 - 64K 自动阈值压缩、同 Host/Session 连续性、单份 Charter 和后继发送已通过；手动 compact 后 App/Core
   冷恢复也已有证据。本轮不补压缩按钮，也不外推 overflow/retry、失败/取消或默认大窗口阈值。

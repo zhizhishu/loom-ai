@@ -92,4 +92,4 @@ Renderer 使用 `cron-parser` 提供就地反馈，最终接受与求值仍由 C
 - [App Shell 与统一侧栏](app-shell-navigation.md)
 - [Scheduled Automation v5](../../contracts/scheduled-automation-v5.md)
 - [Scheduled Automation Architecture](../../architecture/scheduled-automation.md)
-- [Rovai AI Design](../../../DESIGN.md)
+- [LOOM Design](../../../DESIGN.md)

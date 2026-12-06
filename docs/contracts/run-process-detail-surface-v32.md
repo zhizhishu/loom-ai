@@ -10,7 +10,7 @@ last_updated: 2026-09-12
 
 # Run Process Detail Surface v32
 
-继承 [v31](run-process-detail-surface-v31.md) 的执行过程、四轨 Tool 行、状态图形、文件入口、普通工具结果惰性读取和 Evidence 持久化边界。本版只替换 Rovai Built-in 的显示名称、详情来源和重复 Shell 载体展示；内部 operation、receipt、Canonical Activity、数据库和历史 Evidence 不变，不执行数据迁移。
+继承 [v31](run-process-detail-surface-v31.md) 的执行过程、四轨 Tool 行、状态图形、文件入口、普通工具结果惰性读取和 Evidence 持久化边界。本版只替换 LOOM Built-in 的显示名称、详情来源和重复 Shell 载体展示；内部 operation、receipt、Canonical Activity、数据库和历史 Evidence 不变，不执行数据迁移。
 
 ## Built-in 名称与入参
 
@@ -18,15 +18,15 @@ last_updated: 2026-09-12
 
 | 内部 operation | 显示名称 |
 | --- | --- |
-| `camp.message.send` | `rovai send` |
-| `team.gather` | `rovai gather` |
-| `member.create` | `rovai member create` |
-| `team.create_task` / `team.get_task` / `team.list_tasks` / `team.update_task` | `rovai task create` / `get` / `list` / `update` |
-| `camp.list` / `camp.search` / `camp.read` | `rovai camp list` / `search` / `read` |
-| `single_chat.history` | `rovai single-chat history` |
-| `history.search` | `rovai history search` |
-| `memory.view` / `memory.search` / `memory.read` / `memory.write` | `rovai memory view` / `search` / `read` / `write` |
-| `automation.list` / `get` / `create` / `run` / `close` / `update` / `delete` | `rovai automation list` / `get` / `create` / `run` / `close` / `update` / `delete` |
+| `camp.message.send` | `loom send` |
+| `team.gather` | `loom gather` |
+| `member.create` | `loom member create` |
+| `team.create_task` / `team.get_task` / `team.list_tasks` / `team.update_task` | `loom task create` / `get` / `list` / `update` |
+| `camp.list` / `camp.search` / `camp.read` | `loom camp list` / `search` / `read` |
+| `single_chat.history` | `loom single-chat history` |
+| `history.search` | `loom history search` |
+| `memory.view` / `memory.search` / `memory.read` / `memory.write` | `loom memory view` / `search` / `read` / `write` |
+| `automation.list` / `get` / `create` / `run` / `close` / `update` / `delete` | `loom automation list` / `get` / `create` / `run` / `close` / `update` / `delete` |
 
 详情只使用同一 operation 的 Core 公共 `operationProjection.canonicalInput`，以既有等宽 JSON 详情面展示。执行中、完成、失败、等待审批、停止、跳过和已记录七种状态使用相同的入参规则，状态仅由既有状态图形及可访问名称表达。详情不展示成功结果、错误说明、结果链接、Envelope、request/receipt 或摘要；不读取结果 Blob，也不从 raw input、Shell 或结果反推入参。
 
@@ -36,7 +36,7 @@ last_updated: 2026-09-12
 
 ## Shell 载体与正文省略
 
-一条完成的纯 Rovai CLI Shell 只有同时满足以下条件，才从本地展示列表折叠到已有 Built-in 行：
+一条完成的纯 LOOM CLI Shell 只有同时满足以下条件，才从本地展示列表折叠到已有 Built-in 行：
 
 - 属于同一 AgentRun，CLI 操作相同；
 - Core Catalog 已验证且可信的 Built-in 起止 Evidence sequence 严格位于该 Shell 的起止范围内；
@@ -47,7 +47,7 @@ last_updated: 2026-09-12
 
 折叠只改变显示列表，保留底层 Evidence 和 Canonical 身份。组内步骤数量按折叠后的可见操作计数，一次已关联的调用计一步；不改写审计或工具测量计数。
 
-仍展示的 Shell 中，`rovai send/gather --body VALUE`、`--body=VALUE` 以及旧位置正文整体省略；不再留下 `--body` 或 `[已隐藏]`。Rovai 的 heredoc/here-string JSON 输入载体在单行格式化前整体省略，后续独立命令保留。其他凭据继续使用原有敏感参数脱敏规则。共享公开 command 与名称会同步到使用它们的只读渠道视图，渠道结果策略保持既有合同。
+仍展示的 Shell 中，`loom send/gather --body VALUE`、`--body=VALUE` 以及旧位置正文整体省略；不再留下 `--body` 或 `[已隐藏]`。LOOM 的 heredoc/here-string JSON 输入载体在单行格式化前整体省略，后续独立命令保留。其他凭据继续使用原有敏感参数脱敏规则。共享公开 command 与名称会同步到使用它们的只读渠道视图，渠道结果策略保持既有合同。
 
 ## 视觉与交互
 

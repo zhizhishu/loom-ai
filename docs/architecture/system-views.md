@@ -6,9 +6,9 @@ status: accepted
 last_updated: 2026-10-08
 ---
 
-# Rovai AI 多 Agent 协作架构
+# LOOM 多 Agent 协作架构
 
-Rovai AI 是本地优先的多 Agent 协作工作台。队员拥有长期身份，在 Camp 中直接交流，通过各自的 Agent Runtime 执行工作，并将值得保留的经验沉淀为记忆。协作采用 **Peer 模式与轻量 Lead**：成员可以彼此委托和反馈，Lead 提供默认承接、组织与汇总。
+LOOM 是本地优先的多 Agent 协作工作台。队员拥有长期身份，在 Camp 中直接交流，通过各自的 Agent Runtime 执行工作，并将值得保留的经验沉淀为记忆。协作采用 **Peer 模式与轻量 Lead**：成员可以彼此委托和反馈，Lead 提供默认承接、组织与汇总。
 
 | 章节 | 关注的问题 | 图 |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Rovai AI 是本地优先的多 Agent 协作工作台。队员拥有长期身份�
 | 四、A2A 通信与成果交接 | 如何寻址、委托、返回并交付成果？ | 04 A2A 调用与返回 |
 | 五、协作组织与任务责任 | 如何选择协作方式、分配责任并交接成果？ | 05 协作组织与任务责任 |
 | 六、一次 AgentRun 的生命周期 | 平台在什么时机准备能力、提供输入并承接执行结果？ | 06 加载与执行时序 |
-| 七、平台内置 Toolkit | Skill、CLI 与 Core 如何配合提供平台能力？ | 07 Rovai CLI Toolkit 架构 |
+| 七、平台内置 Toolkit | Skill、CLI 与 Core 如何配合提供平台能力？ | 07 LOOM CLI Toolkit 架构 |
 | 八、动态上下文 | 每次 Run 如何获得所需信息，长会话如何持续接续？ | 08 三层引导与六层动态输入；09 长会话输入 |
 | 九、记忆与队员成长 | 经验如何形成、复用、治理并指导后续实践？ | 10 记忆提报与持续演进 |
 | 十、技术栈 | 桌面、协作内核、原生 Runtime 与本地存储如何连接？ | 11 技术栈架构 |
@@ -27,9 +27,9 @@ Rovai AI 是本地优先的多 Agent 协作工作台。队员拥有长期身份�
 
 ### 图 01：系统全景架构
 
-Rovai 以长期队员为协作主体，通过 Camp 组织共同工作，并连接本机已有的 Coding Agent Runtime。
+LOOM 以长期队员为协作主体，通过 Camp 组织共同工作，并连接本机已有的 Coding Agent Runtime。
 
-![Rovai AI 系统全景架构：用户入口、长期队员、Camp、Core、Runtime 与工作资源](assets/system-views/01-collaboration.svg)
+![LOOM 系统全景架构：用户入口、长期队员、Camp、Core、Runtime 与工作资源](assets/system-views/01-collaboration.svg)
 
 ## 二、队员身份与 Runtime
 
@@ -76,9 +76,9 @@ Rovai 以长期队员为协作主体，通过 Camp 组织共同工作，并连�
 
 ## 七、平台内置 Toolkit
 
-### 图 07：Rovai CLI 平台内置 Toolkit
+### 图 07：LOOM CLI 平台内置 Toolkit
 
-Skill 经原生发现路径提供协作方法，Agent 使用 `rovai` CLI 调用平台动作。经认证的本地 IPC 将请求交给 Core，由领域服务执行并返回适合 Agent 使用的结构化结果。
+Skill 经原生发现路径提供协作方法，Agent 使用 `loom` CLI 调用平台动作。经认证的本地 IPC 将请求交给 Core，由领域服务执行并返回适合 Agent 使用的结构化结果。
 
 ![Toolkit 架构：原生 Skill 发现、CLI 命令、本地 IPC、Core Router 与领域能力](assets/system-views/07-toolkit.svg)
 
@@ -106,7 +106,7 @@ Session Bootstrap 在顶部展开会话约定、队员身份和记忆入口三�
 
 ## 十、技术栈
 
-### 图 11：Rovai AI 技术栈架构
+### 图 11：LOOM 技术栈架构
 
 Electron 桌面连接本机能力与 Rust 协作内核，Core 通过 Adapter 对接不同原生 Agent 协议。SQLite、全文索引与受管文件承载本地数据，原生 Runtime 连接模型、工具、项目目录与外部 MCP。
 

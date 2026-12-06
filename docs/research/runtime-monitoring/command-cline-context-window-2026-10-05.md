@@ -8,7 +8,7 @@ last_updated: 2026-10-05
 # Command Code / Cline 上下文窗口补采
 
 User 消息 `4ce38f7b-f00a-4dd5-b3e5-fb2fd29ebf00` 要求再次尝试取得 Context。沿分支
-`rovai/mission/052`、基线 `36087342`。此前“当前 BYOK 未提供窗口”的调查不完整：只查询了普通
+`loom/mission/052`、基线 `36087342`。此前“当前 BYOK 未提供窗口”的调查不完整：只查询了普通
 `/models`，遗漏同一服务的版本化模型元数据入口。旧记录保留为当时证据，本记录更正当前结论。
 
 ## 真实 Provider 返回
@@ -24,7 +24,7 @@ User 消息 `4ce38f7b-f00a-4dd5-b3e5-fb2fd29ebf00` 要求再次尝试取得 Cont
 
 该差异与 [sub2api 官方路由](https://github.com/Wei-Shaw/sub2api/blob/main/backend/internal/server/routes/gateway.go)
 一致：带 client_version 的模型发现可选择元数据格式。这里的 `0.157.1` 是本次探针的请求参数，
-不是 Cline 版本或 Rovai 新增的版本准入门槛。
+不是 Cline 版本或 LOOM 新增的版本准入门槛。
 只保存数字、模型身份和字段名，没有保存模型指令、账号、API Key 或 Provider URL。
 
 272000 是该目录为精确模型报告的默认窗口；872000 是独立的最大可选窗口，不能直接当成当前分母。
@@ -75,11 +75,11 @@ Command Code 1.66.0 的 [BYOK 配置](https://commandcode.ai/docs/byok)同样支
 实际显示 `12.6k / 272k · 259.4k remaining (estimated)`。与
 [官方 Context 文档](https://commandcode.ai/docs/context)一致，恢复后的 used 标为本地估算，不能拿 12.6k
 替换 Core 已采集的实际模型 input；272k 则证明此原生配置已用于窗口显示。
-本次没有把终端文本抓取接进产品；Command Code 仍缺 Product Adapter，不能称其 Rovai App 圆环已通过。
+本次没有把终端文本抓取接进产品；Command Code 仍缺 Product Adapter，不能称其 LOOM App 圆环已通过。
 
 ## 验证与交付
 
-`cargo test -p rovai-core --features extended-tests --lib cline::tests::` 两个既有 owner 通过；
+`cargo test -p loom-core --features extended-tests --lib cline::tests::` 两个既有 owner 通过；
 `node --test scripts/lib/cline-observer.test.mjs` 通过。覆盖 Host 快照/配置变化、实际模型与 Provider 匹配、
 window-only、无效/未知来源、私有字段及跨 Run 排除。macOS arm64 打包、ad-hoc 验签及文档通用门禁通过。
 Rust workspace 455 passed / 2 ignored。未修改 Renderer 代码、未增加独立测试、未退役测试。

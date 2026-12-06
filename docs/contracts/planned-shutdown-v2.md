@@ -61,7 +61,7 @@ last_error_code = planned_shutdown_cancelled
 ```
 
 `planned_shutdown_outcome_unknown` is required whenever accepted/delivery-unknown input or another unsettled external
-effect remains. Null Runtime-terminal fields are normative: product fencing closes Rovai execution authority but does
+effect remains. Null Runtime-terminal fields are normative: product fencing closes LOOM execution authority but does
 not claim a Provider terminal outcome.
 
 The transaction fences Run-local obligations as follows:
@@ -102,7 +102,7 @@ A product-fenced Run is a normal terminal `cancelled` Run. If its input or effec
 `hasUnsettledExternalEffects = true` and Renderer shows the existing terminal warning “外部效果待确认”. It must not
 show a spinner, “恢复中”, “投递待确认” or “结果待确认”, and it must not offer automatic retry or blocker resolution.
 
-The controlled-shutdown overlay states that Rovai first waits for reliable Runtime terminal results, then stops any
+The controlled-shutdown overlay states that LOOM first waits for reliable Runtime terminal results, then stops any
 execution it cannot confirm while retaining external-effect evidence for later inspection. It does not claim rollback.
 
 ## 5. Report and deadline

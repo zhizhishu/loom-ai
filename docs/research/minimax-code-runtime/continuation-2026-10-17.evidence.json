@@ -195,7 +195,7 @@
     "providerFormat": "openai-responses",
     "model": "gpt-6",
     "channel": "development",
-    "threadId": "rvcamp_01m5440xzxefss5k4dskt5fgfg",
+    "threadId": "loomcamp_01m5440xzxefss5k4dskt5fgfg",
     "runs": [
       {
         "id": "362ca71b-4b3c-464f-bead-8872ab32fb02",

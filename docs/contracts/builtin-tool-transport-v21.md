@@ -37,7 +37,7 @@ The existing optional `lease` field, when active, has exactly these required dat
 Core writes executionRoot from the current AgentRun workspace and runTmp from the exact configured/reset lease root before
 publishing active context. Both paths are absolute. Authentication over IPC remains the original process/lease credentials;
 Core never accepts these context paths as caller-supplied authorization roots. CLI versions fail closed on incompatible context.
-The process-stable `ROVAI_RUN_TMP` environment variable and each Adapter's exact native root admission remain unchanged.
+The process-stable `LOOM_RUN_TMP` environment variable and each Adapter's exact native root admission remain unchanged.
 
 ## Send preparation and compatibility
 

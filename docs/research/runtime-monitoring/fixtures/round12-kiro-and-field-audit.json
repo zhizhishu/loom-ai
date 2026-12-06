@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "observedAt": "2026-10-03T08:04:11.957Z",
-  "threadId": "rvcamp_01m3ynbhzxe0s9rstfra7x1efm",
+  "threadId": "loomcamp_01m3ynbhzxe0s9rstfra7x1efm",
   "productionCommit": "a99a4bf050fd33034531c29d980582cf2c1345e5",
   "scope": "New Kiro healthy ACP probe, independent numeric reread of missing native fields, retained latest successful App Runs and fresh 15-member Renderer check; no claim of new healthy calls for every Runtime.",
   "overallComplete": false,

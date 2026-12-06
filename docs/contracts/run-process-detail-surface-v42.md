@@ -12,7 +12,7 @@ last_updated: 2026-09-25
 
 继承 [v41](run-process-detail-surface-v41.md) 的三位置执行台、operation 单记录生命周期、独立
 `changeSequence`、输入/结果分离 Blob、content-free thinking phase 与历史兼容读取。本版只改变新进入 Core 的
-普通 Tool 结果文本：Runtime 实际交给 Agent 的结果不变，Rovai 的持久化与展示副本执行永久 7,680 UTF-8 字节上限。
+普通 Tool 结果文本：Runtime 实际交给 Agent 的结果不变，LOOM 的持久化与展示副本执行永久 7,680 UTF-8 字节上限。
 
 ## 统一持久化投影
 
@@ -66,7 +66,7 @@ Shell 是纯 CLI 命令。该关联只影响展示，不更改 Evidence、Canoni
 
 Execution Evidence 新增可缺省 `outputTruncated`：`false` 表示该次完整快照已全部保存，`true` 表示至少一个普通输出
 字节被永久舍弃，字段缺失/`null` 表示历史 unknown。它不复用 Blob/preview 的 `isTruncated` 或
-`_rovaiContent.complete`，反序列化历史行时也不得默认为 `false`。
+`_loomContent.complete`，反序列化历史行时也不得默认为 `false`。
 
 详情仍在用户展开精确 Tool 后按需读取，但只能读到已保存结果。`outputTruncated=true` 时 Renderer 在结果下显示：
 “结果过长，部分内容已省略。”，并不得承诺或提供“读取完整结果”的恢复路径。结构化 diff、Files Changed、

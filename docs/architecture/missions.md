@@ -48,7 +48,7 @@ registration, owner marker, Host and occupancy without requiring its current bra
 managed branch. Checkout observation is a separate best-effort read: branch plus `HEAD`, detached `HEAD`, or
 unavailable. It is neither persisted nor allowed to change resource ownership. A branch change, missing managed
 branch, detached `HEAD`, checkout-observation failure or unavailable Diff base cannot alone block Runtime launch.
-Rovai does not switch or adopt branches and does not rewrite the fixed base.
+LOOM does not switch or adopt branches and does not rewrite the fixed base.
 
 MissionGit computes cumulative changes from the recorded `base_sha` to the current Worktree content with an
 independent temporary index, including committed, staged, unstaged and untracked changes. One changes request
@@ -104,7 +104,7 @@ project definition facts without raw attachment paths. The opaque internal ID is
 Agent-facing results and Context.
 
 The opaque ID remains the relational and Agent key. A monotonic integer is the human and Git naming identity:
-UI renders `M-018`, while the paired branch and sibling worktree use `rovai/mission/018` and `<repo>-mission-018`.
+UI renders `M-018`, while the paired branch and sibling worktree use `loom/mission/018` and `<repo>-mission-018`.
 Deleted numbers are never reused; collision suffixes do not change the number. Context materialization projects compact identity/status and trusted start intent. The actual workspace
 snapshot has its own dynamic section and acceptance marker, fenced to the native binding/generation.
 No Mission business version is taught to Agents; field patches use last-committed values.

@@ -32,13 +32,13 @@ operation matrix.
 
 | Canonical operation | CLI |
 | --- | --- |
-| `automation.list` | `rovai automation list` |
-| `automation.get` | `rovai automation get` |
-| `automation.create` | `rovai automation create` |
-| `automation.run` | `rovai automation run` |
-| `automation.close` | `rovai automation close` |
-| `automation.update` | `rovai automation update` |
-| `automation.delete` | `rovai automation delete` |
+| `automation.list` | `loom automation list` |
+| `automation.get` | `loom automation get` |
+| `automation.create` | `loom automation create` |
+| `automation.run` | `loom automation run` |
+| `automation.close` | `loom automation close` |
+| `automation.update` | `loom automation update` |
+| `automation.delete` | `loom automation delete` |
 
 `list/get` are reads. `create/run/close/update/delete` summaries and help explicitly require user
 intent; possession of a current Built-in lease does not authorize a management mutation. Core

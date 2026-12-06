@@ -1,6 +1,6 @@
 // Diagnostic only: unmodified official ACP, loopback Responses, isolated native storage.
 // Does not create Core Runs or qualify built-in collaboration. Expected CLI result: failure.
-// Usage: node <this-file> /path/to/hermes /path/to/prepared-hermes-home /path/to/rovai
+// Usage: node <this-file> /path/to/hermes /path/to/prepared-hermes-home /path/to/loom
 // The prepared Home is used only for its installs/ dependency cache, never config or credentials.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -12,12 +12,12 @@ import { join, isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
 const [executable, dependencyHome, cli] = process.argv.slice(2)
 assert([executable, dependencyHome, cli].every(p => p && isAbsolute(p)), 'Provide three absolute paths; see usage')
-const root = await realpath(await mkdtemp(join(tmpdir(), 'rovai-native-acp-boundary-')))
+const root = await realpath(await mkdtemp(join(tmpdir(), 'loom-native-acp-boundary-')))
 const nativeHome = join(root, '.hermes'), project = join(root, 'project')
 await mkdir(nativeHome, {mode:0o700}); await mkdir(project)
 await symlink(join(dependencyHome, 'installs'), join(nativeHome,'installs'))
 const sh = s => "'" + s.replaceAll("'", "'\\''") + "'"
-const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('ROVAI_')&&!k.startsWith('HERMES_')))
+const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('LOOM_')&&!k.startsWith('HERMES_')))
 Object.assign(env,{HERMES_HOME:nativeHome,HERMES_DISABLE_LAZY_INSTALLS:'1',HERMES_NATIVE_PROBE_KEY:'loopback-only',PATH:'/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'})
 const plans=new Map(), calls=new Map(), wire=[], clients=[], processes=[]
 let fault
@@ -53,7 +53,7 @@ const exists=async path=>{try{await readFile(path);return true}catch{return fals
 async function until(fn,ms=60000){const deadline=Date.now()+ms;while(Date.now()<deadline){if(fault)throw fault;const value=await fn();if(value)return value;await new Promise(r=>setTimeout(r,100))}throw Error('Timed out waiting for fixture')}
 function alive(pid){try{process.kill(pid,0);return true}catch{return false}}
 async function acp(label){
- const child=spawn(executable,['--profile','default','acp'],{cwd:project,env:{...env,PATH:join(cli,'..')+':'+env.PATH,ROVAI_CLI_CONTEXT:join(root,label+'-context.json'),ROVAI_AGENT_CLI:cli,ROVAI_PROBE_RUN:label},detached:true,stdio:['pipe','pipe','pipe']})
+ const child=spawn(executable,['--profile','default','acp'],{cwd:project,env:{...env,PATH:join(cli,'..')+':'+env.PATH,LOOM_CLI_CONTEXT:join(root,label+'-context.json'),LOOM_AGENT_CLI:cli,LOOM_PROBE_RUN:label},detached:true,stdio:['pipe','pipe','pipe']})
  processes.push(child);let id=0,stderr='';const pending=new Map(),events=[]
  child.stderr.on('data',d=>stderr+=d)
  const closed=new Promise(r=>child.once('close',(code,signal)=>{for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('ACP closed'))}pending.clear();r({code,signal})}))
@@ -63,7 +63,7 @@ async function acp(label){
   const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result)
  })
  const client={child,events,get stderr(){return stderr},request(method,params={}){return new Promise((resolve,reject)=>{const next=++id,timer=setTimeout(()=>{pending.delete(next);reject(Error('ACP timeout '+method))},120000);pending.set(next,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:next,method,params})+'\n')})},notify(method,params){child.stdin.write(JSON.stringify({jsonrpc:'2.0',method,params})+'\n')},async close(){child.stdin.end();const timer=setTimeout(()=>child.kill('SIGTERM'),3000);const result=await closed;clearTimeout(timer);return result}}
- clients.push(client);await client.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'rovai-native-boundary-probe',version:'1'}});return client
+ clients.push(client);await client.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'loom-native-boundary-probe',version:'1'}});return client
 }
 const report={fixture:root,official:execFileSync(executable, ['--version'], {env, encoding:'utf8'}).trim(),sessions:{},checks:{},limitations:[]}
 let gateway, autoGatewayPid
@@ -78,16 +78,16 @@ try {
  assert.notEqual(sa,sb);report.sessions={a:sa,b:sb}
  for(const [client,sid] of [[a,sa],[b,sb]])await client.request('session/set_mode',{sessionId:sid,modeId:'dont_ask'})
  const prompt=(client,sid,name)=>client.request('session/prompt',{sessionId:sid,prompt:[{type:'text',text:'NATIVE_PROBE:'+name}]})
- function identity(name){const file=join(root,name+'.json');plans.set(name,`python3 -c ${sh('import os,json,subprocess; assert not os.environ.get("ROVAI_CLI_CONTEXT"), "Unexpected live CLI context in isolated Gateway"; d={k:os.environ.get(k) for k in ["ROVAI_CLI_CONTEXT","ROVAI_AGENT_CLI","ROVAI_PROBE_RUN"]}; d["version"]=subprocess.run("rovai --version",shell=True,capture_output=True,text=True).__dict__.get("stdout"); p=subprocess.run(['+JSON.stringify(cli)+',"send","--public-only","--body","NATIVE_ISOLATED_PROBE"],capture_output=True,text=True); d["send_exit"]=p.returncode; d["send_stdout"]=p.stdout; d["send_stderr"]=p.stderr; open('+JSON.stringify(file)+',"w").write(json.dumps(d))')}`);return file}
+ function identity(name){const file=join(root,name+'.json');plans.set(name,`python3 -c ${sh('import os,json,subprocess; assert not os.environ.get("LOOM_CLI_CONTEXT"), "Unexpected live CLI context in isolated Gateway"; d={k:os.environ.get(k) for k in ["LOOM_CLI_CONTEXT","LOOM_AGENT_CLI","LOOM_PROBE_RUN"]}; d["version"]=subprocess.run("loom --version",shell=True,capture_output=True,text=True).__dict__.get("stdout"); p=subprocess.run(['+JSON.stringify(cli)+',"send","--public-only","--body","NATIVE_ISOLATED_PROBE"],capture_output=True,text=True); d["send_exit"]=p.returncode; d["send_stdout"]=p.stdout; d["send_stderr"]=p.stderr; open('+JSON.stringify(file)+',"w").write(json.dumps(d))')}`);return file}
  const ia=identity('identity-a'),ib=identity('identity-b')
  await Promise.all([prompt(a,sa,'identity-a'),prompt(b,sb,'identity-b')])
  report.identity=[JSON.parse(await readFile(ia)),JSON.parse(await readFile(ib))]
- assert(report.identity.every(x=>x.ROVAI_CLI_CONTEXT===null&&x.ROVAI_AGENT_CLI===null&&x.ROVAI_PROBE_RUN===null&&x.send_exit!==0))
+ assert(report.identity.every(x=>x.LOOM_CLI_CONTEXT===null&&x.LOOM_AGENT_CLI===null&&x.LOOM_PROBE_RUN===null&&x.send_exit!==0))
  report.checks.acpEnvironmentNotForwarded=true;report.limitations.push('No successful built-in Send; these are ACP session labels, not validated Core member/Run/lease attribution.')
  await a.close();assert(alive(gateway.pid))
  const a2=await acp('member-a-run-2');await a2.request('session/load',{sessionId:sa,cwd:project,mcpServers:[]})
  const ia2=identity('identity-a2');await prompt(a2,sa,'identity-a2');report.identity.push(JSON.parse(await readFile(ia2)))
- assert(report.identity[2].ROVAI_CLI_CONTEXT===null);report.checks.originalSessionResumed=true
+ assert(report.identity[2].LOOM_CLI_CONTEXT===null);report.checks.originalSessionResumed=true
  plans.set('cancel-a',`printf started > ${sh(join(root,'cancel-started'))}; sleep 20; printf late > ${sh(join(root,'cancel-late'))}`)
  const pa=prompt(a2,sa,'cancel-a');pa.catch(()=>{})
  await until(()=>exists(join(root,'cancel-started')))

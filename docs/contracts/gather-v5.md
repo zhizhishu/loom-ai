@@ -27,7 +27,7 @@ The `to` input schema description is exactly:
 Canonical Agent IDs to gather from. Effective recipients are frozen in canonical byte order.
 ```
 
-The `rovai gather --to` CLI help is exactly:
+The `loom gather --to` CLI help is exactly:
 
 ```text
 Canonical member target; repeat for each additional distinct member.

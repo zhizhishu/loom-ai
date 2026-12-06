@@ -1,7 +1,7 @@
 {
   "date": "2026-10-24",
   "platform": "macOS arm64",
-  "rovaiBaseline": "0279267e6a1dfbe4c2611e84b855508589c50647",
+  "loomBaseline": "0279267e6a1dfbe4c2611e84b855508589c50647",
   "nativeVersion": "Hermes Agent v0.22.4 (2026.9.24) · stable · local 4d04303818b6",
   "nativeSourceCommit": "4d04303818b61bf3aa09278af48356315515965b",
   "nativeSourceModified": false,
@@ -22,28 +22,28 @@
   "sessionIdsDistinct": true,
   "identity": [
     {
-      "ROVAI_CLI_CONTEXT": null,
-      "ROVAI_AGENT_CLI": null,
-      "ROVAI_PROBE_RUN": null,
-      "version": "rovai 0.4.16 contract-v43 ipc-v3\n",
+      "LOOM_CLI_CONTEXT": null,
+      "LOOM_AGENT_CLI": null,
+      "LOOM_PROBE_RUN": null,
+      "version": "loom 0.4.16 contract-v43 ipc-v3\n",
       "send_exit": 2,
       "send_stdout": "{\"error\":{\"code\":\"builtin_tool.cli_error\",\"message\":\"Built-in Tool request could not be completed.\",\"recovery\":\"stop\"}}\n",
       "send_stderr": ""
     },
     {
-      "ROVAI_CLI_CONTEXT": null,
-      "ROVAI_AGENT_CLI": null,
-      "ROVAI_PROBE_RUN": null,
-      "version": "rovai 0.4.16 contract-v43 ipc-v3\n",
+      "LOOM_CLI_CONTEXT": null,
+      "LOOM_AGENT_CLI": null,
+      "LOOM_PROBE_RUN": null,
+      "version": "loom 0.4.16 contract-v43 ipc-v3\n",
       "send_exit": 2,
       "send_stdout": "{\"error\":{\"code\":\"builtin_tool.cli_error\",\"message\":\"Built-in Tool request could not be completed.\",\"recovery\":\"stop\"}}\n",
       "send_stderr": ""
     },
     {
-      "ROVAI_CLI_CONTEXT": null,
-      "ROVAI_AGENT_CLI": null,
-      "ROVAI_PROBE_RUN": null,
-      "version": "rovai 0.4.16 contract-v43 ipc-v3\n",
+      "LOOM_CLI_CONTEXT": null,
+      "LOOM_AGENT_CLI": null,
+      "LOOM_PROBE_RUN": null,
+      "version": "loom 0.4.16 contract-v43 ipc-v3\n",
       "send_exit": 2,
       "send_stdout": "{\"error\":{\"code\":\"builtin_tool.cli_error\",\"message\":\"Built-in Tool request could not be completed.\",\"recovery\":\"stop\"}}\n",
       "send_stderr": ""

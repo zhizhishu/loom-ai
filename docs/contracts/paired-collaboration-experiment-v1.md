@@ -14,7 +14,7 @@ last_updated: 2026-08-13
 
 ## Definition 与 arm planning
 
-`rovai.benchmark.paired-trial-definition@1.0.0` 必须在任何 arm dispatch 前冻结：
+`loom.benchmark.paired-trial-definition@1.0.0` 必须在任何 arm dispatch 前冻结：
 
 - experiment ID/version、estimand、development/holdout partition 和 replicate count；
 - Case ID/version/seal、Tool Measurement Spec/Fixture/Oracle digests 和 verifier identity；
@@ -41,7 +41,7 @@ identity、缺失 evidence 或 blinding canary/configuration drift 均 fail clos
 
 ## Resource Measurement Profile
 
-`rovai.benchmark.resource-measurement-profile@1.0.0` 的每个 metric descriptor 必须包含：
+`loom.benchmark.resource-measurement-profile@1.0.0` 的每个 metric descriptor 必须包含：
 
 ```json
 {
@@ -72,7 +72,7 @@ identity、缺失 evidence 或 blinding canary/configuration drift 均 fail clos
 
 `comparePairedTrial` 先验证 Definition binding、fresh state、Case/verifier/Tool spec、common factors、treatment-only diff、
 arm completion、Hard Outcome 和可选 blinded Outcome quality。输出
-`rovai.benchmark.paired-comparison@1.0.0`，outcome stratum 闭集：
+`loom.benchmark.paired-comparison@1.0.0`，outcome stratum 闭集：
 
 - `both_pass`
 - `team_only_pass`

@@ -4,7 +4,7 @@
 
 - Generation: follow the confirmed reference and appearance. Keep a specified character recognizable and match the requested version. Without a style preference, use illustration.
 - Recommend a single 512 x 512 or 1024 x 1024 square image: a centered face or symbol, key features inside the central circular area, and a simple background. Avoid text, watermarks and decorative borders. These are generation recommendations, not upload requirements.
-- Supplied image: use the user's file. Non-square images are supported; Rovai handles avatar framing.
+- Supplied image: use the user's file. Non-square images are supported; LOOM handles avatar framing.
 - Online source: follow the user's reference and download a suitable image file.
 
 ## Validate and submit

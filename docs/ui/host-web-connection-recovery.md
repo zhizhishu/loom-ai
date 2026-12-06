@@ -51,5 +51,5 @@ SSE 续传与条互补：`invalidate` 帧的 `id` 是完整游标 `<epoch>:<seq>
 编辑器与持久草稿同步清理、后续编辑保留。
 同一用例还用正式 ConsoleClient 验证真实 Core 明确失败的 Promise 结算，以及提交后丢响应时只读核对、零重复发送。
 运行前构建 WebUI 和 Host；
-可用 `ROVAI_HOST_BIN` 指定现有 Host 二进制，报告记录其摘要。测试自行隔离数据、Skills、MCP 与浏览器，
-不配置或调用 Runtime。`ROVAI_WEB_RECOVERY_OUTPUT` 可指定两种用例的截图与 JSON 输出目录。
+可用 `LOOM_HOST_BIN` 指定现有 Host 二进制，报告记录其摘要。测试自行隔离数据、Skills、MCP 与浏览器，
+不配置或调用 Runtime。`LOOM_WEB_RECOVERY_OUTPUT` 可指定两种用例的截图与 JSON 输出目录。

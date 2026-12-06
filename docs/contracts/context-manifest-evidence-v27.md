@@ -19,10 +19,10 @@ Runs retain their original Manifest, Profile, payload bytes and digests.
 New Mission bindings append this exact Mission-only block to the public Session Charter:
 
 ```text
-Rovai Mission Contract
+LOOM Mission Contract
 
-- All current members may use `rovai mission get|update|status` to maintain this Camp's Mission.
-- Use `rovai mission get` when the current Mission's full definition is missing or outdated; judge completion against that definition.
+- All current members may use `loom mission get|update|status` to maintain this Camp's Mission.
+- Use `loom mission get` when the current Mission's full definition is missing or outdated; judge completion against that definition.
 - The Mission working directory is already prepared. Continue follow-up work there on its current checkout by default. Do not create or switch branches, or create another Worktree, merely because a new Run starts, context is compacted, or more changes are requested. Follow explicit user requests for a different branch or baseline.
 - Change status only when the whole Mission's state changes, not merely when your Run ends.
 ```
@@ -35,10 +35,10 @@ All new public bindings use Session Charter revision 12. Its shared Built-in CLI
 line with:
 
 ```text
-- Use `rovai --help` to choose an operation and its exact `--help` for syntax. Reuse help already available in the current Native Session.
+- Use `loom --help` to choose an operation and its exact `--help` for syntax. Reuse help already available in the current Native Session.
 ```
 
-This aligns the stable Charter with the v31 `rovai task --help` family index without adding Task fields or workflows.
+This aligns the stable Charter with the v31 `loom task --help` family index without adding Task fields or workflows.
 Revision 12 rotates new Binding compatibility; historical Bootstrap evidence, Manifest rows and frozen input bytes remain
 immutable. Formatter 27, Manifest 27, Profile 8, section selection, ordering and evidence do not change.
 

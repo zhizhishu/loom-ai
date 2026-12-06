@@ -155,7 +155,7 @@ UI 仍是未验证。真实 App 的严格思考验收现在同时要求 Core 来
 TypeScript、fmt、workspace check、文档 10 项测试、通用／当前 main base 的文档治理门与 arm64
 App 签名均通过。Rust 准入清单保留全部原断言，Pi extension owner 仅随新增数值 hooks 更新命名和版本。
 
-Core 私有路径没有新建正文／思考存储通道。本地 Runtime 自己已持有的 journal 仍由其拥有，Rovai
+Core 私有路径没有新建正文／思考存储通道。本地 Runtime 自己已持有的 journal 仍由其拥有，LOOM
 只读数值 DTO／SQL 元数据；不复制 journal、part、正文、思考、工具参数或内容哈希到监控。
 Pi status 的额外内容字段被拒绝；Claude 私有数值事件在 Evidence／IPC 分发前消费。
 

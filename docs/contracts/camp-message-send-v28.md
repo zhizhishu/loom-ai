@@ -15,4 +15,4 @@ last_updated: 2026-10-17
 
 只按显式收件人、消息规则、membership、Runtime 和权限准入；删除 Task terminal、assignee 和数量歧义对 Send 的门禁。已排队旧关联工作和用户继续不重新检查 Task 状态/分配，历史关联不改写。Task 关闭只使 Task 操作自身不可用。
 
-Bootstrap、Send 描述和 cli-operations 使用一套简洁教学；新增 Task 时仅 task 子命令 help 教学 create 后可 `rovai send --to <assignee>`。
+Bootstrap、Send 描述和 cli-operations 使用一套简洁教学；新增 Task 时仅 task 子命令 help 教学 create 后可 `loom send --to <assignee>`。

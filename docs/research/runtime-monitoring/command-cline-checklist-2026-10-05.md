@@ -41,7 +41,7 @@ User 消息 52 后继续完成的真实崩溃矩阵、排队恢复与 Session �
 3. 官方 `appendSystemPrompt` 按完整 `state.sessionId` 读取冻结 B；Mod readiness 验证 nonce/PID/revision，
    每次模型请求验证绑定、摘要和大小。原生吞普通异常，所以坏绑定直接退出 Host，不能无 B 继续生成。
    App 持久化的 delivery mode 为 `managed_system_prompt`；普通 user prompt 只交付 P。
-4. 原生 `config.json.model` 可以使用自定义 BYOK。上游 ACP picker/set_model 不接受该 ID 时，Rovai
+4. 原生 `config.json.model` 可以使用自定义 BYOK。上游 ACP picker/set_model 不接受该 ID 时，LOOM
    使用 `command-code-cli://runtime-default` 保留原生默认；不伪造自定义模型的显式选择能力。
 5. 工具初始/终态按 Session、Prompt、ToolCall 配对，补回稀疏终态的路径与参数；过滤尚未执行的 proposed
    diff，仅成功单次 edit_file 替换生成 `reported_mutation`。中文/空格文件、Command 与 Files Changed
@@ -95,7 +95,7 @@ Prompt 才延迟加载 Plugin，ACP 无已验证的 required-plugin readiness。
 因此当前组合的 MCP invocation 保持未通过，不能靠模拟 shell 调用、替换模型 ID 或握手状态宣称成功。
 
 另用限一次 search 的真实模型验证了配置更新、HTTP `initialize/tools/list` 与测试头、撤销后工具/Skill 不再可见，以及 native 同名
-优先：Rovai exposure 为 `skipped_native_name_conflict`，实际启动的是 native 定义。它们是连接与发现证据，
+优先：LOOM exposure 为 `skipped_native_name_conflict`，实际启动的是 native 定义。它们是连接与发现证据，
 不覆盖上述真正工具调用缺口。没有静默修改第三方 CLI 或增设另一套 MCP 代理。
 
 ## 按 Checklist 全部 14 轴对照
@@ -115,7 +115,7 @@ Prompt 才延迟加载 Plugin，ACP 无已验证的 required-plugin readiness。
 | Tool / Action / Output | 原生 ID、准确路径、生命周期、输出、退出码和分级 Diff | **部分**：App read/edit ±、失败编辑、非零与空输出通过；部分 editor 路径/大输出未全验 | **部分**：App 中文空格 read/edit/read、+1/−1 点击通过；原生 stdout/stderr、16001 字节和空输出过；非零 exit 上游仍 completed/text-only，不猜退出码 |
 | Narration / Final / Missing-Send | 思考私有、显式 send、唯一 final、合格 zero-send 恢复 | **部分**：显式发送、zero-send 与公开去重已过；故障后终态单独记录 | **部分**：App 显式 CLI 与零发送最终回复恢复通过；MCP 搜索循环取消后不恢复公开结果，故障矩阵见新增证据 |
 | Permission / Approval / Workspace | 原生审批权威；allow/deny/cancel；授权目录 | **部分**：App allow_once / deny 已过：允许后写入，拒绝无文件且 Run 正常结束；拒绝后回复与 manual→auto 权限刷新通过；更广审批选项/并发矩阵未验 | **部分**：五种原生 mode 接线；真实 default deny 和运行中 cancel 通过；App allow_once/deny 已验，允许后写入成功，拒绝无目标文件；default→bypass 刷新后新写入无审批 |
-| Built-in rovai CLI | 当前 Run lease、进程注入、结束解除、发送去重 | **部分**：App first/warm/第二成员/cold 显式公开回帖已过；全 operation 矩阵未完成 | **部分**：App first/warm/cold 真实公开发送通过；全 operation 矩阵未完成，运行中退出清理已过 |
+| Built-in loom CLI | 当前 Run lease、进程注入、结束解除、发送去重 | **部分**：App first/warm/第二成员/cold 显式公开回帖已过；全 operation 矩阵未完成 | **部分**：App first/warm/cold 真实公开发送通过；全 operation 矩阵未完成，运行中退出清理已过 |
 | Usage / Cache / Cost | 消费与 Context 分离、稀疏原生字段、未知 NULL | **部分**：四桶、可选 reasoning、live used、配置匹配 272k 和重开已过；费用未知 | **部分**：Prompt 四桶 cache-inclusive、实测命中、latest used/272k、App 持久化通过；reasoning 和 Run fee 未得到可归属值 |
 | Retry / Queue / Cancel / Cleanup | accepted 不盲投、迟到隔离、取消/断网/整树回收 | **部分**：工具 cancel、planned shutdown、Runtime/Core/App SIGKILL 通过；超过 75 秒无迟到写入，排队输入在 cleanup ACK 后自动成功；Provider overload 后不重放已发送输入 | **部分**：工具 cancel、planned shutdown、Runtime/Core/App SIGKILL 通过；新 Core 回收 ledger 后开放调度；超过 75 秒无迟到文件，排队输入在 cleanup ACK 后自动成功；完整网络/压力矩阵未验 |
 | Ready / Version / Platform | 安装 Ready 与行为资格分离；逐平台固定版本证据 | **Preview**：macOS arm64；其他平台 NotQualified | **Preview**：最低 1.74.1、catalog 18 项、schema 135、macOS arm64；其他平台 NotQualified |
@@ -154,7 +154,7 @@ Cline 拒绝回归最终 Run `1d633037-d57b-4ee0-bfe7-0beca9dbfdfd` 正常 succe
 随后 Command Run `14325670-a3ec-4c1b-8630-ae33a9c3bb2b`、Cline Run
 `7cf58f43-259f-4ee4-86ba-ed533c58409f` 均 succeeded，并各用 bundled CLI 恰好公开回复一次。
 
-开发包仅替换既有 `RovaiRuntimeAcceptance/mission-052-cline-…/Application/Rovai AI.app`，显式使用该目录下
+开发包仅替换既有 `LoomRuntimeAcceptance/mission-052-cline-…/Application/LOOM.app`，显式使用该目录下
 userData、managed-skill-library 和 MCP 配置；未升级全局 CLI、未重启日常 App。原生 Summary、Provider 配置与
 wire 保留在私有验收目录，公开证据只保留必要 IDs、数值、验证结果和测试 marker。
 

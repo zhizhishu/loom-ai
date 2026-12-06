@@ -21,7 +21,7 @@
 | 04 A2A 与成果交接 | [漫画图源](source/collaboration-comics.mjs) | [矢量图](04-a2a-handoff.svg) | [位图](04-a2a-handoff.png) |
 | 05 协作组织与任务责任 | [漫画图源](source/collaboration-comics.mjs) | [矢量图](05-gather.svg) | [位图](05-gather.png) |
 | 06 AgentRun 加载与执行 | [时序图源](source/run-lifecycle.mjs) | [矢量图](06-run-lifecycle.svg) | [位图](06-run-lifecycle.png) |
-| 07 Rovai CLI Toolkit | [架构图源](source/toolkit-stack.mjs) | [矢量图](07-toolkit.svg) | [位图](07-toolkit.png) |
+| 07 LOOM CLI Toolkit | [架构图源](source/toolkit-stack.mjs) | [矢量图](07-toolkit.svg) | [位图](07-toolkit.png) |
 | 08 动态上下文层次 | [手绘图源](source/context-memory.mjs) | [矢量图](08-dynamic-context.svg) | [位图](08-dynamic-context.png) |
 | 09 长会话输入 | [漫画图源](source/context-memory.mjs) | [矢量图](09-session-context.svg) | [位图](09-session-context.png) |
 | 10 记忆提报与持续演进 | [手绘图源](source/context-memory.mjs) | [矢量图](10-memory-governance.svg) | [位图](10-memory-governance.png) |
@@ -36,8 +36,8 @@
 需要 Node.js、本机 Chrome/Chromium，以及支持中文的字体（PingFang SC、Microsoft YaHei 或 Noto Sans CJK SC）。依赖安装在独立目录中，在仓库根目录运行：
 
 ```bash
-export ROVAI_DIAGRAM_TOOLS="${TMPDIR:-/tmp}/rovai-diagram-tools"
-PUPPETEER_SKIP_DOWNLOAD=true npm install --prefix "$ROVAI_DIAGRAM_TOOLS" --no-audit --no-fund puppeteer@25.10.0 roughjs@4.6.6
+export LOOM_DIAGRAM_TOOLS="${TMPDIR:-/tmp}/loom-diagram-tools"
+PUPPETEER_SKIP_DOWNLOAD=true npm install --prefix "$LOOM_DIAGRAM_TOOLS" --no-audit --no-fund puppeteer@25.10.0 roughjs@4.6.6
 export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 node docs/architecture/assets/system-views/render.mjs
 ```

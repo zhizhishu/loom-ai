@@ -9,7 +9,7 @@ last_updated: 2026-08-26
 
 # App Update v1 Contract
 
-本合同冻结 Rovai AI 桌面应用的主动检查、显式下载、显式安装、全局提醒与 Renderer 投影。它只适用于
+本合同冻结 LOOM 桌面应用的主动检查、显式下载、显式安装、全局提醒与 Renderer 投影。它只适用于
 正式打包 App；开发构建和 updater 不可用的包仍暴露同一快照，但不得伪造可下载版本。
 
 ## 1. Main ownership and schedule

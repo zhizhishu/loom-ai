@@ -84,19 +84,19 @@ User seq17 的[配置刷新、自动压缩与 Ask-user 复核](followup-2026-10-
 参照共享 ACP 的 Kimi/DSH 生命周期、Claude 启动文件和 Codex 的精确恢复。
 `Verified` 必须注明真实模型或脚本模型范围；表中待验项不构成 First-Class 资格。
 
-| 能力轴 | Rovai 行为与上游能力 | 接入策略 | 实施前证据 | 差异 |
+| 能力轴 | LOOM 行为与上游能力 | 接入策略 | 实施前证据 | 差异 |
 | --- | --- | --- | --- | --- |
 | Auth / Provider / Model | 原生登录/BYOK；ACP model、thinkingEffort | 读取原生来源，按广告目录选模与校验 | 官方源码、0.6.12 握手；真实模型待验 | model 值包含 provider/model/variant，不拆成猜测的模型名 |
 | Host / Fleet / LRU | 驻留 ACP Host | 共享 Fleet，在同 Camp/成员/Binding 内复用 | 实际 CLI＋本地模型服务：同 PID 连续两轮 | 启动系统提示真实改变时替换 Host |
 | Native Session | 精确 session/resume，也有 session/load | 共享 continuation、replay quarantine 和失败分类 | 实际 CLI＋本地模型服务：新进程恢复原 ID，历史保留 | 不使用最近 Session；不因 Bootstrap/Run 摘要换 Session |
 | Bootstrap / Context | --append-system-prompt-file 高权限注入 | 既有 native_append，启动前写私有文件，Host 生命周期持有 | 实际 CLI：每轮系统层一份；修改文件不热更新，重启+resume 生效 | 沿现有 Run 冻结；不改变 section、格式或选择规则 |
 | Compaction | 原生系统提示独立于消息历史 | 验证 native_system_prompt_preserved | 源码；manual/auto/overflow 待验 | 不为完成清单另建 detector |
-| Skills | 原生多生态目录；Rovai 平台/工具箱索引 | 只读发现原生来源，沿现有四类来源规则 | 官方来源与目录待实测 | 不新增项目投影 |
+| Skills | 原生多生态目录；LOOM 平台/工具箱索引 | 只读发现原生来源，沿现有四类来源规则 | 官方来源与目录待实测 | 不新增项目投影 |
 | External MCP | ACP session mcpServers | 共享投影，同名 ACP Session 优先 | 上游源码；调用与恢复待验 | 保留原生 builtin/plugin 的上游边界 |
 | Tool / Action / Output | 结构化工具状态、rawInput/rawOutput、Diff | 共享 ACP 配对、权限和活动归约 | 上游源码；真实工具待验 | 后台命令必须验证终态和清理 |
-| Narration / Final | ACP chunks 与 prompt stopReason | 共享 final/Missing-Send；公开发送走 rovai CLI | 本地模型服务 end_turn；公开发送待验 | final 不自动作为公开消息 |
+| Narration / Final | ACP chunks 与 prompt stopReason | 共享 final/Missing-Send；公开发送走 loom CLI | 本地模型服务 end_turn；公开发送待验 | final 不自动作为公开消息 |
 | Permissions / Workspace | default/auto/bypassPermissions；default/plan mode | 原生 config/mode RPC；共享审批与授权 | 官方源码；allow/deny/cancel 待验 | permissionMode 为 process scope，现有 Fleet 已隔离 |
-| Built-in CLI | 工具子进程调用 bundled rovai | 共享逐 Run lease，不新增 MCP 运输 | 待产品验收 | 无新增运输 |
+| Built-in CLI | 工具子进程调用 bundled loom | 共享逐 Run lease，不新增 MCP 运输 | 待产品验收 | 无新增运输 |
 | Usage / Cache / Cost | ACP Context gauge；原生 assistant journal 有 token/cache/cost | 共享数值归约；精确 Session 的只读 journal baseline | 脚本模型 journal 已观察，归属/去重待验 | 不把 Session 累计费用记作本 Run |
 | Retry / Queue / Cancel | ACP cancel、原生队列与后台任务 | 共享取消、停止和进程树回收 | active Steer 接受、idle Steer 拒绝已实测 | accepted/unknown 不自动重发 |
 | Ready / Version / Platform | mcode 安装、ACP 初始化 | 共享发现和延迟验证，逐平台证据准入 | macOS arm64 控制面已测 | 不外推 Windows/macOS x64/Linux 资格 |
@@ -123,7 +123,7 @@ Native Session 恢复资格。仅原生进程实际读取的启动内容参与�
 
 已接入 `mcode acp`、目录/安装/成员参数、Skill group、MCP、共享 Host/Fleet、精确恢复、
 Bootstrap、Steer、审批/取消、Action 输出及数值 Usage。Migration 205 将 v1.72 schema 154
-升级为 155；没有改动已有 Session 数据。代码位于独立分支 `rovai/minimax-code-acp`。
+升级为 155；没有改动已有 Session 数据。代码位于独立分支 `loom/minimax-code-acp`。
 
 **当前为 macOS arm64 Preview，正式 First-Class 接入尚未完成。** 其余平台 NotQualified，
 所有平台均无 qualification evidence revision。没有合并或安装日常 App。
@@ -140,7 +140,7 @@ Bootstrap、Steer、审批/取消、Action 输出及数值 Usage。Migration 205
 控制验收共 **23 项通过**，15 个 Run 中 14 个成功、1 个按预期取消。逐项结果及二进制摘要见[脱敏证据](verification-2026-10-16.json)。重跑入口为
 [`scripts/smoke-minimax-runtime.mjs`](../../../scripts/smoke-minimax-runtime.mjs)。
 
-| 能力轴 | Runtime evidence | Rovai implementation | 已验证范围与剩余工作 |
+| 能力轴 | Runtime evidence | LOOM implementation | 已验证范围与剩余工作 |
 | --- | --- | --- | --- |
 | Auth / Provider / Model | Verified（本地 BYOK）；真实账户 NotObserved | Implemented | 原生 default、catalog/config ACK；真实登录和凭据/Provider 刷新仍待验 |
 | Host / Fleet / LRU | Verified（控制服务） | Implemented | 普通 A/B 同 PID；Core 重启换 PID；完整并发、LRU 故障矩阵待验 |
@@ -152,7 +152,7 @@ Bootstrap、Steer、审批/取消、Action 输出及数值 Usage。Migration 205
 | Tool / Action / Output | Verified（控制服务） | Implemented | stdout、stderr、混合、空、非零、100 KB 输出；审批 ID 差异已适配 |
 | Narration / Final | Verified（控制服务） | Implemented | prompt end_turn、工具后 final、零发送恢复和有发送去重；真实模型边界待验 |
 | Permissions / Workspace | Verified（控制服务） | Implemented | allow/deny 各一次；取消等待命令及子进程清理；原生目录限制和完整权限矩阵待验 |
-| Built-in CLI | Verified（send 子集） | Implemented | 实际 bundled `rovai send --public-only --input-file`，新 Run/冷恢复均有效；正式 operation 全集未测 |
+| Built-in CLI | Verified（send 子集） | Implemented | 实际 bundled `loom send --public-only --input-file`，新 Run/冷恢复均有效；正式 operation 全集未测 |
 | Usage / Cache / Cost | Verified（数值 journal 子集） | Implemented（部分字段） | 精确 Session、baseline、去重；观察到 input=100/cacheRead=20/output=5；短 Run/尾部可能缺数，Run cost 不估算 |
 | Retry / Queue / Cancel | Verified（控制服务子集） | Implemented | 同 Run Steer、allow/deny、cancel 子进程退出；完整 crash/timeout/retry/late-event 矩阵待验 |
 | Ready / Version / Platform | Verified（macOS arm64 0.6.12 控制面） | Implemented | 可发现/配置并实际执行；只设 Preview，不代表认证或跨平台资格 |

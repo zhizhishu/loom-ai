@@ -6602,7 +6602,7 @@
   },
   "product": {
     "case": "product-final",
-    "threadId": "rvcamp_01m4ad3v79fksr88n5vyfgv10w",
+    "threadId": "loomcamp_01m4ad3v79fksr88n5vyfgv10w",
     "agentId": "agent_5",
     "turns": [
       {
@@ -8294,7 +8294,7 @@
   },
   "preliminaryProductRun": {
     "case": "product-v3",
-    "threadId": "rvcamp_01m4acv80gef0s7bmbpfz01he9",
+    "threadId": "loomcamp_01m4acv80gef0s7bmbpfz01he9",
     "agentId": "agent_5",
     "turns": [
       {

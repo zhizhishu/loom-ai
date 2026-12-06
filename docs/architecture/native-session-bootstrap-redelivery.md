@@ -24,7 +24,7 @@ Team 指引采用 [Bootstrap v6](../contracts/native-session-bootstrap-v6.md)：
 ## 两个独立生命周期
 
 ```text
-Rovai release / Core process
+LOOM release / Core process
   └── process-start environment policy snapshot
         └── best-effort detector capability
 
@@ -40,21 +40,21 @@ pending。
 
 ## 版本 policy
 
-内部环境变量只接受 `disabled | best_effort`，由 Rovai 版本维护，不是客户设置：
+内部环境变量只接受 `disabled | best_effort`，由 LOOM 版本维护，不是客户设置：
 
 | Runtime | Bootstrap class | 当前 policy | 环境变量 |
 | --- | --- | --- | --- |
-| GitHub Copilot | `signal_driven` | `best_effort` | `ROVAI_INTERNAL_COPILOT_COMPACTION_DETECTOR_POLICY` |
+| GitHub Copilot | `signal_driven` | `best_effort` | `LOOM_INTERNAL_COPILOT_COMPACTION_DETECTOR_POLICY` |
 | Cline | `managed_system_prompt`，每轮原生 Rule 重组 | `disabled`；保留启动 reconciliation 废止旧 epoch | 原开关不能再启用 user 层补发 |
-| OpenCode | `signal_driven` | `best_effort` | `ROVAI_INTERNAL_OPENCODE_COMPACTION_DETECTOR_POLICY` |
-| Kiro | `signal_driven` | `best_effort` | `ROVAI_INTERNAL_KIRO_COMPACTION_DETECTOR_POLICY` |
-| Kimi Code | `signal_driven` | `best_effort` | `ROVAI_INTERNAL_KIMI_COMPACTION_DETECTOR_POLICY` |
-| Grok Build | `signal_driven` | `best_effort` | `ROVAI_INTERNAL_GROK_COMPACTION_DETECTOR_POLICY` |
+| OpenCode | `signal_driven` | `best_effort` | `LOOM_INTERNAL_OPENCODE_COMPACTION_DETECTOR_POLICY` |
+| Kiro | `signal_driven` | `best_effort` | `LOOM_INTERNAL_KIRO_COMPACTION_DETECTOR_POLICY` |
+| Kimi Code | `signal_driven` | `best_effort` | `LOOM_INTERNAL_KIMI_COMPACTION_DETECTOR_POLICY` |
+| Grok Build | `signal_driven` | `best_effort` | `LOOM_INTERNAL_GROK_COMPACTION_DETECTOR_POLICY` |
 | ZCode | `zcode.session.compaction.completed.v1` / `completed` | 官方 NDJSON 的 session.updated 经内部 transport 进入 observer lease | manual/auto/reactive 只认 completed 与非空 operationId/boundaryId，boundaryId 去重；下一 eligible input 补发，不介入同轮原生 retry |
-| Qoder | `signal_driven` | `best_effort` | `ROVAI_INTERNAL_QODER_COMPACTION_DETECTOR_POLICY` |
-| CodeBuddy | `signal_driven` | `best_effort` | `ROVAI_INTERNAL_CODEBUDDY_COMPACTION_DETECTOR_POLICY` |
-| Qwen Code | `signal_driven` | `best_effort` | `ROVAI_INTERNAL_QWEN_COMPACTION_DETECTOR_POLICY` |
-| Antigravity | `unavailable_no_qualified_signal` | `disabled` | `ROVAI_INTERNAL_ANTIGRAVITY_COMPACTION_DETECTOR_POLICY`；v0.48 不允许 enable |
+| Qoder | `signal_driven` | `best_effort` | `LOOM_INTERNAL_QODER_COMPACTION_DETECTOR_POLICY` |
+| CodeBuddy | `signal_driven` | `best_effort` | `LOOM_INTERNAL_CODEBUDDY_COMPACTION_DETECTOR_POLICY` |
+| Qwen Code | `signal_driven` | `best_effort` | `LOOM_INTERNAL_QWEN_COMPACTION_DETECTOR_POLICY` |
+| Antigravity | `unavailable_no_qualified_signal` | `disabled` | `LOOM_INTERNAL_ANTIGRAVITY_COMPACTION_DETECTOR_POLICY`；v0.48 不允许 enable |
 | TRAE CLI CN | `not_observed_no_qualified_signal` | `disabled` | 无；`0.120.52` manual/auto ACP 与 Hook Probe 未见结构化完成边界，状态不是 `Unsupported` |
 | Hermes | `disabled`，仅首次/真实更新 | 不准入压缩补发 | 无 |
 | Claude Code | `protected_instruction_layer` | 不适用 | 无 |
@@ -75,7 +75,7 @@ Bootstrap baseline；同一 epoch 重启幂等。尚未接受输入的新 Bindin
 | --- | --- | --- | --- |
 | GitHub Copilot | `preCompact` / `imminent_edge` | 隔离官方 Plugin `preCompact` Hook | 目标 CLI 没有对等 completed Hook；该 edge 一次性推进 revision，accepted redelivery 后即结束，不等待 post event |
 | Cline | 无当前准入信号 | ACP 私有原生 System Rule/只读 Plugin | 补发 detector disabled；ACP compact 缺口保留，只观察真实原生事件，不合成进度，见[ACP 验收](../research/cline-runtime/acp-retirement-2026-10-08.md) |
-| OpenCode V1 | `session.compacted` / `completed` | 隔离 native Plugin event；prompt 仍走 ACP | V1 ACP 不转发内部 native event；Rovai 不再强加 `--pure`，原生外部插件可加载。保留用户显式 OPENCODE_PURE，主动禁用插件时该监听同样不可用；工具权限不构成插件沙箱。复核见 V1/V2 实施记录 |
+| OpenCode V1 | `session.compacted` / `completed` | 隔离 native Plugin event；prompt 仍走 ACP | V1 ACP 不转发内部 native event；LOOM 不再强加 `--pure`，原生外部插件可加载。保留用户显式 OPENCODE_PURE，主动禁用插件时该监听同样不可用；工具权限不构成插件沙箱。复核见 V1/V2 实施记录 |
 | OpenCode V2 | `opencode.acp.compaction.completed.v2` / `completed` | ACP `session_info_update._meta["opencode/compaction"]` | V2 不生成／注入 V1 插件；根 Session completed＋messageId 进入既有 Observer，历史 quarantine 和原生 occurrence 去重；不声明 summary/patch capability |
 | Kiro | `_kiro.dev/compaction/status` 且 `params.status.type=completed` | 当前 ACP inbound route | 目标版本真实 compact 明确发出 started 后 completed；started 与 summary 不参与 admission |
 | Kimi Code | `kimi.acp.compaction.completed_text.v1` / `completed` | Kimi-only Prompt lifecycle correlation + idle/detached completion compatibility route | Kimi native ACP server 把内部 lifecycle 降格为同形 `agent_message_chunk`；Active Prompt 只有 exact started 建立 pending 后的 exact completed 才准入，blocked 保持 pending，cancelled 清除 pending；idle/detached 保留 exact completion detector |
@@ -116,7 +116,7 @@ Prompt 已结束或正常 AgentRun 已 detach、但 observer 仍绑定于同一 
 completed compatibility route。Kimi ACP wire 没有 lifecycle source tag、occurrence ID 或 message provenance；
 因此 Prompt 状态机只能把单帧误判收窄为 exact started→completed 组合，无法在 wire 层证明模型不会逐字生成
 同一整套 frame。该残余歧义是 `best_effort` 能力边界，不使用一分钟窗口、token-drop heuristic 或宽泛关键词
-补猜；Rovai 沿用 Host instance 内单调 observation sequence 形成本地 occurrence。
+补猜；LOOM 沿用 Host instance 内单调 observation sequence 形成本地 occurrence。
 
 Copilot 的一次 `preCompact` 只产生一个 requirement revision。目标版本后台 compaction 会 snapshot
 已有历史并保留其间新增消息；真实 smoke 也确认 Hook 后下一 ACP 输入可 accepted。因此 v0.48 选择
@@ -125,7 +125,7 @@ pre edge，避免等待不存在的 completed Hook。其余 Runtime 有可靠 co
 
 ## 执行台 Compaction 展示旁路
 
-Compaction observation 仍只拥有 Bootstrap redelivery。作为独立、本地、无副作用的产品投影，Core 只能在 Rovai 现有入口已经
+Compaction observation 仍只拥有 Bootstrap redelivery。作为独立、本地、无副作用的产品投影，Core 只能在 LOOM 现有入口已经
 捕获的同一个原生 signal 旁生成 `runtime.compaction.display`，且捕获瞬间必须还能由 active ACP Prompt route 或现有
 observation Hook 的 Built-in Tool active lease 精确取得 `agentRunId + executionEpoch`。warm Session 已 detach、Hook IPC
 lease 已换代、Run 已取消/终态或 observation 是 outbox replay 时，不补挂到当前或后续 Run。展示写入失败也不改变
@@ -184,11 +184,11 @@ Bootstrap；Core ACK 后删除。若 submission result unknown，Core restart �
 > v0.50 概览。
 
 ```text
-[ROVAI_BOOTSTRAP_REDELIVERY reason="context_compaction"]
+[LOOM_BOOTSTRAP_REDELIVERY reason="context_compaction"]
 This is Core recovery context for the existing Native Session, not a new task or Session.
 
 <complete Native Session Bootstrap>
-[/ROVAI_BOOTSTRAP_REDELIVERY]
+[/LOOM_BOOTSTRAP_REDELIVERY]
 
 <immutable AgentRun Dynamic Context>
 ```

@@ -11,7 +11,7 @@ last_updated: 2026-10-14
 基线 `2f57544e26cfcffdb00a9822dd59270f31e2e02f`。本轮授权升级本机 TRAE CN，并继续使用真实 LLM。
 
 **TRAE CLI 已由 0.120.52 升级至官方 public 0.209.1，企业登录成功，ACP 同轮 Steer 真实模型验证通过。**
-本轮没有新增 Rovai 的 TRAE Steer 投递分支；产品支持数量仍为八种。
+本轮没有新增 LOOM 的 TRAE Steer 投递分支；产品支持数量仍为八种。
 同时修正了新版 CLI 的全局参数顺序，确保可用性检查与正式执行遵守同一启动规则。
 
 ## 本机升级与登录
@@ -34,7 +34,7 @@ Core data、Skill Library、MCP 与缓存目录。只复制本次所需的原生
 ## ACP 同轮实测
 
 通过安装后的 `traecli` 启动官方 `acp serve`，使用企业配置中的 GLM-5.3。
-只测试 Rovai 所用的 ACP 通道，没有改用其他 SDK、HTTP 或 IDE 内部接口。
+只测试 LOOM 所用的 ACP 通道，没有改用其他 SDK、HTTP 或 IDE 内部接口。
 
 | 边界 | 实际观察 |
 | --- | --- |
@@ -46,7 +46,7 @@ Core data、Skill Library、MCP 与缓存目录。只复制本次所需的原生
 | 模型行为 | 原轮回复 `STEER_032_成功`，没有回复旧标记；随后原 prompt 返回 `end_turn` |
 | 重启 / 取消替换 | 没有发送第二个 `session/prompt`，没有发送 cancel，也没有新建后继 Session |
 
-这是一次真实模型正向尝试，证明该版本的 ACP 可以同轮注入文本。它不代替 Rovai 产品层的多队员、
+这是一次真实模型正向尝试，证明该版本的 ACP 可以同轮注入文本。它不代替 LOOM 产品层的多队员、
 纯附件、取消竞态和输入回执验收，也没有把协议声明直接计作产品支持。
 逐次结果与摘要见[结构化证据](steer-trae-upgrade-2026-10-14.evidence.json)。
 
@@ -70,23 +70,23 @@ traecli --permission-mode default acp serve
 原有三个测试 owner 覆盖正式启动、Warm Host 复用计数与 Availability/Dispatch 启动约束；
 不新增或删除 Rust 测试。
 
-Rovai 日常 App 没有安装或重启。上述启动修正在本任务分支；日常 App 需要采用该修正的构建，
-才能使用新版 TRAE 的正式执行路径。不能把本机 CLI 升级等同于日常 Rovai App 已更新。
+LOOM 日常 App 没有安装或重启。上述启动修正在本任务分支；日常 App 需要采用该修正的构建，
+才能使用新版 TRAE 的正式执行路径。不能把本机 CLI 升级等同于日常 LOOM App 已更新。
 
-## 官方产品能力与 Rovai 接入通道
+## 官方产品能力与 LOOM 接入通道
 
-| Runtime | 官方产品 / 版本依据 | Rovai 当前通道结论 |
+| Runtime | 官方产品 / 版本依据 | LOOM 当前通道结论 |
 | --- | --- | --- |
 | Kimi Code | 2.1.1 ACP；steering 提案未合并 | 当前 ACP 暂不支持；不能外推为所有产品接口或未来版本都不支持 |
 | OpenCode | 本机 2.0.25 ACP；源码核查至 v2.0.29 仍拒绝重叠 prompt | 当前 ACP 暂不支持；HTTP 内部能力不计入当前接入范围 |
 | DeepSeek Harness | 官方 ACP profile：实测 alpha.1，源码核查至 0.2.1-alpha.3 | 当前官方 ACP 暂不支持；第三方 ACP 包不作为官方接入证据 |
 | Qoder | **官方 IDE 有 Steer**；1.10.1（2026-06-23）发布记录明确新增该功能，当前界面文档也说明 Steer 按钮 | CLI 1.1.65、1.1.71 的 ACP 实测仍先结束原轮，再处理补充；三个候选扩展均不存在 |
 | Antigravity | 官方交互界面提供 Artifact 评论反馈 / steering；文档描述了中间节点暂停审阅，不能直接等同于同轮消息注入 | 官方 CLI 1.3.5 的当前 Stream JSON 接口未通过同轮注入；普通 user 是后继轮，未知 steer 被跳过，control_request 不支持 |
-| TRAE CN | 官方 CLI 0.209.1 ACP **本次同轮通过** | 原生通道已证明可接入；Rovai 的 Steer 投递尚未实现 |
+| TRAE CN | 官方 CLI 0.209.1 ACP **本次同轮通过** | 原生通道已证明可接入；LOOM 的 Steer 投递尚未实现 |
 
 Qoder 依据：[IDE 1.10.1 发布记录](https://docs.qoder.com/zh/release-notes/desktop)、
 [界面工具与排队 / Steer](https://docs.qoder.com/zh/user-guide/chat/tools)、
-[CLI ACP 文档](https://docs.qoder.com/cli/acp)。不应将“Rovai 当前 ACP 未支持”写成“Qoder 官方版本都不支持”。
+[CLI ACP 文档](https://docs.qoder.com/cli/acp)。不应将“LOOM 当前 ACP 未支持”写成“Qoder 官方版本都不支持”。
 
 Antigravity 的[官方 Artifact 文档](https://antigravity.google/docs/artifacts)明确提供交互式 steering 与反馈，
 其描述包含中间节点暂停审阅；[官方产品示例](https://antigravity.google/use-cases/marketer)也介绍了执行期间的评论反馈。
@@ -100,7 +100,7 @@ Antigravity 的[官方 Artifact 文档](https://antigravity.google/docs/artifact
 
 ## 完整产品清单
 
-| Rovai 状态 | Runtime |
+| LOOM 状态 | Runtime |
 | --- | --- |
 | 已接入并通过先前产品实测（8 种） | Codex、Claude Code、Pi、CodeBuddy、Qwen Code、Grok Build、Kiro CLI、ZCode |
 | 当前接入通道同轮通过，产品待适配（1 种） | TRAE CLI CN 0.209.1 |
@@ -114,7 +114,7 @@ Antigravity 的[官方 Artifact 文档](https://antigravity.google/docs/artifact
 - 修正前两次隔离 Core 检查均未就绪；修正后 `runtime.product.check` 返回 `ready:true`，
   snapshot 为 `ready`，版本为 `traecli 0.209.1`，Core 正常退出。
 - 正式普通消息执行使用现有 `smoke-acp-runtime.mjs` 的单轮模式及产品默认权限，返回
-  `ROVAI_TRAE_ACP_OK`。首次模型执行通过，但夹具放在 `/tmp`，不属于该机器的系统临时目录，
+  `LOOM_TRAE_ACP_OK`。首次模型执行通过，但夹具放在 `/tmp`，不属于该机器的系统临时目录，
   收尾安全检查拒绝清理，整体退出 1；未算作整体通过。改用系统临时目录的新夹具后完整退出 0。
 - TRAE 相关扩展回归：首次 9 passed、1 failed、1 ignored，失败是 Warm Host owner 仍按旧参数顺序
   计数；更新该断言后 10 passed、0 failed、1 ignored。ignored 是独立人工原生 Smoke，

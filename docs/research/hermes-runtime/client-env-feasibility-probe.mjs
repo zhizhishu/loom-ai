@@ -7,7 +7,7 @@ import { join, resolve, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
-// Usage: node <script> <prepared-sandbox-root> <Rovai-source> <dependency-Home>
+// Usage: node <script> <prepared-sandbox-root> <LOOM-source> <dependency-Home>
 const [sandbox, source, dependencyHome] = process.argv.slice(2)
 assert([sandbox,source,dependencyHome].every(p=>p&&isAbsolute(p)))
 const root=resolve(sandbox), repository=resolve(source)
@@ -29,7 +29,7 @@ const server=createServer(async(req,res)=>{
   const n=(calls.get(label)??0)+1;calls.set(label,n)
   let item=message('Completed.')
   if(label&&n===1){
-   let command=`rovai --version > ${sh(join(fixture,label+'.version'))}; printf '%s' "$ROVAI_CLI_CONTEXT" > ${sh(join(fixture,label+'.path'))}; cp "$ROVAI_CLI_CONTEXT" ${sh(join(fixture,label+'.saved.json'))}; rovai send --public-only --body ENV_OK_${label}`
+   let command=`loom --version > ${sh(join(fixture,label+'.version'))}; printf '%s' "$LOOM_CLI_CONTEXT" > ${sh(join(fixture,label+'.path'))}; cp "$LOOM_CLI_CONTEXT" ${sh(join(fixture,label+'.saved.json'))}; loom send --public-only --body ENV_OK_${label}`
    if(label==='A0')command+=`; python3 -c ${sh(`import subprocess; subprocess.Popen(['python3',${JSON.stringify(join(fixture,'late.py'))}],start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)` )}`
    if(label==='A1')command+=`; touch ${sh(join(fixture,'release-old'))}; python3 -c ${sh(`import pathlib,time; p=pathlib.Path(${JSON.stringify(join(fixture,'late.json'))}); end=time.time()+15\nwhile not p.exists() and time.time()<end: time.sleep(.05)\nassert p.exists()` )}`
    item={id:crypto.randomUUID(),type:'function_call',call_id:crypto.randomUUID(),name:'terminal',arguments:JSON.stringify({command}),status:'completed'}
@@ -45,9 +45,9 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const config={model:{provider:'fixture',default:'env-probe'},providers:{fixture:{base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key_env:'HERMES_NATIVE_PROBE_KEY',transport:'codex_responses',models:['env-probe']}},updates:{check:false},platform_toolsets:{acp:['terminal','no_mcp']},agent:{max_turns:5},session_title:{enabled:false},compression:{enabled:false}}
 await writeFile(join(nativeHome,'config.yaml'),JSON.stringify(config));await writeFile(join(nativeHome,'.env'),'PROBE_CONFIG_SENTINEL=unchanged\n')
-await writeFile(join(fixture,'late.py'),`import pathlib,time,os,json,subprocess\np=pathlib.Path(${JSON.stringify(fixture)})\nend=time.time()+240\nwhile not (p/'release-old').exists() and time.time()<end: time.sleep(.05)\nif not (p/'release-old').exists(): raise SystemExit(2)\nresults=[]\nfor path in [os.environ.get('ROVAI_CLI_CONTEXT'),str(p/'A0.saved.json')]:\n env=dict(os.environ,ROVAI_CLI_CONTEXT=path)\n r=subprocess.run(['rovai','send','--public-only','--body','STALE_SHOULD_NOT_SEND'],env=env,capture_output=True,text=True)\n results.append(dict(code=r.returncode,output=r.stdout,stderr=r.stderr,context=path))\n(p/'late.json').write_text(json.dumps(results))\n`)
+await writeFile(join(fixture,'late.py'),`import pathlib,time,os,json,subprocess\np=pathlib.Path(${JSON.stringify(fixture)})\nend=time.time()+240\nwhile not (p/'release-old').exists() and time.time()<end: time.sleep(.05)\nif not (p/'release-old').exists(): raise SystemExit(2)\nresults=[]\nfor path in [os.environ.get('LOOM_CLI_CONTEXT'),str(p/'A0.saved.json')]:\n env=dict(os.environ,LOOM_CLI_CONTEXT=path)\n r=subprocess.run(['loom','send','--public-only','--body','STALE_SHOULD_NOT_SEND'],env=env,capture_output=True,text=True)\n results.append(dict(code=r.returncode,output=r.stdout,stderr=r.stderr,context=path))\n(p/'late.json').write_text(json.dumps(results))\n`)
 const hash=async p=>createHash('sha256').update(await readFile(p)).digest('hex'), before={config:await hash(join(nativeHome,'config.yaml')),dotenv:await hash(join(nativeHome,'.env'))}
-const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('ROVAI_')&&!k.startsWith('HERMES_')))
+const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('LOOM_')&&!k.startsWith('HERMES_')))
 Object.assign(env,{HERMES_HOME:nativeHome,HERMES_DISABLE_LAZY_INSTALLS:'1',HERMES_NATIVE_PROBE_KEY:'loopback-only',PATH:'/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'})
 async function until(fn,ms=120000){const end=Date.now()+ms;while(Date.now()<end){if(wireError)throw wireError;const v=await fn();if(v)return v;await new Promise(r=>setTimeout(r,100))}throw Error('Probe timeout')}
 const sql=(q,...a)=>database.prepare(q).get(...a), exists=async p=>{try{await readFile(p);return true}catch{return false}}
@@ -57,14 +57,14 @@ try{
  gateway=spawn(join(root,'hermes-dev'),['--profile','default','gateway','run','--quiet'],{cwd:project,env,detached:true,stdio:['ignore','pipe','pipe']});gateway.stderr.on('data',d=>gatewayStderr+=d)
  gateway.stdout.on('data',()=>{})
  await until(()=>{if(gateway.exitCode!==null)throw Error(gatewayStderr);return exists(join(nativeHome,'gateway.lock'))})
- core=startQualificationCore({coreExecutable:join(root,'rovai-core'),dataDirectory:data,workingDirectory:repository,runtimeCacheDirectory:join(fixture,'cache'),mcpConfigPath:join(fixture,'mcp.json'),environmentOverrides:{...Object.fromEntries(Object.keys(process.env).filter(k=>k.startsWith('ROVAI_')||k.startsWith('HERMES_')).map(k=>[k,undefined])),...env,ROVAI_HERMES_BIN:join(root,'hermes-dev'),ROVAI_CLI_BIN:join(root,'rovai')}})
+ core=startQualificationCore({coreExecutable:join(root,'loom-core'),dataDirectory:data,workingDirectory:repository,runtimeCacheDirectory:join(fixture,'cache'),mcpConfigPath:join(fixture,'mcp.json'),environmentOverrides:{...Object.fromEntries(Object.keys(process.env).filter(k=>k.startsWith('LOOM_')||k.startsWith('HERMES_')).map(k=>[k,undefined])),...env,LOOM_HERMES_BIN:join(root,'hermes-dev'),LOOM_CLI_BIN:join(root,'loom')}})
  await core.request('health.check')
  await until(async()=>!(await core.request('runtime.status.get')).runtimeAvailability.some(r=>r.runtimeKind==='hermes-cli'&&r.discovery.discoveryStatus==='detecting'))
  await core.request('runtime.startup.save',{runtimeKind:'hermes-cli',configuration:{programPath:join(root,'hermes-dev'),environment:[]},expectedRevision:0})
  const check=await core.request('runtime.product.check',{runtimeKind:'hermes-cli'});assert(check.ready,JSON.stringify(check))
  const installation=await until(async()=>{const r=(await core.request('runtime.installations.list')).find(r=>r.adapterKind==='hermes-cli'&&r.installationClass==='managed_default');if(['probe_failed','missing_capabilities'].includes(r?.snapshot?.probeStatus))throw Error(JSON.stringify(r.snapshot));return r?.snapshot?.probeStatus==='ready'&&r})
  for(const agentId of ['agent_2','agent_3']){const member=await core.request('members.get',{agentId});assert.equal((await core.request('members.runtime.set',{commandId:crypto.randomUUID(),command:{agentId,expectedVersion:member.version,adapterKind:'hermes-cli',model:installation.memberRuntimeDefaults.model,permissions:installation.memberRuntimeDefaults.permissions}})).status,'applied')}
- database=new DatabaseSync(join(data,'rovai.sqlite'),{readOnly:true})
+ database=new DatabaseSync(join(data,'loom.sqlite'),{readOnly:true})
  const threads={},sessions={}
  for(const round of [0,1]){
   await Promise.all(['A','B'].map(async name=>{

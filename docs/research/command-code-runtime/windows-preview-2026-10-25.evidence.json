@@ -124,7 +124,7 @@
     "observation": "Native ACP ended as end_turn without a public final; Core reports runtime_missing_final_output. This is retained as an observed limitation, not counted as a successful published Run."
   },
   "limitations": [
-    "Official Windows ACP fails to start MCP executables whose absolute path contains spaces; complex argv may be split. Plain node and simple arguments work. The same behavior was independently reproduced without Rovai.",
+    "Official Windows ACP fails to start MCP executables whose absolute path contains spaces; complex argv may be split. Plain node and simple arguments work. The same behavior was independently reproduced without LOOM.",
     "Permission rejection can end the native turn without publishing a final; Core reports the missing final and prevents the rejected write.",
     "Automatic threshold/overflow compaction, broad native Skills variants and member isolation, Usage/cost completeness and the full qualification matrix have not been established by this focused pass.",
     "Debug functional evidence does not substitute for the final release admission and installed App smoke."

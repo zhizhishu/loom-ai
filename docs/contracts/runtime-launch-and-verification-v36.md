@@ -11,23 +11,23 @@ last_updated: 2026-09-05
 
 v36 replaces [v35](runtime-launch-and-verification-v35.md). v35 的 correlated `abort`、execution epoch、Fleet-owned
 Starting/Stopping、exact resume、private Session locator、无模型调用 Machine Ready、结构化图片、Preview/NotQualified
-和第三方 Extension UI 安全取消继续有效。本版只把 Pi 从 Rovai-managed Approval/Receipt 收敛为原生 Pi 执行。
+和第三方 Extension UI 安全取消继续有效。本版只把 Pi 从 LOOM-managed Approval/Receipt 收敛为原生 Pi 执行。
 
 ## 1. 单一原生启动
 
 正式 Pi Host 固定为：
 
 ```text
-pi --mode rpc --no-themes --approve --extension <rovai-extension>
+pi --mode rpc --no-themes --approve --extension <loom-extension>
 ```
 
 `--approve` 只信任本次进程的当前项目，使 Pi 原生 ResourceLoader 可以加载项目 Skills、Extensions、Context files、
-Prompt templates 与项目配置；它不是 Tool Approval，也不创建 Rovai permission mode。Core 不修改 Pi 全局 trust 设置，
+Prompt templates 与项目配置；它不是 Tool Approval，也不创建 LOOM permission mode。Core 不修改 Pi 全局 trust 设置，
 不提供 project-trust handler、`resources_discover` 或 `--no-extensions` fallback。项目 Extension 启动错误保留真实诊断。
 
 ## 2. 薄 Extension
 
-Rovai Pi Extension 只有两个职责：
+LOOM Pi Extension 只有两个职责：
 
 1. Session 建立或切换时上报 Host binding generation、Native Session ID、完整私有 Session file 与 cwd，供 activation
    和 exact resume 校验；完整 locator 不进入公开事件、Activity、diagnostic 或 read model。
@@ -45,19 +45,19 @@ Pi 接受，不接受 Runtime Input Delivery，也不发布 `agent_run.started`�
 只有当前 Host owner 已把事件绑定到精确的 `hostInstanceId + agentRunId + executionEpoch + nativePromptId + deliveryId`，
 且事件类型为 `agent_start` 时，Core 才用现有 Delivery 状态事务把 Input 标为 `accepted`，并发布一次
 `agent_run.started`。同一 native input ID 的重复 `agent_start` 是幂等 replay，不重复发 started；冲突 identity 仍
-fail closed。用户 Extension 若消费输入而未产生 `agent_start`，Rovai 不伪造 started，也不增加轮询、短超时或替代
+fail closed。用户 Extension 若消费输入而未产生 `agent_start`，LOOM 不伪造 started，也不增加轮询、短超时或替代
 Receipt。
 
 `message_end` 只收集 terminal assistant 内容、stop reason 与既有 Usage；唯一匹配的 `agent_settled` 仍是本轮结算边界。
 
 ## 4. Pi 原生 Tool 与权限语义
 
-Pi 的 Built-in Tool 与用户 Extension Tool 全部按 Pi 原生语义运行。Rovai 不拦截 `bash/edit/write`，不创建 Approval、
+Pi 的 Built-in Tool 与用户 Extension Tool 全部按 Pi 原生语义运行。LOOM 不拦截 `bash/edit/write`，不创建 Approval、
 shell identity、allow/deny response、Tool allowlist、sandbox 或 Pi permission request。Pi 不向成员公开 permission option；
 公共配置被 schema 要求的 permission value 固定为空对象且执行时忽略，Pi compatibility digest 不包含 approval mode。
 
 未映射的第三方 Extension `select`、`confirm`、`input`、`editor` 等交互返回原生 cancelled 或 `confirmed:false`；普通
-`confirm` 不被解释成 Rovai Approval，也不 poison Host。纯展示通知可忽略或转为 diagnostic。
+`confirm` 不被解释成 LOOM Approval，也不 poison Host。纯展示通知可忽略或转为 diagnostic。
 
 ## 5. Managed Input Receipt 退役
 
@@ -74,8 +74,8 @@ capability snapshot 的 permission options 归一为空列表、profile 与非�
 - External MCP 为 `Unsupported`：Pi 不读取或投影 Assignment，不启动 Server，不注册 bridge Tool；MCP 不参与
   compatibility、LRU 或 exact resume。
 - Skills、Extensions、Context files、Prompt templates、Built-in/Extension Tools 都由 Pi 原生 ResourceLoader 负责；
-  Rovai 投递到 `.pi/skills` 的内容也走同一原生发现链。
-- Pi 不提供 Rovai Tool Approval 或 sandbox；permission options 为空。
+  LOOM 投递到 `.pi/skills` 的内容也走同一原生发现链。
+- Pi 不提供 LOOM Tool Approval 或 sandbox；permission options 为空。
 - 图片继续按模型能力经 `prompt.images` 发送；Session、model 与 thinking 语义保持不变。精确平台准入由
   Runtime Platform Admission Registry 及各平台 immutable evidence 拥有，不由本 launch 合同冻结。
 - Formatter 22 Prompt 不解析 Slash/CURRENT_INPUT，不手工展开 Skill/Prompt template，不做 Prompt Transform。

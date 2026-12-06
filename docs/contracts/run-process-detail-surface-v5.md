@@ -22,10 +22,10 @@ terminalResolutionSource = runtime_terminal
 terminalReasonCode = planned_shutdown_cancelled
 ```
 
-Run Pulse 使用“已停止”，Drawer 说明“因 Rovai 计划关闭，Runtime 已确认取消本次执行。”。它不使用普通
+Run Pulse 使用“已停止”，Drawer 说明“因 LOOM 计划关闭，Runtime 已确认取消本次执行。”。它不使用普通
 CampTurn Stop 的“已取消”文案，也不暗示 Core 根据进程退出推断了取消。
 
-planned-shutdown `failed` 保持失败语义，并可显示“Rovai 关闭期间 Runtime 返回失败”；成功仍显示普通完成，
+planned-shutdown `failed` 保持失败语义，并可显示“LOOM 关闭期间 Runtime 返回失败”；成功仍显示普通完成，
 不增加新的主状态或视觉色族。
 
 ## 2. Unsettled external effects

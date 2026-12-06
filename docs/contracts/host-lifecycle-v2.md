@@ -11,30 +11,30 @@ last_updated: 2026-09-14
 # Host Lifecycle v2
 
 本版本增加原生 Server 用户入口与单一数据根，替代 [v1](host-lifecycle-v1.md) 的当前入口地位。
-v1 的 `rovai-host run/prepare/token` 和 Desktop 显式参数适配继续用于已有集成与旧预览数据；不自动迁移它们。
+v1 的 `loom-host run/prepare/token` 和 Desktop 显式参数适配作为当前 Host 入口继续使用；旧预览数据不是可升级输入，不读取、不迁移。
 合同 accepted 不等于可下载：正式包、安装地址及平台资格以实际发布与验收记录为准。
 
 ## 同一 Host，两种启动布局
 
-Desktop 按安装包中的明确路径启动 `rovai-host`，不从 PATH 查找 `rovai-server`。其数据库、MCP、Skills、
+Desktop 按安装包中的明确路径启动 `loom-host`，不从 PATH 查找 `loom-server`。其数据库、MCP、Skills、
 实例 Runtime 文件和 Electron profile 保持既有路径；Desktop 开启 Web 始终服务当前 Host 和当前数据，
 不创建或选择独立 Server 实例。两入口共用 Core、Axum、业务存储和正式 React UI。
 
-原生用户入口 `rovai-server` / `rovai-server.exe` 默认前台运行。不指定 `--data-dir` 时使用当前账号的
-`~/.rovai-server`，与 cwd 无关；指定时必须是目录的绝对规范路径，不能是 SQLite 文件。
+原生用户入口 `loom-server` / `loom-server.exe` 默认前台运行。不指定 `--data-dir` 时使用当前账号的
+`~/.loom-server`，与 cwd 无关；指定时必须是目录的绝对规范路径，不能是 SQLite 文件。
 Host 自动创建尚不存在的必要目录。切换 data-dir 选择另一实例，不移动、复制、同步或接管原实例。
 
 共享 Rust `ServerPaths` 从同一根推导：
 
 | 资源 | 根内相对位置 |
 | --- | --- |
-| 主业务数据库及 SQLite 辅助文件 | `rovai.sqlite` 及既有 `-wal` / `-shm` |
+| 主业务数据库及 SQLite 辅助文件 | `loom.sqlite` 及既有 `-wal` / `-shm` |
 | MCP | `mcp.json` |
 | Skill Library | `skills/` |
 | Runtime 文件 | `instances/<instance-key>/runtime-files/` |
 | Host 落盘日志 | `logs/server.log` |
 | 原生入口布局标识 | `server-layout.json` |
-| 登录 Token / Web Sessions | 私有 `web-auth.json`；旧 `server-token` 仅在首次创建统一文档时导入 |
+| 登录 Token / Web Sessions | 私有 `web-auth.json`；全新安装重新登录并创建当前文档，不导入旧的独立 Token 文档 |
 
 不要求用户填写内部 `--skill-library-root`、`--mcp-config-path` 或 `--runtime-camp-files-root`。
 Runtime root 只允许精确实例 key 对应的根内位置；继续检查符号链接、其他受管目录重叠、本地目录所有权、
@@ -48,11 +48,11 @@ Core 仍先取得 data-dir 独占 lease，再检查 SQLite authority、执行必
 authority 继续按现行准入拒绝。曾建立 Runtime root 的实例若主库消失，不再次以空库初始化。
 
 没有 `server-layout.json` 的已有数据库或 MCP/Skills/实例等自有资源被识别为 Desktop/旧预览布局，返回 `server_legacy_layout`，不改动
-该目录权限或数据。继续使用其原 `rovai-host run` 命令和完整关联路径；本轮不新增 Desktop 迁移或通用迁移向导。
-默认根尚无数据库、但旧建议位置 `~/.rovai/server/rovai.sqlite` 存在时同样拒绝静默创建空实例并给出提示。
+该目录权限或数据。继续使用其原 `loom-host run` 命令和完整关联路径；本轮不新增 Desktop 迁移或通用迁移向导。
+默认根尚无数据库、但旧建议位置 `~/.loom/server/loom.sqlite` 存在时同样拒绝静默创建空实例并给出提示。
 不能仅复制 SQLite 后宣称完整迁移；实例 Runtime marker 与路径/目录身份绑定。
 
-`rovai-server paths` 只输出推导路径，不启动或写数据库。`rovai-server [--data-dir ...] token` 输出本实例
+`loom-server paths` 只输出推导路径，不启动或写数据库。`loom-server [--data-dir ...] token` 输出本实例
 管理令牌，stdout 是秘密。交互式终端（stdin、stdout 均为 TTY）在 Core 与监听器就绪后直接显示当前有效令牌；
 仅展示，不轮换。非交互启动或 stdout 重定向默认不显示令牌，原 `token` 命令保留。凭据直接写人类终端输出，
 不经过 stderr 或文件日志管道，`--verbose` 也不改变这一点。长期登录 Token 与未过期普通 Session 在 Desktop/Server 正常重启、更新之间保留；
@@ -67,7 +67,7 @@ TTY 使用颜色，重定向、`NO_COLOR` 或 dumb terminal 使用纯文本。�
 
 ## Web、停止与安装归属
 
-原生包包含同版 Host、Agent `rovai` CLI、`rovai-server` 用户入口与 `web-ui/`；从可执行文件真实目录定位
+原生包包含同版 Host、Agent `loom` CLI、`loom-server` 用户入口与 `web-ui/`；从可执行文件真实目录定位
 资源，用户无需手工定位 WebUI，也不依赖 cwd。缺失配套资源明确报安装失败。Web 默认监听
 `127.0.0.1:8767`；可选 `--listen`、`--public-origin` 和显式 `--allow-insecure-lan` 沿用
 [Host Web v2](host-web-v2.md) 的认证和网络边界。开发专用 WebUI 覆盖不构成用户安装要求。

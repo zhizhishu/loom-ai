@@ -14,7 +14,7 @@ last_updated: 2026-09-10
 
 ## 开发者执行器
 
-`rovai app eval configure --source <absolute-checkout> --node <absolute-binary>` 注册一个显式开发者安装。需要 Rovai 源码、Node >=24、已安装仓库依赖以及现有 Rust/Git 工具链。App 不安装依赖、不升级 Runtime、不把整套开发工具链打包给普通用户。
+`loom app eval configure --source <absolute-checkout> --node <absolute-binary>` 注册一个显式开发者安装。需要 LOOM 源码、Node >=24、已安装仓库依赖以及现有 Rust/Git 工具链。App 不安装依赖、不升级 Runtime、不把整套开发工具链打包给普通用户。
 
 注册保存 Node binary digest 与评测脚本、共享报告模块、协议 schema 和依赖清单的内容摘要。每次运行重新核对；变化时报受阻，需用户终端重新注册。注册目录是用户信任的开发代码，摘要不构成独立主机沙箱或第三方软件签名。操作不接受任意命令、参数数组、shell、环境覆盖或 Core method。
 
@@ -34,7 +34,7 @@ Main 通过既有 scheduler tick 观察 Core 已正式接纳的 `AutomationRun`�
 
 绑定的 weekly plan 同时是冻结的比较模板。宿主先验证模板的非产品输入，再构建其中指定 repository 的当前源码并冻结本次实际计划；不自动编辑产品代码、题目或标准。job 保留模板 planDigest 与实际 executionPlanDigest，报告引用实际代码、配置和 Case。构建也受 Host 总时限约束，构建过慢不能获得额外无限预算。
 
-分析 Agent 仍不能调用 `rovai app`。绑定时把只读 `wait-for-evaluation.mjs` 放入分析输出目录；Agent 使用当前 Camp ID 等待 `automation/<campId>.json`，最长 55 分钟。它不提交工作、不访问 owner IPC，只输出匹配的完成／失败回执；旧 Camp 报告不能代替本次结果。`completed` 后再读取回执指向的报告及证据，由现有普通 Camp 公共消息收口。
+分析 Agent 仍不能调用 `loom app`。绑定时把只读 `wait-for-evaluation.mjs` 放入分析输出目录；Agent 使用当前 Camp ID 等待 `automation/<campId>.json`，最长 55 分钟。它不提交工作、不访问 owner IPC，只输出匹配的完成／失败回执；旧 Camp 报告不能代替本次结果。`completed` 后再读取回执指向的报告及证据，由现有普通 Camp 公共消息收口。
 
 ## 关闭与恢复
 

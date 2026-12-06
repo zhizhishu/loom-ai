@@ -1,7 +1,12 @@
 # Qualification Evidence
 
 `qualification/` contains committed synthetic demos, frozen acceptance registries and historical
-diagnostic evidence used to test Rovai's qualification machinery.
+diagnostic evidence used to test LOOM's qualification machinery.
+
+The frozen v0.34/v0.36/v0.53 schemas, the v0.34 acceptance registry and the
+sealed demo/context-regression fixture trees are retained byte-identical: their
+catalog digests, case seals (`fixtureTreeDigest`) and recorded upstream source
+paths are qualified evidence, not current product identifiers.
 
 ## Directory roles
 

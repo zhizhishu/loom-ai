@@ -25,7 +25,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T07:58:51.691Z",
           "finishedAt": "2026-10-15T07:59:46.605Z",
-          "threadId": "rvcamp_01m4z94d9cfh8tfnef5fc6ytk8",
+          "threadId": "loomcamp_01m4z94d9cfh8tfnef5fc6ytk8",
           "initialRun": "29ca5f51-237d-49da-b7b3-21db8e6c6588",
           "messages": [
             "6685040c-7c71-4026-a216-23dea17c9d20",
@@ -142,7 +142,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T07:59:46.606Z",
           "finishedAt": "2026-10-15T08:00:26.501Z",
-          "threadId": "rvcamp_01m4z962xeej1b8makfk86v0ep",
+          "threadId": "loomcamp_01m4z962xeej1b8makfk86v0ep",
           "initialRun": "bf875e63-7b44-4043-bb97-4ce3c2409142",
           "messages": [
             "dd30c00b-3a8a-41b8-8a25-a53dc602f87c",
@@ -259,7 +259,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:00:26.504Z",
           "finishedAt": "2026-10-15T08:01:06.816Z",
-          "threadId": "rvcamp_01m4z979weeh9tf82r07vqgdba",
+          "threadId": "loomcamp_01m4z979weeh9tf82r07vqgdba",
           "initialRun": "81c391e8-bc1d-46b7-bd43-5334b1db989a",
           "messages": [
             "10df5820-6dd3-4f57-b89c-fdf4e81f1463",
@@ -427,7 +427,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:10:56.531Z",
           "finishedAt": "2026-10-15T08:11:37.622Z",
-          "threadId": "rvcamp_01m4z9th4mfs8sjfmaea9pcw08",
+          "threadId": "loomcamp_01m4z9th4mfs8sjfmaea9pcw08",
           "initialRun": "c38e4454-4e51-4364-8fb1-983f505459d8",
           "messages": [
             "59318976-0255-4346-97cd-8c04eac517f7",
@@ -689,7 +689,7 @@
           "status": "failed",
           "startedAt": "2026-10-15T08:11:37.625Z",
           "finishedAt": "2026-10-15T08:12:01.948Z",
-          "threadId": "rvcamp_01m4z9vs91ehhvdk7g8pat873y",
+          "threadId": "loomcamp_01m4z9vs91ehhvdk7g8pat873y",
           "initialRun": "4f15d4b8-7b6c-4bf0-a0bb-09db401fe603",
           "messages": [
             "b1aaccc6-544e-4a1e-91c6-e6bc7356d294",
@@ -868,7 +868,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:12:01.949Z",
           "finishedAt": "2026-10-15T08:12:42.935Z",
-          "threadId": "rvcamp_01m4z9wh16ee8v67tg5bqqhhm4",
+          "threadId": "loomcamp_01m4z9wh16ee8v67tg5bqqhhm4",
           "initialRun": "a0963172-ba64-4e85-a3cc-11c6dcf8184c",
           "messages": [
             "8bf7055d-3c03-44a9-bc2e-4df097d7c600",
@@ -1182,7 +1182,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:13:22.645Z",
           "finishedAt": "2026-10-15T08:14:02.951Z",
-          "threadId": "rvcamp_01m4z9yztpe1r91s773atdvkx7",
+          "threadId": "loomcamp_01m4z9yztpe1r91s773atdvkx7",
           "initialRun": "f9309edc-a691-4a18-b9c7-f016dd98b82a",
           "messages": [
             "da5a928b-a00e-4d56-930e-82aa11ff5b21",
@@ -1444,7 +1444,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:14:02.952Z",
           "finishedAt": "2026-10-15T08:14:45.207Z",
-          "threadId": "rvcamp_01m4za0768e50vpw47ss0m9gdh",
+          "threadId": "loomcamp_01m4za0768e50vpw47ss0m9gdh",
           "initialRun": "e59b24c5-a3e6-4ee3-939f-4b5c599489f6",
           "messages": [
             "af8a5992-200f-4429-a2f4-ceb9e5ad8272",
@@ -1706,7 +1706,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:14:45.207Z",
           "finishedAt": "2026-10-15T08:15:31.076Z",
-          "threadId": "rvcamp_01m4za1geremgrpamrhphpde6d",
+          "threadId": "loomcamp_01m4za1geremgrpamrhphpde6d",
           "initialRun": "910b960b-9d11-42bc-af36-60e7f00e4d6b",
           "messages": [
             "a634951c-b469-4997-9911-8c55802f885c",
@@ -2019,7 +2019,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:06:20.739Z",
           "finishedAt": "2026-10-15T08:07:04.619Z",
-          "threadId": "rvcamp_01m4z9j3t4fn0a5mdy31xn30sx",
+          "threadId": "loomcamp_01m4z9j3t4fn0a5mdy31xn30sx",
           "initialRun": "336e1856-490c-405f-9f3e-b6b6e54f7766",
           "messages": [
             "fc6468fd-314d-41d9-9fc9-02d9a9cb5f6c",
@@ -2281,7 +2281,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:07:04.620Z",
           "finishedAt": "2026-10-15T08:07:52.163Z",
-          "threadId": "rvcamp_01m4z9kence9h9rbqexjnavtbm",
+          "threadId": "loomcamp_01m4z9kence9h9rbqexjnavtbm",
           "initialRun": "ca9bbd17-fcb7-4664-8b9f-ba45655b7635",
           "messages": [
             "178dd45c-fe21-4071-8ff6-fa2611efbce1",
@@ -2544,7 +2544,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:07:52.164Z",
           "finishedAt": "2026-10-15T08:08:35.298Z",
-          "threadId": "rvcamp_01m4z9mx35esgbwj09r3eycwtr",
+          "threadId": "loomcamp_01m4z9mx35esgbwj09r3eycwtr",
           "initialRun": "3e11989b-63b2-4997-8649-f803163e0b5c",
           "messages": [
             "34cab05e-7171-4efe-91a6-9ccde9b96ac9",
@@ -2857,7 +2857,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:13:21.210Z",
           "finishedAt": "2026-10-15T08:13:48.381Z",
-          "threadId": "rvcamp_01m4z9yydvecss739m5y67wce7",
+          "threadId": "loomcamp_01m4z9yydvecss739m5y67wce7",
           "stoppedMessage": "a77f1afb-d75c-4487-90fd-25bab492a11e",
           "runs": [
             {
@@ -3011,7 +3011,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:13:48.383Z",
           "finishedAt": "2026-10-15T08:14:22.858Z",
-          "threadId": "rvcamp_01m4z9zrz4ekga0qf2y87at2kt",
+          "threadId": "loomcamp_01m4z9zrz4ekga0qf2y87at2kt",
           "receivedMessage": "450899ba-6ae4-4f29-8bae-878c21a07f50",
           "stoppedMessage": "bd0fdf2a-cef3-41f9-a099-3b99a68cbf9e",
           "runs": [
@@ -3209,7 +3209,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:14:22.860Z",
           "finishedAt": "2026-10-15T08:15:07.162Z",
-          "threadId": "rvcamp_01m4za0tmcfb0sngpd1dp17re9",
+          "threadId": "loomcamp_01m4za0tmcfb0sngpd1dp17re9",
           "runs": [
             {
               "id": "0d2d39e3-1e4a-4500-8d58-083203ebe3c2",
@@ -3407,7 +3407,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:10:45.658Z",
           "finishedAt": "2026-10-15T08:11:22.436Z",
-          "threadId": "rvcamp_01m4z9t6gversamk3z4mjzsycv",
+          "threadId": "loomcamp_01m4z9t6gversamk3z4mjzsycv",
           "initialRun": "9e7f62bf-3d10-4963-8ffb-28fc14c7af5b",
           "messages": [
             "aee6f916-10ff-4ee7-97e4-56a71466a62d",
@@ -3660,7 +3660,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:11:22.438Z",
           "finishedAt": "2026-10-15T08:12:04.770Z",
-          "threadId": "rvcamp_01m4z9vae6exsrw17974wyynv0",
+          "threadId": "loomcamp_01m4z9vae6exsrw17974wyynv0",
           "initialRun": "5a73fa1b-70f6-4841-a9e2-de3a231697a2",
           "messages": [
             "50507a04-5fcf-45f1-9cc2-be3ffa9d8039",
@@ -3922,7 +3922,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:12:04.771Z",
           "finishedAt": "2026-10-15T08:12:49.008Z",
-          "threadId": "rvcamp_01m4z9wks3engraadkhm39cpfr",
+          "threadId": "loomcamp_01m4z9wks3engraadkhm39cpfr",
           "initialRun": "bce73dff-2e27-44ad-9fe9-13ecabb39f5f",
           "messages": [
             "ac88a041-c6fa-4e5d-ae6d-6fad1cff30e7",
@@ -4236,7 +4236,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:20:21.944Z",
           "finishedAt": "2026-10-15T08:20:57.961Z",
-          "threadId": "rvcamp_01m4zabs9se9ht83w5a21d6s2f",
+          "threadId": "loomcamp_01m4zabs9se9ht83w5a21d6s2f",
           "runs": [
             {
               "id": "a4ae50db-c2c8-4108-a989-e178b397b57c",
@@ -4390,7 +4390,7 @@
           "status": "failed",
           "startedAt": "2026-10-15T07:59:36.283Z",
           "finishedAt": "2026-10-15T08:02:36.351Z",
-          "threadId": "rvcamp_01m4z95rtwevsrwqkrrhzet04n",
+          "threadId": "loomcamp_01m4z95rtwevsrwqkrrhzet04n",
           "error": "Timed out: controlled tool is running",
           "runs": [
             {
@@ -4444,7 +4444,7 @@
           "status": "failed",
           "startedAt": "2026-10-15T08:02:36.359Z",
           "finishedAt": "2026-10-15T08:03:07.255Z",
-          "threadId": "rvcamp_01m4z9b8p8eqs9tyt337c2ee52",
+          "threadId": "loomcamp_01m4z9b8p8eqs9tyt337c2ee52",
           "initialRun": "357a5e52-c0dc-4f4b-a204-980ff6dfccf6",
           "messages": [
             "b3ad7051-e9e0-4736-98c8-69334eadd04b",
@@ -4623,7 +4623,7 @@
           "status": "failed",
           "startedAt": "2026-10-15T08:03:07.256Z",
           "finishedAt": "2026-10-15T08:03:42.317Z",
-          "threadId": "rvcamp_01m4z9c6vrfzr87c2jwvb0apqq",
+          "threadId": "loomcamp_01m4z9c6vrfzr87c2jwvb0apqq",
           "initialRun": "7cb2874f-c042-4ecb-a7e0-84534bf30ca7",
           "messages": [
             "e0dee1a7-796a-4d79-acc9-0d3c1b39d272",
@@ -4853,7 +4853,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:00:47.945Z",
           "finishedAt": "2026-10-15T08:01:14.863Z",
-          "threadId": "rvcamp_01m4z97ytbe688z528ksyyc1wz",
+          "threadId": "loomcamp_01m4z97ytbe688z528ksyyc1wz",
           "stoppedMessage": "75f21226-8daa-4a1d-b885-8af524fbe9f8",
           "runs": [
             {
@@ -4998,7 +4998,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:01:14.867Z",
           "finishedAt": "2026-10-15T08:02:28.555Z",
-          "threadId": "rvcamp_01m4z98s3we5stgyx2xq0mh9k5",
+          "threadId": "loomcamp_01m4z98s3we5stgyx2xq0mh9k5",
           "receivedMessage": "95b599ee-740c-4ee4-b060-d7857cab184c",
           "stoppedMessage": "2dec6dfa-da93-4f61-b647-3a89b2afc5c9",
           "runs": [
@@ -5187,7 +5187,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T08:02:28.557Z",
           "finishedAt": "2026-10-15T08:03:23.964Z",
-          "threadId": "rvcamp_01m4z9b12df8saeb2aprfk48b9",
+          "threadId": "loomcamp_01m4z9b12df8saeb2aprfk48b9",
           "runs": [
             {
               "id": "69bc3d49-b5b2-407a-bc00-30648a2f55b3",
@@ -5524,7 +5524,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T07:55:29.344Z",
           "finishedAt": "2026-10-15T07:56:21.778Z",
-          "threadId": "rvcamp_01m4z8y7p1fwgrea6rgyjyetf2",
+          "threadId": "loomcamp_01m4z8y7p1fwgrea6rgyjyetf2",
           "initialRun": "e7f230a4-b6b1-4663-9365-cdaf05f52f96",
           "messages": [
             "096bbbbb-f906-4b29-836b-06daf5b4c0b4",
@@ -5641,7 +5641,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T07:56:21.780Z",
           "finishedAt": "2026-10-15T07:57:59.610Z",
-          "threadId": "rvcamp_01m4z8ztwmfr0tgh99wzep6z8w",
+          "threadId": "loomcamp_01m4z8ztwmfr0tgh99wzep6z8w",
           "initialRun": "2b4d3235-9d2a-41e2-92e3-ad965e1141c0",
           "messages": [
             "a3f5ee84-6adc-4b15-9979-f0c49bbd7d87",
@@ -5758,7 +5758,7 @@
           "status": "passed",
           "startedAt": "2026-10-15T07:57:59.611Z",
           "finishedAt": "2026-10-15T07:59:16.251Z",
-          "threadId": "rvcamp_01m4z92tdve0gtvp3zmyas63vf",
+          "threadId": "loomcamp_01m4z92tdve0gtvp3zmyas63vf",
           "initialRun": "1d69d2d3-1a2c-4a4f-ba17-3684bbb5e30d",
           "messages": [
             "5aa8e7c8-a3c0-49bd-9829-7047ce9c781c",
@@ -5977,8 +5977,8 @@
     "source": "official npm registry"
   },
   "productionSources": {
-    "crates/rovai-core/src/acp.rs": "03a1829e48a165d6a2997aa4e04dc948e0858b8909c5a207a79a0c48c570d852",
-    "crates/rovai-core/src/steer.rs": "dcdaa3530f035295591a95d0bb73ea6c3e8611a09f477ce658d56bafbe52faaf",
+    "crates/loom-core/src/acp.rs": "03a1829e48a165d6a2997aa4e04dc948e0858b8909c5a207a79a0c48c570d852",
+    "crates/loom-core/src/steer.rs": "dcdaa3530f035295591a95d0bb73ea6c3e8611a09f477ce658d56bafbe52faaf",
     "scripts/smoke-steer.mjs": "6b343caf0dd54ac7f80afe3006e7f83518f676b25cebd1be51df0c6d979d2b1a",
     "scripts/probe-steer-version.mjs": "ee3527633d50d5e425f4d17e27b2ef3cd09a7b0b605e507a8e1605eb5347eefc"
   },
@@ -5992,13 +5992,13 @@
       "logSha256": "2c4dbfd3607d25553d2db7d003ae1035c081623a4aa50869725ea746e659f589"
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests -- active_input_receipts_preserve_the_original_prompt_and_fence_late_sources codebuddy_private_command_notification_is_narrow_idle_metadata steer_admission_uses_the_frozen_run_and_rejects_stale_or_unknown_capability",
+      "command": "cargo test -p loom-core --lib --features extended-tests -- active_input_receipts_preserve_the_original_prompt_and_fence_late_sources codebuddy_private_command_notification_is_narrow_idle_metadata steer_admission_uses_the_frozen_run_and_rejects_stale_or_unknown_capability",
       "passed": 3,
       "failed": 0,
       "logSha256": "0b0332d691624416d64136a51266455f0a0549872294c5fa2bd2e02236e25aeb"
     },
     {
-      "command": "cargo test -p rovai-core --lib runtime_platform_admission::tests",
+      "command": "cargo test -p loom-core --lib runtime_platform_admission::tests",
       "passed": 5,
       "failed": 0,
       "logSha256": "6ee45de6c51601c5e155c673a99f2bbf4aa87bb476026c4743ca4904c2d9359a"

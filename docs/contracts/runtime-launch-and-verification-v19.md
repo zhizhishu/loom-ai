@@ -18,7 +18,7 @@ LKG、检查 attempt、Session continuation、公开 failure 与自动恢复语�
 Cursor 的稳定 wire identity 是 `cursor-agent`。产品优先发现官方 `cursor-agent` 可执行文件；兼容候选
 `agent` 只有在有界 `--version` 输出严格匹配 Cursor `YYYY.MM.DD-<build>` build identity 后才可形成
 light evidence。未通过该判定的同名程序返回 `runtime_identity_mismatch`，不能建立 Installation、Ready
-或触发 ACP。环境变量覆盖键是 `ROVAI_CURSOR_BIN`。
+或触发 ACP。环境变量覆盖键是 `LOOM_CURSOR_BIN`。
 
 该边界用于避免 Grok Build 等同样安装为 `agent` 的 Runtime 被误识别为 Cursor。路径、可执行内容或
 fingerprint 改变后，旧 snapshot 仍按 v18 规则失效。
@@ -55,7 +55,7 @@ read-only workspace 强制 `--mode plan` 且移除自动审批/强制执行参�
 `--add-dir` 注入；Cursor `session/new` 不接收尚未验证的 `additionalDirectories` 扩展字段。
 
 External MCP、History Restore、Missing-Send Recovery、Usage 与 Compaction detector 均保持 Disabled。
-Rovai managed Skill 可以投影到项目 `.cursor/skills`，但 Runtime load/invocation 仍为 DocumentationOnly，
+LOOM managed Skill 可以投影到项目 `.cursor/skills`，但 Runtime load/invocation 仍为 DocumentationOnly，
 不能成为平台准入证据。
 
 Cursor Host 不跨已完成 AgentRun 进入 warm reuse。terminal 可持久可见前先停止 Host；planned shutdown、

@@ -18,9 +18,9 @@ last_updated: 2026-10-22
 
 ## 组件和唯一权威
 
-`rovai-host` 在进程内组装 `rovai-core` 应用运行层。Desktop 通过受保护本机 IPC 访问，独立 Server
-直接运行相同 Host。`rovai-web` 使用 Axum 0.8、HTTP JSON 与 Fetch SSE，只接受已有应用服务句柄，
-不创建数据库、第二份 Core 或调度器。`rovai-protocol` 拥有封闭公共 DTO，Rust Serde 为源生成 TS；
+`loom-host` 在进程内组装 `loom-core` 应用运行层。Desktop 通过受保护本机 IPC 访问，独立 Server
+直接运行相同 Host。`loom-web` 使用 Axum 0.8、HTTP JSON 与 Fetch SSE，只接受已有应用服务句柄，
+不创建数据库、第二份 Core 或调度器。`loom-protocol` 拥有封闭公共 DTO，Rust Serde 为源生成 TS；
 不能把任意内部 Core RPC 转为网络能力。React/TS/Vite WebUI 和 Desktop 共用业务页面、核心交互组件、
 客户端接口和状态处理代码，不能仅共享 tokens 而独立演进另一套业务页面。启动、认证与系统集成分别适配；
 草稿、缓存、订阅、连接代次和迟到响应仍按客户端隔离。当前实际 Web 已挂载从 Desktop 提取的业务壳层，管理页仍逐项接线；
@@ -63,7 +63,7 @@ Host 在准入的 Core data-dir 内持久保存私有认证文档，浏览器 In
 扫码登录的一次性 fragment 票据按下述短期例外处理。
 
 长期登录 Token 使用 256-bit 系统随机数，本机入口初始化、重复查看/复制或显式重置。
-Desktop 与 Server 使用同一 `web-auth.json` 持久实现，原独立 `server-token` 仅作首次导入；Token 命令优先读取统一文档。
+Desktop 与 Server 使用同一 `web-auth.json` 持久实现；全新安装不导入旧的独立 Token 文档，`token` 命令只读取当前统一文档。
 Windows 以已准入数据目录的操作系统权限为信任基础，凭据文件接受正常继承 ACL，不承诺独立受保护的精确权限模板。
 平台适配器只为该文件提供保留路径/身份检查的读取与原子保存，额外 DACL 加固尽力完成；其他私有存储规则不变。
 具体读写与失败语义见 [Host Web v4](../contracts/host-web-v4.md#windows-web-凭据可用性)。
@@ -164,20 +164,20 @@ Mobile 最后复用同一 Web：宽屏 >=1040px，紧凑 768–1039px，手机 <
 
 ## 原生 Server 数据与分发
 
-独立入口名为 `rovai-server`，仍运行同一 Rust Host/Core/Axum。统一实现不要求两份安装共用磁盘上的同一
-可执行文件，更不允许两个进程同时管理同一数据。Desktop 继续使用 Electron 应用数据及既有 `.rovai`
+独立入口名为 `loom-server`，仍运行同一 Rust Host/Core/Axum。统一实现不要求两份安装共用磁盘上的同一
+可执行文件，更不允许两个进程同时管理同一数据。Desktop 继续使用 Electron 应用数据及既有 `.loom`
 关联资源布局；开启 Desktop Web 仅开启当前 Host 的网络入口，不选择独立 Server 数据。
 
-独立 Server 默认使用当前账号 `~/.rovai-server`，可选一个 `--data-dir` 覆盖整个自有数据根。共享 Rust
+独立 Server 默认使用当前账号 `~/.loom-server`，可选一个 `--data-dir` 覆盖整个自有数据根。共享 Rust
 路径层推导 SQLite、MCP、Skills、实例 Runtime 文件与日志的位置，存储和业务实现保持唯一。
 Runtime 文件使用根内 `instances/<instance-key>/runtime-files`；Desktop 保留其原平台根。
 路径校验只增加精确的 Server 布局，不放开任意目录或取消既有身份与唯一 owner 检查。
-旧预览数据必须明确提示兼容入口，不能悄悄创建空实例；本轮不迁移 Desktop 数据。
+非空且没有当前 LOOM 标记的数据目录必须 fail-closed 报错；不探测、不迁移旧预览数据，也不为旧目录创建空实例。
 项目与 source 附件、第三方 Agent CLI 安装/认证/会话不被搬进 Server 根，附件语义不变。
 
 正式原生分发目标为 GitHub Releases 预编译包，包含匹配 Host、协议与共享 WebUI。用户无需 clone、Rust
 编译器或前端构建；Host 本体不依赖 Electron、Node、npm 或 Bun，Agent CLI 依赖另行处理。
-安装器管理当前账号的程序和外置资源，macOS/Linux 命令入口目标为 `~/.local/bin/rovai-server`，配置
+安装器管理当前账号的程序和外置资源，macOS/Linux 命令入口目标为 `~/.local/bin/loom-server`，配置
 常见 Shell PATH 时保持幂等。不自动接管实例，不建立系统常驻服务。不购买域名或建设下载服务器。
 命令、安装地址与平台支持在实际发布和验收前必须标为目标或开发预览。
 

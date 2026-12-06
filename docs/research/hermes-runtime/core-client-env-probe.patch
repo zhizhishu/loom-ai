@@ -1,12 +1,12 @@
-diff --git a/crates/rovai-core/src/acp.rs b/crates/rovai-core/src/acp.rs
+diff --git a/crates/loom-core/src/acp.rs b/crates/loom-core/src/acp.rs
 index 7a7a06012..e00280218 100644
---- a/crates/rovai-core/src/acp.rs
-+++ b/crates/rovai-core/src/acp.rs
+--- a/crates/loom-core/src/acp.rs
++++ b/crates/loom-core/src/acp.rs
 @@ -4365 +4365,4 @@ impl AcpHost {
 -        let params = json!({"sessionId": session_id, "prompt": [{"type":"text", "text":text}]});
 +        let mut params = json!({"sessionId": session_id, "prompt": [{"type":"text", "text":text}]});
 +        if self.adapter_kind == AdapterKind::HermesCli {
-+            params["_meta"] = json!({"hermes.clientEnv": ["PATH", "ROVAI_CLI_CONTEXT", "ROVAI_AGENT_CLI", "ROVAI_RUN_TMP"]});
++            params["_meta"] = json!({"hermes.clientEnv": ["PATH", "LOOM_CLI_CONTEXT", "LOOM_AGENT_CLI", "LOOM_RUN_TMP"]});
 +        }
 @@ -5216,14 +5218,0 @@ impl AcpRuntime {
 -        if self.host.adapter_kind == AdapterKind::HermesCli && prebound_session {
@@ -20,13 +20,13 @@ index 7a7a06012..e00280218 100644
 -                )
 -                .await?;
 -            if let Some(result) = self.session_result.write().await.as_mut() {
--                result["_meta"]["rovaiHermesState"] = state;
+-                result["_meta"]["loomHermesState"] = state;
 -            }
 -        }
-diff --git a/crates/rovai-core/src/hermes.rs b/crates/rovai-core/src/hermes.rs
+diff --git a/crates/loom-core/src/hermes.rs b/crates/loom-core/src/hermes.rs
 index 206797960..c1fe30c41 100644
---- a/crates/rovai-core/src/hermes.rs
-+++ b/crates/rovai-core/src/hermes.rs
+--- a/crates/loom-core/src/hermes.rs
++++ b/crates/loom-core/src/hermes.rs
 @@ -53,65 +53,4 @@ pub async fn configure_command(command: &mut Command, root: &Path, storage: &Pat
 -    let native = command.as_std();
 -    let launcher = native.get_program().to_owned();
@@ -89,11 +89,11 @@ index 206797960..c1fe30c41 100644
 -        managed.current_dir(cwd);
 -    }
 -    let storage = crate::platform::private_storage::prepare_private_directory(storage)?;
--    managed.env("ROVAI_HERMES_LAUNCHER", launcher);
+-    managed.env("LOOM_HERMES_LAUNCHER", launcher);
 -    managed.env("HERMES_DISABLE_LAZY_INSTALLS", "1");
--    managed.env("ROVAI_HERMES_STORAGE", storage);
+-    managed.env("LOOM_HERMES_STORAGE", storage);
 -    *command = managed;
 +    let _ = (root, storage);
 +    command.args(["--profile", "default", "acp"]);
-+    command.env_remove("ROVAI_HERMES_STORAGE");
-+    command.env_remove("ROVAI_HERMES_COMPACTION_HOOK");
++    command.env_remove("LOOM_HERMES_STORAGE");
++    command.env_remove("LOOM_HERMES_COMPACTION_HOOK");

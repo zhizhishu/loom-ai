@@ -13,9 +13,9 @@ last_updated: 2026-08-31
 Console 发布、同应用恢复和全部入站/投递边界。本版只替代交互式登录的窗口呈现及取消行为，不改变 Core schema、
 Bot 发布、Stream、Owner 身份、项目绑定或断开连接语义，不新增 Migration。
 
-## 1. Rovai 内置扫码
+## 1. LOOM 内置扫码
 
-连接钉钉 → Rovai QR Dialog → Main 隐藏加载官方登录页 → 展示该页当前二维码 → 扫码/必要交互
+连接钉钉 → LOOM QR Dialog → Main 隐藏加载官方登录页 → 展示该页当前二维码 → 扫码/必要交互
 → `/baseInfo` 读取完整身份 → Core 原子提交 → 激活新 Session。
 
 - 使用同一个 staged、非 persist 的 Electron Session，不借用 Chrome 或日常实例，不打开系统浏览器或独立可见登录窗口。
@@ -24,7 +24,7 @@ Bot 发布、Stream、Owner 身份、项目绑定或断开连接语义，不新�
 - DOM 读取只产出封闭的 `qr/scanned/expired/interaction/loading` 观察；不向 Renderer 传原始页面文本、表单、Cookie、
   Token、身份响应或含凭据 URL。读取当前 frame，不等待无关资源全部加载完毕。
 - 官方页面需要企业选择/确认或无法可靠提取二维码时，Dialog 展示 Main-owned `WebContentsView`。
-  它没有 Rovai preload、Node 或页面权限，保持 sandbox/contextIsolation；既有官方导航 allowlist 和禁新窗口规则不变。
+  它没有 LOOM preload、Node 或页面权限，保持 sandbox/contextIsolation；既有官方导航 allowlist 和禁新窗口规则不变。
   Renderer 不使用 iframe/webview，也不获取控制该页 URL、脚本或 Session 的通用能力。
 - 原生页只放入 Dialog 的可见内容矩形；缩放、窗口改变、滚动与动画结束后重新测量，越界的迟到矩形隐藏而非覆盖其他区域。
   页面及隐藏 host 在完成、取消、父窗口退出后清理；原生页的 Escape 同样取消登录。
@@ -36,9 +36,9 @@ Bot 发布、Stream、Owner 身份、项目绑定或断开连接语义，不新�
 inspecting_identity / saving_local_session / connected`。detail 是 Main 固定安全文案，不是网页原始文本。
 
 `qrDataUrl` 只在 awaiting_scan 保留，离开该阶段即清除。平台未提供可信绝对过期时间时 `expiresAt=null`，不伪造倒计时；
-实际过期由官方页面状态决定。10 分钟本地 attempt 上限是 Rovai 等待期限，不是平台 Session 或二维码有效期承诺。
+实际过期由官方页面状态决定。10 分钟本地 attempt 上限是 LOOM 等待期限，不是平台 Session 或二维码有效期承诺。
 
-新增 typed Preload 呈现操作（只允许 Rovai Main window sender）：
+新增 typed Preload 呈现操作（只允许 LOOM Main window sender）：
 
 ```ts
 setLoginViewBounds(attemptId: string, bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>

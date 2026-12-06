@@ -32,7 +32,7 @@ current input / A2A handoff / explicit long-term commitment / verified result
              exact-Scope complete view -> decide
                               |
                               v
-                    rovai memory write
+                    loom memory write
                               |
           CLI v12 + Core BuiltinToolRouter + active lease
                               |
@@ -111,7 +111,7 @@ View item and authorized current/revised Read result carry one indivisible `targ
 
 ## Complete exact-Scope View
 
-Hearth View 是 local Rovai home application-global effective Hearth 集合；Companion View 是认证 AgentProfile
+Hearth View 是 local LOOM home application-global effective Hearth 集合；Companion View 是认证 AgentProfile
 的完整有效集合；Relationship View 是 current Agent 对 exact unordered pair 的 complete applicable set：只含
 `mutual(A,B)` 与 `directed(A -> B)`，不含反向 directed Memory。Mutual item 明确
 `agentCanRevise=false`。

@@ -8,7 +8,7 @@ last_updated: 2026-10-25
 
 # Windows Interaction Delta
 
-本文只拥有 Rovai AI 在 Windows x64 上相对现有 macOS 产品界面的交互差异。Windows 不是第二套产品：
+本文只拥有 LOOM 在 Windows x64 上相对现有 macOS 产品界面的交互差异。Windows 不是第二套产品：
 Renderer 继续使用同一组件树、信息架构、主题 Token、领域动作和持久状态。平台差异由
 只读 `HostPlatformKey` 投影到展示层，不复制业务状态机，也不允许 Renderer 自行推断安全或 Runtime 准入。
 
@@ -26,7 +26,7 @@ Windows chrome，也不能成为第三份组件、文案或状态真源。
 
 配套 HTML 评审稿必须从这些生产页面出发做差异叠加：Quick Chat 使用全幅空状态；Settings 侧栏替换主侧栏；Members
 保留 270px 主侧栏、236px 队员列表与既有详情轨道；Runtime 使用真实 Catalog 行与产品 Logo。不得用额外评审侧栏、
-舞台留白、圆角/阴影窗口卡片或缩小版导航重画一套“近似 Rovai AI”。原型专用控制只能作为不占布局的、默认收起的
+舞台留白、圆角/阴影窗口卡片或缩小版导航重画一套“近似 LOOM”。原型专用控制只能作为不占布局的、默认收起的
 评审层，并必须支持切回无 Windows 投影的 macOS 对照态。
 
 ## 2. 平台投影
@@ -49,7 +49,7 @@ Renderer 只能消费 Desktop bridge 已投影的平台枚举。不得通过 Use
 
 ## 3. Window、App Shell 与全局动作
 
-Windows `BrowserWindow` 保留系统 frame，但以 `titleBarStyle: hidden` 隐去包含 App 图标与 `Rovai AI` 的标题文字层，
+Windows `BrowserWindow` 保留系统 frame，但以 `titleBarStyle: hidden` 隐去包含 App 图标与 `LOOM` 的标题文字层，
 同时启用 Window Controls Overlay。Electron application menu model、command、accelerator 与原生 submenu 保持权威；
 系统 menu bar 呈现被隐藏，Renderer 只投影 `File / Edit / View / Window` 四个顶层入口并按受限 IPC 打开
 对应原生 submenu，不复制或重建 submenu command。
@@ -66,12 +66,12 @@ Windows `BrowserWindow` 保留系统 frame，但以 `titleBarStyle: hidden` 隐�
 
 Windows 的统一侧栏只把 traffic-light 预留从 38px 收至 8px；品牌、一级导航、Project / Camp、设置和所有右侧
 页面结构、内容与尺寸不变。Windows 主窗口的 caption close / Alt+F4 由 Main 统一处理；默认显示现有 AppDialog
-风格的“关闭窗口”，提供“最小化到托盘”“退出 Rovai”和默认未选中的“记住我的选择”。取消、Esc 和弹窗 × 保留窗口。
+风格的“关闭窗口”，提供“最小化到托盘”“退出 LOOM”和默认未选中的“记住我的选择”。取消、Esc 和弹窗 × 保留窗口。
 不记住只执行本次选择；记住后立即同步设置并在重启后保留。设置 → 通用 → 窗口提供“每次询问 / 最小化到系统托盘 /
-退出 Rovai”，可随时改回询问。Web 与 macOS 没有此项，macOS 不创建托盘且沿用原来的关窗流程。
+退出 LOOM”，可随时改回询问。Web 与 macOS 没有此项，macOS 不创建托盘且沿用原来的关窗流程。
 
 托盘创建成功才隐藏原窗口；失败保持可见并提示重试或退出。隐藏不销毁 Renderer、不执行 Draft teardown 或 Core shutdown；
-托盘单击、“打开 Rovai”和再次启动均显示并聚焦原窗口。右键菜单只有“打开 Rovai”和“退出 Rovai”。切换到非托盘行为时，
+托盘单击、“打开 LOOM”和再次启动均显示并聚焦原窗口。右键菜单只有“打开 LOOM”和“退出 LOOM”。切换到非托盘行为时，
 先显示窗口，再保存选项并移除图标；失败保留之前的选项。普通最小化不受影响。
 
 明确退出、安装更新和重启绕过关闭选择，继续原有 Planned Shutdown。保存失败留在原窗口，退出准备失败恢复可见并提供重试。

@@ -88,7 +88,7 @@ File Change Tab 固定使用 `patch` 图标。未知类型使用通用 `file` �
 之间变化，因此每次点击仍发送原始 `message_reference` 并重新执行 v3 的 Core 来源校验、路径解析、文件身份检查和
 Main classifier：
 
-- classifier 支持的文件创建或激活 Rovai Preview Tab；
+- classifier 支持的文件创建或激活 LOOM Preview Tab；
 - classifier 暂不支持的文件交给系统默认应用，不创建 Preview Tab、长期 handle 或 watcher；
 - classifier 拒绝或点击时文件已消失则返回既有公开错误，不使用旧探测结果放宽权限。
 

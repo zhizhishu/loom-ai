@@ -14,12 +14,12 @@ provisioning、`runtime_deferred` 与 Draft-only 第四页保持不变；v3 只�
 
 ## 1. Authority-origin admission
 
-Electron Main 不再通过启动前 `exists(rovai.sqlite) || exists(lumen.sqlite)` 猜测首次安装。它先显示 Desktop 壳层，
+Electron Main 不再通过启动前 `exists(loom.sqlite)` 猜测首次安装。它先显示 Desktop 壳层，
 加载 `onboarding.json` 到内存，再由 Full Core 的已准入 ready 快照初始化 onboarding：
 
 - `authorityState = current(origin = initialized)`：没有已持久 onboarding 状态时进入 `in_progress(welcome)`；
-- `origin = existing | migrated`：没有已持久状态时进入 `completed(existing_installation)`；
-- Core 尚未 ready、authority 被阻断或迁移失败：保持当前内存状态，不初始化、不覆盖文件、不显示普通权威工作区。
+- `origin = existing`：没有已持久状态时进入 `completed(existing_installation)`；
+- Core 尚未 ready、authority 被阻断或初始化失败：保持当前内存状态，不初始化、不覆盖文件、不显示普通权威工作区。
 
 已持久的 `in_progress` 或 `completed` 仍优先，初始化保持幂等。Core 只有在票据确认 absence 并成功发布全新 authority 后
 才能报告 `initialized`；文件名存在、sidecar 孤儿或探测失败都不能成为“新安装”证据。

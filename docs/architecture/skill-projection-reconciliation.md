@@ -10,7 +10,7 @@ last_updated: 2026-09-19
 
 > 本文件解释 v1.69 及更早的 Skill Library 与项目投递，用于旧 Run、Observation 和安全清理。v1.70 新 Run 的当前权威见 [Skills 来源、配置与模型投递](skills.md)。以下旧路径的现在时描述仅适用于历史合同。
 
-本文件说明 Rovai Skill Library、execution-root SkillProjection 与 AgentRun
+本文件说明 LOOM Skill Library、execution-root SkillProjection 与 AgentRun
 SkillExposureSnapshot 的长期组件边界。决策理由见
 [Skill Library 与投影不变量](foundational-invariants.md#skills-library-projection)、
 [Skill Library 与投影不变量](foundational-invariants.md#skills-library-projection)和
@@ -41,10 +41,10 @@ SkillExposureSnapshot (immutable start-time evidence in ContextManifest)
 | 层 | 权威 | 生命周期 | 不是 |
 | --- | --- | --- | --- |
 | Skill Library | Skill identity、current immutable Revision、Enablement、Group Assignments、deletion lifecycle | 应用全局 | 项目目录状态 |
-| SkillProjection | 当前 execution root 中由 Rovai 拥有的 native discovery entries 与最后观测 | 可删除、可重建、多个 Run 共享；macOS 为 link，Windows 为受控 copy | 每 Run Revision 副本、Library 真源 |
+| SkillProjection | 当前 execution root 中由 LOOM 拥有的 native discovery entries 与最后观测 | 可删除、可重建、多个 Run 共享；macOS 为 link，Windows 为受控 copy | 每 Run Revision 副本、Library 真源 |
 | SkillExposureSnapshot | Run 启动时观察到的 Skill/Revision/Group/path/status/conflict 与 digest | 单个 AgentRun 的不可变 Evidence | 文件锁、Runtime load receipt、终身内容保证 |
 
-`skill_projection_observation` 证明上次看到的 entry 和 Rovai 所有权，只能支持安全清理、诊断和
+`skill_projection_observation` 证明上次看到的 entry 和 LOOM 所有权，只能支持安全清理、诊断和
 下一次当前-root 修复。它不能把 execution root 加入启动、定时或 watcher 调度。
 
 Skill Library view 的 `managementPolicy` 来自 bundled official manifest，而不是用户可改数据库字段。
@@ -59,15 +59,15 @@ state，不改变 projection ownership、preflight、Snapshot 或 Runtime load �
 `grill-duo-with-docs` 与 `review-duo`，首次内置安装时均默认停用；九项仍预选全部当前
 Skill Delivery Groups。用户已保存的启停与分组选择在 bootstrap、升级或修复时保持原样。
 
-`grill-duo` 与 `grill-duo-with-docs` 作为 Rovai 维护的预置展示；其原有上游 metadata、NOTICE 和 LICENSE
+`grill-duo` 与 `grill-duo-with-docs` 作为 LOOM 维护的预置展示；其原有上游 metadata、NOTICE 和 LICENSE
 仍保留用于署名与追溯。`diagnosing-bugs`、`tasteful-ui`、`tdd`、`ui-ux-pro-max`、`writing-for-agents`
 退出默认 inventory，也不再嵌入 Core；仓库中的源包继续供开发与显式手动导入使用。
 
-TRAE delivery group 的 Rovai-owned root 固定为项目 `.trae/skills`。该路径已用唯一名称/内容在
+TRAE delivery group 的 LOOM-owned root 固定为项目 `.trae/skills`。该路径已用唯一名称/内容在
 `traecli 0.120.52` 上同时验证新 Session 的 `available_commands_update` 和精确 `/skill` 调用；warm Host 的新
 Session 与 cold `session/load` 都重新扫描，既有 Idle Session 未观察到动态 refresh。TRAE 还会兼容扫描项目
 `.agents/skills`、项目 `.traecli/skills` 以及若干用户目录，但它们是 Runtime 自有 discovery surface，不进入
-Rovai projection、ownership、reconcile 或 cleanup。
+LOOM projection、ownership、reconcile 或 cleanup。
 
 `available_commands_update` 只属于 Runtime-advertised catalog。它把内建 Slash Command 与已加载 Skill 统一为
 command entry，不能替代 SkillExposureSnapshot，也不能由“advertised”推导文件投递成功；反向地，managed
@@ -77,7 +77,7 @@ projection 的 Ready 也不保证某个已经存在的 Session 动态刷新 cata
 
 | 组件 | 职责 |
 | --- | --- |
-| `SkillLibraryService` | 提交 Library desired state 与 immutable Revision；启动时只维护 Rovai 私有 Library |
+| `SkillLibraryService` | 提交 Library desired state 与 immutable Revision；启动时只维护 LOOM 私有 Library |
 | `skill_projection_root_state` | 持久 `active | removed`、dirty 与 pending cleanup；不探测 filesystem |
 | `skill_projection_run_registration` | Windows-only 持久 launch registration；绑定 AgentRun epoch 与 canonical root volume/file identity，不保存文件锁 |
 | `SkillProjectionReconciler` | 只在明确 root trigger 下安全检查、投影、验证、记录 observation 与 Snapshot |
@@ -148,7 +148,7 @@ Library；存在 projection 的内容仍由当前 root 的既有 reconciliation 
 
 ### Windows Revision v1 逻辑 mode
 
-既有 `rovai-skill-revision-v1` digest 包含 POSIX mode，但 NTFS/DACL 不提供等价的 executable mode。Windows
+既有 `loom-skill-revision-v1` digest 包含 POSIX mode，但 NTFS/DACL 不提供等价的 executable mode。Windows
 导入因此把每个 admitted regular file 的**逻辑 mode**确定为 `0644`；实际读写权限完全由 Windows Private
 Storage 的 protected DACL 拥有，不能从 logical mode 推导，也不能把 DACL 位混入 revision digest。脚本风险仍
 按扩展名、shebang 与内容探测，`executableFileCount` 在 Windows v1 为 `0`。
@@ -171,24 +171,16 @@ digest。若未来 bundle 需要其他 mode，Windows bootstrap 必须先随新�
 | Project 移除 | 写 `removed`；active Run 时保留 cleanup pending | 无 active Run 可做一次 best-effort managed cleanup；之后停止 |
 | Project 恢复/重新选择 | 写 `active + dirty` | 等下一次 Run preflight |
 | Settings/Diagnostics 普通读取 | 读取 stored observation/root state | 不访问 |
-| 用户显式修复 | 读取仍 active 的当前 Camp/active Run requirements | 可逐 root 审计并 reconcile；可退役已登记的旧 `.lumen` 断链；removed roots 排除 |
+| 用户显式修复 | 读取仍 active 的当前 Camp/active Run requirements | 可逐 root 审计并 reconcile；只为当前 managed root 的入口做校验；removed roots 排除 |
 
 Core 的 AgentRun scheduler 不包含 Skill interval，也不持有 Skill filesystem watcher。其他私有
 subsystem 的 interval（例如 App `userData` 下的 MCP projection cleanup）不能被视为 Skill root access。
 
-### 旧 `.lumen` link 退役边界
+### managed root 的入口边界
 
-旧 `.lumen` Revision 不再作为 projection link 的兼容目标。只有用户显式调用 `skills.reconcile` 时，
-Reconciler 才可在逐 entry reconcile 前删除一个同时满足以下条件的入口：
+当前安装的 projection link 只指向当前 `$HOME/.loom/skills/revisions/<UUID>/<UUID>`。不存在跨安装的旧链接兼容目标，也不提供旧目录修复通道：只有 DB Observation 已登记同一 execution root、delivery group、Skill 和精确 `entry_path`，且入口是严格指向当前 Revision 的 symlink 时，Reconciler 才管理该入口。
 
-1. DB Observation 已登记同一 execution root、delivery group、Skill 和精确 `entry_path`；
-2. 当前入口自身是 symlink，且目标因不存在而不可解析；
-3. 目标没有 `.` / `..` 绕行，并严格为 `$HOME/.lumen/skills/revisions/<UUID>/<UUID>`；
-4. 当前 root 仍 active，并来自显式修复的 known-root requirements。
-
-删除后仍由普通 desired/undesired reconcile 决定重新发布或移除 Observation。AgentRun preflight、terminal
-reconcile、Project cleanup 与普通读取继续采用 preserve policy；普通文件、目录、可解析外部链接、其他断链和
-未被 Observation 证明的入口仍视为 project-owned，不能删除或覆盖。
+AgentRun preflight、terminal reconcile、Project cleanup 与普通读取采用 preserve policy；普通文件、目录、可解析外部链接、断链和未被 Observation 证明的入口仍视为 project-owned，不能删除或覆盖。
 
 ## AgentRun Preflight
 
@@ -198,7 +190,7 @@ claimed AgentRun
   → 在任何 resolve/canonicalize 前检查 removed ledger
   → canonicalize 当前 root（只此一个）
   → 计算目标 Runtime Groups ∪ 同 root active Run Groups
-  → 将 Rovai-owned entries reconcile 到最新 Library state
+  → 将 LOOM-owned entries reconcile 到最新 Library state
   → 保留 project-owned entry 并记录 shadowed
   → verify observations / Revision content
   → error 或 stale: 阻止 Runtime launch
@@ -228,7 +220,7 @@ Resolver 只接受 `ready`、同 ID/同名且与冻结 Runtime Group 相容的�
 
 ## 安全与失败
 
-- Rovai 只替换能通过 Library identity 与 observation 证明为自身所有的 link。
+- LOOM 只替换能通过 Library identity 与 observation 证明为自身所有的 link。
 - 普通目录、文件、外部 link、损坏或身份不匹配的 link 都按 project-owned/shadowed 处理，不覆盖。
 - Revision 内容损坏、expected observation 缺失或 reconciliation 后仍 stale/error 时，Run preflight
   fail closed；Settings 的绿色状态不能放宽该门禁。

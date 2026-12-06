@@ -17,13 +17,13 @@ Kiro 和 ZCode 本次补齐产品投递，使用真实 Core、正式 Adapter 与
 
 范围：User seq30（`18866fe0-534a-465b-9aa4-c925af397f06`），基线
 `d6afc8c484b1d30dfe5cf112a05e9ce7169097dc`，macOS arm64。
-继续只按 Rovai 当前接入通道判断，排除 Cursor、Cline、Command Code。
+继续只按 LOOM 当前接入通道判断，排除 Cursor、Cline、Command Code。
 未修改日常 Runtime 安装；Qoder 1.1.71 和 TRAE 0.209.1 下载到隔离目录，未覆盖原版。
-日常 Rovai App 未安装、重启或升级，以下“已接入”指本分支代码。
+日常 LOOM App 未安装、重启或升级，以下“已接入”指本分支代码。
 
 ## 完整清单
 
-| Runtime | 已核验版本 | Rovai 实际通道 | 当前产品 Steer / 证据 |
+| Runtime | 已核验版本 | LOOM 实际通道 | 当前产品 Steer / 证据 |
 | --- | --- | --- | --- |
 | Codex | 0.162.1 | app-server | **已支持**；`turn/steer`，此前产品与同轮实测通过 |
 | Claude Code | 2.1.287 | Stream JSON | **已支持**；追加 user / 原生输入回执，此前使用 sub2api 实测通过 |
@@ -36,7 +36,7 @@ Kiro 和 ZCode 本次补齐产品投递，使用真实 Core、正式 Adapter 与
 | Kimi Code | 2.1.1 | ACP | **未支持**；忙碌 prompt 拒绝，专用扩展探测返回 method not found |
 | OpenCode | 本机 2.0.25；源码核查至 v2.0.29 | ACP | **未支持**；本机扩展不存在，v2.0.29 仍拒绝同 Session 重叠 prompt |
 | DeepSeek Harness | 本机 0.2.1-alpha.1；源码核查至 0.2.1-alpha.3 | 官方 ACP profile | **未支持**；官方桥仍限定一个在途 prompt |
-| TRAE CLI CN | 本机 0.120.52；隔离探测 0.209.1 | ACP | **Rovai 未接入**；旧版扩展不存在，新版声明支持 steering，但企业认证阻断真实模型验证 |
+| TRAE CLI CN | 本机 0.120.52；隔离探测 0.209.1 | ACP | **LOOM 未接入**；旧版扩展不存在，新版声明支持 steering，但企业认证阻断真实模型验证 |
 | GitHub Copilot | ACP 1.0.83；启动器 1.0.91 | ACP | **未支持**；此前实测是取消原执行再替换，不是同轮注入 |
 | Qoder | 1.1.65、1.1.71 | ACP | **未支持**；两版真实模型均先结束原轮，再处理补充消息 |
 | Antigravity | 1.3.5 | Stream JSON | **未支持**；追加 user 进入下一轮，steer 事件被忽略，control_request 明确不支持 |
@@ -53,7 +53,7 @@ Kiro 和 ZCode 本次补齐产品投递，使用真实 Core、正式 Adapter 与
 | --- | --- | --- |
 | Kimi | 最新 Release / npm latest 为 2.1.1；`_session/steering` 提案 PR #2514 已关闭且未合并；当前文档没有该入口，本机方法探测亦拒绝 | **未查到已经发布的 ACP Steer 支持版本**。不能把 SDK 的能力或未合并 PR 当作起始版本 |
 | OpenCode | v2.0.29 标签的 `packages/cli/src/acp/turn.ts` 仍在已有 active ACP prompt 时返回 ServiceFailureError；agent 请求注册没有专用 steering 方法 | **核查至 v2.0.29 仍无可确认的 ACP 支持版本**。内部 HTTP 的 delivery=steer 不改变 ACP 外层拒绝 |
-| DeepSeek Harness | 官方 alpha 标签 0.2.1-alpha.3 的 `AcpSession.prompt()` 仍在 `inflight` 非空时拒绝；官方 ACP 文档也限定一个在途请求 | **核查至 0.2.1-alpha.3 仍无可确认的官方 ACP 支持版本**。第三方 ACP 包不在 Rovai 当前通道内 |
+| DeepSeek Harness | 官方 alpha 标签 0.2.1-alpha.3 的 `AcpSession.prompt()` 仍在 `inflight` 非空时拒绝；官方 ACP 文档也限定一个在途请求 | **核查至 0.2.1-alpha.3 仍无可确认的官方 ACP 支持版本**。第三方 ACP 包不在 LOOM 当前通道内 |
 | TRAE CLI CN | 官方安装源最新 public 包为 0.209.1，2026-10-10 发布；实际 initialize 返回顶层 `_meta.steering.supported:true`；`_session/steering` 进入认证检查，`_session/steer` 返回方法不存在 | **0.209.1 已声明支持**，但缺少公开的首次引入记录，不能说它是“第一个版本”。当前环境无该新版要求的企业认证，因此只确认到协议声明与入口，未确认同轮模型行为 |
 
 原始依据：
@@ -78,7 +78,7 @@ ACP 文档公开的其他专用插话入口。这只能证明已核验的通道�
 1.1.71 是核查日刚发布的版本；其发布项为模型列表加载与更新体验。
 [官方 ACP 文档](https://docs.qoder.com/cli/acp)、[版本记录](https://docs.qoder.com/release-notes/qoder-cli)。
 
-Antigravity 保持与 Rovai 相同的 Stream JSON 通道，并保持 stdin 开放来排除产品关闭 stdin 的影响。
+Antigravity 保持与 LOOM 相同的 Stream JSON 通道，并保持 stdin 开放来排除产品关闭 stdin 的影响。
 在真实工具边界插入 `event:steer` 后，CLI 记录“不支持的事件”并跳过；普通 user 补充仍分别产生
 num_turns=1 和 2 的两个 SUCCESS result。另一次在同样边界发送 control_request，原轮先完成，
 随后返回 ERROR，说明该事件不支持；未把它当作取消替换或同轮插话。
@@ -106,7 +106,7 @@ ZCode 在同一原 input/turn 内发送 guide，以精确 queued/drained 事件�
 - 普通消息在原 Run 结束前保持 waiting，随后独立执行；没有被混入 Steer。
 - 同一条多队员消息分别走支持插话的忙碌队员、不支持插话的忙碌队员和空闲队员，三条路由独立。
 - 插话发送后取消原 Run，没有后继 Run，也没有要求的后续文件副作用。
-- Host 收尾后检查自有进程；不启动或写入日常 Rovai 数据。
+- Host 收尾后检查自有进程；不启动或写入日常 LOOM 数据。
 
 提示词、Builder、Formatter、RUN_INPUT、historyHint、消息正文、数据库 Schema、UI 均未改变。
 因此没有新的上下文前后差异；已确认的 R3 对比报告继续适用。

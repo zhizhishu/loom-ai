@@ -30,9 +30,9 @@ Attach a local file or directory readable by the active Runtime to this message;
 Examples retain only the three existing public-only, Agent-only and Principal-attention sends:
 
 ```text
-rovai send --public-only --body 'Final conclusion: the failure is a client-version regression.'
-rovai send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'
-rovai send --public-only --to-principal --body 'Please choose whether to roll back the client or continue the token investigation.'
+loom send --public-only --body 'Final conclusion: the failure is a client-version regression.'
+loom send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'
+loom send --public-only --to-principal --body 'Please choose whether to roll back the client or continue the token investigation.'
 ```
 
 The `files` schema, other field help and actual attachment-only behavior remain unchanged.
@@ -47,7 +47,7 @@ For a qualifying Camp, append one newline and this exact bullet after the final 
 any Adapter-specific guidance:
 
 ```md
-- This Camp is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `rovai send` message.
+- This Camp is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `loom send` message.
 ```
 
 The static CLI Charter resource, surrounding sections and separators are unchanged. There is no empty section, per-Turn

@@ -51,7 +51,7 @@
 
 **未完成**：写入早于认领（r9 实证 claim 晚 6.031 秒）；E6-B 恢复对账缺故障注入；记忆只按 Bot 不按 Workspace；Claude 已定禁用但代码仍判可用；Codex MCP 外部 relay 卡点；Owner 接受 = 0。
 
-**Git**：分支 `rovai/loom-v2-personal-20261116`，本地提交未推送。
+**Git**：个人工作分支（历史分支名只在 Git 记录中保留）；本地提交未推送。
 
 ### 3.1 Bero 极速开发与测试（用户 2026-11-18 决定）
 
@@ -72,16 +72,16 @@
 **当前状态（2026-11-18 22:05 PST，下一位接手）**
 - 已建：DE-BERO 宿主 `/root/sandbox/projects/loom-dev/`，镜像 `loom-dev:base`（node:24-bookworm + Rust 1.97.1 + pnpm 11.20.0），容器 `loom-dev`（runc、无宿主密钥）。说明与脚本见 [`scripts/bero/README.md`](../../scripts/bero/README.md)。
 - 代码：`src/` 在 `b5c5d67`（GitHub 分支 `915ffa1` + 17 个未推送提交经 git bundle 传入，sha256 已核对）。
-- 基线（`logs/baseline.summary`）：pnpm install 5 s；`cargo check --workspace --all-targets` 冷 129 s、热 0 s；文档决策检查 37 s 通过；`cargo test -p rovai-core --lib` 484 s，**634 过 / 4 败 / 1 忽略**；cospan `doctor` 0.1.1 可用，但 codex、dsh 尚未安装。
+- 基线（`logs/baseline.summary`）：pnpm install 5 s；`cargo check --workspace --all-targets` 冷 129 s、热 0 s；文档决策检查 37 s 通过；`cargo test -p loom-core --lib` 484 s，**634 过 / 4 败 / 1 忽略**；cospan `doctor` 0.1.1 可用，但 codex、dsh 尚未安装。
 - Linux 下 4 个失败，**根因已在 Bero 复现确认（2026-11-18 22:55 PST，Pi 工兵只读定位 + 用户 复测）**：
   - `runtime_probe_process` 进程组 ×1：容器缺 init。`docker run --init` 下 5/5 通过。
   - `database_admission` ×3：unix 的 `artifact_state_key`（`database_admission.rs` 约 1096 行）把 ctime 算进身份；bundled SQLite 在 euid=0 时每次打开 `-wal`/`-journal` 都 `fchown`，Linux 会刷新 ctime，于是 `db.rs` 约 7871 行的严格复核判成 `IdentityChanged`。同一测试二进制：**root 9/12，uid 10001 12/12**。Windows 身份不含 ctime，所以没暴露。
-  - **已修（2026-11-18 23:25 PST，方案②，Pi 工兵执笔、用户 审+复测）**：`ArtifactIdentity::unchanged_by_admission` 只在 unix 准入复核忽略 ctime（dev:ino、长度、mtime 仍须一致；旁路文件有无须一致）；身份 token 与迁移 manifest 仍严格；Windows 不变。新增测试 `admission_revalidation_ignores_only_a_ctime_change_on_unix`；macOS xattr 断言同批翻转。Bero 容器 root + `--init`：**rovai-core lib 639 过 / 0 败 / 1 忽略**。Windows 上尚未跑此测试，macOS 未验证。
-- 下一位接手顺序：① ~~`--init`~~ 已重建；~~身份判等~~ 已修；② 用户电脑上跑一次 `cargo test -p rovai-core --lib database_admission::` 确认 Windows 不回退；③ 在容器里装 Pi 固定版本、DSH `0.2.0-rc.2`、Codex（密钥只进容器环境），`cospan doctor --check` 见到 codex、dsh；④ 进 P0。
+  - **已修（2026-11-18 23:25 PST，方案②，Pi 工兵执笔、用户 审+复测）**：`ArtifactIdentity::unchanged_by_admission` 只在 unix 准入复核忽略 ctime（dev:ino、长度、mtime 仍须一致；旁路文件有无须一致）；身份 token 与迁移 manifest 仍严格；Windows 不变。新增测试 `admission_revalidation_ignores_only_a_ctime_change_on_unix`；macOS xattr 断言同批翻转。Bero 容器 root + `--init`：**loom-core lib 639 过 / 0 败 / 1 忽略**。Windows 上尚未跑此测试，macOS 未验证。
+- 下一位接手顺序：① ~~`--init`~~ 已重建；~~身份判等~~ 已修；② 用户电脑上跑一次 `cargo test -p loom-core --lib database_admission::` 确认 Windows 不回退；③ 在容器里装 Pi 固定版本、DSH `0.2.0-rc.2`、Codex（密钥只进容器环境），`cospan doctor --check` 见到 codex、dsh；④ 进 P0。
 
 **2026-11-19 更新（阶段交接）**
 - **用户硬规则**：用户 Win11 是大本营，不浪费本机资源。编译、测试、文档检查全在 Bero；Windows 包走 GitHub Actions；用户电脑只做 git、文档编辑和安装冒烟。要在用户电脑跑重活必须先问。
-- Windows 回归：`cargo test -p rovai-core --lib database_admission::` 在用户电脑 **13 过 / 0 败**（2026-11-19 01:28 PST）；之后全量测试按用户要求中止，不再在本机跑。
+- Windows 回归：`cargo test -p loom-core --lib database_admission::` 在用户电脑 **13 过 / 0 败**（2026-11-19 01:28 PST）；之后全量测试按用户要求中止，不再在本机跑。
 - **Pi 工兵已搬进 `loom-dev`**：Pi `1.5.0` + pi-skill + 守卫，模型走 Octopus 公网 `https://oct.agent-ai.vip/v1`（内网 `10.10.0.101` 从 Bero 不可达），密钥只在容器环境。容器内只读冒烟 94 s 通过。用法见 [`scripts/bero/README.md`](../../scripts/bero/README.md)。
 - 仍未做：容器里装 DSH `0.2.0-rc.2`、Codex（P1b 前）；macOS 未验证；20+ 本地提交未推送（等用户同意）。
 - 下一步：**P0 先领后写**，Pi 在容器里先只读出计划，Root 审后授权落地，测试在 Bero 跑。

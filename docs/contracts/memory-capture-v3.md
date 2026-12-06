@@ -73,7 +73,7 @@ bytes 之和。成功不含 cursor、nextCursor、truncated 或 partial 字段�
 
 | Input | 完整集合 | 排序 |
 | --- | --- | --- |
-| Hearth | local Rovai home application-global active/current Hearth | agreement、preference、lesson，再按 Memory ID |
+| Hearth | local LOOM home application-global active/current Hearth | agreement、preference、lesson，再按 Memory ID |
 | Companion | authenticated AgentProfile 的 active/current Companion | agreement、preference、lesson，再按 Memory ID |
 | Relationship(A,B) | `directed(A -> B)` + `mutual(A,B)` | directed 后 mutual；各自 agreement、lesson，再按 Memory ID |
 

@@ -17,7 +17,7 @@ The closed `mission.get` result adds Mission attachment source paths:
 
 | CLI | Input | Output |
 | --- | --- | --- |
-| `rovai mission get` | `{}` | `{missionId,title,description,status,sourceMessageId,attachments}` |
+| `loom mission get` | `{}` | `{missionId,title,description,status,sourceMessageId,attachments}` |
 
 `attachments` is required and has schema `string[]`; an empty Mission returns `[]`. Values are current
 Mission attachment source paths with the semantics and authorization in [Mission v2](mission-v2.md).
@@ -28,11 +28,11 @@ non-string item fails the closed output contract with the existing non-retryable
 The catalog description, result schema and digest change atomically with the Core result. Built-in invocation
 evidence intentionally continues to omit attachment paths.
 
-v27 also removes `rovai gather` and all Gather schemas, help and capability entries. Multi-target collaboration
-uses ordinary `rovai send --to … --to …`; replies are ordinary public messages and are never intercepted by a
+v27 also removes `loom gather` and all Gather schemas, help and capability entries. Multi-target collaboration
+uses ordinary `loom send --to … --to …`; replies are ordinary public messages and are never intercepted by a
 Core-owned barrier or completion operation.
 
-Rovai-owned request, response, CLI reader and Runtime adapter layers do not impose the former common 1/8/16 MiB
+LOOM-owned request, response, CLI reader and Runtime adapter layers do not impose the former common 1/8/16 MiB
 logical-result limits. A successful Agent-facing call contains the complete logical result. Serialization or
 transport interruption is an explicit failure, never `success + truncated`. Internal bounded buffers, chunked
 I/O, backpressure and managed spooling are allowed without changing the output schema or requiring an

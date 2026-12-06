@@ -10,7 +10,7 @@ last_updated: 2026-08-24
 
 # Kimi Code CLI Runtime 接入研究
 
-> 本文按 [`runtime-integration-checklist.md`](https://github.com/murray17/rovai-ai/blob/main/docs/development/runtime-integration-checklist.md) 整理。
+> 本文按 [`runtime-integration-checklist.md`](https://github.com/zhizhishu/loom-ai/blob/main/docs/development/runtime-integration-checklist.md) 整理。
 > 第 1–11 节保留接入前研究快照；其假设不能覆盖后续真实证据。当前实施与准入结论见第 12、13 节及
 > [Runtime 兼容性清单](../runtime-compatibility.md)。
 
@@ -35,7 +35,7 @@ Transport: stdio / JSON-RPC 2.0 / ACP v1
 源码已经覆盖 `session/new`、`session/load`、`session/resume`、模型/模式切换、结构化 Tool、Permission、Skill command 更新和取消。主要阻断点是：
 
 1. 当前源码与文档对 **stdio MCP** 的表述不一致；转换器测试明确拒绝 stdio Server。
-2. Bash 输出可能通过 ACP Client Terminal，而不是普通 Tool Result 文本返回；必须证明 `printf` marker 能进入 Rovai 的 `runtime.action.payload.output`。
+2. Bash 输出可能通过 ACP Client Terminal，而不是普通 Tool Result 文本返回；必须证明 `printf` marker 能进入 LOOM 的 `runtime.action.payload.output`。
 3. `session/load` 与 `session/resume` 的 replay 语义不同，必须分别实现和验证。
 4. Kimi 的 Compaction 事件当前未形成可直接准入的 ACP 结构化 lifecycle。
 5. Usage 目前只看到上下文使用量，不足以声明 Token/Cache/Cost 监控。
@@ -79,7 +79,7 @@ Exact launch command: kimi acp
 - 上下文 usage metadata
 ```
 
-### Rovai Host 要求
+### LOOM Host 要求
 
 - 启动前冻结 executable path、fingerprint、cwd、环境和 Kimi 私有数据根。
 - stdout 只按 JSONL/JSON-RPC 解析；stderr 有界采集并脱敏。
@@ -156,7 +156,7 @@ Fallback: fresh session after durable continuity-lost evidence
 
 ## 6. 核心能力矩阵
 
-| 能力 | Runtime evidence | Rovai implementation | 边界说明 |
+| 能力 | Runtime evidence | LOOM implementation | 边界说明 |
 | --- | --- | --- | --- |
 | Dynamic model catalog | DocumentationOnly | NotImplemented | 来自 Session response；需保存完整 replacement 语义 |
 | Permission / mode catalog | DocumentationOnly | NotImplemented | 动态 mode/config；schema drift 必须失效 Ready |
@@ -165,7 +165,7 @@ Fallback: fresh session after durable continuity-lost evidence
 | Cancellation | DocumentationOnly | NotImplemented | 需证明 cancelled final 与无延迟副作用 |
 | Reliable final boundary | DocumentationOnly | NotImplemented | 候选为 `turn.ended`/Prompt response；需迟到消息窗口 |
 | External MCP | Unverified | Blocked | HTTP/SSE 源码可见；stdio 转换器当前明确拒绝 |
-| Rovai managed Skill | DocumentationOnly | NotImplemented | 候选项目路径 `.kimi-code/skills` 或 `.agents/skills` |
+| LOOM managed Skill | DocumentationOnly | NotImplemented | 候选项目路径 `.kimi-code/skills` 或 `.agents/skills` |
 | Runtime advertised commands | DocumentationOnly | NotImplemented | Session 后异步 available-command update |
 | Compaction signal | NotObserved | Disabled | 当前 ACP 转换仅产生普通 assistant 文本 |
 | Usage / Token / Cache / Cost | DocumentationOnly | Disabled | 只发现 context used/max gauge；不声明标准 Token/Cost |
@@ -195,7 +195,7 @@ Managed Skill 项目路径候选:
 4. `session/resume`；
 5. `session/load`。
 
-分别记录 Skill 是否真实加载、available-command 首条到达时间、update 是 full replacement 还是 delta。Rovai 不应修改用户全局 Skill。
+分别记录 Skill 是否真实加载、available-command 首条到达时间、update 是 full replacement 还是 delta。LOOM 不应修改用户全局 Skill。
 
 ## 8. Command Output、Usage 与 Compaction
 
@@ -203,7 +203,7 @@ Managed Skill 项目路径候选:
 
 这是首要 Smoke：
 
-- 强制模型运行 `printf 'ROVAI_KIMI_COMMAND_OK\n'`；
+- 强制模型运行 `printf 'LOOM_KIMI_COMMAND_OK\n'`；
 - 断言同一原生 Tool ID 的 started/terminal；
 - marker 必须进入对应 `runtime.action.payload.output`；
 - 分别测试 stdout、stderr、混合、空输出和非零退出；
@@ -224,7 +224,7 @@ Kimi 内部有 Compaction 生命周期，但当前 ACP 投影看起来只是普�
 
 ```text
 Runtime structured-signal evidence: NotObserved
-Rovai detector: Disabled
+LOOM detector: Disabled
 ```
 
 ## 9. Windows 平台边界
@@ -269,7 +269,7 @@ Shell override: KIMI_SHELL_PATH
 10. Process cleanup：正常、错误、cancel、Probe timeout、App shutdown。
 11. Windows：Native x64 完整重复上述关键路径。
 
-## 11. Rovai 所需改动
+## 11. LOOM 所需改动
 
 - 新增 `AdapterKind::KimiCodeCli`、Migration、显示名、图标和逐平台 Admission。
 - 增加 Kimi ACP launch policy、认证目录/私有数据根和 capability parser。
@@ -290,13 +290,13 @@ Shell override: KIMI_SHELL_PATH
   扩展由 Migration 106 升级到 Data Contract v1.20 / schema 61；
   Renderer identity、Runtime Activity、Health、shutdown 与逐平台 Admission；
 - `kimi acp` 完成 initialize、session/new、MiniMax M3 prompt 和 `end_turn`；项目级 Core Smoke 的公开最终
-  文本为 `ROVAI_KIMI_ACP_OK`；
+  文本为 `LOOM_KIMI_ACP_OK`；
 - Core-owned 新队员默认从 `permission_mode=default` 修正为 Kimi 原生最高权限 `yolo`；真实 writable Core
   smoke 直接读取 Installation 的 `memberRuntimeDefaults`，固定 Prompt、Shell command 与文件写入均在无交互式
   Approval 下完成。已有保存值不迁移，read-only effective mode 仍强制 `plan`；
 - Shell allow-once permission 真实通过；stdout、stderr、mixed、empty、nonzero 与 128 KiB large output 六类均
-  保留唯一 stable Tool ID 与 terminal Evidence，公开 output marker 为 `ROVAI_KIMI_CODE_CLI_PRINTF_OK`；
-- 独立 Camp 中 deny Approval 返回 `rovai_approval_denied`，目标 Tool 为 `failed/not_executed` 且文件不存在；
+  保留唯一 stable Tool ID 与 terminal Evidence，公开 output marker 为 `LOOM_KIMI_CODE_CLI_PRINTF_OK`；
+- 独立 Camp 中 deny Approval 返回 `loom_approval_denied`，目标 Tool 为 `failed/not_executed` 且文件不存在；
 - `sleep 30` 获准后发送 cancel，约 6 ms 得到 cancelled，目标进程没有残留；
 - ACP Client fs write 在没有匹配一次性授权时由 Core 拒绝；危险写入场景可能被 Runtime 在 Tool 前拒绝，
   无 Approval、Tool 或文件副作用时如实记录，不伪造 deny；
@@ -311,13 +311,13 @@ Shell override: KIMI_SHELL_PATH
   证明显式停止后新 Host exact resume、Session ID 不变。snapshot 因而保留真实 `session.resume/load`；load
   只作为带 replay quarantine 的 fallback。真实 Core smoke 还定位并修复 Run-local MCP projection digest
   误入 Host compatibility；完整 Server 集合不变的连续 Run 现复用同一 Host/Session；
-- `.kimi-code/skills` 已进入 Rovai managed projection，真实调用两次都返回唯一 Skill marker，并正确选择
+- `.kimi-code/skills` 已进入 LOOM managed projection，真实调用两次都返回唯一 Skill marker，并正确选择
   canonical `--to-principal` 且不触发当前用户注意力；External MCP 的原始 ACP stdio/相邻空 Session 隔离
   通过，产品 smoke 又经 Core、Assignment、AgentRun Projection、ContextManifest 与 MiniMax M3 真实 Tool
-  call 同时验证 stdio、Streamable HTTP、额外 stdio 和 `RovaiWins` 同名整项优先；
+  call 同时验证 stdio、Streamable HTTP、额外 stdio 和 `LoomWins` 同名整项优先；
 - 同 Host 两个 Session 使用不同 marker 并交错回到第一个 Session 后无串话；多轮 Prompt、resume/load 与 MCP
   没有产生结构化 `usage_update`，Usage/Cost Disabled。安装包与官方 `main` 证明 compact lifecycle 被降格为
-  同形 `agent_message_chunk`，自动 compact 可与 Active Prompt 重叠；Rovai 已增加 Kimi-only exact lifecycle
+  同形 `agent_message_chunk`，自动 compact 可与 Active Prompt 重叠；LOOM 已增加 Kimi-only exact lifecycle
   correlation，started 建 pending、blocked 保持、cancelled 清除、completed observation 后清除，并保留
   idle/detached completion detector。Host fixture 已验证 lifecycle frame 不进入 final/Missing-Send；真实
   自动/手动完整 Core observation smoke 尚待执行；
@@ -347,7 +347,7 @@ Windows x64 随同当前版本的逐 Adapter Windows 资格矩阵使用独立 Wi
 ```text
 Qualified capabilities: ACP AgentRun、Approval、command output、Missing-Send、cancel/cleanup、managed Skill、Built-in CLI、warm Host/Session reuse、cold Host native resume
 Product continuation: compatible warm Host/Session + user-native Kimi Home；停止/淘汰后 cold exact resume；load-only 时使用 History Restore quarantine；Probe only 使用临时 Home
-External MCP: AdditivePerRun / RovaiWins；ACP session/new/resume/load.mcpServers；stdio 与 Streamable HTTP Verified
+External MCP: AdditivePerRun / LoomWins；ACP session/new/resume/load.mcpServers；stdio 与 Streamable HTTP Verified
 Best-effort capabilities: Kimi-only Prompt lifecycle correlation + idle/detached ACP `compaction.completed` exact-frame detector
 Disabled capabilities: Usage/Cost monitoring
 Verified upstream-only boundaries: 同 Host 并发 Session 隔离、跨隔离 home Unknown session、ACP stdio MCP happy path 与相邻 Session 隔离

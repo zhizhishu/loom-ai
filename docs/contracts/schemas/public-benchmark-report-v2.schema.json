@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/contracts/public-benchmark-report-v2.schema.json",
-  "title": "Rovai Public Benchmark Report v2",
+  "$id": "https://schemas.loom.invalid/contracts/public-benchmark-report-v2.schema.json",
+  "title": "LOOM Public Benchmark Report v2",
   "$defs": {
     "publicReviewItem": {
       "type": "object",
@@ -247,7 +247,7 @@
       "$ref": "https://schemas.rovai.invalid/v0.34/artifact-envelope.schema.json#/$defs/stableId"
     },
     "schemaId": {
-      "const": "rovai.qualification.public-benchmark-report"
+      "const": "loom.qualification.public-benchmark-report"
     },
     "schemaVersion": {
       "const": "2.0.0"

@@ -22,7 +22,7 @@ type ReferenceAtom =
   | { type: 'mission_reference'; missionId: string; labelFallback?: string }
 ```
 
-Atom 是封闭类型，不能包含 `titleAtSend`、来源正文或其他字段。身份分别采用 canonical `rvcamp_` ID、
+Atom 是封闭类型，不能包含 `titleAtSend`、来源正文或其他字段。身份分别采用 canonical `loomcamp_` ID、
 `rvm_` 加 UUIDv7 的 32 位小写十六进制 ID；显示标签不能重绑身份。本机草稿、失败回填、输入历史与
 Composer 自有剪贴板保留 Atom。labelFallback 最多 500 个 Unicode scalar，首尾无空白；
 保留来源允许的内部换行等字符，避免合法使命标题使草稿无法恢复。
@@ -70,8 +70,8 @@ Web 的现有授权失效通知增加可选 `referencesChanged: true`，只传�
 
 ## 正文投影与清理
 
-共用正文 projector 将每个引用位置输出为 `[转义标题](rovai://thread/<id>)` 或
-`[转义标题](rovai://mission/<id>)`。标题中的 ASCII Markdown 标点使用反斜线转义，
+共用正文 projector 将每个引用位置输出为 `[转义标题](loom://thread/<id>)` 或
+`[转义标题](loom://mission/<id>)`。标题中的 ASCII Markdown 标点使用反斜线转义，
 空白与控制字符在正文标签中投影为空格；结构化字段仍保留真实标题。
 模型正文、Steer、历史读取、复制文本均使用已发布标题；不增加 RUN_INPUT 字段、references 数组或独立上下文块。
 用户消息选文按结构化类型投影：普通 Text 保留字面 Markdown，引用段使用可见的 `titleAtSend`，

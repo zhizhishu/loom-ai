@@ -24,7 +24,7 @@ last_updated: 2026-09-10
 | --- | --- | --- | --- |
 | 已有每日、每周和手动计划，领取后建立普通 Camp/AgentRun | 已确认 | [AutomationSchedule 与 AutomationService](../../crates/loom-core/src/automation.rs) | 不是任意 shell job；应用退出或休眠时不会常驻执行，恢复按 missed 处理 |
 | 计划按设备本地时区求值 | 已确认 | 同文件 `next_run_at` 相关求值使用 `Local`；[当前合同](../contracts/scheduled-automation-v1.md) | Schedule 本身没有独立 IANA 时区字段，日报统计时区需另行冻结 |
-| 普通用户 CLI 能查看、观察和导出指定 Run | 已确认 | [User Automation](../contracts/user-automation-v1.md)与[CLI](../../crates/loom-core/src/bin/rovai.rs) | 没有按日期批量枚举所有 Run 的现成入口；受管 Runtime 明确禁止 `rovai app` |
+| 普通用户 CLI 能查看、观察和导出指定 Run | 已确认 | [User Automation](../contracts/user-automation-v1.md)与[CLI](../../crates/loom-core/src/bin/) | 没有按日期批量枚举所有 Run 的现成入口；受管 Runtime 明确禁止 `loom app` |
 | Run 有权威状态、时间、等待原因和结构化失败 | 已确认 | [AgentRunDiagnosticView](../../crates/loom-core/src/read_model.rs)、[RuntimeFailureView](../../crates/loom-core/src/runtime_failure.rs) | 状态成功只代表 Run 结算，不代表用户任务验收；最新行不等于任意历史时点的状态 |
 | A2A 有 Delivery、派发阶段、等待原因、重试代次和终态事件 | 已确认 | [MessageDeliveryService](../../crates/loom-core/src/message_delivery.rs) | 显式 retry 会复用 Delivery 并清空旧终态，不能只读当前行统计历史失败 |
 | 工具有去重 Evidence 和版本化 Canonical Activity | 已确认 | [ExecutionEvidenceService](../../crates/loom-core/src/execution_evidence.rs)、[CanonicalRuntimeActivity](../../crates/loom-core/src/canonical_activity.rs) | start/progress/terminal 不是三次调用；同操作可有多个 classifier 投影；未知工作不被自动补全 |
@@ -34,7 +34,7 @@ last_updated: 2026-09-10
 | 真实 Runner、分离 Judge、版本比较与配对基础已经存在 | 已确认 | [Qualification Runner](../../scripts/qualification-runner.mjs)、[Judge Views](../../scripts/lib/qualification-judge-views.mjs)、[Tool-use Judge](../../scripts/lib/qualification-tool-use-judge.mjs)、[Benchmark Compare](../../scripts/benchmark/evaluation/comparison.mjs) | Runner 的 Team 配置仍在源码中冻结；Team/Solo 配对只允许 coordinationMode 变化，需最小配置与实验定义扩展 |
 | 合同评测配置与实际代码存在漂移 | 已确认 | [Current Contract Profile](../../scripts/benchmark/profiles/current-contract-conformance.mjs)、[当前 DB 常量](../../crates/loom-core/src/db.rs) | Profile 为 v1.28/schema 69，基线 Core 为 v1.56/schema 98；Formatter/Manifest 为 23，部分条目仍写 22 |
 | 合同条目结果没有逐项绑定执行证据 | 已确认 | [runCurrentContractConformance](../../scripts/benchmark/execution/current-contract-runner.mjs) | 全组 `cargo test --lib` 退出码映射到全部条目，且条目包含 Main target 测试；源码中存在测试不等于本次实际执行 |
-| 所有历史 Run 的精确 Rovai build 和实验来源都可直接取得 | 未知 | 已核对 Run/Diagnostic/Manifest/Automation 的公开形状 | `AgentRun.version` 是实体版本，workspace Git HEAD 是用户项目版本，二者都不是 Rovai build；缺失时不能用当前安装版本回填 |
+| 所有历史 Run 的精确 LOOM build 和实验来源都可直接取得 | 未知 | 已核对 Run/Diagnostic/Manifest/Automation 的公开形状 | `AgentRun.version` 是实体版本，workspace Git HEAD 是用户项目版本，二者都不是 LOOM build；缺失时不能用当前安装版本回填 |
 
 因此最小增量是受控数据出口、确定性日报聚合与报告、上下文对照 Profile 及专项 Case，以及现有评测
 证据绑定的修正。调度、状态机、证据仓库、Judge 和报告入口继续复用。
@@ -57,12 +57,12 @@ node scripts/daily-trace-analysis.mjs build --source <authorized-snapshot>
 ```mermaid
 flowchart TD
   G[已确认的上下文方案] --> R[回归 CLI]
-  W[Rovai 每周计划] --> A[普通受管 AgentRun]
+  W[LOOM 每周计划] --> A[普通受管 AgentRun]
   A --> R
   R --> I[隔离 Core / Workspace / Runtime]
   I --> V[规则验证与固定 Judge]
   V --> RR[真实任务回归报告]
-  D[Rovai 每日计划] --> P[受控 Trace 准备入口：待补]
+  D[LOOM 每日计划] --> P[受控 Trace 准备入口：待补]
   P --> S[有范围和水位的只读快照]
   S --> C[日报 CLI：统计与图表]
   C --> M[指标与有限证据样本]
@@ -71,7 +71,7 @@ flowchart TD
   DR -. 人工纳入回归集 .-> R
 ```
 
-现有 Automation 派发普通 AgentRun，不是直接运行 shell。自动化 Agent 不能通过 `rovai app` 绕过
+现有 Automation 派发普通 AgentRun，不是直接运行 shell。自动化 Agent 不能通过 `loom app` 绕过
 用户级诊断边界。每日链路需补一个窄的 Core-owned 只读快照／汇总出口，并明确它如何接入已授权
 的报告配置；受管 Agent 只能通过受限 Built-in 发起该报告操作或消费宿主已准备的包，不获得任意
 SQL、全量日志、跨 Scope 正文或通用 User Automation 权限。这个接口的模型可见输出也进入上下文 Gate。
@@ -80,7 +80,7 @@ SQL、全量日志、跨 Scope 正文或通用 User Automation 权限。这个�
 在当前受管环境内能否启动所需隔离子进程，仍须按平台做实际准入验证。若平台不支持，报告 blocked，
 不通过移除隔离或借用日常状态降级运行。
 
-Rovai 计划时间沿用设备时区；统计窗口采用报告配置的 IANA 时区，两者都写入报告。需要任意时区
+LOOM 计划时间沿用设备时区；统计窗口采用报告配置的 IANA 时区，两者都写入报告。需要任意时区
 精确触发时另行评估 Schedule 扩展，不能假设现有字段已支持。日报缺跑留下缺口；受控手动补算只
 读取已有记录，绑定明确日期，不补执行用户任务。
 
@@ -169,7 +169,7 @@ Core Built-in 和 Runtime 原生工具分组呈现；CLI shell 包装层与业�
 原始计数与“样本不足”，不据一两个样本给出趋势结论；最小样本要求在报告配置中固定。
 
 实际零值画在零轴，`unknown` 用断点和缺失标记，任务未运行单独标明 missing report。图上注明
-Rovai 发布、Runtime/model/config、指标/classifier 变化；混合版本当天分组或标 mixed，不能只
+LOOM 发布、Runtime/model/config、指标/classifier 变化；混合版本当天分组或标 mixed，不能只
 标当前版本。颜色之外保留文字／图形区分，不用双纵轴把调用量和质量画成相同含义。
 
 ### 持久输出
@@ -261,7 +261,7 @@ Case，先证明未修复 fixture 能触发目标错误、参考实现能通过�
 
 长上下文场景把关键信息放在不同位置与预算边界，是针对信息访问可靠性的测试设计。
 [Lost in the Middle](https://arxiv.org/abs/2307.03172) 在其研究任务和模型中展示了位置敏感性；这只能
-支持纳入该类测试，不能证明当前 Rovai Runtime 存在相同退化。
+支持纳入该类测试，不能证明当前 LOOM Runtime 存在相同退化。
 
 以下八个 Case 家族说明规则／Judge 的职责，用于上面的通用集与专项集选样；家族数不等于 Case
 数量，不要求每个家族穷举所有变体：
@@ -322,7 +322,7 @@ Hard Outcome 与 Gate decision 分开：确定性失败不被语义评价补偿�
    记忆计数保持 unavailable，等待第一／四项。
 3. 按两类 Gate 建立通用 10–15 个 Case 与 Skill 专属小集及上下文对照 Profile，实际校准执行成本后
    再冻结具体 Case、Runtime 组合、重复次数、预算和阈值。
-4. 接入既有 Rovai 每周和每日计划，报告复用 Camp/文件入口；验证排除自身与派生执行、missed、
+4. 接入既有 LOOM 每周和每日计划，报告复用 Camp/文件入口；验证排除自身与派生执行、missed、
    overlap、时区、迟到证据、回放幂等、低样本/零分母/未知曲线与证据引用。
 
 完成判断必须同时有：来源过滤和计数可复算、图表与 JSON 一致、权限边界成立、规则及 Judge

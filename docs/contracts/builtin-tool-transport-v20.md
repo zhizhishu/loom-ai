@@ -11,7 +11,7 @@ last_updated: 2026-08-21
 Model-context revision 3 is confirmed. v20 inherits v19 IPC v2, Envelope/receipt/replay, process/lease and
 Run-tmp identity, Agent Output v2, Send v12, fifteen-command catalog, PublicOnly, Principal attention and exact operation
 help. It changes four Session Charter guidance passages and compatibility identities needed to deliver those bytes.
-The v1.21 root CLI split between Agent operations and `rovai app` User Automation remains byte-for-byte unchanged.
+The v1.21 root CLI split between Agent operations and `loom app` User Automation remains byte-for-byte unchanged.
 
 ```text
 BUILTIN_TOOL_CONTRACT_VERSION = 20

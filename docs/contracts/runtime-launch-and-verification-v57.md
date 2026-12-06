@@ -18,7 +18,7 @@ last_updated: 2026-10-11
 最终子进程环境为 Host 捕获环境叠加队员 JSON 对象，同名覆盖、不同名追加；删除对象中的变量恢复 Host
 继承，空字符串仍是覆盖。没有自动清除整组 Provider 变量、`unset` 列表、Provider 档案或额外模式开关。
 变量值是字面量，不展开 Shell 表达式。程序仍由安装发现层选定的绝对路径启动，队员 PATH 不改变该选择。
-Rovai 协议和 Adapter 内部保留变量在最后应用；拒绝队员写入保留名、重复名、非字符串、NUL 和超限值。
+LOOM 协议和 Adapter 内部保留变量在最后应用；拒绝队员写入保留名、重复名、非字符串、NUL 和超限值。
 Windows 同名比较忽略大小写。上限沿用 128 项、名称 256 字节、单值 64 KiB、合计 128 KiB。
 
 `member.runtimeEnvironment.get` 接受 `memberId / adapterKind / reveal?`，默认只返回 revision、普通值和
@@ -41,7 +41,7 @@ revision 和 Host 私有 HMAC 身份。执行、辅助启动和重试读取这�
 有效进程环境身份进入 Host 与 Native Binding 兼容摘要，不把队员 ID 或 revision 加进 Warm 进程摘要。
 相同有效配置继续按原 Pi 工作区、ZCode Camp、其他 Runtime 既有范围复用；不同配置使用其他进程。
 保存不终止旧运行。后续运行不使用旧环境的进程，也不自动恢复不兼容的原生 Session 或重放原生历史。
-原有 Rovai 公开会话上下文的提供规则不变。
+原有 LOOM 公开会话上下文的提供规则不变。
 
 全局安装/模型目录检查仍只代表 Runtime 的本机默认配置，不能证明队员凭据或模型可用；正式运行由其
 真实 Host 验证认证和模型。队员保存不修改其他队员或共享目录的检查结果。

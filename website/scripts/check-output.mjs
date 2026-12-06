@@ -5,6 +5,12 @@ import { JSDOM } from 'jsdom'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const dist = join(root, 'site', '.vitepress', 'dist')
+// Link resolution only needs a parser base. The public origin is deployment
+// configuration: set LOOM_SITE_ORIGIN when the site is served from one; unset,
+// the build is origin-agnostic and every internal link is site-relative.
+const site = (process.env.LOOM_SITE_ORIGIN || 'http://loom.invalid').replace(/\/+$/, '')
+// The download page and the release assets must describe the same candidate.
+const { version } = JSON.parse(readFileSync(join(root, '..', 'build', 'release-metadata.json'), 'utf8'))
 const htmlFiles = []
 const problems = []
 
@@ -31,8 +37,8 @@ for (const path of htmlFiles) {
     for (const name of ['href', 'src', 'data-image']) {
       const value = element.getAttribute(name)
       if (!value || value.startsWith('data:') || value.startsWith('mailto:')) continue
-      const url = new URL(value, `https://rovai.dev${route}`)
-      if (url.origin !== 'https://rovai.dev') continue
+      const url = new URL(value, `${site}${route}`)
+      if (url.origin !== new URL(site).origin) continue
       const target = resolve(dist, '.' + url.pathname, url.pathname.endsWith('/') ? 'index.html' : '')
       if (!target.startsWith(dist + '/') && target !== dist) {
         problems.push(`${route}: link escapes the site: ${value}`)
@@ -50,11 +56,15 @@ for (const lang of ['', '/zh']) {
   const home = new JSDOM(readFileSync(join(dist, lang, 'index.html'), 'utf8')).window.document
   const download = readFileSync(join(dist, lang, 'download', 'index.html'), 'utf8')
   if (!home.querySelector('.hero-figure img')) problems.push(`${lang || '/'}: hero product image is missing`)
-  for (const asset of ['Rovai-AI-0.5.1-arm64.dmg', 'Rovai-AI-0.5.1-x64.dmg', 'Rovai-AI-0.5.1-x64.exe']) {
-    if (!download.includes(`/releases/download/v0.5.1/${asset}`)) problems.push(`${lang}/download: missing ${asset}`)
+  // Every download page states the beta fresh-install boundary.
+  for (const statement of lang ? ['测试版', '不会被升级', '不会迁移', '不会被自动清理'] : ['beta', 'are not upgraded', 'are not migrated', 'not removed automatically']) {
+    if (!download.includes(statement)) problems.push(`${lang || '/'}/download: missing beta fresh-install statement "${statement}"`)
+  }
+  for (const asset of [`LOOM-${version}-arm64.dmg`, `LOOM-${version}-x64.dmg`, `LOOM-${version}-x64.exe`]) {
+    if (!download.includes(`/releases/download/v${version}/${asset}`)) problems.push(`${lang}/download: missing ${asset}`)
   }
   for (const target of ['linux-x64.tar.gz','macos-arm64.tar.gz','macos-x64.tar.gz','windows-x64.zip']) {
-    if (!download.includes(`/releases/download/v0.5.1/rovai-server-0.5.1-${target}`)) problems.push(`${lang}/download: missing Server asset ${target}`)
+    if (!download.includes(`/releases/download/v${version}/loom-server-${version}-${target}`)) problems.push(`${lang}/download: missing Server asset ${target}`)
   }
   for (const topic of ['agents','agent-setup','multiple-providers','remote','desktop-web','server-install','lan-access','tailscale','public-https','server-maintenance']) {
     const article = new JSDOM(readFileSync(join(dist, lang, 'docs', topic + '.html'), 'utf8')).window.document
@@ -63,10 +73,10 @@ for (const lang of ['', '/zh']) {
   }
   const install = new JSDOM(readFileSync(join(dist, lang, 'docs', 'server-install.html'), 'utf8')).window.document
   const commands = [...install.querySelectorAll('.doc-code pre')].map(pre => pre.textContent)
-  if (!commands[0]?.includes(' -o install-server.sh\nsh install-server.sh --version 0.5.1')) {
+  if (!commands[0]?.includes(` -o install-server.sh\nsh install-server.sh --version ${version}`)) {
     problems.push(`${lang}/docs/server-install: Unix installer commands lost their line break`)
   }
-  if (!commands[1]?.includes('-OutFile install-server.ps1\n.\\install-server.ps1 -Version 0.5.1')) {
+  if (!commands[1]?.includes(`-OutFile install-server.ps1\n.\\install-server.ps1 -Version ${version}`)) {
     problems.push(`${lang}/docs/server-install: PowerShell installer commands lost their line break`)
   }
   if (!commands[2]?.includes(' \\\n  --data-dir')) {
@@ -78,5 +88,5 @@ if (problems.length) {
   console.error(problems.join('\n'))
   process.exitCode = 1
 } else {
-  console.log(`Checked ${pageCount} website pages, internal links, assets, anchors, Desktop 0.5.1 / Server 0.5.1 downloads, and deployment locale routes.`)
+  console.log(`Checked ${pageCount} website pages, internal links, assets, anchors, beta fresh-install statements, Desktop ${version} / Server ${version} downloads, and deployment locale routes.`)
 }

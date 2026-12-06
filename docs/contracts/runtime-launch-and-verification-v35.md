@@ -34,8 +34,8 @@ identity 不一致仍是 framing/integrity failure。
 
 ## 2. Managed receipt 的最终 pre-agent seam
 
-Rovai extension 不注册 `input` hook，也不在 Pi 原生 input pipeline 完成前提交 receipt。每个实际 Agent Turn 在
-Rovai 自身的 `before_agent_start` hook 中依次执行：
+LOOM extension 不注册 `input` hook，也不在 Pi 原生 input pipeline 完成前提交 receipt。每个实际 Agent Turn 在
+LOOM 自身的 `before_agent_start` hook 中依次执行：
 
 ```text
 reload current closed binding
@@ -49,7 +49,7 @@ reload current closed binding
 ```
 
 任一步失败都 abort 当前 Agent start；不能注入 Bootstrap，也不能把 Input 标为 accepted。如果更早的原生
-Extension `transform` 或 `handled` 输入而不进入 `before_agent_start`，Rovai 不产生 receipt，Core 不接受 Delivery。
+Extension `transform` 或 `handled` 输入而不进入 `before_agent_start`，LOOM 不产生 receipt，Core 不接受 Delivery。
 不再存在 `approvedBindingDigest` 等跨 hook 中间授权状态。
 
 Receipt 仍只证明 Host、Run/epoch、binding generation、Delivery/Prompt、Native Session、cwd、Bootstrap/binding
@@ -102,17 +102,17 @@ forced AgentRun stop、idle sweep、invalidation、Camp fence/delete、shutdown 
 
 ## 6. Pi Extension UI ownership
 
-标题和 schema 精确匹配 Rovai managed receipt、`bash/edit/write` approval 或 managed status/binding channel 的请求，
+标题和 schema 精确匹配 LOOM managed receipt、`bash/edit/write` approval 或 managed status/binding channel 的请求，
 继续执行严格 identity validation；伪造、冲突或 framing 损坏可以 fail closed。
 
 第三方 Pi Extension 的 `select`、`input`、`editor`、普通 `confirm` 与其他未映射交互返回原生 cancelled/denied
-response；纯展示通知可以忽略或转为 diagnostic。Rovai 没有产品 UI 映射不属于 Host integrity failure，不得
+response；纯展示通知可以忽略或转为 diagnostic。LOOM 没有产品 UI 映射不属于 Host integrity failure，不得
 mark Host failed、poison Host 或终止 AgentRun。
 
 ## 7. 不变边界
 
-Pi 继续由原生 ResourceLoader 发现 Extensions、Skills、Context、Prompt Templates 与 Built-in Tools；Rovai Skill
-只物化到 `.pi/skills`，不做二次发现。Rovai 不恢复 MCP bridge、Slash/CURRENT_INPUT parsing、Prompt Transform、
+Pi 继续由原生 ResourceLoader 发现 Extensions、Skills、Context、Prompt Templates 与 Built-in Tools；LOOM Skill
+只物化到 `.pi/skills`，不做二次发现。LOOM 不恢复 MCP bridge、Slash/CURRENT_INPUT parsing、Prompt Transform、
 manual Skill expansion、`get_commands` activation dependency、Tool whitelist、`setActiveTools()`、完整 catalog
 attestation 或 `--no-extensions` fallback。Session、Bootstrap、Skill、model、Prompt 与 MCP Assignment 不进入 Pi
 process LRU key。

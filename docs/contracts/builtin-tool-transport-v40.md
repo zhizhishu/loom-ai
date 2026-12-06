@@ -40,7 +40,7 @@ version 为至少 1 的整数。八个身份／版本字段保持完整，不截
 移除 `images`、`imageStatus` 及 icon/portrait 双图片分类；头像状态和路径的组合约束见
 [Member Avatar v2](member-avatar-v2.md)。旧历史结果保留原字节，新调用只接受新结构。
 
-`member list` 仍为 v39 的当前 Thread 四字段列表，完整管理资料继续由 `rovai app member list` 提供。
+`member list` 仍为 v39 的当前 Thread 四字段列表，完整管理资料继续由 `loom app member list` 提供。
 目标授权、同 Thread 创建者例外、create/update 的确认、版本、幂等及事务边界不变。
 有界操作证据投影仍只记录原有标识与版本，不记录头像文件路径；原始输出摘要绑定完整新结果。
 

@@ -64,7 +64,7 @@ Command 和文件的开合状态只存在页面内存，SSE snapshot 重绘时�
 
 ## 3. 视觉与响应式
 
-Web 页面复用当前 Rovai Porcelain Day / Steel Night 的语义 token、品牌标记、消息身份色、Evidence 层级和生产执行台
+Web 页面复用当前 LOOM Porcelain Day / Steel Night 的语义 token、品牌标记、消息身份色、Evidence 层级和生产执行台
 的操作组密度，不增加“局域网视图”等解释标签。桌面和手机使用同一阅读顺序；手机所有 Run、操作组、Command 与
 文件 summary 的触控高度至少 44 CSS px，长命令、结果和路径不得制造页面级横向滚动。
 

@@ -11,7 +11,7 @@ last_updated: 2026-10-05
 > 默认 272k，Cline 已补原生配置采集。当前结论与独立验收见[窗口补采](command-cline-context-window-2026-10-05.md)。
 
 User 的 Thread 消息 `89e5c167-85c4-49d0-ba56-87bc0c0397ff` 要求补上编辑展开并对照其他 Runtime 查漏。
-本轮沿任务分支 `rovai/mission/052`、基线 `d9579cf5`；沿用已保留的隔离开发包，不改变日常 App、
+本轮沿任务分支 `loom/mission/052`、基线 `d9579cf5`；沿用已保留的隔离开发包，不改变日常 App、
 用户原生配置或模型上下文层级。此前 [路径与 Context 记录](command-cline-files-context-2026-10-04.md)
 是修复前证据，不回写为已支持 Diff。
 
@@ -82,7 +82,7 @@ Cline 旧矩阵把 Missing-Send 写为 NotImplemented，但代码已经启用；
 两轮均恢复一条公开消息。Skills 旧矩阵仍描述 legacy Library/group projection，而 main 的
 [Skills v2](../../contracts/skills-rebuild-v2.md) 已明确新 Run 不消费它。本轮先调用旧 API 的阴性试验确实没有把
 导入项投递给模型；这符合现行合同，不是 Cline 无法读 Skill。清理该测试导入后，改从原生 `.cline/skills` 验证，
-Core 选择器能按规范路径发现并登记，两名 Cline 成员均属于该项目 Skill 的来源范围。原生 Skill 不进入 Rovai 工具箱索引。
+Core 选择器能按规范路径发现并登记，两名 Cline 成员均属于该项目 Skill 的来源范围。原生 Skill 不进入 LOOM 工具箱索引。
 旧 API 试验不计作通过，也不为恢复历史路径修改当前 Context 层级。
 
 ## 尚未由本轮关闭的差异

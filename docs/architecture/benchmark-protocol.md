@@ -18,7 +18,7 @@ Pass Rate 或排行榜的业务真源。
 3. `profiles/` 冻结 Lane、Suite composition、Hard Outcome 定义、发布策略和 Case evidence 引用；
 4. `execution/` 从 Profile 生成 planned slots、调用 runner、聚合 raw repeat outcomes；
 5. `evaluation/` 独立计算五轴比较资格和失败 taxonomy；
-6. `reporting/` 从文件权威源生成 JSON/Markdown/Project 投影，并可选创建 Rovai Review Camp。
+6. `reporting/` 从文件权威源生成 JSON/Markdown/Project 投影，并可选创建 LOOM Review Camp。
 7. Qualification Layer 5 的 Judge View Module 从一个 allowlist source Pack 投影 Process 与 Blinded Outcome 两个
    Model-Visible Pack，并在 adapter 之外保留 local-to-authoritative Evidence Map。
 8. Trial Measurement Module 从 Core-authoritative Canonical Operation Evidence 和预注册 Opportunity 构建可重放的
@@ -98,7 +98,7 @@ Profile + source artifacts
   -> JSON / Markdown / Project Review projection
 ```
 
-Bundle/文件始终是投影的唯一权威源。默认 Rovai 投影只创建一个用户 authored Review Camp，发送时
+Bundle/文件始终是投影的唯一权威源。默认 LOOM 投影只创建一个用户 authored Review Camp，发送时
 `execution=null`；创建后必须验证 `CampTurn=0`、`AgentRun=0`。逐 Trial Camp 只作为显式
 `--legacy-trial-camps` 兼容模式，不把 Benchmark 结果写成 Agent 自称消息。
 

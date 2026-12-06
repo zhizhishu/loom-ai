@@ -23,7 +23,7 @@ last_updated: 2026-09-23
 
 ```text
 - Preserve existing user work. Do not infer omitted content; retrieve it only when the current work requires it. Memory indexes and retrieval keys are discovery hints; read a Memory before relying on it.
-- Use `rovai camp read` for relevant Camp history. The boundary in `RUN_FACTS.historyHint` is a reference point, not a record of messages read or work completed.
+- Use `loom camp read` for relevant Camp history. The boundary in `RUN_FACTS.historyHint` is a reference point, not a record of messages read or work completed.
 ```
 
 Manifest 29 冻结 Profile 9 JSON/digest、执行前已接受公屏边界、本次执行前公屏尾、RUN_FACTS 原始 JSON/digest（`runFactRefs.history_hint`）、完整 RUN_INPUT refs/digest、Skill 与附件 refs、Bootstrap/Collaboration/Workspace 证据以及真实 payload bytes/digest。`recentMessageRefs`、`referenceClosureRefs`、`omissionEntries`、`sharedMessageEvidence` 为 `[]`；`omittedMessageCount` 和 sequence bounds 为 `null`。`rawMessageRefs` 与附件 refs 只来自 `RUN_INPUT`。原数据库列继续容纳这些空值；旧行原样保存。

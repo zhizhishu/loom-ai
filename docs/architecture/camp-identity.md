@@ -19,7 +19,7 @@ Camp creation
       ├─ Core read/write models and Desktop campId
       ├─ SHARED_CONVERSATION and Context evidence
       ├─ Built-in Camp/Task outputs and Camp History targets
-      └─ Rovai-owned camp-attachments / codex-homes path component
+      └─ LOOM-owned camp-attachments / codex-homes path component
 
 CampId
   └─ Conversation
@@ -28,7 +28,7 @@ CampId
 ```
 
 Camp identity 和 Native identity 是串联关系，不是同一命名空间。Runtime resume 只读取 Conversation binding；
-Camp API、Camp path 和 Agent-facing Camp locator 只接受 `rvcamp_...`。
+Camp API、Camp path 和 Agent-facing Camp locator 只接受 `loomcamp_...`。
 
 ## Component responsibilities
 
@@ -45,8 +45,7 @@ Camp API、Camp path 和 Agent-facing Camp locator 只接受 `rvcamp_...`。
 ## Persistence and clean break
 
 Migration 94 先安装 Runtime public failure schema 49；Migration 95 再安装 Context Formatter 20 / schema 50。
-生产打开旧预发布本地数据时，Core 将不兼容的 Rovai-owned database/files 移入
-`inactive-data-quarantine/` 后建立当前 store，不生成 `old UUID → CampId` 映射。schema 49 到 50 的显式迁移
+当前合同只接受 LOOM 新安装的本地数据；历史 database/files 不是可升级输入，不生成旧标识到 `CampId` 的映射，也不自动清理历史目录。schema 49 到 50 的显式迁移
 同时清除旧 Manifest、Bootstrap/Delivery evidence、Native binding 和 accepted boundary，并失败关闭非终态
 Run、Turn、Delivery 与 Gather。
 

@@ -30,7 +30,7 @@ N 是窗口内 command 数，M 是该 Run 全部唯一 command 数，正文不�
 
 整卡同时遵守最多 30 个递归 body elements、16,000 UTF-8 JSON bytes。生成实际 Card JSON 后测量，超限依次移出最早
 历史 block 并重新计算计数/提示/预算，始终保留当前正文和当前 command。单条不可拆 command 本身超过整卡容量时，
-用“当前指令超出飞书卡片大小限制，请在 Rovai 查看。”替代整条展示，不截短为另一条命令。原 Evidence 不变。
+用“当前指令超出飞书卡片大小限制，请在 LOOM 查看。”替代整条展示，不截短为另一条命令。原 Evidence 不变。
 不能只把全部历史放入折叠容器；此窗口不影响 Core 存储、sealed timeline、永久回复或钉钉投影。
 
 实时卡仍走既有 upsert/updateCard。每次更新默认关闭总面板，允许本地展开在下一次整卡更新后重置；不保存折叠状态，
@@ -47,7 +47,7 @@ N 是窗口内 command 数，M 是该 Run 全部唯一 command 数，正文不�
   `coreEnvelope.result/error` 或 `operationProjection.canonicalResult`；不序列化完整 envelope；
 - 不从 `detail`、tool input、stdin 或 `payload.input` 回退取结果。`detail` 的本地完整查看语义不变；
 - 先去 ANSI/控制字符，再使用同 Run 全量 Evidence 中的敏感值脱敏，再过滤原始 patch、完整工具 JSON、二进制/base64，
-  最后截断。stdin、Secret/Token/Cookie/Authorization、密码和敏感环境变量不公开；`rovai send` 的真实 body
+  最后截断。stdin、Secret/Token/Cookie/Authorization、密码和敏感环境变量不公开；`loom send` 的真实 body
   及其回显不在结果中重复展示。`apply_patch` 优先使用 canonical 结构化路径与增删行数；
 - 每条结果最多 20 行、4,096 UTF-8 bytes；超过 20 行时取前 9 行、1 行准确截断提示、后 10 行。密集长行继续有
   512-byte 单行上限，按最终 4KiB 预算进一步收窄时保留所选首尾行和每行首尾，并标明截断，不切坏 Unicode；
@@ -69,12 +69,12 @@ timeline 的真实顺序：公开 narration/plan/diagnostic/最终正文及逐�
 
 分页严格保留 v6：先授权 Owner/冻结 App/原消息/terminal_sealed/exact sequence，再读 sealed source 并校验真实页码。
 只在同步 callback response 中返回目标卡，由飞书更新同一张卡一次；不另发 PATCH/updateCard、不写 pageIndex/viewVersion、
-不生成 nonce、不排 upsert、不触发 pump。成功无 Toast；保留 2.5 秒处理预算和安全错误。两层原生展开不请求 Rovai。
+不生成 nonce、不排 upsert、不触发 pump。成功无 Toast；保留 2.5 秒处理预算和安全错误。两层原生展开不请求 LOOM。
 下一轮根 CampTurn admission 仍撤回上一轮执行卡。
 
 ## 4. 兼容与验收边界
 
-当前 `rovai/channel-integration` 上实施本合同，不回退附件中的旧分支或基线。已发送旧 sealed 卡不批量回填，已发布
+当前 `loom/channel-integration` 上实施本合同，不回退附件中的旧分支或基线。已发送旧 sealed 卡不批量回填，已发布
 飞书应用资料不更新。合法新投递、更新及翻页使用当前渲染器；App/message/sequence/Owner 身份不变。
 本地 JSON/Host 测试证明预算、顺序、安全、单次分页和永久回复独立；它们不等于真实飞书客户端视觉/点击验收。
 

@@ -42,23 +42,23 @@ ACP 的自定义 BYOK 目录/切换、启动 `--model` 和已测 BYOK MCP 调用
 
 候选路线是独立的 `command-code-cli` Adapter，采用 `one_shot_resumable` 进程策略，读取 Command Code 原生 `-p --output-format json` NDJSON，并按完整原生 Session ID 恢复。进程与输入收敛最接近 Claude Code；两者的协议、权限和配置结论不能直接沿用。
 
-**接入方向更新（2026-09-24）：**开发者已在当时 v1.68 基线上二次确认[研究提案 revision 3](prompt-guidance-proposal.md)，复用现有 `first_payload`：新 Native Session 的第一条普通用户 Prompt 带完整 Bootstrap，普通精确恢复只带本 Run 动态上下文，合格压缩信号后的下一次输入沿用现有补发机制；不新增 delivery mode、包裹 marker 或每 Run 重投。Rovai 不以受管 `--mod` 或可变 `AGENTS.md` 承担 Bootstrap。内部传输现已要求 Core 生成的 `PreparedContext` 并写入其 `runtime_payload`，但尚无 Command Code Product Adapter/AgentRun dispatch。此前 Mod 失败实测继续保留为选择此路线的证据。
+**接入方向更新（2026-09-24）：**开发者已在当时 v1.68 基线上二次确认[研究提案 revision 3](prompt-guidance-proposal.md)，复用现有 `first_payload`：新 Native Session 的第一条普通用户 Prompt 带完整 Bootstrap，普通精确恢复只带本 Run 动态上下文，合格压缩信号后的下一次输入沿用现有补发机制；不新增 delivery mode、包裹 marker 或每 Run 重投。LOOM 不以受管 `--mod` 或可变 `AGENTS.md` 承担 Bootstrap。内部传输现已要求 Core 生成的 `PreparedContext` 并写入其 `runtime_payload`，但尚无 Command Code Product Adapter/AgentRun dispatch。此前 Mod 失败实测继续保留为选择此路线的证据。
 
-这仍是 **Research**。[1.65.2 真实 BYOK Smoke](real-byok-smoke-2026-09-25.md)已在隔离 Home 中覆盖显式模型、精确续接、读、编辑、命令输出及手动压缩后的原生恢复。它没有经过 Rovai Product Adapter 或 App Camp；MCP、权限、取消和各平台 qualification evidence 仍未闭合。普通 Prompt 引导明确低于 System/Developer 指令，且同一次 Command Code 多轮执行期间的原生压缩仍可能丢失引导；它是开发者选择的产品差异，不等于高权限 Bootstrap parity。成员级 MCP 隔离、权限失败语义与其他能力轴仍须分别闭合。正式 Product Runtime 准入不能由本研究文档单独宣称。
+这仍是 **Research**。[1.65.2 真实 BYOK Smoke](real-byok-smoke-2026-09-25.md)已在隔离 Home 中覆盖显式模型、精确续接、读、编辑、命令输出及手动压缩后的原生恢复。它没有经过 LOOM Product Adapter 或 App Camp；MCP、权限、取消和各平台 qualification evidence 仍未闭合。普通 Prompt 引导明确低于 System/Developer 指令，且同一次 Command Code 多轮执行期间的原生压缩仍可能丢失引导；它是开发者选择的产品差异，不等于高权限 Bootstrap parity。成员级 MCP 隔离、权限失败语义与其他能力轴仍须分别闭合。正式 Product Runtime 准入不能由本研究文档单独宣称。
 
 ## 2026-09-23 本机检查
 
-本机为 macOS arm64，Node `v26.9.0`。PATH 中没有 `command-code`、`commandcode`、`cmdc` 或 `cmd`，探测前也没有 `~/.commandcode` 目录。把 npm 官方 `command-code@1.64.0` 安装到一次性临时目录，跳过 install scripts，仅执行 `--version`、`--help` 与 `mcp --help`，没有发送模型 Prompt 或使用认证。临时安装不属于 Rovai Product Runtime Installation。
+本机为 macOS arm64，Node `v26.9.0`。PATH 中没有 `command-code`、`commandcode`、`cmdc` 或 `cmd`，探测前也没有 `~/.commandcode` 目录。把 npm 官方 `command-code@1.64.0` 安装到一次性临时目录，跳过 install scripts，仅执行 `--version`、`--help` 与 `mcp --help`，没有发送模型 Prompt 或使用认证。临时安装不属于 LOOM Product Runtime Installation。
 
-**浅检测副作用：**即使设置 `COMMANDCODE_SKIP_UPDATES=1`，单独执行 `--version` 也会创建 `~/.commandcode/telemetry-install-id`。复核时先确认该目录此前不存在，再重跑一次 `--version` 并观察同一文件；两次均只出现这个 37 字节文件。探测后精确移除本轮新建文件与空目录。没有监测网络请求，不能从文件名推断实际遥测发送。Rovai 的 light probe 不能直接假设 `--version` 无落盘副作用；需要验证隔离配置根或其他无副作用身份读取办法，且正式认证运行仍须保留用户原生配置。
+**浅检测副作用：**即使设置 `COMMANDCODE_SKIP_UPDATES=1`，单独执行 `--version` 也会创建 `~/.commandcode/telemetry-install-id`。复核时先确认该目录此前不存在，再重跑一次 `--version` 并观察同一文件；两次均只出现这个 37 字节文件。探测后精确移除本轮新建文件与空目录。没有监测网络请求，不能从文件名推断实际遥测发送。LOOM 的 light probe 不能直接假设 `--version` 无落盘副作用；需要验证隔离配置根或其他无副作用身份读取办法，且正式认证运行仍须保留用户原生配置。
 
 **本轮新增验证：**以 `DO_NOT_TRACK=1 COMMANDCODE_SKIP_UPDATES=1` 再运行 `--version`，本次未创建此前的 `~/.commandcode` 目录；这只证明这一次本机落盘观察，不能替代跨平台浅检。用隔离 `HOME`、临时 `providers.json` 和本机 OpenAI-compatible fixture 服务验证 BYOK：`--list-models --local-only` 列出了 `probe/fixture`；但 `-p --output-format json --model probe/fixture --local-only --permission-mode dont-ask` 在发起模型调用前以退出码 `3` 和无 `sessionId` 的 `result.subtype=error` 返回 `Not authenticated`。移除 `--skip-onboarding`、改用发布包 bin 入口后结果仍相同。隔离目录没有新增认证文件。发布包的 `runPrintMode` 在创建 Harness 前检查 `getCommandAuthKey()` 是否非空，解释了本次 BYOK 也被拦截的行为；这不证明已登录环境或其他版本的结果。
 
-为检查后续协议，仅在隔离 `HOME`、`CMD_LOCAL_ONLY=1`、`DO_NOT_TRACK=1` 和本机 fixture 端点下设置占位 `COMMAND_CODE_API_KEY=local-fixture`。这是**本地测试绕过存在性检查**，不是有效账号认证，也不是 Rovai 的正式配置。该条件下，官方 1.64.0 CLI 确实输出 `run_start → turn_start → model_request_* → text_delta → message_end → run_end → result.success`，`result.sessionId` 是完整 UUID；用同一 ID 启动下一轮成功恢复，`run_end.nextState.messages` 从 2 条增至 4 条。使用不存在的完整 ID 时退出码 `1`、无事件、无 `sessionId` 的 `result.error` 明确表示找不到 Session，不能自动改用最近一次。
+为检查后续协议，仅在隔离 `HOME`、`CMD_LOCAL_ONLY=1`、`DO_NOT_TRACK=1` 和本机 fixture 端点下设置占位 `COMMAND_CODE_API_KEY=local-fixture`。这是**本地测试绕过存在性检查**，不是有效账号认证，也不是 LOOM 的正式配置。该条件下，官方 1.64.0 CLI 确实输出 `run_start → turn_start → model_request_* → text_delta → message_end → run_end → result.success`，`result.sessionId` 是完整 UUID；用同一 ID 启动下一轮成功恢复，`run_end.nextState.messages` 从 2 条增至 4 条。使用不存在的完整 ID 时退出码 `1`、无事件、无 `sessionId` 的 `result.error` 明确表示找不到 Session，不能自动改用最近一次。
 
 Tool fixture 还观察到：默认 headless 的 `shell_command` 产生 `tool_queued → tool_hook_blocked`；`--yolo --permission-mode dont-ask` 下无副作用的 `printf` 产生 `tool_queued → tool_running → tool_update → tool_completed`，`result` 文本含 `COMMAND_CODE_TOOL_MARKER`；同一参数组合下 `touch ./mutation-probe` 产生 `tool_queued → tool_denied` 且文件未创建。这些仅验证此隔离 fixture 的权限结果，不证明正式的每 Run Approval。**Tool 被拒绝后顶层仍可返回 `result.success`**，Action 必须按 Tool 终态独立归约。`run_end.result.nextState` 含完整会话内容，不能直接进入公开事件。
 
-**Mod 路线的阻断证据：**在同一隔离 fixture 中，简单 `--mod` 的 `appendSystemPrompt` 正常加载时，首轮及按完整 ID 恢复后的模型请求都含 `BOOTSTRAP_MARKER`。把 hook 改为抛错时，CLI 发出 `mod_error`，但仍向模型发请求、返回 `result.success`，且请求不含 Bootstrap。`--mod` 指向不存在的文件时甚至没有 `mod_error`，同样继续发请求并返回成功。故仅靠受管 Mod 无法满足 Rovai 的高权限 Bootstrap 必达合同；启动前检查文件也不能覆盖运行中 hook 异常。开发者已选择改用普通 Prompt 引导，不把现有 Mod 路径列为已实现。
+**Mod 路线的阻断证据：**在同一隔离 fixture 中，简单 `--mod` 的 `appendSystemPrompt` 正常加载时，首轮及按完整 ID 恢复后的模型请求都含 `BOOTSTRAP_MARKER`。把 hook 改为抛错时，CLI 发出 `mod_error`，但仍向模型发请求、返回 `result.success`，且请求不含 Bootstrap。`--mod` 指向不存在的文件时甚至没有 `mod_error`，同样继续发请求并返回成功。故仅靠受管 Mod 无法满足 LOOM 的高权限 Bootstrap 必达合同；启动前检查文件也不能覆盖运行中 hook 异常。开发者已选择改用普通 Prompt 引导，不把现有 Mod 路径列为已实现。
 
 补充试验：隔离 Home 下的 `~/.commandcode/AGENTS.md` 也会进入模型的 system prompt，恢复后重新读取；删除该文件再恢复同一 Session 时，CLI 仍成功发送缺少该内容的请求。每 Run 私有 Home 因而是隔离上下文、MCP 配置的候选架构，但单独使用 Memory 文件仍没有失败关闭保证，并会引入官方认证配置、Session 存储、原生用户设置与多平台路径的迁移问题，当前不能替代正式方案。
 
@@ -84,11 +84,11 @@ python3 docs/research/command-code-runtime/fixtures/local_headless_probe.py --cl
 | 发布包 `mcp --help` | `add/list/get/remove/add-json/auth` | MCP 管理命令存在；没有展示单次 Run 配置参数 |
 | 本仓库 [`AdapterKind::ALL`](../../../crates/loom-core/src/agent_profile.rs) | 16 个 closed identity，尚无 Command Code | 当前 Product Runtime Catalog 未接入 |
 
-官方 [CLI Reference](https://commandcode.ai/docs/reference/cli) 与 [Headless Mode](https://commandcode.ai/docs/headless) 描述 `json` 输出为逐行 `AgentEvent`，最后一行是 `result`；`sessionId` 和 `stopReason` 在早期失败时可缺失。`--resume <id>` 可恢复指定 headless Session；`--continue` 取当前目录最近一次，不能用于 Rovai 的精确绑定。官方 [Sessions](https://commandcode.ai/docs/sessions) 说明 Session 存储与 cwd/project slug 关联，恢复还会读取原生模型状态。上述是文档证据，不是本次真实模型运行证据。
+官方 [CLI Reference](https://commandcode.ai/docs/reference/cli) 与 [Headless Mode](https://commandcode.ai/docs/headless) 描述 `json` 输出为逐行 `AgentEvent`，最后一行是 `result`；`sessionId` 和 `stopReason` 在早期失败时可缺失。`--resume <id>` 可恢复指定 headless Session；`--continue` 取当前目录最近一次，不能用于 LOOM 的精确绑定。官方 [Sessions](https://commandcode.ai/docs/sessions) 说明 Session 存储与 cwd/project slug 关联，恢复还会读取原生模型状态。上述是文档证据，不是本次真实模型运行证据。
 
 ## 与现有 Runtime 的差异
 
-| Rovai 形态 | 已有代表 | Command Code 的差异 |
+| LOOM 形态 | 已有代表 | Command Code 的差异 |
 | --- | --- | --- |
 | ACP 常驻 Host | OpenCode、Kimi、Grok 等 | 1.64.0 CLI 未给出 ACP 服务入口；不能复用 `initialize/session/new/session/prompt`、标准 MCP 注入或 ACP permission request。 |
 | 原生常驻协议 | Codex app-server、Pi JSONL RPC | Command Code 当前公开机器入口是一次 `-p` 运行后退出；没有已验证的可驻留请求/响应 Host。 |
@@ -101,27 +101,27 @@ python3 docs/research/command-code-runtime/fixtures/local_headless_probe.py --cl
 
 ### 权限与 Headless
 
-[Headless Mode](https://commandcode.ai/docs/headless) 和 [Permissions](https://commandcode.ai/docs/permissions) 表明 print 模式没有交互式提示，默认阻止会修改系统的 Tool；`--yolo` 可启用最高原生权限，但显式 deny/ask 规则仍可能限制它。Rovai 不能把 headless 的无交互路径映射成可靠的 allow-once UI。
+[Headless Mode](https://commandcode.ai/docs/headless) 和 [Permissions](https://commandcode.ai/docs/permissions) 表明 print 模式没有交互式提示，默认阻止会修改系统的 Tool；`--yolo` 可启用最高原生权限，但显式 deny/ask 规则仍可能限制它。LOOM 不能把 headless 的无交互路径映射成可靠的 allow-once UI。
 
 [Shell Hooks](https://commandcode.ai/docs/hooks) 的 `PreToolUse` 可以主动拒绝，但非 `2` 的异常退出、退出 `0` 且输出 JSON 无效或 schema 不符时，工具仍可执行；因此它不能成为唯一的 fail-closed 外部审批桥。[Mods](https://commandcode.ai/docs/mods) 的 `beforeToolCall` 在原生 permission check 之后执行；print 模式下 `cmd.ui.confirm()` 返回 `false`。候选方案必须明确唯一审批权威，并用真实副作用测试验证 allow、deny、bridge 失败与取消。若只采用原生无交互权限，应在产品中如实暴露其能力差异。
 
 ### Session、Bootstrap 与 Compaction
 
-候选的 `--resume <完整 sessionId>` 必须和当前 Conversation 的 Native Binding 一一对应；不能使用 `--continue`、Session 名称或 ID 前缀。`--session <path|id>` 是否能提供 Rovai 私有的持久路径以及其 cwd、模型和恢复失败语义，都需真实验证。对 `result.sessionId` 为空、进程失败和恢复失败必须区分 input 未接受、可能已接受和 continuity lost，不能把再次启动误作安全重试。
+候选的 `--resume <完整 sessionId>` 必须和当前 Conversation 的 Native Binding 一一对应；不能使用 `--continue`、Session 名称或 ID 前缀。`--session <path|id>` 是否能提供 LOOM 私有的持久路径以及其 cwd、模型和恢复失败语义，都需真实验证。对 `result.sessionId` 为空、进程失败和恢复失败必须区分 input 未接受、可能已接受和 continuity lost，不能把再次启动误作安全重试。
 
 `--mod <path>` 与 `appendSystemPrompt` 可以把内容放进高权限层，但上述实测已证明加载缺失和 hook 异常均继续请求模型；它不能单独承担必达 Bootstrap。[Mods](https://commandcode.ai/docs/mods) 的 API 仍为 Experimental。`SessionStart` Hook 只提供上下文且不阻止启动，不能替代。复用 `first_payload` 后，普通精确恢复依赖原生 Session 保留初次引导；Command Code 的原生 `compaction_*` 事件尚未获准作为 Core 补发信号，手动压缩、自动压缩、错误重试与 cold resume 的连续性均需单独验证，跨成员无泄漏也要验收。
 
 ### MCP、Skills 与 Taste
 
-官方 [MCP 文档](https://commandcode.ai/docs/mcp) 的 `local`、`project`、`user` 分别存于用户项目目录、仓库 `.mcp.json`、用户全局目录，不是 Rovai AgentRun/Native Session 作用域。本次 CLI 帮助未见类似 Claude `--mcp-config` 的单次投递参数。不能把 A 成员的 `PreparedMcpProjection` 写入共享 workspace 或用户配置，再让 B 成员并发运行。需要先验证官方单次覆盖能力；若无，可研究由受管 Mod `addTool` 承接 Core 的受限桥，但这意味着自己实现 MCP Tool 的名称、权限、取消、Server 生命周期和隔离，不能称作直接复用原生 MCP。
+官方 [MCP 文档](https://commandcode.ai/docs/mcp) 的 `local`、`project`、`user` 分别存于用户项目目录、仓库 `.mcp.json`、用户全局目录，不是 LOOM AgentRun/Native Session 作用域。本次 CLI 帮助未见类似 Claude `--mcp-config` 的单次投递参数。不能把 A 成员的 `PreparedMcpProjection` 写入共享 workspace 或用户配置，再让 B 成员并发运行。需要先验证官方单次覆盖能力；若无，可研究由受管 Mod `addTool` 承接 Core 的受限桥，但这意味着自己实现 MCP Tool 的名称、权限、取消、Server 生命周期和隔离，不能称作直接复用原生 MCP。
 
 复核 1.64.0 的 `--config` 也不能直接填这个缺口：发布包帮助虽有通用 `--config <key=value>`，但在隔离 Home、`CMD_LOCAL_ONLY=1` 的 headless 启动前传 `--config 'mcp={}'` 会以 `Unknown config setting: mcp` 和退出码 1 拒绝。该试验没有发送模型请求，只排除把 MCP 原始设置作为本版本 CLI 参数的简单路径；不证明官方不存在其他可隔离入口。
 
-隔离 fixture 进一步使用同一 workspace、两个独立 Home 和一个最小 stdio MCP server：只在 A 的用户级 `mcp.json` 登记 `rovai-probe`。A 的 `search_tools` 结果加载 `mcp__rovai-probe__ping` schema；B 的相同查询返回无匹配，模型请求中也没有该 schema。在 `dont-ask` 下，A 的调用产生 `tool_denied` 且 server 未收到 `tools/call`；改为原生 `yolo` 后 A 的 server 收到 `initialize → tools/list → tools/call`，模型下一轮看到了固定结果 marker。此证据证明 1.64.0 可以通过私有 Home 做**受控 fixture 的成员可见性隔离**和原生权限分流；它不等于 Rovai `PreparedMcpProjection` 已接入。生产路线还必须解决私有 Home 的原生认证、配置/会话持久化、更新与撤销、project 原生 MCP 追加、Secret 权限、Server 子进程取消和并发生命周期，不能把 fixture 标成 MCP 轴通过。
+隔离 fixture 进一步使用同一 workspace、两个独立 Home 和一个最小 stdio MCP server：只在 A 的用户级 `mcp.json` 登记 `loom-probe`。A 的 `search_tools` 结果加载 `mcp__loom-probe__ping` schema；B 的相同查询返回无匹配，模型请求中也没有该 schema。在 `dont-ask` 下，A 的调用产生 `tool_denied` 且 server 未收到 `tools/call`；改为原生 `yolo` 后 A 的 server 收到 `initialize → tools/list → tools/call`，模型下一轮看到了固定结果 marker。此证据证明 1.64.0 可以通过私有 Home 做**受控 fixture 的成员可见性隔离**和原生权限分流；它不等于 LOOM `PreparedMcpProjection` 已接入。生产路线还必须解决私有 Home 的原生认证、配置/会话持久化、更新与撤销、project 原生 MCP 追加、Secret 权限、Server 子进程取消和并发生命周期，不能把 fixture 标成 MCP 轴通过。
 
 `--skill <path>` 是单次进程追加入口，比 MCP 容易投递；但官方 [Skills 文档](https://commandcode.ai/docs/skills) 规定项目、`.agents` 和用户 Skill 优先于额外路径。同名冲突、更新、撤销、相邻 Session 可见性仍需实测。`--no-skills --skill` 可以缩小发现面，但会改变 Command Code 原生 Skill 行为，不应在未决定产品差异前默认使用。
 
-Command Code 的 [Taste](https://commandcode.ai/docs/taste) 默认学习，项目级 Taste 是共享工作区状态，且可发生额外模型调用。`--skip-onboarding` 只跳过 onboarding，不等于关闭学习。需要决定 Rovai 多成员是否共享此原生学习结果、是否应停用自动学习以及其用量如何归属；不能将 Taste 称为成员私有 Memory。不能靠改写共享 `.commandcode/settings.local.json` 实现每成员开关。
+Command Code 的 [Taste](https://commandcode.ai/docs/taste) 默认学习，项目级 Taste 是共享工作区状态，且可发生额外模型调用。`--skip-onboarding` 只跳过 onboarding，不等于关闭学习。需要决定 LOOM 多成员是否共享此原生学习结果、是否应停用自动学习以及其用量如何归属；不能将 Taste 称为成员私有 Memory。不能靠改写共享 `.commandcode/settings.local.json` 实现每成员开关。
 
 ### 输出、Usage、更新与发现
 

@@ -39,7 +39,7 @@ Outcome checklist 固定为：
 
 ## Configuration artifact
 
-`rovai.qualification.semantic-judge-view-configuration@1.0.0` 必须冻结：
+`loom.qualification.semantic-judge-view-configuration@1.0.0` 必须冻结：
 
 - `view`、exact checklist、system prompt digest 与 rubric digest；
 - provider、version-identifiable model snapshot ID/digest、decoding parameters；
@@ -54,7 +54,7 @@ model alias 而没有 snapshot identity 不足以形成可比较 Configuration�
 ## Source Pack 与 Model-Visible Pack
 
 现有 allowlist-built Judge Evidence Pack 是 projection source，不直接发送给 View adapter。每个 View 生成
-`rovai.qualification.semantic-judge-view-pack@1.0.0`：
+`loom.qualification.semantic-judge-view-pack@1.0.0`：
 
 ```json
 {
@@ -155,7 +155,7 @@ item-local Evidence ID。Pack coverage 为 `unavailable` 时只能返回 `indete
 同项 categorical verdict 相同为 `agreed`，否则为 `disagreed` 且 reconciled verdict 为 `null`；confidence 差异
 只保留诊断。任一 required Replica unavailable 使该 View unavailable；不选择“更好”答案。
 
-`rovai.qualification.semantic-judge-view-suite@1.0.0` 必须按
+`loom.qualification.semantic-judge-view-suite@1.0.0` 必须按
 [`schemas/semantic-judge-view-suite-v1.schema.json`](schemas/semantic-judge-view-suite-v1.schema.json) 保留
 Process/Outcome 的 Configuration、Pack、两个
 Replica、Review references 和所有逐项结果。它可提供旧 11-item public Layer 5 的 compatibility projection，但

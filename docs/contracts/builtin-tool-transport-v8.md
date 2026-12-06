@@ -16,18 +16,18 @@ exact help, Session Charter and `cli-operations` teaching for current-user atten
 ## Fixed commands and versions
 
 ```text
-rovai send
-rovai task create|get|update|list
-rovai camp list|search|read
-rovai history search
-rovai memory search|read|write|propose-hearth
+loom send
+loom task create|get|update|list
+loom camp list|search|read
+loom history search
+loom memory search|read|write|propose-hearth
 ```
 
 `BUILTIN_TOOL_CONTRACT_VERSION = 8`, `BUILTIN_TOOL_CLI_COMMAND_VERSION = 8`, and Runtime capability is
 `builtin_cli.transport.v8`. IPC protocol, Envelope, receipt and Agent Output versions do not change. v7 and earlier
 are historical CLI-context/catalog versions and cannot satisfy the v8 capability or catalog identity.
 
-## `rovai send` surface
+## `loom send` surface
 
 - closed fields are `body`, `to`, `mentionUser`, `taskId`;
 - CLI adds boolean `--to-user`, mapped only to `mentionUser=true`;
@@ -62,31 +62,31 @@ History search outputs remain compact and do not gain addressing.
 Agent teaching and tests use only:
 
 ```text
-rovai --help
-rovai send --help
-rovai task create --help
-rovai task get --help
-rovai task list --help
-rovai task update --help
-rovai camp list --help
-rovai camp search --help
-rovai camp read --help
-rovai history search --help
-rovai memory search --help
-rovai memory read --help
-rovai memory write --help
-rovai memory propose-hearth --help
+loom --help
+loom send --help
+loom task create --help
+loom task get --help
+loom task list --help
+loom task update --help
+loom camp list --help
+loom camp search --help
+loom camp read --help
+loom history search --help
+loom memory search --help
+loom memory read --help
+loom memory write --help
+loom memory propose-hearth --help
 ```
 
-`rovai task --help`, `rovai camp --help`, `rovai memory --help` and generic `rovai <family> --help` are not teaching
+`loom task --help`, `loom camp --help`, `loom memory --help` and generic `loom <family> --help` are not teaching
 aliases. Root help chooses an operation; exact operation help owns flags, constraints and short examples.
 
-Base `rovai send --help` contains exactly three separated addressing examples:
+Base `loom send --help` contains exactly three separated addressing examples:
 
 ```text
-rovai send --body 'Status update'
-rovai send --to agent_5 --body 'Please review and report back'
-rovai send --to-user --body 'Please choose A or B'
+loom send --body 'Status update'
+loom send --to agent_5 --body 'Please review and report back'
+loom send --to-user --body 'Please choose A or B'
 ```
 
 It does not show `--to` and `--to-user` together. The `--to-user` field help owns the positive predicate, routine
@@ -101,13 +101,13 @@ decision trees or Memory governance.
 
 The system-required official bundled `cli-operations` Skill is loaded only for command-family ambiguity, message→Task
 choice, multi-operation coordination or complex recovery. Routine one-operation send/recipient/list/get/search/read
-uses exact help and does not require the Skill. `--to-user` belongs to `rovai send --help`; the Skill's Send reference
+uses exact help and does not require the Skill. `--to-user` belongs to `loom send --help`; the Skill's Send reference
 adds only the non-routine independent-actions combination rule and user-facing closure responsibility guidance.
 That guidance cannot become Core role authorization or rejection.
 
 `memory-stewardship` remains the system-required Memory governance authority and may be losslessly split into
 references. Both operational Skills remain enabled and assigned to every Runtime Group, but that availability does
-not mean every turn loads them. All Agent commands in `memory-stewardship` use `rovai memory <action>`; internal
+not mean every turn loads them. All Agent commands in `memory-stewardship` use `loom memory <action>`; internal
 dotted operation names are not CLI examples.
 
 ## Catalog and Native Session rollout

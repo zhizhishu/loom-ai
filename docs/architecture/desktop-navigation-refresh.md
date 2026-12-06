@@ -145,7 +145,7 @@ schema 5 增加 `threadReadStates: Record<ThreadId, { manualUnread: boolean, rea
 合法 schema 2/3/4 在内存补空映射，读取不重写文件，也不产生损坏提示。该映射只保存展示意图，不进入 Core 或模型上下文。
 `navigationPreferences.setThreadReadState(threadId, state | null)` 校验稳定 ID 与非负安全整数；写入与其他导航偏好共用
 Main 串行事务和私有原子文件，保留单调的本机 read-through。失败保留旧状态，成功后广播
-`rovai:navigation-preferences-changed` 完整快照到所有窗口。Renderer 通过 generation 防止旧 Overview 或回复覆盖新意图。
+`loom:navigation-preferences-changed` 完整快照到所有窗口。Renderer 通过 generation 防止旧 Overview 或回复覆盖新意图。
 Web 使用当前主机作用域的 browser presentation storage，读取旧结构并监听跨标签页 storage 变更；失败不发布新状态。
 
 Renderer 独立计算运行与未读：Run 的 loading 与 `latestCompletionGlobalSequence > max(lastSeenGlobalSequence, localReadThrough)`

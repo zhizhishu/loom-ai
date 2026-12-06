@@ -10,9 +10,9 @@ last_updated: 2026-09-04
 
 # Pi Runtime 接入研究
 
-> 本文按 [`runtime-integration-checklist.md`](https://github.com/murray17/rovai-ai/blob/main/docs/development/runtime-integration-checklist.md) 整理。
+> 本文按 [`runtime-integration-checklist.md`](https://github.com/zhizhishu/loom-ai/blob/main/docs/development/runtime-integration-checklist.md) 整理。
 > Pi 不是 ACP Runtime；应直接接入其官方 JSONL RPC，而不是通过 TUI 抓屏或把第三方 ACP shim 当作上游合同。
-> 当前产品决定已将 Pi External MCP 固定为 `Unsupported`：Rovai 不再为 Pi 自建 MCP bridge；Assignment 保留但在
+> 当前产品决定已将 Pi External MCP 固定为 `Unsupported`：LOOM 不再为 Pi 自建 MCP bridge；Assignment 保留但在
 > Pi dispatch 中静默忽略。该决定不改变下方对上游原生能力的研究证据。
 
 ## 基本结论
@@ -23,7 +23,7 @@ Runtime: Pi Coding Agent
 上游源码快照: earendil-works/pi main；package version 0.84.2
 建议接入形态: other / pi_jsonl_rpc
 Exact launch command:
-  pi --mode rpc --session-dir <rovai-managed-session-dir> -e <rovai-managed-approval-extension>
+  pi --mode rpc --session-dir <loom-managed-session-dir> -e <loom-managed-approval-extension>
 Transport: strict LF-delimited JSON over stdin/stdout
 当前 Admission: not_qualified
 一句话结论: RPC、Tool、Session、Usage 和 Compaction 信号很强，但上游没有内建权限系统；受管 Approval Extension 是硬阻断项。
@@ -77,7 +77,7 @@ Pi 的主要风险：
 - `agent_settled` 在 retry、compaction、steer/follow-up、cancel 下是否始终唯一。
 - `--session` 使用 full ID/path 时的 exact restore、Session lock 和 cold restart。
 - 受管 Extension 是否能覆盖所有危险 Tool，并在 Core restart 后恢复 Approval。
-- 如何只加载 Rovai 受管 Extension，而不执行不受信任的用户/项目 Extension。
+- 如何只加载 LOOM 受管 Extension，而不执行不受信任的用户/项目 Extension。
 - Skill 的 cold/warm/reload 时机和 `get_commands` 稳定 identity。
 - Windows npm `.cmd`/standalone binary 与 Bash 子进程的 Job Object 清理。
 - per-message Usage 的 counter mode、稳定 source identity 和 Provider 差异。
@@ -90,7 +90,7 @@ Internal protocol family proposal: pi-jsonl-rpc-v1
 Exact launch:
   pi --mode rpc
   --session-dir <absolute isolated directory>
-  -e <absolute Rovai managed approval extension>
+  -e <absolute LOOM managed approval extension>
 可选:
   --session <exact path or full ID>
 是否为常驻 Host: 是
@@ -109,18 +109,18 @@ Exact launch:
 
 首版必须证明以下至少一种路径：
 
-1. 独立 Pi config/home，只含 Rovai 受管 Extension 和明确投递的 Skill；或
+1. 独立 Pi config/home，只含 LOOM 受管 Extension 和明确投递的 Skill；或
 2. CLI 可以禁用自动 Extension 扫描，同时用 `-e` 显式加载受管 Extension。
 
 如果无法阻止用户/项目 Extension 在 Runtime Host 内任意执行，正式准入应保持 Blocked。
 
 ## 3. 受管 Approval Extension
 
-Pi 官方示例已经证明 `tool_call` 可在 Tool 执行前阻断。Rovai 应提供自己的 Extension，职责仅包括：
+Pi 官方示例已经证明 `tool_call` 可在 Tool 执行前阻断。LOOM 应提供自己的 Extension，职责仅包括：
 
 1. 规范化 Tool name/input 为 canonical Action；
 2. 向 RPC client 发出阻塞式 UI request；
-3. 等待 Rovai durable Approval；
+3. 等待 LOOM durable Approval；
 4. allow 时返回 `undefined`；
 5. deny/timeout/restart 时返回 `{block: true, reason}`；
 6. 不保存用户全局授权，不修改 Pi 用户设置。
@@ -192,7 +192,7 @@ No fuzzy fallback: 禁止 partial ID、continue-most-recent 和目录扫描
 1. `pi --mode rpc` 启动；
 2. `get_state` 返回 Session ID/file、isStreaming=false；
 3. `get_available_models` 或等价模型查询成功；
-4. Rovai managed Approval Extension 完成 handshake；
+4. LOOM managed Approval Extension 完成 handshake；
 5. 未加载未授权 Extension；
 6. Host shutdown/process-tree cleanup 通过。
 
@@ -200,16 +200,16 @@ No fuzzy fallback: 禁止 partial ID、continue-most-recent 和目录扫描
 
 ## 7. 核心能力矩阵
 
-| 能力 | Runtime evidence | Rovai implementation | 边界说明 |
+| 能力 | Runtime evidence | LOOM implementation | 边界说明 |
 | --- | --- | --- | --- |
 | Dynamic model catalog | DocumentationOnly | NotImplemented | RPC `get_available_models` |
 | Permission / mode catalog | Unsupported | Blocked | 上游无内建 permission；必须由受管 Extension 提供 |
 | Structured Tool lifecycle | DocumentationOnly | NotImplemented | `tool_execution_start/update/end` |
-| Approval allow / deny | DocumentationOnly | Blocked | Extension 机制可行，Rovai durable bridge 尚未实现 |
+| Approval allow / deny | DocumentationOnly | Blocked | Extension 机制可行，LOOM durable bridge 尚未实现 |
 | Cancellation | DocumentationOnly | NotImplemented | RPC `abort`；需 `agent_settled` 和副作用 Smoke |
 | Reliable final boundary | DocumentationOnly | NotImplemented | 使用 `agent_settled`，不能使用 `agent_end` |
 | External MCP | Unsupported | Disabled | 上游核心未内建；第三方 Extension 不自动成为产品能力 |
-| Rovai managed Skill | DocumentationOnly | NotImplemented | 候选 `.pi/skills` / `.agents/skills` |
+| LOOM managed Skill | DocumentationOnly | NotImplemented | 候选 `.pi/skills` / `.agents/skills` |
 | Runtime advertised commands | DocumentationOnly | NotImplemented | RPC `get_commands`，含 source/path |
 | Compaction signal | DocumentationOnly | NotImplemented | `compaction_start/end`；需 occurrence/dedupe |
 | Usage / Token / Cache / Cost | DocumentationOnly | NotImplemented | per-message usage + Session stats；需 Run 归因 |
@@ -221,7 +221,7 @@ No fuzzy fallback: 禁止 partial ID、continue-most-recent 和目录扫描
 固定 marker：
 
 ```text
-printf 'ROVAI_PI_COMMAND_OK\n'
+printf 'LOOM_PI_COMMAND_OK\n'
 ```
 
 断言：
@@ -282,7 +282,7 @@ Pi 文档公开：
 
 ```text
 Runtime evidence: DocumentationOnly
-Rovai implementation: NotImplemented
+LOOM implementation: NotImplemented
 Candidate detector: BestEffort after real Probe
 Signal phase: started / completed
 ```
@@ -312,7 +312,7 @@ RPC `get_commands` 返回 command name、description、source、location 和 pat
 - 是否存在 RPC reload；
 - project trust 对 managed Skill 的影响；
 - 同名 user/project 优先级；
-- Rovai managed Skill 不覆盖用户文件。
+- LOOM managed Skill 不覆盖用户文件。
 
 ## 11. Windows 平台边界
 
@@ -360,17 +360,17 @@ Process cleanup: Windows Job Object 必须覆盖 npm/node/bun/bash/child tools
 11. Process cleanup：正常、error、cancel、shutdown、Extension 后代进程。
 12. Windows x64 重复关键 Probe。
 
-## 13. Rovai 所需改动
+## 13. LOOM 所需改动
 
 - 新增 `AdapterKind::Pi` 和独立 `PiRpcRuntimeAdapter`。
 - 实现严格 LF JSONL codec，不复用 ACP JSON-RPC 路由。
 - 新增 Pi Host/Session owner、request correlation 和 monotonic event sequence。
-- 编写、版本化并投递 Rovai managed Approval Extension。
+- 编写、版本化并投递 LOOM managed Approval Extension。
 - 建立 Extension isolation 和专用 config/session root。
 - 使用 `agent_settled` 实现 terminal/final。
 - 实现 exact session file/ID binding 和 cold resume。
 - 增加 Pi Tool/Usage/Compaction reducer。
-- External MCP 首版保持 Disabled；Built-in `rovai` CLI 通过 bash/受管 Tool 验证。
+- External MCP 首版保持 Disabled；Built-in `loom` CLI 通过 bash/受管 Tool 验证。
 - 新增 `smoke:pi-runtime`、Runtime Activity、diagnostics、planned shutdown 和 Windows Job tests。
 
 ## 最终决定

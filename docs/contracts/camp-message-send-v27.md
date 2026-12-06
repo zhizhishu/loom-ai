@@ -26,7 +26,7 @@ MessageDelivery 增加可选 requestedMode 与 inputDeliveryStatus，正文和�
 
 ## Agent 文件引用与发送教学
 
-按已确认的 R3，`rovai send --help`
+按已确认的 R3，`loom send --help`
 将简单单行正文（包括 Markdown）交给 `--body`；多行或复杂正文通过 `--input-file` 读取。
 发送成功后，Agent 清理自己创建且仅用于本次发送的临时输入；CLI 不自动删除文件。
 附件、正文链接目标、用户已有文件及发送失败或结果未知时的输入不因该规则删除。
@@ -39,7 +39,7 @@ MessageDelivery 增加可选 requestedMode 与 inputDeliveryStatus，正文和�
 新公共 Session Bootstrap 在 Thread 存在 active `feishu`、`lark` 或 `dingtalk` 绑定时追加同一条：
 
 ```text
-This Thread is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `rovai send` message.
+This Thread is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `loom send` message.
 ```
 
 Quick Chat/项目共用 Thread 绑定判断，不按当前客户端分支。Single Chat、closed、无绑定和未知 provider 不追加。

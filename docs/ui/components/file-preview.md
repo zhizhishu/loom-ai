@@ -233,13 +233,13 @@ mapping 使用可选择、可搜索的等宽多行文本保留结构，未知字
 
 代码 Viewer 固定使用 14px、400 字重、1.6 行高的系统等宽字体栈和 14px 顶部留白，长行在 Viewer 内横向滚动。
 `readOnly` 与 `editable=false` 禁止修改，但不移除焦点、文本选择、无行号复制和 `Cmd/Ctrl+F`。CodeMirror 的默认
-搜索面板与快捷键入口由 Rovai 文件查找替代，编辑器继续拥有正文、高亮与只读选择。真实文件行号按当前分页起始行投影，行目标与行范围使用低强调
+搜索面板与快捷键入口由 LOOM 文件查找替代，编辑器继续拥有正文、高亮与只读选择。真实文件行号按当前分页起始行投影，行目标与行范围使用低强调
 底色和左侧细线，并在首次内容与语言状态稳定后进入可见区域。应用把已解析的日间/夜间状态直接映射为
 `theme="light"` / `theme="dark"`；主题切换重配现有 Editor，并保留顶部可见源码行，不重建 Viewer。
 
 源码语言只通过 `@codemirror/language-data` 的 `LanguageDescription.matchFilename` 按文件名匹配，并调用该描述的
 `load()` 按需加载；Renderer 不维护扩展名白名单。语言加载前继续显示完整纯文本，未知语言或加载失败也保持纯文本，
-不会为高亮重复读取文件。语言解析与基础明暗语法配色同时进入 Viewer；一处 `EditorView.theme` 只覆盖 Rovai
+不会为高亮重复读取文件。语言解析与基础明暗语法配色同时进入 Viewer；一处 `EditorView.theme` 只覆盖 LOOM
 surface、行号、选区、搜索匹配与目标行等界面样式，不另建 token 调色板。
 
 Markdown document 模式保留 H1–H6 的真实语义与层级；正文为 15px/1.7，H1、H2、H3 分别为 26px、21px、17px，

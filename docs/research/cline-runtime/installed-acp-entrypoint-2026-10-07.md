@@ -11,7 +11,7 @@ last_updated: 2026-10-07
 # 用户实际安装的 Cline ACP 注入入口核验
 
 User 消息 `dcdde17c-198a-467a-86c7-6332be497675` 要求：在 `86d6b46b` 的实验之后，
-先证明兼容注入能作用于用户实际安装、Rovai 正常选择的 Cline。不得用实验源码或另一份 SDK
+先证明兼容注入能作用于用户实际安装、LOOM 正常选择的 Cline。不得用实验源码或另一份 SDK
 代替 Runtime，不新增版本白名单，不修改安装与原生设置。
 
 **结果：当前安装形态未找到可验证的 `Core.start()` 前注入入口，兼容接入阻断，自动压缩尚未解决。**
@@ -26,29 +26,29 @@ ACP 模块及同进程 Core。原生 `cline --acp` 初始化成功不等于注�
 ## 实际选择与执行来源
 
 日常数据库仅以 SQLite `mode=ro` 查询 Cline startup setting 与 installation，均为零条；
-当前进程没有 `ROVAI_CLINE_BIN` 或 `CLINE_BIN_PATH` 覆盖。随后使用独立数据目录的 Rovai Core，
+当前进程没有 `LOOM_CLINE_BIN` 或 `CLINE_BIN_PATH` 覆盖。随后使用独立数据目录的 LOOM Core，
 通过现有 `runtime.startup.get`、`runtime.startup.inspect`、`runtime.installations.list` 核对正常发现。
 没有保存 Program Path，也没有传实验 Runtime 路径。
 
 | 检查 | 实际结果 |
 | --- | --- |
 | Shell 路径 | `/opt/homebrew/bin/cline` |
-| Rovai 正常发现来源 | `inherited_path`；startup revision 0、programPath null |
-| Rovai 选中的真实入口 | `/opt/homebrew/Cellar/cline/3.0.3/libexec/lib/node_modules/cline/bin/cline` |
+| LOOM 正常发现来源 | `inherited_path`；startup revision 0、programPath null |
+| LOOM 选中的真实入口 | `/opt/homebrew/Cellar/cline/3.0.3/libexec/lib/node_modules/cline/bin/cline` |
 | npm 包 | `cline@3.0.3`，Homebrew bottle；无 `main` / `exports` / 普通 dependencies |
 | 平台包 | `@cline/cli-darwin-arm64@3.0.3`；无 `main` / `exports` / dependencies |
 | 实际子进程 | 同安装树 `node_modules/@cline/cli-darwin-arm64/bin/cline` |
 | 二进制类型 | Mach-O arm64，内嵌 Bun 的发布形态 |
 | CLI `--version` / ACP `agentInfo.version` | 均为 `3.0.3` |
-| Rovai discovery inspection | `recognized`；只代表路径及版本识别 |
+| LOOM discovery inspection | `recognized`；只代表路径及版本识别 |
 | 现有产品 Ready | `light_failed / runtime_version_below_minimum` |
 
 现有 `cline.rs` 的最低版本为 3.0.65，早于本轮任务。本轮没有修改该基线，也没有因新版本或
 “未测试版本”新增拒绝条件。**旧版本 Ready 门槛与缺少注入入口是两个独立事实**：下面的入口判断
-依据安装内容和真实进程，不以版本号作判据；即使单独运行原生 ACP 成功，也不能宣称 Rovai Ready。
+依据安装内容和真实进程，不以版本号作判据；即使单独运行原生 ACP 成功，也不能宣称 LOOM Ready。
 
 此前验收用的临时 3.0.65，以及 `86d6b46b` 的 3.0.68 源码/Core 0.0.90，均未被当成本轮 Runtime。
-验收宿主复用之前未修改的 Rovai Core，其 SHA-256 为
+验收宿主复用之前未修改的 LOOM Core，其 SHA-256 为
 `5633570f634a82598d77fc080b4406de686df6a25a6c1ac489598fd07438b95d`；这是 Host 的来源，
 不能与 Cline 的来源混为一谈。它在独立目录运行，没有启动第二个日常 Core。
 

@@ -21,7 +21,7 @@ managed-branch identity and is still exposed as `managedBranch`; current checkou
 A Mission owns two independently verified resources:
 
 1. the Worktree directory identified by its canonical path, repository common directory, exact Git registration,
-   Rovai owner marker, execution Host and persisted preparation token;
+   LOOM owner marker, execution Host and persisted preparation token;
 2. the local `managedBranch`, identified by its stored full reference and the expected OID captured for the cleanup
    attempt.
 

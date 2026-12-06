@@ -5,10 +5,10 @@
     "version": "0.22.4",
     "sourceCommit": "4d04303818b61bf3aa09278af48356315515965b",
     "sourceModified": false,
-    "controllerRevision": "rovai-hermes-host-v6"
+    "controllerRevision": "loom-hermes-host-v6"
   },
   "controlled": {
-    "fixture": "rovai-hermes-first-input-k58OJV",
+    "fixture": "loom-hermes-first-input-k58OJV",
     "command": "node scripts/smoke-hermes-first-input.mjs --availability",
     "provider": "loopback scripted Responses",
     "isolation": [
@@ -112,19 +112,19 @@
   },
   "diagnosticAttempts": [
     {
-      "fixture": "rovai-hermes-first-input-3p6XKj",
+      "fixture": "loom-hermes-first-input-3p6XKj",
       "result": "Found obsolete system capabilities retained in an already-invalidated snapshot after path drift; production discovery corrected."
     },
     {
-      "fixture": "rovai-hermes-first-input-Gi1SCj",
+      "fixture": "loom-hermes-first-input-Gi1SCj",
       "result": "Unknown restoration/resolution passed; fixture mistook the prior blocked Run for the next task."
     },
     {
-      "fixture": "rovai-hermes-first-input-G241Xx",
+      "fixture": "loom-hermes-first-input-G241Xx",
       "result": "Installation-copy fixture needed SQLite BigInt reads for nanosecond executable timestamps; not a native execution failure."
     },
     {
-      "fixture": "rovai-hermes-first-input-jDpwvz",
+      "fixture": "loom-hermes-first-input-jDpwvz",
       "result": "Original Session resumed after installation replacement; final directory assertion incorrectly required prior Ready before explicitly checking the new installation."
     }
   ],

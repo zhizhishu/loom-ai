@@ -64,7 +64,7 @@ last_updated: 2026-08-26
 
 ## 分析范围与证据状态
 
-- 仓库：Rovai-ai，`main`，分析 revision
+- 仓库：LOOM，`main`，分析 revision
   `fbddd414b59e16a38202597499b4b9b775efe48b`。
 - 运行证据：用户点名的历史 Camp 的只读 `camp.read`、daily SQLite 与 `event_log`。
 - 代码证据：Gather terminal/barrier、Message Delivery materialization、Camp read model、Renderer

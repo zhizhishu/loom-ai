@@ -22,14 +22,14 @@ last_updated: 2026-08-26
 
 2026-08-25 至 2026-08-26，在真实 Windows x64 Host 上进行 release-candidate 验证时，发现了
 两类与 Codex Runtime discovery 有关的缺口。第一，既有产品模型复用 Desktop 进程继承的
-`PATH`，且只准入原生 `.exe`，因此无法可靠发现 Rovai 启动后新安装的官方 Codex，或 npm/pnpm
+`PATH`，且只准入原生 `.exe`，因此无法可靠发现 LOOM 启动后新安装的官方 Codex，或 npm/pnpm
 生成的 `codex.cmd` entrypoint。第一版安全 npm 实现也只识别此前观测到的 npm shim 模板，没有
 覆盖 npm 11.17.0 生成的另一种有效模板；exact-template parser 正确 fail closed，UI 因而继续
 显示 Codex Missing。
 
 第二，本地 acceptance harness 最初没有隔离产品 discovery precedence 中的每一个来源。
 Codex standalone package 目录中的原生 binary 会让所谓 clean baseline 仍然 available。之后，
-预先存在的用户级 `ROVAI_CODEX_BIN` 又指向暂时移走的官方 executable。该 Adapter override
+预先存在的用户级 `LOOM_CODEX_BIN` 又指向暂时移走的官方 executable。该 Adapter override
 有意作为 terminal candidate set，因此正确地抑制了自动 npm/PATH discovery，却让已修复构建
 看起来仍然失效。Harness 保留了 override，却没有把清除与恢复它纳入测试边界。
 
@@ -40,15 +40,15 @@ path 重建不可变 Windows search environment；只准入封闭的 `.exe/.cmd/
 locator content 与 native-target identity。Generic command shim 仍保留显式 managed-process
 identity，不会被误述为原生 executable。
 
-Acceptance harness 同时隔离 standalone binary 与 `ROVAI_CODEX_BIN` 后，运行中的打包 Rovai
-构建到达真实 Missing baseline。npm 11.17.0 随后安装 `@openai/codex` 0.149.1；在不重启 Rovai
+Acceptance harness 同时隔离 standalone binary 与 `LOOM_CODEX_BIN` 后，运行中的打包 LOOM
+构建到达真实 Missing baseline。npm 11.17.0 随后安装 `@openai/codex` 0.149.1；在不重启 LOOM
 的情况下点击 Rescan，系统解析出 platform package 的原生 Windows executable，报告
 `codex-cli 0.149.1` 并到达 `ready`。原先的官方与 standalone 0.148.0 安装及用户 override 均
 恢复；临时 npm 安装被移除。修复通过
 [PR #64](https://github.com/murray17/rovai-ai/pull/64) 合并。
 
 这是一次阻断发布的本地验证事故与 near miss，并非生产 outage。没有删除 Codex 认证/配置、
-Rovai 数据库数据或用户工作。复盘不归咎个人：问题来自不完整的跨平台 discovery 与 acceptance
+LOOM 数据库数据或用户工作。复盘不归咎个人：问题来自不完整的跨平台 discovery 与 acceptance
 不变量，不来自用户操作、npm 或有效的 override fail-closed 行为。
 
 ## 事故元数据
@@ -59,10 +59,10 @@ Rovai 数据库数据或用户工作。复盘不归咎个人：问题来自不�
 | 受影响路径 | Windows Runtime Search Environment capture、Codex `.cmd` locator 检查、Settings rescan 与本地 acceptance preparation/restore |
 | 产品触发条件 | Codex 在 Desktop 启动后安装，或由旧 discovery model 不准入的 Windows command shim 暴露 |
 | 验收中发现的残余触发 | npm 11.17.0 生成了 exact-template allowlist 未包含的有效 shim 形态 |
-| 验收触发条件 | Harness 声称已建立 clean automatic-discovery baseline 时，standalone executable 或旧 terminal `ROVAI_CODEX_BIN` 仍然活跃 |
+| 验收触发条件 | Harness 声称已建立 clean automatic-discovery baseline 时，standalone executable 或旧 terminal `LOOM_CODEX_BIN` 仍然活跃 |
 | 用户可见症状 | 所谓 Missing baseline 仍然 available，或有效官方/npm 安装在 Rescan 后仍显示 Missing |
 | 直接测量范围 | 一台使用打包 App、官方 installer 与 npm global package 的 Windows x64 验收 Host |
-| 数据完整性 | 隔离过程未修改 Rovai 数据与 `%USERPROFILE%\.codex` auth/config；所有保留的安装和 override 状态均恢复 |
+| 数据完整性 | 隔离过程未修改 LOOM 数据与 `%USERPROFILE%\.codex` auth/config；所有保留的安装和 override 状态均恢复 |
 | 安全影响 | 未执行任意 shim；未知 shim content fail closed，未发现凭据披露 |
 | 解决方案 | Windows discovery 与 managed command-shim 变更以 [`faadd804`](https://github.com/murray17/rovai-ai/commit/faadd804bcf0c70fefd19a587a61ba0725940a61) 合并 |
 | 事故持续时间 | 未计算；并非所有发现与恢复里程碑都保留了结构化时间戳 |
@@ -73,7 +73,7 @@ Rovai 数据库数据或用户工作。复盘不归咎个人：问题来自不�
 Available 是否代表预期 candidate source。重启有时看似会改变结果，因为新进程继承更新后的
 User PATH；但重启不能替代要求中的 Rescan 语义。
 
-修复前，已经运行的 Rovai 实例可能发现不了新安装的官方 Codex；package manager 通过
+修复前，已经运行的 LOOM 实例可能发现不了新安装的官方 Codex；package manager 通过
 `codex.cmd` 暴露 Codex 的用户，即使新 Terminal 能解析命令，也可能仍显示 Missing。最终验收
 期间，旧显式 override 一度掩盖产品修复；这影响的是测试结论，而不是要求产品增加 fallback，
 因为显式 override 失败后本来就应保持 terminal。
@@ -86,7 +86,7 @@ User PATH；但重启不能替代要求中的 Rescan 语义。
 
 事故由真实 Host 序列发现，而非 unit test：准备 Missing baseline，从官方渠道安装，rescan
 运行中的 App，恢复 Missing，再通过 npm 安装并再次 rescan。第一次 preparation 还遇到 Codex
-Desktop 拥有的无关 `codex.exe` 进程；随后缩小 harness，使单凭进程名不能定义 Rovai Runtime
+Desktop 拥有的无关 `codex.exe` 进程；随后缩小 harness，使单凭进程名不能定义 LOOM Runtime
 candidate。
 
 npm 安装完成但 Rescan 仍为 Missing 时，生成的 `codex.cmd` 被拿来与 Core 中精确模板比较。
@@ -95,8 +95,8 @@ npm 11.17.0 把 `PATHEXT` 更新放入 conditional branch，并生成不同于 l
 而不是放宽 parsing 或执行 script。
 
 重建并安装该变更后，另一次 Missing 结果沿完整 candidate precedence 追踪到用户级
-`ROVAI_CODEX_BIN`：它仍选择旧官方路径。Acceptance 边界先 snapshot 该变量供恢复，再清除它，
-自动 npm discovery 才得以执行。随后已运行的 App 在 Rescan 上成功，证明无需重启 Rovai。
+`LOOM_CODEX_BIN`：它仍选择旧官方路径。Acceptance 边界先 snapshot 该变量供恢复，再清除它，
+自动 npm discovery 才得以执行。随后已运行的 App 在 Rescan 上成功，证明无需重启 LOOM。
 
 响应过程把 `%USERPROFILE%\.codex` 排除在隔离边界外，只把已知 executable source 移到可恢复
 备份，记录选中的 shim 与 native target，并在验证后恢复原始官方安装、standalone package 与
@@ -115,7 +115,7 @@ environment override。
 | 2026-08-26，准备后 | 遗留的 standalone Codex executable 让 baseline 仍为 available。Harness 被缩小到隔离该 executable source，且不枚举或移动 Codex auth/config。 |
 | 2026-08-26，npm 验收期间 | npm 11.17.0 成功安装 `@openai/codex` 0.149.1，但 exact-template parser 不识别当前 npm shim，Rescan 仍为 Missing。 |
 | 2026-08-26 01:13 | Commit [`f5393f31`](https://github.com/murray17/rovai-ai/commit/f5393f31827043029613743d32636ade72eea2c3) 在保留精确验证的同时增加当前 npm 模板。 |
-| 2026-08-26，重建 package 安装后 | Rescan 看似仍失败。Candidate precedence 检查发现保留的用户 `ROVAI_CODEX_BIN` 选择已移走的官方路径，并有意抑制 PATH discovery。 |
+| 2026-08-26，重建 package 安装后 | Rescan 看似仍失败。Candidate precedence 检查发现保留的用户 `LOOM_CODEX_BIN` 选择已移走的官方路径，并有意抑制 PATH discovery。 |
 | 2026-08-26，最终验收 | Harness snapshot 并清除 override。运行中的 App 先到达 Missing，再在无需重启的 Rescan 中发现 npm shim 的 native target，报告 Codex 0.149.1 ready。 |
 | 2026-08-26 01:23 | Linux Clippy 暴露跨平台 lint failure 后，commit [`03f76cf5`](https://github.com/murray17/rovai-ai/commit/03f76cf555116027c2ad76f0759a4fc104e66b98) 正确 gate Windows-only helper。 |
 | 2026-08-26 01:27 | 文档治理、Rust format/Clippy、fast test、database smoke 与 Windows x64 compile check 通过后，PR #64 合并。 |
@@ -135,7 +135,7 @@ Desktop 继承 PATH
   -> cache discovery result
 ```
 
-官方 Windows installer 会为未来进程更新 User PATH，却不会追溯修改已经运行的 Rovai 进程所
+官方 Windows installer 会为未来进程更新 User PATH，却不会追溯修改已经运行的 LOOM 进程所
 继承的环境。npm/pnpm 通常通过 `codex.cmd` 暴露 package，而不是顶层同目录 `codex.exe`。
 因此，旧 model 会因不同原因错过这两条受支持安装路径。
 
@@ -163,7 +163,7 @@ PATH/known-location winner absent
 ```
 
 第一版 harness 集中于官方与 package-manager 安装，没有完整证明 standalone executable source
-缺失。它还保留 `ROVAI_CODEX_BIN`，却让变量在 automatic-discovery 测试期间继续活跃。由于
+缺失。它还保留 `LOOM_CODEX_BIN`，却让变量在 automatic-discovery 测试期间继续活跃。由于
 Adapter override 是 terminal candidate set，旧 override 正确阻止 fallback 到新安装的 npm candidate。
 
 验收的系统性根因，是维护了一套与产品分离且不完整的 discovery precedence 心智模型，而
@@ -179,12 +179,12 @@ Parser 针对一个已观测 npm 模板测试，却没有真实 package-manager 
 
 ### 最初把进程名当作过宽证据
 
-Codex Desktop 也运行名为 `codex.exe` 的进程。即使进程路径与 Rovai Runtime candidate 或待
+Codex Desktop 也运行名为 `codex.exe` 的进程。即使进程路径与 LOOM Runtime candidate 或待
 移动 executable source 无关，把任何同名进程都当 blocker 仍会延迟 preparation。
 
 ### 显式 override 状态容易遗漏
 
-`ROVAI_CODEX_BIN` 是持久用户环境，而可见的 install/uninstall 操作发生在 filesystem 与 package
+`LOOM_CODEX_BIN` 是持久用户环境，而可见的 install/uninstall 操作发生在 filesystem 与 package
 manager。该变量不会出现在 npm 成功输出中，却比新安装 package 有更高 discovery precedence。
 
 ### 可见状态没有解释 winning candidate set
@@ -194,7 +194,7 @@ Settings 只显示 Missing/Available，没有直观说明 terminal Adapter overr
 
 ### 重启可能意外掩盖原始缺口
 
-Installer 改变 User PATH 后重启 Rovai，会让新进程继承的 PATH 看似正确。这会掩盖 Rescan 本身
+Installer 改变 User PATH 后重启 LOOM，会让新进程继承的 PATH 看似正确。这会掩盖 Rescan 本身
 应捕获当前 Registry PATH 的要求，也无法验证预期的无需重启行为。
 
 ## 既有防护为何没有阻止事故
@@ -210,10 +210,10 @@ Installer 改变 User PATH 后重启 Rovai，会让新进程继承的 PATH 看�
 
 - npm 安装没有损坏；它成功安装 `@openai/codex` 0.149.1 及 Windows x64 platform package。
 - 当前 npm shim 并非恶意或 malformed；它只是封闭 compatibility set 未包含的有效 generator variant。
-- `ROVAI_CODEX_BIN` 的 terminal 行为不是产品 bug。显式 override 失败后 fallback 会静默替换用户选中的安装。
-- 最终修复与正确验收隔离完成后，无需重启 Rovai；live Rescan 找到了 npm 安装。
+- `LOOM_CODEX_BIN` 的 terminal 行为不是产品 bug。显式 override 失败后 fallback 会静默替换用户选中的安装。
+- 最终修复与正确验收隔离完成后，无需重启 LOOM；live Rescan 找到了 npm 安装。
 - 无关 Codex Desktop 进程不提供 Runtime candidate，也无需为 discovery validation 终止。
-- `%USERPROFILE%\.codex` 下的 Codex auth/config、Rovai database content 与旧 UI snapshot 没有导致 parser mismatch。
+- `%USERPROFILE%\.codex` 下的 Codex auth/config、LOOM database content 与旧 UI snapshot 没有导致 parser mismatch。
 - 较早的官方 installer 下载延迟没有导致 npm discovery failure。
 
 ## 解决与恢复
@@ -238,7 +238,7 @@ Installer 改变 User PATH 后重启 Rovai，会让新进程继承的 PATH 看�
 ```text
 prepared source 与 override 已隔离 -> Codex Missing
 npm 11.17.0 安装 @openai/codex 0.149.1
-运行中的 Rovai：Rescan
+运行中的 LOOM：Rescan
   -> 识别 npm codex.cmd
   -> 选择 @openai/codex-win32-x64 原生 codex.exe
   -> reportedVersion = codex-cli 0.149.1
@@ -247,7 +247,7 @@ npm 11.17.0 安装 @openai/codex 0.149.1
 ```
 
 恢复过程还原测试前用户状态，而不是保留验证配置。原始官方与 standalone 0.148.0 executable、
-`ROVAI_CODEX_BIN` 值均恢复；测试 npm package 被卸载；可恢复 acceptance workspace 移入
+`LOOM_CODEX_BIN` 值均恢复；测试 npm package 被卸载；可恢复 acceptance workspace 移入
 Recycle Bin。
 
 ## 做得好的地方
@@ -296,7 +296,7 @@ Recycle Bin。
 
 在受支持 Windows Host 出现以下任一情况，即视为本事故复发：
 
-- Rovai 启动后新加入的官方 Codex 安装无法通过 Rescan 发现；
+- LOOM 启动后新加入的官方 Codex 安装无法通过 Rescan 发现；
 - 受支持 npm/pnpm Codex shim 符合封闭 compatibility contract，却无法解析到已验证原生 Windows target；
 - 未知或已变化的 shim 被执行、猜测解析，或被表示为原生 Codex identity；
 - Locator content 或解析 target 改变后，旧 Ready evidence 没有撤销；

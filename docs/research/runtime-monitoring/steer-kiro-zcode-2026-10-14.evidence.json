@@ -2013,7 +2013,7 @@
   ],
   "cleanup": {
     "checkedAt": "2026-10-14T14:31:20.684211+00:00",
-    "scope": "/private/tmp/rovai-steer-extensions-20261014",
+    "scope": "/private/tmp/loom-steer-extensions-20261014",
     "method": "lsof cwd scoped to this private acceptance root",
     "remaining": []
   },
@@ -2128,11 +2128,11 @@
     }
   ],
   "sourceHashes": {
-    "crates/rovai-core/src/acp.rs": "865732b2c132174ce01d974e9791ad584322fb88679f2504466e9dd603c7e58d",
-    "crates/rovai-core/src/steer.rs": "10db2daa8b5670d433980fac6620bbcd1e24125f1d10ac26bbeb12bf060acee6",
-    "crates/rovai-core/src/zcode/events.rs": "c31af2d7bfde34052bac771a040599e0da90ba33a96beaccb575a7c9df3f39e6",
-    "crates/rovai-core/src/zcode/transport.rs": "833b4f2fc47c2a816ba7510fbcde7775e6e256a8d1447fdbcf0e2920f64b9340",
-    "crates/rovai-core/src/zcode/stdio-owner.cjs": "af6cb2d27163fb9943de1e5b88b1bcf95f3e9f5270ef37d7f0219084f8dbdca4",
+    "crates/loom-core/src/acp.rs": "865732b2c132174ce01d974e9791ad584322fb88679f2504466e9dd603c7e58d",
+    "crates/loom-core/src/steer.rs": "10db2daa8b5670d433980fac6620bbcd1e24125f1d10ac26bbeb12bf060acee6",
+    "crates/loom-core/src/zcode/events.rs": "c31af2d7bfde34052bac771a040599e0da90ba33a96beaccb575a7c9df3f39e6",
+    "crates/loom-core/src/zcode/transport.rs": "833b4f2fc47c2a816ba7510fbcde7775e6e256a8d1447fdbcf0e2920f64b9340",
+    "crates/loom-core/src/zcode/stdio-owner.cjs": "af6cb2d27163fb9943de1e5b88b1bcf95f3e9f5270ef37d7f0219084f8dbdca4",
     "scripts/smoke-steer.mjs": "977ca6d4aed74b460ccf4bbac2c2249099cc726876088c8d4e4ba0349416b8cb",
     "scripts/test-zcode-owner.mjs": "e5a4e282f5ba94f0c5af59c4847bf6c2925636d2a59f6d9d4dbe65108efc81b1"
   },

@@ -85,7 +85,7 @@ Single Chat Pending 接续与 non-batch Run 由自己的提交后通知推进，
 ## 可见性与撤回
 
 本地 Principal Composer 消息在所有目标仍未 claim 时可撤回。首个目标 claim 原子关闭撤回资格。
-已发布消息在 claim 前可由显式 `camp.read`、`camp.search` 和 `history.search` 读取；主动查询不领取 Delivery 或关闭撤回资格。已 claim 目标通过 `RUN_INPUT` 接收；未 claim 的目标仍不从冻结输入或 quote-source 投影取得原文。撤回成功取消所有 waiting Delivery 并擦除 Rovai 活跃数据中的原文；Agent 后续 `camp.read` 只返回 `Message withdrawn` 状态项，搜索不再命中。
+已发布消息在 claim 前可由显式 `camp.read`、`camp.search` 和 `history.search` 读取；主动查询不领取 Delivery 或关闭撤回资格。已 claim 目标通过 `RUN_INPUT` 接收；未 claim 的目标仍不从冻结输入或 quote-source 投影取得原文。撤回成功取消所有 waiting Delivery 并擦除 LOOM 活跃数据中的原文；Agent 后续 `camp.read` 只返回 `Message withdrawn` 状态项，搜索不再命中。
 
 人类执行台读取与 Agent-facing 上下文隔离不同：Camp Open 把未 tombstone 消息关联的当前
 `camp_message_delivery` 全部投影到 `messageDeliveries`，不按消息作者过滤。用户消息没有 `sourceAgentRunId` 仍是

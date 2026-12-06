@@ -19,8 +19,8 @@ last_updated: 2026-09-12
 
 ## 进程与管理
 
-`rovai-web` 只接收既有 `CoreService`，不打开数据库、不创建 runner、不驱动业务调度。
-`rovai-host` 兼容 Desktop 原有显式路径参数和父进程 stdio；其 in-process 请求与管道请求进入同一个
+`loom-web` 只接收既有 `CoreService`，不打开数据库、不创建 runner、不驱动业务调度。
+`loom-host` 兼容 Desktop 原有显式路径参数和父进程 stdio；其 in-process 请求与管道请求进入同一个
 应用运行层。Web UUID 回执只交给对应进程内等待者，不写入 Desktop stdout；Core 事件和 startup frame
 继续向 Desktop 投影。父管道 EOF 仍结束 Desktop 子进程；独立 `run` 的 stdin 则只用于可选令牌输入。
 
@@ -74,8 +74,8 @@ endpoint、env、headers 或源文件。只读结果清除 availableActions，�
 
 ## 验证 owner
 
-- `rovai-web::auth::tests`：纯内存凭据生命周期、有效期、撤销、限流与容量；旧 Core 测试不拥有该新状态机。
-- `rovai-web::operations::tests`：公开 MCP 投影排除秘密和未来未知字段，封闭操作准入不接受本机管理或旧草稿写入。
+- `loom-web::auth::tests`：纯内存凭据生命周期、有效期、撤销、限流与容量；旧 Core 测试不拥有该新状态机。
+- `loom-web::operations::tests`：公开 MCP 投影排除秘密和未来未知字段，封闭操作准入不接受本机管理或旧草稿写入。
 - `apps/web/src/client.test.ts`：浏览器固定 origin、显式头、拒绝重定向、连接代次与分帧；HTTP 服务测试不能证明客户端行为。
 - `scripts/lib/host-web.test.mjs`：真实 Host 父管道/HTTP/SSE/同一 Core/stop seam，临时目录且不调用模型；纯内存测试不能证明进程所有权。
 - 原 Core transport 测试继续拥有已准入请求、乱序回执与事件缓冲；未创建平行数据库 fixture，也未禁用测试。

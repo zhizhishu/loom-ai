@@ -73,7 +73,7 @@ response delivery 流程；用户决定属于 Runtime 原生交互，不产生 C
 - Host、Run、execution epoch、Session、Prompt、Delivery 与 request identity fencing 不变；
 - cancel、detach、stale callback、未知 method、缺字段、字段类型错误与 JSON-RPC response correlation 继续由 Core
   fail closed；
-- Rovai 领域命令、Camp 授权、Managed Blob API、附件 API 与 Built-in Tool lease 的业务校验保持不变，也不把
+- LOOM 领域命令、Camp 授权、Managed Blob API、附件 API 与 Built-in Tool lease 的业务校验保持不变，也不把
   私有路径主动投影给 Runtime；ACP Client FS 本身不替这些 API 对 Runtime 独立知道的路径再做授权。若同 UID
   Runtime 已知该路径，文件隔离只能由 Runtime sandbox/permission mode 或操作系统提供；
 - 本版没有 schema、Migration、Renderer 或 Runtime Activity wire 变化。

@@ -1,7 +1,7 @@
 {
   "recordedAtUtc": "2026-10-16T11:27:17.144428+00:00",
   "baseCommit": "3979e32ec4834ce5fc02cd72309bbd7b5cd800c6",
-  "branch": "rovai/minimax-code-acp",
+  "branch": "loom/minimax-code-acp",
   "platform": "macos_arm64",
   "runtime": {
     "package": "@minimax-ai/code",
@@ -167,59 +167,59 @@
   },
   "automatedChecks": [
     {
-      "command": "cargo test -p rovai-core --lib",
+      "command": "cargo test -p loom-core --lib",
       "status": "passed",
       "passed": 427,
       "ignored": 1,
       "scope": "broad regression before final MiniMax output/pairing refinement; targeted owners rerun after refinement"
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests native_",
+      "command": "cargo test -p loom-core --lib --features extended-tests native_",
       "status": "passed",
       "passed": 64,
       "ignored": 1
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests runtime_catalog_migrations_preserve_rows_and_roll_back_with_their_receipts",
+      "command": "cargo test -p loom-core --lib --features extended-tests runtime_catalog_migrations_preserve_rows_and_roll_back_with_their_receipts",
       "status": "passed",
       "passed": 1
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests migration_sources_converge_without_reinterpreting_migration_199",
+      "command": "cargo test -p loom-core --lib --features extended-tests migration_sources_converge_without_reinterpreting_migration_199",
       "status": "passed",
       "passed": 1
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests acp_rpc_error_keeps_only_allowlisted_bounded_fields",
+      "command": "cargo test -p loom-core --lib --features extended-tests acp_rpc_error_keeps_only_allowlisted_bounded_fields",
       "status": "passed",
       "passed": 1
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests acp_bypass_modes_auto_allow_protocol_permission_requests",
+      "command": "cargo test -p loom-core --lib --features extended-tests acp_bypass_modes_auto_allow_protocol_permission_requests",
       "status": "passed",
       "passed": 1
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests active_input_receipts_preserve_the_original_prompt_and_fence_late_sources",
+      "command": "cargo test -p loom-core --lib --features extended-tests active_input_receipts_preserve_the_original_prompt_and_fence_late_sources",
       "status": "passed",
       "passed": 1
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests paired_tools_accept_permission_only_denial_without_crossing_session_or_prompt",
+      "command": "cargo test -p loom-core --lib --features extended-tests paired_tools_accept_permission_only_denial_without_crossing_session_or_prompt",
       "status": "passed",
       "passed": 1
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests acp_command_output_uses_standard_content_and_allowlisted_raw_fallbacks",
+      "command": "cargo test -p loom-core --lib --features extended-tests acp_command_output_uses_standard_content_and_allowlisted_raw_fallbacks",
       "status": "passed",
       "passed": 1
     },
     {
-      "command": "cargo check -p rovai-core --all-targets --features extended-tests",
+      "command": "cargo check -p loom-core --all-targets --features extended-tests",
       "status": "passed"
     },
     {
-      "command": "cargo build -p rovai-core --bins",
+      "command": "cargo build -p loom-core --bins",
       "status": "passed"
     },
     {

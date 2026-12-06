@@ -65,7 +65,7 @@ rechecks cancellation, membership, configuration, execution and budget fences af
 
 For Git projects, the first preparing phase reads the configured directory's current local branch and
 current `HEAD` commit. Persist the branch as nullable `base_branch` (null for detached HEAD) and retain the
-commit as `base_sha`. Create branch `rovai/mission/<number>` and sibling directory
+commit as `base_sha`. Create branch `loom/mission/<number>` and sibling directory
 `<repo>-mission-<number>` from that exact commit with remote guessing disabled, without switching the
 source checkout or copying dirty files. Mission creation accepts no starting ref and performs no Git read.
 A number below 1000 is zero-padded to three digits; larger numbers are not truncated.

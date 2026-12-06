@@ -231,7 +231,7 @@ Renderer 的文档期限由当前根 `documentId` 拥有，重复握手及子 fr
 查找使用有界可见正文快照、现有 Worker 和高亮定位；源码独立读取未注入内容。完整 wire、限制和状态见
 [File Preview v23](../contracts/file-preview-v23.md)。
 
-Markdown 继续使用 `rovai-preview://asset/<tab-token>/<segments>`，在 app.ready 前注册 secure standard scheme，
+Markdown 继续使用 `loom-preview://asset/<tab-token>/<segments>`，在 app.ready 前注册 secure standard scheme，
 实际窗口 Session 安装 sender gate 与 protocol handler。token 绑定窗口、Camp、句柄、generation 和文档目录；
 只接受 GET，逐段解码并检查文档目录 containment、类型、大小和 MIME。Markdown 资源 token 不用于 HTML URL 入口。
 

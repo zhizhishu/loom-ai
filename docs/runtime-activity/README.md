@@ -15,7 +15,7 @@ last_updated: 2026-09-02
 |---|---|
 | 能否从未报告行为推断活动 | [Evidence 与 Canonical Activity 当前架构](../architecture/foundational-invariants.md#evidence-canonical-activity) |
 | 当前 Runtime/协议/字段/coverage 清单 | [Mapping Registry](registry.md) |
-| 实际分类实现 | `crates/rovai-core/src/runtime_activity_mapping.rs` |
+| 实际分类实现 | `crates/loom-core/src/runtime_activity_mapping.rs` |
 | Evidence 归一化与 Projection 写入 | `execution_evidence.rs`、各 Runtime event normalizer |
 | Renderer 展示 | `ui-model.ts`、`CampWorkspace.tsx` |
 | 实测安装和 smoke 兼容性 | `docs/runtime-compatibility.md` |

@@ -19,7 +19,7 @@ discovery for every new AgentRun. Formatter 21 therefore always renders `RUN_FAC
 {
   "schemaVersion": 2,
   "campResources": {
-    "campId": "rvcamp_...",
+    "campId": "loomcamp_...",
     "publishedAttachmentRoot": "/absolute/current-camp/attachments",
     "access": "enumerate_and_read",
     "scope": "current_camp",

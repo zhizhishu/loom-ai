@@ -20,7 +20,7 @@ Windows Desktop explicitly passes:
 --runtime-camp-files-root <data_dir>\runtime-files
 ```
 
-For the default installation this is `%LOCALAPPDATA%\Rovai AI\Core\runtime-files`; explicit isolated Desktop roots use
+For the default installation this is `%LOCALAPPDATA%\LOOM\Core\runtime-files`; explicit isolated Desktop roots use
 their own `Core\runtime-files`. No attachment View is placed under user Home, roaming AppData or a shared cross-instance
 directory. This exact child is the only allowed Runtime-root/data-dir containment exception and is derived data, not
 Authority Attachment storage.
@@ -51,7 +51,7 @@ same-SID isolation.
 ## 3. Desktop Bootstrap composition
 
 [Desktop Runtime Availability v1](desktop-runtime-availability-v1.md#8-windows-pre-ready-bootstrap-assessment) 补充独立
-`LocalAppData Known Folder\\Rovai AI Bootstrap\\<instance-key>` 壳层 profile。它只容纳 Electron 本机状态与稳定实例锁，
+`LocalAppData Known Folder\\LOOM Bootstrap\\<instance-key>` 壳层 profile。它只容纳 Electron 本机状态与稳定实例锁，
 不承载 Core authority 或 Runtime files；使用与正式 root 相同的 creation-time protected DACL / identity admission。
 只有 primary 准备正式布局，失败不向该 profile 传递 Core data path。正式 v2 布局与 Runtime 平台资格不变。
 

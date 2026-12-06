@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.rovai.invalid/contracts/gather-completion-input-v1.schema.json",
-  "title": "Rovai Gather Completion Current Input v1",
+  "$id": "https://schemas.loom.invalid/contracts/gather-completion-input-v1.schema.json",
+  "title": "LOOM Gather Completion Current Input v1",
   "type": "object",
   "additionalProperties": false,
   "required": ["source", "gatherId", "commandId", "requestMessageId", "items"],

@@ -19,7 +19,7 @@ loopback 服务，没有访问日常 Core 数据、原生账号或真实模型�
 
 参考了 BotMux 的 [per-bot-env.ts](https://github.com/deepcoldy/botmux/blob/ea76d77455247fc3c7b10bdbe8f1818d23683072/src/core/per-bot-env.ts)
 子进程注入方式，以及 [bots-json 文档](https://github.com/deepcoldy/botmux/blob/ea76d77455247fc3c7b10bdbe8f1818d23683072/docs-site/docs/zh/bots-json.md)
-的“下个新会话生效”边界。Rovai 沿用自己的 Conversation、私有存储和恢复路径。
+的“下个新会话生效”边界。LOOM 沿用自己的 Conversation、私有存储和恢复路径。
 
 - Host＋队员变量合并保存为随机引用的私有快照。保存不会更新原会话；同一 Camp/队员的后续 Run、重试和冷恢复继续读原快照。
 - 移除环境内容 digest、地址/凭据确认与认证组合检查。地址独立覆盖而凭据继承属于透传语义，不宣称原 P1 已自动修复。
@@ -56,7 +56,7 @@ Grok 的测试负责最终启动边界，持久化与重置仍由已有会话环
 本次定向回归命令（包括现有冷恢复、重置和协议生命周期 owner）：
 
 ```bash
-cargo test -p rovai-core --features extended-tests --lib -- \
+cargo test -p loom-core --features extended-tests --lib -- \
   acp::tests member_environment::tests runtime_custom_api::tests \
   claude::tests claude_control::tests codex::tests pi:: antigravity::tests health::tests \
   application::tests::runtime_delta_batching_is_bounded_and_stops_at_durable_boundaries
@@ -69,14 +69,14 @@ cargo test -p rovai-core --features extended-tests --lib -- \
 
 ## 会话环境版本的既有验收证据
 
-- `cargo test -p rovai-core --features extended-tests --lib member_environment::tests`：3 个扩展 owner 通过。
+- `cargo test -p loom-core --features extended-tests --lib member_environment::tests`：3 个扩展 owner 通过。
   其中实际 ManagedProcess 子进程并行验证不同凭据、字面量、父进程不变；保存后重开 SQLite 再创建新 PID，
   旧会话仍拿到旧值，重置后新 PID 才拿到新值。另覆盖私有存储、快照损坏/缺 key 拒绝、191/192 分别故障回滚。
-- `cargo test -p rovai-core --features extended-tests --lib runtime_fleet::tests`：23 项通过，覆盖同会话复用、
+- `cargo test -p loom-core --features extended-tests --lib runtime_fleet::tests`：23 项通过，覆盖同会话复用、
   跨队员/Camp/重置后隔离、工作目录兼容及 ZCode 后台任务保护。此处 Host 为模拟对象，不替代各 CLI 的实际运行资格。
-- `cargo test -p rovai-core --features slow-tests --lib manual_native_session_restart_keeps_conversation_identity_and_generation`：通过。
+- `cargo test -p loom-core --features slow-tests --lib manual_native_session_restart_keeps_conversation_identity_and_generation`：通过。
   沿用原来 User 权限、活动任务拒绝、版本 CAS、native binding generation 和消息保留断言。
-- `cargo build -p rovai-core --bins` 后执行 `node scripts/smoke-member-environment.mjs`：17 项检查通过。
+- `cargo build -p loom-core --bins` 后执行 `node scripts/smoke-member-environment.mjs`：17 项检查通过。
   使用真实 Core RPC 验证遮蔽、私有保存、CAS/重放、透传、旧入口拒绝、目标 Conversation 查询/重置和旧配置迁移确认。
   会话查询 fixture 在 Core 停止后插入惰性 Conversation；会话环境生命周期由上面的 Rust owner 负责。
 - `node scripts/smoke-member-environment-ui.mjs`：生产编辑器/重置组件的 Electron fixture 通过。
@@ -84,7 +84,7 @@ cargo test -p rovai-core --features extended-tests --lib -- \
   104px 初始高度、无焦点阴影、移动端 16px 字体及无横向溢出通过；截图复查已完成。仅私有 RPC fixture，无 Core/Runtime。
 - `pnpm typecheck`、5 个相关 Vitest 文件（25 项）、Desktop/Web 构建通过。
 - `pnpm test:rust:pr`：默认 workspace 465 项通过、1 项既有人工测试忽略。
-- `cargo test -p rovai-core --features extended-tests --lib acp::tests`：67 项通过、2 项真实 Runtime 人工测试忽略，
+- `cargo test -p loom-core --features extended-tests --lib acp::tests`：67 项通过、2 项真实 Runtime 人工测试忽略，
   包含原有 warm/cold、session、权限和消息归属。Qwen 内部目录默认判定也读取已固定环境，不读取变化后的 Host。
 - `cargo fmt --all --check`、`cargo check --workspace --all-targets` 与三项文档治理门禁通过。
 
@@ -123,7 +123,7 @@ Claude Code **2.1.287** 启动两个并行进程，共享安装和同一份隔�
 
 ### Core、进程和 Warm
 
-`cargo build -p rovai-core --bins` 后运行 `node scripts/smoke-member-environment.mjs`。
+`cargo build -p loom-core --bins` 后运行 `node scripts/smoke-member-environment.mjs`。
 生产 Core RPC 已覆盖私有读取/遮蔽、队员和 Runtime 作用域、命令幂等、Profile/环境原子 CAS、地址确认、
 模型冲突、旧 Runtime 保存和检查拒绝、重启恢复、删除覆盖及 SQLite 密文存储。
 

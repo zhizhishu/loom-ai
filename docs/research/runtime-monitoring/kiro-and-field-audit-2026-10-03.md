@@ -103,7 +103,7 @@ Qwen journal 中还存在根 Run 结束后的一条子 Agent telemetry，Input 1
 
 复核断言通过：26 次调用的独立聚合与对应 Run 数据相符；Qwen 子 Agent 排除；
 15 个 Renderer/数据库/读取投影相符；Kiro 两组分类比例之和相符，但第二组 token 合计不能冒充 used。
-界面验证沿用隔离打包 App `Rovai Metrics Validation.app`，日常 App 和数据未改动。
+界面验证沿用隔离打包 App `LOOM Metrics Validation.app`，日常 App 和数据未改动。
 
 当前可用性仍为 Run 总量 **14/15**、上下文比例 **14/15**、used/window 齐全 **13/15**、
 四项用量非空 **8/15**。`overallComplete=false`；界面与 null 读回一致不代表字段完整。

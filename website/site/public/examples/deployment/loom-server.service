@@ -1,0 +1,19 @@
+# Customize the user, paths, Agent PATH, and connection flags before installing.
+[Unit]
+Description=LOOM Server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=loom
+WorkingDirectory=/home/loom
+Environment=HOME=/home/loom
+Environment=PATH=/home/loom/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/loom/.local/share/loom-server/current/loom-server --data-dir /home/loom/.loom-server --listen 127.0.0.1:8767
+KillMode=control-group
+TimeoutStopSec=90
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

@@ -331,7 +331,7 @@
     "provider": "Sub2API",
     "model": "gpt-6",
     "apiFormat": "openai-responses",
-    "threadId": "rvcamp_01m554d8ctebsrx3y0q39nbapz",
+    "threadId": "loomcamp_01m554d8ctebsrx3y0q39nbapz",
     "threadTitle": "MiniMax · 问卷取消已落地",
     "sameSession": true,
     "hostPidObservation": "not_observed; live probe returned empty PID arrays",
@@ -362,17 +362,17 @@
   },
   "validation": [
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests application::tests::acp_prompt_failure_is_retryable_only_when_input_was_not_accepted -- --exact",
+      "command": "cargo test -p loom-core --lib --features extended-tests application::tests::acp_prompt_failure_is_retryable_only_when_input_was_not_accepted -- --exact",
       "passed": 1,
       "failed": 0
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests acp::tests::final_agent_message_uses_complete_assistant_suffix_after_last_tool_activity -- --exact",
+      "command": "cargo test -p loom-core --lib --features extended-tests acp::tests::final_agent_message_uses_complete_assistant_suffix_after_last_tool_activity -- --exact",
       "passed": 1,
       "failed": 0
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests acp::tests::approval_selects_the_exact_native_option_id -- --exact",
+      "command": "cargo test -p loom-core --lib --features extended-tests acp::tests::approval_selects_the_exact_native_option_id -- --exact",
       "passed": 1,
       "failed": 0
     },
@@ -387,7 +387,7 @@
       "failure": "runtime_probe_stdout_cleanup_timed_out"
     },
     {
-      "command": "cargo test -p rovai-core --lib runtime_probe_process::tests::successful_leader_with_stdio_holding_descendant_finishes_bounded -- --exact",
+      "command": "cargo test -p loom-core --lib runtime_probe_process::tests::successful_leader_with_stdio_holding_descendant_finishes_bounded -- --exact",
       "passed": 1,
       "failed": 0
     },
@@ -431,7 +431,7 @@
     "Live Session continuity does not qualify same PID, cross-Session or concurrent isolation"
   ],
   "productionSourceFileSha256": {
-    "crates/rovai-core/src/acp.rs": "1ed5927251c0e792ec1a27e692f12e7faf0240ad4811dc489a4ce7bdbbec7cea",
-    "crates/rovai-core/src/application.rs": "a3c72c46c77f9b85703b5a7362a755ed104ec9df6e4fd7d322d24bfebdee9b25"
+    "crates/loom-core/src/acp.rs": "1ed5927251c0e792ec1a27e692f12e7faf0240ad4811dc489a4ce7bdbbec7cea",
+    "crates/loom-core/src/application.rs": "a3c72c46c77f9b85703b5a7362a755ed104ec9df6e4fd7d322d24bfebdee9b25"
   }
 }

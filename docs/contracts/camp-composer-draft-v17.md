@@ -23,7 +23,7 @@ directly under the canonical Thread output directory. Its local-only `host.threa
 Desktop ownership and Thread existence, and reuses Core's storage layout. It is absent from the Renderer Core-method
 allowlist. Main neither reconstructs the platform path nor recreates a deleted Thread directory.
 
-On macOS/Linux the layout is `~/.rovai/instances/<instanceKey>/attachments/<threadId>/<UUID>.txt`. Display names start
+On macOS/Linux the layout is `~/.loom/instances/<instanceKey>/attachments/<threadId>/<UUID>.txt`. Display names start
 at `粘贴内容-1.txt` / `Pasted-text-1.txt` and avoid only this Composer's ready and preparing names. Body, atoms, quotes,
 reply and attachment identities stay in the existing local snapshot; the generated text is not duplicated in it.
 Generated preparation shares the existing serial queue, the ten-attachment draft admission and 25 MiB byte-entry limit.

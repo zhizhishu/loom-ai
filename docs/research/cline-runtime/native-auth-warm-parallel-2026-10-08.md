@@ -5,7 +5,7 @@
 > 当前实现和本机限制见 [ACP 退役验收](acp-retirement-2026-10-08.md)。
 
 
-按 User 89 / 91，在 `rovai/mission/052` 的 `60dba4a8` 上继续，未回退既有实现。
+按 User 89 / 91，在 `loom/mission/052` 的 `60dba4a8` 上继续，未回退既有实现。
 认证简化提交为 `4e635b78`；合并主干 `a77b537d` 后的最终运行代码为 `b9a43fb9`。
 合并只拼接 Hub/执行 driver 导入和保留两份版本说明，保留主干的新唤醒、预算与用户信息展示。
 当前合同为 [Runtime Launch v53](https://github.com/murray17/rovai-ai/blob/ada6f6c16630872f21610a66cd842cd684545465/docs/contracts/runtime-launch-and-verification-v53.md#cline-native-hub)，
@@ -48,7 +48,7 @@ Cline 获授权原生写回。日常 App 未停止、覆盖或迁移，外部 Cl
 | BYOK | 新建验收会话 first/warm/cold 三轮成功，无静态 Key 注入；另保留一次原因未证实的首轮失败 |
 | Core 重启与清理 | SIGKILL 验收 Core 后仍活着的自有 daemon，在重启时按内核身份回收；连续两次非法 MCP 准备失败无残留 |
 | 未登录 fixture | 实际 Cline 报告缺凭据；正式 Run 显示 credentials_unavailable，不假定零模型 ready 等于已登录 |
-| 原生拒绝/服务不可达 | 实际 Cline 请求 loopback 401/503 fixture，分别得到 authentication_failed/service_unavailable；每个场景一个 Run，无 Rovai 重放或来源切换 |
+| 原生拒绝/服务不可达 | 实际 Cline 请求 loopback 401/503 fixture，分别得到 authentication_failed/service_unavailable；每个场景一个 Run，无 LOOM 重放或来源切换 |
 | 登录 fixture | 最终打包 App 的选中 CLI、私有输出脱敏、输入、取消、未知账号格式下退出成功、活动登录 App/Core 退出清理通过；这是模拟交互，不是真实首次授权 |
 | 旧认证锁 | 现有 Rust 登录 owner 在旧 starting 记录及已持有 OS 锁下完成两个独立登录；锁不再参与准入 |
 | 打包 App | 最终运行代码 b9a43fb9，Renderer/preload/Core 八轮（7 成功、1 预期取消）再次验证账号 first/warm/cold、双成员 barrier、审批、发送与取消后恢复；相同构建 Core 的 BYOK 三轮成功 |

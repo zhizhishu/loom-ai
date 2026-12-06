@@ -69,11 +69,11 @@ CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder \
 产物：
 
 ```text
-dist/mac-arm64/Rovai AI.app
+dist/mac-arm64/LOOM.app
 ```
 
-外层产品名、App bundle、主可执行文件与 Helper 名统一为 `Rovai AI` / `Rovai AI.app`。Bundle ID
-继续使用 `ai.rovai.desktop`，旧的 `Rovai-ai` userData 由启动兼容层继续采用，不因产品名改动而丢失。
+外层产品名、App bundle、主可执行文件与 Helper 名统一为 `LOOM` / `LOOM.app`。Bundle ID
+继续使用 `ai.loom.desktop`，Desktop 使用新的 `LOOM` userData 目录；不读取、不迁移旧安装的 userData，旧目录也不自动删除。
 
 生成 DMG：
 
@@ -82,8 +82,8 @@ pnpm dist:mac
 ```
 
 该命令同时生成安装用 DMG、自动更新用 ZIP 和 `latest-mac.yml`。DMG/ZIP 使用 URL 安全的
-`Rovai-AI-<version>-<arch>` 文件名；文件名由 `package.json#build.mac.artifactName` 决定，DMG
-内部仍是 `Rovai AI.app`。
+`LOOM-<version>-<arch>` 文件名；文件名由 `package.json#build.mac.artifactName` 决定，DMG
+内部仍是 `LOOM.app`。
 
 ## 主动检查更新发布集合
 
@@ -93,7 +93,7 @@ App 的 `app-update.yml` 读取官方 `zhizhishu/loom-ai` GitHub Releases 通道
 “安装并重启”先让 updater stage 安装器，再进入既有受控关闭。
 
 本地隔离 packaged UI 验收可以在同时满足隔离实例 admission 时设置
-`ROVAI_DISABLE_AUTO_UPDATE_CHECKS=1`，避免访问真实 Release 通道。该变量不对日常实例生效，也不构成
+`LOOM_DISABLE_AUTO_UPDATE_CHECKS=1`，避免访问真实 Release 通道。该变量不对日常实例生效，也不构成
 更新功能或签名连续性的发布证据。完整状态及发布说明语言合同见 [App Update v7](../contracts/app-update-v7.md)。
 
 [`build/release-notes.md`](../../build/release-notes.md) 是 macOS 与 Windows 共用的唯一发布说明源；
@@ -146,15 +146,15 @@ Main 与 Desktop 托管的 Web 页面只在元数据版本匹配运行版本时�
 macOS 正式 Release 必须在同一个版本标签中上传以下完整集合：
 
 ```text
-Rovai-AI-<version>-arm64.dmg
-Rovai-AI-<version>-arm64.zip
-Rovai-AI-<version>-x64.dmg
-Rovai-AI-<version>-x64.zip
+LOOM-<version>-arm64.dmg
+LOOM-<version>-arm64.zip
+LOOM-<version>-x64.dmg
+LOOM-<version>-x64.zip
 latest-mac.yml
 ```
 
 `.github/workflows/macos-signed-build.yml` 分架构构建并验证后，生成一个名为
-`rovai-macos-signed` 的组合 artifact。它的 `latest-mac.yml` 由
+`loom-macos-signed` 的组合 artifact。它的 `latest-mac.yml` 由
 `scripts/merge-macos-update-info.mjs` 合并，必须同时包含 arm64 与 x64 ZIP；发布者只能上传这份
 组合清单，不能任选一个架构构建出的单架构 `latest-mac.yml`。少任一 ZIP 或清单时，另一架构可能
 拿到错误更新包，因此发布必须 fail closed。每个架构的 `scripts/verify-macos-release.mjs` 还必须验证
@@ -165,11 +165,11 @@ latest-mac.yml
 
 已发布的 v0.0.1 没有 ZIP/`latest-mac.yml`，旧 App 也没有自动安装能力，所以
 `v0.0.1 → v0.0.2` 是一次性手动迁移。后来到 v0.4.0 的公共 macOS 包使用仓库原有的临时自签名
-`Rovai Release Signing`；本地 daily 包是 ad-hoc 签名。它们的 designated requirement 均不与
+`LOOM Release Signing`；本地 daily 包是 ad-hoc 签名。它们的 designated requirement 均不与
 Apple Developer ID 身份兼容。切换到 Developer ID 的第一个版本，即使旧 App 在“关于与更新”中查到并下载了
 新版本，Squirrel.Mac 的安装阶段也不能作为成功升级路径。发布说明和公告必须明确要求这两类 macOS
-用户首次手动下载新版 DMG、退出旧 App、替换 `Rovai AI.app` 后再启动。保持 Bundle ID
-`ai.rovai.desktop` 和原有用户数据路径；不要卸载或清理用户数据。只有完成这次迁移并安装 Developer ID
+用户首次手动下载新版 DMG、退出旧 App、替换 `LOOM.app` 后再启动。保持 Bundle ID
+`ai.loom.desktop` 和原有用户数据路径；不要卸载或清理用户数据。只有完成这次迁移并安装 Developer ID
 版本后，后续同一 Apple Team ID 的正式版本才能使用应用内“安装并重启”；发布前仍须以真实旧版→新版
 升级验收确认。
 
@@ -183,11 +183,11 @@ Apple Developer ID 身份兼容。切换到 Developer ID 的第一个版本，�
 检查签名：
 
 ```bash
-codesign --verify --deep --strict "dist/mac-arm64/Rovai AI.app"
+codesign --verify --deep --strict "dist/mac-arm64/LOOM.app"
 codesign --verify --strict \
-  "dist/mac-arm64/Rovai AI.app/Contents/Resources/bin/rovai-core"
+  "dist/mac-arm64/LOOM.app/Contents/Resources/bin/loom-core"
 codesign --verify --strict \
-  "dist/mac-arm64/Rovai AI.app/Contents/Resources/bin/rovai"
+  "dist/mac-arm64/LOOM.app/Contents/Resources/bin/loom"
 ```
 
 仓库签名 workflow 与本地安装入口相互独立：它从受保护的 `release-signing` 环境导入 Developer ID
@@ -225,7 +225,7 @@ Apple 网络错误时，在同一工作区重跑原有签名构建命令，复�
 4. 合入发布代码并提升版本与 `build/release-notes.md` 后，从 `main` 手动运行
    `.github/workflows/macos-signed-build.yml`。它先检查证书指纹和有效身份，分别签名、公证 App，
    再公证 DMG，最后验证两种架构并合并唯一的 `latest-mac.yml`。只有完整的
-   `rovai-macos-signed` artifact 和全部验证通过后，才能把五件发布集合上传到同一 GitHub Release。
+   `loom-macos-signed` artifact 和全部验证通过后，才能把五件发布集合上传到同一 GitHub Release。
 5. 用隔离机器或隔离用户数据验证新 DMG 的首次安装；再用上一版 Developer ID 正式包测试“关于与更新”
    下载和“安装并重启”。切换时的旧临时签名用户按上文执行一次手动迁移，不能把其旧 App 能显示更新视为
    安装已获验证。
@@ -234,12 +234,12 @@ Apple 网络错误时，在同一工作区重跑原有签名构建命令，复�
 
 ```bash
 pnpm package:mac:daily
-pnpm install:mac:daily --backup "/Applications/Rovai AI.backup-before-<timestamp>.app"
+pnpm install:mac:daily --backup "/Applications/LOOM.backup-before-<timestamp>.app"
 ```
 
 `package:mac:daily` 不读取本机 Keychain 证书；构建后立即验证 App、Core、CLI 的架构、ad-hoc 签名、
 CDHash designated requirement 与 Bundle ID，并拒绝证书签名或缺少有效 ad-hoc 签名的候选。
-`install:mac:daily` 只接受 `/Applications/Rovai AI.app` 作为规范目标；它在修改日常路径前验证源 bundle，
+`install:mac:daily` 只接受 `/Applications/LOOM.app` 作为规范目标；它在修改日常路径前验证源 bundle，
 并用 no-follow 路径项检查拒绝任何已有 backup 和符号链接 target，包括 dangling symlink。复制到目标同
 文件系统暂存路径后再次验证，原子替换后第三次验证。交换前失败会报告旧安装未改变；交换后失败时尽力
 恢复旧安装并保留验证失败的新候选供诊断。若宿主在回滚期间继续拒绝改名，错误会明确报告规范路径是旧
@@ -249,16 +249,16 @@ CDHash designated requirement 与 Bundle ID，并拒绝证书签名或缺少有�
 
 ## 隔离运行打包 App
 
-`dist/mac-arm64/Rovai AI.app` 是可被下次打包覆盖的生成产物，不得作为日常安装版运行。日常 App
+`dist/mac-arm64/LOOM.app` 是可被下次打包覆盖的生成产物，不得作为日常安装版运行。日常 App
 必须位于仓库外；完整边界见[本地开发与 App 隔离流程](local-workflow.md)。
 
 从仓库根目录运行刚生成的 App 时，显式创建隔离 `userData`：
 
 ```bash
-ROVAI_APP="$(pwd)/dist/mac-arm64/Rovai AI.app"
+LOOM_APP="$(pwd)/dist/mac-arm64/LOOM.app"
 FIXTURE_ROOT="$(mktemp -d)"
-ROVAI_ALLOW_ISOLATED_INSTANCE=1 \
-"$ROVAI_APP/Contents/MacOS/Rovai AI" \
+LOOM_ALLOW_ISOLATED_INSTANCE=1 \
+"$LOOM_APP/Contents/MacOS/LOOM" \
   --user-data-dir="$FIXTURE_ROOT/user-data"
 ```
 
@@ -277,20 +277,20 @@ Ready。
 确认架构和内置 Core/CLI：
 
 ```bash
-file "dist/mac-arm64/Rovai AI.app/Contents/MacOS/Rovai AI"
-file "dist/mac-arm64/Rovai AI.app/Contents/Resources/bin/rovai-core"
-file "dist/mac-arm64/Rovai AI.app/Contents/Resources/bin/rovai"
+file "dist/mac-arm64/LOOM.app/Contents/MacOS/LOOM"
+file "dist/mac-arm64/LOOM.app/Contents/Resources/bin/loom-core"
+file "dist/mac-arm64/LOOM.app/Contents/Resources/bin/loom"
 ```
 
 需要确认本次 release Core 已进入 App 时，可比较 Mach-O UUID：
 
 ```bash
-dwarfdump --uuid resources/bin/rovai-core
+dwarfdump --uuid resources/bin/loom-core
 dwarfdump --uuid \
-  "dist/mac-arm64/Rovai AI.app/Contents/Resources/bin/rovai-core"
-dwarfdump --uuid resources/bin/rovai
+  "dist/mac-arm64/LOOM.app/Contents/Resources/bin/loom-core"
+dwarfdump --uuid resources/bin/loom
 dwarfdump --uuid \
-  "dist/mac-arm64/Rovai AI.app/Contents/Resources/bin/rovai"
+  "dist/mac-arm64/LOOM.app/Contents/Resources/bin/loom"
 ```
 
 codesign 会修改签名相关字节，因此不要把签名后文件的逐字节 `cmp` 当作唯一一致性

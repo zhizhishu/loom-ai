@@ -75,7 +75,7 @@ bundled CLI 公开回帖。没有用 Shell 代替读取/编辑，也没有以模
 验证通过：
 
 - `cargo test --workspace`：455 passed，2 个真实 Runtime Smoke 按默认配置 ignored。
-- `cargo test -p rovai-core --features extended-tests --lib acp::tests::`：66 passed，1 ignored。
+- `cargo test -p loom-core --features extended-tests --lib acp::tests::`：66 passed，1 ignored。
 - Cline profile/observer owner：2 passed；Command Code owner：4 passed，1 ignored；共享 completion seam：1 passed。
 - `pnpm package:mac:unsigned` 完成，构建产物和保留的验收 App 均通过 `codesign --verify --deep --strict`。
 - 另行执行上述真实原生 CLI 与 App 模型验证，不以 ignored 单元测试充当真实验收。
@@ -90,7 +90,7 @@ User 消息 `77d69209-8b66-4b36-a429-a064a0b038c1` 指出的编辑行不能展�
 
 | 层次 | 实际证据 | 当前结论 |
 | --- | --- | --- |
-| Cline 编辑输入 | 同 ToolCall 的 `rawInput.input` 含 `-export const answer = "before";`、`+export const answer = "after";` | 模型发出了补丁，Rovai 也收到了原生输入；不是无法读取 `+ / −` |
+| Cline 编辑输入 | 同 ToolCall 的 `rawInput.input` 含 `-export const answer = "before";`、`+export const answer = "after";` | 模型发出了补丁，LOOM 也收到了原生输入；不是无法读取 `+ / −` |
 | Cline 编辑终态 | `rawOutput = {query: "apply_patch", result: "Successfully applied patch…路径", success: true}` | 没有 ACP Diff content、oldText/newText、structuredPatch 或增删统计；本次仍只有路径操作 |
 | Command Code 编辑 | input 有 file_path/old_string/new_string；同 ID 的 tool_completed 只给出替换成功和新内容 snippet | 具备研究 exact mutation 的原料；当前 staged normalizer 尚未建立独立 Diff 来源准入，Product App 也不存在 |
 | 模型读取实际差异 | 独立保存已知修改前 fixture，通过原生命令对比真实修改后文件 | 属于普通命令输出验证；不会倒灌为原编辑 Activity 的 Diff Evidence |

@@ -1,6 +1,6 @@
-# Contributing to Rovai AI
+# Contributing to LOOM
 
-Thanks for taking the time to contribute to Rovai AI.
+Thanks for taking the time to contribute to LOOM.
 
 Issues and Pull Requests can be written in English or Chinese. Small fixes can go straight to a
 Pull Request. For a large architecture, Runtime, protocol, persistence, or product change, please
@@ -9,9 +9,9 @@ open an Issue first so we can agree on the boundary before implementation.
 ## Architecture at a glance
 
 ```text
-Rovai Desktop
+LOOM Desktop
     ↓
-Rovai Core
+LOOM Core
     ↓
 Runtime Adapter Layer
     ↓
@@ -22,9 +22,9 @@ User workspace and Runtime-native capabilities
 
 | Layer | Responsibility |
 |---|---|
-| **Rovai Desktop** | The Electron interface for Threads, members, Tasks, execution, approvals, and memory. |
-| **Rovai Core** | The authoritative domain and persistence layer. It owns Thread, Member, Task, Run, approval, evidence, recovery, and memory state. |
-| **Runtime Adapter Layer** | Connects Rovai to each Runtime's native protocol, CLI, or ACP interface, and maps context, Sessions, permissions, MCP, Skills, and execution evidence. |
+| **LOOM Desktop** | The Electron interface for Threads, members, Tasks, execution, approvals, and memory. |
+| **LOOM Core** | The authoritative domain and persistence layer. It owns Thread, Member, Task, Run, approval, evidence, recovery, and memory state. |
+| **Runtime Adapter Layer** | Connects LOOM to each Runtime's native protocol, CLI, or ACP interface, and maps context, Sessions, permissions, MCP, Skills, and execution evidence. |
 | **Agent Runtime** | Provides model reasoning, native tools, permissions, Sessions, and Runtime-specific capabilities. |
 | **User environment** | The user's workspace, Git repository, Runtime configuration, credentials, model provider, and native tools remain user-controlled. |
 
@@ -153,5 +153,5 @@ Please keep Pull Requests focused and include:
 Do not commit credentials, private transcripts, personal absolute paths, machine-specific
 configuration, or generated build directories.
 
-Rovai AI is distributed under the [MIT License](LICENSE). By contributing, you confirm that you
+LOOM is distributed under the [MIT License](LICENSE). By contributing, you confirm that you
 have the right to submit the work under that license.

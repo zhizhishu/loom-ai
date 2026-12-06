@@ -18,7 +18,7 @@ pnpm package:mac
 后续示例都从仓库根目录执行：
 
 ```bash
-ROVAI_APP="$(pwd)/dist/mac-arm64/Rovai AI.app"
+LOOM_APP="$(pwd)/dist/mac-arm64/LOOM.app"
 ```
 
 ## 隔离 `userData`
@@ -28,22 +28,22 @@ ROVAI_APP="$(pwd)/dist/mac-arm64/Rovai AI.app"
 
 ```bash
 FIXTURE_ROOT="$(mktemp -d)"
-ROVAI_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
-node scripts/capture-desktop.mjs "$ROVAI_APP" "$FIXTURE_ROOT/capture"
+LOOM_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
+node scripts/capture-desktop.mjs "$LOOM_APP" "$FIXTURE_ROOT/capture"
 ```
 
-不要省略 `ROVAI_CAPTURE_USER_DATA_DIR`，也不要把它指向日常目录或其符号链接别名。
+不要省略 `LOOM_CAPTURE_USER_DATA_DIR`，也不要把它指向日常目录或其符号链接别名。
 
 打包 App 默认仍只允许一个实例。仓库验收脚本在收到独立
-`ROVAI_CAPTURE_USER_DATA_DIR` 后，会为子进程设置
-`ROVAI_ALLOW_ISOLATED_INSTANCE=1`。Main 只有在这两个条件同时成立时才放行验收实例；
+`LOOM_CAPTURE_USER_DATA_DIR` 后，会为子进程设置
+`LOOM_ALLOW_ISOLATED_INSTANCE=1`。Main 只有在这两个条件同时成立时才放行验收实例；
 单独设置环境变量不能绕过日常实例锁。
 
 手动启动隔离实例时使用同一双重条件：
 
 ```bash
-ROVAI_ALLOW_ISOLATED_INSTANCE=1 \
-"$ROVAI_APP/Contents/MacOS/Rovai AI" \
+LOOM_ALLOW_ISOLATED_INSTANCE=1 \
+"$LOOM_APP/Contents/MacOS/LOOM" \
   --user-data-dir="$FIXTURE_ROOT/user-data"
 ```
 
@@ -51,10 +51,10 @@ ROVAI_ALLOW_ISOLATED_INSTANCE=1 \
 环境变量读取为准。通用尺寸示例：
 
 ```bash
-ROVAI_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
-ROVAI_CAPTURE_WIDTH=1040 \
-ROVAI_CAPTURE_HEIGHT=700 \
-node scripts/capture-desktop.mjs "$ROVAI_APP" "$FIXTURE_ROOT/compact"
+LOOM_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
+LOOM_CAPTURE_WIDTH=1040 \
+LOOM_CAPTURE_HEIGHT=700 \
+node scripts/capture-desktop.mjs "$LOOM_APP" "$FIXTURE_ROOT/compact"
 ```
 
 通用页面验收会在隔离目录缺少状态时写入 `completed(existing_installation)` 的私有
@@ -87,7 +87,7 @@ viewVersion，不产生 Core 命令或 pump；真实 execution console 和项目
 当前 `package.json` 尚无可运行的 Windows package/accept 命令，下面是实现验收合同，不是可复制命令。脚本和
 NSIS 落地后，命令名必须以 `package.json#scripts` 为真源，并在同一改动更新本文。
 
-Windows lane 使用与生产 `%LOCALAPPDATA%\Rovai AI` 同构但完全隔离的绝对 data root，分别隔离 Core、Electron
+Windows lane 使用与生产 `%LOCALAPPDATA%\LOOM` 同构但完全隔离的绝对 data root，分别隔离 Core、Electron
 User Data、Session Data、Logs、CrashDumps 和 Skill Library；它必须拒绝日常目录、junction/symlink 别名、UNC、
 network/removable/non-NTFS 目标。验收覆盖 unpacked App 与 installed App，且不能共享 fixture。
 
@@ -166,8 +166,8 @@ pnpm accept:onboarding-ui
 所选成员且同一成员是 Default Lead；第四页默认显示三条 `A/B/C` starter，不得被地图偏好遮住或横向
 滚动。点击 starter 后持久 Draft、Composer 焦点与末尾光标正确，CampMessage/AgentRun 数量保持不变；
 再次重启仍保留 completed、同一 Camp 和未发送草稿。Deferred 分支必须使用确定性零 Runtime 隔离环境，
-证明第三页显示三项结果边界、可展开安装说明、“重新扫描 / 进入 Rovai”，Day/Night 无溢出；重新扫描
-返回真实进度，“进入 Rovai”落盘 `completed(runtime_deferred)` 且三个产品身份为空，不新增 onboarding
+证明第三页显示三项结果边界、可展开安装说明、“重新扫描 / 进入 LOOM”，Day/Night 无溢出；重新扫描
+返回真实进度，“进入 LOOM”落盘 `completed(runtime_deferred)` 且三个产品身份为空，不新增 onboarding
 成员配置、Camp、Run 或 restore target，重启直接进入普通 App。两分支截图与 JSON report 输出到脚本报告的
 隔离目录。
 
@@ -208,9 +208,9 @@ Core 首次启动仍进行本地初始化时触发慢退出，以免截图流程
 - 两次 packaged App 退出后，脚本观察到的 Core、Runtime 与 Electron helper 子进程全部被 reap。
 
 成功时脚本输出 JSON report 与 Day/Night、200% zoom、terminal unknown-effect 四张截图；失败时保留
-fixture 和截图路径用于排查。可用 `ROVAI_PLANNED_SHUTDOWN_ACCEPT_FIXTURE_ROOT`、
-`ROVAI_PLANNED_SHUTDOWN_ACCEPT_OUTPUT_DIR` 指定绝对隔离位置，用
-`ROVAI_KEEP_PLANNED_SHUTDOWN_FIXTURE=1` 保留成功 fixture；不得指向日常 App 数据目录。
+fixture 和截图路径用于排查。可用 `LOOM_PLANNED_SHUTDOWN_ACCEPT_FIXTURE_ROOT`、
+`LOOM_PLANNED_SHUTDOWN_ACCEPT_OUTPUT_DIR` 指定绝对隔离位置，用
+`LOOM_KEEP_PLANNED_SHUTDOWN_FIXTURE=1` 保留成功 fixture；不得指向日常 App 数据目录。
 
 ### 队员页内容名册门禁
 
@@ -240,16 +240,16 @@ pnpm package:mac
 pnpm accept:runtime-activity-ui
 ```
 
-只核对共享工具详情时，可补充运行 `ROVAI_RUNTIME_ACTIVITY_ACCEPT_TOOL_DETAILS_ONLY=1 pnpm accept:runtime-activity-ui`。
+只核对共享工具详情时，可补充运行 `LOOM_RUNTIME_ACTIVITY_ACCEPT_TOOL_DETAILS_ONLY=1 pnpm accept:runtime-activity-ui`。
 它在同一隔离夹具验证 Web 的 Canonical 步骤数、查询原文、类型图标与展开结果，以及无输出 Shell 命令的结果展开；
 报告和截图与全量结果分开保存。此定向检查不能替代完整交互矩阵或把全量失败改报为通过。
 
 Built-in 去重后的命令与输出另由 `pnpm test:command-view` 挂载生产 Tool 组件验证：隔离 Electron profile，
 不启动 Core 或模型；覆盖唯一 Core 行、Shell Evidence 惰性读取、失败重试、长正文、多行命令、完整 JSON、
-键盘滚动／Escape、Day/Night 与 200% zoom。`ROVAI_KEEP_COMMAND_VIEW_FIXTURE=1` 保留合成截图和 fixture。
+键盘滚动／Escape、Day/Night 与 200% zoom。`LOOM_KEEP_COMMAND_VIEW_FIXTURE=1` 保留合成截图和 fixture。
 
 需要把生产 App 留给人工检查时，可运行
-`node scripts/accept-runtime-activity-ui.mjs "dist/mac-arm64/Rovai AI.app" --preview`。
+`node scripts/accept-runtime-activity-ui.mjs "dist/mac-arm64/LOOM.app" --preview`。
 它创建同样的隔离 fixture、打开明确标注“模拟数据”的执行 Camp 并等待用户关闭 App；不调用真实模型，
 不执行自动交互矩阵，也不把人工预览报告记为自动验收通过。缺省每次使用新的临时 `userData` 和隔离 Skill Library。
 
@@ -448,9 +448,9 @@ Composer 与历史消息的人物信息卡截图是此交互的必留视觉证�
 | --- | --- | --- |
 | `scripts/accept-new-conversation-ui.mjs` | 新对话 Dialog 与创建流程 | 使用脚本创建的独立 App 数据；精确参数见源码 |
 | `scripts/capture-mcp.mjs` | MCP 设置完整操作链 | 脚本创建临时 Home、来源配置和 `userData` |
-| `scripts/accept-rebuilt-skills-ui.mjs` | 当前 Skills／工具箱隔离验收与截图 | 必须设置 `ROVAI_CAPTURE_USER_DATA_DIR`；支持 Day／Night 与 200% 缩放 |
+| `scripts/accept-rebuilt-skills-ui.mjs` | 当前 Skills／工具箱隔离验收与截图 | 必须设置 `LOOM_CAPTURE_USER_DATA_DIR`；支持 Day／Night 与 200% 缩放 |
 | `scripts/capture-skills.mjs` | 旧 Skill Library 页面历史截图入口 | 只适用于旧版本 App，不作为当前 Skills 验收证据 |
-| `scripts/capture-camp-inspectors.mjs` | 已有 Camp 的 Inspector 截图 | 必须设置 `ROVAI_CAPTURE_USER_DATA_DIR` |
+| `scripts/capture-camp-inspectors.mjs` | 已有 Camp 的 Inspector 截图 | 必须设置 `LOOM_CAPTURE_USER_DATA_DIR` |
 | `scripts/capture-desktop.mjs` | 通用页面、Runtime 和 Camp 流程 | 必须设置隔离 `userData`；省略或指向日常目录即拒绝启动 |
 
 当前页面合同见[Skills／工具箱／会话选择](../ui/components/skills-settings.md)。专项脚本给验收 App
@@ -460,34 +460,34 @@ Composer 与历史消息的人物信息卡截图是此交互的必留视觉证�
 
 ```bash
 FIXTURE_ROOT="$(mktemp -d)"
-ROVAI_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
-  node scripts/accept-rebuilt-skills-ui.mjs "$ROVAI_APP" "$FIXTURE_ROOT/report"
+LOOM_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
+  node scripts/accept-rebuilt-skills-ui.mjs "$LOOM_APP" "$FIXTURE_ROOT/report"
 
 FIXTURE_ROOT="$(mktemp -d)"
-ROVAI_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
-ROVAI_CAPTURE_THEME=night ROVAI_CAPTURE_ZOOM_FACTOR=2 \
-  node scripts/accept-rebuilt-skills-ui.mjs "$ROVAI_APP" "$FIXTURE_ROOT/report"
+LOOM_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
+LOOM_CAPTURE_THEME=night LOOM_CAPTURE_ZOOM_FACTOR=2 \
+  node scripts/accept-rebuilt-skills-ui.mjs "$LOOM_APP" "$FIXTURE_ROOT/report"
 ```
 
 ## 从明确来源创建只读隔离副本
 
-需要复现已有 Camp 时，先彻底退出 Rovai AI。v0.51 起诊断中心和 v5 导出故意不显示绝对
+需要复现已有 Camp 时，先彻底退出 LOOM。v0.51 起诊断中心和 v5 导出故意不显示绝对
 SQLite 路径；只使用用户明确提供、Electron 开发日志记录或隔离启动参数已证明的来源路径。然后使用 SQLite
 Backup API 创建副本：
 
 ```bash
-SOURCE_DB="<已明确确认的 rovai.sqlite 路径>"
+SOURCE_DB="<已明确确认的 loom.sqlite 路径>"
 FIXTURE_ROOT="$(mktemp -d)"
 mkdir -p "$FIXTURE_ROOT/user-data"
-sqlite3 "$SOURCE_DB" ".backup '$FIXTURE_ROOT/user-data/rovai.sqlite'"
+sqlite3 "$SOURCE_DB" ".backup '$FIXTURE_ROOT/user-data/loom.sqlite'"
 ```
 
 之后只把副本传给验收脚本：
 
 ```bash
-ROVAI_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
+LOOM_CAPTURE_USER_DATA_DIR="$FIXTURE_ROOT/user-data" \
 node scripts/capture-camp-inspectors.mjs \
-  "$ROVAI_APP" \
+  "$LOOM_APP" \
   "$FIXTURE_ROOT/camp"
 ```
 

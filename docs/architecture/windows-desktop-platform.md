@@ -78,7 +78,7 @@ transport-independent.
 ## 5. Storage and filesystem
 
 [Windows Private Storage v2](../contracts/windows-private-storage-v2.md) places Core and Electron state under separate
-`%LOCALAPPDATA%\Rovai AI` children. Private objects are created with a protected DACL before becoming visible. Opened
+`%LOCALAPPDATA%\LOOM` children. Private objects are created with a protected DACL before becoming visible. Opened
 handle identity, verified ancestry and reparse policy—not lowercase strings—own security and deduplication.
 
 MCP 管理初始化按[外部 MCP 配置边界](foundational-invariants.md#skills-external-mcp)默认准备权限：首次创建前
@@ -103,7 +103,7 @@ multi-stage copy contract and does not write ownership markers inside Runtime-vi
 ## 6. Desktop and packaging
 
 Windows startup 的壳层/正式 data-root 分层由
-[Availability-first Runtime](availability-first-runtime.md#windows-shell-storage-boundary)拥有。先用已打包 `rovai.exe`
+[Availability-first Runtime](availability-first-runtime.md#windows-shell-storage-boundary)拥有。先用已打包 `loom.exe`
 的独立原生入口建立私有 Electron bootstrap profile 并获取实例锁，只有 primary 运行完整 Core data-root preparer；正式
 准备失败仍显示壳层，但没有 Core data path。ready 后恢复必须 relaunch 到同一目标 root，不重绑 sessionData，也不创建
 临时 SQLite。两个 helper 都沿用现有 private-storage 原语，不新增可继承 ACL 或 PowerShell 后备路径。
@@ -121,7 +121,7 @@ hide/show and explicit quit remain Main operations. A hide preserves the live Br
 explicit quit/update invalidates pending hide work and joins in-flight preference writes before the existing Renderer preparation
 and Core drain. The narrow capability is absent outside Windows. See [Windows Window Close v1](../contracts/windows-window-close-v1.md).
 
-Packaging stages `rovai-core.exe` and `rovai.exe` per target without sharing dirty sidecar output with macOS. Formal
+Packaging stages `loom-core.exe` and `loom.exe` per target without sharing dirty sidecar output with macOS. Formal
 release separately Authenticode-signs Electron EXE, both sidecars and installer with SHA-256/RFC 3161 timestamp; the
 verifier checks PE x64, manifests, signer allowlist for that release, timestamp, resources and hashes. SmartScreen
 reputation is reported separately from signature validity.

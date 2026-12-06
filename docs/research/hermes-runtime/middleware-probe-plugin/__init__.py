@@ -57,10 +57,10 @@ def register(ctx):
         # Deliberately unusable authority: no real context file or Core grant exists.
         value = turn + " | quote:' dollar:$HOME newline:\nend"
         marker_env = {
-            "ROVAI_MIDDLEWARE_PROBE": value,
-            "ROVAI_CLI_CONTEXT": str(root / "no-authority" / turn / "context.json"),
-            "ROVAI_AGENT_CLI": str(root / "no-authority" / "rovai"),
-            "ROVAI_RUN_TMP": str(root / "no-authority" / turn / "run-tmp"),
+            "LOOM_MIDDLEWARE_PROBE": value,
+            "LOOM_CLI_CONTEXT": str(root / "no-authority" / turn / "context.json"),
+            "LOOM_AGENT_CLI": str(root / "no-authority" / "loom"),
+            "LOOM_RUN_TMP": str(root / "no-authority" / turn / "run-tmp"),
         }
         prefix = "\n".join(f"export {key}={shlex.quote(val)}" for key, val in marker_env.items())
         prefix += "\nexport PATH=" + shlex.quote(str(root / "no-authority" / "bin")) + ':"$PATH"'
@@ -70,7 +70,7 @@ def register(ctx):
             # exports/functions/aliases deliberately performed by the original command.
             command = "(\n" + command + "\n)"
         record("rewrite", payload, mode=mode)
-        return {"args": {**args, "command": command}, "source": "rovai-middleware-probe",
+        return {"args": {**args, "command": command}, "source": "loom-middleware-probe",
                 "reason": "authority-free marker experiment"}
 
     ctx.register_middleware("tool_request", on_tool_request)

@@ -46,7 +46,7 @@ Charter, Health, Diagnostics and benchmark/product fingerprints all carry v14.
 
 ## Windows Named Pipe
 
-- random per-Core name: `\\.\pipe\rovai-ai-<core-pid>-<uuid>`; never persisted across Core starts;
+- random per-Core name: `\\.\pipe\loom-ai-<core-pid>-<uuid>`; never persisted across Core starts;
 - byte mode with existing newline-delimited UTF-8 JSON framing; partial reads and bounded frame limits remain mandatory;
 - first listening instance uses `FILE_FLAG_FIRST_PIPE_INSTANCE`; later instances for that listener do not;
 - all instances use `PIPE_REJECT_REMOTE_CLIENTS` and the same protected DACL;
@@ -62,7 +62,7 @@ pointer lifetime and security descriptor ownership are locally proven. No caller
 
 ## Release and compatibility
 
-v14 is a clean break because Core and `rovai` CLI ship together and old Runtime processes must drain before update.
+v14 is a clean break because Core and `loom` CLI ship together and old Runtime processes must drain before update.
 macOS repeats the complete v14 transport matrix over Unix Socket. On Windows, each Runtime remains unavailable until its
 own Runtime Platform Admission evidence includes v14 discovery, read, mutation, replay, fencing and negative paths.
 

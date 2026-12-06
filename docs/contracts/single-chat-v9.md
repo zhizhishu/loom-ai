@@ -15,7 +15,7 @@ last_updated: 2026-10-18
 
 专用 Charter 和四句 `SINGLE_CHAT_GUIDANCE` 保持原字节；无 Memory 的 Bootstrap、
 `CURRENT_INPUT`、自动公屏增量、引用、附件及 Skill 选择保持。实际 `single_chat_v1` policy version 2
-继续只允许五项只读 Rovai 操作，终态仍由冻结目标与 epoch 校验后写入私有 Conversation。
+继续只允许五项只读 LOOM 操作，终态仍由冻结目标与 epoch 校验后写入私有 Conversation。
 文件/Git/外部系统修改仍服从专用 Charter 的明确请求要求。
 
 历史模型字段保留在旧冻结输入中，不迁移正文，不改变会话恢复、取消、结束或迟到输出隔离。

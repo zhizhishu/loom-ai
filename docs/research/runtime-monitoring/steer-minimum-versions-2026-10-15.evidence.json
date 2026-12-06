@@ -403,7 +403,7 @@
       "baseRef": "251117f0124f1992f63fd1c334443283a57a9998"
     },
     "rust": {
-      "command": "cargo test -p rovai-core --lib platform_evidence_revisions_bind_their_frozen_source_bytes",
+      "command": "cargo test -p loom-core --lib platform_evidence_revisions_bind_their_frozen_source_bytes",
       "passed": 1,
       "failed": 0,
       "ignored": 0,

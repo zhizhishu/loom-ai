@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 
 const cli = resolve(process.argv[2])
-const root = await mkdtemp(join(tmpdir(), 'rovai-minimax-source-policy-'))
+const root = await mkdtemp(join(tmpdir(), 'loom-minimax-source-policy-'))
 const native = join(root, 'native'), project = join(root, 'project')
 await mkdir(native, { mode: 0o700 }); await mkdir(project, { mode: 0o700 })
 const requests = [], cases = [], children = new Set()
@@ -81,7 +81,7 @@ function start(disabled) {
   return { request, stop, pid: child.pid }
 }
 async function initialize(host) {
-  const result = await host.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'rovai-policy-probe', version: '1' } })
+  const result = await host.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'loom-policy-probe', version: '1' } })
   assert.equal(result.agentInfo.name, 'minimax-code')
   return result.agentInfo.version
 }

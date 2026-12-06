@@ -63,7 +63,7 @@ an active Feishu conversation binding appends this bullet after the final Built-
 Adapter-specific guidance:
 
 ```md
-- This Camp is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `rovai send` message.
+- This Camp is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `loom send` message.
 ```
 
 The v17 Principal Authority-boundary sentence also remains exact and teaches only `--to-principal`. Session Charter

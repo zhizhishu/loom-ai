@@ -8,8 +8,8 @@ last_updated: 2026-10-02
 
 ## 范围与结论
 
-基线 `0ffafac710d41dde509e3ca1f4801e320251036a`，工作分支 `rovai/runtime-execution-metrics`。
-用户要求移除指标专用 CLI 版本限制，保留 Rovai 自身的最低版本／平台资格。本次没有恢复输出测速、
+基线 `0ffafac710d41dde509e3ca1f4801e320251036a`，工作分支 `loom/runtime-execution-metrics`。
+用户要求移除指标专用 CLI 版本限制，保留 LOOM 自身的最低版本／平台资格。本次没有恢复输出测速、
 增加数据库迁移或改变 Renderer 布局，也没有改变模型上下文、凭据或日常 App 数据。
 
 所有 reader、ACP 数值解析与字段资格现在按实际格式、来源身份和计量语义判断；版本字符串为空、旧版、
@@ -106,8 +106,8 @@ Kiro 有两组证据：同 Session 两 Run 冷恢复的比例分别为 `0.014391
 运行：
 
 ```bash
-ROVAI_METRICS_CORE=<隔离候选 rovai-core> \
-  ROVAI_METRICS_COLD_RESTART=1 \
+LOOM_METRICS_CORE=<隔离候选 loom-core> \
+  LOOM_METRICS_COLD_RESTART=1 \
   node scripts/probe-runtime-execution-metrics.mjs opencode-cli
 ```
 

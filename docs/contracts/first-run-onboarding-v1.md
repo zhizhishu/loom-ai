@@ -11,7 +11,7 @@ last_updated: 2026-08-17
 
 ## 1. Admission and ownership
 
-Electron Main decides first-run admission before Core startup can create `rovai.sqlite`. If no persisted onboarding
+Electron Main decides first-run admission before Core startup can create `loom.sqlite`. If no persisted onboarding
 state and no current or legacy product database exists, Main atomically writes an `in_progress` welcome snapshot. If
 product data already exists, Main writes `completed(origin = "existing_installation")`; upgrades never enter the
 training flow. A persisted `in_progress` or `completed` snapshot always wins over database detection.

@@ -12,7 +12,7 @@ A Channel is an asynchronous bridge, not a synchronous request/response wrapper 
 Inbound receipt completes when one external-principal `CampMessage` and its target Delivery are committed.
 It does not wait for execution or an outbound reply. Later inbound messages enter the same Agent FIFO.
 
-A Camp has at most one Channel binding. Every Agent message published through ordinary `rovai send` in a
+A Camp has at most one Channel binding. Every Agent message published through ordinary `loom send` in a
 bound Camp atomically creates one idempotent ChannelDelivery for that message. The outbound payload is the
 published message and its explicit attachments, not Run inputs, logs or anchor ancestors. No `--to-channel`
 flag exists.
@@ -65,7 +65,7 @@ DingTalk published Bots with loaded App clients); Core filters by provider and t
 download window to 20 requests. An empty or omitted list returns no attachment tasks. Unavailable Bots retain
 their queued requests without blocking another Bot's downloads; per-conversation admission remains FIFO.
 No queue acknowledgement card is enqueued while resources are incomplete: Feishu, Lark and DingTalk wait
-silently during download. Requests already ready when first deferred still use the existing "Rovai 已接收，正在排队"
+silently during download. Requests already ready when first deferred still use the existing "LOOM 已接收，正在排队"
 acknowledgement. Already-sent download acknowledgements from older versions remain eligible for recall.
 For Feishu and Lark, Main downloads using each provider's SDK domain and
 the official [message-resource API](https://open.feishu.cn/document/server-docs/im-v1/message-resource/get),

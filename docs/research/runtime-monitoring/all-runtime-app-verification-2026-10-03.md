@@ -23,9 +23,9 @@ last_updated: 2026-10-03
 构建基线为 `8dee908be685df91fe6f9d6dab33024e7d86029d`，随后修复下文发现的 Grok 采集遗漏并重新打包。
 Grok、DSH 在修复后的包中复跑；另外 13 类保留原始调用与持久数据，并在新包中重新逐一检查 UI。
 
-验收 Thread：`rvcamp_01m3ynbhzxe0s9rstfra7x1efm`，名称“15 类 Runtime · 原生指标实测（无测速）”。
-本机保留目录为 `~/Library/Application Support/RovaiMetricsAcceptance/all-runtimes-3bff06da/`：
-`Rovai Metrics Validation.app`、`user-data`、`workspace`、`evidence` 相互明确隔离。
+验收 Thread：`loomcamp_01m3ynbhzxe0s9rstfra7x1efm`，名称“15 类 Runtime · 原生指标实测（无测速）”。
+本机保留目录为 `~/Library/Application Support/LoomMetricsAcceptance/all-runtimes-3bff06da/`：
+`LOOM Metrics Validation.app`、`user-data`、`workspace`、`evidence` 相互明确隔离。
 这不是日常 App 的安装位置。
 
 ## 字段级结果

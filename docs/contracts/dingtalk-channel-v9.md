@@ -26,7 +26,7 @@ Robot Stream 路由字段判定：不再比较 provider 的两个 opaque 用户 
 可能对二者使用不同编码。因此它们继续做有界 shape 归一化，但不得要求
 `chatbotUserId === atUsers[].dingtalkId`，也不得从 `atUsers[].staffId/dingtalkId` 推导 Agent target。
 
-同一 external message 若被多个已发布 Rovai App 的独立 Stream 实际接收，仍按 3 秒窗口得到多 App 事实并整条
+同一 external message 若被多个已发布 LOOM App 的独立 Stream 实际接收，仍按 3 秒窗口得到多 App 事实并整条
 fail closed。普通私聊不依赖 `isInAtList`、`chatbotUserId` 或 `atUsers`，继续按 receiving App 直接创建或复用
 Quick Chat；精确 `/new` 语义不变。
 
@@ -43,7 +43,7 @@ Robot Stream callback 的 `openConvThreadId / openThreadId` 是不透明路由�
 
 ## 3. 通用 AI 卡片 callback
 
-Rovai 固定使用钉钉内置通用 AI 卡片，用户不需要选择、创建或发布卡片模板。项目选择沿用最多六个项目按钮以及
+LOOM 固定使用钉钉内置通用 AI 卡片，用户不需要选择、创建或发布卡片模板。项目选择沿用最多六个项目按钮以及
 “开始快速对话 / 刷新项目”；平台没有提供可直接替代飞书项目下拉框、同时保持零模板配置的通用交互时，不引入
 用户自定义模板前置条件。
 

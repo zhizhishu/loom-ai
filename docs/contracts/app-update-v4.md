@@ -16,7 +16,7 @@ platform release verification. It follows [Planned Shutdown v8](planned-shutdown
 After `quitAndInstall` synchronously accepts installer handoff, native quit enters the ordinary
 `AppQuitCoordinator`. In-flight Renderer input operations still settle before teardown. Already saved Active-Camp
 Composer snapshots remain Desktop-local and can be restored after restart; the coordinator neither writes a Core
-Draft nor discards those snapshots. If local preparation fails, Rovai does not start service drain or claim that
+Draft nor discards those snapshots. If local preparation fails, LOOM does not start service drain or claim that
 installer handoff rolled back; a later native quit may retry.
 
 Installer staging still precedes this coordination. Core must not shut down merely to discover that the platform

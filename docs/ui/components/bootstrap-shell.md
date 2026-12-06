@@ -12,7 +12,7 @@ Bootstrap Shell 是 Supervisor 明确进入 `blocked` / `crashed` 后可见的�
 
 BrowserWindow 创建后，Renderer 首帧就显示覆盖完整视口的不透明品牌画布，遮住同时挂载的普通 App rail/顶行；本机
 Main Window Session 给出恢复目标后在画布下挂载对应页面框架。Core 的正常检查、迁移和自动重启持续保留画布。
-画布只有居中的完整 Rovai horizon 标记及辅助技术可读的“正在打开会话”，不属于 Bootstrap Shell，也不显示恢复动作。
+画布只有居中的完整 LOOM horizon 标记及辅助技术可读的“正在打开会话”，不属于 Bootstrap Shell，也不显示恢复动作。
 框架只含非权威 chrome，未取得能力前不挂载查询 hooks、显示业务空态或启用业务操作。ready 后仍未完成的 Onboarding
 admission 与目标投影读取持续显示同一品牌画布，不能在交接时露出未就绪框架或切换另一套加载面。
 

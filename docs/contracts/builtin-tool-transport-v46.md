@@ -18,9 +18,9 @@ Transport/CLI 为 **46**，capability 为 **builtin_cli.transport.v46**，Agent 
 
 | Canonical operation | CLI |
 | --- | --- |
-| loom.skill_suggest | rovai loom skill-suggest |
+| loom.skill_suggest | loom loom skill-suggest |
 
-该操作在唯一 catalog、CLI identity、managed `rovai_loom` 操作表、Agent output projection 和 Built-in execution evidence projection 中共同注册。当前 canonical 操作共 45 个。
+该操作在唯一 catalog、CLI identity、managed `loom_loom` 操作表、Agent output projection 和 Built-in execution evidence projection 中共同注册。当前 canonical 操作共 45 个。
 
 `loom.skill_suggest` 只接受 `name`、`description`、`instructions`、`rationale` 四个模型输入字段。`campId`、`agentId`、`agentRunId`、`commandId`、Mission 或其他身份字段一律由 authenticated Run/Core 注入，模型填写即拒绝。它把一个可复用流程写成私有、待复审（`stale`）的 Library Skill；事实保存在现有 Skill 与 learned metadata 列中，不新增迁移、Job 表或自动学习循环。相同 Skill 名称只能由同一 authoring assistant 更新，锁定或归属其他助手时拒绝。
 
@@ -28,6 +28,6 @@ Transport/CLI 为 **46**，capability 为 **builtin_cli.transport.v46**，Agent 
 
 ## 边界
 
-`loom.skill_suggest` 不授权 bash、MCP、任意 CLI、文件写或自动 review 管线。`workspace_workflow` 的受管 `rovai_loom` 工具因此可到达十个 `loom.*` 操作；文件授权、claim gate 与 `loom.evidence` 路径策略仍由既有 grant/guard 拥有。该操作本身不改写 write grant，也不替代用户复审/分配。
+`loom.skill_suggest` 不授权 bash、MCP、任意 CLI、文件写或自动 review 管线。`workspace_workflow` 的受管 `loom_loom` 工具因此可到达十个 `loom.*` 操作；文件授权、claim gate 与 `loom.evidence` 路径策略仍由既有 grant/guard 拥有。该操作本身不改写 write grant，也不替代用户复审/分配。
 
 旧操作的输入/输出、历史 Envelope、成功结果和摘要不重写。历史 v45 合同保持；v46 只改变当前命令集合和该新操作的字段/输出语义。

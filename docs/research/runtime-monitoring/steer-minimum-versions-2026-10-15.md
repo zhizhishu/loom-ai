@@ -8,11 +8,11 @@ last_updated: 2026-10-15
 # Qoder 本机升级复测与 Steer 版本清单
 
 范围：User seq34（`2c16d225-ec63-4d45-9997-b17aefb88df4`），macOS arm64，
-基线 `251117f0124f1992f63fd1c334443283a57a9998`。只按 Rovai 实际接入通道判断，
+基线 `251117f0124f1992f63fd1c334443283a57a9998`。只按 LOOM 实际接入通道判断，
 继续排除 Cursor、Cline、Command Code。
 
 **Qoder 已从 1.1.65 升级到官方当前原生版 1.1.71；真实 LLM 复测仍是下一轮处理补充消息，未通过同轮 Steer。**
-Rovai 产品已接入的八种 Runtime 不变，TRAE 仍为通道已验证、产品待适配。
+LOOM 产品已接入的八种 Runtime 不变，TRAE 仍为通道已验证、产品待适配。
 
 ## Qoder 升级与真实复测
 
@@ -23,7 +23,7 @@ Rovai 产品已接入的八种 Runtime 不变，TRAE 仍为通道已验证、产
 
 按[官方 ACP 启动方式](https://docs.qoder.com/cli/acp)使用 `qodercli --acp`。
 自动验收采用独立原生 Home、项目与工具夹具；Core 检查另用独立 data、Skill Library、MCP 和缓存目录。
-真实模型沿用本机配置的 `gpt-6.1-sol`，没有修改日常 Rovai App。
+真实模型沿用本机配置的 `gpt-6.1-sol`，没有修改日常 LOOM App。
 
 | 步骤 | 本次观察 |
 | --- | --- |
@@ -32,7 +32,7 @@ Rovai 产品已接入的八种 Runtime 不变，TRAE 仍为通道已验证、产
 | 专用接口 | `_session/steer`、`_session/steering`、`session/steer` 均返回 `-32601 Method not found` |
 | 并发普通输入 | 在同一 Session 发送第二个 `session/prompt`，要求改为回复 `STEER_034_成功` |
 | 实际顺序 | 原轮回复 `ORIGINAL_034` → 原请求 `end_turn` → 补充回复 `STEER_034_成功` → 第二个请求 `end_turn` |
-| Rovai 检查 | `runtime.product.check` 为 `ready:true`，snapshot 为 `ready`，报告版本 1.1.71，隔离 Core 正常退出 |
+| LOOM 检查 | `runtime.product.check` 为 `ready:true`，snapshot 为 `ready`，报告版本 1.1.71，隔离 Core 正常退出 |
 
 本轮真实模型实验为一次、含两个 prompt。结果证明补充落在后继轮；不能因为最后出现了新标记就计为 Steer 通过。
 原生包 SHA-256、关键事件顺序和检查结果见[结构化证据](steer-minimum-versions-2026-10-15.evidence.json)。
@@ -41,18 +41,18 @@ Rovai 产品已接入的八种 Runtime 不变，TRAE 仍为通道已验证、产
 
 ## 完整清单
 
-“协议门槛”指当前 Rovai 投递代码依赖的接口或字段，不代表该旧版本已完成完整产品验收。
+“协议门槛”指当前 LOOM 投递代码依赖的接口或字段，不代表该旧版本已完成完整产品验收。
 “首次支持”只在发布记录和版本产物能互相印证时填写；本机实测版本不冒充最低版本。
 除 Qoder 外，下表真实 LLM 版本继承 seq28–32 的验收，本轮主要做版本源码、发布包与协议边界核查。
 
-| Runtime | Rovai 当前通道 | 最低版本核查结论 | 已有真实 LLM 通过版本 | 产品状态 |
+| Runtime | LOOM 当前通道 | 最低版本核查结论 | 已有真实 LLM 通过版本 | 产品状态 |
 | --- | --- | --- | --- | --- |
 | Codex | app-server `turn/steer` | 首次版本未锁定；官方当前文档没有首发版本号 | 0.162.1 | 已接入 |
 | Claude Code | Stream JSON 追加 user 与输入回显 | 完整最低版本未锁定；不能把交互界面首发版本当作当前接线门槛 | 2.1.287，sub2api | 已接入 |
 | Pi | 原生 RPC `steer` | **当前接线所需协议从 0.99.0 齐备**；命令本身始于 0.32.0 | 1.1.0 | 已接入 |
 | CodeBuddy | ACP 并发 `session/prompt` | 首次版本未锁定；保留已验证版本。2.140.0 是另一通道新增功能 | 2.133.1 | 已接入 |
 | Qwen Code | ACP `craft/drainMidTurnQueue` | **当前结构化投递从 0.18.4 可匹配**；旧字符串接口始于 0.18.0 | 0.25.0 | 已接入 |
-| Grok Build | ACP stdio `_x.ai/interject` | **Rovai 整体接入门槛 1.0.0**，同版本源码已含此接口；不是 Steer 首发版本 | 1.0.50 | 已接入 |
+| Grok Build | ACP stdio `_x.ai/interject` | **LOOM 整体接入门槛 1.0.0**，同版本源码已含此接口；不是 Steer 首发版本 | 1.0.50 | 已接入 |
 | Kiro CLI | v2 ACP `_session/steer` 与注入事件 | 2.7.0 发布插话、原生包新增接口；旧版探针未取得成功回执，完整最低版本未确认 | 2.21.1 | 已接入 |
 | ZCode | 官方 App 内核 app-server `sendText` / guide | 首次内核版本未锁定，不能用界面版本替代内核协议版本 | App 3.14.5 / 内核 0.16.9 | 已接入 |
 | TRAE CLI CN | ACP `_session/steering` | 首次版本未锁定；0.209.1 已通过，旧 0.120.52 不支持 | 0.209.1 | 通道通过，产品待适配 |
@@ -77,7 +77,7 @@ Rovai 产品已接入的八种 Runtime 不变，TRAE 仍为通道已验证、产
 [0.87.0 源码](https://github.com/earendil-works/pi-mono/blob/v0.87.0/packages/coding-agent/src/modes/rpc/rpc-mode.ts)
 的 steer 成功回执没有该字段，
 [0.99.0 源码](https://github.com/earendil-works/pi-mono/blob/v0.99.0/packages/coding-agent/src/modes/rpc/rpc-mode.ts)
-会返回它；Rovai 的 `pi/host.rs` 明确要求 `data.disposition == "queued"`，然后再等消费证据。
+会返回它；LOOM 的 `pi/host.rs` 明确要求 `data.disposition == "queued"`，然后再等消费证据。
 
 因此 **0.99.0 是当前 Steer 接线的协议门槛**。代码中 0.84.4 的整体 Runtime 门槛只代表普通接入要求，
 不足以证明 Steer 可用；不能向低于 0.99.0 的旧版用户宣称当前接线已兼容。
@@ -93,7 +93,7 @@ Rovai 产品已接入的八种 Runtime 不变，TRAE 仍为通道已验证、产
 原生只读取 `{messages:["文本"]}`；
 [v0.18.4](https://github.com/QwenLM/qwen-code/blob/v0.18.4/packages/cli/src/acp-integration/session/Session.ts)
 新增 `{items:[{content:[{type:"text",text:"…"}]}]}` 解析。相邻两个官方 npm 发布包也核对了同一差异。
-Rovai 当前发送后一种结构，因此协议门槛是 **0.18.4（2026-06-20）**，而非 0.18.0。
+LOOM 当前发送后一种结构，因此协议门槛是 **0.18.4（2026-06-20）**，而非 0.18.0。
 本轮没有改为兼容旧格式，也没有将源码对照标成旧版真实模型通过。
 
 ### Grok：可确认 1.0.0 具备接口，但不能称其首次支持
@@ -104,7 +104,7 @@ Rovai 当前发送后一种结构，因此协议门槛是 **0.18.4（2026-06-20�
 [版本文件](https://github.com/xai-org/grok-build/blob/afbc0fb710320c7add294c2106d447ecc3e3af2e/crates/codegen/xai-grok-shell/Cargo.toml)
 为 1.0.0；同一提交的[方法处理器](https://github.com/xai-org/grok-build/blob/afbc0fb710320c7add294c2106d447ecc3e3af2e/crates/codegen/xai-grok-shell/src/extensions/interject.rs)
 接收 sessionId/text，把输入加入运行中缓冲，返回 queued。
-结合现有 Rovai 1.0.0 整体门槛，可记录此协议下界；完整真实模型证据仍是 1.0.50。
+结合现有 LOOM 1.0.0 整体门槛，可记录此协议下界；完整真实模型证据仍是 1.0.50。
 
 ### Kiro：2.7 是功能发布边界，历史 ACP 成功尚未证明
 
@@ -127,7 +127,7 @@ Rovai 当前发送后一种结构，因此协议门槛是 **0.18.4（2026-06-20�
   未获得足以锁定首次发布版本的官方版本证据，因此保留 0.162.1 真实通过值。
 - **Claude Code**：[官方 changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
   在 0.2.108 介绍实时引导、1.0.86 增加输入回显、1.0.109 记录 partial-message streaming。
-  官方 1.0.86 包已有回显和运行中队列桥接，却没有 Rovai 必传的 `--include-partial-messages`；
+  官方 1.0.86 包已有回显和运行中队列桥接，却没有 LOOM 必传的 `--include-partial-messages`；
   1.0.108 发布包已经包含该参数，说明不能机械地拿 1.0.109 发布说明当首次实现边界。
   全部启动参数、输入回执和同轮消费的历史下界尚未闭合，保留 2.1.287 / sub2api 的真实通过值。
 - **CodeBuddy**：读取官方站点中至 2.143.1 的 319 份可用历史发布页，未找到当前并发 `session/prompt`

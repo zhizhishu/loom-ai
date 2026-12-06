@@ -32,9 +32,9 @@ last_updated: 2026-09-27
 {six-field member identity pretty JSON}
 [/MEMBER_IDENTITY]
 
-[ROVAI_PLATFORM_SKILLS]
+[LOOM_PLATFORM_SKILLS]
 {"root":"<managed skill root>","skills":[{"name":"cli-operations","desc":"<complete managed frontmatter desc>"},{"name":"memory-stewardship","desc":"<complete managed frontmatter desc>"}]}
-[/ROVAI_PLATFORM_SKILLS]
+[/LOOM_PLATFORM_SKILLS]
 
 [MEMORY_ENTRYPOINT]
 {frozenMemoryEntrypoint.trim()}
@@ -50,17 +50,17 @@ last_updated: 2026-09-27
 [SELF_ACTIVE_TASKS]?
 [RUN_FACTS]
 [WORKSPACE]?
-[ROVAI_ADDITIONAL_SKILLS]
+[LOOM_ADDITIONAL_SKILLS]
 [RUN_INPUT]
 ```
 
-`RUN_FACTS` 必有 `attachmentOutputRoot`、`historyHint`；可选 `mission`、`taskContext`、`sessionContinuity`、`externalEffect`，不含 `schemaVersion`。`historyHint` 严格按 [Run Facts v8](../../contracts/run-facts-v8.md)中四句完整文本，从 claim 事务冻结的 `P` 边界和额外可见消息布尔值选择；它不是已读或完成水位。`ROVAI_ADDITIONAL_SKILLS` 必有，即使集合为空，完整格式为：
+`RUN_FACTS` 必有 `attachmentOutputRoot`、`historyHint`；可选 `mission`、`taskContext`、`sessionContinuity`、`externalEffect`，不含 `schemaVersion`。`historyHint` 严格按 [Run Facts v8](../../contracts/run-facts-v8.md)中四句完整文本，从 claim 事务冻结的 `P` 边界和额外可见消息布尔值选择；它不是已读或完成水位。`LOOM_ADDITIONAL_SKILLS` 必有，即使集合为空，完整格式为：
 
 ```text
-[ROVAI_ADDITIONAL_SKILLS]
-Current for this run; replaces any earlier Rovai Additional Skills.
+[LOOM_ADDITIONAL_SKILLS]
+Current for this run; replaces any earlier LOOM Additional Skills.
 {"root":"<managed skill root>","skills":[{"name":"<selected name>","desc":"<complete managed frontmatter desc>"}]}
-[/ROVAI_ADDITIONAL_SKILLS]
+[/LOOM_ADDITIONAL_SKILLS]
 ```
 
 `skills` 取接收队员当前工具箱配置与本 Run 显式选用的工具箱技能并集，按名称去重排序；空集合输出 `"skills":[]`。`RUN_INPUT.messages` 保持完整 FIFO 本轮工作项，包括其实际冻结的 quotes、attachments 和可选技能引用；不自动注入公屏历史，`historyHint` 不能代替按需 `camp.read`。Profile 10 的冻结 JSON 为 `{"profileVersion":10,"maxSelfActiveTasks":8}`，完整文本参与默认 96 KiB UTF-8 payload 上限；可选 Task 按现有规则裁剪，不能截断 Skills、hint 或当前消息。冻结 Manifest 和恢复规则由 [ContextManifest v31](../../contracts/context-manifest-evidence-v31.md)拥有。
@@ -73,7 +73,7 @@ Current for this run; replaces any earlier Rovai Additional Skills.
 [SHARED_CONVERSATION]?
 [RUN_FACTS]
 [WORKSPACE]?
-[ROVAI_ADDITIONAL_SKILLS]
+[LOOM_ADDITIONAL_SKILLS]
 [A2A_GUIDANCE | SINGLE_CHAT_GUIDANCE]?
 [CURRENT_INPUT]
 ```
@@ -96,16 +96,16 @@ U = if bootstrapPayload exists then bootstrapPayload + "\n\n" + P else P
 其中补发包裹使用共享 formatter 的全文：
 
 ```text
-[ROVAI_BOOTSTRAP_REDELIVERY reason="context_compaction"]
+[LOOM_BOOTSTRAP_REDELIVERY reason="context_compaction"]
 This is Core recovery context for the existing Native Session, not a new task or Session.
 
 {B.trim()}
-[/ROVAI_BOOTSTRAP_REDELIVERY]
+[/LOOM_BOOTSTRAP_REDELIVERY]
 ```
 
-首次新 Session、已证明的 Bootstrap evidence 变更、合格压缩信号后的下一次 eligible 输入分别沿用共享规则；正常 warm 或完整 UUID cold resume 只发新 `P`，不因进程重新启动而重投 `B`。Command Code `--resume` 只使用最终 `result.sessionId` 的完整 canonical UUID，不用 `--continue`、前缀、路径或最近 Session。Core 不生成 Bootstrap Mod，不传受管 `--mod`，不改写用户/项目 `AGENTS.md`。Command Code 自己的原生配置按原规则加载，但不构成 Rovai Bootstrap 证明。
+首次新 Session、已证明的 Bootstrap evidence 变更、合格压缩信号后的下一次 eligible 输入分别沿用共享规则；正常 warm 或完整 UUID cold resume 只发新 `P`，不因进程重新启动而重投 `B`。Command Code `--resume` 只使用最终 `result.sessionId` 的完整 canonical UUID，不用 `--continue`、前缀、路径或最近 Session。Core 不生成 Bootstrap Mod，不传受管 `--mod`，不改写用户/项目 `AGENTS.md`。Command Code 自己的原生配置按原规则加载，但不构成 LOOM Bootstrap 证明。
 
-**权限差异：**`U` 是普通用户消息，`B` 虽含 Charter 字样，却没有 System/Developer 指令层级。Core 的身份、授权、CLI 操作、附件和文件权限仍独立执行；产品资料及资格必须明确此差异。原生 1.65.2 的手动 `/compact` 和后续原生恢复已实测，但尚无合格的 Rovai 压缩信号、同进程自动/溢出压缩补发或 Core 重启证据；不能把模型复述旧标记当作 Charter 连续性通过。若该差异与 [Runtime 接入 Checklist](../../development/runtime-integration-checklist.md#34-bootstrap-与-context)不能形成当前 Version Decision 的明确接受，就不能进入正式 First-Class。
+**权限差异：**`U` 是普通用户消息，`B` 虽含 Charter 字样，却没有 System/Developer 指令层级。Core 的身份、授权、CLI 操作、附件和文件权限仍独立执行；产品资料及资格必须明确此差异。原生 1.65.2 的手动 `/compact` 和后续原生恢复已实测，但尚无合格的 LOOM 压缩信号、同进程自动/溢出压缩补发或 Core 重启证据；不能把模型复述旧标记当作 Charter 连续性通过。若该差异与 [Runtime 接入 Checklist](../../development/runtime-integration-checklist.md#34-bootstrap-与-context)不能形成当前 Version Decision 的明确接受，就不能进入正式 First-Class。
 
 ## 明确不变、证据与兼容
 
@@ -119,7 +119,7 @@ This is Core recovery context for the existing Native Session, not a new task or
 1. 检查新 Binding 的 v5 Bootstrap 四段顺序、空 Memory 省略、六字段身份、完整平台 JSON；旧 Binding 原字节不变。检查新公开 31/10/8、非 batch 27/7/5 的当前输入与冻结 digest。其他 Adapter 的 `runtime_payload` 完全不变。
 2. 用隔离真实 Command Code 及受控 endpoint分别检查首次请求最新 user message 为 `B + "\n\n" + P`、普通恢复最新 user message 仅为新 `P`，原生历史仍含首次 `B`；不从 system message 或 Mod 冒领 Bootstrap 证明。
 3. 检查缺失/损坏 Bootstrap evidence、完整 UUID 不存在、首次组合超 96 KiB、stdin/进程失败均在缺少应有 `U` 时失败关闭；未知结果不自动重投。手动、阈值、溢出加重试及压缩后 Core 冷恢复逐项证明合格补发，未证明的项保持阻断。
-4. 真实 AgentRun/Camp 验证 `read_file`、`edit_file`、`shell_command` 的 Action output、stdout/stderr/空输出/非零退出、权限拒绝/取消、Built-in `rovai` CLI、Skills/MCP 隔离、Usage 归属、Missing-Send 和进程清理；App Camp 保留供逐项查看。按目标版本与平台记录每一能力轴的 Runtime evidence 与 Rovai implementation。
+4. 真实 AgentRun/Camp 验证 `read_file`、`edit_file`、`shell_command` 的 Action output、stdout/stderr/空输出/非零退出、权限拒绝/取消、Built-in `loom` CLI、Skills/MCP 隔离、Usage 归属、Missing-Send 和进程清理；App Camp 保留供逐项查看。按目标版本与平台记录每一能力轴的 Runtime evidence 与 LOOM implementation。
 
 ## 二次确认
 

@@ -40,7 +40,7 @@ This code is distinct from Camp authorization errors and from the generic pre-re
 ## Local diagnostic
 
 The CLI writes the full available projection/validation error chain to a new private file under the managed
-`ROVAI_RUN_TMP` directory. The filename uses an unpredictable operation-local UUID and create-new semantics; on Unix
+`LOOM_RUN_TMP` directory. The filename uses an unpredictable operation-local UUID and create-new semantics; on Unix
 the file mode is `0600`. The diagnostic records observation time, stable code, canonical operation and full local error.
 Failure to write diagnostics never expands Agent stdout or changes the safe error above.
 

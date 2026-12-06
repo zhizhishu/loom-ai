@@ -18,7 +18,7 @@ Usage、unsupported capability 与 cleanup 语义全部保持不变。v31 只替
 Pi 的 macOS arm64、macOS x64 与 Windows x64 行均为
 `preview / runtime_platform.qualification_evidence_missing / evidenceRevision=null`。三行都可以进入普通 discovery、
 Availability Check、managed Installation、Onboarding/Member selection、Diagnostics 与 AgentRun Dispatch Preflight。
-release build 不再依赖或读取 `ROVAI_PI_RUNTIME_QUALIFICATION_ADAPTER` debug override。
+release build 不再依赖或读取 `LOOM_PI_RUNTIME_QUALIFICATION_ADAPTER` debug override。
 
 `preview` 只开放用户主动测试，不构造 qualification artifact，也不把 Machine Ready、deterministic fixture 或 macOS
 arm64 开发 smoke 改写为其他平台证据。Renderer 在 Runtime 目录和成员选择中显示“实验性”或“实验性开放”，同时继续

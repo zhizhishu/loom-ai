@@ -48,10 +48,10 @@ reuses exact Manifest bytes. The manifest freezes automatic context, but does no
 New Mission bindings append this exact Mission-only block to the public Session Charter:
 
 ```text
-Rovai Mission Contract
+LOOM Mission Contract
 
-- All current members may use `rovai mission get|update|status` to maintain this Camp's Mission.
-- Use `rovai mission get` when the current Mission's full definition is missing or outdated; judge completion against that definition.
+- All current members may use `loom mission get|update|status` to maintain this Camp's Mission.
+- Use `loom mission get` when the current Mission's full definition is missing or outdated; judge completion against that definition.
 - Change status only when the whole Mission's state changes, not merely when your Run ends.
 ```
 

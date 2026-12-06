@@ -26,7 +26,7 @@ Core 拥有来源与业务权限，Host 拥有传输，浏览器下载管理器�
   整个 multipart 请求另外限制为文件额度加 16 KiB，intent 字段最多 8 KiB。
   总请求额度失败使用 `upload_envelope_too_large`，不冒充按文件字节累计的 `upload_too_large`。
 - 现有 Web 预览保持独立的 20 MiB 读取预算和类型/解析限制。上传不保证 Agent 能处理内容。
-- 下载不使用上述两个额度。Host 启动环境 `ROVAI_WEB_DOWNLOAD_MAX_BYTES` 可设独立非负整数字节额度；
+- 下载不使用上述两个额度。Host 启动环境 `LOOM_WEB_DOWNLOAD_MAX_BYTES` 可设独立非负整数字节额度；
   未设置时不限文件大小，`0` 只允许空文件。无效配置使 Web 启动失败。
 - 旧 Host 没有能力字段时，新客户端继续用旧 20 MiB 上传边界和原有有界预览下载；
   不能把大文件降级为 Blob，也不能宣称支持独立下载。新 Host 对旧客户端保留原有有界字节端点。
@@ -37,7 +37,7 @@ Core 拥有来源与业务权限，Host 拥有传输，浏览器下载管理器�
 按实际文件字节累计上限，不信任声明大小；64 KiB 写盘缓冲形成背压。连续接收/写盘等待上限为 60 秒。
 只有完整接收、大小/摘要验证和 Core 来源绑定成功，才返回成功。
 
-新客户端携带 `X-Rovai-Upload-Command-Id`，必须匹配 intent.commandId。Host 保存最多 256 个临时尝试状态，
+新客户端携带 `X-LOOM-Upload-Command-Id`，必须匹配 intent.commandId。Host 保存最多 256 个临时尝试状态，
 按编辑身份和原 commandId 区分；在途尝试不能被另一请求覆盖。该记录只证明传输是否已结束且从未提交绑定，
 成功来源仍只能由 Core 原事务回执证明。旧客户端不携带头时保留原恢复语义。
 

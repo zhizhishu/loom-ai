@@ -38,7 +38,7 @@ Pi 仍关闭准入、协调已准入写入，再由停止路径先 `clear_queue`
 晚到的精确入队 ACK 只说明此前接收，不代表停止失效或允许重发。
 ZCode 已确认的 guide 继续在内存中跟踪是否 drained；原执行结束时仍有未消费 guide，先停止原生队列，
 再完成原 Prompt。已接收不等于已消费，不因回执已结算而跳过清理。
-使用过插话的 Pi／Kiro／ZCode Host 继续回收，不把残留队列交给另一项 Rovai Run。
+使用过插话的 Pi／Kiro／ZCode Host 继续回收，不把残留队列交给另一项 LOOM Run。
 
 不新增状态、数据库字段、正文副本、核对服务或提示词；普通消息与 Steer 仍共用 Builder、Formatter、
 RUN_INPUT。原生过载错误只映射固定安全文案，不输出任意 Provider 错误或隐式重试。

@@ -15,12 +15,12 @@ Envelope、receipt、Replay、Agent Output v2、process lease、single-JSON stdo
 ## Fixed commands and versions
 
 ```text
-rovai send
-rovai member create
-rovai task create|get|update|list
-rovai camp list|search|read
-rovai history search
-rovai memory view|search|read|write
+loom send
+loom member create
+loom task create|get|update|list
+loom camp list|search|read
+loom history search
+loom memory view|search|read|write
 ```
 
 固定集合为十四项；没有 generic discovery 或 family help alias。
@@ -43,7 +43,7 @@ input/output schema、CLI mapping、error contract 与 Agent projection。
 CLI mapping：
 
 ```text
-member.create -> rovai member create
+member.create -> loom member create
 ```
 
 输入为 closed camelCase object；直接参数、stdin/heredoc 与 `--input-file` 继续互斥：
@@ -72,7 +72,7 @@ Canonical Result 或 Execution Evidence。
 {
   "agentId": "agent_27",
   "version": 1,
-  "avatarRef": "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
+  "avatarRef": "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
   "avatarStatus": "saved"
 }
 ```
@@ -102,7 +102,7 @@ transport request ID。因此同一个 `creationKey` 与同一最终身份/头�
 - 默认方形裁切以短边为边长、横向居中；竖图从顶部约 5% 开始并受可用范围限制；
 - 生成 192×192 PNG icon；source、icon、manifest 分别受现有 Managed Avatar 上限约束；
 - asset ID 直接使用 `creationKey`，输出 canonical
-  `rovai://member-avatar/managed/<uuid>`；同 ID 的既有完整资产必须逐 digest 匹配，否则冲突；
+  `loom://member-avatar/managed/<uuid>`；同 ID 的既有完整资产必须逐 digest 匹配，否则冲突；
 - 使用 `userData/member-avatars/.tmp-<uuid>` 私有目录和原子 rename，写出的 manifest v1 与 Electron Main
   当前读取合同一致。资产先于 AgentProfile command 发布；后续名称冲突允许留下受管 orphan，由既有清理
   策略处理，不回滚到外部源文件。

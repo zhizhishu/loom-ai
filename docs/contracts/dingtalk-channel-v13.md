@@ -11,7 +11,7 @@ last_updated: 2026-09-26
 # DingTalk Channel v13
 
 继承 [v12](dingtalk-channel-v12.md) 的渠道、Bot、Owner、发布与 Renderer 管理能力。本版替换开发者账号扫码机制，
-不创建应用、不引入 Rovai OAuth Client、loopback 回调或应用注册接口。
+不创建应用、不引入 LOOM OAuth Client、loopback 回调或应用注册接口。
 
 ## 登录与会话边界
 

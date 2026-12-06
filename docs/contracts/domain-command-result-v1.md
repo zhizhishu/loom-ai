@@ -41,7 +41,7 @@ Core 使用 `command_id + command_type + request_digest_version + request_digest
 同一行的 `payload_json` 固定为内部标记：
 
 ```json
-{"_rovaiStorage":"command-result-columns-v1"}
+{"_loomStorage":"command-result-columns-v1"}
 ```
 
 标记不是第二份结果、摘要或对外 payload。写入路径不得先构造、克隆或序列化完整事件正文再丢弃。

@@ -88,9 +88,9 @@ Native Binding 不变。最新 Core 的打包 App 通过真实流式运行、正
 
 ## 可重跑入口
 
-使用显式 `ROVAI_QUALIFICATION_CORE_BIN`、`ROVAI_MINIMAX_NATIVE_SCRIPT`、
-`ROVAI_MINIMAX_LIVE_BASE_URL`、`ROVAI_MINIMAX_LIVE_MODEL` 和仅环境提供的
-`ROVAI_MINIMAX_LIVE_API_KEY`。`scripts/smoke-minimax-windows-*.mjs` 各自建立隔离正式根，
+使用显式 `LOOM_QUALIFICATION_CORE_BIN`、`LOOM_MINIMAX_NATIVE_SCRIPT`、
+`LOOM_MINIMAX_LIVE_BASE_URL`、`LOOM_MINIMAX_LIVE_MODEL` 和仅环境提供的
+`LOOM_MINIMAX_LIVE_API_KEY`。`scripts/smoke-minimax-windows-*.mjs` 各自建立隔离正式根，
 使用官方 Provider CLI 配置并在退出时删除临时凭据；输出 report、事件和无认证头的请求记录。
 `smoke-minimax-runtime.mjs` 的 `--files-only`、`--completion-only`、`--questionnaires-only`
 明确表示子集，不能把子集绿色当作完整运行绿色。

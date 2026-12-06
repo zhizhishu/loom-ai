@@ -16,10 +16,10 @@ last_updated: 2026-10-07
 
 
 User 消息 76（`537efdf5-963f-4def-9f88-9c088eb1f4ee`）要求先用实际安装验证独立
-Hub 和原生压缩，再接共享 Runtime 合同。基线为 `ca58d8d3`，分支 `rovai/mission/052`。
+Hub 和原生压缩，再接共享 Runtime 合同。基线为 `ca58d8d3`，分支 `loom/mission/052`。
 
 **A 通过，B 的 basic 阈值及同 Session 原生 cold 路径通过；C 产品 Adapter 尚未实现。**
-这次运行的是 Rovai 正常发现的 Homebrew Cline 3.0.3，不是之前 3.0.68 的源码/SDK 实验。
+这次运行的是 LOOM 正常发现的 Homebrew Cline 3.0.3，不是之前 3.0.68 的源码/SDK 实验。
 生产仍使用 ACP；没有改最低版本、用户安装、用户设置或旧 Session 的后端。
 
 机器可读结果见[证据](native-hub-2026-10-07.evidence.json)。数值、摘要、原生 Session 和
@@ -36,7 +36,7 @@ Hub 和原生压缩，再接共享 Runtime 合同。基线为 `ca58d8d3`，分�
 
 ## 实际安装与阶段 A
 
-隔离 Rovai Core 的 `runtime.startup.get` 返回 revision 0、未指定程序路径；正常
+隔离 LOOM Core 的 `runtime.startup.get` 返回 revision 0、未指定程序路径；正常
 `runtime.startup.inspect` 选择 `inherited_path`：
 
 ```text
@@ -187,7 +187,7 @@ System 摘要每轮相同，最早用户消息仍含记忆标记。客户端没�
 4. 新真实请求 `completed`，input 483393，模型仍报告 272000 窗口，身份和早期记忆正确；
    原生历史从 27 增长为 29 条。客户端只提交一次新输入，重试零。
 
-这证明当前 basic 测试 Session 的**同后端原生 cold 连续性**；不是 Rovai 重启、旧 ACP 跨入口
+这证明当前 basic 测试 Session 的**同后端原生 cold 连续性**；不是 LOOM 重启、旧 ACP 跨入口
 迁移或所有压缩策略的恢复资格。保留 attach-only 失败和最初 guard 负例，未用新结果覆盖它们。
 
 ### 原生只读观测有入口
@@ -203,7 +203,7 @@ System 摘要每轮相同，最早用户消息仍含记忆标记。客户端没�
   冒称现有 Plugin/managed System Rule 已验收。未对安装做补丁来解决 Plugin 加载。
 
 共享 Adapter 仍须处理 client/capability ownership、断线未决请求、迟到事件、Binding generation
-以及原生 Run 与 AgentRun 的对应；这次没有 Rovai Binding/AgentRun，证据字段明确为空。
+以及原生 Run 与 AgentRun 的对应；这次没有 LOOM Binding/AgentRun，证据字段明确为空。
 
 ### 实施前 Parity Matrix
 
@@ -222,7 +222,7 @@ System 摘要每轮相同，最早用户消息仍含记忆标记。客户端没�
 | Permission / Approval | 未验证 | 原生审批、超时、过期响应、断线 fail closed 待验收 |
 | Usage | 原生逐回复 assistant metrics 与 model.info 已记录 | Run/Session/估算/实值分层及恢复后的去重未接线 |
 | Cancel / Queue / Retry | 无客户端重发；只对空闲自有 Hub 做关闭 | 原生 Run 取消、子进程收敛、压缩中取消和不确定执行恢复未验收 |
-| 多 Session / 重启 | 独立 Session 顺序对照；数据跨 Hub 重启保留且 basic 冷恢复真实请求成功 | 未做交错执行、审批断线或 Rovai 重启；不冒称共享配置安全 |
+| 多 Session / 重启 | 独立 Session 顺序对照；数据跨 Hub 重启保留且 basic 冷恢复真实请求成功 | 未做交错执行、审批断线或 LOOM 重启；不冒称共享配置安全 |
 | Ready / Version / Platform | 实际 3.0.3/macOS arm64；既有 3.0.65 产品门槛未改 | 无新的版本锁；Hub 能力探测和产品资格未实现，其他平台未验收 |
 
 因此本轮交付最小原生协议客户端及研究探针，**没有接入生产 Adapter 或切换入口**。
@@ -237,7 +237,7 @@ System 摘要每轮相同，最早用户消息仍含记忆标记。客户端没�
 不导入 Cline SDK。支持认证、注册、订阅、命令 requestId 配对、明确的超时/断线不确定结果，
 默认不重试；关闭连接不冒称取消原生 Run。研究协议只支持已理解的 v1，不按 CLI 版本白名单启动。
 
-复测时必须先重复 Rovai 的正常发现并取得新来源证据，再用所选可执行文件创建独立根及自有 Hub。
+复测时必须先重复 LOOM 的正常发现并取得新来源证据，再用所选可执行文件创建独立根及自有 Hub。
 `discovery.json` 是正常发现报告，`stage-a.json` 是实际 daemon 核验报告；cold 探针只读取这些
 本轮生成的所有权信息，不依赖固定安装 SHA 或实验源码。凭据须来自授权的 Cline 原生配置，
 不能把历史临时路径设为产品 Runtime 或认证来源。

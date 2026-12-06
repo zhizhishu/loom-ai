@@ -125,7 +125,7 @@ filesystem、不扫描 Runtime-native inventory、不猜路径、不调用 Recon
     }
   ],
   "attachments": [
-    "/repo/.rovai/camp-attachments/spec.pdf"
+    "/repo/.loom/camp-attachments/spec.pdf"
   ]
 }
 ```
@@ -135,7 +135,7 @@ null 或 empty array。`source/message/mentionsCurrentUser/attachments` 的值�
 紧凑 JSON 延续 bytewise object-key canonical order；上例 exact bytes 为：
 
 ```text
-{"attachments":["/repo/.rovai/camp-attachments/spec.pdf"],"mentionsCurrentUser":false,"message":"/review-pr 123","skills":[{"name":"review-pr","path":"/repo/.codex/skills/review-pr/SKILL.md"}],"source":{"type":"user"}}
+{"attachments":["/repo/.loom/camp-attachments/spec.pdf"],"mentionsCurrentUser":false,"message":"/review-pr 123","skills":[{"name":"review-pr","path":"/repo/.codex/skills/review-pr/SKILL.md"}],"source":{"type":"user"}}
 ```
 
 `CURRENT_INPUT` 仍是 Dynamic Context 最后一节。A2A/member call/Gather/manual Slash 不增加字段。Skill link

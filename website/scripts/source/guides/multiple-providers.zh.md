@@ -2,7 +2,7 @@
 
 通过队员环境变量，为不同队员配置各自的 API 地址和密钥。同一份 CLI 安装，就能让队员同时连接不同的模型服务。下面以 Claude Code 为例，接入 Provider A 和 Provider B。
 
-![同一份 Claude Code 安装供两位队员使用，队员 A 连接 Provider A，队员 B 连接 Provider B。](https://rovai.dev/assets/diagrams/multiple-providers-zh.svg)
+![同一份 Claude Code 安装供两位队员使用，队员 A 连接 Provider A，队员 B 连接 Provider B。](/assets/diagrams/multiple-providers-zh.svg)
 
 每位队员分别运行 Claude Code，启动时读取自己的环境变量。Provider 是提供模型 API 的服务或网关。
 
@@ -51,11 +51,11 @@
 
 ### 已经运行过的队员，修改后何时生效？
 
-环境变量在新启动 Claude Code 进程时读取。保存配置不会切换已启动进程的连接；发送下一条消息也可能继续复用原进程。进程退出或 Rovai 重启后，新启动的进程会使用当前配置。
+环境变量在新启动 Claude Code 进程时读取。保存配置不会切换已启动进程的连接；发送下一条消息也可能继续复用原进程。进程退出或 LOOM 重启后，新启动的进程会使用当前配置。
 
 ### 会修改其他队员或本机的 Claude Code 配置吗？
 
-这里保存的是当前主机上、当前队员的 Claude Code 环境变量。Rovai 在启动该队员时应用它，不会改写其他队员的配置，也不会把它写回 Claude Code 的全局配置文件。
+这里保存的是当前主机上、当前队员的 Claude Code 环境变量。LOOM 在启动该队员时应用它，不会改写其他队员的配置，也不会把它写回 Claude Code 的全局配置文件。
 
 ### 其他智能体也能这样使用吗？
 

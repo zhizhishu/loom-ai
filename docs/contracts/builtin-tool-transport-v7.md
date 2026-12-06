@@ -16,18 +16,18 @@ progressive CLI teaching boundaries.
 ## Fixed commands and versions
 
 ```text
-rovai send
-rovai task create|get|update|list
-rovai camp list|search|read
-rovai history search
-rovai memory search|read|write|propose-hearth
+loom send
+loom task create|get|update|list
+loom camp list|search|read
+loom history search
+loom memory search|read|write|propose-hearth
 ```
 
 `BUILTIN_TOOL_CONTRACT_VERSION = 7`, `BUILTIN_TOOL_CLI_COMMAND_VERSION = 7`, and Runtime capability is
 `builtin_cli.transport.v7`. IPC protocol, Envelope, receipt and Agent Output versions do not change. v6 and earlier
 are historical parser/recovery inputs and cannot accept v7 send input or exact read output.
 
-## `rovai send` surface
+## `loom send` surface
 
 - closed fields are `body`, `to`, `mentionUser`, `taskId`;
 - CLI adds boolean `--to-user`, mapped only to `mentionUser=true`;
@@ -61,23 +61,23 @@ History search outputs remain compact and do not gain addressing.
 Agent teaching and tests use only:
 
 ```text
-rovai --help
-rovai send --help
-rovai task create --help
-rovai task get --help
-rovai task list --help
-rovai task update --help
-rovai camp list --help
-rovai camp search --help
-rovai camp read --help
-rovai history search --help
-rovai memory search --help
-rovai memory read --help
-rovai memory write --help
-rovai memory propose-hearth --help
+loom --help
+loom send --help
+loom task create --help
+loom task get --help
+loom task list --help
+loom task update --help
+loom camp list --help
+loom camp search --help
+loom camp read --help
+loom history search --help
+loom memory search --help
+loom memory read --help
+loom memory write --help
+loom memory propose-hearth --help
 ```
 
-`rovai task --help`, `rovai camp --help`, `rovai memory --help` and generic `rovai <family> --help` are not teaching
+`loom task --help`, `loom camp --help`, `loom memory --help` and generic `loom <family> --help` are not teaching
 aliases. Root help chooses an operation; exact operation help owns flags, constraints and short examples.
 
 ## Charter and Skill boundary
@@ -88,10 +88,10 @@ decision trees or Memory governance.
 
 The ordinary official bundled `cli-operations` Skill is loaded only for command-family ambiguity, message→Task
 choice, multi-operation coordination or complex recovery. Routine one-operation send/recipient/list/get/search/read
-uses exact help and does not require the Skill. `--to-user` belongs to `rovai send --help`.
+uses exact help and does not require the Skill. `--to-user` belongs to `loom send --help`.
 
 `memory-stewardship` remains the Memory governance authority and may be losslessly split into references. All Agent
-commands in it use `rovai memory <action>`; internal dotted operation names are not CLI examples.
+commands in it use `loom memory <action>`; internal dotted operation names are not CLI examples.
 
 ## Recovery
 

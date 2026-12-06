@@ -31,13 +31,13 @@ Migration 192 在 schema 141 上增加 Conversation 快照关联，发布 schema
 
 ## 配置透传边界
 
-Rovai 不自动判断凭据属于哪个 Provider，不清理继承凭据，不记录地址/凭据组合确认，不在启动时重验确认。
+LOOM 不自动判断凭据属于哪个 Provider，不清理继承凭据，不记录地址/凭据组合确认，不在启动时重验确认。
 只覆盖地址而继承 Host 密钥属于用户管理的配置语义；延后生效不消除该风险，也不得记为原 P1 已修复。
 保留 Owner 配置权限、私有存储和默认遮蔽；普通消息和 Agent 工具不能修改环境。
 
 `members.runtime.set` 的私有 environment 输入为 `{ expectedRevision, json }`。`confirmTargetChange` 退出。
 保留 Claude 原生 settings 优先级适配和已验收 CLI 版本门槛；认证字段与 Provider 开关由 CLI 按透传值处理，
-Rovai 不执行认证变量自动配对或互斥组合检查。原生权限、安全规则、认证头和模型家族映射不改写。
+LOOM 不执行认证变量自动配对或互斥组合检查。原生权限、安全规则、认证头和模型家族映射不改写。
 
 ## 重置和进程归属
 

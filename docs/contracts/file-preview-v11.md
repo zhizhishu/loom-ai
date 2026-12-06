@@ -63,7 +63,7 @@ HTML 网页预览与全文源码处理分别限额：`.html`/`.htm` 在 32 MiB �
 
 ## 验收
 
-- 消息源附件 `~/Downloads/rovai-preview-plan-simple.md` 与 `~/Downloads/rovai-preview-simple.html` 成功
+- 消息源附件 `~/Downloads/loom-preview-plan-simple.md` 与 `~/Downloads/loom-preview-simple.html` 成功
   预览后显示完整位置，复制得到 canonical 绝对路径；
 - 项目根与子目录源附件分别显示 `README.md`、`docs/guide.md`；无 workspace 的有效绝对源仍显示外部路径；
 - Managed/legacy 附件即使存储于项目目录，也没有路径行且不能复制内部绝对路径；

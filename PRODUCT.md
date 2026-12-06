@@ -16,7 +16,7 @@ LOOM 面向希望直接与 AI 助手协作的人。用户描述需求，挑选�
 
 这是用户已批准的最终产品目标；各项当前实施/发布状态以根目录 `LOOM-IMPLEMENTATION.md` 的 E0–E7 验收表为准，不把愿景当成完成事实。
 
-当前默认 UI 是 `apps/desktop/src/renderer/src/loom-native/`，不是旧 Rovai 业务页面的样式覆盖。用户已认可 Mikka/PiBot 方向，后续在同一方向打磨，不再恢复旧导航和 Mission 抽屉。
+当前默认 UI 是 `apps/desktop/src/renderer/src/loom-native/`，不是旧版业务页面的样式覆盖。用户已认可 Mikka/PiBot 方向，后续在同一方向打磨，不再恢复旧导航和 Mission 抽屉。
 
 ## Product Model
 

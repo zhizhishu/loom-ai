@@ -53,7 +53,7 @@ bootstrapPayload = if pendingQualifiedCompactionRedelivery then
 U = if bootstrapPayload exists then bootstrapPayload + "\n\n" + P else P
 ```
 
-这是现有 `first_payload` 的选择和拼接语义：首次 Native Session 或已证明的 Bootstrap 变更包含完整 `B`；已有 Binding 的普通后续 Run 只发送 `P`；合格压缩信号形成待补发 revision 后，在下一次 eligible 输入使用现有补发 Envelope。完整 UUID 恢复本身不强制重投 `B`。本提案不新增 `ROVAI_PROMPT_GUIDANCE` 文本、每 Run 重投开关或独立 delivery mode。
+这是现有 `first_payload` 的选择和拼接语义：首次 Native Session 或已证明的 Bootstrap 变更包含完整 `B`；已有 Binding 的普通后续 Run 只发送 `P`；合格压缩信号形成待补发 revision 后，在下一次 eligible 输入使用现有补发 Envelope。完整 UUID 恢复本身不强制重投 `B`。本提案不新增 `LOOM_PROMPT_GUIDANCE` 文本、每 Run 重投开关或独立 delivery mode。
 
 `B` 沿用当前 Bootstrap 合同 v4 / Formatter 4 的完整结构，不修改其中任何标题或正文：
 
@@ -71,7 +71,7 @@ U = if bootstrapPayload exists then bootstrapPayload + "\n\n" + P else P
 [/MEMORY_ENTRYPOINT]
 ```
 
-`MEMBER_IDENTITY` 只含 `name`、`teamRole`、`professionalResponsibilities`、`personalityTraits`、`workingPrinciples`、`growthTopic` 六个业务字段；空字符串和空数组仍输出，不含 `schemaVersion`。最后一个 section 仍遵守既有规则：Memory Entrypoint 为空时整段省略。现有 assembler 使用本 Session 的 Charter/Memory evidence，并在实际包含 Bootstrap 的 eligible 输入上读取当时的成员身份；身份编辑本身不强制重投。公开 Camp 的 Charter revision 13 明确要求按需使用 `rovai camp read`，而非把 `historyHint` 误认为已读或已处理水位。
+`MEMBER_IDENTITY` 只含 `name`、`teamRole`、`professionalResponsibilities`、`personalityTraits`、`workingPrinciples`、`growthTopic` 六个业务字段；空字符串和空数组仍输出，不含 `schemaVersion`。最后一个 section 仍遵守既有规则：Memory Entrypoint 为空时整段省略。现有 assembler 使用本 Session 的 Charter/Memory evidence，并在实际包含 Bootstrap 的 eligible 输入上读取当时的成员身份；身份编辑本身不强制重投。公开 Camp 的 Charter revision 13 明确要求按需使用 `loom camp read`，而非把 `historyHint` 误认为已读或已处理水位。
 
 `P` 原样沿用当前公开 Camp Formatter 29 / Manifest 29 / Profile 9 / Run Facts 7，或非 batch（含 Single Chat）Formatter 26 / Manifest 26 / Profile 6 / Run Facts 5 的 section、字段、顺序、选择、预算及遗漏规则。当前公开 Camp 的完整 section 顺序为：
 
@@ -99,7 +99,7 @@ U = if bootstrapPayload exists then bootstrapPayload + "\n\n" + P else P
 
 两种 Guidance 只在各自模式下出现；Single Chat 不投递 `SELF_ACTIVE_TASKS`，且其 `RUN_FACTS.conversationMode` 必有。非 batch 不含 `historyHint`；其他字段和省略规则仍由 [ContextManifest v29](../../contracts/context-manifest-evidence-v29.md)、[ContextManifest v28](../../contracts/context-manifest-evidence-v28.md)、[Single Chat v8](../../contracts/single-chat-v8.md) 及各自引用的当前合同确定。本提案不会借引导前缀恢复已退役的公开自动历史投影。
 
-Core 在每个 Command Code AgentRun（包括按完整 UUID 恢复的 Run）把当次 `U` 作为**一个普通用户 Prompt**通过 stdin 传给 `--print --output-format json`。本方案依赖 Command Code 原生 Session 在后续精确恢复时仍保留首次投递的 `B`；必须实测证明该历史仍可见，不能仅凭 `--resume` 返回成功推断。Rovai 不生成 Bootstrap Mod、不传 `--mod`、不为成员改写项目或用户 `AGENTS.md`。Command Code 自身的原生配置和 Mod 仍按其原生规则加载，但不作为 Rovai Bootstrap 的投递或证明。
+Core 在每个 Command Code AgentRun（包括按完整 UUID 恢复的 Run）把当次 `U` 作为**一个普通用户 Prompt**通过 stdin 传给 `--print --output-format json`。本方案依赖 Command Code 原生 Session 在后续精确恢复时仍保留首次投递的 `B`；必须实测证明该历史仍可见，不能仅凭 `--resume` 返回成功推断。LOOM 不生成 Bootstrap Mod、不传 `--mod`、不为成员改写项目或用户 `AGENTS.md`。Command Code 自身的原生配置和 Mod 仍按其原生规则加载，但不作为 LOOM Bootstrap 的投递或证明。
 
 ### 2. 权限与连续性边界
 
@@ -119,7 +119,7 @@ Core 在每个 Command Code AgentRun（包括按完整 UUID 恢复的 Run）把�
 - `SESSION_CHARTER`、六字段 `MEMBER_IDENTITY` 和 `MEMORY_ENTRYPOINT` 的现有内容、来源与 Formatter 4 字节不变。
 - 当前公开 Camp 29/29/Profile 9 与非 batch 26/26/Profile 6 的 Dynamic Context section、字段、选择、预算和证据不变；其他 Adapter 的交付模式与模型输入不变。公开 `historyHint` 只作为现有 `P` 的一部分投递，不新增自动历史选择或阅读确认。
 - `NATIVE_SESSION_BOOTSTRAP_CONTRACT_VERSION = native_session_bootstrap_v4`、Bootstrap Formatter 4、Session Charter revision 13 和现有 delivery mode 集合不变；不为本接入额外引入 Context 版本轴。
-- Built-in `rovai` CLI 的权限由 Core 逐次验证；Prompt 不代替授权或审批。
+- Built-in `loom` CLI 的权限由 Core 逐次验证；Prompt 不代替授权或审批。
 - 本提案只解决 Bootstrap 投递选择。Skills、External MCP、权限、Usage、真实认证 Smoke 与逐平台准入仍按 [Parity Matrix](parity-matrix.md) 单独验收。没有完成前不把 Command Code 宣称为 First-Class。
 
 ## 版本、迁移与兼容

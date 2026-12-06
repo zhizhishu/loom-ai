@@ -7,7 +7,10 @@ import MarkdownIt from 'markdown-it'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const source = join(root, 'scripts', 'source')
 const site = join(root, 'site')
-const origin = 'https://rovai.dev'
+// Public origin is deployment configuration. LOOM_SITE_ORIGIN only sets the
+// internal rendering base; emitted links stay relative to this directory, so an
+// unset value produces an origin-agnostic build (and no sitemap).
+const origin = (process.env.LOOM_SITE_ORIGIN || 'http://loom.invalid').replace(/\/+$/, '')
 const scripts = Object.fromEntries(await Promise.all(
   ['docs-content.js', 'docs-details.js', 'docs-tutorials.js', 'docs-deployment.js', 'site.js'].map(async name =>
     [name, await readFile(join(source, name), 'utf8')]
@@ -88,7 +91,7 @@ function makeWindow(page, lang, topic = '') {
   for (const name of ['docs-content.js', 'docs-details.js', 'docs-tutorials.js', 'docs-deployment.js']) {
     dom.window.eval(scripts[name])
   }
-  const { topics, groups } = dom.window.RovaiDocs
+  const { topics, groups } = dom.window.LoomDocs
   topics['agent-setup'] = agentSetup
   topics['multiple-providers'] = multipleProviders
   const agentGroup = groups.find(group => group.ids.includes('agents'))
@@ -120,7 +123,7 @@ function makeWindow(page, lang, topic = '') {
 function rewriteLinks(dom, lang, page) {
   const doc = dom.window.document
   const prefix = lang === 'zh' ? '/zh' : ''
-  const topicIds = new Set(Object.keys(dom.window.RovaiDocs?.topics || {}))
+  const topicIds = new Set(Object.keys(dom.window.LoomDocs?.topics || {}))
   for (const link of doc.querySelectorAll('a[href]')) {
     const original = link.getAttribute('href')
     if (original.startsWith('#')) {
@@ -163,23 +166,23 @@ async function generate(page, lang, topic = '') {
   const dom = makeWindow(page, lang, topic)
   rewriteLinks(dom, lang, page)
   const doc = dom.window.document
-  const data = dom.window.RovaiDocs
+  const data = dom.window.LoomDocs
   const localized = pair => pair?.[lang === 'zh' ? 1 : 0] || ''
   const topicData = topic ? data.topics[topic] : null
   const title = topicData ? localized(topicData.title) : page === 'home'
-    ? (lang === 'zh' ? 'Rovai AI — 组建一支长期协作的 Agent 队伍' : 'Rovai AI — Your Agents. One lasting team.')
-    : page === 'download' ? (lang === 'zh' ? '下载 Rovai AI' : 'Download Rovai AI')
-      : (lang === 'zh' ? 'Rovai AI 文档' : 'Rovai AI documentation')
+    ? (lang === 'zh' ? 'LOOM — 组建一支长期协作的 Agent 队伍' : 'LOOM — Your Agents. One lasting team.')
+    : page === 'download' ? (lang === 'zh' ? '下载 LOOM' : 'Download LOOM')
+      : (lang === 'zh' ? 'LOOM 文档' : 'LOOM documentation')
   const description = topicData ? localized(topicData.description || topicData.lead) : page === 'home'
     ? (lang === 'zh' ? '把编程智能体带到同一个桌面工作台，组织长期队员、会话和任务。' : 'Bring your coding Agents together in a desktop workspace for lasting teammates, conversations and tasks.')
-    : page === 'download' ? (lang === 'zh' ? '下载 Rovai Desktop，或为自己的主机安装独立 Rovai Server。' : 'Download Rovai Desktop or install standalone Rovai Server on your own host.')
-      : (lang === 'zh' ? '了解 Rovai AI 的队员、协作、执行、扩展和设置。' : 'Learn how to use teammates, collaboration, execution, extensions and settings in Rovai AI.')
+    : page === 'download' ? (lang === 'zh' ? '下载 LOOM Desktop，或为自己的主机安装独立 LOOM Server。' : 'Download LOOM Desktop or install standalone LOOM Server on your own host.')
+      : (lang === 'zh' ? '了解 LOOM 的队员、协作、执行、扩展和设置。' : 'Learn how to use teammates, collaboration, execution, extensions and settings in LOOM.')
   const app = doc.getElementById('app')
   // Encode preformatted line breaks after serialization: assigning entities to
   // innerHTML decodes them again before the outer whitespace removal runs.
   const contentHtml = app.innerHTML.replace(/<pre\b[^>]*>[\s\S]*?<\/pre>|\n/g,
     part => part === '\n' ? '' : part.replaceAll('\n', '&#10;'))
-  const content = `<div id="rovai-site">${contentHtml}</div>`
+  const content = `<div id="loom-site">${contentHtml}</div>`
   const prefix = lang === 'zh' ? 'zh/' : ''
   const path = page === 'home' ? `${prefix}index.md` : page === 'download' ? `${prefix}download/index.md`
     : topic ? `${prefix}docs/${topic}.md` : `${prefix}docs/index.md`
@@ -191,7 +194,7 @@ async function generate(page, lang, topic = '') {
 }
 
 const topicsWindow = makeWindow('docs', 'en')
-const topics = Object.keys(topicsWindow.window.RovaiDocs.topics)
+const topics = Object.keys(topicsWindow.window.LoomDocs.topics)
 topicsWindow.window.close()
 const written = []
 for (const lang of ['en', 'zh']) {

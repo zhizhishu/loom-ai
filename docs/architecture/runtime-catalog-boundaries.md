@@ -74,7 +74,7 @@ Command 的入口/指纹验证和必要刷新只在 Fleet cold spawn 执行；wa
 外部原生配置变化不触发扫描、比较或隐式新 Session；其他 Runtime 的策略不变。
 
 Bootstrap 的 `managed_system_prompt` 语义不变：完整冻结 B 经官方 `appendSystemPrompt({state})`
-追加到原生 System，user 只有 P。每 Host 一个 Mod，正文通过已有 ACP 的 `/rovai-bootstrap` 控制命令
+追加到原生 System，user 只有 P。每 Host 一个 Mod，正文通过已有 ACP 的 `/loom-bootstrap` 控制命令
 保存在 Mod 内存；初始化只校验一次 revision/局部 nonce/PID 归属并删除 ready 文件。没有 Bootstrap
 正文文件、HOME fallback、专属池/锁/缓存。原输入确认见 revision 5；
 其中旧物理交付描述由 v72 替代，冻结内容、选择、上下文版本和证据边界不变。
@@ -102,7 +102,7 @@ Windows x64，Linux x64 随独立目标机验收后开放；四行均采用既�
 Cline 的暂缓公开不变。Preview 不代表完整平台资格验收通过；不绑定虚构证据，
 不显示常驻实验标签。Linux 取舍见 V1.72-D61，macOS/Windows 取舍见 V1.72-D60。旧 1.74.1/1.79.1 BYOK
 目录缺口属于历史证据；1.88 的原生证据与尚未覆盖范围见实施记录。
-官方 1.88 Windows 原生 ACP 的 MCP executable 含空格路径／复杂 argv 限制在不经过 Rovai 时同样可复现；
+官方 1.88 Windows 原生 ACP 的 MCP executable 含空格路径／复杂 argv 限制在不经过 LOOM 时同样可复现；
 普通 `node` 与简单参数可用。拒绝写权限会阻止文件修改，原生可能直接结束该轮而不发公开最终回复，
 此时 Core 如实报告缺失最终输出。上述边界不通过修改上游包、复制原生配置或新建进程机制掩盖。
 
@@ -111,7 +111,7 @@ Cline 的暂缓公开不变。Preview 不代表完整平台资格验收通过；
 Cline 仅使用用户选中或正常发现的官方 `cline --acp`，协议 `acp-v1`，复用共享 ACP Client/Host/Fleet。
 Native Hub、WebSocket、discovery、私有登录后端、完整历史搬运和 compaction 注入已退出。
 无固定版本门槛、认证 Provider/字段白名单、凭据副本、独占锁或账号强制 cold。
-用户原生来源由同一安装认证与刷新；必要静态 Key 参数仅做原生 BYOK 适配，Rovai 不变更端点或凭据。
+用户原生来源由同一安装认证与刷新；必要静态 Key 参数仅做原生 BYOK 适配，LOOM 不变更端点或凭据。
 
 冻结 Bootstrap 仍由原生不可变 System Rule 提供，user 只有 Dynamic Context；原生只读观察保留稀疏数值。
 同名 MCP 按既有策略只投影一条路径；当前安装未使用 ACP mcpServers，保留 Host 私有原生配置。
@@ -182,8 +182,8 @@ Runtime Startup Settings 保存本机程序路径及按 Runtime 隔离的通用�
 
 ### 受管执行的原生自动记忆
 
-Rovai 管理的 Claude Code 与 Codex 执行关闭 Runtime 原生自动记忆；Rovai Memory、原生会话连续性和项目工程规则保持不变。
-该策略不删除既有数据，也不控制 Rovai 之外启动的 Runtime。不新增用户开关、Runtime Home 或文件访问隔离。
+LOOM 管理的 Claude Code 与 Codex 执行关闭 Runtime 原生自动记忆；LOOM Memory、原生会话连续性和项目工程规则保持不变。
+该策略不删除既有数据，也不控制 LOOM 之外启动的 Runtime。不新增用户开关、Runtime Home 或文件访问隔离。
 
 Claude 在既有私有临时 settings 文件中合入 `env.CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"`，保留 Fast 三态及其他字段；
 普通 Runtime/Built-in 环境合并后，再对该子进程设置同名环境变量。settings 与 Bootstrap 沿用现有文件持有和清理，
@@ -255,11 +255,11 @@ ACP `available_commands_update` 属于 Session 建立后的动态 Runtime catalo
 不得进入当前 Prompt output，也不能因“没有 Active Prompt”标记协议违规。Host 对已知 config/mode/session-info/
 usage metadata 与 lifecycle extension 使用同一 SessionMetadata 路由，未知 Idle shape 继续 fail closed。
 
-Runtime advertised command、Runtime Skill discovery/load 与 Rovai managed Skill delivery 是三套证据。TRAE
+Runtime advertised command、Runtime Skill discovery/load 与 LOOM managed Skill delivery 是三套证据。TRAE
 `0.120.52` 已实测把内建 Slash Commands 和已加载 Skills 一起投影为 `availableCommands[]`；这只证明 Runtime
-catalog。Rovai 只有在唯一内容的项目 Skill 同时通过新 Session advertisement 与真实调用、且 ownership/cleanup
+catalog。LOOM 只有在唯一内容的项目 Skill 同时通过新 Session advertisement 与真实调用、且 ownership/cleanup
 边界明确时才建立 delivery group。当前 managed TRAE group 只写项目 `.trae/skills`；Runtime 兼容扫描到的
-`.agents/skills`、`.traecli/skills` 或用户目录不因此成为 Rovai-owned 投影目标。
+`.agents/skills`、`.traecli/skills` 或用户目录不因此成为 LOOM-owned 投影目标。
 
 ## Camp 队员 Fast 边界
 
@@ -295,7 +295,7 @@ Claude Code 通过选中的原生 CLI，以 stream-json 双向控制协议优先
 精确关联的成功响应 `models` 是候选目录来源，`--help` 只检查命令参数。Probe 继承原生环境与
 active PATH，使用 `--no-session-persistence`，不追加 model、settings、权限或 Provider 覆盖。
 整个查询沿用 `RuntimeProbeProcess` 的超时、取消和进程树回收。协议读取只限制当前未完成帧，默认
-64 MiB、按需增长，通过 Core 环境变量 `ROVAI_RUNTIME_PROBE_MAX_FRAME_BYTES` 配置字节数。
+64 MiB、按需增长，通过 Core 环境变量 `LOOM_RUNTIME_PROBE_MAX_FRAME_BYTES` 配置字节数。
 删除 256 KiB 单行和 4 MiB 历史累计门槛；解析完成的帧释放，stderr 继续有界保存并持续消费。
 超限完整失败并报告本地读取容量，不截断 JSON 后继续，不作为原生 CLI 拒绝。此规则覆盖复用读取器的
 Claude、ACP、Codex 模型／初始化及 Codex 原生配置查询，不删除文件、日志、图片等其他边界。
@@ -329,7 +329,7 @@ ACP matching Prompt error 至少保留安全数字 JSON-RPC error code 和有界
 字段与历史读取规则见 [Runtime Launch v71](../contracts/runtime-launch-and-verification-v71.md)。
 
 `runtime` 只表示 Runtime/Provider 明确报错；协议、参数和输出格式问题是 `compatibility`，executable/cwd/
-权限/附件目录问题是 `environment`，只有明确 Core 状态、持久化或配置生成证据才能是 `rovai`，否则为
+权限/附件目录问题是 `environment`，只有明确 Core 状态、持久化或配置生成证据才能是 `loom`，否则为
 `unknown`。Renderer 不重新分类，也不从内部 diagnostic code 或 digest 推断原因。
 
 `AgentRunView.failure` 和 `ProductRuntimeAvailability.failure` 只投影该安全对象。显式检查可以持久化 Probe
@@ -364,8 +364,8 @@ digest 不是 Host 输入。不写 Runtime 用户级或 Workspace 配置，也�
 不同解析后 Server 集合不会命中同一 Host，以及 cwd、权限和 Session 绑定仍由各自 AgentRun 冻结。
 
 TRAE 的 `append_system_prompt` 已实测为独立 system message，但正式集成仍使用首包 Charter；能力存在
-不等于模型在冲突场景中可靠服从。Rovai managed Skill 投递只拥有已验证的项目 `.trae/skills`；Runtime
-兼容扫描到的其他项目/用户路径不进入 Rovai ownership。Compaction detector 仍因可靠结构化完成信号
+不等于模型在冲突场景中可靠服从。LOOM managed Skill 投递只拥有已验证的项目 `.trae/skills`；Runtime
+兼容扫描到的其他项目/用户路径不进入 LOOM ownership。Compaction detector 仍因可靠结构化完成信号
 `NotObserved` 而保持 `Disabled`，不是 `Unsupported`。Missing-Send Recovery 则只在 zero-send、
 accepted-send suppression 与真实 tool→final 三条专项 Smoke 通过后启用，不从“Runtime 已支持”反向推断。
 
@@ -382,7 +382,7 @@ run-level。执行台展示不为 Cursor 修改启动环境、创建配置 Overl
 本次需求不新增其协议接入，也不能替代真实 Cursor AgentRun 资格证据。
 Cursor Host 完成 Run 后停止，不跨 Run 延伸未证明的进程状态。
 
-项目 `.cursor/skills` 是 Rovai managed delivery target；该结论只建立可清理文件投影，不把上游文档中的
+项目 `.cursor/skills` 是 LOOM managed delivery target；该结论只建立可清理文件投影，不把上游文档中的
 Skill 扫描能力冒充真实 load/invocation pass。当前所有平台未准入，因此普通产品路径不会实际投影或启动
 Cursor。Settings 的 Agent Runtime 目录默认不展示 Cursor；closed identity 只用于内部兼容、历史读取和后续实现。
 字段级行为见 [Runtime Launch and Verification v55](../contracts/runtime-launch-and-verification-v55.md)，
@@ -416,16 +416,16 @@ output 与 error 不进入 Camp message 或 durable Evidence。字段与幂等�
 只清理 Probe 自有资源；原生初始化可能联网或落盘，检查不保证模型生成、余额或任意项目配置。
 自动化回归与真实模型 smoke 继续由调用方提供隔离环境，详见 [Runtime Launch v49](../contracts/runtime-launch-and-verification-v49.md)。
 
-Kiro 仍通过临时 `.kiro/agents/rovai.json` 与 `--agent rovai` 追加 MCP。Kimi 已按
+Kiro 仍通过临时 `.kiro/agents/loom.json` 与 `--agent loom` 追加 MCP。Kimi 已按
 [Runtime Launch v56](../contracts/runtime-launch-and-verification-v56.md)退役专属 env 文件，普通 Probe 与正式运行都使用原生配置。
 
 ## Kimi Code 当前边界
 
 `kimi-code-cli` 通过 `kimi acp` 复用 ACP v1 Host。Provider、凭据和默认模型由 Kimi 的官方
-`config.toml` 拥有；Core 不读取、复制、合并或改写它们，也不再读取 `~/.config/rovai/kimi-code.env`
-或 `ROVAI_KIMI_CONFIG`，不从私有文件注入 `KIMI_MODEL_*`。旧 env 文件的内容、格式与权限不影响
+`config.toml` 拥有；Core 不读取、复制、合并或改写它们，也不再读取 `~/.config/loom/kimi-code.env`
+或 `LOOM_KIMI_CONFIG`，不从私有文件注入 `KIMI_MODEL_*`。旧 env 文件的内容、格式与权限不影响
 启动、Probe 或 Host 复用；文件保留给用户自行处理，不自动覆盖官方配置。原生进程环境照常继承。
-秘密不进入 Rovai 数据库、Evidence、diagnostics 或公开 command。当前精确边界见
+秘密不进入 LOOM 数据库、Evidence、diagnostics 或公开 command。当前精确边界见
 [Runtime Launch v56](../contracts/runtime-launch-and-verification-v56.md)。
 
 Kimi Code 的 ACP compatibility policy 使用通用 Client Terminal `local_bridged` 模式。初始化真实声明
@@ -444,20 +444,20 @@ continuation 证据。自动化 smoke 的测试 Home 由调用方隔离。
 Kimi AgentRun 正常结束后，健康、quiescent 且 compatibility digest 完全一致的 Host 进入 warm LRU；后继兼容
 Run 直接复用同一 Host/Session。Host 被停止、淘汰或失效后，后继兼容 Run 在继承同一用户原生 Home 的新 Host
 上优先 exact `session/resume`，只有没有 resume 能力时才用带 replay quarantine 的 `session/load`；返回
-Session ID 必须与原 ID 完全相同。v22 创建的 Rovai 私有 Home 不再被新 Host 使用，也不自动迁移或删除；旧
+Session ID 必须与原 ID 完全相同。v22 创建的 LOOM 私有 Home 不再被新 Host 使用，也不自动迁移或删除；旧
 Binding 不可见时沿用一次 continuity-lost replacement。
 
 Kimi/MiniMax 可能在普通文本中返回 `<think>` 块。Core 不再以 provider 或标签推断私有推理：Kimi 的标准
 ACP `agent_message_chunk` 与其他 ACP Runtime 一样原样进入 `agent.text.delta`、Runtime Evidence、terminal
 final 与 Missing-Send candidate，只应用通用 whitespace trim。External MCP 以
-`AdditivePerRun / RovaiWins` 经标准 ACP `session/new/resume/load.mcpServers` 投递，不写用户级 Runtime
+`AdditivePerRun / LoomWins` 经标准 ACP `session/new/resume/load.mcpServers` 投递，不写用户级 Runtime
 配置；完整解析后的 Server 集合进入 Host compatibility，含 AgentRun identity 的 Run-local projection/evidence
 digest 不进入，Server 定义变化仍 fence 旧 Host。stdio、Streamable HTTP、同名整项优先、ContextManifest 和
 真实模型 Tool call 均已验证。Usage/Cost
 保持 Disabled；Compaction 通过 Kimi-only Prompt lifecycle correlation 与 idle/detached exact completion frame
 以 `best_effort` 接入。History Restore
 仅作为 load-only fallback。异步 command/config
-advertisement 只安全路由为私有 metadata，当前没有产品消费者，不作为遗留项。Rovai managed Skill 投影目标为
+advertisement 只安全路由为私有 metadata，当前没有产品消费者，不作为遗留项。LOOM managed Skill 投影目标为
 `.kimi-code/skills`。
 
 本机 `kimi 0.32.0` 使用 MiniMax M3 在 macOS arm64 完成真实 prompt、Shell allow/deny、六类 terminal output、
@@ -521,9 +521,9 @@ Pi 是独立 `pi-jsonl-rpc-v1` Product Runtime，不进入 ACP initialize/storag
 Pi 0.84.4 是当前最低兼容版本；
 这只定义 identity/version gate，不构成平台资格。
 
-正式 Pi Host 只能以 `pi --mode rpc --no-themes --approve --extension <rovai-pi-host-v7>` 保留 Pi 原生 Built-in tools、Extensions、
+正式 Pi Host 只能以 `pi --mode rpc --no-themes --approve --extension <loom-pi-host-v7>` 保留 Pi 原生 Built-in tools、Extensions、
 Skills、Context files、Prompt templates 与用户 Settings；`--approve` 只信任当前项目，不是 Tool Approval，也不改写
-用户全局 trust。Rovai 不提供 `--no-extensions` fallback，任何 Extension
+用户全局 trust。LOOM 不提供 `--no-extensions` fallback，任何 Extension
 启动错误都保留真实诊断并直接失败。Pi Host 进入统一 Fleet，策略为 `resident_multi_session`：一个 Host 串行服务多个 Native Session，并发 Run 使用
 不同 Host。Pi 的复用归属是 Camp + member + 当前会话引用，canonical workspace 仍进入 process digest。
 同工作区不允许跨 Camp 或跨队员借用，删除失效仍保留。其他 Runtime 的
@@ -549,19 +549,19 @@ Bootstrap 使用 managed extension 的 `before_agent_start`，在该 hook 位置
 Bootstrap。该 hook 每轮重新读取 binding，只验证基本结构与 Bootstrap digest；失败只诊断并允许 Pi 继续，不重复
 Session/cwd activation，也不验证 Tool/Skill catalog、提交 Receipt 或 abort。Prompt RPC response 只证明 command round
 trip；当前 Host owner 精确绑定的第一个 `agent_start` 使用现有 Delivery transition 接受 Input 并只发布一次 started。
-Pi 原生 input hook 更早 handled 且没有产生 `agent_start` 时，Rovai 不伪造 started。后加载的原生 extension 仍可继续
-改写最终 provider payload，Rovai 不声明完整 attestation。历史 Receipt 表与数据保留，但新 Run 不读取或依赖。
+Pi 原生 input hook 更早 handled 且没有产生 `agent_start` 时，LOOM 不伪造 started。后加载的原生 extension 仍可继续
+改写最终 provider payload，LOOM 不声明完整 attestation。历史 Receipt 表与数据保留，但新 Run 不读取或依赖。
 Pi system prompt 不属于压缩的消息历史，compaction strategy 为
 `native_system_prompt_preserved`，因此不加入 redelivery requirement 或 observer lease。
 
 managed Skill target 为 `.pi/skills`，但 extension 不再通过 `resources_discover` 追加路径，Core 也不读取
-`get_commands` 或证明完整 Runtime catalog；项目原生与 Rovai 投递 Skill 统一由 Pi ResourceLoader 按 workspace trust
-发现。Pi 0.84.4 的真实原生 smoke 已调用带私有随机标记的 Rovai managed Skill，并覆盖 Revision 更新、禁用与恢复、
+`get_commands` 或证明完整 Runtime catalog；项目原生与 LOOM 投递 Skill 统一由 Pi ResourceLoader 按 workspace trust
+发现。Pi 0.84.4 的真实原生 smoke 已调用带私有随机标记的 LOOM managed Skill，并覆盖 Revision 更新、禁用与恢复、
 取消分配与恢复、Core 重启、project-owned 同名 shadow、同 Host 相邻 Session 无泄漏及硬删除后的不可见性，因此
 Pi managed Skill delivery group discovery 声明为 `Verified`。该等级只证明 `.pi/skills` 投递项的原生发现、调用与
-生命周期，不声明 Rovai attestation 完整 Prompt/Context/Template/Extension catalog。v7 extension 不固定 Active Tools；所有 Built-in 与用户
-Extension Tool 都按 Pi 原生语义执行。Pi 没有 Rovai Approval、sandbox 或 permission option，公共 permission value
-为空对象且 compatibility digest 不含 approval mode。Rovai 消息不是 Pi TUI command input；Formatter 22 payload不解析 `/...`，原样成为
+生命周期，不声明 LOOM attestation 完整 Prompt/Context/Template/Extension catalog。v7 extension 不固定 Active Tools；所有 Built-in 与用户
+Extension Tool 都按 Pi 原生语义执行。Pi 没有 LOOM Approval、sandbox 或 permission option，公共 permission value
+为空对象且 compatibility digest 不含 approval mode。LOOM 消息不是 Pi TUI command input；Formatter 22 payload不解析 `/...`，原样成为
 `prompt.message`。当前已授权图片只从 ContextManifest 结构化 attachment refs 取得，以 exact bytes/MIME/order 经
 `prompt.images` 发送，schema-2 evidence 直接绑定 Delivery，不存在 Prompt Transform。Pi External MCP
 固定为 `Unsupported`：成员已有 Assignment 与全局配置保留，但 Pi dispatch 在 projection 前分流并静默忽略，不读取
@@ -570,7 +570,7 @@ subsystem。历史 Pi ContextManifest/Receipt 中的 MCP 字段只作历史事�
 MCP 配置变化不影响 Pi compatibility、Host reuse、LRU 或 exact resume，切换到支持 MCP 的 Runtime 后原 Assignment
 继续生效。`abort` 使用普通 pending RPC correlation，调用方超时后的合法迟到 response 仍被消费。第三方
 Extension 的未映射交互返回 cancelled/denied，不 poison Host。stderr、startup prelude 与可恢复单条 malformed stdout
-进入脱敏 Runtime diagnostic；持续 framing、response identity 或 Rovai-owned binding identity 冲突才 poison Host。
+进入脱敏 Runtime diagnostic；持续 framing、response identity 或 LOOM-owned binding identity 冲突才 poison Host。
 `agent_settled` 是唯一成功边界；Usage 只读 terminal assistant `message_end.message.usage`，未知
 reasoning/cost 保持 NULL。
 
@@ -595,7 +595,7 @@ descriptor 的保守 `recommendedValue` 不替代队员 draft。静态 descripto
 认证、模型、Session 或动态 capability 证据。
 
 Kiro 暴露 Host-scoped `trust_all_tools=off|on`，新 draft 默认 `on`；真实 ACP Host 映射为
-`kiro-cli acp --agent rovai --trust-all-tools`。Probe 与 Runtime Check 不携带 trust-all，
+`kiro-cli acp --agent loom --trust-all-tools`。Probe 与 Runtime Check 不携带 trust-all，
 `CoreEnforcedV1 + read_only Workspace` 的 effective launch 也会收窄为不传该 flag。既有成员配置不由
 discovery 或迁移扩权；permission schema digest
 变化时不能保留旧 Ready，用户必须通过既有 drift 流程显式重存。
@@ -644,13 +644,13 @@ pipe-owned companion 在 Unix 补充回收原生 detached Bash 进程组；Windo
 Host 注入官方 bundled/personal Provider Config 路径，初始化读取 `workspace/readPresentation`，
 创建 Session 时传 `ModelSelection`，显式切换时使用 `session/setModel`；旧版仍沿用只读
 `runtimeModel`、App `.zcode/v2/config.json` 的 family 选择与 `workspace/updateProviderRegistry`。
-两条路径都不建立 Rovai provider 配置或解密登录文件。新版 app-server 不自动取得桌面 App 的账号
+两条路径都不建立 LOOM provider 配置或解密登录文件。新版 app-server 不自动取得桌面 App 的账号
 Provider snapshot；当前可独立验收的路径是官方 personal Provider Config 中的 BYOK。
 Start Plan 的账号同步、App 内临时人机验证、账号刷新和 Team Plan 动态凭据尚未接入；
 配置加载或无消息 Session Probe 不能作为账号生成通过的证据。原生失败终态发布脱敏错误，
 不因 `error` 状态误触发断线恢复。旧版个人 Coding Plan 的签名凭据由官方内核处理；
 Start Plan 的验证回调仍显式报告未应用并给出操作指引。
-图片沿用授权附件路径，由原生 Read 转为模型图片内容；Read 保持读取活动，不形成 Files Changed 或修改 Diff。原生配置变化 fence Host 与 Binding。MCP 合并遵从原生用户/项目优先级，再叠加当前 Rovai Assignment；
+图片沿用授权附件路径，由原生 Read 转为模型图片内容；Read 保持读取活动，不形成 Files Changed 或修改 Diff。原生配置变化 fence Host 与 Binding。MCP 合并遵从原生用户/项目优先级，再叠加当前 LOOM Assignment；
 warm resume 不刷新 MCP，所以集合变化不能沿用旧 Host。协议、FirstPayload、权限、Usage 与保留能力见
 [Runtime Launch v44](../contracts/runtime-launch-and-verification-v44.md)。平台资格与 Machine Ready 分开维护。
 
@@ -672,7 +672,7 @@ set_config_option 设置并核对。普通 Probe 使用该 Runtime 原生 Home�
 认证字段沿用 ACP 握手语义，不证明 Key 可用、余额或模型生成成功。
 ACP composition 的 provider/model 是该入口自己的 native default，独立于交互入口的
 agent-default-model settings。BYOK 仍通过原生 llm-pi-ai providers 与 ACP profile patch 配置，
-Rovai 显式选模使用真实 catalog ID；产品不读取其他 Runtime 的凭据。
+LOOM 显式选模使用真实 catalog ID；产品不读取其他 Runtime 的凭据。
 
 DSH 的 `reasoning_effort` 只属于响应中当前选中的 Provider + Model，不向整个目录复制档位或
 `currentValue`。其余条目保留“尚未读取”，不等同于“已确认无选项”。现有
@@ -714,7 +714,7 @@ Probe 与执行 Host 共用 `dsh/models.mjs` 模型配置准备插件。最终�
 **DSH 原生迁移期间的 Patch 隔离**：新式 Settings 存在原生导入能力时，插件观察 DSH 自己发起的
 导入 promise，先保存私有的非覆盖备份，待逐项写入结束并核对模型部分后才准备补充与兼容参数。
 文件改名或握手成功不能代替完成信号。旧式 Settings 不等待迁移；无法确认新式导入完成能力时，
-保留原生路径并诊断，不冒险注入模型覆盖。Rovai 不解析旧文件执行搬迁、不重命名文件、不写 ACP Profile，
+保留原生路径并诊断，不冒险注入模型覆盖。LOOM 不解析旧文件执行搬迁、不重命名文件、不写 ACP Profile，
 不读取 `settings.yaml.imported` 作为活动配置，也不另建 DSH Home 或迁移数据库。
 
 补充与 Responses 兼容默认值合成完整的模型配置，通过原生 Loader 的 `Entry.update` 仅在进程内应用；
@@ -774,7 +774,7 @@ Skills 使用 `.dsh/skills` 与原生项目/用户来源追加；MCP 使用标�
 权限使用原生 `sandbox_mode` 与 `approval_policy`，只关闭会重写这两个独立参数的交互式 preset 插件，原生
 settings 文件不变。队员页、持久值与 Host patch 使用同一原生名称和值；Workspace access 不覆盖它们。
 DSH 原生 sandbox/approval 拥有决定权：Core 只展示并原样返回 Runtime 实际发出的审批请求与选项，不按 MCP
-工具名、副作用注解或 read-only 状态合成 allow/deny/ask。当前 DSH 未为某个 MCP 调用发出审批时，Rovai 不增加
+工具名、副作用注解或 read-only 状态合成 allow/deny/ask。当前 DSH 未为某个 MCP 调用发出审批时，LOOM 不增加
 第二层 guard；同名遮蔽仍只是 MCP 配置投影。不借用其他 Runtime Home，也不扩张附件写权限。
 
 ACP usage_update 的 used/size 仅形成 context gauge。官方 committed assistant/message 与自动
@@ -826,7 +826,7 @@ Write 的 Boolean `created` 与 Write/Edit 的结果 `details.patch`；编号/�
 相对路径只从同调用唯一结构化路径补齐，缺 patch 不从输入或磁盘重建；
 实测与其他 18 款的差异见[完整对照](../research/minimax-code-runtime/full-parity-2026-10-16.md)。
 
-原生问卷暂不承接为 Rovai 表单。客户端不广告 elicitation form，MiniMax 无可用答题路径时由
+原生问卷暂不承接为 LOOM 表单。客户端不广告 elicitation form，MiniMax 无可用答题路径时由
 原生 dismiss；`questionnaire:` permission options 在普通审批和免审批之前返回 `cancelled`，
 不能用允许执行代替选择答案。已观察到未承接问卷的 Prompt 不因非空文字或已公开发送而成功；
 原生错误与取消仍先按各自终态处理。正常 `end_turn` 下公开失败为

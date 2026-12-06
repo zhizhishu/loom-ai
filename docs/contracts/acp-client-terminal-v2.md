@@ -97,7 +97,7 @@ warm reuse。
   `terminal=false` Runtime 行为保持原合同。
 
 当前 macOS arm64 产品证据还包含 Kimi Code 0.38.0 的隔离开发 App/Camp AgentRun：App Deep Probe 为
-authenticated/ready，两次 Bash 分别返回 execution root cwd 与 `ROVAI_KIMI_038_TERMINAL_OK`，Run 成功，
+authenticated/ready，两次 Bash 分别返回 execution root cwd 与 `LOOM_KIMI_038_TERMINAL_OK`，Run 成功，
 终态后没有遗留 Kimi/Terminal 子进程。该历史证据证明默认 cwd 与生命周期，不外推为 execution-root containment
 或其他平台的独立资格运行。
 

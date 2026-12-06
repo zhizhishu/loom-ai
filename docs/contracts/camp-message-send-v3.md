@@ -145,12 +145,12 @@ list every offending `--to` or inline source with stable reason and require a ne
 ## 7. Concise help
 
 ```text
-rovai send
+loom send
 Publish one public Camp message. --to and inline @agent_id wake the addressed Agents; omit both for a public-only update. Addressing your direct caller returns the result and wakes it.
 
 Examples:
-  rovai send --body 'Status update'
-  rovai send --to agent_5 --body 'Review complete'
+  loom send --body 'Status update'
+  loom send --to agent_5 --body 'Review complete'
 ```
 
 The `--to` field description is: `Optional Agent to wake; repeat for multiple recipients.`

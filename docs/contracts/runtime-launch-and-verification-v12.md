@@ -42,7 +42,7 @@ Prompt. The Host MUST route `available_commands_update`, `config_option_update`,
 metadata. They MUST stay out of Prompt output and MUST NOT set `ProtocolViolated` merely because no Prompt is active.
 Unknown Session-scoped Idle messages continue to fail closed.
 
-`available_commands_update` is Runtime-advertised catalog evidence only. It does not prove Rovai owns a file delivery
+`available_commands_update` is Runtime-advertised catalog evidence only. It does not prove LOOM owns a file delivery
 path, and it does not by itself prove that invoking a command loads a Skill. A `session/load` response also does not end
 replay immediately: the Host keeps a bounded post-response settling window and quiet period, quarantines late replay,
 and only then accepts the next Prompt.

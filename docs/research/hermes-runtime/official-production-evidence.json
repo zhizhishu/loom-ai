@@ -27,7 +27,7 @@
   "core": {
     "runtime": "hermes-cli",
     "version": "Hermes Agent v0.22.4 (2026.9.24) · stable · local 4d04303818b6",
-    "thread": "rvcamp_01m5kr86a4e3hs2naabc2fwjxp",
+    "thread": "loomcamp_01m5kr86a4e3hs2naabc2fwjxp",
     "run": "fb5dff50-1a83-4426-a478-cadef36d8534",
     "evidenceCount": 10,
     "patch": true,
@@ -125,7 +125,7 @@
     "steer": true,
     "nativeErrorDetail": true,
     "mcpAddChangeRemove": true,
-    "mcpRovaiWins": true,
+    "mcpLoomWins": true,
     "mcpUnavailableRejected": true,
     "sameNameExplicitNativeToolset": true
   },
@@ -171,9 +171,9 @@
     "Native file snippets are not full before/after states"
   ],
   "fixtures": {
-    "wire": "rovai-hermes-wire-dsIDWL",
-    "experience": "rovai-hermes-experience-gUPMcr",
-    "core": "rovai-hermes-core-dISqud"
+    "wire": "loom-hermes-wire-dsIDWL",
+    "experience": "loom-hermes-experience-gUPMcr",
+    "core": "loom-hermes-core-dISqud"
   },
   "cleanup": {
     "privateCredentialHomesRemoved": true,
@@ -201,7 +201,7 @@
       "countedOnce": true,
       "requests": 2
     },
-    "failedUsageFixture": "rovai-hermes-failed-usage-F6FEla",
+    "failedUsageFixture": "loom-hermes-failed-usage-F6FEla",
     "nativeDaemonStormBackoffDisabledForExternalOwner": true,
     "nativeExecutorPatched": false,
     "validation": {

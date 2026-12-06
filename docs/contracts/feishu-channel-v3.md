@@ -21,7 +21,7 @@ last_updated: 2026-08-30
 - Header 保留真实队员和终态，稳定用时直接可见；失败不能因收起过程而变成成功。
 - narration、plan、diagnostic、command 与所属 file changes 放入一个 Card JSON 2.0 原生 `collapsible_panel`，
   初始 `expanded=false`，标题为“查看执行过程”，并显示可翻转的标准箭头。
-- 点击标题在飞书客户端展开/收起当前页，不依赖 Rovai 回调，不创建 delivery，不修改 Core 状态。
+- 点击标题在飞书客户端展开/收起当前页，不依赖 LOOM 回调，不创建 delivery，不修改 Core 状态。
 - 展开后仍按原始时序逐项呈现；不合并 command、不增加工具组折叠或“已执行 N 项”摘要。
 - `publicOutput` 留在折叠面板外，每页都可见；与它完全相同的 narration 不再作为隐藏副本显示。
 - 没有过程、只有正文时不提供空的展开入口；两者都为空时诚实显示“没有可展示的执行记录。”。

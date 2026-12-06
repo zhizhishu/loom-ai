@@ -20,4 +20,4 @@ last_updated: 2026-10-13
 
 Command Code 的 Rust/JS Bootstrap 正文均支持 **128 KiB**，绑定 JSON 支持 **256 KiB**，Rust 写入与 JS
 读取均检查真实外层字节数。Cline Bootstrap 正文同步为 **128 KiB**；其他无此瓶颈的 Adapter、工具结果
-和 IPC 限额不盲目放大。这些是 Rovai 内部容量，外部模型/CLI 的真实限制仍需实测。
+和 IPC 限额不盲目放大。这些是 LOOM 内部容量，外部模型/CLI 的真实限制仍需实测。

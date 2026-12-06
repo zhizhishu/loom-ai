@@ -18,10 +18,10 @@ After `quitAndInstall` has synchronously accepted the installer handoff, native 
 [Camp Composer Draft v11](camp-composer-draft-v11.md); only then may it dispose update timers and invoke
 [Planned Shutdown v6](planned-shutdown-v6.md).
 
-If Composer preparation fails, the installer handoff is not reclassified or claimed to have rolled back, but Rovai
+If Composer preparation fails, the installer handoff is not reclassified or claimed to have rolled back, but LOOM
 does not start service drain, Core shutdown or `app.exit`. The current Camp and Lexical content remain available with
 the existing Draft save failure, and a later native quit retries preparation. Installer staging must still precede this
-fence: Rovai cannot shut down Core merely to discover that the platform updater rejected installation synchronously.
+fence: LOOM cannot shut down Core merely to discover that the platform updater rejected installation synchronously.
 
 ## References
 

@@ -1,6 +1,6 @@
 ---
 name: cli-operations
-description: Choose among Rovai messages, Missions, history and Memory; coordinate parallel member requests, multi-step operations or recovery. For one known operation, use its command help directly.
+description: Choose among LOOM messages, Missions, history and Memory; coordinate parallel member requests, multi-step operations or recovery. For one known operation, use its command help directly.
 ---
 
 # LOOM CLI coordination

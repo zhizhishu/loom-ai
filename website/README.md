@@ -1,6 +1,6 @@
-# Rovai website
+# LOOM website
 
-The public English and Chinese website is built with VitePress and deployed from this directory only. The homepage, download page, and 38 guide topics each have an English and Chinese URL. Public routes start at `/` and `/zh/`; VitePress uses `base: '/'` for `rovai.dev`.
+The public English and Chinese website is built with VitePress and deployed from this directory only. The homepage, download page, and 38 guide topics each have an English and Chinese URL. Public routes start at `/` and `/zh/`, and VitePress uses `base: '/'`. Internal links stay site-relative; the public origin is deployment configuration and is never hard-coded.
 
 ## Local build
 
@@ -16,12 +16,14 @@ The agent setup guide is maintained in `scripts/source/guides/agent-setup.en.md`
 
 The `multiple-providers.html` guide uses the same Markdown pipeline, with sources in `scripts/source/guides/multiple-providers.en.md` and `multiple-providers.zh.md`. It explains per-teammate API endpoints and keys using Claude Code and generic Provider A/B examples; its reference links are explicitly labeled as external official documentation.
 
-`site/public/` contains the selected product images, diagrams, and Orbit teaching example. The prototype's review evidence, capture scripts, and local test data are not published. Existing core tutorial screenshots were captured with the local v0.4.0 app; download links and upgrade wording follow the published v0.5.1 release. Screenshots illustrate the documented workflow and are not a separate v0.5.1 visual acceptance result.
+`site/public/` contains the selected product images, diagrams, and Orbit teaching example. The prototype's review evidence, capture scripts, and local test data are not published. LOOM is a beta: pages state the fresh-install boundary (new application, new data, new authentication and pairing; earlier installations are not upgraded, databases are not migrated, and old directories are not removed automatically). Most screenshots were captured with an earlier build of the product line; they illustrate the documented workflow and are not visual acceptance evidence for the current beta. `feishu-loom-execution-{en,zh}.jpg` is a byte-identical rename of the previous capture and still needs a fresh end-to-end capture.
 
-Deployment guides use Desktop 0.5.1 and Server 0.5.1 from the same `v0.5.1` release and source commit. Their real captures, historical 0.4.0 issue, and untested network/platform paths are recorded in [deployment-notes.md](deployment-notes.md). `scripts/source/docs-deployment.js` owns this group, preserving the existing `remote.html` route. Editable network diagrams live in `site/public/assets/diagrams/`, with example service/proxy files in `site/public/examples/deployment/`.
+Deployment guides describe the same beta release as the download page. Their real captures, historical publication record, and untested network/platform paths are recorded in [deployment-notes.md](deployment-notes.md), which is a historical record of the earlier product line and not LOOM test evidence. `scripts/source/docs-deployment.js` owns this group, preserving the existing `remote.html` route. Editable network diagrams live in `site/public/assets/diagrams/`, with example service/proxy files in `site/public/examples/deployment/`.
 
-## Release and domain
+## Release and origin
 
-Update the version and asset names in `scripts/source/site.js` only after the complete unified release is published and its assets are publicly downloadable. The download page links to `v0.5.1`: Desktop for macOS arm64, macOS x64, and Windows x64; Server for macOS arm64/x64, Windows x64, and Linux x64 GNU. Verify versions, shared source SHA, release metadata and all download assets together. Promote `scripts/server-release-tag.txt` after publication; keep the legacy `scripts/server-channel.txt` fixed at `0.4.1` for older clients.
+Update the version and asset names in `scripts/source/site.js` only after the complete unified release is published and its assets are publicly downloadable. The version must match `build/release-metadata.json`; `scripts/check-output.mjs` reads that file and rejects a mismatch. The download page links to Desktop (`LOOM-<version>-arm64.dmg`, `LOOM-<version>-x64.dmg`, `LOOM-<version>-x64.exe`) and Server (`loom-server-<version>-<target>.tar.gz|zip` for macOS arm64/x64, Windows x64 and Linux x64 GNU) from the live release repository `zhizhishu/loom-ai`. Verify versions, shared source SHA, release metadata and all download assets together.
 
-GitHub Pages should use **GitHub Actions** as its source and have `rovai.dev` as its custom domain. Configure DNS at Cloudflare with the GitHub Pages apex A records and `www` CNAME; keep the domain verification TXT record. The workflow runs on changes under `website/` merged into `main`, and can also run manually. It does not build or publish the desktop app.
+Set `LOOM_SITE_ORIGIN` (for example `https://example.com`) when the site is served from a public origin. The sitemap is emitted only when that variable is set; with it unset the build stays origin-agnostic and publishes no sitemap. Hosting configuration (custom domain, DNS records, TLS) belongs to the deployment, not this repository, and must not be copied from the earlier product's domain.
+
+The deployment workflow runs on changes under `website/` merged into `main`, and can also run manually. It does not build or publish the desktop app.

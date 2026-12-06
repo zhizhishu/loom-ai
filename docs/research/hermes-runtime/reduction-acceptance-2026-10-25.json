@@ -8,7 +8,7 @@
     "terminalBackend": "local"
   },
   "controlled": {
-    "fixture": "rovai-hermes-native-session-MJWMOO",
+    "fixture": "loom-hermes-native-session-MJWMOO",
     "command": "node scripts/smoke-hermes-native-session.mjs <official-source> <prepared-python>",
     "provider": "loopback scripted Responses; no paid model",
     "isolation": [
@@ -115,7 +115,7 @@
   "interpretation": [
     "Every observed main model request ran without a projected Hermes context.json; Run authorization used the existing in-memory registry.",
     "Successful Runs persisted NULL Host/Binding/runtime compatibility digests and still resumed the original native Session.",
-    "Both members executed plain rovai send; A0 background invocation first made during A1 belonged to A1 by the approved call-time policy.",
+    "Both members executed plain loom send; A0 background invocation first made during A1 belonged to A1 by the approved call-time policy.",
     "Core shutdown, cancellation and SIGKILL did not kill the shared Gateway or replay accepted input.",
     "First and genuine update payloads remained correct; two native compactions produced no rules redelivery.",
     "Native config/.env hashes were unchanged and native system instructions remained present."
@@ -129,7 +129,7 @@
   ],
   "afterMainMerge": {
     "mainCommit": "1028095f6d318f1d77802c518ec76f97c036f402",
-    "fixture": "rovai-hermes-native-session-TPM8dy",
+    "fixture": "loom-hermes-native-session-TPM8dy",
     "nativeCommit": "4d04303818b61bf3aa09278af48356315515965b",
     "checks": {
       "noHermesContextProjection": true,

@@ -20,7 +20,7 @@ Every formal Agent Runtime receives exactly three model-visible filesystem scope
 ```text
 execution workspace                         existing workspace access
 current Camp Published Attachment root      read-only product contract
-current Host exact ROVAI_RUN_TMP             writable temporary output root
+current Host exact LOOM_RUN_TMP             writable temporary output root
 ```
 
 The Run tmp MUST be the same path injected into the Host environment and returned by active built-in lease

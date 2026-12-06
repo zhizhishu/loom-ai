@@ -43,7 +43,7 @@ v4 新增的下列 wire 在 v6 中不存在：
 
 ```text
 FilePreviewApi.resolveMessageReferences
-rovai:file-preview-resolve-message-references
+loom:file-preview-resolve-message-references
 ResolveMessageFileReferencesRequest
 ResolveMessageFileReferencesResult
 ```
@@ -63,7 +63,7 @@ ResolveMessageFileReferencesResult
 用户点击显式本地 Markdown 链接后，完整重走 v3 打开链路：Core 校验 exact Message 来源，Main 解析相对或绝对
 路径并检查文件身份，再由既有 classifier 结合扩展名、大小、MIME、内容和平台能力决定结果：
 
-- 支持预览：创建或激活 Rovai Preview Tab；
+- 支持预览：创建或激活 LOOM Preview Tab；
 - 不支持预览：交给系统默认应用，不创建 Preview Tab、长期 handle 或 watcher；
 - 文件不存在、不可访问或来源不成立：返回既有公开错误。
 

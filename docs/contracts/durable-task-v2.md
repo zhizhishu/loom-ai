@@ -15,7 +15,7 @@ ADR-0136与
 ADR-0137；Agent CLI 的 wire、
 stdout 和版本矩阵由 [Built-in Tool Transport v4](builtin-tool-transport-v4.md)负责。
 
-这是 clean-break 合同。旧四态 Task、旧输入字段、旧结果形状和旧 Rovai-owned Task 数据
+这是 clean-break 合同。旧四态 Task、旧输入字段、旧结果形状和历史 Task 数据
 不迁移、不回填、不翻译。
 
 ## 1. 领域边界
@@ -26,7 +26,7 @@ Task 是一个 Camp 内的持久责任记录，只拥有范围、负责人、业
 | 层次 | 权威事实 |
 | --- | --- |
 | Task | 持久责任、负责人、范围、状态与关闭说明 |
-| `camp.message.send` / `rovai send` | 公共通知与显式 A2A 委派 |
+| `camp.message.send` / `loom send` | 公共通知与显式 A2A 委派 |
 | AgentRun | 执行生命周期、Runtime 状态与运行证据 |
 
 以下行为不属于 Task：
@@ -45,10 +45,10 @@ Acceptance Criteria 是有序文本条件，不跟踪逐项完成状态。`compl
 
 | Canonical operation | CLI |
 | --- | --- |
-| `team.create_task` | `rovai task create` |
-| `team.get_task` | `rovai task get` |
-| `team.update_task` | `rovai task update` |
-| `team.list_tasks` | `rovai task list` |
+| `team.create_task` | `loom task create` |
+| `team.get_task` | `loom task get` |
+| `team.update_task` | `loom task update` |
+| `team.list_tasks` | `loom task list` |
 
 Catalog 使用下列稳定说明；命令帮助可以更短，但不得改变语义：
 
@@ -73,7 +73,7 @@ Catalog 使用下列稳定说明；命令帮助可以更短，但不得改变语
 
 ### `team.list_tasks`
 
-> Discover a bounded page of compact Task summaries visible to this Agent. Use rovai task get for
+> Discover a bounded page of compact Task summaries visible to this Agent. Use loom task get for
 > full content. This command is not a waiting primitive and must not be repeatedly polled.
 
 ## 3. 规范化与计数
@@ -547,7 +547,7 @@ CampTurn cancellation。Task `cancelled` 表示持久责任终止，不是历史
 
 v0.47 直接采用五态 schema 与本合同字段，不迁移 v0.46 Task、旧 command result、旧 catalog
 或旧 replay 记录。Reset 只能按 ADR-0118
-清理 Rovai-owned App data，不得触碰用户 workspace、外部 Runtime Home/config/credentials 或
+清理 LOOM-owned App data，不得触碰用户 workspace、外部 Runtime Home/config/credentials 或
 外部 MCP state。
 
 Task Detail 可以关联 audit、AgentRun 和 Delivery，但这些关系不成为 `TaskDetail`/TaskRecord

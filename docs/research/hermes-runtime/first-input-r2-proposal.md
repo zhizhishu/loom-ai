@@ -21,10 +21,10 @@ last_updated: 2026-10-24
 ## 变更前
 
 令 B 为 Core 为本次输入准备的完整 Bootstrap，P 为现有 Dynamic Context Formatter 生成的普通任务正文。
-B 包含既有 SESSION_CHARTER、MEMBER_IDENTITY、可选 TEAM_GUIDANCE、ROVAI_PLATFORM_SKILLS、
+B 包含既有 SESSION_CHARTER、MEMBER_IDENTITY、可选 TEAM_GUIDANCE、LOOM_PLATFORM_SKILLS、
 可选 MEMORY_ENTRYPOINT；省略条件、顺序和内容继续由各自合同拥有。
 
-生产路径：共享 ACP 客户端 → Rovai Python 启动器 → 官方 ACP；启动器准备 Binding 私有 Home、
+生产路径：共享 ACP 客户端 → LOOM Python 启动器 → 官方 ACP；启动器准备 Binding 私有 Home、
 稀疏配置副本、认证与 Skills 链接、逐 Run 专用 Gateway、原生能力关闭覆盖与 post_compaction Hook。
 Core 接受被准入的压缩完成事件后，生成下一普通输入的补发要求。
 
@@ -35,9 +35,9 @@ Core 接受被准入的压缩完成事件后，生成下一普通输入的补发
 首次正文完整形状：
 
 ```text
-[Rovai 协作规则]
+[LOOM 协作规则]
 <B 原文>
-[/Rovai 协作规则]
+[/LOOM 协作规则]
 
 <P 原文>
 ```
@@ -45,11 +45,11 @@ Core 接受被准入的压缩完成事件后，生成下一普通输入的补发
 真实更新正文完整形状：
 
 ```text
-[Rovai 协作规则更新]
-以下规则替换此前的 Rovai 协作规则，继续当前会话与任务。
+[LOOM 协作规则更新]
+以下规则替换此前的 LOOM 协作规则，继续当前会话与任务。
 
 <B 原文>
-[/Rovai 协作规则更新]
+[/LOOM 协作规则更新]
 
 <P 原文>
 ```
@@ -57,11 +57,11 @@ Core 接受被准入的压缩完成事件后，生成下一普通输入的补发
 压缩恢复正文完整形状：
 
 ```text
-[Rovai 协作规则恢复]
+[LOOM 协作规则恢复]
 原生上下文压缩后，重新提供当前协作规则，继续当前会话与任务。
 
 <B 原文>
-[/Rovai 协作规则恢复]
+[/LOOM 协作规则恢复]
 
 <P 原文>
 ```
@@ -79,9 +79,9 @@ Core 接受被准入的压缩完成事件后，生成下一普通输入的补发
 `initial`：新 Native Session 第一条实际任务，B/P 逐字保留：
 
 ```text
-[Rovai 协作规则]
+[LOOM 协作规则]
 <B 原文>
-[/Rovai 协作规则]
+[/LOOM 协作规则]
 
 <P 原文>
 ```
@@ -89,11 +89,11 @@ Core 接受被准入的压缩完成事件后，生成下一普通输入的补发
 `update`：同一 Native Session 最近已接受规则的完整 B 摘要与当前 B 不同：
 
 ```text
-[Rovai 协作规则更新]
-以下规则替换此前的 Rovai 协作规则，继续当前会话与任务。
+[LOOM 协作规则更新]
+以下规则替换此前的 LOOM 协作规则，继续当前会话与任务。
 
 <B 原文>
-[/Rovai 协作规则更新]
+[/LOOM 协作规则更新]
 
 <P 原文>
 ```
@@ -143,11 +143,11 @@ Core 接受被准入的压缩完成事件后，生成下一普通输入的补发
 只保留安装发现、最低版本检查、必要原生错误识别及共享 ACP 处理。
 
 原生 personality、system prompt、memory、画像、Skills、工具、MCP、用户 Hook/插件及默认 ACP 工具取舍
-重新完全交给 Hermes 现有配置和原生行为。Rovai 不自行打开所有工具，也不批准用户 Hook。
+重新完全交给 Hermes 现有配置和原生行为。LOOM 不自行打开所有工具，也不批准用户 Hook。
 这明确改变 R1 中的原生能力关闭／私有 Home 决定，不意味着改变 Core 生成的 B/P。
 原生会话保存、memory 更新、认证刷新仍可以正常写数据；不将用户 Home 设为只读。
 
-只回收 Rovai 启动的 ACP 连接进程；取消走官方 `session/cancel`。
+只回收 LOOM 启动的 ACP 连接进程；取消走官方 `session/cancel`。
 原生自动创建的共享 Gateway 即使是 ACP 后代，也不属于本 Run 的递归回收树。
 连接断开、ACP 被杀与 Gateway 仍执行可以同时发生；结算必须保留未知事实，不把连接退出当作执行已停。
 

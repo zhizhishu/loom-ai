@@ -11,7 +11,7 @@ last_updated: 2026-10-03
 
 Inherits [v34](builtin-tool-transport-v34.md) authentication, transport, receipt and naming compatibility. Contract/CLI are 35, Agent Output is 8 and runtime capability is `builtin_cli.transport.v35`. IPC 2, Envelope 1, receipt 1 and evidence projection schema 4 stay unchanged.
 
-Adds canonical `thread.runs` mapped to `rovai thread runs`, with the input, result and errors in [Thread Runs v1](thread-runs-v1.md). It uses canonical-result-v1 Agent output, without format options. Existing CLI family normalization remains; no camp.runs operation or campId input alias is added. Evidence projection keeps bounded identity, status, count and filter facts, not preview text.
+Adds canonical `thread.runs` mapped to `loom thread runs`, with the input, result and errors in [Thread Runs v1](thread-runs-v1.md). It uses canonical-result-v1 Agent output, without format options. Existing CLI family normalization remains; no camp.runs operation or campId input alias is added. Evidence projection keeps bounded identity, status, count and filter facts, not preview text.
 
 `thread.read` collection output now requires addressing under [Camp History v11](camp-history-v11.md); withdrawn markers remain separate. Current responses undergo current closed Schema validation. Historical result blobs and their original receipts retain their bytes and digests, with no fabricated addressing backfill.
 

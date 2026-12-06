@@ -9,7 +9,7 @@ last_updated: 2026-08-07
 
 # Camp Message Send v1 Contract
 
-本合同定义 Agent 通过 `camp.message.send`（CLI presentation：`rovai send`）提交公共 A2A
+本合同定义 Agent 通过 `camp.message.send`（CLI presentation：`loom send`）提交公共 A2A
 消息的字段、寻址解析、幂等和错误边界。运输 Envelope 采用
 [Built-in Tool Transport v2](builtin-tool-transport-v2.md)；长期结构见
 [Public A2A Message 与 Message Delivery 架构](../architecture/public-a2a-message-delivery.md)。
@@ -128,10 +128,10 @@ addressing error，而是已接受 Delivery 的 waitCondition。
 ## 6. 发现与 CLI 示例
 
 ```sh
-rovai send --to agent_27 --input-file request.json
-rovai send --input-file public-only.json
+loom send --to agent_27 --input-file request.json
+loom send --input-file public-only.json
 ```
 
-`rovai tool list` / `tool describe camp.message.send` 是唯一发现入口。旧的
-`rovai member call`、`team.call_member` 和任何 private-send alias 在 v0.45 catalog 中不存在，
+`loom tool list` / `tool describe camp.message.send` 是唯一发现入口。旧的
+`loom member call`、`team.call_member` 和任何 private-send alias 在 v0.45 catalog 中不存在，
 不会被静默转换。

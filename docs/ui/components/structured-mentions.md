@@ -147,7 +147,7 @@ Composer 选区 Copy/Cut 同时写：
 
 - `text/plain`：Member 使用当前名称或 fallback、All Members 为 `@所有队员`、Skill 为 `/<nameAtSend>`、
   LineBreak 为 `\n`；
-- `application/x-rovai-composer+json`：选区对应的 `ComposerDocument` V2，不是 Lexical JSON；RangeSelection 与
+- `application/x-loom-composer+json`：选区对应的 `ComposerDocument` V2，不是 Lexical JSON；RangeSelection 与
   键盘选中的 Atom NodeSelection 都必须产生对应投影；
 - `text/html`：仅兼容可见文本，不拥有 identity。
 

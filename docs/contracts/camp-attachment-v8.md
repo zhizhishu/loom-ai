@@ -10,7 +10,7 @@ last_updated: 2026-09-06
 # Camp Attachment v8
 
 v8 replaces [v7](camp-attachment-v7.md) as the current contract. It changes only new Desktop user-input
-attachments. Agent `rovai send --file`, Agent-produced artifacts, existing Managed v2 rows and historical
+attachments. Agent `loom send --file`, Agent-produced artifacts, existing Managed v2 rows and historical
 legacy rows retain their preceding contracts.
 
 ## Product model
@@ -46,11 +46,11 @@ binding table is introduced.
 ## Ingress and weak durability
 
 A native `File` path from `webUtils.getPathForFile` is stored directly. If Renderer supplies only bytes or a
-Blob, Main writes them once to `app.getPath('temp')/rovai-<uuid><safe-extension>` and passes that path to Core.
-After Core accepts the reference, Rovai does not delete that file on turn end or App exit; the operating system
+Blob, Main writes them once to `app.getPath('temp')/loom-<uuid><safe-extension>` and passes that path to Core.
+After Core accepts the reference, LOOM does not delete that file on turn end or App exit; the operating system
 owns its lifetime.
 
-Rovai does not copy native sources into `camp-attachments`, Managed v2 or another long-term directory. It does
+LOOM does not copy native sources into `camp-attachments`, Managed v2 or another long-term directory. It does
 not hash, freeze, monitor, repair or search for a replacement. Consequently:
 
 - later reads may observe modified bytes;
@@ -118,7 +118,7 @@ resolve_source_attachments_for_run(source_refs, execution_root, run_tmp)
 
 For each validated source, Core compares `canonical(source)` with `canonical(executionRoot)`. A contained source
 returns its stored path directly. Every other source is copied with ordinary filesystem operations into the
-current `ROVAI_RUN_TMP/source-attachments` and the Run-local path is returned. Copied external directories reject
+current `LOOM_RUN_TMP/source-attachments` and the Run-local path is returned. Copied external directories reject
 nested symlinks and special nodes. Copy failure fails that AgentRun; it does not roll back the already-published
 Message or materialize a durable attachment.
 

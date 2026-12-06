@@ -181,7 +181,7 @@
         "last_error_code": null
       }
     ],
-    "threadId": "rvcamp_01m5532jcdeqrr16a34rcsj4w6",
+    "threadId": "loomcamp_01m5532jcdeqrr16a34rcsj4w6",
     "threadTitle": "MiniMax · 问卷取消与续接",
     "sameSession": true,
     "hostPidObservation": "not_observed; the live probe returned empty PID arrays",
@@ -209,12 +209,12 @@
       "status": "passed"
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests acp::tests::approval_selects_the_exact_native_option_id -- --exact",
+      "command": "cargo test -p loom-core --lib --features extended-tests acp::tests::approval_selects_the_exact_native_option_id -- --exact",
       "passed": 1,
       "failed": 0
     },
     {
-      "command": "cargo test -p rovai-core --lib --features extended-tests pi::tests::unsupported_native_extension_ui_is_cancelled_without_managed_interpretation -- --exact",
+      "command": "cargo test -p loom-core --lib --features extended-tests pi::tests::unsupported_native_extension_ui_is_cancelled_without_managed_interpretation -- --exact",
       "passed": 1,
       "failed": 0
     },

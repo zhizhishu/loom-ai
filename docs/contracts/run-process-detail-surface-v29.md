@@ -16,7 +16,7 @@ last_updated: 2026-09-03
 
 ## 本地展示事件
 
-Core 只能在 Rovai 现有入口已经捕获的 Runtime 精确信号旁生成 `runtime.compaction.display` / schema 1。事件只允许绑定
+Core 只能在 LOOM 现有入口已经捕获的 Runtime 精确信号旁生成 `runtime.compaction.display` / schema 1。事件只允许绑定
 信号捕获当时仍可证明的
 `agentRunId + executionEpoch`；没有 exact active lease/route、Runtime 或 Native Session 不一致、Run 已换 epoch、已取消或
 已终态时静默跳过展示。
@@ -24,7 +24,7 @@ Bootstrap redelivery observation、digest、observer lease、v1 IPC 和 uncertai
 展示事件。Codex `item/started|completed` 的 `item.type=contextCompaction` 必须在普通 activity 投影前拦截；缺少非空
 item ID 时降为不可展示的 native 事件，不能变成 Tool。
 
-Runtime Compact 行只投影 Rovai 当前已有入口能够捕获的原生事件。执行台展示功能不得主动为尚未接入的 Runtime 安装 Hook、
+Runtime Compact 行只投影 LOOM 当前已有入口能够捕获的原生事件。执行台展示功能不得主动为尚未接入的 Runtime 安装 Hook、
 Plugin 或配置 Overlay，也不得修改 Runtime 的启动参数、环境或用户配置。Claude Code 与 Cursor Agent 当前无展示入口；本次
 需求不新增其协议接入。
 

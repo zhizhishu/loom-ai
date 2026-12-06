@@ -32,7 +32,7 @@ OAuth Client 配置和官方域名、响应大小、超时、redirect 拒绝及 
 
 ## 2. 持久会话与静默续期
 
-继续读取 `rovai.sqlite` 的 schema-1 `StoredDingTalkDeveloperSessions`，按 `corpId + userId` 定位当前 Profile。
+继续读取 `loom.sqlite` 的 schema-1 `StoredDingTalkDeveloperSessions`，按 `corpId + userId` 定位当前 Profile。
 本次不删除、迁移或重置既有 Profile；原来任何登录方式得到的合格 Profile 均可继续使用。退出应用或重启不是失效证据。
 
 有效 access token 直接从恢复的 Profile 使用，不打开浏览器。即将过期或已到期时用当前 refresh token 静默更新，再通过

@@ -28,9 +28,9 @@ last_updated: 2026-12-05
 | ID | 决定键 | 已决定内容 | 当前权威 |
 | --- | --- | --- | --- |
 | D1 | `builtin-pi` | 主助手 = 内置 Pi + Pi Purge，开箱即用；Pi、DSH、Codex、Claude Code 四个运行端，Claude Code 产品默认禁用，只在隔离验收显式放开。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[Runtime Catalog](../architecture/runtime-catalog-boundaries.md) |
-| D2 | `db-zero-migration` | 旧数据库零迁移：LOOM 不升级旧 Rovai 库，检测到未知或旧数据契约即结构化拒绝启动，由用户按新安装流程重建，而不是原地迁移。该决定优先于仍在描述旧库原地升级的既有文案（待相关轨道同步），不代表迁移代码已完成。 | [Availability-first Runtime](../architecture/availability-first-runtime.md)、[Runtime 基础不变量](../architecture/foundational-invariants.md) |
+| D2 | `db-zero-migration` | 旧数据库零迁移：LOOM 只接受当前数据契约，检测到未知或历史数据契约即结构化拒绝启动，由用户按全新安装流程重建；不提供原地升级、迁移或自动清理。该决定优先于仍在描述旧库原地升级的既有文案（待相关轨道同步），不代表迁移代码已完成。 | [Availability-first Runtime](../architecture/availability-first-runtime.md)、[Runtime 基础不变量](../architecture/foundational-invariants.md) |
 | D3 | `retire-docs-versions` | 旧 220 条历史 ADR 冻结体系正式退役，正文仅从 Git 历史追溯；同时退役 `docs/versions` 与版本内决策，只保留本页导航、当前主题覆盖与退役登记，并禁止复活目录、迁移清单或编号 ADR。 | [当前决策治理](README.md)、[当前主题覆盖](AUTHORITY-COVERAGE.md)、[退役登记](LEGACY-MAP.md) |
-| D4 | `loom-hard-cut` | rovai → loom 为硬切改名：不迁移旧包、旧浏览器状态与旧数据；旧安装按重装处理，旧格式只作 B0 冻结样本的负向验收输入。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[硬切外部样本](../../scripts/fixtures/hard-cut-e13/external/README.md) |
+| D4 | `loom-hard-cut` | 硬切改名已落地：不迁移旧包、旧浏览器状态与旧数据；旧安装按全新安装处理，历史格式只作 B0 冻结样本的负向验收输入。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[硬切外部样本](../../scripts/fixtures/hard-cut-e13/external/README.md) |
 | D5 | `multi-platform-validation` | 验证分工固定：重编译与 Linux 全量验收在 Colab 隔离机，终验与 Windows/iOS 打包走 GitHub Actions，DE-BERO 只保留正式服务；用户本机不编译、不起服、不调用本机 Claude CLI。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[LOOM 验收](../loom/LOOM-ACCEPTANCE.md)、[开发者指南](../development/README.md) |
 
 已决策决定不能被历史版本记录推翻。需要改变时，先改拥有该语义的当前权威，再更新本表对应条目并说明新的取舍。

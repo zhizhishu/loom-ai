@@ -35,7 +35,7 @@ digest、output、私有 terminal 或 Runtime 名称反推命令。
 
 ## 3. 安全与状态
 
-v17 的 token、password、Authorization、API key、secret、credential 与 `rovai send` 正文脱敏规则应用于所有
+v17 的 token、password、Authorization、API key、secret、credential 与 `loom send` 正文脱敏规则应用于所有
 公开 Shell command。Renderer 不展示 rawInput 的其他字段或 digest。ACP 非零 exit code 显示失败状态与公开
 stdout/stderr；它不会把父 AgentRun 自行改写为失败，Run 终态仍由既有权威流程决定。
 

@@ -2,7 +2,7 @@
 
 Give each teammate their own API endpoint and key through teammate environment variables. A single CLI installation can then connect teammates to different model services at the same time. This guide uses Claude Code to connect to Provider A and Provider B.
 
-![One Claude Code installation serves two teammates. Teammate A connects to Provider A, and teammate B connects to Provider B.](https://rovai.dev/assets/diagrams/multiple-providers-en.svg)
+![One Claude Code installation serves two teammates. Teammate A connects to Provider A, and teammate B connects to Provider B.](/assets/diagrams/multiple-providers-en.svg)
 
 Each teammate runs Claude Code separately and reads their own environment variables at startup. A provider is a service or gateway that supplies the model API.
 
@@ -51,11 +51,11 @@ A reply shows that a request succeeded. Use the service's request records to ver
 
 ### When do changes take effect for a teammate that has already run?
 
-Environment variables are read when a new Claude Code process starts. Saving does not switch the connection of an existing process, and the next message may reuse that process. After it exits or Rovai restarts, newly started processes use the current configuration.
+Environment variables are read when a new Claude Code process starts. Saving does not switch the connection of an existing process, and the next message may reuse that process. After it exits or LOOM restarts, newly started processes use the current configuration.
 
 ### Does this change other teammates or the local Claude Code configuration?
 
-These settings store the current teammate's Claude Code environment variables on the current host. Rovai applies them when starting that teammate. It does not change other teammates' configuration or write these values back to Claude Code's global configuration file.
+These settings store the current teammate's Claude Code environment variables on the current host. LOOM applies them when starting that teammate. It does not change other teammates' configuration or write these values back to Claude Code's global configuration file.
 
 ### Can other agents use this approach?
 

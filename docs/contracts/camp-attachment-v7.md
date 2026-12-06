@@ -14,9 +14,9 @@ Camp ownership, digest/tree receipts, publication transactions, Context projecti
 
 ## CLI source adaptation
 
-An Agent may pass a local file or directory readable by its Runtime to `rovai send --file`. Before the first Built-in Tool
+An Agent may pass a local file or directory readable by its Runtime to `loom send --file`. Before the first Built-in Tool
 IPC, the CLI resolves relative paths against the active lease's `executionRoot`. Parent traversal is rejected. Neither
-Runtime cwd nor an overridden `ROVAI_RUN_TMP` environment variable changes the authoritative roots in the context file.
+Runtime cwd nor an overridden `LOOM_RUN_TMP` environment variable changes the authoritative roots in the context file.
 
 The original selected source is checked before canonicalization. Source leaf symlinks/reparse points and every linked or
 special child in a directory are rejected. Paths below executionRoot/runTmp retain the existing descendant no-follow

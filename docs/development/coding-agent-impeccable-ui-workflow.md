@@ -20,7 +20,7 @@ last_updated: 2026-10-25
 | 产品用途、用户、术语、品牌承诺 | `PRODUCT.md` |
 | 全局视觉、通用控件、色彩职责 | `DESIGN.md` |
 | 配色注册、明暗解析、完整 Token | `docs/ui/themes/` |
-| Rovai 特有复杂组件的结构、状态呈现与交互 | `docs/ui/components/` |
+| LOOM 特有复杂组件的结构、状态呈现与交互 | `docs/ui/components/` |
 | 页面信息优先级、构图与局部约束 | `apps/desktop/.impeccable/surfaces/` |
 | 主题、键盘、缩放和无障碍验收 | `docs/ui/qa/` |
 | 领域、权限、持久化、Runtime 语义 | 当前 Architecture / Contract |

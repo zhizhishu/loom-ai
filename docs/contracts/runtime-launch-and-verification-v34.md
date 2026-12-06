@@ -11,7 +11,7 @@ last_updated: 2026-09-04
 
 v34 replaces [v33](runtime-launch-and-verification-v33.md). v33 的 Pi JSONL transport、无模型调用 Machine Ready、
 原生资源、External MCP `Unsupported`、部分审批、图片、诊断、Usage、private exact Session locator、Resident
-Host 与平台 Preview 保持不变。v34 删除 Rovai 对 Pi 交互式 CLI 和资源目录的二次模拟，并把公共 Fleet 启动改为
+Host 与平台 Preview 保持不变。v34 删除 LOOM 对 Pi 交互式 CLI 和资源目录的二次模拟，并把公共 Fleet 启动改为
 `Reserve → Spawn outside lock → Commit`。
 
 ## 1. 唯一正式启动模式
@@ -19,13 +19,13 @@ Host 与平台 Preview 保持不变。v34 删除 Rovai 对 Pi 交互式 CLI 和�
 正式 Pi AgentRun 只能启动：
 
 ```text
-pi --mode rpc --no-themes --extension <private rovai-pi-host-v6>
+pi --mode rpc --no-themes --extension <private loom-pi-host-v6>
 ```
 
 进程继承目标 executable 的用户 Home、Pi 配置、认证、provider、default model 与 workspace trust。不得追加
 `--no-extensions`、`--no-skills`、`--no-context-files`、`--no-prompt-templates`、`--no-builtin-tools`、
 `--approve` 或 `--no-approve`，也不得在启动失败后重试 managed-only 或 degraded Host。用户/项目 Extension 或
-必要 Rovai extension 使 Host 启动失败时，保留真实安全诊断并直接失败；输入未被接受，不静默改变下一次 Host 的能力。
+必要 LOOM extension 使 Host 启动失败时，保留真实安全诊断并直接失败；输入未被接受，不静默改变下一次 Host 的能力。
 
 Machine Ready 仍使用隔离 config/session root、private `--session` seed 和必要 managed extension，只执行：
 
@@ -47,13 +47,13 @@ qualification suite。
 ## 2. Pi 原生资源与薄 extension
 
 Pi 自己通过原生 ResourceLoader 发现 Built-in tools、用户/项目 Extensions、Skills、Context files、Prompt templates
-和 Settings。Rovai Skill projection 只把本轮冻结 Revision 物化到 workspace `.pi/skills`；managed extension 不处理
+和 Settings。LOOM Skill projection 只把本轮冻结 Revision 物化到 workspace `.pi/skills`；managed extension 不处理
 `resources_discover`，不返回 `skillPaths`，Core 不调用 `get_commands` 验证 catalog，也不把 Skill root、exposure
 digest 或 command catalog 放入 Host compatibility、Session resume、binding 或 receipt。Pi 是否读取 `.pi/skills`
 完全服从自己的 workspace trust 与资源配置。
 
 Pi Skill discovery 能力继续声明，但验证等级是 `DocumentationOnly`，不能把文件投递或历史 smoke 误报为本次
-Runtime catalog attestation。`rovai-pi-host-v6` 只负责 Run/epoch/binding/Session 身份、Bootstrap、managed input
+Runtime catalog attestation。`loom-pi-host-v6` 只负责 Run/epoch/binding/Session 身份、Bootstrap、managed input
 receipt、必要状态/失败上报，以及对确切 `bash/edit/write` 的部分审批；它不固定 Active Tools，也不拥有完整 Tool、
 Skill、Extension 或 template catalog。
 
@@ -63,7 +63,7 @@ sandbox、完整 mutation coverage 或最终 provider payload attestation。
 
 ## 3. 普通 Prompt、Bootstrap 与 receipt
 
-Rovai 输入是普通 Agent Prompt，不是 Pi TUI 命令框。无论 `CURRENT_INPUT.message` 是否以 `/` 开头，Core 都不得
+LOOM 输入是普通 Agent Prompt，不是 Pi TUI 命令框。无论 `CURRENT_INPUT.message` 是否以 `/` 开头，Core 都不得
 识别、读取或展开 Pi prompt/skill/extension command。Formatter 22 已生成的
 `prepared_context.rendered_payload` 必须逐字节作为 `prompt.message` 发送；不存在第二份 Runtime payload、
 Prompt Transform、command source 或 expanded-content evidence。
@@ -74,7 +74,7 @@ Prompt Transform、command source 或 expanded-content evidence。
 S1 = PiCurrentSystemPrompt + "\n\n" + exactBootstrapFormatter3Bytes
 ```
 
-binding/receipt 是 closed schema 3，`extensionVersion=rovai-pi-host-v6`。binding 只包含：
+binding/receipt 是 closed schema 3，`extensionVersion=loom-pi-host-v6`。binding 只包含：
 
 ```text
 hostInstanceId
@@ -141,7 +141,7 @@ reuse identity 仍为 canonical workspace + process digest；Session、Bootstrap
 
 Pi External MCP 保持 `Unsupported`：Core 静默忽略 Assignment，不读取/冻结 MCP 配置，不启动 Server，不注册 proxy
 Tool，不调用 `tools/call`，MCP 不参与 compatibility、LRU 或 resume。Pi 自己的原生 Extension 能力仍可使用，但不
-属于 Rovai MCP projection 或证据。其他 Runtime、MCP UI、配置与 Assignment 数据不变。
+属于 LOOM MCP projection 或证据。其他 Runtime、MCP UI、配置与 Assignment 数据不变。
 
 Pi JSONL 的 Final、Cancel、Action、Usage、steering/follow-up 封装、Session 操作、compaction 和 HTML export 边界
 继承 v33。Pi 三个平台继续为 `preview / runtime_platform.qualification_evidence_missing`；本合同不创建或升级

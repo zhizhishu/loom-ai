@@ -42,7 +42,7 @@ wrapper 实际启动编译后的平台二进制，未找到可验证的 ACP/Core
 
 此前[启动 shim 实验](acp-compaction-shim-2026-10-07.md)：固定 3.0.68 / 官方 Core 0.0.90，
 仅补原生 compaction 配置即可观察自动压缩。同版本发布二进制和源码未注入对照均无压缩；
-隔离 Rovai Core 的 11 Run 验证保持 Session/Binding、System Rule、工具及 cold 连续性。
+隔离 LOOM Core 的 11 Run 验证保持 Session/Binding、System Rule、工具及 cold 连续性。
 这是实验结果，不改变生产官方 ACP 的压缩缺口或 Preview 准入；overflow+retry 尚未验证。
 
 此前源码核对：[3.0.66 / 3.0.67 / 当前稳定版 3.0.68 / 固定 main](upstream-compaction-version-audit-2026-10-07.md)
@@ -61,7 +61,7 @@ commit `9131e36429314ea614491bf749678adbacb3d3cb`。本机全局 CLI 3.0.3 没�
 最接近的生产路径为共享 `AcpHost`（会话、权限、重放、取消），私有只读 observer 可参考
 DeepSeek Harness，不能把该 Runtime 的证据借给 Cline。
 
-| 能力轴 | Rovai 标准行为 | 上游能力面与接入策略 | Runtime evidence / Rovai implementation |
+| 能力轴 | LOOM 标准行为 | 上游能力面与接入策略 | Runtime evidence / LOOM implementation |
 | --- | --- | --- | --- |
 | Auth / Provider / Model | 官方原生配置、default/显式模型、凭据变化 fence | Cline 原生 providers/models 文件；ACP 使用 `CLINE_PROVIDER`、`CLINE_MODEL`、`CLINE_API_KEY`；按实际 catalog 核对模型 | sub2api/gpt-6-sol 的原生默认配置通过四轮真实 App AgentRun；Host 摘要和模型核验已接线；显式模型切换及凭据变化矩阵待验收 |
 | Host / Fleet / LRU | 统一进程所有权、空闲复用、隔离 | 官方 stdio ACP 常驻；resident_multi_session，MCP/配置差异必须 fence | 真实共享 Host 首次、warm、A→B→A 通过；App 两成员与空闲后受控关闭通过；Fleet LRU、运行中关闭及 Core crash 待验收 |
@@ -73,7 +73,7 @@ DeepSeek Harness，不能把该 Runtime 的证据借给 Cline。
 | Tool / Action / Output | 原生 ID、唯一生命周期、可靠 command/read/edit 输出 | 终态只带 Tool ID 与 typed rawOutput；Host 配对开始事件的 title/rawInput | 共享 Host 的 read/edit/command、stdout/stderr、非零失败 Action 已通过；修复单文件 location 后，App 两成员 read/edit/read 的准确路径、持久化、点击预览与文件副作用通过；成功 Update 补丁/editor 替换已接 Command 和 Files Changed 的补丁片段；两成员、多文件、连续改回、失败编辑、非零和独立空输出实测通过；editor 原生模型路径及超大输出仍待验收 |
 | Narration / Final / Missing-Send | thinking 私有、权威终态、zero-send 恢复 | agent_message_chunk 与 thought 分开；prompt stopReason / JSON-RPC error | App 四轮均 succeeded，且每轮恰一条显式 CLI 公开回帖；zero-send 恢复两轮真实通过，均只有一条公开消息 |
 | Permission / Approval / Workspace | 原生权限为唯一权威、allow/deny/cancel | 官方 auto_approve 布尔、plan/act；request_permission 原样往返 | 原生拒绝无副作用 Verified；共享 Core Host 在命令发出后取消，得到 `cancelled` 且 10 秒后无文件副作用；Core allow/deny 与产品审批待验收 |
-| Built-in rovai CLI | 每 Run lease 与 bundled CLI | 共享 ACP process config 注入 shell 环境，Run 结束解除 | App first/warm/第二名队员/cold 四轮真实 bundled CLI 回帖通过，cold 使用重启后当前 Run lease |
+| Built-in loom CLI | 每 Run lease 与 bundled CLI | 共享 ACP process config 注入 shell 环境，Run 结束解除 | App first/warm/第二名队员/cold 四轮真实 bundled CLI 回帖通过，cold 使用重启后当前 Run lease |
 | Usage / Cache / Cost | 原生结构化字段与稳定归属，未知 NULL | 官方 Plugin afterModel 按 message ID 报 token/cache；Host 按唯一 Prompt lease 归属；原生 models.json 显式窗口以实际 Provider/模型匹配 | 四桶、可选 reasoning、live Context used、去重及 AgentRun 持久化已核验；[窗口补采](../runtime-monitoring/command-cline-context-window-2026-10-05.md)取得 Provider 元数据并在原生配置生效后实测两成员与 warm 的 272k 分母、计算比例和重开；Cost 未知，未新增自动 Provider 发现 |
 | Retry / Queue / Cancel / Cleanup | accepted fence、迟到事件隔离、整树停止 | session/cancel、ACP EOF shutdown；固定 local backend 防止逃逸到共享 hub | 原生工具与共享 Host 发命令后取消无 10 秒副作用；App 空闲受控关闭后所记录 11 个进程全部退出；Core crash、运行中关闭、队列及网络恢复待验收 |
 | Ready / Version / Platform | 安装、认证、能力资格分离 | CLI 与 initialize 均报告 3.0.65；只测 macOS arm64 | App 普通 Startup Settings/Installation 深检为 Ready，两个成员可配置发送；macOS arm64 Preview，其余 NotQualified，没有借用通用 macOS qualification |

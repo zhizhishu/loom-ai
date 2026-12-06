@@ -10,7 +10,7 @@ last_updated: 2026-08-30
 # DingTalk Channel v4 Contract
 
 继承 [DingTalk Channel v3](dingtalk-channel-v3.md) 的单一连接入口，以及 v2 的 Owner、Camp、admission、投递和
-feature gate。以下条款替代 Rovai OAuth Client、token profile 和 developer service 的登录/发布协议。
+feature gate。以下条款替代 LOOM OAuth Client、token profile 和 developer service 的登录/发布协议。
 通用 SQLite 事务与凭据权限仍由 [Channel Storage v2](channel-storage-v2.md) 拥有；不新增数据库 Migration。
 
 ## 1. Main-owned Developer Web Session
@@ -18,8 +18,8 @@ feature gate。以下条款替代 Rovai OAuth Client、token profile 和 develop
 连接钉钉 → Main 隔离窗口打开官方开放平台 → 用户扫码/确认并选择组织 → `/baseInfo` 读取完整身份
 → 暂存 Cookie Snapshot → Core 原子提交 account + Session → 激活新 Session。
 
-- 不需要 Rovai OAuth Client ID/Secret、loopback server、authorization code exchange、Device Flow 或 DWS。
-  平台自己的 SSO 页面仍可能使用 OAuth URL；Rovai 不复用其 Client Secret，也不实现第二套扫码协议。
+- 不需要 LOOM OAuth Client ID/Secret、loopback server、authorization code exchange、Device Flow 或 DWS。
+  平台自己的 SSO 页面仍可能使用 OAuth URL；LOOM 不复用其 Client Secret，也不实现第二套扫码协议。
 - Owner identity 为 `corpId + staffId`；`userId` 保存组织内 `staffId`。昵称、SSO UID、手机号不能替代身份。
   每次控制台操作串行校验冻结的企业和 Owner；检查失败不继续 mutation。
 - Electron 使用随机、非 `persist:` Session，禁止借用 Chrome Profile 或日常 App 的 Cookie。
@@ -37,7 +37,7 @@ hostOnly 和原始 expirationDate；禁止未知字段、重复 Cookie key 或�
 
 关闭/重启不等于失效。恢复不延长 Cookie 到期时间；控制台 `access_token` 可以是没有固定客户端过期时间的 Session Cookie，
 不能承诺固定有效天数。只有明确登录拒绝时，`inspect()` 才让平台自己的 SSO 在隐藏隔离窗口续接；无法自动续接后提示重连。
-Rovai 不兑换额外 refresh token。普通网络、页面、解析和 SQLite 异常保留原 Session，不自动扫码或删除 Bot credential。
+LOOM 不兑换额外 refresh token。普通网络、页面、解析和 SQLite 异常保留原 Session，不自动扫码或删除 Bot credential。
 
 Chromium 接受响应 Set-Cookie；操作前后由 Main 按 Core revision/CAS 保存。保存失败先保留内存轮换结果，下次先补存或
 采用 Core 的较新 revision，不能覆盖新账号或复活断开的 Session。创建返回可信 App ID 后，即便 Cookie 保存失败，也必须
@@ -63,7 +63,7 @@ Session 层不自动重放任何 mutation。
 ## 4. 应用、凭据与头像
 
 `POST /openapp/unifiedapp/create` 只创建普通企业内部应用：`appType:2, appName, appDesc`，不使用 AI/OpenClaw 模板。
-请求前按平台字符集合处理名称与描述；名称最多 20 字符、至少 2 字符，描述 4–200 字符。Rovai 文案中的中点和中文分号
+请求前按平台字符集合处理名称与描述；名称最多 20 字符、至少 2 字符，描述 4–200 字符。LOOM 文案中的中点和中文分号
 替换为空格，不能收到 `67010` 后自动更换参数重试创建。
 
 `account_verified` 在创建请求前 durable 提交。恢复时如果该状态仍无 App ID，不能证明创建未发出，必须转为

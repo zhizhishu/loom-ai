@@ -1,4 +1,4 @@
-name: rovai-middleware-probe
+name: loom-middleware-probe
 version: 0.1.0
 description: Isolated observation and authority-free terminal injection probe. Not a Run identity bridge.
 manifest_version: 2

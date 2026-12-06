@@ -15,19 +15,19 @@ v1.21 决策。
 ## 进程结构
 
 ```text
-Rovai Desktop
+LOOM Desktop
 ├── Electron Main
 │   ├── UserAutomationServer        当前用户私有 socket / credential
 │   ├── closed operation dispatcher
 │   └── Core client + Renderer navigation
-└── rovai-core                      领域写入、Read Model、Delivery claim 与执行权威
+└── loom-core                      领域写入、Read Model、Delivery claim 与执行权威
 
-rovai app ...                       每次命令一个短进程
+loom app ...                       每次命令一个短进程
     └── User Automation IPC ──────> Electron Main
 
 Agent Runtime
-    ├── rovai app ... ──────────> CLI detects Run markers and rejects
-    └── rovai send/... ─────────> process-private Agent CLI IPC ──> Core Built-in Router
+    ├── loom app ... ──────────> CLI detects Run markers and rejects
+    └── loom send/... ─────────> process-private Agent CLI IPC ──> Core Built-in Router
 ```
 
 一个 binary 降低安装和命令认知成本；namespace 之后的调用身份和能力完全分离。Electron Main 是 User
@@ -39,7 +39,7 @@ owner，因此 V1 不采用。
 
 | 组件 | 拥有 | 不拥有 |
 | --- | --- | --- |
-| `rovai app` CLI | 参数/文件读取、context discovery、IPC、Trial journal/编排、双 cursor wait、安全 bundle | 领域授权、Core credential、Runtime launch、AgentRun terminal 推断 |
+| `loom app` CLI | 参数/文件读取、context discovery、IPC、Trial journal/编排、双 cursor wait、安全 bundle | 领域授权、Core credential、Runtime launch、AgentRun terminal 推断 |
 | Electron Main server | endpoint 生命周期、用户 credential、closed dispatch、错误脱敏、Camp window navigation | 任意 Core invoke、Trial/Benchmark entity、Runtime output 替代公共消息 |
 | Core | Camp/Message/Delivery/AgentRun mutation、claim、terminal、Evidence、公共消息、诊断安全投影 | CLI journal、Trial 生命周期、自动打开 Desktop |
 | Renderer | 复用既有 Camp activation 呈现目标 Camp | endpoint、credential、路径、Core method 选择 |
@@ -91,7 +91,7 @@ User Automation 是 Desktop 的可选控制面，不是 Desktop/Core 启动前�
 Server 初始化失败时，Main 清理本次半初始化资源、记录本机诊断并让 Desktop/Core 继续可用；此时 Automation
 命令不可连接，但不得触发全局 `app.quit()`。受控关闭只停止已经成功启动的 Server。
 
-Agent CLI 根据 `ROVAI_CLI_CONTEXT` 或 `ROVAI_RUN_TMP` 标记隐藏并拒绝 `app` namespace，在读取用户
+Agent CLI 根据 `LOOM_CLI_CONTEXT` 或 `LOOM_RUN_TMP` 标记隐藏并拒绝 `app` namespace，在读取用户
 connection context 与连接 IPC 前结束误调用。该约定覆盖正常继承环境的后代；同 UID 进程主动清除标记
 或伪装普通终端不在保证范围内。用户与 Agent 的 endpoint、凭据和服务端授权仍分离。
 

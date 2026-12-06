@@ -42,7 +42,7 @@ The canonical semantic Entry is:
   "directoryCount": 0,
   "nodeCount": 1,
   "contentDigest": "sha256:...",
-  "rootRelativePayloadPath": "camps/rvcamp_.../attachments/attachment-uuid/payload/file.txt"
+  "rootRelativePayloadPath": "camps/loomcamp_.../attachments/attachment-uuid/payload/file.txt"
 }
 ```
 
@@ -89,8 +89,8 @@ Every new Manifest stores `CampAttachmentViewReceiptV2`:
 ```json
 {
   "schemaVersion": 2,
-  "campId": "rvcamp_...",
-  "attachmentRootRelativePath": "camps/rvcamp_.../attachments",
+  "campId": "loomcamp_...",
+  "attachmentRootRelativePath": "camps/loomcamp_.../attachments",
   "catalogRevision": 3,
   "catalogEntryCount": 4,
   "semanticCatalogDigest": "sha256:...",
@@ -116,7 +116,7 @@ replaced or semantically changed attachments fail closed.
 ```json
 {
   "schemaVersion": 1,
-  "campId": "rvcamp_...",
+  "campId": "loomcamp_...",
   "publishedAttachmentRoot": "/absolute/current-camp/attachments",
   "rootIdentityDigest": "sha256:...",
   "dispatchGeneration": 4,

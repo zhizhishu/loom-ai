@@ -64,7 +64,7 @@ Input Delivery 与 effect evidence 判断。重复启动不得增加执行次数
 ## 4. Cleanup、lane 与 execution root
 
 Hermes 使用当前可用官方 ACP 精确恢复原生 Home 的 Session；安装或指纹变化不单独否定恢复。
-Rovai 只管理 ACP 连接，不通过共享 Gateway 的退出或强杀宣称原执行已停止。原生 unknown 保留事实，
+LOOM 只管理 ACP 连接，不通过共享 Gateway 的退出或强杀宣称原执行已停止。原生 unknown 保留事实，
 不自动重放、不换 Session 绕过；未上线的私有恢复 CLI 已删除。当前限制见
 [Hermes 合同](../contracts/hermes-managed-runtime-v1.md#用户明确处理未知执行)。
 

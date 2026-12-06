@@ -183,7 +183,7 @@ conversation_message.author_type = user
 ```
 
 dispatch 使用公共 `resolve_source_attachments_for_run`：execution root 内来源直接提供原路径，root 外来源安全复制到
-`ROVAI_RUN_TMP/source-attachments` 后提供本轮临时路径；特殊文件、symlink、目录递归、dispatch 重检、Pi 图片准备和通用
+`LOOM_RUN_TMP/source-attachments` 后提供本轮临时路径；特殊文件、symlink、目录递归、dispatch 重检、Pi 图片准备和通用
 cleanup 均沿用 Camp 链路。解析失败使当前 Run 诚实失败，不回退为无附件执行。所有 Adapter 接收同一份 resolved paths，
 由 `materialize_with_exposures_and_source_attachments` 写入 `CURRENT_INPUT.attachments`。
 
@@ -209,7 +209,7 @@ camp.read            current Camp only
 single_chat.history  current active Single Chat only
 ```
 
-所有其他 Rovai Built-in operation 返回 `single_chat.operation_denied`，包括 `rovai send`、Gather、Rovai A2A、Member
+所有其他 LOOM Built-in operation 返回 `single_chat.operation_denied`，包括 `loom send`、Gather、LOOM A2A、Member
 mutation/scheduling、Task、Memory、跨 Camp History 和未来未列出 operation。`camp.search/read` 的 Camp 参数必须等于冻结
 Camp，否则返回 `single_chat.cross_camp_denied`。Prompt 不是授权边界。
 

@@ -20,7 +20,7 @@ CSP 归因与降级；不改变作者 HTML、安全策略、文件访问范围�
 
 - 当前文档已经启动 HTTP 资源诊断，且不是无该诊断流的 Web 静态壳；
 - 生效指令为 `connect-src`，被阻止 URL 精确等于当前预览 origin 下的
-  `/__rovai-preview/events?documentId=<当前文档 ID>`；
+  `/__loom-preview/events?documentId=<当前文档 ID>`；
 - 请求来源精确等于本次同步加载、捕获的注入桥接脚本 URL。
 
 来源缺失、不符、其他文档、其他 URL、仅报告策略或非可信事件均不通过该归因；沿用原有问题采集。

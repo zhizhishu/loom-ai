@@ -17,14 +17,14 @@ last_updated: 2026-10-04
 ## 路径与核验
 
 使用 `pnpm package:mac:unsigned`，保留 App 从 `dist` 复制到独立验收目录后启动，明确传入
-`ROVAI_ALLOW_ISOLATED_INSTANCE=1`、`ROVAI_DISABLE_AUTO_UPDATE_CHECKS=1` 和独立的
+`LOOM_ALLOW_ISOLATED_INSTANCE=1`、`LOOM_DISABLE_AUTO_UPDATE_CHECKS=1` 和独立的
 `--user-data-dir`。Skill Library 与 MCP 都由该 userData 独立拥有。启动脚本随保留目录交付，
 其中固定了隔离目录；没有安装为日常 App。
 
 通过打包 App 的普通 Host API 保存 Startup Settings、检查 Installation 并配置两名队员。
 首次与第二名队员输入经过 App Host 的 `thread.messages.send`；warm 与 cold 两轮直接聚焦
 Renderer Composer、输入文字并点击发送按钮。四轮均调用真实 LLM，最终公开回帖来自队员执行
-bundled `rovai send --public-only`，不是把 native final 当作公开消息。每 Run 只有一条 Agent 回复，
+bundled `loom send --public-only`，不是把 native final 当作公开消息。每 Run 只有一条 Agent 回复，
 且均由 Core 记录为 `succeeded`。
 
 | 流程 | 真实结果 | toks | Context used |

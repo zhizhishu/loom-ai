@@ -5,99 +5,99 @@
   "schemas": [
     {
       "file": "gather-completion-input-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/gather-completion-input-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/gather-completion-input-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:988092c66f8748bb42dc5b2b46098323eda5657a7d69f20db82b5348f4ddcd65"
+      "digest": "sha256:7346b3e3d1a66a86e0be6bae17d09d4208475a6f790ca4490ab2687698b743d8"
     },
     {
       "file": "gather-completion-input-v2.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/gather-completion-input-v2.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/gather-completion-input-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:3ed231211b92ab919ac6e91febb1dbd688d10e0d8c37158da4d02ec24162276e"
+      "digest": "sha256:09f915bde5ab187e3ed5b80b6fd7bc0f00abc150b07b91d471b525ac5c841aaf"
     },
     {
       "file": "semantic-judge-view-suite-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/semantic-judge-view-suite-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/semantic-judge-view-suite-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:4d577791caeebd6dbeb4657e987ab11def1cb945ef1af44472190b62d2eb86a7"
+      "digest": "sha256:c511d61272d310b6632639e616de54a72c1e631c758370fd44e0815a3b7dd232"
     },
     {
       "file": "tool-interaction-measurement-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/tool-interaction-measurement-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/tool-interaction-measurement-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:f8d267dfd79500a2ced9904967f1704adb10e97b29ce94794e50e2b8a9dd27e3"
+      "digest": "sha256:f94f12224bc59088da6b2e4110fbfc5fca074312714c452e3235c58e84c8e661"
     },
     {
       "file": "tool-interaction-measurement-v2.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/tool-interaction-measurement-v2.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/tool-interaction-measurement-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:f5d53f4c9144e0af51fe46ca7f68a82164f360897ca3600ffa362e4260a21f7b"
+      "digest": "sha256:93e8221ab1a27f9712402650a75203149291743c4fce8b450cf0c750800b730d"
     },
     {
       "file": "tool-use-judge-pack-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/tool-use-judge-pack-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-judge-pack-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:db3999ba739b376f7c0a951acd801a838361b9fc481e39363119283a82658074"
+      "digest": "sha256:8b96b7d1516b23eaac2c5f7a5c78668919266ed59f2a7322651919b9179a17e4"
     },
     {
       "file": "tool-use-judge-pack-v2.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/tool-use-judge-pack-v2.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-judge-pack-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:ba41bd544606c79e8c0fa6a8a49859d7b10785049167687d7df920d7100ad54e"
+      "digest": "sha256:dc90f1c09fa57eeb1d295315dcafe1a9efb499534878341416ad90e832474b15"
     },
     {
       "file": "tool-use-judge-configuration-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/tool-use-judge-configuration-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-judge-configuration-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:9edd1c9aea6d929eff1ae56e4f510a85501bb23700d893d99808910899f13b72"
+      "digest": "sha256:782db502b9a43371b155d3cf9f59188511b9c2fb6c76c659341aee5ed910d924"
     },
     {
       "file": "tool-use-judge-replica-result-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/tool-use-judge-replica-result-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-judge-replica-result-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:394df19951de3d3b889b3db75f33a905656c2195245371b45245efeac411be3f"
+      "digest": "sha256:40ffc5b5e9a8a5698c6e8de6951e323afb6c93c33fd0d3ad3584c7c3d53ae7ae"
     },
     {
       "file": "tool-use-review-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/tool-use-review-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/tool-use-review-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:3800a3acec333b880676656e67cd34d5bf0b0f92b3ee819ca63739beabc9ea5d"
+      "digest": "sha256:713560de86502f77842f5852344b681403a2ef1a7497f440b68bdad6b67a4535"
     },
     {
       "file": "resource-measurement-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/resource-measurement-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/resource-measurement-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:909b97b780d95df284bca8dbe2664df157dbb01def77522a18b920df9209959b"
+      "digest": "sha256:85528cd08d1267a21a1ce5d8d0497824f740f9f912bcf1005aeaa035f6939059"
     },
     {
       "file": "paired-collaboration-experiment-v1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/paired-collaboration-experiment-v1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/paired-collaboration-experiment-v1.schema.json",
       "schemaVersion": "1.0.0",
-      "digest": "sha256:3acf8b0bbad36ab74a06a9c8008552978a681357f7be48b7bc1714ab54019918"
+      "digest": "sha256:afcf71286bb01a2dd045b81ea975398c7cb898a8136eb92ca9bf29bfcb2d8fa2"
     },
     {
       "file": "collaboration-ledger-v1.1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/collaboration-ledger-v1.1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/collaboration-ledger-v1.1.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:bd4dd664150c9f0a7f04509efb1a4582b0bf761b8cea1c11ce5d7307fc840d99"
+      "digest": "sha256:0e1b94436acd1d97fa589d7315445c792dc87771d8efbf737c6ceb5ae849058f"
     },
     {
       "file": "semantic-judge-configuration-v1.1.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/semantic-judge-configuration-v1.1.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/semantic-judge-configuration-v1.1.schema.json",
       "schemaVersion": "1.1.0",
-      "digest": "sha256:678d7a763c534ad958a88c83b4428c0530972d31715c2a65cd2d84f8a6dcbf28"
+      "digest": "sha256:fc838014e92fad76fe6aa9d888e480d00c4f37a5ca426ccd50cc4de5c9f7c4dc"
     },
     {
       "file": "semantic-judge-view-suite-v2.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/semantic-judge-view-suite-v2.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/semantic-judge-view-suite-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:a83834369c6eda0e3992826f9711f64a6350f54918fe5b348a200f6a2091fdf7"
+      "digest": "sha256:8f16c9f06d7e9fc8538437cd368933665b0303b7c821b6f28ec948e0aebb499b"
     },
     {
       "file": "public-benchmark-report-v2.schema.json",
-      "schemaUri": "https://schemas.rovai.invalid/contracts/public-benchmark-report-v2.schema.json",
+      "schemaUri": "https://schemas.loom.invalid/contracts/public-benchmark-report-v2.schema.json",
       "schemaVersion": "2.0.0",
-      "digest": "sha256:bd300148169bbf683dc664cbd737b69073f1b71656e1c670d4174a4b72acb3e7"
+      "digest": "sha256:ceae4967c2b453503f83bf9c02cda2614f9941c95d87b9213c3867af9bc3fb6a"
     }
   ]
 }

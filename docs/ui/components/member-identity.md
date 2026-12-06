@@ -101,7 +101,7 @@ Session 原生值。Pi 目录按独立观察身份展示，不受旧健康失败
 DeepSeek Harness 的两个权限字段以原生名称作为主标签：`sandbox_mode` 与 `approval_policy`。选项也逐字显示
 `read-only | workspace-write | danger-full-access` 和 `ask | never`；中文解释只放在同一选项的次级说明中。
 触发器、菜单、持久化值与最终 Host 配置使用同一个原生 value，不重命名为“安全模式”“自动模式”或其他
-Rovai 概念。该表单由 Desktop 与 Mobile 共用；版本不兼容也复用同一状态投影，并明确显示最低版本
+LOOM 概念。该表单由 Desktop 与 Mobile 共用；版本不兼容也复用同一状态投影，并明确显示最低版本
 `0.1.5-rc.2`，不建立移动端专属文案分支。
 
 ### 队员环境变量
@@ -169,7 +169,7 @@ Desktop 使用已有中性 AppDialog；Mobile 使用底部弹窗，可滚动内�
 
 `node --test scripts/lib/member-editor.test.mjs` 使用生产组件与显式测试数据，在隔离 Electron 中验证
 分区保存、草稿保留、失败重试、冲突、新建、菜单键盘焦点、双主题与桌面尺寸。设置
-`ROVAI_KEEP_MEMBER_EDITOR_FIXTURE=1` 可保留截图。图像处理和命令提交分别由现有头像测试与
+`LOOM_KEEP_MEMBER_EDITOR_FIXTURE=1` 可保留截图。图像处理和命令提交分别由现有头像测试与
 `member-identity-save.test.ts` 覆盖；真实 App 验收仍遵循[开发隔离规则](../../development/local-workflow.md)。
 
 模型菜单的搜索、输入法、默认语义及跨入口交互由 `pnpm test:runtime-model-picker` 的生产组件 Electron fixture 验证。
@@ -193,7 +193,7 @@ AI 草稿复用普通会话所有结构，新会话按当前界面语言预填�
 离队资料照常可读，移除后的目标处理沿用队员页。入队卡片不再展示半身照，不扩展身份资产权限。
 
 `pnpm test:member-creation` 使用 production BusinessApp 与隔离 transport 验证选择、草稿切换、发送失败、
-入队回执、配置跳转、手动降级、中英文及手机原生输入；`ROVAI_KEEP_MEMBER_CREATION_FIXTURE=1` 保留截图。
+入队回执、配置跳转、手动降级、中英文及手机原生输入；`LOOM_KEEP_MEMBER_CREATION_FIXTURE=1` 保留截图。
 它与既有 member-editor 测试共同保护右侧设置。
 
 专业职责按 trim 后的 Unicode scalar 数显示 `已输入 / 10,000`，不使用 HTML maxlength 替代校验。

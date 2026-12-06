@@ -27,12 +27,12 @@ Pi 的 `McpProjectionCapability` 为 `Unsupported`：`supportsStdio=false`、`su
 ## 2. Pi Host and managed extension have no MCP surface
 
 Pi AgentRun request、Host binding、managed input receipt、Runtime state 与 compatibility digest 均不包含 MCP projection、
-Server、Tool catalog、activation result 或 schema digest。managed extension `rovai-pi-host-v4` 只激活既有 Pi native tools，
+Server、Tool catalog、activation result 或 schema digest。managed extension `loom-pi-host-v4` 只激活既有 Pi native tools，
 不调用 `registerTool` 构造 MCP proxy，也不生成或接收 MCP approval/bridge envelope。Core 不拥有 Pi 专用 MCP client、
 stdio/HTTP/SSE transport、`initialize`、`tools/list`、`tools/call`、Server process 或 cleanup 路径。
 
 Pi receipt 继续封闭验证 Host/Run/epoch/binding、Runtime Input Delivery、Prompt/Session、Bootstrap、Skills、system prompt 与
-active native Tool catalog，并与 Input accepted 原子提交。删除 MCP 字段不削弱 bash/write/edit 的 Rovai managed
+active native Tool catalog，并与 Input accepted 原子提交。删除 MCP 字段不削弱 bash/write/edit 的 LOOM managed
 Approval、Tool evidence 或 receipt 原子性。
 
 ## 3. Reuse, recovery, and historical data

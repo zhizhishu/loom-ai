@@ -15,7 +15,7 @@ v30 replaces [v29](runtime-launch-and-verification-v29.md). v29 的所有 Runtim
 
 ## 1. Identity、配置与平台
 
-- `adapterKind = "pi"`，command `pi`，environment override `ROVAI_PI_BIN`，protocol
+- `adapterKind = "pi"`，command `pi`，environment override `LOOM_PI_BIN`，protocol
   `pi-jsonl-rpc-v1`，最低正式版本 `>= 0.84.4`。
 - 正式 Host 继承用户通用 `HOME` 与 Pi 官方 `PI_CODING_AGENT_DIR`；Core 不读取/复制 Claude Home，不创建 provider
   overlay，不把 secret 写入数据库、argv、Prompt、日志、Evidence、Activity、diagnostics 或公开事件。
@@ -30,7 +30,7 @@ v30 replaces [v29](runtime-launch-and-verification-v29.md). v29 的所有 Runtim
 Availability Check 与 Dispatch Preflight 使用同一 Pi requirements、builder 和 snapshot validator。Ready 必须同时证明：
 
 1. canonical executable identity/fingerprint 与 non-prerelease `>=0.84.4` version；
-2. Pi JSONL RPC Host 可启动，且 managed extension `rovai-pi-host-v3` handshake；
+2. Pi JSONL RPC Host 可启动，且 managed extension `loom-pi-host-v3` handshake；
 3. 非空、coherent 的原生 model catalog/current model；
 4. 在 private Session root 创建零字节 seed file，以官方 `--session <exact file>` 启动，让 Pi 自己初始化一个
    materialized 空 Native Session；`get_state` 给出 canonical full UUID session ID、absolute canonical file 与 exact cwd；
@@ -79,7 +79,7 @@ recent Session、partial ID、目录扫描或 filename guess 禁止。失败 Hos
 
 Pi 启动固定使用 `--mode rpc --no-extensions --no-skills`，并只加载 Core 写入 private、0600 config root 的 managed
 extension。用户/project third-party extension、prompt template、context file、theme、approval 和 builtin tool 自动加载
-保持禁用；Rovai 只显式注册受管 native tools、Skill、MCP proxy 与 Built-in CLI transport。
+保持禁用；LOOM 只显式注册受管 native tools、Skill、MCP proxy 与 Built-in CLI transport。
 
 每个 Prompt 的 `before_agent_start` 形成：
 
@@ -117,7 +117,7 @@ Pi 上游没有内建 MCP，但官方 extension Tool API 是受支持的接入�
 
 ```text
 projection:       additive_per_run
-same-name policy: rovai_wins
+same-name policy: loom_wins
 approval:         core_managed
 transport:        stdio | streamable_http
 ```

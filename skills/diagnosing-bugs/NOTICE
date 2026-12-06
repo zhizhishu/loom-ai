@@ -8,6 +8,6 @@ Pinned upstream directory:
 skills/engineering/diagnosing-bugs
 
 The upstream content is licensed under the MIT License in LICENSE.
-Rovai-ai narrows the SKILL.md description for product-safe discovery and
+LOOM narrows the SKILL.md description for product-safe discovery and
 provides localized agents/openai.yaml presentation metadata. All other
 upstream files in this bundled Skill are retained unchanged.

@@ -13,7 +13,7 @@ receipt/replay, process lease, single-JSON stdout, common direct/stdin/input-fil
 fourteen v12 commands remain. v13 adds the fifteenth fixed command:
 
 ```text
-team.gather -> rovai gather
+team.gather -> loom gather
 ```
 
 ```text
@@ -24,7 +24,7 @@ fixed command count = 15
 IPC protocol = 1; Envelope = 1; receipt = 1; Agent Output = 2
 ```
 
-`rovai gather --to <AGENT_ID>... --body <TEXT>` maps to the closed Gather v1 input. `--to` is repeatable;
+`loom gather --to <AGENT_ID>... --body <TEXT>` maps to the closed Gather v1 input. `--to` is repeatable;
 direct flags, JSON stdin/heredoc and `--input-file` are mutually exclusive. Exact help states the Default Lead gate,
 shared body, asynchronous completion, and the requirement to end the current Lead Run without polling or duplicate
 Gather calls. Root help lists Gather alongside Send/Task/Camp/History/Memory/Member.

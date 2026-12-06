@@ -16,8 +16,8 @@ last_updated: 2026-08-30
 
 ## 1. 权威与秘密边界
 
-`<userData>/rovai.sqlite` 是渠道持久 credential 与 Developer Session 的唯一来源。数据库中的 secret、Token、Cookie 和
-`payload_json` 是明文；Rovai 不调用 Electron `safeStorage`、macOS Keychain、Windows Credential Manager/DPAPI 或 Linux
+`<userData>/loom.sqlite` 是渠道持久 credential 与 Developer Session 的唯一来源。数据库中的 secret、Token、Cookie 和
+`payload_json` 是明文；LOOM 不调用 Electron `safeStorage`、macOS Keychain、Windows Credential Manager/DPAPI 或 Linux
 Secret Service，也不创建第二个 `channel.sqlite`。
 
 只有 Rust Core 与 Electron Main 可以读取这些字段。Renderer、Preload 公共 snapshot、Agent Context、诊断导出、日志、错误

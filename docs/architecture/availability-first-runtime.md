@@ -7,7 +7,7 @@ last_updated: 2026-10-12
 
 # Availability-first Runtime
 
-Rovai Desktop 把“窗口可用”与“权威工作区可用”拆成两个明确层级。Desktop 壳层可以在偏好损坏、Core 迁移或
+LOOM Desktop 把“窗口可用”与“权威工作区可用”拆成两个明确层级。Desktop 壳层可以在偏好损坏、Core 迁移或
 SQLite 阻断时继续工作；SQLite authority 仍然 fail closed。这个拆分不建立第二套业务状态，也不允许空库或空列表
 冒充原工作区。
 
@@ -19,7 +19,7 @@ SQLite 阻断时继续工作；SQLite authority 仍然 fail closed。这个拆�
 | CoreClient Supervisor | child generation、完整 revision snapshot、能力门禁、请求 fencing、独立启动重试与意外退出预算 | 领域状态、SQLite recovery 决策 |
 | CoreSubsystems | 当前进程的可选功能初始化、错误、执行门禁与串行重试 | 数据库准入、替代 authority、Runtime qualification |
 | Core data-directory lease | canonical data directory 的 OS 排他所有权与稳定对象身份 | 数据合同分类或迁移 |
-| DatabaseAdmission | exact Rovai/Lumen artifact 观察、只读优先探测、租约内 SQLite journal recovery、一次性票据、typed blocker | schema 写入、自动 quarantine、UI 文案 |
+| DatabaseAdmission | exact LOOM artifact 观察、只读优先探测、租约内 SQLite journal recovery、一次性票据、typed blocker | schema 写入、自动 quarantine、UI 文案 |
 | Database open/init | 票据消费后的 exact open，或 confirmed absence 上的 staging initialization | 目录扫描式猜测、覆盖竞态 target |
 | AuthorityMigrationRunner | exact 原位逐版本事务、receipt 续跑、重新准入、旧 manifest 中断恢复 | 常规整库副本、替换主文件、失败后创建空 authority |
 | Renderer startup boundary | 订阅 Supervisor、读取本机恢复目标、首帧以不透明整窗品牌画布遮住页面框架；明确阻断时展示恢复壳层 | 未准入时挂载权威 hooks、合成业务空集合 |
@@ -96,22 +96,21 @@ Windows 重新检查该 assessment 会保留原参数 relaunch Desktop，避免 
 
 ## Database authority state machine
 
-准入观察 `rovai.sqlite` 与 `lumen.sqlite` 的 main/WAL/journal/SHM。main、WAL 与 rollback journal 是决定恢复边界的
+准入观察唯一 `loom.sqlite` 的 main/WAL/journal/SHM。main、WAL 与 rollback journal 是决定恢复边界的
 authority artifacts；SHM 是可丢弃协调缓存，但只能在 main 不存在、票据仍有效且 identity 未变化时清理。
 
-两个 main 同时出现、孤立 WAL/journal、未知合同、损坏/不可读、权限拒绝、SQLite busy 或对象 identity 改变都产生
+同一数据根出现第二个 main、孤立 WAL/journal、未知合同、损坏/不可读、权限拒绝、SQLite busy 或对象 identity 改变都产生
 typed blocker。现有 main 优先以 READ_ONLY/NOFOLLOW 探测，不使用 CREATE。只读连接对干净 WAL 库可能新建空 WAL
 和 SHM：只有 main/journal 的对象、长度与状态未变，且原本缺失的 WAL 新建后为零字节，才视为正常探测副作用。
 已存在 WAL 的改变、新出现的非空 WAL 与 main/journal 改变仍拒绝；这不改变孤立 WAL 的阻断规则。
 
 `SQLITE_READONLY_ROLLBACK` / `SQLITE_READONLY_RECOVERY` 表示引擎需要正常日志恢复，不等同于目录权限拒绝。
-Admission 在仍持有 lease 且复核两个 namespace 后，只对原 exact target 做一次 READ_WRITE/NOFOLLOW、无 CREATE、
+Admission 在仍持有 lease 且复核 exact target 后，只对原 exact target 做一次 READ_WRITE/NOFOLLOW、无 CREATE、
 `query_only` 的探测，让 SQLite 回滚 hot journal 或恢复 WAL。恢复可以改变物理字节和移除已消费日志，但不执行应用
 DML、schema migration 或手动 journal 删除。随后丢弃旧观察并完整重新准入；未知合同、真实权限问题或损坏仍按实际
 结果拒绝，重复遇到恢复要求返回可重试 busy，不增加永久 blocked 状态。
 
-支持的旧合同拿 migration ticket；current 合同拿 existing ticket；确定没有两个 namespace 的 authority artifacts
-才拿 initialization ticket。
+current 合同拿 existing ticket；确认目标数据根没有 authority artifacts 才拿 initialization ticket。
 
 票据将“检查结果”与“允许执行的下一步”绑定。打开前再次核对 main/WAL/journal；初始化发布前再次确认 absence，并
 通过 no-replace commit 消除最后窗口的覆盖风险。票据保存探测后的完整 WAL identity，消费时不再放宽空 WAL 转换。
@@ -126,11 +125,7 @@ SHM 不参与 existing/migration ticket 的绝对字节稳定要求。
 READ_WRITE/NOFOLLOW/NO_MUTEX 打开且不带 CREATE。任何写入前，在同一只读事务重验 contract/schema/classifier、
 完整 receipt（含 applied_at）和 schema cookie，并再次验证文件身份；漂移返回非重试 `authority_contract_changed`。
 
-macOS 首次由新版 App 打开旧 authority 时，系统可能给原 main 文件添加 `com.apple.provenance`，只改变 ctime。
-普通票据仍按完整身份严格拒绝。仅在确认 provenance 从无到有、main 对象/长度/mtime/属主/权限未变、
-WAL 与 journal 无数据变化且另一 namespace 为空时，Core 才可在任何应用迁移写入前丢弃旧票据，
-完整重新准入一次；新旧 source contract 与全部 receipt 必须一致。任一条件不满足或再次漂移仍停止，
-不得把这条兼容路径用于一般 ctime 变化或未知文件替换。
+本版本不打开跨品牌的旧 authority，也不为旧数据提供 provenance/ctime 兼容路径。数据根非空且没有当前 LOOM 标记时按未知合同 fail-closed；普通票据仍按完整对象身份严格核对，未知合同、损坏或身份漂移一律停止。
 
 复用既有逐版本 IMMEDIATE 事务，DDL/DML、marker 和 receipt 一起提交，失败只回滚当前步骤；重启从缺失步骤继续。
 正常迁移不创建 staging、backup、manifest，不替换 main，不默认执行全库 quick_check/foreign_key_check。关键对象

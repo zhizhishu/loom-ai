@@ -14,7 +14,7 @@ v4 继承 [v3](semantic-judge-views-v3.md)，增加显式 `generic-task-v4` 与 
 
 ## 有界执行回执
 
-Runner 在结束时使用现有 `agentRunEvidence.list` 完整分页，只从本 Trial Run 的已结束 `commandExecution` 提取验证命令、状态、退出码和输出。不读取或导出思维、叙述日志、全部工具日志。准入命令为测试、git diff --check 或 node/python/jq 检查；含 Rovai 操作、Skill 或成员身份的混合内容不进入这类回执。失败回执照样保留；没有回执不能推断没有执行。
+Runner 在结束时使用现有 `agentRunEvidence.list` 完整分页，只从本 Trial Run 的已结束 `commandExecution` 提取验证命令、状态、退出码和输出。不读取或导出思维、叙述日志、全部工具日志。准入命令为测试、git diff --check 或 node/python/jq 检查；含 LOOM 操作、Skill 或成员身份的混合内容不进入这类回执。失败回执照样保留；没有回执不能推断没有执行。
 
 按 Run/epoch/item 去重，最多 64 条，命令与输出各限 24,000 字符，单条序列化后限 50,000 字符，合计限 160,000 字符。输出缺失保留 null，截断明确标记，超限与混合内容保存排除原因。私有路径和凭据脱敏。原始 Runtime payload 摘要、回执正文摘要、最终 observations 文件及快照摘要、Evidence Index 摘要共同绑定；交叉 Trial、摘要不符拒绝导出。回执只证明观察到该命令和返回字节；输出内容仍是不可信数据，不证明完整任务成功或所有命令覆盖。
 

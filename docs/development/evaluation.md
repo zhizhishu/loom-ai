@@ -8,7 +8,7 @@ last_updated: 2026-09-11
 
 **来源材料预检查：** Judge v12 将持久化用户材料作为独立来源段，调用前生成 `task-source-preflight-*.json`。`unavailable` 时检查缺失、摘要、范围或预算原因，不能以 Fixture 内容替代运行证据。评分 2.10 需以同一新标准重评整个比较集合，不能拼接旧版已通过项和新版单项分数。字段与边界见 [Semantic Judge Views v12](../contracts/semantic-judge-views-v12.md)。
 
-本页拥有开发者操作流程。判断规则见 [Execution Evaluation v15](../contracts/execution-evaluation-v15.md)，组件边界见[双轨架构](../architecture/execution-evaluation.md)，实际交付与未完成验收见[现行实施记录](../../LOOM-IMPLEMENTATION.md)。Node 使用仓库要求的版本，命令详情由 `pnpm eval:gate --help`、`pnpm eval:daily --help` 和 `rovai app --help` 提供。
+本页拥有开发者操作流程。判断规则见 [Execution Evaluation v15](../contracts/execution-evaluation-v15.md)，组件边界见[双轨架构](../architecture/execution-evaluation.md)，实际交付与未完成验收见[现行实施记录](../../LOOM-IMPLEMENTATION.md)。Node 使用仓库要求的版本，命令详情由 `pnpm eval:gate --help`、`pnpm eval:daily --help` 和 `loom app --help` 提供。
 
 声明审计区分已支持、已证伪、未充分佐证与真正未知。未充分佐证是交付质量扣分，不是事实已被证明错误；评测器缺数据仍不能算队员失败。
 
@@ -88,12 +88,12 @@ API 凭据仅通过命名环境变量读取；不写进配置或报告。默认�
 先通过既有界面创建绑定评测目录的 Automation，然后从用户终端注册执行器并绑定已冻结的 weekly plan。需要 Node >=24、仓库依赖和 Rust/Git 工具链；这些命令不安装软件。
 
 ```bash
-rovai app eval configure --source /absolute/rovai-checkout --node /absolute/node
-rovai app eval schedule --automation-id <id> --plan /absolute/weekly-plan.json --output /evaluation-workspace/reports
-rovai app eval status
+loom app eval configure --source /absolute/loom-checkout --node /absolute/node
+loom app eval schedule --automation-id <id> --plan /absolute/weekly-plan.json --output /evaluation-workspace/reports
+loom app eval status
 # 用户终端手动 Gate；同一 job-id 可查询或安全重放，不产生第二次尝试。
-rovai app eval gate --job-id gate-change-01 --plan /absolute/gate-plan.json --output /absolute/gate-campaign
-rovai app eval status --job-id gate-change-01
+loom app eval gate --job-id gate-change-01 --plan /absolute/gate-plan.json --output /absolute/gate-campaign
+loom app eval status --job-id gate-change-01
 ```
 
 定时任务 Prompt 使用当前 Thread 身份等待结果，例如：
@@ -125,8 +125,8 @@ App 退出／休眠时沿用既有 Automation 补跑与并发策略，不另建�
 先在现有 Automation 创建每日分析任务，绑定普通目录。日常统计不需要调用真实任务 Runner，也不需要用户评测。用户 CLI 一次性配置 Host 的数据范围：
 
 ```bash
-rovai app trace schedule --automation-id <analysis-id> --timezone Asia/Shanghai --output /analysis-workspace/reports --exclude-automation-id <weekly-evaluation-id>
-rovai app trace schedules --json
+loom app trace schedule --automation-id <analysis-id> --timezone Asia/Shanghai --output /analysis-workspace/reports --exclude-automation-id <weekly-evaluation-id>
+loom app trace schedules --json
 ```
 
 这是“哪些元数据可以准备给这个工作区”的配置，不是新增审批系统，也不是让分析 Agent 获得用户 IPC。Host 自动排除所有已注册分析 Automation，按配置排除回归、Smoke 和开发任务；隔离 Core 的评测记录天然不在日常数据库里。来源无法识别的旧记录保留 coverage=unknown，不承诺已经全部排除。
@@ -139,7 +139,7 @@ Main 先把规则统计、HTML／SVG 和分析输入写入指定工作区；每�
 
 在后续部署时设置实际时间，建议当地时间 08:00 给 Host 留出准备时间。Host 在 App 内每分钟检查，失败退避一小时；如果当天尚无完整输入，分析应诚实失败，不能把旧报告当成昨天。关闭对应 Automation 即停止准备。当前版本未提供外部后台常驻保证。
 
-离线演示可以使用已实际导出的文件：`eval:daily --config <json> --date YYYY-MM-DD --trace <trace.json>`；在线用户调用省略 `--trace`，配置还需指定 bundled `rovai` 可执行文件。配置为 `{ "timezone": "Asia/Shanghai", "output": "/private/daily", "cli": "/app/bin/rovai", "scope": { "threadIds": [], "excludeThreadIds": [], "excludeAutomationIds": [] } }`。手工导出入口是 `rovai app trace export`；完整口径见 [User Automation v6](../contracts/user-automation-v6.md)。
+离线演示可以使用已实际导出的文件：`eval:daily --config <json> --date YYYY-MM-DD --trace <trace.json>`；在线用户调用省略 `--trace`，配置还需指定 bundled `loom` 可执行文件。配置为 `{ "timezone": "Asia/Shanghai", "output": "/private/daily", "cli": "/app/bin/loom", "scope": { "threadIds": [], "excludeThreadIds": [], "excludeAutomationIds": [] } }`。手工导出入口是 `loom app trace export`；完整口径见 [User Automation v6](../contracts/user-automation-v6.md)。
 
 ## 报告解读与维护
 
@@ -148,12 +148,12 @@ Main 先把规则统计、HTML／SVG 和分析输入写入指定工作区；每�
 - 值得追查的异常：失败原因集中、A2A pending 等待堆积、先失败再 retry 的增长、工具覆盖降低导致比例看似改善、Runtime／模型版本变化后的异常。已有时间字段可作样本定位，第一版不发布未经定义的延迟或成本曲线。
 - `runtimeVersions` 汇总已有 Runtime／模型字段及未知数量，分析输入同时提供历史分布。日曲线按统计口径分组，不把“可比较指标”解释为模型总体一致；分布变化需要连同任务数量一起说明。
 - 日报可以引用后续新增回归 Case 的 ID；创建 Case 时在任务说明记录来源 reportId／evidenceId，脱敏并转成可重复 fixture，再独立准入。原始日常任务不自动进入回归集或被重放。
-- 报告只描述保留记录。历史 Run 的 Rovai build、精确 Memory 计数、完整 origin 与 native Tool 错误需要额外 provenance 或计数设计；本次不增加数据库字段，不做推测回填。
+- 报告只描述保留记录。历史 Run 的 LOOM build、精确 Memory 计数、完整 origin 与 native Tool 错误需要额外 provenance 或计数设计；本次不增加数据库字段，不做推测回填。
 - `.daily.lock`、`.weekly.lock`、`.gate.lock` 是本地生成器互斥文件。异常退出后先确认对应进程已停止、保留不完整尝试，再移除该输出目录的锁。不要把它们与 Core 的 OS data-dir lease 混淆；Core 锁遵循本地隔离合同。
 
 报告会保存真实执行产物和证据，默认私有。仓库只提交 Case、规则、说明与脱敏验收索引；将报告作为附件分享前按既有 Qualification 导出边界处理。
 
-每个报告目录的 `report.html` 和报告根目录的 `index.html` 可离线打开。Rovai 文件预览能显示自包含内容；相对证据链接如果被预览隔离限制，用系统浏览器打开，不能为报告放宽 App 沙箱。页面只链接报告范围内存在的惰性证据，任务 HTML、脚本、symlink 和越界路径不执行或导航。
+每个报告目录的 `report.html` 和报告根目录的 `index.html` 可离线打开。LOOM 文件预览能显示自包含内容；相对证据链接如果被预览隔离限制，用系统浏览器打开，不能为报告放宽 App 沙箱。页面只链接报告范围内存在的惰性证据，任务 HTML、脚本、symlink 和越界路径不执行或导航。
 
 **离线报告阅读约定：** 页面沿用 Porcelain／Steel 的开放阅读平面与平台字体；筛选 Case、切换时间窗和展开证据只改变当前阅读视图，数据依据仍是 JSON 与保留证据。趋势点按真实日期间隔定位，跨多日／多周的距离如实保留；可展开数值表核对具体日期。窄屏下，质量与协作明细在表内横向滚动，保留判定列和证据列的可读宽度。
 
@@ -182,10 +182,10 @@ node scripts/eval-judge-cli.mjs --executable /absolute/codex --model gpt-5.6-sol
 
 reportDefinitionVersion=3 区分当日交接群组未结束数与包含跨日的全部积压，旧口径不连线。样本按类别最多 18 条，eligible/selected/omitted 保存在 coverage.analysisSamples；Core 回放、回放身份未知和非 A2A 完成投递不混入对应失败样本。工具摘要完整展示其他终态，不将 `unsettled` 算作成功或失败。
 
-日常 App 已部署相应版本时使用 `rovai app trace export`。开发者核对旧安装版的既有记录，可以复用 feature-gated 测量入口：
+日常 App 已部署相应版本时使用 `loom app trace export`。开发者核对旧安装版的既有记录，可以复用 feature-gated 测量入口：
 
 ```bash
-cargo run -p rovai-core --features slow-tests --example export_execution_trace -- /absolute/confirmed/rovai.sqlite /private/params.json /private/new-trace.json
+cargo run -p loom-core --features slow-tests --example export_execution_trace -- /absolute/confirmed/loom.sqlite /private/params.json /private/new-trace.json
 ```
 
 参数文件使用既有 `since`、`until`、`campIds`、`excludeCampIds`、`excludeAutomationIds`；数据库路径必须来自明确来源。此入口只读、无迁移或 Core/Runtime 启动，拒绝覆盖输出，执行原有行数／字节限制。它不证明安装版 CLI 或每日 Automation 已部署，不属于 Agent CLI help/context，也不新增产品权限入口。

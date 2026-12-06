@@ -1,6 +1,6 @@
-# Rovai-ai
+# LOOM
 
-Rovai-ai is a local multi-Agent workbench in which long-lived Agent identities collaborate inside Threads while retaining independent conversational continuity.
+LOOM is a local multi-Agent workbench in which long-lived Agent identities collaborate inside Threads while retaining independent conversational continuity.
 
 ## Domain Glossary
 
@@ -32,7 +32,7 @@ A User-owned named Thread creation template containing a member roster, Default 
 _Avoid_: live Thread membership, automatically migrated default team, editable conversation guidance
 
 **Thread**:
-A shared collaboration aggregate containing participants, public discussion, private Agent continuities, resources, and outcomes. Its Core-owned Activation State is `pending | active`: explicit Dialog creation becomes Active immediately and may validly contain no public messages, while one-click creation begins as a Pending Thread Draft and becomes Active only with its first accepted user message. A Thread created without a user-configured name starts as `未命名对话`; its first accepted user message generates the name only while the user has never explicitly named or renamed that Thread. The product may present an Active Thread as a conversation, but domain code must not call it a Conversation. User deletion permanently removes the Thread aggregate; Rovai-ai does not model Thread archive or trash.
+A shared collaboration aggregate containing participants, public discussion, private Agent continuities, resources, and outcomes. Its Core-owned Activation State is `pending | active`: explicit Dialog creation becomes Active immediately and may validly contain no public messages, while one-click creation begins as a Pending Thread Draft and becomes Active only with its first accepted user message. A Thread created without a user-configured name starts as `未命名对话`; its first accepted user message generates the name only while the user has never explicitly named or renamed that Thread. The product may present an Active Thread as a conversation, but domain code must not call it a Conversation. User deletion permanently removes the Thread aggregate; LOOM does not model Thread archive or trash.
 _Avoid_: Public Conversation, Task, Project, Archived Thread
 
 **Thread Deletion Intent**:
@@ -44,14 +44,14 @@ The atomic transfer of the remaining Thread-owned resource cleanup obligation fr
 _Avoid_: best-effort post-delete callback, new file queue, Thread tombstone retained through all cleanup, external source deletion
 
 **Reply Chain**:
-A public message together with its replies, selected by any member message ID using `rovai thread read --reply-chain`. It is a message reading scope inside one Thread, not a second Thread identity.
+A public message together with its replies, selected by any member message ID using `loom thread read --reply-chain`. It is a message reading scope inside one Thread, not a second Thread identity.
 _Avoid_: Thread ID, provider-native thread, Conversation
 
 **Thread ID**:
-The sole Core-owned primary identity of one Thread, serialized as `rvcamp_` followed by the 26-character lowercase canonical Crockford Base32 encoding of an RFC-compatible UUIDv7. The same value is used in Thread primary and foreign keys, domain and Renderer APIs, model context, built-in tools, logs, events, and managed Thread paths; there is no internal UUID, `ThreadRef`, legacy alias, or identity mapping. A Thread ID is never a Native Session, provider-native Thread, Turn, Conversation, or Binding identifier and cannot be used to resume or load Runtime state.
+The sole Core-owned primary identity of one Thread, serialized as `loomcamp_` followed by the 26-character lowercase canonical Crockford Base32 encoding of an RFC-compatible UUIDv7. The same value is used in Thread primary and foreign keys, domain and Renderer APIs, model context, built-in tools, logs, events, and managed Thread paths; there is no internal UUID, `ThreadRef`, legacy alias, or identity mapping. A Thread ID is never a Native Session, provider-native Thread, Turn, Conversation, or Binding identifier and cannot be used to resume or load Runtime state.
 _Avoid_: bare UUID Thread ID, ThreadRef, internal Thread UUID, legacy Thread alias, Native Session locator
 
-Public APIs use `threadId`; legacy `campId` remains an input alias at the same authorized endpoints. The `rvcamp_` ID, physical SQL and path names, frozen evidence, and provider-native identifiers keep their existing bytes. [Thread Naming v1](docs/contracts/thread-naming-v1.md) owns this naming boundary.
+Public APIs use `threadId`; legacy `campId` remains an input alias at the same authorized endpoints. New identities use the `loomcamp_` prefix and LOOM-owned SQL and path names; frozen evidence and provider-native identifiers keep their recorded bytes. [Thread Naming v1](docs/contracts/thread-naming-v1.md) owns this naming boundary.
 
 **Thread Name**:
 The user-facing title of one Thread. Core trims outer whitespace and collapses internal whitespace runs before enforcing a maximum of 80 Unicode scalar values. Blank optional creation input becomes `未命名对话`; over-limit user input is rejected without truncation. First-message generation applies the same normalization to the accepted first user message and deterministically takes its first 80 Unicode scalar values. It is a synchronous Core rule in the message transaction and never invokes an Agent, Product Runtime, or language model.
@@ -79,7 +79,7 @@ The user-only, idempotent Core action that atomically creates one Thread row and
 _Avoid_: Renderer-only state transition, eager Conversation allocation, implicit Active state inference
 
 **Quick Chat**:
-The product-facing and domain name for Rovai-ai's application-managed workspace group for Threads that are not bound to a user-selected directory, displayed in Chinese as `快速对话`. It uses one managed workspace directory but is neither a Thread nor a Project; each contained Thread keeps its own identity and lifecycle.
+The product-facing and domain name for LOOM's application-managed workspace group for Threads that are not bound to a user-selected directory, displayed in Chinese as `快速对话`. It uses one managed workspace directory but is neither a Thread nor a Project; each contained Thread keeps its own identity and lifecycle.
 _Avoid_: Lobby, 大厅, Project, Quick Chat entity
 
 **Automation**:
@@ -104,7 +104,7 @@ One provider-scoped attempt series to send a frozen AutomationRun result or fail
 _Avoid_: AutomationRun retry, ThreadMessage, execution result, configured recipient
 
 **Main Window Session**:
-The lifetime of one top-level Rovai-ai window, from its creation during application launch or macOS reopen until that window closes. It is distinct from the longer-lived application process; focusing or restoring the same window, a Core restart, and a Navigation refresh remain within the same Main Window Session.
+The lifetime of one top-level LOOM window, from its creation during application launch or macOS reopen until that window closes. It is distinct from the longer-lived application process; focusing or restoring the same window, a Core restart, and a Navigation refresh remain within the same Main Window Session.
 _Avoid_: application process lifetime, Native Session, Core session, Navigation refresh
 
 **Restorable Location**:
@@ -116,7 +116,7 @@ The user-selected policy applied once at the beginning of each Main Window Sessi
 _Avoid_: execution recovery policy, default Project, last transient surface, process-only launch option
 
 **Login Item Registration**:
-The macOS-owned registration state that determines whether the installed Rovai-ai application is requested or enabled to open after login. Its authoritative states are not registered, enabled, awaiting system approval, and service not found; awaiting approval is a registered request that is not yet effective.
+The macOS-owned registration state that determines whether the installed LOOM application is requested or enabled to open after login. Its authoritative states are not registered, enabled, awaiting system approval, and service not found; awaiting approval is a registered request that is not yet effective.
 _Avoid_: application-owned login Boolean, hidden launch, background-only launch, Runtime setting
 
 **Project**:
@@ -124,7 +124,7 @@ A product-facing read-time group of `directory` Threads whose canonical `project
 _Avoid_: Project entity, Project aggregate, standalone project record
 
 **Thread Workspace Binding**:
-The durable `projectBindingKind: quick_chat | directory` and canonical absolute `projectPath` carried by every Thread. `quick_chat` uses Rovai-ai's managed Quick Chat directory and remains Quick Chat even if Git metadata appears there. `directory` uses the exact safe directory explicitly selected by the user. The directory is the persistent workspace identity; no Repository Binding or Repository Scope is stored.
+The durable `projectBindingKind: quick_chat | directory` and canonical absolute `projectPath` carried by every Thread. `quick_chat` uses LOOM's managed Quick Chat directory and remains Quick Chat even if Git metadata appears there. `directory` uses the exact safe directory explicitly selected by the user. The directory is the persistent workspace identity; no Repository Binding or Repository Scope is stored.
 _Avoid_: Repository Binding, Repository Scope, Project foreign key, Git identity
 
 **New Conversation Workspace Selection**:
@@ -256,11 +256,11 @@ The application-global persistent domain object behind one Member, containing it
 _Avoid_: Member in domain code, Teammate, AgentInstance
 
 **Memory Library**:
-Rovai-ai's application-global, user-governed collection of durable memories, independent of every Thread, Project, Conversation, Native Session, Runtime, and repository. References to collaboration or repository records may explain a memory's origin but do not change its ownership or visibility.
+LOOM's application-global, user-governed collection of durable memories, independent of every Thread, Project, Conversation, Native Session, Runtime, and repository. References to collaboration or repository records may explain a memory's origin but do not change its ownership or visibility.
 _Avoid_: Thread memory, Project memory, Runtime memory, conversation history, task state
 
 **Memory Store**:
-The normalized Memory-domain state inside Rovai-ai's existing authoritative SQLite database: Memory, immutable Revision, isolated Hearth Review Item, Supersession, and reconstructible retrieval indexes. It is neither one JSON aggregate nor an event-replayed or file-backed database.
+The normalized Memory-domain state inside LOOM's existing authoritative SQLite database: Memory, immutable Revision, isolated Hearth Review Item, Supersession, and reconstructible retrieval indexes. It is neither one JSON aggregate nor an event-replayed or file-backed database.
 _Avoid_: memory.json, Markdown database, event-sourced Memory, FTS as authority, separate database
 
 **Memory**:
@@ -304,15 +304,15 @@ An irreversible user action that removes a Memory's readable content, Retrieval 
 _Avoid_: retire, reversible archive, global content erasure
 
 **Memory Export Boundary**:
-The user-initiated extraction of Memory data directly from authoritative SQLite state. v0.10 adds no Memory-specific automatic backup or cloud sync, and exported copies leave Rovai-ai's Forget control; format and selected history are implementation-protocol details.
-_Avoid_: Projection backup, automatic replication, recoverable Forget, Rovai-ai-controlled external copy
+The user-initiated extraction of Memory data directly from authoritative SQLite state. v0.10 adds no Memory-specific automatic backup or cloud sync, and exported copies leave LOOM's Forget control; format and selected history are implementation-protocol details.
+_Avoid_: Projection backup, automatic replication, recoverable Forget, LOOM-controlled external copy
 
 **Memory Review**:
 An advisory user-governance reminder scheduled by `reviewAfter`; becoming due does not change a Memory's active state or content. Review may lead the user to continue, reschedule, revise, retire, or forget through separate explicit commands.
 _Avoid_: automatic expiry, validity window, lifecycle transition
 
 **Memory Projection**:
-A deterministic, read-only rendering of authoritative SQLite Memory state in Rovai-ai-private user data for internal diagnostics, export compatibility, or debugging. It is disposable, rebuildable, never authoritative, and no longer a supported Agent read surface.
+A deterministic, read-only rendering of authoritative SQLite Memory state in LOOM-private user data for internal diagnostics, export compatibility, or debugging. It is disposable, rebuildable, never authoritative, and no longer a supported Agent read surface.
 _Avoid_: Agent Memory API, Memory source of truth, editable memory file, project document, Git-tracked state
 
 **Projection File Safety Limit**:
@@ -344,7 +344,7 @@ An authorized, bounded read of the latest current Revision for stable Memory IDs
 _Avoid_: frozen Entrypoint body, historical Revision read, Session rotation, capability by reference
 
 **Preference Memory**:
-A stable choice about how Rovai-ai or a Companion should communicate, present information, or work with the user.
+A stable choice about how LOOM or a Companion should communicate, present information, or work with the user.
 _Avoid_: inferred personality, temporary request, project fact
 
 **Agreement Memory**:
@@ -356,7 +356,7 @@ A reusable course of action distilled from a real experience, without turning th
 _Avoid_: observation profile, performance rating, conversation summary
 
 **Hearth Memory**:
-A durable memory whose scope includes every AgentProfile in the local Rovai-ai home across Threads. Users may write it directly; an Agent-authored candidate becomes active only after an explicit per-Review-Item user decision.
+A durable memory whose scope includes every AgentProfile in the local LOOM home across Threads. Users may write it directly; an Agent-authored candidate becomes active only after an explicit per-Review-Item user decision.
 _Avoid_: Thread-wide memory, global prompt, shared chat history
 
 **Companion Memory**:
@@ -400,19 +400,19 @@ A reusable directory package of instructions and optional supporting resources t
 _Avoid_: System Prompt, Built-in CLI operation, MCP Server, AgentProfile
 
 **Skill Library**:
-Rovai-ai's application-global collection of managed Skills, independent of their import source and of every Runtime's personal Skill directories.
+LOOM's application-global collection of managed Skills, independent of their import source and of every Runtime's personal Skill directories.
 _Avoid_: Runtime personal Skill store, Project Skill directory, source folder
 
-**Rovai Skill**:
-A stable Skill identity in the Rovai Skill Library whose Name is globally unique. It is either supplied officially by Rovai-ai or explicitly imported by the user; Runtime-native Skills are outside this identity and may use the same Name.
+**LOOM Skill**:
+A stable Skill identity in the LOOM Skill Library whose Name is globally unique. It is either supplied officially by LOOM or explicitly imported by the user; Runtime-native Skills are outside this identity and may use the same Name.
 _Avoid_: Runtime-native Skill, Agent-wide Skill toggle, imported source directory
 
 **SkillRevision**:
-An immutable complete content snapshot of one Rovai Skill, published by an official application release or a user-confirmed import or update. A Rovai Skill selects one current SkillRevision while older revisions remain distinct for as long as that Skill is retained. Importing the same Name from another source updates the existing non-official Rovai Skill by creating a new SkillRevision rather than creating a second Skill.
-_Avoid_: mutable Skill directory, in-place update, source checkout, parallel same-name Rovai Skill, Runtime cache
+An immutable complete content snapshot of one LOOM Skill, published by an official application release or a user-confirmed import or update. A LOOM Skill selects one current SkillRevision while older revisions remain distinct for as long as that Skill is retained. Importing the same Name from another source updates the existing non-official LOOM Skill by creating a new SkillRevision rather than creating a second Skill.
+_Avoid_: mutable Skill directory, in-place update, source checkout, parallel same-name LOOM Skill, Runtime cache
 
 **SkillProjection**:
-A mutable, reconstructible Rovai-ai-managed filesystem view that exposes current Skill Library state through a Runtime's native project-level discovery path for one execution root. Runs sharing that root do not receive lifetime-isolated Revision directories.
+A mutable, reconstructible LOOM-managed filesystem view that exposes current Skill Library state through a Runtime's native project-level discovery path for one execution root. Runs sharing that root do not receive lifetime-isolated Revision directories.
 _Avoid_: Skill source of truth, Runtime personal installation, per-Run immutable Skill directory, proof that a model loaded the Skill
 
 **Execution Root Projection Gate**:
@@ -420,11 +420,11 @@ The Windows copy-projection admission that serializes a short AgentRun launch re
 _Avoid_: SkillExposureSnapshot lock, global AgentRun gate, per-Run projection, Runtime process lease
 
 **Skill Projection Observation**:
-The durable last-known fact for one Rovai-managed SkillProjection entry, used to prove ownership and explain or repair its observed state. Observation history neither authorizes nor schedules later access to its execution root.
+The durable last-known fact for one LOOM-managed SkillProjection entry, used to prove ownership and explain or repair its observed state. Observation history neither authorizes nor schedules later access to its execution root.
 _Avoid_: filesystem watcher, access grant, reconciliation schedule, live directory health
 
 **Skill Projection Root Access**:
-The local policy stating whether Rovai-ai may automatically prepare or repair SkillProjection entries in one execution root. Removing a Project suspends new access until the directory is explicitly restored, while an already active AgentRun may finish and trigger its one required terminal cleanup.
+The local policy stating whether LOOM may automatically prepare or repair SkillProjection entries in one execution root. Removing a Project suspends new access until the directory is explicitly restored, while an already active AgentRun may finish and trigger its one required terminal cleanup.
 _Avoid_: Project aggregate, Thread deletion, filesystem permission, historical observation
 
 **SkillExposureSnapshot**:
@@ -432,7 +432,7 @@ The immutable start-time evidence of Skill identities, Revisions, delivery paths
 _Avoid_: per-Run Skill copy, lifetime Revision lease, model-read receipt, Skill Library authority
 
 **Skill Mention**:
-The structured `skillId + nameAtSend` reference created only when a user selects a Rovai Skill through the Composer Picker. Its visible and stored body marker remains `/nameAtSend`; handwritten, pasted, and historical lookalike text is never a Skill Mention.
+The structured `skillId + nameAtSend` reference created only when a user selects a LOOM Skill through the Composer Picker. Its visible and stored body marker remains `/nameAtSend`; handwritten, pasted, and historical lookalike text is never a Skill Mention.
 _Avoid_: parsed Slash text, Slash Command, Skill path, Runtime-native Skill reference
 
 **Skill Selection Snapshot**:
@@ -444,27 +444,27 @@ The legacy name of immutable ContextManifest evidence that intersects one batch 
 _Avoid_: SkillProjection reconciliation, Skill eligibility authority, model field, Runtime Input Delivery
 
 **Current Input Skill Link**:
-The optional model-visible `{name,path}` entry projected into a public `RUN_INPUT.messages[].skills` item whose message selected that Skill and whose batch resolution found a ready Rovai projection's absolute `SKILL.md`. Single Chat retains `CURRENT_INPUT.skills`. It is not an Attachment, permission, Prompt Skill fallback, Runtime load receipt, or proof the model read the file.
+The optional model-visible `{name,path}` entry projected into a public `RUN_INPUT.messages[].skills` item whose message selected that Skill and whose batch resolution found a ready LOOM projection's absolute `SKILL.md`. Single Chat retains `CURRENT_INPUT.skills`. It is not an Attachment, permission, Prompt Skill fallback, Runtime load receipt, or proof the model read the file.
 _Avoid_: batch-global model field, inline Skill content, Provider Skill item, project directory, SkillExposureSnapshot, model-read proof
 
 **Skill Enablement**:
-The application-global delivery pause state of one Rovai Skill. A new official or imported Skill starts enabled; disabling it suspends all Rovai-managed delivery without deleting or changing its Skill Group Assignments, those Assignments remain editable while disabled, and re-enabling restores delivery from the saved Assignments.
+The application-global delivery pause state of one LOOM Skill. A new official or imported Skill starts enabled; disabling it suspends all LOOM-managed delivery without deleting or changing its Skill Group Assignments, those Assignments remain editable while disabled, and re-enabling restores delivery from the saved Assignments.
 _Avoid_: Skill Group Assignment, permission grant, deleted assignment, per-Member enablement
 
 **Runtime-native Skill**:
-A Skill independently owned and discovered by an Agent Runtime outside the Rovai Skill Library. Rovai-ai neither imports nor takes ownership of it, and a same-named Rovai Skill may remain visible alongside it without implying which one the Runtime will use.
-_Avoid_: Rovai Skill, imported Skill, Rovai-managed conflict winner
+A Skill independently owned and discovered by an Agent Runtime outside the LOOM Skill Library. LOOM neither imports nor takes ownership of it, and a same-named LOOM Skill may remain visible alongside it without implying which one the Runtime will use.
+_Avoid_: LOOM Skill, imported Skill, LOOM-managed conflict winner
 
 **Duplicate-visible Skill**:
-A positive, best-effort observation that an exact same-name entry exists in a known unmanaged discovery location for an Agent Runtime that can also receive the Rovai Skill. Rovai-ai may check that exact path while planning an assigned delivery, but it does not enumerate, parse, index, import, modify, or choose between Runtime-native Skills; absence of the observation is not proof that no duplicate is visible.
+A positive, best-effort observation that an exact same-name entry exists in a known unmanaged discovery location for an Agent Runtime that can also receive the LOOM Skill. LOOM may check that exact path while planning an assigned delivery, but it does not enumerate, parse, index, import, modify, or choose between Runtime-native Skills; absence of the observation is not proof that no duplicate is visible.
 _Avoid_: Runtime winner, native Skill inventory, exhaustive scan result, resolved name conflict
 
 **Shadowed Skill Delivery**:
-A Rovai Skill delivery whose exact intended projection path is already occupied by a directory, file, or symbolic link that Rovai-ai does not own. The existing entry is left unchanged, and the blocked Delivery Group is not silently replaced by an unselected Group.
+A LOOM Skill delivery whose exact intended projection path is already occupied by a directory, file, or symbolic link that LOOM does not own. The existing entry is left unchanged, and the blocked Delivery Group is not silently replaced by an unselected Group.
 _Avoid_: overwritten native Skill, duplicate-visible Skill, implicit fallback delivery
 
 **Skill Delivery Group**:
-An application-defined Skill delivery channel associated with a Runtime-native project Skill entry and the Agent Runtimes known to discover it. Delivery Groups may overlap, so one Runtime's effective Rovai Skill set is the union of every Group it can discover. Group definitions are fixed by verified Adapter behavior rather than created or edited by the user, and Rovai-managed delivery never uses the shared `.agents/skills` channel.
+An application-defined Skill delivery channel associated with a Runtime-native project Skill entry and the Agent Runtimes known to discover it. Delivery Groups may overlap, so one Runtime's effective LOOM Skill set is the union of every Group it can discover. Group definitions are fixed by verified Adapter behavior rather than created or edited by the user, and LOOM-managed delivery never uses the shared `.agents/skills` channel.
 _Avoid_: mutually exclusive Runtime partition, Member Skill scope, Project Skill scope, user-defined Runtime group
 
 **Skill Group Assignment**:
@@ -472,7 +472,7 @@ The application-global relationship that selects one current SkillRevision for o
 _Avoid_: physical link identity, global all-Runtime toggle, Member Assignment, Project Assignment, disabled Assignment
 
 **Effective Skill Delivery**:
-The minimal derived set of Rovai-managed projections that satisfies the explicit Skill Group Assignments for one Run Workspace without making the same Rovai SkillRevision redundantly visible to an Agent Runtime. An overlapping Assignment may be satisfied through another selected Delivery Group and becomes directly projected again if that shared coverage is later removed. A blocked Delivery Group may use another explicitly assigned Group where that still satisfies the saved intent, but delivery never invents an unselected Assignment as a fallback.
+The minimal derived set of LOOM-managed projections that satisfies the explicit Skill Group Assignments for one Run Workspace without making the same LOOM SkillRevision redundantly visible to an Agent Runtime. An overlapping Assignment may be satisfied through another selected Delivery Group and becomes directly projected again if that shared coverage is later removed. A blocked Delivery Group may use another explicitly assigned Group where that still satisfies the saved intent, but delivery never invents an unselected Assignment as a fallback.
 _Avoid_: Skill Group Assignment, persisted user intent, implicit fallback Assignment, duplicate physical projection, Runtime-native Skill
 
 **Skill Delivery Group Member View**:
@@ -480,31 +480,31 @@ The transient list of current Agent Profiles whose currently selected Agent Runt
 _Avoid_: Skill Assignment, persisted Group membership, Thread membership, historical Member snapshot
 
 **Official Skill Inventory**:
-The exact application-release-owned set of official Rovai Skill identities: `analyze-agent-codebase`, `campfire`, `cli-operations`, `diagnosing-bugs`, `grill-duo`, `grill-duo-with-docs`, `member-studio`, `memory-stewardship`, `review-duo`, `tasteful-ui`, `tdd`, `worktree`, and `writing-for-agents`. It is not a scan of Runtime-native Skills, and changing the set requires a successor architecture decision and coordinated package/UI/fixture update.
+The exact application-release-owned set of official LOOM Skill identities: `analyze-agent-codebase`, `campfire`, `cli-operations`, `diagnosing-bugs`, `grill-duo`, `grill-duo-with-docs`, `member-studio`, `memory-stewardship`, `review-duo`, `tasteful-ui`, `tdd`, `worktree`, and `writing-for-agents`. It is not a scan of Runtime-native Skills, and changing the set requires a successor architecture decision and coordinated package/UI/fixture update.
 _Avoid_: Runtime-native inventory, dynamic directory scan, enabled Skill set, effective Runtime exposure
 
 **CLI Operations Skill**:
-The ordinary official Rovai Skill `cli-operations` that guides command-family choice, message-to-Task escalation, multi-operation coordination, and complex business recovery. Routine single-operation calls, recipient flags, and exact operation flags use that operation's `--help` without loading this Skill; the Skill grants no command, routing, mutation, or recovery authority.
+The ordinary official LOOM Skill `cli-operations` that guides command-family choice, message-to-Task escalation, multi-operation coordination, and complex business recovery. Routine single-operation calls, recipient flags, and exact operation flags use that operation's `--help` without loading this Skill; the Skill grants no command, routing, mutation, or recovery authority.
 _Avoid_: universal CLI manual, routine `--to-user` flag manual, required Skill, family-level help alias, permission grant
 
 **Memory Stewardship Skill**:
-The system-required official Rovai Skill `memory-stewardship` (“共同记忆维护”) that best-effort teaches durable-memory judgment, exact-Scope View before online add/revise, Search/Read for broad recall, copyable target use, atomic wording, Retrieval Keys, duplicate and secret checks, actor-bounded mutation, and the Hearth Review boundary. It is enabled and assigned to every Skill Delivery Group, but availability neither proves per-turn model loading nor grants Capability or fallback prompt injection.
+The system-required official LOOM Skill `memory-stewardship` (“共同记忆维护”) that best-effort teaches durable-memory judgment, exact-Scope View before online add/revise, Search/Read for broad recall, copyable target use, atomic wording, Retrieval Keys, duplicate and secret checks, actor-bounded mutation, and the Hearth Review boundary. It is enabled and assigned to every Skill Delivery Group, but availability neither proves per-turn model loading nor grants Capability or fallback prompt injection.
 _Avoid_: permission grant, per-Scope Skill, Memory authority, mandatory System Prompt, unsupported-Runtime emulation
 
 **Worktree Skill**:
-The official Rovai Skill `worktree` (“Git Worktree”) that creates or reuses one isolated Git worktree for one logical development change, keeps its branch and immutable base explicit across handoffs, and can make a mainline governance-document commit the coding baseline when repository rules require it. It is enabled and assigned to every Skill Delivery Group by default, does not create or clean a worktree until the current request and repository rules authorize that lifecycle step, and never grants filesystem or Git authority.
+The official LOOM Skill `worktree` (“Git Worktree”) that creates or reuses one isolated Git worktree for one logical development change, keeps its branch and immutable base explicit across handoffs, and can make a mainline governance-document commit the coding baseline when repository rules require it. It is enabled and assigned to every Skill Delivery Group by default, does not create or clean a worktree until the current request and repository rules authorize that lifecycle step, and never grants filesystem or Git authority.
 _Avoid_: duplicate worktree per session, implicit implementation permission, hidden stash or history rewrite, forced cleanup, unsafe primary-checkout mutation
 
 **Agent Codebase Analysis Skill**:
-The self-contained official Rovai Skill `analyze-agent-codebase` (“Agent 代码库分析”) that reconstructs Coding Agent and multi-Agent repository behavior from entrypoints, call chains, state transitions, persistence, and tests; separates confirmed facts, inferences, unknowns, and documentation drift; and optionally produces one indexed topic dossier when the user requests files. It is enabled and assigned to every Skill Delivery Group by default, remains read-only by default, and grants no filesystem, documentation, collaboration, Tool, or permission authority.
+The self-contained official LOOM Skill `analyze-agent-codebase` (“Agent 代码库分析”) that reconstructs Coding Agent and multi-Agent repository behavior from entrypoints, call chains, state transitions, persistence, and tests; separates confirmed facts, inferences, unknowns, and documentation drift; and optionally produces one indexed topic dossier when the user requests files. It is enabled and assigned to every Skill Delivery Group by default, remains read-only by default, and grants no filesystem, documentation, collaboration, Tool, or permission authority.
 _Avoid_: README paraphrase, keyword-only architecture label, automatic document mutation, implementation authority, required multi-member Thread
 
 **Grill Duo Skill**:
-The self-contained official Rovai Skill `grill-duo` (“双人追问”) in which an inviter and one fixed eligible Thread partner review one bounded open round of one to four independent, stable-numbered questions through explicit Public A2A Messages. Only the current partner's direct reply to the current effective invitation is formal advice; send acceptance never implies that the partner started or completed. The Skill excludes sessions that must also maintain domain vocabulary or qualifying ADRs.
+The self-contained official LOOM Skill `grill-duo` (“双人追问”) in which an inviter and one fixed eligible Thread partner review one bounded open round of one to four independent, stable-numbered questions through explicit Public A2A Messages. Only the current partner's direct reply to the current effective invitation is formal advice; send acceptance never implies that the partner started or completed. The Skill excludes sessions that must also maintain domain vocabulary or qualifying ADRs.
 _Avoid_: synchronous member call, Gather, hidden second opinion, arbitrary question batch, documentation-maintaining grill, bundled `grilling` dependency
 
 **Grill Duo with Docs Skill**:
-The self-contained official Rovai Skill `grill-duo-with-docs` (“双人追问与文档”) that uses the same bounded open-round protocol while maintaining only user-confirmed domain language and qualifying architectural decisions. It is enabled and assigned to every Skill Delivery Group by default; its executable duo protocol lives in its own `SKILL.md`, and its immutable Revision carries only the additional domain-modeling, glossary, and ADR references rather than requiring another Skill Assignment.
+The self-contained official LOOM Skill `grill-duo-with-docs` (“双人追问与文档”) that uses the same bounded open-round protocol while maintaining only user-confirmed domain language and qualifying architectural decisions. It is enabled and assigned to every Skill Delivery Group by default; its executable duo protocol lives in its own `SKILL.md`, and its immutable Revision carries only the additional domain-modeling, glossary, and ADR references rather than requiring another Skill Assignment.
 _Avoid_: dependent `grill-duo` assignment, unconfirmed documentation fact, generic `domain-modeling` bundled Skill, implementation-before-agreement, documentation batch after the session
 
 **Grill Duo Open Round**:
@@ -512,23 +512,23 @@ A Skill-owned set of one to four prerequisite-confirmed, mutually independent qu
 _Avoid_: ThreadTurn, Gather Barrier, persisted Round, omission-as-agreement, renumbered partial answer
 
 **Review Duo Skill**:
-The session-semantic official Rovai Skill `review-duo` (“双人代码评审”) in which one Lead and one fixed eligible Thread partner independently review the same immutable Git or patch range along Spec and Standards axes. Its normal workflow uses four ordinary Thread Messages, accepts only the current trusted partner's direct reply with the same range, bounds each complete axis result to one message, and publishes a compact final report without creating a Gather or persisted review transaction.
+The session-semantic official LOOM Skill `review-duo` (“双人代码评审”) in which one Lead and one fixed eligible Thread partner independently review the same immutable Git or patch range along Spec and Standards axes. Its normal workflow uses four ordinary Thread Messages, accepts only the current trusted partner's direct reply with the same range, bounds each complete axis result to one message, and publishes a compact final report without creating a Gather or persisted review transaction.
 _Avoid_: ordinary solo review, live-worktree dual read, Gather Barrier, review key, completion locator, parts/manifest transport, deterministic recovery after complete conversation-context loss
 
 **Tasteful UI Skill**:
-The official Rovai Skill `tasteful-ui` (“品味优先 UI 设计”) vendored from one exact MIT-licensed upstream revision with its complete taste exploration, reference catalog, project-design format, implementation workflow, and result critique. It is enabled and assigned to every Skill Delivery Group by default; its task-local investment gates guide UI work but never grant Tool, network, filesystem, implementation, approval, or product authority.
+The official LOOM Skill `tasteful-ui` (“品味优先 UI 设计”) vendored from one exact MIT-licensed upstream revision with its complete taste exploration, reference catalog, project-design format, implementation workflow, and result critique. It is enabled and assigned to every Skill Delivery Group by default; its task-local investment gates guide UI work but never grant Tool, network, filesystem, implementation, approval, or product authority.
 _Avoid_: floating upstream branch, partial reference bundle, Core-enforced design approval, automatic network access, UI permission grant
 
 **Diagnosing Bugs Skill**:
-The pinned GitHub-origin official Rovai Skill `diagnosing-bugs` (“系统化故障诊断”) that requires a tight red-capable feedback loop before root-cause hypotheses for explicit hard, intermittent, performance, regression, or failed-fix investigations. It is enabled and assigned to every Skill Delivery Group by default; diagnosis does not grant permission to instrument production, expose secrets, or implement a fix.
+The pinned GitHub-origin official LOOM Skill `diagnosing-bugs` (“系统化故障诊断”) that requires a tight red-capable feedback loop before root-cause hypotheses for explicit hard, intermittent, performance, regression, or failed-fix investigations. It is enabled and assigned to every Skill Delivery Group by default; diagnosis does not grant permission to instrument production, expose secrets, or implement a fix.
 _Avoid_: generic compile-error helper, speculative diagnosis without a feedback loop, implicit fix authorization, unredacted artifact
 
 **TDD Skill**:
-The pinned GitHub-origin official Rovai Skill `tdd` (“测试驱动开发”) that implements an explicitly test-first request through red-green vertical slices at user-agreed public seams. It is enabled and assigned to every Skill Delivery Group by default; ordinary work that happens to add tests does not trigger it, and the Skill does not choose a public seam or authorize implementation on the user's behalf.
+The pinned GitHub-origin official LOOM Skill `tdd` (“测试驱动开发”) that implements an explicitly test-first request through red-green vertical slices at user-agreed public seams. It is enabled and assigned to every Skill Delivery Group by default; ordinary work that happens to add tests does not trigger it, and the Skill does not choose a public seam or authorize implementation on the user's behalf.
 _Avoid_: tests-after implementation, internal-detail testing, unconfirmed seam, automatic implementation permission
 
 **Writing for Agents Skill**:
-The pinned GitHub-origin official Rovai Skill `writing-for-agents` (“Agent 文档写作”) that shapes Skills and other coding-agent instructions through precise invocation metadata, progressive disclosure, explicit completion criteria, and low-noise wording. It is enabled and assigned to every Skill Delivery Group by default; ordinary user documentation, product copy, and code comments stay outside its scope.
+The pinned GitHub-origin official LOOM Skill `writing-for-agents` (“Agent 文档写作”) that shapes Skills and other coding-agent instructions through precise invocation metadata, progressive disclosure, explicit completion criteria, and low-noise wording. It is enabled and assigned to every Skill Delivery Group by default; ordinary user documentation, product copy, and code comments stay outside its scope.
 _Avoid_: general technical writing, product copy editor, verbose agent handbook, implicit document mutation authority
 
 **Agent Memory Mutation Run Quota**:
@@ -643,15 +643,15 @@ The required selection of one Initial Thread Membership member as the Thread's D
 _Avoid_: Runtime-determined Lead validity, Runtime fallback target, automatic recipient
 
 **Conversation**:
-One AgentProfile's private logical continuity inside one Thread, independent of whichever external Runtime currently serves it. Its closed kind is `camp_member | single_chat`: `camp_member` is the ordinary long-lived member continuity, while `single_chat` is one user-ended private transcript with its own Native Binding and accepted public watermark. Its privacy boundary is Rovai-owned routing and context, not physical isolation of an external Runtime's files or state. Thread creation does not preallocate empty Conversations for Initial Thread Membership; an admitted execution or explicit Single Chat open creates only the exact required Conversation.
+One AgentProfile's private logical continuity inside one Thread, independent of whichever external Runtime currently serves it. Its closed kind is `camp_member | single_chat`: `camp_member` is the ordinary long-lived member continuity, while `single_chat` is one user-ended private transcript with its own Native Binding and accepted public watermark. Its privacy boundary is LOOM-owned routing and context, not physical isolation of an external Runtime's files or state. Thread creation does not preallocate empty Conversations for Initial Thread Membership; an admitted execution or explicit Single Chat open creates only the exact required Conversation.
 _Avoid_: Thread, Native Session, AgentRun, public chat transcript, external Runtime state container, physical filesystem isolation, one undifferentiated per-member Conversation
 
 **Single Chat**:
-The local User's active private Conversation with one present Member inside one active Thread. A directly admitted message atomically creates one `ThreadTurn(kind=single_chat)` and one `AgentRun(invocation_kind=single_chat)` whose fixed Rovai Built-in policy and terminal destination are frozen at admission; input sent while that Conversation is busy instead enters its own durable FIFO and creates the Message/Turn/Run only when published. Attachments use the shared weakly durable `LocalAttachmentSourceRef` and Run-local resolver while remaining owned by the private ConversationMessage. The body, Source Refs, and final response never become ThreadMessages; workspace and Runtime side effects are not promised private. Stopping or restarting cancels only the current reply, while explicit End makes the Conversation ended and a later chat with the same Member starts with new Conversation, Binding, Session, transcript, queue, and public watermark without waiting for predecessor cleanup.
+The local User's active private Conversation with one present Member inside one active Thread. A directly admitted message atomically creates one `ThreadTurn(kind=single_chat)` and one `AgentRun(invocation_kind=single_chat)` whose fixed LOOM Built-in policy and terminal destination are frozen at admission; input sent while that Conversation is busy instead enters its own durable FIFO and creates the Message/Turn/Run only when published. Attachments use the shared weakly durable `LocalAttachmentSourceRef` and Run-local resolver while remaining owned by the private ConversationMessage. The body, Source Refs, and final response never become ThreadMessages; workspace and Runtime side effects are not promised private. Stopping or restarting cancels only the current reply, while explicit End makes the Conversation ended and a later chat with the same Member starts with new Conversation, Binding, Session, transcript, queue, and public watermark without waiting for predecessor cleanup.
 _Avoid_: Direct Message channel, private ThreadMessage, private attachment content store, Thread-wide pending queue, second execution system, Prompt-only privacy, Runtime sandbox, recoverable old Turn, cross-Conversation cleanup queue
 
 **Task**:
-An optional durable responsibility item inside one Thread, used when work must remain visible across messages, AgentRuns, or member coordination. Its closed lifecycle is `pending | in_progress | blocked | completed | cancelled`; `completed` records an authorized actor's declaration of completion, not verification by Rovai-ai Core. Tasks do not form a dependency DAG or a Core-enforced workflow. An addressed send may explicitly link one `pending` or `in_progress` Task assigned to its Executable Assignee at acceptance, but the frozen historical link neither transfers responsibility nor proves completion. Later Task blocking, completion, cancellation, or reassignment never cancels, fails, retargets, or wakes that accepted Message Delivery; its Run may observe the latest collaboration state and act accordingly. An A2A target Run never inherits the source Run's Task association. A Task may describe a filesystem path as ordinary semantic content, but it does not own or structurally transfer an AgentRun working directory.
+An optional durable responsibility item inside one Thread, used when work must remain visible across messages, AgentRuns, or member coordination. Its closed lifecycle is `pending | in_progress | blocked | completed | cancelled`; `completed` records an authorized actor's declaration of completion, not verification by LOOM Core. Tasks do not form a dependency DAG or a Core-enforced workflow. An addressed send may explicitly link one `pending` or `in_progress` Task assigned to its Executable Assignee at acceptance, but the frozen historical link neither transfers responsibility nor proves completion. Later Task blocking, completion, cancellation, or reassignment never cancels, fails, retargets, or wakes that accepted Message Delivery; its Run may observe the latest collaboration state and act accordingly. An A2A target Run never inherits the source Run's Task association. A Task may describe a filesystem path as ordinary semantic content, but it does not own or structurally transfer an AgentRun working directory.
 _Avoid_: Thread, Conversation, chat thread, internal plan, one-off A2A request, workflow node
 
 **Task Creation Restraint**:
@@ -723,11 +723,11 @@ The scored execution of one Team Delivery Qualification case whose user input st
 _Avoid_: guided collaboration, scripted role sequence, user-directed delegation
 
 **Formal Qualification Trial**:
-An Autonomous Qualification Trial driven through public Core commands against one recorded packaged Release Core, fresh Core data, real frozen Product Runtime installations, and an admitted Intervention Isolation Profile with no competing Rovai Core process. Debug Core, shared-user execution, Renderer automation, direct SQLite mutation, public demo fixtures, and reused production collaboration state cannot produce formal qualification evidence.
+An Autonomous Qualification Trial driven through public Core commands against one recorded packaged Release Core, fresh Core data, real frozen Product Runtime installations, and an admitted Intervention Isolation Profile with no competing LOOM Core process. Debug Core, shared-user execution, Renderer automation, direct SQLite mutation, public demo fixtures, and reused production collaboration state cannot produce formal qualification evidence.
 _Avoid_: Smoke Test, demo run, shared-user diagnostic, Debug Core result, desktop UI automation
 
 **Qualification Environment Manifest**:
-The immutable evidence identifying the exact Rovai build, Runner, host, Qualification Team Configuration, Product Runtime executables and capability snapshots, models, permissions, Built-in CLI contract/catalog digest, admitted Intervention Isolation Profile, external-effect policy, case seals, and relevant toolchains shared by a comparable set of Formal Qualification Trials. Material pre-dispatch drift ends that set and requires a new Manifest rather than extending prior results.
+The immutable evidence identifying the exact LOOM build, Runner, host, Qualification Team Configuration, Product Runtime executables and capability snapshots, models, permissions, Built-in CLI contract/catalog digest, admitted Intervention Isolation Profile, external-effect policy, case seals, and relevant toolchains shared by a comparable set of Formal Qualification Trials. Material pre-dispatch drift ends that set and requires a new Manifest rather than extending prior results.
 _Avoid_: permanent compatibility claim, mutable machine description, incomplete version label
 
 **Qualification Case**:
@@ -1071,8 +1071,8 @@ The per-checklist state produced when the frozen independent Judge replicas retu
 _Avoid_: Hard Outcome conflict, low confidence, unavailable Judge, composite variance score
 
 **Native Session**:
-A replaceable external Runtime handle currently bound to a Conversation and identified only by provider-native Session, Thread, Turn, or Binding values. Rovai-ai owns only the binding reference and portable context, not the Runtime's persisted Session files, retention, deletion, or physical isolation; deleting the Thread removes the binding without proving deletion of external Runtime state. A Thread ID cannot be passed to Runtime resume or load operations, and a provider-native identifier cannot locate a Thread.
-_Avoid_: Conversation, Session Chain, Rovai-owned Session files, Thread deletion guarantee, Thread ID resume target
+A replaceable external Runtime handle currently bound to a Conversation and identified only by provider-native Session, Thread, Turn, or Binding values. LOOM owns only the binding reference and portable context, not the Runtime's persisted Session files, retention, deletion, or physical isolation; deleting the Thread removes the binding without proving deletion of external Runtime state. A Thread ID cannot be passed to Runtime resume or load operations, and a provider-native identifier cannot locate a Thread.
+_Avoid_: Conversation, Session Chain, LOOM-owned Session files, Thread deletion guarantee, Thread ID resume target
 
 **Native Session Compatibility Key**:
 Adapter-derived evidence describing the Session-level semantics under which a Native Session is known reusable across a Runtime change. Path, fingerprint, or version changes require renewed probing but are not incompatibility by themselves; unknown compatibility permits one fenced Resume attempt before the binding is replaced.
@@ -1091,15 +1091,15 @@ The immutable Core evidence for one Native Binding generation's stable Session C
 _Avoid_: complete Bootstrap snapshot, Member Identity history, Runtime prompt digest, proof of model adoption
 
 **Bootstrap Redelivery Requirement**:
-The durable, Native-Binding-generation-scoped requirement that a later Rovai-controlled Runtime input restore Bootstrap after an eligible Runtime observation indicates that ordinary Session context may have been compacted. Product state derives `clean` or `pending_redelivery` from monotonic requested and accepted-input-acknowledged revisions: a Delivery Gate freezes the requested revision it carries, and only that Runtime Input Delivery's accepted acknowledgement advances the acknowledged revision. Failure, unknown delivery, Core restart, or acknowledgement of an older revision cannot consume a newer requirement. It is neither a user task, Thread Message, new Native Session, nor Adapter-local Boolean.
+The durable, Native-Binding-generation-scoped requirement that a later LOOM-controlled Runtime input restore Bootstrap after an eligible Runtime observation indicates that ordinary Session context may have been compacted. Product state derives `clean` or `pending_redelivery` from monotonic requested and accepted-input-acknowledged revisions: a Delivery Gate freezes the requested revision it carries, and only that Runtime Input Delivery's accepted acknowledgement advances the acknowledged revision. Failure, unknown delivery, Core restart, or acknowledgement of an older revision cannot consume a newer requirement. It is neither a user task, Thread Message, new Native Session, nor Adapter-local Boolean.
 _Avoid_: context compaction job, token-count inference, send-time success, process-memory flag, user-visible Runtime setting
 
 **Bootstrap Redelivery Runtime Policy**:
-The process-start snapshot of Rovai-version-owned, internal per-Runtime policy `disabled | best_effort`. `disabled` establishes no detector; `best_effort` establishes Hook/Observer/ACP routes asynchronously without participating in Runtime Readiness or AgentRun admission. It is not frozen to a Native Binding generation: a persisted per-Runtime policy epoch reconciles version transitions, and the first `disabled -> best_effort` transition advances one Requirement for each already reusable affected Binding without replacing its Native Session. Later detector recovery within the same epoch starts observing only future signals and creates no retrospective Requirement. Disabling or losing the detector does not erase or bypass an existing Requirement. Claude Code and Codex have no such policy because their Bootstrap is delivered through a compaction-protected instruction layer.
+The process-start snapshot of LOOM-version-owned, internal per-Runtime policy `disabled | best_effort`. `disabled` establishes no detector; `best_effort` establishes Hook/Observer/ACP routes asynchronously without participating in Runtime Readiness or AgentRun admission. It is not frozen to a Native Binding generation: a persisted per-Runtime policy epoch reconciles version transitions, and the first `disabled -> best_effort` transition advances one Requirement for each already reusable affected Binding without replacing its Native Session. Later detector recovery within the same epoch starts observing only future signals and creates no retrospective Requirement. Disabling or losing the detector does not erase or bypass an existing Requirement. Claude Code and Codex have no such policy because their Bootstrap is delivered through a compaction-protected instruction layer.
 _Avoid_: customer preference, Renderer setting, readiness capability, AgentRun admission fence, live hot reload, Binding capability, pending cancellation, gap inference
 
 **Compaction Signal Admission Point**:
-The single version-qualified Runtime lifecycle point whose correctly routed observation may advance a Bootstrap Redelivery Requirement. An admitted observation is a one-shot requirement-producing edge, never a sticky compaction-in-progress state: one occurrence advances requested revision once, one accepted redelivery may consume it without waiting for a later completed event, and only a new occurrence may create another Requirement. Rovai chooses the latest reliable point that still preserves useful next-input recovery: Copilot admits `preCompact`; OpenCode admits `session.compacted`; Kiro admits only its nested completed status; Qoder and Qwen Code admit only `PostCompact`; CodeBuddy `2.133.1` admits only `SessionStart(source=compact)` after emergency automatic compaction. That CodeBuddy version's separate pre-message compaction path emits none of its advertised compaction lifecycle Hooks, so the `best_effort` detector has an explicit coverage gap and Rovai does not infer the missing edge from token usage. The immutable-current-input cutoff is the serialized Core critical section that persists `RuntimeInputDelivery.prepared`, not the later transport call.
+The single version-qualified Runtime lifecycle point whose correctly routed observation may advance a Bootstrap Redelivery Requirement. An admitted observation is a one-shot requirement-producing edge, never a sticky compaction-in-progress state: one occurrence advances requested revision once, one accepted redelivery may consume it without waiting for a later completed event, and only a new occurrence may create another Requirement. LOOM chooses the latest reliable point that still preserves useful next-input recovery: Copilot admits `preCompact`; OpenCode admits `session.compacted`; Kiro admits only its nested completed status; Qoder and Qwen Code admit only `PostCompact`; CodeBuddy `2.133.1` admits only `SessionStart(source=compact)` after emergency automatic compaction. That CodeBuddy version's separate pre-message compaction path emits none of its advertised compaction lifecycle Hooks, so the `best_effort` detector has an explicit coverage gap and LOOM does not infer the missing edge from token usage. The immutable-current-input cutoff is the serialized Core critical section that persists `RuntimeInputDelivery.prepared`, not the later transport call.
 _Avoid_: universal pre-event policy, sticky in-progress flag, completed-event consumption fence, token delta, guessed terminal state, socket-send cutoff, cross-version event-name alias
 
 **Bootstrap Redelivery Input Overlay**:
@@ -1162,8 +1162,8 @@ The durable delivery-attempt evidence binding one ContextManifest to one AgentRu
 _Avoid_: ContextManifest, Model Context Projection, transport log, proof the model read or understood input
 
 **Native Turn**:
-One Provider-owned model execution created by submitting one prompt inside a Native Session. Its identity, running state and terminal result are distinct from the Session handle and from Rovai's Runtime Input Delivery or local correlation ID; cross-process recovery exists only when the Provider exposes and Rovai verifies a stable Turn-level reconciliation contract.
-_Avoid_: Native Session, AgentRun, Runtime Input Delivery, JSON-RPC request ID, Rovai correlation ID
+One Provider-owned model execution created by submitting one prompt inside a Native Session. Its identity, running state and terminal result are distinct from the Session handle and from LOOM's Runtime Input Delivery or local correlation ID; cross-process recovery exists only when the Provider exposes and LOOM verifies a stable Turn-level reconciliation contract.
+_Avoid_: Native Session, AgentRun, Runtime Input Delivery, JSON-RPC request ID, LOOM correlation ID
 
 **Accepted-Input Recovery Blocker**:
 The historical user-visible waiting state for an accepted input whose Native Turn could not be reconciled. Current public
@@ -1281,7 +1281,7 @@ nor backfills their directory evidence.
 _Avoid_: current-Run directory requirement, live Thread updated time, cross-Run discovery cache
 
 **Product Runtime Catalog**:
-The closed set of Agent Runtime products that Rovai-ai has integrated and can use to create AgentRuns. Catalog membership is independent of local discovery, installation, authentication, and current readiness; compatibility-evaluation candidates remain outside it.
+The closed set of Agent Runtime products that LOOM has integrated and can use to create AgentRuns. Catalog membership is independent of local discovery, installation, authentication, and current readiness; compatibility-evaluation candidates remain outside it.
 _Avoid_: installed Runtime list, compatibility candidate list, marketplace
 
 **Host Platform Key**:
@@ -1305,7 +1305,7 @@ A shared durable local launch identity: the selected Adapter, executable entry, 
 _Avoid_: Adapter version, immutable binary, immutable executable path
 
 **Managed Default Installation**:
-The single Rovai-ai-managed AdapterInstallation that internally resolves an ordinary Member Runtime Configuration for one Product Runtime and authentication scope. Discovery priority, upgrades, and verified relocation update its launch evidence in place; advanced custom launch entries remain separate unless explicitly promoted.
+The single LOOM-managed AdapterInstallation that internally resolves an ordinary Member Runtime Configuration for one Product Runtime and authentication scope. Discovery priority, upgrades, and verified relocation update its launch evidence in place; advanced custom launch entries remain separate unless explicitly promoted.
 _Avoid_: dynamically best Installation, per-Member Installation, custom wrapper
 
 **Verified Installation Relocation**:
@@ -1325,7 +1325,7 @@ The age and launch-identity validity of historical diagnostic/catalog evidence. 
 _Avoid_: treating age alone as staleness, permanent Ready, refresh due as a Run blocker
 
 **Product Runtime Selection**:
-A Member editor draft's choice of one Product Runtime. It is one component of Member Runtime Configuration and is never persisted as a standalone preference. Rovai-ai resolves a successfully saved complete configuration through an internally managed AdapterInstallation; ordinary Member configuration never exposes executable paths, discovery provenance, fingerprints, or Installation identity.
+A Member editor draft's choice of one Product Runtime. It is one component of Member Runtime Configuration and is never persisted as a standalone preference. LOOM resolves a successfully saved complete configuration through an internally managed AdapterInstallation; ordinary Member configuration never exposes executable paths, discovery provenance, fingerprints, or Installation identity.
 _Avoid_: durable adapter-only preference, executable-path selection, AdapterInstallation selection, automatic execution
 
 **Product Runtime Availability**:
@@ -1354,7 +1354,7 @@ _Avoid_: authoritative execution admission, synchronous deep probing or executab
 
 **Adapter Permission Configuration**:
 The Adapter-native permissions explicitly saved with Member Runtime Configuration. Core validates the shipped static schema and preserves chosen values; the actual Host must apply or confirm them before task input. Background discovery never materializes or widens permissions.
-_Avoid_: Rovai-ai permission level, Capability, arbitrary CLI arguments, enum-order defaults, background permission expansion
+_Avoid_: LOOM permission level, Capability, arbitrary CLI arguments, enum-order defaults, background permission expansion
 
 **Runtime Default Model Selection**:
 A Member model policy that follows the Product Runtime's current default model together with that model's default options. It persists neither a model identifier nor model options; selecting and configuring model-specific options requires an Explicit Model Selection.
@@ -1373,19 +1373,19 @@ The immutable Adapter, model, and Adapter Permission Configuration snapshot sele
 _Avoid_: live AgentProfile settings, sender Runtime configuration, Core permission policy
 
 **Runtime-Managed Permission**:
-A permission boundary in which an Agent's Adapter Permission Configuration and native Runtime decide filesystem, Shell, and network access. Rovai-ai persists and relays interactive native permission requests and user decisions but adds no Workspace-derived authorization policy; a Runtime bypass mode may receive a direct protocol-compatible allow response. ACP Client Filesystem requests never mint, consume, or depend on a second Core file authorization.
+A permission boundary in which an Agent's Adapter Permission Configuration and native Runtime decide filesystem, Shell, and network access. LOOM persists and relays interactive native permission requests and user decisions but adds no Workspace-derived authorization policy; a Runtime bypass mode may receive a direct protocol-compatible allow response. ACP Client Filesystem requests never mint, consume, or depend on a second Core file authorization.
 _Avoid_: Core permission, unrestricted mode, Agent self-authorization
 
 **ACP Client Filesystem Proxy**:
 The fenced ACP `fs/read_text_file` and `fs/write_text_file` execution surface through which Core performs the exact file request of the current Runtime. Absolute paths remain absolute and relative paths resolve from the Run Workspace only as a base; Core validates protocol and parameters but applies no execution-root containment, Workspace access mode, or one-time file-write authorization. Runtime-Managed Permission and the operating system own actual access.
-_Avoid_: Core filesystem sandbox, Workspace capability, permission token, Runtime Permission Request, Rovai managed-content API
+_Avoid_: Core filesystem sandbox, Workspace capability, permission token, Runtime Permission Request, LOOM managed-content API
 
 **Permission Semantics**:
 The immutable authorization interpretation frozen for one AgentRun. Existing non-terminal Runs may retain legacy Core-enforced semantics solely for recovery, while every newly created Run uses Runtime-Managed Permission; this is not a user-selectable product setting.
 _Avoid_: permission preference, application mode switch, permanent dual-policy system
 
 **Runtime Permission Request**:
-A native Runtime request asking the ACP client to select one exact native decision for an operation or resource scope. In an interactive Runtime mode, Rovai-ai persists its complete fenced identity and options, presents the safe actionable view, records the user's selection, and returns it to the same Runtime binding. In a frozen bypass mode, Core may directly select the native non-persistent allow option only for protocol compatibility. Neither path grants ACP Client Filesystem access or upgrades the Run Workspace.
+A native Runtime request asking the ACP client to select one exact native decision for an operation or resource scope. In an interactive Runtime mode, LOOM persists its complete fenced identity and options, presents the safe actionable view, records the user's selection, and returns it to the same Runtime binding. In a frozen bypass mode, Core may directly select the native non-persistent allow option only for protocol compatibility. Neither path grants ACP Client Filesystem access or upgrades the Run Workspace.
 _Avoid_: Core file permission, Workspace upgrade, ACP filesystem token, unfenced automatic grant
 
 **Runtime Permission Attention Episode**:
@@ -1433,7 +1433,7 @@ The immutable Notification Occurrence created atomically with one ThreadMessage 
 _Avoid_: per-message Inbox row, merged acknowledgement, Message Delivery, read receipt, body-matched alert
 
 **In-App Dynamic Approval**:
-An Adapter capability that lets a native Runtime pause an operation, send its exact permission options to Rovai-ai, and resume from the user's recorded decision. Its absence is an explicit Runtime limitation and never causes Rovai-ai to synthesize a request or reinstate Core resource authorization.
+An Adapter capability that lets a native Runtime pause an operation, send its exact permission options to LOOM, and resume from the user's recorded decision. Its absence is an explicit Runtime limitation and never causes LOOM to synthesize a request or reinstate Core resource authorization.
 _Avoid_: universal Runtime feature, synthetic Approval, Core permission fallback
 
 **Runtime Permission Decision**:
@@ -1584,10 +1584,10 @@ quality, or permission; a lower level must not be upgraded by inferring hidden s
 _Avoid_: Runtime support tier, feature promise, inferred internal event coverage
 
 **v0.41 Local Data Clean Break**:
-The v0.41 persistence boundary that accepts only the v0.41 data contract. Rovai-ai does not migrate or
-backfill incompatible v0.40-or-earlier local application data; when the Rovai-owned store cannot meet
-the v0.41 contract, it is reset only within the confirmed closed allowlist: `rovai.sqlite` and its
-SQLite sidecars (including incompatible legacy `lumen.sqlite` remnants), `managed-blobs/**`,
+The v0.41 persistence boundary that accepts only the v0.41 data contract. LOOM does not migrate or
+backfill incompatible earlier local application data; when the LOOM-owned store cannot meet
+the v0.41 contract, it is reset only within the confirmed closed allowlist: `loom.sqlite` and its
+SQLite sidecars (including unrecognized legacy SQLite remnants), `managed-blobs/**`,
 `camp-attachments/**`, the registered Runtime projection roots, `runtime-private/**`,
 `codex-homes/**`, `quick-chat/**`, and reset-manifest-registered app-owned staging/lock/temp paths.
 The Core may clean its exact process-owned Built-in CLI IPC socket separately, but may not sweep `/tmp`.
@@ -1663,7 +1663,7 @@ read, search, thread and quote path. The first target claim atomically and perma
 _Avoid_: unsent draft, Agent message, Channel inbound, Automation prompt, cognitive undo
 
 **Withdrawn Message**:
-The terminal identity left after a recallable User message is withdrawn. Rovai removes readable body, structured
+The terminal identity left after a recallable User message is withdrawn. LOOM removes readable body, structured
 content, own quotes, attachment links, search indexes and caches from its active data, cancels waiting Deliveries, and
 retains only non-plaintext identity/order/actor/time/cancellation facts. Human UI may show a withdrawal notice, but Agents
 receive no tombstone or pagination item. This is application-level logical erasure, not forensic deletion of WAL, backup,
@@ -1721,7 +1721,7 @@ explicit preflight-failed Run without starting Runtime, settles that Delivery fa
 _Avoid_: send-transaction preflight, truncated input, Runtime capacity wait, whole-message rollback
 
 **Thread Message Send**:
-The authenticated current-AgentRun action exposed as `camp.message.send` and `rovai send`, and the sole Agent-intent path
+The authenticated current-AgentRun action exposed as `camp.message.send` and `loom send`, and the sole Agent-intent path
 for publishing into its Thread. Core resolves explicit targets, rejects self-send, atomically writes one public message and
 one waiting Delivery per target, may add independent User attention, and applies the Run's frozen anchor for display.
 No caller-return, depth, fanout budget or Gather capture is inferred. In a Channel-bound Thread the same transaction creates
@@ -1752,7 +1752,7 @@ Delivery records processing, each Run records execution, and Task/Mission/Automa
 _Avoid_: current authority, ResponsibilitySet replacement, business-result verification
 
 **Application-Managed File Safety**:
-The path, symlink, ownership, permission, size, and atomic-write protections applied when Rovai-ai manages its own blobs, projections, private configurations, sockets, logs, or temporary files. It is independent of Runtime-Managed Permission and remains Core-enforced.
+The path, symlink, ownership, permission, size, and atomic-write protections applied when LOOM manages its own blobs, projections, private configurations, sockets, logs, or temporary files. It is independent of Runtime-Managed Permission and remains Core-enforced.
 _Avoid_: Agent filesystem permission, Run Workspace boundary, Runtime sandbox
 
 **Local Attachment Source Ref**:
@@ -1760,7 +1760,7 @@ The Core-private, owner-scoped record of a user-input or newly published Agent f
 _Avoid_: Managed Attachment, frozen upload, permanent file ownership, content version
 
 **Authority Attachment**:
-The legacy immutable Core-owned payload and private metadata stored under `<data_dir>/camp-attachments/`. It remains the content authority for existing Prepared/Published attachments and compatibility data; new Agent sends and Desktop user-input attachments use Local Attachment Source Refs. Runtime never receives the Authority root or `.rovai-attachment.json`, and deletion or rebuild of a legacy Runtime View does not change an Authority Attachment, its `contentDigest`, or historical evidence.
+The legacy immutable Core-owned payload and private metadata stored under `<data_dir>/camp-attachments/`. It remains the content authority for existing Prepared/Published attachments and compatibility data; new Agent sends and Desktop user-input attachments use Local Attachment Source Refs. Runtime never receives the Authority root or `.loom-attachment.json`, and deletion or rebuild of a legacy Runtime View does not change an Authority Attachment, its `contentDigest`, or historical evidence.
 _Avoid_: new Agent attachment, new Desktop user attachment, Runtime attachment root, Published Attachment Path, original user file, second authoritative copy
 
 **Prepared Attachment**:
@@ -1848,11 +1848,11 @@ The pre-launch boundary for one already claimed AgentRun. For a Mission, Core fi
 _Avoid_: message-send preflight, Message Publication Admission, Delivery Claim, Renderer readiness guess, ThreadTurn settlement
 
 **Capability**:
-A Core-enforced business authorization atom that allows an Agent to request a class of Rovai-ai domain mutation outside the uniform Built-in Tool Catalog contract. It is distinct from record visibility, operation-specific invariants, and Adapter filesystem/Shell/network permissions; it cannot vary which canonical built-in operations an eligible Member may invoke.
+A Core-enforced business authorization atom that allows an Agent to request a class of LOOM domain mutation outside the uniform Built-in Tool Catalog contract. It is distinct from record visibility, operation-specific invariants, and Adapter filesystem/Shell/network permissions; it cannot vary which canonical built-in operations an eligible Member may invoke.
 _Avoid_: Built-in Tool availability, visibility scope, Adapter permission, universal administrator role
 
 **MCP Library**:
-Rovai-ai's application-global collection of user-visible external MCP Server definitions. It is an independent source of truth and never includes Rovai built-in operations.
+LOOM's application-global collection of user-visible external MCP Server definitions. It is an independent source of truth and never includes LOOM built-in operations.
 _Avoid_: Runtime personal MCP configuration, remote marketplace, Built-in CLI catalog
 
 **MCP Import**:
@@ -1864,11 +1864,11 @@ A read-only, transient discovery result from a known Runtime user-level configur
 _Avoid_: Imported Server, synchronized record, project configuration
 
 **MCP Tool Policy**:
-A future cross-Runtime policy that would define tool visibility, execution denial, and approval semantics independently of one Runtime's native configuration dialect. Rovai-ai currently has no such portable policy, so source tool filters, auto-approval, trust, OAuth, sandbox, or approval fields cannot be claimed as equivalent or migrated automatically.
+A future cross-Runtime policy that would define tool visibility, execution denial, and approval semantics independently of one Runtime's native configuration dialect. LOOM currently has no such portable policy, so source tool filters, auto-approval, trust, OAuth, sandbox, or approval fields cannot be claimed as equivalent or migrated automatically.
 _Avoid_: MCP Assignment, Server enablement, ignored Runtime-specific tool rules
 
 **MCP Server Definition**:
-A named external MCP Server connection definition in the MCP Library, expressed to users as standard `mcpServers` JSON and translated by each AgentRuntimeAdapter into Runtime-native configuration. It contains neither Member allocation nor an MCP Assignment; Rovai-ai management metadata is not part of the user-authored connection definition.
+A named external MCP Server connection definition in the MCP Library, expressed to users as standard `mcpServers` JSON and translated by each AgentRuntimeAdapter into Runtime-native configuration. It contains neither Member allocation nor an MCP Assignment; LOOM management metadata is not part of the user-authored connection definition.
 _Avoid_: MCP Assignment, split connection form, Runtime-specific configuration blob, running MCP process
 
 **MCP Server ID**:
@@ -1876,7 +1876,7 @@ The immutable opaque identity of one MCP Server in the MCP Library. MCP Assignme
 _Avoid_: MCP Server Name, configuration digest, Runtime-native alias
 
 **MCP Server Name**:
-The unique, user-editable object key of one entry in `mcpServers`, used as its ordinary product label and preferred Runtime-facing name. It is a 1-64 character portable ASCII identifier matching `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` and is unique under ASCII case folding. No name, including the retired `rovai_team`, grants or impersonates Rovai built-in behavior; the name is not duplicated as a `serverName` field, is not the Server's identity, and MCP Assignments never reference it.
+The unique, user-editable object key of one entry in `mcpServers`, used as its ordinary product label and preferred Runtime-facing name. It is a 1-64 character portable ASCII identifier matching `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` and is unique under ASCII case folding. No name, including the retired `loom_team`, grants or impersonates LOOM built-in behavior; the name is not duplicated as a `serverName` field, is not the Server's identity, and MCP Assignments never reference it.
 _Avoid_: MCP Server ID, immutable identity, Assignment key
 
 **MCP Runtime Name**:
@@ -1884,11 +1884,11 @@ The canonical MCP Server Name presented to the target Runtime for one requested 
 _Avoid_: MCP Server ID, persistent alias, user-visible rename, collision workaround
 
 **MCP Same-Name Policy**:
-The Adapter-declared rule for resolving a collision between a requested Rovai MCP Server and a Runtime-native Server with the same canonical MCP Server Name. `NativeWinsSkip` preserves the native Server and records the Rovai request as skipped; `RovaiWins` is valid only where the Adapter proves whole-definition precedence, never field-level merging. The policy and actual disposition are frozen into the AgentRun's MCP Exposure Snapshot.
-_Avoid_: universal Rovai precedence, universal native precedence, field merge, unrecorded collision
+The Adapter-declared rule for resolving a collision between a requested LOOM MCP Server and a Runtime-native Server with the same canonical MCP Server Name. `NativeWinsSkip` preserves the native Server and records the LOOM request as skipped; `LoomWins` is valid only where the Adapter proves whole-definition precedence, never field-level merging. The policy and actual disposition are frozen into the AgentRun's MCP Exposure Snapshot.
+_Avoid_: universal LOOM precedence, universal native precedence, field merge, unrecorded collision
 
 **MCP Configuration File**:
-The application-global `~/.rovai/mcp.json` file that is the sole source of truth for external MCP Server definitions, enablement, immutable Server identities, and MCP Assignments. Its public `mcpServers` object contains only connection definitions, while one hidden sibling `_rovai` object contains schema version, identity, enablement, provenance, and Assignment state. A new file starts with an empty Library; Rovai-ai does not materialize product-owned third-party Servers. Production code neither falls back to old brand paths nor accepts an old MCP schema; SQLite does not duplicate MCP Assignment truth. Parsing rejects duplicate JSON object keys rather than accepting last-key-wins behavior. Existing local storage may contain literal credentials: on Unix the file is private plaintext (`0600`, parent `0700`); Windows uses the existing private storage ACL. Runtime projections likewise use the existing Core-owned private storage. This is not encryption or a new key vault. Public JSON masks sensitive env fields and all Headers; unchanged masks and omitted/blank sensitive fields preserve values at the same transport/key, while an unbound mask is rejected. Inspection, mutation results, exposure snapshots and diagnostics must not expose credential values.
+The application-global `~/.loom/mcp.json` file that is the sole source of truth for external MCP Server definitions, enablement, immutable Server identities, and MCP Assignments. Its public `mcpServers` object contains only connection definitions, while one hidden sibling `_loom` object contains schema version, identity, enablement, provenance, and Assignment state. A new file starts with an empty Library; LOOM does not materialize product-owned third-party Servers. Production code neither falls back to old brand paths nor accepts an old MCP schema; SQLite does not duplicate MCP Assignment truth. Parsing rejects duplicate JSON object keys rather than accepting last-key-wins behavior. Existing local storage may contain literal credentials: on Unix the file is private plaintext (`0600`, parent `0700`); Windows uses the existing private storage ACL. Runtime projections likewise use the existing Core-owned private storage. This is not encryption or a new key vault. Public JSON masks sensitive env fields and all Headers; unchanged masks and omitted/blank sensitive fields preserve values at the same transport/key, while an unbound mask is rejected. Inspection, mutation results, exposure snapshots and diagnostics must not expose credential values.
 _Avoid_: MCP database truth, generated Runtime projection, synchronized source config
 
 **MCP Environment Reference**:
@@ -1900,7 +1900,7 @@ The explicit relationship from an immutable MCP Server ID to one AgentProfile th
 _Avoid_: required Runtime dependency, guaranteed Server availability, Runtime-filtered configuration, Thread MCP scope, Project MCP scope, automatic all-Agent exposure
 
 **Additive MCP Projection**:
-An Adapter capability that preserves Runtime-native MCP Servers while attempting to add the ready Rovai MCP Servers requested for one AgentRun. Same-name handling is governed separately by MCP Same-Name Policy; once an Adapter finalizes an entry as ready, Runtime rejection fails startup rather than silently removing the entry, retrying empty, or switching to replacement semantics.
+An Adapter capability that preserves Runtime-native MCP Servers while attempting to add the ready LOOM MCP Servers requested for one AgentRun. Same-name handling is governed separately by MCP Same-Name Policy; once an Adapter finalizes an entry as ready, Runtime rejection fails startup rather than silently removing the entry, retrying empty, or switching to replacement semantics.
 _Avoid_: exact ambient isolation, replacement projection, empty-set fallback, best-effort transport claim
 
 **MCP Projection Input**:
@@ -1920,23 +1920,23 @@ The diagnostics-only read model of one Adapter's dynamic projection capability a
 _Avoid_: MCP configuration gate, Member capability restriction, ordinary settings warning, Assignment validation
 
 **External MCP Runtime Minimum**:
-The earliest Runtime version for which development-time acceptance proves an Adapter's declared additive dynamic channel and Same-Name Policy. Versions below the minimum are unsupported; versions at or above it continue to use the proven mechanism without an upper version cap or a user-machine capability Smoke. A newer Runtime is not disabled merely because Rovai-ai has not pinned that exact version.
+The earliest Runtime version for which development-time acceptance proves an Adapter's declared additive dynamic channel and Same-Name Policy. Versions below the minimum are unsupported; versions at or above it continue to use the proven mechanism without an upper version cap or a user-machine capability Smoke. A newer Runtime is not disabled merely because LOOM has not pinned that exact version.
 _Avoid_: tested-version ceiling, exact-version allowlist, user-machine preflight Smoke
 
 **Real MCP Smoke**:
-A development-time acceptance run that launches an actual Runtime CLI against actual MCP protocol processes or explicitly supplied remote endpoints. Same-name Smokes use distinguishable native and Rovai Server results to prove the Adapter-specific Same-Name Policy while separately proving that non-conflicting native Servers remain available. Missing prerequisites produce an explicit unverified result and can never be replaced by a mock success.
+A development-time acceptance run that launches an actual Runtime CLI against actual MCP protocol processes or explicitly supplied remote endpoints. Same-name Smokes use distinguishable native and LOOM Server results to prove the Adapter-specific Same-Name Policy while separately proving that non-conflicting native Servers remain available. Missing prerequisites produce an explicit unverified result and can never be replaced by a mock success.
 _Avoid_: user-machine startup probe, rendered-config snapshot, mocked protocol success
 
 **MCP Runtime Projection**:
-The Adapter-native realization of one Additive MCP Projection when Rovai launches or resumes an Agent Runtime. It preserves Runtime-native configuration, applies the Adapter's Same-Name Policy without field merging, and never mutates user or project Runtime files; process arguments, Session configuration or Rovai-owned `0600` temporary files carry only the requested additions. An Unsupported Adapter performs no dynamic injection while the base Run continues. Rovai built-in operations never enter this projection, and a successful Runtime Session seals the final facts into its MCP Exposure Snapshot.
+The Adapter-native realization of one Additive MCP Projection when LOOM launches or resumes an Agent Runtime. It preserves Runtime-native configuration, applies the Adapter's Same-Name Policy without field merging, and never mutates user or project Runtime files; process arguments, Session configuration or LOOM-owned `0600` temporary files carry only the requested additions. An Unsupported Adapter performs no dynamic injection while the base Run continues. LOOM built-in operations never enter this projection, and a successful Runtime Session seals the final facts into its MCP Exposure Snapshot.
 _Avoid_: replacement config, Runtime personal MCP source of truth, central MCP proxy, empty-set retry
 
 **Canonical Operation**:
-The Core-owned dotted identity of one Rovai built-in business operation, such as `camp.message.send`. It is used by Core contracts, routing, receipts, replay, audit, Dynamic Context, and Canonical Runtime Activity, and maps one-to-one to a fixed Agent-facing Built-in Tool CLI Command.
+The Core-owned dotted identity of one LOOM built-in business operation, such as `camp.message.send`. It is used by Core contracts, routing, receipts, replay, audit, Dynamic Context, and Canonical Runtime Activity, and maps one-to-one to a fixed Agent-facing Built-in Tool CLI Command.
 _Avoid_: Tool name, Agent-facing command spelling, MCP tool, generic invoke target, Runtime-native alias
 
 **Built-in Tool Transport**:
-The sole model-facing path from an Agent Runtime through the `rovai` CLI and local Core IPC to Rovai-owned canonical Team, Task, Thread History, Automation, Mission and Memory operations. It is a required AgentRun execution facility and remains separate from user-configured external MCP Runtime Projection. Rovai-owned layers either deliver one complete logical result or fail explicitly; uniform size thresholds may not produce truncated success or an Agent-visible blob continuation protocol. Gather is not a current operation.
+The sole model-facing path from an Agent Runtime through the `loom` CLI and local Core IPC to LOOM-owned canonical Team, Task, Thread History, Automation, Mission and Memory operations. It is a required AgentRun execution facility and remains separate from user-configured external MCP Runtime Projection. LOOM-owned layers either deliver one complete logical result or fail explicitly; uniform size thresholds may not produce truncated success or an Agent-visible blob continuation protocol. Gather is not a current operation.
 _Avoid_: external MCP proxy, Runtime-native tool alias, optional degraded capability, duplicated domain handler
 
 **Built-in Tool Catalog**:
@@ -1952,8 +1952,8 @@ The concise, command-specific usage surface for one fixed Built-in Tool CLI Comm
 _Avoid_: Tool Discovery, full JSON Schema, Envelope documentation, generic invoke help, hidden discovery command
 
 **Built-in Tool CLI Command**:
-The stable, domain-grouped shell spelling that maps one-to-one to a Canonical Operation, such as `rovai send` for `camp.message.send` or `rovai memory write` for `memory.write`. The command is the fixed Agent-facing presentation with bounded Agent Command Help, while the canonical dotted operation remains the identity used internally by Core, receipts, replay, audit, Dynamic Context, and Canonical Runtime Activity.
-_Avoid_: canonical operation rename, Runtime-specific alias, `rovai tool call`, MCP tool name
+The stable, domain-grouped shell spelling that maps one-to-one to a Canonical Operation, such as `loom send` for `camp.message.send` or `loom memory write` for `memory.write`. The command is the fixed Agent-facing presentation with bounded Agent Command Help, while the canonical dotted operation remains the identity used internally by Core, receipts, replay, audit, Dynamic Context, and Canonical Runtime Activity.
+_Avoid_: canonical operation rename, Runtime-specific alias, `loom tool call`, MCP tool name
 
 **Built-in Tool CLI Input**:
 The canonical JSON input assembled by one invocation from exactly one supported source: schema-derived direct flags, JSON read from stdin (including a shell heredoc), or JSON read from `--input-file`. Every source normalizes to the same canonical input and receives the same Core validation and authority checks; input files are recommended for long bodies, not required as a security boundary.
@@ -1964,7 +1964,7 @@ The release-gated state in which Codex CLI, Claude Code, OpenCode, GitHub Copilo
 _Avoid_: eight-of-nine completion, fixture-only support, Bash presence as proof, per-Runtime legacy fallback
 
 **Legacy Built-in MCP Transport**:
-The retired mechanism that exposed Rovai-owned canonical operations through the injected `rovai_team` MCP Server, Runtime aliases, schema dialects, or attested attachments. It is neither a supported fallback nor a compatibility mode after the CLI-only migration.
+The retired mechanism that exposed LOOM-owned canonical operations through the injected `loom_team` MCP Server, Runtime aliases, schema dialects, or attested attachments. It is neither a supported fallback nor a compatibility mode after the CLI-only migration.
 _Avoid_: Built-in Tool Transport, external MCP, `mcp_legacy`, silent fallback
 
 **Built-in Tool Clean-Slate Cutover**:
@@ -1972,15 +1972,15 @@ The development-only switch to CLI transport after the current local application
 _Avoid_: production upgrade path, automatic legacy cleanup, dual transport, compatibility shim
 
 **Canonical Operation Result**:
-The transport-independent business result of one canonical Rovai built-in operation. It retains the operation's existing flat business fields and excludes invocation status, operation identity, request identity, receipt, and MCP-specific fields.
+The transport-independent business result of one canonical LOOM built-in operation. It retains the operation's existing flat business fields and excludes invocation status, operation identity, request identity, receipt, and MCP-specific fields.
 _Avoid_: Built-in Tool Invocation Envelope, MCP structured content, CLI response, nested `result.task`
 
 **Agent Result Projection**:
-The explicit operation-specific JSON view emitted by the `rovai` CLI after Core validates a complete Built-in Tool Invocation Envelope. Successful output is the Canonical Operation Result; business failure is an `error` object containing the business-required `code`, safe `message`, `recovery`, and any contract-approved details. At the Envelope-to-Agent boundary, the projection never passes through Envelope-owned `contractVersion`, `ok`, `operation`, `requestId`, or `receipt`, and never retains the Envelope's `result` wrapper. That boundary rule does not prohibit a future business result from legitimately using one of those names. Each operation has a closed, explicit `agentOutputSchema` and golden fixture that constrains actual output; there is no global recursive forbidden-field scan. Transport and audit identity remains outside the Agent's ordinary output and cannot be re-enabled by a Runtime environment variable or hidden CLI switch. Output reduction is measured and reported as an observation, not a release gate.
+The explicit operation-specific JSON view emitted by the `loom` CLI after Core validates a complete Built-in Tool Invocation Envelope. Successful output is the Canonical Operation Result; business failure is an `error` object containing the business-required `code`, safe `message`, `recovery`, and any contract-approved details. At the Envelope-to-Agent boundary, the projection never passes through Envelope-owned `contractVersion`, `ok`, `operation`, `requestId`, or `receipt`, and never retains the Envelope's `result` wrapper. That boundary rule does not prohibit a future business result from legitimately using one of those names. Each operation has a closed, explicit `agentOutputSchema` and golden fixture that constrains actual output; there is no global recursive forbidden-field scan. Transport and audit identity remains outside the Agent's ordinary output and cannot be re-enabled by a Runtime environment variable or hidden CLI switch. Output reduction is measured and reported as an observation, not a release gate.
 _Avoid_: compact Envelope, reduced Envelope, transport response, debug Envelope, generic recursive field stripping
 
 **Built-in Tool Invocation Envelope**:
-The versioned Core-owned response wrapper for one Rovai built-in operation invocation, carrying `ok`, canonical `operation`, `requestId`, `receipt`, and exactly one of `result` or `error`. Core IPC, Evidence, Qualification, and host-controlled debug may retain it; the Agent-facing CLI must validate it and emit only the operation's Agent Result Projection. No transport may create its receipt or reshape its Canonical Operation Result before validation.
+The versioned Core-owned response wrapper for one LOOM built-in operation invocation, carrying `ok`, canonical `operation`, `requestId`, `receipt`, and exactly one of `result` or `error`. Core IPC, Evidence, Qualification, and host-controlled debug may retain it; the Agent-facing CLI must validate it and emit only the operation's Agent Result Projection. No transport may create its receipt or reshape its Canonical Operation Result before validation.
 _Avoid_: Canonical Operation Result, MCP structured content, Runtime Adapter response contract
 
 **Built-in Tool Recovery Guidance**:

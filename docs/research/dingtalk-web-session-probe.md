@@ -10,10 +10,10 @@ last_updated: 2026-08-30
 ## 当前结论与边界
 
 Main-owned Web Session 已能读取开发者企业身份、保存与恢复 Cookie，并在保留平台 SSO 的情况下
-重新取得控制台 Token。它不需要 Rovai OAuth Client、第三方 Client Secret、DWS 或浏览器用户 Profile。
+重新取得控制台 Token。它不需要 LOOM OAuth Client、第三方 Client Secret、DWS 或浏览器用户 Profile。
 
 用户后来创建并授权使用新的测试组织，又授权走完同一测试应用的配置/发布流程。该组织已成功创建一个普通
-`appType:2` 企业内部应用 `Rovai-WebSession-Probe`，取得凭据、配置头像/Bot/四项最小权限，提交并发布 Owner-only
+`appType:2` 企业内部应用 `LOOM-WebSession-Probe`，取得凭据、配置头像/Bot/四项最小权限，提交并发布 Owner-only
 可见范围的 `1.0.0`。没有额外创建第二个应用，没有删除应用或扩大企业权限。
 
 App-only OpenAPI 已接受一条明确标注开发验收的 Owner 私聊消息；Stream 已连接，AI 卡片实例已创建。
@@ -39,7 +39,7 @@ App-only OpenAPI 已接受一条明确标注开发验收的 Owner 私聊消息�
 不能把 `ORDINARY_DEVELOP`、能进入后台或能列出应用等同于企业应用创建权限。早期响应未记录权威说明，
 不能事后把它断言为权限问题或 Session 过期。新测试组织的一次 `67010` 则明确给出应用描述字符限制；
 使用完整列表确认仍为空后，移除不允许的中文分号等字符，仅做一次有界创建重试并成功。
-官方前端正则也不允许 Rovai 常用的中点 `·`。产品在发请求前规范化名称/描述，而不是自动重试创建。
+官方前端正则也不允许 LOOM 常用的中点 `·`。产品在发请求前规范化名称/描述，而不是自动重试创建。
 
 此记录只拥有研究证据，不替代 [DingTalk Channel v4](../contracts/dingtalk-channel-v4.md) 或
 [Channel Storage v2](../contracts/channel-storage-v2.md)。当前合同已切换到 Web Session，生产资格仍按未完成项保留 NO-GO。
@@ -71,7 +71,7 @@ App-only OpenAPI 已接受一条明确标注开发验收的 Owner 私聊消息�
 2. 保存经过域名和字段白名单校验的 Cookie（schema 2），包括 session 标记、原始过期时间、host-only、
    Secure、HttpOnly、SameSite。恢复不延长服务端给定的过期时间。
 3. Main 请求携带控制台 Cookie、解码后只编码一次的 `access_token` query 和 `_csrf_token_` header。
-   不是把 Web Session 换成 Rovai OAuth Token，也不是用 Bot AppKey 模拟用户登录。
+   不是把 Web Session 换成 LOOM OAuth Token，也不是用 Bot AppKey 模拟用户登录。
 4. Chromium 接收响应 `Set-Cookie`；操作后使用 Core revision/CAS 保存轮换结果。明确失效时才要求重连；
    网络、页面、存储异常不删除已有 Session。
 5. `inspect()` 在明确登录拒绝后允许官方 SSO 在隔离窗口里续接；没有额外 OAuth refresh token，

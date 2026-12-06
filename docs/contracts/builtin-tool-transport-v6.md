@@ -16,18 +16,18 @@ only the `camp.message.send` input/schema/help/error surface with
 ## Fixed commands and versions
 
 ```text
-rovai send
-rovai task create|get|update|list
-rovai camp list|search|read
-rovai history search
-rovai memory search|read|write|propose-hearth
+loom send
+loom task create|get|update|list
+loom camp list|search|read
+loom history search
+loom memory search|read|write|propose-hearth
 ```
 
 `BUILTIN_TOOL_CONTRACT_VERSION = 6`, `BUILTIN_TOOL_CLI_COMMAND_VERSION = 6`, and Runtime capability is
 `builtin_cli.transport.v6`. IPC protocol, Envelope, receipt, and Agent Output contract versions do not
 change. v5 and earlier are not current parser or recovery entrypoints.
 
-## `rovai send` surface
+## `loom send` surface
 
 - accepted fields are `body`, `to`, and `taskId`;
 - `replyToCampMessageId` and `--reply-to-camp-message-id` are removed;

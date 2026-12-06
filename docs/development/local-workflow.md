@@ -6,7 +6,7 @@ last_updated: 2026-09-27
 
 # 本地开发与 App 隔离流程
 
-本文是人类开发者和 AI Agent 在本机构建、启动或验收 Rovai-ai 时的执行合同。目标不是约定某台
+本文是人类开发者和 AI Agent 在本机构建、启动或验收 LOOM 时的执行合同。目标不是约定某台
 机器的绝对路径，而是保证正在日常使用的 App、开发进程、打包产物和测试夹具不会共享可变二进制
 或 `userData`。
 
@@ -16,14 +16,14 @@ last_updated: 2026-09-27
 | --- | --- | --- | --- |
 | 日常安装版 | 仓库外的已安装 `.app`，通常位于 `/Applications` 或 `~/Applications` | Electron 日常数据目录 | 用户真实 Camp 和 Runtime 工作；开发任务默认只读 |
 | 开发版 | `pnpm dev` 使用 `resources/bin/` 与 Electron Vite | 启动器生成的逐仓库隔离目录 | HMR、功能开发、手工调试 |
-| 打包产物 | `dist/mac-arm64/Rovai AI.app` | 每次验收显式创建的隔离目录 | 签名、打包和一次性 App 验收 |
+| 打包产物 | `dist/mac-arm64/LOOM.app` | 每次验收显式创建的隔离目录 | 签名、打包和一次性 App 验收 |
 | 自动验收 | 脚本声明的 App/Core 与 fixture | 脚本创建的临时目录 | Smoke、截图和回归测试 |
 
 `dist/` 是可被 `pnpm package:mac` 覆盖的生成目录，不是安装位置。日常 App 不得从仓库的
 `dist/`、`out/` 或 `resources/` 运行。只把 `.app` 复制到另一个目录仍不足以完成隔离：开发和验收
 进程还必须使用独立 `userData`。显式隔离的 Desktop 实例会同时把 Core Skill Library 绑定到该
 `userData` 下的 `managed-skill-library/`；只隔离 SQLite、却继续共享日常 Skill Library 不构成完整隔离。
-带 `ROVAI_ALLOW_ISOLATED_INSTANCE=1` 与显式 `--user-data-dir` 的开发/验收 Desktop 还把 MCP config 固定到
+带 `LOOM_ALLOW_ISOLATED_INSTANCE=1` 与显式 `--user-data-dir` 的开发/验收 Desktop 还把 MCP config 固定到
 Core data-dir 下的 `mcp.json`；直接启动验收 Core 时显式传入 `--mcp-config-path`，不能迁移或清理日常全局 MCP 文件。
 
 无论通道如何，Core 都只接受显式绝对 `--data-dir`，并要求 Skill Library 选择恰好为以下一种：
@@ -31,12 +31,12 @@ Core data-dir 下的 `mcp.json`；直接启动验收 Core 时显式传入 `--mcp
 `--user-data-dir` 的 Desktop，以及其他开发、Smoke 或验收入口，都必须显式传入绝对
 `--skill-library-root`。缺失或同时传入两种选择时，
 Core 必须在创建、修复或清理 Skill Revision 前失败。Core 会在打开 SQLite 和执行 startup recovery
-之前独占 data-dir 下的 `.rovai-core-instance.lock`；第二个 Core 必须拒绝启动且不得修改数据库。
+之前独占 data-dir 下的 `.loom-core-instance.lock`；第二个 Core 必须拒绝启动且不得修改数据库。
 该文件会保留供诊断使用，进程退出时释放的是操作系统锁，不要把“删除锁文件”当作并发修复手段。
 
 Windows 的 `--user-data-dir=<root>` 是隔离 data-root 开关，不直接等于 Electron `userData`。Desktop 先由
-已打包的 `rovai.exe --prepare-windows-bootstrap-root <instance-key>` 原生创建独立私有 Electron 壳层 profile，绑定后
-判定 single-instance；只有 primary 在 `app.ready` 前调用 `rovai-core.exe --prepare-windows-data-root <root>` 准备正式布局，把 Core
+已打包的 `loom.exe --prepare-windows-bootstrap-root <instance-key>` 原生创建独立私有 Electron 壳层 profile，绑定后
+判定 single-instance；只有 primary 在 `app.ready` 前调用 `loom-core.exe --prepare-windows-data-root <root>` 准备正式布局，把 Core
 绑定到 `<root>\Core`，把 Electron `userData` / `sessionData` 分别绑定到
 `<root>\Electron\User Data` / `<root>\Electron\Session Data`，并将隔离 Skill Library 放在
 `<root>\Core\managed-skill-library`。验收方必须传入一个尚未被普通 `mkdir` 以继承 ACL 创建的目标 root；
@@ -59,8 +59,8 @@ Windows 的 `--user-data-dir=<root>` 是隔离 data-root 开关，不直接等�
    “打包到 Applications”不构成退出、终止或重启该宿主的授权；用户已经明确要求安装或升级时，优先按
    [非终止安装交接](#当前会话中的非终止安装交接)保留当前进程并替换磁盘上的日常安装版。前置条件不满足时
    停在安装边界，交由用户手动处理，或先取得针对本次退出的明确即时授权；
-7. 不得为了方便直接调用 `electron-vite dev`、直接打开 `dist/.../Rovai AI.app`，或让
-   `rovai-core --data-dir` 指向日常目录；
+7. 不得为了方便直接调用 `electron-vite dev`、直接打开 `dist/.../LOOM.app`，或让
+   `loom-core --data-dir` 指向日常目录；
 8. 测试结束后只清理本次命令创建且路径已经确认的临时目录，不推测或递归删除日常目录。
 
 ## 代码 Push 流程
@@ -69,7 +69,7 @@ Windows 的 `--user-data-dir=<root>` 是隔离 data-root 开关，不直接等�
 
 本地开发完成后的固定流程是：
 
-1. 从已同步的 `origin/main` 创建 `rovai/<task>` 任务分支。需要隔离目录时，按
+1. 从已同步的 `origin/main` 创建 `loom/<task>` 任务分支。需要隔离目录时，按
    [Git Worktree 生命周期与清理](worktrees.md)创建并记录分支、基线和绝对路径；
 2. 在任务分支实施、提交并完成与改动风险相称的本地门禁；
 3. 使用 `git push -u origin <任务分支>` 推送任务分支，然后创建以 `main` 为 base 的 PR，并向用户提供
@@ -93,8 +93,8 @@ pnpm dev
 
 - 为当前仓库解析稳定、独立的开发 `userData` 并在启动日志中打印精确路径；
 - 让 Desktop 通过显式 Core 参数把 Skill Library 固定在该开发 `userData` 内；
-- 同时传入 `--user-data-dir` 与 `ROVAI_ALLOW_ISOLATED_INSTANCE=1`；
-- 拒绝已知的日常 Rovai/历史 Lumen 数据目录及其子目录；
+- 同时传入 `--user-data-dir` 与 `LOOM_ALLOW_ISOLATED_INSTANCE=1`；
+- 拒绝任何缺少当前 LOOM 标记的非空数据目录及其子目录；不探测、不迁移、不清理历史目录；
 - 使用开发启动锁拒绝两个 `pnpm dev` 共享同一 `userData`；Core 再用进程级锁封住所有其他入口。
 
 只检查解析结果而不启动 App：
@@ -106,7 +106,7 @@ node scripts/dev-desktop.mjs --print-config
 需要显式保留某个开发 fixture 时，可以覆盖目录，但仍会经过日常目录拒绝检查：
 
 ```bash
-ROVAI_DEV_USER_DATA_DIR="$(mktemp -d)/user-data" pnpm dev
+LOOM_DEV_USER_DATA_DIR="$(mktemp -d)/user-data" pnpm dev
 ```
 
 不要用 `electron-vite dev` 绕过启动器。不要把日常数据库复制到默认开发目录；复现真实 Camp 时按
@@ -114,7 +114,7 @@ ROVAI_DEV_USER_DATA_DIR="$(mktemp -d)/user-data" pnpm dev
 
 ## 钉钉 Web Session 验收前置
 
-钉钉连接使用 Rovai 内置 QR Dialog；Main 调用登录接口并本地生成 QR，只在额外交互时将同 Session 的 sandbox 官方页面嵌入 Dialog。
+钉钉连接使用 LOOM 内置 QR Dialog；Main 调用登录接口并本地生成 QR，只在额外交互时将同 Session 的 sandbox 官方页面嵌入 Dialog。
 不打开系统浏览器或独立可见登录窗口，不需要 OAuth Client 环境变量、loopback server、设备授权、token broker
 或 DWS。用户须在具备企业应用开发能力的授权组织中扫码；能进入后台本身不等于具有创建/发布权限。
 不能借用第三方 Client Secret、用户 Chrome Profile 或日常 App 的 Cookie，也不能用 Bot AppKey 代替开发者登录。
@@ -133,7 +133,7 @@ ROVAI_DEV_USER_DATA_DIR="$(mktemp -d)/user-data" pnpm dev
 
 登录呈现改动运行 `pnpm test:dingtalk-login` 与 `pnpm test:desktop-bridge`。前者在全新临时 userData/Skill Library
 使用生产 Renderer/preload/native view、仅本机 HTTP fixture 验证 UI 和 IPC，不启动 Core，不扫码或创建应用。
-`ROVAI_KEEP_DINGTALK_LOGIN_FIXTURE=1` 可保留测试生成的截图；原生页面截图与 Renderer 截图分开，不把占位图当作已绘制的远端页。
+`LOOM_KEEP_DINGTALK_LOGIN_FIXTURE=1` 可保留测试生成的截图；原生页面截图与 Renderer 截图分开，不把占位图当作已绘制的远端页。
 真实扫码后的组织选择与安全挑战仍需在隔离实例单独验收，不能用本地模拟页面替代。
 当前接口调查、匿名初始化 Probe 与未实测分支见[钉钉登录协议调查](../research/dingtalk-login-protocol.md)。
 
@@ -148,20 +148,20 @@ pnpm package:mac
 需要运行刚生成的 App 时，必须显式使用隔离目录：
 
 ```bash
-ROVAI_APP="$(pwd)/dist/mac-arm64/Rovai AI.app"
+LOOM_APP="$(pwd)/dist/mac-arm64/LOOM.app"
 FIXTURE_ROOT="$(mktemp -d)"
-ROVAI_ALLOW_ISOLATED_INSTANCE=1 \
-"$ROVAI_APP/Contents/MacOS/Rovai AI" \
+LOOM_ALLOW_ISOLATED_INSTANCE=1 \
+"$LOOM_APP/Contents/MacOS/LOOM" \
   --user-data-dir="$FIXTURE_ROOT/user-data"
 ```
 
 Desktop 检测到这组显式隔离标记后，会以
 `--skill-library-root "$FIXTURE_ROOT/user-data/managed-skill-library"` 启动 Core；验收脚本不得绕过
 Desktop 另起一个仍指向日常全局 Skill Library 的 Core。隔离实例与日常 App 都保持 `app.setName(APP_NAME)`；隔离只由显式
-`userData`、独立 `rovai.sqlite` 和独立 Skill Library 提供，不创建或访问 Keychain namespace。每次验证重新执行
+`userData`、独立 `loom.sqlite` 和独立 Skill Library 提供，不创建或访问 Keychain namespace。每次验证重新执行
 `mktemp -d`，避免旧数据库、渠道 credential 或 Developer Session 污染结果。
 
-AI Agent 不得把 `open "$(pwd)/dist/mac-arm64/Rovai AI.app"` 当作打包验证，因为该命令没有证明
+AI Agent 不得把 `open "$(pwd)/dist/mac-arm64/LOOM.app"` 当作打包验证，因为该命令没有证明
 `userData` 隔离。签名和二进制检查不需要启动 App，优先使用
 [macOS 构建与打包](packaging.md)中的只读命令。
 
@@ -175,7 +175,7 @@ AI Agent 不得把 `open "$(pwd)/dist/mac-arm64/Rovai AI.app"` 当作打包验�
 1. 完成隔离 App 验收；
 2. 验证待安装 `.app`、内置 Core 和 CLI 的签名与目标架构，并把它暂存到日常安装目录所在文件系统中的
    唯一路径；
-3. 确认日常安装目标只能是 `/Applications/Rovai AI.app`；暂存和备份路径必须是同一父目录中的精确
+3. 确认日常安装目标只能是 `/Applications/LOOM.app`；暂存和备份路径必须是同一父目录中的精确
    绝对路径，备份路径尚不存在；
 4. 旧日常 App 已退出时，替换安装并从日常安装路径重新启动；承载当前会话的 App 仍在运行时，执行下方
    非终止安装交接；
@@ -187,7 +187,7 @@ AI Agent 不得把 `open "$(pwd)/dist/mac-arm64/Rovai AI.app"` 当作打包验�
 
 ```bash
 pnpm package:mac:daily
-pnpm install:mac:daily --backup "/Applications/Rovai AI.backup-before-<timestamp>.app"
+pnpm install:mac:daily --backup "/Applications/LOOM.backup-before-<timestamp>.app"
 ```
 
 安装脚本以 no-follow 路径项检查准入 target 和 backup：任何既有 backup 路径项、以及符号链接 target 都在
@@ -227,7 +227,7 @@ pnpm install:mac:daily --backup "/Applications/Rovai AI.backup-before-<timestamp
 如果发现以下任一情况，应停止新的 Runtime 投递并报告隔离事故：
 
 - 日常 App 进程路径位于仓库 `dist/`、`out/` 或 `resources/`；
-- 两个 `rovai-core` 同时使用同一 `--data-dir`；
+- 两个 `loom-core` 同时使用同一 `--data-dir`；
 - 开发或验收命令未声明独立 `userData`；
 - `runtime.input_prepared` 后出现非预期 startup recovery、`delivery_unknown` 或版本冲突；
 - 构建期间正在运行的日常 App 引用了同一个可覆盖 bundle。

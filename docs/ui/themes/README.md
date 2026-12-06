@@ -7,7 +7,7 @@ last_updated: 2026-10-25
 
 # Renderer 主题
 
-Rovai AI 有五套配色，外观页提供六项偏好：跟随系统、日间、夜间、晨雾、朝霞、绯夜。
+LOOM 有五套配色，外观页提供六项偏好：跟随系统、日间、夜间、晨雾、朝霞、绯夜。
 
 | `ThemeId` | 主题合同 | `ResolvedTheme` / `color-scheme` | CSS 选择器 |
 |---|---|---|---|

@@ -29,7 +29,7 @@ User 97 明确授权升级本机 Cline 后，官方 npm `latest` 和 GitHub 稳�
   `3ae76234a92f4de4fe6f9bf22635ac656994b29af83ea6d5c144b7eeea5a9ae7`。
 - 使用分支 `b6057966` 的既有产品夹具及最终执行代码 `9b8fa131` 的打包 App，
   经 Renderer/preload/Core 和正式 ACP Adapter 运行。每组 App/Core 数据、Skill Library、MCP、
-  工作区和原生会话存储均独立；未安装、退出或重启日常 Rovai App。
+  工作区和原生会话存储均独立；未安装、退出或重启日常 LOOM App。
 - 账号直接引用已授权的日常原生 Provider 源，选中 openai-codex，未提供静态 API key；
   BYOK 使用此前授权的原 openai-compatible 来源。没有复制凭据、转换 token、重新登录或改换端点。
 
@@ -38,7 +38,7 @@ User 97 明确授权升级本机 Cline 后，官方 npm `latest` 和 GitHub 稳�
 3.0.70 实际 initialize 广告 `loadSession: true`，没有广告 `session/resume`。
 [原生 load 实现](https://github.com/cline/cline/blob/0322bc5d510000a33ef5eadc3b4c84df7fcef285/apps/cli/src/acp/acpAgent.ts#L243-L331)
 由 Cline 自己读取并恢复 Session，随后按 ACP 协议重放历史通知。
-Rovai 只发送 `session/load`，不再 get/messages 后向原生回灌完整历史。
+LOOM 只发送 `session/load`，不再 get/messages 后向原生回灌完整历史。
 这不是无历史通知的 resume：恢复期仍会收到 `session/update`，共享客户端将其与新一轮执行隔离。
 
 | 真实路径 | 原生账号 | 原 BYOK |
@@ -79,7 +79,7 @@ Rovai 只发送 `session/load`，不再 get/messages 后向原生回灌完整历
    [压缩回调工厂](https://github.com/cline/cline/blob/0322bc5d510000a33ef5eadc3b4c84df7fcef285/sdk/packages/core/src/extensions/context/compaction.ts#L267-L293)，
    后者在 `enabled !== true` 时返回 `undefined`。
 
-因此，**单纯升级到 3.0.70 并未修复 Rovai 所用 ACP 入口的自动压缩**。
+因此，**单纯升级到 3.0.70 并未修复 LOOM 所用 ACP 入口的自动压缩**。
 这是固定发布源码的调用链结论，不是本轮重新制造 overflow 的结果；六轮短请求不算压缩验收。
 原生 imported-history 的特殊处理、已有 compaction sidecar 的恢复投影不在这一普通新会话结论内。
 不添加私有参数注入，不留下 Hub，不把普通模型总结或 `/compact` 文本当作原生压缩。

@@ -30,10 +30,10 @@ Adapter 提供的 bounded structured code 优先于文本。未知 structured co
 `retryable: true` 都不是网络证据。鉴权、权限、配额、模型、配置、用户取消、限流、容量／过载和 HTTP 5xx
 必须先排除，不能进入本流程；公开 `retryable` 仍只描述失败属性，不授予自动重发权。
 
-当前 Rovai 接管入口只在 ACP Prompt 已产生 failed terminal、其 Runtime Input Delivery 精确为
+当前 LOOM 接管入口只在 ACP Prompt 已产生 failed terminal、其 Runtime Input Delivery 精确为
 `not_accepted`、旧 Prompt route 已解绑且公开错误通过上述分类时运行。支持该入口的 Adapter 为
 OpenCode、GitHub Copilot CLI、Kiro、Qoder、CodeBuddy、Qwen Code、TRAE CLI、Cursor Agent、Kimi Code 与
-Grok Build。Claude Code 已报告 `runtime_api_retrying` 时仍由原生 Runtime 单独拥有重试，Rovai 只观察；
+Grok Build。Claude Code 已报告 `runtime_api_retrying` 时仍由原生 Runtime 单独拥有重试，LOOM 只观察；
 Codex、Pi、Antigravity、ACP Host 无分类退出、任意 accepted／delivery-unknown 输入及未提供强网络证据的阶段
 不由本合同自动重发。
 
@@ -114,8 +114,8 @@ terminal 路径运行。若新 epoch 在接受输入前再次以合格网络 ter
 严格网络分类、accepted/unknown/dispatch-started 输入拒绝、每次 admission 重验、progress ACK 才清提示、旧
 version/epoch、取消／期限、Core shutdown 清队列与 startup 归一。Adapter 测试还必须证明 ACP
 `not_accepted + network terminal` 在终态结算前进入等待，而 accepted 输入、HTTP 5xx、鉴权、限流和原生自重试不被
-Rovai 接管。
+LOOM 接管。
 
 真实 Runtime 验收必须使用隔离 App data directory、隔离 workspace 和无危险外部效果输入，并分别记录：原生 Runtime
-自行恢复的链路，以及 ACP 原生 terminal 后由 Rovai 新 epoch 接管并获得 Input accepted 的链路。缺少后一条实证时，
+自行恢复的链路，以及 ACP 原生 terminal 后由 LOOM 新 epoch 接管并获得 Input accepted 的链路。缺少后一条实证时，
 只能声明实现与自动化回归完成，不能把目标 Runtime/平台组合晋升为已完成真实恢复资格。

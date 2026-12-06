@@ -16,11 +16,11 @@ Envelope、receipt、Replay、Agent Output v2、process-scoped lease 与单 JSON
 ## 固定命令
 
 ```text
-rovai send
-rovai task create|get|update|list
-rovai camp list|search|read
-rovai history search
-rovai memory search|read|write|propose-hearth
+loom send
+loom task create|get|update|list
+loom camp list|search|read
+loom history search
+loom memory search|read|write|propose-hearth
 ```
 
 不存在 Agent discovery API、通用 invoke、`--full` 或可切换旧合同的 flag。`<command> --help` 是唯一

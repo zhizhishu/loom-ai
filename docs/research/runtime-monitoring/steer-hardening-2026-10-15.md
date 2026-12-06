@@ -107,7 +107,7 @@ A、B 两条均 accepted，文件与回复仍停在 A。原始 Run、两条 mess
 上一轮清理已移除原异常轮的原生消息历史，因此不能区分未在原轮消费、错后继或模型未遵从，**根因仍未知**。
 
 本轮同版本三个独立 Thread 均产生 A、B 的原生 user 记录和对应文件调用，最终 B 正确；它们有原生日志
-SHA、id、parentId、时间及 Rovai message ID 映射。新成功不覆盖旧失败，也不宣称修好了未定位的 Runtime bug。
+SHA、id、parentId、时间及 LOOM message ID 映射。新成功不覆盖旧失败，也不宣称修好了未定位的 Runtime bug。
 
 发布决定：保留 2.132.0 的已观察协议准入，不因单例全面封禁；不外推全部更高版本；显示真实证据强度，
 unknown 不重发；问题保持打开，后续异常保留原生轨迹。独立问题和证据缺口已闭环记录，根因尚未闭环。
@@ -125,7 +125,7 @@ Host 检查分别误认 launcher 名称、包含无关 warm Host。它们标为�
 | 检查 | 结果 |
 | --- | --- |
 | `cargo test --workspace` | 472 passed，1 个手动 Runtime smoke ignored |
-| `cargo test -p rovai-core --lib --features extended-tests` | 首轮 990 passed／24 failed／8 ignored；下述修复后 **原 24 项一起复验 24/24 通过**，未把定向复验写成第二次全量通过 |
+| `cargo test -p loom-core --lib --features extended-tests` | 首轮 990 passed／24 failed／8 ignored；下述修复后 **原 24 项一起复验 24/24 通过**，未把定向复验写成第二次全量通过 |
 | ACP／Runtime 受影响 owner | 68 passed／2 个手动 smoke ignored；恢复与取消 owner 27 passed |
 | 迁移来源、已填充分支库、崩溃窗口、冻结资格、共同上下文 | 定向通过；新增合同 owner 均在 `extended-tests`，SQLite／恢复状态无法由纯 parser 测试替代 |
 | `pnpm test` | Vitest 2686 passed；末尾 Node suite 355 passed／2 个 Windows 场景 skipped；文档、Skill、sandbox 检查通过 |

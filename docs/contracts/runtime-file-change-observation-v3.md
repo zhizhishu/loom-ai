@@ -37,7 +37,7 @@ AgentRun 汇总与读取授权。本版把单文件操作投影升级为 typed r
 
 `operationKind` 只允许 `read | write`。`changeKind` 只允许出现在 write 上且只接受 `add | update`；来源不能可靠
 区分时省略，读取方按 `update` 展示。路径继续按 execution root 纯词法规范化，并继续执行 v2 的精确
-`ROVAI_RUN_TMP` 排除。来源、种类、路径或 execution root 不满足条件时写 schema 2 unavailable 与稳定
+`LOOM_RUN_TMP` 排除。来源、种类、路径或 execution root 不满足条件时写 schema 2 unavailable 与稳定
 `safeReasonCode`，不得保留可展示 path。
 
 ## 来源准入

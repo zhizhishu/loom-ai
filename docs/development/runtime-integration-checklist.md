@@ -7,9 +7,9 @@ last_updated: 2026-10-20
 
 # Agent Runtime 一等接入与准入 Checklist
 
-本清单用于判断一个新 Runtime 是否已经成为 Rovai 的一等 Product Runtime。
+本清单用于判断一个新 Runtime 是否已经成为 LOOM 的一等 Product Runtime。
 
-> 接入目标不是“第三方 CLI 能在 Rovai 中运行”，而是该 Runtime 能完整遵守 Rovai 的 Host、Native Session、Context、Capability Projection、Action Safety、Monitoring 和 Product Catalog 语义。
+> 接入目标不是“第三方 CLI 能在 LOOM 中运行”，而是该 Runtime 能完整遵守 LOOM 的 Host、Native Session、Context、Capability Projection、Action Safety、Monitoring 和 Product Catalog 语义。
 
 实现方式可以不同，但用户可观察行为应与其他一等 Runtime 保持一致。
 
@@ -51,7 +51,7 @@ last_updated: 2026-10-20
 每个能力轴分别记录：
 
 - Runtime evidence：`Verified | DocumentationOnly | NotObserved | Unsupported`
-- Rovai implementation：`Implemented | NotImplemented | Disabled | Blocked`
+- LOOM implementation：`Implemented | NotImplemented | Disabled | Blocked`
 
 一个能力轴只有以下两种情况可以通过：
 
@@ -64,7 +64,7 @@ last_updated: 2026-10-20
 
 先选出最接近的生产 Adapter，并填写下表。不得先写 Adapter，再用已有实现反推产品语义。
 
-| 核心能力轴 | Rovai 标准行为 | 上游能力面 | 接入策略 | 状态与证据 | 接受的差异 |
+| 核心能力轴 | LOOM 标准行为 | 上游能力面 | 接入策略 | 状态与证据 | 接受的差异 |
 | --- | --- | --- | --- | --- | --- |
 | Auth / Provider / Model | | | | | |
 | Host / Fleet / LRU | | | | | |
@@ -76,7 +76,7 @@ last_updated: 2026-10-20
 | Tool / Action / Command Output | | | | | |
 | Narration / Final / Missing-Send | | | | | |
 | Permission / Approval / Workspace | | | | | |
-| Built-in `rovai` CLI | | | | | |
+| Built-in `loom` CLI | | | | | |
 | Usage / Cache / Cost | | | | | |
 | Retry / Queue / Cancel / Cleanup | | | | | |
 | Ready / Version / Platform | | | | | |
@@ -84,7 +84,7 @@ last_updated: 2026-10-20
 所有差异必须属于以下之一：
 
 - 上游协议或架构必需；
-- Rovai 安全合同要求；
+- LOOM 安全合同要求；
 - 用户明确需求；
 - 当前版本已批准的上游 Unsupported 差异。
 
@@ -113,7 +113,7 @@ last_updated: 2026-10-20
 
 ### 3.3 Native Session 与 Continuation
 
-- [ ] 一个 Rovai Conversation 稳定绑定一个 Native Session identity。
+- [ ] 一个 LOOM Conversation 稳定绑定一个 Native Session identity。
 - [ ] warm continuation、Host 重启后的 exact resume、Core 重启后的 cold resume 均有真实证据。
 - [ ] 不使用“最近 Session”、模糊 ID、部分 ID 或私有历史猜测代替精确恢复。
 - [ ] 恢复失败会停止失败 Host、记录 continuity lost，并且至多创建一个替代 Session。
@@ -150,8 +150,8 @@ Compaction 的目标是保持 Context 合同，不是机械地监听某个事件
 
 ### 3.7 External MCP
 
-- [ ] 复用 Rovai 现有 MCP Assignment 和 `PreparedMcpProjection`，不增加 Runtime 私有配置入口。
-- [ ] Rovai MCP 与 Runtime native Tool/MCP 兼容追加；logical name、runtime name 和同名策略明确。
+- [ ] 复用 LOOM 现有 MCP Assignment 和 `PreparedMcpProjection`，不增加 Runtime 私有配置入口。
+- [ ] LOOM MCP 与 Runtime native Tool/MCP 兼容追加；logical name、runtime name 和同名策略明确。
 - [ ] MCP 只在目标 AgentRun/Session 可见，配置更新后不会继续暴露旧 Tool。
 - [ ] Secret 不写 Runtime 全局配置，不进入 Prompt、argv、日志或公开事件。
 - [ ] Mutation Tool 经过 Runtime-native 或 Core-managed Approval；cancel 能终止调用和 Server 子进程。
@@ -183,9 +183,9 @@ Compaction 的目标是保持 Context 合同，不是机械地监听某个事件
 - [ ] Workspace、Attachment、Skill resource 和临时目录边界真实限制 Runtime Tool，不只记录在 digest 中。
 - [ ] 未知 mutation、未知 Tool shape 和 Approval bridge 失败全部 fail closed。
 
-### 3.11 Built-in `rovai` CLI
+### 3.11 Built-in `loom` CLI
 
-- [ ] Runtime 使用当前 bundled `rovai` CLI、当前 operation catalog 和当前 Charter，不使用旧 Research 中的命令别名。
+- [ ] Runtime 使用当前 bundled `loom` CLI、当前 operation catalog 和当前 Charter，不使用旧 Research 中的命令别名。
 - [ ] Built-in binding/lease 按 AgentRun 建立、恢复和解除，不从前一 Run 泄漏。
 - [ ] 真实 Runtime 完成当前正式 operation 集的 Smoke。
 - [ ] 能调用 Built-in CLI 不等于支持 MCP，两项能力分别声明和验收。
@@ -194,7 +194,7 @@ Compaction 的目标是保持 Context 合同，不是机械地监听某个事件
 
 - [ ] 上游存在结构化 Usage 时，First-Class 接入必须实现可证明字段；不能仅因实现成本将其长期标为 `Disabled`。
 - [ ] 每个字段记录来源、scope、counter mode 和版本；未知或语义不确定的字段保持 `NULL`。
-- [ ] uncached input、cache read、cache write、output 和 reasoning 使用 Rovai canonical bucket，且不重复累计。
+- [ ] uncached input、cache read、cache write、output 和 reasoning 使用 LOOM canonical bucket，且不重复累计。
 - [ ] cumulative/gauge 建立 baseline；重发、retry、compaction 和 cold resume 不造成重复归属。
 - [ ] Session totals 不直接保存为当前 AgentRun usage/cost；币种和价格来源不明确时不估算。
 - [ ] 上游确实不提供某字段时可逐字段标记 `Unsupported`，不能用零值伪装支持。
@@ -255,7 +255,7 @@ ACP、自定义 extension、history replay 和 Runtime-specific message shape �
 - [ ] Tool ID、Command Output 或 authoritative final 不可靠。
 - [ ] Approval deny、read-only 或 cancel 后仍发生副作用。
 - [ ] Retry、queue、replay 或迟到事件进入错误 AgentRun。
-- [ ] 上游提供结构化 Usage，但 Rovai 仍错误归属、重复累计或用零值伪装未知。
+- [ ] 上游提供结构化 Usage，但 LOOM 仍错误归属、重复累计或用零值伪装未知。
 - [ ] Probe、Run、MCP Server 或 shutdown 后存在残留进程。
 - [ ] 只有文档、Fixture、`initialize` 或一次普通回复，没有完整 Golden Flow 证据。
 - [ ] 任一核心能力轴仍是 `NotImplemented`、`Disabled`、`Blocked`、`DocumentationOnly` 或 `NotObserved`，却进入正式 Runtime Catalog。

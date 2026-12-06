@@ -136,7 +136,7 @@ text, not an addressing offender. Explicit `to` and malformed reserved canonical
 ## 8. Concise help
 
 ```text
-rovai send
+loom send
 Use --to agent_N or canonical inline @agent_N for stable Agent routing. A display-name alias is accepted only as the
 first non-whitespace token on a line and must be followed by whitespace or end-of-body. Put a trailing handoff on a
 dedicated final line. Always inspect effectiveRecipients; [] means no Agent was routed.

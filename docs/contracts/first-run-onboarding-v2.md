@@ -15,7 +15,7 @@ Desktop 状态文件升级为 schema 2。
 
 ## 1. Admission and ownership
 
-Electron Main 在 Core 启动创建 `rovai.sqlite` 前决定首次安装 admission。没有持久 onboarding 状态且没有
+Electron Main 在 Core 启动创建 `loom.sqlite` 前决定首次安装 admission。没有持久 onboarding 状态且没有
 当前或旧产品数据库时，Main 原子写入 `in_progress(welcome)`；已有产品数据时写入
 `completed(existing_installation)`。已持久的 `in_progress` 或 `completed` 始终优先于数据库存在性。
 
@@ -96,7 +96,7 @@ managed Installation 的精确 `memberRuntimeDefaults.permissions`，缺失或�
 
 ## 5. Runtime-deferred completion
 
-用户在空结果页选择“进入 Rovai”时，Main 原子写入：
+用户在空结果页选择“进入 LOOM”时，Main 原子写入：
 
 ```ts
 {
