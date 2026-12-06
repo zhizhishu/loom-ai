@@ -227,7 +227,7 @@ test('Linux personal package carries runtime/dsh through --dsh-dir', () => {
   assert.match(workflow, /node scripts\/package-dsh-runtime\.mjs --verify --destination resources\/runtime\/dsh/)
   assert.match(workflow, /--dsh-dir resources\/runtime\/dsh/)
   assert.match(workflow, /resources\/runtime\/dsh\/dsh --version/)
-  assert.match(workflow, /ROVAI_EMBEDDED_DSH_ROOT/)
+  assert.match(workflow, /LOOM_EMBEDDED_DSH_ROOT/)
 })
 
 test('Windows workflow stages, copies and re-verifies the DSH runtime', () => {
@@ -239,16 +239,16 @@ test('Windows workflow stages, copies and re-verifies the DSH runtime', () => {
   assert.match(workflow, /dshRuntime = \[ordered\]@\{ rootVersion = \$dshBundle\.rootVersion/)
 })
 
-test('managers default ROVAI_EMBEDDED_DSH_ROOT only when the user did not set it', () => {
+test('managers default LOOM_EMBEDDED_DSH_ROOT only when the user did not set it', () => {
   const shell = read('scripts/manage-loom-personal.sh')
-  assert.ok(shell.includes('ROVAI_EMBEDDED_DSH_ROOT=${ROVAI_EMBEDDED_DSH_ROOT:-"$root/runtime/dsh"}'))
-  assert.ok(shell.includes('export ROVAI_EMBEDDED_DSH_ROOT'))
+  assert.ok(shell.includes('LOOM_EMBEDDED_DSH_ROOT=${LOOM_EMBEDDED_DSH_ROOT:-"$root/runtime/dsh"}'))
+  assert.ok(shell.includes('export LOOM_EMBEDDED_DSH_ROOT'))
   assert.ok(shell.includes('require_exec "$root/runtime/dsh/dsh" runtime/dsh/dsh'))
   assert.ok(shell.includes('require_exec "$root/runtime/dsh/node/node" runtime/dsh/node/node'))
   const syntax = spawnSync('sh', ['-n', join(repository, 'scripts/manage-loom-personal.sh')], { encoding: 'utf8' })
   assert.equal(syntax.status, 0, syntax.stderr)
   const powershell = read('scripts/manage-loom-personal.ps1')
-  assert.ok(powershell.includes("if (-not $env:ROVAI_EMBEDDED_DSH_ROOT) { $env:ROVAI_EMBEDDED_DSH_ROOT = Join-Path $Root 'runtime\\dsh' }"))
+  assert.ok(powershell.includes("if (-not $env:LOOM_EMBEDDED_DSH_ROOT) { $env:LOOM_EMBEDDED_DSH_ROOT = Join-Path $Root 'runtime\\dsh' }"))
   assert.ok(powershell.includes("'runtime/dsh/dsh-runtime-bundle.json', 'runtime/dsh/dsh.cmd'"))
 })
 

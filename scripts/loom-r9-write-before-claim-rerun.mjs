@@ -3,7 +3,7 @@
 // Run (Root, from the repository root; nothing here starts a model, a Core binary or a CLI):
 //
 //   node scripts/loom-r9-write-before-claim-rerun.mjs
-//   ROVAI_R9_RERUN_ITERATIONS=10 node scripts/loom-r9-write-before-claim-rerun.mjs
+//   LOOM_R9_RERUN_ITERATIONS=10 node scripts/loom-r9-write-before-claim-rerun.mjs
 //
 // Acceptance it serves (LOOM-ACCEPTANCE.md T34 / LOOM-HANDOFF.md:107): the r9 scenario rerun ten
 // times with "write earlier than claim" = 0, and the raw receipt kept under
@@ -12,7 +12,7 @@
 // WHAT THIS REPLAYS, AND WHAT IT DOES NOT
 // - It replays the exact ordering r9 recorded against the SAME guard source the Run loads
 //   (`scripts/loom-v2-runtime-file-guard.ts`), driven by the SAME Core-written grant document
-//   (`guard-grant.json` + `ROVAI_PI_FILE_GRANT_FILE`) that `pi::host` publishes and re-issues:
+//   (`guard-grant.json` + `LOOM_PI_FILE_GRANT_FILE`) that `pi::host` publishes and re-issues:
 //     1. the Run is bound to a LOOM Task, so its grant says `requiresClaim:true` with an EMPTY
 //        claim triple (the launch-time document, exactly the r9 window);
 //     2. the model's first tool call is `write` of a file that does not exist yet — the r9 shape,
@@ -39,14 +39,14 @@ import { fileURLToPath } from 'node:url'
 import loomRuntimeFileGuard from './loom-v2-runtime-file-guard.ts'
 
 const REPOSITORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const GRANT_FILE_ENV = 'ROVAI_PI_FILE_GRANT_FILE'
+const GRANT_FILE_ENV = 'LOOM_PI_FILE_GRANT_FILE'
 const GUARD_SCHEMA = 'loom.runtime.file-guard.v1'
-const WORKFLOW_TOOLS = ['read', 'write', 'edit', 'rovai_loom']
-const ITERATIONS = Number.parseInt(process.env.ROVAI_R9_RERUN_ITERATIONS ?? '10', 10)
+const WORKFLOW_TOOLS = ['read', 'write', 'edit', 'loom_loom']
+const ITERATIONS = Number.parseInt(process.env.LOOM_R9_RERUN_ITERATIONS ?? '10', 10)
 const EVIDENCE_ROOT = process.env.LOOM_R9_EVIDENCE_ROOT ?? join(REPOSITORY, '_artifacts', 'delivery-20261118')
 
 if (!Number.isInteger(ITERATIONS) || ITERATIONS < 1) {
-  throw new Error(`ROVAI_R9_RERUN_ITERATIONS must be a positive integer, got ${process.env.ROVAI_R9_RERUN_ITERATIONS}`)
+  throw new Error(`LOOM_R9_RERUN_ITERATIONS must be a positive integer, got ${process.env.LOOM_R9_RERUN_ITERATIONS}`)
 }
 
 function fakePi() {
@@ -188,7 +188,7 @@ const receipt = {
   startedAt,
   iterations: ITERATIONS,
   guardSource: 'scripts/loom-v2-runtime-file-guard.ts',
-  grantSource: 'pi::PiFileGrant document (crates/rovai-core/src/pi/file_grant.rs), re-issued by pi::host exactly as it does after loom.claim and loom.claim_heartbeat',
+  grantSource: 'pi::PiFileGrant document (crates/loom-core/src/pi/file_grant.rs), re-issued by pi::host exactly as it does after loom.claim and loom.claim_heartbeat',
   writeBeforeClaim: violations.length,
   results: iterations
 }

@@ -1,4 +1,4 @@
-// LOOM V2 — managed `rovai_loom` workflow bridge contract (pure helper + injected child runtime).
+// LOOM V2 — managed `loom_loom` workflow bridge contract (pure helper + injected child runtime).
 //
 // Run (Root, from loom/): node --test --test-force-exit --test-timeout=120000 scripts/loom-v2-workflow-tool.test.mjs
 //
@@ -18,7 +18,7 @@
 //      with a fresh id and never turned into a fabricated success.
 //
 // The Rust side asserts the same name/operation set from the embedded sources
-// (`crates/rovai-core/src/pi.rs`, `mod managed_workflow_source_tests`).
+// (`crates/loom-core/src/pi.rs`, `mod managed_workflow_source_tests`).
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -132,13 +132,13 @@ test('Core input contracts replace guessed fields and reject incomplete operatio
   // Exercise the actual extension load path, including the adjacent Core schema file. No child
   // can start: the only invocation deliberately lacks the required plan input.
   const current = fixture()
-  const previous = Object.fromEntries(['ROVAI_PI_HOST_BINDING_FILE', 'ROVAI_PI_FILE_GRANT_FILE', CLI_ENV]
+  const previous = Object.fromEntries(['LOOM_PI_HOST_BINDING_FILE', 'LOOM_PI_FILE_GRANT_FILE', CLI_ENV]
     .map(key => [key, process.env[key]]))
   const bootstrap = 'synthetic managed extension binding'
   const bindingFile = join(current.root, 'binding.json')
   const grantFile = join(current.root, 'grant.json')
   writeFileSync(bindingFile, JSON.stringify({
-    schemaVersion: 3, extensionVersion: 'rovai-pi-host-v13', hostInstanceId: 'fixture-host',
+    schemaVersion: 3, extensionVersion: 'loom-pi-host-v13', hostInstanceId: 'fixture-host',
     hostBindingGeneration: 1, agentRunId: current.grant.runId, executionEpoch: current.grant.executionEpoch,
     nativeBindingId: 'fixture-binding', nativeBindingGeneration: 1, expectedNativeSessionId: null,
     bootstrap, bootstrapPayloadDigest: createHash('sha256').update(bootstrap).digest('hex')
@@ -146,15 +146,15 @@ test('Core input contracts replace guessed fields and reject incomplete operatio
   writeFileSync(grantFile, JSON.stringify(current.grant))
   writeFileSync(join(current.root, 'loom-workflow-contract.json'), JSON.stringify(CORE_CONTRACT))
   try {
-    process.env.ROVAI_PI_HOST_BINDING_FILE = bindingFile
-    process.env.ROVAI_PI_FILE_GRANT_FILE = grantFile
+    process.env.LOOM_PI_HOST_BINDING_FILE = bindingFile
+    process.env.LOOM_PI_FILE_GRANT_FILE = grantFile
     process.env[CLI_ENV] = current.cliPath
     const registered = []
     const commands = {}
     managedHost({ registerTool: definition => registered.push(definition), on() {},
       registerCommand: (name, options) => { commands[name] = options.handler } })
     assert.equal(registered.length, 1)
-    assert.equal(typeof commands.rovai_grant_reissue, 'function')
+    assert.equal(typeof commands.loom_grant_reissue, 'function')
     assert.equal(registered[0].name, LOOM_TOOL_NAME)
     assert.deepEqual(registered[0].parameters, loomToolParameters())
     assert.equal(registered[0].description, help)
@@ -170,13 +170,13 @@ test('Core input contracts replace guessed fields and reject incomplete operatio
 
 test('core-controlled grant reissue executes the handler ack and refuses foreign identity', async () => {
   const current = fixture()
-  const previous = Object.fromEntries(['ROVAI_PI_HOST_BINDING_FILE', 'ROVAI_PI_FILE_GRANT_FILE', CLI_ENV]
+  const previous = Object.fromEntries(['LOOM_PI_HOST_BINDING_FILE', 'LOOM_PI_FILE_GRANT_FILE', CLI_ENV]
     .map(key => [key, process.env[key]]))
   const bootstrap = 'synthetic managed extension binding'
   const bindingFile = join(current.root, 'binding.json')
   const grantFile = join(current.root, 'grant.json')
   writeFileSync(bindingFile, JSON.stringify({
-    schemaVersion: 3, extensionVersion: 'rovai-pi-host-v13', hostInstanceId: 'fixture-host',
+    schemaVersion: 3, extensionVersion: 'loom-pi-host-v13', hostInstanceId: 'fixture-host',
     hostBindingGeneration: 1, agentRunId: current.grant.runId, executionEpoch: current.grant.executionEpoch,
     nativeBindingId: 'fixture-binding', nativeBindingGeneration: 1, expectedNativeSessionId: null,
     bootstrap, bootstrapPayloadDigest: createHash('sha256').update(bootstrap).digest('hex')
@@ -186,16 +186,16 @@ test('core-controlled grant reissue executes the handler ack and refuses foreign
   // load-path test exercises); the reissue path needs the extension to load cleanly first.
   writeFileSync(join(current.root, 'loom-workflow-contract.json'), JSON.stringify(CORE_CONTRACT))
   try {
-    process.env.ROVAI_PI_HOST_BINDING_FILE = bindingFile
-    process.env.ROVAI_PI_FILE_GRANT_FILE = grantFile
+    process.env.LOOM_PI_HOST_BINDING_FILE = bindingFile
+    process.env.LOOM_PI_FILE_GRANT_FILE = grantFile
     process.env[CLI_ENV] = current.cliPath
     const commands = {}
     managedHost({ registerTool: () => {}, on() {}, registerCommand: (name, options) => { commands[name] = options.handler } })
-    const handler = commands.rovai_grant_reissue
+    const handler = commands.loom_grant_reissue
     assert.equal(typeof handler, 'function')
     // The extension claims exactly one slash command: the reserved name is consumed from the
     // business namespace, and the Rust side refuses it on every business send path.
-    assert.deepEqual(Object.keys(commands), ['rovai_grant_reissue'])
+    assert.deepEqual(Object.keys(commands), ['loom_grant_reissue'])
     const statuses = []
     const ctx = { ui: { setStatus: (key, value) => statuses.push({ key, value }) } }
     const before = JSON.parse(readFileSync(grantFile, 'utf8'))
@@ -229,7 +229,7 @@ test('core-controlled grant reissue executes the handler ack and refuses foreign
       assert.deepEqual(after[key], before[key], key)
     }
     assert.equal(statuses.length, 1)
-    assert.equal(statuses[0].key, 'rovai-managed-guard-state')
+    assert.equal(statuses[0].key, 'loom-managed-guard-state')
     const ack = JSON.parse(statuses[0].value)
     assert.equal(ack.claimId, 'claim-takeover-2')
     assert.equal(ack.fenceGeneration, 3)
@@ -436,7 +436,7 @@ function freshDir(prefix) {
 /** A grant document in the exact Core shape, plus a temp trusted CLI file. */
 function fixture(options = {}) {
   const root = freshDir('loom-workflow-')
-  const cliPath = join(root, 'rovai.exe')
+  const cliPath = join(root, 'loom.exe')
   writeFileSync(cliPath, 'fixture cli\n', 'utf8')
   const grant = {
     schema: FILE_GRANT_SCHEMA,
@@ -515,7 +515,7 @@ function fakeSpawn(options = {}) {
 // ---------------------------------------------------------------------------
 
 test('1 · the tool reaches exactly the managed operations through fixed argv words', () => {
-  assert.equal(LOOM_TOOL_NAME, 'rovai_loom')
+  assert.equal(LOOM_TOOL_NAME, 'loom_loom')
   assert.deepEqual([...LOOM_OPERATIONS], LOOM_OPERATION_NAMES)
   assert.equal(new Set(LOOM_OPERATIONS).size, LOOM_OPERATION_NAMES.length, 'no duplicate operations')
   for (const operation of LOOM_OPERATION_NAMES) {
@@ -727,14 +727,14 @@ test('5 · the CLI path must be an absolute non-script regular file with no fall
     assert.equal(resolveTrustedCli(current.cliPath).ok, true)
     assert.equal(resolveTrustedCli(undefined).code, 'loom_cli_missing')
     assert.equal(resolveTrustedCli('').code, 'loom_cli_missing')
-    assert.equal(resolveTrustedCli('rovai.exe').code, 'loom_cli_not_absolute')
+    assert.equal(resolveTrustedCli('loom.exe').code, 'loom_cli_not_absolute')
     assert.equal(resolveTrustedCli(join(current.root, 'missing.exe')).code, 'loom_cli_missing')
     // No PATH search: a bare name is never resolved to an executable.
-    assert.equal(plan(current, { operation: 'loom.status' }, { cliPath: 'rovai' }).ok, false)
+    assert.equal(plan(current, { operation: 'loom.status' }, { cliPath: 'loom' }).ok, false)
     // A directory is not an executable.
     assert.equal(resolveTrustedCli(current.root).code, 'loom_cli_not_regular_file')
 
-    for (const script of ['rovai.cmd', 'rovai.bat', 'rovai.ps1', 'rovai.js', 'rovai.sh']) {
+    for (const script of ['loom.cmd', 'loom.bat', 'loom.ps1', 'loom.js', 'loom.sh']) {
       const path = join(current.root, script)
       writeFileSync(path, 'fixture\n', 'utf8')
       assert.equal(resolveTrustedCli(path).code, 'loom_cli_not_executable', `${script} must be refused`)
@@ -1155,7 +1155,7 @@ test('15 · an untruncated read becomes one durable local file under the attachm
     operation: MATERIALIZE_OPERATION, result: wholeRead(), requestedPath: 'out.docx', attachmentOutputRoot: 'relative/attachments', fsApi,
   })
   assert.match(relativeRoot.text, /loom_attachment_output_unavailable/u)
-  // The retired run directory is NOT a fallback: a readback with only ROVAI_RUN_TMP writes nothing.
+  // The retired run directory is NOT a fallback: a readback with only LOOM_RUN_TMP writes nothing.
   const runTmpOnly = materializeReadBack({
     operation: MATERIALIZE_OPERATION, result: wholeRead(), requestedPath: 'out.docx',
     attachmentOutputRoot: undefined, fsApi: fakeMaterializeFs({ directory: runTmp }), runTmp,
@@ -1367,7 +1367,7 @@ test('16b · a send attachment is workspace-relative or a file this bridge mater
     refused([delivered], env, { root: join(outputRoot, 'gone'), files: new Set([delivered]) })
     // A registry that holds a different file refuses this one.
     refused([delivered], env, { root: outputRoot, files: new Set([foreign]) })
-    // run-tmp is no longer an absolute-send authority: a file under ROVAI_RUN_TMP that the bridge
+    // run-tmp is no longer an absolute-send authority: a file under LOOM_RUN_TMP that the bridge
     // materialized nowhere is refused even though run-tmp is canonical.
     const runTmpOnlyDir = mkdtempSync(join(tmpdir(), 'loom-send-run-tmp-only-'))
     try {
@@ -1397,7 +1397,7 @@ test('16b · a send attachment is workspace-relative or a file this bridge mater
   }
 })
 
-test('15c · the extension wiring resolves the requested path and ROVAI_ATTACHMENT_OUTPUT_DIR in one place', () => {
+test('15c · the extension wiring resolves the requested path and LOOM_ATTACHMENT_OUTPUT_DIR in one place', () => {
   const outputRoot = resolve('/attachments/camp-1')
   const fsApi = fakeMaterializeFs({ directory: outputRoot })
   const result = readResult({ kind: 'read', encoding: 'base64', data: Buffer.from('docx-bytes').toString('base64'), offset: 0, truncated: false })

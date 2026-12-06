@@ -3,7 +3,7 @@
 // This impersonates a selected ACP executable only through an isolated test override.
 import { createInterface } from 'node:readline'
 
-const copilot = process.env.ROVAI_STREAMING_ACP_KIND === 'copilot-cli'
+const copilot = process.env.LOOM_STREAMING_ACP_KIND === 'copilot-cli'
 if (process.argv.includes('--version')) {
   process.stdout.write(copilot ? 'GitHub Copilot CLI 1.0.83.\n' : '0.24.5\n')
   process.exit(0)
@@ -42,13 +42,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue
     }
     busy = true
-    if (JSON.stringify(message.params).includes('ROVAI_STREAM_FAST_SETUP')) {
-      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ROVAI_STREAM_FAST_READY' } })
+    if (JSON.stringify(message.params).includes('LOOM_STREAM_FAST_SETUP')) {
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'LOOM_STREAM_FAST_READY' } })
       send({ id: message.id, result: { stopReason: 'end_turn' } })
       busy = false
       continue
     }
-    if (process.env.ROVAI_METRICS_HELD_FINAL === '1') {
+    if (process.env.LOOM_METRICS_HELD_FINAL === '1') {
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Context acceptance running' } })
       await pause(4_000)
       update({ sessionUpdate: 'usage_update', used: 12_800, size: 200_000 })
@@ -94,7 +94,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
       await pause(500)
     }
-    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ROVAI_QWEN_ACP_OK' } })
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'LOOM_QWEN_ACP_OK' } })
     send({ id: message.id, result: { stopReason: 'end_turn' } })
     busy = false
   } else if (message.id != null) {

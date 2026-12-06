@@ -27,14 +27,14 @@ const progress = buildLiveExecutionProgress(evidence.map(item => ({ ...item, cre
 const items = progress.items.filter(item => item.kind === 'tool')
 const reads: string[] = []
 let fail = true
-window.rovai = {
+window.loom = {
   request: async (method: string, params: { evidenceId: string }) => {
     if (method !== 'agentRunEvidence.getContent' || params.evidenceId !== 'shell-evidence') throw new Error('Wrong evidence source')
     reads.push(params.evidenceId)
     if (fail) { fail = false; throw new Error('fixture read failure') }
     return { payload: { item: { type: 'commandExecution', command, aggregatedOutput: output } } }
   }
-} as unknown as typeof window.rovai
+} as unknown as typeof window.loom
 const root = createRoot(document.getElementById('root')!)
 function render(theme = 'day'): void {
   document.documentElement.dataset.theme = theme

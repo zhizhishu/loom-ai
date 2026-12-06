@@ -36,18 +36,16 @@ export function frozenMemberRuntimeDifferences(member, profile) {
   return differences
 }
 
-// A competing App/Core is one exact program image of the current LOOM or the
-// pre-rename Rovai generation. Only the program itself is ever matched, never a
-// command-line argument, so `tail -f /tmp/loom-core.log` is not an App/Core.
+// A competing App/Core is one exact program image of the current LOOM
+// generation. Only the program itself is ever matched, never a command-line
+// argument, so `tail -f /tmp/loom-core.log` is not an App/Core.
 //
 // The admitted images are:
-// * the Core, `loom-core`/`rovai-core`, optionally with `.exe` on Windows, bare
-//   as ps reports it or as an image path such as `target/debug/rovai-core.exe`;
-// * the Windows App, `Loom.exe`, `Rovai AI.exe` and the historical
-//   `Rovai-ai.exe`;
-// * a macOS App bundle binary, `LOOM.app/Contents/MacOS/LOOM` and the Rovai
-//   generation's matching binary. The packaged Core that such an App launches is
-//   already covered by the first bullet.
+// * the Core, `loom-core`, optionally with `.exe` on Windows, bare as ps reports
+//   it or as an image path such as `target/debug/loom-core.exe`;
+// * the Windows App, `Loom.exe`;
+// * a macOS App bundle binary, `LOOM.app/Contents/MacOS/LOOM`. The packaged Core
+//   that such an App launches is already covered by the first bullet.
 //
 // Every admission is exact. A Core is admitted by basename alone: it is the Core
 // wherever it lives, so the macOS bundle's `bin` copy and a Windows install whose
@@ -58,39 +56,30 @@ export function frozenMemberRuntimeDifferences(member, profile) {
 // an installed build wherever the owner unpacked it.
 //
 // The App binary is the only admission that needs its bundle, because `LOOM` is
-// not unique on its own: the `.app` directory must name the same generation as
-// the binary it runs, so a lookalike App (`NotLOOM.app`) is never reported.
-const coreBasename = /^(?:loom-core|rovai-core)(?:\.exe)?$/iu
-const windowsAppBasename = /^(?:loom\.exe|rovai ai\.exe|rovai-ai\.exe)$/iu
+// not unique on its own: the `.app` directory must be `LOOM.app`, so a lookalike
+// App (`NotLOOM.app`) is never reported.
+const coreBasename = /^loom-core(?:\.exe)?$/iu
+const windowsAppBasename = /^loom\.exe$/iu
 
-// A bundle path contains real spaces (`Rovai AI.app`, `Rovai AI`), so both bundle
-// forms are matched as a whole path anchored at the start of the command: the
-// bundle directory names the generation and the element after `Contents/MacOS` is
-// the binary it runs. Each path element is either whitespace-free or is a
-// complete `.app` directory, so a lookalike directory such as `NotLOOM.app` can
-// never satisfy the `.app` boundary by suffix matching, and an argument that
-// merely names a bundle (`tail -f /Applications/LOOM.app/...`) never matches
-// because its program segment is not an absolute bundle path.
+// A bundle path contains real spaces on some systems, so both bundle forms are
+// matched as a whole path anchored at the start of the command: the bundle
+// directory is `LOOM.app` and the element after `Contents/MacOS` is `LOOM`.
+// Each path element is either whitespace-free or is a complete `.app` directory,
+// so a lookalike directory such as `NotLOOM.app` can never satisfy the `.app`
+// boundary by suffix matching, and an argument that merely names a bundle
+// (`tail -f /Applications/LOOM.app/...`) never matches because its program
+// segment is not an absolute bundle path.
 const bundleSegment = '(?:[^\\/\\s]+\\/|[^\\/]+?\\.app\\/)'
 const bundleRoot = `^\\/(?:${bundleSegment})*`
-const bundleBinary = new RegExp(`${bundleRoot}(Rovai AI|Rovai-ai|LOOM)\\.app\\/Contents\\/MacOS\\/(Rovai AI|Rovai-ai|LOOM)(?:$|\\s)`, 'u')
-const bundledCore = new RegExp(`${bundleRoot}(Rovai AI|Rovai-ai|LOOM)\\.app\\/Contents\\/Resources\\/bin\\/(rovai-core|loom-core)(?:$|\\s)`, 'u')
-
-// The `.app` directory names the generation, and what runs inside it must be
-// that generation's own, so `LOOM.app` never reports a Rovai binary by accident.
-function sameGeneration(bundle, image) {
-  const generation = bundle === 'LOOM' ? 'loom' : 'rovai'
-  return image.toLowerCase().startsWith(generation)
-}
+const bundleBinary = new RegExp(`${bundleRoot}LOOM\\.app\\/Contents\\/MacOS\\/LOOM(?:$|\\s)`, 'u')
+const bundledCore = new RegExp(`${bundleRoot}LOOM\\.app\\/Contents\\/Resources\\/bin\\/loom-core(?:$|\\s)`, 'u')
 
 function bundleImageFor(command) {
-  const match = bundleBinary.exec(command)
-  return match ? sameGeneration(match[1], match[2]) : false
+  return bundleBinary.test(command)
 }
 
 function bundledCoreFor(command) {
-  const match = bundledCore.exec(command)
-  return match ? sameGeneration(match[1], match[2]) : false
+  return bundledCore.test(command)
 }
 
 function programBasename(path) {
@@ -100,9 +89,9 @@ function programBasename(path) {
 // Windows reports a program path with spaces either quoted (handled by
 // `programSegment`) or bare. A bare one cannot be split on whitespace, so its
 // leading drive path up to the exact Core name is matched instead. `C:\Program
-// Files\LOOM\loom-core.exe --x` matches; `grep rovai-core /tmp/ps.txt` and
-// `tail -f /tmp/rovai-core.log` do not, because neither starts with a drive path.
-const ledDriveCorePath = /^"?[A-Za-z]:[^"\n]*[\\/](?:loom-core|rovai-core)(?:\.exe)?(?=$|[\s"])/iu
+// Files\LOOM\loom-core.exe --x` matches; `grep foreign-old-core /tmp/ps.txt` and
+// `tail -f /tmp/foreign-old-core.log` do not, because neither starts with a drive path.
+const ledDriveCorePath = /^"?[A-Za-z]:[^"\n]*[\\/]loom-core(?:\.exe)?(?=$|[\s"])/iu
 
 // The program segment is `args[0]` as the process table reports it. A path that
 // contains spaces cannot be split on whitespace, so the surrounding quotes are
@@ -124,11 +113,10 @@ function isPackagedHelper(path) {
 }
 
 /**
- * True when one process-table row is a LOOM/Rovai App or Core, in either the
- * current or the pre-rename generation. Exported so the exact admission
- * boundary can be asserted without a live process on the test host.
+ * True when one process-table row is a LOOM App or Core. Exported so the exact
+ * admission boundary can be asserted without a live process on the test host.
  */
-export function isCompetingRovaiProcess(process) {
+export function isCompetingLoomProcess(process) {
   // Windows rows carry a dashed executable path; POSIX rows only a ps command.
   const executable = (process.executable ?? '').replaceAll('\\', '/')
   const command = process.command ?? ''
@@ -158,8 +146,8 @@ export function isCompetingRovaiProcess(process) {
   return bundledCoreFor(command)
 }
 
-export async function findCompetingRovaiProcesses() {
-  return (await processTable()).filter(isCompetingRovaiProcess)
+export async function findCompetingLoomProcesses() {
+  return (await processTable()).filter(isCompetingLoomProcess)
 }
 
 export async function processTable() {
@@ -236,7 +224,7 @@ export function startQualificationCore({
   if (mcpConfigPath) args.push('--mcp-config-path', resolve(mcpConfigPath))
   const environment = { ...process.env, ...environmentOverrides }
   for (const key of Object.keys(environment)) {
-    if (key.startsWith('ROVAI_QUALIFICATION_')) delete environment[key]
+    if (key.startsWith('LOOM_QUALIFICATION_')) delete environment[key]
   }
   environment.CARGO_TARGET_DIR = resolve(runtimeCacheDirectory, 'cargo-target')
   environment.npm_config_cache = resolve(runtimeCacheDirectory, 'npm-cache')

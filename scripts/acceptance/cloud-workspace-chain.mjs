@@ -8,7 +8,7 @@
 // succeeds and the attachment is present in the thread snapshot.
 //
 // Environment (each path is validated; missing paths fail naming the variable):
-//   LOOM_ROVAI_HOST_BIN   default <repo>/target/debug/loom-host (legacy variable name kept)
+//   LOOM_HOST_BIN         default <repo>/target/debug/loom-host
 //   LOOM_NODE_BIN         default <repo>/target/debug/loom-node
 //   LOOM_PI_RUNTIME_ROOT  default <repo>/resources/runtime/pi
 //   LOOM_PI_CONFIG_DIR    default ~/.pi/agent (models.json source; never printed)
@@ -91,8 +91,8 @@ const proofDocx = Buffer.from(PROOF_DOCX_BASE64, 'base64')
 assert.equal(sha256Hex(proofDocx), PROOF_DOCX_SHA256,
   'embedded proof.docx bytes do not match the pinned sha256')
 
-const hostBinary = configuredPath('LOOM_ROVAI_HOST_BIN', join(repository, 'target/debug/loom-host'))
-requireFile('LOOM_ROVAI_HOST_BIN', hostBinary, 'the built loom-host binary')
+const hostBinary = configuredPath('LOOM_HOST_BIN', join(repository, 'target/debug/loom-host'))
+requireFile('LOOM_HOST_BIN', hostBinary, 'the built loom-host binary')
 const nodeBinary = configuredPath('LOOM_NODE_BIN', join(repository, 'target/debug/loom-node'))
 requireFile('LOOM_NODE_BIN', nodeBinary, 'the built loom-node binary')
 const piRuntimeRoot = configuredPath('LOOM_PI_RUNTIME_ROOT', join(repository, 'resources/runtime/pi'))
@@ -138,7 +138,7 @@ const environment = {
   ...process.env,
   HOME: homeDirectory,
   PI_CODING_AGENT_DIR: piDirectory,
-  ROVAI_EMBEDDED_PI_ROOT: piRuntimeRoot,
+  LOOM_EMBEDDED_PI_ROOT: piRuntimeRoot,
   PATH: [join(piRuntimeRoot, 'node'), dirname(process.execPath), process.env.PATH].filter(Boolean).join(':')
 }
 const host = launchHost(hostBinary, [
@@ -192,7 +192,7 @@ try {
     return payload
   }
   const session = (await request('/api/v1/login', {
-    protocolVersion: 5,
+    protocolVersion: 6,
     administratorToken: web.administratorToken
   })).token
   const pair = await request('/api/v1/nodes/pair', {}, session)
@@ -251,7 +251,7 @@ try {
   assert.equal(prepared.error, null, JSON.stringify(prepared))
   const workspace = prepared.result
 
-  const database = new DatabaseSync(join(dataDirectory, 'rovai.sqlite'), { readOnly: true })
+  const database = new DatabaseSync(join(dataDirectory, 'loom.sqlite'), { readOnly: true })
   const readyRows = database.prepare(
     'SELECT id FROM mission_workspace WHERE mission_id=? AND execution_host_id=? AND state=?'
   ).all(mission.missionId, remoteNode.nodeId, 'ready')
@@ -261,9 +261,9 @@ try {
   const workspaceId = readyRows[0].id
 
   const prompt = [
-    '隔离验收，真实完成，不要询问。你只使用 rovai_loom 这个受管业务工具完成以下操作，不能用 bash/shell，也不要写本地文件。',
+    '隔离验收，真实完成，不要询问。你只使用 loom_loom 这个受管业务工具完成以下操作，不能用 bash/shell，也不要写本地文件。',
     `1) loom.workspace.write，input 只能包含 path 和 data，不要传 workspaceId：{"path":"remote-proof.docx","data":"${PROOF_DOCX_BASE64}"}`,
-    '2) loom.workspace.read，input 只能包含 path/offset/maxBytes，不要传 workspaceId：{"path":"remote-proof.docx","offset":0,"maxBytes":1048576}。成功结果会给你一个 ROVAI_RUN_TMP 下已生成的本地文件绝对路径。',
+    '2) loom.workspace.read，input 只能包含 path/offset/maxBytes，不要传 workspaceId：{"path":"remote-proof.docx","offset":0,"maxBytes":1048576}。成功结果会给你一个 LOOM_RUN_TMP 下已生成的本地文件绝对路径。',
     '3) thread.message.send，body 简洁报告写入/读回完成，files 必须只包含第 2 步工具返回的那个绝对路径。把 docx 作为群普通附件发出。',
     '完成后停止；不要提交 artifact，不要自造路径，不要把 base64 写进消息正文。'
   ].join('\n')

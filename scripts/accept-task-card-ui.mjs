@@ -10,19 +10,18 @@ import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
-// The App binary and its bundled Core are both named by the generation of the
-// App that was handed in: the current LOOM layout by default, and the
-// pre-rename Rovai layout only when that App is passed explicitly.
+// The App binary and its bundled Core are both named by the App that was handed
+// in: the current LOOM layout; any other App identity is refused.
 const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
-const fixtureRoot = process.env.ROVAI_TASK_CARD_ACCEPT_FIXTURE_ROOT
-  ?? await mkdtemp(join(tmpdir(), 'rovai-task-card-ui-accept-'))
+const fixtureRoot = process.env.LOOM_TASK_CARD_ACCEPT_FIXTURE_ROOT
+  ?? await mkdtemp(join(tmpdir(), 'loom-task-card-ui-accept-'))
 const dataDir = join(fixtureRoot, 'user-data')
-const runtimeTempDir = process.env.ROVAI_TASK_CARD_ACCEPT_RUNTIME_TMP
+const runtimeTempDir = process.env.LOOM_TASK_CARD_ACCEPT_RUNTIME_TMP
   ?? await mkdtemp('/tmp/rv-task-')
-const outputDir = process.env.ROVAI_TASK_CARD_ACCEPT_OUTPUT_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-task-card-ui-captures-'))
-const databasePath = join(dataDir, 'rovai.sqlite')
-const firstPort = Number(process.env.ROVAI_TASK_CARD_ACCEPT_DEBUG_PORT ?? 9501)
+const outputDir = process.env.LOOM_TASK_CARD_ACCEPT_OUTPUT_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-task-card-ui-captures-'))
+const databasePath = join(dataDir, 'loom.sqlite')
+const firstPort = Number(process.env.LOOM_TASK_CARD_ACCEPT_DEBUG_PORT ?? 9501)
 
 await mkdir(dataDir, { recursive: true })
 seedCompletedOnboardingForAcceptance(dataDir)
@@ -723,12 +722,12 @@ async function openCamp(cdp, threadId) {
 
 async function request(cdp, method, params = {}) {
   return evaluate(cdp,
-    `window.rovai.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
+    `window.loom.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
 }
 
 async function setTheme(cdp, preference) {
   await evaluate(cdp,
-    `window.rovai.appearance.setPreference(${JSON.stringify(preference)})`, true)
+    `window.loom.appearance.setPreference(${JSON.stringify(preference)})`, true)
   const expectedTheme = preference === 'night' ? 'night' : 'day'
   await waitForExpression(cdp,
     `document.documentElement.dataset.theme === ${JSON.stringify(expectedTheme)}`)
@@ -743,7 +742,7 @@ async function launchApp(port, width, height, reducedMotion) {
   ], {
     cwd: root,
     stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, ROVAI_ALLOW_ISOLATED_INSTANCE: '1' }
+    env: { ...process.env, LOOM_ALLOW_ISOLATED_INSTANCE: '1' }
   })
   child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
   let cdp = null
@@ -765,7 +764,7 @@ async function launchApp(port, width, height, reducedMotion) {
       }]
     })
     await waitForExpression(cdp,
-      `Boolean(window.rovai && document.querySelector('.app-shell'))`, 45_000)
+      `Boolean(window.loom && document.querySelector('.app-shell'))`, 45_000)
     const health = await request(cdp, 'health.check')
     assert(await realpath(health.database.path) === await realpath(databasePath),
       `Isolated App opened the wrong database: ${JSON.stringify(health.database.path)}`)

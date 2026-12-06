@@ -85,7 +85,7 @@ after(async () => {
 });
 
 function privateRun(files) {
-  const root = mkdtempSync(path.join(tmpdir(), "rovai-pi-mcp-"));
+  const root = mkdtempSync(path.join(tmpdir(), "loom-pi-mcp-"));
   tempRoots.add(root);
   const privateRoot = path.join(root, "host-config", "instance");
   mkdirSync(privateRoot, { recursive: true });
@@ -227,7 +227,7 @@ test("registers the real tools of a selected stdio server and calls one", { time
     const status = extension.status();
     assert.equal(status.state, "ready");
     assert.equal(status.toolCount, 3);
-    assert.equal(pi.statuses.at(-1).key, "rovai-managed-mcp");
+    assert.equal(pi.statuses.at(-1).key, "loom-managed-mcp");
   } finally {
     run.cleanup();
   }
@@ -429,16 +429,16 @@ test("the generated bundle really spawns a stdio server itself (dynamic-require 
   const body = document([stdioServer("bundled")]);
   const run = privateRun({ "mcp.json": body });
   const previous = {
-    file: process.env.ROVAI_PI_MCP_FILE,
-    digest: process.env.ROVAI_PI_MCP_DIGEST,
-    root: process.env.ROVAI_PI_MCP_ROOT,
-    workspace: process.env.ROVAI_PI_MCP_WORKSPACE
+    file: process.env.LOOM_PI_MCP_FILE,
+    digest: process.env.LOOM_PI_MCP_DIGEST,
+    root: process.env.LOOM_PI_MCP_ROOT,
+    workspace: process.env.LOOM_PI_MCP_WORKSPACE
   };
   try {
-    process.env.ROVAI_PI_MCP_FILE = run.written["mcp.json"];
-    process.env.ROVAI_PI_MCP_DIGEST = digestOf(body);
-    process.env.ROVAI_PI_MCP_ROOT = run.privateRoot;
-    process.env.ROVAI_PI_MCP_WORKSPACE = run.privateRoot;
+    process.env.LOOM_PI_MCP_FILE = run.written["mcp.json"];
+    process.env.LOOM_PI_MCP_DIGEST = digestOf(body);
+    process.env.LOOM_PI_MCP_ROOT = run.privateRoot;
+    process.env.LOOM_PI_MCP_WORKSPACE = run.privateRoot;
     const pi = fakePi();
     await bundleDefault(pi.api);
     await pi.fire("session_start");
@@ -450,10 +450,10 @@ test("the generated bundle really spawns a stdio server itself (dynamic-require 
     await pi.fire("session_shutdown");
   } finally {
     for (const [key, value] of Object.entries({
-      ROVAI_PI_MCP_FILE: previous.file,
-      ROVAI_PI_MCP_DIGEST: previous.digest,
-      ROVAI_PI_MCP_ROOT: previous.root,
-      ROVAI_PI_MCP_WORKSPACE: previous.workspace
+      LOOM_PI_MCP_FILE: previous.file,
+      LOOM_PI_MCP_DIGEST: previous.digest,
+      LOOM_PI_MCP_ROOT: previous.root,
+      LOOM_PI_MCP_WORKSPACE: previous.workspace
     })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -468,7 +468,7 @@ test("the bundle defines require through node:module and carries no absolute nod
     "utf8"
   );
   assert.ok(text.includes('from "node:module"'), "missing node:module import");
-  assert.ok(text.includes("__rovaiCreateRequire(import.meta.url)"), "missing createRequire banner");
+  assert.ok(text.includes("__loomCreateRequire(import.meta.url)"), "missing createRequire banner");
   assert.ok(text.includes("child_process"), "cross-spawn was not bundled");
   assert.equal(/require\(\s*["']\/.*node_modules/u.test(text), false);
 });

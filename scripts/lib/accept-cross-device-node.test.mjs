@@ -412,9 +412,9 @@ test('the plan uses the verified command shapes and never a real code', () => {
     evidence: '/fixture/evidence',
     hostDataRoot: '/fixture/host-root'
   })
-  // The exact flag shapes of `rovai-server` (crates/rovai-host/src/server.rs).
-  assert.ok(text.includes('rovai-server node-pair --data-dir /fixture/host-root'))
-  assert.ok(text.includes('rovai-server workspace-prepare --data-dir /fixture/host-root --mission'))
+  // The exact flag shapes of `loom-server` (crates/loom-host/src/server.rs).
+  assert.ok(text.includes('loom-server node-pair --data-dir /fixture/host-root'))
+  assert.ok(text.includes('loom-server workspace-prepare --data-dir /fixture/host-root --mission'))
   assert.ok(text.includes('workspace-files --data-dir /fixture/host-root --mission <mission> read'))
   assert.ok(text.includes('--token-file /fixture/host-root/server-token'))
   assert.ok(text.includes('--pair-code-stdin'))
@@ -429,7 +429,7 @@ test('the plan uses the verified command shapes and never a real code', () => {
 })
 
 test('the host web protocol version matches the current contract', () => {
-  assert.equal(HOST_WEB_PROTOCOL_VERSION, 5)
+  assert.equal(HOST_WEB_PROTOCOL_VERSION, 6)
 })
 
 test('status is an offline rollup: an empty evidence directory is NOT_RUN, never PASS', () => {

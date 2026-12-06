@@ -1,5 +1,5 @@
 const CORE_SOURCE_PREFIX = "crates/loom-core/src/";
-const CLI_SOURCE = CORE_SOURCE_PREFIX + "bin/rovai.rs";
+const CLI_SOURCE = CORE_SOURCE_PREFIX + "bin/loom.rs";
 const LIB_ROOT = CORE_SOURCE_PREFIX + "lib.rs";
 const MAIN_ROOT = CORE_SOURCE_PREFIX + "main.rs";
 

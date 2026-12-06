@@ -206,58 +206,19 @@ require_file() {
 require_exec() {
   [ -x "$1" ] || { echo "LOOM package is incomplete: missing executable $2" >&2; exit 1; }
 }
-# The Server, Host and CLI program names are the one part of the closure that
-# depends on the version, because an installation made before the LOOM rename
-# ships rovai-server/rovai-host/rovai instead. Two generations are resolved
-# here, always `loom*` first and the compatible `rovai*` spelling second. This
-# only reads program file names; package layout, state files, schema and data
-# roots are untouched.
-#
-# resolve_exec prints the name of the first spelling claim that exists and is
-# executable, or nothing when neither does, so the caller decides whether that
-# is a refusal (a package being installed) or a fallback (an installed version).
-resolve_exec() {
-  for claim in $2; do
-    [ -x "$1/$claim" ] && { printf '%s' "$claim"; return 0; }
-  done
-  return 1
-}
-# verify_installed_program requires one installed-version program by the
-# spelling that version actually shipped, and prints it for the launch/rollback
-# path to use. The error names both admissible spellings, so a half-copied
-# version is still reported as a broken package rather than as "not installed".
-verify_installed_program() {
-  installed_program=$(resolve_exec "$1" "$3") || {
-    echo "LOOM package is incomplete: missing executable $2 (also accepts the pre-rename name)" >&2
-    exit 1
-  }
-  printf '%s' "$installed_program"
-}
-# verify_package checks a package by its purpose:
-#
-#   new      a package being installed or run portable -- must ship the current loom* names,
-#            so a legacy rovai*-only package can never become a new installation.
-#   installed an already installed version being started or rolled back to -- is
-#            verified against the names that version really ships, because it may
-#            predate the rename and demanding loom* here would make rollback
-#            compatibility unreachable.
-# It sets verified_server_name/verified_host_name/verified_cli_name to the
-# program names the caller may launch.
+# The Server, Host and CLI program names are fixed for every LOOM package.
+# There is exactly one spelling: a package that ships any other program name is
+# refused, whether it is being installed, started, rolled back to or was left
+# behind by an older product. No second spelling is resolved and no alias is
+# started, so a foreign program can never become a LOOM installation.
 verify_package() {
   root=$1
-  purpose=${2:-new}
-  if [ "$purpose" = installed ]; then
-    verified_server_name=$(verify_installed_program "$root" loom-server 'loom-server rovai-server')
-    verified_host_name=$(verify_installed_program "$root" loom-host 'loom-host rovai-host')
-    verified_cli_name=$(verify_installed_program "$root" loom 'loom rovai')
-  else
-    require_exec "$root/loom-server" loom-server
-    require_exec "$root/loom-host" loom-host
-    require_exec "$root/loom" loom
-    verified_server_name='loom-server'
-    verified_host_name='loom-host'
-    verified_cli_name='loom'
-  fi
+  require_exec "$root/loom-server" loom-server
+  require_exec "$root/loom-host" loom-host
+  require_exec "$root/loom" loom
+  verified_server_name='loom-server'
+  verified_host_name='loom-host'
+  verified_cli_name='loom'
   require_file "$root/web-ui/index.html" web-ui/index.html
   require_file "$root/skills/cli-operations/SKILL.md" skills/cli-operations/SKILL.md
   require_file "$root/package-info" package-info
@@ -300,10 +261,10 @@ run_loom() {
   # that does not include claude-code-cli must not inherit an opt-in from the
   # shell that started it.
   apply_claude_runtime_env "$LOOM_ENABLED_RUNTIMES"
-  export ROVAI_EMBEDDED_PI_ROOT="$root/runtime/pi"
+  export LOOM_EMBEDDED_PI_ROOT="$root/runtime/pi"
   # Only fill the embedded DSH root when the user has not chosen one.
-  ROVAI_EMBEDDED_DSH_ROOT=${ROVAI_EMBEDDED_DSH_ROOT:-"$root/runtime/dsh"}
-  export ROVAI_EMBEDDED_DSH_ROOT
+  LOOM_EMBEDDED_DSH_ROOT=${LOOM_EMBEDDED_DSH_ROOT:-"$root/runtime/dsh"}
+  export LOOM_EMBEDDED_DSH_ROOT
   export PI_CODING_AGENT_DIR="$data/runtime-home/pi"
   export CODEX_HOME="$data/runtime-home/codex"
   export CLAUDE_CONFIG_DIR="$data/runtime-home/claude"
@@ -408,7 +369,7 @@ EOF
     data_dir=$(cat "$install_dir/.loom-data-dir")
     port=$(cat "$install_dir/.loom-port")
     release="$install_dir/versions/$current"
-    verify_package "$release" installed
+    verify_package "$release"
     # An explicit --runtimes on start replaces the saved choice; otherwise the
     # selection recorded at install time is reused. Both are validated, so a
     # typo or a damaged saved file fails fast instead of starting LOOM with a
@@ -440,9 +401,9 @@ EOF
     current=$(cat "$install_dir/.loom-current")
     previous=$(cat "$install_dir/.loom-previous")
     [ -n "$previous" ] && [ -d "$install_dir/versions/$previous" ] || { echo 'There is no previous version to switch to.' >&2; exit 1; }
-    # A rollback target is an installed version, so it is verified against the
-    # program names it was installed with.
-    verify_package "$install_dir/versions/$previous" installed
+    # A rollback target is an installed LOOM version, verified by the same
+    # single program-name set as an install.
+    verify_package "$install_dir/versions/$previous"
     printf '%s\n' "$previous" > "$install_dir/.loom-current"
     printf '%s\n' "$current" > "$install_dir/.loom-previous"
     echo 'Previous program version selected. Personal data was kept. Open Start-Loom.sh to continue.'

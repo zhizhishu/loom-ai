@@ -40,7 +40,7 @@ const server = createServer(async (req, res) => {
   try {
     if (req.method === 'GET') {
       res.setHeader('content-type', 'application/json')
-      res.end(JSON.stringify({ object: 'list', data: [{ id: 'rovai-control', object: 'model' }] }))
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'loom-control', object: 'model' }] }))
       return
     }
     let raw = ''; for await (const part of req) raw += part
@@ -125,9 +125,9 @@ const environment = zcode || opencode
   : adapter === 'copilot-cli'
     ? { COPILOT_HOME: nativeData, COPILOT_CACHE_HOME: join(nativeData, 'cache'), COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
       COPILOT_PROVIDER_TYPE: 'openai', COPILOT_PROVIDER_WIRE_API: 'completions', COPILOT_PROVIDER_API_KEY: 'fixture-only',
-      COPILOT_MODEL: 'rovai-control', COPILOT_PROVIDER_MODEL_ID: 'gpt-4.1', COPILOT_OFFLINE: 'true' }
+      COPILOT_MODEL: 'loom-control', COPILOT_PROVIDER_MODEL_ID: 'gpt-4.1', COPILOT_OFFLINE: 'true' }
     : adapter === 'qwen-code'
-      ? { QWEN_HOME: nativeData, OPENAI_API_KEY: 'fixture-only', OPENAI_BASE_URL: `${baseUrl}/v1`, OPENAI_MODEL: 'rovai-control' }
+      ? { QWEN_HOME: nativeData, OPENAI_API_KEY: 'fixture-only', OPENAI_BASE_URL: `${baseUrl}/v1`, OPENAI_MODEL: 'loom-control' }
       : { KIMI_CODE_HOME: nativeData }
 if (adapter === 'kimi-code-cli') await writeFile(join(nativeData, 'config.toml'), `default_model = "control"
 [providers.control]
@@ -136,43 +136,43 @@ base_url = "${baseUrl}/v1"
 api_key = "fixture-only"
 [models.control]
 provider = "control"
-model = "rovai-control"
+model = "loom-control"
 max_context_size = 128000
 max_output_size = 4096
 capabilities = ["tool_use"]
 `)
 if (adapter === 'qwen-code') await writeFile(join(nativeData, 'settings.json'), JSON.stringify({
-  security: { auth: { selectedType: 'openai' } }, model: { name: 'rovai-control' }, telemetry: { enabled: false }
+  security: { auth: { selectedType: 'openai' } }, model: { name: 'loom-control' }, telemetry: { enabled: false }
 }))
 if (adapter === 'copilot-cli') await writeFile(join(nativeData, 'settings.json'), '{"autoUpdate":false}')
 if (zcode) {
   const provider = { providerId: 'custom:fixture', providerName: 'Fixture', enabled: true, config: {
     group: 'standard-personal', access: { type: 'api-key', apiKey: 'fixture-only' },
-    api: { type: 'openai-chat-completions', baseUrl: `${baseUrl}/v1` }, personalModelIds: ['rovai-control'] } }
+    api: { type: 'openai-chat-completions', baseUrl: `${baseUrl}/v1` }, personalModelIds: ['loom-control'] } }
   await mkdir(join(nativeData, '.zcode/v2'), { recursive: true })
   await writeFile(join(nativeData, '.zcode/v2/provider_config.json'), JSON.stringify({ schemaVersion: 1, config: {
     providerConfigRules: { providerRules: [provider] },
     modelConfigRules: { providerModelRules: [], manualProviderModelRules: [] },
-    defaultModelSelection: { providerId: provider.providerId, modelId: 'rovai-control', options: { reasoningLevel: 'disabled' } }
+    defaultModelSelection: { providerId: provider.providerId, modelId: 'loom-control', options: { reasoningLevel: 'disabled' } }
   } }))
 }
 if (opencode) {
   await writeFile(join(nativeData, 'models.json'), '{}')
-  environment.OPENCODE_CONFIG_CONTENT = JSON.stringify({ update: 'disable', model: 'fixture/rovai-control',
+  environment.OPENCODE_CONFIG_CONTENT = JSON.stringify({ update: 'disable', model: 'fixture/loom-control',
     providers: { fixture: { name: 'Fixture', package: 'aisdk:@ai-sdk/openai-compatible',
       settings: { apiKey: 'fixture-only', baseURL: `${baseUrl}/v1` },
-      models: { 'rovai-control': { name: 'Fixture', capabilities: { tools: true, input: ['text'], output: ['text'] },
+      models: { 'loom-control': { name: 'Fixture', capabilities: { tools: true, input: ['text'], output: ['text'] },
         cost: { input: 0, output: 0 }, limit: { context: 100000, output: 10000 } } } } } })
 }
 await writeFile(join(data, 'mcp.json'), '{"mcpServers":{}}')
 await writeFile(join(project, 'README.md'), '# Isolated questionnaire acceptance\n')
 await writeFile(join(project, 'publish.mjs'), `import {writeFileSync} from 'node:fs';import {spawnSync} from 'node:child_process';
 const stage=process.argv[2];writeFileSync(stage+'.txt','effect preserved');
-const child=spawnSync('rovai',['send','--public-only','--body','Fixture '+stage],{stdio:'inherit'});
+const child=spawnSync('loom',['send','--public-only','--body','Fixture '+stage],{stdio:'inherit'});
 if(child.error)throw child.error;process.exitCode=child.status??1;
 `)
-for (const args of [['init', '-b', 'main'], ['config', 'user.name', 'Rovai Smoke'],
-  ['config', 'user.email', 'smoke@rovai.local'], ['add', '.'], ['commit', '-m', 'fixture']]) {
+for (const args of [['init', '-b', 'main'], ['config', 'user.name', 'LOOM Smoke'],
+  ['config', 'user.email', 'smoke@loom.local'], ['add', '.'], ['commit', '-m', 'fixture']]) {
   execFileSync('git', args, { cwd: project, stdio: 'ignore' })
 }
 // Native wire capture; optional duplicate fault injection is reported separately.
@@ -267,7 +267,7 @@ try {
   const created = await core.request('threads.create', { commandId: randomUUID(), name: `${adapter} questionnaire`,
     workspace: { projectPath: project }, memberAgentIds: ['agent_2'], defaultLeadAgentId: 'agent_2', collaborationMode: 'peer' })
   assert.equal(created.status, 'applied'); threadId = created.payload.threadId
-  db = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
+  db = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
   await turn('NORMAL', 'succeeded')
   if (!disabled) { await turn('ASK', 'failed'); await turn('SEND_ASK', 'failed') }
   await turn('FOLLOWUP', 'succeeded')

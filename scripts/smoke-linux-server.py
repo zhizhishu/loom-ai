@@ -30,71 +30,49 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# Program spellings of one Server package generation. The brand rename changed
-# the entry program (``rovai-server`` -> ``loom-server``) and the sidecars it
-# ships, but not the data root, the ``--data-dir``/``token`` interface, the
-# environment or the HTTP protocol this gate exercises. The generation is read
-# from the package that was actually handed over, so a current package is driven
-# as ``loom-server`` and a pre-rename baseline archive is still accepted by its
-# own complete set of names. Nothing here accepts a partial or mixed tree.
-SERVER_GENERATIONS = {
-    'loom': {
-        'server': 'loom-server',
-        'host': 'loom-host',
-        'core': 'loom-core',
-        'cli': 'loom',
-        'database': 'rovai.sqlite',
-    },
-    'rovai': {
-        'server': 'rovai-server',
-        'host': 'rovai-host',
-        'core': 'rovai-core',
-        'cli': 'rovai',
-        'database': 'rovai.sqlite',
-    },
+# Program names of the one Server package layout. A release package ships the
+# LOOM entry program (``loom-server``) and the sidecars that go with it. The
+# retired pre-rename spelling is refused as evidence, never accepted as a second
+# layout: no alias, wrapper or partial set is driven by this gate.
+SERVER_LAYOUT = {
+    'server': 'loom-server',
+    'host': 'loom-host',
+    'core': 'loom-core',
+    'cli': 'loom',
 }
 CURRENT_SERVER_GENERATION = 'loom'
+LOOM_DATABASE = 'loom.sqlite'
+# Every top-level executable a LOOM Server package may carry. Anything else is an
+# unexpected program, so no alias, wrapper or second spelling can ride along.
+ALLOWED_TOP_LEVEL_EXECUTABLES = frozenset(SERVER_LAYOUT.values()) | frozenset({'install-server.sh'})
 
 
 def detect_server_layout(package):
-    """Recognize one native generation, never execute a legacy alias to identify it."""
+    """Recognize exactly one native LOOM layout; never run a program to identify it."""
     roles = ('server', 'host', 'cli')  # build-server packages these three, not core
-    present = {}
-    for name, layout in SERVER_GENERATIONS.items():
-        present[name] = set()
-        for role in (*roles, 'core'):
-            path = package / layout[role]
-            if path.is_symlink():
-                raise AssertionError(f'linked program: {path.name}')
-            if path.exists():
-                if not path.is_file() or not os.access(path, os.X_OK):
-                    raise AssertionError(f'not a regular executable: {path.name}')
-                present[name].add(role)
-    generation = 'loom' if present['loom'] else 'rovai'
-    layout = SERVER_GENERATIONS[generation]
-    if not set(roles) <= present[generation]:
-        raise AssertionError(f'incomplete {generation} program set')
-    for role in present[generation]:
-        with (package / layout[role]).open('rb') as binary:
+    present = set()
+    for role, name in SERVER_LAYOUT.items():
+        path = package / name
+        if path.is_symlink():
+            raise AssertionError(f'linked program: {path.name}')
+        if path.exists():
+            if not path.is_file() or not os.access(path, os.X_OK):
+                raise AssertionError(f'not a regular executable: {path.name}')
+            present.add(role)
+    if not set(roles) <= present:
+        raise AssertionError('incomplete LOOM program set')
+    for role in present:
+        with (package / SERVER_LAYOUT[role]).open('rb') as binary:
             if binary.read(4) != b'\x7fELF':
-                raise AssertionError(f'expected a native executable: {layout[role]}')
-    if generation == 'loom' and present['rovai']:
-        if present['rovai'] != set(roles):
-            raise AssertionError('partial or mixed legacy program set')
-        for role in roles:
-            current = layout[role]
-            legacy = SERVER_GENERATIONS['rovai'][role]
-            # Exact Unix bytes emitted by scripts/lib/server-compat-programs.mjs.
-            rewrite = 'cat' if role == 'cli' else f"sed 's/^{current} /{legacy} /'"
-            wrapper = (f'#!/bin/sh\nself=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
-                       'if [ "${1-}" = --version ]; then\n'
-                       f'  output=$("$self/{current}" --version) || exit $?\n'
-                       f'  printf \'%s\\n\' "$output" | {rewrite}\nelse\n'
-                       f'  exec "$self/{current}" "$@"\nfi\n').encode('ascii')
-            with (package / legacy).open('rb') as alias:
-                if alias.read(len(wrapper) + 1) != wrapper:
-                    raise AssertionError(f'unrecognized legacy executable: {legacy}')
-    return generation, layout
+                raise AssertionError(f'expected a native executable: {SERVER_LAYOUT[role]}')
+    for entry in sorted(package.iterdir()):
+        if entry.name in ALLOWED_TOP_LEVEL_EXECUTABLES:
+            if entry.is_symlink():
+                raise AssertionError(f'linked program: {entry.name}')
+            continue
+        if entry.is_symlink() or (entry.is_file() and os.access(entry, os.X_OK)):
+            raise AssertionError(f'unexpected executable in package: {entry.name}')
+    return CURRENT_SERVER_GENERATION, SERVER_LAYOUT
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -239,7 +217,7 @@ def unfollowed(url, body=None, headers=None):
 
 def administrator_token_login(origin, token):
     """The retired administrator Token door; a Server answers 404, never 200."""
-    body = json.dumps({'protocolVersion': 5, 'administratorToken': token}).encode()
+    body = json.dumps({'protocolVersion': 6, 'administratorToken': token}).encode()
     return unfollowed(origin + '/api/v1/login', body, {'Content-Type': 'application/json', 'Origin': origin})
 
 
@@ -289,7 +267,13 @@ def owner_github_session(origin, data, process, provider):
     assert callback_status == 302, f'OAuth callback answered {callback_status}'
     ticket = re.fullmatch(r'/#login-ticket=([0-9a-f]{64})', callback_headers['Location'])
     assert ticket, 'a complete provider round trip yields the single-use login ticket'
-    login_body = json.dumps({'protocolVersion': 5, 'ticket': ticket.group(1)}).encode()
+    # A ticket is only redeemed on the current Host Web protocol version. The
+    # retired version is refused here rather than silently upgraded.
+    retired_body = json.dumps({'protocolVersion': 5, 'ticket': ticket.group(1)}).encode()
+    retired_status, _, _ = unfollowed(origin + '/api/v1/login-ticket', retired_body,
+                                      {'Content-Type': 'application/json', 'Origin': origin})
+    assert retired_status != 200, f'login-ticket accepted the retired protocol version {retired_status}'
+    login_body = json.dumps({'protocolVersion': 6, 'ticket': ticket.group(1)}).encode()
     login_status, _, login_raw = unfollowed(origin + '/api/v1/login-ticket', login_body,
                                             {'Content-Type': 'application/json', 'Origin': origin})
     assert login_status == 200, f'login-ticket answered {login_status}'
@@ -351,7 +335,7 @@ def main():
             assert error is None, f'{operation}: {error and error.get("code")}'
             return response['result']
 
-    with tempfile.TemporaryDirectory(prefix='rovai-linux-os-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='loom-linux-os-') as temporary:
         root = Path(temporary).resolve()
         data = root / 'data'
         home = root / 'account'
@@ -466,7 +450,7 @@ def main():
             checks.append('durable_session_restored')
             config = call(origin, session['token'], 'mcp.config.get')
             assert any(server['name'] == 'linux-os-fixture' for server in config['servers'])
-            assert (data / server_layout['database']).is_file() and (data / 'skills').is_dir()
+            assert (data / LOOM_DATABASE).is_file() and (data / 'skills').is_dir()
             assert (data / 'logs/server.log').is_file()
             stop(process)
             checks.extend(['durable_sigterm', 'restart', 'persisted_data', 'persisted_session', 'persisted_token'])

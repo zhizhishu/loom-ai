@@ -199,7 +199,7 @@ test('TWO real guarded Pi writes -> ONE isolated Core SQLite -> REAL Electron po
   assert.equal((await probe(nonce,'loom.review.delete',{missionId})).status,403)
   assert.deepEqual(await core.request('loom.reviews.list',{missionId}),[],
    'Rejected QA transport attempts must have zero Owner Review side effects')
-  const env={...process.env,...environment,ROVAI_ALLOW_ISOLATED_INSTANCE:'1',
+  const env={...process.env,...environment,LOOM_ALLOW_ISOLATED_INSTANCE:'1',
    ELECTRON_DISABLE_SECURITY_WARNINGS:'true',LOOM_QA_TOKEN:nonce}
   delete env.ELECTRON_RUN_AS_NODE
   const firstArtifact=artifacts.find(a=>a.taskId===specs[0].taskId)

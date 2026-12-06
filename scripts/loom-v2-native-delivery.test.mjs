@@ -33,8 +33,8 @@ import {
 
 const MISSION = 'mission_native_delivery'
 // 群聊 Thread = camp.id；AgentConversation 是另一个 id 空间（r2 实测：
-// Run.conversationId = ba79fb20… vs Mission.threadId = rvcamp_01…）。
-const THREAD = 'rvcamp_01thread'
+// Run.conversationId = ba79fb20… vs Mission.threadId = loomcamp_01…）。
+const THREAD = 'loomcamp_01thread'
 const WORKER_CONVERSATION = 'conv_ba79fb20a1'
 const WORKER = 'agent_worker_a'
 const OTHER_WORKER = 'agent_worker_b'
@@ -255,7 +255,7 @@ test('assertRunIdentity rejects another thread, another conversation, another ag
       run: runFor(),
       delivery,
       threadId: THREAD,
-      ownership: ownershipFor({ threadId: 'rvcamp_01other' }),
+      ownership: ownershipFor({ threadId: 'loomcamp_01other' }),
       approvedWorkerAgentIds: [WORKER]
     }),
     rejectedCode('run_thread_mismatch'),
@@ -376,7 +376,7 @@ test('ownershipFromThreadSnapshot only trusts this thread\'s authenticated snaps
     OTHER_WORKER
   )
   // 错误快照（另一个 Thread / 另一个 Mission）一律不参与归属。
-  assert.equal(ownershipFromThreadSnapshot({ snapshot, threadId: 'rvcamp_01other', missionId: MISSION, runId: 'run_1' }), null)
+  assert.equal(ownershipFromThreadSnapshot({ snapshot, threadId: 'loomcamp_01other', missionId: MISSION, runId: 'run_1' }), null)
   assert.equal(ownershipFromThreadSnapshot({ snapshot, threadId: THREAD, missionId: 'mission_other', runId: 'run_1' }), null)
   // 伪造或别的 Thread 的 Run 不在本快照里 → 不接受。
   assert.equal(ownershipFromThreadSnapshot({ snapshot, threadId: THREAD, missionId: MISSION, runId: 'run_fabricated' }), null)
@@ -512,7 +512,7 @@ test('resolveDispatchRun walks policy → dispatch → delivery → run and refu
     () => resolve(
       control,
       snapshotFor(boundDelivery, [liveRun]),
-      () => ownershipFor({ threadId: 'rvcamp_01other' })
+      () => ownershipFor({ threadId: 'loomcamp_01other' })
     ),
     rejectedCode('run_thread_mismatch')
   )

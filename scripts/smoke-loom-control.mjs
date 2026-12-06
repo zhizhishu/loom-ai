@@ -1,4 +1,4 @@
-// LOOM control smoke: real `loom-core` + real `rovai` CLI + a synthetic ACP protocol process.
+// LOOM control smoke: real `loom-core` + real `loom` CLI + a synthetic ACP protocol process.
 //
 // What is real: Core, the Built-in Tool transport, the CLI, the control policy, the dispatch
 // ledger, the Delivery lane and every state transition they write.
@@ -58,14 +58,14 @@ const isolatedEnvironment = {
   XDG_STATE_HOME: join(home, '.local', 'state'),
   XDG_RUNTIME_DIR: join(home, 'runtime-dir'),
   PATH: '/usr/bin:/bin',
-  ROVAI_BUNDLED_SKILLS_ROOT: join(root, 'skills'),
-  ROVAI_COPILOT_BIN: wrapper
+  LOOM_BUNDLED_SKILLS_ROOT: join(root, 'skills'),
+  LOOM_COPILOT_BIN: wrapper
 }
 const coreSha256 = createHash('sha256').update(await readFile(coreBinary)).digest('hex')
 const report = {
   name: 'loom-control',
   // The disclosure the report owes the reader: the model is a protocol fixture, not a vendor.
-  subject: 'real loom-core + real rovai CLI + synthetic ACP protocol process',
+  subject: 'real loom-core + real loom CLI + synthetic ACP protocol process',
   realModelCalled: false,
   vendorRuntimeAcceptance: false,
   credentialsUsed: false,
@@ -173,7 +173,7 @@ try {
   assert.equal(configured.policy.enabled, true, JSON.stringify(configured))
   report.cases.push({ name: 'the User approved one task with agent_2 as its reviewer', status: 'passed' })
 
-  database = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
+  database = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
   // `missions.create` answers with the Mission id; its Thread is the Mission's camp, read here so
   // nothing has to guess a payload field that may not exist.
   const threadId = database.prepare('SELECT camp_id FROM mission WHERE id = ?').get(missionId)?.camp_id
@@ -259,10 +259,10 @@ try {
   assert.deepEqual(failed, [], `the synthetic agent reported failed Built-in Tool calls: ${JSON.stringify(failed)}`)
   const cliNames = entries.filter(entry => entry.step === 'cli').map(entry => entry.argv.slice(0, 2).join(' '))
   for (const expected of ['loom claim', 'loom evidence', 'loom submit', 'loom inspect', 'loom stage-review']) {
-    assert.ok(cliNames.includes(expected), `the agent must have run \`rovai ${expected}\`: ${JSON.stringify(cliNames)}`)
+    assert.ok(cliNames.includes(expected), `the agent must have run \`loom ${expected}\`: ${JSON.stringify(cliNames)}`)
   }
   report.counts.cliCalls = cliNames.length
-  report.cases.push({ name: 'every Agent write went through the real rovai CLI', status: 'passed', cliCalls: cliNames.length })
+  report.cases.push({ name: 'every Agent write went through the real loom CLI', status: 'passed', cliCalls: cliNames.length })
 
   // 5. Wait for the Runs to settle, then let the User accept. Only the User can do this, and the
   //    Host injects the identity: the payload below cannot nominate itself.

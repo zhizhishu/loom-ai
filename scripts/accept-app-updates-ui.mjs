@@ -6,7 +6,6 @@ import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import {
   appExecutablePath,
   generationProductNames,
-  packageGenerationFromName,
   resolvePackageGeneration
 } from './lib/package-generation.mjs'
 import { selectReleaseNotesLanguage } from '../apps/desktop/src/shared/release-notes-localization.ts'
@@ -29,18 +28,16 @@ const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM
 // updater keeps -- appId, Electron name/userData directory, release channel -- is
 // not a generation fact and is never asserted through this value.
 const packageGeneration = resolvePackageGeneration({
-  requested: process.env.ROVAI_PACKAGE_GENERATION,
-  inferredFrom: packageGenerationFromName(basename(appPath))
-    ? basename(appPath)
-    : undefined
+  requested: process.env.LOOM_PACKAGE_GENERATION,
+  inferredFrom: basename(appPath)
 })
 const aboutProductNames = generationProductNames(packageGeneration.generation)
-const fixtureRoot = process.env.ROVAI_APP_UPDATES_ACCEPT_FIXTURE_ROOT
-  ?? await mkdtemp(join(tmpdir(), 'rovai-app-updates-ui-accept-'))
+const fixtureRoot = process.env.LOOM_APP_UPDATES_ACCEPT_FIXTURE_ROOT
+  ?? await mkdtemp(join(tmpdir(), 'loom-app-updates-ui-accept-'))
 const dataDir = join(fixtureRoot, 'user-data')
-const outputDir = process.env.ROVAI_APP_UPDATES_ACCEPT_OUTPUT_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-app-updates-ui-captures-'))
-const port = Number(process.env.ROVAI_APP_UPDATES_ACCEPT_DEBUG_PORT ?? 9521)
+const outputDir = process.env.LOOM_APP_UPDATES_ACCEPT_OUTPUT_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-app-updates-ui-captures-'))
+const port = Number(process.env.LOOM_APP_UPDATES_ACCEPT_DEBUG_PORT ?? 9521)
 
 await mkdir(dataDir, { recursive: true })
 await mkdir(outputDir, { recursive: true })
@@ -148,7 +145,7 @@ async function waitForInstalledVersion(cdp) {
 }
 
 async function assertAboutUpdates(cdp, context, theme) {
-  const updaterSnapshot = await evaluate(cdp, 'window.rovai.appUpdates.get()', true)
+  const updaterSnapshot = await evaluate(cdp, 'window.loom.appUpdates.get()', true)
   assert(updaterSnapshot?.currentVersion === releaseVersion
     && updaterSnapshot.currentRelease?.version === releaseVersion
     && updaterSnapshot.currentRelease.releaseDate === releaseMetadata.releaseDate
@@ -260,7 +257,7 @@ async function assertNoHorizontalOverflow(cdp, context) {
  * 切换后回到「关于」，让调用方继续在同一页取证。 */
 async function setTheme(cdp, preference) {
   const expected = preference === 'night' ? 'night' : 'day'
-  await evaluate(cdp, `window.rovai.appearance.setPreference(${JSON.stringify(preference)})`, true)
+  await evaluate(cdp, `window.loom.appearance.setPreference(${JSON.stringify(preference)})`, true)
   await waitForExpression(cdp,
     `document.documentElement.dataset.theme === ${JSON.stringify(expected)}`)
   // 原生控件只在设置页里：第一次调用时设置页还没开，就从账户菜单进去。
@@ -299,8 +296,8 @@ function renderedReleaseNoteItems(source) {
 
 async function enforceChineseInterface(cdp) {
   const snapshot = await evaluate(cdp,
-    `window.rovai.generalPreferences.setInterfaceLanguagePreference('zh-CN')
-      .then(() => window.rovai.generalPreferences.getInterfaceLanguage())`, true)
+    `window.loom.generalPreferences.setInterfaceLanguagePreference('zh-CN')
+      .then(() => window.loom.generalPreferences.getInterfaceLanguage())`, true)
   assert(snapshot?.interfaceLanguagePreference === 'zh-CN' && snapshot.interfaceLanguage === 'zh-CN',
     `Could not pin the isolated interface language to zh-CN: ${JSON.stringify(snapshot)}`)
   await waitForExpression(cdp, `document.documentElement.lang === 'zh-CN'`, 15_000)
@@ -318,8 +315,8 @@ async function launchApp(width, height) {
     stdio: ['ignore', 'ignore', 'pipe'],
     env: {
       ...process.env,
-      ROVAI_ALLOW_ISOLATED_INSTANCE: '1',
-      ROVAI_DISABLE_AUTO_UPDATE_CHECKS: '1'
+      LOOM_ALLOW_ISOLATED_INSTANCE: '1',
+      LOOM_DISABLE_AUTO_UPDATE_CHECKS: '1'
     }
   })
   child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
@@ -336,13 +333,13 @@ async function launchApp(width, height) {
       mobile: false
     })
     await waitForExpression(cdp,
-      `Boolean(window.rovai && document.querySelector('.ln-app'))`, 45_000)
+      `Boolean(window.loom && document.querySelector('.ln-app'))`, 45_000)
     await enforceChineseInterface(cdp)
     // The bootstrap shell is visible before authoritative Core requests are admitted.
-    await waitForExpression(cdp, `window.rovai.supervisor.getSnapshot().then(snapshot =>
+    await waitForExpression(cdp, `window.loom.supervisor.getSnapshot().then(snapshot =>
       snapshot.fullCoreState === 'ready' && snapshot.capabilities.coreRequests)`, 45_000)
-    const health = await evaluate(cdp, "window.rovai.request('health.check', {})", true)
-    assert(await realpath(health.database.path) === await realpath(join(dataDir, 'rovai.sqlite')),
+    const health = await evaluate(cdp, "window.loom.request('health.check', {})", true)
+    assert(await realpath(health.database.path) === await realpath(join(dataDir, 'loom.sqlite')),
       `Isolated App opened the wrong database: ${JSON.stringify(health.database.path)}`)
     await waitForExpression(cdp, `!document.querySelector('.startup-loading-canvas')`, 45_000)
     return { cdp, child }

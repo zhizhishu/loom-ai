@@ -755,7 +755,7 @@ async function verifyEntry({ nodeExecutable, entryPath, privateHome }) {
       timeoutMs: VERSION_TIMEOUT_MS
     })).stdout
   )
-  const requestId = `rovai-embedded-pi-verify-${process.pid}`
+  const requestId = `loom-embedded-pi-verify-${process.pid}`
   const rpc = await runBounded(
     nodeExecutable,
     [entryPath, '--mode', 'rpc', '--no-themes', '--approve'],

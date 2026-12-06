@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { launchAcceptanceBrowser, pause } from './lib/host-web-browser.mjs'
-const output = resolve(process.argv[2] ?? '/tmp/rovai-references-ui')
-const profile = await mkdtemp(join(tmpdir(), 'rovai-references-browser-'))
+const output = resolve(process.argv[2] ?? '/tmp/loom-references-ui')
+const profile = await mkdtemp(join(tmpdir(), 'loom-references-browser-'))
 await mkdir(output, { recursive: true })
-const browser = await launchAcceptanceBrowser({ executable: process.env.ROVAI_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+const browser = await launchAcceptanceBrowser({ executable: process.env.LOOM_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   args: ['--headless=new','--no-first-run','--disable-background-networking','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'] })
 const checks = []
 const key = async (key, code = key, modifiers = 0) => {
@@ -57,7 +57,7 @@ try {
   await wait("!!document.querySelector('#camp-message [data-composer-atom=thread_reference]')")
   check('keyboard selects a result beyond fifty by its exact ID', await browser.evaluate("document.querySelector('#camp-message [data-composer-atom=thread_reference]').dataset.referenceId") === selected)
   await pause(400)
-  const local = await browser.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('rovai.camp-composer-draft.v1:')).map(k=>localStorage.getItem(k)).join('')")
+  const local = await browser.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('loom.camp-composer-draft.v1:')).map(k=>localStorage.getItem(k)).join('')")
   check('local persistence retains the reference Atom', local.includes(selected) && local.includes('thread_reference'))
   const timeOrigin = await browser.evaluate('performance.timeOrigin')
   await browser.send('Page.reload')
@@ -115,11 +115,11 @@ try {
   await wait("document.body.textContent.includes('请补充本轮内容')")
   check('reference-only input cannot publish', await browser.evaluate("window.__references.model.sent.length===0"))
   await key('a','KeyA',4)
-  await browser.evaluate("(()=>{const data=new DataTransfer();document.querySelector('#camp-message').dispatchEvent(new ClipboardEvent('copy',{clipboardData:data,bubbles:true,cancelable:true}));window.__copied={text:data.getData('text/plain'),structured:data.getData('application/x-rovai-composer+json')}})()")
+  await browser.evaluate("(()=>{const data=new DataTransfer();document.querySelector('#camp-message').dispatchEvent(new ClipboardEvent('copy',{clipboardData:data,bubbles:true,cancelable:true}));window.__copied={text:data.getData('text/plain'),structured:data.getData('application/x-loom-composer+json')}})()")
   await wait("window.__copied?.structured")
   check('browser copy retains structured reference identity', (await browser.evaluate('window.__copied.structured')).includes(selected))
   await type('')
-  await browser.evaluate("(()=>{const data=new DataTransfer();data.setData('application/x-rovai-composer+json',window.__copied.structured);data.setData('text/plain',window.__copied.text);document.querySelector('#camp-message').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))})()")
+  await browser.evaluate("(()=>{const data=new DataTransfer();data.setData('application/x-loom-composer+json',window.__copied.structured);data.setData('text/plain',window.__copied.text);document.querySelector('#camp-message').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))})()")
   await wait("document.querySelector('#camp-message [data-composer-atom=thread_reference]')")
   check('structured paste restores the selected ID',await browser.evaluate("document.querySelector('#camp-message [data-composer-atom=thread_reference]').dataset.referenceId")===selected)
 

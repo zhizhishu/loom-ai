@@ -17,7 +17,7 @@ const source = JSON.parse(await readFile(join(qualification, 'report.json'), 'ut
 assert.ok(source.fileCards?.[0]?.fileCount === 2)
 const data = join(qualification, 'core'), skills = join(data, 'managed-skill-library')
 const env = { ...process.env, MINIMAX_DATA_DIR: join(qualification, 'native'), MAVIS_DATA_DIR: join(qualification, 'native') }
-const host = launchHost(join(packageDirectory, 'rovai-host'), [
+const host = launchHost(join(packageDirectory, 'loom-host'), [
   ...coreDataDirectoryArguments(data), '--skill-library-root', skills, '--mcp-config-path', join(data, 'mcp.json')
 ], { cwd: join(qualification, 'project'), env })
 const report = { evidenceKind: 'real-linux-chromium-production-web-native-file-evidence', status: 'running',

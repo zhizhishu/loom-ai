@@ -1,4 +1,4 @@
-// LOOM V2 — managed `rovai_share_page` share bridge contract (pure helpers + injected runtime).
+// LOOM V2 — managed `loom_share_page` share bridge contract (pure helpers + injected runtime).
 //
 // Run (Root, from loom/): node --test scripts/lib/share-tool.test.mjs
 //
@@ -12,11 +12,11 @@
 //      a per-child environment value, so concurrent calls cannot cross request ids;
 //   4  a call only plans when the live grant is bound to this Run, still grants the tool, and
 //      has not expired;
-//   5  the page bytes go into one exclusive 0600 temp file under this Run's ROVAI_RUN_TMP, named
+//   5  the page bytes go into one exclusive 0600 temp file under this Run's LOOM_RUN_TMP, named
 //      from the content digest, canonically re-checked so no symlink stands in for it, and the
 //      file is removed when the flow ends;
 //   6  the confirm dialog shows Core's composed title and message VERBATIM — the bridge refuses
-//      a request result whose message lost the `rovai-share-confirm:<requestId>` marker;
+//      a request result whose message lost the `loom-share-confirm:<requestId>` marker;
 //   7  a real `true` from the user mints through `share-page confirm`; `false`, an undefined
 //      answer (timeout) or a missing UI never mints, and the pending request is cancelled;
 //   8  managed-host registers the share tool only when the grant carries it; a workflow grant
@@ -75,7 +75,7 @@ import {
 /** A grant document in the exact Core shape (workflow set + the share tool) and a temp CLI. */
 function fixture(options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'loom-share-'))
-  const cliPath = join(root, 'rovai.exe')
+  const cliPath = join(root, 'loom.exe')
   writeFileSync(cliPath, 'fixture cli\n', 'utf8')
   const grant = {
     schema: FILE_GRANT_SCHEMA,
@@ -100,8 +100,8 @@ function fixture(options = {}) {
   }
 }
 
-const RUN_TMP = 'ROVAI_RUN_TMP'
-const CLI_ENV = 'ROVAI_AGENT_CLI'
+const RUN_TMP = 'LOOM_RUN_TMP'
+const CLI_ENV = 'LOOM_AGENT_CLI'
 
 function planRequest(current, params, overrides = {}) {
   return planSharePageInvocation({
@@ -259,7 +259,7 @@ function stageEnvelope(plan, ok, result) {
 // ---------------------------------------------------------------------------
 
 test('1 · the share tool reaches exactly three operations through fixed argv words', () => {
-  assert.equal(SHARE_PAGE_TOOL_NAME, 'rovai_share_page')
+  assert.equal(SHARE_PAGE_TOOL_NAME, 'loom_share_page')
   assert.deepEqual([...SHARE_REQUEST_ARGV], ['share-page', 'request'])
   assert.deepEqual([...SHARE_CONFIRM_ARGV], ['share-page', 'confirm'])
   assert.deepEqual([...SHARE_CANCEL_ARGV], ['share-page', 'cancel'])
@@ -384,7 +384,7 @@ test('6 · the plan is fixed words, bounded stdin and this call’s request id',
   assert.equal(stdin.expiry, '7d')
   assert.equal(stdin.htmlPath, planned.tempFile.path)
   assert.equal(stdin.byteSize, Buffer.byteLength(PAGE.html, 'utf8'))
-  assert.match(planned.plan.env['ROVAI_BUILTIN_REQUEST_ID'], /^[0-9a-f-]{36}$/u)
+  assert.match(planned.plan.env['LOOM_BUILTIN_REQUEST_ID'], /^[0-9a-f-]{36}$/u)
   for (const [overrides, code] of [
     [{ toolCallId: '' }, 'share_tool_call_id_missing'],
     [{ toolCallId: undefined }, 'share_tool_call_id_missing'],
@@ -532,22 +532,22 @@ test('10 · unreadable or unmarked request results are reported as unknown outco
 // ---------------------------------------------------------------------------
 
 test('11 · the host registers the share tool only when the grant carries it', async () => {
-  const previous = Object.fromEntries(['ROVAI_PI_HOST_BINDING_FILE', 'ROVAI_PI_FILE_GRANT_FILE', CLI_ENV]
+  const previous = Object.fromEntries(['LOOM_PI_HOST_BINDING_FILE', 'LOOM_PI_FILE_GRANT_FILE', CLI_ENV]
     .map(key => [key, process.env[key]]))
   const load = async (allowedTools) => {
     const current = fixture({ allowedTools })
     const bootstrap = 'synthetic managed extension binding'
     const bindingFile = join(current.root, 'binding.json')
     writeFileSync(bindingFile, JSON.stringify({
-      schemaVersion: 3, extensionVersion: 'rovai-pi-host-v13', hostInstanceId: 'fixture-host',
+      schemaVersion: 3, extensionVersion: 'loom-pi-host-v13', hostInstanceId: 'fixture-host',
       hostBindingGeneration: 1, agentRunId: current.grant.runId, executionEpoch: current.grant.executionEpoch,
       nativeBindingId: 'fixture-binding', nativeBindingGeneration: 1, expectedNativeSessionId: null,
       bootstrap, bootstrapPayloadDigest: createHash('sha256').update(bootstrap).digest('hex'),
     }), { mode: 0o600 })
     writeFileSync(join(current.root, 'grant.json'), JSON.stringify(current.grant))
     writeFileSync(join(current.root, WORKFLOW_CONTRACT_FILE), JSON.stringify(CORE_CONTRACT))
-    process.env.ROVAI_PI_HOST_BINDING_FILE = bindingFile
-    process.env.ROVAI_PI_FILE_GRANT_FILE = join(current.root, 'grant.json')
+    process.env.LOOM_PI_HOST_BINDING_FILE = bindingFile
+    process.env.LOOM_PI_FILE_GRANT_FILE = join(current.root, 'grant.json')
     process.env[CLI_ENV] = current.cliPath
     try {
       const registered = []
@@ -573,8 +573,8 @@ test('11 · the host registers the share tool only when the grant carries it', a
 // ---------------------------------------------------------------------------
 
 test('12 · the three invocations are managed operations, so the CLI answers with the envelope', () => {
-  // `rovai share-page request|confirm|cancel` runs the same trusted CLI as the workflow bridge: it
-  // sets ROVAI_BUILTIN_REQUEST_ID and reads {contractVersion, ok, operation, requestId, result|error}.
+  // `loom share-page request|confirm|cancel` runs the same trusted CLI as the workflow bridge: it
+  // sets LOOM_BUILTIN_REQUEST_ID and reads {contractVersion, ok, operation, requestId, result|error}.
   // The CLI prints that envelope only for operations in its managed request-id set — otherwise it
   // prints the bare business document, which this bridge must refuse as `builtin_tool.invalid_output`
   // (the L10 symptom). Pin the two sides together so the set can never silently lose an operation the
@@ -610,7 +610,7 @@ test('12 · the three invocations are managed operations, so the CLI answers wit
   // One shared decision, never a second per-bridge list inside the CLI.
   assert.match(transport, /pub fn accepts_managed_request_id\(operation: &str\) -> bool \{\s*is_managed_workflow_operation\(operation\) \|\| MANAGED_SHARE_PAGE_OPERATIONS\.contains\(&operation\)/u,
     'Core must decide the managed request-id set in one place')
-  const cli = readFileSync(new URL('../../crates/loom-core/src/bin/rovai.rs', import.meta.url), 'utf8')
+  const cli = readFileSync(new URL('../../crates/loom-core/src/bin/loom.rs', import.meta.url), 'utf8')
   assert.match(cli, /fn managed_workflow_request_id\(operation: &str, raw: Option<&str>\) -> Result<Option<String>> \{\s*if !accepts_managed_request_id\(operation\)/u,
     'the CLI must take its request identity from the shared managed request-id decision')
 })

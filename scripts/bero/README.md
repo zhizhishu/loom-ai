@@ -4,7 +4,7 @@
 
 - 进机只走 `komari-ssh`（主机别名 `bero`），按 `berobox`：自己的编译用默认 runc，不加 gVisor；不挂宿主密钥；删容器/卷/prune 先问用户。
 - 宿主目录：`/root/sandbox/projects/loom-dev/`
-  - `src/`：本仓库克隆（分支 `rovai/loom-v2-personal-20261116`），挂到容器 `/src`
+  - `src/`：本仓库克隆（分支由 `LOOM_DEV_BRANCH` 指定，默认 `main`），挂到容器 `/src`
   - `cospan/`：keli-wen/cospan `45ab14d`，只读挂到 `/opt/cospan`
   - `cache/`：cargo registry/git、`target`（容器 `/cache/target`）、pnpm，全持久化，只做增量编译
   - `bundles/`：从用户电脑传来的 git bundle（未推送提交）
@@ -19,8 +19,8 @@
 ## 常用命令（在 bero 宿主上，经 komari-ssh 执行）
 
 ```bash
-docker exec loom-dev bash -lc 'cd /src && cargo check -p rovai-core -j 4'
-docker exec loom-dev bash -lc 'cd /src && cargo test -p rovai-core --lib -j 4 <filter>'
+docker exec loom-dev bash -lc 'cd /src && cargo check -p loom-core -j 4'
+docker exec loom-dev bash -lc 'cd /src && cargo test -p loom-core --lib -j 4 <filter>'
 docker exec loom-dev bash -lc 'cd /src && node --test scripts/<x>.test.mjs'
 ```
 

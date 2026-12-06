@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { launchAcceptanceBrowser,pause } from './lib/host-web-browser.mjs'
-const dir=resolve(process.argv[2] ?? '/tmp/rovai-references-ui')
-const profile=await mkdtemp(join(tmpdir(),'rovai-reference-design-check-'))
-const b=await launchAcceptanceBrowser({executable:process.env.ROVAI_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',args:['--headless=new','--no-first-run','--disable-background-networking','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank']})
+const dir=resolve(process.argv[2] ?? '/tmp/loom-references-ui')
+const profile=await mkdtemp(join(tmpdir(),'loom-reference-design-check-'))
+const b=await launchAcceptanceBrowser({executable:process.env.LOOM_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',args:['--headless=new','--no-first-run','--disable-background-networking','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank']})
 const report={scope:'Production Renderer, isolated fixture data and browser profile. No Core, Runtime, OS clipboard, or physical-device validation.',checks:[],metrics:[],errors:[]}
 const check=(name,value)=>{assert.ok(value,name);report.checks.push(name)}
 const key=async(name,code,modifiers=0)=>{for(const type of ['keyDown','keyUp'])await b.send('Input.dispatchKeyEvent',{type,key:name,code:name,windowsVirtualKeyCode:code,modifiers});await pause(80)}
@@ -159,13 +159,13 @@ try {
   check('Skills retains Tab selection',true)
  await go()
  const projected=await b.evaluate(`(()=>{const root=document.querySelector('.ref-message-link').closest('[data-message-quote-body]');const m=window.__references.model.get().snapshot.messages.find(m=>m.id===root.dataset.messageQuoteBody);return window.__referenceChecks.projectQuoteBody(root,m.body).text})()`)
- check('quote projection includes full title without hidden URI',projected.includes('关于整个项目运行恢复')&&!projected.includes('rovai://')&&!projected.includes('…'))
+ check('quote projection includes full title without hidden URI',projected.includes('关于整个项目运行恢复')&&!projected.includes('loom://')&&!projected.includes('…'))
  const selection=await b.evaluate(`(()=>{const label=document.querySelector('.ref-message-link .reference-token-label');const root=label.closest('[data-message-quote-body]');const range=document.createRange();range.setStart(label.firstChild,2);range.setEnd(label.firstChild,8);const s=getSelection();s.removeAllRanges();s.addRange(range);const result=window.__referenceChecks.readMessageQuoteSelection(s,root.dataset.quoteOwner,id=>window.__references.model.get().snapshot.messages.find(m=>m.id===id));return{expected:label.textContent.slice(2,8),actual:result?.selection.text,body:result?.selection.bodyAtSelection}})()`)
- check('partial quote stays partial while original body is retained',selection.actual===selection.expected&&selection.body.includes('rovai://thread/'))
- await b.evaluate("getSelection().removeAllRanges();window.rovai={clipboard:{write:async data=>{window.__copied=data.text}}}")
+ check('partial quote stays partial while original body is retained',selection.actual===selection.expected&&selection.body.includes('loom://thread/'))
+ await b.evaluate("getSelection().removeAllRanges();window.loom={clipboard:{write:async data=>{window.__copied=data.text}}}")
  await b.click("document.querySelector('.ref-message-link').closest('.message-surface').querySelector('.message-copy-button')")
  await b.wait("typeof window.__copied==='string'")
- check('whole-message copy preserves full titles and both URI kinds',await b.evaluate("window.__copied.includes(window.__referenceLayout.titles.thread)&&window.__copied.includes(window.__referenceLayout.titles.mission)&&window.__copied.includes('rovai://thread/')&&window.__copied.includes('rovai://mission/')&&!window.__copied.includes('…')"))
+ check('whole-message copy preserves full titles and both URI kinds',await b.evaluate("window.__copied.includes(window.__referenceLayout.titles.thread)&&window.__copied.includes(window.__referenceLayout.titles.mission)&&window.__copied.includes('loom://thread/')&&window.__copied.includes('loom://mission/')&&!window.__copied.includes('…')"))
  await b.click("document.querySelector('#camp-message').closest('form').querySelector('.composer-primary-action.is-send')")
  await b.wait("window.__references.model.sent.length===1")
  check('send keeps full references in the submitted document and history',await b.evaluate(`(() => {

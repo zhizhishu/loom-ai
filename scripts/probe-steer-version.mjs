@@ -11,22 +11,22 @@ import { startQualificationCore, processTable, descendantsOf } from './lib/quali
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
 
 const [root, executable, adapter, nativeExecutable, mode = 'positive'] = process.argv.slice(2)
-const caseFilter = process.env.ROVAI_STEER_PROBE_FILTER ?? ''
+const caseFilter = process.env.LOOM_STEER_PROBE_FILTER ?? ''
 assert.ok([root, executable, nativeExecutable].every(isAbsolute))
 assert.ok(['positive', 'receipts', 'boundaries', 'preflight', 'ineligible'].includes(mode))
 const specs = {
-  'codex-cli': ['ROVAI_CODEX_BIN', 'CODEX_HOME', '.codex', ['auth.json', 'config.toml']],
-  pi: ['ROVAI_PI_BIN', 'PI_CODING_AGENT_DIR', '.pi/agent', ['auth.json', 'models.json', 'models-store.json', 'settings.json']],
-  'qwen-code': ['ROVAI_QWEN_BIN', 'QWEN_HOME', '.qwen', ['settings.json', 'oauth_creds.json', 'installation_id']],
-  'grok-build': ['ROVAI_GROK_BIN', 'GROK_HOME', '.grok', ['config.toml', 'managed_config.toml', 'requirements.toml', '.env', 'agent_id']],
-  'kiro-cli': ['ROVAI_KIRO_BIN', 'KIRO_HOME', '.kiro', ['settings', 'agents']],
-  'claude-code-cli': ['ROVAI_CLAUDE_CODE_BIN', 'CLAUDE_CONFIG_DIR', '.claude', ['settings.json', 'settings.local.json', 'config.json', '.credentials.json']],
-  'codebuddy-cli': ['ROVAI_CODEBUDDY_BIN', 'CODEBUDDY_CONFIG_DIR', '.codebuddy', ['settings.json', 'user-state.json']],
-  'trae-cn-cli': ['ROVAI_TRAE_CN_BIN', 'TRAE_HOME', '.trae', ['traecli.toml', 'cli/auth.json']],
-  'zcode-app': ['ROVAI_ZCODE_BIN', 'ZCODE_DATA_BASE_DIR', '', ['.zcode/v2/provider_config.json']],
+  'codex-cli': ['LOOM_CODEX_BIN', 'CODEX_HOME', '.codex', ['auth.json', 'config.toml']],
+  pi: ['LOOM_PI_BIN', 'PI_CODING_AGENT_DIR', '.pi/agent', ['auth.json', 'models.json', 'models-store.json', 'settings.json']],
+  'qwen-code': ['LOOM_QWEN_BIN', 'QWEN_HOME', '.qwen', ['settings.json', 'oauth_creds.json', 'installation_id']],
+  'grok-build': ['LOOM_GROK_BIN', 'GROK_HOME', '.grok', ['config.toml', 'managed_config.toml', 'requirements.toml', '.env', 'agent_id']],
+  'kiro-cli': ['LOOM_KIRO_BIN', 'KIRO_HOME', '.kiro', ['settings', 'agents']],
+  'claude-code-cli': ['LOOM_CLAUDE_CODE_BIN', 'CLAUDE_CONFIG_DIR', '.claude', ['settings.json', 'settings.local.json', 'config.json', '.credentials.json']],
+  'codebuddy-cli': ['LOOM_CODEBUDDY_BIN', 'CODEBUDDY_CONFIG_DIR', '.codebuddy', ['settings.json', 'user-state.json']],
+  'trae-cn-cli': ['LOOM_TRAE_CN_BIN', 'TRAE_HOME', '.trae', ['traecli.toml', 'cli/auth.json']],
+  'zcode-app': ['LOOM_ZCODE_BIN', 'ZCODE_DATA_BASE_DIR', '', ['.zcode/v2/provider_config.json']],
 }
 assert.ok(specs[adapter], `unsupported Adapter ${adapter}`)
-await access(join(dirname(executable), 'rovai'))
+await access(join(dirname(executable), 'loom'))
 await mkdir(root, { mode: 0o700 })
 const data = join(root, 'core'), project = join(root, 'project'), native = join(root, 'native')
 for (const path of [data, project, native]) await mkdir(path, { mode: 0o700 })
@@ -158,7 +158,7 @@ try {
     const current = await core.request('members.get', { agentId: 'agent_1' })
     const configured = await core.request('members.runtime.set', { commandId: randomUUID(), command: { agentId: 'agent_1', expectedVersion: current.version, adapterKind: adapter, ...installation.memberRuntimeDefaults } })
     assert.equal(configured.status, 'applied', JSON.stringify(configured))
-    db = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
+    db = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
     if (mode === 'ineligible') {
       await runCase('incompatible Steer version still runs ordinary work', async result => {
         await newThread(`Steer gate ${adapter}`)

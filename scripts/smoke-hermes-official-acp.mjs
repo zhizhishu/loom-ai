@@ -1,7 +1,7 @@
 // Opt-in acceptance of unmodified `hermes acp` + a private official Gateway.
 // Uses a controlled loopback model, real native tools, and dummy environment
 // markers. No Core, daily Home, real credential or managed host.py is used.
-// ROVAI_HERMES_BIN=/absolute/path/to/hermes node scripts/smoke-hermes-official-acp.mjs
+// LOOM_HERMES_BIN=/absolute/path/to/hermes node scripts/smoke-hermes-official-acp.mjs
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { spawn, execFileSync } from 'node:child_process'
@@ -12,12 +12,12 @@ import { tmpdir } from 'node:os'
 import { processTable, descendantsOf, waitForProcessesToExit } from './lib/qualification-core.mjs'
 
 assert(process.platform !== 'win32', 'This process-group probe currently qualifies POSIX only')
-const root = await realpath(await mkdtemp(join(tmpdir(), 'rovai-hermes-official-'))), home = join(root, 'home'), project = join(root, 'project')
+const root = await realpath(await mkdtemp(join(tmpdir(), 'loom-hermes-official-'))), home = join(root, 'home'), project = join(root, 'project')
 await mkdir(home, { mode: 0o700 }); await mkdir(project, { mode: 0o700 })
-const hermes = process.env.ROVAI_HERMES_BIN
-assert(hermes, 'Set ROVAI_HERMES_BIN to the official Hermes executable')
+const hermes = process.env.LOOM_HERMES_BIN
+assert(hermes, 'Set LOOM_HERMES_BIN to the official Hermes executable')
 const env = Object.fromEntries(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR'].filter(k => process.env[k]).map(k => [k, process.env[k]]))
-Object.assign(env, { HERMES_HOME: home, ROVAI_HERMES_FIXTURE_KEY: 'controlled-fixture' })
+Object.assign(env, { HERMES_HOME: home, LOOM_HERMES_FIXTURE_KEY: 'controlled-fixture' })
 const pause = ms => new Promise(done => setTimeout(done, ms))
 async function until(fn, label, timeout = 45000) {
   const deadline = Date.now() + timeout
@@ -58,10 +58,10 @@ const server = createServer(async (request, response) => {
 })
 await new Promise(done => server.listen(0, '127.0.0.1', done))
 const config = { model: { provider: 'fixture', default: 'fixture-model' },
-  providers: { fixture: { base_url: `http://127.0.0.1:${server.address().port}/v1`, api_key_env: 'ROVAI_HERMES_FIXTURE_KEY', transport: 'codex_responses', models: ['fixture-model'] } },
+  providers: { fixture: { base_url: `http://127.0.0.1:${server.address().port}/v1`, api_key_env: 'LOOM_HERMES_FIXTURE_KEY', transport: 'codex_responses', models: ['fixture-model'] } },
   platform_toolsets: { acp: ['terminal', 'file', 'no_mcp'] },
   agent: { max_turns: 12, disabled_toolsets: ['clarify'], reasoning_effort: 'low' },
-  terminal: { backend: 'local', env_passthrough: ['ROVAI_CONTEXT'], client_env_passthrough: ['ROVAI_CONTEXT'] },
+  terminal: { backend: 'local', env_passthrough: ['LOOM_CONTEXT'], client_env_passthrough: ['LOOM_CONTEXT'] },
   session_title: { enabled: false }, compression: { enabled: false } }
 await writeFile(join(home, 'config.yaml'), JSON.stringify(config), { mode: 0o600 })
 
@@ -83,7 +83,7 @@ async function stop(entry) {
   return await entry.done
 }
 async function acp(name, marker) {
-  const entry = start(['acp'], name, { HERMES_EPHEMERAL_SYSTEM_PROMPT: `VIEWER-BOOT-${marker}`, ROVAI_CONTEXT: `VIEWER-CONTEXT-${marker}` })
+  const entry = start(['acp'], name, { HERMES_EPHEMERAL_SYSTEM_PROMPT: `VIEWER-BOOT-${marker}`, LOOM_CONTEXT: `VIEWER-CONTEXT-${marker}` })
   let sequence = 0
   const pending = new Map()
   createInterface({ input: entry.child.stdout }).on('line', line => {
@@ -107,7 +107,7 @@ async function acp(name, marker) {
     entry.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
   })
   entry.notify = (method, params) => entry.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n')
-  entry.initialize = await entry.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'rovai-official-entry-probe', version: '1' } })
+  entry.initialize = await entry.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'loom-official-entry-probe', version: '1' } })
   return entry
 }
 function capture(error) { return error.rpcError ?? { message: error.message } }
@@ -150,7 +150,7 @@ try {
   assert.equal((await prepare.done).code, 0, 'Official dependency preparation failed; see prepare.log')
   for (const file of ['cancel.pid', 'detached.pid']) await unlink(join(project, file)).catch(e => { if (e.code !== 'ENOENT') throw e })
   console.log('Official-entry automatic acceptance:', root)
-  gateway = start(['gateway', 'run', '--force', '--no-supervise', '--external-supervisor'], 'gateway', { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'GATEWAY-BOOT-A', ROVAI_CONTEXT: 'GATEWAY-CONTEXT-A' })
+  gateway = start(['gateway', 'run', '--force', '--no-supervise', '--external-supervisor'], 'gateway', { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'GATEWAY-BOOT-A', LOOM_CONTEXT: 'GATEWAY-CONTEXT-A' })
   const lock = await until(async () => {
     if (gateway.closed) throw new Error(`Gateway exited: ${gateway.stderr.slice(-4000)} ${gateway.stdout.slice(-4000)}`)
     try { const record = JSON.parse(await readFile(join(home, 'gateway.lock'), 'utf8')); return record.pid === gateway.child.pid ? record : null } catch { return null }
@@ -163,7 +163,7 @@ try {
   const session = await client.request('session/new', { cwd: project, mcpServers: [] }), sessionId = session.sessionId
   results.sessionId = sessionId
   await client.request('session/set_mode', { sessionId, modeId: 'dont_ask' })
-  queue.push([{ name: 'terminal', args: { command: 'printf "%s" "$ROVAI_CONTEXT" > context-a.txt', timeout: 10 } }])
+  queue.push([{ name: 'terminal', args: { command: 'printf "%s" "$LOOM_CONTEXT" > context-a.txt', timeout: 10 } }])
   results.firstPrompt = await prompt(client, sessionId, 'Execute this controlled native fixture.')
   results.firstBinding = { gatewaySystem: systemText(wire[0]).includes('GATEWAY-BOOT-A'), viewerSystem: systemText(wire[0]).includes('VIEWER-BOOT-A'), terminalContext: await readFile(join(project, 'context-a.txt'), 'utf8'), reasoningEffort: wire[0].reasoning?.effort }
   console.log('First official turn:', JSON.stringify(results.firstBinding))
@@ -171,7 +171,7 @@ try {
   client = await acp('viewer-B', 'B')
   results.resume = await client.request('session/load', { sessionId, cwd: project, mcpServers: [] })
   const warmStart = wire.length
-  queue.push([{ name: 'terminal', args: { command: 'printf "%s" "$ROVAI_CONTEXT" > context-b.txt', timeout: 10 } }])
+  queue.push([{ name: 'terminal', args: { command: 'printf "%s" "$LOOM_CONTEXT" > context-b.txt', timeout: 10 } }])
   results.warmPrompt = await prompt(client, sessionId, 'Execute the second controlled native fixture.')
   results.warmBinding = { gatewaySystem: systemText(wire[warmStart]).includes('GATEWAY-BOOT-A'), viewerBSystem: systemText(wire[warmStart]).includes('VIEWER-BOOT-B'), terminalContext: await readFile(join(project, 'context-b.txt'), 'utf8') }
   console.log('Reattached official turn:', JSON.stringify(results.warmBinding))
@@ -182,7 +182,7 @@ try {
   await prompt(client, sessionId, 'Report after the native reasoning command.')
   results.slashEffortOnWire = wire.filter(body => (body.tools ?? []).length).at(-1)?.reasoning?.effort
   results.questionnaireAdvertised = wire.some(body => (body.tools ?? []).some(tool => /ask_user|clarify/.test(tool.name ?? '')))
-  const missing = await client.request('session/load', { sessionId: 'rovai-does-not-exist-971e', cwd: project, mcpServers: [] }).catch(capture)
+  const missing = await client.request('session/load', { sessionId: 'loom-does-not-exist-971e', cwd: project, mcpServers: [] }).catch(capture)
   results.missingResume = missing
   console.log('Config and exact resume:', JSON.stringify({ effort: results.effortOnWire, missingResume: missing, questionnaire: results.questionnaireAdvertised }))
   holdNext = true
@@ -228,18 +228,18 @@ try {
   await pause(500)
   try { process.kill(detachedPid, 0); results.rpcCancelTerminalStillAlive = true } catch { results.rpcCancelTerminalStillAlive = false }
   console.log('Gateway RPC cancellation:', JSON.stringify({ response: results.rpcReconnectCancel, terminalStillAlive: results.rpcCancelTerminalStillAlive }))
-  const createId = `rovai-rpc-${Date.now()}`
-  const create = { request_id: createId, source: 'acp', cwd: project, editor: { mcp_servers: [], edit_approval_policy: 'ask' }, client_env: { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'RPC-BOOT-A', ROVAI_CONTEXT: 'RPC-CONTEXT-A' } }
+  const createId = `loom-rpc-${Date.now()}`
+  const create = { request_id: createId, source: 'acp', cwd: project, editor: { mcp_servers: [], edit_approval_policy: 'ask' }, client_env: { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'RPC-BOOT-A', LOOM_CONTEXT: 'RPC-CONTEXT-A' } }
   const rpcSession = await rpc.request('session.create', create), rpcSessionId = rpcSession.session_id
   const rpcWireStart = wire.length
-  queue.push([{ name: 'terminal', args: { command: 'printf "%s" "$ROVAI_CONTEXT" > rpc-context.txt', timeout: 10 } }])
+  queue.push([{ name: 'terminal', args: { command: 'printf "%s" "$LOOM_CONTEXT" > rpc-context.txt', timeout: 10 } }])
   const admission = await rpc.request('prompt.submit', { session_id: rpcSessionId, submission_id: createId + '-prompt', text: 'Run the RPC environment fixture.' })
   results.rpcAdmission = admission
   results.rpcReceipt = await settled(rpc, rpcSessionId, admission.admission_id)
   results.rpcBinding = { rpcSystem: wire.slice(rpcWireStart).some(body => systemText(body).includes('RPC-BOOT-A')), terminalContext: await readFile(join(project, 'rpc-context.txt'), 'utf8') }
-  results.rpcChangedCreate = await rpc.request('session.create', { ...create, client_env: { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'RPC-BOOT-B', ROVAI_CONTEXT: 'RPC-CONTEXT-B' } }).catch(capture)
+  results.rpcChangedCreate = await rpc.request('session.create', { ...create, client_env: { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'RPC-BOOT-B', LOOM_CONTEXT: 'RPC-CONTEXT-B' } }).catch(capture)
   const snapshot = await rpc.request('session.resume', { session_id: rpcSessionId })
-  results.rpcEnvMutation = await rpc.request('session.mutate', { session_id: rpcSessionId, request_id: createId + '-env', expected_revision: snapshot.revision, expected_generation: snapshot.execution_generation, operation: 'client_env', payload: { client_env: { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'RPC-BOOT-B', ROVAI_CONTEXT: 'RPC-CONTEXT-B' } } }).catch(capture)
+  results.rpcEnvMutation = await rpc.request('session.mutate', { session_id: rpcSessionId, request_id: createId + '-env', expected_revision: snapshot.revision, expected_generation: snapshot.execution_generation, operation: 'client_env', payload: { client_env: { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'RPC-BOOT-B', LOOM_CONTEXT: 'RPC-CONTEXT-B' } } }).catch(capture)
   results.rpcReasoningMutation = await rpc.request('session.mutate', { session_id: rpcSessionId, request_id: createId + '-effort', expected_revision: snapshot.revision, expected_generation: snapshot.execution_generation, operation: 'reasoning', payload: { effort: 'high' } }).catch(capture)
   const effortAdmission = await rpc.request('prompt.submit', { session_id: rpcSessionId, submission_id: createId + '-effort-prompt', text: 'Report readiness.' })
   await settled(rpc, rpcSessionId, effortAdmission.admission_id)
@@ -258,7 +258,7 @@ try {
   modelError = false
   await stop(rpc); await stop(client); await stop(gateway)
   const restartAt = Date.now()
-  gateway = start(['gateway', 'run', '--force', '--no-supervise', '--external-supervisor'], 'gateway-restarted', { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'GATEWAY-BOOT-B', ROVAI_CONTEXT: 'GATEWAY-CONTEXT-B' })
+  gateway = start(['gateway', 'run', '--force', '--no-supervise', '--external-supervisor'], 'gateway-restarted', { HERMES_EPHEMERAL_SYSTEM_PROMPT: 'GATEWAY-BOOT-B', LOOM_CONTEXT: 'GATEWAY-CONTEXT-B' })
   await until(async () => {
     if (gateway.closed) throw new Error('Restarted owner exited')
     try { const lock = JSON.parse(await readFile(join(home, 'gateway.lock'), 'utf8')); return lock.pid === gateway.child.pid && await realpath(lock.hermes_home) === home } catch { return false }
@@ -267,7 +267,7 @@ try {
   results.coldResume = await client.request('session/load', { sessionId, cwd: project, mcpServers: [] })
   results.coldReadyMs = Date.now() - restartAt
   const coldWireStart = wire.length
-  queue.push([{ name: 'terminal', args: { command: 'printf "%s" "$ROVAI_CONTEXT" > context-cold.txt', timeout: 10 } }])
+  queue.push([{ name: 'terminal', args: { command: 'printf "%s" "$LOOM_CONTEXT" > context-cold.txt', timeout: 10 } }])
   await prompt(client, sessionId, 'Verify cold resumed native session identity and current environment.')
   results.coldBinding = { newGatewaySystem: wire.slice(coldWireStart).some(body => systemText(body).includes('GATEWAY-BOOT-B')), oldGatewaySystem: wire.slice(coldWireStart).some(body => systemText(body).includes('GATEWAY-BOOT-A')), terminalContext: await readFile(join(project, 'context-cold.txt'), 'utf8'), sameSession: results.coldResume._meta?.hermes?.sessionProvenance?.acpSessionId === sessionId }
   console.log('Official Gateway restart workaround:', JSON.stringify({ ...results.coldBinding, readyMs: results.coldReadyMs }))

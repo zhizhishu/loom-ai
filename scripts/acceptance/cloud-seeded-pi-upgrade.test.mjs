@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Isolated acceptance for the managed Pi upgrade path: copy a stopped old cloud
-// data root, start exactly the candidate Server against that copy, then prove the
-// seeded Pi 主助手 answers one real Web/API message without any manual chmod,
-// runtime rescan, or model/provider edit. The input data is never mutated.
+// Isolated acceptance for the managed Pi upgrade path of a previous LOOM cloud
+// data root: copy a stopped LOOM data root, start exactly the candidate Server
+// against that copy, then prove the seeded Pi 主助手 answers one real Web/API
+// message without any manual chmod, runtime rescan, or model/provider edit. The
+// input data is never mutated. A pre-rename data root is refused by the missing
+// `loom.sqlite` marker; nothing is migrated or renamed into place.
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -30,8 +32,8 @@ const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-seeded-pi-upgr
 const extracted = join(fixture, 'old-data')
 await mkdir(extracted, { mode: 0o700 })
 execFileSync('tar', ['-xzf', options['--old-data-tar'], '-C', extracted], { stdio: ['ignore', 'pipe', 'pipe'] })
-const dataDir = existsSync(join(extracted, 'rovai.sqlite')) ? extracted : join(extracted, 'data')
-assert.ok(existsSync(join(dataDir, 'rovai.sqlite')), `extracted old data has no rovai.sqlite at ${dataDir}`)
+const dataDir = existsSync(join(extracted, 'loom.sqlite')) ? extracted : join(extracted, 'data')
+assert.ok(existsSync(join(dataDir, 'loom.sqlite')), `extracted old data has no loom.sqlite at ${dataDir}`)
 assert.ok(existsSync(join(dataDir, 'web-auth.json')), 'extracted old data has no web-auth.json; refusing to invent or print credentials')
 const auth = JSON.parse(await readFile(join(dataDir, 'web-auth.json'), 'utf8'))
 const administratorToken = String(auth.administratorToken ?? auth.administrator_token ?? '')
@@ -68,7 +70,7 @@ async function stopServer() {
 function startServer() {
   const env = {
     ...process.env,
-    ROVAI_EMBEDDED_PI_ROOT: options['--embedded-pi-root'],
+    LOOM_EMBEDDED_PI_ROOT: options['--embedded-pi-root'],
     PI_CODING_AGENT_DIR: join(dataDir, 'runtime-home', 'pi')
   }
   server = spawn(options['--server'], ['--data-dir', dataDir, '--listen', `127.0.0.1:${port}`, '--public-origin', origin], {
@@ -111,7 +113,7 @@ try {
   startServer()
   await waitReady()
   stage('server-ready', { origin })
-  const login = await http('/api/v1/login', { protocolVersion: 5, administratorToken })
+  const login = await http('/api/v1/login', { protocolVersion: 6, administratorToken })
   bearer = String(login?.token ?? '')
   assert.match(bearer, /^[0-9a-f]{64}$/i, 'login returned no bearer token')
   stage('login', { protocolVersion: login.protocolVersion ?? null })

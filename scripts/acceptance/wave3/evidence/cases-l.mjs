@@ -360,7 +360,7 @@ async function loginMember(c, accountName, password, tag) {
   c.identity = tag
 }
 async function browserSession(browser) {
-  return browser.evaluate(`new Promise((resolve,reject)=>{const r=indexedDB.open('rovai-web-auth-v1',1);r.onerror=()=>reject(Error('Session storage unavailable'));r.onsuccess=()=>{const db=r.result;const q=db.transaction('sessions').objectStore('sessions').get(location.origin);q.onsuccess=()=>{db.close();resolve(q.result?.token ?? null)};q.onerror=()=>{db.close();reject(Error('Session read failed'))}}})`)
+  return browser.evaluate(`new Promise((resolve,reject)=>{const r=indexedDB.open('loom-web-auth-v1',1);r.onerror=()=>reject(Error('Session storage unavailable'));r.onsuccess=()=>{const db=r.result;const q=db.transaction('sessions').objectStore('sessions').get(location.origin);q.onsuccess=()=>{db.close();resolve(q.result?.token ?? null)};q.onerror=()=>{db.close();reject(Error('Session read failed'))}}})`)
 }
 async function currentToken(c) {
   const token = await browserSession(c.browser)
@@ -561,8 +561,8 @@ async function guestIsolation(c, guest, { origin, path, title, forbidden = [] })
     await guest.wait('(document.querySelector("[data-testid=public-share]")?.innerText || "").includes("只读页面") || !!document.querySelector("[data-testid=public-share-unavailable]")', 25000)
     const snapshot = await guest.evaluate(`(async () => {
       const databases = (await indexedDB.databases()).map(database => database.name)
-      const sessionRecord = databases.includes('rovai-web-auth-v1') ? await new Promise((resolve, reject) => {
-        const open = indexedDB.open('rovai-web-auth-v1', 1)
+      const sessionRecord = databases.includes('loom-web-auth-v1') ? await new Promise((resolve, reject) => {
+        const open = indexedDB.open('loom-web-auth-v1', 1)
         open.onerror = () => reject(Error('session read failed'))
         open.onsuccess = () => { const db = open.result; const request = db.transaction('sessions').objectStore('sessions').get(location.origin); request.onsuccess = () => { db.close(); resolve(request.result?.token ?? null) }; request.onerror = () => { db.close(); reject(Error('session read failed')) } }
       }) : null
@@ -1109,9 +1109,11 @@ export async function L08(c) {
   const version = await c.exec('sqlite3', ['-version'])
   if (version.code !== 0) blocked('sqlite3 is required for the approved L08 expiry SQL')
   const dataRoot = c.fixture.data
-  const candidates = [join(dataRoot, 'rovai.sqlite')]
+  // Only a previous LOOM data root is inspected; a pre-rename root has no
+  // loom.sqlite and is refused instead of being renamed or migrated.
+  const candidates = [join(dataRoot, 'loom.sqlite')]
   for (const user of await readdir(join(dataRoot, 'users'), { withFileTypes: true }).catch(() => [])) {
-    if (user.isDirectory()) candidates.push(join(dataRoot, 'users', user.name, 'core', 'rovai.sqlite'))
+    if (user.isDirectory()) candidates.push(join(dataRoot, 'users', user.name, 'core', 'loom.sqlite'))
   }
   let database = null
   for (const candidate of candidates) {
@@ -1188,7 +1190,7 @@ export function l10SharePrompt(marker) {
     '3. 验收产物：截图、回执和公开页帧文件按用例编号归档，失败项保持未通过。',
     '素材已经够用，请直接使用上面三条内容，不要再向我索取源材料或先反问。',
     `页面必须是一个完整的 .html 文件，写到本次运行允许的当前运行临时目录里；页面里必须原样出现这个标记：${marker}（逐字照抄，不要改写、加空格或转义）。`,
-    '然后调用真实的 share-page 工具（rovai_share_page）提交这个页面，标题用「这周的总结」，有效期选 7 天（7d）。',
+    '然后调用真实的 share-page 工具（loom_share_page）提交这个页面，标题用「这周的总结」，有效期选 7 天（7d）。',
     '发布前必须先弹出真实的人工工具确认对话框并等我确认（在聊天里问我文字不算）；确认后把工具返回的真实分享链接原样回复给我，只回复链接，不要编造或改写链接。',
     '再次说明：上面是测试提供的示例素材，不是真实项目验收已完成的事实。'
   ].join('\n')
@@ -1212,7 +1214,7 @@ export async function L10(c) {
     await maskShareLinks(browser)
     await browser.navigate(endpoint + '/')
     await browser.evaluate(`(session => new Promise((resolve, reject) => {
-      const request = indexedDB.open('rovai-web-auth-v1', 1)
+      const request = indexedDB.open('loom-web-auth-v1', 1)
       request.onupgradeneeded = () => request.result.createObjectStore('sessions')
       request.onerror = () => reject(Error('session storage unavailable'))
       request.onsuccess = () => { const db = request.result
@@ -1232,10 +1234,10 @@ export async function L10(c) {
     const prompt = l10SharePrompt(marker)
     await fill(c, '.ln-composer textarea', prompt)
     await click(c, '发送消息')
-    const question = `[...document.querySelectorAll('section.ln-question-request')].find(e => (e.textContent || '').includes('rovai-share-confirm:'))`
+    const question = `[...document.querySelectorAll('section.ln-question-request')].find(e => (e.textContent || '').includes('loom-share-confirm:'))`
     await browser.wait(`!!(${question})`, (pi.confirmTimeoutSeconds ?? 300) * 1000)
     const questionText = await browser.evaluate(`(${question})?.innerText ?? ''`)
-    assert.ok(questionText.includes('rovai-share-confirm:'), 'the human confirmation dialog must carry the share marker')
+    assert.ok(questionText.includes('loom-share-confirm:'), 'the human confirmation dialog must carry the share marker')
     const transcriptBefore = await browser.evaluate('document.querySelector(".ln-transcript")?.innerText ?? ""')
     assert.ok(!SHARE_LINK_TEXT_PATTERN.test(transcriptBefore), 'no public link may exist before human confirmation')
     await maskShareLinks(browser)
@@ -1410,12 +1412,12 @@ export async function L13(c) {
   if (!(await stat(uiDirectory).catch(() => null))?.isDirectory()) blocked('L13 UI directory is unavailable')
   if (!(await stat(attachment).catch(() => null))?.isFile()) blocked('L13 --pdf attachment is unavailable')
   if (!(await stat(wave2DataDir).catch(() => null))?.isDirectory()) blocked('L13 wave2DataDir is unavailable')
-  if (!(await stat(join(wave2DataDir, 'rovai.sqlite')).catch(() => null))?.isFile()) blocked('L13 wave2DataDir must contain rovai.sqlite')
+  if (!(await stat(join(wave2DataDir, 'loom.sqlite')).catch(() => null))?.isFile()) blocked('L13 wave2DataDir must contain loom.sqlite')
   if (resolve(wave2DataDir) === resolve(c.out) || insidePath(wave2DataDir, c.out)) blocked('L13 wave2DataDir must not contain the evidence output')
   const root = inside(c.out, join(c.out, 'repo-l13'))
   if ((await readdir(root).catch(() => null))?.length) blocked('L13 repo-l13 must be fresh; use a fresh evidence output')
   const home = join(root, 'home'), oldData = join(root, 'old-core'), freshData = join(root, 'fresh-core')
-  const oldDatabase = join(oldData, 'rovai.sqlite'), freshDatabase = join(freshData, 'rovai.sqlite')
+  const oldDatabase = join(oldData, 'loom.sqlite'), freshDatabase = join(freshData, 'loom.sqlite')
   const attachmentName = basename(attachment)
   const roomTitle = 'L13 验收房间'
   let provider = null, host = null, browser = null
@@ -1427,9 +1429,9 @@ export async function L13(c) {
     await assertCleanTree(wave2DataDir)
     // The authorized fixture is only ever read: the Host sees a copy, never the original.
     await copyTree(wave2DataDir, oldData)
-    const oldest = await sqliteValue(c, oldDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1')
+    const oldest = await sqliteValue(c, oldDatabase, 'SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1')
     assert.ok(L13_OLD_SCHEMAS.includes(oldest), `L13 wave2DataDir must be an old 187/188 database, got ${oldest || 'nothing'}`)
-    const originalBefore = await hashOf(c, join(wave2DataDir, 'rovai.sqlite'), 'L13-ORIGINAL-SHA-BEFORE')
+    const originalBefore = await hashOf(c, join(wave2DataDir, 'loom.sqlite'), 'L13-ORIGINAL-SHA-BEFORE')
     const databaseHashBefore = await hashOf(c, oldDatabase, 'L13-OLD-SHA-BEFORE')
     const markerBefore = oldest
     const shareTableBefore = await sqliteValue(c, oldDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'")
@@ -1453,9 +1455,9 @@ export async function L13(c) {
     //    refusal is probed through the non-desktop lifecycle: `run` waits for Core
     //    readiness and bails non-zero with the structured block on stderr.
     const refused = await refuseHost(hostBinary, ['run', ...coreArguments(oldData)], launchOptions())
-    const markerAfter = await sqliteValue(c, oldDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1')
+    const markerAfter = await sqliteValue(c, oldDatabase, 'SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1')
     const databaseHashAfter = await hashOf(c, oldDatabase, 'L13-OLD-SHA-AFTER')
-    const originalAfter = await hashOf(c, join(wave2DataDir, 'rovai.sqlite'), 'L13-ORIGINAL-SHA-AFTER')
+    const originalAfter = await hashOf(c, join(wave2DataDir, 'loom.sqlite'), 'L13-ORIGINAL-SHA-AFTER')
     assert.equal(originalAfter, originalBefore, 'the authorized Wave 2 fixture itself must stay untouched')
     const backupDirectories = (await readdir(oldData, { withFileTypes: true })).filter(entry => entry.isDirectory() && /backup|migration/i.test(entry.name)).length
     const shareTableAfter = await sqliteValue(c, oldDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'")
@@ -1490,7 +1492,7 @@ export async function L13(c) {
     // authority is absent unless --require-existing-authority is passed; the next
     // assertions prove the initialization landed on the 189/245 baseline.
     const freshBaseline = {
-      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1'),
+      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1'),
       receipts: await sqliteColumn(c, freshDatabase, 'SELECT version FROM schema_migration ORDER BY version'),
       shareTable: await sqliteValue(c, freshDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'"),
       shareRows: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM share')
@@ -1561,7 +1563,7 @@ export async function L13(c) {
       await c.shots('fresh-share', true)
     })
     const beforeRestart = {
-      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1'),
+      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1'),
       receipts: await sqliteColumn(c, freshDatabase, 'SELECT version FROM schema_migration ORDER BY version'),
       shareTable: await sqliteValue(c, freshDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'"),
       shareRows: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM share'),
@@ -1595,7 +1597,7 @@ export async function L13(c) {
     const metadataAfter = await apiAt(origin, `shares/public/${share.token}`, { token: '' })
     assert.equal(metadataAfter.status, 200, 'the public metadata must stay 200 after the restart')
     const afterRestart = {
-      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1'),
+      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1'),
       receipts: await sqliteColumn(c, freshDatabase, 'SELECT version FROM schema_migration ORDER BY version'),
       shareTable: await sqliteValue(c, freshDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'"),
       shareRows: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM share'),

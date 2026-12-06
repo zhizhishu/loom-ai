@@ -33,7 +33,7 @@ async function writeFixture(root, {
 }
 
 test('Skill authoring validation accepts a complete self-contained bundle with LF or CRLF', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'rovai-skill-authoring-'))
+  const root = await mkdtemp(join(tmpdir(), 'loom-skill-authoring-'))
   try {
     const directory = await writeFixture(root)
     assert.deepEqual(await validateSkillDirectory(directory), [])
@@ -47,18 +47,18 @@ test('Skill authoring validation accepts a complete self-contained bundle with L
 })
 
 test('Skill authoring validation reports routing, metadata, and link failures together', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'rovai-skill-authoring-'))
+  const root = await mkdtemp(join(tmpdir(), 'loom-skill-authoring-'))
   try {
     const directory = await writeFixture(root, {
       name: 'wrong-name',
-      description: 'Use when gather_completed resumes this workflow, then run rovai send.',
+      description: 'Use when gather_completed resumes this workflow, then run loom send.',
       body: 'Read [missing guide](references/missing.md).',
       shortDescription: 'Too short',
     })
     const errors = await validateSkillDirectory(directory)
     assert(errors.some((error) => error.includes('name must match directory')))
     assert(errors.some((error) => error.includes('internal token gather_completed')))
-    assert(errors.some((error) => error.includes('command syntax rovai send')))
+    assert(errors.some((error) => error.includes('command syntax loom send')))
     // The current CLI name is rejected on the same boundary, so a description
     // cannot start naming `loom <operation>` either.
     const loomDescription = await writeFixture(root, {
@@ -82,7 +82,7 @@ test('Skill authoring validation reports routing, metadata, and link failures to
 })
 
 test('Skill authoring validation ignores example links inside code', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'rovai-skill-authoring-'))
+  const root = await mkdtemp(join(tmpdir(), 'loom-skill-authoring-'))
   try {
     const directory = await writeFixture(root, {
       body: [

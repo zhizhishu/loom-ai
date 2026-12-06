@@ -10,7 +10,7 @@ import {
 } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const fixtureRoot = await mkdtemp(join(tmpdir(), 'rovai-core-smoke-'))
+const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-core-smoke-'))
 const projectRoot = join(fixtureRoot, 'project')
 const ordinaryRoot = join(fixtureRoot, 'ordinary')
 const emptyGitRoot = join(fixtureRoot, 'empty-git')
@@ -23,10 +23,10 @@ try {
   await mkdir(emptyGitRoot)
   await mkdir(dataDir)
   dataDir = await realpath(dataDir)
-  await writeFile(join(projectRoot, 'README.md'), '# Rovai-ai Core Smoke\n')
+  await writeFile(join(projectRoot, 'README.md'), '# LOOM Core Smoke\n')
   await run('git', ['init', '-b', 'main'], projectRoot)
-  await run('git', ['config', 'user.name', 'Rovai-ai Smoke'], projectRoot)
-  await run('git', ['config', 'user.email', 'smoke@rovai.local'], projectRoot)
+  await run('git', ['config', 'user.name', 'LOOM Smoke'], projectRoot)
+  await run('git', ['config', 'user.email', 'smoke@loom.local'], projectRoot)
   await run('git', ['add', 'README.md'], projectRoot)
   await run('git', ['commit', '-m', 'fixture'], projectRoot)
   await run('git', ['init', '-b', 'main'], emptyGitRoot)

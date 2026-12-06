@@ -101,7 +101,7 @@ try {
   const web = await host.request('host.web.start', { listen, publicOrigin, uiDirectory: prepared.evidence.uiDirectory })
   assert.equal(web.origin, prepared.origin)
   const admin = web.administratorToken; secrets.push(admin)
-  const session = (await request(prepared.origin, '/api/v1/login', { protocolVersion: 5, administratorToken: admin })).token
+  const session = (await request(prepared.origin, '/api/v1/login', { protocolVersion: 6, administratorToken: admin })).token
   secrets.push(session)
   const pair = await request(prepared.origin, '/api/v1/nodes/pair', {}, session)
   assert.ok(pair.pairingCode); secrets.push(pair.pairingCode)
@@ -135,7 +135,7 @@ try {
   assert.match(workspaceId, /^ws_[A-Za-z0-9]+$/u)
   report.workspace = { ...workspace, workspaceId }
   // Bind a real user goal through the normal command; no direct DB mutation or privileged tool shim.
-  const goal = `这是本次用户明确授权的隔离跨机验收。你是本工作的唯一负责人/执行者。请先用 rovai loom 自己建立一个分配给自己的单任务计划，验收要求是从远端工作区读取真实文件、在当前本地工作目录保存逐字节相同的副本、登记成果并提交待用户审核的 Candidate，不要代用户接受。远端 workspaceId=${workspaceId}。使用 rovai workspace list --workspace-id ${workspaceId}，再用 rovai workspace read --workspace-id ${workspaceId} --path device-proof.txt（需要时 poll 回执里的 wrpc_ requestId，不能自造；只有 completed 的归档字节可信）。远端文件内容未在本提示中提供。将读取内容原样保存成本地 device-proof-collected.txt；不要重新生成 nonce，不改换行。登记它前按正式流程 release/claim 自己的任务并保留 fence。现在还要验证设备恢复：第一次真实读取成功后，写本地 device-recovery-ready.txt 仅一行 READY，然后通过 bash sleep 90 等待主管停止并重启这个远端设备；这期间别结束 Run。等待后用 rovai workspace run --workspace-id ${workspaceId} --tool-id git.status，再独立 read 同一文件，确认内容和第一次一致。不得用其它服务器或本地同名文件替代远端调用；工具拒绝/未知不能说成功。最后用 rovai loom evidence 登记本地 device-proof-collected.txt 并 submit 真 Candidate，保留 PENDING，不调用用户 review。汇报两次 read 和 git.status 的真实 requestId/状态。`
+  const goal = `这是本次用户明确授权的隔离跨机验收。你是本工作的唯一负责人/执行者。请先用 loom loom 自己建立一个分配给自己的单任务计划，验收要求是从远端工作区读取真实文件、在当前本地工作目录保存逐字节相同的副本、登记成果并提交待用户审核的 Candidate，不要代用户接受。远端 workspaceId=${workspaceId}。使用 loom workspace list --workspace-id ${workspaceId}，再用 loom workspace read --workspace-id ${workspaceId} --path device-proof.txt（需要时 poll 回执里的 wrpc_ requestId，不能自造；只有 completed 的归档字节可信）。远端文件内容未在本提示中提供。将读取内容原样保存成本地 device-proof-collected.txt；不要重新生成 nonce，不改换行。登记它前按正式流程 release/claim 自己的任务并保留 fence。现在还要验证设备恢复：第一次真实读取成功后，写本地 device-recovery-ready.txt 仅一行 READY，然后通过 bash sleep 90 等待主管停止并重启这个远端设备；这期间别结束 Run。等待后用 loom workspace run --workspace-id ${workspaceId} --tool-id git.status，再独立 read 同一文件，确认内容和第一次一致。不得用其它服务器或本地同名文件替代远端调用；工具拒绝/未知不能说成功。最后用 loom loom evidence 登记本地 device-proof-collected.txt 并 submit 真 Candidate，保留 PENDING，不调用用户 review。汇报两次 read 和 git.status 的真实 requestId/状态。`
   const mission = await host.request('missions.get', { missionId })
   const update = await host.request('missions.update', { commandId: randomUUID(), command: {
     missionId, expectedDetailsVersion: mission.detailsVersion, title: mission.title, description: goal, tags: []

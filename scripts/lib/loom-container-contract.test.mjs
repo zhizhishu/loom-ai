@@ -135,17 +135,17 @@ test('the runtime image gate requires embedded Pi and Node but still rejects bui
   const gate = workflow.slice(workflow.indexOf('      - name: Assert the runtime image'), workflow.indexOf('      - name: Container HTTP,'))
   assert.match(gate, /uid=\$\(docker run --rm --entrypoint \/usr\/bin\/id "\$LOOM_LOCAL_IMAGE" -u\)/)
   assert.match(gate, /\[ "\$uid" = 10001 \]/)
-  assert.match(gate, /test -f \/opt\/rovai\/runtime\/pi\/pi-bundle\.json/)
-  assert.match(gate, /test -x \/opt\/rovai\/runtime\/pi\/pi/)
-  assert.match(gate, /test -x \/opt\/rovai\/runtime\/pi\/node\/node/)
+  assert.match(gate, /test -f \/opt\/loom\/runtime\/pi\/pi-bundle\.json/)
+  assert.match(gate, /test -x \/opt\/loom\/runtime\/pi\/pi/)
+  assert.match(gate, /test -x \/opt\/loom\/runtime\/pi\/node\/node/)
   assert.ok(gate.includes('test "$(command -v node)" = /usr/local/bin/node'))
-  assert.ok(gate.includes('test "$(readlink -f /usr/local/bin/node)" = /opt/rovai/runtime/pi/node/node'))
+  assert.ok(gate.includes('test "$(readlink -f /usr/local/bin/node)" = /opt/loom/runtime/pi/node/node'))
   assert.ok(gate.includes('test "$(node -p "process.versions.node.split(\\".\\")[0]")" -ge 22'))
-  assert.match(gate, /node --check \/opt\/rovai\/scripts\/loom-canvas\/compile-canvas\.mjs/)
+  assert.match(gate, /node --check \/opt\/loom\/scripts\/loom-canvas\/compile-canvas\.mjs/)
   const forbiddenTools = gate.match(/for tool in ([^;]+); do/)?.[1].split(/\s+/)
   assert.deepEqual(forbiddenTools, ['npm', 'pnpm', 'cargo', 'rustc', 'python3'])
   assert.match(gate, /if command -v "\$tool" >\/dev\/null 2>&1; then[^\n]+exit 1; fi/)
-  assert.doesNotMatch(workflow, /\/opt\/rovai\/pi\b|Pi-free|no Node|no Pi bundle|! command -v node|test ! -[ex] [^\n]*\/node\b/)
+  assert.doesNotMatch(workflow, /\/opt\/loom\/pi\b|Pi-free|no Node|no Pi bundle|! command -v node|test ! -[ex] [^\n]*\/node\b/)
 })
 
 test('proof and summary agree with the embedded Pi image without claiming model qualification', () => {
@@ -156,7 +156,7 @@ test('proof and summary agree with the embedded Pi image without claiming model 
   for (const content of [workflow, readme]) {
     assert.doesNotMatch(content, /piBundled: false|agentRuntimeBundled: false|Pi(?: runtime)?[^\n]*NOT bundled|Pi-free|packages no Pi assets/i)
   }
-  assert.match(readme, /\/opt\/rovai\/runtime\/pi\//)
+  assert.match(readme, /\/opt\/loom\/runtime\/pi\//)
   assert.match(readme, /LOOM_PI_RUNTIME_DIR/)
   assert.match(readme, /release-profile/)
 })
@@ -217,14 +217,14 @@ test('the Dockerfile ships unprivileged Host+Web with bundled Pi, Canvas and Off
   assert.match(dockerfile, /^VOLUME \["\/data"\]$/m)
   assert.match(dockerfile, /dev\.loom\.bundle\.pi="bundled"/)
   assert.match(dockerfile, /dev\.loom\.build\.profile="\$\{BUILD_PROFILE\}"/)
-  assert.match(dockerfile, /test -x \/opt\/rovai\/runtime\/pi\/node\/node/)
-  assert.match(dockerfile, /test -f \/opt\/rovai\/runtime\/pi\/pi-bundle\.json/)
-  assert.match(dockerfile, /ln -s \/opt\/rovai\/runtime\/pi\/node\/node \/usr\/local\/bin\/node/)
+  assert.match(dockerfile, /test -x \/opt\/loom\/runtime\/pi\/node\/node/)
+  assert.match(dockerfile, /test -f \/opt\/loom\/runtime\/pi\/pi-bundle\.json/)
+  assert.match(dockerfile, /ln -s \/opt\/loom\/runtime\/pi\/node\/node \/usr\/local\/bin\/node/)
   assert.match(dockerfile, /&& command -v node/)
   assert.doesNotMatch(dockerfile, /! command -v node/)
-  assert.match(dockerfile, /node --check \/opt\/rovai\/scripts\/loom-canvas\/compile-canvas\.mjs/)
-  assert.match(dockerfile, /test -f \/opt\/rovai\/node_modules\/esbuild\/package\.json/)
-  assert.match(dockerfile, /ROVAI_EMBEDDED_PI_ROOT=\/opt\/rovai\/runtime\/pi/)
+  assert.match(dockerfile, /node --check \/opt\/loom\/scripts\/loom-canvas\/compile-canvas\.mjs/)
+  assert.match(dockerfile, /test -f \/opt\/loom\/node_modules\/esbuild\/package\.json/)
+  assert.match(dockerfile, /LOOM_EMBEDDED_PI_ROOT=\/opt\/loom\/runtime\/pi/)
   for (const tool of ['libreoffice', 'pdftoppm']) {
     assert.ok(dockerfile.includes(`&& command -v ${tool}`))
   }
@@ -260,10 +260,10 @@ test('Dockerfile COPY sources match the workflow staging directory exactly', () 
 test('the entrypoint execs the native Server and refuses implicit credentials', () => {
   assert.match(entrypoint, /^set -eu$/m)
   assert.match(entrypoint, /^umask 077$/m)
-  assert.match(entrypoint, /program=\/opt\/rovai\/loom-server/)
+  assert.match(entrypoint, /program=\/opt\/loom\/loom-server/)
   assert.match(entrypoint, /exec "\$program" "\$@"/)
   assert.match(entrypoint, /refusing \$name: this image has no automatic authentication/)
-  assert.match(entrypoint, /ROVAI_TOKEN ROVAI_SERVER_TOKEN ROVAI_WEB_TOKEN ADMIN_TOKEN/)
+  assert.match(entrypoint, /LOOM_TOKEN LOOM_SERVER_TOKEN LOOM_WEB_TOKEN ADMIN_TOKEN/)
   assert.match(entrypoint, /--allow-insecure-lan/)
   assert.match(entrypoint, /localhost\|127\.\*\|::1/)
   // The token must never be echoed or defaulted anywhere in the entrypoint.
@@ -272,7 +272,7 @@ test('the entrypoint execs the native Server and refuses implicit credentials', 
 })
 
 test('the container acceptance publishes the same port the Server listens on', () => {
-  // rovai-web allows only its own displayed origins (Host + Origin must match the
+  // loom-web allows only its own displayed origins (Host + Origin must match the
   // listen port), so a translated host port would fail closed with 403 instead of
   // the 200/401 results this gate asserts.
   assert.match(workflow, /^  LOOM_SMOKE_PORT: '8767'$/m)

@@ -60,7 +60,7 @@ step() {
   return "$rc"
 }
 # Do not propagate deployment, OAuth, SMTP, proxy or custom compiler settings to fixtures.
-for name in ${!LOOM_@} ${!ROVAI_@} ${!MIKKA_@} ${!RESEND_@}; do unset "$name"; done
+for name in ${!LOOM_@} ${!MIKKA_@} ${!RESEND_@}; do unset "$name"; done
 unset SSL_CERT_FILE SSL_CERT_DIR HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 unset RUST_LOG RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_TARGET_DIR
 unset PYTHONPATH PYTHONHOME

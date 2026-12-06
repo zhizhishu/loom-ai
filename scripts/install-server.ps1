@@ -3,7 +3,7 @@
 param(
     [string]$Version = 'latest',
     [string]$FromDirectory,
-    [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Programs\RovaiServer'),
+    [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Programs\LOOMServer'),
     [switch]$NoModifyPath
 )
 $ErrorActionPreference = 'Stop'
@@ -12,7 +12,7 @@ if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or [Environment]::GetEnviro
 if (-not [IO.Path]::IsPathRooted($InstallDirectory) -or $InstallDirectory -match '(^|[\\/])\.\.?([\\/]|$)') { throw 'InstallDirectory must be a normalized absolute directory.' }
 $InstallDirectory = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$staging = Join-Path ([IO.Path]::GetTempPath()) ('rovai-server-install-' + [Guid]::NewGuid())
+$staging = Join-Path ([IO.Path]::GetTempPath()) ('loom-server-install-' + [Guid]::NewGuid())
 [void][IO.Directory]::CreateDirectory($staging)
 $lease = $null
 $incoming = $null
@@ -33,7 +33,7 @@ try {
         $releaseTag = if ($Version -in @('0.4.0', '0.4.1')) { "server-v$Version" } else { "v$Version" }
     }
     if ($Version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$') { throw 'Invalid Server version.' }
-    $asset = "rovai-server-$Version-windows-x64.zip"
+    $asset = "loom-server-$Version-windows-x64.zip"
     $archive = Join-Path $staging $asset
     $sums = Join-Path $staging 'SHA256SUMS'
     if ($FromDirectory) {
@@ -60,11 +60,11 @@ try {
         foreach ($entry in $zip.Entries) {
             $name = $entry.FullName.Replace('\', '/')
             $unixType = ($entry.ExternalAttributes -shr 16) -band 0xF000
-            if ($name -cnotmatch '^rovai-server/[A-Za-z0-9_./-]*$' -or $name -match '(^|/)\.\.?($|/)' -or $unixType -notin @(0, 0x8000, 0x4000)) { throw "Unsafe archive member: $name" }
+            if ($name -cnotmatch '^loom-server/[A-Za-z0-9_.@+~/-]*$' -or $name -match '(^|/)\.\.?($|/)' -or $unixType -notin @(0, 0x8000, 0x4000)) { throw "Unsafe archive member: $name" }
         }
     } finally { $zip.Dispose() }
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $staging)
-    $payload = Join-Path $staging 'rovai-server'
+    $payload = Join-Path $staging 'loom-server'
     $info = @(Get-Content (Join-Path $payload 'package-info'))
     if ($info -cnotcontains "version=$Version" -or $info -cnotcontains 'target=windows-x64' -or -not (Test-Path -LiteralPath (Join-Path $payload 'web-ui\index.html') -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $payload 'skills\cli-operations\SKILL.md') -PathType Leaf)) { throw 'Package version, target, WebUI, or bundled Skills mismatch.' }
     $reportedVersion = & (Join-Path $payload 'loom-server.exe') --version
@@ -72,16 +72,16 @@ try {
     $marker = Join-Path $InstallDirectory 'INSTALLER-V1'
     if (Test-Path -LiteralPath $InstallDirectory) {
         if ((Get-Item -LiteralPath $InstallDirectory).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installation directory cannot be a reparse point.' }
-        if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or (Get-Content -Raw $marker).Trim() -cne 'rovai-server') { throw 'Program directory is not an installer-owned installation.' }
+        if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or (Get-Content -Raw $marker).Trim() -cne 'loom-server') { throw 'Program directory is not an installer-owned installation.' }
     } else {
         [void][IO.Directory]::CreateDirectory($InstallDirectory)
-        [IO.File]::WriteAllText($marker, "rovai-server`n")
+        [IO.File]::WriteAllText($marker, "loom-server`n")
     }
     try { $lease = [IO.File]::Open((Join-Path $InstallDirectory '.install-lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
     catch { throw 'Another installation is in progress.' }
-    # An installed pre-rename package still runs rovai-server/rovai-host; the
-    # path prefix keeps the guard scoped to this installation either way.
-    foreach ($process_ in @(Get-Process -Name 'loom-server', 'loom-host', 'rovai-server', 'rovai-host' -ErrorAction SilentlyContinue)) {
+    # Only this installation's own programs are considered; the path prefix keeps
+    # the guard scoped to this installation tree.
+    foreach ($process_ in @(Get-Process -Name 'loom-server', 'loom-host' -ErrorAction SilentlyContinue)) {
         if ($process_.Path -and $process_.Path.StartsWith($InstallDirectory + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Stop this Server before updating. The installer does not terminate running Hosts.' }
     }
     $current = Join-Path $InstallDirectory 'current'

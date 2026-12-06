@@ -11,7 +11,7 @@ export const LIVE_GATE_ENV = 'LOOM_ALLOW_LIVE_ACCEPTANCE'
 export const HOST_CONFIG_ENV = 'LOOM_BROWSER_HOST_CONFIG'
 export const TOKEN_ENV_REF = 'LOOM_ADMIN_TOKEN_ENV'
 export const TOKEN_FILE_ENV = 'LOOM_ADMIN_TOKEN_FILE'
-export const HOST_BIN_ENV = 'ROVAI_HOST_BIN'
+export const HOST_BIN_ENV = 'LOOM_HOST_BIN'
 export const PROVIDER_KEY_ENV = 'LOOM_E4_PROVIDER_KEY'
 
 /** Exactly four roles, in the order the UI must be driven. */

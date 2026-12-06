@@ -1,4 +1,4 @@
-// E3 evidence: the official rovai-host (it owns an embedded Core, crates/rovai-host/src/lib.rs:203)
+// E3 evidence: the official loom-host (it owns an embedded Core, crates/loom-host/src/lib.rs:203)
 // on ONE disposable Windows protected data-root, TWO real guarded Pi 0.85.1 `write` runs driven by a
 // scripted 127.0.0.1 provider, then the official Web Bearer v5 surface records ONE explicit review.
 //
@@ -22,7 +22,7 @@ import { submitGuardedCandidateToCore } from '../loom-v2-core-authorized-receipt
 import { DUMMY_API_KEY, MOCK_MODEL_ID } from '../loom-v2-pi-loopback-provider.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-const binary = process.env.ROVAI_HOST_BIN
+const binary = process.env.LOOM_HOST_BIN
   ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 const WORKER_KEY = 'LOOM_BRIDGE_MOCK_ONLY'
 const CRITERIA_VERSION = 'official-host-real-pi-review-v1'
@@ -77,7 +77,7 @@ function isolatedHostEnvironment({ fixture, home, temporary, runtime }) {
   return { environment, dropped }
 }
 
-test('official rovai-host + two real guarded Pi writes -> Web Bearer v5 -> ONE explicit Owner Review on one isolated Core', {
+test('official loom-host + two real guarded Pi writes -> Web Bearer v5 -> ONE explicit Owner Review on one isolated Core', {
   timeout: 600_000,
   skip: process.platform !== 'win32' && 'Windows protected DACL data-root required'
 }, async () => {
@@ -129,13 +129,13 @@ test('official rovai-host + two real guarded Pi writes -> Web Bearer v5 -> ONE e
     }))
 
     host = launch()
-    await readyWithin(host.ready, 'rovai-host')
+    await readyWithin(host.ready, 'loom-host')
     const members = await host.request('members.list')
     const member = members.find(row => row.presence === 'present') ?? members[0]
     assert.ok(member?.agentId, 'Core must expose a trusted fixture member')
 
     // Seeding uses the trusted local Host pipe, the same seam the Desktop owns. None of these
-    // producer methods is admitted over HTTP (crates/rovai-web/src/operations.rs:44-72).
+    // producer methods is admitted over HTTP (crates/loom-web/src/operations.rs:44-72).
     const missionId = (await host.request('missions.create', {
       commandId: randomUUID(),
       command: {
@@ -159,7 +159,7 @@ test('official rovai-host + two real guarded Pi writes -> Web Bearer v5 -> ONE e
     assert.ok(plan.planId, 'Host pipe must import the LOOM plan')
 
     // A quick_chat Mission's evidence root is camp.project_path = <dataDir>/quick-chat
-    // (crates/rovai-core/src/application.rs:11305, crates/rovai-core/src/loom.rs:2147). If this
+    // (crates/loom-core/src/application.rs:11305, crates/loom-core/src/loom.rs:2147). If this
     // guess were wrong, loom.artifact.register would refuse the path instead of passing falsely.
     const workspaceRoot = join(core, 'quick-chat')
     await mkdir(workspaceRoot, { recursive: true })
@@ -270,9 +270,9 @@ test('official rovai-host + two real guarded Pi writes -> Web Bearer v5 -> ONE e
     assert.equal(staleProtocol.status, 409)
     assert.equal(staleProtocol.body.error.code, 'protocol_incompatible')
 
-    const login = await post('login', { protocolVersion: 5, administratorToken: started.administratorToken })
+    const login = await post('login', { protocolVersion: 6, administratorToken: started.administratorToken })
     assert.equal(login.status, 200)
-    assert.equal(login.body.protocolVersion, 5)
+    assert.equal(login.body.protocolVersion, 6)
     assert.match(login.body.token, /^[0-9a-f]{64}$/)
     const session = login.body.token
 
@@ -355,11 +355,11 @@ test('official rovai-host + two real guarded Pi writes -> Web Bearer v5 -> ONE e
       .controlledShutdownCyclePersisted, true)
     assert.equal((await host.closed).code, 0)
     host = launch()
-    await readyWithin(host.ready, 'restarted rovai-host')
+    await readyWithin(host.ready, 'restarted loom-host')
     const restarted = await host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: ui })
     assert.equal(restarted.administratorToken, started.administratorToken, 'the local credential is retained')
     origin = restarted.origin
-    const reopened = await post('login', { protocolVersion: 5, administratorToken: restarted.administratorToken })
+    const reopened = await post('login', { protocolVersion: 6, administratorToken: restarted.administratorToken })
     assert.equal(reopened.status, 200)
     assert.equal((await request(session, 'loom.reviews.list', { missionId })).status, 401,
       'a revoked Bearer stays revoked after the Host restarts')

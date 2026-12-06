@@ -26,7 +26,7 @@
 // additionally needs a COMPLETE, unexpired LOOM claim (`claim_missing` / `claim_expired`), and that is
 // checked before any filesystem probe, so the first creation of a brand-new file is refused too (the
 // r9 failure: a write ~6s before `loom.claim`). `read` never needs a claim, and the managed
-// `rovai_loom` tool never does either — `loom.claim` is how a Run EARNS the authorisation.
+// `loom_loom` tool never does either — `loom.claim` is how a Run EARNS the authorisation.
 // `requiresClaim:false` (ordinary chat) keeps the pre-P0 behaviour byte for byte.
 //
 // The claim a Run holds moves after this process starts (`loom.claim`, then a takeover with a new
@@ -50,9 +50,9 @@ const GUARD_TOOLS = Object.freeze(['read', 'write', 'edit'])
 // for it: the operation must be one of these, the bridge's argv stays fixed, and a `loom.evidence`
 // path goes through the SAME `read` path policy as the native tool. The bridged `thread.message.send`
 // names local attachment sources, which Core resolves again in `camp_attachment` (workspace or
-// ROVAI_RUN_TMP only, symlinks refused), so this guard does not need to re-implement that policy.
-const LOOM_TOOL_NAME = 'rovai_loom'
-const SHARE_PAGE_TOOL_NAME = 'rovai_share_page'
+// LOOM_RUN_TMP only, symlinks refused), so this guard does not need to re-implement that policy.
+const LOOM_TOOL_NAME = 'loom_loom'
+const SHARE_PAGE_TOOL_NAME = 'loom_share_page'
 const LOOM_OPERATIONS = Object.freeze([
   'loom.status', 'loom.skill_suggest', 'loom.plan', 'loom.release', 'loom.claim',
   'loom.claim_heartbeat',
@@ -91,7 +91,7 @@ function mcpServerLabel(serverName) {
   return hash.toString(16).padStart(8, '0').slice(0, 8)
 }
 function projectedMcpToolPrefixes() {
-  const path = process.env.ROVAI_PI_MCP_FILE
+  const path = process.env.LOOM_PI_MCP_FILE
   if (typeof path !== 'string' || path.length === 0) return new Set()
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8'))
@@ -347,7 +347,7 @@ export function runSelfTest() {
 // on every binding generation). The isolated Runner keeps using `LOOM_RUN_GUARD`.
 // Both sources share identity/path/expiry checks. Only the isolated Runner may
 // request a smaller native-file-tool subset; Core files retain exact mode sets.
-const GRANT_FILE_ENV = 'ROVAI_PI_FILE_GRANT_FILE'
+const GRANT_FILE_ENV = 'LOOM_PI_FILE_GRANT_FILE'
 
 /** Validate a parsed grant object. Shared by the env source and the Core-written file source. */
 function validateGrantObject(parsed, isolatedRunner = false) {

@@ -125,7 +125,13 @@ function client(fetcher, authStorage) {
   })
   return new ConsoleClient('https://loom.test', fetcher, undefined, authStorage)
 }
-const session = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'owner' }
+const session = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'owner' }
+test('production client rejects the retired v5 session protocol', async () => {
+  const c = client(async () => Response.json({ ...session, protocolVersion: 5 }), { write: async () => {}, remove: async () => {} })
+  await assert.rejects(c.login('d'.repeat(64)), /版本不一致/)
+  assert.equal(c.authenticated, false)
+})
+
 test('production client sends exact public API contracts and reset clears stale authentication without logout', async () => {
   const calls = [], removed = []
   const c = client(async (url, init) => {

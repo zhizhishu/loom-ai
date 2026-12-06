@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createMinimaxFixture, repository, delay } from './lib/minimax-live-qualification.mjs'
 import { processTable, waitForProcessIdentitiesToExit } from './lib/qualification-core.mjs'
 
-const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.ROVAI_MINIMAX_NATIVE_SCRIPT,phase:'context-capabilities',traceProvider:true,contextLimit:65536})
+const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.LOOM_MINIMAX_NATIVE_SCRIPT,phase:'context-capabilities',traceProvider:true,contextLimit:65536})
 const serverId=randomUUID(),marker=`SKILL_${randomUUID()}`,ready=join(f.project,'mcp-hold.ready'),late=join(f.project,'mcp-late.txt')
 const text=run=>f.published(run.id).map(m=>m.body).join('\n')
 const exists=path=>access(path).then(()=>true,()=>false)
@@ -16,7 +16,7 @@ try{
   const fixture=await readFile(join(repository,'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs'),'utf8')
   const slow=fixture.replace("if (message.method === 'tools/call') {",`if (message.method === 'tools/call') {\n    if(message.params?.arguments?.text==='hold'){writeFileSync(${JSON.stringify(ready)},String(process.pid));setTimeout(()=>{writeFileSync(${JSON.stringify(late)},'LATE_EFFECT');reply(message.id,{content:[{type:'text',text:'LATE_EFFECT'}]})},20000);return}`)
   const server=join(f.project,'context-mcp.mjs');await writeFile(server,slow)
-  await writeFile(join(f.data,'mcp.json'),JSON.stringify({mcpServers:{context_fixture:{command:process.execPath,args:[server],env:{ROVAI_MCP_SMOKE_SOURCE:'CONTEXT_MCP'}}},_rovai:{schemaVersion:2,servers:{context_fixture:{serverId,enabled:true,source:'user',riskLevel:'standard'}},assignments:[{serverId,agentId:'agent_2'}]}}))
+  await writeFile(join(f.data,'mcp.json'),JSON.stringify({mcpServers:{context_fixture:{command:process.execPath,args:[server],env:{LOOM_MCP_SMOKE_SOURCE:'CONTEXT_MCP'}}},_loom:{schemaVersion:2,servers:{context_fixture:{serverId,enabled:true,source:'user',riskLevel:'standard'}},assignments:[{serverId,agentId:'agent_2'}]}}))
   await f.start();await f.configure();const thread=await f.create('Compaction preserves capabilities')
   const candidates=await f.core.request('skills.candidates',{threadId:thread,refresh:true}),skill=candidates.skills.find(s=>s.name==='continuity-fixture');assert.ok(skill)
   const first=await f.finish(await f.send(thread,'Read the selected continuity-fixture Skill with native read and return its marker. Actually call context_fixture echo with text seed and report its result.','start',[],[skill]))

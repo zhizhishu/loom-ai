@@ -1,30 +1,28 @@
-// B0 工兵②：旧版 Web 浏览器样本冻结。
+// B0 Web 浏览器样本冻结 + 当前硬切负向验收。
 //
-// 这里只证明三件事：样本完整、散列固定、基线自身的读取器能读懂这些冻结字节。
-// 不联网、不启动 Host/Chrome/Electron，也不需要 node_modules：基线读取器直接以
-// Node 类型剥离的方式导入，IndexedDB/storage/history 用最小内存宿主重放。
-//
-// 明确不作断言：新端是否读取、拒绝或迁移这些样本。B0 不反断言新端行为。
+// 冻结部分只证明：样本完整、散列固定、旧 origin 记录结构可读；样本 bytes/hash
+// 与 manifest 钉死，不改写、不迁移。当前硬切部分证明：LOOM 读取器不采用旧
+// IndexedDB/storage/history 命名空间，也不把旧字段当作当前记录。
+// 不联网、不启动 Host/Chrome/Electron，也不需要 node_modules。
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import test from 'node:test'
-import { browserAuthStorage, TAB_AUTH_KEY } from '../../apps/web/src/auth-storage.ts'
+import { browserAuthStorage } from '../../apps/web/src/auth-storage.ts'
 import { browserDeviceStorage, validDeviceId, validDeviceLabel } from '../../apps/web/src/device-storage.ts'
 import { browserEditingRecovery } from '../../apps/web/src/editing-recovery.ts'
 import { createBrowserNavigationHistory } from '../../apps/web/src/navigation-history.ts'
-import { RECOVERY_KEY } from '../../apps/web/src/tab-recovery.ts'
 import { parseGeneralPreferences } from '../../apps/desktop/src/shared/general-preferences-model.ts'
 import { parseAppearancePatch } from '../../apps/desktop/src/shared/appearance.ts'
 
-const fixtureRoot = resolve(import.meta.dirname, '../fixtures/hard-cut-e13/web')
+const repository = resolve(import.meta.dirname, '../..')
+const fixtureRoot = join(repository, 'scripts/fixtures/hard-cut-e13/web')
 const profileRoot = join(fixtureRoot, 'profile')
 // 冻结锚点：manifest 自身也被钉住。改动任何样本都必须显式修改这两行，避免静默重钉。
 const FROZEN_MANIFEST_SHA256 = '5df7fd8baac5aae4755577b52a3e3c498c756c3c7a7085dcf3cbdf9c2675c257'
 const FROZEN_MANIFEST_BYTES = 3939
 const THREAD = 'thread_01J8Z4N5Q7X9K3M2V6B8C0D1EF'
-const LEGACY_THREAD = 'thread_01J7Y3M4P6W8J2L1U5A7B9C0DE'
 const CONVERSATION = 'conversation_01J8Z4P6R8Y0M4N3W7C9D1E2FG'
 const HEX_64 = /^[a-f0-9]{64}$/
 const HEX_32 = /^[a-f0-9]{32}$/
@@ -54,6 +52,7 @@ function storageFrom(entries = {}) {
 // oncomplete 特意排在请求回调之后，行为与真实 IndexedDB 的完成顺序一致。
 function installFakeIndexedDb(manifest, samples) {
   const databases = new Map()
+  const opened = []
   for (const entry of manifest.samples) {
     const sample = samples.get(entry.path)
     if (sample.kind !== 'indexeddb_store') continue
@@ -63,6 +62,7 @@ function installFakeIndexedDb(manifest, samples) {
   const previous = globalThis.indexedDB
   globalThis.indexedDB = {
     open(name) {
+      opened.push(name)
       const request = {}
       const stores = databases.get(name)
       queueMicrotask(() => {
@@ -89,9 +89,12 @@ function installFakeIndexedDb(manifest, samples) {
       return request
     }
   }
-  return () => {
-    if (previous === undefined) delete globalThis.indexedDB
-    else globalThis.indexedDB = previous
+  return {
+    opened,
+    restore () {
+      if (previous === undefined) delete globalThis.indexedDB
+      else globalThis.indexedDB = previous
+    }
   }
 }
 
@@ -164,7 +167,7 @@ test('B0 freeze describes one old origin with two independent editing tabs and t
   }
 
   // 两标签：各自 sessionStorage 的 editor、scope、tabId 与草稿互不相同。
-  const sessionOf = tab => JSON.parse(tab.entries[RECOVERY_KEY])
+  const sessionOf = tab => JSON.parse(tab.entries['rovai.web.session.v1'])
   const sessionA = sessionOf(tabA)
   const sessionB = sessionOf(tabB)
   assert.equal(sessionA.version, 2)
@@ -177,7 +180,7 @@ test('B0 freeze describes one old origin with two independent editing tabs and t
   assert.equal(tabA.scope, `${manifest.presentation_scope}/${sessionA.editor.clientId}`)
   assert.equal(tabB.scope, `${manifest.presentation_scope}/${sessionB.editor.clientId}`)
   for (const tab of [tabA, tabB]) {
-    const tabAuth = JSON.parse(tab.entries[TAB_AUTH_KEY])
+    const tabAuth = JSON.parse(tab.entries['rovai.web.auth.v1'])
     assert.equal(tabAuth.origin, manifest.old_origin)
     assert.match(tabAuth.token, HEX_64)
     assert.equal(tabAuth.expiresAt, null)
@@ -231,68 +234,81 @@ test('B0 freeze describes one old origin with two independent editing tabs and t
   }
 })
 
-test('baseline Web readers accept the frozen old-origin profile', async () => {
+test('current LOOM readers reject the frozen old-origin records without importing them', async () => {
   const { manifest, samples } = await loadFreeze()
   const sample = name => samples.get(`profile/${name}`)
-  const auth = sample('indexeddb-auth-sessions.json')
-  const device = sample('indexeddb-device-identity.json')
   const tabA = sample('session-storage-tab-a.json')
   const tabB = sample('session-storage-tab-b.json')
   const presentation = sample('local-storage-presentation.json')
 
-  const restoreIndexedDb = installFakeIndexedDb(manifest, samples)
+  const idb = installFakeIndexedDb(manifest, samples)
   try {
-    // 真实的 auth-storage.ts / device-storage.ts 读取器，不是测试内的再实现。
-    assert.deepEqual(await browserAuthStorage(manifest.old_origin).read(), auth.records[0].value)
-    assert.equal(await browserAuthStorage('http://127.0.0.1:1').read(), null,
-      'the durable session is origin-keyed, so another origin reads nothing')
-    assert.deepEqual(await browserDeviceStorage(manifest.old_origin).read(),
-      { version: 1, origin: manifest.old_origin, deviceId: device.records[0].value.deviceId, label: 'Mac 浏览器' })
+    // The current readers may fail closed on an absent LOOM database or return
+    // null; neither may return the frozen old record. The fake records every
+    // database name opened, so an old namespace is a hard failure.
+    await assertNoOldRead(browserAuthStorage(manifest.old_origin).read(), 'durable auth')
+    await assertNoOldRead(browserDeviceStorage(manifest.old_origin).read(), 'durable device')
+    assert.ok(idb.opened.length >= 2, 'the current readers must probe their own stores')
+    assert.equal(idb.opened.some(name => /rovai/u.test(name)), false,
+      `current readers opened an old database namespace: ${idb.opened.join(', ')}`)
   } finally {
-    restoreIndexedDb()
+    idb.restore()
   }
 
-  // 真实 editing-recovery.ts：两标签各自读回自己的草稿，且互相隔离。
-  const recoveryA = browserEditingRecovery(tabA.scope, storageFrom(tabA.entries))
-  const recoveryB = browserEditingRecovery(tabB.scope, storageFrom(tabB.entries))
-  assert.equal(recoveryA.get(`loom-native-compose:${THREAD}`), '标签 A 未发送的草稿')
-  assert.deepEqual(recoveryA.get(`single-chat:${THREAD}`), { [`${THREAD}:${CONVERSATION}`]: '单聊草稿 A' })
-  assert.equal(recoveryB.get(`loom-native-compose:${THREAD}`), '标签 B 独立草稿')
-  assert.equal(typeof recoveryB.get(`loom-native-send:${THREAD}`).commandId, 'string')
-  assert.equal(browserEditingRecovery(tabB.scope, storageFrom(tabA.entries)).get(`loom-native-compose:${THREAD}`), null,
-    'tab B reader cannot resolve tab A storage because the frozen scope differs')
+  // The current editing reader uses the LOOM namespace; the frozen old keys must
+  // not be accepted by the current reader.
+  for (const tab of [tabA, tabB]) {
+    const recovery = browserEditingRecovery(tab.scope, storageFrom(tab.entries))
+    assert.equal(recovery.get(`loom-native-compose:${THREAD}`), null,
+      'old editing recovery records must not be imported')
+    assert.equal(recovery.get(`single-chat:${THREAD}`), null,
+      'old single-chat drafts must not be imported')
+    assert.equal(recovery.get(`loom-native-send:${THREAD}`), null,
+      'old send receipts must not be imported')
+  }
 
-  // 真实 navigation-history.ts：伴生 history.state 匹配时恢复快照，并回写规范化结果。
-  const hostA = historyHost(tabA)
-  const historyA = createBrowserNavigationHistory(tabA.scope, hostA)
-  const frozenA = JSON.parse(tabA.entries[`rovai.web.history.v1:${tabA.scope}`])
-  assert.deepEqual(historyA.initial, { entries: frozenA.snapshot.entries, index: frozenA.snapshot.index })
-  assert.deepEqual(JSON.parse(hostA.sessionStorage.getItem(`rovai.web.history.v1:${tabA.scope}`)).ids, frozenA.ids)
+  // The current history reader uses the LOOM key and history.state.loom marker;
+  // the frozen old key/state must leave a blank initial state, not a restored one.
+  for (const tab of [tabA, tabB]) {
+    assert.equal(createBrowserNavigationHistory(tab.scope, historyHost(tab)).initial, null,
+      'old navigation snapshots must not be restored')
+  }
 
-  const hostNoMarker = historyHost(tabA, null)
-  assert.equal(createBrowserNavigationHistory(tabA.scope, hostNoMarker).initial, null,
-    'a sessionStorage snapshot without its history.state marker is not recoverable')
+  // The current preference reader uses the LOOM presentation namespace. Check the
+  // actual reader source rather than importing its extensionless TS graph in a
+  // dependency-free Node test; the old key stays valid only as frozen history.
+  const generalPreferencesSource = await readFile(join(repository, 'apps/web/src/general-preferences.ts'), 'utf8')
+  assert.match(generalPreferencesSource, /loom\.presentation:/u, 'current preference reader must use the LOOM namespace')
+  assert.doesNotMatch(generalPreferencesSource, /rovai\.presentation:/u, 'old preference namespace must not remain the live key')
 
-  const hostB = historyHost(tabB)
-  const historyB = createBrowserNavigationHistory(tabB.scope, hostB)
-  assert.deepEqual(historyB.initial, {
-    entries: [{ kind: 'camp', threadId: LEGACY_THREAD }, { kind: 'quick_chat' }], index: 0
-  }, 'the baseline reader normalizes the frozen legacy campId target')
-  assert.deepEqual(JSON.parse(hostB.sessionStorage.getItem(`rovai.web.history.v1:${tabB.scope}`)).snapshot.entries[0],
-    { kind: 'camp', threadId: LEGACY_THREAD })
-
-  // 真实 presentation 解析器读取 localStorage 偏好。
+  // The frozen presentation value itself remains structurally readable as
+  // historical data; this is not an assertion that the current reader imports it.
   const generalKey = `rovai.presentation:${manifest.presentation_scope}:general`
   const storedGeneral = parseGeneralPreferences(JSON.parse(presentation.entries[generalKey]))
-  assert.ok(storedGeneral, 'frozen general preferences stay parseable')
+  assert.ok(storedGeneral, 'frozen general preferences stay parseable as history')
   assert.deepEqual(storedGeneral, JSON.parse(presentation.entries[generalKey]))
   assert.equal(storedGeneral.schemaVersion, 7)
   assert.equal(storedGeneral.interfaceLanguagePreference, 'zh-CN')
   const storedAppearance = parseAppearancePatch(JSON.parse(presentation.entries[`rovai.presentation:${manifest.presentation_scope}:appearance`]))
   assert.deepEqual(storedAppearance, { preference: 'night', readingDensity: 'standard', motionPreference: 'system' })
+
+  // The frozen records remain readable as historical data and keep their fields;
+  // only the live readers above are required to reject them.
+  assert.equal(tabA.entries['rovai.web.edits.v1'] !== undefined, true)
+  assert.equal(tabB.entries['rovai.web.edits.v1'] !== undefined, true)
+  assert.equal(Object.keys(presentation.entries).some(key => key.startsWith(`rovai.presentation:${manifest.presentation_scope}:`)), true)
 })
 
-test('B0 freeze declares its own limits and does not assert new-end behavior', async () => {
+async function assertNoOldRead (promise, label) {
+  try {
+    const value = await promise
+    assert.equal(value, null, `${label}: old record was imported`)
+  } catch (error) {
+    assert.match(String(error?.message ?? error), /无法打开浏览器|fake database missing/u, label)
+  }
+}
+
+test('B0 freeze retains its historical limits while the current hard cut rejects it', async () => {
   const { manifest, samples } = await loadFreeze()
   assert.equal(manifest.fixture_scope, 'minimal_old_origin_storage_records')
   assert.equal(manifest.not_a_full_profile, true)
@@ -304,7 +320,7 @@ test('B0 freeze declares its own limits and does not assert new-end behavior', a
   assert.equal(manifest.claims.captured_from_live_browser, false)
   assert.equal(manifest.claims.contains_real_credentials, false)
   assert.equal(manifest.claims.contains_indexeddb_leveldb_bytes, false)
-  assert.equal(manifest.claims.new_end_behavior_asserted, false, 'B0 never asserts new-end acceptance or rejection')
+  assert.equal(manifest.claims.new_end_behavior_asserted, false, 'the B0 manifest records only its historical non-claim')
   assert.ok(manifest.limits.length >= 4)
 
   // 样本只描述旧 origin；一旦混入第二个 origin，就不能再声称“旧 origin 样本冻结”。

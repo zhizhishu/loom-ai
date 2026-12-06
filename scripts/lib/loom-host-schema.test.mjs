@@ -17,10 +17,10 @@ async function fixture (t, schema = CURRENT_HOST_SCHEMA,
   receipts = [CURRENT_HOST_MIGRATION], contractVersion = 'v1.72') {
   const dir = await mkdtemp(join(tmpdir(), 'loom-host-schema-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  const path = join(dir, 'rovai.sqlite')
+  const path = join(dir, 'loom.sqlite')
   const database = new DatabaseSync(path)
-  database.exec('CREATE TABLE rovai_data_contract(singleton INTEGER, contract_version TEXT, projection_schema_version INTEGER, classifier_version INTEGER); CREATE TABLE schema_migration(version INTEGER PRIMARY KEY)')
-  database.prepare('INSERT INTO rovai_data_contract VALUES(1, ?, ?, 1)').run(contractVersion, schema)
+  database.exec('CREATE TABLE loom_data_contract(singleton INTEGER, contract_version TEXT, projection_schema_version INTEGER, classifier_version INTEGER); CREATE TABLE schema_migration(version INTEGER PRIMARY KEY)')
+  database.prepare('INSERT INTO loom_data_contract VALUES(1, ?, ?, 1)').run(contractVersion, schema)
   for (const receipt of receipts) database.prepare('INSERT INTO schema_migration VALUES(?)').run(receipt)
   database.close()
   const methods = []
@@ -94,10 +94,10 @@ test('an unhealthy or unidentified running Host is refused before the database i
   for (const reply of [
     { core: { ok: false }, database: { ok: true, path: f.path } },
     { core: { ok: true }, database: { ok: false, path: f.path } },
-    { core: { ok: true }, database: { ok: true, path: 'relative/rovai.sqlite' } }
+    { core: { ok: true }, database: { ok: true, path: 'relative/loom.sqlite' } }
   ]) {
     await assert.rejects(verifyRunningHostSchema({ request: async () => reply, databasePath: f.path }))
   }
-  await assert.rejects(verifyRunningHostSchema({ request: f.request, databasePath: 'relative/rovai.sqlite' }),
+  await assert.rejects(verifyRunningHostSchema({ request: f.request, databasePath: 'relative/loom.sqlite' }),
     /explicitly selected/)
 })

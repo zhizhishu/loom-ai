@@ -37,7 +37,7 @@ test('Composer edits preserve text, structured tokens and Skill query interactio
   timeout: 180_000
 }, async (t) => {
   if (!admitElectronIntegrationTest(t)) return
-  const fixture = await mkdtemp(join(tmpdir(), 'rovai-composer-input-test-'))
+  const fixture = await mkdtemp(join(tmpdir(), 'loom-composer-input-test-'))
   let child
   let closed
   try {
@@ -89,9 +89,9 @@ test('Composer edits preserve text, structured tokens and Skill query interactio
     assert.ok(reportLine, `Native Composer fixture produced no report:\n${stdout}\n${stderr}`)
     const report = JSON.parse(reportLine)
     assert.equal(report.ok, true)
-    assert.equal(report.cases.length, process.env.ROVAI_TEST_SYSTEM_BROWSER === '1' ? 47 : 46)
+    assert.equal(report.cases.length, process.env.LOOM_TEST_SYSTEM_BROWSER === '1' ? 47 : 46)
     console.log(stderr.split('\n').filter(line => line.includes('Link timing')).join('\n'))
-    if (process.env.ROVAI_TEST_SYSTEM_BROWSER === '1') console.log(stderr.trim())
+    if (process.env.LOOM_TEST_SYSTEM_BROWSER === '1') console.log(stderr.trim())
   } finally {
     if (child && child.exitCode === null && child.signalCode === null) {
       child.kill('SIGKILL')
@@ -102,10 +102,10 @@ test('Composer edits preserve text, structured tokens and Skill query interactio
 })
 
 test('Web URL gestures open one new tab and keep the session, draft and error feedback intact', { timeout: 90_000 }, async t => {
-  const executable = process.env.ROVAI_TEST_CHROME ?? (process.platform === 'darwin'
+  const executable = process.env.LOOM_TEST_CHROME ?? (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome')
   if (!await access(executable).then(() => true, () => false)) { t.skip('Chrome unavailable'); return }
-  const fixture = await mkdtemp(join(tmpdir(), 'rovai-composer-web-'))
+  const fixture = await mkdtemp(join(tmpdir(), 'loom-composer-web-'))
   const profile = join(fixture, 'profile')
   const requests = []
   let browser, server
@@ -182,16 +182,16 @@ test('Web URL gestures open one new tab and keep the session, draft and error fe
       const geometry = await browser.evaluate('(()=>{const p=document.querySelector(".composer-web-link-actions"),r=p.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,overflow:document.documentElement.scrollWidth>innerWidth,background:getComputedStyle(p).backgroundColor}})()')
       assert.ok(geometry.left>=0 && geometry.right<=1440 && geometry.top>=0 && geometry.bottom<=920,JSON.stringify(geometry))
       assert.equal(geometry.overflow,false)
-      if (process.env.ROVAI_WEB_LINK_OUTPUT) {
-        await mkdir(process.env.ROVAI_WEB_LINK_OUTPUT,{recursive:true})
-        await browser.capture(join(process.env.ROVAI_WEB_LINK_OUTPUT,'web-links-'+theme+'.png'))
+      if (process.env.LOOM_WEB_LINK_OUTPUT) {
+        await mkdir(process.env.LOOM_WEB_LINK_OUTPUT,{recursive:true})
+        await browser.capture(join(process.env.LOOM_WEB_LINK_OUTPUT,'web-links-'+theme+'.png'))
       }
     }
     await browser.evaluate('window.fixtureOpen=window.open; window.open=()=>{throw new Error("explicit failure")}; true')
     await button('打开链接')
     await browser.wait('document.querySelector(".app-toast")?.textContent.includes("无法打开链接")')
     assert.equal((await state()).localVersion,before.localVersion)
-    await browser.evaluate('window.open=window.fixtureOpen; window.rovai.clipboard.write=async()=>{throw new Error("copy")}; Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async()=>{throw new Error("copy")}}}); document.execCommand=()=>false; true')
+    await browser.evaluate('window.open=window.fixtureOpen; window.loom.clipboard.write=async()=>{throw new Error("copy")}; Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async()=>{throw new Error("copy")}}}); document.execCommand=()=>false; true')
     await button('复制链接')
     await browser.wait('document.querySelector(".app-toast")?.textContent.includes("复制失败")')
     assert.equal((await state()).text,before.text)

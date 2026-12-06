@@ -462,7 +462,7 @@ export function parseSessionEnv(raw) {
 }
 
 const seedSessionSource = `session => new Promise((resolveSeed, rejectSeed) => {
-  const request = indexedDB.open('rovai-web-auth-v1', 1)
+  const request = indexedDB.open('loom-web-auth-v1', 1)
   request.onupgradeneeded = () => request.result.createObjectStore('sessions')
   request.onerror = () => rejectSeed(Error('session storage unavailable'))
   request.onsuccess = () => { const db = request.result
@@ -955,7 +955,7 @@ export async function R10(c) {
   await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'touch', join(topology.bWork, stampName)], 'B1-NONCE-PREP')
   const workspaceId = main.workspaceId
   if (typeof workspaceId !== 'string' || !workspaceId) blocked('R10 requires fixture.main.workspaceId')
-  await sendComposer(c, `请调用 rovai_loom 的 loom.workspace.run，workspaceId=${workspaceId}，执行 ls ${topology.bWork}。等待我在审批卡允许后执行，并把输出原样告诉我；不要改用文件列表工具。`)
+  await sendComposer(c, `请调用 loom_loom 的 loom.workspace.run，workspaceId=${workspaceId}，执行 ls ${topology.bWork}。等待我在审批卡允许后执行，并把输出原样告诉我；不要改用文件列表工具。`)
   const approvalButtons = approvalPendingButtons(true)
   try {
     await c.browser.wait(`${approvalButtons}.length > 0`, 30000)
@@ -986,7 +986,7 @@ export async function R10(c) {
   }
   await c.shots('approved-result')
   // Deny path: the refused command must not produce any side effect on loom-b1.
-  await sendComposer(c, `请调用 rovai_loom 的 loom.workspace.run，workspaceId=${workspaceId}，执行 touch ${join(topology.bWork, 'denied-should-not-exist')}，等待我的审批，然后告诉我结果；不要改用文件写入工具。`)
+  await sendComposer(c, `请调用 loom_loom 的 loom.workspace.run，workspaceId=${workspaceId}，执行 touch ${join(topology.bWork, 'denied-should-not-exist')}，等待我的审批，然后告诉我结果；不要改用文件写入工具。`)
   const denyButtons = approvalPendingButtons(false)
   await c.browser.wait(`${denyButtons}.length > 0`, 30000)
   const watchBefore = c.rVideoState?.watch ? c.rVideoState.watch.offset() : null
@@ -1440,7 +1440,7 @@ export async function R11(c) {
   })
   // Write path: one literal write of the mission's own file; the b2-side cat below proves the
   // bytes really landed there.
-  await sendComposer(c, `请通过 rovai_loom 的 loom.workspace.run（workspaceId=${b2.workspaceId}）在 loom-b2 上创建文件 ${writeTarget}，等待我在审批卡允许，不要使用本地 bash 或 write/edit。内容恰好一行 write-ok（带一个结尾换行）。只允许用这条写命令：printf 'write-ok\\n' > ${writeTarget} ，然后用 wc -l ${writeTarget} 和 od -c ${writeTarget} 读回确认，不要执行 whoami 等任何其他无关命令，最后告诉我结果。`)
+  await sendComposer(c, `请通过 loom_loom 的 loom.workspace.run（workspaceId=${b2.workspaceId}）在 loom-b2 上创建文件 ${writeTarget}，等待我在审批卡允许，不要使用本地 bash 或 write/edit。内容恰好一行 write-ok（带一个结尾换行）。只允许用这条写命令：printf 'write-ok\\n' > ${writeTarget} ，然后用 wc -l ${writeTarget} 和 od -c ${writeTarget} 读回确认，不要执行 whoami 等任何其他无关命令，最后告诉我结果。`)
   const writeTurn = await settleTurn(writeBaseline, 'write')
   const writeReply = (writeTurn.snapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(writeReply?.body?.length > 0, 'main assistant produced no agent reply for the b2 write')
@@ -1456,7 +1456,7 @@ export async function R11(c) {
   assert.ok(readBaseline.runIds.has(writeRuns[0].id), 'the read baseline must already contain the write run')
   assert.equal(writeRuns[0].status, 'succeeded', 'the write run must still be the succeeded one at the read send')
   // Read path: ls the directory; the agent reply must contain the pre-planted stamp.
-  await sendComposer(c, `请通过 rovai_loom 的 loom.workspace.run（workspaceId=${b2.workspaceId}）在 loom-b2 上执行 ls -la ${b2.workRoot}，等待我在审批卡允许，并把输出原样告诉我；不要改用文件列表工具。`)
+  await sendComposer(c, `请通过 loom_loom 的 loom.workspace.run（workspaceId=${b2.workspaceId}）在 loom-b2 上执行 ls -la ${b2.workRoot}，等待我在审批卡允许，并把输出原样告诉我；不要改用文件列表工具。`)
   const readTurn = await settleTurn(readBaseline, 'read')
   const readReply = (readTurn.snapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(readReply?.body?.includes(stamp), 'readback reply missing the pre-planted artifact; the ls output is not genuinely from loom-b2')

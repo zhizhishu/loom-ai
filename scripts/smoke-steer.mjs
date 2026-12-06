@@ -106,7 +106,7 @@ try {
   }
   const created=await core.request('threads.create',{commandId:randomUUID(),name:'Steer isolated acceptance',workspace:{projectPath:project},memberAgentIds:['agent_1','agent_2','agent_3'],defaultLeadAgentId:'agent_1',collaborationMode:'peer'})
   assert.equal(created.status,'applied');threadId=created.payload.threadId
-  db=new DatabaseSync(join(data,'rovai.sqlite'),{readOnly:true})
+  db=new DatabaseSync(join(data,'loom.sqlite'),{readOnly:true})
   failedExecution=()=>db.prepare("SELECT id,status,last_error_code,public_runtime_failure_json FROM agent_run WHERE camp_id=? AND status IN ('failed','cancelled') LIMIT 1").get(threadId)
   const runs=()=>db.prepare('SELECT r.id,c.agent_id,r.status,r.execution_epoch,r.last_error_code FROM agent_run r JOIN conversation c ON c.id=r.conversation_id WHERE r.camp_id=? ORDER BY r.created_at,r.id').all(threadId)
   const deliveries=messageId=>db.prepare('SELECT id,recipient_agent_id,status,requested_mode,claimed_agent_run_id,failure_code FROM camp_message_delivery WHERE message_id=? ORDER BY recipient_agent_id').all(messageId)
@@ -133,19 +133,19 @@ try {
     assert.notEqual(deliveries(supplement)[0].status,'waiting')
     report.cases.push({name:'cancel with in-flight steer: no later side effect or successor',status:'passed',inputs:inputs(target.id),delivery:deliveries(supplement)})
   } else if(scenario!=='mixed-only') {
-  await send(['agent_1'],'隔离验收：依次执行 node ./hold.mjs codex 和 node ./hold.mjs second（分成两次工具调用），不修改脚本。按本轮后续用户输入写文件；两次工具结束后用 rovai send --public-only 公开结果，并在最终回复中再次输出结果，不联系其他队员。')
+  await send(['agent_1'],'隔离验收：依次执行 node ./hold.mjs codex 和 node ./hold.mjs second（分成两次工具调用），不修改脚本。按本轮后续用户输入写文件；两次工具结束后用 loom send --public-only 公开结果，并在最终回复中再次输出结果，不联系其他队员。')
   await wait(()=>exists('codex.ready'),'Codex tool boundary')
   const codexRun=runs().find(r=>r.agent_id==='agent_1').id
   await wait(()=>inputs(codexRun)[0]?.status==='accepted','initial native input accepted',60_000)
   const initial=inputs(codexRun);assert.equal(initial.length,1)
-  const ordinary=scenario==='steer-only' ? null : await send(['agent_1'],'请把 ORDINARY_QUEUE 写入 ordinary.txt，然后用 rovai send --public-only 报告。')
+  const ordinary=scenario==='steer-only' ? null : await send(['agent_1'],'请把 ORDINARY_QUEUE 写入 ordinary.txt，然后用 loom send --public-only 报告。')
   const text=await send(['agent_1'],'补充要求：工具结束后把 STEER_TEXT_成功 写入 text-result.txt。保留后续附件要求。','steer')
   await wait(()=>inputs(codexRun).find(i=>i.source_delivery_id===deliveries(text)[0].id&&i.dispatch_started_at),'text dispatch prepared',60_000)
   await writeFile(join(project,'codex.release'),'release')
   await wait(()=>exists('second.ready'),'second tool boundary')
   await wait(()=>inputs(codexRun).find(i=>i.source_delivery_id===deliveries(text)[0].id&&i.status==='accepted'),'text input accepted',60_000)
   const attachmentPath=join(project,'steer-attachment.txt')
-  await writeFile(attachmentPath,'这是本轮补充要求：把 ATTACHMENT_成功 写入 attachment-result.txt，完成后用 rovai send --public-only 报告 STEER_TEXT_成功 ATTACHMENT_成功。')
+  await writeFile(attachmentPath,'这是本轮补充要求：把 ATTACHMENT_成功 写入 attachment-result.txt，完成后用 loom send --public-only 报告 STEER_TEXT_成功 ATTACHMENT_成功。')
   const attachment=await send(['agent_1'],'','steer',[{id:randomUUID(),sourcePath:attachmentPath,displayName:'steer-attachment.txt',kind:'file',mediaType:'text/plain',observedByteSize:Buffer.byteLength(await readFile(attachmentPath))}])
   await wait(()=>inputs(codexRun).find(i=>i.source_delivery_id===deliveries(attachment)[0].id&&i.dispatch_started_at),'attachment dispatch prepared',60_000)
   await writeFile(join(project,'second.release'),'release')
@@ -169,12 +169,12 @@ try {
   }
   if(scenario==='full'||scenario==='mixed-only') {
   const runsBeforeMixed=runs().length
-  await send(['agent_1'],'执行 node ./hold.mjs mixed-codex，不修改脚本。结束后把后续用户要求写入 mixed-codex.txt 并用 rovai send --public-only 报告；无后续要求写 ORIGINAL。')
-  await send(['agent_2'],'执行 node ./hold.mjs mixed-opencode，不修改脚本。结束后用 rovai send --public-only 报告 ORIGINAL，并在最终回复中再次输出 ORIGINAL。')
+  await send(['agent_1'],'执行 node ./hold.mjs mixed-codex，不修改脚本。结束后把后续用户要求写入 mixed-codex.txt 并用 loom send --public-only 报告；无后续要求写 ORIGINAL。')
+  await send(['agent_2'],'执行 node ./hold.mjs mixed-opencode，不修改脚本。结束后用 loom send --public-only 报告 ORIGINAL，并在最终回复中再次输出 ORIGINAL。')
   await wait(()=>exists('mixed-codex.ready'),'mixed Codex boundary');await wait(()=>exists('mixed-opencode.ready'),'mixed OpenCode boundary')
   const mixedTarget=runs().find(r=>r.agent_id==='agent_1'&&r.status==='running')
   await wait(()=>inputs(mixedTarget.id)[0]?.status==='accepted','mixed initial input accepted',60_000)
-  const multi=await send(['agent_1','agent_2','agent_3'],'隔离多队员要求：每人把文本 MIXED_成功 原样写入自己的文件。agent_1 的文件是 mixed-codex.txt；agent_2 是 mixed-opencode.txt；agent_3 是 mixed-idle.txt。文件正文只包含 MIXED_成功，不写姓名或说明。各自只写自己的文件，用 rovai send --public-only 报告，并在最终回复中再次输出 MIXED_成功。','steer')
+  const multi=await send(['agent_1','agent_2','agent_3'],'隔离多队员要求：每人把文本 MIXED_成功 原样写入自己的文件。agent_1 的文件是 mixed-codex.txt；agent_2 是 mixed-opencode.txt；agent_3 是 mixed-idle.txt。文件正文只包含 MIXED_成功，不写姓名或说明。各自只写自己的文件，用 loom send --public-only 报告，并在最终回复中再次输出 MIXED_成功。','steer')
   await wait(()=>inputs(runs().find(r=>r.agent_id==='agent_1'&&r.status==='running').id).some(i=>i.input_kind==='steer'&&i.dispatch_started_at),'mixed steer dispatched')
   const route=deliveries(multi)
   assert.equal(route[0].requested_mode,'steer');assert.equal(route[1].requested_mode,'start');assert.equal(route[1].status,'waiting');assert.equal(route[2].requested_mode,'start')

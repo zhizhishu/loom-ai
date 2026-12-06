@@ -89,7 +89,7 @@ const sha256Of = (contents) => createHash('sha256').update(contents).digest('hex
 
 export function defaultCoreBinaryPath() {
   // The Core program name belongs to the generation table, not to this file.
-  return debugCorePath({ repositoryRoot: repository, override: process.env.ROVAI_CORE_BIN })
+  return debugCorePath({ repositoryRoot: repository, override: process.env.LOOM_CORE_BIN })
 }
 
 /**
@@ -210,11 +210,11 @@ export async function runCorePiIntegrationEvidence({
     throw new Error('core-pi integration requires a non-empty harmless prompt')
   }
 
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-loom-e3-corepi-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-e3-corepi-')))
   // `rm` is idempotent; a Core whose exit could not be confirmed sets `preserveFixture`, because
   // deleting files a live process still owns would both race it and destroy the only evidence.
   let preserveFixture = false
-  const keepFixture = process.env.ROVAI_KEEP_LOOM_E3_FIXTURE === '1'
+  const keepFixture = process.env.LOOM_KEEP_LOOM_E3_FIXTURE === '1'
 
   const isolatedHome = join(fixture, 'home')
   const isolatedTemporary = join(fixture, 'tmp')

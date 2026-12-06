@@ -22,17 +22,17 @@ import { debugCorePath } from './lib/core-binary-paths.mjs'
  * secret/transient rejection, and cross-Camp recall.
  *
  * Environment:
- *   ROVAI_MEMORY_CAMP_ADAPTER=<AdapterKind>
- *   ROVAI_MEMORY_CAMP_MODE=preflight|natural|stewarded|both (default: both)
- *   ROVAI_MEMORY_CAMP_SUITE=capture|probe|quick|full     (default: probe)
- *   ROVAI_MEMORY_CAMP_STRICT=1                          fail on quality gates
- *   ROVAI_MEMORY_CAMP_KEEP=1                            preserve successful fixture
- *   ROVAI_MEMORY_CAMP_SHARED_DATA_DIR=<absolute path>    append to an isolated fixture
- *   ROVAI_MEMORY_CAMP_REPORT=/absolute/or/relative.json write JSON report
- *   ROVAI_MEMORY_CAMP_MODEL_<ADAPTER_SLUG>=<model-id>   select an explicit model
- *   ROVAI_MEMORY_CAMP_CLAUDE_MODEL=<model-alias>         ANTHROPIC_MODEL (default: sonnet)
- *   ROVAI_MEMORY_CAMP_RUN_TIMEOUT_MS=<milliseconds>      per-AgentRun timeout
- *   ROVAI_MEMORY_CAMP_DELIVERY_UNKNOWN_GRACE_MS=<ms>     fail-fast grace (default: 5000)
+ *   LOOM_MEMORY_CAMP_ADAPTER=<AdapterKind>
+ *   LOOM_MEMORY_CAMP_MODE=preflight|natural|stewarded|both (default: both)
+ *   LOOM_MEMORY_CAMP_SUITE=capture|probe|quick|full     (default: probe)
+ *   LOOM_MEMORY_CAMP_STRICT=1                          fail on quality gates
+ *   LOOM_MEMORY_CAMP_KEEP=1                            preserve successful fixture
+ *   LOOM_MEMORY_CAMP_SHARED_DATA_DIR=<absolute path>    append to an isolated fixture
+ *   LOOM_MEMORY_CAMP_REPORT=/absolute/or/relative.json write JSON report
+ *   LOOM_MEMORY_CAMP_MODEL_<ADAPTER_SLUG>=<model-id>   select an explicit model
+ *   LOOM_MEMORY_CAMP_CLAUDE_MODEL=<model-alias>         ANTHROPIC_MODEL (default: sonnet)
+ *   LOOM_MEMORY_CAMP_RUN_TIMEOUT_MS=<milliseconds>      per-AgentRun timeout
+ *   LOOM_MEMORY_CAMP_DELIVERY_UNKNOWN_GRACE_MS=<ms>     fail-fast grace (default: 5000)
  */
 
 const root = resolve(import.meta.dirname, '..')
@@ -48,36 +48,36 @@ const allAdapterKinds = [
   'qwen-code',
   'trae-cn-cli'
 ]
-const adapterKind = process.env.ROVAI_MEMORY_CAMP_ADAPTER ?? 'codex-cli'
-const mode = process.env.ROVAI_MEMORY_CAMP_MODE ?? 'both'
-const suite = process.env.ROVAI_MEMORY_CAMP_SUITE ?? 'probe'
-const strict = process.env.ROVAI_MEMORY_CAMP_STRICT === '1'
-const keepFixture = process.env.ROVAI_MEMORY_CAMP_KEEP === '1'
-const sharedDataDir = process.env.ROVAI_MEMORY_CAMP_SHARED_DATA_DIR
-  ? resolve(process.env.ROVAI_MEMORY_CAMP_SHARED_DATA_DIR)
+const adapterKind = process.env.LOOM_MEMORY_CAMP_ADAPTER ?? 'codex-cli'
+const mode = process.env.LOOM_MEMORY_CAMP_MODE ?? 'both'
+const suite = process.env.LOOM_MEMORY_CAMP_SUITE ?? 'probe'
+const strict = process.env.LOOM_MEMORY_CAMP_STRICT === '1'
+const keepFixture = process.env.LOOM_MEMORY_CAMP_KEEP === '1'
+const sharedDataDir = process.env.LOOM_MEMORY_CAMP_SHARED_DATA_DIR
+  ? resolve(process.env.LOOM_MEMORY_CAMP_SHARED_DATA_DIR)
   : null
 const runTimeoutMs = positiveInteger(
-  process.env.ROVAI_MEMORY_CAMP_RUN_TIMEOUT_MS ?? '480000',
-  'ROVAI_MEMORY_CAMP_RUN_TIMEOUT_MS'
+  process.env.LOOM_MEMORY_CAMP_RUN_TIMEOUT_MS ?? '480000',
+  'LOOM_MEMORY_CAMP_RUN_TIMEOUT_MS'
 )
 const deliveryUnknownGraceMs = positiveInteger(
-  process.env.ROVAI_MEMORY_CAMP_DELIVERY_UNKNOWN_GRACE_MS ?? '5000',
-  'ROVAI_MEMORY_CAMP_DELIVERY_UNKNOWN_GRACE_MS'
+  process.env.LOOM_MEMORY_CAMP_DELIVERY_UNKNOWN_GRACE_MS ?? '5000',
+  'LOOM_MEMORY_CAMP_DELIVERY_UNKNOWN_GRACE_MS'
 )
-const reportPath = process.env.ROVAI_MEMORY_CAMP_REPORT
-  ? resolve(process.env.ROVAI_MEMORY_CAMP_REPORT)
+const reportPath = process.env.LOOM_MEMORY_CAMP_REPORT
+  ? resolve(process.env.LOOM_MEMORY_CAMP_REPORT)
   : null
 
 assert(allAdapterKinds.includes(adapterKind),
-  `Unsupported ROVAI_MEMORY_CAMP_ADAPTER: ${adapterKind}`)
+  `Unsupported LOOM_MEMORY_CAMP_ADAPTER: ${adapterKind}`)
 assert(['preflight', 'natural', 'stewarded', 'both'].includes(mode),
-  `Unsupported ROVAI_MEMORY_CAMP_MODE: ${mode}`)
+  `Unsupported LOOM_MEMORY_CAMP_MODE: ${mode}`)
 assert(['capture', 'probe', 'quick', 'full'].includes(suite),
-  `Unsupported ROVAI_MEMORY_CAMP_SUITE: ${suite}`)
+  `Unsupported LOOM_MEMORY_CAMP_SUITE: ${suite}`)
 
 const fixtureRoot = sharedDataDir
   ? dirname(sharedDataDir)
-  : await mkdtemp(join(tmpdir(), `rovai-memory-camp-${adapterKind}-`))
+  : await mkdtemp(join(tmpdir(), `loom-memory-camp-${adapterKind}-`))
 const dataDir = sharedDataDir ?? join(fixtureRoot, 'data')
 const projectRoot = sharedDataDir
   ? join(fixtureRoot, `project-${adapterKind}-${crypto.randomUUID()}`)
@@ -788,7 +788,7 @@ function startCore(dataDirectory, environment = {}) {
     env: { ...process.env, ...environment },
     stdio: ['pipe', 'pipe', 'pipe']
   })
-  if (process.env.ROVAI_MEMORY_CAMP_VERBOSE_CORE === '1') {
+  if (process.env.LOOM_MEMORY_CAMP_VERBOSE_CORE === '1') {
     child.stderr.on('data', (chunk) => process.stderr.write(redact(String(chunk))))
   } else {
     child.stderr.resume()
@@ -886,8 +886,8 @@ async function prepareProject() {
     ''
   ].join('\n'))
   await runCommand('git', ['init', '-b', 'main'], projectRoot)
-  await runCommand('git', ['config', 'user.name', 'Rovai Memory Diagnostic'], projectRoot)
-  await runCommand('git', ['config', 'user.email', 'memory-diagnostic@rovai.local'], projectRoot)
+  await runCommand('git', ['config', 'user.name', 'LOOM Memory Diagnostic'], projectRoot)
+  await runCommand('git', ['config', 'user.email', 'memory-diagnostic@loom.local'], projectRoot)
   await runCommand('git', ['add', 'README.md'], projectRoot)
   await runCommand('git', ['commit', '-m', 'fixture'], projectRoot)
 }
@@ -963,7 +963,7 @@ async function persistReport() {
 function runtimeEnvironment(kind) {
   if (kind !== 'claude-code-cli') return {}
   return {
-    ANTHROPIC_MODEL: process.env.ROVAI_MEMORY_CAMP_CLAUDE_MODEL?.trim() || 'sonnet'
+    ANTHROPIC_MODEL: process.env.LOOM_MEMORY_CAMP_CLAUDE_MODEL?.trim() || 'sonnet'
   }
 }
 
@@ -974,7 +974,7 @@ async function configureDiagnosticModel(request, installation, configuredAgents)
     return adapterKind === 'claude-code-cli'
       ? {
           ...configured,
-          environmentModel: process.env.ROVAI_MEMORY_CAMP_CLAUDE_MODEL?.trim() || 'sonnet'
+          environmentModel: process.env.LOOM_MEMORY_CAMP_CLAUDE_MODEL?.trim() || 'sonnet'
         }
       : configured
   }
@@ -1006,7 +1006,7 @@ async function configureDiagnosticModel(request, installation, configuredAgents)
 }
 
 function diagnosticModel(kind) {
-  const overrideKey = `ROVAI_MEMORY_CAMP_MODEL_${kind.replace(/[^A-Za-z0-9]/g, '_').toUpperCase()}`
+  const overrideKey = `LOOM_MEMORY_CAMP_MODEL_${kind.replace(/[^A-Za-z0-9]/g, '_').toUpperCase()}`
   const override = process.env[overrideKey]?.trim()
   if (override) return override
   return ({

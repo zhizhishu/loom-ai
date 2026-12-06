@@ -7,17 +7,16 @@ import { appExecutablePath, resolvePackageGeneration } from './lib/package-gener
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
-// The App binary is named by the generation of the App that was handed in: the
-// current LOOM layout by default, and the pre-rename Rovai layout only when that
-// App is passed explicitly.
+// The App binary is named by the App that was handed in: the current LOOM layout;
+// any other App identity is refused.
 const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
-const fixtureRoot = process.env.ROVAI_MONITORING_ACCEPT_FIXTURE_ROOT
-  ?? await mkdtemp(join(tmpdir(), 'rovai-monitoring-ui-accept-'))
+const fixtureRoot = process.env.LOOM_MONITORING_ACCEPT_FIXTURE_ROOT
+  ?? await mkdtemp(join(tmpdir(), 'loom-monitoring-ui-accept-'))
 const dataDir = join(fixtureRoot, 'user-data')
 const homeDir = join(fixtureRoot, 'home')
-const outputDir = process.env.ROVAI_MONITORING_ACCEPT_OUTPUT_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-monitoring-ui-captures-'))
-const port = Number(process.env.ROVAI_MONITORING_ACCEPT_DEBUG_PORT ?? 9501)
+const outputDir = process.env.LOOM_MONITORING_ACCEPT_OUTPUT_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-monitoring-ui-captures-'))
+const port = Number(process.env.LOOM_MONITORING_ACCEPT_DEBUG_PORT ?? 9501)
 
 await mkdir(dataDir, { recursive: true })
 await mkdir(homeDir, { recursive: true })
@@ -127,11 +126,11 @@ async function assertNoHorizontalOverflow(cdp, context) {
 }
 
 async function request(cdp, method, params = {}) {
-  return evaluate(cdp, 'window.rovai.request(' + JSON.stringify(method) + ', ' + JSON.stringify(params) + ')', true)
+  return evaluate(cdp, 'window.loom.request(' + JSON.stringify(method) + ', ' + JSON.stringify(params) + ')', true)
 }
 
 async function setTheme(cdp, preference) {
-  await evaluate(cdp, 'window.rovai.appearance.setPreference(' + JSON.stringify(preference) + ')', true)
+  await evaluate(cdp, 'window.loom.appearance.setPreference(' + JSON.stringify(preference) + ')', true)
   const expected = preference === 'night' ? 'night' : 'day'
   await waitForExpression(cdp, 'document.documentElement.dataset.theme === ' + JSON.stringify(expected))
 }
@@ -148,7 +147,7 @@ async function launchApp(width, height) {
     env: {
       ...process.env,
       HOME: homeDir,
-      ROVAI_ALLOW_ISOLATED_INSTANCE: '1'
+      LOOM_ALLOW_ISOLATED_INSTANCE: '1'
     }
   })
   child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
@@ -164,9 +163,9 @@ async function launchApp(width, height) {
       deviceScaleFactor: 1,
       mobile: false
     })
-    await waitForExpression(cdp, "Boolean(window.rovai && document.querySelector('.app-shell'))", 45_000)
+    await waitForExpression(cdp, "Boolean(window.loom && document.querySelector('.app-shell'))", 45_000)
     const health = await request(cdp, 'health.check')
-    assert(await realpath(health.database.path) === await realpath(join(dataDir, 'rovai.sqlite')),
+    assert(await realpath(health.database.path) === await realpath(join(dataDir, 'loom.sqlite')),
       'isolated Application opened the wrong database')
     return { cdp, child }
   } catch (error) {

@@ -898,7 +898,7 @@ describe('staged bundle', () => {
     const requests = readFileSync(requestLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
     assert.ok(requests.length >= 1, 'the fixture entry must have received a request')
     assert.deepEqual([...new Set(requests.map((request) => request.type))], ['get_state'])
-    for (const request of requests) assert.match(request.id, /^rovai-embedded-pi-verify-/)
+    for (const request of requests) assert.match(request.id, /^loom-embedded-pi-verify-/)
     assert.ok(!readFileSync(requestLog, 'utf8').includes('prompt'))
   })
 

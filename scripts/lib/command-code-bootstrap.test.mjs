@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 test('Command Mod registers before ready and replaces instructions only after valid control input', () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-command-bootstrap-'));
+  const root = mkdtempSync(join(tmpdir(), 'loom-command-bootstrap-'));
   const module = new URL('../../crates/loom-core/src/command_code/bootstrap.mjs', import.meta.url).href;
   try {
     for (const registrationFails of [false, true]) {
@@ -20,7 +20,7 @@ test('Command Mod registers before ready and replaces instructions only after va
         load({
           addCommand(value) {
             if (${registrationFails}) throw new Error('registration failed');
-            assert.equal(value.name, 'rovai-bootstrap');
+            assert.equal(value.name, 'loom-bootstrap');
             command = value;
           },
           hooks(value) {
@@ -45,8 +45,8 @@ test('Command Mod registers before ready and replaces instructions only after va
           assert.throws(() => command.handler({ args }), { message: 'command_code_bootstrap_invalid' });
           assert.equal(hooks.appendSystemPrompt(), a);
         }
-      `], { env: { ...process.env, ROVAI_COMMAND_CODE_BOOTSTRAP_ROOT: root,
-        ROVAI_COMMAND_CODE_BOOTSTRAP_NONCE: 'nonce-ok' }, encoding: 'utf8' });
+      `], { env: { ...process.env, LOOM_COMMAND_CODE_BOOTSTRAP_ROOT: root,
+        LOOM_COMMAND_CODE_BOOTSTRAP_NONCE: 'nonce-ok' }, encoding: 'utf8' });
       assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE_INVALID_JSON|甲的 Charter/);
       if (registrationFails) {
         assert.notEqual(result.status, 0);

@@ -25,8 +25,8 @@ import { join } from 'node:path'
 export const SCRIPT_NAME = 'accept-cross-device-node'
 export const EVIDENCE_VERSION = 1
 
-/** `loom_web::HOST_WEB_PROTOCOL_VERSION` (crates/rovai-web/src/lib.rs:43). */
-export const HOST_WEB_PROTOCOL_VERSION = 5
+/** `loom_web::HOST_WEB_PROTOCOL_VERSION` (crates/loom-web/src/lib.rs:43). */
+export const HOST_WEB_PROTOCOL_VERSION = 6
 
 /** The closed four-runtime set (`loom_protocol::v2_domain::RuntimeKind`). */
 export const RUNTIME_KINDS = Object.freeze(['pi', 'deepseek-harness', 'codex-cli', 'claude-code-cli'])
@@ -194,7 +194,7 @@ export function parseArguments (argv) {
 
 function kebab (key) { return key.replace(/[A-Z]/gu, letter => `-${letter.toLowerCase()}`) }
 
-/** Mirrors `rovai-web/src/nodes.rs::valid_scope_id`. */
+/** Mirrors `loom-web/src/nodes.rs::valid_scope_id`. */
 export function assertScopeId (value, label) {
   const ok = typeof value === 'string' && value.length > 0 && value.length <= 80 &&
     !value.includes('\u0000') && ![...value].some(character => character.charCodeAt(0) < 0x20 || character.charCodeAt(0) === 0x7f)
@@ -478,7 +478,7 @@ export function remoteNodeIds (nodeList) {
 
 /**
  * Advertisement only. `availability` is the host's own projection
- * (crates/rovai-web/src/nodes.rs::list_nodes); it never proves a load or a call.
+ * (crates/loom-web/src/nodes.rs::list_nodes); it never proves a load or a call.
  */
 export function runtimeAdvertisement (node, kinds = RUNTIME_KINDS) {
   const clis = Array.isArray(node?.clis) ? node.clis : []
@@ -596,7 +596,7 @@ export function planCommands (options) {
         'the channel is admitted on the loopback listener or through the configured https public origin (POST /api/v1/nodes/pair otherwise answers node_channel_requires_https)',
         'only the Owner mints a code: a member session is answered node_pair_owner_only',
         'the code lands in pair-code.secret (0600) and is never printed or logged',
-        `same CLI equivalent: rovai-server node-pair --data-dir ${hostRoot}`
+        `same CLI equivalent: loom-server node-pair --data-dir ${hostRoot}`
       ]
     },
     {
@@ -621,7 +621,7 @@ export function planCommands (options) {
       notes: [
         'the mission id must be new: an existing mission workspace is returned unchanged',
         'a fresh synthetic id works (the existing b6 acceptance uses mission_b6/camp_b6); it stores a workspace record and does not create a Core Mission',
-        `same CLI equivalent: rovai-server workspace-prepare --data-dir ${hostRoot} --mission ${placeholder('mission')} --camp ${placeholder('camp')} --node ${placeholder('nodeId')} --source ${placeholder('git-repo-on-node')}`
+        `same CLI equivalent: loom-server workspace-prepare --data-dir ${hostRoot} --mission ${placeholder('mission')} --camp ${placeholder('camp')} --node ${placeholder('nodeId')} --source ${placeholder('git-repo-on-node')}`
       ]
     },
     {
@@ -633,7 +633,7 @@ export function planCommands (options) {
         'a read above 1 MiB is truncated and never counts as a byte proof',
         'without --expected-sha256 the byte identity slice is NOT_RUN, never PASS',
         'add --require-runtime pi,codex-cli,deepseek-harness,claude-code-cli to turn a missing advertisement into a FAIL; otherwise every runtime is recorded ADVERTISED/MISSING only',
-        `same CLI equivalent: rovai-server workspace-files --data-dir ${hostRoot} --mission ${placeholder('mission')} read ${placeholder('path/in/worktree')}`
+        `same CLI equivalent: loom-server workspace-files --data-dir ${hostRoot} --mission ${placeholder('mission')} read ${placeholder('path/in/worktree')}`
       ]
     },
     {

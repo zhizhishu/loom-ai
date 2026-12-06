@@ -28,7 +28,7 @@ test('linux personal workflow ships one linux x64 artifact and verifies the deli
 test('linux personal launcher starts server with isolated runtime and five computer defaults', () => {
   const manager = read('scripts/manage-loom-personal.sh')
   for (const snippet of [
-    'ROVAI_EMBEDDED_PI_ROOT="$root/runtime/pi"',
+    'LOOM_EMBEDDED_PI_ROOT="$root/runtime/pi"',
     'LOOM_COMPUTER_PYTHON="$computer/python"',
     'LOOM_COMPUTER_HELPER="$computer/host_desktop.py"',
     'LOOM_COMPUTER_AGENT_PYTHON="$computer/python"',
@@ -398,27 +398,24 @@ test('an upgrade keeps a previously selected Claude opt-in', t => {
   assert.equal(claudeLine(startOutput(f).stdout), 'unset')
 })
 
-// --- program names across the LOOM rename ----------------------------------
-// A package being installed or run portable is a *new* package and must ship the
-// current loom* program names. An already installed version being started or
-// rolled back to may predate the rename, so its servers/host/CLI are resolved
-// against the files it really ships: loom* first, rovai* as the compatible
-// second spelling. Only executable names are involved; the state files, their
-// schema and the data directory are unchanged by this.
-const legacyProgramNames = { 'loom-server': 'rovai-server', 'loom-host': 'rovai-host', loom: 'rovai' }
+// --- program names of one LOOM package ------------------------------------
+// There is exactly one program spelling. A package that ships any other name is
+// refused on install, portable run, start and rollback alike, so a foreign
+// package can never enter this install line and no alias is ever launched.
+const foreignProgramNames = { 'loom-server': 'helper-server', 'loom-host': 'helper-host', loom: 'helper' }
 
-// Rewrite one fake package in place to the pre-rename program spelling.
-function renameProgramsToLegacy(packageDir) {
-  for (const [current, legacy] of Object.entries(legacyProgramNames)) {
+// Rewrite one fake package in place to a foreign program spelling.
+function renameProgramsToForeign(packageDir) {
+  for (const [current, foreign] of Object.entries(foreignProgramNames)) {
     const source = join(packageDir, current)
     if (!existsSync(source)) continue
-    writeFileSync(join(packageDir, legacy), readFileSync(source))
-    chmodSync(join(packageDir, legacy), 0o755)
+    writeFileSync(join(packageDir, foreign), readFileSync(source))
+    chmodSync(join(packageDir, foreign), 0o755)
     rmSync(source)
   }
 }
 
-// A reporting Server stand-in written under whichever name the release ships.
+// A reporting Server stand-in written under the name the release ships.
 function recordInstalledServerUnder(release, name) {
   const server = join(release, name)
   writeFileSync(server, reportingServer)
@@ -426,57 +423,32 @@ function recordInstalledServerUnder(release, name) {
   return server
 }
 
-test('install and portable still require the current loom* program names', t => {
+test('install and portable require the LOOM program names', t => {
   const f = fixture(t)
-  renameProgramsToLegacy(f.pkg)
-  // A legacy package is still a valid *installed* version, but it can never
-  // become a new installation or a portable run: that would let a package built
-  // before the rename enter the current install line.
+  renameProgramsToForeign(f.pkg)
   const install = manageFails(f, ['install', '--package-dir', f.pkg, '--data-dir', f.data])
   assert.notEqual(install.status, 0)
   assert.match(install.stderr, /missing executable loom-server/)
   assert.equal(existsSync(join(f.install, '.loom-current')), false)
-  const portable = manageFails(f, ['portable', '--package-dir', f.pkg, '--data-dir', join(f.root, 'portable-legacy')])
+  const portable = manageFails(f, ['portable', '--package-dir', f.pkg, '--data-dir', join(f.root, 'portable-foreign')])
   assert.notEqual(portable.status, 0)
   assert.match(portable.stderr, /missing executable loom-server/)
 })
 
-test('an installed pre-rename version still starts by its own program names', t => {
+test('an installed version with a foreign program name is refused at start and rollback', t => {
   const f = fixture(t)
-  // A current install first, so the state files are written by the same manager.
   manage(f, ['install', '--package-dir', f.pkg, '--data-dir', f.data, '--runtimes', 'pi'])
   const release = join(f.install, 'versions', 'a'.repeat(40))
-  renameProgramsToLegacy(release)
-  // Only the legacy Server exists now, and it reports the environment it got, so
-  // a successful start proves the launcher executed the version's own spelling.
-  recordInstalledServerUnder(release, 'rovai-server')
-  const started = manage(f, ['start', '--port', '64995'])
-  assert.match(started.stdout, /^ENABLED=pi$/m)
-  // The state files and their schema are untouched by program-name resolution.
+  renameProgramsToForeign(release)
+  const start = manageFails(f, ['start'])
+  assert.notEqual(start.status, 0)
+  assert.match(start.stderr, /missing executable loom-server/)
+  const rollback = manageFails(f, ['rollback'])
+  assert.notEqual(rollback.status, 0)
   assert.equal(readFileSync(join(f.install, '.loom-current'), 'utf8').trim(), 'a'.repeat(40))
-  // The shell stores a physical POSIX path, including when these fixtures run under Git Bash.
-  const canonicalData = spawnSync('sh', ['-c', 'CDPATH= cd -- "$1" && pwd -P', 'sh', f.data], {
-    encoding: 'utf8', timeout: 60000
-  })
-  assert.equal(canonicalData.status, 0, canonicalData.stderr || canonicalData.stdout)
-  assert.equal(readFileSync(join(f.install, '.loom-data-dir'), 'utf8').trim(), canonicalData.stdout.trim())
-  assert.equal(savedRuntimes(f), 'pi')
-  assert.match(manage(f, ['status']).stdout, /^current=a{40}$/m)
 })
 
-test('an installed version is preferred by its loom* names when it ships both', t => {
-  const f = fixture(t)
-  manage(f, ['install', '--package-dir', f.pkg, '--data-dir', f.data, '--runtimes', 'pi'])
-  const release = join(f.install, 'versions', 'a'.repeat(40))
-  // Both spellings present: loom-server wins, exactly like the Windows manager.
-  writeFileSync(join(release, 'rovai-server'), '#!/bin/sh\nprintf "SPELLING=legacy\\n"\n')
-  chmodSync(join(release, 'rovai-server'), 0o755)
-  recordInstalledServerUnder(release, 'loom-server')
-  assert.match(manage(f, ['start', '--port', '64994']).stdout, /^ENABLED=pi$/m)
-  assert.doesNotMatch(manage(f, ['start', '--port', '64993']).stdout, /SPELLING=legacy/)
-})
-
-test('start and rollback refuse an installed version that ships neither spelling', t => {
+test('start refuses an installed version whose program was half-copied', t => {
   const f = fixture(t)
   manage(f, ['install', '--package-dir', f.pkg, '--data-dir', f.data, '--runtimes', 'pi'])
   const release = join(f.install, 'versions', 'a'.repeat(40))
@@ -484,45 +456,32 @@ test('start and rollback refuse an installed version that ships neither spelling
   rmSync(join(release, 'loom-host'))
   const start = manageFails(f, ['start'])
   assert.notEqual(start.status, 0)
-  assert.match(start.stderr, /missing executable loom-host \(also accepts the pre-rename name\)/)
-  const rollback = manageFails(f, ['rollback'])
-  assert.notEqual(rollback.status, 0)
+  assert.match(start.stderr, /missing executable loom-host/)
   assert.equal(readFileSync(join(f.install, '.loom-current'), 'utf8').trim(), 'a'.repeat(40))
 })
 
-test('rollback switches onto a pre-rename installed version without touching the state', t => {
+test('rollback switches between two installed LOOM versions without touching the state', t => {
   const f = fixture(t)
-  // Install the current package, then a second version whose programs keep the
-  // current names and is the only candidate previous release.
   manage(f, ['install', '--package-dir', f.pkg, '--data-dir', f.data, '--runtimes', 'pi'])
   const current = 'a'.repeat(40), previous = 'b'.repeat(40)
   const previousPackage = makeFakePackage(join(f.root, 'previous'), previous)
   manage(f, ['install', '--package-dir', previousPackage, '--runtimes', 'pi'])
   assert.equal(readFileSync(join(f.install, '.loom-current'), 'utf8').trim(), previous)
-  // Both directions are made pre-rename, so the installed version that is
-  // started now and the rollback target are each verified by the names they
-  // really ship instead of the current loom* spelling.
   const previousRelease = join(f.install, 'versions', previous)
   const currentRelease = join(f.install, 'versions', current)
-  renameProgramsToLegacy(previousRelease)
-  renameProgramsToLegacy(currentRelease)
-  recordInstalledServerUnder(previousRelease, 'rovai-server')
-  recordInstalledServerUnder(currentRelease, 'rovai-server')
+  recordInstalledServerUnder(previousRelease, 'loom-server')
+  recordInstalledServerUnder(currentRelease, 'loom-server')
   assert.match(manage(f, ['start', '--port', '64992']).stdout, /^ENABLED=pi$/m)
   const switched = manage(f, ['rollback'])
   assert.match(switched.stdout, /Previous program version selected/)
   assert.equal(readFileSync(join(f.install, '.loom-current'), 'utf8').trim(), current)
   assert.equal(readFileSync(join(f.install, '.loom-previous'), 'utf8').trim(), previous)
-  // The rollback target is launched under its own spelling too.
   assert.match(manage(f, ['start', '--port', '64991']).stdout, /^ENABLED=pi$/m)
-  // A rollback onto the pre-rename version is refused once it no longer ships
-  // either CLI spelling: a half-copied version is a broken package, and the
-  // recorded versions are left exactly as they were.
-  rmSync(join(previousRelease, 'rovai'), { force: true })
+  // A rollback onto a version without its CLI is refused and both records stay.
   rmSync(join(previousRelease, 'loom'), { force: true })
   const refused = manageFails(f, ['rollback'])
   assert.notEqual(refused.status, 0)
-  assert.match(refused.stderr, /missing executable loom \(also accepts the pre-rename name\)/)
+  assert.match(refused.stderr, /missing executable loom/)
   assert.equal(readFileSync(join(f.install, '.loom-current'), 'utf8').trim(), current)
   assert.equal(readFileSync(join(f.install, '.loom-previous'), 'utf8').trim(), previous)
 })
@@ -603,7 +562,7 @@ test('linux workflow runs the node pairing TLS acceptance fail-closed and upload
   assert.match(step, /^ {10}if ! command -v openssl /m, 'openssl must be a hard prerequisite')
   assert.match(step, /^ {10}evidence="\$\{RUNNER_TEMP\}\/loom-v2-e3"$/m)
   assert.match(step, /^ {10}tap="\$(?:\{evidence\}|evidence)\/node-pair-tls-tap\.txt"$/m)
-  assert.match(step, /^ {10}export ROVAI_HOST_BIN="\$PWD\/target\/debug\/loom-host"$/m,
+  assert.match(step, /^ {10}export LOOM_HOST_BIN="\$PWD\/target\/debug\/loom-host"$/m,
     'the acceptance must run against the Host binary this job built')
 
   // The exact command, reporter and budget: a different timeout is a different gate.

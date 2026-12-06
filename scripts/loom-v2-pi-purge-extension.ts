@@ -25,8 +25,8 @@ export const SUPPORTED_MODES = Object.freeze(["off", "append"])
 export const UNSUPPORTED_MODES = Object.freeze(["replace", "fallback", "strict"])
 export const RUNTIME_EVIDENCE = "native_extension_local"
 export const BINDING_ENV = "LOOM_PI_PURGE_BINDING_FILE"
-export const HOST_BINDING_ENV = "ROVAI_PI_HOST_BINDING_FILE"
-export const FILE_GRANT_ENV = "ROVAI_PI_FILE_GRANT_FILE"
+export const HOST_BINDING_ENV = "LOOM_PI_HOST_BINDING_FILE"
+export const FILE_GRANT_ENV = "LOOM_PI_FILE_GRANT_FILE"
 export const FILE_GRANT_SCHEMA = "loom.runtime.file-guard.v1"
 
 const CONFIG_KEYS = Object.freeze([
@@ -89,7 +89,7 @@ function readBoundedJson(label, absPath) {
 
 /**
  * Cross-check the run owner against an independently supplied expectedRun, or,
- * when that is absent, against the ROVAI host-binding + file-grant files.
+ * when that is absent, against the LOOM host-binding + file-grant files.
  * Exact schemas (no permissive fallback):
  * - Core HostBinding carries agentRunId + executionEpoch and NO botId.
  * - botId is derived only from the fileGrant top-level field.
@@ -106,7 +106,7 @@ function resolveOwner(config, expectedRun, env) {
   }
   const hostPath = env[HOST_BINDING_ENV]
   const grantPath = env[FILE_GRANT_ENV]
-  if (!hostPath || !grantPath) return ["owner_context_missing_expectedRun_or_rovai_files"]
+  if (!hostPath || !grantPath) return ["owner_context_missing_expectedRun_or_loom_files"]
   const host = readBoundedJson("host_binding", hostPath)
   if (host.error) return [host.error]
   const grant = readBoundedJson("file_grant", grantPath)

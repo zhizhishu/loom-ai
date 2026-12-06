@@ -1,9 +1,9 @@
-// E3 evidence: the production rovai-host official Web surface on one real isolated Core.
+// E3 evidence: the production loom-host official Web surface on one real isolated Core.
 //
 // One real Host process owns one real Core + SQLite inside a disposable Windows protected
 // data-root. A synthetic Owner seeds two fixture Candidates through the trusted local Host
 // pipe (never HTTP), then drives the actual authenticated HTTP API: `/api/v1/login`
-// protocolVersion 5, `/api/v1/request` preview, and one explicit `loom.review.record`.
+// protocolVersion 6, `/api/v1/request` preview, and one explicit `loom.review.record`.
 // No Pi run, no model, no commercial Provider, no real user, no daily data.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -16,7 +16,7 @@ import { launchHost } from './host-test-client.mjs'
 import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-const binary = process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
+const binary = process.env.LOOM_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 const CRITERIA_VERSION = 'official-host-web-review-v1'
 const CRITERION = 'evidence-visible'
 const TASKS = ['official-web-worker-a', 'official-web-worker-b']
@@ -82,7 +82,7 @@ test('official Web authentication gates an explicit LOOM Owner Review on one iso
     }))
 
     host = launch()
-    await readyWithin(host.ready, 'rovai-host')
+    await readyWithin(host.ready, 'loom-host')
     const members = await host.request('members.list')
     const member = members.find(row => row.presence === 'present') ?? members[0]
     assert.ok(member?.agentId, 'Core must expose a trusted fixture member')
@@ -163,9 +163,9 @@ test('official Web authentication gates an explicit LOOM Owner Review on one iso
     assert.equal(staleProtocol.status, 409)
     assert.equal(staleProtocol.body.error.code, 'protocol_incompatible')
 
-    const login = await post('login', { protocolVersion: 5, administratorToken: started.administratorToken })
+    const login = await post('login', { protocolVersion: 6, administratorToken: started.administratorToken })
     assert.equal(login.status, 200)
-    assert.equal(login.body.protocolVersion, 5)
+    assert.equal(login.body.protocolVersion, 6)
     assert.match(login.body.token, /^[0-9a-f]{64}$/)
     const session = login.body.token
 
@@ -232,11 +232,11 @@ test('official Web authentication gates an explicit LOOM Owner Review on one iso
       .controlledShutdownCyclePersisted, true)
     assert.equal((await host.closed).code, 0)
     host = launch()
-    await readyWithin(host.ready, 'restarted rovai-host')
+    await readyWithin(host.ready, 'restarted loom-host')
     const restarted = await host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: ui })
     assert.equal(restarted.administratorToken, started.administratorToken, 'the local credential is retained')
     origin = restarted.origin
-    const reopened = await post('login', { protocolVersion: 5, administratorToken: restarted.administratorToken })
+    const reopened = await post('login', { protocolVersion: 6, administratorToken: restarted.administratorToken })
     assert.equal(reopened.status, 200)
     assert.equal((await request(session, 'loom.reviews.list', { missionId })).status, 401,
       'a revoked Bearer stays revoked after the Host restarts')
@@ -250,7 +250,7 @@ test('official Web authentication gates an explicit LOOM Owner Review on one iso
 
     console.log(JSON.stringify({
       scope: 'E3-official-host-web-authentication',
-      hostSha256, protocolVersion: 5,
+      hostSha256, protocolVersion: 6,
       officialWebAuthentication: true, trustedHostPipeSeeding: true,
       syntheticFixtureArtifacts: artifacts.length,
       autoReviewRecorded: false, reviews: 1,

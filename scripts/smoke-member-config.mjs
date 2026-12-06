@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, '..')
 // (`loom-core`), so the Windows data-root preparation drives the same image the
 // smoke starts.
 const coreExecutable = debugCorePath({ repositoryRoot: root })
-const dataFixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'rovai-member-config-smoke-')))
+const dataFixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'loom-member-config-smoke-')))
 const dataDir = process.platform === 'win32'
   ? await realpath(JSON.parse(execFileSync(
     coreExecutable,
@@ -22,7 +22,7 @@ const dataDir = process.platform === 'win32'
     { encoding: 'utf8' }
   )).core)
   : dataFixtureRoot
-const runtimeHome = await realpath(await mkdtemp(join(tmpdir(), 'rovai-member-config-home-')))
+const runtimeHome = await realpath(await mkdtemp(join(tmpdir(), 'loom-member-config-home-')))
 let first
 let reopened
 
@@ -211,18 +211,18 @@ function startCore(dataDirectory) {
     PNPM_HOME: ''
   }
   for (const key of [
-    'ROVAI_CODEX_BIN',
-    'ROVAI_OPENCODE_BIN',
-    'ROVAI_COPILOT_BIN',
-    'ROVAI_CLAUDE_CODE_BIN',
-    'ROVAI_KIRO_BIN',
-    'ROVAI_QODER_BIN',
-    'ROVAI_CODEBUDDY_BIN',
-    'ROVAI_QWEN_BIN',
-    'ROVAI_TRAE_CN_BIN',
-    'ROVAI_CURSOR_BIN',
-    'ROVAI_KIMI_BIN',
-    'ROVAI_ANTIGRAVITY_BIN'
+    'LOOM_CODEX_BIN',
+    'LOOM_OPENCODE_BIN',
+    'LOOM_COPILOT_BIN',
+    'LOOM_CLAUDE_CODE_BIN',
+    'LOOM_KIRO_BIN',
+    'LOOM_QODER_BIN',
+    'LOOM_CODEBUDDY_BIN',
+    'LOOM_QWEN_BIN',
+    'LOOM_TRAE_CN_BIN',
+    'LOOM_CURSOR_BIN',
+    'LOOM_KIMI_BIN',
+    'LOOM_ANTIGRAVITY_BIN'
   ]) {
     delete childEnvironment[key]
   }

@@ -57,9 +57,9 @@ export const CHROOT_BINARY = Object.freeze([
 ].find(candidate => existsSync(candidate)) ?? 'chroot')
 
 /**
- * `rovai-server node-pair` prints the one-time code on stdout and the URL on stderr.
+ * `loom-server node-pair` prints the one-time code on stdout and the URL on stderr.
  * The code is five random bytes as unpadded RFC 4648 Base32, so it is exactly eight
- * characters from `A-Z2-7` (`crates/rovai-web/src/nodes.rs::random_pairing_code`).
+ * characters from `A-Z2-7` (`crates/loom-web/src/nodes.rs::random_pairing_code`).
  */
 export function parsePairOutput ({ stdout = '', stderr = '' } = {}) {
   const code = String(stdout).trim().split(/\r?\n/u).map(line => line.trim()).find(line => /^[A-Z2-7]{8}$/u.test(line)) ?? null
@@ -306,7 +306,7 @@ export async function login ({ origin, administratorToken }) {
   const response = await fetch(`${origin}/api/v1/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ protocolVersion: 5, administratorToken }),
+    body: JSON.stringify({ protocolVersion: 6, administratorToken }),
     signal: AbortSignal.timeout(30_000)
   })
   if (!response.ok) throw new Error(`the isolated Host refused the administrator login: ${response.status}`)
@@ -421,6 +421,6 @@ export function listDirectory (path) {
 }
 
 export function resolveRepositoryPath (environment, fallback) {
-  const value = environment?.ROVAI_REPOSITORY
+  const value = environment?.LOOM_REPOSITORY
   return typeof value === 'string' && value.trim() !== '' ? resolve(value.trim()) : fallback
 }

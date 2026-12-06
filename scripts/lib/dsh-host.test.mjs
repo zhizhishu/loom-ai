@@ -64,7 +64,7 @@ test('DSH Responses defaults preserve explicit Provider and Model compatibility 
 })
 
 test('DSH Patch isolation waits for native writes after rename and verifies swallowed failures', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-dsh-migration-test-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-migration-test-'))
   try {
     const legacy = join(root, 'settings.yaml')
     const bytes = '{"llm-pi-ai":{"providers":{"relay":{"apiKeyEnv":"REFERENCE"}}}}'
@@ -104,7 +104,7 @@ test('DSH Patch isolation waits for native writes after rename and verifies swal
 })
 
 test('DSH official prompt seam binds immutable root identity per session and fails closed', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-dsh-host-test-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-host-test-'))
   try {
     const variables = new Map(), sections = [], events = new Map(), provided = new Map()
     let denied = []
@@ -125,7 +125,7 @@ test('DSH official prompt seam binds immutable root identity per session and fai
     const binding = { schemaVersion: 1, sessionId: 'session-a', bootstrap,
       sha256: createHash('sha256').update(bootstrap).digest('hex') }
     writeFileSync(join(root, 'session-a.json'), JSON.stringify(binding))
-    const render = (id, header = {}) => variables.get('rovai_bootstrap')({ agent: { session: { id, header } } })
+    const render = (id, header = {}) => variables.get('loom_bootstrap')({ agent: { session: { id, header } } })
     assert.equal(render('session-a'), bootstrap)
     assert.equal(render('session-a'), bootstrap) // same assembly after a native compact
     assert.throws(() => render('session-b'))
@@ -133,7 +133,7 @@ test('DSH official prompt seam binds immutable root identity per session and fai
     assert.throws(() => render('../session-a'))
     writeFileSync(join(root, 'session-a.json'), JSON.stringify({ ...binding, bootstrap: 'tampered' }))
     assert.throws(() => render('session-a'), /binding_invalid/)
-    assert.deepEqual(sections, [{ name: 'rovai:bootstrap', order: 11000, text: '{{rovai_bootstrap}}' }])
+    assert.deepEqual(sections, [{ name: 'loom:bootstrap', order: 11000, text: '{{loom_bootstrap}}' }])
     events.get('tools/result')({ name: 'bash', callId: 'call', agent: { session: { id: 'session-a', header: {} } } },
       { isError: false, value: { exitCode: 7, stdout: { text: 'private body' } } })
     const observation = readdirSync(root).find(name => name !== 'session-a.json')
@@ -225,7 +225,7 @@ test('DSH bootstrap publishes ACP readiness only after native MCP entries settle
 })
 
 test('DSH selected local Hook fences the root session, exact command, policy and disposal', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-dsh-local-hook-test-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-local-hook-test-'))
   const launch = { schemaVersion: 1, agentRunId: 'run-a', executionEpoch: 2,
     snapshotDigest: 'a'.repeat(64), hookId: 'reviewed-hook', workspaceRoot: root,
     sandboxMode: 'workspace-write', model: 'reviewed-model',
@@ -353,7 +353,7 @@ test('DSH selected local Hook fences the root session, exact command, policy and
 })
 
 test('DSH concurrent local Hook callbacks preserve separate native handler receipts', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-dsh-hook-concurrent-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-hook-concurrent-'))
   try {
     const launch = { schemaVersion: 1, agentRunId: 'run-concurrent', executionEpoch: 4,
       snapshotDigest: 'a'.repeat(64), hookId: 'reviewed-hook', workspaceRoot: root,
@@ -478,7 +478,7 @@ const projectionHost = ({ events, cleanups, resolve, projections, alsoAgentTurn 
 })
 
 test('DSH 0.2 Session contract supplies the turn, the header cwd and the Session policy', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-dsh-projection-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-projection-'))
   try {
     const { launch, config } = projectionFixture(root)
     const events = new Map(), cleanups = [], resolved = [], calls = []
@@ -529,7 +529,7 @@ test('DSH 0.2 Session contract supplies the turn, the header cwd and the Session
 })
 
 test('DSH 0.2 refuses a guessed turn, a guessed directory or a foreign Session policy', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-dsh-projection-refuse-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-projection-refuse-'))
   try {
     const { config } = projectionFixture(root)
     const rejections = async ({ projections, header, resolve, alsoAgentTurn, error }) => {

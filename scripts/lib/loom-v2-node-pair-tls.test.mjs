@@ -1,7 +1,7 @@
 // E3-style Host simulation: the real node channel over a real TLS termination.
 //
 // What this file proves, and what it does not:
-//   * It starts the production `rovai-host` binary as a child process on an isolated
+//   * It starts the production `loom-host` binary as a child process on an isolated
 //     data root, drives its real HTTP/WebSocket surface (`host.web.start`,
 //     `/api/v1/login`, `/api/v1/nodes/pair`, `/api/v1/nodes/connect`,
 //     `/api/v1/nodes/{id}/revoke`) and acts as the second machine with a hand written
@@ -45,7 +45,7 @@
 //     report that contains a 64-hex token or one of the codes this run issued.
 //
 // Run: node --test --test-force-exit scripts/lib/loom-v2-node-pair-tls.test.mjs
-// Env: ROVAI_HOST_BIN (default target/debug/loom-host), LOOM_NODE_TLS_OPENSSL.
+// Env: LOOM_HOST_BIN (default target/debug/loom-host), LOOM_NODE_TLS_OPENSSL.
 //      LOOM_CLOUD_USERS and LOOM_TEST_PAIRING_TTL_SECONDS are NOT inherited: this file
 //      owns both inputs and never takes them from the operator's environment.
 
@@ -66,7 +66,7 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 import { isLoopbackAddress, startLoopbackTlsProxy } from './loom-node-tls-proxy.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-const hostBinary = process.env.ROVAI_HOST_BIN ??
+const hostBinary = process.env.LOOM_HOST_BIN ??
   join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 
 const OPENSSL_ENV = 'LOOM_NODE_TLS_OPENSSL'
@@ -524,7 +524,7 @@ test.before(async () => {
   if (fixture.ttlKnobHonored !== true) {
     const state = fixture
     fixture = null
-    fixtureFailure = `rovai-host ignored LOOM_TEST_PAIRING_TTL_SECONDS=${PAIRING_TTL_SECONDS} (a release build has no test TTL override); the expiry leg cannot be proven`
+    fixtureFailure = `loom-host ignored LOOM_TEST_PAIRING_TTL_SECONDS=${PAIRING_TTL_SECONDS} (a release build has no test TTL override); the expiry leg cannot be proven`
     await state.stop()
     throw new Error(fixtureFailure)
   }
@@ -565,7 +565,7 @@ test.after(async () => {
  */
 function prerequisiteFailure () {
   if (!existsSync(hostBinary)) {
-    return `a built loom-host is required at ${hostBinary}; set ROVAI_HOST_BIN (pnpm core:build:debug builds it)`
+    return `a built loom-host is required at ${hostBinary}; set LOOM_HOST_BIN (pnpm core:build:debug builds it)`
   }
   try { accessSync(hostBinary, fsConstants.X_OK) } catch { return `${hostBinary} is not executable` }
   return null
@@ -683,7 +683,7 @@ async function startFixture () {
     const environmentA = isolated({})
     const hostA = launch(prepareDataRoot('core-a', environmentA), environmentA)
     state.hosts.push(hostA)
-    await within(hostA.ready, 120_000, 'rovai-host (loopback) ready')
+    await within(hostA.ready, 120_000, 'loom-host (loopback) ready')
     const webA = await hostA.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: ui })
     if (webA?.enabled !== true) throw new Error('the loopback listener did not start')
     state.loopback = { origin: webA.origin, administratorToken: webA.administratorToken }
@@ -702,7 +702,7 @@ async function startFixture () {
     })
     const hostB = launch(prepareDataRoot('core-b', environmentB), environmentB)
     state.hosts.push(hostB)
-    await within(hostB.ready, 120_000, 'rovai-host (https public origin) ready')
+    await within(hostB.ready, 120_000, 'loom-host (https public origin) ready')
     const webB = await hostB.request('host.web.start', {
       listen: '0.0.0.0:0',
       publicOrigin: proxy.origin,
@@ -734,7 +734,7 @@ async function startFixture () {
         headers: origin === state.public.origin ? { origin } : {},
         // The https login rides on the run-time CA; the loopback one is plain http.
         ca: state.ca,
-        body: { protocolVersion: 5, administratorToken }
+        body: { protocolVersion: 6, administratorToken }
       })
       if (login.status !== 200 || typeof login.json?.token !== 'string') {
         throw new Error(`a login on ${origin} answered ${login.status} (${login.json?.error?.code ?? 'no code'})`)
@@ -748,7 +748,7 @@ async function startFixture () {
       method: 'POST',
       headers: { origin: state.public.origin },
       ca: state.ca,
-      body: { protocolVersion: 5, administratorToken: memberToken }
+      body: { protocolVersion: 6, administratorToken: memberToken }
     })
     if (memberLogin.status !== 200 || typeof memberLogin.json?.token !== 'string') {
       throw new Error(`the member login answered ${memberLogin.status}: is LOOM_CLOUD_USERS honoured?`)

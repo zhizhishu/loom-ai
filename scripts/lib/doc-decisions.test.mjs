@@ -106,7 +106,7 @@ document_type: current-decision-navigation
 | D1 | \`builtin-pi\` | 主助手等于内置 Pi 加 Pi Purge，开箱即用且四个运行端并存。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md) |
 | D2 | \`db-zero-migration\` | 旧数据库零迁移：不升级旧库，检测到旧契约直接拒绝启动。 | [当前基础不变量](../architecture/current.md#test-decision) |
 | D3 | \`retire-docs-versions\` | 退役 docs/versions 与版本内决定，旧 ADR 正文冻结在 Git 历史。 | [决策治理](README.md)、[权威覆盖](AUTHORITY-COVERAGE.md)、[旧 ID 映射](LEGACY-MAP.md) |
-| D4 | \`loom-hard-cut\` | rovai 到 loom 硬切改名：不迁移旧包与旧状态，按重装处理。 | [夹具术语](../../CONTEXT.md) |
+| D4 | \`loom-hard-cut\` | loom 到 loom 硬切改名：不迁移旧包与旧状态，按重装处理。 | [夹具术语](../../CONTEXT.md) |
 | D5 | \`multi-platform-validation\` | 验证分工固定：Colab 隔离机重编译，GitHub Actions 打包终验。 | [LOOM 验收](../loom/LOOM-ACCEPTANCE.md) |
 
 <a id="governance-boundary"></a>
@@ -283,7 +283,7 @@ RUN_INPUT.messages[0] 增加只读 system prompt 摘要字段，其余字段不�
 }
 
 async function createFixtureRepo(overrides = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "rovai-doc-gate-"));
+  const root = await mkdtemp(path.join(os.tmpdir(), "loom-doc-gate-"));
   const files = { ...fixtureDocs(), ...overrides };
   for (const [repoRelative, content] of Object.entries(files)) {
     if (content === null) continue;

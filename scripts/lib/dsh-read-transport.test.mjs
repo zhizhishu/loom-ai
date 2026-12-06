@@ -20,7 +20,7 @@ test('frozen-resource reading is explicit, narrow and is not a native-registry c
     skillMarker: 'SKILL_MARK_must_stay_private', ruleMarker: 'RULE_MARK_must_stay_private',
     root: 'C:/not-an-authorized-path' }
   const prompt = capabilityAcceptancePrompt(input)
-  assert.match(prompt, /this Run's \[ROVAI_ADDITIONAL_SKILLS\] root/u)
+  assert.match(prompt, /this Run's \[LOOM_ADDITIONAL_SKILLS\] root/u)
   assert.match(prompt, /single selected SKILL\.md read/u)
   assert.match(prompt, /not the native skill registry/u)
   assert.match(prompt, /native tool refuses, stop/u)

@@ -20,9 +20,9 @@ const read = (relative) => readFileSync(fileURLToPath(new URL(relative, repo)), 
 
 // Static contract only: no Electron, no App bundle, no network.
 
-test('the current generation is the LOOM spelling and the baseline the Rovai one', () => {
+test('the only packaged generation is LOOM', () => {
   assert.equal(CURRENT_PACKAGE_GENERATION, 'loom')
-  assert.deepEqual(PACKAGE_GENERATION_NAMES, ['loom', 'rovai'])
+  assert.deepEqual(PACKAGE_GENERATION_NAMES, ['loom'])
   assert.deepEqual(PACKAGE_GENERATIONS.loom, {
     macBundle: 'LOOM.app',
     macExecutable: 'LOOM',
@@ -32,8 +32,7 @@ test('the current generation is the LOOM spelling and the baseline the Rovai one
     cli: 'loom',
     productNames: ['LOOM', 'loom']
   })
-  assert.equal(PACKAGE_GENERATIONS.rovai.windowsExecutable, 'Rovai-ai.exe')
-  assert.equal(PACKAGE_GENERATIONS.rovai.macExecutable, 'Rovai AI')
+  assert.throws(() => resolvePackageGeneration({ requested: 'foreign-old' }), /unknown package generation/)
 })
 
 test('the shipped package metadata agrees with the current generation', () => {
@@ -53,15 +52,14 @@ test('program names are read from the App that is actually driven', () => {
   assert.equal(packageGenerationFromName('LOOM.app'), 'loom')
   assert.equal(packageGenerationFromName('LOOM'), 'loom')
   assert.equal(packageGenerationFromName('Loom.exe'), 'loom')
-  assert.equal(packageGenerationFromName('Rovai AI.app'), 'rovai')
-  assert.equal(packageGenerationFromName('Rovai-ai.exe'), 'rovai')
-  // Nothing else is a generation, and nothing else may select one silently.
-  assert.equal(packageGenerationFromName('Some App.app'), null)
+  // A foreign old application is not a generation and cannot select one silently.
+  assert.equal(packageGenerationFromName('ForeignOld.app'), null)
+  assert.equal(packageGenerationFromName('ForeignOld.exe'), null)
   assert.equal(packageGenerationFromName(''), null)
   assert.throws(() => resolvePackageGeneration({ requested: 'rupay' }), /unknown package generation/)
   assert.throws(
-    () => resolvePackageGeneration({ requested: 'loom', inferredFrom: 'Rovai AI.app' }),
-    /contradicts/
+    () => resolvePackageGeneration({ requested: 'loom', inferredFrom: 'ForeignOld.app' }),
+    /cannot infer/
   )
 })
 
@@ -71,10 +69,6 @@ test('the generation decides the App image, the Core and the accepted product na
     'Contents/MacOS/LOOM'
   )
   assert.equal(
-    appExecutablePath('/d/Rovai AI.app', { generation: 'rovai', platform: 'darwin' }).split(/[\\/]/).slice(-2).join('/'),
-    'MacOS/Rovai AI'
-  )
-  assert.equal(
     appExecutablePath('C:/d/Loom.exe', { generation: 'loom', platform: 'win32' }),
     'C:/d/Loom.exe'
   )
@@ -82,14 +76,8 @@ test('the generation decides the App image, the Core and the accepted product na
     bundledMacCorePath('/d/LOOM.app', { generation: 'loom' }).split(/[\\/]/).slice(-4).join('/'),
     'Contents/Resources/bin/loom-core'
   )
-  assert.equal(
-    bundledMacCorePath('/d/Rovai AI.app', { generation: 'rovai' }).split(/[\\/]/).slice(-4).join('/'),
-    'Contents/Resources/bin/rovai-core'
-  )
   assert.match(bundledWindowsCorePath('C:/d/Loom.exe', { generation: 'loom' }), /resources[\\/]bin[\\/]loom-core\.exe$/u)
-  assert.match(bundledWindowsCorePath('C:/d/Rovai-ai.exe', { generation: 'rovai' }), /resources[\\/]bin[\\/]rovai-core\.exe$/u)
   assert.deepEqual(generationProductNames('loom'), ['LOOM', 'loom'])
-  assert.deepEqual(generationProductNames('rovai'), ['Rovai AI'])
 })
 
 test('the onboarding acceptance asserts the welcome heading of the driven generation', () => {
@@ -106,21 +94,22 @@ test('the onboarding acceptance asserts the welcome heading of the driven genera
   assert.doesNotMatch(driver, /'欢迎来到 LOOM'/)
   assert.doesNotMatch(driver, /'MacOS', 'LOOM'\)/)
   assert.doesNotMatch(driver, /'bin', 'loom-core\.exe'\)/)
-  // Data, env and protocol names are generation-independent and unchanged.
+  // The current env and API names are LOOM, never a second compatibility contract.
   for (const name of [
-    'ROVAI_ONBOARDING_ACCEPT_FIXTURE_ROOT',
-    'ROVAI_ONBOARDING_ACCEPT_OUTPUT_DIR',
-    'ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE',
-    'ROVAI_ALLOW_ISOLATED_INSTANCE'
+    'LOOM_ONBOARDING_ACCEPT_FIXTURE_ROOT',
+    'LOOM_ONBOARDING_ACCEPT_OUTPUT_DIR',
+    'LOOM_ONBOARDING_ACCEPT_WINDOWS_CORE',
+    'LOOM_ALLOW_ISOLATED_INSTANCE'
   ]) assert.match(driver, new RegExp(name))
-  assert.match(driver, /window\.rovai/)
+  assert.match(driver, /window\.loom/)
+  assert.doesNotMatch(driver, /window\.foreignOld/)
 })
 
-test('the installer acceptance passes the laid-out generation explicitly', () => {
+test('the installer acceptance drives the installed LOOM App and its onboarding fixture', () => {
   const installer = read('scripts/accept-windows-installation.mjs')
-  assert.match(installer, /'scripts', 'accept-onboarding-ui\.mjs'\)/)
-  assert.match(installer, /'--generation', baselineLayout\.generation/)
-  assert.match(installer, /ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE: baselinePreparerPath/)
+  assert.match(installer, /join\(root, 'scripts', 'accept-onboarding-ui\.mjs'\)/)
+  assert.match(installer, /baselineAppPath/)
+  assert.match(installer, /LOOM_ONBOARDING_ACCEPT_WINDOWS_CORE: baselinePreparerPath/)
 })
 
 test('the planned-shutdown acceptance starts the App image of the driven generation', () => {
@@ -130,13 +119,13 @@ test('the planned-shutdown acceptance starts the App image of the driven generat
   assert.match(planned, /appExecutablePath\(appPath, \{ generation: packageGeneration\.generation \}\)/)
   assert.match(planned, /bundledMacCorePath\(appPath/)
   assert.match(planned, /bundledWindowsCorePath\(appPath/)
-  assert.doesNotMatch(planned, /'MacOS', 'Rovai AI'\)/)
-  assert.doesNotMatch(planned, /bin', 'rovai-core/)
-  assert.doesNotMatch(planned, /'Rovai-ai\.exe'\)/)
-  // The shutdown protocol line the packaged App prints is Core output, not brand
-  // copy, and the fixture keeps the historical data root.
-  assert.match(planned, /\[rovai-core\] controlled shutdown result/)
-  assert.match(planned, /'rovai\.sqlite'/)
+  assert.deepEqual(
+    [...new Set([...planned.matchAll(/\b([A-Za-z0-9_.-]+\.exe)\b/gu)].map(match => match[1].toLowerCase()))].sort(),
+    ['loom.exe', 'powershell.exe']
+  )
+  // The shutdown protocol line is Core output and the durable database is LOOM.
+  assert.match(planned, /\[loom-core\] controlled shutdown result/)
+  assert.match(planned, /'loom\.sqlite'/)
 })
 
 test('the App updates acceptance accepts the product name and keeps durable identity', () => {
@@ -147,33 +136,30 @@ test('the App updates acceptance accepts the product name and keeps durable iden
   assert.match(updates, /assert\(aboutProductNames\.includes\(state\.product\)/)
   assert.doesNotMatch(updates, /state\.product\.(?:includes|length)/)
   assert.match(updates, /appExecutablePath\(appPath, \{ generation: packageGeneration\.generation \}\)/)
-  assert.doesNotMatch(updates, /state\.product === 'Rovai AI'/)
-  assert.doesNotMatch(updates, /'MacOS', 'Rovai AI'\)/)
+  assert.doesNotMatch(updates, /state\.product === 'LOOM'/)
   // The repeated release title is read from the live snapshot instead of a
   // hard-coded historical release name.
   assert.match(updates, /updaterSnapshot\.currentRelease\.releaseName/)
-  assert.doesNotMatch(updates, /data-markdown-heading="Rovai AI v/)
-  // Durable identity: the isolated data root keeps the historical database name,
-  // and the appId/name that the updater feeds on is never re-derived here.
-  assert.match(updates, /'rovai\.sqlite'/)
+  assert.doesNotMatch(updates, /data-markdown-heading="LOOM v/)
+  // Durable identity: the isolated data root uses the current database name.
+  assert.match(updates, /'loom\.sqlite'/)
   assert.doesNotMatch(updates, /app\.setName\(|app\.getPath\(|getAppId\(/)
 })
 
 test('the Linux Server smoke drives the entry program the package ships', () => {
   const smoke = read('scripts/smoke-linux-server.py')
-  assert.match(smoke, /SERVER_GENERATIONS = \{/)
+  assert.match(smoke, /SERVER_LAYOUT = \{/)
   assert.match(smoke, /CURRENT_SERVER_GENERATION = 'loom'/)
   assert.match(smoke, /'server': 'loom-server'/)
-  assert.match(smoke, /'server': 'rovai-server'/)
+  assert.doesNotMatch(smoke, /SERVER_GENERATIONS/)
+  assert.match(smoke, /SERVER_LAYOUT = \{\s*'server': 'loom-server',\s*'host': 'loom-host',\s*'core': 'loom-core',\s*'cli': 'loom',?\s*\}/su)
   assert.match(smoke, /def detect_server_layout\(package\):/)
   assert.match(smoke, /server_generation, server_layout = detect_server_layout\(package\)/)
   assert.match(smoke, /binary = str\(package \/ server_layout\['server'\]\)/)
-  assert.match(smoke, /server_layout\['database'\]/)
+  assert.match(smoke, /LOOM_DATABASE = 'loom\.sqlite'/)
   // No fixed entry program and no fixed database name survive in the body.
-  assert.doesNotMatch(smoke, /package \/ 'rovai-server'/)
-  assert.doesNotMatch(smoke, /data \/ 'rovai\.sqlite'\)\.is_file/)
-  // The gate's data root, environment and protocol are unchanged.
+  // The gate's data root, environment and protocol are the current LOOM contract.
   assert.match(smoke, /'--data-dir', str\(data\), '--listen', '127\.0\.0\.1:0'/)
   assert.match(smoke, /environment = \{'HOME': str\(home\), 'PATH': str\(isolated_path\), 'LANG': 'C\.UTF-8'\}/)
-  assert.match(smoke, /'protocolVersion': 5/)
+  assert.match(smoke, /'protocolVersion': 6/)
 })

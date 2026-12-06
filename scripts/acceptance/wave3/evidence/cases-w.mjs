@@ -59,7 +59,7 @@ async function invite(c, note) {
   return token
 }
 async function session(c) {
-  return c.browser.evaluate(`new Promise((resolve,reject)=>{const r=indexedDB.open('rovai-web-auth-v1',1);r.onerror=()=>reject(Error('Session storage unavailable'));r.onsuccess=()=>{const db=r.result;const q=db.transaction('sessions').objectStore('sessions').get(location.origin);q.onsuccess=()=>{db.close();resolve(q.result?.token ?? null)};q.onerror=()=>{db.close();reject(Error('Session read failed'))}}})`)
+  return c.browser.evaluate(`new Promise((resolve,reject)=>{const r=indexedDB.open('loom-web-auth-v1',1);r.onerror=()=>reject(Error('Session storage unavailable'));r.onsuccess=()=>{const db=r.result;const q=db.transaction('sessions').objectStore('sessions').get(location.origin);q.onsuccess=()=>{db.close();resolve(q.result?.token ?? null)};q.onerror=()=>{db.close();reject(Error('Session read failed'))}}})`)
 }
 export async function api(c, path, { method = 'GET', body, token } = {}) {
   token ??= await session(c)
@@ -116,7 +116,7 @@ export async function W01(c) {
   await c.shots('unclaimed', true)
 }
 export async function W02(c) {
-  const reply = await api(c, 'login', { method: 'POST', token: '', body: { protocolVersion: 5, administratorToken: c.fixture.legacyToken } })
+  const reply = await api(c, 'login', { method: 'POST', token: '', body: { protocolVersion: 6, administratorToken: c.fixture.legacyToken } })
   await statusEvidence(c, 'legacy-login', reply.status, 404)
   assert.equal(await c.browser.evaluate('!!document.querySelector(".web-login")'), true)
   // Inspect the real compatibility input (it may live in collapsed details).
@@ -385,7 +385,7 @@ export async function W15(c) {
   await c.shots('disabled-data-retained')
 }
 async function deviceId(browser) {
-  const id = await browser.evaluate(`new Promise((resolve,reject)=>{const r=indexedDB.open('rovai-web-device-v1',1);r.onerror=()=>reject(Error('Device storage unavailable'));r.onsuccess=()=>{const db=r.result;const q=db.transaction('devices').objectStore('devices').get(location.origin);q.onsuccess=()=>{db.close();resolve(q.result?.deviceId ?? null)};q.onerror=()=>{db.close();reject(Error('Device read failed'))}}})`)
+  const id = await browser.evaluate(`new Promise((resolve,reject)=>{const r=indexedDB.open('loom-web-device-v1',1);r.onerror=()=>reject(Error('Device storage unavailable'));r.onsuccess=()=>{const db=r.result;const q=db.transaction('devices').objectStore('devices').get(location.origin);q.onsuccess=()=>{db.close();resolve(q.result?.deviceId ?? null)};q.onerror=()=>{db.close();reject(Error('Device read failed'))}}})`)
   assert.match(id ?? '', /^[a-f0-9]{64}$/, 'Actual paired device identifier required')
   return id
 }

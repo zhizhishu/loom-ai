@@ -11,7 +11,7 @@ import {
 } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const fixtureRoot = await mkdtemp(join(tmpdir(), 'rovai-camp-attachment-smoke-'))
+const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-camp-attachment-smoke-'))
 const dataDir = join(fixtureRoot, 'data')
 const sourcePath = join(fixtureRoot, 'public-attachment.txt')
 const token = `PUBLIC_ATTACHMENT_TOKEN_${crypto.randomUUID().replaceAll('-', '').toUpperCase()}`
@@ -21,7 +21,7 @@ let core = null
 
 try {
   await writeFile(sourcePath, [
-    'Rovai-ai Camp Attachment Runtime acceptance fixture.',
+    'LOOM Camp Attachment Runtime acceptance fixture.',
     `TOKEN=${token}`,
     'The correct response is the exact value after TOKEN=.'
   ].join('\n'), { mode: 0o600 })

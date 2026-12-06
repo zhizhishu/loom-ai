@@ -4,7 +4,7 @@ B=/root/sandbox/projects/loom-dev
 exec >>$B/logs/baseline.log 2>&1
 echo "=== baseline start $(date -Is)"
 cd $B/src
-git bundle verify $B/bundles/loom-inc-b5c5d67.bundle && git fetch -q $B/bundles/loom-inc-b5c5d67.bundle HEAD:refs/heads/inc-b5c5d67 && git checkout -q rovai/loom-v2-personal-20261116 && git merge -q --ff-only inc-b5c5d67
+git bundle verify $B/bundles/loom-inc-b5c5d67.bundle && git fetch -q $B/bundles/loom-inc-b5c5d67.bundle HEAD:refs/heads/inc-b5c5d67 && git checkout -q "${LOOM_DEV_BRANCH:-main}" && git merge -q --ff-only inc-b5c5d67
 echo "HEAD $(git rev-parse HEAD)"
 S=$B/logs/baseline.summary; : > $S
 step(){ name=$1; shift; t0=$(date +%s); docker exec loom-dev bash -lc "cd /src && $*" > $B/logs/step-$name.log 2>&1; rc=$?; echo "$name rc=$rc secs=$(( $(date +%s)-t0 ))" | tee -a $S; }

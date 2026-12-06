@@ -372,7 +372,7 @@ test('the real-machine STOP path is untouched by the install-only relaxation', (
 // The RUNTIME_SELECTION_PI_DSH failure: installation.json correctly recorded
 // pi+deepseek-harness, but the isolated instance was started, logged into and read straight
 // away, so runtime.installations.list still answered with the pi-only prefix of Core's
-// asynchronous discovery round (crates/rovai-core/src/application.rs:3954-4222, published
+// asynchronous discovery round (crates/loom-core/src/application.rs:3954-4222, published
 // after the ready frame). The default instance is measured minutes later and usually hides
 // the same race.
 //

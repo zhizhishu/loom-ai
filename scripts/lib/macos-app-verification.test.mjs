@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { verifyAdhocMacosApp } from './macos-app-verification.mjs'
 
 test('verifies an ad-hoc LOOM App, Host, Core, and CLI with the expected architecture and bundle ID', (context) => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-adhoc-verification-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-adhoc-verification-'))
   context.after(() => rmSync(root, { recursive: true, force: true }))
   const appPath = join(root, 'LOOM.app')
   const appBinary = join(appPath, 'Contents', 'MacOS', 'LOOM')
@@ -32,7 +32,7 @@ test('verifies an ad-hoc LOOM App, Host, Core, and CLI with the expected archite
     root,
     run(command, args) {
       if (command === '/usr/bin/lipo') return 'arm64'
-      if (command === '/usr/bin/plutil') return 'ai.rovai.desktop'
+      if (command === '/usr/bin/plutil') return 'ai.loom.desktop'
       if (command === '/usr/bin/codesign' && args[0] === '--verify') return ''
       if (command === '/usr/bin/codesign' && args.includes('--verbose=4')) {
         return 'Identifier=fixture\nSignature=adhoc\nTeamIdentifier=not set'
@@ -52,7 +52,7 @@ test('verifies an ad-hoc LOOM App, Host, Core, and CLI with the expected archite
 })
 
 test('rejects any packaged DingTalk DWS artifact', (context) => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-dws-verification-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-dws-verification-'))
   context.after(() => rmSync(root, { recursive: true, force: true }))
   const appPath = join(root, 'LOOM.app')
   const appBinary = join(appPath, 'Contents', 'MacOS', 'LOOM')
@@ -79,7 +79,7 @@ test('rejects any packaged DingTalk DWS artifact', (context) => {
     root,
     run(command, args) {
       if (command === '/usr/bin/lipo') return 'arm64'
-      if (command === '/usr/bin/plutil') return 'ai.rovai.desktop'
+      if (command === '/usr/bin/plutil') return 'ai.loom.desktop'
       if (command === '/usr/bin/codesign' && args[0] === '--verify') return ''
       if (command === '/usr/bin/codesign' && args.includes('--verbose=4')) {
         return 'Identifier=fixture\nSignature=adhoc\nTeamIdentifier=not set'

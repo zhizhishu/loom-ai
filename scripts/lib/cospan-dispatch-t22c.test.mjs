@@ -593,8 +593,8 @@ test('projected native argv, environment and bound artifacts fail closed',t=>{
     assert.deepEqual(verifyExecSpec(p.spec,options),p.spec);
     const inv=verifiedProjectedInvocation(p.spec,{home:f.home,env:{ISOLATED:'retained',PATH:'hostile'}});
     assert.deepEqual(inv.args,['native-config-only','--literal',f.workspace]);assert.equal(inv.cwd,f.workspace);
-    assert.equal(inv.env.ISOLATED,'retained');assert.equal(inv.env.ROVAI_AGENT_CLI,p.spec.builtinTools.cliExecutable);
-    assert.equal(inv.env.ROVAI_CLI_CONTEXT,p.spec.builtinTools.contextPath);assert.equal(inv.env.ROVAI_RUN_TMP,p.spec.builtinTools.runTmp);
+    assert.equal(inv.env.ISOLATED,'retained');assert.equal(inv.env.LOOM_AGENT_CLI,p.spec.builtinTools.cliExecutable);
+    assert.equal(inv.env.LOOM_CLI_CONTEXT,p.spec.builtinTools.contextPath);assert.equal(inv.env.LOOM_RUN_TMP,p.spec.builtinTools.runTmp);
     assert.equal(inv.env.PATH,[dirname(p.spec.builtinTools.cliExecutable),dirname(process.execPath)].join(process.platform==='win32'?';':':'));
     assert.throws(()=>verifyExecSpec(p.spec,{...options,readonly:true}),/fresh workspace-write/);
     assert.throws(()=>verifyExecSpec({...p.spec,nativeSessionId:'resume'},{...options,conversationId:'resume'}),/fresh workspace-write/);
@@ -784,7 +784,7 @@ test('v2 detached worker deterministic launch recovery receipt and exact final b
   const promptFile=join(f.home,'prompt');writeFileSync(promptFile,f.prompt);
   for (const [text,projected] of [['  真实 ☀\r\n\n',false],['',false],['  projected 完整'.repeat(2048)+'\r\n\n',true]]) {
     const p=projected ? projectedFixture(f) : null;
-    writeFileSync(f.exe,(projected ? `import assert from 'node:assert/strict';import fs from 'node:fs';assert.deepEqual(process.argv.slice(2),['--projected-only']);assert.equal(fs.readFileSync(0,'utf8'),${JSON.stringify(f.prompt)});assert.equal(process.env.ROVAI_CLI_CONTEXT,${JSON.stringify(p.spec.builtinTools.contextPath)});assert.equal(process.cwd(),${JSON.stringify(f.workspace)});` : '')+protocolSource(text));
+    writeFileSync(f.exe,(projected ? `import assert from 'node:assert/strict';import fs from 'node:fs';assert.deepEqual(process.argv.slice(2),['--projected-only']);assert.equal(fs.readFileSync(0,'utf8'),${JSON.stringify(f.prompt)});assert.equal(process.env.LOOM_CLI_CONTEXT,${JSON.stringify(p.spec.builtinTools.contextPath)});assert.equal(process.cwd(),${JSON.stringify(f.workspace)});` : '')+protocolSource(text));
     if (p) {writeFileSync(p.configPath,JSON.stringify({args:['--projected-only']}));p.manifest.nativeConfigSha256=sha256(readFileSync(p.configPath));p.freeze();}
     const spec={...(p?.spec??f.spec),...(!projected ? {launchId:randomUUID()} : {}),executableSha256:sha256(readFileSync(f.exe))}, file=join(f.home,'specs',randomUUID()+'.json');writeFileSync(file,JSON.stringify(spec));
     // We can locate the authority before receiving any dispatch reply.
@@ -829,7 +829,7 @@ test('formal Core RPC dispatch collects a projected native terminal and full out
   skip:!LINUX ? 'real Core detached execution requires the Linux Colab runner' : false,
   timeout:120000,
 },async t=>{
-  const binary=process.env.ROVAI_CORE_BIN??join(REPOSITORY,'target/debug/loom-core');
+  const binary=process.env.LOOM_CORE_BIN??join(REPOSITORY,'target/debug/loom-core');
   assert.ok(existsSync(binary),`build the real Core first: cargo build -p loom-core --bins (${binary})`);
   assert.ok(existsSync(join(dirname(binary),'loom')),'build the real builtin CLI too: cargo build -p loom-core --bins');
   const f=detachedFixture(t), data=join(f.root,'core-data'), bin=join(f.root,'bin');mkdirSync(bin);
@@ -874,7 +874,7 @@ if(args.includes('app-server')){
     if(request.method==='account/read')return reply({account:null,requiresOpenaiAuth:false});
     if(request.method==='model/list')return reply({data:[{id:'fixture-model',model:'fixture-model',displayName:'Fixture',isDefault:true,supportedReasoningEfforts:[]}],nextCursor:null});
     if(request.method==='thread/start'){
-      if(!process.env.ROVAI_AGENT_CLI||!process.env.ROVAI_CLI_CONTEXT||!process.env.ROVAI_RUN_TMP){process.stderr.write('t22c mock: the managed dispatch did not project ROVAI_AGENT_CLI/ROVAI_CLI_CONTEXT/ROVAI_RUN_TMP\\n');process.exit(9);}
+      if(!process.env.LOOM_AGENT_CLI||!process.env.LOOM_CLI_CONTEXT||!process.env.LOOM_RUN_TMP){process.stderr.write('t22c mock: the managed dispatch did not project LOOM_AGENT_CLI/LOOM_CLI_CONTEXT/LOOM_RUN_TMP\\n');process.exit(9);}
       const requested=(request.params&&request.params.sandbox)||'workspace-write';
       reply({thread:{id:threadId},sandbox:{type:sandboxTypes[requested]||'workspaceWrite'}});
       return notify('thread/started',{thread:{id:threadId}});
@@ -889,12 +889,12 @@ if(args.includes('app-server')){
   });
 }else{
   if(!args.includes('exec'))process.exit(8);
-  if(!process.env.ROVAI_AGENT_CLI||!process.env.ROVAI_CLI_CONTEXT||!process.env.ROVAI_RUN_TMP)process.exit(9);
+  if(!process.env.LOOM_AGENT_CLI||!process.env.LOOM_CLI_CONTEXT||!process.env.LOOM_RUN_TMP)process.exit(9);
   fs.readFileSync(0,'utf8');
   ${protocolSource(reply)}
 }
 `);chmodSync(executable,0o755);
-  const environment={HOME:f.home,USERPROFILE:f.home,TMPDIR:tmpdir(),PATH:[bin,dirname(process.execPath),'/usr/bin','/bin'].join(':'),ROVAI_CODEX_BIN:executable,CODEX_BIN:executable,LOOM_COSPAN_DISPATCH:'1',LOOM_COSPAN_TRANSPORT:'detached_managed',LOOM_COSPAN_NODE:process.execPath,LOOM_COSPAN_ENTRY:COSPAN_BIN,LOOM_COSPAN_TOOL_DIRS:[realpathSync(dirname(process.execPath)),realpathSync('/usr/bin')].join(':'),LANG:'C',TZ:'UTC'};
+  const environment={HOME:f.home,USERPROFILE:f.home,TMPDIR:tmpdir(),PATH:[bin,dirname(process.execPath),'/usr/bin','/bin'].join(':'),LOOM_CODEX_BIN:executable,CODEX_BIN:executable,LOOM_COSPAN_DISPATCH:'1',LOOM_COSPAN_TRANSPORT:'detached_managed',LOOM_COSPAN_NODE:process.execPath,LOOM_COSPAN_ENTRY:COSPAN_BIN,LOOM_COSPAN_TOOL_DIRS:[realpathSync(dirname(process.execPath)),realpathSync('/usr/bin')].join(':'),LANG:'C',TZ:'UTC'};
   const host=launchHost(binary,[...coreDataDirectoryArguments(data,{homeDirectory:f.home}),'--skill-library-root',join(data,'skills'),'--mcp-config-path',join(data,'mcp.json')],{cwd:f.root,env:environment,requestTimeoutMs:60000});
   try {
     await within(host.ready,60000,'Core startup');

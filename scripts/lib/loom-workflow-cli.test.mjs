@@ -1,4 +1,4 @@
-// Real rovai CLI process -> synthetic local IPC -> actual managed Pi bridge. No Core/model/provider.
+// Real loom CLI process -> synthetic local IPC -> actual managed Pi bridge. No Core/model/provider.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -15,7 +15,7 @@ test('real CLI preserves projected receipts for the native bridge and ordinary C
   skip: enabled ? false : 'explicit current CLI path required', timeout: 45_000
 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'loom-cli-ipc-'))
-  const pipe = process.platform === 'win32' ? '\\\\.\\pipe\\rovai-ai-' + process.pid + '-' + randomUUID() : join(root, 'core.sock')
+  const pipe = process.platform === 'win32' ? '\\\\.\\pipe\\loom-ai-' + process.pid + '-' + randomUUID() : join(root, 'core.sock')
   const endpoint = process.platform === 'win32' ? { transport: 'windows_named_pipe', name: pipe } : { transport: 'unix_socket', path: pipe }
   const contextPath = join(root, 'context.json')
   await writeFile(contextPath, JSON.stringify({ contractVersion: 46, ipcProtocolVersion: 3,
@@ -23,10 +23,10 @@ test('real CLI preserves projected receipts for the native bridge and ordinary C
     lease: { executionRoot: root, runTmp: root, leaseId: 'synthetic-lease', leaseGeneration: 1, leaseToken: 'synthetic-lease-token' }
   }), { mode: 0o600 })
   const env = Object.fromEntries(['SystemRoot', 'WINDIR', 'PATH', 'PATHEXT'].filter(key => process.env[key]).map(key => [key, process.env[key]]))
-  Object.assign(env, { ROVAI_CLI_CONTEXT: contextPath, TEMP: root, TMP: root, APPDATA: root, LOCALAPPDATA: root, XDG_DATA_HOME: root })
+  Object.assign(env, { LOOM_CLI_CONTEXT: contextPath, TEMP: root, TMP: root, APPDATA: root, LOCALAPPDATA: root, XDG_DATA_HOME: root })
   const contracts = workflowContracts(JSON.parse(await readFile(new URL('../fixtures/pi-workflow/core-input-contract.json', import.meta.url), 'utf8')))
   const grant = { schema: FILE_GRANT_SCHEMA, runId: 'synthetic-run', botId: 'synthetic-bot', executionEpoch: 1,
-    workspaceReal: root, allowedTools: ['read', 'write', 'edit', 'rovai_loom'], expiresAtEpochMs: Date.now() + 60_000, logPath: join(root, 'guard.jsonl') }
+    workspaceReal: root, allowedTools: ['read', 'write', 'edit', 'loom_loom'], expiresAtEpochMs: Date.now() + 60_000, logPath: join(root, 'guard.jsonl') }
   const business = { missionId: 'synthetic-mission', missionTitle: 'Synthetic mission', missionGoal: 'Verify CLI projection', missionStatus: 'active', plan: null, tasks: [], dependencies: [], claims: [], evaluatedAt: '2026-11-18T00:00:00Z' }
   let replyMode = 'ok'
   const requests = [], sockets = new Set()

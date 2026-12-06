@@ -20,33 +20,33 @@ const failures = [
   generation: index + 1,
   details: { method: 'navigation.snapshot', nested: { retained: true }, values: [index, null] }
 }))
-ipcMain.handle('rovai:request', (_event, _method, params) => params?.kind === 'value'
+ipcMain.handle('loom:request', (_event, _method, params) => params?.kind === 'value'
   ? { kind: 'value', value: { unchanged: true, values: [1, null, 'ok'] } }
   : { kind: 'failure', failure: failures[params.index] })
 
 const hostWebFailure = { ...failures[0], code: 'HOST_WEB_AUTH_READ_FAILED', message: '无法读取登录凭据：操作系统拒绝访问。原文件已保留。' }
-ipcMain.handle('rovai:host-web', (_event, operation, params) => operation === 'token'
+ipcMain.handle('loom:host-web', (_event, operation, params) => operation === 'token'
   ? { kind: 'failure', failure: hostWebFailure }
   : { kind: 'value', value: { operation, params } })
 
-ipcMain.handle('rovai:general-preferences-set-new-conversation-defaults', (_event, defaults, enableOneClick) => ({ defaults, enableOneClick }))
-ipcMain.handle('rovai:general-preferences-invalidate-new-conversation-defaults', (_event, expected) => expected)
-ipcMain.handle('rovai:navigation-preferences-set-project-name', (_event, targetKey, name) => ({ targetKey, name }))
-ipcMain.handle('rovai:onboarding-prepare-runtime-copies', (_event, targets) => ({ targets }))
-ipcMain.handle('rovai:onboarding-record-runtime-copy', (_event, agentId, commandId, outcome) => ({ agentId, commandId, outcome }))
-ipcMain.handle('rovai:onboarding-begin-provisioning', (_event, agentId, threadId, interfaceLanguage) => ({ agentId, threadId, interfaceLanguage }))
+ipcMain.handle('loom:general-preferences-set-new-conversation-defaults', (_event, defaults, enableOneClick) => ({ defaults, enableOneClick }))
+ipcMain.handle('loom:general-preferences-invalidate-new-conversation-defaults', (_event, expected) => expected)
+ipcMain.handle('loom:navigation-preferences-set-project-name', (_event, targetKey, name) => ({ targetKey, name }))
+ipcMain.handle('loom:onboarding-prepare-runtime-copies', (_event, targets) => ({ targets }))
+ipcMain.handle('loom:onboarding-record-runtime-copy', (_event, agentId, commandId, outcome) => ({ agentId, commandId, outcome }))
+ipcMain.handle('loom:onboarding-begin-provisioning', (_event, agentId, threadId, interfaceLanguage) => ({ agentId, threadId, interfaceLanguage }))
 let language = { interfaceLanguagePreference: 'system', interfaceLanguage: 'en', systemLanguage: 'en', languageRevision: 0, readError: null }
-ipcMain.handle('rovai:desktop-session-get-interface-language', () => language)
-ipcMain.handle('rovai:general-preferences-set-language', (event, preference) => {
+ipcMain.handle('loom:desktop-session-get-interface-language', () => language)
+ipcMain.handle('loom:general-preferences-set-language', (event, preference) => {
   language = { ...language, interfaceLanguagePreference: preference, interfaceLanguage: preference === 'system' ? 'en' : preference, languageRevision: language.languageRevision + 1 }
-  event.sender.send('rovai:interface-language-changed', language)
+  event.sender.send('loom:interface-language-changed', language)
   return language
 })
 
 const pastedText = ' \t\r\n' + '😀'.repeat(10_001) + '\n '
 const pastedId = '11111111-1111-4111-8111-111111111111'
 let pastedPreparations = 0
-ipcMain.handle('rovai:composer-attachment-prepare-pasted-text', (_event, threadId, displayName, bytes) => {
+ipcMain.handle('loom:composer-attachment-prepare-pasted-text', (_event, threadId, displayName, bytes) => {
   pastedPreparations += 1
   assert.equal(threadId, 'paste-thread')
   assert.equal(displayName, '粘贴内容-1.txt')
@@ -54,7 +54,7 @@ ipcMain.handle('rovai:composer-attachment-prepare-pasted-text', (_event, threadI
   assert.equal(Buffer.from(bytes).toString('utf8'), pastedText)
   return { id: pastedId, generatedBy: 'long_text_paste' }
 })
-ipcMain.handle('rovai:composer-attachment-remove-pasted-text', (_event, threadId, id) => {
+ipcMain.handle('loom:composer-attachment-remove-pasted-text', (_event, threadId, id) => {
   assert.equal(threadId, 'paste-thread')
   assert.equal(id, pastedId)
   return 'retained'
@@ -68,55 +68,55 @@ app.whenReady().then(async () => {
   try {
     await window.loadURL('data:text/html,<html><body>Isolated contextBridge regression</body></html>')
     const observations = await window.webContents.executeJavaScript(`(async () => {
-      const value = await window.rovai.request('navigation.snapshot', { kind: 'value' })
-      const hostWeb = [await window.rovai.hostWeb.status(), await window.rovai.hostWeb.start({ listen: '127.0.0.1:4317' }), await window.rovai.hostWeb.rotate(), await window.rovai.hostWeb.stop()]
+      const value = await window.loom.request('navigation.snapshot', { kind: 'value' })
+      const hostWeb = [await window.loom.hostWeb.status(), await window.loom.hostWeb.start({ listen: '127.0.0.1:4317' }), await window.loom.hostWeb.rotate(), await window.loom.hostWeb.stop()]
       let hostWebFailure
-      try { await window.rovai.hostWeb.token() } catch (error) { hostWebFailure = error }
+      try { await window.loom.hostWeb.token() } catch (error) { hostWebFailure = error }
       const defaults = { memberAgentIds: ['agent-a'], defaultLeadAgentId: 'agent-a' }
-      const initialLanguage = await window.rovai.generalPreferences.getInterfaceLanguage()
-      const startupLanguage = await window.rovai.desktopSession.getInterfaceLanguage()
+      const initialLanguage = await window.loom.generalPreferences.getInterfaceLanguage()
+      const startupLanguage = await window.loom.desktopSession.getInterfaceLanguage()
       const languageEvents = []
       let languageChanged
       const changed = new Promise(resolve => { languageChanged = resolve })
-      const stopLanguage = window.rovai.generalPreferences.onInterfaceLanguageChanged(snapshot => {
+      const stopLanguage = window.loom.generalPreferences.onInterfaceLanguageChanged(snapshot => {
         languageEvents.push(snapshot); languageChanged()
       })
-      const manualLanguage = await window.rovai.generalPreferences.setInterfaceLanguagePreference('zh-CN')
+      const manualLanguage = await window.loom.generalPreferences.setInterfaceLanguagePreference('zh-CN')
       await changed
       stopLanguage()
-      const systemLanguage = await window.rovai.generalPreferences.setInterfaceLanguagePreference('system')
-      await window.rovai.generalPreferences.getInterfaceLanguage()
-      const provisioning = await window.rovai.onboarding.beginProvisioning('language-agent', 'language-thread', 'en')
-      const savedOnly = await window.rovai.generalPreferences.setNewConversationDefaults(defaults)
-      const enabled = await window.rovai.generalPreferences.setNewConversationDefaults(defaults, true)
-      const invalidation = await window.rovai.generalPreferences.invalidateNewConversationDefaults({ expectedTeamId: 'team-A', expectedDefaults: defaults })
-      const projectName = await window.rovai.navigationPreferences.setProjectName('directory:/fixture/frontend', '官网前端')
-      const restoredName = await window.rovai.navigationPreferences.setProjectName('directory:/fixture/frontend', null)
-      const copyPlan = await window.rovai.onboarding.prepareRuntimeCopies([{ agentId: 'agent-b', expectedVersion: 4 }])
+      const systemLanguage = await window.loom.generalPreferences.setInterfaceLanguagePreference('system')
+      await window.loom.generalPreferences.getInterfaceLanguage()
+      const provisioning = await window.loom.onboarding.beginProvisioning('language-agent', 'language-thread', 'en')
+      const savedOnly = await window.loom.generalPreferences.setNewConversationDefaults(defaults)
+      const enabled = await window.loom.generalPreferences.setNewConversationDefaults(defaults, true)
+      const invalidation = await window.loom.generalPreferences.invalidateNewConversationDefaults({ expectedTeamId: 'team-A', expectedDefaults: defaults })
+      const projectName = await window.loom.navigationPreferences.setProjectName('directory:/fixture/frontend', '官网前端')
+      const restoredName = await window.loom.navigationPreferences.setProjectName('directory:/fixture/frontend', null)
+      const copyPlan = await window.loom.onboarding.prepareRuntimeCopies([{ agentId: 'agent-b', expectedVersion: 4 }])
       const copyResults = []
-      const pasted = await window.rovai.composerAttachments.preparePastedText(
+      const pasted = await window.loom.composerAttachments.preparePastedText(
         'paste-thread', new File([${JSON.stringify(pastedText)}], '粘贴内容-1.txt', { type: 'text/plain;charset=utf-8' })
       )
       let oversizedReads = 0
       let oversizedError = ''
       try {
-        await window.rovai.composerAttachments.preparePastedText('paste-thread', {
+        await window.loom.composerAttachments.preparePastedText('paste-thread', {
           name: '粘贴内容-1.txt', size: 25 * 1024 * 1024 + 1,
           arrayBuffer: async () => { oversizedReads++; throw new Error('Oversized text must not be read') }
         })
       } catch (error) { oversizedError = error.message }
       let boundaryReads = 0
-      await window.rovai.composerAttachments.preparePastedText('paste-thread', {
+      await window.loom.composerAttachments.preparePastedText('paste-thread', {
         name: '粘贴内容-1.txt', size: 25 * 1024 * 1024,
         arrayBuffer: async () => { boundaryReads++; return new TextEncoder().encode(${JSON.stringify(pastedText)}).buffer }
       })
-      const removedPaste = await window.rovai.composerAttachments.removePastedText('paste-thread', pasted.id)
+      const removedPaste = await window.loom.composerAttachments.removePastedText('paste-thread', pasted.id)
       for (const outcome of ['applied', 'skipped', 'retry']) {
-        copyResults.push(await window.rovai.onboarding.recordRuntimeCopy('agent-b', 'copy-command', outcome))
+        copyResults.push(await window.loom.onboarding.recordRuntimeCopy('agent-b', 'copy-command', outcome))
       }
       const failures = []
       for (let index = 0; index < 4; index++) {
-        const pending = window.rovai.request('navigation.snapshot', { index })
+        const pending = window.loom.request('navigation.snapshot', { index })
         if (!(pending instanceof Promise)) throw new Error('Public API must remain Promise<T>')
         try {
           await pending

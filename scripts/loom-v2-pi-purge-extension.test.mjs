@@ -81,9 +81,9 @@ async function writeConfig(dir, overrides = {}) {
   return { configPath, config, personaPath, personaSha256 }
 }
 
-/** Real ROVAI shapes: Core HostBinding has agentRunId + executionEpoch and NO botId;
+/** Real LOOM shapes: Core HostBinding has agentRunId + executionEpoch and NO botId;
  *  botId lives only at the fileGrant top level. */
-async function writeRovai(dir, { host = {}, grant = {} } = {}) {
+async function writeLOOM(dir, { host = {}, grant = {} } = {}) {
   const hostPath = path.join(dir, "host-binding.json")
   const grantPath = path.join(dir, "file-grant.json")
   await writeFile(hostPath, `${JSON.stringify({ schema: "loom.runtime.host-binding.v1", agentRunId: RUN.runId, executionEpoch: RUN.executionEpoch, ...host })}\n`, "utf8")
@@ -150,7 +150,7 @@ test("05 owner context: mismatch refused, absent context refused", async () => {
     assert.ok(wrong.errors.includes("executionEpoch_mismatch_expectedRun"))
     const missing = loadManagedBinding({ configPath, env: {} })
     assert.equal(missing.ok, false)
-    assert.ok(missing.errors.includes("owner_context_missing_expectedRun_or_rovai_files"))
+    assert.ok(missing.errors.includes("owner_context_missing_expectedRun_or_loom_files"))
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -293,13 +293,13 @@ test("12 evidence: receipts are native_extension_local, provider-unobserved, sec
   }
 })
 
-test("13 owner from ROVAI files: host has no botId, botId derives from fileGrant only", async () => {
+test("13 owner from LOOM files: host has no botId, botId derives from fileGrant only", async () => {
   const dir = await makeRunDir()
   try {
     const { configPath } = await writeConfig(dir)
     // Core HostBinding shape: agentRunId + executionEpoch, no botId. A stray host botId
     // must be irrelevant because botId is derived from the fileGrant top level only.
-    const env = await writeRovai(dir, { host: { botId: "bot_wrong_host_level" } })
+    const env = await writeLOOM(dir, { host: { botId: "bot_wrong_host_level" } })
     const loaded = loadManagedBinding({ configPath, env })
     assert.equal(loaded.ok, true, JSON.stringify(loaded.errors))
     assert.equal(loaded.binding.runId, RUN.runId)
@@ -314,15 +314,15 @@ test("14 negative cross-run grant: grant.runId or grant schema disagreeing is re
   const dir = await makeRunDir()
   try {
     const { configPath } = await writeConfig(dir)
-    const crossRun = await writeRovai(dir, { grant: { runId: "run_other_9" } })
+    const crossRun = await writeLOOM(dir, { grant: { runId: "run_other_9" } })
     const crossed = loadManagedBinding({ configPath, env: crossRun })
     assert.equal(crossed.ok, false)
     assert.ok(crossed.errors.includes("runId_mismatch_file_grant"), JSON.stringify(crossed.errors))
-    const wrongSchema = await writeRovai(dir, { grant: { schema: "loom.runtime.file-guard.v0" } })
+    const wrongSchema = await writeLOOM(dir, { grant: { schema: "loom.runtime.file-guard.v0" } })
     const schemaResult = loadManagedBinding({ configPath, env: wrongSchema })
     assert.equal(schemaResult.ok, false)
     assert.ok(schemaResult.errors.includes(`file_grant_schema_must_be_${FILE_GRANT_SCHEMA}`), JSON.stringify(schemaResult.errors))
-    const noBot = await writeRovai(dir, { grant: { botId: undefined } })
+    const noBot = await writeLOOM(dir, { grant: { botId: undefined } })
     const noBotResult = loadManagedBinding({ configPath, env: noBot })
     assert.equal(noBotResult.ok, false)
     assert.ok(noBotResult.errors.includes("botId_missing_in_file_grant"), JSON.stringify(noBotResult.errors))

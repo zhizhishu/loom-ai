@@ -404,15 +404,15 @@ async function ensureMFixture(c, kind = 'main') {
     const source = config.legacy?.dataDir
     if (!source) blocked('M08/M09/M12 require options.m.legacy.dataDir: a real pre-M Core data directory. Legacy shared rows are never fabricated with memory.create (the landed build refuses hearth/mutual writes).')
     const real = await realpath(source).catch(() => blocked('options.m.legacy.dataDir does not exist'))
-    for (const sidecar of ['rovai.sqlite-wal', 'rovai.sqlite-shm']) {
+    for (const sidecar of ['loom.sqlite-wal', 'loom.sqlite-shm']) {
       if (await stat(join(real, sidecar)).catch(() => null)) {
         blocked(`options.m.legacy.dataDir has an uncheckpointed ${sidecar}; supply a closed, checkpointed pre-M data directory`)
       }
     }
-    const database = join(real, 'rovai.sqlite')
-    if (!(await stat(database).catch(() => null))) blocked('options.m.legacy.dataDir has no rovai.sqlite')
-    await cp(database, join(data, 'rovai.sqlite'))
-    fixture.probes.beforeUpgrade = await dbProbe(c, join(data, 'rovai.sqlite'), 'LEGACY-BEFORE')
+    const database = join(real, 'loom.sqlite')
+    if (!(await stat(database).catch(() => null))) blocked('options.m.legacy.dataDir has no loom.sqlite')
+    await cp(database, join(data, 'loom.sqlite'))
+    fixture.probes.beforeUpgrade = await dbProbe(c, join(data, 'loom.sqlite'), 'LEGACY-BEFORE')
   }
   try { oauth = await startProviderFixture() } catch { blocked('The loopback OAuth provider fixture (startProviderFixture) could not listen') }
   fixture.oauth = oauth
@@ -426,7 +426,7 @@ async function ensureMFixture(c, kind = 'main') {
     PI_CODING_AGENT_DIR: join(runtimeHome, 'pi'),
     DSH_HOME: join(runtimeHome, 'dsh'),
     [provider.gatewayEnv]: apiKey,
-    ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}) }
+    ...(config.piRuntimeRoot ? { LOOM_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}) }
   // Only a Host that does not start or does not serve the web build is an environment block;
   // every real assertion after `stage = 'assertions'` fails, never degrades to blocked.
   let stage = 'launch'
@@ -450,7 +450,7 @@ async function ensureMFixture(c, kind = 'main') {
     assert.equal(saved.keyConfigured, true, `Pi provider key is not configured; set ${provider.gatewayEnv} in the runner environment (never persisted)`)
     // Pi reads models.json/settings.json from PI_CODING_AGENT_DIR, while pi.modelProvider.save
     // writes under <data>/runtime-home/pi. Mirror only those two config files into the isolated
-    // runtime home so Pi never receives a path into coreRoot (which holds rovai.sqlite & backups).
+    // runtime home so Pi never receives a path into coreRoot (which holds loom.sqlite & backups).
     const isolatedPiDir = join(runtimeHome, 'pi')
     await mkdir(isolatedPiDir, { recursive: true, mode: 0o700 })
     for (const cfgFile of ['models.json', 'settings.json']) {
@@ -494,7 +494,7 @@ async function ensureMFixture(c, kind = 'main') {
     fixture.browser = await c.newBrowser(`m-${kind}`)
     c.browser = fixture.browser
     await loginOwner(c, fixture)
-    if (kind === 'legacy') fixture.probes.afterUpgrade = await dbProbe(c, join(data, 'rovai.sqlite'), 'LEGACY-AFTER')
+    if (kind === 'legacy') fixture.probes.afterUpgrade = await dbProbe(c, join(data, 'loom.sqlite'), 'LEGACY-AFTER')
   } catch (error) {
     await close()
     if (error.blocked) throw error
@@ -756,7 +756,7 @@ export function forbiddenRetrievalRows(rows, { forbidden = [], agentId = null } 
  * point at a memory the asking assistant owns. Historical rows of a supplied legacy database
  * are out of scope (they are M08/M12's subject). */
 async function assertNoForeignRetrieval(c, fixture, suffix, { forbidden = [], campIds = [], agentId = null } = {}) {
-  const probe = await dbProbe(c, join(fixture.data, 'rovai.sqlite'), suffix)
+  const probe = await dbProbe(c, join(fixture.data, 'loom.sqlite'), suffix)
   const rows = probe.evidence.filter(row => campIds.includes(row.camp_id ?? row.campId))
   const preexisting = fixture.kind === 'legacy' ? fixture.probes.beforeUpgrade.memory.map(row => row.id) : []
   const violations = memoryOwnershipViolations({ memories: probe.memory, evidence: rows,
@@ -1157,7 +1157,7 @@ export async function M09(c) {
 
   // Immediate live counts BEFORE the assignment: the snapshot the product writes is the
   // pre-assignment state, and real-model turns later may add memories.
-  const preAssign = await dbProbe(c, join(fixture.data, 'rovai.sqlite'), 'M09-PRE-ASSIGN')
+  const preAssign = await dbProbe(c, join(fixture.data, 'loom.sqlite'), 'M09-PRE-ASSIGN')
   const operations = []
   const unsubscribe = fixture.browser.on('Network.requestWillBeSent', ({ request }) => {
     try {
@@ -1187,14 +1187,14 @@ export async function M09(c) {
     'the page did not issue memory.assign through the real request channel')
   const assigned = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory).find(row => row.id === target.id)
   assert.equal(assigned?.companionAgentId, writing.agentId, 'the legacy memory was not handed to the writing assistant')
-  const postAssign = await dbProbe(c, join(fixture.data, 'rovai.sqlite'), 'M09-POST-ASSIGN')
+  const postAssign = await dbProbe(c, join(fixture.data, 'loom.sqlite'), 'M09-POST-ASSIGN')
   assert.equal(postAssign.memory.length, preAssign.memory.length, 'memory.assign changed the total memory count')
   assert.equal(postAssign.revisions, preAssign.revisions, 'memory.assign changed the revision count')
   await c.shots('assigned-group')
 
   const probes = await handoffProbes({
     ask: (assistant, question) => ask(c, fixture, handoff, question, { mention: assistant.displayName, agentId: assistant.agentId }),
-    probe: () => dbProbe(c, join(fixture.data, 'rovai.sqlite'), 'M09-DB'),
+    probe: () => dbProbe(c, join(fixture.data, 'loom.sqlite'), 'M09-DB'),
     campId: handoff.threadId, coding, writing, forbiddenId: target.id, question: legacy.assign.question
   })
   assert.deepEqual(probes.leaked.map(row => row.memory_id ?? row.memoryId), [],
@@ -1247,7 +1247,7 @@ export async function M11(c) {
   if (!group?.threadId) blocked('M11 requires M05 from the same run (the group conversation to query)')
   const fixture = await ensureMFixture(c, 'main')
   await c.browser.setCaseLabel('M11')
-  const probe = await dbProbe(c, join(fixture.data, 'rovai.sqlite'), 'M11-DB')
+  const probe = await dbProbe(c, join(fixture.data, 'loom.sqlite'), 'M11-DB')
   const agentIds = Object.values(fixture.assistants).map(assistant => assistant.agentId)
   const groupRows = probe.evidence.filter(row => (row.camp_id ?? row.campId) === group.threadId)
   const violations = memoryOwnershipViolations({ memories: probe.memory, evidence: groupRows, agentIds })
@@ -1262,7 +1262,7 @@ export async function M11(c) {
     groupAgents: [...new Set(groupRows.map(row => row.agent_id ?? row.agentId))] }
   // Real projected query, screenshotted verbatim: per-memory id -> owner, then the group
   // camp's per-run retrieved memory id -> owner (no body, retrieval key or source text).
-  const terminal = await c.terminalCommand('python3', ['-c', M11_QUERY, join(fixture.data, 'rovai.sqlite'), group.threadId], 'M11-OWNERSHIP')
+  const terminal = await c.terminalCommand('python3', ['-c', M11_QUERY, join(fixture.data, 'loom.sqlite'), group.threadId], 'M11-OWNERSHIP')
   const sqlLog = await readFile(terminal.logPath, 'utf8')
   assert.deepEqual(m11TerminalViolations(sqlLog, { codingAgentId: fixture.assistants.coding.agentId, campId: group.threadId }), [],
     'the M11 terminal capture is not real ownership output')
@@ -1298,7 +1298,7 @@ export async function M12(c) {
   assert.ok(assignedRow, 'the snapshot does not contain the assigned memory')
   assert.ok(isUnassignedMemory(assignedRow), 'the snapshot must keep the pre-assignment shared scope for rollback')
   // Fresh live probe BEFORE the tidy hook (never a cached post-upgrade probe).
-  const preHook = await dbProbe(c, join(fixture.data, 'rovai.sqlite'), 'M12-LIVE-BEFORE-TIDY')
+  const preHook = await dbProbe(c, join(fixture.data, 'loom.sqlite'), 'M12-LIVE-BEFORE-TIDY')
   assert.equal(preHook.memory.find(row => row.id === assignment.memoryId)?.companionAgentId, assignment.agentId,
     'the live database no longer carries the assignment')
   const substitute = value => String(value)
@@ -1309,13 +1309,13 @@ export async function M12(c) {
   const log = await readFile(run.logPath, 'utf8')
   if (typeof hook.expect === 'string') assert.ok(log.includes(hook.expect), 'the supplied tidy hook did not print its expected marker')
   // Fresh probe AFTER the hook: no row may disappear and the assignment must survive.
-  const postHook = await dbProbe(c, join(fixture.data, 'rovai.sqlite'), 'M12-LIVE-AFTER-TIDY')
+  const postHook = await dbProbe(c, join(fixture.data, 'loom.sqlite'), 'M12-LIVE-AFTER-TIDY')
   const liveTotals = assertNoRowsLost({ before: preHook, after: postHook })
   assert.equal(postHook.memory.find(row => row.id === assignment.memoryId)?.companionAgentId, assignment.agentId,
     'the tidy lost the assignment')
   // Rollback leg: the hook restores the snapshot, so the restored database is compared with
   // the SNAPSHOT (pre-assignment state), never with the original pre-M database.
-  const restored = await dbProbe(c, join(restoredData, 'rovai.sqlite'), 'M12-RESTORED')
+  const restored = await dbProbe(c, join(restoredData, 'loom.sqlite'), 'M12-RESTORED')
   assert.equal(restored.memory.length, backup.memory.length, 'the rollback total differs from the assignment snapshot')
   assert.equal(restored.revisions, backup.revisions, 'the rollback revision count differs from the assignment snapshot')
   assert.ok(isUnassignedMemory(restored.memory.find(row => row.id === assignment.memoryId)),

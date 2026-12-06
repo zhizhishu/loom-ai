@@ -1,7 +1,7 @@
 // LOOM V2 E-native · 真实生产 Core → Delivery → AgentRun → PiHost 闭环（Windows 沙箱专用）。
 //
 // 诚实边界（绝不冒充）：
-// - 二进制来自 Root 提供的 frozen artifact（默认 build-current/rovai-core.exe），本文件**只读校验**
+// - 二进制来自 Root 提供的 frozen artifact（默认 build-current/loom-core.exe），本文件**只读校验**
 //   path + lstat + sha256，从不运行 cargo，也不复制旧 resources/bin helper 冒充同源。
 // - 模型侧只有本机 127.0.0.1 fake Provider（mockProvider=true / realExternalProvider=false）；
 //   模型回复是 mock 执行事实，不是真实商业模型完成（modelReplyIsRealCompletion=false）。
@@ -27,12 +27,11 @@ import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 
-// Frozen pre-rename artifact: this build predates the program rename, so the
-// Core file stays `rovai-core.exe` (pre-rename `rovai` generation) together with
-// its frozen digest. Neither the file name nor DEFAULT_CORE_SHA256 may change:
-// the evidence is a record of that exact binary, not a current-generation build.
+// Frozen LOOM evidence artifact: this build is recorded with its frozen digest.
+// Neither the file name nor DEFAULT_CORE_SHA256 may change: the evidence is a
+// record of that exact binary, not a claim about the current build.
 export const DEFAULT_CORE_BINARY = join(
-  repository, '_artifacts', 'loom-v2-user-authorized-20261115', 'build-current', 'rovai-core.exe'
+  repository, '_artifacts', 'loom-v2-user-authorized-20261115', 'build-current', 'loom-core.exe'
 )
 export const DEFAULT_CORE_SHA256 = '64d5e469b558e72bbf365ce7ede1f529195973fcec49943255566d61c509ee9d'
 export const DEFAULT_EVIDENCE_ROOT = join(
@@ -165,13 +164,13 @@ export async function verifyCoreBinary({ coreBinaryPath = DEFAULT_CORE_BINARY, c
 }
 
 /**
- * Core resolves its bundled Agent CLI as `<current_exe dir>/rovai.exe`. Root supplies a same-source
+ * Core resolves its bundled Agent CLI as `<current_exe dir>/loom.exe`. Root supplies a same-source
  * build; this harness never copies an old `resources/bin` helper and never claims compatibility.
  */
 export async function resolveBuiltinToolHelper({ coreBinaryPath = DEFAULT_CORE_BINARY, builtinToolBinaryPath } = {}) {
   const candidates = []
   if (builtinToolBinaryPath) candidates.push({ path: builtinToolBinaryPath, source: 'explicit-parameter' })
-  candidates.push({ path: join(dirname(coreBinaryPath), 'rovai.exe'), source: 'adjacent-to-core-binary' })
+  candidates.push({ path: join(dirname(coreBinaryPath), 'loom.exe'), source: 'adjacent-to-core-binary' })
   for (const candidate of candidates) {
     const stats = await lstat(candidate.path).catch(() => null)
     if (stats?.isFile() && !stats.isSymbolicLink()) {
@@ -187,8 +186,8 @@ export async function resolveBuiltinToolHelper({ coreBinaryPath = DEFAULT_CORE_B
   }
   throw Object.assign(
     new Error(
-      'BLOCKED: Core dispatch requires a same-source rovai.exe beside the frozen Core binary'
-        + ` (${join(dirname(coreBinaryPath), 'rovai.exe')}). Build it from the same source into that directory`
+      'BLOCKED: Core dispatch requires a same-source loom.exe beside the frozen Core binary'
+        + ` (${join(dirname(coreBinaryPath), 'loom.exe')}). Build it from the same source into that directory`
         + ' or pass builtinToolBinaryPath. This harness refuses to substitute an unrelated older helper.'
     ),
     { code: 'BLOCKED_BUILTIN_HELPER_MISSING', searched: candidates.map((entry) => entry.path) }
@@ -278,7 +277,7 @@ export function buildIsolatedEnv({
     CODEX_HOME: join(fixtureRoot, 'home', '.codex'),
     CLAUDE_CONFIG_DIR: join(fixtureRoot, 'home', '.claude'),
     DSH_HOME: join(fixtureRoot, 'home', '.dsh'),
-    ROVAI_EMBEDDED_PI_ROOT: resolve(embeddedPiRoot),
+    LOOM_EMBEDDED_PI_ROOT: resolve(embeddedPiRoot),
     PI_TELEMETRY: '0',
     NO_PROXY: '127.0.0.1,localhost',
     no_proxy: '127.0.0.1,localhost',
@@ -1092,7 +1091,7 @@ async function writeFailureSummary({ evidenceRoot, fixtureRoot, failure, receipt
  * @param {object} [options]
  * @param {string} [options.coreBinaryPath] frozen Core binary (never built here)
  * @param {string|null} [options.coreExpectedSha256] expected sha256; pass null to record without matching
- * @param {string} [options.builtinToolBinaryPath] Root-provided same-source rovai.exe
+ * @param {string} [options.builtinToolBinaryPath] Root-provided same-source loom.exe
  * @param {string} [options.embeddedPiRoot] fixed, already-verified Pi bundle root
  * @param {string} [options.evidenceRoot] project-owned parent for the fixture
  * @param {boolean} [options.keepFixture] keep the fixture for inspection
@@ -1126,7 +1125,7 @@ export async function runCoreNativePiEvidence({
   }
   // The fixture copy keeps the pinned artifact's own program name.
   const runCore = join(fixtureRoot, 'bin', basename(binary.path))
-  const runHelper = join(fixtureRoot, 'bin', 'rovai.exe')
+  const runHelper = join(fixtureRoot, 'bin', 'loom.exe')
   await copyFile(binary.path, runCore)
   await copyFile(helper.path, runHelper)
   const agentDir = join(fixtureRoot, 'agent')

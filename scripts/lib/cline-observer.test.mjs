@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 test('Cline official hooks emit only leased, structured observations', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-cline-hooks-'));
-  const previous = process.env.ROVAI_CLINE_OBSERVER_ROOT;
-  process.env.ROVAI_CLINE_OBSERVER_ROOT = root;
+  const root = mkdtempSync(join(tmpdir(), 'loom-cline-hooks-'));
+  const previous = process.env.LOOM_CLINE_OBSERVER_ROOT;
+  process.env.LOOM_CLINE_OBSERVER_ROOT = root;
   try {
     mkdirSync(join(root, 'bindings'));
     mkdirSync(join(root, 'observations'));
@@ -77,8 +77,8 @@ test('Cline official hooks emit only leased, structured observations', async () 
     assert.doesNotThrow(() => plugin.hooks.beforeRun({ snapshot: { runId: 'unwritable' } }));
     assert.doesNotThrow(() => plugin.hooks.afterRun({ result: { runId: 'unwritable', status: 'completed' } }));
   } finally {
-    if (previous === undefined) delete process.env.ROVAI_CLINE_OBSERVER_ROOT;
-    else process.env.ROVAI_CLINE_OBSERVER_ROOT = previous;
+    if (previous === undefined) delete process.env.LOOM_CLINE_OBSERVER_ROOT;
+    else process.env.LOOM_CLINE_OBSERVER_ROOT = previous;
     rmSync(root, { recursive: true, force: true });
   }
 });

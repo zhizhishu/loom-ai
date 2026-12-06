@@ -154,12 +154,12 @@ app.whenReady().then(async () => {
       const point = await evaluate('(() => { const b = [...document.querySelectorAll(".composer-web-link-actions button")].find(b => b.textContent === ' + JSON.stringify(label) + '); const r = b.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
       await mouse(point)
     }
-    if (process.env.ROVAI_TEST_SYSTEM_BROWSER === '1') await run('desktop click launches the system browser through the production window handler', async () => {
+    if (process.env.LOOM_TEST_SYSTEM_BROWSER === '1') await run('desktop click launches the system browser through the production window handler', async () => {
       let resolveRequest
       const received = new Promise(resolve => { resolveRequest = resolve })
       const server = createServer((request, response) => {
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
-        response.end('<title>Rovai link verification</title><p>Desktop link opened successfully.</p>')
+        response.end('<title>Loom link verification</title><p>Desktop link opened successfully.</p>')
         if (request.url.startsWith('/opened?')) resolveRequest(request.url)
       })
       try {
@@ -297,7 +297,7 @@ app.whenReady().then(async () => {
       assert.equal(webOpens.length, before)
     })
     await run('unsupported range highlighting retains URL operations', async () => {
-      await evaluate('window.fixtureHighlights = CSS.highlights; CSS.highlights.delete("rovai-composer-web-link"); Object.defineProperty(CSS,"highlights",{configurable:true,value:undefined}); true')
+      await evaluate('window.fixtureHighlights = CSS.highlights; CSS.highlights.delete("loom-composer-web-link"); Object.defineProperty(CSS,"highlights",{configurable:true,value:undefined}); true')
       try {
         const url = 'http://localhost:8766/fallback'
         await reset(url)
@@ -321,11 +321,11 @@ app.whenReady().then(async () => {
       for (const [before, after] of [['trailing', 'trailing edited'], ['prefix', 'longer prefix'],
         ['longer prefix ', ''], ['trailing edited', '中文说明']]) {
         const observed = await evaluate(`(async () => {
-          const range = CSS.highlights.get('rovai-composer-web-link').values().next().value;
+          const range = CSS.highlights.get('loom-composer-web-link').values().next().value;
           window.composerTest.replaceText(${JSON.stringify(before)}, ${JSON.stringify(after)});
           const immediate = range.toString();
           await new Promise(requestAnimationFrame);
-          return { immediate, firstFrame: range.toString(), retained: CSS.highlights.get('rovai-composer-web-link').has(range),
+          return { immediate, firstFrame: range.toString(), retained: CSS.highlights.get('loom-composer-web-link').has(range),
             offset: range.startOffset, expectedOffset: range.startContainer.textContent.indexOf(${JSON.stringify(url)}) };
         })()`)
         assert.equal(observed.immediate, url)
@@ -344,11 +344,11 @@ app.whenReady().then(async () => {
       await reset(url + ' ' + url + ' tail')
       await settleLinks()
       const observed = await evaluate(`(async () => {
-        const original = [...CSS.highlights.get('rovai-composer-web-link')];
+        const original = [...CSS.highlights.get('loom-composer-web-link')];
         window.composerTest.replaceText(${JSON.stringify(url)}, ${JSON.stringify('x'.repeat(url.length) + ' ' + url)});
         const immediate = original.map(range => range.toString());
         await new Promise(resolve => setTimeout(resolve, 180));
-        const current = [...CSS.highlights.get('rovai-composer-web-link')];
+        const current = [...CSS.highlights.get('loom-composer-web-link')];
         return { immediate, retained: original.every(range => current.includes(range)), count: current.length };
       })()`)
       assert.deepEqual(observed.immediate, [url, url])
@@ -438,13 +438,13 @@ app.whenReady().then(async () => {
       const lines = Array.from({length:800},(_,index)=>'line ' + index + ' https://example.com/' + index)
       await reset(lines.join('\n'))
       await settleLinks()
-      await evaluate('window.firstLinkRange=CSS.highlights.get("rovai-composer-web-link").values().next().value; true')
+      await evaluate('window.firstLinkRange=CSS.highlights.get("loom-composer-web-link").values().next().value; true')
       await evaluate('window.composerTest.focusEnd()')
       const started = Date.now()
       await insert('changed')
       assert.ok(Date.now()-started<1000,'A single edit in a long draft must remain responsive')
       await settleLinks()
-      assert.equal(await evaluate('CSS.highlights.get("rovai-composer-web-link").has(window.firstLinkRange)'),true,'Unchanged URL ranges are retained')
+      assert.equal(await evaluate('CSS.highlights.get("loom-composer-web-link").has(window.firstLinkRange)'),true,'Unchanged URL ranges are retained')
       assert.equal((await webState()).highlights.length,800)
       const target = 'https://example.com/?q=中文，参数'
       await reset('[标题](\n' + target + '\n)')
@@ -824,7 +824,7 @@ app.whenReady().then(async () => {
       assert.deepEqual((await state(true)).atomTypes, ['skill'])
     })
 
-    await run('copy writes text/plain and Rovai Composer JSON', async () => {
+    await run('copy writes text/plain and Loom Composer JSON', async () => {
       const document = {
         version: 2,
         segments: [

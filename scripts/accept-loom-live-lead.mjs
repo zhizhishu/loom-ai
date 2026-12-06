@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// LOOM live Lead acceptance: one real commercial model plans a Mission with the `rovai` LOOM CLI,
+// LOOM live Lead acceptance: one real commercial model plans a Mission with the `loom` LOOM CLI,
 // two other real model Runs deliver their own files/evidence/candidates, and a fourth, separate
 // reviewer Run records the authorized stage review — including one real rework round.
 //
@@ -196,7 +196,7 @@ export function isolatedPathEntries ({ systemRoot, bundleNodeDir, gitDirs = [] }
   return out
 }
 
-/** Resolve the bash Pi will run `rovai loom ...` in. Absent → the run cannot start (exit 2). */
+/** Resolve the bash Pi will run `loom loom ...` in. Absent → the run cannot start (exit 2). */
 export function resolveGitBash ({ explicitPath = null, exists = existsSync, candidates = GIT_BASH_CANDIDATES } = {}) {
   const tried = []
   const ordered = explicitPath ? [explicitPath] : candidates
@@ -552,7 +552,7 @@ export function buildIsolatedEnvironment ({ fixtureRoot, agentDir, piBundle, git
     XDG_DATA_HOME: join(home, '.local', 'share'),
     XDG_STATE_HOME: join(home, '.local', 'state'),
     PI_CODING_AGENT_DIR: agentDir,
-    ROVAI_EMBEDDED_PI_ROOT: piBundle.root,
+    LOOM_EMBEDDED_PI_ROOT: piBundle.root,
     PI_TELEMETRY: '0',
     CODEX_HOME: join(home, '.codex'),
     CLAUDE_CONFIG_DIR: join(home, '.claude'),
@@ -603,7 +603,7 @@ const MEMBER_ROLES = [
     role: 'lead',
     displayName: 'LOOM Lead (live)',
     teamRole: 'Default Lead',
-    professionalResponsibilities: '读取用户目标，用 rovai loom 自己制定并导入本 Mission 的计划（任务、验收标准、依赖、指派），不代替成员交付，不代替用户验收。',
+    professionalResponsibilities: '读取用户目标，用 loom loom 自己制定并导入本 Mission 的计划（任务、验收标准、依赖、指派），不代替成员交付，不代替用户验收。',
     personalityTraits: ['克制', '严谨'],
     workingPrinciples: '只在当前 Mission 内规划；任务粒度是可交接的；指派给真实成员；不声称任何交付已被验收。'
   },
@@ -611,7 +611,7 @@ const MEMBER_ROLES = [
     role: 'worker-a',
     displayName: 'LOOM Worker A (live)',
     teamRole: '执行成员 A',
-    professionalResponsibilities: '只完成指派给自己的那个任务：在工作目录写真实文件，用 rovai loom 登记证据并提交候选。',
+    professionalResponsibilities: '只完成指派给自己的那个任务：在工作目录写真实文件，用 loom loom 登记证据并提交候选。',
     personalityTraits: ['务实'],
     workingPrinciples: '只改自己的文件；不代他人提交；不声称用户已验收。'
   },
@@ -619,7 +619,7 @@ const MEMBER_ROLES = [
     role: 'worker-b',
     displayName: 'LOOM Worker B (live)',
     teamRole: '执行成员 B',
-    professionalResponsibilities: '只完成指派给自己的那个任务：在工作目录写真实文件，用 rovai loom 登记证据并提交候选。',
+    professionalResponsibilities: '只完成指派给自己的那个任务：在工作目录写真实文件，用 loom loom 登记证据并提交候选。',
     personalityTraits: ['务实'],
     workingPrinciples: '只改自己的文件；不代他人提交；不声称用户已验收。'
   },
@@ -627,7 +627,7 @@ const MEMBER_ROLES = [
     role: 'reviewer',
     displayName: 'LOOM Reviewer (live)',
     teamRole: '独立评审成员',
-    professionalResponsibilities: '读取待评审候选的真实文件，用 rovai loom inspect 与 rovai loom stage-review 记录评审；首轮提出明确改进要求，复审确认改进后才给 pass。',
+    professionalResponsibilities: '读取待评审候选的真实文件，用 loom loom inspect 与 loom loom stage-review 记录评审；首轮提出明确改进要求，复审确认改进后才给 pass。',
     personalityTraits: ['挑剔', '有据'],
     workingPrinciples: '不评审自己的产出；不改候选文件；pass 只是内部阶段通过，不等于用户验收。'
   }
@@ -913,7 +913,7 @@ async function runAcceptance (options, { log = () => {} } = {}) {
   if (!gitBash.path) {
     return await blocked(
       'BLOCKED_GIT_BASH_MISSING',
-      `no bash.exe found (tried ${gitBash.tried.join(', ')}); pass --git-bash <path>. Pi native needs a shell to run the rovai LOOM CLI, and this harness will not pretend otherwise`
+      `no bash.exe found (tried ${gitBash.tried.join(', ')}); pass --git-bash <path>. Pi native needs a shell to run the loom LOOM CLI, and this harness will not pretend otherwise`
     )
   }
 

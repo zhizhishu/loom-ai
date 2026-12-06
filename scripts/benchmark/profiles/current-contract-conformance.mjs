@@ -111,7 +111,7 @@ export const CURRENT_CONTRACT_PROFILE = defineBenchmarkProfile({
     compositeScore: false
   },
   suite: {
-    id: 'rovai-current-contract',
+    id: 'loom-current-contract',
     version: '1.69.0',
     shuffle: false,
     rounds: [{ id: 'deterministic', ordinal: 1 }],

@@ -1,25 +1,18 @@
 import { dirname, join } from 'node:path'
 
-// Program spellings of one packaged generation.
+// Program spellings of the one packaged LOOM generation.
 //
-// The brand rename changed program and bundle names, but not data locations,
-// env names or protocols, so an acceptance that drives a packaged App must name
-// the programs of the generation it was actually handed: the current package
-// ships the LOOM spelling, and a pre-rename baseline package ships the Rovai one.
-// The generation is always read from the tree that exists, never from a flag,
-// and nothing here is a fallback for "any name".
+// The hard cut removed the pre-rename generation entirely: there is no accepted
+// alias, no baseline package branch and no name-based fallback. Acceptance code
+// that drives a packaged App must name the programs the current package ships.
 //
 // Layout facts this table encodes:
 // * macOS: electron-builder derives `CFBundleExecutable` from the platform
-//   `executableName` when the project sets one. The current project sets none
-//   for mac, so the binary is `Contents/MacOS/LOOM` inside `LOOM.app`. The
-//   pre-rename package set `Rovai AI`, hence `Rovai AI.app/…/Rovai AI`.
-// * Windows: the current project sets `build.win.executableName` to `Loom`,
-//   so the App image is `Loom.exe`; the pre-rename package produced
-//   `Rovai-ai.exe`.
-// * The bundled sidecars follow the same rename (`rovai-core` → `loom-core`).
-//   Their on-disk data (database, lock file, userData directory) and the
-//   `ROVAI_*` environment names are intentionally unchanged.
+//   `executableName`; the current project leaves it unset, so the binary is
+//   `Contents/MacOS/LOOM` inside `LOOM.app`.
+// * Windows: the current project sets `build.win.executableName` to `Loom`, so
+//   the App image is `Loom.exe`.
+// * The bundled sidecars are `loom-core` and `loom-host`; the CLI is `loom`.
 export const PACKAGE_GENERATIONS = {
   loom: {
     macBundle: 'LOOM.app',
@@ -31,15 +24,6 @@ export const PACKAGE_GENERATIONS = {
     // The visible product name each generation renders, plus what guide.js
     // displays when `app.getName()` is unset (packaged Apps set it).
     productNames: ['LOOM', 'loom']
-  },
-  rovai: {
-    macBundle: 'Rovai AI.app',
-    macExecutable: 'Rovai AI',
-    windowsExecutable: 'Rovai-ai.exe',
-    core: 'rovai-core',
-    host: 'rovai-host',
-    cli: 'rovai',
-    productNames: ['Rovai AI']
   }
 }
 
@@ -86,20 +70,26 @@ export function resolvePackageGeneration({ platform = process.platform, requeste
   let generation
   if (requested !== undefined && requested !== null && String(requested).trim() !== '') {
     generation = normalizeGeneration(requested)
-    const inferred = inferredFrom === undefined || inferredFrom === null
-      ? null
-      : packageGenerationFromName(inferredFrom)
-    if (inferred && inferred !== generation) {
-      throw new Error(
-        `explicit package generation ${generation} contradicts ${JSON.stringify(String(inferredFrom))}`
-      )
+    if (inferredFrom !== undefined && inferredFrom !== null) {
+      const inferred = packageGenerationFromName(inferredFrom)
+      if (!inferred) {
+        throw new Error(
+          `cannot infer the package generation of ${JSON.stringify(String(inferredFrom))}; `
+            + `pass the explicit generation (${PACKAGE_GENERATION_NAMES.join(' | ')})`
+        )
+      }
+      if (inferred !== generation) {
+        throw new Error(
+          `explicit package generation ${generation} contradicts ${JSON.stringify(String(inferredFrom))}`
+        )
+      }
     }
   } else if (inferredFrom !== undefined && inferredFrom !== null) {
     generation = packageGenerationFromName(inferredFrom)
     if (!generation) {
       throw new Error(
         `cannot infer the package generation of ${JSON.stringify(String(inferredFrom))}; `
-          + `pass an explicit generation (${PACKAGE_GENERATION_NAMES.join(' | ')})`
+          + `pass the explicit generation (${PACKAGE_GENERATION_NAMES.join(' | ')})`
       )
     }
   } else {

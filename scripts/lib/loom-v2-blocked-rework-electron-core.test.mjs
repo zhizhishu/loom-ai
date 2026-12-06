@@ -2,7 +2,7 @@
 //
 // One chain, three real transports and a synthetic model:
 //
-//   real `loom-core`  ←→  real `rovai` CLI  ←→  scripts/fixtures/loom-control-acp.mjs
+//   real `loom-core`  ←→  real `loom` CLI  ←→  scripts/fixtures/loom-control-acp.mjs
 //   (isolated data dir)                            (ACP handshake + CLI calls, no LLM)
 //
 //   real isolated Core  ←→  nonce-gated 127.0.0.1 proxy  ←→  production renderer
@@ -24,12 +24,12 @@
 // NOT a provider acceptance: no vendor runtime, no account, no credentials, no LLM. The "model" is a
 // protocol fixture. The UI input is automation, not a human click.
 //
-//   ROVAI_CORE_BIN=/abs/target/debug/loom-core \
+//   LOOM_CORE_BIN=/abs/target/debug/loom-core \
 //     xvfb-run -a node --test --test-force-exit --test-concurrency=1 \
 //     scripts/lib/loom-v2-blocked-rework-electron-core.test.mjs
 //
 // A headless Linux VM needs `xvfb-run` (the fixture window is `show:true` and the pointer input has
-// to reach a real compositor). ROVAI_CORE_BIN is the only required input and nothing is built.
+// to reach a real compositor). LOOM_CORE_BIN is the only required input and nothing is built.
 //
 // Knobs, all optional: LOOM_BLOCKED_REWORK_FIXTURE / `--fixture <abs new dir>` (where the isolated
 // Core tree lives), LOOM_BLOCKED_REWORK_KEEP_FIXTURE=1 (keep that tree for inspection instead of
@@ -114,8 +114,8 @@ test('stage verdict BLOCKED -> real Electron pointer 退回重做 -> REWORK -> P
     XDG_STATE_HOME: join(home, '.local', 'state'),
     XDG_RUNTIME_DIR: join(home, 'runtime-dir'),
     PATH: '/usr/bin:/bin',
-    ROVAI_BUNDLED_SKILLS_ROOT: join(root, 'skills'),
-    ROVAI_COPILOT_BIN: wrapper
+    LOOM_BUNDLED_SKILLS_ROOT: join(root, 'skills'),
+    LOOM_COPILOT_BIN: wrapper
   }
   const evidenceDirectory = join(root, '_artifacts', `loom-v2-automation-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}`,
     `blocked-rework-${randomUUID()}`)
@@ -129,7 +129,7 @@ test('stage verdict BLOCKED -> real Electron pointer 退回重做 -> REWORK -> P
   let preserved = false
   const report = {
     name: 'loom-blocked-rework',
-    subject: 'real loom-core + real rovai CLI + synthetic ACP protocol process + real Electron pointer on the shipped ArtifactView',
+    subject: 'real loom-core + real loom CLI + synthetic ACP protocol process + real Electron pointer on the shipped ArtifactView',
     realModelCalled: false,
     vendorRuntimeAcceptance: false,
     credentialsUsed: false,
@@ -235,7 +235,7 @@ test('stage verdict BLOCKED -> real Electron pointer 退回重做 -> REWORK -> P
     const authorizationRevision = control.policy.authorizationRevision
     report.cases.push({ name: 'the User approved one task with agent_2 as its reviewer', status: 'passed' })
 
-    database = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
+    database = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
     const threadId = database.prepare('SELECT camp_id FROM mission WHERE id = ?').get(missionId)?.camp_id
     assert.equal(typeof threadId, 'string', 'the Mission must own one Thread')
 
@@ -393,7 +393,7 @@ test('stage verdict BLOCKED -> real Electron pointer 退回重做 -> REWORK -> P
     const electronEnvironment = {
       ...process.env,
       ...environment,
-      ROVAI_ALLOW_ISOLATED_INSTANCE: '1',
+      LOOM_ALLOW_ISOLATED_INSTANCE: '1',
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
       LOOM_QA_TOKEN: nonce
     }
@@ -542,7 +542,7 @@ test('stage verdict BLOCKED -> real Electron pointer 退回重做 -> REWORK -> P
     assert.deepEqual(failedEntries, [], `failed Built-in Tool calls: ${JSON.stringify(failedEntries)}`)
     const cliNames = entries.filter(entry => entry.step === 'cli').map(entry => entry.argv.slice(0, 2).join(' '))
     for (const expected of ['loom claim', 'loom evidence', 'loom submit', 'loom inspect', 'loom stage-review']) {
-      assert.ok(cliNames.includes(expected), `the agent must have run \`rovai ${expected}\`: ${JSON.stringify(cliNames)}`)
+      assert.ok(cliNames.includes(expected), `the agent must have run \`loom ${expected}\`: ${JSON.stringify(cliNames)}`)
     }
     assert.equal(cliNames.includes('loom release'), false,
       'the agent may never release a task: 退回重做 is the Owner decision under test')
@@ -555,7 +555,7 @@ test('stage verdict BLOCKED -> real Electron pointer 退回重做 -> REWORK -> P
       `the synthetic agent ran one round around the block: ${JSON.stringify(handoffKinds)}`)
     report.counts.cliCalls = cliNames.length
     report.cases.push({
-      name: 'every Agent write went through the real rovai CLI; the release came from the UI',
+      name: 'every Agent write went through the real loom CLI; the release came from the UI',
       status: 'passed', cliCalls: cliNames.length
     })
 

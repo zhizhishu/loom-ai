@@ -227,7 +227,7 @@ test('the isolated DSH settings carry the env NAME and never the credential valu
 })
 
 test('every home-like name is redirected inside the fixture and only the provider key survives', () => {
-  const root = join('tmp-tests', 'rovai-accept-dsh-env')
+  const root = join('tmp-tests', 'loom-accept-dsh-env')
   const paths = fixturePaths(root)
   const inherited = {
     HOME: '/home/operator',
@@ -278,7 +278,7 @@ test('every home-like name is redirected inside the fixture and only the provide
 })
 
 test('Windows never mkdirs the formal root and hands Core the exact native preparation call', () => {
-  const root = join('tmp-tests', 'rovai-accept-dsh-win')
+  const root = join('tmp-tests', 'loom-accept-dsh-win')
   const paths = fixturePaths(root)
   assert.deepEqual(windowsDataRootPreparationArgs(paths.formal), ['--prepare-windows-data-root', paths.formal])
 
@@ -294,7 +294,7 @@ test('Windows never mkdirs the formal root and hands Core the exact native prepa
 })
 
 test('the native Windows layout frame is trusted only when Core returned exactly its own shape', () => {
-  const root = 'C:\\fixtures\\rovai-accept'
+  const root = 'C:\\fixtures\\loom-accept'
   const layout = {
     root,
     core: `${root}\\Core`,
@@ -371,7 +371,7 @@ test('setup stage logs and outcomes carry only stage, method and a closed-set co
 })
 
 test("the fixture skill directory's last segment equals the SKILL frontmatter name", () => {
-  const root = join('tmp-tests', 'rovai-accept-dsh-skill')
+  const root = join('tmp-tests', 'loom-accept-dsh-skill')
   const skillSourceRoot = join(root, 'skill-source')
   const name = `dsh-accept-${'ab12cd34'}`
   const layout = skillSourceLayout({ skillSourceRoot, skillName: name, marker: SKILL_MARK })
@@ -387,7 +387,7 @@ test("the fixture skill directory's last segment equals the SKILL frontmatter na
 })
 
 test('the skill fixture directory is derived, not hard-coded, and refuses unsafe names', () => {
-  const root = join('tmp-tests', 'rovai-accept-dsh-skill-2')
+  const root = join('tmp-tests', 'loom-accept-dsh-skill-2')
   const skillSourceRoot = join(root, 'skill-source')
   for (const name of ['dsh-accept-0f0f0f0f', 'dsh-accept-ffffffff']) {
     const layout = skillSourceLayout({ skillSourceRoot, skillName: name, marker: SKILL_MARK })
@@ -472,7 +472,7 @@ test('marker-only output can never pass either capability cell', () => {
 })
 
 test('a binding path outside the fixture or reached through a symlink is refused', () => {
-  const root = join('tmp-tests', 'rovai-accept-dsh-binding')
+  const root = join('tmp-tests', 'loom-accept-dsh-binding')
   assert.deepEqual(bindingPathInsideFixture({ realPath: join(root, 'data', 'bindings', 's1.json'), fixtureRoot: root, isSymbolicLink: false }), { ok: true })
   assert.equal(bindingPathInsideFixture({ realPath: root, fixtureRoot: root, isSymbolicLink: false }).code, 'binding_path_outside_fixture')
   assert.equal(bindingPathInsideFixture({ realPath: join(root, 'data'), fixtureRoot: root, isSymbolicLink: false }).ok, true)
@@ -825,7 +825,7 @@ test('an already failing cell is not relabelled by selection stability', () => {
 /* -------------------------------------------------------------- fixture I/O */
 
 test('the isolated layout stays inside one root and gives every seam its own path', () => {
-  const root = join('tmp-tests', 'rovai-accept-dsh-1')
+  const root = join('tmp-tests', 'loom-accept-dsh-1')
   const paths = fixturePaths(root)
   const values = Object.values(paths)
   for (const value of values) {
@@ -838,7 +838,7 @@ test('the isolated layout stays inside one root and gives every seam its own pat
 })
 
 test('a missing receipt file stays missing evidence, not a pass', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rovai-accept-dsh-test-'))
+  const root = mkdtempSync(join(tmpdir(), 'loom-accept-dsh-test-'))
   try {
     const paths = fixturePaths(root)
     assert.equal(await fileOrNull(paths.hookReceipt), null)

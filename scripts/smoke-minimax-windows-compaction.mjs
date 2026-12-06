@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createMinimaxFixture, digest } from './lib/minimax-live-qualification.mjs'
 import { openMinimaxAcp } from './lib/minimax-native-acp.mjs'
 
-const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.ROVAI_MINIMAX_NATIVE_SCRIPT,phase:'compaction',traceProvider:true,contextLimit:32768})
+const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.LOOM_MINIMAX_NATIVE_SCRIPT,phase:'compaction',traceProvider:true,contextLimit:32768})
 const marker=`COMPACT_${randomUUID()}`
 const text=run=>f.published(run.id).map(m=>m.body).join('\n')
 let native,error

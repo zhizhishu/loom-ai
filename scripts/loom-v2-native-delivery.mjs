@@ -8,7 +8,7 @@
 //   `loom::control::dispatch::admit_due_dispatches`（application.rs:13822）会在普通 Delivery
 //   批量调度器里把它变成一个真实的 Camp 系统消息 + Delivery（collaboration.rs:3857）。
 // - 读：`loom.control.get`（policy + dispatches，含 deliveryId）、`camps.open`
-//   （Core 的 `threads.open` 方法名，rovai-web/src/operations.rs:712 → application.rs:11665）、
+//   （Core 的 `threads.open` 方法名，loom-web/src/operations.rs:712 → application.rs:11665）、
 //   `loom.tasks.list` / `loom.candidates.list` / `loom.artifacts.list` / `loom.reviews.list`。
 //
 // 本文件**从不**：
@@ -38,7 +38,7 @@
 //    集成 fixture 必须为 scope 内每个 Task 提供**一个不同于 assignee 的独立 reviewer**。
 // 7. **`AgentRun.conversationId` 不是群聊 Thread id**：`agent_run.conversation_id` 指向的是
 //    `conversation` 行（每 Agent 一个，带 `conversation.agent_id`），而 Thread/群聊 id 是
-//    `camp.id`（`rvcamp_…`）。因此**不能**要求 `run.conversationId === thread.id`，
+//    `camp.id`（`loomcamp_…`）。因此**不能**要求 `run.conversationId === thread.id`，
 //    也不能按字符串前缀猜归属。
 //    归属直接取**同一次事务内的真快照**（Root 实测核对）：
 //    - `read_model.rs:1238-1273` `camp_snapshot` 在**同一个** `transaction()` 里依次调
@@ -763,7 +763,7 @@ export async function readNativeRunFacts({
 
   const [control, snapshot, tasks, candidates, artifacts, reviews] = await Promise.all([
     request('loom.control.get', { missionId }),
-    // Core 的方法名是 `camps.open`（rovai-web/src/operations.rs:712 的 threads.open → camps.open）。
+    // Core 的方法名是 `camps.open`（loom-web/src/operations.rs:712 的 threads.open → camps.open）。
     request('camps.open', { threadId, traceId: newTraceId() }),
     request('loom.tasks.list', { missionId }),
     request('loom.candidates.list', { missionId }),
@@ -1049,7 +1049,7 @@ export async function runNativeDeliveryEvidence({
   readyBudgetMs = 120_000,
   dispatchBudgetMs = 20_000
 } = {}) {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-loom-native-delivery-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-native-delivery-')))
   let preserveFixture = false
   let core = null
   let dataDir = null
@@ -1338,7 +1338,7 @@ export async function runNativeDeliveryEvidence({
           cleanupErrors.push(error)
         }
       }
-      if (process.env.ROVAI_KEEP_LOOM_NATIVE_DELIVERY_FIXTURE !== '1') {
+      if (process.env.LOOM_KEEP_LOOM_NATIVE_DELIVERY_FIXTURE !== '1') {
         try {
           await rm(fixture, { recursive: true, force: true })
         } catch (error) {

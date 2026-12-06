@@ -107,7 +107,7 @@ export async function startFixtureHttpServer() {
 function handle(message) {
   switch (message.method) {
     case "initialize":
-      return { protocolVersion: PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "rovai-fixture-http", version: "0.0.1" } };
+      return { protocolVersion: PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "loom-fixture-http", version: "0.0.1" } };
     case "ping":
       return {};
     case "tools/list":

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// One declarative profile for every assistant, applied to any Rovai host.
+// One declarative profile for every assistant, applied to any LOOM host.
 //
 //   node scripts/loom-profile.mjs export --host <origin> --token-file <path> [--out profile.json]
 //   node scripts/loom-profile.mjs apply  --host <origin> --token-file <path> --profile profile.json [--dry-run]
@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 
 export const PROFILE_VERSION = 1
-const PROTOCOL_VERSION = 5
+const PROTOCOL_VERSION = 6
 const MASK = '********'
 const MEMBER_FIELDS = ['displayName', 'teamRole', 'professionalResponsibilities', 'personalityTraits', 'workingPrinciples', 'growthTopic']
 

@@ -146,7 +146,7 @@ export async function prepareLivePiHost({ configPath, providerKey, readyBudgetMs
   // bounded Core result instead of reporting an earlier unknown outcome.
   ], { cwd: fixture, env, requestTimeoutMs: 120000 })
   timing.hostPid = host.child?.pid ?? null
-  timing.isolatedDatabasePath = join(dataDir, 'rovai.sqlite')
+  timing.isolatedDatabasePath = join(dataDir, 'loom.sqlite')
   const unsubscribe = host.onNotification((message) => {
     if (message?.method !== 'runtime.availability.updated') return
     const { runtimeKind, status } = message.params ?? {}
@@ -176,7 +176,7 @@ export async function prepareLivePiHost({ configPath, providerKey, readyBudgetMs
     const guarded = createHostRequestGuard((method, params) => host.request(method, params))
     progress('verify_running_host_schema')
     const hostSchema = await verifyRunningHostSchema({ request: guarded.request,
-      databasePath: join(dataDir, 'rovai.sqlite'), expectedProjectionSchema: config.expectedProjectionSchema,
+      databasePath: join(dataDir, 'loom.sqlite'), expectedProjectionSchema: config.expectedProjectionSchema,
       expectedMigrationVersion: config.expectedMigrationVersion })
     progress('runtime_product_check')
     // A `deferred` result means the search environment generation moved under the

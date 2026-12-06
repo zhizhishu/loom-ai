@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, toNamespacedPath } from 'node:path'
 
 test('ZCode version metadata succeeds without creating an execution watcher', { skip: process.platform === 'win32' }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'rovai-zcode-version-'))
+  const root = await mkdtemp(join(tmpdir(), 'loom-zcode-version-'))
   const companion = await readFile(new URL('../crates/loom-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
   const preload = join(root, 'no-child.cjs'), kernel = join(root, 'kernel.cjs')
   await writeFile(preload, "require('node:child_process').spawn = () => { throw new Error('metadata must not need an execution watcher') }")
@@ -26,7 +26,7 @@ test('ZCode version metadata succeeds without creating an execution watcher', { 
 // Windows Job membership is owned by the Rust OS-boundary test. This separate
 // seam checks the real Node prelude's request lease and argv/cwd projection.
 test('Windows ZCode freezes async CLI leases and preserves MCP cwd and arguments', { skip: process.platform !== 'win32' }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'rovai-zcode-windows-'))
+  const root = await mkdtemp(join(tmpdir(), 'loom-zcode-windows-'))
   const companion = await readFile(new URL('../crates/loom-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
   const launcher = await readFile(new URL('../crates/loom-core/src/zcode/mcp-cwd.cjs', import.meta.url), 'utf8')
   const context = join(root, 'context.json')
@@ -34,7 +34,7 @@ test('Windows ZCode freezes async CLI leases and preserves MCP cwd and arguments
   const late = join(root, 'late.json')
   const unscoped = join(root, 'unscoped.json')
   const release = join(root, 'release')
-  const writeContext = `require('node:fs').copyFileSync(process.env.ROVAI_CLI_CONTEXT, process.argv[1])`
+  const writeContext = `require('node:fs').copyFileSync(process.env.LOOM_CLI_CONTEXT, process.argv[1])`
   await writeFile(context, JSON.stringify({ lease: { leaseId: 'original' } }))
   await writeFile(kernel, `const {spawn}=require('node:child_process');
     const fs=require('node:fs');
@@ -50,7 +50,7 @@ test('Windows ZCode freezes async CLI leases and preserves MCP cwd and arguments
     });`)
   const host = spawn(process.execPath, ['--eval', companion, toNamespacedPath(kernel)], {
     windowsHide: true,
-    env: { ...process.env, ROVAI_CLI_CONTEXT: context, ROVAI_ZCODE_CLI_CONTEXT_DIR: join(root, 'contexts') },
+    env: { ...process.env, LOOM_CLI_CONTEXT: context, LOOM_ZCODE_CLI_CONTEXT_DIR: join(root, 'contexts') },
     stdio: ['pipe', 'pipe', 'pipe']
   })
   const closed = once(host, 'close')
@@ -84,7 +84,7 @@ test('Windows ZCode freezes async CLI leases and preserves MCP cwd and arguments
 // descendant. A direct-child unit mock cannot establish process-group ownership.
 test('ZCode retains closed-shell groups until descendants exit or Host closes', { skip: process.platform === 'win32' }, async () => {
   for (const signalError of ['none', 'after', 'before']) {
-    const root = await mkdtemp(join(tmpdir(), 'rovai-zcode-owner-'))
+    const root = await mkdtemp(join(tmpdir(), 'loom-zcode-owner-'))
     const companion = await readFile(new URL('../crates/loom-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
     const report = join(root, 'owner-cleanup.json')
     const preload = join(root, 'signal-result.cjs')
@@ -94,19 +94,19 @@ test('ZCode retains closed-shell groups until descendants exit or Host closes', 
     const childContext = join(root, 'child-context-path')
     await writeFile(context, JSON.stringify({ lease: { leaseId: 'original-run' } }), { mode: 0o600 })
     await writeFile(kernel, `const {spawn}=require('node:child_process');
-      const unscoped=spawn('/bin/sh',['-c','cat "$ROVAI_CLI_CONTEXT" > "$1"','fixture',${JSON.stringify(join(root, 'unscoped-context.json'))}],{stdio:'ignore'});
+      const unscoped=spawn('/bin/sh',['-c','cat "$LOOM_CLI_CONTEXT" > "$1"','fixture',${JSON.stringify(join(root, 'unscoped-context.json'))}],{stdio:'ignore'});
       unscoped.once('close',()=>process.stdout.write('unscoped\\n'));
       process.stdin.once('data',()=>{
-      const child=spawn('/bin/sh',['-c','printf %s "$ROVAI_CLI_CONTEXT" > "$2"; sleep 600 >/dev/null 2>&1 & echo $! > "$1"', 'fixture', ${JSON.stringify(join(root, 'descendant'))}, ${JSON.stringify(childContext)}],{detached:true,stdio:'ignore'});
+      const child=spawn('/bin/sh',['-c','printf %s "$LOOM_CLI_CONTEXT" > "$2"; sleep 600 >/dev/null 2>&1 & echo $! > "$1"', 'fixture', ${JSON.stringify(join(root, 'descendant'))}, ${JSON.stringify(childContext)}],{detached:true,stdio:'ignore'});
       child.once('close',()=>process.stdout.write('closed\\n'));
       const timer=setInterval(()=>{if(!require('node:fs').existsSync(${JSON.stringify(join(root, 'release-delayed'))}))return;
-        clearInterval(timer); const late=spawn('/bin/sh',['-c','cat "$ROVAI_CLI_CONTEXT" > "$1"','fixture',${JSON.stringify(join(root, 'delayed-context.json'))}],{stdio:'ignore'});
+        clearInterval(timer); const late=spawn('/bin/sh',['-c','cat "$LOOM_CLI_CONTEXT" > "$1"','fixture',${JSON.stringify(join(root, 'delayed-context.json'))}],{stdio:'ignore'});
         late.once('close',()=>process.stdout.write('delayed\\n'));
       },25);
       });
       process.stdin.resume();`)
     const unrelated = spawn('/bin/sleep', ['600'], { detached: true, stdio: 'ignore' })
-    const host = spawn(process.execPath, ['--eval', companion, kernel], { cwd: root, detached: true, env: { ...process.env, ...(signalError !== 'none' ? {NODE_OPTIONS:`--require=${preload}`} : {}), ROVAI_ZCODE_OWNER_REPORT: report, ROVAI_CLI_CONTEXT: context, ROVAI_ZCODE_CLI_CONTEXT_DIR: join(root, 'contexts') }, stdio: ['pipe', 'pipe', 'pipe'] })
+    const host = spawn(process.execPath, ['--eval', companion, kernel], { cwd: root, detached: true, env: { ...process.env, ...(signalError !== 'none' ? {NODE_OPTIONS:`--require=${preload}`} : {}), LOOM_ZCODE_OWNER_REPORT: report, LOOM_CLI_CONTEXT: context, LOOM_ZCODE_CLI_CONTEXT_DIR: join(root, 'contexts') }, stdio: ['pipe', 'pipe', 'pipe'] })
     const hostClosed = once(host, 'close')
     let descendant
     try {

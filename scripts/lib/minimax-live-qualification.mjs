@@ -18,20 +18,20 @@ export const shellQuote = text => `'${text.replaceAll('\\', '/').replaceAll("'",
 export async function createMinimaxFixture({ native, nativeScript, phase, traceProvider=false, contextLimit }) {
   assert.equal(process.platform, 'win32', 'This records Windows target-host evidence only')
   for (const path of [native, nativeScript]) assert.ok(path && isAbsolute(path))
-  const coreExecutable = debugCorePath({ repositoryRoot: repository, override: process.env.ROVAI_QUALIFICATION_CORE_BIN })
-  const apiKey = process.env.ROVAI_MINIMAX_LIVE_API_KEY
-  const baseURL = process.env.ROVAI_MINIMAX_LIVE_BASE_URL
-  const model = process.env.ROVAI_MINIMAX_LIVE_MODEL
+  const coreExecutable = debugCorePath({ repositoryRoot: repository, override: process.env.LOOM_QUALIFICATION_CORE_BIN })
+  const apiKey = process.env.LOOM_MINIMAX_LIVE_API_KEY
+  const baseURL = process.env.LOOM_MINIMAX_LIVE_BASE_URL
+  const model = process.env.LOOM_MINIMAX_LIVE_MODEL
   assert.ok(apiKey && baseURL && model, 'Supply explicit isolated BYOK endpoint, model and API key environment')
-  const root = await mkdtemp(join(tmpdir(), `rovai-minimax-win-${phase}-`))
+  const root = await mkdtemp(join(tmpdir(), `loom-minimax-win-${phase}-`))
   const formal = JSON.parse(execFileSync(coreExecutable, ['--prepare-windows-data-root', join(root, 'formal')], { encoding: 'utf8', windowsHide: true }))
   const data = formal.core, nativeData = join(formal.root, 'Native'), project = join(root, 'project')
   await mkdir(nativeData); await mkdir(project)
   await writeFile(join(project, 'README.md'), '# Isolated MiniMax Windows acceptance\n')
   execFileSync('git', ['init', '-b', 'main'], { cwd: project, stdio: 'ignore', windowsHide: true })
-  execFileSync('git', ['-c', 'user.name=Runtime acceptance', '-c', 'user.email=runtime@rovai.local', 'commit', '--allow-empty', '-m', 'fixture'], { cwd: project, stdio: 'ignore', windowsHide: true })
+  execFileSync('git', ['-c', 'user.name=Runtime acceptance', '-c', 'user.email=runtime@loom.local', 'commit', '--allow-empty', '-m', 'fixture'], { cwd: project, stdio: 'ignore', windowsHide: true })
   const safe = value => JSON.stringify(value, null, 2).replaceAll(apiKey, '[REDACTED]')
-  const environment = { ...process.env, MINIMAX_DATA_DIR: nativeData, MAVIS_DATA_DIR: nativeData, ROVAI_MINIMAX_CODE_BIN: native }
+  const environment = { ...process.env, MINIMAX_DATA_DIR: nativeData, MAVIS_DATA_DIR: nativeData, LOOM_MINIMAX_CODE_BIN: native }
   for (const key of Object.keys(environment)) if (/API_KEY|AUTH_TOKEN|ACCESS_TOKEN/.test(key)) delete environment[key]
   const report = { schemaVersion: 1, evidenceKind: 'real-model-production-core', phase, startedAt: new Date().toISOString(), platform: 'windows-x64', root,
     coreSha256: digest(await readFile(coreExecutable)), nativeScriptSha256: digest(await readFile(nativeScript)), baseURL, model, cases: [], status: 'running' }
@@ -76,7 +76,7 @@ export async function createMinimaxFixture({ native, nativeScript, phase, traceP
     async start() {
       core = startQualificationCore({ coreExecutable, dataDirectory:data, workingDirectory:project, runtimeCacheDirectory:join(root,'cache'), mcpConfigPath:join(data,'mcp.json'), environmentOverrides:environment, onNotification:event=>events.push(event) })
       await core.request('health.check')
-      if (!db) db = new DatabaseSync(join(data,'rovai.sqlite'), { readOnly: true })
+      if (!db) db = new DatabaseSync(join(data,'loom.sqlite'), { readOnly: true })
       return core
     },
     async configure() {

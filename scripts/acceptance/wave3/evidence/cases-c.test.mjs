@@ -112,7 +112,7 @@ test('toolProjectionSha256 reproduces the Core contract preimage exactly (cospan
 
 test('envPassthrough is a closed channel: model variables only, never contract switches', () => {
   validateEnvPassthrough(['OCT_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL', 'DEEPSEEK_BASE_URL'])
-  for (const name of ['LOOM_COSPAN_DISPATCH', 'LOOM_COSPAN_TRANSPORT', 'ROVAI_CODEX_BIN', 'CODEX_BIN', 'DSH_BIN', 'FOO_BAR', 'oct_api_key']) {
+  for (const name of ['LOOM_COSPAN_DISPATCH', 'LOOM_COSPAN_TRANSPORT', 'LOOM_CODEX_BIN', 'CODEX_BIN', 'DSH_BIN', 'FOO_BAR', 'oct_api_key']) {
     assert.throws(() => validateEnvPassthrough([name]), Error, `${name} must be refused`)
   }
 })

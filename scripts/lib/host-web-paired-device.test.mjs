@@ -23,8 +23,8 @@ const HEX_DEVICE = /^[a-f0-9]{64}$/
 
 async function reviewChrome() {
   const candidates = [
-    process.env.ROVAI_TEST_CHROME,
-    process.env.ROVAI_REVIEW_CHROME,
+    process.env.LOOM_TEST_CHROME,
+    process.env.LOOM_REVIEW_CHROME,
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/home/ubuntu/.local/bin/google-chrome',
     '/usr/bin/google-chrome',
@@ -41,7 +41,7 @@ async function reviewChrome() {
 }
 
 function hostBinary() {
-  return process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
+  return process.env.LOOM_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 }
 
 async function launchFixtureHost(binary, dataDir) {
@@ -60,7 +60,7 @@ async function login(origin, body) {
   const response = await fetch(`${origin}/api/v1/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ protocolVersion: 5, ...body })
+    body: JSON.stringify({ protocolVersion: 6, ...body })
   })
   return { response, body: await response.json().catch(() => ({})) }
 }
@@ -78,10 +78,10 @@ test('paired login devices survive real Host list/revoke/relogin boundaries', { 
     t.skip(`Requires a built Host at ${binary}; run cargo build -p loom-host`)
     return
   }
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-paired-http-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-paired-http-')))
   const dataDir = join(fixture, 'core')
   const uiDirectory = join(fixture, 'web-ui')
-  const output = process.env.ROVAI_PAIRED_OUTPUT ?? join(fixture, 'evidence')
+  const output = process.env.LOOM_PAIRED_OUTPUT ?? join(fixture, 'evidence')
   await mkdir(uiDirectory, { recursive: true })
   await mkdir(output, { recursive: true })
   await writeFile(join(uiDirectory, 'index.html'), '<!doctype html><title>paired-device HTTP fixture</title>\n')
@@ -98,7 +98,7 @@ test('paired login devices survive real Host list/revoke/relogin boundaries', { 
     const phoneLogin = await fetch(`${service.origin}/api/v1/login-ticket`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ protocolVersion: 5, ticket: ticket.ticket, deviceLabel: 'iPhone 390×844' })
+      body: JSON.stringify({ protocolVersion: 6, ticket: ticket.ticket, deviceLabel: 'iPhone 390×844' })
     })
     assert.equal(phoneLogin.status, 200, 'phone ticket login')
     const phone = await phoneLogin.json()
@@ -147,27 +147,27 @@ test('paired login devices survive real Host list/revoke/relogin boundaries', { 
   } finally {
     await host?.close().catch(() => {})
     await removeEphemeralRuntimeCampFilesRoot(dataDir).catch(() => {})
-    if (!process.env.ROVAI_PAIRED_KEEP) await rm(fixture, { recursive: true, force: true }).catch(() => {})
+    if (!process.env.LOOM_PAIRED_KEEP) await rm(fixture, { recursive: true, force: true }).catch(() => {})
     else console.log(JSON.stringify({ channel: 'automatic_acceptance', kept: fixture }))
   }
 })
 
 test('phone 390x844 sees and revokes a paired login device on the production Web', { timeout: 240_000 }, async t => {
   const binary = hostBinary()
-  const uiDirectory = process.env.ROVAI_WEB_UI ?? join(repository, 'out/web')
+  const uiDirectory = process.env.LOOM_WEB_UI ?? join(repository, 'out/web')
   const executable = await reviewChrome()
   for (const [label, path] of [['Host', binary], ['production Web build', join(uiDirectory, 'index.html')], ['Chrome', executable]]) {
     if (path === null || !await access(path).then(() => true, () => false)) {
-      t.skip(`Requires a built ${label}; run pnpm build:web + cargo build -p loom-host and set ROVAI_TEST_CHROME`)
+      t.skip(`Requires a built ${label}; run pnpm build:web + cargo build -p loom-host and set LOOM_TEST_CHROME`)
       return
     }
   }
 
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-paired-phone-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-paired-phone-')))
   const dataDir = join(fixture, 'core')
   const ownerProfile = join(fixture, 'chrome-owner')
   const phoneProfile = join(fixture, 'chrome-phone')
-  const output = process.env.ROVAI_PAIRED_OUTPUT ?? join(fixture, 'evidence')
+  const output = process.env.LOOM_PAIRED_OUTPUT ?? join(fixture, 'evidence')
   await mkdir(output, { recursive: true })
   console.log(JSON.stringify({ channel: 'automatic_acceptance', scope: 'paired-device-phone', dataDir, uiDirectory, chrome: executable, profiles: [ownerProfile, phoneProfile], evidence: output }))
   let host, owner, phone
@@ -216,7 +216,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     assert.equal(await phone.evaluate('document.documentElement.lang'), 'zh-CN')
 
     const phoneDeviceId = await phone.evaluate(`new Promise((resolve, reject) => {
-      const open = indexedDB.open('rovai-web-device-v1', 1)
+      const open = indexedDB.open('loom-web-device-v1', 1)
       open.onerror = () => reject(open.error)
       open.onsuccess = () => {
         const get = open.result.transaction('devices', 'readonly').objectStore('devices').get(location.origin)
@@ -283,7 +283,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     await phone.send('Page.navigate', { url: `${service.origin}/#login-ticket=${ticketAgain.ticket}` })
     await phone.wait(`document.querySelector('.web-login-overlay') === null && document.querySelector('.ln-app') !== null`, 25_000)
     const phoneDeviceIdAfter = await phone.evaluate(`new Promise((resolve, reject) => {
-      const open = indexedDB.open('rovai-web-device-v1', 1)
+      const open = indexedDB.open('loom-web-device-v1', 1)
       open.onerror = () => reject(open.error)
       open.onsuccess = () => {
         const get = open.result.transaction('devices', 'readonly').objectStore('devices').get(location.origin)
@@ -339,7 +339,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     await owner?.close().catch(() => {})
     await host?.close().catch(() => {})
     await removeEphemeralRuntimeCampFilesRoot(dataDir).catch(() => {})
-    if (!process.env.ROVAI_PAIRED_KEEP) await rm(fixture, { recursive: true, force: true }).catch(() => {})
+    if (!process.env.LOOM_PAIRED_KEEP) await rm(fixture, { recursive: true, force: true }).catch(() => {})
     else console.log(JSON.stringify({ channel: 'automatic_acceptance', kept: fixture }))
   }
 })

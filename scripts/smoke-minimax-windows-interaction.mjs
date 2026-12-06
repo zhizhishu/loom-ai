@@ -4,7 +4,7 @@ import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createMinimaxFixture, repository, shellQuote } from './lib/minimax-live-qualification.mjs'
 
-const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.ROVAI_MINIMAX_NATIVE_SCRIPT,phase:'interaction',traceProvider:true})
+const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.LOOM_MINIMAX_NATIVE_SCRIPT,phase:'interaction',traceProvider:true})
 const text=run=>f.published(run.id).map(m=>m.body).join('\n')
 const exists=path=>access(path).then(()=>true,()=>false)
 let error
@@ -39,7 +39,7 @@ try{
   assert.match(text(steered),/雪豹|snow leopard|leopard/i)
   assert.match(text(steered),/背包|backpack|披风|斗篷|cloak|cape|scarf/i)
   assert.ok(f.requests.some(r=>/"type":"(?:input_image|image_url)"/.test(JSON.stringify(r.body))))
-  assert.ok(f.requests.filter(r=>r.body?.tools?.length).every(r=>r.body.model===process.env.ROVAI_MINIMAX_LIVE_MODEL))
+  assert.ok(f.requests.filter(r=>r.body?.tools?.length).every(r=>r.body.model===process.env.LOOM_MINIMAX_LIVE_MODEL))
   await f.checkpoint('explicit native catalog selection and real-model image Steer stay in original Run/epoch',{runId:steered.id,binding,modelId:chosen.id,answer:text(steered)})
   }
   await settings('auto','default')

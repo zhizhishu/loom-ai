@@ -23,7 +23,7 @@ const executable = resolve(values.core ?? debugCorePath({ repositoryRoot: reposi
 const runtimeConfig = values['runtime-config']
   ? JSON.parse(await readFile(resolve(values['runtime-config']), 'utf8'))
   : { adapterKind: 'claude-code-cli' }
-const fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'rovai-pending-input-acceptance-')))
+const fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'loom-pending-input-acceptance-')))
 const dataDir = assertUserDataIsIsolated(join(fixtureRoot, 'user-data'))
 const projectPath = join(fixtureRoot, 'project')
 await mkdir(dataDir)

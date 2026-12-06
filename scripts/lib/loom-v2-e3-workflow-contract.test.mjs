@@ -8,6 +8,25 @@ const workflow = readFileSync(workflowFile, 'utf8')
 const sourcePackage = JSON.parse(readFileSync(new URL('../runtime/pi-source/package.json', import.meta.url), 'utf8'))
 const sourceLock = JSON.parse(readFileSync(new URL('../runtime/pi-source/package-lock.json', import.meta.url), 'utf8'))
 
+const PRODUCT_PROGRAMS = new Set(['loom', 'loom-core', 'loom-host', 'loom-server', 'loom-node', 'loom-pi-launcher'])
+
+function assertProductExecutables (source, label) {
+  const references = [...source.matchAll(/(?:target[\\/]debug|win-unpacked|resources[\\/]bin)[\\/]([A-Za-z0-9_.-]+\.exe)/gu)]
+  for (const match of references) {
+    const program = match[1].toLowerCase().replace(/\.exe$/u, '')
+    assert.ok(PRODUCT_PROGRAMS.has(program), `${label}: unexpected executable ${match[1]}`)
+  }
+}
+
+function uploadedPrograms (source) {
+  return [...source.matchAll(/^\s{12}(?:\S*[\\/])?([A-Za-z0-9_.-]+\.exe)\s*$/gmu)].map((match) => match[1].toLowerCase()).sort()
+}
+
+function assertExecutableSet (source, allowed, label) {
+  const names = [...source.matchAll(/\b([A-Za-z0-9_.-]+\.exe)\b/gu)].map((match) => match[1].toLowerCase())
+  for (const name of names) assert.ok(allowed.has(name), `${label}: unexpected executable ${name}`)
+}
+
 test('V2 E3 Windows CI is opt-in/PR only with read-only repository access', () => {
   assert.match(workflow, /^on:\s*$/m)
   assert.match(workflow, /^  workflow_dispatch:\s*$/m)
@@ -24,9 +43,9 @@ test('V2 E3 runs the same-source managed workflow CLI owner without an optional 
   const gate = workflow.split('      - name: Verify same-source managed workflow CLI through real processes')[1]?.split('      - name:')[0]
   assert.ok(gate, 'the real CLI owner must be a dedicated post-build gate')
   assert.ok(workflow.indexOf('cargo build --locked') < workflow.indexOf('name: Verify same-source managed workflow CLI through real processes'))
-  // The gate names the user-visible program, never the legacy rovai*.exe spelling.
+  // The gate names exactly the current user-visible workflow CLI program.
   assert.match(gate, /LOOM_MANAGED_WORKFLOW_CLI = \(Resolve-Path 'target\/debug\/loom\.exe' -ErrorAction Stop\)\.Path/)
-  assert.doesNotMatch(gate, /rovai[\w.-]*\.exe/)
+  assertExecutableSet(gate, new Set(['loom.exe']), 'managed workflow CLI gate')
   assert.match(gate, /Remove-Item Env:LOOM_MANAGED_WORKFLOW_BASELINE_CLI -ErrorAction SilentlyContinue/)
   assert.match(gate, /node --test --test-reporter=tap scripts\/lib\/loom-workflow-cli\.test\.mjs/)
   assert.match(gate, /\$workflowCliExit -ne 0/)
@@ -107,10 +126,9 @@ test('compiler outputs stay explicitly unaccepted and omit runtime state', () =>
   assert.ok(upload)
   assert.match(upload, /^ {10}retention-days: 3$/m)
   for (const path of ['loom-host.exe', 'loom-core.exe', 'loom.exe', 'compile-only-manifest.json', 'out/web/']) assert.ok(upload.includes(path))
-  // Legacy rovai*-named build outputs must not come back into the artifact set.
-  for (const path of ['rovai-host.exe', 'rovai-server.exe', 'rovai-core.exe', 'rovai.exe']) {
-    assert.equal(upload.includes(path), false, `legacy executable must not be uploaded: ${path}`)
-  }
+  // The compile-only upload contains the exact current program set and nothing else.
+  assert.deepEqual(uploadedPrograms(upload), ['loom-core.exe', 'loom-host.exe', 'loom-node.exe', 'loom-pi-launcher.exe', 'loom-server.exe', 'loom.exe'])
+  assertProductExecutables(upload, 'compile-only upload')
   assert.doesNotMatch(upload, /(?:auth\.json|models\.json|\.env|_artifacts|userData|\.sqlite|\.db|sessions\/)/)
   assert.ok(workflow.indexOf('compile-only-development-candidate') < workflow.indexOf('Test real guarded Pi + official Host'))
 })
@@ -130,11 +148,12 @@ test('complete preview is assembled after E3 without claiming real-provider or O
   assert.match(launcher, /setlocal EnableExtensions/)
   assert.match(launcher, /if not exist "%~dp0Manage-Loom\.ps1"/)
   assert.match(launcher, /-Action Portable -PackageDirectory/)
-  assert.doesNotMatch(launcher, /rovai-server\.exe|--data-dir/)
+  assert.doesNotMatch(launcher, /--data-dir/)
+  assertExecutableSet(launcher, new Set(['powershell.exe']), 'personal launcher')
   const manager = readFileSync(new URL('../manage-loom-personal.ps1', import.meta.url), 'utf8')
   assert.match(manager, /Join-Path \$env:LOCALAPPDATA 'LOOM\\personal-preview-20261116'/)
   assert.match(manager, /--data-dir \$DataRoot --listen "127\.0\.0\.1:\$ListenPort"/)
-  assert.match(manager, /\$env:ROVAI_EMBEDDED_PI_ROOT = Join-Path \$Root 'runtime\\pi'/)
+  assert.match(manager, /\$env:LOOM_EMBEDDED_PI_ROOT = Join-Path \$Root 'runtime\\pi'/)
   assert.doesNotMatch(launcher, /(?:taskkill|setx|schtasks|sc\.exe|--allow-insecure-lan)/i)
 })
 
@@ -182,9 +201,9 @@ test('candidate runs the node pairing TLS acceptance fail-closed after the real 
   assert.match(step, /^ {10}\$ErrorActionPreference = 'Stop'$/m)
   // Fail closed on missing inputs: no silent fallback path, no inherited TAP directory.
   assert.match(step, /^ {10}if \(!\(Test-Path -LiteralPath 'target\/debug\/loom-host\.exe' -PathType Leaf\)\) \{ throw /m)
-  // The env var name stays ROVAI_HOST_BIN; only the executable is loom-named.
-  assert.match(step, /^ {10}\$env:ROVAI_HOST_BIN = \(Resolve-Path 'target\/debug\/loom-host\.exe'\)\.Path$/m)
-  assert.doesNotMatch(step, /target\/debug\/rovai[\w.-]*\.exe/)
+  // The env var name stays LOOM_HOST_BIN; only the executable is loom-named.
+  assert.match(step, /^ {10}\$env:LOOM_HOST_BIN = \(Resolve-Path 'target\/debug\/loom-host\.exe'\)\.Path$/m)
+  assertExecutableSet(step, new Set(['loom-host.exe']), 'node pairing TLS gate')
   assert.match(step, /^ {10}if \(\[string\]::IsNullOrWhiteSpace\(\$env:RUNNER_TEMP\)\) \{ throw /m)
   // Exact command, reporter and budget: a different timeout is a different gate.
   assert.match(step, /^ {10}node --test --test-force-exit --test-reporter=tap --test-timeout=420000 scripts\/lib\/loom-v2-node-pair-tls\.test\.mjs 2>&1 \| Tee-Object -FilePath \$tapFile$/m)
@@ -315,7 +334,7 @@ test('candidate verifies native Codex effective-policy test execution rather tha
 // The node Hub unit tests live under `nodes::tests`, which the computer-filtered cargo
 // invocations never reach. They must actually run on Windows and stay fail-closed: a
 // swallowed exit code, a missing result summary or a tolerated failure must end the step.
-test('candidate runs the rovai-web node unit tests fail-closed in the computer safety step', () => {
+test('candidate runs the loom-web node unit tests fail-closed in the computer safety step', () => {
   const steps = workflow.split(/\r?\n(?= {6}- name: )/)
   const step = steps[steps.findIndex(entry => entry.startsWith('      - name: Verify computer consent and assistant revocation'))]
   assert.ok(step, 'the computer consent/revocation step must exist')
@@ -370,26 +389,24 @@ test('candidate builds and re-verifies the private Hook closure with one provena
   assert.match(delivered, /loom-hook-executor-evidence\.json/)
 })
 
-// The delivered Windows program names are loom*; crate/package names, the
-// ROVAI_* environment contract and the Core data-file names are not renamed by
-// this job. Every executable reference in the workflow must therefore be
-// loom-named while those unchanged contracts stay exactly as they are.
+// The delivered Windows program names and environment contract are LOOM. Every
+// product executable reference in the workflow and upload manifests must be one
+// of the six current programs; unknown program names fail this gate.
 test('candidate workflow references only loom-named executables', () => {
-  const executableReferences = workflow.match(/[\w./-]*rovai[\w.-]*\.exe/gu) ?? []
-  assert.deepEqual(executableReferences, [],
-    'the workflow must not reference a legacy rovai*.exe executable')
+  assertProductExecutables(workflow, 'workflow')
   const buildStep = workflow.split('      - name: Fresh official Host and native Pi launcher')[1]?.split('      - name:')[0]
   assert.ok(buildStep, 'the native build step must exist')
-  for (const name of ['loom-host', 'loom-server', 'loom-core', 'loom']) {
+  for (const name of ['loom-host', 'loom-server', 'loom-core', 'loom', 'loom-node', 'loom-pi-launcher']) {
     assert.ok(buildStep.includes(`target/debug/${name}.exe`), `the build step must produce ${name}.exe`)
   }
-  // Unchanged contracts: crate/package names, ROVAI_* environment variables and
-  // the Core data paths keep their existing spelling.
+  // Current contracts: crate/package names, LOOM_* environment variables and
+  // the loom.sqlite data path are the only accepted spellings.
   assert.match(workflow, /cargo build --locked -p loom-host -p loom-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
-  assert.match(workflow, /\$env:ROVAI_HOST_BIN = /)
+  assert.match(workflow, /\$env:LOOM_HOST_BIN = /)
   assert.match(workflow, /crates\/loom-core\/src\/db\.rs/)
-  // The personal-preview assembly copies exactly the loom-named executables.
+  // The personal-preview assembly copies exactly the six loom-named programs.
   const assembly = workflow.split('      - name: Assemble isolated personal preview only after E3 passes')[1]?.split('      - name:')[0]
   assert.ok(assembly, 'the personal preview assembly step must exist')
-  assert.doesNotMatch(assembly, /rovai[\w.-]*\.exe/)
+  assert.match(assembly, /@\('loom-host', 'loom-server', 'loom-core', 'loom', 'loom-node', 'loom-pi-launcher'\)/)
+  assertExecutableSet(assembly, new Set(['loom-host.exe', 'loom-server.exe', 'loom-core.exe', 'loom.exe', 'loom-node.exe', 'loom-pi-launcher.exe']), 'personal preview assembly')
 })

@@ -142,7 +142,7 @@ test('real Electron pointer Approve -> production ArtifactView -> ONE genuine Co
   })
   await new Promise((ok,fail)=>{proxy.once('error',fail);proxy.listen(0,'127.0.0.1',ok)})
   const port=proxy.address().port
-  const env={...process.env,...environment,ROVAI_ALLOW_ISOLATED_INSTANCE:'1',
+  const env={...process.env,...environment,LOOM_ALLOW_ISOLATED_INSTANCE:'1',
    ELECTRON_DISABLE_SECURITY_WARNINGS:'true',LOOM_QA_TOKEN:nonce}
   delete env.ELECTRON_RUN_AS_NODE
   child=spawn(electron,[join(source,'main.cjs'),join(built,'index.html'),

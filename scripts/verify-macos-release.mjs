@@ -47,10 +47,10 @@ const productName = packageMetadata.build.productName
 const executableName = packageMetadata.build.mac.executableName ?? productName
 const appName = `${productName}.app`
 const expectedArchitecture = EXPECTED_ARCHITECTURES[arch]
-const mountPoint = mkdtempSync(join(tmpdir(), `rovai-release-${arch}-`))
+const mountPoint = mkdtempSync(join(tmpdir(), `loom-release-${arch}-`))
 let zipExtractDirectory = null
 const report = [
-  'Rovai macOS signing verification',
+  'LOOM macOS signing verification',
   `Architecture: ${arch}`,
   `Expected Mach-O architecture: ${expectedArchitecture}`
 ]
@@ -190,7 +190,7 @@ function signatureDetails(label, targetPath, expectedIdentifier = null) {
   if (!/^[A-F0-9]{64}$/.test(EXPECTED_CERT_SHA256 ?? '')) {
     throw new Error('MAC_RELEASE_CERT_SHA256 must be the pinned certificate SHA-256')
   }
-  const certificateDirectory = mkdtempSync(join(tmpdir(), 'rovai-signing-cert-'))
+  const certificateDirectory = mkdtempSync(join(tmpdir(), 'loom-signing-cert-'))
   try {
     const certificatePrefix = join(certificateDirectory, 'certificate')
     run('/usr/bin/codesign', [
@@ -317,7 +317,7 @@ try {
   report.push('App and DMG notarization tickets: valid')
   report.push('Gatekeeper app assessment: passed')
 
-  zipExtractDirectory = mkdtempSync(join(tmpdir(), `rovai-update-${arch}-`))
+  zipExtractDirectory = mkdtempSync(join(tmpdir(), `loom-update-${arch}-`))
   run('/usr/bin/ditto', ['-x', '-k', zipPath, zipExtractDirectory])
   const zipAppPath = join(zipExtractDirectory, appName)
   if (!existsSync(zipAppPath)) throw new Error(`${appName} is missing from the update ZIP`)

@@ -26,7 +26,7 @@
 #     or invalid, refuses if neither source holds a URL, and recreates ONLY core
 #     with the new image and that URL, via `--force-recreate --no-deps`. The live
 #     tunnel URL therefore keeps working.
-#     No volume is removed, `down` is never run and /data (rovai.sqlite,
+#     No volume is removed, `down` is never run and /data (loom.sqlite,
 #     web-auth.json, skills, logs) is reused as-is, so the Owner token and all
 #     server state survive the upgrade.
 #
@@ -39,10 +39,10 @@
 # Why this extracts the payload directly instead of replaying manifest.json:
 #   * The server package is already inside the personal package —
 #     scripts/package-linux-personal.mjs cpSync()s the whole built server package
-#     (rovai, rovai-host, rovai-server, web-ui/, skills/, LICENSE, package-info,
+#     (loom, loom-host, loom-server, web-ui/, skills/, LICENSE, package-info,
 #     linux-abi.json, manifest.json) into it, then deletes install-server.sh and
 #     replaces README.md with the personal guide.
-#   * docker/Dockerfile consumes exactly this tree: `COPY package/ /opt/rovai/`
+#   * docker/Dockerfile consumes exactly this tree: `COPY package/ /opt/loom/`
 #     (plus entrypoint.sh/healthcheck.sh, staged from this checkout) and
 #     presence checks for web-ui/index.html, skills/cli-operations/SKILL.md,
 #     manifest.json and linux-abi.json. So copying exactly those files is all the
@@ -181,7 +181,7 @@ log 'staging the docker context from the personal package payload'
 context=$work/context
 package=$context/package
 mkdir -p "$package"
-payload=(rovai rovai-host rovai-server web-ui skills LICENSE package-info linux-abi.json manifest.json)
+payload=(loom loom-host loom-server web-ui skills LICENSE package-info linux-abi.json manifest.json)
 for item in "${payload[@]}"; do
   [ -e "$personal/$item" ] && [ ! -L "$personal/$item" ] ||
     die "the personal package has no regular $item; it is not a complete linux-x64 server package"
@@ -191,12 +191,12 @@ done
 # (scripts/package-linux-personal.mjs REQUIRED: runtime/pi/pi-bundle.json,
 # runtime/pi/node/node, runtime/pi/pi and
 # runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts). The server image
-# must carry it: without /opt/rovai/runtime/pi Core resolves no packaged Pi
+# must carry it: without /opt/loom/runtime/pi Core resolves no packaged Pi
 # bundle and members.runtime.set pi answers runtime_configuration_unavailable.
 # Stage exactly runtime/pi and runtime/extensions under package/runtime —
-# docker/Dockerfile's `COPY package/ /opt/rovai/` lands them at
-# /opt/rovai/runtime/… where ROVAI_EMBEDDED_PI_ROOT (docker-compose.yml) points
-# and crates/rovai-core/src/pi/host.rs finds the pinned pi-purge source. The
+# docker/Dockerfile's `COPY package/ /opt/loom/` lands them at
+# /opt/loom/runtime/… where LOOM_EMBEDDED_PI_ROOT (docker-compose.yml) points
+# and crates/loom-core/src/pi/host.rs finds the pinned pi-purge source. The
 # rest of runtime/ (computer, office) is deliberately left out, so runtime/ is
 # never copied whole.
 mkdir -p "$package/runtime"
@@ -218,7 +218,7 @@ cp docker/Dockerfile docker/entrypoint.sh docker/healthcheck.sh "$context/"
 # smoke-linux-server.py is only used by the `verify` stage, which is not built
 # here (`--target runtime`), so it stays out of the context.
 version=$(sed -n 's/^version=//p' "$package/package-info")
-log "payload: rovai-server ${version:-unknown}, commit $source_commit"
+log "payload: loom-server ${version:-unknown}, commit $source_commit"
 
 log 'resolving the immutable ubuntu:22.04 base image digest'
 docker pull -q ubuntu:22.04 >/dev/null || die 'could not pull ubuntu:22.04'
@@ -337,10 +337,10 @@ cat <<EOF
 
 Read the Owner token only when you choose to. Its stdout is a secret: do not
 paste it into logs, issues, URLs or chat.
-  docker compose exec core /opt/rovai/rovai-server --data-dir /data token
+  docker compose exec core /opt/loom/loom-server --data-dir /data token
 
 Pair another machine as a node (not run by this script):
-  docker compose exec core /opt/rovai/rovai-server --data-dir /data node-pair
+  docker compose exec core /opt/loom/loom-server --data-dir /data node-pair
 
 The tunnel is outbound-only: nothing publishes a host port. Stop it with
   docker compose down

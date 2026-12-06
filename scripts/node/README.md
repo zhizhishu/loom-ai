@@ -19,8 +19,8 @@
 `builtin_helper_missing`）。所以不要只拷 `loom-node.exe`，四个文件要一起留着。`loom.exe`
 与 `loom-node.exe` 必须来自同一次构建，不要混用不同版本的这两个文件。
 
-程序文件名统一为 `loom-*`/`loom.exe`（安装包内的 Host、Server、Core、CLI 也一样）；crate 名、
-环境变量名（如 `ROVAI_HOST_BIN`）、数据目录和协议字段仍是既有名称，未随文件改名变化。
+程序文件名统一为 `loom-*`/`loom.exe`（安装包内的 Host、Server、Core、CLI 也一样）；
+crate 名、`LOOM_*` 环境变量、`~/.loom` 数据目录与协议字段全部使用 LOOM 合同。
 
 ## 首次配对（只需要一次）
 

@@ -14,7 +14,7 @@ const executableName = `${packageMetadata.build.win.executableName ?? packageMet
 const executable = resolve(process.argv[2] ?? join(root, 'dist', 'win-unpacked', executableName))
 const installDirectory = dirname(executable)
 // The packaged Host binary is loom-named; the acceptance runs the pinned
-// payload that was actually built rather than a pre-rename name.
+// payload that was actually built rather than inferring a program name.
 const core = join(installDirectory, 'resources', 'bin', 'loom-host.exe')
 const coordinator = join(root, 'build', 'installer-process-coordinator.ps1')
 const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-installer-shutdown-accept-'))
@@ -118,7 +118,7 @@ function launchApp() {
       cwd: installDirectory,
       env: {
         ...process.env,
-        ROVAI_ALLOW_ISOLATED_INSTANCE: '1'
+        LOOM_ALLOW_ISOLATED_INSTANCE: '1'
       },
       stdio: ['ignore', stdoutHandle, stderrHandle]
     })
@@ -173,7 +173,7 @@ function runCoordinator(action, timeoutMilliseconds = null) {
 async function waitForMainWindow(processId, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs
   const script = [
-    '$process = Get-Process -Id ([int]$env:ROVAI_ACCEPT_PID) -ErrorAction SilentlyContinue',
+    '$process = Get-Process -Id ([int]$env:LOOM_ACCEPT_PID) -ErrorAction SilentlyContinue',
     'if ($null -ne $process -and $process.MainWindowHandle -ne 0) { exit 0 }',
     'exit 1'
   ].join('; ')
@@ -183,7 +183,7 @@ async function waitForMainWindow(processId, timeoutMs = 30_000) {
       '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
     ], {
       cwd: root,
-      env: { ...process.env, ROVAI_ACCEPT_PID: String(processId) },
+      env: { ...process.env, LOOM_ACCEPT_PID: String(processId) },
       windowsHide: true,
       stdio: 'ignore'
     })
@@ -234,7 +234,7 @@ function parseCoordinatorOutput(output) {
 function parseShutdownResult(log) {
   // The main process writes this prefix; it is the App's log channel, not the
   // packaged program name, so it keeps its existing spelling.
-  const prefix = '[rovai-core] controlled shutdown result '
+  const prefix = '[loom-core] controlled shutdown result '
   const line = log.split(/\r?\n/u).findLast((candidate) => candidate.includes(prefix))
   if (!line) return null
   try {

@@ -17,12 +17,9 @@ const root = resolve(import.meta.dirname, '..')
 // accept-windows-installation.mjs) passes its real path; a direct run keeps the
 // default of the freshly packaged current build.
 const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
-// The program names of the driven package come from its generation, never from
-// the fact that it is "some App". A caller passes `--generation` when it already
-// knows which layout it installed; otherwise the generation is inferred from the
-// App bundle/image name that exists on disk. Nothing falls back to a fixed name
-// and an unrecognised App still fails loudly. Data, env and protocol names are
-// generation-independent and stay exactly as they are.
+// The program names of the driven package come from the single LOOM generation.
+// A caller may still pass `--generation loom`; any other value is rejected by
+// resolvePackageGeneration. Data, env and protocol names are independent of it.
 const requestedGeneration = readGenerationArgument(process.argv.slice(3))
 const packageGeneration = resolvePackageGeneration({
   requested: requestedGeneration,
@@ -33,11 +30,11 @@ const welcomeProductNames = generationProductNames(packageGeneration.generation)
 // installer acceptance knows the Core of the layout it actually installed, so
 // the caller passes it explicitly; a direct run uses the current package's own
 // bundled Core next to the App.
-const windowsCorePath = process.env.ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE
-  ? resolve(process.env.ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE)
+const windowsCorePath = process.env.LOOM_ONBOARDING_ACCEPT_WINDOWS_CORE
+  ? resolve(process.env.LOOM_ONBOARDING_ACCEPT_WINDOWS_CORE)
   : null
-const fixtureRoot = resolve(process.env.ROVAI_ONBOARDING_ACCEPT_FIXTURE_ROOT
-  ?? await mkdtemp(join(tmpdir(), 'rovai-onboarding-ui-accept-')))
+const fixtureRoot = resolve(process.env.LOOM_ONBOARDING_ACCEPT_FIXTURE_ROOT
+  ?? await mkdtemp(join(tmpdir(), 'loom-onboarding-ui-accept-')))
 const dataDir = assertUserDataIsIsolated(join(fixtureRoot, 'user-data'))
 const electronUserDataDir = process.platform === 'win32'
   ? join(dataDir, 'Electron', 'User Data')
@@ -45,12 +42,12 @@ const electronUserDataDir = process.platform === 'win32'
 const coreDataDir = process.platform === 'win32'
   ? join(dataDir, 'Core')
   : dataDir
-const outputDir = resolve(process.env.ROVAI_ONBOARDING_ACCEPT_OUTPUT_DIR
+const outputDir = resolve(process.env.LOOM_ONBOARDING_ACCEPT_OUTPUT_DIR
   ?? join(fixtureRoot, 'captures'))
-const firstPort = Number(process.env.ROVAI_ONBOARDING_ACCEPT_DEBUG_PORT ?? 9489)
+const firstPort = Number(process.env.LOOM_ONBOARDING_ACCEPT_DEBUG_PORT ?? 9489)
 const width = 1040
 const height = 700
-const initialLanguage = process.env.ROVAI_ONBOARDING_ACCEPT_INTERFACE_LANGUAGE ?? 'zh-CN'
+const initialLanguage = process.env.LOOM_ONBOARDING_ACCEPT_INTERFACE_LANGUAGE ?? 'zh-CN'
 assert(['zh-CN', 'en'].includes(initialLanguage), 'Unsupported onboarding interface language')
 const englishCopy = JSON.parse(await readFile(join(root, 'apps/desktop/src/renderer/src/locales/en.json'), 'utf8'))
 const initialCopy = (text) => initialLanguage === 'en' ? englishCopy[text] ?? text : text
@@ -141,7 +138,7 @@ try {
     || runtime.className?.includes('status-installed_unverified')
   ))
   if (!usableRuntime
-      && process.env.ROVAI_ONBOARDING_ALLOW_PLATFORM_BLOCKED === '1'
+      && process.env.LOOM_ONBOARDING_ALLOW_PLATFORM_BLOCKED === '1'
       && runtimeAvailability.length > 0
       && runtimeAvailability.every((runtime) => (
         runtime.disabled && runtime.className?.includes('status-not_qualified')
@@ -313,7 +310,7 @@ try {
       `document.querySelector('#camp-message')?.textContent === ${JSON.stringify(prompt)}
         && document.activeElement === document.querySelector('#camp-message')`, 5_000)
     await waitForExpression(running.cdp,
-      `JSON.parse(window.localStorage.getItem('rovai.camp-composer-draft.v1:' + ${JSON.stringify(completed.quickChatThreadId)}) || 'null')?.body === ${JSON.stringify(prompt)}`,
+      `JSON.parse(window.localStorage.getItem('loom.camp-composer-draft.v1:' + ${JSON.stringify(completed.quickChatThreadId)}) || 'null')?.body === ${JSON.stringify(prompt)}`,
       10_000)
   }
   await clickSelector(running.cdp, '.first-run-starters button')
@@ -322,7 +319,7 @@ try {
       && document.activeElement === document.querySelector('#camp-message')`,
     5_000)
   await waitForExpression(running.cdp,
-    `JSON.parse(window.localStorage.getItem('rovai.camp-composer-draft.v1:' + ${JSON.stringify(completed.quickChatThreadId)}) || 'null')?.body === ${JSON.stringify(expectedStarter)}`,
+    `JSON.parse(window.localStorage.getItem('loom.camp-composer-draft.v1:' + ${JSON.stringify(completed.quickChatThreadId)}) || 'null')?.body === ${JSON.stringify(expectedStarter)}`,
     10_000)
   const afterProjection = await request(running.cdp, 'camps.open', {
     traceId: randomUUID(),
@@ -407,7 +404,7 @@ try {
   captures.campEnglishDay = join(outputDir, '12-first-run-camp-english-day-1040x700.png')
   await capture(running.cdp, captures.campEnglishDay)
   const savedLanguage = await evaluate(running.cdp,
-    `window.rovai.generalPreferences.get().then((preferences) => preferences.interfaceLanguage)`, true)
+    `window.loom.generalPreferences.get().then((preferences) => preferences.interfaceLanguage)`, true)
   assert(savedLanguage === 'en', `English language was not persisted: ${savedLanguage}`)
   report.language = { saved: savedLanguage, routeAndDraftPreserved: true }
   await closeApp(running)
@@ -460,7 +457,7 @@ async function launchApp(port) {
     // The bundled Core prepares this run's isolated data root before the App
     // starts, so the App never creates it with inherited ACLs. Only the program
     // path comes from the installed payload; every directory below still
-    // belongs to ROVAI_ONBOARDING_ACCEPT_FIXTURE_ROOT, so the isolation
+    // belongs to LOOM_ONBOARDING_ACCEPT_FIXTURE_ROOT, so the isolation
     // assertion above and the old-data path assertions are unchanged. The Core
     // is the one the caller installed, named by the caller, never a fixed name.
     const preparer = windowsCorePath
@@ -482,7 +479,7 @@ async function launchApp(port) {
     `--user-data-dir=${dataDir}`
   ], {
     cwd: root,
-    env: { ...process.env, ROVAI_ALLOW_ISOLATED_INSTANCE: '1' },
+    env: { ...process.env, LOOM_ALLOW_ISOLATED_INSTANCE: '1' },
     stdio: ['ignore', 'ignore', 'pipe']
   })
   child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
@@ -499,7 +496,7 @@ async function launchApp(port) {
       mobile: false
     })
     await waitForExpression(cdp,
-      `Boolean(window.rovai && document.querySelector('.app-shell'))`, 45_000)
+      `Boolean(window.loom && document.querySelector('.app-shell'))`, 45_000)
     return { cdp, port, stderr, child }
   } catch (error) {
     cdp?.close()
@@ -531,7 +528,7 @@ async function closeApp(app) {
 }
 
 async function waitForCoreProcessExit(timeoutMs = 15_000) {
-  const lockPath = join(coreDataDir, '.rovai-core-instance.lock')
+  const lockPath = join(coreDataDir, '.loom-core-instance.lock')
   const startedAt = Date.now()
   while (Date.now() - startedAt < timeoutMs) {
     try {
@@ -565,12 +562,12 @@ async function terminateChild(child) {
 }
 
 async function onboardingGet(cdp) {
-  return evaluate(cdp, 'window.rovai.onboarding.get()', true)
+  return evaluate(cdp, 'window.loom.onboarding.get()', true)
 }
 
 async function request(cdp, method, params = {}) {
   return evaluate(cdp,
-    `window.rovai.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
+    `window.loom.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
 }
 
 async function setTheme(cdp, theme) {
@@ -582,7 +579,7 @@ async function setTheme(cdp, theme) {
       await clickSelector(cdp, '.onboarding-theme-toggle')
     } else {
       await evaluate(cdp,
-        `window.rovai.appearance.setPreference(${JSON.stringify(theme)})`, true)
+        `window.loom.appearance.setPreference(${JSON.stringify(theme)})`, true)
     }
   }
   await waitForExpression(cdp,
@@ -615,11 +612,11 @@ function welcomeTitleAssertion(prefix) {
   return `(${accepted.join(' || ')})`
 }
 
-// An explicit `--generation <name>` (or ROVAI_PACKAGE_GENERATION) is a caller
-// decision; otherwise the App name on disk decides. Both paths go through
-// resolvePackageGeneration, which rejects unknown values.
+// An explicit `--generation loom` (or LOOM_PACKAGE_GENERATION=loom) is a caller
+// decision; any other value is rejected. Otherwise the LOOM App name on disk
+// decides.
 function readGenerationArgument(args) {
-  let value = process.env.ROVAI_PACKAGE_GENERATION
+  let value = process.env.LOOM_PACKAGE_GENERATION
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index]
     if (argument === '--generation') {

@@ -18,24 +18,24 @@ test('Windows installer grants Planned Shutdown its full budget before bounded f
     readFile(acceptancePath, 'utf8'),
     readFile(installationAcceptancePath, 'utf8')
   ])
-  const pollMs = nsisDefineNumber(installerInclude, 'ROVAI_SHUTDOWN_POLL_MS')
-  const gracefulMs = nsisDefineNumber(installerInclude, 'ROVAI_GRACEFUL_SHUTDOWN_MS')
-  const forceMs = nsisDefineNumber(installerInclude, 'ROVAI_FORCE_SHUTDOWN_MS')
-  const gracefulTicks = nsisDefineNumber(installerInclude, 'ROVAI_GRACEFUL_SHUTDOWN_TICKS')
-  const forceTicks = nsisDefineNumber(installerInclude, 'ROVAI_FORCE_SHUTDOWN_TICKS')
+  const pollMs = nsisDefineNumber(installerInclude, 'LOOM_SHUTDOWN_POLL_MS')
+  const gracefulMs = nsisDefineNumber(installerInclude, 'LOOM_GRACEFUL_SHUTDOWN_MS')
+  const forceMs = nsisDefineNumber(installerInclude, 'LOOM_FORCE_SHUTDOWN_MS')
+  const gracefulTicks = nsisDefineNumber(installerInclude, 'LOOM_GRACEFUL_SHUTDOWN_TICKS')
+  const forceTicks = nsisDefineNumber(installerInclude, 'LOOM_FORCE_SHUTDOWN_TICKS')
 
   assert.equal(gracefulMs, 20_000)
   assert.equal(forceMs, 5_000)
   assert.equal(pollMs * gracefulTicks, 20_000)
   assert.equal(pollMs * forceTicks, 5_000)
   assert.match(installerInclude, /!macro customCheckAppRunning/u)
-  assert.match(installerInclude, /ROVAI_REQUEST_GRACEFUL_CLOSE/u)
-  assert.match(installerInclude, /ROVAI_WAIT_FOR_QUIESCENCE \$\{ROVAI_GRACEFUL_SHUTDOWN_MS\} \$\{ROVAI_GRACEFUL_SHUTDOWN_TICKS\}/u)
+  assert.match(installerInclude, /LOOM_REQUEST_GRACEFUL_CLOSE/u)
+  assert.match(installerInclude, /LOOM_WAIT_FOR_QUIESCENCE \$\{LOOM_GRACEFUL_SHUTDOWN_MS\} \$\{LOOM_GRACEFUL_SHUTDOWN_TICKS\}/u)
   assert.match(
     installerInclude,
-    /\$rovaiShutdownTicks >= \$\{TICKS\}[\s\S]+Sleep \$\{ROVAI_SHUTDOWN_POLL_MS\}[\s\S]+IntOp \$rovaiShutdownTicks \$rovaiShutdownTicks \+ 1/u
+    /\$loomShutdownTicks >= \$\{TICKS\}[\s\S]+Sleep \$\{LOOM_SHUTDOWN_POLL_MS\}[\s\S]+IntOp \$loomShutdownTicks \$loomShutdownTicks \+ 1/u
   )
-  assert.match(installerInclude, /ROVAI_FORCE_CLOSE/u)
+  assert.match(installerInclude, /LOOM_FORCE_CLOSE/u)
   assert.match(installerInclude, /!macro customUnInstallCheck/u)
   assert.match(installerInclude, /previous uninstaller may have failed/u)
   assert.match(installerInclude, /Refusing to force-close a process whose installation path could not be verified/u)
@@ -43,19 +43,10 @@ test('Windows installer grants Planned Shutdown its full budget before bounded f
 
   assert.match(coordinator, /\[ValidateSet\('Status', 'RequestClose', 'WaitForExit', 'ForceClose'\)\]/u)
 
-  // Detection must cover both naming generations: the legacy Rovai image names
-  // and the current LOOM image names. The installation-path check stays the
-  // authority for every one of them, so the force-close scope is not widened.
-  for (const imageName of [
-    'Rovai-ai.exe',
-    'Loom.exe',
-    'rovai-host.exe',
-    'loom-host.exe',
-    'rovai-core.exe',
-    'loom-core.exe',
-    'rovai.exe',
-    'loom.exe'
-  ]) {
+  // Detection is limited to this product's own image names. The
+  // installation-path check stays the authority for every one of them, so the
+  // force-close scope is not widened.
+  for (const imageName of ['Loom.exe', 'loom-host.exe', 'loom-core.exe', 'loom.exe']) {
     assert.ok(
       installerInclude.includes(`FIND_PROCESS "${imageName}"`),
       `installer fallback is missing FIND_PROCESS for ${imageName}`
@@ -65,12 +56,26 @@ test('Windows installer grants Planned Shutdown its full budget before bounded f
       `coordinator is missing the managed image name ${imageName}`
     )
   }
+  // The managed set is closed: an undeclared spelling may never ride along.
+  const managed = new Set(['Loom.exe', 'loom-host.exe', 'loom-core.exe', 'loom.exe'])
+  const coordinatorNames = (coordinator.match(/^\s*'([A-Za-z0-9._-]+\.exe)',$/gmu) ?? [])
+    .map(line => line.trim().slice(1, -2))
+  for (const name of coordinatorNames) {
+    assert.ok(managed.has(name), `coordinator manages an undeclared image name: ${name}`)
+  }
+  const fallbackNames = [...installerInclude.matchAll(/FIND_PROCESS "([^"]+)"/gu)].map(match => match[1])
+  for (const name of fallbackNames) {
+    assert.ok(name === '${APP_EXECUTABLE_FILENAME}' || managed.has(name),
+      `installer fallback polls an undeclared image name: ${name}`)
+  }
   assert.match(coordinator, /Test-PathInsideInstallDirectory/u)
   assert.match(coordinator, /ExecutablePath -and/u)
 
-  // Uninstall deletes the real persisted userData directory, never a LOOM path.
-  assert.match(installerInclude, /RMDir \/r "\$LOCALAPPDATA\\Rovai AI"/u)
-  assert.doesNotMatch(installerInclude, /RMDir \/r "\$LOCALAPPDATA\\LOOM"/u)
+  // The opt-in uninstall section deletes exactly the one managed LOOM data root,
+  // and nothing else: a parallel installation keeps its own directory and data.
+  assert.match(installerInclude, /RMDir \/r "\$LOCALAPPDATA\\LOOM"/u)
+  assert.equal(installerInclude.match(/RMDir \/r "\$LOCALAPPDATA\\/gu)?.length, 1,
+    'exactly one managed data root may be removed')
   assert.match(coordinator, /System\.Diagnostics\.Stopwatch/u)
   assert.match(coordinator, /\.CloseMainWindow\(\)/u)
   assert.match(coordinator, /Stop-Process -Id \$processId -Force/u)
@@ -84,9 +89,14 @@ test('Windows installer grants Planned Shutdown its full budget before bounded f
   assert.match(acceptance, /shutdown\?\.report\?\.status !== 'completed'/u)
   assert.match(acceptance, /runCoordinator\('WaitForExit', 20_000\)/u)
 
-  assert.match(installationAcceptance, /ROVAI_WINDOWS_UPGRADE_BASE_INSTALLER/u)
+  // A same-product upgrade is still accepted, but only from a LOOM installer and
+  // only over the same newly derived product identity.
+  assert.match(installationAcceptance, /LOOM_WINDOWS_UPGRADE_BASE_INSTALLER/u)
   assert.match(installationAcceptance, /compareReleaseVersions\(baselineVersion, packageMetadata\.version\) >= 0/u)
   assert.match(installationAcceptance, /running-App upgrade did not observe a natural Planned Shutdown/u)
+  // The acceptance drives one program layout and never adopts another product's.
+  assert.equal((installationAcceptance.match(/PROGRAM_LAYOUTS/gu) ?? []).length, 0,
+    'the installer acceptance must not describe a second program layout')
 })
 
 test('Windows installer coordinator targets an exact installation tree', {
@@ -94,23 +104,23 @@ test('Windows installer coordinator targets an exact installation tree', {
 }, async (context) => {
   const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-installer-process-'))
   const installDirectory = join(fixtureRoot, 'LOOM')
-  const siblingDirectory = join(fixtureRoot, 'LOOM-old')
+  // A different, already-present product installation that happens to ship an
+  // identically named App image. It is outside this installation tree, so the
+  // coordinator must never act on it.
+  const foreignDirectory = join(fixtureRoot, 'Other Suite')
   await Promise.all([
     mkdir(installDirectory),
-    mkdir(siblingDirectory)
+    mkdir(foreignDirectory)
   ])
 
-  // The App executable of the current build is Loom.exe. The coordinator keeps
-  // Rovai-ai.exe only as upgrade compatibility, and the sibling control below
-  // proves the installation-path boundary - not the image name - decides scope.
   const systemPing = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'ping.exe')
   const installedExecutable = join(installDirectory, 'Loom.exe')
   const unrelatedExecutable = join(installDirectory, 'unrelated.exe')
-  const siblingExecutable = join(siblingDirectory, 'Loom.exe')
+  const foreignExecutable = join(foreignDirectory, 'Loom.exe')
   await Promise.all([
     copyFile(systemPing, installedExecutable),
     copyFile(systemPing, unrelatedExecutable),
-    copyFile(systemPing, siblingExecutable)
+    copyFile(systemPing, foreignExecutable)
   ])
 
   const installedProcess = spawn(installedExecutable, ['-t', '127.0.0.1'], {
@@ -121,13 +131,13 @@ test('Windows installer coordinator targets an exact installation tree', {
     windowsHide: true,
     stdio: 'ignore'
   })
-  const siblingProcess = spawn(siblingExecutable, ['-t', '127.0.0.1'], {
+  const foreignProcess = spawn(foreignExecutable, ['-t', '127.0.0.1'], {
     windowsHide: true,
     stdio: 'ignore'
   })
 
   context.after(async () => {
-    for (const child of [installedProcess, unrelatedProcess, siblingProcess]) {
+    for (const child of [installedProcess, unrelatedProcess, foreignProcess]) {
       if (isProcessAlive(child.pid)) {
         spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
           windowsHide: true,
@@ -137,12 +147,12 @@ test('Windows installer coordinator targets an exact installation tree', {
     }
     await waitForProcessExit(installedProcess.pid, 5_000).catch(() => undefined)
     await waitForProcessExit(unrelatedProcess.pid, 5_000).catch(() => undefined)
-    await waitForProcessExit(siblingProcess.pid, 5_000).catch(() => undefined)
+    await waitForProcessExit(foreignProcess.pid, 5_000).catch(() => undefined)
     await rm(fixtureRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
 
   await waitForCoordinatorStatus(installDirectory, 10)
-  await waitForCoordinatorStatus(siblingDirectory, 10)
+  await waitForCoordinatorStatus(foreignDirectory, 10)
 
   const waiting = runCoordinator('WaitForExit', installDirectory, 100)
   assert.equal(waiting.status, 10, combinedOutput(waiting))
@@ -151,10 +161,10 @@ test('Windows installer coordinator targets an exact installation tree', {
   assert.equal(forced.status, 0, combinedOutput(forced))
   await waitForProcessExit(installedProcess.pid, 5_000)
   assert.equal(isProcessAlive(unrelatedProcess.pid), true, 'same-directory unrelated process was force-closed')
-  assert.equal(isProcessAlive(siblingProcess.pid), true, 'prefix-sibling process was force-closed')
+  assert.equal(isProcessAlive(foreignProcess.pid), true, 'a parallel installation outside this tree was force-closed')
 
   await waitForCoordinatorStatus(installDirectory, 0)
-  await waitForCoordinatorStatus(siblingDirectory, 10)
+  await waitForCoordinatorStatus(foreignDirectory, 10)
 })
 
 function nsisDefineNumber(source, name) {

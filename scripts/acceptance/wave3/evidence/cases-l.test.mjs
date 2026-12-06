@@ -185,7 +185,7 @@ test('guest isolation only accepts a fresh profile with no auth material', () =>
   for (const bad of [
     { ...good, cookies: [{ name: 'session' }] },
     { ...good, cookie: 'a=b' },
-    { ...good, databases: ['rovai-web-auth-v1'] },
+    { ...good, databases: ['loom-web-auth-v1'] },
     { ...good, sessionRecord: 'token' },
     { ...good, authShell: true },
     { ...good, loginPage: true },
@@ -254,8 +254,8 @@ test('L13 refuses old 187/188 data instead of upgrading it, byte for byte', () =
     { ...good, refusal: 'authority_legacy_upgrade_unsupported' }
   ]) assert.throws(() => assertL13OldDataRefused(bad),
     /refuse old data|zero when it refuses|187 or 188|changed the old projection|share table|upgrade backup|bytes unchanged|not a silent stop|machine code|reinstall into a new data directory/)
-  assert.equal(insidePath('/tmp/loom-evidence/repo-l13/fresh-core', '/tmp/loom-evidence/repo-l13/fresh-core/rovai.sqlite'), true)
-  assert.equal(insidePath('/tmp/loom-evidence/repo-l13/fresh-core', '/tmp/other/rovai.sqlite'), false)
+  assert.equal(insidePath('/tmp/loom-evidence/repo-l13/fresh-core', '/tmp/loom-evidence/repo-l13/fresh-core/loom.sqlite'), true)
+  assert.equal(insidePath('/tmp/loom-evidence/repo-l13/fresh-core', '/tmp/other/loom.sqlite'), false)
 })
 
 test('mask selectors cover the dialog input, anchors and wrapped link text', () => {
@@ -275,7 +275,7 @@ test('L10 prompt supplies test-provided summary material, the exact marker and t
   assert.ok(prompt.includes('.html') && prompt.includes('完整'), 'the prompt must ask for a complete .html page')
   assert.ok(prompt.includes('临时目录'), 'the prompt must target the allowed run temp directory')
   // Real managed share-page tool with a 7-day expiry.
-  assert.ok(prompt.includes('share-page') && prompt.includes('rovai_share_page'), 'the prompt must name the real share-page tool')
+  assert.ok(prompt.includes('share-page') && prompt.includes('loom_share_page'), 'the prompt must name the real share-page tool')
   assert.ok(/7\s*天/.test(prompt) && prompt.includes('7d'), 'the prompt must select the 7-day expiry')
   // The model must not stop to ask for source material first.
   assert.ok(prompt.includes('不要再向我索取源材料'), 'the prompt must say the supplied material is sufficient')

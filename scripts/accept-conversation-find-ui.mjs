@@ -13,8 +13,8 @@ import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 // The default is the current packaged App. The program names of the App that is
-// actually driven come from its generation (see packagedProgramPaths), so a
-// pre-rename baseline App still starts when the caller passes it explicitly.
+// actually driven come from the single LOOM generation (see packagedProgramPaths);
+// an App of any other identity is refused.
 const appPath = resolve(appPathArgument() ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
 const checkPaths = process.argv.includes('--check-paths')
 // `--check-paths` is static: it only answers path questions, so a non-desktop host
@@ -22,11 +22,11 @@ const checkPaths = process.argv.includes('--check-paths')
 const stagedTargetKey = checkPaths
   ? readArgument('--target-key') ?? hostTargetOrDesktopDefault()
   : hostSidecarTargetKey()
-// The staged Core's program name follows this host generation and the target
-// decides the suffix. An explicit `--generation` names the staged Core too, so a
-// baseline driver never mixes a Rovai App with a LOOM fixture Core by accident.
+// The staged Core's program name follows the single LOOM generation and the target
+// decides the suffix. An explicit `--generation` can only name `loom`, so a caller
+// never mixes generations.
 const programGeneration = resolvePackageGeneration({
-  requested: process.env.ROVAI_PACKAGE_GENERATION ?? readArgument('--generation'),
+  requested: process.env.LOOM_PACKAGE_GENERATION ?? readArgument('--generation'),
   inferredFrom: basename(appPath)
 }).generation
 const stagedCoreExecutable = stagedCorePath({
@@ -48,14 +48,14 @@ if (process.argv.includes('--check-paths')) {
   }, null, 2))
   process.exit(0)
 }
-const fixtureRoot = process.env.ROVAI_CONVERSATION_FIND_ACCEPT_FIXTURE_ROOT
-  ?? await mkdtemp(join(tmpdir(), 'rovai-conversation-find-ui-accept-'))
+const fixtureRoot = process.env.LOOM_CONVERSATION_FIND_ACCEPT_FIXTURE_ROOT
+  ?? await mkdtemp(join(tmpdir(), 'loom-conversation-find-ui-accept-'))
 const dataDir = join(fixtureRoot, 'user-data')
-const outputDir = process.env.ROVAI_CONVERSATION_FIND_ACCEPT_OUTPUT_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-conversation-find-ui-captures-'))
-const runtimeTempDir = process.env.ROVAI_CONVERSATION_FIND_ACCEPT_RUNTIME_TMP
+const outputDir = process.env.LOOM_CONVERSATION_FIND_ACCEPT_OUTPUT_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-conversation-find-ui-captures-'))
+const runtimeTempDir = process.env.LOOM_CONVERSATION_FIND_ACCEPT_RUNTIME_TMP
   ?? await mkdtemp('/tmp/rv-find-')
-const databasePath = join(dataDir, 'rovai.sqlite')
+const databasePath = join(dataDir, 'loom.sqlite')
 const threadTitle = '当前会话查找验收'
 const query = 'orbit-needle'
 
@@ -660,16 +660,16 @@ async function openCamp(cdp, threadId) {
 }
 
 async function setTheme(cdp, preference) {
-  await evaluate(cdp, `window.rovai.appearance.setPreference(${JSON.stringify(preference)})`, true)
+  await evaluate(cdp, `window.loom.appearance.setPreference(${JSON.stringify(preference)})`, true)
   const expected = preference === 'night' ? 'night' : 'day'
   await waitForExpression(cdp,
     `document.documentElement.dataset.theme === ${JSON.stringify(expected)}`)
 }
 
-// The App image and the bundled Core are named by the generation of the App that
-// was handed in; an App that is neither shipped spelling is refused instead of
-// being read as the current package.
-function packagedProgramPaths(generation = process.env.ROVAI_PACKAGE_GENERATION ?? readArgument('--generation')) {
+// The App image and the bundled Core are named by the App that was handed in;
+// an App that is not the LOOM build is refused instead of being read as the
+// current package.
+function packagedProgramPaths(generation = process.env.LOOM_PACKAGE_GENERATION ?? readArgument('--generation')) {
   const resolved = resolvePackageGeneration({ requested: generation, inferredFrom: basename(appPath) })
   return {
     generation: resolved.generation,
@@ -719,7 +719,7 @@ async function launchApp(port, width, height, reducedMotion) {
     env: {
       ...process.env,
       TMPDIR: runtimeTempDir,
-      ROVAI_ALLOW_ISOLATED_INSTANCE: '1'
+      LOOM_ALLOW_ISOLATED_INSTANCE: '1'
     }
   })
   child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
@@ -739,10 +739,10 @@ async function launchApp(port, width, height, reducedMotion) {
       }]
     })
     await waitForExpression(cdp,
-      `Boolean(window.rovai && document.querySelector('.app-shell'))`, 45_000)
+      `Boolean(window.loom && document.querySelector('.app-shell'))`, 45_000)
     await waitForExpression(cdp,
       `Boolean(document.querySelector('.camp-nav-open'))`, 30_000)
-    const health = await evaluate(cdp, `window.rovai.request('health.check', {})`, true)
+    const health = await evaluate(cdp, `window.loom.request('health.check', {})`, true)
     assert(await realpath(health.database.path) === await realpath(databasePath),
       `Packaged App opened the wrong database: ${JSON.stringify(health.database.path)}`)
     return { cdp, port, child }

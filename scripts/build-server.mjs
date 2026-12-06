@@ -8,7 +8,6 @@ import { stageCospanRuntime } from './lib/server-cospan-runtime.mjs'
 import { archiveServerPackage } from './lib/server-archive.mjs'
 import { inspectLinuxServerAbi } from './lib/linux-server-abi.mjs'
 import { makeWebUiWorldReadable } from './lib/server-package-permissions.mjs'
-import { installPreRenameProgramAliases } from './lib/server-compat-programs.mjs'
 import { serverPiRuntime, stageCanvasRuntime, stageServerPiRuntime } from './lib/server-canvas-runtime.mjs'
 import { makeRuntimeDirectoriesTraversable } from './lib/server-package-permissions.mjs'
 
@@ -54,7 +53,6 @@ try {
     copyFileSync(join(repository, 'target', profile, executable), join(destination, executable))
     if (target.platform !== 'win32') chmodSync(join(destination, executable), 0o755)
   }
-  installPreRenameProgramAliases(destination, target)
   if (!existsSync(join(webBuildDirectory, 'index.html'))) throw new Error('Server WebUI build is missing index.html')
   // The Vite build directory is a 0700 mkdtemp, so the staged WebUI inherits
   // that private mode; normalize it so the package itself is world-readable.

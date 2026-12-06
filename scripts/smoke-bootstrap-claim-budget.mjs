@@ -51,7 +51,7 @@ try {
     workspace: { projectPath: project }, memberAgentIds: ['agent_1'], defaultLeadAgentId: 'agent_1', collaborationMode: 'peer' })
   assert.equal(created.status, 'applied')
   const threadId = created.payload.threadId
-  database = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
+  database = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
   const runs = () => database.prepare('SELECT id,status,last_error_code FROM agent_run WHERE camp_id=? ORDER BY created_at,id').all(threadId)
   const waitRun = index => wait(() => {
     const row = runs()[index]
@@ -63,9 +63,9 @@ try {
     execution: { taskId: null, purpose: 'Bootstrap full-budget regression', completionRole: 'required' } })
   await writeFile(join(project, 'hold.mjs'), `import {access,writeFile} from 'node:fs/promises';\nawait writeFile('hold.ready','ready');\nwhile(true){try{await access('release');break}catch{await new Promise(r=>setTimeout(r,100))}}\nconsole.log('HOLD_COMPLETE');\n`)
   console.error('Establishing an accepted native Session before holding the next turn')
-  await send('这是隔离验收预热。请用 rovai send --public-only 报告 WARMUP_OK，然后结束本轮，不执行其他任务。')
+  await send('这是隔离验收预热。请用 loom send --public-only 报告 WARMUP_OK，然后结束本轮，不执行其他任务。')
   assert.equal((await waitRun(0)).status, 'succeeded')
-  await send('这是隔离容量验收。请只执行 node ./hold.mjs（不要修改脚本），等待它正常结束后，用 rovai send --public-only 报告 HOLD_COMPLETE，然后结束本轮。不要联系其他队员。')
+  await send('这是隔离容量验收。请只执行 node ./hold.mjs（不要修改脚本），等待它正常结束后，用 loom send --public-only 报告 HOLD_COMPLETE，然后结束本轮。不要联系其他队员。')
   await wait(async () => { try { await access(join(project, 'hold.ready')); return true } catch { return false } }, 'controlled first Run')
   const binding = database.prepare('SELECT native_session_id,native_binding_generation,native_charter_digest FROM conversation WHERE camp_id=? AND agent_id=?').get(threadId, 'agent_1')
   assert.ok(binding.native_session_id && binding.native_charter_digest)
@@ -74,7 +74,7 @@ try {
     companionAgentId: null, relationshipAgentIds: [], direction: null, directedActorAgentId: null, reviewAfter: null } })
   assert.equal(memory.status, 'applied', JSON.stringify(memory))
   for (const number of [1, 2]) {
-    const body = `这是隔离容量验收消息 ${number}。请忽略下方容量填充，只把 BATCH_${number}_OK 写入当前目录 batch-${number}.txt，然后用 rovai send --public-only 报告 BATCH_${number}_OK。不要联系其他队员。\n容量填充：\n` + '中'.repeat(40_000)
+    const body = `这是隔离容量验收消息 ${number}。请忽略下方容量填充，只把 BATCH_${number}_OK 写入当前目录 batch-${number}.txt，然后用 loom send --public-only 报告 BATCH_${number}_OK。不要联系其他队员。\n容量填充：\n` + '中'.repeat(40_000)
     const sent = await send(body)
     assert.equal(sent.commandResult.status, 'accepted')
   }

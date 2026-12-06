@@ -13,11 +13,11 @@ import { launchAcceptanceBrowser, pause } from './host-web-browser.mjs'
 // invalidations, so Last-Event-ID resume is observable end to end. Core command
 // idempotency is not claimed: recorded receipts come from the fixture.
 test('Web reconnect bar keeps the page interactive and resumes from the last event id without resending receipts', { timeout: 180_000 }, async t => {
-  const chrome = process.env.ROVAI_REVIEW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const chrome = process.env.LOOM_REVIEW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   try { await access(chrome) } catch { t.skip('Requires a local Chrome binary'); return }
   const root = resolve(import.meta.dirname, '../..')
-  const fixture = await mkdtemp(join(tmpdir(), 'rovai-web-recovery-'))
-  const output = process.env.ROVAI_WEB_RECOVERY_OUTPUT ?? join(fixture, 'evidence')
+  const fixture = await mkdtemp(join(tmpdir(), 'loom-web-recovery-'))
+  const output = process.env.LOOM_WEB_RECOVERY_OUTPUT ?? join(fixture, 'evidence')
   await mkdir(output, { recursive: true })
   let browser, server
   const streams = new Set()
@@ -38,7 +38,7 @@ test('Web reconnect bar keeps the page interactive and resumes from the last eve
       events.push(entry)
       for (const stream of streams) stream.write(frame(entry))
     }
-    const identity = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'fixture' }
+    const identity = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'fixture' }
     server = createServer(async (request, response) => {
       const path = new URL(request.url, 'http://fixture').pathname
       const json = (value, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)) }
@@ -244,7 +244,7 @@ test('Web reconnect bar keeps the page interactive and resumes from the last eve
     assert.equal(await getDraft(), '')
 
     assert.equal(await browser.evaluate('connectionFixture.observations.mounts'), mounts)
-    assert.deepEqual(JSON.parse(await browser.evaluate(`sessionStorage.getItem('rovai.web.session.v1')`)).pending, [])
+    assert.deepEqual(JSON.parse(await browser.evaluate(`sessionStorage.getItem('loom.web.session.v1')`)).pending, [])
     assert.deepEqual(browser.errors, [])
     await writeFile(join(output, 'verification.json'), JSON.stringify({ fixture: 'fault-injection HTTP + production ConsoleClient/WebConnectionRecovery', coreExecutionVerified: false,
       checks: ['initial resync', 'SSE disconnect', 'interactive page and draft', 'open dialog retained', 'shortcut capture removed', 'dismiss notice', 'wakeLive resume', 'Last-Event-ID header', 'replay without resync', 'no lost replayed events', 'unsent draft not submitted', 'unknown exact retry', 'recorded no resend', 'definitive rejection releases lock', 'failed copy', 'neutral day/night colors', 'mobile fit', 'busy disabled spinner', 'reduced motion', 'no remount', 'pending storage cleared'], dispatches: dispatches.length, events: seq, eventHeaders, resyncs }, null, 2))

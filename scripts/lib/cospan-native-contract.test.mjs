@@ -95,7 +95,7 @@ async function detachedAppServer(t,{mode='ok',text='  完整 ☀\r\n\n'}={}) {
  let initialized=false;
  const lines=readline.createInterface({input:process.stdin});
  lines.on('line',line=>{const r=JSON.parse(line);
-  if(r.method==='initialize'){assert.equal(r.id,1);assert.deepEqual(r.params,{clientInfo:{name:'rovai',title:'LOOM',version:'0.1.0'},capabilities:{experimentalApi:true}});if(mode==='rpc-initialize')fail(r.id);else reply(r.id,{});}
+  if(r.method==='initialize'){assert.equal(r.id,1);assert.deepEqual(r.params,{clientInfo:{name:'loom',title:'LOOM',version:'0.1.0'},capabilities:{experimentalApi:true}});if(mode==='rpc-initialize')fail(r.id);else reply(r.id,{});}
   else if(r.method==='initialized'){assert.deepEqual(r.params,{});initialized=true;}
   else if(r.method==='thread/start'){assert.ok(initialized);assert.equal(r.id,2);assert.deepEqual(r.params,{cwd:${JSON.stringify(ws)},approvalPolicy:'never',approvalsReviewer:'user',sandbox:'workspace-write',ephemeral:true,model:'literal-model'});if(mode==='rpc-thread'){fail(r.id);return;}if(mode==='missing-thread'){reply(r.id,{thread:{}});return;}reply(r.id,{thread:{id:'native-s'}});notice('thread/started',{thread:{id:'native-s'}});}
   else if(r.method==='turn/start'){fs.writeFileSync(${JSON.stringify(marker)},String(process.pid));assert.equal(r.id,3);assert.deepEqual(r.params,{threadId:'native-s',input:[{type:'text',text:${JSON.stringify(prompt)},text_elements:[]}]});if(mode==='rpc-turn'){fail(r.id);return;}reply(r.id,{turn:mode==='missing-turn'?{}:{id:'native-t'}});notice('turn/started',{threadId:'native-s',turn:mode==='missing-turn'?{}:{id:'native-t'}});if(mode==='cancel'){setInterval(()=>{},1000);return;}if(mode==='server-request'){emit({id:99,method:'item/commandExecution/requestApproval',params:{}});return;}terminal();}
@@ -156,7 +156,7 @@ test('Linux native exec preserves pid/stdio and exact fixed Codex arguments (loc
 // --- DSH (DeepSeek Harness) verified-bundle relay: cospan-dsh-native-stdio:v1 ---
 // Core starts its approved Node with the trusted `src/dsh-native-stdio.mjs` entry, `dsh`, a
 // canonical embedded-bundle root, the digests of the bundle manifest, launcher, node and JS
-// entry, Core's own private `rovai.patch.json` and that file's digest. The relay re-hashes
+// entry, Core's own private `loom.patch.json` and that file's digest. The relay re-hashes
 // every one of them, requires the manifest ledger to still declare the same three members,
 // refuses any `dsh-purge` row, keeps the verified node descriptor open across the ELF check
 // and replaces itself with the *bundle's* node. PATH, shebangs, workspace-resident bundles
@@ -177,8 +177,8 @@ function dshFixture(t) {
   const { root, ws } = fixture(t);
   const privateRoot = path.join(root, 'private');
   fs.mkdirSync(privateRoot);
-  const patch = path.join(privateRoot, 'rovai.patch.json');
-  fs.writeFileSync(patch, '[{"id":"rovai-model-configuration"}]\n');
+  const patch = path.join(privateRoot, 'loom.patch.json');
+  fs.writeFileSync(patch, '[{"id":"loom-model-configuration"}]\n');
   fs.chmodSync(patch, 0o600);
   const nodeTemplate = path.join(root, 'node-binary');
   fs.copyFileSync(process.execPath, nodeTemplate);
@@ -226,7 +226,7 @@ async function dshRefuses(args, cwd) {
 }
 test('dsh native stdio bridge refuses bad invocations on every platform without echoing arguments', async()=>{
   const digest = '0'.repeat(64);
-  const good = ['dsh', '/tmp/dsh-bundle', digest, digest, digest, digest, '/tmp/rovai.patch.json', digest];
+  const good = ['dsh', '/tmp/dsh-bundle', digest, digest, digest, digest, '/tmp/loom.patch.json', digest];
   for (const argv of [good, good.slice(0, 7), ['codex', ...good.slice(1)], ['dsh', ...good.slice(2)]]) {
     await assert.rejects(promisify(execFile)(process.execPath, [dshBridge, ...argv], { env: {} }), e => e.stdout === '' && e.stderr === dshRefusal.stderr);
   }
@@ -312,7 +312,7 @@ test('Linux dsh relay refuses a script node, workspace inputs, redirection and a
   await dshRefuses([...args.slice(0, 5), path.join(dsh.root, 'patch-link'), args[6]], dsh.ws);
   // A workspace patch, and one Core did not make private (0o600): 0o644 exposes the
   // private patch to group/other readers, and 0o664/0o666 allow sibling accounts to rewrite it.
-  const workspacePatch = path.join(dsh.ws, 'rovai.patch.json');
+  const workspacePatch = path.join(dsh.ws, 'loom.patch.json');
   fs.writeFileSync(workspacePatch, '[{"id":"workspace"}]\n');
   fs.chmodSync(workspacePatch, 0o600);
   await dshRefuses([...args.slice(0, 5), workspacePatch, dshDigest(workspacePatch)], dsh.ws);

@@ -23,7 +23,7 @@ WORKDIR /src
 CMD ["sleep", "infinity"]
 DOCKER
 if [ ! -d $B/src/.git ]; then
-  git clone --branch rovai/loom-v2-personal-20261116 https://github.com/zhizhishu/loom-ai.git $B/src && echo "clone ok $(git -C $B/src rev-parse HEAD)"
+  git clone --branch "${LOOM_DEV_BRANCH:-main}" https://github.com/zhizhishu/loom-ai.git $B/src && echo "clone ok $(git -C $B/src rev-parse HEAD)"
 fi
 if [ ! -d $B/cospan/.git ]; then
   git clone https://github.com/keli-wen/cospan.git $B/cospan && git -C $B/cospan checkout -q 45ab14d1e44687cecbfa3272029cdd4c176e040b && echo "cospan ok"

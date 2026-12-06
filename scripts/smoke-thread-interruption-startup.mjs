@@ -1,5 +1,6 @@
-// Deterministic, isolated startup comparison. Both arguments are built Host
-// binaries: the main baseline first, this implementation second. No Runtime.
+// Deterministic, isolated startup comparison. Both arguments are built LOOM Host
+// binaries of the same product (a neutral baseline and this implementation); a
+// pre-rename Host is not accepted. No Runtime.
 // Run: node scripts/smoke-thread-interruption-startup.mjs BASELINE_HOST CURRENT_HOST REPORT.json
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync } from 'node:fs'
@@ -13,7 +14,7 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot, runtim
 const [baseline, implementation, output] = process.argv.slice(2)
 assert.ok([baseline, implementation, output].every(path => path && isAbsolute(path)), 'three absolute paths required')
 assert.equal(process.platform, 'darwin', 'this startup measurement currently owns macOS only')
-const root = await realpath(await mkdtemp(join(tmpdir(), 'rovai-interruption-startup-')))
+const root = await realpath(await mkdtemp(join(tmpdir(), 'loom-interruption-startup-')))
 const repository = resolve(import.meta.dirname, '..')
 const report = { channel: 'automatic_acceptance', complete: false, runtime: false, baseline, implementation,
   seededRunningRunsPerCrash: 3, startupCrashes: 0, samples: [], crash: null }
@@ -24,7 +25,7 @@ const threadId = n => {
     encoded = '0123456789abcdefghjkmnpqrstvwxyz'[Number(value & 31n)] + encoded
     value >>= 5n
   }
-  return `rvcamp_${encoded}`
+  return `loomcamp_${encoded}`
 }
 const activeIds = [20001, 20002, 20003].map(threadId)
 const now = new Date().toISOString()
@@ -43,7 +44,7 @@ async function ready(host) {
 function seed(database, dataDir, history) {
   const identity = database.prepare('SELECT root_identity_digest AS digest FROM camp_attachment_view LIMIT 1').get()?.digest
   assert.ok(identity, 'bootstrap must establish the isolated Runtime Files Root identity')
-  database.function('rovai_runtime_camp_files_root_identity_digest', { deterministic: true }, () => identity)
+  database.function('loom_runtime_camp_files_root_identity_digest', { deterministic: true }, () => identity)
   const campsRoot = join(runtimeCampFilesRootForDataDirectory(dataDir), 'camps')
   chmodSync(campsRoot, 0o700)
   const camp = database.prepare(`INSERT INTO camp(id,title,name_origin,collaboration_mode,project_binding_kind,
@@ -109,7 +110,7 @@ try {
       console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir, skillLibraryRoot, mcpConfigPath, runtime: false }))
       const launch = () => launchHost(binary, [...coreDataDirectoryArguments(dataDir),
         '--skill-library-root', skillLibraryRoot, '--mcp-config-path', mcpConfigPath], { cwd: repository })
-      const file = join(dataDir, 'rovai.sqlite'), source = join(dataDir, 'source.sqlite')
+      const file = join(dataDir, 'loom.sqlite'), source = join(dataDir, 'source.sqlite')
       const initial = launch()
       try {
         await ready(initial)

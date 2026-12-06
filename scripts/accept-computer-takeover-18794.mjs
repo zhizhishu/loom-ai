@@ -220,11 +220,11 @@ async function run () {
   copyFileSync(fileURLToPath(import.meta.url), join(outDir, 'accept-computer-takeover-18794.mjs'))
   saveReport()
 
-  const serverBinary = process.env.ROVAI_SERVER_BIN ?? join(REPOSITORY, 'target/debug/loom-server')
-  const webUi = process.env.ROVAI_WEB_UI ?? join(REPOSITORY, 'out/web')
+  const serverBinary = process.env.LOOM_SERVER_BIN ?? join(REPOSITORY, 'target/debug/loom-server')
+  const webUi = process.env.LOOM_WEB_UI ?? join(REPOSITORY, 'out/web')
   const helper = join(REPOSITORY, 'resources/computer/host_desktop.py')
   const bridgeScript = join(REPOSITORY, 'resources/computer/mcp_bridge.py')
-  for (const [label, path] of [['rovai-server', serverBinary], ['WebUI index', join(webUi, 'index.html')], ['desktop helper', helper], ['agent bridge', bridgeScript]]) {
+  for (const [label, path] of [['loom-server', serverBinary], ['WebUI index', join(webUi, 'index.html')], ['desktop helper', helper], ['agent bridge', bridgeScript]]) {
     assert.equal(existsSync(path), true, `${label} missing at ${path}`)
   }
   const base = await mkdtemp(join(tmpdir(), 'loom-takeover-18794-'))

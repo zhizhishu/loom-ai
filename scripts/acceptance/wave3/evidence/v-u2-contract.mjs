@@ -34,7 +34,7 @@ export async function adoptSession(c, browser, envName, origin) {
   await browser.navigate(origin + '/')
   await browser.evaluate(`(async () => {
     const record = ${JSON.stringify(record)}
-    const request = indexedDB.open('rovai-web-auth-v1', 1)
+    const request = indexedDB.open('loom-web-auth-v1', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('sessions')
     const db = await new Promise((resolveDb, rejectDb) => { request.onsuccess = () => resolveDb(request.result); request.onerror = () => rejectDb(Error('idb unavailable')) })
     await new Promise((resolveTx, rejectTx) => { const tx = db.transaction('sessions', 'readwrite'); tx.objectStore('sessions').put(record, ${quoted(origin)}); tx.oncomplete = resolveTx; tx.onerror = () => rejectTx(Error('idb put failed')) })

@@ -4,7 +4,7 @@
 //
 // What this proves (isolated fixtures only; no external model, no user profile, no real workspace):
 //   1  the SAME guard source that the isolated Runner uses also runs from the Core-owned grant file
-//      (`ROVAI_PI_FILE_GRANT_FILE`), with one validation routine for both sources;
+//      (`LOOM_PI_FILE_GRANT_FILE`), with one validation routine for both sources;
 //   2  the legacy env source still works (the Runner default is not broken);
 //   3  `workspace_read_only` grants exactly the native `read` tool and `workspace_read_write` exactly
 //      `read`/`write`/`edit`: `bash`, unknown/MCP tools, out-of-workspace absolute paths, traversal,
@@ -12,7 +12,7 @@
 //   4  missing / unparsable / expired / mismatched grants fail closed (every tool call blocked);
 //   5  a tool decision whose log cannot be written is still refused.
 //
-// The Rust side (`crates/rovai-core/src/pi/file_grant.rs`) is the typed producer of this same document;
+// The Rust side (`crates/loom-core/src/pi/file_grant.rs`) is the typed producer of this same document;
 // its own unit tests live with it and are compiled by Root.
 
 import test from 'node:test'
@@ -25,7 +25,7 @@ import { join, resolve } from 'node:path'
 import loomRuntimeFileGuard from './loom-v2-runtime-file-guard.ts'
 
 const GUARD_SCHEMA = 'loom.runtime.file-guard.v1'
-const GRANT_FILE_ENV = 'ROVAI_PI_FILE_GRANT_FILE'
+const GRANT_FILE_ENV = 'LOOM_PI_FILE_GRANT_FILE'
 const ENV_SOURCE = 'LOOM_RUN_GUARD'
 
 function freshDir(prefix) {
@@ -325,7 +325,7 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
   const logPath = join(root, 'guard.jsonl')
   const workspaceReal = realpathSync(workspace)
   const ctx = { cwd: workspaceReal }
-  const WORKFLOW = ['read', 'write', 'edit', 'rovai_loom']
+  const WORKFLOW = ['read', 'write', 'edit', 'loom_loom']
 
   let symlinkCreated = false
   try {
@@ -347,10 +347,10 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
 
     // Every managed operation without a local path argument is allowed. `loom.workspace.read/write`
     // name a workspace-relative path that Core's RPC validates, and `thread.message.send` names local
-    // attachment sources that Core's `camp_attachment` resolves (workspace or ROVAI_RUN_TMP only).
+    // attachment sources that Core's `camp_attachment` resolves (workspace or LOOM_RUN_TMP only).
     for (const operation of ['loom.status', 'loom.skill_suggest', 'loom.plan', 'loom.release', 'loom.claim', 'loom.submit', 'loom.inspect', 'loom.stage-review', 'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write', 'thread.message.send']) {
       assert.equal(
-        workflow(toolEvent('rovai_loom', `op_${operation}`, { operation, input: {} }), ctx),
+        workflow(toolEvent('loom_loom', `op_${operation}`, { operation, input: {} }), ctx),
         undefined,
         `${operation} must be allowed by the workflow grant`
       )
@@ -359,17 +359,17 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
     // `run`, the poll/cancel controls and every operation outside the bridge stay unreachable, even
     // with a plausible looking name.
     for (const operation of ['loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel', 'loom.accept', 'thread.list', 'bash', 'memory.write', '']) {
-      const outcome = workflow(toolEvent('rovai_loom', `op_bad_${operation}`, { operation, input: {} }), ctx)
+      const outcome = workflow(toolEvent('loom_loom', `op_bad_${operation}`, { operation, input: {} }), ctx)
       assert.equal(outcome?.block, true, `${operation} must be refused`)
       assert.match(String(outcome.reason), /loom_operation_not_allowed/)
     }
-    const missingOperation = workflow(toolEvent('rovai_loom', 'op_missing', { input: {} }), ctx)
+    const missingOperation = workflow(toolEvent('loom_loom', 'op_missing', { input: {} }), ctx)
     assert.equal(missingOperation?.block, true)
     assert.match(String(missingOperation.reason), /loom_operation_not_allowed/)
 
     // `loom.evidence` resolves its path through the same read policy.
     assert.equal(
-      workflow(toolEvent('rovai_loom', 'op_evidence_ok', { operation: 'loom.evidence', input: { relativePath: 'out/report.md' } }), ctx),
+      workflow(toolEvent('loom_loom', 'op_evidence_ok', { operation: 'loom.evidence', input: { relativePath: 'out/report.md' } }), ctx),
       undefined,
       'an in-workspace regular file is valid evidence'
     )
@@ -381,12 +381,12 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
       ['missing.md', /path_missing_for_tool/],
       ['', /path_missing/],
     ]) {
-      const outcome = workflow(toolEvent('rovai_loom', `op_evidence_${relativePath}`, { operation: 'loom.evidence', input: { relativePath } }), ctx)
+      const outcome = workflow(toolEvent('loom_loom', `op_evidence_${relativePath}`, { operation: 'loom.evidence', input: { relativePath } }), ctx)
       assert.equal(outcome?.block, true, `evidence ${relativePath || '<empty>'} must be refused`)
       assert.match(String(outcome.reason), pattern)
     }
     if (symlinkCreated) {
-      const outcome = workflow(toolEvent('rovai_loom', 'op_evidence_link', { operation: 'loom.evidence', input: { relativePath: 'link.md' } }), ctx)
+      const outcome = workflow(toolEvent('loom_loom', 'op_evidence_link', { operation: 'loom.evidence', input: { relativePath: 'link.md' } }), ctx)
       assert.equal(outcome?.block, true, 'a symlinked evidence path must be refused')
       assert.match(String(outcome.reason), /path_symlink_escape/)
     }
@@ -396,18 +396,18 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
       const legacyFile = join(root, `legacy-${tools.length}.json`)
       writeFileSync(legacyFile, JSON.stringify(grantDocument({ workspaceReal, logPath, tools })), 'utf8')
       const legacy = await loadGuard({ grantFile: legacyFile })
-      const outcome = legacy(toolEvent('rovai_loom', `op_legacy_${tools.length}`, { operation: 'loom.status', input: {} }), ctx)
+      const outcome = legacy(toolEvent('loom_loom', `op_legacy_${tools.length}`, { operation: 'loom.status', input: {} }), ctx)
       assert.equal(outcome?.block, true, `${tools.join(',')} must not grant the business tool`)
       assert.match(String(outcome.reason), /tool_not_granted/)
     }
 
     // A grant that mixes the business tool with anything else fails the load outright.
     for (const tools of [
-      ['rovai_loom'],
-      ['read', 'rovai_loom'],
-      ['read', 'write', 'edit', 'bash', 'rovai_loom'],
-      ['read', 'write', 'edit', 'rovai_loom', 'rovai_loom'],
-      ['write', 'edit', 'rovai_loom'],
+      ['loom_loom'],
+      ['read', 'loom_loom'],
+      ['read', 'write', 'edit', 'bash', 'loom_loom'],
+      ['read', 'write', 'edit', 'loom_loom', 'loom_loom'],
+      ['write', 'edit', 'loom_loom'],
       ['read', 'write', 'edit', 'mcp__server__tool'],
     ]) {
       const badFile = join(root, `bad-${tools.join('_')}.json`)
@@ -506,7 +506,7 @@ test('env source: every non-empty duplicate-free read/write/edit subset loads wi
         assert.match(String(outcome.reason), /tool_not_(granted|allowed)/, `${requested.join(',')}: ${outcome?.reason}`)
       }
       // A smaller native subset never admits the business tool, a shell or an MCP tool.
-      for (const toolName of ['rovai_loom', 'bash', 'mcp__server__tool']) {
+      for (const toolName of ['loom_loom', 'bash', 'mcp__server__tool']) {
         const outcome = handler(toolEvent(toolName, `foreign_${toolName}_${seq}`, { path: 'notes.md' }), ctx)
         assert.equal(outcome?.block, true, `${requested.join(',')}: ${toolName} must be refused`)
         assert.match(String(outcome.reason), /tool_not_(granted|allowed)/, `${requested.join(',')}: ${outcome?.reason}`)
@@ -535,8 +535,8 @@ test('env source: every non-empty duplicate-free read/write/edit subset loads wi
       ['duplicate write', ['write', 'write'], /guard_tools_not_permitted/],
       ['unknown', ['bash'], /guard_tools_not_permitted/],
       ['unknown mixed', ['read', 'bash'], /guard_tools_not_permitted/],
-      ['business only', ['rovai_loom'], /guard_tools_not_permitted/],
-      ['business plus every native tool', ['read', 'write', 'edit', 'rovai_loom'], /guard_tools_not_permitted/],
+      ['business only', ['loom_loom'], /guard_tools_not_permitted/],
+      ['business plus every native tool', ['read', 'write', 'edit', 'loom_loom'], /guard_tools_not_permitted/],
       ['mcp only', ['mcp__server__tool'], /guard_tools_not_permitted/],
       ['mcp mixed', ['write', 'mcp__server__tool'], /guard_tools_not_permitted/],
     ]) {
@@ -630,7 +630,7 @@ test('claim gate: a LOOM-bound Run writes only under a complete, live claim', { 
   const workspaceReal = realpathSync(workspace)
   const ctx = { cwd: workspaceReal }
   const logPath = join(root, 'guard.jsonl')
-  const WORKFLOW = ['read', 'write', 'edit', 'rovai_loom']
+  const WORKFLOW = ['read', 'write', 'edit', 'loom_loom']
   const readLogLines = () => readLog(logPath).split('\n')
     .filter((line) => line.trim().length > 0)
     .map((line) => JSON.parse(line))
@@ -673,7 +673,7 @@ test('claim gate: a LOOM-bound Run writes only under a complete, live claim', { 
     assert.equal(pending(toolEvent('edit', 'claimed_edit', { path: 'notes.md' }), ctx), undefined,
       'an edit under the live claim is allowed')
     // The business tool never needs a claim of its own: `loom.claim` is how the claim is earned.
-    assert.equal(pending(toolEvent('rovai_loom', 'claimed_loom', { operation: 'loom.claim', input: {} }), ctx), undefined,
+    assert.equal(pending(toolEvent('loom_loom', 'claimed_loom', { operation: 'loom.claim', input: {} }), ctx), undefined,
       'loom.claim must never be gated on a claim it is about to create')
 
     // 3 · a lease that lapsed is `claim_expired`, for writes and edits alike.

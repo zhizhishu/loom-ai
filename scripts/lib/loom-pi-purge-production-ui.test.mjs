@@ -294,7 +294,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     assert.equal(captured.verified, true, 'screenshot not verified')
   }
   function query(sql, ...args) {
-    const db = new DatabaseSync(join(prepared.evidence.dataDir, 'rovai.sqlite'), { readOnly: true })
+    const db = new DatabaseSync(join(prepared.evidence.dataDir, 'loom.sqlite'), { readOnly: true })
     try { return db.prepare(sql).all(...args) } finally { db.close() }
   }
   // The only acceptable baseline: the exact target path is absent (ENOENT) before the UI
@@ -460,7 +460,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     const goal = [
       '隔离验收：只做一件事，把最后几行原样写进 ' + FILE + ' 并登记提交。',
       '你是主助手也是唯一执行者，成员ID是 ' + agentId + '。',
-      '1) rovai_loom：loom.status → loom.plan（恰好 1 个任务，assigneeAgentId 填 ' + agentId + '）→ loom.release → loom.claim 认领它。',
+      '1) loom_loom：loom.status → loom.plan（恰好 1 个任务，assigneeAgentId 填 ' + agentId + '）→ loom.release → loom.claim 认领它。',
       '2) 原生 write 写 ' + FILE + '。',
       '3) 原生 read 自查：文件必须含下面列出的每一整行；缺任何一行就整份重写。',
       '4) loom.evidence 以相对路径 ' + FILE + ' 登记并绑定该任务；loom.submit 提交该 artifactId。',
@@ -562,7 +562,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     assert.ok([...bindings.values()].some(row=>row.personaBytesMatchSavedUi))
     const guardReady = [...guardReceipts.values()].find(row => row.t === 'guard_ready')
     assert.ok(guardReady)
-    assert.deepEqual([...guardReady.allowedTools].sort(), ['read','write','edit','rovai_loom'].sort())
+    assert.deepEqual([...guardReady.allowedTools].sort(), ['read','write','edit','loom_loom'].sort())
     const writeDecisions = [...guardReceipts.values()].filter(row => row.t === 'decision' && ['write','edit'].includes(row.toolName))
     assert.ok(writeDecisions.some(row => row.toolName === 'write' && row.relPath === FILE), 'the native guard must observe the actual file write')
     assert.ok(writeDecisions.every(row => row.relPath === FILE), 'only the requested work file may be changed')

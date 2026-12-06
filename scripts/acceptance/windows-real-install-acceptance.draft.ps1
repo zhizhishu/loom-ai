@@ -19,7 +19,7 @@
         :458       start through Start-Loom.cmd (cmd.exe /d /c)
         :475-484   readiness = GET / returns 200 <html and the listener is the installed build
         :486-499   administrator token file <data>\server-token, POST /api/v1/login
-                   {protocolVersion: 5, administratorToken}, POST /api/v1/request
+                   {protocolVersion: 6, administratorToken}, POST /api/v1/request
                    {operation, params} with Bearer session token
         :299,350   stop the exact test-owned tree with taskkill.exe /T /F
       scripts/lib/create-configured-camp.mjs
@@ -43,30 +43,30 @@
       scripts/lib/loom-v2-official-host-electron-review.test.mjs:286,439-440,468
                    loom.artifact.preview {missionId,artifactId} reads archived bytes;
                    host.web.stop / core.shutdown are the planned-stop evidence
-      crates/rovai-core/src/read_model.rs:375-423
+      crates/loom-core/src/read_model.rs:375-423
                    AgentRunView: id,status,version,inputMessageIds,runtimeModel
-      crates/rovai-core/src/read_model.rs:305-318 + read_model/message_model.rs:11-15
+      crates/loom-core/src/read_model.rs:305-318 + read_model/message_model.rs:11-15
                    ThreadMessageView.authorType/body/runtimeModel.modelId
-      crates/rovai-core/src/local_attachment_source.rs:34-47
+      crates/loom-core/src/local_attachment_source.rs:34-47
                    LocalAttachmentSourceRef (deny_unknown_fields); extractedText is the
                    admitted "browser-extracted Office document text" input channel
-      crates/rovai-core/src/loom/pptx_preview.rs:44-61
+      crates/loom-core/src/loom/pptx_preview.rs:44-61
                    office_command() asks bundled_office_command() FIRST and PATH second. The
                    Windows package ships runtime/office (LibreOffice + poppler), so the
                    preview never depends on a system soffice/pdftoppm install
-      crates/rovai-core/src/loom/pptx_preview.rs:21-25,286-287
+      crates/loom-core/src/loom/pptx_preview.rs:21-25,286-287
                    LoomArtifactPptxPreview {status, missingDependency, error, slides}; status
                    is "ready" only with one slide entry per presentation slide
-      crates/rovai-core/src/loom.rs:1216-1219
+      crates/loom-core/src/loom.rs:1216-1219
                    LoomArtifactPreviewInput {missionId, artifactId}
-      crates/rovai-core/src/loom.rs:1236-1245,3689-3696
+      crates/loom-core/src/loom.rs:1236-1245,3689-3696
                    LoomArtifactPreviewResult.pptxPreview; a .pptx preview reads the archived
                    bytes of a REGISTERED artifact and renders them on demand
-      crates/rovai-web/src/operations.rs:39-43
+      crates/loom-web/src/operations.rs:39-43
                    registration, claims, task release and stage review stay OFF the network
                    capability: they belong to the agent side that owns the workspace
-      crates/rovai-core/src/pi/managed-workflow-tool.ts:33-54
-                   the agent side is rovai_loom -> the rovai CLI: loom.status, loom.plan,
+      crates/loom-core/src/pi/managed-workflow-tool.ts:33-54
+                   the agent side is loom_loom -> the loom CLI: loom.status, loom.plan,
                    loom.release, loom.claim, loom.evidence, loom.submit
       scripts/accept-loom-live-lead.mjs:1037-1052
                    missions.create {title,description,projectPath:'',
@@ -77,29 +77,29 @@
       scripts/accept-live-device-workspace.mjs:152
                    the quick_chat local workspace is <data>\quick-chat
       scripts/lib/loom-pi-purge-production-ui.test.mjs:460-467
-                   the goal template a real Pi run receives: rovai_loom status -> plan
+                   the goal template a real Pi run receives: loom_loom status -> plan
                    (exactly one task) -> release -> claim -> evidence -> submit, then stop
-      crates/rovai-web/src/operations.rs:58,270,342,376,386,392,419,615
+      crates/loom-web/src/operations.rs:58,270,342,376,386,392,419,615
                    Web boundary admits camps.open, runtime.installations.list,
                    thread.messages.send, agentRuns.cancel, threads.create,
                    members.runtime.set, loom.artifacts.list, loom.artifact.preview.
                    `runtime.status.get` (:291-292,:792) and `runtime.product.check`
                    (:450-451,:755) are the two read-backs group 3 judges the Claude
                    admission with; both are ordinary admitted Operations.
-      crates/rovai-core/src/application.rs:4969-5035
+      crates/loom-core/src/application.rs:4969-5035
                    runtime.status.get payload: hostPlatform, runtimePlatformAdmission[],
                    runtimeAvailability[], runtimeCatalog, searchEnvironment. The admission
                    row for a Runtime is keyed by (runtimeKind, platform).
-      crates/rovai-core/src/application.rs:13460-13479
+      crates/loom-core/src/application.rs:13460-13479
                    runtime.product.check {runtimeKind} answers
                    {scheduled, completed, ready, outcome, status, runtimeKind} and never
                    schedules anything the caller has to clean up.
-      crates/rovai-core/src/runtime_platform_admission.rs:62-77,218-231
+      crates/loom-core/src/runtime_platform_admission.rs:62-77,218-231
                    LOOM_CLAUDE_RUNTIME_ENABLED is the ONLY Claude opt-in and only the
                    literal '1' counts; without it the admission status is `disabled` with
                    blocker code `runtime_disabled_by_policy`. qualified|preview are the
                    only statuses that allow Runtime use.
-      crates/rovai-core/src/agent_runtime_adapter.rs:745-800
+      crates/loom-core/src/agent_runtime_adapter.rs:745-800
                    platform_admission() answers `disabled` for claude-code-cli BEFORE any
                    platform evidence or debug-Windows qualification override can admit it,
                    so a Claude-only install that lists the Runtime but denies it here is a
@@ -201,7 +201,7 @@
         and the Claude-only instance); the previous PATH is restored in a finally block, so
         the pi,dsh group, the missing-Claude group and every later acceptance step run with
         the untouched PATH.
-      * ROVAI_CODEX_BIN / ROVAI_CLAUDE_CODE_BIN (the product's per-Runtime executable
+      * LOOM_CODEX_BIN / LOOM_CLAUDE_CODE_BIN (the product's per-Runtime executable
         overrides, honoured ahead of PATH) are stripped from the process environment for the
         same reason LOOM_CLAUDE_RUNTIME_ENABLED is: only what the harness decides may decide
         which executable a group sees.
@@ -227,7 +227,7 @@
       * every path stays under a short work root (default C:\loomacc);
       * default port 18990, never 64851/64852;
       * the pptx preview is the REAL artifact preview: the agent registers the uploaded
-        acceptance.pptx through rovai_loom, loom.artifact.preview must answer status
+        acceptance.pptx through loom_loom, loom.artifact.preview must answer status
         "ready", and a preview that is not ready is a FAIL, never a SKIP;
       * -InstallOnly never claims a model result: the model lane belongs to the cloud VM
         real deepseek acceptance, so REAL_MODEL_IDENTITY, REAL_MODEL, DOCX_MARKER and
@@ -236,7 +236,7 @@
         be accepted and still has to create an AgentRun; but this run configures no model,
         so Core's own admission answers block Run start explicitly with a
         runtime/model/adapter/credential/provider configuration code
-        (crates/rovai-core/src/read_model.rs:3208-3231, agent_profile.rs:4874-4933) and
+        (crates/loom-core/src/read_model.rs:3208-3231, agent_profile.rs:4874-4933) and
         the Run may already be `failed` before the harness ever observes it. In that one
         case, and only when the failure reason is read from the Run itself, STOP is N/A:
         the cancel control path belongs to the model lane this mode does not exercise. An
@@ -286,15 +286,15 @@ if ($ClaudeMissingPort -in @($Port, $RuntimeSelectionPort, $ClaudeRuntimePort)) 
 
 $script:Origin = "http://127.0.0.1:$Port"
 # The product policy switch for Claude Code admission
-# (crates/rovai-core/src/runtime_platform_admission.rs:62). It is the INSTALLER's
+# (crates/loom-core/src/runtime_platform_admission.rs:62). It is the INSTALLER's
 # decision (scripts/manage-loom-personal.ps1 Set-ClaudeRuntimeEnvironment); the harness
 # only strips inherited copies so no child inherits a parent-shell value.
 $script:ClaudeRuntimeEnvName = 'LOOM_CLAUDE_RUNTIME_ENABLED'
 # The two per-Runtime executable overrides the product honours ahead of PATH
-# (crates/rovai-core/src/agent_profile.rs:255-275). A group must be decided by the PATH
+# (crates/loom-core/src/agent_profile.rs:255-275). A group must be decided by the PATH
 # this harness controls, so inherited copies are stripped from every child exactly like
 # the Claude policy switch above.
-$script:RuntimeBinOverrideNames = @('ROVAI_CODEX_BIN', 'ROVAI_CLAUDE_CODE_BIN')
+$script:RuntimeBinOverrideNames = @('LOOM_CODEX_BIN', 'LOOM_CLAUDE_CODE_BIN')
 # Fake CLI stubs (<workRoot>\fakecli\codex.cmd and ...\claude.cmd). $script:FakeCliPath is the
 # directory that is prepended to PATH only while an instance that needs the stubs is
 # installed/started/measured; $script:FakeCliStubs records the created files so the finally
@@ -404,7 +404,7 @@ function Get-FileSha256([string]$Path) {
 #
 #   * The stubs are batch files because the product's discovery treats a plain
 #     `*.cmd` on PATH as a WindowsCommandShim candidate
-#     (crates/rovai-core/src/runtime_discovery.rs:1934-1988) and its version probe runs
+#     (crates/loom-core/src/runtime_discovery.rs:1934-1988) and its version probe runs
 #     exactly one bounded `--version` (runtime_discovery.rs:1481-1486, :1337-1345).
 #   * They print ONE line and exit 0, for `--version`/`-V`/`version` and for anything else
 #     too: they are not a product, never answer a model request and never install anything.
@@ -571,10 +571,10 @@ function New-MissingRuntimeSearchPath {
 }
 
 function Clear-InheritedRuntimeBinOverrides {
-    # Removes ROVAI_CODEX_BIN / ROVAI_CLAUDE_CODE_BIN from the process environment. Those
+    # Removes LOOM_CODEX_BIN / LOOM_CLAUDE_CODE_BIN from the process environment. Those
     # overrides are honoured ahead of PATH by the product
-    # (crates/rovai-core/src/agent_profile.rs:255-275,
-    # crates/rovai-core/src/runtime_discovery.rs:596-620), so a value leaked in from the
+    # (crates/loom-core/src/agent_profile.rs:255-275,
+    # crates/loom-core/src/runtime_discovery.rs:596-620), so a value leaked in from the
     # calling shell could point a group at a real CLI (missing-Claude group) or away from the
     # harness stub (default and Claude-only groups). Returns the names that were removed.
     $removed = New-Object 'Collections.Generic.List[string]'
@@ -724,7 +724,7 @@ function Invoke-Upload([string]$ThreadId, [string]$FilePath, [string]$DisplayNam
 
 function New-SourceRef($Draft, [string]$ExtractedText) {
     # Only the fields admitted by LocalAttachmentSourceRef are forwarded
-    # (crates/rovai-core/src/local_attachment_source.rs:34-47).
+    # (crates/loom-core/src/local_attachment_source.rs:34-47).
     $reference = [ordered]@{
         id = [string](Get-Value $Draft 'id')
         sourcePath = [string](Get-Value $Draft 'sourcePath')
@@ -949,7 +949,7 @@ function Get-OoxmlText([string]$Path, [string]$EntryName) {
 
 function Get-PptxSlideCount([string]$Path) {
     # The uploaded page count: Core walks one <p:sldId> per slide in presentation order
-    # (crates/rovai-core/src/loom/pptx_preview.rs:229-247), so the same element count in
+    # (crates/loom-core/src/loom/pptx_preview.rs:229-247), so the same element count in
     # ppt/presentation.xml is what pptxPreview.slides must report.
     Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
     $zip = [IO.Compression.ZipFile]::OpenRead($Path)
@@ -1161,7 +1161,7 @@ function Get-AdministratorToken([string]$DataDirectory) {
 
 function Connect-Administrator([string]$Origin, [string]$AdministratorToken) {
     $reply = Invoke-JsonPost -Url ($Origin + '/api/v1/login') -Bearer $null -Body ([ordered]@{
-            protocolVersion = 5
+            protocolVersion = 6
             administratorToken = $AdministratorToken
         })
     $sessionToken = [string](Get-Value $reply 'token')
@@ -1253,7 +1253,7 @@ function Set-PiOctChatGateway {
     # Pi reads its provider catalog from PI_CODING_AGENT_DIR. The personal install exports
     # that directory as <data>\runtime-home\pi before loom-server.exe starts
     # (scripts/manage-loom-personal.ps1:276). Core keeps its own private Pi session root at
-    # <data>\runtime\pi-windows-private-v1 (crates/rovai-core/src/pi/host.rs:3168-3179); that
+    # <data>\runtime\pi-windows-private-v1 (crates/loom-core/src/pi/host.rs:3168-3179); that
     # root is not Pi's config root, so models.json belongs to the agent directory above.
     $key = $env:OCT_API_KEY
     if (-not $key -or $key.Trim().Length -eq 0) {
@@ -1347,7 +1347,7 @@ function Set-PiOctChatGateway {
 
 function Get-PiModelParts([string]$Value) {
     # Pi explicit identity: pi://model?provider=<provider>&id=<id>
-    # (crates/rovai-core/src/pi/host.rs:2198-2205 builds it, :3149-3162 parses it).
+    # (crates/loom-core/src/pi/host.rs:2198-2205 builds it, :3149-3162 parses it).
     if ($Value -match '^pi://model\?(.+)$') {
         $provider = $null
         $identifier = $null
@@ -1391,7 +1391,7 @@ function Resolve-PiModelId($Installation) {
 function Find-PiAssistantId {
     # Startup seeds the Pi 主助手 and binds it to Pi in the background task that runs after
     # runtime discovery, i.e. after the Host already answers requests
-    # (crates/rovai-core/src/application.rs:21905-21913, :3717-3789). members.list only
+    # (crates/loom-core/src/application.rs:21905-21913, :3717-3789). members.list only
     # reports already bound members (:3797-3808), so one read is a race: poll until the
     # binding lands, and only then fall back to creating a member.
     $found = Wait-Until -TimeoutSeconds 90 -IntervalMilliseconds 1500 -Probe {
@@ -1413,7 +1413,7 @@ function New-PiAssistant {
     # plain CreateAgentProfileCommand shape, then configures the runtime separately
     # (apps/desktop/src/renderer/src/loom-native/assistant-service.ts:526-562;
     # apps/desktop/src/renderer/src/onboarding-provisioning.ts:132-142;
-    # crates/rovai-core/src/agent_profile.rs:978-990, :2835-2941).
+    # crates/loom-core/src/agent_profile.rs:978-990, :2835-2941).
     $created = Invoke-CoreRequest 'members.create' ([ordered]@{
             commandId = (New-CommandId)
             command = [ordered]@{
@@ -1449,10 +1449,10 @@ function Find-RuntimeInstallation([string]$AdapterKind, [switch]$ReadyOnly) {
 #  + RUNTIME_SELECTION_CLAUDE_ADMISSION / RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK)
 #
 # `runtime.installations.list` is not an adapter list: it only holds installations the
-# Runtime search environment discovered (crates/rovai-core/src/application.rs:10979-10987),
+# Runtime search environment discovered (crates/loom-core/src/application.rs:10979-10987),
 # and the whole list is filtered by this process's LOOM_ENABLED_RUNTIMES allow list
-# (crates/rovai-core/src/runtime_selection.rs:82-141,
-# crates/rovai-core/src/application.rs:2674-2691). So a selected Runtime that no probe found
+# (crates/loom-core/src/runtime_selection.rs:82-141,
+# crates/loom-core/src/application.rs:2674-2691). So a selected Runtime that no probe found
 # is simply absent, which is exactly what the two rows below assert: the set of adapterKind
 # ids is compared, never the order and never a minimal subset.
 # --------------------------------------------------------------------------------------
@@ -1572,7 +1572,7 @@ function Get-SavedRuntimeSelection([string]$InstallDirectory) {
 # runtime.installations.list discovery settle
 #
 # Core publishes an installation only after an ASYNCHRONOUS discovery round
-# (crates/rovai-core/src/application.rs:3954-4222, started at :22056/:32478 after the
+# (crates/loom-core/src/application.rs:3954-4222, started at :22056/:32478 after the
 # `core_ready` frame): `runtime.installations.list` itself (:10979-10987) only reads what
 # that round has already committed, so right after start it legitimately answers a PREFIX
 # of the selected Runtimes - typically only `pi`, which ships inside the package and whose
@@ -1688,7 +1688,7 @@ function Assert-RuntimeSelectionObserved([string]$ResultId, [int]$ListenPort, [s
 
 function Get-RuntimeAvailabilityRow($StatusPayload, [string]$RuntimeKind) {
     # runtime.status.get also answers runtimeAvailability[], one row per ENABLED Runtime kind
-    # (crates/rovai-core/src/application.rs:4978-5028). That row is where the product states
+    # (crates/loom-core/src/application.rs:4978-5028). That row is where the product states
     # "missing"/"path_missing"/"found_uninspected" for a selected Runtime the search
     # environment did not find, so it is the honest place to look for an "unavailable"
     # expression when runtime.installations.list is empty.
@@ -1737,7 +1737,7 @@ function Assert-RuntimeSelectionUnavailable([string]$ResultId, [int]$ListenPort,
         $availabilityReadFailure = Hide-Secrets $_.Exception.Message
     }
     # Only these runtimeAvailability statuses actually say "this Runtime cannot be reached"
-    # (crates/rovai-core/src/application.rs:21152-21188): `missing`, `path_missing` and the
+    # (crates/loom-core/src/application.rs:21152-21188): `missing`, `path_missing` and the
     # policy `disabled`. `detecting`/`checking` are transient and `found_uninspected` means
     # the executable WAS found, so none of those count as an expression of the gap.
     $availabilityExpressesMissing = $availabilityStatus -and
@@ -2052,7 +2052,7 @@ function Remove-IsolatedRuntimeSelectionDirectories([string]$ResultId, [string]$
 
 function Get-PlatformAdmissionRow($StatusPayload, [string]$RuntimeKind) {
     # runtime.status.get answers {hostPlatform, runtimePlatformAdmission[], ...}
-    # (crates/rovai-core/src/application.rs:4969-5035). The row that counts is the one for
+    # (crates/loom-core/src/application.rs:4969-5035). The row that counts is the one for
     # the reported host platform and the asked RuntimeKind, exactly like the renderer picks
     # it (apps/desktop/src/renderer/src/runtime-status.ts:138-145).
     $hostPlatform = [string](Get-Value $StatusPayload 'hostPlatform')
@@ -2070,7 +2070,7 @@ function Get-PlatformAdmissionRow($StatusPayload, [string]$RuntimeKind) {
 
 function Test-AdmissionAllowsUse($Row) {
     # The product's own predicate: only qualified and preview allow Runtime use
-    # (crates/rovai-core/src/runtime_platform_admission.rs:218-223 and
+    # (crates/loom-core/src/runtime_platform_admission.rs:218-223 and
     # apps/desktop/src/renderer/src/runtime-status.ts:149-153). Anything else — including
     # the `disabled` + runtime_disabled_by_policy answer of the un-opted-in policy — denies.
     $status = [string](Get-Value $Row 'status')
@@ -2233,7 +2233,7 @@ function Select-MemberAndModel {
     # Freeze the member runtime BEFORE waiting for a probe. The startup binding and every
     # members.runtime.set are configuration changes, and a runtime check that finishes
     # afterwards is reported as Superseded: it publishes no ready installation snapshot
-    # (crates/rovai-core/src/application.rs:2324-2342, :28570-28582). A wait that starts
+    # (crates/loom-core/src/application.rs:2324-2342, :28570-28582). A wait that starts
     # before the set therefore never observes ready. The explicit model also replaces the
     # startup binding's runtime_default, so the conversation runs on oct-chat.
     $installation = Find-RuntimeInstallation $adapterKind
@@ -2246,7 +2246,7 @@ function Select-MemberAndModel {
     }
     # Pi reports memberRuntimeDefaults.permissions.values as an empty object, so a verbatim
     # freeze would leave loom_file_access unset, every Run would fall back to Native
-    # execution (rovai_loom is not provided there) and PPTX_PREVIEW could not succeed.
+    # execution (loom_loom is not provided there) and PPTX_PREVIEW could not succeed.
     # Force the workspace_workflow grant on a private copy and keep schemaVersion,
     # adapterKind and every other reported value
     # (scripts/acceptance/cloud-workspace-chain.mjs:162-164). values is read before the
@@ -2292,7 +2292,7 @@ function Select-MemberAndModel {
     }
 
     # runtime.product.check blocks until this round's probe finishes
-    # (crates/rovai-core/src/application.rs:4821-4868), but its reply is not evidence: a
+    # (crates/loom-core/src/application.rs:4821-4868), but its reply is not evidence: a
     # superseded or deferred attempt completes the operation without publishing a ready
     # snapshot, so only runtime.installations.list decides and every round is retried.
     $deadline = (Get-Date).AddSeconds($ReadyTimeoutSeconds)
@@ -2323,9 +2323,9 @@ function Select-MemberAndModel {
     }
     if (-not (Test-PiModelId $resolvedModel)) { throw "the member frozen model is $resolvedModel, not $ModelId." }
     # A configured member profile stops at installed_unverified
-    # (crates/rovai-core/src/agent_profile.rs:5650-5701); ready, light_ready and
+    # (crates/loom-core/src/agent_profile.rs:5650-5701); ready, light_ready and
     # installed_unverified are the launch-eligible states
-    # (crates/rovai-core/src/member_execution_availability.rs:38-46). The ready Pi snapshot
+    # (crates/loom-core/src/member_execution_availability.rs:38-46). The ready Pi snapshot
     # above is the proof that the runtime itself is verified.
     if (@('ready', 'light_ready', 'installed_unverified') -notcontains $readiness) {
         throw "member runtime readiness is $readiness, not launch-eligible."
@@ -2368,7 +2368,7 @@ function Invoke-RealModelTurn([string]$ThreadId, [string]$AgentId) {
     $observedModel = Get-Value $run 'runtimeModel'
     if (-not $observedModel) { $observedModel = Get-Value $reply 'runtimeModel' }
     $observedModelId = [string](Get-Value $observedModel 'modelId')
-    # The Run reports the explicit pi:// identity (crates/rovai-core/src/pi/host.rs:2198-2205),
+    # The Run reports the explicit pi:// identity (crates/loom-core/src/pi/host.rs:2198-2205),
     # so compare through Test-PiModelId instead of the bare id.
     if ($observedModelId -and -not (Test-PiModelId $observedModelId)) {
         throw "the run reported model $observedModelId, not $ModelId."
@@ -2444,15 +2444,15 @@ function Test-PptxPreviewInterface([string]$ThreadId, [string]$AgentId) {
     if (-not [IO.File]::Exists($workspacePptx)) { throw 'acceptance.pptx was not copied into the Mission workspace.' }
 
     # Registration, claims and task release are not Web capabilities
-    # (crates/rovai-web/src/operations.rs:39-43): the bundled agent reaches them through
-    # rovai_loom -> the rovai CLI (crates/rovai-core/src/pi/managed-workflow-tool.ts:33-54),
+    # (crates/loom-web/src/operations.rs:39-43): the bundled agent reaches them through
+    # loom_loom -> the loom CLI (crates/loom-core/src/pi/managed-workflow-tool.ts:33-54),
     # so the Mission goal is the chain from scripts/lib/loom-pi-purge-production-ui.test.mjs:460-467
     # with "write the file" replaced by "register the file already in the workspace".
     $goal = @(
         'Windows real-install acceptance: register the pptx already in the workspace and submit the candidate, do not rewrite the file.'
         "You are the Default Lead and the only executor; member ID is $AgentId."
         'acceptance.pptx is already in this Mission workspace; do not rewrite, regenerate or rename it.'
-        "Use rovai_loom in order: loom.status -> loom.plan (exactly 1 task, assigneeAgentId set to $AgentId) -> loom.release -> loom.claim."
+        "Use loom_loom in order: loom.status -> loom.plan (exactly 1 task, assigneeAgentId set to $AgentId) -> loom.release -> loom.claim."
         "Then use loom.evidence with relativePath='acceptance.pptx' to register that file and bind it to that task, and loom.submit to submit the returned artifactId."
         'Then stop: the candidate stays pending; do not review, do not accept, do not use bash/shell/MCP, and write no other files.'
     ) -join "`r`n"
@@ -2520,7 +2520,7 @@ function Test-PptxPreviewInterface([string]$ThreadId, [string]$AgentId) {
     if (-not $artifactId) { throw 'loom.artifacts.list reported acceptance.pptx without an artifactId.' }
 
     # loom.artifact.preview renders the ARCHIVED bytes on demand
-    # (crates/rovai-core/src/loom.rs:1236-1245, 3689-3696).
+    # (crates/loom-core/src/loom.rs:1236-1245, 3689-3696).
     $preview = Invoke-CoreRequest 'loom.artifact.preview' ([ordered]@{ missionId = $missionId; artifactId = $artifactId })
     $pptxPreview = Get-Value $preview 'pptxPreview'
     if (-not $pptxPreview) { throw "loom.artifact.preview returned no pptxPreview for $artifactId." }
@@ -2728,7 +2728,7 @@ $script:InstallOnlyUnavailableReasonCodes = @(
     'runtime_adapter_not_implemented',
     'remote_run_creation_not_connected',
     # Core's public RuntimeFailureView codes for the same admission lane
-    # (crates/rovai-core/src/runtime_failure.rs:23-41, agent_profile.rs:5755-5765).
+    # (crates/loom-core/src/runtime_failure.rs:23-41, agent_profile.rs:5755-5765).
     'runtime_authentication_required',
     'runtime_path_missing',
     'runtime_probe_transient_failure',

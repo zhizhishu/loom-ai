@@ -100,19 +100,15 @@ try {
   )
   $installPrefix = $normalizedInstallDirectory.TrimEnd($trimCharacters) +
     [System.IO.Path]::DirectorySeparatorChar
-  # Both naming generations stay covered: an upgrade launched by the older
-  # Rovai-named build must still see the processes that build started. Identity
-  # is still decided by Test-ManagedProcessIdentity, so the install-path check
-  # below remains the authority and the force-close scope is not widened.
+  # Only this product's own image names are managed. Identity is still decided by
+  # Test-ManagedProcessIdentity, so the install-path check below remains the
+  # authority: a same-named process outside this installation tree is never
+  # touched and the force-close scope is not widened.
   $managedNames = @(
     $ExecutableName,
-    'Rovai-ai.exe',
     'Loom.exe',
-    'rovai-host.exe',
     'loom-host.exe',
-    'rovai-core.exe',
     'loom-core.exe',
-    'rovai.exe',
     'loom.exe'
   ) | Sort-Object -Unique
 

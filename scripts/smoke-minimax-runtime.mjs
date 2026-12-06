@@ -15,7 +15,7 @@ import { debugCorePath } from './lib/core-binary-paths.mjs'
 
 const repo = resolve(import.meta.dirname, '..')
 const coreExecutable = debugCorePath({ repositoryRoot: repo,
-  override: process.env.ROVAI_MINIMAX_CONTROL_CORE_EXECUTABLE ?? process.env.ROVAI_QUALIFICATION_CORE_BIN })
+  override: process.env.LOOM_MINIMAX_CONTROL_CORE_EXECUTABLE ?? process.env.LOOM_QUALIFICATION_CORE_BIN })
 const native = process.argv[2]
 const filesOnly = process.argv.includes('--files-only')
 const completionOnly = process.argv.includes('--completion-only')
@@ -25,12 +25,12 @@ const planOnly = process.argv.includes('--plan-only')
 const mcpOnly = process.argv.includes('--mcp-only')
 assert.ok([filesOnly, completionOnly, questionnairesOnly, fleetOnly, planOnly, mcpOnly].filter(Boolean).length <= 1, 'Choose one focused matrix')
 assert.ok(native && isAbsolute(native), 'Pass the absolute installed mcode path')
-const nativeScript = process.env.ROVAI_MINIMAX_NATIVE_SCRIPT
+const nativeScript = process.env.LOOM_MINIMAX_NATIVE_SCRIPT
 if (nativeScript) assert.ok(isAbsolute(nativeScript), 'Native npm script must be absolute')
 const fixtureArg = process.argv.indexOf('--fixture-root')
 const suppliedRoot = fixtureArg < 0 ? null : process.argv[fixtureArg + 1]
 if (fixtureArg >= 0) assert.ok(suppliedRoot && isAbsolute(suppliedRoot), 'Pass an empty absolute fixture root')
-const root = await realpath(suppliedRoot ?? await mkdtemp(join(tmpdir(), 'rovai-minimax-control-')))
+const root = await realpath(suppliedRoot ?? await mkdtemp(join(tmpdir(), 'loom-minimax-control-')))
 assert.deepEqual(await readdir(root), [], 'fixture root must be empty')
 const data = process.platform === 'win32'
   ? JSON.parse(execFileSync(coreExecutable, ['--prepare-windows-data-root', join(root, 'formal')], { encoding: 'utf8' })).core
@@ -47,7 +47,7 @@ const filePlans = new Map()
 const quote = value => `'${(process.platform === 'win32' && isAbsolute(value) ? value.replaceAll('\\', '/') : value).replaceAll("'", "'\\''")}'`
 const server = createServer(async (req, res) => {
   try {
-    if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ object: 'list', data: [{ id: 'rovai-control', object: 'model' }] })); return }
+    if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ object: 'list', data: [{ id: 'loom-control', object: 'model' }] })); return }
     let raw = ''; for await (const part of req) raw += part
     const body = JSON.parse(raw)
     if (!Array.isArray(body.messages)) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'The fixture implements Chat Completions only' } })); return }
@@ -103,7 +103,7 @@ const server = createServer(async (req, res) => {
     }
     const content = call ? null : ['SEND_EMPTY', 'EMPTY_NO_SEND'].includes(stage) ? '' : 'CONTROL_DONE'
     const usage = { prompt_tokens: 120, completion_tokens: 5, total_tokens: 125, prompt_tokens_details: { cached_tokens: 20 } }
-    const response = { id: `control-${randomUUID()}`, object: 'chat.completion', created: Math.floor(Date.now()/1000), model: 'rovai-control' }
+    const response = { id: `control-${randomUUID()}`, object: 'chat.completion', created: Math.floor(Date.now()/1000), model: 'loom-control' }
     if (body.stream) {
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const chunk = (delta, finish = null, extra = {}) => res.write(`data: ${JSON.stringify({ ...response, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }], ...extra })}\n\n`)
@@ -116,7 +116,7 @@ const server = createServer(async (req, res) => {
   } catch (error) { report.providerError = error.message; res.writeHead(500); res.end(JSON.stringify({ error: { message: error.message } })) }
 })
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-const env = { ...process.env, MINIMAX_DATA_DIR: nativeData, MAVIS_DATA_DIR: nativeData, ROVAI_MINIMAX_CONTROL_KEY: 'synthetic-local-fixture-key' }
+const env = { ...process.env, MINIMAX_DATA_DIR: nativeData, MAVIS_DATA_DIR: nativeData, LOOM_MINIMAX_CONTROL_KEY: 'synthetic-local-fixture-key' }
 Object.assign(process.env, env)
 async function command(file, args) {
   const child = spawn(nativeScript && file === native ? process.execPath : file,
@@ -155,13 +155,13 @@ async function turn(name) {
   await until(() => runs().length > before && runs().at(-1).status === 'succeeded', name)
   assert.equal((await readFile(join(project, `result-${name}.txt`), 'utf8')).trim(), `MINIMAX_CONTROL_${name}`)
   const messages = db.prepare("SELECT COUNT(*) AS n FROM camp_message WHERE camp_id=? AND author_type='agent'").get(threadId)
-  assert.equal(messages.n - publishedBefore, 1, 'bundled rovai send must publish exactly once')
+  assert.equal(messages.n - publishedBefore, 1, 'bundled loom send must publish exactly once')
   report.cases.push({ name, status: 'passed', run: runs().at(-1).id })
 }
 async function hostPids() { return (await processTable()).filter(p => p.ppid === core.pid).map(p => p.pid) }
 try {
   report.version = (await command(native, ['--version'])).trim()
-  await command(native, ['provider', 'add', '--name', 'rovai-control', '--base-url', `http://127.0.0.1:${server.address().port}/v1`, '--api-format', 'openai-completions', '--model', 'rovai-control', '--api-key-env', 'ROVAI_MINIMAX_CONTROL_KEY', '--context-limit', '65536', '--output-limit', '4096', '--support-image', '--use'])
+  await command(native, ['provider', 'add', '--name', 'loom-control', '--base-url', `http://127.0.0.1:${server.address().port}/v1`, '--api-format', 'openai-completions', '--model', 'loom-control', '--api-key-env', 'LOOM_MINIMAX_CONTROL_KEY', '--context-limit', '65536', '--output-limit', '4096', '--support-image', '--use'])
   await writeFile(join(project, 'hold.mjs'), "import {access,writeFile} from 'node:fs/promises';await writeFile('hold.ready',String(process.pid));while(true){try{await access('hold.release');break}catch{await new Promise(r=>setTimeout(r,100))}}console.log('HOLD_DONE');\n")
   // mcode's bash tool uses PowerShell on Windows. Keep the actual output and
   // publication fixture portable instead of accidentally testing POSIX syntax.
@@ -171,10 +171,10 @@ if(stage==='STDOUT')console.log('ONLY_STDOUT');
 else if(stage==='STDERR')console.error('ONLY_STDERR');
 else if(stage==='NONZERO'){console.log('NONZERO_STDOUT');process.exitCode=7}
 else if(stage==='LARGE')process.stdout.write('CONTROL_LARGE_'+'x'.repeat(100000));
-else if(stage!=='EMPTY'){writeFileSync(output,token+'\\n');console.log('CONTROL_STDOUT');console.error('CONTROL_STDERR');const result=spawnSync(process.platform==='win32'?'rovai.exe':'rovai',['send','--public-only','--input-file',output],{stdio:'inherit',windowsHide:true});if(result.error)throw result.error;process.exitCode=result.status??1}
+else if(stage!=='EMPTY'){writeFileSync(output,token+'\\n');console.log('CONTROL_STDOUT');console.error('CONTROL_STDERR');const result=spawnSync(process.platform==='win32'?'loom.exe':'loom',['send','--public-only','--input-file',output],{stdio:'inherit',windowsHide:true});if(result.error)throw result.error;process.exitCode=result.status??1}
 `)
-  await writeFile(join(data, 'mcp.json'), JSON.stringify({ mcpServers: { minimax_fixture: { command: process.execPath, args: [join(repo, 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: { ROVAI_MCP_SMOKE_SOURCE: 'MINIMAX_MCP', ROVAI_MCP_SMOKE_CALL_MARKER: mcpMarker,
-    ...(mcpOnly ? { ROVAI_MCP_SMOKE_HOLD_READY: join(project, 'mcp-hold.ready'), ROVAI_MCP_SMOKE_HOLD_EFFECT: join(project, 'mcp-late-effect.txt') } : {}) } } }, _rovai: { schemaVersion: 2, servers: { minimax_fixture: { serverId: mcpId, enabled: true, source: 'user', riskLevel: 'standard' } }, assignments: [{ serverId: mcpId, agentId: 'agent_2' }] } }), { mode: 0o600 })
+  await writeFile(join(data, 'mcp.json'), JSON.stringify({ mcpServers: { minimax_fixture: { command: process.execPath, args: [join(repo, 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: { LOOM_MCP_SMOKE_SOURCE: 'MINIMAX_MCP', LOOM_MCP_SMOKE_CALL_MARKER: mcpMarker,
+    ...(mcpOnly ? { LOOM_MCP_SMOKE_HOLD_READY: join(project, 'mcp-hold.ready'), LOOM_MCP_SMOKE_HOLD_EFFECT: join(project, 'mcp-late-effect.txt') } : {}) } } }, _loom: { schemaVersion: 2, servers: { minimax_fixture: { serverId: mcpId, enabled: true, source: 'user', riskLevel: 'standard' } }, assignments: [{ serverId: mcpId, agentId: 'agent_2' }] } }), { mode: 0o600 })
   await start()
   const config = await core.request('runtime.startup.get', { runtimeKind: 'minimax-code-cli' })
   await core.request('runtime.startup.save', { runtimeKind: 'minimax-code-cli', expectedRevision: config.revision, configuration: { programPath: native, environment: [] } })
@@ -192,7 +192,7 @@ else if(stage!=='EMPTY'){writeFileSync(output,token+'\\n');console.log('CONTROL_
   assert.equal(member.runtimeReadiness.blockers.length, 0)
   const created = await core.request('threads.create', { commandId: randomUUID(), name: 'MiniMax controlled integration', workspace: { projectPath: project }, memberAgentIds: ['agent_2'], defaultLeadAgentId: 'agent_2', collaborationMode: 'peer' })
   assert.equal(created.status, 'applied'); threadId = created.payload.threadId
-  db = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
+  db = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
   if (fleetOnly) {
     const threads = [threadId], bindings = new Map(), firstPids = []
     for (let index = 0; index < 21; index++) {

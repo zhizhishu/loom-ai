@@ -9,18 +9,18 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 
 test('phone Memory uses production Web navigation and real Host writes', { timeout: 90_000 }, async () => {
   const repository = resolve(import.meta.dirname, '../..')
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-memory-web-')))
-  const dataDir = join(fixture, 'core'), output = process.env.ROVAI_MEMORY_WEB_OUTPUT ?? join(fixture, 'evidence')
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-memory-web-')))
+  const dataDir = join(fixture, 'core'), output = process.env.LOOM_MEMORY_WEB_OUTPUT ?? join(fixture, 'evidence')
   await mkdir(output, { recursive: true })
   console.log(JSON.stringify({ dataDir, skillLibraryRoot: join(dataDir,'skills'), mcpConfigPath: join(dataDir,'mcp.json'), runtime: false }))
-  const host = launchHost(process.env.ROVAI_HOST_BIN ?? join(repository,'target/debug',process.platform==='win32'?'loom-host.exe':'loom-host'), [...coreDataDirectoryArguments(dataDir),'--skill-library-root',join(dataDir,'skills'),'--mcp-config-path',join(dataDir,'mcp.json')], { cwd: repository })
+  const host = launchHost(process.env.LOOM_HOST_BIN ?? join(repository,'target/debug',process.platform==='win32'?'loom-host.exe':'loom-host'), [...coreDataDirectoryArguments(dataDir),'--skill-library-root',join(dataDir,'skills'),'--mcp-config-path',join(dataDir,'mcp.json')], { cwd: repository })
   let b
   try {
     await within(host.ready)
     const uiDirectory = join(fixture,'web')
-    await cp(process.env.ROVAI_WEB_UI ?? join(repository,'out/web'),uiDirectory,{recursive:true})
+    await cp(process.env.LOOM_WEB_UI ?? join(repository,'out/web'),uiDirectory,{recursive:true})
     const service = await host.request('host.web.start',{listen:'127.0.0.1:0',uiDirectory})
-    b = await launchAcceptanceBrowser({ executable: process.env.ROVAI_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args:['--headless=new',`--user-data-dir=${join(fixture,'chrome')}`,'--no-first-run','--disable-background-networking','--remote-debugging-port=0',...(process.platform==='linux'?['--no-sandbox']:[]),'about:blank'] })
+    b = await launchAcceptanceBrowser({ executable: process.env.LOOM_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args:['--headless=new',`--user-data-dir=${join(fixture,'chrome')}`,'--no-first-run','--disable-background-networking','--remote-debugging-port=0',...(process.platform==='linux'?['--no-sandbox']:[]),'about:blank'] })
     await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
     await b.send('Emulation.setTouchEmulationEnabled',{enabled:true})
     const click = selector => b.click(`document.querySelector(${JSON.stringify(selector)})`)

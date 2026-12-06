@@ -100,7 +100,7 @@ export const OPT_IN_ENV = 'LOOM_ACCEPT_DSH_CAPABILITIES'
 export const PROVIDER_KEY_ENVS = Object.freeze(['LOOM_E4_PROVIDER_KEY', 'OCT_API_KEY'])
 export const ADAPTER_KIND = 'deepseek-harness'
 /** The embedded runtime root Core resolves its pinned Hook executor from. */
-export const EMBEDDED_PI_ROOT_ENV = 'ROVAI_EMBEDDED_PI_ROOT'
+export const EMBEDDED_PI_ROOT_ENV = 'LOOM_EMBEDDED_PI_ROOT'
 export const CELLS = Object.freeze(['skill', 'rule', 'mcp', 'hook'])
 /** dsh_permission_options(): the DSH sandbox values. danger-full-access is never offered. */
 export const DSH_PERMISSION_MODES = Object.freeze(['read-only', 'workspace-write'])
@@ -234,7 +234,7 @@ export function capabilityAcceptancePrompt({ skillTransport = 'native-registry',
   return [
     'This is an isolated LOOM acceptance. Use the provided capabilities exactly as instructed.',
     reading
-      ? '1. Read exactly the SKILL.md of the isolated acceptance skill listed under this Run\'s [ROVAI_ADDITIONAL_SKILLS] root using the native read tool. Return its skill marker. This checks the published frozen-resource path, not the native skill registry; do not invoke skill(), glob, shell, or read a different resource.'
+      ? '1. Read exactly the SKILL.md of the isolated acceptance skill listed under this Run\'s [LOOM_ADDITIONAL_SKILLS] root using the native read tool. Return its skill marker. This checks the published frozen-resource path, not the native skill registry; do not invoke skill(), glob, shell, or read a different resource.'
       : '1. Load the isolated acceptance skill and return the skill marker it contains.',
     '2. Return the rule marker from your selected rule.',
     `3. Call the parity MCP tool echo exactly once with text ${echoMarker} and return its actual result.`,
@@ -503,7 +503,7 @@ export function compareModelIdentity (declaredModelId, observedModelId) {
  */
 export function resolveDshProgramPath ({ platform, dshBin }) {
   if (typeof dshBin !== 'string' || dshBin.trim().length === 0) {
-    return { ok: false, code: 'dsh_binary_missing', reason: 'pass --dsh-bin or set ROVAI_DEEPSEEK_HARNESS_BIN' }
+    return { ok: false, code: 'dsh_binary_missing', reason: 'pass --dsh-bin or set LOOM_DEEPSEEK_HARNESS_BIN' }
   }
   if (platform === 'win32') {
     const lower = dshBin.toLowerCase()
@@ -939,13 +939,13 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
   if (options.l3Native) return await mainL3({ options, env })
   const providerKey = selectProviderKey(env)
   const secrets = providerKey === null ? [] : [providerKey.value]
-  const dshBin = options.dshBin ?? env.ROVAI_DEEPSEEK_HARNESS_BIN ?? ''
+  const dshBin = options.dshBin ?? env.LOOM_DEEPSEEK_HARNESS_BIN ?? ''
   const program = resolveDshProgramPath({ platform: process.platform, dshBin })
   const coreBinary = debugCorePath({ repositoryRoot: repoRoot(), override: options.coreBinary })
 
   if (options.prepareOnly) {
     // No network, no Core, no key material: only the isolated layout this run would own.
-    const root = await realpath(await mkdtemp(join(options.fixtureRoot ?? tmpdir(), 'rovai-accept-dsh-')))
+    const root = await realpath(await mkdtemp(join(options.fixtureRoot ?? tmpdir(), 'loom-accept-dsh-')))
     const paths = fixturePaths(root)
     const isolated = buildIsolatedEnvironment({ paths, providerKeyName: providerKey?.name ?? '', env })
     for (const directory of ordinarySubroots(paths)) await mkdir(directory, { recursive: true })
@@ -1003,7 +1003,7 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
   const declared = readPublicConfig(await readFile(options.publicConfig, 'utf8'))
   const nativeSettings = buildDshNativeSettings({ publicConfig: declared, apiKeyEnv: providerKey.name })
 
-  const root = await realpath(await mkdtemp(join(options.fixtureRoot ?? tmpdir(), 'rovai-accept-dsh-')))
+  const root = await realpath(await mkdtemp(join(options.fixtureRoot ?? tmpdir(), 'loom-accept-dsh-')))
   const paths = fixturePaths(root)
   const evidencePath = resolve(options.evidence ?? join(root, 'evidence.json'))
   const skillName = `dsh-accept-${randomBytes(4).toString('hex')}`
@@ -1089,7 +1089,7 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
     await writeFile(acpPatchPath, `${JSON.stringify(acpPatch)}\n`, { mode: 0o600 })
     await writeFile(join(paths.project, 'README.md'), '# Isolated DSH capability acceptance\n')
     execFileSync('git', ['init', '-b', 'main'], { cwd: paths.project, stdio: 'ignore' })
-    execFileSync('git', ['-c', 'user.name=Runtime acceptance', '-c', 'user.email=runtime@rovai.local', 'commit', '--allow-empty', '-m', 'fixture'], { cwd: paths.project, stdio: 'ignore' })
+    execFileSync('git', ['-c', 'user.name=Runtime acceptance', '-c', 'user.email=runtime@loom.local', 'commit', '--allow-empty', '-m', 'fixture'], { cwd: paths.project, stdio: 'ignore' })
     // The Skill marker lives only here; the user prompt never contains it.
     const skillSource = skillSourceLayout({ skillSourceRoot: paths.skillSource, skillName, marker: skillMarker })
     await mkdir(skillSource.directory, { recursive: true })
@@ -1105,7 +1105,7 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
       environmentOverrides: {
         ...isolated.overrides,
         DSH_TELEMETRY_DISABLED: '1',
-        ROVAI_DEEPSEEK_HARNESS_BIN: program.programPath,
+        LOOM_DEEPSEEK_HARNESS_BIN: program.programPath,
         [providerKey.name]: providerKey.value
       }
     })
@@ -1318,7 +1318,7 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
           parity: {
             command: process.execPath,
             args: [resolve(repoRoot(), 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')],
-            env: { ROVAI_MCP_SMOKE_SOURCE: 'accept', ROVAI_MCP_SMOKE_CALL_MARKER: paths.mcpCalls }
+            env: { LOOM_MCP_SMOKE_SOURCE: 'accept', LOOM_MCP_SMOKE_CALL_MARKER: paths.mcpCalls }
           }
         }
       })
@@ -1684,7 +1684,7 @@ async function waitForAdmittedRun (core, threadId, agentId, payload) {
 
 async function readNativeSessionForManifest (dataDir, fixtureRoot, manifest, runId) {
   if (!manifest?.bootstrap || manifest.agentRunId !== runId) return null
-  const databasePath = await realpath(join(dataDir, 'rovai.sqlite'))
+  const databasePath = await realpath(join(dataDir, 'loom.sqlite'))
   if (!bindingPathInsideFixture({ realPath: databasePath, fixtureRoot, isSymbolicLink: false }).ok) {
     throw new Error('isolated native binding database escaped its fixture')
   }
@@ -2168,7 +2168,7 @@ async function l3FileState (path) {
 export async function mainL3 ({ options, env }) {
   const providerKey = selectProviderKey(env)
   const secrets = providerKey === null ? [] : [providerKey.value]
-  const dshBin = options.dshBin ?? env.ROVAI_DEEPSEEK_HARNESS_BIN ?? ''
+  const dshBin = options.dshBin ?? env.LOOM_DEEPSEEK_HARNESS_BIN ?? ''
   const program = resolveDshProgramPath({ platform: process.platform, dshBin })
   const coreBinary = debugCorePath({ repositoryRoot: repoRoot(), override: options.coreBinary })
   const embeddedPiRoot = options.embeddedPiRoot ?? env[EMBEDDED_PI_ROOT_ENV] ?? null
@@ -2287,7 +2287,7 @@ export async function mainL3 ({ options, env }) {
       environmentOverrides: {
         ...isolated.overrides,
         DSH_TELEMETRY_DISABLED: '1',
-        ROVAI_DEEPSEEK_HARNESS_BIN: program.programPath,
+        LOOM_DEEPSEEK_HARNESS_BIN: program.programPath,
         [EMBEDDED_PI_ROOT_ENV]: resolve(embeddedPiRoot),
         [providerKey.name]: providerKey.value
       }

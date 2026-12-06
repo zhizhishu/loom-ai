@@ -7,9 +7,9 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 import { launchAcceptanceBrowser, pause } from './lib/host-web-browser.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
-const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-web-paste-ui-')))
+const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-web-paste-ui-')))
 const dataDir = join(fixture, 'data'), skills = join(fixture, 'skills'), profile = join(fixture, 'chrome')
-const output = process.env.ROVAI_WEB_PASTE_OUTPUT ?? join(fixture, 'evidence')
+const output = process.env.LOOM_WEB_PASTE_OUTPUT ?? join(fixture, 'evidence')
 await mkdir(output, { recursive: true })
 console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir, skillLibraryRoot: skills, browserProfile: profile, runtime: false }))
 const host = launchHost(join(repository, 'target/debug/loom-host'), [
@@ -30,7 +30,7 @@ try {
     threads.push({ threadId, activationState, root: await host.request('host.thread.attachmentOutputRoot', { threadId }) })
   }
   const web = await host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: join(repository, 'out/web') })
-  browser = await launchAcceptanceBrowser({ executable: process.env.ROVAI_REVIEW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  browser = await launchAcceptanceBrowser({ executable: process.env.LOOM_REVIEW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     args: ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking', 'about:blank'] })
   await browser.send('Page.navigate', { url: web.origin })
   await browser.wait(`document.querySelector('#administrator-token') !== null`)
@@ -63,7 +63,7 @@ try {
       const created = await host.request('threads.create', { commandId: crypto.randomUUID(), name: 'Web paste pending', workspace: null,
         memberAgentIds: [profiles[0].agentId], defaultLeadAgentId: profiles[0].agentId, collaborationMode: 'peer', activationState: 'pending' })
       const threadId=created.payload.threadId
-      await browser.evaluate(`fetch('/api/v1/request',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+JSON.parse(sessionStorage.getItem('rovai.web.auth.v1')).token},body:JSON.stringify({operation:'threads.pendingDraft.setPresence',params:{threadId:${JSON.stringify(threadId)},present:true}})}).then(r=>r.json())`)
+      await browser.evaluate(`fetch('/api/v1/request',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+JSON.parse(sessionStorage.getItem('loom.web.auth.v1')).token},body:JSON.stringify({operation:'threads.pendingDraft.setPresence',params:{threadId:${JSON.stringify(threadId)},present:true}})}).then(r=>r.json())`)
       threads.push({threadId,activationState:'pending',root:await host.request('host.thread.attachmentOutputRoot',{threadId})})
     }
     const thread=threads.find(item=>item.activationState===state)
@@ -134,7 +134,7 @@ try {
   assert.equal(message.body, '')
   const download = () => browser.evaluate(`(async () => {
     const response = await fetch('/api/v1/attachments', { method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+JSON.parse(sessionStorage.getItem('rovai.web.auth.v1')).token },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+JSON.parse(sessionStorage.getItem('loom.web.auth.v1')).token },
       body: JSON.stringify(${JSON.stringify({ owner: 'message', threadId: sentThread.threadId, messageId: message.id, attachmentRefId: message.attachments[0].id })}) });
     return { status: response.status, text: await response.text() };
   })()`)

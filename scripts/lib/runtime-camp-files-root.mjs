@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { chmod, lstat, readFile, readdir, rm, rmdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
 
-const INSTANCE_KEY_DOMAIN = 'rovai-runtime-camp-files-instance-v1\0'
+const INSTANCE_KEY_DOMAIN = 'loom-runtime-camp-files-instance-v1\0'
 
 function instanceKey(canonicalDataDirectory) {
   return `v1-${createHash('sha256')
@@ -14,7 +14,9 @@ function instanceKey(canonicalDataDirectory) {
 }
 
 function canonicalPath(path, platform = process.platform) {
-  const absolute = platform === 'win32' ? win32.resolve(path) : resolve(path)
+  const absolute = platform === 'win32' ? win32.resolve(path) : posix.resolve(path)
+  // Resolve symlinks only on the host whose path semantics were requested.
+  if (platform !== process.platform) return absolute
   try {
     return realpathSync.native(absolute)
   } catch {
@@ -34,9 +36,10 @@ export function runtimeCampFilesRootForDataDirectory(
     return win32.join(canonicalDataDirectory, 'runtime-files')
   }
   const key = instanceKey(canonicalDataDirectory)
-  return join(
+  const joinPath = platform === 'win32' ? win32.join : posix.join
+  return joinPath(
     canonicalPath(homeDirectory, platform),
-    '.rovai',
+    '.loom',
     'instances',
     key,
     'runtime-files'
@@ -44,7 +47,7 @@ export function runtimeCampFilesRootForDataDirectory(
 }
 
 export function coreDataDirectoryArguments(dataDirectory, options = {}) {
-  const canonicalDataDirectory = canonicalPath(dataDirectory)
+  const canonicalDataDirectory = canonicalPath(dataDirectory, options.platform)
   return [
     '--data-dir',
     canonicalDataDirectory,

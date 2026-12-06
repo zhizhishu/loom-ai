@@ -10,8 +10,8 @@ import { spawn } from 'node:child_process'
 
 const root = resolve(import.meta.dirname, '..')
 const fixture = join(root, 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')
-const temporary = await mkdtemp(join(tmpdir(), 'rovai-native-mcp-smoke-'))
-const selected = (process.env.ROVAI_MCP_SMOKE_ADAPTERS
+const temporary = await mkdtemp(join(tmpdir(), 'loom-native-mcp-smoke-'))
+const selected = (process.env.LOOM_MCP_SMOKE_ADAPTERS
   ?? 'codex-cli,claude-code-cli,opencode-cli,copilot-cli')
   .split(',')
   .map((value) => value.trim())
@@ -32,8 +32,8 @@ try {
   const node = process.execPath
   const results = []
   for (const adapter of selected) {
-    const expected = `rovai-mcp-smoke:${adapterName(adapter)}`
-    const prompt = `Call the rovai_smoke echo tool exactly once with text ${adapterName(adapter)}. Then output only its result.`
+    const expected = `loom-mcp-smoke:${adapterName(adapter)}`
+    const prompt = `Call the loom_smoke echo tool exactly once with text ${adapterName(adapter)}. Then output only its result.`
     const startedAt = Date.now()
     const { output, version } = await runAdapter(adapter, { node, fixture, prompt, expected, temporary })
     assert(output.includes(expected), `${adapter} did not return ${expected}: ${output}`)
@@ -70,7 +70,7 @@ async function runAdapter(adapter, context) {
 
 async function runCodex({ node, fixture, prompt, temporary }) {
   const lastMessage = join(temporary, 'codex-last-message.txt')
-  const table = `{rovai_smoke={command=${tomlString(node)},args=[${tomlString(fixture)}],default_tools_approval_mode="approve"}}`
+  const table = `{loom_smoke={command=${tomlString(node)},args=[${tomlString(fixture)}],default_tools_approval_mode="approve"}}`
   const output = await run('codex', [
     'exec',
     '--ephemeral',
@@ -91,7 +91,7 @@ async function runClaude({ node, fixture, prompt, temporary }) {
   const config = join(temporary, 'claude-mcp.json')
   await writeFile(config, `${JSON.stringify({
     mcpServers: {
-      rovai_smoke: {
+      loom_smoke: {
         type: 'stdio',
         command: node,
         args: [fixture]
@@ -101,10 +101,10 @@ async function runClaude({ node, fixture, prompt, temporary }) {
   const output = await run('claude', [
     '--print',
     '--output-format', 'json',
-    '--model', process.env.ROVAI_MCP_CLAUDE_MODEL ?? 'haiku',
-    '--max-budget-usd', process.env.ROVAI_MCP_CLAUDE_BUDGET ?? '0.12',
+    '--model', process.env.LOOM_MCP_CLAUDE_MODEL ?? 'haiku',
+    '--max-budget-usd', process.env.LOOM_MCP_CLAUDE_BUDGET ?? '0.12',
     '--mcp-config', config,
-    '--allowedTools=mcp__rovai_smoke__echo'
+    '--allowedTools=mcp__loom_smoke__echo'
   ], {}, prompt)
   return { output, version: await run('claude', ['--version']) }
 }
@@ -113,7 +113,7 @@ async function runOpenCode({ node, fixture, prompt, temporary }) {
   const config = JSON.stringify({
     permission: 'allow',
     mcp: {
-      rovai_smoke: {
+      loom_smoke: {
         type: 'local',
         command: [node, fixture],
         enabled: true
@@ -122,7 +122,7 @@ async function runOpenCode({ node, fixture, prompt, temporary }) {
   })
   const output = await run('opencode', [
     'run',
-    '--model', process.env.ROVAI_MCP_OPENCODE_MODEL ?? 'opencode/mimo-v2.5-free',
+    '--model', process.env.LOOM_MCP_OPENCODE_MODEL ?? 'opencode/mimo-v2.5-free',
     '--format', 'json',
     prompt
   ], {
@@ -134,7 +134,7 @@ async function runOpenCode({ node, fixture, prompt, temporary }) {
 async function runCopilot({ node, fixture, prompt }) {
   const config = JSON.stringify({
     mcpServers: {
-      rovai_smoke: {
+      loom_smoke: {
         type: 'local',
         command: node,
         args: [fixture],
@@ -163,7 +163,7 @@ async function runCodeBuddy({ node, fixture, prompt, temporary }) {
     '--output-format', 'json',
     '--permission-mode', 'bypassPermissions',
     '--mcp-config', config,
-    '--allowedTools=mcp__rovai_smoke__echo',
+    '--allowedTools=mcp__loom_smoke__echo',
     '--no-session-persistence',
     prompt
   ])
@@ -185,7 +185,7 @@ async function writeAdditiveConfig(temporary, runtime, node, fixture) {
   const config = join(temporary, `${runtime}-mcp.json`)
   await writeFile(config, `${JSON.stringify({
     mcpServers: {
-      rovai_smoke: {
+      loom_smoke: {
         type: 'stdio',
         command: node,
         args: [fixture]

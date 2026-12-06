@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | `feishu/project-selection-card-group.json` | 旧飞书项目选择卡（群聊、2 个项目、卡片 schema 2.0） | `rovaiAction`、`select_static` 回调 |
 | `feishu/project-selection-card-topic-empty.json` | 旧飞书项目选择卡（话题、空项目列表、`project_unavailable` 提示） | `rovaiAction`、无下拉框 |
-| `feishu/rovai-action-values.json` | 旧发送端 `rovaiAction` 取值清单；`cancel_binding` 仅旧解析器接受、旧发送端不产出 | `bind_project` / `start_quick_chat` / `refresh_projects` |
+| `feishu/legacy-action-values.json` | 旧发送端 `rovaiAction` 取值清单；`cancel_binding` 仅旧解析器接受、旧发送端不产出 | `bind_project` / `start_quick_chat` / `refresh_projects` |
 | `dingtalk/project-card-params.json` | 旧钉钉项目选择卡参数（`flowStatus=2`、4 个按钮） | `rovai.v1.` 动作 ID、`sys_full_json_obj` |
 | `dingtalk/project-card-action-ids.json` | 旧钉钉动作 ID 及旧编解码器解出的 payload | `rovai.v1.` + base64url(JSON) |
 | `clipboard/structured-message.html` | 旧结构化复制端原始 HTML（含 base64 私有 payload 与转义后的可见文本） | `data-rovai-structured-camp-message-v1`、`rovai://` 引用 |

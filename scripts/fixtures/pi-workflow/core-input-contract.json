@@ -606,7 +606,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Optional local file or directory paths to attach, in order. Pass each actual path directly. Rovai registers a reference without copying, moving, linking or changing permissions. Later reads use the current file at that path. Temporary files may become unavailable when their source is cleaned up."
+            "description": "Optional local file or directory paths to attach, in order. Pass each actual path directly. Loom registers a reference without copying, moving, linking or changing permissions. Later reads use the current file at that path. Temporary files may become unavailable when their source is cleaned up."
           }
         }
       }

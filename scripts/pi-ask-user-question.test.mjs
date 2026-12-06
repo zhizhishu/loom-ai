@@ -72,12 +72,12 @@ test('question guard delegates all other tools and preserves original guard fail
   const registrations = []
   globalThis.__questionGuardFixture = pi => pi.on('tool_call', call => ({ block: true, reason: call.toolName }))
   try {
-    const adapted = source.replace("import fileGuard from './rovai-pi-file-guard.ts'", 'const fileGuard = globalThis.__questionGuardFixture')
+    const adapted = source.replace("import fileGuard from './loom-pi-file-guard.ts'", 'const fileGuard = globalThis.__questionGuardFixture')
     const { default: guard } = await import(`data:text/javascript;base64,${Buffer.from(adapted).toString('base64')}`)
     guard({ on(event, callback) { registrations.push([event, callback]) } })
     const handler = registrations[0][1]
     assert.equal(handler({ toolName: 'ask_user_question' }, {}), undefined)
-    for (const toolName of ['read', 'write', 'edit', 'bash', 'rovai_loom', 'unknown']) {
+    for (const toolName of ['read', 'write', 'edit', 'bash', 'loom_loom', 'unknown']) {
       assert.deepEqual(handler({ toolName }, {}), { block: true, reason: toolName })
     }
   } finally { delete globalThis.__questionGuardFixture }

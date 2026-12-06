@@ -13,14 +13,14 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 // refresh. No configured model is needed: send commands use execution: null.
 test('production Web retains its mounted Composer and authentication across a real Host stop/restart', { timeout: 90_000 }, async t => {
   const root = resolve(import.meta.dirname, '../..')
-  const uiDirectory = process.env.ROVAI_WEB_RECOVERY_UI_DIRECTORY ?? join(root, 'out/web')
-  const binary = process.env.ROVAI_HOST_BIN ?? join(root, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
-  const chrome = process.env.ROVAI_REVIEW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const uiDirectory = process.env.LOOM_WEB_RECOVERY_UI_DIRECTORY ?? join(root, 'out/web')
+  const binary = process.env.LOOM_HOST_BIN ?? join(root, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
+  const chrome = process.env.LOOM_REVIEW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   try { await access(binary); await access(chrome); await access(join(uiDirectory, 'index.html')) }
   catch { t.skip('Requires a built Host, WebUI and Chrome'); return }
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-web-recovery-live-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-web-recovery-live-')))
   const dataDir = join(fixture, 'core')
-  const output = process.env.ROVAI_WEB_RECOVERY_OUTPUT ?? join(fixture, 'evidence')
+  const output = process.env.LOOM_WEB_RECOVERY_OUTPUT ?? join(fixture, 'evidence')
   await mkdir(output, { recursive: true })
   const args = [...coreDataDirectoryArguments(dataDir), '--skill-library-root', join(dataDir, 'skills'), '--mcp-config-path', join(dataDir, 'mcp.json')]
   console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir, skillLibraryRoot: join(dataDir, 'skills'), browserProfile: join(fixture, 'chrome'), runtime: false }))
@@ -75,16 +75,16 @@ test('production Web retains its mounted Composer and authentication across a re
     const snapshot = await host.request('camps.open', { threadId: created.payload.threadId, traceId: crypto.randomUUID() })
     const pending = { operation: 'threads.rename', params: { commandId: crypto.randomUUID(), command: {
       threadId: created.payload.threadId, title: '原提交恢复完成', expectedVersion: snapshot.thread.version } } }
-    await browser.evaluate(`(() => { const saved = JSON.parse(sessionStorage.getItem('rovai.web.session.v1')); saved.pending = [${JSON.stringify(pending)}]; sessionStorage.setItem('rovai.web.session.v1', JSON.stringify(saved)) })()`)
+    await browser.evaluate(`(() => { const saved = JSON.parse(sessionStorage.getItem('loom.web.session.v1')); saved.pending = [${JSON.stringify(pending)}]; sessionStorage.setItem('loom.web.session.v1', JSON.stringify(saved)) })()`)
     await browser.send('Page.reload')
     await browser.wait(`document.querySelector('.web-live-bar-retry') !== null`)
     await browser.click(`document.querySelector('.web-live-bar-retry')`)
     await browser.wait(`document.querySelector('.web-live-bar') === null && document.body.textContent.includes('原提交恢复完成') && document.querySelector(${JSON.stringify(editor)})?.textContent.includes('未提交草稿')`)
-    assert.deepEqual(await browser.evaluate(`JSON.parse(sessionStorage.getItem('rovai.web.session.v1')).pending`), [])
+    assert.deepEqual(await browser.evaluate(`JSON.parse(sessionStorage.getItem('loom.web.session.v1')).pending`), [])
     assert.equal((await host.request('camps.open', { threadId: created.payload.threadId, traceId: crypto.randomUUID() })).thread.title, '原提交恢复完成')
 
     const threadId = created.payload.threadId
-    const draftKey = `rovai.camp-composer-draft.v1:${threadId}`
+    const draftKey = `loom.camp-composer-draft.v1:${threadId}`
     const message = text => ({ operation: 'thread.messages.send', params: { commandId: crypto.randomUUID(), threadId,
       content: { version: 2, segments: [{ kind: 'text', text }] }, sourceAttachments: [], quotes: [], replyToThreadMessageId: null, execution: null } })
     const setDraft = async text => {
@@ -94,7 +94,7 @@ test('production Web retains its mounted Composer and authentication across a re
       await browser.wait(`JSON.parse(localStorage.getItem(${JSON.stringify(draftKey)}))?.body === ${JSON.stringify(text)}`)
     }
     const restorePending = async entry => {
-      await browser.evaluate(`(() => { const saved = JSON.parse(sessionStorage.getItem('rovai.web.session.v1')); saved.pending = [${JSON.stringify(entry)}]; sessionStorage.setItem('rovai.web.session.v1', JSON.stringify(saved)) })()`)
+      await browser.evaluate(`(() => { const saved = JSON.parse(sessionStorage.getItem('loom.web.session.v1')); saved.pending = [${JSON.stringify(entry)}]; sessionStorage.setItem('loom.web.session.v1', JSON.stringify(saved)) })()`)
       await browser.send('Page.reload')
     }
     // Unknown at refresh: the real mounted editor and persisted draft both
@@ -133,7 +133,7 @@ test('production Web retains its mounted Composer and authentication across a re
     await restorePending(recorded)
     await browser.wait(`document.querySelector(${JSON.stringify(editor)})?.textContent === '后来编辑的草稿必须保留' && document.querySelector('.web-live-bar') === null`)
     assert.equal(await browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(draftKey)})).body`), '后来编辑的草稿必须保留')
-    assert.deepEqual(await browser.evaluate(`JSON.parse(sessionStorage.getItem('rovai.web.session.v1')).pending`), [])
+    assert.deepEqual(await browser.evaluate(`JSON.parse(sessionStorage.getItem('loom.web.session.v1')).pending`), [])
     assert.equal(await browser.evaluate(`recoveryRequests.includes('thread.messages.send')`), false)
     assert.equal((await host.request('camps.open', { threadId, traceId: crypto.randomUUID() })).messages.length, 2)
 

@@ -12,7 +12,7 @@ import {
 } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const fixtureRoot = await mkdtemp(join(tmpdir(), 'rovai-multi-agent-smoke-'))
+const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-multi-agent-smoke-'))
 const projectRoot = join(fixtureRoot, 'project')
 const dataDir = join(fixtureRoot, 'data')
 let core
@@ -22,8 +22,8 @@ try {
   await mkdir(projectRoot)
   await writeFile(join(projectRoot, 'README.md'), '# Multi-Agent fixture\n')
   await runCommand('git', ['init', '-b', 'main'], projectRoot)
-  await runCommand('git', ['config', 'user.name', 'Rovai-ai Multi-Agent Smoke'], projectRoot)
-  await runCommand('git', ['config', 'user.email', 'multi-agent@rovai.local'], projectRoot)
+  await runCommand('git', ['config', 'user.name', 'LOOM Multi-Agent Smoke'], projectRoot)
+  await runCommand('git', ['config', 'user.email', 'multi-agent@loom.local'], projectRoot)
   await runCommand('git', ['add', 'README.md'], projectRoot)
   await runCommand('git', ['commit', '-m', 'fixture'], projectRoot)
 

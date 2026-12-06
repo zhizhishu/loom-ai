@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 /**
  * 把 pdf.js 的运行时资产从 node_modules 复制到 Renderer 的 public 目录。
  *
- * 生产 `loadFile` 下页面只能通过主进程的 `rovai-pdfjs://asset/…` 读这些文件，主进程的资产
+ * 生产 `loadFile` 下页面只能通过主进程的 `loom-pdfjs://asset/…` 读这些文件，主进程的资产
  * 根是 `out/renderer/pdfjs`（Vite public 目录的构建输出）。所以缺任何一项都必须让安装失败：
  * 静默跳过只会换来一个「打开 PDF 就报错」的构建产物。
  */

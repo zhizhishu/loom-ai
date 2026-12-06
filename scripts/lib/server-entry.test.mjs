@@ -11,7 +11,7 @@ import { launchHost } from './host-test-client.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const executable = process.platform === 'win32' ? 'loom-server.exe' : 'loom-server'
-const binary = process.env.ROVAI_SERVER_BIN ?? join(root, 'target/debug', executable)
+const binary = process.env.LOOM_SERVER_BIN ?? join(root, 'target/debug', executable)
 const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version
 
 // Exact provider paths `crates/loom-web/src/oauth.rs` joins onto the base URL.
@@ -85,12 +85,12 @@ async function startGithubProvider() {
 }
 
 test('Server default root is account scoped and independent of working directory', async () => {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-server-paths-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-server-paths-')))
   try {
     assert.match(execFileSync(binary, ['--help'], { cwd: fixture, encoding: 'utf8' }), /\[default: 127\.0\.0\.1:8767\]/)
     const paths = JSON.parse(execFileSync(binary, ['paths'], { cwd: fixture, encoding: 'utf8' }))
-    assert.equal(paths.dataDir, join(process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME, '.rovai-server'))
-    assert.equal(paths.database, join(paths.dataDir, 'rovai.sqlite'))
+    assert.equal(paths.dataDir, join(process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME, '.loom-server'))
+    assert.equal(paths.database, join(paths.dataDir, 'loom.sqlite'))
     // `paths` retains the frozen bootstrap field across the public Thread rename.
     assert.equal(typeof paths.runtimeCampFilesRoot, 'string')
     assert.ok(paths.runtimeCampFilesRoot.startsWith(join(paths.dataDir, 'instances') + sep))
@@ -106,20 +106,20 @@ test('Native Server default and custom roots retain data and token, reject anoth
   timeout: 120_000,
   skip: process.platform === 'win32' ? 'Windows console shutdown requires its native console acceptance; path and installer checks run independently' : false
 }, async () => {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-server-entry-')))
-  const home = join(fixture, 'account'), install = join(fixture, 'program'), desktop = join(home, '.rovai')
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-server-entry-')))
+  const home = join(fixture, 'account'), install = join(fixture, 'program'), desktop = join(home, '.loom')
   await mkdir(join(desktop, 'skills'), { recursive: true })
   let installedBinary = join(install, executable)
-  if (process.env.ROVAI_SERVER_RELEASE_DIR) {
+  if (process.env.LOOM_SERVER_RELEASE_DIR) {
     const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version
-    execFileSync('/bin/sh', [join(root, 'scripts/install-server.sh'), '--version', version, '--from-dir', process.env.ROVAI_SERVER_RELEASE_DIR, '--prefix', install, '--bin-dir', join(fixture, 'bin'), '--no-modify-path'], { env: { ...process.env, HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, stdio: 'pipe' })
+    execFileSync('/bin/sh', [join(root, 'scripts/install-server.sh'), '--version', version, '--from-dir', process.env.LOOM_SERVER_RELEASE_DIR, '--prefix', install, '--bin-dir', join(fixture, 'bin'), '--no-modify-path'], { env: { ...process.env, HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, stdio: 'pipe' })
     // Exercise the user-facing PATH symlink, not just the revision binary.
     installedBinary = join(fixture, 'bin', executable)
   } else {
     await mkdir(join(install, 'web-ui'), { recursive: true }); await cp(binary, installedBinary)
     await writeFile(join(install, 'web-ui/index.html'), '<!doctype html><title>Matched package UI</title><h1>Shared Host</h1>')
   }
-  const hostBinary = process.env.ROVAI_HOST_BIN ?? join(root, 'target/debug/loom-host')
+  const hostBinary = process.env.LOOM_HOST_BIN ?? join(root, 'target/debug/loom-host')
   const isolatedEnvironment = { ...process.env, HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }
   const desktopPaths = JSON.parse(execFileSync(hostBinary, ['prepare', '--data-dir', join(fixture, 'desktop-data')], { env: isolatedEnvironment, encoding: 'utf8' }))
   console.log(JSON.stringify({ channel: 'automatic_acceptance', name: 'parallel-desktop-host', dataDir: desktopPaths.dataDir, skillLibraryRoot: join(desktop, 'skills'), mcpConfigPath: join(desktop, 'mcp.json'), runtime: false }))
@@ -169,7 +169,7 @@ test('Native Server default and custom roots retain data and token, reject anoth
   }
   // A standalone Server admits the Owner's own OAuth Session and nothing else.
   const sessionCall = (host, session, operation, params = {}) => request(host, session.token, operation, params)
-  const loginWithAdministratorToken = (host, token) => fetch(`${host.origin()}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: token }) })
+  const loginWithAdministratorToken = (host, token) => fetch(`${host.origin()}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, administratorToken: token }) })
   // The one-time Owner claim code is printed once to the Server's own stderr, so
   // it reaches that instance's diagnostics log. It is read here, never echoed.
   const ownerClaimCode = async (host, data) => {
@@ -215,7 +215,7 @@ test('Native Server default and custom roots retain data and token, reject anoth
     assert.equal(callback.status, 302)
     const ticket = /^\/#login-ticket=([0-9a-f]{64})$/.exec(callback.headers.get('location') ?? '')?.[1]
     assert.ok(ticket, 'a complete provider round trip yields the single-use login ticket')
-    const login = await fetch(`${host.origin()}/api/v1/login-ticket`, { method: 'POST', headers: { Origin: host.origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, ticket }) })
+    const login = await fetch(`${host.origin()}/api/v1/login-ticket`, { method: 'POST', headers: { Origin: host.origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, ticket }) })
     assert.equal(login.status, 200)
     const session = await login.json()
     assert.ok(session.token && session.clientId && session.editorProof, 'the Session carries its own Bearer, client id and editor proof')
@@ -247,10 +247,10 @@ test('Native Server default and custom roots retain data and token, reject anoth
     assert.equal(desktopImport.candidates.length, 1, JSON.stringify(desktopImport.rejectedCandidates))
     assert.equal((await desktopCall('skills.import.commit', { commandId: randomUUID(), command: { stagingToken: desktopImport.stagingToken, candidateName: desktopImport.candidates[0].name, expectedDigest: desktopImport.candidates[0].contentDigest, expectedSkillVersion: null, confirmUpdate: false } })).status, 'applied')
     const desktopBaseline = { mcp: await readFile(join(desktop, 'mcp.json'), 'utf8'), skills: await desktopCall('skills.list'), instances: await readdir(join(desktop, 'instances')) }
-    const desktopWeb = await desktopHost.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: join(install, process.env.ROVAI_SERVER_RELEASE_DIR ? 'current/web-ui' : 'web-ui') })
+    const desktopWeb = await desktopHost.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: join(install, process.env.LOOM_SERVER_RELEASE_DIR ? 'current/web-ui' : 'web-ui') })
     assert.equal((await call({ origin: () => desktopWeb.origin }, desktopWeb.administratorToken, 'mcp.config.get')).configDigest, (await desktopCall('mcp.config.get')).configDigest)
-    await assert.rejects(access(join(home, '.rovai-server')), { code: 'ENOENT' })
-    for (const [name, args, data] of [['default', [], join(home, '.rovai-server')], ['custom', ['--data-dir', join(fixture, 'custom')], join(fixture, 'custom')]]) {
+    await assert.rejects(access(join(home, '.loom-server')), { code: 'ENOENT' })
+    for (const [name, args, data] of [['default', [], join(home, '.loom-server')], ['custom', ['--data-dir', join(fixture, 'custom')], join(fixture, 'custom')]]) {
       console.log(JSON.stringify({ channel: 'automatic_acceptance', name, dataDir: data, skillLibraryRoot: join(data, 'skills'), mcpConfigPath: join(data, 'mcp.json'), runtime: false }))
       const first = start(args); await wait(first.ready)
       assert.ok(first.origin(), first.output())
@@ -278,7 +278,7 @@ test('Native Server default and custom roots retain data and token, reject anoth
       const imported = await sessionCall(first, session, 'skills.import.commit', { commandId: randomUUID(), command: { stagingToken: inspected.stagingToken, candidateName: inspected.candidates[0].name, expectedDigest: inspected.candidates[0].contentDigest, expectedSkillVersion: null, confirmUpdate: false } })
       assert.equal(imported.status, 'applied', JSON.stringify(imported))
       const skills = await sessionCall(first, session, 'skills.list'); assert.ok(skills.some(skill => skill.name === `${name}-skill`))
-      if (process.env.ROVAI_SERVER_RELEASE_DIR) {
+      if (process.env.LOOM_SERVER_RELEASE_DIR) {
         const toolbox = await sessionCall(first, session, 'toolbox.list')
         assert.equal(toolbox.length, 5)
         assert.ok(toolbox.every(skill => skill.sourceError === null), JSON.stringify(toolbox))
@@ -287,7 +287,7 @@ test('Native Server default and custom roots retain data and token, reject anoth
       assert.equal(desktopHost.child.exitCode, null, 'Desktop Host remains live beside Server')
       assert.equal(await readFile(join(desktop, 'mcp.json'), 'utf8'), desktopBaseline.mcp)
       assert.deepEqual(await desktopCall('skills.list'), desktopBaseline.skills)
-      await access(join(data, 'rovai.sqlite')); await access(join(data, 'mcp.json')); await access(join(data, 'skills')); await access(join(data, 'logs/server.log'))
+      await access(join(data, 'loom.sqlite')); await access(join(data, 'mcp.json')); await access(join(data, 'skills')); await access(join(data, 'logs/server.log'))
       const instances = await readdir(join(data, 'instances')); assert.equal(instances.length, 1)
       await access(join(data, 'instances', instances[0], 'runtime-files/.runtime-camp-files-root.json'))
       // The durable credential is the Owner's own OAuth Session: a Server never
@@ -313,9 +313,9 @@ test('Native Server default and custom roots retain data and token, reject anoth
       assert.match(await readFile(join(data, 'logs/server.log'), 'utf8'), /Host Core stopped after durable settlement/)
       assert.equal((await readFile(join(data, 'logs/server.log'), 'utf8')).includes(token), false)
       // A previously admitted instance with a lost DB must not become a fresh empty instance.
-      await rm(join(data, 'rovai.sqlite'))
+      await rm(join(data, 'loom.sqlite'))
       const lostDatabase = start(args); assert.equal((await wait(lostDatabase.closed)).code, 1)
-      await assert.rejects(access(join(data, 'rovai.sqlite')), { code: 'ENOENT' })
+      await assert.rejects(access(join(data, 'loom.sqlite')), { code: 'ENOENT' })
     }
     // Two independent Servers, two real PKCE exchanges, and no Session ever came
     // from an administrator Token.
@@ -324,21 +324,22 @@ test('Native Server default and custom roots retain data and token, reject anoth
     assert.equal(await readFile(join(desktop, 'mcp.json'), 'utf8'), desktopBaseline.mcp)
     assert.deepEqual(await desktopCall('skills.list'), desktopBaseline.skills)
     assert.deepEqual(await readdir(join(desktop, 'instances')), desktopBaseline.instances)
-    const desktopRoot = start(['--data-dir', desktop]); assert.equal((await wait(desktopRoot.closed)).code, 1); assert.match(desktopRoot.output(), /server_legacy_layout/)
+    // A Desktop data root is not a Server root: the refusal is the generic
+    // unbranded-directory admission, and it leaves the tree exactly as it was.
+    const desktopRoot = start(['--data-dir', desktop]); assert.equal((await wait(desktopRoot.closed)).code, 1)
     assert.equal(await readFile(join(desktop, 'mcp.json'), 'utf8'), desktopBaseline.mcp)
     await assert.rejects(access(join(desktop, 'server-layout.json')), { code: 'ENOENT' })
-    const legacy = join(fixture, 'legacy'); await mkdir(legacy); await writeFile(join(legacy, 'rovai.sqlite'), 'legacy sentinel')
-    const refused = start(['--data-dir', legacy]); assert.equal((await wait(refused.closed)).code, 1); assert.match(refused.output(), /server_legacy_layout/)
-    assert.equal(await readFile(join(legacy, 'rovai.sqlite'), 'utf8'), 'legacy sentinel')
-    assert.deepEqual(await readdir(legacy), ['rovai.sqlite'])
+    // A non-empty directory without the current LOOM marker is refused before
+    // anything is written, whatever it happens to contain.
+    const foreign = join(fixture, 'foreign'); await mkdir(foreign); await writeFile(join(foreign, 'foreign.sqlite'), 'foreign sentinel')
+    const refused = start(['--data-dir', foreign]); assert.equal((await wait(refused.closed)).code, 1)
+    assert.equal(await readFile(join(foreign, 'foreign.sqlite'), 'utf8'), 'foreign sentinel')
+    assert.deepEqual(await readdir(foreign), ['foreign.sqlite'])
     const outside = join(fixture, 'outside'); await mkdir(outside)
     const alias = join(fixture, 'alias'); await symlink(outside, alias)
     const throughAlias = start(['--data-dir', join(alias, 'new-root')])
     assert.equal((await wait(throughAlias.closed)).code, 1); assert.match(throughAlias.output(), /symlink component/)
     assert.deepEqual(await readdir(outside), [], 'path checks must precede preparation through a symlink ancestor')
-    const oldDefault = join(desktop, 'server'); await mkdir(oldDefault); await writeFile(join(oldDefault, 'rovai.sqlite'), 'old preview')
-    const oldDefaultHint = start([]); assert.equal((await wait(oldDefaultHint.closed)).code, 1); assert.match(oldDefaultHint.output(), /previous preview data exists/)
-    assert.equal(await readFile(join(oldDefault, 'rovai.sqlite'), 'utf8'), 'old preview')
   } finally {
     await desktopHost.close()
     for (const host of processes) { if (host.child.exitCode === null && host.child.signalCode === null) host.child.kill('SIGKILL'); await wait(host.closed).catch(() => {}) }
@@ -353,7 +354,7 @@ test('interactive Server shows the retained token outside diagnostics and settle
   timeout: 90_000,
   skip: process.platform === 'win32' ? 'POSIX PTY evidence; Windows console closure is qualified separately' : false
 }, async () => {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-server-terminal-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-server-terminal-')))
   const ui = join(fixture, 'web-ui'); await mkdir(ui); await writeFile(join(ui, 'index.html'), '<!doctype html><title>Server terminal fixture</title>')
   try {
     for (const mode of ['quiet-hangup', 'verbose', 'redirected-output']) {
@@ -432,12 +433,12 @@ finally:
 test('Windows native console close completes the existing durable shutdown', {
   timeout: 90_000, skip: process.platform !== 'win32' ? 'Requires native Windows console' : false
 }, async () => {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-server-console-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-server-console-')))
   const data = join(fixture, 'data'), metadata = join(fixture, 'console.json')
   const launch = join(fixture, 'launch.ps1'), close = join(fixture, 'close.ps1'), config = join(fixture, 'launch.json')
   let launcher, serverPid, closed = false
   try {
-    await writeFile(config, JSON.stringify({ binary, args: ['--data-dir', data, '--web-ui', process.env.ROVAI_WEB_UI ?? join(root, 'out/web'), '--listen', '127.0.0.1:0'], metadata }))
+    await writeFile(config, JSON.stringify({ binary, args: ['--data-dir', data, '--web-ui', process.env.LOOM_WEB_UI ?? join(root, 'out/web'), '--listen', '127.0.0.1:0'], metadata }))
     await writeFile(launch, String.raw`
 param([string]$Config)
 $ErrorActionPreference = 'Stop'

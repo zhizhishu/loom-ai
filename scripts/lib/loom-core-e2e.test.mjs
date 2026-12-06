@@ -20,20 +20,20 @@ import {
 } from './runtime-camp-files-root.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-// The crate keeps the name `rovai-core`, but the artifacts it builds are the
+// The crate keeps the name `loom-core`, but the artifacts it builds are the
 // renamed `loom-core` (and `loom`) bin targets, so every default and every
 // command below selects the valid Cargo bin target of the current generation.
 const coreProgram = process.platform === 'win32' ? 'loom-core.exe' : 'loom-core'
-const binary = process.env.ROVAI_CORE_BIN ?? join(repository, 'target', 'debug', coreProgram)
+const binary = process.env.LOOM_CORE_BIN ?? join(repository, 'target', 'debug', coreProgram)
 
 // This owns the real Core seam for LOOM orchestration: binary startup -> JSON-RPC
 // -> one transaction -> read model. The plan/Task state machine and every rejection
-// branch stay in crates/rovai-core/src/loom.rs unit tests; no Runtime is invoked and
+// branch stay in crates/loom-core/src/loom.rs unit tests; no Runtime is invoked and
 // no Rust-level fixture can prove the wire shapes asserted here.
 test('a real Core persists one LOOM plan, its Tasks and its dependency edges inside the isolated data dir', {
   timeout: 120_000
 }, async () => {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-loom-core-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-loom-core-')))
   const dataDir = process.platform === 'win32'
     ? JSON.parse(execFileSync(binary, ['--prepare-windows-data-root', join(fixture, 'formal')], { encoding: 'utf8' })).core
     : join(fixture, 'data')
@@ -160,7 +160,7 @@ test('a real Core persists one LOOM plan, its Tasks and its dependency edges ins
     assert.equal((await core.request('loom.dependencies.list', { missionId })).length, 1)
 
     // The authority, and therefore every plan it stores, lives inside the fixture.
-    assert.ok(await lstat(join(dataDir, 'rovai.sqlite')))
+    assert.ok(await lstat(join(dataDir, 'loom.sqlite')))
     // A recursive walk catches an escape the argv check cannot see: a link below the
     // fixture that resolves outside it.
     const escapes = []
@@ -176,7 +176,7 @@ test('a real Core persists one LOOM plan, its Tasks and its dependency edges ins
   } finally {
     await core.close()
     // The only path Core may materialize outside the fixture is the shared helper's
-    // instance-bound Runtime Files Root (`$HOME/.rovai/instances/<key>` on POSIX,
+    // instance-bound Runtime Files Root (`$HOME/.loom/instances/<key>` on POSIX,
     // where Core refuses every other non-standalone root). Windows already keeps it
     // inside the data dir, so containment is the whole assertion there.
     await removeEphemeralRuntimeCampFilesRoot(dataDir, { temporaryDirectory: fixture })
@@ -294,16 +294,16 @@ function startCore(dataDir, skillRoot, mcpPath) {
 // This owns the real Core delivery seam: release -> claim -> candidate -> review ->
 // verification -> dependency release, plus every branch that must NOT release a dependency
 // and every replay/conflict fence. The LOOM state machine's own matrix stays in
-// crates/rovai-core/src/loom.rs unit tests; nothing there can prove these wire shapes, the
+// crates/loom-core/src/loom.rs unit tests; nothing there can prove these wire shapes, the
 // Host-injected identities, or which rows reached storage. No Runtime is launched.
 // Since migration 224 an evidence id must name a real `loom_artifact` row, so every delivery
 // here registers the bytes it wrote into the Mission workspace instead of naming a string.
 test('a real Core carries one LOOM delivery through release, claim, candidate, review and verification before the dependency is released', {
-  // The empty CARGO_TARGET_DIR below makes this test compile rovai-core and its whole
+  // The empty CARGO_TARGET_DIR below makes this test compile loom-core and its whole
   // dependency tree, so the budget belongs to cargo, not to the RPCs.
   timeout: 900_000
 }, async (t) => {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-loom-chain-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-loom-chain-')))
   // Registered before the build: even a failed build must leave no temporary root behind.
   // `rm` is idempotent, so the `finally` below can remove it first. A Core whose exit could not
   // be confirmed sets `preserveFixture`, because deleting files a live process still owns would
@@ -353,9 +353,9 @@ test('a real Core carries one LOOM delivery through release, claim, candidate, r
   const built = await lstat(builtBinary)
   assert.ok(built.mtimeMs >= buildStartedAt,
     `${builtBinary} must be the artifact this build wrote, not a leftover (mtime ${built.mtime.toISOString()})`)
-  // ROVAI_CORE_BIN still decides what is launched, so a supervisor can point this seam at a
+  // LOOM_CORE_BIN still decides what is launched, so a supervisor can point this seam at a
   // release build; the freshly built artifact is the default.
-  const launchBinary = process.env.ROVAI_CORE_BIN ?? builtBinary
+  const launchBinary = process.env.LOOM_CORE_BIN ?? builtBinary
   assert.ok(await lstat(launchBinary).then(() => true, () => false),
     `${coreProgram} is missing at ${launchBinary}; build it first: cargo build -p loom-core --bin loom-core`)
   const digest = createHash('sha256').update(await readFile(launchBinary)).digest('hex')
@@ -1033,7 +1033,7 @@ test('a real Core carries one LOOM delivery through release, claim, candidate, r
     {
       let blobRead
       try {
-        blobRead = new DatabaseSync(join(dataDir, 'rovai.sqlite'), { readOnly: true })
+        blobRead = new DatabaseSync(join(dataDir, 'loom.sqlite'), { readOnly: true })
         snapshotRow = blobRead.prepare(
           'SELECT blob_id, sha256, size_bytes FROM loom_artifact_snapshot WHERE artifact_id = ?'
         ).get(tamperArtifact.evidence.artifactId)
@@ -1154,7 +1154,7 @@ test('a real Core carries one LOOM delivery through release, claim, candidate, r
     // close() is not proof the pid is gone, so the gate below fails with the pid and stage
     // that ran out instead of letting the read continue.
     await stopCoreOrFail(core, 'before the stored LOOM rows are read')
-    database = new DatabaseSync(join(dataDir, 'rovai.sqlite'), { readOnly: true })
+    database = new DatabaseSync(join(dataDir, 'loom.sqlite'), { readOnly: true })
     const reviewRows = database.prepare(
       'SELECT review_id, candidate_id, verdict, reviewer_id FROM loom_review ORDER BY reviewed_at, review_id'
     ).all()

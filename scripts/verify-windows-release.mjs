@@ -169,14 +169,14 @@ async function verifyUpdateArtifacts() {
 
 function authenticode(path) {
   const script = [
-    "$signature = Get-AuthenticodeSignature -LiteralPath $env:ROVAI_VERIFY_TARGET",
+    "$signature = Get-AuthenticodeSignature -LiteralPath $env:LOOM_VERIFY_TARGET",
     "$signer = if ($null -eq $signature.SignerCertificate) { $null } else { $signature.SignerCertificate.GetCertHashString('SHA256') }",
     "$timestamp = if ($null -eq $signature.TimeStamperCertificate) { $null } else { $signature.TimeStamperCertificate.GetCertHashString('SHA256') }",
     '[pscustomobject]@{ Status = [string]$signature.Status; SignerSha256 = $signer; TimestampSha256 = $timestamp } | ConvertTo-Json -Compress'
   ].join('; ')
   const output = run('powershell.exe', [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
-  ], { env: windowsPowerShellEnvironment({ ROVAI_VERIFY_TARGET: path }) })
+  ], { env: windowsPowerShellEnvironment({ LOOM_VERIFY_TARGET: path }) })
   try {
     return JSON.parse(output)
   } catch (error) {
@@ -206,13 +206,13 @@ function verifySignature(label, path) {
   if (signature.Status !== 'Valid' || !signature.SignerSha256 || !signature.TimestampSha256) {
     throw new Error(`${label} does not have a valid timestamped Authenticode signature`)
   }
-  const allowlist = (process.env.ROVAI_WINDOWS_SIGNER_SHA256 ?? '')
+  const allowlist = (process.env.LOOM_WINDOWS_SIGNER_SHA256 ?? '')
     .split(',')
     .map((value) => value.replace(/\s|:/g, '').toUpperCase())
     .filter(Boolean)
-  if (allowlist.length === 0) throw new Error('ROVAI_WINDOWS_SIGNER_SHA256 allowlist is required')
+  if (allowlist.length === 0) throw new Error('LOOM_WINDOWS_SIGNER_SHA256 allowlist is required')
   if (!allowlist.includes(signature.SignerSha256.toUpperCase())) {
-    throw new Error(`${label} signer certificate is not in ROVAI_WINDOWS_SIGNER_SHA256`)
+    throw new Error(`${label} signer certificate is not in LOOM_WINDOWS_SIGNER_SHA256`)
   }
   return signature
 }
@@ -237,28 +237,29 @@ async function verifyInstallerConfiguration() {
     readFile(installerCoordinatorPath, 'utf8'),
     readFile(applicationManifestPath, 'utf8')
   ])
-  // Product branding and Windows identity are separate concerns. package.json
-  // keeps the historical package name and appId so updater/installer identity
-  // stays stable across the rename; only user-visible names change.
-  if (packageMetadata.name !== 'rovai-ai') {
-    throw new Error(`package.json name must stay rovai-ai for installer identity, found ${packageMetadata.name}`)
+  // Windows identity is newly derived, never inherited: the package name, the
+  // appId and the application-manifest assembly all name LOOM, so the NSIS
+  // install/upgrade/uninstall registration is a different identity from any
+  // earlier product build. A parallel installation is neither upgraded nor
+  // uninstalled by this one.
+  if (packageMetadata.name !== 'loom-ai') {
+    throw new Error(`package.json name must be loom-ai for installer identity, found ${packageMetadata.name}`)
   }
-  if (packageMetadata.build?.appId !== 'ai.rovai.desktop') {
-    throw new Error(`build.appId must stay ai.rovai.desktop, found ${packageMetadata.build?.appId}`)
+  if (packageMetadata.build?.appId !== 'ai.loom.desktop') {
+    throw new Error(`build.appId must be ai.loom.desktop, found ${packageMetadata.build?.appId}`)
   }
-  if (!/\bname="RovaiAI\.Desktop"/u.test(applicationManifest)) {
-    throw new Error('the Windows application manifest must keep the RovaiAI.Desktop assembly identity')
+  if (!/name="LoomAI\.Desktop"/u.test(applicationManifest)) {
+    throw new Error('the Windows application manifest must carry the LoomAI.Desktop assembly identity')
   }
-  // The uninstall data section must name the real persisted Electron userData
-  // directory, not the user-visible product name.
-  if (!installerInclude.includes('RMDir /r "$LOCALAPPDATA\\Rovai AI"')) {
-    throw new Error('the LOOM uninstaller must delete the real %LOCALAPPDATA%\\Rovai AI userData directory')
+  // The opt-in uninstall data section must name the real managed data root.
+  if (!installerInclude.includes('RMDir /r "$LOCALAPPDATA\LOOM"')) {
+    throw new Error('the LOOM uninstaller must delete the real %LOCALAPPDATA%\LOOM userData directory')
   }
-  const pollMs = nsisDefineNumber(installerInclude, 'ROVAI_SHUTDOWN_POLL_MS')
-  const gracefulMs = nsisDefineNumber(installerInclude, 'ROVAI_GRACEFUL_SHUTDOWN_MS')
-  const forceMs = nsisDefineNumber(installerInclude, 'ROVAI_FORCE_SHUTDOWN_MS')
-  const gracefulTicks = nsisDefineNumber(installerInclude, 'ROVAI_GRACEFUL_SHUTDOWN_TICKS')
-  const forceTicks = nsisDefineNumber(installerInclude, 'ROVAI_FORCE_SHUTDOWN_TICKS')
+  const pollMs = nsisDefineNumber(installerInclude, 'LOOM_SHUTDOWN_POLL_MS')
+  const gracefulMs = nsisDefineNumber(installerInclude, 'LOOM_GRACEFUL_SHUTDOWN_MS')
+  const forceMs = nsisDefineNumber(installerInclude, 'LOOM_FORCE_SHUTDOWN_MS')
+  const gracefulTicks = nsisDefineNumber(installerInclude, 'LOOM_GRACEFUL_SHUTDOWN_TICKS')
+  const forceTicks = nsisDefineNumber(installerInclude, 'LOOM_FORCE_SHUTDOWN_TICKS')
   if (gracefulMs !== 20_000
       || forceMs !== 5_000
       || pollMs * gracefulTicks !== gracefulMs
@@ -267,8 +268,8 @@ async function verifyInstallerConfiguration() {
   }
   for (const required of [
     '!macro customCheckAppRunning',
-    'ROVAI_REQUEST_GRACEFUL_CLOSE',
-    'ROVAI_WAIT_FOR_QUIESCENCE ${ROVAI_GRACEFUL_SHUTDOWN_MS} ${ROVAI_GRACEFUL_SHUTDOWN_TICKS}',
+    'LOOM_REQUEST_GRACEFUL_CLOSE',
+    'LOOM_WAIT_FOR_QUIESCENCE ${LOOM_GRACEFUL_SHUTDOWN_MS} ${LOOM_GRACEFUL_SHUTDOWN_TICKS}',
     'Refusing to force-close a process whose installation path could not be verified',
     '!macro customUnInstallCheck'
   ]) {
@@ -279,20 +280,30 @@ async function verifyInstallerConfiguration() {
   if (installerInclude.includes('!insertmacro KILL_PROCESS')) {
     throw new Error('NSIS running-App fallback must not force-close a path-unverified process')
   }
-  // Detection covers both naming generations; the installation-path check is
-  // still the authority, so the force-close scope is not widened.
-  for (const required of [
-    'rovai-host.exe',
-    'loom-host.exe',
-    'rovai-core.exe',
-    'loom-core.exe',
-    'loom.exe'
-  ]) {
+  // Detection and force close are limited to this product's own image names; the
+  // installation-path check stays the authority, so the scope never widens.
+  for (const required of ['Loom.exe', 'loom-host.exe', 'loom-core.exe', 'loom.exe']) {
     if (!coordinator.includes(required)) {
-      throw new Error(`installer process coordinator is missing legacy/current image name ${required}`)
+      throw new Error(`installer process coordinator is missing the managed image name ${required}`)
     }
     if (!installerInclude.includes(required)) {
-      throw new Error(`installer image-name fallback is missing legacy/current image name ${required}`)
+      throw new Error(`installer image-name fallback is missing the managed image name ${required}`)
+    }
+  }
+  // The managed set is closed: every image name either side can act on must be
+  // one of the four LOOM programs. Any other spelling would widen the scope.
+  const managed = new Set(['Loom.exe', 'loom-host.exe', 'loom-core.exe', 'loom.exe'])
+  const coordinatorNames = new Set(
+    (coordinator.match(/^\s*'([A-Za-z0-9._-]+\.exe)',$/gmu) ?? [])
+      .map(line => line.trim().slice(1, -2))
+  )
+  coordinatorNames.delete('${APP_EXECUTABLE_FILENAME}')
+  for (const name of coordinatorNames) {
+    if (!managed.has(name)) throw new Error(`installer process coordinator manages an undeclared image name: ${name}`)
+  }
+  for (const [, name] of installerInclude.matchAll(/FIND_PROCESS "([^"]+)"/gu)) {
+    if (name !== '${APP_EXECUTABLE_FILENAME}' && !managed.has(name)) {
+      throw new Error(`installer image-name fallback polls an undeclared image name: ${name}`)
     }
   }
   if (!coordinator.includes('Test-PathInsideInstallDirectory')) {
@@ -436,17 +447,17 @@ try {
   }
   const cliVersion = run(cliExecutable, ['--version'])
   // The bundled Agent CLI ships as `loom`/`loom.exe`, but its `--version` banner
-  // first field stays the frozen `rovai` protocol token. loom-node's
-  // builtin_bridge rejects any other first field, so this release check must
-  // keep requiring all four fields verbatim rather than only the tail.
+  // wire name is `loom`. loom-node's builtin_bridge parses exactly that first
+  // field, so this release check requires all four fields verbatim rather than
+  // only the tail.
   const expectedCliVersion =
-    `rovai ${packageMetadata.version} contract-v${builtinToolContractVersion} ipc-v${builtinToolIpcProtocolVersion}`
+    `loom ${packageMetadata.version} contract-v${builtinToolContractVersion} ipc-v${builtinToolIpcProtocolVersion}`
   if (cliVersion.trim() !== expectedCliVersion) {
     throw new Error(`unexpected packaged CLI version: ${cliVersion} (expected ${expectedCliVersion})`)
   }
   report.push(`CLI: ${cliVersion}`)
 
-  isolatedParent = await mkdtemp(join(tmpdir(), 'rovai-windows-verifier-'))
+  isolatedParent = await mkdtemp(join(tmpdir(), 'loom-windows-verifier-'))
   const dataRoot = join(isolatedParent, 'data-root')
   const prepared = JSON.parse(run(hostExecutable, ['--prepare-windows-data-root', dataRoot]))
   if (resolve(prepared.root) !== resolve(dataRoot)) throw new Error('Core prepared the wrong isolated data root')

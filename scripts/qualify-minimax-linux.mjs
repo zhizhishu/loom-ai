@@ -35,7 +35,7 @@ const syntheticKeyA = 'qualification-a-' + randomUUID(), syntheticKeyB = 'qualif
 const markerA = 'LINUX_A_' + randomUUID(), markerB = 'LINUX_B_' + randomUUID()
 const compactionSkillMarker = 'COMPACT_SKILL_' + randomUUID()
 const userSkillMarker = 'USER_SKILL_' + randomUUID()
-const nativeExecutable = process.env.ROVAI_MINIMAX_CODE_BIN ?? '/home/rovai-test/.local/bin/mcode'
+const nativeExecutable = process.env.LOOM_MINIMAX_CODE_BIN ?? '/home/loom-test/.local/bin/mcode'
 const nativeVersion = execFileSync(nativeExecutable, ['--version'], { encoding: 'utf8' }).trim()
 const events = [], requests = []
 const ownedServers = [], forbiddenPromptSecrets = [upstreamKey]
@@ -216,12 +216,12 @@ import {writeFileSync,readFileSync,copyFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 const results=[];
 const call=(args,input={})=>{
-  const child=spawnSync(process.env.ROVAI_AGENT_CLI,args,{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+  const child=spawnSync(process.env.LOOM_AGENT_CLI,args,{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
   const value=JSON.parse(child.stdout); results.push({args,status:child.status,value});
   writeFileSync(${JSON.stringify(resultFile)},JSON.stringify(results,null,2));
   assert.equal(child.status,0,JSON.stringify({args,value,stderr:child.stderr}));assert.ok(!value.error,JSON.stringify(value));return value;
 };
-assert.ok(process.env.ROVAI_CLI_CONTEXT);copyFileSync(process.env.ROVAI_CLI_CONTEXT,${JSON.stringify(contextCopy)});
+assert.ok(process.env.LOOM_CLI_CONTEXT);copyFileSync(process.env.LOOM_CLI_CONTEXT,${JSON.stringify(contextCopy)});
 call(['member','list']);
 const self=call(['member','get'],{agentId:'agent_2'});
 call(['member','update'],{agentId:'agent_2',expectedVersion:self.version,requestId:randomUUID(),growthTopic:'Linux qualification fixture'});
@@ -252,8 +252,8 @@ console.log('LINUX_CLI_SCRIPT_OK');
   assert.ok(publicText(publicRun).includes('LINUX_CLI_29_OK'))
   const evidence = await request('agentRunEvidence.list', { threadId, agentRunId: publicRun.run.id, afterSequence: 0, limit: 1000 })
   report.cliEvidence = evidence
-  const expired = spawnSync(dirname(coreExecutable) + '/rovai', ['thread', 'list'], {
-    env: { ...process.env, ROVAI_CLI_CONTEXT: contextCopy }, encoding: 'utf8', timeout: 10_000,
+  const expired = spawnSync(dirname(coreExecutable) + '/loom', ['thread', 'list'], {
+    env: { ...process.env, LOOM_CLI_CONTEXT: contextCopy }, encoding: 'utf8', timeout: 10_000,
     stdio: ['pipe', 'pipe', 'pipe']
   })
   assert.notEqual(expired.status, 0, 'The completed Run lease must reject')
@@ -261,7 +261,7 @@ console.log('LINUX_CLI_SCRIPT_OK');
   await passed('29 public-context CLI operations and expired Run lease rejection', { run: publicRun.run.id, invocations: results.length })
   const privateSeed = 'PRIVATE_HISTORY_SEED_' + randomUUID()
   const privateScript = join(project, 'verify-private-cli.mjs'), privateResult = join(project, 'private-cli-result.json')
-  await writeFile(privateScript, `import {spawnSync} from 'node:child_process';import {writeFileSync} from 'node:fs';import assert from 'node:assert/strict';const r=spawnSync(process.env.ROVAI_AGENT_CLI,['single-chat','history'],{input:'{}',encoding:'utf8',timeout:10000});const value=JSON.parse(r.stdout);writeFileSync(${JSON.stringify(privateResult)},JSON.stringify({status:r.status,value}));assert.equal(r.status,0);assert.ok(!value.error);assert.ok(value.messages.some(message=>message.body?.includes(${JSON.stringify(privateSeed)})));console.log('PRIVATE_CLI_OK');`, { mode: 0o600 })
+  await writeFile(privateScript, `import {spawnSync} from 'node:child_process';import {writeFileSync} from 'node:fs';import assert from 'node:assert/strict';const r=spawnSync(process.env.LOOM_AGENT_CLI,['single-chat','history'],{input:'{}',encoding:'utf8',timeout:10000});const value=JSON.parse(r.stdout);writeFileSync(${JSON.stringify(privateResult)},JSON.stringify({status:r.status,value}));assert.equal(r.status,0);assert.ok(!value.error);assert.ok(value.messages.some(message=>message.body?.includes(${JSON.stringify(privateSeed)})));console.log('PRIVATE_CLI_OK');`, { mode: 0o600 })
   const opened = await command('singleChat.open', { threadId, agentId: 'agent_2' })
   const conversationId = opened.payload.conversationId
   const sendPrivate = async body => {
@@ -304,7 +304,7 @@ async function qualifyCapabilities() {
   const fixtureServer = resolve(import.meta.dirname, '../crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')
   const callMarker = join(project, 'mcp-calls.txt')
   const definition = source => ({ command: process.execPath, args: [fixtureServer],
-    env: { ROVAI_MCP_SMOKE_SOURCE: source, ROVAI_MCP_SMOKE_CALL_MARKER: callMarker } })
+    env: { LOOM_MCP_SMOKE_SOURCE: source, LOOM_MCP_SMOKE_CALL_MARKER: callMarker } })
   await writeFile(join(native, 'mcp.json'), JSON.stringify({ mcpServers: {
     linux_qualification: definition('NATIVE_CONFLICT'), native_unique: definition('NATIVE_UNIQUE')
   } }), { mode: 0o600 })
@@ -313,7 +313,7 @@ async function qualifyCapabilities() {
     const result = await request(method, { expectedConfigDigest: config.configDigest, ...value })
     assert.equal(result.status, 'ok', JSON.stringify(result)); return result
   }
-  const createdMcp = await mutateMcp('mcp.servers.create', { definitionJson: JSON.stringify({ mcpServers: { linux_qualification: definition('ROVAI_ASSIGNED_V1') } }) })
+  const createdMcp = await mutateMcp('mcp.servers.create', { definitionJson: JSON.stringify({ mcpServers: { linux_qualification: definition('LOOM_ASSIGNED_V1') } }) })
   const serverId = createdMcp.config.servers.find(server => server.name === 'linux_qualification').serverId
   assert.ok(serverId)
   await mutateMcp('mcp.servers.setEnabled', { serverId, enabled: true })
@@ -357,9 +357,9 @@ async function qualifyCapabilities() {
     const path = resolve(data, 'managed-blobs', row.storage_relative_path)
     assert.ok(path.startsWith(join(data, 'managed-blobs') + '/'))
     const bytes = readFileSync(path); assert.equal(digest(bytes), row.sha256)
-    const text = bytes.toString('utf8'), start = text.indexOf('[ROVAI_ADDITIONAL_SKILLS]')
+    const text = bytes.toString('utf8'), start = text.indexOf('[LOOM_ADDITIONAL_SKILLS]')
     assert.ok(start >= 0)
-    const section = text.slice(start, text.indexOf('[/ROVAI_ADDITIONAL_SKILLS]', start))
+    const section = text.slice(start, text.indexOf('[/LOOM_ADDITIONAL_SKILLS]', start))
     const index = JSON.parse(section.split('\n').find(line => line.startsWith('{"root":')))
     return index.skills.map(skill => skill.name)
   }
@@ -375,7 +375,7 @@ async function qualifyCapabilities() {
   assert.ok(selectedNative?.id.startsWith('native:'))
   const first = await probe('capabilities-first', 'Invoke linux-native-qualification through native skill discovery. Read cli-operations and memory-stewardship SKILL.md from the platform index root and member-studio SKILL.md from the Additional Skills root; report their YAML names without executing their workflows. Actually call the echo tool from linux_qualification, native_unique, and linux_http once each with text fresh_first. Do not substitute shell/file access for MCP.', { skills: [selectedNative] })
   const firstText = publicText(first)
-  for (const marker of [nativeMarker, 'ROVAI_ASSIGNED_V1:fresh_first', 'NATIVE_UNIQUE:fresh_first', 'HTTP_ACTUAL:fresh_first']) assert.ok(firstText.includes(marker), firstText)
+  for (const marker of [nativeMarker, 'LOOM_ASSIGNED_V1:fresh_first', 'NATIVE_UNIQUE:fresh_first', 'HTTP_ACTUAL:fresh_first']) assert.ok(firstText.includes(marker), firstText)
   for (const name of ['cli-operations', 'memory-stewardship', 'member-studio']) assert.ok(firstText.includes(name))
   assert.ok(!firstText.includes('NATIVE_CONFLICT:'))
   assert.ok(additional(first.run.id).includes('member-studio'))
@@ -383,10 +383,10 @@ async function qualifyCapabilities() {
   await passed('actual native Skill invocation, platform/toolbox file loading, and assigned/native stdio plus HTTP MCP', { run: first.run.id, binding: first.binding, nativeSkillId: selectedNative.id, additional: additional(first.run.id) })
   await saveProjectSkill(updatedMarker)
   await setToolbox('member-studio', false); await setToolbox('review-duo', true)
-  await mutateMcp('mcp.servers.update', { serverId, definitionJson: JSON.stringify({ mcpServers: { linux_qualification: definition('ROVAI_ASSIGNED_V2') } }) })
+  await mutateMcp('mcp.servers.update', { serverId, definitionJson: JSON.stringify({ mcpServers: { linux_qualification: definition('LOOM_ASSIGNED_V2') } }) })
   const updated = await probe('capabilities-update', 'Invoke linux-native-qualification afresh and read review-duo SKILL.md from the current Additional Skills root, reporting its YAML name without executing its workflow. Call linux_qualification echo with text fresh_updated. Return current actual results, not earlier memory.')
   assert.ok(publicText(updated).includes(updatedMarker)); assert.ok(!publicText(updated).includes(nativeMarker))
-  assert.ok(publicText(updated).includes('ROVAI_ASSIGNED_V2:fresh_updated'))
+  assert.ok(publicText(updated).includes('LOOM_ASSIGNED_V2:fresh_updated'))
   assert.deepEqual(additional(updated.run.id), ['review-duo'])
   assert.deepEqual(updated.binding, first.binding)
   await passed('next Run reads the updated native Skill, current per-member toolbox and updated MCP definition', { run: updated.run.id, binding: updated.binding })
@@ -401,12 +401,12 @@ async function qualifyCapabilities() {
   const adjacent = await createThread('Linux capability adjacent', ['agent_1'])
   stage = 'capabilities-adjacent'
   const neighbor = await turn(adjacent, 'Actually call linux_qualification echo with text adjacent. Return its result through one public-only send, then finish normally.', { agentId: 'agent_1' })
-  assert.ok(publicText(neighbor).includes('NATIVE_CONFLICT:adjacent') && !publicText(neighbor).includes('ROVAI_ASSIGNED'))
+  assert.ok(publicText(neighbor).includes('NATIVE_CONFLICT:adjacent') && !publicText(neighbor).includes('LOOM_ASSIGNED'))
   assert.ok(additional(neighbor.run.id).includes('member-studio'))
   await passed('adjacent member keeps its own toolbox and native MCP instead of another member assignment', { run: neighbor.run.id })
   await mutateMcp('mcp.assignments.set', { serverId, agentId: 'agent_2', assigned: true })
   const reassigned = await probe('capabilities-reassigned', 'Actually call linux_qualification echo with text reassigned and return its current result.')
-  assert.ok(publicText(reassigned).includes('ROVAI_ASSIGNED_V2:reassigned'))
+  assert.ok(publicText(reassigned).includes('LOOM_ASSIGNED_V2:reassigned'))
   await mutateMcp('mcp.servers.delete', { serverId })
   const deleted = await probe('capabilities-deleted', 'Actually call linux_qualification echo with text deleted and return its current result.')
   assert.ok(publicText(deleted).includes('NATIVE_CONFLICT:deleted'))
@@ -566,7 +566,7 @@ async function qualifyCompaction() {
   await core.stop(); core = null
   const control = nativeControl(savedBootstrap)
   try {
-    report.nativeInitialize = await control.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'Rovai isolated Linux qualification', version: '1' } })
+    report.nativeInitialize = await control.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'LOOM isolated Linux qualification', version: '1' } })
     await control.request('session/resume', { sessionId, cwd: project, mcpServers: [] })
     const compact = () => control.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: '/compact Preserve the original private qualification phrase.' }] })
     const generation = (await nativeHistory(sessionId)).generation
@@ -794,11 +794,11 @@ try {
     await writeFile(join(path, 'SKILL.md'), `---\nname: linux-compact-qualification\ndescription: Compaction continuity qualification.\n---\nReport ${compactionSkillMarker}.\n`)
     const id = randomUUID()
     await writeFile(join(data, 'mcp.json'), JSON.stringify({ mcpServers: { compact_fixture: {
-      command: process.execPath, args: [resolve(import.meta.dirname, '../crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: { ROVAI_MCP_SMOKE_SOURCE: 'COMPACT_MCP' }
-    } }, _rovai: { schemaVersion: 2, servers: { compact_fixture: { serverId: id, enabled: true, source: 'user', riskLevel: 'standard' } }, assignments: [{ serverId: id, agentId: 'agent_2' }] } }), { mode: 0o600 })
+      command: process.execPath, args: [resolve(import.meta.dirname, '../crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: { LOOM_MCP_SMOKE_SOURCE: 'COMPACT_MCP' }
+    } }, _loom: { schemaVersion: 2, servers: { compact_fixture: { serverId: id, enabled: true, source: 'user', riskLevel: 'standard' } }, assignments: [{ serverId: id, agentId: 'agent_2' }] } }), { mode: 0o600 })
   }
   await startCore()
-  db = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
+  db = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
   const startup = await request('runtime.startup.get', { runtimeKind: 'minimax-code-cli' })
   await request('runtime.startup.save', { runtimeKind: 'minimax-code-cli', expectedRevision: startup.revision,
     configuration: { programPath: nativeExecutable, environment: [] } })
@@ -829,7 +829,7 @@ try {
   const threadA = await createThread('Linux mcode A')
   report.threadA = threadA
   stage = 'first-run'
-  const first = await turn(threadA, `Remember ${markerA} privately for later turns. Invoke linux-user-qualification through native skill discovery. Use native read on existing.txt, native write to create 新增 文件.txt with one line added-linux followed by a newline, and native edit to replace before with after in existing.txt. Preserve all newlines and keep. Run printf LINUX_COMMAND_OK. Then publish the actual Skill verification value and LINUX_FIRST_OK with exactly one bundled rovai send --public-only call. End with a short nonempty final. Do not ask questions.`)
+  const first = await turn(threadA, `Remember ${markerA} privately for later turns. Invoke linux-user-qualification through native skill discovery. Use native read on existing.txt, native write to create 新增 文件.txt with one line added-linux followed by a newline, and native edit to replace before with after in existing.txt. Preserve all newlines and keep. Run printf LINUX_COMMAND_OK. Then publish the actual Skill verification value and LINUX_FIRST_OK with exactly one bundled loom send --public-only call. End with a short nonempty final. Do not ask questions.`)
   assert.equal(await readFile(join(project, 'existing.txt'), 'utf8'), 'after\nkeep\n')
   assert.equal(await readFile(join(project, '新增 文件.txt'), 'utf8'), 'added-linux\n')
   assert.ok(publicText(first).includes('LINUX_FIRST_OK'))
@@ -915,7 +915,7 @@ try {
     }
   }
   let databaseContainsProviderKey = false
-  for (const name of ['rovai.sqlite', 'rovai.sqlite-wal']) {
+  for (const name of ['loom.sqlite', 'loom.sqlite-wal']) {
     try {
       const bytes = await readFile(join(data, name))
       databaseContainsProviderKey ||= [upstreamKey, syntheticKeyA, syntheticKeyB].some(key => bytes.includes(Buffer.from(key)))

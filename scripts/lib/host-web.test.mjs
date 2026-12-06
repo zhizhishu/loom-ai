@@ -14,8 +14,8 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-const binary = process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
-const uiDirectory = process.env.ROVAI_WEB_UI ?? join(repository, 'out/web')
+const binary = process.env.LOOM_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
+const uiDirectory = process.env.LOOM_WEB_UI ?? join(repository, 'out/web')
 // The client's default wait stays exactly 15_000 ms. Naming each step only adds
 // evidence: a HOST_FIXTURE_TIMEOUT then says which stage stalled instead of the
 // anonymous default label, and no assertion or threshold moves with it.
@@ -27,7 +27,7 @@ const waitFor = (promise, step) => within(promise, FIXTURE_WAIT_MS, `host-web/${
 // Owns the real Desktop pipe + HTTP + unique Core lifetime seam. It uses only
 // isolated directories and public record mutations, never a model or daily data.
 test('Desktop and Web share one Core while listener failure, revocation and stop stay local', { timeout: 90_000 }, async () => {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-host-web-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-host-web-')))
   const builtUiDirectory = uiDirectory
   const ownedUiDirectory = join(fixture, 'web-ui')
   await cp(builtUiDirectory, ownedUiDirectory, { recursive: true })
@@ -44,7 +44,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
   const host = launchHost(binary, [
     ...coreDataDirectoryArguments(dataDir),
     '--skill-library-root', join(dataDir, 'skills'), '--mcp-config-path', join(dataDir, 'mcp.json')
-  ], { cwd: repository, env: { ...process.env, TMPDIR: uploadScratch, TMP: uploadScratch, TEMP: uploadScratch, ROVAI_WEB_DOWNLOAD_MAX_BYTES: String(80 * 1024 * 1024) } })
+  ], { cwd: repository, env: { ...process.env, TMPDIR: uploadScratch, TMP: uploadScratch, TEMP: uploadScratch, LOOM_WEB_DOWNLOAD_MAX_BYTES: String(80 * 1024 * 1024) } })
   const controllers = []
   try {
     await waitFor(host.ready, 'host-ready')
@@ -52,8 +52,8 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const authPath = join(dataDir, 'web-auth.json')
     let inheritedAcl
     const fixtureAcl = (script, sddl = '') => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      `$ErrorActionPreference='Stop'; $p=$env:ROVAI_AUTH_FIXTURE; ${script}`], {
-      encoding: 'utf8', windowsHide: true, env: { ...process.env, ROVAI_AUTH_FIXTURE: authPath, ROVAI_AUTH_SDDL: sddl }
+      `$ErrorActionPreference='Stop'; $p=$env:LOOM_AUTH_FIXTURE; ${script}`], {
+      encoding: 'utf8', windowsHide: true, env: { ...process.env, LOOM_AUTH_FIXTURE: authPath, LOOM_AUTH_SDDL: sddl }
     }).trim()
     let inheritedBytes
     if (process.platform === 'win32') {
@@ -69,7 +69,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       try {
         await assert.rejects(host.request('host.web.token'), error => error?.code === 'HOST_WEB_AUTH_READ_FAILED')
       } finally {
-        fixtureAcl(`$acl=[IO.File]::GetAccessControl($p); $acl.SetSecurityDescriptorSddlForm($env:ROVAI_AUTH_SDDL,[Security.AccessControl.AccessControlSections]::Access); [IO.File]::SetAccessControl($p,$acl)`, originalAcl)
+        fixtureAcl(`$acl=[IO.File]::GetAccessControl($p); $acl.SetSecurityDescriptorSddlForm($env:LOOM_AUTH_SDDL,[Security.AccessControl.AccessControlSections]::Access); [IO.File]::SetAccessControl($p,$acl)`, originalAcl)
       }
       assert.equal(await readAssetFile(authPath, 'utf8'), inheritedBytes)
       // Inherited ACL + extra administrator read ACE + no WRITE_DAC for its
@@ -78,8 +78,8 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       inheritedAcl = fixtureAcl('([IO.File]::GetAccessControl($p)).Sddl')
     }
     const directoryAcl = (script, sddl = '') => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      `$ErrorActionPreference='Stop'; $p=$env:ROVAI_AUTH_FIXTURE; ${script}`], {
-      encoding: 'utf8', windowsHide: true, env: { ...process.env, ROVAI_AUTH_FIXTURE: dataDir, ROVAI_AUTH_SDDL: sddl }
+      `$ErrorActionPreference='Stop'; $p=$env:LOOM_AUTH_FIXTURE; ${script}`], {
+      encoding: 'utf8', windowsHide: true, env: { ...process.env, LOOM_AUTH_FIXTURE: dataDir, LOOM_AUTH_SDDL: sddl }
     }).trim()
     let originalDirectoryAcl
     if (process.platform === 'win32') {
@@ -92,7 +92,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       initialToken = (await host.request('host.web.token')).administratorToken
     }
     finally {
-      if (originalDirectoryAcl) directoryAcl(`$acl=[IO.Directory]::GetAccessControl($p); $acl.SetSecurityDescriptorSddlForm($env:ROVAI_AUTH_SDDL,[Security.AccessControl.AccessControlSections]::Access); [IO.Directory]::SetAccessControl($p,$acl)`, originalDirectoryAcl)
+      if (originalDirectoryAcl) directoryAcl(`$acl=[IO.Directory]::GetAccessControl($p); $acl.SetSecurityDescriptorSddlForm($env:LOOM_AUTH_SDDL,[Security.AccessControl.AccessControlSections]::Access); [IO.Directory]::SetAccessControl($p,$acl)`, originalDirectoryAcl)
     }
     if (process.platform === 'win32') {
       assert.equal(initialToken, 'a'.repeat(64))
@@ -192,7 +192,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       assert.equal(code, expected, 'excluded discovery addresses retain authentication and same-origin admission')
     }
     const login = async (editor) => {
-      const response = await request('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: administrator, ...(editor ? { editor } : {}) }) })
+      const response = await request('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, administratorToken: administrator, ...(editor ? { editor } : {}) }) })
       assert.equal(response.status, 200)
       assert.equal(response.headers.get('set-cookie'), null)
       return response.json()
@@ -218,7 +218,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       const before = await readAssetFile(authPath)
       await chmod(authPath, 0o444)
       try {
-        const rejected = await request('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: administrator }) })
+        const rejected = await request('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, administratorToken: administrator }) })
         assert.equal(rejected.status, 503)
         const failure = await rejected.json()
         assert.equal(failure.error.code, 'session_storage_unavailable')
@@ -229,7 +229,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       } finally { await chmod(authPath, 0o666) }
     }
     const first = await login()
-    assert.equal(first.protocolVersion, 5)
+    assert.equal(first.protocolVersion, 6)
     assert.deepEqual(first.fileTransfers, { uploadMaxBytes: 30 * 1024 * 1024, nativeDownload: true,
       downloadMaxBytes: 80 * 1024 * 1024, downloadAdmissionSeconds: 120 })
     assert.ok(first.expiresAt - first.serverTime <= 30 * 24 * 60 * 60 * 1000 && first.expiresAt - first.serverTime > 30 * 24 * 60 * 60 * 1000 - 10000)
@@ -242,7 +242,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const earlyTiming = await earlyRenewal.json()
     assert.equal(earlyTiming.expiresAt, first.expiresAt)
     assert.equal('token' in earlyTiming, false)
-    const exchange = ticket => request('login-ticket', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, ticket }) })
+    const exchange = ticket => request('login-ticket', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, ticket }) })
     const staleTicket = await host.request('host.web.loginTicket')
     const ticket = await host.request('host.web.loginTicket')
     assert.equal(ticket.expiresInSeconds, 120)
@@ -355,7 +355,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.deepEqual((await call(first, 'commands.reconcile', { operation: 'camps.create', params: directoryParams })).result, directoryCamp)
     // Public Camp editing is local to each Renderer. The Host owns only the
     // authenticated upload source and the one-shot publication command.
-    const forged = await request('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: administrator, editor: { clientId: first.clientId, proof: second.editorProof } }) })
+    const forged = await request('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, administratorToken: administrator, editor: { clientId: first.clientId, proof: second.editorProof } }) })
     assert.equal(forged.status, 401)
     const resumed = await login({ clientId: first.clientId, proof: first.editorProof })
     assert.equal(resumed.clientId, first.clientId)
@@ -364,7 +364,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const input = new TextEncoder().encode('source ref from real HTTP upload')
     const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', input))].map(value => value.toString(16).padStart(2, '0')).join('')
     const intent = { commandId: crypto.randomUUID(), threadId, expectedRevision: 1, displayName: '浏览器 source.txt', byteSize: input.length, sha256 }
-    const spools = async () => (await readdir(uploadScratch)).filter(name => name.startsWith('rovai-web-upload-'))
+    const spools = async () => (await readdir(uploadScratch)).filter(name => name.startsWith('loom-web-upload-'))
     const postUpload = body => request('uploads', { method: 'POST', headers: { Authorization: `Bearer ${first.token}` }, body })
     for (const scenario of ['digest', 'duplicate-file', 'too-large']) {
       const invalid = new FormData(); invalid.append('intent', JSON.stringify(intent))
@@ -394,12 +394,12 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       assert.deepEqual(await spools(), [], 'rejected multipart bytes must leave no unbound source')
     }
     const abort = new AbortController()
-    const boundary = 'rovai-upload-abort-fixture'
+    const boundary = 'loom-upload-abort-fixture'
     const partial = new ReadableStream({ start(controller) {
       controller.enqueue(new TextEncoder().encode(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="partial"\r\nContent-Type: application/octet-stream\r\n\r\n`))
       controller.enqueue(new Uint8Array(64 * 1024))
     } })
-    const interruptedUpload = fetch(`${origin}/api/v1/uploads`, { method: 'POST', headers: { Authorization: `Bearer ${first.token}`, 'X-Rovai-Upload-Command-Id': intent.commandId, 'Content-Type': `multipart/form-data; boundary=${boundary}` }, body: partial, duplex: 'half', signal: abort.signal }).catch(() => undefined)
+    const interruptedUpload = fetch(`${origin}/api/v1/uploads`, { method: 'POST', headers: { Authorization: `Bearer ${first.token}`, 'X-Loom-Upload-Command-Id': intent.commandId, 'Content-Type': `multipart/form-data; boundary=${boundary}` }, body: partial, duplex: 'half', signal: abort.signal }).catch(() => undefined)
     await waitFor((async () => { while ((await spools()).length === 0) await pause(10) })(), 'upload-spool-created')
     abort.abort(); await interruptedUpload
     await waitFor((async () => { while ((await spools()).length !== 0) await pause(10) })(), 'upload-spool-drained')
@@ -488,7 +488,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.equal(await historyFile.text(), new TextDecoder().decode(input))
     // Single Chat retains its Core-owned private pending edit lease.
     const pendingInputId = crypto.randomUUID()
-    const seed = new DatabaseSync(join(dataDir, 'rovai.sqlite'))
+    const seed = new DatabaseSync(join(dataDir, 'loom.sqlite'))
     seed.exec('PRAGMA busy_timeout=5000')
     const now = new Date().toISOString()
     try {
@@ -718,7 +718,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       if (binary && !response.headers.get('content-type').includes('application/json')) {
         assert.equal(response.status, 200)
         return { ok: true, value: { bytes: Buffer.from(await response.arrayBuffer()), mime: response.headers.get('content-type'),
-          contentGeneration: response.headers.get('x-rovai-content-generation'), contentVersion: JSON.parse(response.headers.get('x-rovai-content-version')) } }
+          contentGeneration: response.headers.get('x-loom-content-generation'), contentVersion: JSON.parse(response.headers.get('x-loom-content-version')) } }
       }
       assert.equal(response.status, 200)
       return response.json()
@@ -1120,7 +1120,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       operation: 'notifications.acknowledgeThreadInterruptions', params: interruptionRead
     })).result, interruptionReceipt)
     const exported = await call(first, 'diagnostics.export')
-    assert.equal(exported.format, 'rovai-diagnostics-v5')
+    assert.equal(exported.format, 'loom-diagnostics-v5')
     assert.equal(JSON.stringify(exported).includes(administrator), false)
     assert.equal(JSON.stringify(exported).includes(fixture), false)
     const temporary = await call(first, 'camps.create', { ...createParams, commandId: crypto.randomUUID(), name: 'Temporary remote management Camp' })
@@ -1140,7 +1140,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     for (const operation of ['threads.delete', 'camps.delete']) {
       assert.deepEqual((await call(first, 'commands.reconcile', { operation, params: deleteParams })).result, deleted, 'deleted Thread receipts remain queryable')
     }
-    const deletionDatabase = new DatabaseSync(join(dataDir, 'rovai.sqlite'), { readOnly: true })
+    const deletionDatabase = new DatabaseSync(join(dataDir, 'loom.sqlite'), { readOnly: true })
     try {
       const cleanup = deletionDatabase.prepare("SELECT status, error_code FROM camp_attachment_view_operation WHERE kind = 'camp_delete_cleanup' AND command_id = ?")
       await waitFor((async () => {
@@ -1179,7 +1179,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       assert.equal(await expectClosed(reader), true, 'rotation must close every client stream')
       reader.releaseLock()
     }
-    const rotatedLogin = await request('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: rotated.administratorToken }) })
+    const rotatedLogin = await request('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, administratorToken: rotated.administratorToken }) })
     assert.equal(rotatedLogin.status, 200)
     const beforeStop = await rotatedLogin.json()
     const unusedBeforeStop = await host.request('host.web.loginTicket')
@@ -1204,9 +1204,9 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const restarted = await host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: ownedUiDirectory })
     assert.equal(restarted.enabled, true)
     assert.equal(restarted.administratorToken, rotated.administratorToken, 'restart reuses the retained credential')
-    assert.equal((await fetch(`${restarted.origin}/api/v1/login-ticket`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, ticket: unusedBeforeStop.ticket }) })).status, 401)
+    assert.equal((await fetch(`${restarted.origin}/api/v1/login-ticket`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, ticket: unusedBeforeStop.ticket }) })).status, 401)
     assert.equal((await fetch(`${restarted.origin}/api/v1/capabilities`, { headers: { Authorization: `Bearer ${beforeStop.token}` } })).status, 401, 'old browser sessions cannot resume after stop')
-    const beforeExitReply = await fetch(`${restarted.origin}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: restarted.administratorToken }) })
+    const beforeExitReply = await fetch(`${restarted.origin}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 6, administratorToken: restarted.administratorToken }) })
     assert.equal(beforeExitReply.status, 200, 'the retained credential permits a fresh login')
     const beforeExit = await beforeExitReply.json()
     // Restart regression: this seam is a real listener stop plus start, so the
@@ -1324,7 +1324,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
 // waiting, claim it into an AgentRun, or settle the missing Runtime configuration;
 // domain tests own execution and recovery.
 test('Host clock consumes scheduled occurrences with Web stopped and in standalone mode', { timeout: 180_000 }, async () => {
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-host-clock-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-host-clock-')))
   const dataDir = join(fixture, 'data')
   const args = [...coreDataDirectoryArguments(dataDir), '--skill-library-root', join(dataDir, 'skills'), '--mcp-config-path', join(dataDir, 'mcp.json')]
   console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir, skillLibraryRoot: join(dataDir, 'skills'), mcpConfigPath: join(dataDir, 'mcp.json'), runtime: false }))
@@ -1374,7 +1374,7 @@ test('Host clock consumes scheduled occurrences with Web stopped and in standalo
     const started = await desktop.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory })
     await desktop.request('host.web.stop')
     await assert.rejects(fetch(started.origin, { signal: AbortSignal.timeout(1000) }))
-    database = new DatabaseSync(join(dataDir, 'rovai.sqlite'), { readOnly: true })
+    database = new DatabaseSync(join(dataDir, 'loom.sqlite'), { readOnly: true })
     const rows = id => database.prepare(`
       SELECT occurrence.status, occurrence.reason, occurrence.camp_id,
              occurrence.trigger_message_id, occurrence.trigger_delivery_id,

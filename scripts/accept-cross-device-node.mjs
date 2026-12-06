@@ -110,7 +110,7 @@ async function runHostPrepare (options) {
   const baselineRemoteNodeIds = remoteNodeIds(before)
 
   // Source-verified: every call mints a new code and keeps each one redeemable for its
-  // own full TTL (crates/rovai-web/src/nodes.rs::issue_pairing), so a second issue can
+  // own full TTL (crates/loom-web/src/nodes.rs::issue_pairing), so a second issue can
   // never consume the first one. Whether the Host repeats the previous code is recorded
   // as observed, never assumed.
   const first = await client.issuePairing()
@@ -163,7 +163,7 @@ function readPairCode (options) {
 
 /**
  * The host issues five random bytes as unpadded RFC 4648 Base32
- * (`crates/rovai-web/src/nodes.rs::random_pairing_code`), which is exactly eight
+ * (`crates/loom-web/src/nodes.rs::random_pairing_code`), which is exactly eight
  * characters from `A-Z2-7`. Lowercase and hex are refused instead of repaired.
  */
 function parsePairCode (text, label) {

@@ -31,7 +31,7 @@ function materialFixture() {
   const material = { schemaVersion: 1, runId, memberId,
     imports: [{ id: 'skill-a', name: 'selected-skill', description: 'A frozen fixture', revisionId: 'revision-a', contentDigest: 'source-digest-a' }],
     files: [{ path: 'selected-skill/SKILL.md', bytes: bytes.length, sha256: `sha256:${sha(bytes)}` }],
-    section: '[ROVAI_ADDITIONAL_SKILLS]\nfixture index\n[/ROVAI_ADDITIONAL_SKILLS]' }
+    section: '[LOOM_ADDITIONAL_SKILLS]\nfixture index\n[/LOOM_ADDITIONAL_SKILLS]' }
   material.identityDigest = sha(JSON.stringify(canonical({ schemaVersion: material.schemaVersion,
     imports: material.imports, files: material.files, section: material.section })))
   return { material, files: new Map([['selected-skill/SKILL.md', bytes]]), runId, memberId,
@@ -169,7 +169,7 @@ function nativeFixture(overrides = {}) {
       agentRunId: NATIVE_RUN, executionEpoch: 1, kind: 'tool_result', phase: 'completed',
       eventType: 'runtime.action', operationId: 'operation-native-read-1',
       inputPreview: JSON.stringify({ toolCallId: 'tool-call-1', kind: 'read', title: `Read ${path}` }),
-      resultPreview: JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true },
+      resultPreview: JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true },
         output: nativeEnvelope(path) })
     }],
     runId: NATIVE_RUN, expectedPath: path, marker: NATIVE_MARKER,
@@ -244,7 +244,7 @@ test('the DOS verbatim prefix and separator form of the same path still match', 
   const path = fixture.rows[0]
   const verbatim = `\\\\?\\${fixture.expectedPath.replaceAll('/', '\\')}`
   path.inputPreview = JSON.stringify({ kind: 'read', title: `Read ${verbatim} (1 - 3)` })
-  path.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true },
+  path.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true },
     output: nativeEnvelope(verbatim.replace(/^\\\\\?\\/u, '').replaceAll('\\', '/')) })
   assert.equal(nativeReadVerdict(fixture).status, 'PASS')
 })
@@ -257,48 +257,48 @@ test('another Run, another path, another tool or another marker cannot supply th
     ['sibling skill', (fixture, row) => {
       const other = join('D:', 'loom-data', 'runtime', 'skills', NATIVE_RUN, 'skills', 'dsh-accept-ffffffff', 'SKILL.md')
       row.inputPreview = JSON.stringify({ kind: 'read', title: `Read ${other}` })
-      row.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true },
+      row.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true },
         output: nativeEnvelope(other) })
     }, 'native_read_evidence_wrong_path'],
     ['case-similar skill directory', (fixture, row) => {
       const other = nativeArgs(join('D:', 'loom-data')).replace(NATIVE_SKILL, NATIVE_SKILL.toUpperCase())
       row.inputPreview = JSON.stringify({ kind: 'read', title: `Read ${other}` })
-      row.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true },
+      row.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true },
         output: nativeEnvelope(other) })
     }, 'native_read_evidence_wrong_path'],
     ['traversal path', (fixture, row) => {
       const other = `${join('D:', 'loom-data', 'runtime', 'skills', NATIVE_RUN, 'skills')}/../${NATIVE_SKILL}/SKILL.md`
       row.inputPreview = JSON.stringify({ kind: 'read', title: `Read ${other}` })
-      row.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true },
+      row.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true },
         output: nativeEnvelope(other) })
     }, 'native_read_evidence_wrong_path'],
     ['URI-shaped path', (fixture, row) => {
       const other = `file:///${fixture.expectedPath}`
       row.inputPreview = JSON.stringify({ kind: 'read', title: `Read ${other}` })
-      row.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true },
+      row.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true },
         output: nativeEnvelope(other) })
     }, 'native_read_evidence_wrong_path'],
     ['other tool', (fixture, row) => {
       row.inputPreview = JSON.stringify({ kind: 'shell', title: 'Bash' })
     }, 'native_read_evidence_not_read_tool'],
     ['unobserved result', (fixture, row) => {
-      row.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: false },
+      row.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: false },
         output: nativeEnvelope(fixture.expectedPath) })
     }, 'native_read_evidence_incomplete'],
     ['in-progress result', (fixture, row) => {
-      row.resultPreview = JSON.stringify({ status: 'in_progress', _rovaiLifecycle: { resultObserved: true },
+      row.resultPreview = JSON.stringify({ status: 'in_progress', _loomLifecycle: { resultObserved: true },
         output: nativeEnvelope(fixture.expectedPath) })
     }, 'native_read_evidence_incomplete'],
     ['truncated output', (fixture, row) => {
       const full = nativeEnvelope(fixture.expectedPath)
-      row.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true },
+      row.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true },
         output: full.slice(0, full.length - 20) })
     }, 'native_read_evidence_incomplete'],
     ['missing output', (fixture, row) => {
-      row.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true } })
+      row.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true } })
     }, 'native_read_evidence_incomplete'],
     ['stale marker', (fixture, row) => {
-      row.resultPreview = JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true },
+      row.resultPreview = JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true },
         output: nativeEnvelope(fixture.expectedPath, 'NATIVE_READ_marker_00000000') })
     }, 'native_read_evidence_marker_missing']
   ]
@@ -375,7 +375,7 @@ async function nativeDatabaseFixture(t, { epoch = 1, evidenceEpoch = epoch } = {
   const dataDir = join(root, 'data')
   await mkdir(dataDir, { recursive: true })
   const expectedPath = nativeArgs(dataDir)
-  const database = new DatabaseSync(join(dataDir, 'rovai.sqlite'))
+  const database = new DatabaseSync(join(dataDir, 'loom.sqlite'))
   database.exec(`CREATE TABLE agent_run(id TEXT PRIMARY KEY, execution_epoch INTEGER NOT NULL);
     CREATE TABLE agent_run_execution_evidence(id TEXT PRIMARY KEY, agent_run_id TEXT NOT NULL,
       execution_epoch INTEGER NOT NULL, kind TEXT, phase TEXT, event_type TEXT, operation_id TEXT,
@@ -389,7 +389,7 @@ async function nativeDatabaseFixture(t, { epoch = 1, evidenceEpoch = epoch } = {
   const receipt = (id, runId, evidenceEpochValue, path) => insert.run(id, runId, evidenceEpochValue,
     'tool_result', 'completed', 'runtime.action', `operation-${id}`,
     JSON.stringify({ kind: 'read', title: 'read' }),
-    JSON.stringify({ status: 'completed', _rovaiLifecycle: { resultObserved: true }, output: nativeEnvelope(path),
+    JSON.stringify({ status: 'completed', _loomLifecycle: { resultObserved: true }, output: nativeEnvelope(path),
       runtimeFileOperation: { schemaVersion: 2, operationKind: 'read', path,
         source: 'runtime_reported', status: 'available', sourceMetadata: { adapterKind: 'deepseek-harness',
           sourceEventKind: 'session/update.tool_call_update.completed' } } }),

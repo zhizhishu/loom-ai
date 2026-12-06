@@ -2,7 +2,7 @@
 //
 // The acceptance it exists for: the Host admits its node channel on the loopback
 // listener, or through the configured https public origin only
-// (`crates/rovai-web/src/nodes.rs::node_channel_transport`). A test machine has no
+// (`crates/loom-web/src/nodes.rs::node_channel_transport`). A test machine has no
 // public certificate and no DNS name, so this proxy is the smallest honest stand-in
 // for the TLS reverse proxy a deployment uses: a real TLS handshake, real HTTP/1.1
 // and a real WebSocket upgrade over it, and a plaintext hop to the Host that still

@@ -187,7 +187,7 @@ async function main() {
     })
     written.push(await writeJson('feishu/project-selection-card-topic-empty.json', topicCard))
 
-    written.push(await writeJson('feishu/rovai-action-values.json', {
+    written.push(await writeJson('feishu/legacy-action-values.json', {
       note: 'Old sender action values. `emitted` is what the pre-hard-cut Feishu sender writes; '
         + '`acceptedLegacy` is still decoded by the old parser but is never emitted by it. '
         + 'This file records the old contract only; it makes no claim about the new side.',

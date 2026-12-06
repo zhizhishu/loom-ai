@@ -36,7 +36,7 @@ test('repository release notes are present and bound to the package version', as
 test('requires the Cargo workspace version to equal the package version', () => {
   const cargoToml = [
     '[workspace]',
-    'members = ["crates/rovai-core"]',
+    'members = ["crates/loom-core"]',
     'resolver = "3"',
     '',
     '[workspace.package]',
@@ -55,7 +55,7 @@ test('requires the Cargo workspace version to equal the package version', () => 
 test('reads the version only from the [workspace.package] table', () => {
   const cargoToml = [
     '[package]',
-    'name = "rovai-core"',
+    'name = "loom-core"',
     'version = "9.9.9"',
     '',
     '[workspace.dependencies]',
@@ -70,7 +70,7 @@ test('reads the version only from the [workspace.package] table', () => {
     'version = "0.1.0"',
     '',
     '[[bin]]',
-    'name = "rovai-host"'
+    'name = "loom-host"'
   ].join('\n')
 
   // 其它表（包里、依赖表、profile）里的 version 既不能冒充声明，也不能让本段解析落到后面的表。

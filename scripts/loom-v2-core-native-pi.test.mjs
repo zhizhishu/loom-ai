@@ -22,7 +22,7 @@ import {
 
 const windowsOnly = process.platform === 'win32'
 
-test('builtin helper is never substituted: a missing same-source rovai.exe is a specific BLOCKED', async () => {
+test('builtin helper is never substituted: a missing same-source loom.exe is a specific BLOCKED', async () => {
   // Root's manifest (not this harness) establishes same-source provenance; the harness only records
   // the helper hash beside the frozen Core binary and never claims compatibility from its presence.
   assert.match(ROOT_PROVIDED_HELPER_SHA256, /^[0-9a-f]{64}$/, 'the Root-provided helper hash must be a real sha256')
@@ -32,7 +32,7 @@ test('builtin helper is never substituted: a missing same-source rovai.exe is a 
       () => resolveBuiltinToolHelper({ coreBinaryPath: join(empty, 'loom-core.exe') }),
       (error) => {
         assert.equal(error.code, 'BLOCKED_BUILTIN_HELPER_MISSING')
-        assert.match(error.message, /same-source rovai\.exe/)
+        assert.match(error.message, /same-source loom\.exe/)
         return true
       }
     )
@@ -64,7 +64,7 @@ test('the isolated Core environment never inherits host credentials', {
       assert.equal(key in env, false, `${key} must never reach the Core child environment`)
     }
     assert.equal(env.PI_CODING_AGENT_DIR, agentDir)
-    assert.equal(env.ROVAI_EMBEDDED_PI_ROOT.includes(join('resources', 'runtime', 'pi')), true)
+    assert.equal(env.LOOM_EMBEDDED_PI_ROOT.includes(join('resources', 'runtime', 'pi')), true)
     assert.equal(env.PATH.split(delimiter).length <= 3, true, `PATH must stay minimal: ${env.PATH}`)
     assert.equal(env[FAKE_KEY_ENV_NAME].startsWith('loom-native-'), true, 'the dummy key exists only in the child environment')
   } finally {

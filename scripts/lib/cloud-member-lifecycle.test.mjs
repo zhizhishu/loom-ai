@@ -1,4 +1,4 @@
-// Linux: ROVAI_HOST_BIN=/pkg/loom-host ROVAI_WEB_UI=/pkg/web node --test scripts/lib/cloud-member-lifecycle.test.mjs
+// Linux: LOOM_HOST_BIN=/pkg/loom-host LOOM_WEB_UI=/pkg/web node --test scripts/lib/cloud-member-lifecycle.test.mjs
 //
 // One real packaged Host on a synthetic Server deployment. The Desktop control
 // pipe starts Web; GitHub and Google are loopback fixtures that enforce the S256
@@ -123,9 +123,9 @@ async function startProviderFixture() {
 
 test('packaged Host: claim, invite gate, three member logins, tenant isolation and read-only admin retention', { timeout: 180_000 }, async () => {
   assert.equal(process.platform, 'linux', 'requires the Linux package')
-  assert.ok(process.env.ROVAI_HOST_BIN && process.env.ROVAI_WEB_UI, 'set ROVAI_HOST_BIN and ROVAI_WEB_UI to the packaged assets')
-  const binary = await realpath(process.env.ROVAI_HOST_BIN)
-  const uiDirectory = await realpath(process.env.ROVAI_WEB_UI)
+  assert.ok(process.env.LOOM_HOST_BIN && process.env.LOOM_WEB_UI, 'set LOOM_HOST_BIN and LOOM_WEB_UI to the packaged assets')
+  const binary = await realpath(process.env.LOOM_HOST_BIN)
+  const uiDirectory = await realpath(process.env.LOOM_WEB_UI)
   const index = await readFile(join(uiDirectory, 'index.html'), 'utf8')
   const root = await realpath(await mkdtemp(join(tmpdir(), 'loom-member-lifecycle-')))
   const home = join(root, 'home'), data = join(root, 'core')
@@ -214,7 +214,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
         error: /^\/#login-error=([a-z0-9_]+)$/.exec(location)?.[1]
       }
     }
-    const signIn = ticket => call('login-ticket', { method: 'POST', body: { protocolVersion: 5, ticket } })
+    const signIn = ticket => call('login-ticket', { method: 'POST', body: { protocolVersion: 6, ticket } })
     // Binary archive reads: `export` and `export/sqlite` answer gzip bytes.
     const download = async (route, token) => {
       const reply = await fetch(`${origin}/api/v1/${route}`, {
@@ -233,7 +233,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.ok(page.status === 200 && page.headers.get('content-type') === 'text/html; charset=utf-8')
     // The Host substitutes only its public presentation kind in the package entry.
     const served = await page.text()
-    assert.ok(['desktop', 'server'].some(kind => served === index.replaceAll('__ROVAI_HOST_KIND__', kind)))
+    assert.ok(['desktop', 'server'].some(kind => served === index.replaceAll('__LOOM_HOST_KIND__', kind)))
 
     stage = 'anonymous identity policy'
     const policy = status(await call('auth/status'), 200).json
@@ -252,7 +252,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.equal((await call('capabilities')).status, 401, 'no anonymous Session')
 
     stage = 'desktop token door is closed on a server'
-    const legacy = await call('login', { method: 'POST', body: { protocolVersion: 5, administratorToken: web.administratorToken } })
+    const legacy = await call('login', { method: 'POST', body: { protocolVersion: 6, administratorToken: web.administratorToken } })
     status(legacy, 404)
     assert.equal(legacy.json.error.code, 'resource_not_found')
     assert.equal((await call('cloud/users')).status, 404, 'the personal cloud surface is not mounted on a Server')
@@ -477,7 +477,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     multipart.append('intent', JSON.stringify(uploadIntent))
     multipart.append('file', new Blob([ATTACHMENT_TEXT], { type: 'text/plain' }), uploadIntent.displayName)
     const uploaded = status(await fetch(`${origin}/api/v1/uploads`, {
-      method: 'POST', headers: { Origin: origin, Authorization: `Bearer ${aToken}`, 'x-rovai-upload-command-id': uploadCommand },
+      method: 'POST', headers: { Origin: origin, Authorization: `Bearer ${aToken}`, 'x-loom-upload-command-id': uploadCommand },
       body: multipart, signal: AbortSignal.timeout(30_000)
     }), 200)
     const uploadedSource = (await uploaded.json()).draft
@@ -525,7 +525,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     pasteMultipart.append('intent', JSON.stringify(pasteIntent))
     pasteMultipart.append('file', new Blob([pastedBytes], { type: 'text/plain;charset=utf-8' }), pasteIntent.displayName)
     const pasted = await fetch(`${origin}/api/v1/uploads`, {
-      method: 'POST', headers: { Origin: origin, Authorization: `Bearer ${aToken}`, 'x-rovai-upload-command-id': pasteCommand },
+      method: 'POST', headers: { Origin: origin, Authorization: `Bearer ${aToken}`, 'x-loom-upload-command-id': pasteCommand },
       body: pasteMultipart, signal: AbortSignal.timeout(30_000)
     })
     if (pasted.status !== 200) console.error('long-text paste upload failed:', await pasted.clone().text())

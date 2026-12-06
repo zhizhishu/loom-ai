@@ -549,7 +549,7 @@ test('real page creates and starts the work, then approves the relay scope for t
       const session = await loginApi(config.origin, adminToken)
       const facts = (operation, params = {}) => requestApi(config.origin, session, operation, params)
       assert.ok(config.dataDir, 'external acceptance must name its isolated dataDir for the running Host schema check')
-      const hostSchema = await verifyRunningHostSchema({ request: facts, databasePath: join(config.dataDir, 'rovai.sqlite') })
+      const hostSchema = await verifyRunningHostSchema({ request: facts, databasePath: join(config.dataDir, 'loom.sqlite') })
       report.steps.hostMode = 'external-read-only'
       report.steps.externalHostClosed = false
       return {
@@ -651,10 +651,10 @@ test('real page authorizes a paired Node desktop, the Pi model drives it, and re
     secrets.push(providerKey)
     const python = requiredPath('the desktop interpreter', process.env.LOOM_COMPUTER_PYTHON ?? '/usr/bin/python3')
     const chrome = requiredPath('an acceptance browser', process.env.LOOM_ACCEPTANCE_CHROME ?? '/usr/bin/chromium')
-    const serverBinary = requiredPath('rovai-server', process.env.ROVAI_SERVER_BIN ?? join(debugDirectory(), 'rovai-server'))
+    const serverBinary = requiredPath('loom-server', process.env.LOOM_SERVER_BIN ?? join(debugDirectory(), 'loom-server'))
     const nodeBinary = requiredPath('loom-node', process.env.LOOM_NODE_BIN ?? join(debugDirectory(), 'loom-node'))
     const helper = requiredPath('the desktop helper', join(REPOSITORY, 'resources/computer/host_desktop.py'))
-    const webUi = requiredPath('the production WebUI bundle', process.env.ROVAI_WEB_UI ?? join(REPOSITORY, 'out/web'))
+    const webUi = requiredPath('the production WebUI bundle', process.env.LOOM_WEB_UI ?? join(REPOSITORY, 'out/web'))
     const bridgeScript = requiredPath('the agent MCP bridge', join(REPOSITORY, 'resources/computer/mcp_bridge.py'))
     assert.equal(existsSync(join(webUi, 'index.html')), true, 'the production WebUI bundle has no index.html')
     const base = await mkdtemp(join(tmpdir(), 'loom-computer-live-'))
@@ -1021,7 +1021,7 @@ async function loginApi (origin, administratorToken) {
   const response = await fetch(`${origin}/api/v1/login`, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ protocolVersion: 5, administratorToken })
+    body: JSON.stringify({ protocolVersion: 6, administratorToken })
   })
   assert.equal(response.status, 200, 'the isolated Host refused the administrator login')
   const body = await response.json()

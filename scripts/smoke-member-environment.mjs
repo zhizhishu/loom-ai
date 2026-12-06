@@ -13,7 +13,7 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 
 if (process.platform === 'win32') throw new Error('This shell fixture requires macOS or Linux')
 const root = resolve(import.meta.dirname, '..')
-const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-member-environment-smoke-')))
+const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-member-environment-smoke-')))
 const data = join(fixture, 'core'), home = join(fixture, 'home')
 const executable = join(fixture, 'claude-fixture')
 const kind = 'claude-code-cli', memberId = 'agent_1'
@@ -74,7 +74,7 @@ try {
   // Seed only the lazy Conversation boundary while the disposable Core is stopped.
   // Environment capture/reset and native generation are exercised by the Rust owners.
   await core.stop()
-  const sessionFixture = new DatabaseSync(join(data, 'rovai.sqlite'))
+  const sessionFixture = new DatabaseSync(join(data, 'loom.sqlite'))
   sessionFixture.prepare(`INSERT INTO conversation(id,camp_id,agent_id,kind,version,created_at,updated_at)
     VALUES(?,?,?,'camp_member',1,datetime('now'),datetime('now'))`).run('fixture-member-session', campId, memberId)
   sessionFixture.close()
@@ -98,7 +98,7 @@ try {
   assert.deepEqual((await get()).environment, {})
   assert.ok(!core.events.some(event => JSON.stringify(event).includes(secret)))
   await core.stop()
-  const database = await readFile(join(data, 'rovai.sqlite'))
+  const database = await readFile(join(data, 'loom.sqlite'))
   assert.ok(!database.includes(Buffer.from(secret)), 'Credentials are encrypted in persisted SQLite')
   // Archive migration/rollback is owned by member_environment::tests. Seed only
   // this encrypted current-schema archive to exercise the Owner API and diagnostics.
@@ -106,7 +106,7 @@ try {
   const cipher = createCipheriv('aes-256-gcm', await readFile(join(data, 'member-environment/key')), nonce)
   cipher.setAAD(Buffer.from(`legacy:${kind}`))
   const ciphertext = Buffer.concat([nonce, cipher.update(JSON.stringify({ ANTHROPIC_API_KEY: secret })), cipher.final(), cipher.getAuthTag()])
-  const legacy = new DatabaseSync(join(data, 'rovai.sqlite'))
+  const legacy = new DatabaseSync(join(data, 'loom.sqlite'))
   try {
     legacy.prepare('INSERT INTO runtime_environment_legacy(runtime_kind,identity,ciphertext,variable_count) VALUES(?,?,?,1)')
       .run(kind, crypto.randomUUID(), ciphertext)
@@ -142,7 +142,7 @@ function startCore() {
     '--mcp-config-path', join(data, 'mcp.json')
   ], { cwd: fixture, stdio: ['pipe', 'pipe', 'pipe'], env: {
     HOME: home, PATH: '/usr/bin:/bin', SHELL: '/bin/sh', TMPDIR: fixture,
-    ROVAI_CLAUDE_CODE_BIN: executable, CLAUDE_CONFIG_DIR: join(home, '.claude')
+    LOOM_CLAUDE_CODE_BIN: executable, CLAUDE_CONFIG_DIR: join(home, '.claude')
   } })
   const closed = once(child, 'close')
   const events = [], pending = new Map()

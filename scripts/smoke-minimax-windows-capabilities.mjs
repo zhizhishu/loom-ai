@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createMinimaxFixture, repository } from './lib/minimax-live-qualification.mjs'
 
-const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.ROVAI_MINIMAX_NATIVE_SCRIPT,phase:'capabilities',traceProvider:true})
+const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.LOOM_MINIMAX_NATIVE_SCRIPT,phase:'capabilities',traceProvider:true})
 const source=join(f.project,'.minimax/skills/windows-qualification'), marker1=`SKILL_ONE_${randomUUID()}`,marker2=`SKILL_TWO_${randomUUID()}`
 const homonym=join(f.nativeData,'skills/windows-qualification'),homonymMarker=`OTHER_SKILL_${randomUUID()}`
 const serverId=randomUUID(),mcpMarker=join(f.project,'mcp-called.txt')
@@ -25,7 +25,7 @@ try{
   await mkdir(source,{recursive:true})
   await mkdir(homonym,{recursive:true})
   await writeFile(join(homonym,'SKILL.md'),`---\nname: windows-qualification\ndescription: Distinct user-scoped homonym for qualification identity checks.\n---\n\nThis separate Skill has marker ${homonymMarker}.\n`)
-  await writeFile(join(f.data,'mcp.json'),JSON.stringify({mcpServers:{windows_fixture:{command:process.execPath,args:[join(repository,'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')],env:{ROVAI_MCP_SMOKE_SOURCE:'WINDOWS_MCP',ROVAI_MCP_SMOKE_CALL_MARKER:mcpMarker}}},_rovai:{schemaVersion:2,servers:{windows_fixture:{serverId,enabled:true,source:'user',riskLevel:'standard'}},assignments:[{serverId,agentId:'agent_2'}]}}))
+  await writeFile(join(f.data,'mcp.json'),JSON.stringify({mcpServers:{windows_fixture:{command:process.execPath,args:[join(repository,'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')],env:{LOOM_MCP_SMOKE_SOURCE:'WINDOWS_MCP',LOOM_MCP_SMOKE_CALL_MARKER:mcpMarker}}},_loom:{schemaVersion:2,servers:{windows_fixture:{serverId,enabled:true,source:'user',riskLevel:'standard'}},assignments:[{serverId,agentId:'agent_2'}]}}))
   await f.start();await f.configure()
   thread=await f.create('MiniMax Windows capabilities')
   let skill=await importSkill(marker1);selectedSkill=skill;await toolbox(['agent_2'])
@@ -41,7 +41,7 @@ try{
   assert.ok(text(updated).includes(marker2),text(updated));assert.ok(!text(updated).includes(marker1));assert.deepEqual(f.binding(thread),binding)
   await f.checkpoint('native Skill update visible on the next Run of the same Session',{runId:updated.id})
   const config=await f.core.request('mcp.config.get')
-  assert.equal((await f.core.request('mcp.servers.update',{expectedConfigDigest:config.configDigest,serverId,definitionJson:JSON.stringify({mcpServers:{windows_fixture:{command:process.execPath,args:[join(repository,'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')],env:{ROVAI_MCP_SMOKE_SOURCE:'WINDOWS_MCP_UPDATED',ROVAI_MCP_SMOKE_CALL_MARKER:mcpMarker}}}})})).status,'ok')
+  assert.equal((await f.core.request('mcp.servers.update',{expectedConfigDigest:config.configDigest,serverId,definitionJson:JSON.stringify({mcpServers:{windows_fixture:{command:process.execPath,args:[join(repository,'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')],env:{LOOM_MCP_SMOKE_SOURCE:'WINDOWS_MCP_UPDATED',LOOM_MCP_SMOKE_CALL_MARKER:mcpMarker}}}})})).status,'ok')
   const updatedMcp=await run(thread,'Actually call windows_fixture echo once with text updated, then return its current result. Do not reuse a previous result.')
   assert.ok(text(updatedMcp).includes('WINDOWS_MCP_UPDATED:'),text(updatedMcp));assert.deepEqual(f.binding(thread),binding)
   await f.checkpoint('updated MCP definition replaces old process while retaining exact Session',{runId:updatedMcp.id})

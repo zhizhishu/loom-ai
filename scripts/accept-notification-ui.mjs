@@ -28,8 +28,8 @@ import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 // The default is the current packaged App. The program names of the App that is
-// actually driven come from its generation (see packagedProgramPaths), so a
-// pre-rename baseline App still starts when the caller passes it explicitly.
+// actually driven come from the single LOOM generation (see packagedProgramPaths);
+// an App of any other identity is refused.
 const appPath = resolve(appPathArgument() ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
 const checkPaths = process.argv.includes('--check-paths')
 // `--check-paths` is static: it only answers path questions, so a non-desktop host
@@ -37,11 +37,11 @@ const checkPaths = process.argv.includes('--check-paths')
 const stagedTargetKey = checkPaths
   ? readArgument('--target-key') ?? hostTargetOrDesktopDefault()
   : hostSidecarTargetKey()
-// The staged Core's program name follows this host generation and the target
-// decides the suffix. An explicit `--generation` names the staged Core too, so a
-// baseline driver never mixes a Rovai App with a LOOM fixture Core by accident.
+// The staged Core's program name follows the single LOOM generation and the target
+// decides the suffix. An explicit `--generation` can only name `loom`, so a caller
+// never mixes generations.
 const programGeneration = resolvePackageGeneration({
-  requested: process.env.ROVAI_PACKAGE_GENERATION ?? readArgument('--generation'),
+  requested: process.env.LOOM_PACKAGE_GENERATION ?? readArgument('--generation'),
   inferredFrom: basename(appPath)
 }).generation
 const stagedCoreExecutable = stagedCorePath({
@@ -63,14 +63,14 @@ if (checkPaths) {
   }, null, 2))
   process.exit(0)
 }
-const fixtureRoot = process.env.ROVAI_NOTIFICATION_ACCEPT_FIXTURE_ROOT
-  ?? await mkdtemp(join(tmpdir(), 'rovai-notification-ui-accept-'))
+const fixtureRoot = process.env.LOOM_NOTIFICATION_ACCEPT_FIXTURE_ROOT
+  ?? await mkdtemp(join(tmpdir(), 'loom-notification-ui-accept-'))
 const dataDir = join(fixtureRoot, 'user-data')
 const workspaceDir = join(fixtureRoot, 'workspace')
-const outputDir = process.env.ROVAI_NOTIFICATION_ACCEPT_OUTPUT_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-notification-ui-captures-'))
-const databasePath = join(dataDir, 'rovai.sqlite')
-const firstPort = Number(process.env.ROVAI_NOTIFICATION_ACCEPT_DEBUG_PORT ?? 9471)
+const outputDir = process.env.LOOM_NOTIFICATION_ACCEPT_OUTPUT_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-notification-ui-captures-'))
+const databasePath = join(dataDir, 'loom.sqlite')
+const firstPort = Number(process.env.LOOM_NOTIFICATION_ACCEPT_DEBUG_PORT ?? 9471)
 // 原生窗口的日夜只认 `.ln-app[data-theme]`（native.css/product.css 的
 // `.ln-app[data-theme=night]`）；它的唯一真实入口是偏好设置「外观 → 主题」的 ChoiceMenu。
 const NATIVE_THEME_TRIGGER = '[aria-labelledby="settings-appearance"] .ln-choice'
@@ -189,7 +189,7 @@ async function enableTaskCapability(cdp) {
   }
   await evaluate(cdp, `window.dispatchEvent(new Event('focus'))`)
   await waitForExpression(cdp,
-    `window.rovai.request('preferences.tasks.get').then((value) => value.enabled === true)`,
+    `window.loom.request('preferences.tasks.get').then((value) => value.enabled === true)`,
     15_000, true)
 }
 
@@ -270,7 +270,7 @@ async function setPrimaryHeadsUpPreference(cdp, enabled) {
       `document.querySelector('[data-notification-preference="headsUpEnabled"] button[role="switch"]')?.click()`)
   }
   await waitForExpression(cdp,
-    `window.rovai.request('notifications.preference.get')
+    `window.loom.request('notifications.preference.get')
       .then((value) => value.headsUpEnabled === ${JSON.stringify(enabled)})`,
   15_000, true)
   await waitForExpression(cdp,
@@ -311,13 +311,13 @@ async function assertStatusFilterCheckbox(cdp) {
     'Mission status fixture was not in its installed default state')
   await evaluate(cdp, `document.querySelector('${box}')?.click()`)
   await waitForExpression(cdp,
-    `window.rovai.request('notifications.preference.get')
+    `window.loom.request('notifications.preference.get')
       .then((value) => value.missionStatuses.includes('in_progress'))`,
   15_000, true)
   await waitForExpression(cdp, `document.querySelector('${box}')?.getAttribute('aria-disabled') === null`)
   await evaluate(cdp, `document.querySelector('${box}')?.click()`)
   await waitForExpression(cdp,
-    `window.rovai.request('notifications.preference.get')
+    `window.loom.request('notifications.preference.get')
       .then((value) => !value.missionStatuses.includes('in_progress'))`,
   15_000, true)
   await waitForExpression(cdp, `document.querySelector('${box}')?.getAttribute('aria-disabled') === null`)
@@ -445,7 +445,7 @@ async function assertNotificationPreferenceRecovery(cdp) {
 
   await evaluate(cdp, `document.querySelector('${control}')?.click()`)
   await waitForExpression(cdp,
-    `window.rovai.request('notifications.preference.get')
+    `window.loom.request('notifications.preference.get')
       .then((value) => value.approvalHeadsUpEnabled === true)`,
   15_000, true)
 }
@@ -467,7 +467,7 @@ async function clickWithPointer(cdp, expression, description) {
 
 async function request(cdp, method, params = {}) {
   return evaluate(cdp,
-    `window.rovai.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
+    `window.loom.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
 }
 
 /** 日夜证据必须落在原生窗口自己身上：
@@ -477,7 +477,7 @@ async function request(cdp, method, params = {}) {
  *    账户菜单、主题触发器、主题选项都走真实指针；等不到目标主题就直接失败，不拿日间证据
  *    冒充夜间。 */
 async function setTheme(cdp, preference) {
-  await evaluate(cdp, `window.rovai.appearance.setPreference(${JSON.stringify(preference)})`, true)
+  await evaluate(cdp, `window.loom.appearance.setPreference(${JSON.stringify(preference)})`, true)
   const expectedTheme = preference === 'night' ? 'night' : 'day'
   await waitForExpression(cdp,
     `document.documentElement.dataset.theme === ${JSON.stringify(expectedTheme)}`)
@@ -541,10 +541,10 @@ async function emulateDesktopZoom(cdp, physicalWidth, physicalHeight, zoomFactor
   })()`)
 }
 
-// The App image and the bundled Core are named by the generation of the App that
-// was handed in; an App that is neither shipped spelling is refused instead of
-// being read as the current package.
-function packagedProgramPaths(generation = process.env.ROVAI_PACKAGE_GENERATION ?? readArgument('--generation')) {
+// The App image and the bundled Core are named by the App that was handed in;
+// an App that is not the LOOM build is refused instead of being read as the
+// current package.
+function packagedProgramPaths(generation = process.env.LOOM_PACKAGE_GENERATION ?? readArgument('--generation')) {
   const resolved = resolvePackageGeneration({ requested: generation, inferredFrom: basename(appPath) })
   return {
     generation: resolved.generation,
@@ -585,8 +585,8 @@ function hostTargetOrDesktopDefault() {
 
 async function enforceChineseInterface(cdp) {
   const snapshot = await evaluate(cdp,
-    `window.rovai.generalPreferences.setInterfaceLanguagePreference('zh-CN')
-      .then(() => window.rovai.generalPreferences.getInterfaceLanguage())`, true)
+    `window.loom.generalPreferences.setInterfaceLanguagePreference('zh-CN')
+      .then(() => window.loom.generalPreferences.getInterfaceLanguage())`, true)
   assert(snapshot?.interfaceLanguagePreference === 'zh-CN' && snapshot.interfaceLanguage === 'zh-CN',
     `Could not pin the isolated interface language to zh-CN: ${JSON.stringify(snapshot)}`)
   await waitForExpression(cdp, `document.documentElement.lang === 'zh-CN'`, 15_000)
@@ -601,7 +601,7 @@ async function launchApp(port, width, height, reducedMotion) {
   ], {
     cwd: root,
     stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, ROVAI_ALLOW_ISOLATED_INSTANCE: '1' }
+    env: { ...process.env, LOOM_ALLOW_ISOLATED_INSTANCE: '1' }
   })
   child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
   let cdp = null
@@ -624,7 +624,7 @@ async function launchApp(port, width, height, reducedMotion) {
       }]
     })
     await waitForExpression(cdp,
-      `Boolean(window.rovai && document.querySelector('.ln-app'))`, 45_000)
+      `Boolean(window.loom && document.querySelector('.ln-app'))`, 45_000)
     await enforceChineseInterface(cdp)
     await waitForSelector(cdp, '.ln-rail', 45_000)
     const health = await request(cdp, 'health.check')

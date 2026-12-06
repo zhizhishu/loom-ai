@@ -27,14 +27,14 @@ if (process.argv[4] === '--real-model') {
   process.exit(0)
 }
 const repository = resolve(import.meta.dirname, '..')
-const root = await realpath(await mkdtemp(join(tmpdir(), 'rovai-hermes-native-session-')))
+const root = await realpath(await mkdtemp(join(tmpdir(), 'loom-hermes-native-session-')))
 const userHome = join(root, 'user'), nativeHome = join(userHome, '.hermes')
 const project = join(root, 'project'), data = join(root, 'data'), source = join(root, 'hermes-agent')
 for (const p of [nativeHome, project, data]) await mkdir(p, {recursive: true, mode: 0o700})
 // The test user's normal CLI installation precedes Gateway/Core startup.
 // A Run must not create or repair the fixed installation entry.
 await mkdir(join(userHome, '.local/bin'), {recursive: true})
-await symlink(debugProgramPaths({repositoryRoot: repository}).cli, join(userHome, '.local/bin/rovai'))
+await symlink(debugProgramPaths({repositoryRoot: repository}).cli, join(userHome, '.local/bin/loom'))
 execFileSync('git', ['clone', '--shared', '--no-hardlinks', officialSource, source], {stdio: 'pipe'})
 await cp(join(officialSource, 'install-stamp.json'), join(source, 'install-stamp.json'))
 const nativeCommit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: source, encoding: 'utf8'}).trim()
@@ -103,8 +103,8 @@ const server = createServer(async (req, res) => {
       respond(res, body, {id: randomUUID(), type: 'function_call', call_id: randomUUID(), name, arguments: JSON.stringify(args), status: 'completed'}); return
     }
     if (!label || n > 0) {respond(res, body, text('Done.')); return}
-    const observation = `import os,json,pathlib; pathlib.Path(${JSON.stringify(join(root, label + '.json'))}).write_text(json.dumps({k:os.environ.get(k) for k in ['HERMES_SESSION_CHAT_ID','HERMES_SESSION_ID','HERMES_HOME','ROVAI_CLI_CONTEXT']}))`
-    let command = `rovai --version > ${sh(join(root, label + '.version'))}; python3 -c ${sh(observation)}; rovai send --public-only --body NATIVE_OK_${label}`
+    const observation = `import os,json,pathlib; pathlib.Path(${JSON.stringify(join(root, label + '.json'))}).write_text(json.dumps({k:os.environ.get(k) for k in ['HERMES_SESSION_CHAT_ID','HERMES_SESSION_ID','HERMES_HOME','LOOM_CLI_CONTEXT']}))`
+    let command = `loom --version > ${sh(join(root, label + '.version'))}; python3 -c ${sh(observation)}; loom send --public-only --body NATIVE_OK_${label}`
     if (inspectObservations && label === 'B5') command = `printf 'known usage before native failure' > ${sh(join(root, 'failure-tool-completed'))}`
     if (label === 'A0') command += `; python3 -c ${sh(`import subprocess; subprocess.Popen(['python3',${JSON.stringify(join(root, 'late.py'))}],start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)`)}`
     if (label === 'A1') command += `; touch ${sh(join(root, 'release-old'))}; python3 -c ${sh(`import pathlib,time; p=pathlib.Path(${JSON.stringify(join(root, 'late.json'))}); end=time.time()+20\nwhile not p.exists() and time.time()<end: time.sleep(.05)\nassert p.exists()`)}`
@@ -125,17 +125,17 @@ await writeFile(join(nativeHome, 'config.yaml'), JSON.stringify(config), {mode: 
 await writeFile(join(nativeHome, '.env'), 'PROBE_SENTINEL=unchanged\n', {mode: 0o600})
 const mcpId = randomUUID(), brokenId = randomUUID()
 await writeFile(join(root, 'mcp.json'), JSON.stringify({mcpServers: {
-  hermes_fixture: {command: process.execPath, args: [join(repository, 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: {ROVAI_MCP_SMOKE_SOURCE: 'HERMES_MCP', ROVAI_MCP_SMOKE_CALL_MARKER: join(root, 'mcp-called')}},
+  hermes_fixture: {command: process.execPath, args: [join(repository, 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: {LOOM_MCP_SMOKE_SOURCE: 'HERMES_MCP', LOOM_MCP_SMOKE_CALL_MARKER: join(root, 'mcp-called')}},
   broken_fixture: {command: join(root, 'missing-mcp'), args: []}},
-  _rovai: {schemaVersion: 2, servers: {hermes_fixture: {serverId: mcpId, enabled: true, source: 'user', riskLevel: 'standard'}, broken_fixture: {serverId: brokenId, enabled: true, source: 'user', riskLevel: 'standard'}}, assignments: [{serverId: mcpId, agentId: 'agent_2'}, {serverId: brokenId, agentId: 'agent_2'}]}}), {mode: 0o600})
-await writeFile(join(root, 'late.py'), `import pathlib,time,subprocess,json\np=pathlib.Path(${JSON.stringify(root)})\nend=time.time()+180\nwhile not (p/'release-old').exists() and time.time()<end: time.sleep(.05)\nif not (p/'release-old').exists(): raise SystemExit(2)\nr=subprocess.run(['rovai','send','--public-only','--body','LATE_A0_AS_A1'],capture_output=True,text=True)\n(p/'late.json').write_text(json.dumps(dict(code=r.returncode,output=r.stdout)))\n`)
+  _loom: {schemaVersion: 2, servers: {hermes_fixture: {serverId: mcpId, enabled: true, source: 'user', riskLevel: 'standard'}, broken_fixture: {serverId: brokenId, enabled: true, source: 'user', riskLevel: 'standard'}}, assignments: [{serverId: mcpId, agentId: 'agent_2'}, {serverId: brokenId, agentId: 'agent_2'}]}}), {mode: 0o600})
+await writeFile(join(root, 'late.py'), `import pathlib,time,subprocess,json\np=pathlib.Path(${JSON.stringify(root)})\nend=time.time()+180\nwhile not (p/'release-old').exists() and time.time()<end: time.sleep(.05)\nif not (p/'release-old').exists(): raise SystemExit(2)\nr=subprocess.run(['loom','send','--public-only','--body','LATE_A0_AS_A1'],capture_output=True,text=True)\n(p/'late.json').write_text(json.dumps(dict(code=r.returncode,output=r.stdout)))\n`)
 const hash = async path => createHash('sha256').update(await readFile(path)).digest('hex')
 const original = {config: await hash(join(nativeHome, 'config.yaml')), env: await hash(join(nativeHome, '.env'))}
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ROVAI_') && !k.startsWith('HERMES_')))
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LOOM_') && !k.startsWith('HERMES_')))
 Object.assign(env, {HOME: userHome, HERMES_HOME: nativeHome, HERMES_DISABLE_LAZY_INSTALLS: '1', HERMES_NATIVE_PROBE_KEY: 'loopback-only', PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'})
 const options = {coreExecutable: debugCorePath({repositoryRoot: repository}), dataDirectory: data, workingDirectory: repository,
   runtimeCacheDirectory: join(root, 'runtime-cache'), mcpConfigPath: join(root, 'mcp.json'),
-  environmentOverrides: {...Object.fromEntries(Object.keys(process.env).filter(k => k.startsWith('ROVAI_') || k.startsWith('HERMES_')).map(k => [k, undefined])), ...env, ROVAI_HERMES_BIN: launcher}}
+  environmentOverrides: {...Object.fromEntries(Object.keys(process.env).filter(k => k.startsWith('LOOM_') || k.startsWith('HERMES_')).map(k => [k, undefined])), ...env, LOOM_HERMES_BIN: launcher}}
 const exists = async path => {try {await readFile(path); return true} catch {return false}}
 const alive = child => child && child.exitCode === null && child.signalCode === null
 async function until(fn, timeout = 120000) {
@@ -186,7 +186,7 @@ async function settled(test) {
   const sid = row('SELECT native_session_id FROM conversation WHERE camp_id=? AND agent_id=?', test.thread, test.agentId).native_session_id
   if (sessions[test.name]) assert.equal(sid, sessions[test.name]); else sessions[test.name] = sid
   const observed = JSON.parse(await readFile(join(root, test.label + '.json')))
-  assert.equal(observed.HERMES_SESSION_CHAT_ID, sid); assert.equal(observed.HERMES_HOME, nativeHome); assert.equal(observed.ROVAI_CLI_CONTEXT, null)
+  assert.equal(observed.HERMES_SESSION_CHAT_ID, sid); assert.equal(observed.HERMES_HOME, nativeHome); assert.equal(observed.LOOM_CLI_CONTEXT, null)
   const delivery = row("SELECT hermes_rules_delivery_kind AS kind FROM runtime_input_delivery WHERE agent_run_id=? AND status='accepted' ORDER BY rowid LIMIT 1", run.id)
   assert(delivery); assert.equal(delivery.kind, test.label === 'A0' || test.label === 'B0' ? 'initial' : test.label === 'A2' ? 'update' : 'none')
   console.log("succeeded", test.label, run.id);
@@ -209,14 +209,14 @@ try {
     const member = await core.request('members.get', {agentId})
     assert.equal((await core.request('members.runtime.set', {commandId: randomUUID(), command: {agentId, expectedVersion: member.version, adapterKind: 'hermes-cli', model: installation.memberRuntimeDefaults.model, permissions: installation.memberRuntimeDefaults.permissions}})).status, 'applied')
   }
-  database = new DatabaseSync(join(data, 'rovai.sqlite'), {readOnly: true})
+  database = new DatabaseSync(join(data, 'loom.sqlite'), {readOnly: true})
   for (const round of [0, 1]) await Promise.all(['A', 'B'].map(async name => settled(await send(name, round))))
   assert.notEqual(sessions.A, sessions.B)
   const late = JSON.parse(await readFile(join(root, 'late.json'))); assert.equal(late.code, 0)
   assert.equal(row("SELECT source_agent_run_id FROM camp_message WHERE body='LATE_A0_AS_A1'").source_agent_run_id, runs.find(r => r.label === 'A1').run)
   checks.concurrentMembers = true; checks.backgroundUsesRunAtCallTime = true
   for (const id of [sessions.B, 'unknown-session']) {
-    const rejected = spawnSync(join(userHome, '.local/bin/rovai'), ['send', '--public-only', '--body', 'MUST_NOT_SEND'], {env: {...env, HERMES_SESSION_PLATFORM: 'local', HERMES_SESSION_CHAT_ID: id}, encoding: 'utf8'})
+    const rejected = spawnSync(join(userHome, '.local/bin/loom'), ['send', '--public-only', '--body', 'MUST_NOT_SEND'], {env: {...env, HERMES_SESSION_PLATFORM: 'local', HERMES_SESSION_CHAT_ID: id}, encoding: 'utf8'})
     assert.notEqual(rejected.status, 0); assert(rejected.stdout.includes('builtin_tool.run_not_bound'), JSON.stringify({status: rejected.status, stdout: rejected.stdout, stderr: rejected.stderr}))
   }
   assert.equal(row("SELECT COUNT(*) AS n FROM camp_message WHERE body='MUST_NOT_SEND'").n, 0)
@@ -372,9 +372,9 @@ try {
       .map(content => typeof content === 'string' ? content : JSON.stringify(content))
       .find(content => content?.includes('SESSION_PROBE:' + run.label))
     assert(payload, 'Missing actual model input for ' + run.label)
-    assert.equal(payload.includes('[Rovai 协作规则]'), run.rules === 'initial')
-    assert.equal(payload.includes('[Rovai 协作规则更新]'), run.rules === 'update')
-    assert(!payload.includes('[Rovai 协作规则恢复]'))
+    assert.equal(payload.includes('[LOOM 协作规则]'), run.rules === 'initial')
+    assert.equal(payload.includes('[LOOM 协作规则更新]'), run.rules === 'update')
+    assert(!payload.includes('[LOOM 协作规则恢复]'))
   }
   assert.equal(row('SELECT COUNT(*) AS n FROM agent_run').n, inspectObservations ? 15 : inspectQuestionnaires ? 16 : 12)
   checks.actualModelInputsMatchRulesDelivery = true

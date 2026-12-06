@@ -51,7 +51,7 @@ export function frozenRuleVerdict({ row, bytes, manifest, runId, sessionId, mark
 
 export async function readFrozenRule({ dataDir, fixtureRoot, manifest, runId, sessionId, marker, expectedDeliveryMode = 'managed_system_prompt' }) {
   if (!manifest?.bootstrap || manifest.agentRunId !== runId) return unavailable('frozen_bootstrap_wrong_run')
-  const databasePath = join(dataDir, 'rovai.sqlite')
+  const databasePath = join(dataDir, 'loom.sqlite')
   await confinedPath(fixtureRoot, databasePath, 512 * 1024 * 1024)
   const { DatabaseSync } = await import('node:sqlite')
   const database = new DatabaseSync(databasePath, { readOnly: true })
@@ -193,7 +193,7 @@ export function nativeReadVerdict({ rows, runId, expectedPath, marker, selectedM
       pathSource = 'runtime_file_operation'
     }
     if (!declared || declared !== expected) { reasons.add('native_read_evidence_wrong_path'); continue }
-    if (result.status !== 'completed' || result._rovaiLifecycle?.resultObserved !== true) {
+    if (result.status !== 'completed' || result._loomLifecycle?.resultObserved !== true) {
       reasons.add('native_read_evidence_incomplete'); continue
     }
     const output = result.output
@@ -225,7 +225,7 @@ export async function readNativeSelectedSkill({ dataDir, fixtureRoot, runId, ski
       || skillName.includes('..')) return nativeUnavailable('native_read_skill_name_invalid')
   // The only path a receipt may name: the frozen body of this Run and Skill.
   const expectedPath = join(dataDir, 'runtime', 'skills', runId, 'skills', skillName, 'SKILL.md')
-  const databasePath = join(dataDir, 'rovai.sqlite')
+  const databasePath = join(dataDir, 'loom.sqlite')
   let database
   try {
     await confinedPath(fixtureRoot, databasePath, 512 * 1024 * 1024)

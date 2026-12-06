@@ -20,7 +20,7 @@ const server = createServer(async (req, res) => {
   } catch { res.writeHead(404).end() }
 })
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-const browser = await launchAcceptanceBrowser({ executable: process.env.ROVAI_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+const browser = await launchAcceptanceBrowser({ executable: process.env.LOOM_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   args: ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--remote-debugging-port=0', 'about:blank'] })
 try {
   await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `

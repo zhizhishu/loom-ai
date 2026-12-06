@@ -2,8 +2,8 @@
 //
 // This is a *controlled protocol process*, not a model: it answers the ACP handshake the way
 // `scripts/fixtures/missing-completion-acp-runtime.mjs` does, then performs the LOOM work a
-// reviewer/producer would perform by calling the real `rovai` CLI that Core injected through
-// `ROVAI_AGENT_CLI`. No credential, no network, no database write and no fabrication of
+// reviewer/producer would perform by calling the real `loom` CLI that Core injected through
+// `LOOM_AGENT_CLI`. No credential, no network, no database write and no fabrication of
 // auth/context/rows happens here: every state change below is a real Built-in Tool invocation.
 //
 // Usage (from the smoke's `/bin/sh` wrapper):
@@ -73,13 +73,13 @@ function summarize(argvList, parsed) {
   return {}
 }
 
-// Runs the real `rovai` CLI. Arguments are an argv array (never a shell string); JSON payloads
+// Runs the real `loom` CLI. Arguments are an argv array (never a shell string); JSON payloads
 // go over stdin, which the CLI prefers over every implicit source once no direct flag is given.
 function runCli(argvList, { payload = null, label = argvList.join(' ') } = {}) {
-  const cli = process.env.ROVAI_AGENT_CLI
+  const cli = process.env.LOOM_AGENT_CLI
   if (!cli) {
-    journal({ step: 'cli', label, argv: argvList, status: 'failed', error: 'ROVAI_AGENT_CLI is not injected' })
-    throw new Error(`ROVAI_AGENT_CLI is not injected; ${label} cannot run`)
+    journal({ step: 'cli', label, argv: argvList, status: 'failed', error: 'LOOM_AGENT_CLI is not injected' })
+    throw new Error(`LOOM_AGENT_CLI is not injected; ${label} cannot run`)
   }
   const result = spawnSync(cli, argvList, {
     cwd: process.cwd(),

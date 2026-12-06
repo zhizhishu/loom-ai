@@ -77,7 +77,7 @@ export async function exercisePastedText({ host, origin, session, otherSession, 
   const sent = await host.request('camp.messages.send', { commandId: crypto.randomUUID(), threadId: otherThreadId,
     content: { version: 2, segments: [] }, sourceAttachments: [protectedSource], quotes: [], replyToThreadMessageId: null, execution: null })
   assert.notEqual(sent.commandResult.status, 'rejected', JSON.stringify(sent))
-  const snapshot = new DatabaseSync(join(dataDir, 'rovai.sqlite'), { readOnly: true })
+  const snapshot = new DatabaseSync(join(dataDir, 'loom.sqlite'), { readOnly: true })
   try { assert.equal(snapshot.prepare('SELECT entered_send_flow FROM web_pasted_text_attachment WHERE attachment_id=?').get(protectedSource.id).entered_send_flow, 1) }
   finally { snapshot.close() }
   assert.equal(await files('removePastedText', protectedSource.id), 'retained')
@@ -98,7 +98,7 @@ export async function exercisePastedText({ host, origin, session, otherSession, 
 
 export async function verifyPastedTextRestart({ origin, administratorToken, state }) {
   const login = await fetch(`${origin}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ protocolVersion: 5, administratorToken, editor: state.editor }) })
+    body: JSON.stringify({ protocolVersion: 6, administratorToken, editor: state.editor }) })
   assert.equal(login.status, 200)
   const session = await login.json()
   const files = async (action, id) => (await fetch(`${origin}/api/v1/files`, { method: 'POST',

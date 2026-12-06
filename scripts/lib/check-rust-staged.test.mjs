@@ -57,8 +57,8 @@ test("Markdown-only changes skip Rust validation", () => {
   });
 });
 
-test("the rovai CLI source runs check and only CLI tests", () => {
-  assert.deepEqual(classify(["crates/loom-core/src/bin/rovai.rs"]).scripts, [
+test("the loom CLI source runs check and only CLI tests", () => {
+  assert.deepEqual(classify(["crates/loom-core/src/bin/loom.rs"]).scripts, [
     "check:rust",
     "test:rust:cli",
   ]);
@@ -71,7 +71,7 @@ test("a library module runs check and only library tests", () => {
   ]);
 });
 
-test("a Main-only module runs check and only rovai-core binary tests", () => {
+test("a Main-only module runs check and only loom-core binary tests", () => {
   assert.deepEqual(classify(["crates/loom-core/src/core_only.rs"]).scripts, [
     "check:rust",
     "test:rust:core",
@@ -86,7 +86,7 @@ test("Cargo, lib root, unknown Rust, shared, and multi-target changes run full t
     ["crates/loom-core/src/lib.rs"],
     ["crates/loom-core/tests/unknown.rs"],
     ["crates/loom-core/src/shared.rs"],
-    ["crates/loom-core/src/library.rs", "crates/loom-core/src/bin/rovai.rs"],
+    ["crates/loom-core/src/library.rs", "crates/loom-core/src/bin/loom.rs"],
   ];
   for (const paths of scenarios) {
     assert.deepEqual(
@@ -152,7 +152,7 @@ async function runScenario({
 
 test("the staged runner invokes exactly the selected fast route", async () => {
   const scenarios = [
-    [["crates/loom-core/src/bin/rovai.rs"], ["check:rust", "test:rust:cli"]],
+    [["crates/loom-core/src/bin/loom.rs"], ["check:rust", "test:rust:cli"]],
     [["crates/loom-core/src/library.rs"], ["check:rust", "test:rust:lib"]],
     [["crates/loom-core/src/core_only.rs"], ["check:rust", "test:rust:core"]],
   ];

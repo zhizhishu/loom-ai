@@ -21,7 +21,7 @@ const PHONE = Object.freeze({ width: 390, height: 844, scale: 3, safeTop: 47, sa
 
 async function reviewChrome() {
   const candidates = [
-    process.env.ROVAI_REVIEW_CHROME,
+    process.env.LOOM_REVIEW_CHROME,
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/home/ubuntu/.local/bin/google-chrome',
     '/usr/bin/google-chrome'
@@ -33,19 +33,19 @@ async function reviewChrome() {
 }
 
 test('iPhone 390x844 keeps the phone flows in one column with the home bar respected', { timeout: 240_000 }, async t => {
-  const binary = process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
-  const uiDirectory = process.env.ROVAI_WEB_UI ?? join(repository, 'out/web')
+  const binary = process.env.LOOM_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
+  const uiDirectory = process.env.LOOM_WEB_UI ?? join(repository, 'out/web')
   const executable = await reviewChrome()
   for (const [label, path] of [['Host', binary], ['production Web build', join(uiDirectory, 'index.html')], ['Chrome', executable]]) {
     if (path === null || !await access(path).then(() => true, () => false)) {
-      t.skip(`Requires a built ${label}; run pnpm build:web + cargo build -p loom-host and set ROVAI_REVIEW_CHROME`)
+      t.skip(`Requires a built ${label}; run pnpm build:web + cargo build -p loom-host and set LOOM_REVIEW_CHROME`)
       return
     }
   }
 
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-phone-loom-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-phone-loom-')))
   const dataDir = join(fixture, 'core')
-  const output = process.env.ROVAI_PHONE_OUTPUT ?? join(fixture, 'evidence')
+  const output = process.env.LOOM_PHONE_OUTPUT ?? join(fixture, 'evidence')
   await mkdir(output, { recursive: true })
   console.log(JSON.stringify({ channel: 'automatic_acceptance', scope: 'phone-390x844', dataDir, uiDirectory, chrome: executable, browserProfile: join(fixture, 'chrome'), evidence: output, runtime: false }))
   let host
@@ -87,7 +87,7 @@ test('iPhone 390x844 keeps the phone flows in one column with the home bar respe
     await browser.send('Input.insertText', { text: service.administratorToken })
     await browser.click(`document.querySelector('.web-login button[type=submit]')`)
     await browser.wait(`document.querySelector('.web-login-overlay') === null && document.querySelector('.ln-app') !== null`)
-    // PWA 入口由 index.html 声明；真正把它当 manifest 拉取是 rovai-web 路由/CSP 的事（工兵单 A），
+    // PWA 入口由 index.html 声明；真正把它当 manifest 拉取是 loom-web 路由/CSP 的事（工兵单 A），
     // 这里只钉生产构建里这个链接确实存在，不对未放行的路由做假通过。
     assert.equal(await browser.evaluate(`document.querySelector('link[rel=manifest]')?.getAttribute('href')`), './manifest.webmanifest')
     assert.equal(await browser.evaluate(`document.querySelector('meta[name="apple-mobile-web-app-capable"]')?.content`), 'yes')
@@ -176,7 +176,7 @@ test('iPhone 390x844 keeps the phone flows in one column with the home bar respe
     await browser?.close().catch(() => {})
     await host?.close().catch(() => {})
     await removeEphemeralRuntimeCampFilesRoot(dataDir).catch(() => {})
-    if (!process.env.ROVAI_PHONE_KEEP) await rm(fixture, { recursive: true, force: true }).catch(() => {})
+    if (!process.env.LOOM_PHONE_KEEP) await rm(fixture, { recursive: true, force: true }).catch(() => {})
     else console.log(JSON.stringify({ channel: 'automatic_acceptance', kept: fixture }))
   }
 })

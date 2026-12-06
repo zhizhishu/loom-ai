@@ -69,8 +69,8 @@ try {
     workspace: { projectPath: project }, memberAgentIds: ['agent_1', 'agent_2'], defaultLeadAgentId: 'agent_1', collaborationMode: 'peer' })
   assert.equal(created.status, 'applied')
   const threadId = created.payload.threadId
-  database = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
-  await writeFile(join(project, 'verify-cli.mjs'), `import { execFileSync } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\nconst invoke = args => JSON.parse(execFileSync(process.env.ROVAI_AGENT_CLI, args, {encoding:'utf8',maxBuffer:2*1024*1024}));\nwriteFileSync('members-list.json', JSON.stringify(invoke(['member','list'])));\nwriteFileSync('peer-identity.json', JSON.stringify(invoke(['member','get','--agent-id','agent_2'])));\nconsole.log('CLI_READ_COMPLETE');\n`)
+  database = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
+  await writeFile(join(project, 'verify-cli.mjs'), `import { execFileSync } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\nconst invoke = args => JSON.parse(execFileSync(process.env.LOOM_AGENT_CLI, args, {encoding:'utf8',maxBuffer:2*1024*1024}));\nwriteFileSync('members-list.json', JSON.stringify(invoke(['member','list'])));\nwriteFileSync('peer-identity.json', JSON.stringify(invoke(['member','get','--agent-id','agent_2'])));\nconsole.log('CLI_READ_COMPLETE');\n`)
   const send = body => core.request('thread.messages.send', { commandId: randomUUID(), threadId,
     content: composerDocumentForAddress({ mode: 'explicit', agentIds: ['agent_1'] }, body), sourceAttachments: [], quotes: [], replyToThreadMessageId: null,
     execution: { taskId: null, purpose: 'Verify long member identity and native resume', completionRole: 'required' } })
@@ -105,7 +105,7 @@ try {
   report.warmCoreExit = await core.stop(); core = null
   core = startCore()
   await core.request('health.check')
-  database = new DatabaseSync(join(data, 'rovai.sqlite'), { readOnly: true })
+  database = new DatabaseSync(join(data, 'loom.sqlite'), { readOnly: true })
   await send('这是 Core 重启后的隔离验收。请从 MEMBER_IDENTITY 的专业职责中读取 BEGIN_、MIDDLE_、END_ 三个完整标记，写入 cold-identity-markers.json，键为 begin、middle、end；不调用 member get。然后把 COLD_RESUME_OK 写入 cold-resume.txt，并公开报告完成。')
   const third = await waitRun(2)
   assert.equal(third.status, 'succeeded', third.last_error_code)

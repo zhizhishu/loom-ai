@@ -25,7 +25,7 @@ const aliases = {
 }
 
 test('runtime cards hide unselected deployments and state missing installs', { timeout: 60_000 }, async () => {
-  const fixture = await mkdtemp(join(tmpdir(), 'rovai-runtime-hint-component-'))
+  const fixture = await mkdtemp(join(tmpdir(), 'loom-runtime-hint-component-'))
   try {
     await build({
       configFile: false,
@@ -110,7 +110,7 @@ test('390x844 runtime cards cover none, missing, installed and disabled deployme
     t.skip('Chrome is not installed; 390x844 runtime card acceptance did not run')
     return
   }
-  const fixture = await mkdtemp(join(tmpdir(), 'rovai-runtime-hint-phone-'))
+  const fixture = await mkdtemp(join(tmpdir(), 'loom-runtime-hint-phone-'))
   const renderer = join(fixture, 'renderer')
   let browser
   let server
@@ -262,7 +262,7 @@ test('390x844 runtime cards cover none, missing, installed and disabled deployme
 
 async function findChrome() {
   const candidates = [
-    process.env.ROVAI_TEST_CHROME,
+    process.env.LOOM_TEST_CHROME,
     process.env.CHROME_PATH,
     ...(process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] : []),
     ...(process.env.PATH ?? '').split(delimiter).flatMap(directory => [

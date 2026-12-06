@@ -1,10 +1,10 @@
 #!/bin/sh
-# Provision the Agent CLIs that a native Rovai Server probes on a fresh
+# Provision the Agent CLIs that a native LOOM Server probes on a fresh
 # Debian/Ubuntu host: Claude Code (@anthropic-ai/claude-code) and Codex
 # (@openai/codex).
 #
 # Scope: this script only installs CLIs through npm. It does not read, write or
-# migrate rovai-server data, does not start or stop the Server, and opens no
+# migrate loom-server data, does not start or stop the Server, and opens no
 # ports. It is non-interactive, writes no credential and never logs in: account
 # sign-in stays a separate manual step on this machine only.
 set -eu
@@ -79,9 +79,9 @@ provision() {
 [ "$only" = claude ] || provision 'Codex' codex @openai/codex
 case ":${PATH:-}:" in
   *":$npm_bin_dir:"*) ;;
-  *) printf '\n%s is not in PATH for this shell; add it before launching rovai-server.\n' "$npm_bin_dir";;
+  *) printf '\n%s is not in PATH for this shell; add it before launching loom-server.\n' "$npm_bin_dir";;
 esac
 printf '\nNext: finish account login yourself, on this server only.\n'
 [ "$only" = codex ] || printf '  claude        # start Claude Code once and follow its sign-in prompt\n'
 [ "$only" = claude ] || printf '  codex login   # sign in to Codex\n'
-printf 'Login credentials stay on this server; rovai-server does not read them from this script and nothing was uploaded.\n'
+printf 'Login credentials stay on this server; loom-server does not read them from this script and nothing was uploaded.\n'

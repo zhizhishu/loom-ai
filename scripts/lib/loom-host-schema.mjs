@@ -35,7 +35,7 @@ export async function verifyRunningHostSchema ({ request, databasePath,
     try {
       database.exec('PRAGMA query_only = ON; BEGIN')
       const marker = database.prepare(
-        'SELECT contract_version, projection_schema_version, classifier_version FROM rovai_data_contract WHERE singleton = 1'
+        'SELECT contract_version, projection_schema_version, classifier_version FROM loom_data_contract WHERE singleton = 1'
       ).get()
       const receipts = database.prepare('SELECT version FROM schema_migration ORDER BY version').all()
       evidence.contractVersion = marker?.contract_version ?? null

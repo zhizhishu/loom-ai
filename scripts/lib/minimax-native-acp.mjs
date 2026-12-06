@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
 export async function openMinimaxAcp(fixture, bootstrapFile) {
-  const child=spawn(process.execPath,[process.env.ROVAI_MINIMAX_NATIVE_SCRIPT,'acp','--append-system-prompt-file',bootstrapFile],{
+  const child=spawn(process.execPath,[process.env.LOOM_MINIMAX_NATIVE_SCRIPT,'acp','--append-system-prompt-file',bootstrapFile],{
     cwd:fixture.project,env:fixture.environment,windowsHide:true,stdio:['pipe','pipe','pipe']})
   const pending=new Map(),events=[];let id=0,stderr=''
   const closed=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal})))
@@ -22,6 +22,6 @@ export async function openMinimaxAcp(fixture, bootstrapFile) {
     const next=++id,timer=setTimeout(()=>{pending.delete(next);reject(new Error('Native ACP timeout: '+method))},timeout)
     pending.set(next,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:next,method,params})+'\n')
   })},notify(method,params){child.stdin.write(JSON.stringify({jsonrpc:'2.0',method,params})+'\n')},async close(){child.stdin.end();const timer=setTimeout(()=>child.kill(),8000);const result=await closed;clearTimeout(timer);return result}}
-  await client.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'rovai-windows-qualification',version:'1'}})
+  await client.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'loom-windows-qualification',version:'1'}})
   return client
 }

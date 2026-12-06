@@ -7,20 +7,28 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { archiveServerPackage } from './server-archive.mjs'
 import { makeRuntimeDirectoriesTraversable, makeWebUiWorldReadable } from './server-package-permissions.mjs'
-import { installPreRenameProgramAliases } from './server-compat-programs.mjs'
 import { hostServerTargetKey } from './sidecar-targets.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
 const windows = process.platform === 'win32'
 const target = hostServerTargetKey()
+// The native Windows installer drives a real packaged executable, while Unix
+// builds a shell fixture instead. Without a built binary the real-installation
+// case is skipped; the pure path contract below still covers the archive rules.
+const windowsServerBinary = process.env.LOOM_SERVER_BIN ?? join(repository, 'target/debug', 'loom-server.exe')
+const nativeInstallerSkip = windows && !existsSync(windowsServerBinary)
+  && `a native Server binary is required on Windows: ${windowsServerBinary}`
 
-test('Native installer verifies before switching, safely repeats, retains data, and configures PATH once', { timeout: 120_000 }, () => {
+test('Native installer verifies before switching, safely repeats, retains data, and configures PATH once', {
+  timeout: 120_000,
+  skip: nativeInstallerSkip
+}, () => {
   const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'loom-server-installer-')))
   const account = join(fixture, 'account'), prefix = join(fixture, 'installation'), bin = join(account, '.local/bin')
   const payload = join(fixture, 'payload'), release = join(fixture, 'release')
   const version = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8')).version
   const program = windows ? 'loom-server.exe' : 'loom-server'
-  const data = join(account, '.rovai-server')
+  const data = join(account, '.loom-server')
   // Preserve setuid/setgid/sticky bits so exact-mode assertions cannot hide them.
   const mode = path => statSync(path).mode & 0o7777
   mkdirSync(join(payload, 'web-ui'), { recursive: true }); mkdirSync(data, { recursive: true })
@@ -30,12 +38,17 @@ test('Native installer verifies before switching, safely repeats, retains data, 
   writeFileSync(join(payload, 'skills/cli-operations/SKILL.md'), '---\nname: cli-operations\ndescription: Fixture.\n---\n')
   writeFileSync(join(payload, 'package-info'), `schema=1\nversion=${version}\ntarget=${target}\n`)
   mkdirSync(join(payload, 'runtime/pi/node_modules/pi'), { recursive: true })
+  // Scoped packages are real members of the embedded Pi tree; the archive
+  // character set must accept `@` and `+`/`~` inside a member path.
+  mkdirSync(join(payload, 'runtime/pi/node_modules/@scope/pkg'), { recursive: true })
   writeFileSync(join(payload, 'runtime/pi/pi'), '#!/bin/sh\n')
   writeFileSync(join(payload, 'runtime/pi/node_modules/pi/index.js'), 'runtime\n')
   writeFileSync(join(payload, 'runtime/pi/node_modules/pi/key.json'), '{"private":true}\n')
+  writeFileSync(join(payload, 'runtime/pi/node_modules/@scope/pkg/index.js'), 'scoped runtime\n')
+  writeFileSync(join(payload, 'runtime/pi/node_modules/@scope/pkg/agent+build~1.txt'), 'suffix members\n')
   // On Unix the package/installer seam uses a tiny native-shell executable;
   // actual Rust/Core/data lifecycle is independently owned by server-entry.
-  if (windows) copyFileSync(process.env.ROVAI_SERVER_BIN ?? join(repository, 'target/debug', program), join(payload, program))
+  if (windows) copyFileSync(process.env.LOOM_SERVER_BIN ?? join(repository, 'target/debug', program), join(payload, program))
   else { writeFileSync(join(payload, program), `#!/bin/sh\nprintf '%s\\n' 'loom-server ${version}'\n`); chmodSync(join(payload, program), 0o755) }
   const publicDirectories = [
     'web-ui',
@@ -44,13 +57,17 @@ test('Native installer verifies before switching, safely repeats, retains data, 
     'runtime',
     'runtime/pi',
     'runtime/pi/node_modules',
-    'runtime/pi/node_modules/pi'
+    'runtime/pi/node_modules/pi',
+    'runtime/pi/node_modules/@scope',
+    'runtime/pi/node_modules/@scope/pkg'
   ]
   const publicFiles = [
     'package-info',
     'web-ui/index.html',
     'skills/cli-operations/SKILL.md',
-    'runtime/pi/node_modules/pi/index.js'
+    'runtime/pi/node_modules/pi/index.js',
+    'runtime/pi/node_modules/@scope/pkg/index.js',
+    'runtime/pi/node_modules/@scope/pkg/agent+build~1.txt'
   ]
   const executableFiles = [program, 'runtime/pi/pi']
   const privateKey = 'runtime/pi/node_modules/pi/key.json'
@@ -126,15 +143,15 @@ test('Native installer verifies before switching, safely repeats, retains data, 
     assert.equal(readFileSync(join(prefix, 'current/web-ui/index.html'), 'utf8'), 'replacement matching UI')
     if (!windows) {
       // Even a correctly checksummed archive cannot install symlink members.
-      const evil = join(fixture, 'evil'); mkdirSync(join(evil, 'rovai-server'), { recursive: true })
-      symlinkSync(data, join(evil, 'rovai-server/escape'))
-      execFileSync('tar', ['-czf', first.archive, '-C', evil, 'rovai-server'])
+      const evil = join(fixture, 'evil'); mkdirSync(join(evil, 'loom-server'), { recursive: true })
+      symlinkSync(data, join(evil, 'loom-server/escape'))
+      execFileSync('tar', ['-czf', first.archive, '-C', evil, 'loom-server'])
       writeFileSync(join(release, 'SHA256SUMS'), `${createHash('sha256').update(readFileSync(first.archive)).digest('hex')}  ${first.archive.split('/').at(-1)}\n`)
       const unsafe = install(); assert.notEqual(unsafe.status, 0); assert.match(unsafe.stderr, /links or special files/)
     }
     assert.equal(readFileSync(join(data, 'sentinel'), 'utf8'), 'existing business data')
     assert.deepEqual(readdirSync(data), ['sentinel'])
-    assert.equal(existsSync(join(account, '.rovai')), false)
+    assert.equal(existsSync(join(account, '.loom')), false)
   } finally { rmSync(fixture, { recursive: true, force: true }) }
 })
 
@@ -202,14 +219,14 @@ test('Packaged runtime directories are traversable without changing file modes',
 })
 
 // The fixture above proves the helper. This proves `scripts/build-server.mjs`
-// actually calls it: run it against a staged package with `ROVAI_WEB_UI` set.
+// actually calls it: run it against a staged package with `LOOM_WEB_UI` set.
 // The installed-package copy seam is covered by the Native installer test above.
-const stagedWebUi = process.env.ROVAI_WEB_UI
+const stagedWebUi = process.env.LOOM_WEB_UI
 test('Staged package WebUI stays traversable and readable for other users', { skip: windows
   ? 'POSIX permission bits are not observable on Windows'
-  : !stagedWebUi && 'ROVAI_WEB_UI is not set; run after scripts/build-server.mjs to assert real package output' }, () => {
-  assert.ok(existsSync(stagedWebUi), `ROVAI_WEB_UI does not exist: ${stagedWebUi}`)
-  assert.ok(statSync(stagedWebUi).isDirectory(), `ROVAI_WEB_UI is not a directory: ${stagedWebUi}`)
+  : !stagedWebUi && 'LOOM_WEB_UI is not set; run after scripts/build-server.mjs to assert real package output' }, () => {
+  assert.ok(existsSync(stagedWebUi), `LOOM_WEB_UI does not exist: ${stagedWebUi}`)
+  assert.ok(statSync(stagedWebUi).isDirectory(), `LOOM_WEB_UI is not a directory: ${stagedWebUi}`)
   const mode = path => statSync(path).mode & 0o7777
   const directories = [], files = []
   const walk = directory => {
@@ -226,21 +243,112 @@ test('Staged package WebUI stays traversable and readable for other users', { sk
   for (const file of files) assert.equal(mode(file) & 0o004, 0o004, `${file} is not readable by other users`)
 })
 
-test('Server package keeps executable pre-rename compatibility entry points', { skip: windows && 'Unix wrapper behavior is POSIX-specific; Windows uses copied PE files' }, () => {
-  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'loom-server-compat-')))
-  try {
-    for (const [name, text] of [
-      ['loom-server', 'loom-server 9.9.9'],
-      ['loom-host', 'loom-host 9.9.9'],
-      ['loom', 'rovai 9.9.9 contract-v46 ipc-v3']
-    ]) {
-      writeFileSync(join(fixture, name), `#!/bin/sh\nprintf '%s\\n' '${text}'\n`)
-      chmodSync(join(fixture, name), 0o755)
-    }
-    installPreRenameProgramAliases(fixture, { platform: 'linux', executableSuffix: '' })
-    assert.equal(execFileSync(join(fixture, 'rovai-server'), ['--version'], { encoding: 'utf8' }).trim(), 'rovai-server 9.9.9')
-    assert.equal(execFileSync(join(fixture, 'rovai-host'), ['--version'], { encoding: 'utf8' }).trim(), 'rovai-host 9.9.9')
-    assert.equal(execFileSync(join(fixture, 'rovai'), ['--version'], { encoding: 'utf8' }).trim(), 'rovai 9.9.9 contract-v46 ipc-v3')
-    for (const name of ['rovai-server', 'rovai-host', 'rovai']) assert.equal(statSync(join(fixture, name)).mode & 0o111, 0o111, name)
-  } finally { rmSync(fixture, { recursive: true, force: true }) }
+// A packaged Server ships exactly one program set. The retired alias helper is
+// gone for good: no second spelling may be produced beside the canonical LOOM
+// programs, and the builder's copy loop is the only place that decides them.
+test('the Server package builder stages exactly the three LOOM programs', () => {
+  assert.equal(existsSync(join(import.meta.dirname, 'server-compat-programs.mjs')), false,
+    'the retired alias helper must stay deleted')
+  const builder = readFileSync(join(repository, 'scripts/build-server.mjs'), 'utf8')
+  const loop = builder.match(/for \(const name of \[([^\]]*)\]\)/u)?.[1]
+  assert.ok(loop, 'build-server must declare the packaged program names')
+  assert.deepEqual(
+    loop.split(',').map(value => value.trim().replaceAll("'", '')),
+    ['loom-host', 'loom-server', 'loom']
+  )
+  assert.equal(builder.includes('compat-programs'), false, 'build-server must not install a second program name')
+})
+
+// The two native installers decide archive safety from the member path alone.
+// This contract is pure path arithmetic: it needs no Rust binary, no archive
+// tooling and no elevated host, so it also covers the real-package regression
+// on a machine that cannot run the native installer test.
+test('native installers accept scoped runtime members and refuse unsafe paths', () => {
+  const shell = readFileSync(join(repository, 'scripts/install-server.sh'), 'utf8')
+  const powershell = readFileSync(join(repository, 'scripts/install-server.ps1'), 'utf8')
+
+  // Both installers read the same published archive layout.
+  for (const source of [shell, powershell]) assert.ok(source.includes('loom-server'))
+  assert.ok(shell.includes('loom-server-\$version-\$target.tar.gz'))
+  assert.ok(powershell.includes('"loom-server-$Version-windows-x64.zip"'))
+  // INSTALLER-V1 stays a neutral file name whose content is the LOOM owner.
+  assert.ok(shell.includes("= loom-server ]") && shell.includes("printf '%s\\n' loom-server > \"$prefix/INSTALLER-V1\""))
+  assert.ok(powershell.includes("-cne 'loom-server'"))
+
+  // The PowerShell installer carries the canonical member pattern; the shell
+  // installer must agree with it character for character.
+  const powershellArchiveLine = powershell.split('\n').find(line => line.includes('Unsafe archive member'))
+  assert.ok(powershellArchiveLine, 'the PowerShell installer must reject unsafe archive members')
+  const memberSource = powershellArchiveLine.match(/-cnotmatch '([^']+)'/u)?.[1]
+  assert.equal(memberSource, '^loom-server/[A-Za-z0-9_.@+~/-]*$')
+  const traversalSource = powershellArchiveLine.match(/-match '([^']+)'/u)?.[1]
+  assert.equal(traversalSource, '(^|/)\\.\\.?($|/)')
+  const shellTraversalSource = traversalSource
+  const shellArchiveLine = shell.split('\n').find(line => line.includes('Unsafe archive path'))
+  assert.ok(shellArchiveLine, 'the shell installer must reject unsafe archive paths')
+  const normalizedShellLine = shellArchiveLine.replaceAll('\\/', '/')
+  assert.ok(normalizedShellLine.includes(`/${memberSource}/`),
+    'the shell installer must use the same member character set')
+  assert.ok(normalizedShellLine.includes(`/${shellTraversalSource}/`),
+    'the shell installer must use the same traversal rule')
+
+  // Only regular files and directories may be extracted; links are refused.
+  assert.ok(shell.includes('substr($0,1,1)!="-" && substr($0,1,1)!="d"'))
+  assert.ok(powershell.includes('$unixType -notin @(0, 0x8000, 0x4000)'))
+  assert.ok(shell.includes('tar -tvzf'))
+  assert.ok(powershell.includes('ExternalAttributes'))
+
+  const member = new RegExp(memberSource, 'u')
+  const traversal = new RegExp(traversalSource, 'u')
+  const admitted = name => member.test(name) && !traversal.test(name)
+
+  // Real members of a packaged Server, including the scoped embedded Pi tree
+  // and npm-style `+`/`~` suffixes that broke a released archive.
+  for (const name of [
+    'loom-server/',
+    'loom-server/loom-host',
+    'loom-server/runtime/pi/pi',
+    'loom-server/runtime/pi/node_modules/@scope/pkg/index.js',
+    'loom-server/runtime/pi/node_modules/@earendil-works/pi-ai/dist/index.js',
+    'loom-server/runtime/pi/node_modules/@scope/pkg/agent+build~1.txt',
+    'loom-server/web-ui/assets/index-Bp3_q9.js'
+  ]) assert.ok(admitted(name), `expected a regular package member to be admitted: ${name}`)
+
+  // Anything outside the character set is refused: whitespace, quotes, shell
+  // metacharacters, path roots and other archive roots.
+  for (const name of [
+    '/etc/passwd',
+    'etc/passwd',
+    'loom-server',
+    'loom-server/a b',
+    'loom-server/a\tb',
+    'loom-server/a\nb',
+    "loom-server/a'b",
+    'loom-server/a"b',
+    'loom-server/a;b',
+    'loom-server/a&b',
+    'loom-server/a|b',
+    'loom-server/a>b',
+    'loom-server/a<b',
+    'loom-server/a$(id)',
+    'loom-server/a`id`',
+    'loom-server/a*b',
+    'loom-server/a?b',
+    'loom-server/a[b]',
+    'loom-server/a\\b',
+    'loom-server/a:b',
+    'loom-server/a=b',
+    'loom-server/a,b',
+    'other-root/loom-server'
+  ]) assert.equal(admitted(name), false, `expected an unsafe member to be refused: ${JSON.stringify(name)}`)
+
+  // Traversal is refused by its own rule, independently of the character set.
+  for (const name of [
+    'loom-server/..',
+    'loom-server/.',
+    'loom-server/../escape',
+    'loom-server/./escape',
+    'loom-server/a/../b',
+    'loom-server/a/./b'
+  ]) assert.equal(admitted(name), false, `expected traversal to be refused: ${name}`)
 })

@@ -2,22 +2,20 @@
 
 <!-- lang:zh-CN -->
 
-- **手机五步。** 完善从连接、登录到在手机上发消息的五步体验，改进窄屏布局、侧栏和输入区。
-- **思考过程。** 助手的思考内容可以在回复气泡中展开查看，默认收起，并在展示前隐藏敏感信息。
-- **Pi 根修。** 修复内置 Pi 升级后可能无法启动或恢复的问题，保留已有助手的使用设置。
-- **安全配对。** 执行节点使用短时、一次性配对码；远程连接使用加密通道，并限制失败尝试。
-- **安装器权限。** Linux 安装时保留包内文件的原始权限，私密文件的权限不会被放宽；Windows 按当前用户安装，不请求管理员权限，也不强行关闭归属不明的进程。
-- **去预设与新建助手。** 首次启动只保留 Pi 主助手，其余助手由你自己新建；从名字开始，之后随时完善资料与能力。
-- **设置页与品牌。** 11 个设置分区统一使用 LOOM 样式，支持设置搜索和手机折叠导航；关于页使用 LOOM 的版本与更新日志。
+这是一次全新安装的 LOOM 测试版，不是旧产品的升级包。
+
+- **全新安装。** 安装器只创建 LOOM 自己的程序目录、数据目录和用户身份；它不读取、不升级、也不删除任何旧安装或旧数据目录。
+- **不导入旧数据。** 旧安装的数据库、会话、浏览器本地存储、节点配对与登录凭据都不会被导入；安装完成后需要在 LOOM 里重新登录并重新配对。
+- **并存互不影响。** 旧安装可以继续原样保留在自己的目录里；LOOM 不会强杀它的进程、不会卸载它，也不会改动它的用户数据。
+- **后续更新。** 之后的 LOOM 版本维持 LOOM 自身的更新；旧产品不在这条更新链里。
 
 ---
 
 <!-- lang:en -->
 
-- **Five phone steps.** Improved the five-step experience from connecting and signing in to sending messages on your phone, with better narrow-screen layouts, navigation, and input.
-- **Thinking process.** Expand an assistant's thinking inside its reply bubble. It starts collapsed, and sensitive information is hidden before display.
-- **Pi root fix.** Fixed cases where the built-in Pi assistant could fail to start or resume after an upgrade, while preserving existing assistant settings.
-- **Secure pairing.** Execution nodes use short-lived, single-use pairing codes. Remote connections are encrypted, and failed attempts are rate limited.
-- **Installer permissions.** Linux installs keep the file permissions shipped in the package, and private files are never made more permissive. Windows installs per user without requesting administrator rights or force-closing unverified processes.
-- **Create your own assistants.** A fresh start keeps only the Pi lead assistant instead of the old preset roster. Create your assistants from a name and refine their profiles and capabilities later.
-- **Settings and branding.** All 11 settings sections share the LOOM style, with settings search and collapsible phone navigation. About uses LOOM's own version and changelog.
+This is a fresh LOOM test installation, not an upgrade package for an earlier product.
+
+- **Fresh installation.** Setup creates only LOOM's own program directory, data directory and user identity. It does not read, upgrade or delete any earlier installation or its data directory.
+- **No imported data.** Databases, sessions, browser storage, node pairing and login credentials from an earlier installation are not imported. Sign in and pair again inside LOOM after setup.
+- **Coexistence.** An earlier installation can stay exactly where it is. LOOM never force-closes its processes, never uninstalls it and never modifies its user data.
+- **Later updates.** Subsequent LOOM versions maintain LOOM's own update channel; an earlier product is not part of that chain.

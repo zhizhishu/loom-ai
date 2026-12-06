@@ -16,32 +16,32 @@
     -------------------------------------------------------------------------------
     Public Web operations used by this script (each one is admitted by the repo)
     -------------------------------------------------------------------------------
-    crates/rovai-web/src/operations.rs holds the admitted operation enum:
-        crates/rovai-web/src/operations.rs:14-15    missions.workspace.prepareRemote
-        crates/rovai-web/src/operations.rs:22-23   missions.get
-        crates/rovai-web/src/operations.rs:34-35   missions.create
-        crates/rovai-web/src/operations.rs:64-65   loom.artifact.preview
-        crates/rovai-web/src/operations.rs:276    threads.open   (alias camps.open)
-        crates/rovai-web/src/operations.rs:296    app.info
-        crates/rovai-web/src/operations.rs:298    members.list
-        crates/rovai-web/src/operations.rs:382    thread.messages.send (alias camp.messages.send)
-        crates/rovai-web/src/operations.rs:392    pi.modelProvider.get
-        crates/rovai-web/src/operations.rs:394    pi.modelProvider.save
-        crates/rovai-web/src/operations.rs:404    threads.create (alias camps.create)
-        crates/rovai-web/src/operations.rs:464,627  prepareRemote timeout 120 s, method name
+    crates/loom-web/src/operations.rs holds the admitted operation enum:
+        crates/loom-web/src/operations.rs:14-15    missions.workspace.prepareRemote
+        crates/loom-web/src/operations.rs:22-23   missions.get
+        crates/loom-web/src/operations.rs:34-35   missions.create
+        crates/loom-web/src/operations.rs:64-65   loom.artifact.preview
+        crates/loom-web/src/operations.rs:276    threads.open   (alias camps.open)
+        crates/loom-web/src/operations.rs:296    app.info
+        crates/loom-web/src/operations.rs:298    members.list
+        crates/loom-web/src/operations.rs:382    thread.messages.send (alias camp.messages.send)
+        crates/loom-web/src/operations.rs:392    pi.modelProvider.get
+        crates/loom-web/src/operations.rs:394    pi.modelProvider.save
+        crates/loom-web/src/operations.rs:404    threads.create (alias camps.create)
+        crates/loom-web/src/operations.rs:464,627  prepareRemote timeout 120 s, method name
 
     The RPC transport is a single route: POST /api/v1/request {operation, params} that
-    answers {result, error} (crates/rovai-web/src/lib.rs:294, 706-760).
+    answers {result, error} (crates/loom-web/src/lib.rs:294, 706-760).
 
     Plain authenticated Web routes used here (there is no RPC operation for them):
-      crates/rovai-web/src/lib.rs:328           POST /api/v1/login            (lib.rs:232-240, 42)
-      crates/rovai-web/src/lib.rs:313           GET  /api/v1/nodes            (nodes.rs:2067-2075)
-      crates/rovai-web/src/lib.rs:317           POST /api/v1/nodes/workspaces (nodes.rs:2343-2359)
-      crates/rovai-web/src/lib.rs:318           POST /api/v1/nodes/workspaces/files
+      crates/loom-web/src/lib.rs:328           POST /api/v1/login            (lib.rs:232-240, 73)
+      crates/loom-web/src/lib.rs:313           GET  /api/v1/nodes            (nodes.rs:2067-2075)
+      crates/loom-web/src/lib.rs:317           POST /api/v1/nodes/workspaces (nodes.rs:2343-2359)
+      crates/loom-web/src/lib.rs:318           POST /api/v1/nodes/workspaces/files
                                                 (nodes.rs:2539-2664; read = query.op "read")
-      crates/rovai-web/src/lib.rs:312           POST /api/v1/attachments      (resources.rs:1088-1120,
+      crates/loom-web/src/lib.rs:312           POST /api/v1/attachments      (resources.rs:1088-1120,
                                                 owner locator local_attachment_source.rs:136-176)
-      crates/rovai-web/src/lib.rs:325           GET  /api/v1/nodes/connect    (the node's own socket)
+      crates/loom-web/src/lib.rs:325           GET  /api/v1/nodes/connect    (the node's own socket)
 
     The node side of the pair is the product's own kit, never re-implemented here:
       scripts/node/Connect-LoomNode.ps1:1-8,96-131   pairing code = first stdin line only
@@ -53,30 +53,30 @@
     -------------------------------------------------------------------------------
     Pi is NOT shipped to the Windows node and is not selected as a remote execution
     target: `members.executionTarget.*` admits only claude-code-cli/codex-cli
-    (crates/rovai-core/src/remote_execution.rs:107-116) and that selection is about
+    (crates/loom-core/src/remote_execution.rs:107-116) and that selection is about
     running a runtime process on the node, which this acceptance does not need. The Pi
     Run stays on Core and reaches the prepared remote Mission workspace through the one
     managed Core business tool the `workspace_workflow` permission adds:
 
-      crates/rovai-core/src/pi/managed-workflow-tool.ts:59-77
+      crates/loom-core/src/pi/managed-workflow-tool.ts:59-77
             LOOM_OPERATIONS = loom.workspace.list/read/write and thread.message.send
-      crates/rovai-core/src/pi/managed-workflow-tool.ts:124-134
+      crates/loom-core/src/pi/managed-workflow-tool.ts:124-134
             closed input keys: write = workspaceId/path/data, read = workspaceId/path/
             offset/maxBytes, send = body/to/mentionUser/publicOnly/files
-      crates/rovai-core/src/pi/managed-workflow-tool.ts:17-23
-            a non-truncated read materializes one run-private copy under ROVAI_RUN_TMP
-      crates/rovai-core/src/pi/managed-workflow-tool.ts:609-633
+      crates/loom-core/src/pi/managed-workflow-tool.ts:17-23
+            a non-truncated read materializes one run-private copy under LOOM_RUN_TMP
+      crates/loom-core/src/pi/managed-workflow-tool.ts:609-633
             the teaching text: read the whole file, then pass the returned localFile
             path in thread.message.send files; never invent an output path
-      crates/rovai-core/src/application/workspace_rpc.rs:485-518
+      crates/loom-core/src/application/workspace_rpc.rs:485-518
             an omitted workspaceId is resolved from the authenticated Run: exactly one
             ready REMOTE workspace is used (none => NotFound, several => InvalidRequest)
-      crates/rovai-core/src/application/workspace_rpc.rs:150-172
+      crates/loom-core/src/application/workspace_rpc.rs:150-172
             loom.workspace.read/write decode the same path/offset/maxBytes/data keys
-      crates/rovai-core/src/workspace_rpc_authority.rs:91-138
+      crates/loom-core/src/workspace_rpc_authority.rs:91-138
             resolve_mission_remote_workspace selects only n.role='remote' rows
-      crates/rovai-core/src/pi/file_grant.rs:24-30,76-79
-            `rovai_loom` exists only under loom_file_access = workspace_workflow
+      crates/loom-core/src/pi/file_grant.rs:24-30,76-79
+            `loom_loom` exists only under loom_file_access = workspace_workflow
 
     So the instruction asks Pi for: loom.workspace.write(acceptance.docx, base64),
     loom.workspace.read(blob -> localFile), thread.message.send(files=[localFile]).
@@ -98,7 +98,7 @@
       * Owner token: $env:LOOM_OWNER_TOKEN or -OwnerTokenSecure (SecureString) only.
       * Model credential: $env:OCT_API_KEY only, handed to pi.modelProvider.save, never
         logged (the operation itself answers keyConfigured/keyRevision and never the key:
-        crates/rovai-core/src/pi_provider_settings.rs:173-235).
+        crates/loom-core/src/pi_provider_settings.rs:173-235).
       * Pairing code: $env:LOOM_PAIR_CODE or one stdin line, piped to the child process's
         stdin as raw ASCII bytes. It never enters argv, a file, a log or summary.json.
       * The session Bearer from /api/v1/login is held in memory and redacted from output.
@@ -119,7 +119,7 @@
 [CmdletBinding()]
 param(
     # The exact https origin the Core advertises as --public-origin. The Host rejects
-    # any other Host/Origin pair with origin_not_allowed (crates/rovai-web/src/network.rs:110-120).
+    # any other Host/Origin pair with origin_not_allowed (crates/loom-web/src/network.rs:110-120).
     [Parameter(Mandatory = $true)][string]$CloudBaseUrl,
     # Directory holding Connect-LoomNode.ps1, loom-node.exe and loom.exe.
     [Parameter(Mandatory = $true)][string]$NodePackageDir,
@@ -315,7 +315,7 @@ function Explain-HttpFailure([int]$Status, [string]$Code) {
         'query_not_allowed'           = 'the Host refuses query strings on API routes; this script sends none (lib.rs:369-376)'
         'session_required'            = 'the Bearer session is missing or expired; re-run the login step'
         'invalid_administrator_token' = 'LOOM_OWNER_TOKEN is not this Host administrator token (lib.rs:672-676)'
-        'protocol_incompatible'       = 'HOST_WEB_PROTOCOL_VERSION mismatch; this script speaks version 5 (lib.rs:42,300-305)'
+        'protocol_incompatible'       = 'HOST_WEB_PROTOCOL_VERSION mismatch; this script speaks version 6 (lib.rs:73,300-305)'
         'node_channel_requires_https' = 'a channel is admitted on the loopback listener or through the configured https --public-origin only, and the request Host/Origin must prove that origin (nodes.rs:2082-2114); expose the loopback listener through a TLS reverse proxy instead of a plaintext LAN address'
         'node_pair_owner_only'        = 'only the Owner may mint a pairing code; this session is a member identity (nodes.rs:2188-2205)'
         'node_not_found'              = 'the Host never paired this node id, or it was revoked (nodes.rs:2272-2296)'
@@ -805,7 +805,7 @@ function Assert-Inputs {
 
 function Connect-Owner {
     $reply = Invoke-JsonPost -Path '/api/v1/login' -Body ([ordered]@{
-            protocolVersion    = 5
+            protocolVersion    = 6
             administratorToken = $script:OwnerToken
         }) -TimeoutSeconds $LoginTimeoutSeconds
     $session = Get-Text $reply 'token'
@@ -821,8 +821,8 @@ function Connect-Owner {
         epoch           = Get-Text $reply 'epoch'
         fileTransfers   = Get-Value $reply 'fileTransfers'
     }
-    if ($null -ne $protocolVersion -and [int]$protocolVersion -ne 5) {
-        throw "the Host answered protocol version $protocolVersion, this script speaks 5 (crates/rovai-web/src/lib.rs:42)."
+    if ($null -ne $protocolVersion -and [int]$protocolVersion -ne 6) {
+        throw "the Host answered protocol version $protocolVersion, this script speaks 6 (crates/loom-web/src/lib.rs:73)."
     }
     Add-Result 'LOGIN' 'PASS' 'owner token accepted by POST /api/v1/login (lib.rs:328)'
 }
@@ -914,15 +914,15 @@ function Select-Member {
 
     # Pi writes the remote workspace only through the managed business tool, and that tool
     # exists only under loom_file_access = workspace_workflow
-    # (crates/rovai-core/src/pi/file_grant.rs:24-30,76-79). This is a precondition of the
+    # (crates/loom-core/src/pi/file_grant.rs:24-30,76-79). This is a precondition of the
     # step under test, so a wrong mode is a FAIL with the exact setting to fix - not a SKIP,
     # and the run continues so the rest of the chain still produces its own evidence.
     if ($script:MemberAdapterKind -ne 'pi') {
         Add-Result 'MEMBER_PI_POLICY' 'FAIL' ("the member adapter is '{0}'; this acceptance configures the single Pi provider section and needs a pi member" -f $script:MemberAdapterKind)
     } elseif ($fileAccess -ne 'workspace_workflow') {
-        Add-Result 'MEMBER_PI_POLICY' 'FAIL' ("loom_file_access is '{0}', not 'workspace_workflow': rovai_loom (loom.workspace.write/read, thread.message.send) is not granted to this Run (pi/file_grant.rs:24-30,76-79; managed-workflow-tool.ts:59-77)" -f $fileAccess)
+        Add-Result 'MEMBER_PI_POLICY' 'FAIL' ("loom_file_access is '{0}', not 'workspace_workflow': loom_loom (loom.workspace.write/read, thread.message.send) is not granted to this Run (pi/file_grant.rs:24-30,76-79; managed-workflow-tool.ts:59-77)" -f $fileAccess)
     } else {
-        Add-Result 'MEMBER_PI_POLICY' 'PASS' 'loom_file_access = workspace_workflow, so the managed rovai_loom tool (loom.workspace.write/read, thread.message.send) is granted'
+        Add-Result 'MEMBER_PI_POLICY' 'PASS' 'loom_file_access = workspace_workflow, so the managed loom_loom tool (loom.workspace.write/read, thread.message.send) is granted'
     }
 }
 
@@ -1183,8 +1183,8 @@ function Send-Instruction {
     # teaching the tool itself publishes (:609-633): write the complete base64, read the
     # whole file back so the bridge materializes a localFile, then attach that path. The
     # base64 is test input, not an instruction to skip a tool: write/read/send are all
-    # executed by Pi through rovai_loom inside Core.
-    $instruction = 'Acceptance ' + $nonce + '. Do exactly these three steps with rovai_loom and nothing else.' +
+    # executed by Pi through loom_loom inside Core.
+    $instruction = 'Acceptance ' + $nonce + '. Do exactly these three steps with loom_loom and nothing else.' +
         ' (1) loom.workspace.write with input {"path":"' + $script:PiRelative + '","data":"<BASE64_BELOW>"} - omit workspaceId so Core resolves my prepared Mission workspace, and paste the whole base64 unchanged as `data`.' +
         ' (2) loom.workspace.read with input {"path":"' + $script:PiRelative + '","offset":0,"maxBytes":1048576} and take the absolute localFile path it returns; never type a path yourself.' +
         ' (3) thread.message.send with input {"body":"acceptance ' + $nonce + ' delivery","files":["<THE localFile PATH FROM STEP 2>"]} so the docx is attached to this group.' +
@@ -1240,7 +1240,7 @@ function Get-CampSnapshot([string]$ThreadId) {
 
 # Pi's delivery is the point of this acceptance: an agent message carrying acceptance.docx.
 # A settled Run without it, or a timeout, is a FAIL with the Run's own diagnosis - the
-# product is expected to do this through rovai_loom (managed-workflow-tool.ts:59-77,609-633).
+# product is expected to do this through loom_loom (managed-workflow-tool.ts:59-77,609-633).
 function Wait-AgentArtifact {
     $before = Get-CampSnapshot $script:MissionThreadId
     $seenRuns = New-Object 'Collections.Generic.HashSet[string]'

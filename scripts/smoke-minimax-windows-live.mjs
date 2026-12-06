@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { createMinimaxFixture, delay, shellQuote } from './lib/minimax-live-qualification.mjs'
 
 const phase = process.argv.includes('--idle') ? 'idle' : 'fleet'
-const f = await createMinimaxFixture({native:process.argv[2], nativeScript:process.env.ROVAI_MINIMAX_NATIVE_SCRIPT, phase})
+const f = await createMinimaxFixture({native:process.argv[2], nativeScript:process.env.LOOM_MINIMAX_NATIVE_SCRIPT, phase})
 const text = run => f.published(run.id).map(message=>message.body).join('\n')
 const start = run => f.events.find(event=>event.params?.agentRunId===run.id && event.params?.hostInstanceId && event.params?.nativeThreadId)?.params
 const actions = run => f.events.filter(event=>event.method==='runtime.action' && event.params?.agentRunId===run.id)
@@ -62,7 +62,7 @@ try {
     await writeFile(join(f.project,'calc.mjs'),'export const clamp=(x,min,max)=>Math.max(max,Math.min(min,x));\n')
     await writeFile(join(f.project,'calc.test.mjs'),"import{strict as a}from'node:assert';import{clamp}from'./calc.mjs';a.equal(clamp(-2,0,10),0);a.equal(clamp(5,0,10),5);a.equal(clamp(12,0,10),10);a.equal(clamp(3,3,3),3);console.log('REAL_TESTS_PASSED');\n")
     const testBefore=await readFile(join(f.project,'calc.test.mjs'),'utf8')
-    const coding=await turn(threadA,'Read calc.mjs and calc.test.mjs with native read. Run node calc.test.mjs to observe the failing test. Fix only calc.mjs using native edit or write, rerun the tests, and report the result. Keep the tests unchanged. Use the bundled rovai send command to publish your verified result exactly once.')
+    const coding=await turn(threadA,'Read calc.mjs and calc.test.mjs with native read. Run node calc.test.mjs to observe the failing test. Fix only calc.mjs using native edit or write, rerun the tests, and report the result. Keep the tests unchanged. Use the bundled loom send command to publish your verified result exactly once.')
     assert.equal(await readFile(join(f.project,'calc.test.mjs'),'utf8'),testBefore)
     const observed=JSON.stringify(actions(coding));assert.ok(observed.includes('REAL_TESTS_PASSED'))
     assert.equal(f.published(coding.id).length,1)

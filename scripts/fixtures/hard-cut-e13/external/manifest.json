@@ -70,7 +70,7 @@
       ]
     },
     {
-      "path": "feishu/rovai-action-values.json",
+      "path": "feishu/legacy-action-values.json",
       "kind": "feishu_action_values",
       "bytes": 1243,
       "sha256": "4f2404c5b66dd21985ef7ae0d16032e5eb8fce8e4f4364bfdaebd6e7323eb8b0",

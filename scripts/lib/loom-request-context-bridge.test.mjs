@@ -17,7 +17,7 @@ test('the production preload preserves structured rejections through a real cont
   timeout: 30_000
 }, async (t) => {
   if (!admitElectronIntegrationTest(t)) return
-  const fixture = await mkdtemp(join(tmpdir(), 'rovai-context-bridge-test-'))
+  const fixture = await mkdtemp(join(tmpdir(), 'loom-context-bridge-test-'))
   const preload = join(fixture, 'preload.cjs')
   let child
   let closed
@@ -32,7 +32,7 @@ test('the production preload preserves structured rejections through a real cont
     await mkdir(skillLibraryRoot, { recursive: true })
     process.stdout.write(`Automatic acceptance userData: ${join(fixture, 'user-data')}; Skill Library: ${skillLibraryRoot}; no Core/SQLite/Runtime\n`)
     child = spawn(electron, [
-      join(root, 'scripts/fixtures/rovai-request-context-bridge.cjs'),
+      join(root, 'scripts/fixtures/loom-request-context-bridge.cjs'),
       preload,
       join(fixture, 'user-data'),
       // Headless Linux CI may not allow Chromium user namespaces. This fixture

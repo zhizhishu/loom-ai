@@ -231,7 +231,7 @@ class HostAcceptance(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix=mode + "-", dir=self.run_dir))
         for name in ("core", "skills", "home", "tmp", "ui"):
             (root / name).mkdir(mode=0o700)
-        (root / "mcp.json").write_text('{"mcpServers":{},"_rovai":{"schemaVersion":2,"servers":{},"assignments":[]}}')
+        (root / "mcp.json").write_text('{"mcpServers":{},"_loom":{"schemaVersion":2,"servers":{},"assignments":[]}}')
         (root / "ui" / "index.html").write_text("<!doctype html><title>LOOM API-only acceptance fixture</title>")
         invite = secrets.token_hex(32)
         now = int(time.time() * 1000)
@@ -350,7 +350,7 @@ class HostAcceptance(unittest.TestCase):
 
     def redeem(self, ticket):
         # First member login on an unoptimized debug loom-host boots the cold tenant-core (~12-15s).
-        reply = self.api("login-ticket", 200, {"protocolVersion": 5, "ticket": ticket}, timeout=60)
+        reply = self.api("login-ticket", 200, {"protocolVersion": 6, "ticket": ticket}, timeout=60)
         self.assertTrue(isinstance(reply.get("token"), str) and len(reply["token"]) == 64,
                         "missing real session token")
         return reply["token"]

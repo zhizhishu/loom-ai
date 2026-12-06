@@ -19,16 +19,15 @@ const appPath = resolve(
   process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app')
 )
 // The App is started by bundle name only (`open -na`), so the bundle it is handed
-// decides the generation: the current LOOM App by default, and the pre-rename
-// Rovai App only when that bundle is passed explicitly. Resolving it here refuses
-// an unknown bundle instead of starting something unintended.
+// must be the current LOOM App. Resolving it here refuses an unknown bundle
+// instead of starting something unintended.
 resolvePackageGeneration({ inferredFrom: basename(appPath) })
-const dataDir = process.env.ROVAI_MEMBER_AVATAR_ACCEPT_DATA_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-member-avatar-ui-accept-'))
-const outputDir = process.env.ROVAI_MEMBER_AVATAR_ACCEPT_OUTPUT_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-member-avatar-ui-captures-'))
-const firstPort = Number(process.env.ROVAI_MEMBER_AVATAR_ACCEPT_DEBUG_PORT ?? 9451)
-const databasePath = join(dataDir, 'rovai.sqlite')
+const dataDir = process.env.LOOM_MEMBER_AVATAR_ACCEPT_DATA_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-member-avatar-ui-accept-'))
+const outputDir = process.env.LOOM_MEMBER_AVATAR_ACCEPT_OUTPUT_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-member-avatar-ui-captures-'))
+const firstPort = Number(process.env.LOOM_MEMBER_AVATAR_ACCEPT_DEBUG_PORT ?? 9451)
+const databasePath = join(dataDir, 'loom.sqlite')
 const customDisplayName = '自定义受管伙伴'
 const uiCreatedDisplayName = '自定义像素伙伴'
 const ACTIVE_MEMBER = '.member-editor-page:not([hidden])'
@@ -120,9 +119,9 @@ try {
   // ordinary managed PNG and referenced by a controlled bot ref.
   await setBotAvatar(first.cdp, piAgentId)
   const seededBot = await waitForProfile(first.cdp, piAgentId, (profile) =>
-    profile.avatarRef?.startsWith('rovai://member-avatar/bot/'))
+    profile.avatarRef?.startsWith('loom://member-avatar/bot/'))
   assert(
-    /^rovai:\/\/member-avatar\/bot\/[a-z][a-z0-9-]{0,47}\/[0-9a-f]{6}\/[0-9a-f-]{36}\/v1$/.test(
+    /^loom:\/\/member-avatar\/bot\/[a-z][a-z0-9-]{0,47}\/[0-9a-f]{6}\/[0-9a-f-]{36}\/v1$/.test(
       seededBot.avatarRef ?? ''
     ),
     `Bot shape avatar was not saved as a controlled reference: ${JSON.stringify(seededBot)}`
@@ -159,7 +158,7 @@ try {
   await selectMember(first.cdp, uiCreatedDisplayName)
   await setBotAvatar(first.cdp, uiCreatedAgentId)
   uiCreated = await waitForProfile(first.cdp, uiCreatedAgentId, (profile) =>
-    profile.avatarRef?.startsWith('rovai://member-avatar/bot/'))
+    profile.avatarRef?.startsWith('loom://member-avatar/bot/'))
   assert(
     uiCreated.avatarRef !== seededBot.avatarRef,
     'Independent avatar save reused the seeded member reference'
@@ -375,7 +374,7 @@ async function setBotAvatar(cdp, agentId) {
     `document.querySelector('${ACTIVE_MEMBER} .member-identity-form button[aria-label="保存队员信息"]:not(:disabled)')`)
   await mouseClick(cdp, `${ACTIVE_MEMBER} .member-identity-form button[aria-label="保存队员信息"]`)
   await waitForProfile(cdp, agentId, (profile) =>
-    profile.avatarRef?.startsWith('rovai://member-avatar/bot/'))
+    profile.avatarRef?.startsWith('loom://member-avatar/bot/'))
 }
 
 async function createManagedProfile(cdp, displayName) {
@@ -419,7 +418,7 @@ async function saveManagedAvatar(cdp, sourceColor, iconColor) {
         canvas.toBlob((value) => value ? resolve(value) : reject(new Error('PNG encode failed')), 'image/png'))
       return new Uint8Array(await blob.arrayBuffer())
     }
-    const summary = await window.rovai.memberAvatars.save({
+    const summary = await window.loom.memberAvatars.save({
       sourcePng: await png(512, ${JSON.stringify(sourceColor)}),
       iconPng: await png(192, ${JSON.stringify(iconColor)}),
       sourceWidth: 512,
@@ -555,7 +554,7 @@ async function openMembers(cdp) {
 async function reloadRenderer(cdp) {
   await cdp.send('Page.reload', { ignoreCache: true })
   await waitForExpression(cdp,
-    `Boolean(window.rovai && document.querySelector('.app-shell'))`, 45_000)
+    `Boolean(window.loom && document.querySelector('.app-shell'))`, 45_000)
   await waitForExpression(cdp,
     `Boolean(document.querySelector('.unified-sidebar button[aria-label="队员"]:not(:disabled)'))`,
     45_000)
@@ -680,7 +679,7 @@ async function waitForProfile(cdp, agentId, predicate, timeoutMs = 30_000) {
 async function request(cdp, method, params = {}) {
   return evaluate(
     cdp,
-    `window.rovai.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`,
+    `window.loom.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`,
     true
   )
 }
@@ -688,7 +687,7 @@ async function request(cdp, method, params = {}) {
 async function setTheme(cdp, preference) {
   await evaluate(
     cdp,
-    `window.rovai.appearance.setPreference(${JSON.stringify(preference)})`,
+    `window.loom.appearance.setPreference(${JSON.stringify(preference)})`,
     true
   )
   const expectedTheme = preference === 'night' ? 'night' : 'day'
@@ -720,7 +719,7 @@ async function launchApp(port, width, height) {
     mobile: false
   })
   await waitForExpression(cdp,
-    `Boolean(window.rovai && document.querySelector('.app-shell'))`, 45_000)
+    `Boolean(window.loom && document.querySelector('.app-shell'))`, 45_000)
   await waitForExpression(cdp,
     `Boolean(document.querySelector('.unified-sidebar button[aria-label="队员"]:not(:disabled)'))`,
     45_000)

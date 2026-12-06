@@ -13,7 +13,7 @@ import {
 } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const fixtureRoot = await mkdtemp(join(tmpdir(), 'rovai-antigravity-runtime-smoke-'))
+const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-antigravity-runtime-smoke-'))
 const projectRoot = join(fixtureRoot, 'project')
 const dataDir = join(fixtureRoot, 'data')
 let core
@@ -23,8 +23,8 @@ try {
   await mkdir(projectRoot)
   await writeFile(join(projectRoot, 'README.md'), '# Antigravity Runtime fixture\n')
   await run('git', ['init', '-b', 'main'], projectRoot)
-  await run('git', ['config', 'user.name', 'Rovai-ai Antigravity Runtime Smoke'], projectRoot)
-  await run('git', ['config', 'user.email', 'antigravity-runtime@rovai.local'], projectRoot)
+  await run('git', ['config', 'user.name', 'LOOM Antigravity Runtime Smoke'], projectRoot)
+  await run('git', ['config', 'user.email', 'antigravity-runtime@loom.local'], projectRoot)
   await run('git', ['add', 'README.md'], projectRoot)
   await run('git', ['commit', '-m', 'fixture'], projectRoot)
 
@@ -130,7 +130,7 @@ try {
     request,
     null,
     profile.agentId,
-    'ROVAI_ANTIGRAVITY_RUN_ONE',
+    'LOOM_ANTIGRAVITY_RUN_ONE',
     workspace
   )
   const camp = { id: first.threadId, defaultLeadAgentId: profile.agentId }
@@ -142,7 +142,7 @@ try {
     throw new Error(`Antigravity did not expose a verified Native Session: ${JSON.stringify(firstBound)}`)
   }
 
-  const second = await executeToken(request, camp, profile.agentId, 'ROVAI_ANTIGRAVITY_RUN_TWO')
+  const second = await executeToken(request, camp, profile.agentId, 'LOOM_ANTIGRAVITY_RUN_TWO')
   const secondBound = events.find((event) =>
     event.method === 'agent_run.native_session_bound' && event.params?.agentRunId === second.agentRunId
   )
@@ -162,7 +162,7 @@ try {
     })}`)
   }
   await configureCodexRuntime(request, health, [profile.agentId])
-  const handoff = await executeToken(request, camp, profile.agentId, 'ROVAI_ANTIGRAVITY_TO_CODEX_HANDOFF')
+  const handoff = await executeToken(request, camp, profile.agentId, 'LOOM_ANTIGRAVITY_TO_CODEX_HANDOFF')
   const handoffStart = events.find((event) =>
     event.method === 'agent_run.started' && event.params?.agentRunId === handoff.agentRunId
   )
@@ -259,12 +259,12 @@ async function executeToken(request, camp, agentId, token, workspace = null) {
 }
 
 async function executeCommandOutput(request, camp, agentId, events) {
-  const marker = 'ROVAI_AGY_PRINTF_OK'
+  const marker = 'LOOM_AGY_PRINTF_OK'
   const sent = await sendThreadMessage(
     request,
     camp.id,
     agentId,
-    `Use the run_command tool exactly once to run this cross-platform command without changing files: echo ${marker}. Do not call any other tool. Then immediately reply exactly ROVAI_ANTIGRAVITY_COMMAND_OUTPUT_OK.`,
+    `Use the run_command tool exactly once to run this cross-platform command without changing files: echo ${marker}. Do not call any other tool. Then immediately reply exactly LOOM_ANTIGRAVITY_COMMAND_OUTPUT_OK.`,
     'Verify Antigravity run_command output projection'
   )
   const commandResult = sent.commandResult ?? sent

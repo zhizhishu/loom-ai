@@ -27,15 +27,15 @@ export async function runRealModelProbe(officialSource, python, secondModel) {
     .map(l => {const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^(['"])(.*)\1$/, '$2')]}))
   const credential = process.env[provider.api_key_env] || dotenv[provider.api_key_env] || provider.api_key
   assert(credential && provider.base_url, 'The existing provider needs a credential and endpoint')
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'rovai-hermes-real-model-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'loom-hermes-real-model-')))
   const userHome = join(root, 'user'), nativeHome = join(userHome, '.hermes')
   const project = join(root, 'project'), data = join(root, 'data'), source = join(root, 'hermes-agent')
   for (const path of [nativeHome, project, data, join(userHome, '.local/bin')]) await mkdir(path, {recursive: true, mode: 0o700})
-  await symlink(debugProgramPaths({ repositoryRoot: repository }).cli, join(userHome, '.local/bin/rovai'))
+  await symlink(debugProgramPaths({ repositoryRoot: repository }).cli, join(userHome, '.local/bin/loom'))
   execFileSync('git', ['clone', '--shared', '--no-hardlinks', officialSource, source], {stdio: 'pipe'})
   await cp(join(officialSource, 'install-stamp.json'), join(source, 'install-stamp.json'))
   const nativeCommit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: source, encoding: 'utf8'}).trim()
-  const rovaiCommit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repository, encoding: 'utf8'}).trim()
+  const loomCommit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repository, encoding: 'utf8'}).trim()
   const sh = s => "'" + s.replaceAll("'", "'\\''") + "'"
   const hash = s => createHash('sha256').update(s).digest('hex')
   const requests = [], runs = [], checks = {}, sessions = {}, threads = {}, current = {}
@@ -50,7 +50,7 @@ export async function runRealModelProbe(officialSource, python, secondModel) {
       const latest = JSON.stringify(latestUser ?? '')
       const label = [...latest.matchAll(/REAL_PROBE:([AB][0-9])/g)].at(-1)?.[1] ?? null
       const record = {label, model: body?.model, path: req.url, status: null, completed: false,
-        initialRules: latest.includes('[Rovai 协作规则]'), updateRules: latest.includes('[Rovai 协作规则更新]'),
+        initialRules: latest.includes('[Loom 协作规则]'), updateRules: latest.includes('[Loom 协作规则更新]'),
         selectedFileInInput: latest.includes('project-shared/SKILL.md'),
         skillReadInHistory: JSON.stringify(input ?? []).includes('SKILL_MARKER_REAL_84'), toolNames: []}
       if (body) requests.push(record)
@@ -109,11 +109,11 @@ function observe(direction,bytes){buffers[direction]+=bytes;let end;while((end=b
 process.stdin.on('data',b=>observe('in',b));child.stdout.on('data',b=>observe('out',b));process.stdin.pipe(child.stdin);child.stdout.pipe(process.stdout);child.stdin.on('error',()=>{});child.on('exit',(code)=>process.exit(code??1));for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>child.kill(signal));
 `)
   await writeFile(launcher, `#!/bin/sh\ncase "$*" in *' acp') exec ${sh(process.execPath)} ${sh(tap)} ${sh(python)} -I -B -c ${sh(bootstrap)} "$@";; *) exec ${sh(python)} -I -B -c ${sh(bootstrap)} "$@";; esac\n`, {mode: 0o700})
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ROVAI_') && !k.startsWith('HERMES_')))
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LOOM_') && !k.startsWith('HERMES_')))
   Object.assign(env, {HOME: userHome, HERMES_HOME: nativeHome, HERMES_DISABLE_LAZY_INSTALLS: '1', PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'})
   const options = {coreExecutable: debugCorePath({ repositoryRoot: repository }), dataDirectory: data, workingDirectory: repository,
     runtimeCacheDirectory: join(root, 'runtime-cache'), mcpConfigPath: join(root, 'mcp.json'),
-    environmentOverrides: {...Object.fromEntries(Object.keys(process.env).filter(k => k.startsWith('ROVAI_') || k.startsWith('HERMES_')).map(k => [k, undefined])), ...env, ROVAI_HERMES_BIN: launcher}}
+    environmentOverrides: {...Object.fromEntries(Object.keys(process.env).filter(k => k.startsWith('LOOM_') || k.startsWith('HERMES_')).map(k => [k, undefined])), ...env, LOOM_HERMES_BIN: launcher}}
   await writeFile(join(root, 'mcp.json'), '{"mcpServers":{}}')
   const alive = child => child && child.exitCode === null && child.signalCode === null
   const exists = async path => {try {await readFile(path); return true} catch {return false}}
@@ -135,7 +135,7 @@ process.stdin.on('data',b=>observe('in',b));child.stdout.on('data',b=>observe('o
     const previous = row('SELECT COALESCE(MAX(rowid),0) AS n FROM agent_run WHERE camp_id=?', threadId).n
     const before = (await acp()).length
     const marker = 'REAL_OK_' + label + (selectedSkill ? ':SKILL_MARKER_REAL_84' : '')
-    const body = `REAL_PROBE:${label}\nThis is an authorized isolated integration test. ${selectedSkill ? 'Read the explicitly selected Skill file and obtain its verification token.' : ''} Use native tools to write ${label}.txt in the current project with ${selectedSkill ? 'the verification token from that Skill' : JSON.stringify(marker)}. Then directly execute rovai send --public-only --body ${selectedSkill ? "'REAL_OK_" + label + ":<verification token>' (replace the placeholder with the exact token read)" : sh(marker)}. Do not send to other agents. Do not modify settings or inspect credentials. After successful Send, finish. Keep the task short.`
+    const body = `REAL_PROBE:${label}\nThis is an authorized isolated integration test. ${selectedSkill ? 'Read the explicitly selected Skill file and obtain its verification token.' : ''} Use native tools to write ${label}.txt in the current project with ${selectedSkill ? 'the verification token from that Skill' : JSON.stringify(marker)}. Then directly execute loom send --public-only --body ${selectedSkill ? "'REAL_OK_" + label + ":<verification token>' (replace the placeholder with the exact token read)" : sh(marker)}. Do not send to other agents. Do not modify settings or inspect credentials. After successful Send, finish. Keep the task short.`
     const content = composerDocumentForAddress({mode: 'explicit', agentIds: [agentId]}, body)
     if (selectedSkill) content.segments.push({kind: 'atom', atom: {type: 'skill', skillId: selectedSkill.id, nameAtSend: selectedSkill.name}})
     const accepted = await core.request('thread.messages.send', {commandId: randomUUID(), threadId, content, sourceAttachments: [], quotes: [], replyToThreadMessageId: null, deliveryMode: 'start', execution: {taskId: null, purpose: 'Real model Hermes acceptance', completionRole: 'required'}})
@@ -193,7 +193,7 @@ process.stdin.on('data',b=>observe('in',b));child.stdout.on('data',b=>observe('o
       const created = await core.request('threads.create', {commandId: randomUUID(), name: 'Real Hermes ' + name, workspace: {projectPath: project}, memberAgentIds: [agentId], defaultLeadAgentId: agentId, collaborationMode: 'peer'})
       assert.equal(created.status, 'applied'); threads[name] = created.payload.threadId
     }
-    database = new DatabaseSync(join(data, 'rovai.sqlite'), {readOnly: true})
+    database = new DatabaseSync(join(data, 'loom.sqlite'), {readOnly: true})
     const global = await core.request('nativeSkills.list', {adapterKind: 'hermes-cli', refresh: true})
     assert.deepEqual(global.skills.map(v => v.name).filter(v => skillNames.includes(v)).sort(), skillNames.slice(0, 2).sort())
     assert(!global.skills.some(v => v.name === 'external-only'))
@@ -233,7 +233,7 @@ process.stdin.on('data',b=>observe('in',b));child.stdout.on('data',b=>observe('o
     database?.close()
     if (alive(gateway)) {gateway.kill('SIGTERM'); await new Promise(r => setTimeout(r, 3000)); if (alive(gateway)) gateway.kill('SIGKILL')}
     relay.closeAllConnections(); await new Promise(r => relay.close(r))
-    await writeFile(join(root, 'report.json'), JSON.stringify({rovaiCommit, nativeCommit, checks, runs, requests, failure}, null, 2), {mode: 0o600})
+    await writeFile(join(root, 'report.json'), JSON.stringify({loomCommit, nativeCommit, checks, runs, requests, failure}, null, 2), {mode: 0o600})
     await writeFile(join(root, 'gateway.log'), gatewayLog, {mode: 0o600})
     console.log('Evidence:', root)
   }

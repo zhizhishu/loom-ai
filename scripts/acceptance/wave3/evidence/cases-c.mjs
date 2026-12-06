@@ -50,7 +50,7 @@ export function toolProjectionSha256(projection) {
   throw Error('invalid tool projection mode')
 }
 
-const CLI_CONTRACT_ENV = ['ROVAI_CODEX_BIN', 'CODEX_BIN', 'ROVAI_DSH_BIN', 'DSH_BIN', 'ROVAI_AGENT_CLI', 'ROVAI_CLI_CONTEXT', 'ROVAI_RUN_TMP', 'LOOM_COSPAN_DISPATCH', 'LOOM_COSPAN_TRANSPORT', 'LOOM_COSPAN_NODE', 'LOOM_COSPAN_ENTRY', 'LOOM_COSPAN_TOOL_DIRS']
+const CLI_CONTRACT_ENV = ['LOOM_CODEX_BIN', 'CODEX_BIN', 'LOOM_DSH_BIN', 'DSH_BIN', 'LOOM_AGENT_CLI', 'LOOM_CLI_CONTEXT', 'LOOM_RUN_TMP', 'LOOM_COSPAN_DISPATCH', 'LOOM_COSPAN_TRANSPORT', 'LOOM_COSPAN_NODE', 'LOOM_COSPAN_ENTRY', 'LOOM_COSPAN_TOOL_DIRS']
 /** envPassthrough is a closed channel: model gateway variables only, never contract switches. */
 export function validateEnvPassthrough(names) {
   for (const name of names) {
@@ -374,10 +374,10 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
     DSH_HOME: (!mockCodex && process.env.DSH_HOME) || join(data, 'runtime-home', 'dsh'),
     ...(!mockCodex && process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
     ...(detached ? { LOOM_COSPAN_DISPATCH: '1', LOOM_COSPAN_TRANSPORT: config.cospanTransport, LOOM_COSPAN_NODE: config.cospanNode, LOOM_COSPAN_ENTRY: config.cospanEntry, LOOM_COSPAN_TOOL_DIRS: config.cospanToolDirs } : {}),
-    ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}),
-    ...(config.dshRuntimeRoot && !mockCodex ? { ROVAI_EMBEDDED_DSH_ROOT: config.dshRuntimeRoot } : {}),
-    ...((mockCodex || config.codexCli) ? { ROVAI_CODEX_BIN: codexPath, CODEX_BIN: codexPath } : {}),
-    ...(config.dshCli && !mockCodex ? { ROVAI_DSH_BIN: config.dshCli, DSH_BIN: config.dshCli } : {}),
+    ...(config.piRuntimeRoot ? { LOOM_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}),
+    ...(config.dshRuntimeRoot && !mockCodex ? { LOOM_EMBEDDED_DSH_ROOT: config.dshRuntimeRoot } : {}),
+    ...((mockCodex || config.codexCli) ? { LOOM_CODEX_BIN: codexPath, CODEX_BIN: codexPath } : {}),
+    ...(config.dshCli && !mockCodex ? { LOOM_DSH_BIN: config.dshCli, DSH_BIN: config.dshCli } : {}),
     ...hostPassedEnv
   }
   const launchArgs = [...coreDataDirectoryArguments(data, { homeDirectory: home }), '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')]

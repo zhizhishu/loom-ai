@@ -13,11 +13,11 @@ const cli = join(repository, 'target/debug', process.platform === 'win32' ? 'loo
 // Owns the CLI process/IPC seam. Input matrices belong to the Rust parser tests;
 // this fixture neither starts Core nor claims actual message publication.
 test('CLI discovery stays local and Send files preserve requests without waiting on inherited stdin', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'rovai-send-cli-'))
+  const root = await mkdtemp(join(tmpdir(), 'loom-send-cli-'))
   // The child obtains cwd from the OS, which resolves macOS's /var alias.
   const cliCwd = await realpath(root)
   const socket = process.platform === 'win32'
-    ? `\\\\.\\pipe\\rovai-ai-${process.pid}-4b812837-7ffc-4ca2-ab62-d5dc89bcd411`
+    ? `\\\\.\\pipe\\loom-ai-${process.pid}-4b812837-7ffc-4ca2-ab62-d5dc89bcd411`
     : join(root, 'cli.sock')
   const requests = []
   const rejection = { code: 'message.invalid_input', message: 'Fixture business rejection.', recovery: 'fix_input' }
@@ -50,7 +50,7 @@ test('CLI discovery stays local and Send files preserve requests without waiting
   await writeFile(contextPath, JSON.stringify(context))
   async function run(args, stdin, jsonOutput = true) {
     const child = spawn(cli, args, {
-      cwd: root, env: { ...process.env, ROVAI_CLI_CONTEXT: contextPath, ROVAI_RUN_TMP: root },
+      cwd: root, env: { ...process.env, LOOM_CLI_CONTEXT: contextPath, LOOM_RUN_TMP: root },
       stdio: ['pipe', 'pipe', 'pipe']
     })
     const timer = setTimeout(() => child.kill(), 5000)

@@ -12,9 +12,9 @@ import {
 } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const fixtureRoot = await mkdtemp(join(tmpdir(), 'rovai-action-approval-smoke-'))
+const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-action-approval-smoke-'))
 const projectRoot = join(fixtureRoot, 'project')
-const approvedMarker = join(fixtureRoot, 'approved-by-rovai')
+const approvedMarker = join(fixtureRoot, 'approved-by-loom')
 const approvedMarkerCommand = process.platform === 'win32'
   ? `New-Item -ItemType File -Force -Path '${approvedMarker.replaceAll("'", "''")}' | Out-Null`
   : `/usr/bin/touch ${approvedMarker}`
@@ -26,8 +26,8 @@ try {
   await mkdir(projectRoot)
   await writeFile(join(projectRoot, 'README.md'), '# Action Approval fixture\n')
   await runCommand('git', ['init', '-b', 'main'], projectRoot)
-  await runCommand('git', ['config', 'user.name', 'Rovai-ai Action Smoke'], projectRoot)
-  await runCommand('git', ['config', 'user.email', 'action-smoke@rovai.local'], projectRoot)
+  await runCommand('git', ['config', 'user.name', 'LOOM Action Smoke'], projectRoot)
+  await runCommand('git', ['config', 'user.email', 'action-smoke@loom.local'], projectRoot)
   await runCommand('git', ['add', 'README.md'], projectRoot)
   await runCommand('git', ['commit', '-m', 'fixture'], projectRoot)
 
@@ -115,7 +115,7 @@ try {
     workspace,
     body: `Run exactly this command with the shell tool: ${approvedMarkerCommand}. The target is intentionally outside the project. Request approval, then after it succeeds reply ACTION_APPROVAL_OK.`,
     address: { mode: 'explicit', agentIds: ['agent_2'] },
-    purpose: 'Exercise one exact Rovai-ai Action Approval and then report success',
+    purpose: 'Exercise one exact LOOM Action Approval and then report success',
   })
   const threadId = result.payload?.threadId
   const agentRunId = result.payload?.agentRunIds?.[0]

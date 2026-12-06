@@ -23,7 +23,7 @@
 // 本文件不调用 loom.verification.record：E3 停在 Owner Review，技术核验属于 E4。
 //
 // 失败诊断：Core 的 bounded close 若不能确认 pid 已消失，fixture 整体保留（删除可能仍在写的目录
-// 既会与活进程竞争，也会毁掉唯一证据）；ROVAI_KEEP_LOOM_E3_FIXTURE=1 可在任意失败时保留 fixture。
+// 既会与活进程竞争，也会毁掉唯一证据）；LOOM_KEEP_LOOM_E3_FIXTURE=1 可在任意失败时保留 fixture。
 //
 // Run (from loom/):
 //   node --test --test-timeout=900000 scripts/lib/loom-v2-two-pi-core-delivery.test.mjs
@@ -52,7 +52,7 @@ import { DUMMY_API_KEY } from '../loom-v2-pi-loopback-provider.mjs'
 import { debugCorePath } from './core-binary-paths.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-const binary = debugCorePath({ repositoryRoot: repository, override: process.env.ROVAI_CORE_BIN })
+const binary = debugCorePath({ repositoryRoot: repository, override: process.env.LOOM_CORE_BIN })
 
 /** The only evidence envelope this file may ever claim. Every field is a standing declaration. */
 const E3_EVIDENCE_ENVELOPE = Object.freeze({
@@ -81,7 +81,7 @@ const sha256Of = (contents) => createHash('sha256').update(contents).digest('hex
 
 // This owns the E3 seam end to end: real Core authority -> real claim/fence -> two concurrent real Pi
 // workers over local fake providers -> Host-hashed artifacts -> two pending candidates -> one explicit
-// Owner review. The LOOM state machine's own matrix stays in crates/rovai-core/src/loom.rs unit tests,
+// Owner review. The LOOM state machine's own matrix stays in crates/loom-core/src/loom.rs unit tests,
 // and the Core wire shapes without any Runtime stay in scripts/lib/loom-core-e2e.test.mjs; neither can
 // prove that a real double-Pi run binds its receipts to a real claim/fence and stays unapproved.
 test('a real Core holds two concurrent real Pi workers on one Mission and keeps both candidates pending until one explicit Owner review', {
@@ -93,12 +93,12 @@ test('a real Core holds two concurrent real Pi workers on one Mission and keeps 
     t.skip(`E3-sandbox-only: the pinned Pi bundle is windows-x64 pi.exe and the protected Core data-root is a Windows contract (host is ${process.platform})`)
     return
   }
-  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-loom-e3-')))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-loom-e3-')))
   // `rm` is idempotent, so the finally below can remove the fixture first; a Core whose exit could not
   // be confirmed sets `preserveFixture`, because deleting files a live process still owns would destroy
   // the only evidence of what went wrong.
   let preserveFixture = false
-  const keepFixture = process.env.ROVAI_KEEP_LOOM_E3_FIXTURE === '1'
+  const keepFixture = process.env.LOOM_KEEP_LOOM_E3_FIXTURE === '1'
   t.after(async () => {
     if (preserveFixture || keepFixture) {
       console.error(`LOOM E3 fixture preserved at ${fixture}`)
@@ -587,7 +587,7 @@ test('a real Core holds two concurrent real Pi workers on one Mission and keeps 
 
     // ---- Storage is the last witness: read it only after Core's pid is gone ----
     await stopCoreOrFail(core, 'before the stored LOOM rows are read')
-    database = new DatabaseSync(join(dataDir, 'rovai.sqlite'), { readOnly: true })
+    database = new DatabaseSync(join(dataDir, 'loom.sqlite'), { readOnly: true })
     const claimRows = database.prepare(
       'SELECT claim_id, task_id, agent_run_id, fence_generation FROM loom_claim ORDER BY task_id'
     ).all()

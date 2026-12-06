@@ -7,15 +7,14 @@ import { appExecutablePath, resolvePackageGeneration } from './lib/package-gener
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
-// The App binary is named by the generation of the App that was handed in: the
-// current LOOM layout by default, and the pre-rename Rovai layout only when that
-// App is passed explicitly.
+// The App binary is named by the App that was handed in: the current LOOM layout;
+// any other App identity is refused.
 const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
-const fixtureRoot = process.env.ROVAI_DIAGNOSTICS_ACCEPT_FIXTURE_ROOT
-  ?? await mkdtemp(join(tmpdir(), 'rovai-diagnostics-ui-accept-'))
-const outputDir = process.env.ROVAI_DIAGNOSTICS_ACCEPT_OUTPUT_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-diagnostics-ui-captures-'))
-const firstPort = Number(process.env.ROVAI_DIAGNOSTICS_ACCEPT_DEBUG_PORT ?? 9491)
+const fixtureRoot = process.env.LOOM_DIAGNOSTICS_ACCEPT_FIXTURE_ROOT
+  ?? await mkdtemp(join(tmpdir(), 'loom-diagnostics-ui-accept-'))
+const outputDir = process.env.LOOM_DIAGNOSTICS_ACCEPT_OUTPUT_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-diagnostics-ui-captures-'))
+const firstPort = Number(process.env.LOOM_DIAGNOSTICS_ACCEPT_DEBUG_PORT ?? 9491)
 // Keep the current qualified runtime catalog visible in complete results.
 const expectedRuntimeCount = 15
 const expectedCheckCount = 6 + expectedRuntimeCount
@@ -169,7 +168,7 @@ async function createFixture(name, withPermissionIssue) {
     await mkdir(mcpDirectory, { recursive: true, mode: 0o700 })
     await writeFile(mcpPath, `${JSON.stringify({
       mcpServers: {},
-      _rovai: { schemaVersion: 2, servers: {}, assignments: [] }
+      _loom: { schemaVersion: 2, servers: {}, assignments: [] }
     }, null, 2)}\n`, { mode: 0o644 })
     await chmod(mcpPath, 0o644)
   }
@@ -246,7 +245,7 @@ async function assertDiagnosticsReport(cdp, expected) {
 }
 
 function assertV5Export(exported, fixture) {
-  assert(exported?.format === 'rovai-diagnostics-v5',
+  assert(exported?.format === 'loom-diagnostics-v5',
     `Diagnostics export format was ${JSON.stringify(exported?.format)}`)
   assert(exported?.diagnostics?.schemaVersion === 1,
     'Diagnostics export omitted the typed report')
@@ -254,7 +253,7 @@ function assertV5Export(exported, fixture) {
       && exported.diagnostics.checks.length === expectedCheckCount,
   'Diagnostics export did not contain all checks')
   const serialized = JSON.stringify(exported)
-  assert(!serialized.includes('rovai-diagnostics-v4'), 'Diagnostics export retained v4')
+  assert(!serialized.includes('loom-diagnostics-v4'), 'Diagnostics export retained v4')
   for (const path of [fixture.fixture, fixture.dataDir, fixture.homeDir, fixture.mcpPath]) {
     assert(!serialized.includes(path), `Diagnostics export leaked ${path}`)
   }
@@ -361,11 +360,11 @@ async function clickWithPointer(cdp, expression, description) {
 
 async function request(cdp, method, params = {}) {
   return evaluate(cdp,
-    `window.rovai.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
+    `window.loom.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
 }
 
 async function setTheme(cdp, preference) {
-  await evaluate(cdp, `window.rovai.appearance.setPreference(${JSON.stringify(preference)})`, true)
+  await evaluate(cdp, `window.loom.appearance.setPreference(${JSON.stringify(preference)})`, true)
   const expectedTheme = preference === 'night' ? 'night' : 'day'
   await waitForExpression(cdp,
     `document.documentElement.dataset.theme === ${JSON.stringify(expectedTheme)}`)
@@ -374,8 +373,8 @@ async function setTheme(cdp, preference) {
 
 async function enforceChineseInterface(cdp) {
   const snapshot = await evaluate(cdp,
-    `window.rovai.generalPreferences.setInterfaceLanguagePreference('zh-CN')
-      .then(() => window.rovai.generalPreferences.getInterfaceLanguage())`, true)
+    `window.loom.generalPreferences.setInterfaceLanguagePreference('zh-CN')
+      .then(() => window.loom.generalPreferences.getInterfaceLanguage())`, true)
   assert(snapshot?.interfaceLanguagePreference === 'zh-CN' && snapshot.interfaceLanguage === 'zh-CN',
     `Could not pin the isolated interface language to zh-CN: ${JSON.stringify(snapshot)}`)
   await waitForExpression(cdp, `document.documentElement.lang === 'zh-CN'`, 15_000)
@@ -393,7 +392,7 @@ async function launchApp(port, width, height, reducedMotion, fixture) {
     env: {
       ...process.env,
       HOME: fixture.homeDir,
-      ROVAI_ALLOW_ISOLATED_INSTANCE: '1'
+      LOOM_ALLOW_ISOLATED_INSTANCE: '1'
     }
   })
   child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
@@ -416,13 +415,13 @@ async function launchApp(port, width, height, reducedMotion, fixture) {
       }]
     })
     await waitForExpression(cdp,
-      `Boolean(window.rovai && document.querySelector('.ln-app'))`, 45_000)
+      `Boolean(window.loom && document.querySelector('.ln-app'))`, 45_000)
     await enforceChineseInterface(cdp)
     // The bootstrap shell is visible before authoritative Core requests are admitted.
-    await waitForExpression(cdp, `window.rovai.supervisor.getSnapshot().then(snapshot =>
+    await waitForExpression(cdp, `window.loom.supervisor.getSnapshot().then(snapshot =>
       snapshot.fullCoreState === 'ready' && snapshot.capabilities.coreRequests)`, 45_000)
     const health = await request(cdp, 'health.check')
-    assert(await realpath(health.database.path) === await realpath(join(fixture.dataDir, 'rovai.sqlite')),
+    assert(await realpath(health.database.path) === await realpath(join(fixture.dataDir, 'loom.sqlite')),
       `Isolated App opened the wrong database: ${JSON.stringify(health.database.path)}`)
     return { cdp, port, child }
   } catch (error) {

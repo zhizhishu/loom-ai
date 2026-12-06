@@ -172,7 +172,7 @@ test('frozen Feishu cards still carry the old rovaiAction callback contract', as
 })
 
 test('the frozen action registry accounts for every old rovaiAction value', async () => {
-  const registry = await jsonOf('feishu/rovai-action-values.json')
+  const registry = await jsonOf('feishu/legacy-action-values.json')
   const emitted = registry.emitted.map((row) => row.rovaiAction)
   assert.deepEqual(new Set(emitted), new Set(['bind_project', 'start_quick_chat', 'refresh_projects']))
   for (const row of registry.emitted) {
@@ -277,7 +277,7 @@ test('the frozen samples come from the old encoders, not from a post-hard-cut on
   const samples = [
     'feishu/project-selection-card-group.json',
     'feishu/project-selection-card-topic-empty.json',
-    'feishu/rovai-action-values.json',
+    'feishu/legacy-action-values.json',
     'dingtalk/project-card-params.json',
     'dingtalk/project-card-action-ids.json',
     'clipboard/structured-message.html',

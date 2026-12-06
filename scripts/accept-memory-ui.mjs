@@ -7,15 +7,14 @@ import { appExecutablePath, resolvePackageGeneration } from './lib/package-gener
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
-// The App binary is named by the generation of the App that was handed in: the
-// current LOOM layout by default, and the pre-rename Rovai layout only when that
-// App is passed explicitly.
+// The App binary is named by the App that was handed in: the current LOOM layout;
+// any other App identity is refused.
 const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
-const dataDir = process.env.ROVAI_MEMORY_ACCEPT_DATA_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-memory-ui-accept-'))
-const outputDir = process.env.ROVAI_MEMORY_ACCEPT_OUTPUT_DIR
-  ?? await mkdtemp(join(tmpdir(), 'rovai-memory-ui-captures-'))
-const firstPort = Number(process.env.ROVAI_MEMORY_ACCEPT_DEBUG_PORT ?? 9441)
+const dataDir = process.env.LOOM_MEMORY_ACCEPT_DATA_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-memory-ui-accept-'))
+const outputDir = process.env.LOOM_MEMORY_ACCEPT_OUTPUT_DIR
+  ?? await mkdtemp(join(tmpdir(), 'loom-memory-ui-captures-'))
+const firstPort = Number(process.env.LOOM_MEMORY_ACCEPT_DEBUG_PORT ?? 9441)
 const initialBody = '实际验收：重要改动应提供明确验证结果。'
 const revisedBody = '实际验收：重要改动应提供明确、可复现的验证结果。'
 const forgottenBody = '实际验收临时项：完成后应被永久遗忘。'
@@ -864,7 +863,7 @@ async function clickButton(cdp, selector, label) {
 }
 
 async function request(cdp, method, params = {}) {
-  return evaluate(cdp, `window.rovai.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
+  return evaluate(cdp, `window.loom.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
 }
 
 /** 日夜切换走两条真实通道，缺一不可，谁失败都直接让验收失败：
@@ -877,7 +876,7 @@ async function request(cdp, method, params = {}) {
  *    等不到 `.ln-app[data-theme]` 变成目标主题就抛错，不兜底、不拿日间截图冒充夜间。
  * 切换完成后回记忆页，再回报观察到的原生主题。 */
 async function setTheme(cdp, preference) {
-  await evaluate(cdp, `window.rovai.appearance.setPreference(${JSON.stringify(preference)})`, true)
+  await evaluate(cdp, `window.loom.appearance.setPreference(${JSON.stringify(preference)})`, true)
   const expectedTheme = preference === 'night' ? 'night' : 'day'
   await waitForExpression(cdp,
     `document.documentElement.dataset.theme === ${JSON.stringify(expectedTheme)}`)
@@ -955,8 +954,8 @@ async function assertNoHorizontalOverflow(cdp, context) {
 
 async function enforceChineseInterface(cdp) {
   const snapshot = await evaluate(cdp,
-    `window.rovai.generalPreferences.setInterfaceLanguagePreference('zh-CN')
-      .then(() => window.rovai.generalPreferences.getInterfaceLanguage())`, true)
+    `window.loom.generalPreferences.setInterfaceLanguagePreference('zh-CN')
+      .then(() => window.loom.generalPreferences.getInterfaceLanguage())`, true)
   assert(snapshot?.interfaceLanguagePreference === 'zh-CN' && snapshot.interfaceLanguage === 'zh-CN',
     `Could not pin the isolated interface language to zh-CN: ${JSON.stringify(snapshot)}`)
   await waitForExpression(cdp, `document.documentElement.lang === 'zh-CN'`, 15_000)
@@ -970,7 +969,7 @@ async function launchApp(port, width, height) {
     `--user-data-dir=${dataDir}`
   ], {
     cwd: root,
-    env: { ...process.env, ROVAI_ALLOW_ISOLATED_INSTANCE: '1', ROVAI_DISABLE_AUTO_UPDATE_CHECKS: '1' },
+    env: { ...process.env, LOOM_ALLOW_ISOLATED_INSTANCE: '1', LOOM_DISABLE_AUTO_UPDATE_CHECKS: '1' },
     stdio: ['ignore', 'ignore', 'pipe']
   })
   child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
@@ -986,14 +985,14 @@ async function launchApp(port, width, height) {
       deviceScaleFactor: 1,
       mobile: false
     })
-    await waitForExpression(cdp, `Boolean(window.rovai && document.querySelector('.ln-app'))`, 45_000)
+    await waitForExpression(cdp, `Boolean(window.loom && document.querySelector('.ln-app'))`, 45_000)
     await enforceChineseInterface(cdp)
     await waitForExpression(cdp, `Boolean(
       document.querySelector('.ln-rail [aria-label="主要页面"]')
       && document.querySelector('.ln-user-button:not(:disabled)')
     )`, 45_000)
     const health = await request(cdp, 'health.check')
-    const expectedDatabasePath = await realpath(join(dataDir, 'rovai.sqlite'))
+    const expectedDatabasePath = await realpath(join(dataDir, 'loom.sqlite'))
     const actualDatabasePath = await realpath(health.database.path)
     assert(actualDatabasePath === expectedDatabasePath,
       `Isolated App opened the wrong database: ${JSON.stringify({ expectedDatabasePath, actualDatabasePath })}`)

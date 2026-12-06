@@ -11,7 +11,7 @@
  */
 
 const PROTOCOL_VERSION = "2025-06-18";
-const SERVER_INFO = { name: "rovai-fixture-mcp", version: "0.0.1" };
+const SERVER_INFO = { name: "loom-fixture-mcp", version: "0.0.1" };
 
 const TOOLS = [
   {

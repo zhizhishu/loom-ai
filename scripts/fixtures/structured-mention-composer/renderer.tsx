@@ -12,7 +12,7 @@ import {
   type StructuredMentionMember
 } from '../../../apps/desktop/src/renderer/src/StructuredMentionComposer'
 import {
-  ROVAI_COMPOSER_CLIPBOARD_MIME,
+  LOOM_COMPOSER_CLIPBOARD_MIME,
   cloneComposerDocument,
   composerDocumentFromText
 } from '../../../apps/desktop/src/renderer/src/composer-document'
@@ -23,7 +23,7 @@ import '../../../apps/desktop/src/renderer/src/styles.css'
 const webTarget = new URLSearchParams(location.search).get('url') ?? 'http://localhost:8766/a?x=1&y=2#part'
 const webMessage = '前 [标题](' + webTarget + ') 后'
 const copiedLinks: string[] = []
-Object.assign(window, { rovai: { platform: navigator.platform.includes('Mac') ? 'darwin' : 'linux',
+Object.assign(window, { loom: { platform: navigator.platform.includes('Mac') ? 'darwin' : 'linux',
   clipboard: { write: async ({ text }: { text: string }) => { copiedLinks.push(text) } } } })
 function textPoint(needle: string, offset = 1, selector = '#composer') {
   const root = document.querySelector(selector)!
@@ -139,7 +139,7 @@ function Harness() {
       composerTest: {
         webPoint: textPoint,
         webState() {
-          return { highlights: [...(CSS.highlights?.get('rovai-composer-web-link') ?? [])].map(range => range.toString()),
+          return { highlights: [...(CSS.highlights?.get('loom-composer-web-link') ?? [])].map(range => range.toString()),
             popup: document.querySelector('.composer-web-link-address')?.textContent ?? null,
             copied: [...copiedLinks], error: document.querySelector('.app-toast')?.textContent ?? null,
             sent: sentDocument, history: document.querySelector('#web-history')?.textContent }
@@ -230,7 +230,7 @@ function Harness() {
         paste(text: string, structured = '', html = '') {
           const clipboardData = new DataTransfer()
           clipboardData.setData('text/plain', text)
-          if (structured) clipboardData.setData(ROVAI_COMPOSER_CLIPBOARD_MIME, structured)
+          if (structured) clipboardData.setData(LOOM_COMPOSER_CLIPBOARD_MIME, structured)
           if (html) clipboardData.setData('text/html', html)
           editor().dispatchEvent(new ClipboardEvent('paste', {
             bubbles: true,
@@ -258,7 +258,7 @@ function Harness() {
           }))
           return {
             plain: clipboardData.getData('text/plain'),
-            structured: clipboardData.getData(ROVAI_COMPOSER_CLIPBOARD_MIME),
+            structured: clipboardData.getData(LOOM_COMPOSER_CLIPBOARD_MIME),
             html: clipboardData.getData('text/html')
           }
         },
