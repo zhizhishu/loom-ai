@@ -7,10 +7,32 @@ name: D2 I06 valid thread deep link
 # This flow deliberately ENDS on the Notes detail screen: 05-deep-link-invalid
 # then opens the invalid link from a detail screen and must require home as
 # the outcome. No test-side navigation is performed here to set that up.
+#
+# iOS 26 answers an external `simctl openurl` with a system confirmation dialog
+# (`Open in “LOOM”?`, buttons `Cancel` / `Open`). The dialog replaces the app's
+# accessibility tree, so the first wait accepts either the dialog or the screen
+# the link already opened (a runtime without the dialog); the exact `^Open$`
+# button is tapped only when it is there; then the dialog must be GONE before
+# anything is asserted, so a swallowed or late dialog cannot look like progress.
+# The dialog can appear a beat after `simctl openurl` returns, which is why the
+# wait below is not a single immediate "when visible" check.
 - extendedWaitUntil:
-    visible: '.*Mock Host - Notes.*'
+    visible: 'Open in [“"]LOOM[”"]\?|Mock Host - Notes'
+    timeout: 30000
+- tapOn:
+    text: '^Open$'
+    optional: true
+- extendedWaitUntil:
+    notVisible: 'Open in [“"]LOOM[”"]\?'
+    timeout: 15000
+# `Mock Host - Notes` is the detail header title as a full match: the list row is
+# exposed as `Open Mock Host - Notes`, and an anchored selector never matches it,
+# so this cannot pass from the thread list.
+- extendedWaitUntil:
+    visible: 'Mock Host - Notes'
     timeout: 20000
-- assertVisible: 'Message this thread'
+- assertVisible:
+    id: 'thread-composer'
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: I06-valid

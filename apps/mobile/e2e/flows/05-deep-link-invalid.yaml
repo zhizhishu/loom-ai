@@ -11,18 +11,35 @@ name: D2 I06 invalid deep link must land on home
 # first fixture row prove the home screen; no test-side Back/openLink is used,
 # so the link itself has to produce home.
 #
-# NOTE: this assertion can expose an existing app failure. The current app
-# code returns early on unrecognized routes (apps/mobile/app/_layout.tsx,
-# visit()), which parks the app on the Notes detail screen; that business
-# fix is out of scope for these flows and was deliberately not made here.
-# Validated statically only — unrun, not accepted until the macOS runner.
+# The app already implements that: `apps/mobile/app/_layout.tsx` only returns
+# early for non-`loom://` schemes, so an invalid loom route replaces the route
+# with `/` — `tests/ios-blockers.test.mjs` asserts it against the shipped
+# visit(). The system dialog below, left un-dismissed, is what used to block
+# this flow (it replaces the app's accessibility tree — see 04).
+- extendedWaitUntil:
+    visible: 'Open in [“"]LOOM[”"]\?|SIGN OUT|Sign out'
+    timeout: 30000
+- tapOn:
+    text: '^Open$'
+    optional: true
+- extendedWaitUntil:
+    notVisible: 'Open in [“"]LOOM[”"]\?'
+    timeout: 15000
 - extendedWaitUntil:
     visible: 'SIGN OUT|Sign out'
     timeout: 20000
+# Same row contract as 02-thread: exact accessibility label, 60% of the screen,
+# centered, settle-sized budget, and an explicit animation wait before the check.
 - scrollUntilVisible:
-    element: '.*Mock Host - Planning.*'
+    element: 'Open Mock Host - Planning'
     direction: UP
-    timeout: 15000
+    timeout: 60000
+    visibilityPercentage: 60
+    centerElement: true
+- waitForAnimationToEnd:
+    timeout: 3000
+# On screen (not fully exposed) is enough for this evidence check; no tap follows.
+- assertVisible: 'Open Mock Host - Planning'
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: I06-invalid

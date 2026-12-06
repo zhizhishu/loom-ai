@@ -29,12 +29,67 @@ xcrun simctl openurl booted 'loom://thread/not/valid'
 ```
 
 I06-invalid is the acceptance assertion of the requirement that an invalid
-thread id sends the app back to HOME from a detail screen. It can expose an
-existing app failure: the current app code returns early on unrecognized
-routes (`apps/mobile/app/_layout.tsx`, `visit()`), which would leave the app
-parked on the Notes detail screen and fail this flow. That business fix is
-deliberately out of scope here (flows and testID props only). These flows
-have been validated statically only — nothing has been run or accepted yet.
+thread id sends the app back to HOME from a detail screen. The app already does
+this: `apps/mobile/app/_layout.tsx` only returns early for non-`loom://`
+schemes, so an invalid loom route replaces the route with `/`, and
+`apps/mobile/tests/ios-blockers.test.mjs` asserts it against the shipped
+`visit()`. The flow still requires HOME with no test-side navigation, so a
+regression turns it red. What used to block the flow was the un-dismissed
+system dialog below. These flows are **not captured yet in this revision**: the
+previous macOS capture (run 47546484366) executed and failed on `02-thread`,
+`02b-resume`, `04`, `05` and `03`, and those failures are what these flows fix.
+
+## System deep-link dialog (iOS 26 / Maestro 2.13.0)
+
+An external `xcrun simctl openurl` is confirmed by the system before the app
+sees it. The dialog is titled `Open in “LOOM”?` (curly quotes) with two buttons
+`Cancel` and `Open`, and while it is up it replaces the app's accessibility
+tree — every app query sees only the dialog and the status bar. One un-dismissed
+dialog therefore fails every following chapter, which is exactly what the macOS
+run 47546484366 showed for `04`, `05` and `03`.
+
+Each chapter that runs after a link (or right after the link batch) starts with
+the same three steps, in this order:
+
+```yaml
+- extendedWaitUntil:
+    visible: 'Open in [“"]LOOM[”"]\?|SIGN OUT|Sign out'  # our dialog, or the screen already opened
+    timeout: 30000
+- tapOn:
+    text: '^Open$'                            # anchored: never matches `Open Mock Host - …`
+    optional: true
+- extendedWaitUntil:
+    notVisible: 'Open in [“"]LOOM[”"]\?'                  # the dialog must be GONE
+    timeout: 15000
+```
+
+The title selector is anchored to this app and accepts both the curly and the
+straight quote (`Open in [“"]LOOM[”"]\?`), so another app's
+confirmation dialog is never waited for, tapped or treated as ours; the exact
+`^Open$` button is unchanged.
+
+The first wait is not an immediate "when visible" check because the dialog can
+appear a beat after `openurl` returns. On a runtime without the dialog the first
+wait matches the destination screen and the optional tap is a no-op. The
+business assertion that follows is unchanged and still the only thing that can
+make the chapter green.
+
+## Scroll budgets
+
+Maestro's `scrollUntilVisible` measures visibility against the screen, not
+against the list's frame, so a row peeking under the fixed header still counts
+as partly visible. Run 47546484366 spent **19.4s in one attempt** — in
+`02-thread/debug/maestro.log` the swipe starts at `:138` (17:40:28.538), the
+post-swipe animation wait is still running at `:140` (17:40:36.474), and `:141`
+reports the exhausted budget at 17:40:47.939 with the then-15s timeout.
+
+`02-thread.yaml` (starts at the bottom of the list) and
+`05-deep-link-invalid.yaml` therefore share one row-scroll contract: the exact
+Pressable label `Open Mock Host - Planning`, `timeout: 60000`,
+`visibilityPercentage: 60`, `centerElement: true`, then an explicit
+`waitForAnimationToEnd: 3000`, and only then `assertVisible`. That last step is a
+settled, present-row gate, **not** an exposure guarantee: the scroll stops at 60%
+of the screen. Every other scroll keeps a **45s floor**.
 
 State carries across the run: the app is installed fresh for `01-password.yaml`
 ("clean initial state") and every later flow resumes the same app process, so

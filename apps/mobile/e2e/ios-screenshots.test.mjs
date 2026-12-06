@@ -7,10 +7,10 @@
  * pure parts of run-ios-screenshots.mjs: the simulator choice, the boot budget
  * and its logged retry path, the safe (never destructive) output handling, the
  * exact flow variable and screenshot-name contracts, and the I09/chapters
- * validation helpers. When
- * the flows worker's YAML files are present, they are parsed with the yaml
- * package resolved from ancestor node_modules and checked against the
- * runner's variable contract.
+ * validation helpers. The flows worker's YAML files are parsed with the
+ * dependency-free strict subset parser in `flow-parse.mjs` (no `yaml` package,
+ * nothing installed), so the flow contract is checked in every checkout instead
+ * of being skipped; `flow-parse.test.mjs` owns the parser and the flow policy.
  *
  * Temporary files stay inside `apps/mobile/e2e/.tmp-e2e-test-*` (removed in
  * `after()`) — never outside the loom tree.
@@ -18,12 +18,13 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { finished } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+
+import { parseFlow } from './flow-parse.mjs';
 
 import {
   BOOT_TIMEOUT_ENV,
@@ -279,6 +280,7 @@ test('collectRequiredShots recovers a shot nested under the output dir screens/ 
   const shotsDir = path.join(base, 'screens');
   // Maestro 2.13 verified layout: a `takeScreenshot/` dir below the test-output dir.
   const outputShot = path.join(shotsDir, 'D2 I01-I04 password sign-in', 'takeScreenshot', 'I01-sign-in.png');
+  await mkdir(workDir, { recursive: true });
   await mkdir(shotsDir, { recursive: true });
   await mkdir(path.dirname(outputShot), { recursive: true });
   await writeFile(outputShot, 'test-output nested evidence\n');
@@ -316,6 +318,7 @@ test('collectRequiredShots keeps the legacy screenshots/ dir as a source', async
   const workDir = path.join(base, 'work', 'maestro', '03-oauth');
   const shotsDir = path.join(base, 'screens');
   const legacyShot = path.join(base, 'screenshots', 'I03-oauth-list.png');
+  await mkdir(workDir, { recursive: true });
   await mkdir(shotsDir, { recursive: true });
   await mkdir(path.dirname(legacyShot), { recursive: true });
   await writeFile(legacyShot, 'legacy evidence\n');
@@ -822,18 +825,17 @@ test('importing the runner never starts the orchestrator, and the main guard is 
   assert.equal(isRunningAsMain(import.meta.url, fileURLToPath(import.meta.url)), true);
 });
 
-// -- flows contract (checked once the flows worker's files are in this tree) ------
+// -- flows contract (the flow files ship with this tree) -------------------------
 
-test('contract flows parse as multi-document YAML and use only runner variables', { skip: skipFlowsCheck() }, async () => {
-  const yaml = createRequire(import.meta.url)('yaml');
-  const files = CONTRACT_FLOWS;
+test('contract flows parse as two YAML documents and use only runner variables', async () => {
   const allowed = new Set(['APP_ID', 'HOST_URL', 'FIXTURE_IDENTIFIER', 'FIXTURE_PASSWORD', 'OUT_DIR', 'OAUTH_CALLBACK_URL']);
-  for (const file of files) {
+  for (const file of CONTRACT_FLOWS) {
     const raw = await readFile(path.join(E2E_DIR, 'flows', file), 'utf8');
-    // Maestro flows are two YAML documents: appId/name frontmatter + commands.
-    const docs = yaml.parseAllDocuments(raw);
-    for (const doc of docs) assert.ok(!doc.errors.length, `${file}: ${doc.errors.map((e) => e.message).join('; ')}`);
-    assert.ok(docs.length >= 1 && docs.every((doc) => doc.toJS() !== null), `${file} must be valid YAML`);
+    // Maestro flows are exactly two YAML documents: appId/name + commands.
+    const { documents, commands } = parseFlow(raw);
+    assert.equal(documents.length, 2, `${file} must be appId/name + commands`);
+    assert.ok(documents.every((document) => document !== null && Object.keys(document).length > 0), `${file} must be non-empty`);
+    assert.ok(commands.length > 0, `${file} must have commands`);
     const refs = [...raw.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]);
     assert.deepEqual(refs.filter((name) => !allowed.has(name)), [], `${file} references variables the runner does not provide`);
   }
@@ -848,12 +850,11 @@ test('no acceptance flow depends on Maestro hideKeyboard', async () => {
   }
 });
 
-test('text entry dismisses and settles the keyboard before the next flow action', { skip: skipFlowsCheck() }, async () => {
-  const yaml = createRequire(import.meta.url)('yaml');
+test('text entry dismisses and settles the keyboard before the next flow action', async () => {
   let entries = 0;
   for (const file of CONTRACT_FLOWS) {
     const raw = await readFile(path.join(FLOWS_DIR, file), 'utf8');
-    const commands = yaml.parseAllDocuments(raw)[1].toJS();
+    const commands = parseFlow(raw).commands;
     for (let i = 0; i < commands.length; i += 1) {
       if (!Object.hasOwn(commands[i], 'inputText')) continue;
       entries += 1;
@@ -864,7 +865,7 @@ test('text entry dismisses and settles the keyboard before the next flow action'
   }
   assert.equal(entries, 6, 'password x3, thread x1, OAuth x2');
 
-  const oauth = yaml.parseAllDocuments(await readFile(path.join(FLOWS_DIR, '03-oauth.yaml'), 'utf8'))[1].toJS();
+  const oauth = parseFlow(await readFile(path.join(FLOWS_DIR, '03-oauth.yaml'), 'utf8')).commands;
   const submit = oauth.findIndex((command) => command.tapOn === 'Sign in with the link');
   assert.equal(oauth[submit - 1]?.scrollUntilVisible?.element, 'Sign in with the link', 'reveal submit after the focused ticket field moves the viewport');
 });
@@ -972,20 +973,3 @@ test('attemptFlowPlan attempts every entry and keeps the failure instead of thro
   assert.match(outcomes[0].error.message, /exited with 1/);
   assert.deepEqual(outcomes[1].value.shots, ['02-thread.png']);
 });
-
-function skipFlowsCheck() {
-  try {
-    // Throws when neither apps/mobile nor ancestor node_modules carry yaml
-    // (e.g. a bare checkout without the parent install).
-    createRequire(import.meta.url).resolve('yaml');
-  } catch {
-    return 'yaml is not resolvable from ancestor node_modules (parent YAML check skipped)';
-  }
-  // The flows worker owns apps/mobile/e2e/flows; until its files land in this
-  // tree there is nothing to check.
-  const flowsDir = path.join(E2E_DIR, 'flows');
-  if (!existsSync(flowsDir) || !existsSync(path.join(flowsDir, '01-password.yaml'))) {
-    return 'contract flows not present in this tree yet (flows worker owns them)';
-  }
-  return false;
-}

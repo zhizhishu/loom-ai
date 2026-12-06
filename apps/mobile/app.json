@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "LOOM",
+    "slug": "loom",
+    "scheme": "loom",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "plugins": ["expo-router", "./plugins/with-ios-deployment-target"],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "ios": {
+      "bundleIdentifier": "com.loom.mobile",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "LOOM connects to your own LOOM Host on your local network."
+      }
+    },
+    "android": {
+      "package": "com.loom.mobile",
+      "versionCode": 1
+    },
+    "androidStatusBar": {
+      "barStyle": "light-content",
+      "backgroundColor": "#1d1e21"
+    }
+  }
+}

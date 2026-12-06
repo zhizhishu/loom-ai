@@ -2,18 +2,40 @@ appId: ${APP_ID}
 name: D2 I05 thread send and mock reply
 ---
 # Chapter I05. Starts on the thread list from 01-password.yaml, scrolled to the
-# bottom, so scroll back to the first fixture thread first. Chapter start
+# bottom by I04, so scroll back to the first fixture thread first. Chapter start
 # timestamp = beginning of this flow (runner records it).
+#
+# A row that is only partly on screen is a bad tap target: Maestro measures
+# visibility against the screen, not against the list's own frame, so a row
+# peeking under the fixed header still counts as visible. Keep the real scroll
+# (the distance is not a fixed one) but relax the strict 100% to 60%, center the
+# row, and budget for the slow iOS settle measured on the macOS runner: run
+# 47546484366 spent 19.4s in one attempt (swipe 17:40:28.538 → post-swipe
+# animation wait 17:40:36.474 → budget error 17:40:47.939), which expired the
+# old 15s budget before the loop could look again.
 - scrollUntilVisible:
-    element: '.*Mock Host - Planning.*'
+    element: 'Open Mock Host - Planning'
     direction: UP
-    timeout: 15000
+    timeout: 60000
+    visibilityPercentage: 60
+    centerElement: true
+- waitForAnimationToEnd:
+    timeout: 3000
+# `assertVisible` is not an exposure guarantee: the scroll stopped at 60% of the
+# screen and the row only has to be on screen here. It is the settled, present-row
+# gate before the tap, which aims at the row's own center.
+- assertVisible: 'Open Mock Host - Planning'
 # Tap the row's accessibility label ('Open <title>', set on the Pressable) —
 # unique whether or not iOS also exposes the title Text child.
 - tapOn: 'Open Mock Host - Planning'
+# The detail header renders the projection's own title, so waiting for it proves
+# the thread was read, not just navigated to (the composer is the stable id gate;
+# a multiline TextInput placeholder is not a dependable iOS accessibility label).
 - extendedWaitUntil:
-    visible: 'Message this thread'
+    visible: 'Mock Host - Planning'
     timeout: 20000
+- assertVisible:
+    id: 'thread-composer'
 - tapOn:
     id: 'thread-composer'
 - inputText: 'Hello from iOS'

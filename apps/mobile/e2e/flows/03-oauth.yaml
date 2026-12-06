@@ -11,6 +11,20 @@ name: D2 I03 oauth one-time ticket (pasted same-origin callback)
 # The strongest same-origin handoff is the sign-in UI itself: paste the
 # callback into the LOGIN LINK field and submit it. The Host is simulated by
 # the fixture backend.
+#
+# This chapter runs right after the deep-link batch. A system dialog left over
+# from it (`Open in “LOOM”?`) hides the entire app from the accessibility tree,
+# so it is cleared here too instead of poisoning this chapter; the wait accepts
+# the home screen as well, so a runtime without the dialog is not delayed.
+- extendedWaitUntil:
+    visible: 'Open in [“"]LOOM[”"]\?|SIGN OUT|Sign out'
+    timeout: 30000
+- tapOn:
+    text: '^Open$'
+    optional: true
+- extendedWaitUntil:
+    notVisible: 'Open in [“"]LOOM[”"]\?'
+    timeout: 15000
 - tapOn: 'SIGN OUT|Sign out'
 - extendedWaitUntil:
     visible: 'SERVER ADDRESS'
@@ -29,7 +43,7 @@ name: D2 I03 oauth one-time ticket (pasted same-origin callback)
     element:
       id: 'sign-in-ticket-link'
     direction: DOWN
-    timeout: 15000
+    timeout: 45000
 - tapOn:
     id: 'sign-in-ticket-link'
 - inputText: '${OAUTH_CALLBACK_URL}'
@@ -40,7 +54,7 @@ name: D2 I03 oauth one-time ticket (pasted same-origin callback)
 - scrollUntilVisible:
     element: 'Sign in with the link'
     direction: DOWN
-    timeout: 15000
+    timeout: 45000
 - tapOn: 'Sign in with the link'
 - extendedWaitUntil:
     visible: 'SIGN OUT|Sign out'

@@ -6,11 +6,13 @@ loopback. Structure and command patterns follow the rakazo iOS screenshot
 catalog (`apps/mobile/e2e/ios-screenshots`, MIT). The attribution and the full
 upstream MIT text are in the Rakazo section at the bottom of this file.
 
-> Status: statically validated only. **No actual capture has been run or
-> accepted yet** — the real capture needs a GitHub macOS runner (or any macOS
-> machine with Xcode). This worktree does not carry the rest of `apps/mobile`
-> (`../src`, `../app`, `../app.json`), so the Node unit suites cannot even load
-> here; see “Local lightweight tests”.
+> Status: **this revision is not captured yet.** The previous macOS capture
+> (run 47546484366) did execute and did fail: `01-password` passed, while
+> `02-thread` (I05), `02b-resume` (I07), `04-deep-link-valid`, `05-deep-link-invalid`
+> and `03-oauth` failed — its logs and lone screenshots are what the flow fixes
+> below are based on. Nothing in this revision has been re-run on a simulator;
+> the real capture needs a GitHub macOS runner (or a macOS machine with Xcode).
+> The Node suites load and pass on this tree — see “Local lightweight tests”.
 
 ## Files
 
@@ -65,24 +67,25 @@ does not skip the remaining flows either.
 
 ## Local lightweight tests (no macOS, no simulator needed)
 
-Windows/Linux/macOS with Node ≥ 20, from the worktree root — no install
-(`yaml` resolves from the ancestor `node_modules`; when it cannot resolve, the
-YAML contract check skips instead of failing):
+Windows/Linux/macOS with Node ≥ 20, from the worktree root — **no install and no
+skips**. The flows are checked by the dependency-free strict subset parser
+`apps/mobile/e2e/flow-parse.mjs` (no `yaml` package; unsupported syntax fails
+closed), so nothing is skipped in a bare checkout:
 
 ```sh
 node --check apps/mobile/e2e/run-ios-screenshots.mjs
 node --check apps/mobile/e2e/mock-host.mjs
-node --test apps/mobile/e2e/ios-screenshots.test.mjs   # needs ../src/loom/* and ../app/*
-node --test apps/mobile/e2e/mock-host.test.mjs         # needs ../src/loom/*
+node --test apps/mobile/e2e/ios-screenshots.test.mjs   # orchestrator contract
+node --test apps/mobile/e2e/flow-parse.test.mjs        # flows: parser + policy
+node --test apps/mobile/e2e/mock-host.test.mjs         # mock Host
 ```
 
-In a tree where only `apps/mobile/e2e/` exists (this worktree), the two
-`node --test` invocations fail at import time because
-`run-ios-screenshots.mjs` and `mock-host.mjs` import
-`../src/loom/client.mjs` and the suites also read `../app.json`, `../app/`.
-That is an integration dependency, not a test failure: run them after the rest
-of `apps/mobile` lands. `node --check` and a plain YAML parse of the flows
-work without it.
+The full mobile suite is `node --test apps/mobile/tests/*.test.mjs
+apps/mobile/plugins/*.test.mjs apps/mobile/e2e/*.test.mjs`. `flow-parse.mjs`
+accepts only what the six flows use (two documents, a block sequence of
+single-key command maps, block maps at 4/6 spaces, plain/quoted/integer/bool
+scalars) and refuses tabs, `[] {}`, `& * !`, `| >`, inline comments, duplicate
+keys, nested sequences and `...`; `flow-parse.test.mjs` proves both directions.
 
 ## Colab (Linux) — what can be verified there
 
@@ -144,20 +147,44 @@ node apps/mobile/e2e/run-ios-screenshots.mjs \
 - The runner never shuts down unrelated booted simulators and never erases or
   deletes simulators.
 
-## Known risks (recorded honestly, nothing has been executed)
+## Known risks (recorded honestly; this revision is not captured yet)
 
-- **I06-invalid may fail against the current app**: the app's
-  `apps/mobile/app/_layout.tsx` `visit()` returns early on unrecognized
-  routes, so the app may stay parked on the detail screen instead of going
-  home. The runner keeps the assertion (05-deep-link-invalid requires HOME) so
-  the run honestly catches the current behavior — a red run there is the
-  honest result, not a runner bug. The business fix is out of scope.
-- **I09 MinimumOSVersion may not be 16.4/16.1**: the root app config does not
-  pin it and Expo 58 may emit a different value. The runner records the raw
-  value into `receipts/I09-ipa-check.txt` **before** enforcing, then fails if
-  it is not 16.4/16.1 — the bundle is never altered to pass.
-- Nothing has been executed on macOS yet; a green local `node --test` proves
-  the logic, not the capture.
+- **The iOS 26 deep-link dialog is a real system step**: an external
+  `simctl openurl` answers with `Open in “LOOM”?` (`Cancel` / `Open`), which
+  replaces the app's accessibility tree. `04`, `05` and `03` therefore wait for
+  the dialog *or* an already-navigated screen, tap the anchored `^Open$`
+  button when it is there, and require the dialog to be gone before the
+  business assertion. The awaited title is anchored to this app —
+  `'Open in [“"]LOOM[”"]\?'` — so another app's confirmation dialog is never
+  tapped. A runtime without the dialog skips the tap.
+- **I06-invalid is implemented, not out of scope**: `apps/mobile/app/_layout.tsx`
+  only returns early for non-`loom://` schemes, so an invalid loom route
+  replaces the route with `/`; `apps/mobile/tests/ios-blockers.test.mjs`
+  asserts that against the shipped `visit()`. The flow still requires HOME
+  (SIGN OUT plus the first fixture row) with no test-side navigation, so a
+  regression turns it red.
+- **I05/I06-invalid scroll budget**: run 47546484366 spent 19.4s in a single
+  scroll attempt — `02-thread/debug/maestro.log:138` swipes at 17:40:28.538,
+  `:140` is still waiting for the post-swipe animation at 17:40:36.474, and
+  `:141` reports the exhausted budget at 17:40:47.939 with the old 15s timeout.
+  `02-thread` and `05-deep-link-invalid` therefore use the same row scroll
+  (`timeout: 60000`, `visibilityPercentage: 60`, `centerElement: true`), an
+  explicit `waitForAnimationToEnd: 3000`, and only then `assertVisible`; every
+  other scroll keeps a 45s floor. `assertVisible` is **not** an exposure
+  guarantee — Maestro measures against the screen and stops the scroll at 60% —
+  it is the settled, present-row gate before the tap (I05) or the screenshot
+  (I06-invalid).
+- **I09 MinimumOSVersion is pinned, the artifact gate is still unrun**:
+  `apps/mobile/plugins/with-ios-deployment-target.js:27` already pins
+  `IPHONEOS_DEPLOYMENT_TARGET = '16.4'` on the application target (its preflight
+  refuses to lower a higher existing requirement instead of overwriting it).
+  What is not proven yet is the built artifact: the runner records the real
+  `MinimumOSVersion` from the IPA into `receipts/I09-ipa-check.txt` **before**
+  enforcing, then fails if it is not 16.4/16.1 — the bundle is never altered to
+  pass. That check needs a real capture.
+- This revision has not been captured; run 47546484366 did execute and fail as
+  summarized at the top, so a green local `node --test` proves the flow logic
+  and policy, not the iOS runtime behavior.
 
 ## Mock Host contract (mock worker ↔ runner)
 

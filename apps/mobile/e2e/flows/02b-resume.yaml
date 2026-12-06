@@ -6,12 +6,22 @@ name: D2 I07 background and resume
 # suspended process (no restart, no state loss). The reply must still be there
 # and the session must not have fallen back to sign-in (the session token is
 # held in memory of the suspended process and survives a resume).
+#
+# The reply is asserted BEFORE backgrounding as well: that makes the resume test
+# a before/after comparison instead of a one-shot check, and it fails on the I05
+# thread rather than 30s later if the chapter started on the wrong screen.
+- assertVisible: '.*Mock Host reply: Hello from iOS.*'
 - pressKey: Home
 - launchApp:
     stopApp: false
 - extendedWaitUntil:
     visible: '.*Mock Host reply: Hello from iOS.*'
     timeout: 30000
+# Same process, same thread, same projection: the title and composer survive the
+# resume, and the title is not a fresh navigation.
+- assertVisible: 'Mock Host - Planning'
+- assertVisible:
+    id: 'thread-composer'
 - assertNotVisible: 'SERVER ADDRESS'
 - waitForAnimationToEnd:
     timeout: 3000
