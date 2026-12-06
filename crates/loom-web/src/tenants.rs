@@ -294,6 +294,274 @@ pub fn validate_user_id(user_id: &str) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
+// Tenant workspace root and its one path boundary
+// ---------------------------------------------------------------------------
+
+/// The single project tree of a tenant: `<user root>/workspaces`.
+///
+/// `resources::member_trees` asserts `workspace_root_dir(id) == user_root_dir(id).join("workspaces")`,
+/// so this name is a cross-module contract, not a local choice.
+pub const TENANT_WORKSPACES_DIR: &str = "workspaces";
+// Depth and component bounds are structural, not cosmetic: a workspace path is a
+// browser-supplied string, and the walk below must stay bounded and finite.
+const TENANT_MAX_WORKSPACE_DEPTH: usize = 32;
+const TENANT_MAX_WORKSPACE_COMPONENT_BYTES: usize = 255;
+
+/// Admits one tenant workspace root as an identity rather than a string.
+///
+/// Absolute, already normalized, an existing real directory that is **not** a
+/// symlink/junction, never the filesystem root and never the shared `users/`
+/// level that holds every other tenant. Returns the canonical spelling; callers
+/// keep their own lexical spelling when they must preserve an expected layout.
+pub fn admit_tenant_workspace_root(tenant_root: &Path) -> Result<PathBuf> {
+    ensure!(
+        tenant_root.is_absolute(),
+        "tenant workspace root must be absolute"
+    );
+    ensure!(
+        tenant_root
+            .components()
+            .all(|part| matches!(part, Component::Prefix(_) | Component::RootDir | Component::Normal(_))),
+        "tenant workspace root must be a normalized path"
+    );
+    ensure!(
+        tenant_root.parent().is_some(),
+        "the filesystem root is not a tenant workspace root"
+    );
+    ensure!(
+        !matches!(
+            tenant_root.file_name().and_then(|name| name.to_str()),
+            Some("users" | "." | "..")
+        ),
+        "the shared users directory is not a tenant workspace root"
+    );
+    // Every ancestor is checked, not only the leaf: a `users/<id>` junction swapped
+    // for a link would otherwise be accepted because the leaf itself looks ordinary.
+    for ancestor in tenant_root.ancestors() {
+        if ancestor.as_os_str().is_empty() {
+            continue;
+        }
+        let metadata = std::fs::symlink_metadata(ancestor).with_context(|| {
+            format!(
+                "tenant workspace root is unavailable: {}",
+                ancestor.display()
+            )
+        })?;
+        ensure!(
+            !rejects_link(&metadata),
+            TenantError::PathEscape(format!(
+                "{} is a link or junction on the way to the tenant workspace root",
+                ancestor.display()
+            ))
+        );
+        if ancestor == tenant_root {
+            ensure!(
+                metadata.is_dir(),
+                "tenant workspace root must be a directory"
+            );
+        }
+    }
+    std::fs::canonicalize(tenant_root).with_context(|| {
+        format!(
+            "tenant workspace root is unavailable: {}",
+            tenant_root.display()
+        )
+    })
+}
+
+/// Resolves one requested path inside exactly one tenant workspace tree.
+///
+/// `tenant_root` **is** the tenant's `workspaces` directory. The path may be
+/// absolute (and must then sit inside that root) or relative to it. Traversal,
+/// drive/UNC prefixes, `.`/`..`, NUL, alternate-data-stream `:`, absolute escape,
+/// symlinks, junctions and other reparse points are all refused. The returned path
+/// is absolute and canonical, so a caller can hand it to Core unchanged.
+pub fn resolve_tenant_workspace_path(tenant_root: &Path, requested_path: &Path) -> Result<PathBuf> {
+    resolve_inside_tenant_tree(tenant_root, requested_path, false)
+}
+
+/// Creation variant of [`resolve_tenant_workspace_path`]: the tail may be missing.
+///
+/// The deepest existing ancestor is admitted exactly like an existing path, so a
+/// caller that is about to create a directory or a file never relies on a
+/// component that does not exist yet, and never creates through a link.
+pub fn resolve_tenant_workspace_creation_path(
+    tenant_root: &Path,
+    requested_path: &Path,
+) -> Result<PathBuf> {
+    resolve_inside_tenant_tree(tenant_root, requested_path, true)
+}
+
+fn escape(requested: &Path) -> anyhow::Error {
+    TenantError::PathEscape(format!(
+        "{} is outside the tenant workspace root",
+        requested.display()
+    ))
+    .into()
+}
+
+/// Returns the part of `path` below `root` by comparing components, or `None`.
+///
+/// A string prefix would admit `/data/users/x/workspaces-evil`; a component compare
+/// would not. Volume prefixes are compared with the platform's own tolerance because
+/// Windows accepts a drive letter in either case and `std::fs::canonicalize` adds a
+/// verbatim prefix that the caller never typed.
+fn relative_below_root(path: &Path, root: &Path) -> Option<PathBuf> {
+    let mut path_components = path.components();
+    for root_component in root.components() {
+        let path_component = path_components.next()?;
+        if !components_match(path_component, root_component) {
+            return None;
+        }
+    }
+    Some(path_components.as_path().to_path_buf())
+}
+
+fn components_match(left: Component<'_>, right: Component<'_>) -> bool {
+    match (left, right) {
+        (Component::Prefix(left), Component::Prefix(right)) => {
+            #[cfg(windows)]
+            {
+                use std::path::Prefix;
+                match (left.kind(), right.kind()) {
+                    // The same volume, whatever spelling the caller used: Windows accepts
+                    // either case and `canonicalize` adds a verbatim prefix.
+                    (Prefix::Disk(left), Prefix::Disk(right))
+                    | (Prefix::VerbatimDisk(left), Prefix::VerbatimDisk(right))
+                    | (Prefix::VerbatimDisk(left), Prefix::Disk(right))
+                    | (Prefix::Disk(left), Prefix::VerbatimDisk(right)) => {
+                        left.eq_ignore_ascii_case(&right)
+                    }
+                    _ => left == right,
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                left == right
+            }
+        }
+        (Component::RootDir, Component::RootDir) => true,
+        (Component::Normal(left), Component::Normal(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn resolve_inside_tenant_tree(
+    tenant_root: &Path,
+    requested_path: &Path,
+    allow_missing_tail: bool,
+) -> Result<PathBuf> {
+    let canonical_root = admit_tenant_workspace_root(tenant_root)?;
+    // Traversal is decided on the raw text, before anything is resolved: a `..`
+    // component is refused even when the filesystem would erase it, and a path is
+    // never canonicalized first and then compared, because that would admit an
+    // outside symlink alias whose target lands inside the tenant.
+    ensure!(
+        !requested_path.components().any(|part| matches!(
+            part,
+            Component::ParentDir | Component::CurDir
+        )),
+        TenantError::PathEscape(format!(
+            "{} contains a traversal component",
+            requested_path.display()
+        ))
+    );
+    // Two spellings name the admitted root: the caller's own lexical text and the
+    // canonical one. Both are matched component by component (with the platform's
+    // own case/spelling tolerance for volume prefixes), never as a string prefix.
+    let (base, relative) = if requested_path.is_absolute() {
+        if let Some(relative) = relative_below_root(requested_path, tenant_root) {
+            (tenant_root.to_path_buf(), relative)
+        } else if let Some(relative) = relative_below_root(requested_path, &canonical_root) {
+            (canonical_root.clone(), relative)
+        } else {
+            return Err(escape(requested_path));
+        }
+    } else {
+        (tenant_root.to_path_buf(), requested_path.to_path_buf())
+    };
+
+    let mut names = Vec::new();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return Err(escape(requested_path));
+        };
+        let text = part.to_string_lossy();
+        ensure!(
+            !text.is_empty()
+                && text.len() <= TENANT_MAX_WORKSPACE_COMPONENT_BYTES
+                && text != "."
+                && text != ".."
+                && !text.contains(':')
+                && !text.contains('\0'),
+            TenantError::PathEscape(format!("{text} is not a usable workspace name"))
+        );
+        names.push(part.to_os_string());
+    }
+    ensure!(
+        names.len() <= TENANT_MAX_WORKSPACE_DEPTH,
+        TenantError::PathEscape("workspace path is too deep".into())
+    );
+
+    let mut resolved = base.clone();
+    let mut missing = false;
+    for (index, name) in names.iter().enumerate() {
+        let final_component = index + 1 == names.len();
+        resolved.push(name.as_os_str());
+        if missing {
+            continue;
+        }
+        match std::fs::symlink_metadata(&resolved) {
+            Ok(metadata) => {
+                ensure!(
+                    !rejects_link(&metadata),
+                    TenantError::PathEscape(format!("{} is a link", resolved.display()))
+                );
+                ensure!(
+                    metadata.is_dir() || final_component,
+                    TenantError::PathEscape(format!("{} is not a directory", resolved.display()))
+                );
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                ensure!(
+                    allow_missing_tail,
+                    TenantError::PathEscape(format!("{} does not exist", resolved.display()))
+                );
+                missing = true;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("workspace path is unavailable: {}", resolved.display())
+                });
+            }
+        }
+    }
+
+    // The final answer must still be inside the admitted root after the filesystem's
+    // own resolution, so a junction mounted below the root cannot win.
+    let existing = std::fs::canonicalize(&resolved).or_else(|error| {
+        if allow_missing_tail && error.kind() == std::io::ErrorKind::NotFound {
+            let mut ancestor = resolved.as_path();
+            while let Some(parent) = ancestor.parent() {
+                if let Ok(canonical) = std::fs::canonicalize(parent) {
+                    return Ok(canonical);
+                }
+                ancestor = parent;
+            }
+        }
+        Err(error)
+    })?;
+    ensure!(
+        existing.starts_with(&canonical_root),
+        TenantError::PathEscape(format!(
+            "{} resolves outside the tenant workspace root",
+            requested_path.display()
+        ))
+    );
+    Ok(resolved)
+}
+
+// ---------------------------------------------------------------------------
 // Tenant file entries
 // ---------------------------------------------------------------------------
 
@@ -663,6 +931,52 @@ impl TenantManager {
         Ok(root)
     }
 
+    /// The User's own project tree: `<users>/<user_id>/workspaces`, created on demand.
+    ///
+    /// The returned path is **lexical** and never canonicalized: sibling guards compare
+    /// it with `user_root_dir(id).join(TENANT_WORKSPACES_DIR)` by equality, and a
+    /// canonical Windows verbatim spelling would not match. Permission hardening is
+    /// applied when the platform supports it, but it never decides the boundary: the
+    /// boundary is [`resolve_tenant_workspace_path`], which refuses links instead of
+    /// trusting an ACL repair.
+    pub fn workspace_root_dir(&self, user_id: &str) -> Result<PathBuf> {
+        let user_root = self.user_root_dir(user_id)?;
+        let dir = user_root.join(TENANT_WORKSPACES_DIR);
+        // Every existing ancestor is checked before anything is created, so a missing
+        // leaf is created only under a chain that has no link, junction or reparse
+        // point. Absent components are the only thing ignored.
+        let users = users_root(&self.owner_data_dir);
+        ensure_within(&users, &dir)?;
+        for ancestor in dir.ancestors() {
+            match std::fs::symlink_metadata(ancestor) {
+                Ok(metadata) => ensure!(
+                    metadata.is_dir() && !rejects_link(&metadata),
+                    TenantError::PathEscape(format!(
+                        "{} is a link or not a directory on the way to the tenant workspace root",
+                        ancestor.display()
+                    ))
+                ),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "tenant workspace root is unavailable: {}",
+                            ancestor.display()
+                        )
+                    });
+                }
+            }
+        }
+        // Private-storage policy is mandatory here: a permission/ACL refusal is a
+        // failure, never a silently accepted wider directory.
+        loom_core::platform::prepare_private_directory(&dir)?;
+        // The final root is admitted (every ancestor re-checked) and the *lexical* path
+        // is returned, which is what sibling guards compare against.
+        admit_tenant_workspace_root(&dir)?;
+        ensure_within(&users, &dir)?;
+        Ok(dir)
+    }
+
     /// Opens (or returns) a User tenant. Spawn is serialized and bounded.
     pub async fn get_or_open(&self, user_id: &str) -> Result<TenantHandle> {
         let root = self.user_root_dir(user_id)?;
@@ -693,6 +1007,10 @@ impl TenantManager {
         let skill_library_root = root.join("skills");
         let runtime_camp_files_root = root.join("camp-files");
         let mcp_config_path = root.join("mcp.json");
+        // The child owns the same workspace root the Host derives for this User, so its
+        // own admission repeats this derivation rather than trusting a request body.
+        let workspace_root = self.workspace_root_dir(user_id)?;
+        ensure_within(root, &workspace_root)?;
         for dir in [&data_dir, &skill_library_root, &runtime_camp_files_root] {
             std::fs::create_dir_all(dir)
                 .with_context(|| format!("failed to create tenant directory {}", dir.display()))?;
@@ -718,7 +1036,9 @@ impl TenantManager {
             .arg("--runtime-camp-files-root")
             .arg(&runtime_camp_files_root)
             .arg("--mcp-config-path")
-            .arg(&mcp_config_path);
+            .arg(&mcp_config_path)
+            .arg("--workspace-root")
+            .arg(&workspace_root);
         // Never inherit the Owner's credentials, proxies or OAuth secrets.
         command.env_clear();
         for (key, dir) in [

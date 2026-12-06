@@ -98,6 +98,11 @@ struct TenantCoreArgs {
     runtime_camp_files_root: PathBuf,
     #[arg(long)]
     mcp_config_path: PathBuf,
+    /// Absolute member project tree, derived by the Host from the User id. Every
+    /// workspace path a browser sends is re-validated here, independently of the
+    /// gateway that already checked it, before Core sees the frame.
+    #[arg(long)]
+    workspace_root: PathBuf,
 }
 
 #[derive(serde::Deserialize)]
@@ -127,6 +132,9 @@ async fn tenant_frame(output: &TenantOutput, value: serde_json::Value) -> Result
 fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     use serde_json::json;
+    // Fail closed before any child work: the member workspace root is admitted once,
+    // from the Host's own argument, never from a request body.
+    let workspace_root = loom_web::admit_tenant_workspace_root(&args.workspace_root)?;
     let environment = Arc::new(RuntimeSearchEnvironment::capture_initial());
     let config = CoreConfig {
         data_dir: args.data_dir,
@@ -179,16 +187,41 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
                     Err(_) => { tenant_frame(&output, json!({"error":{"code":"invalid_tenant_frame"}})).await?; continue; }
                 };
                 anyhow::ensure!(envelope.id.len() <= 128 && envelope.method.len() <= 256, "tenant envelope exceeds limit");
-                let client = match loom_core::draft_client::DraftClient::verified_web(&envelope.editor_client_id) {
+                let TenantEnvelope { id, method, mut params, editor_client_id } = envelope;
+                let client = match loom_core::draft_client::DraftClient::verified_web(&editor_client_id) {
                     Ok(client) => client,
-                    Err(_) => { tenant_frame(&output, json!({"id":envelope.id,"error":{"code":"invalid_editor_identity"}})).await?; continue; }
+                    Err(_) => { tenant_frame(&output, json!({"id":id,"error":{"code":"invalid_editor_identity"}})).await?; continue; }
                 };
-                if envelope.method == "core.shutdown" { shutdown_id = Some(envelope.id); break; }
+                if method == "core.shutdown" { shutdown_id = Some(id); break; }
                 // Defense in depth: even the private member transport cannot
                 // invoke the Host's global controls, only member ops plus the
                 // Host-owned upload/attachment internal RPCs.
-                if !loom_web::tenant_core_operation_allowed(&envelope.method, &envelope.params) {
-                    tenant_frame(&output, json!({"id":envelope.id,"error":{"code":"owner_only"}})).await?;
+                if !loom_web::tenant_core_operation_allowed(&method, &params) {
+                    tenant_frame(&output, json!({"id":id,"error":{"code":"owner_only"}})).await?;
+                    continue;
+                }
+                // Second, independent workspace boundary: the gateway already
+                // normalized these params, and this process never trusts that. A path
+                // that is not inside this member's own tree never reaches Core.
+                if loom_web::validate_member_workspace_params(&workspace_root, &method, &mut params).is_err() {
+                    tenant_frame(&output, json!({"id":id,"error":{"code":"outside_tenant_workspace"}})).await?;
+                    continue;
+                }
+                if method == "workspaces.inspect" {
+                    // Core's inspect runs `git rev-parse`, and Git reads the config of a
+                    // repository the member controls. The Host answers the same
+                    // projection from bounded metadata instead of spawning anything.
+                    let inspected = params
+                        .get("path")
+                        .and_then(serde_json::Value::as_str)
+                        .map(std::path::Path::new)
+                        .ok_or_else(|| anyhow::anyhow!("member workspace path is absent"))
+                        .and_then(|path| loom_web::member_workspace_inspection(&workspace_root, path));
+                    let frame = match inspected {
+                        Ok(value) => json!({"id":id,"result":value,"error":serde_json::Value::Null}),
+                        Err(_) => json!({"id":id,"error":{"code":"workspace_unavailable"}}),
+                    };
+                    tenant_frame(&output, frame).await?;
                     continue;
                 }
                 while requests.try_join_next().is_some() {}
@@ -197,9 +230,9 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
                 let reply_output = output.clone();
                 requests.spawn(async move {
                     let _permit = permit;
-                    let response = match service.request_for_editor_as_owner(&envelope.method, envelope.params, client, false).await {
-                        Ok(reply) => json!({"id":envelope.id,"result":reply.result,"error":reply.error}),
-                        Err(_) => json!({"id":envelope.id,"error":{"code":"tenant_core_unavailable"}}),
+                    let response = match service.request_for_editor_as_owner(&method, params, client, false).await {
+                        Ok(reply) => json!({"id":id,"result":reply.result,"error":reply.error}),
+                        Err(_) => json!({"id":id,"error":{"code":"tenant_core_unavailable"}}),
                     };
                     let _ = tenant_frame(&reply_output, response).await;
                 });

@@ -1,5 +1,12 @@
 //! Browser read capabilities reuse Core's exact-source authorization. Paths and
 //! handles never authorize another source or another editing client.
+//!
+//! A member Session reads through its own tenant child and its own trees: the
+//! Owner path below is unchanged (same Core, same sources, same rules), while a
+//! member path must stay inside `<users>/<id>` — its uploads, camp attachments,
+//! business files, registered blobs or the tenant's workspace tree. A member is
+//! never served by a Host node or the remote-preview cache, and a tenant that
+//! cannot be opened is a refusal, never a fallback to the Owner's Core.
 use super::*;
 mod content;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -37,6 +44,9 @@ impl Handles {
 #[derive(Clone)]
 struct Handle {
     client: String,
+    /// `Some(user id)` for a handle a member tenant opened. The registry is
+    /// process-wide, so the client id alone never names another tenant's handle.
+    tenant: Option<String>,
     session: Arc<Session>,
     preview_token: String,
     source: Value,
@@ -75,17 +85,15 @@ fn failure(code: &str) -> Value {
 }
 
 async fn core_value(
+    scope: &SourceScope,
     state: &WebState,
     client: &DraftClient,
     method: &str,
     params: Value,
 ) -> Result<Value> {
-    // Callers are strictly Owner-only (`download_source` routes members to
-    // `member_attachment_source`; `file_operation` enforces `is_cloud_owner()`).
-    let reply = state
-        .core
-        .request_for_editor_as_owner(method, params, client.clone(), true)
-        .await?;
+    // The scope decides the Core: the Host's own Core as owner, or the Session's
+    // tenant child with the hard `is_owner = false`. There is no Owner fallback.
+    let reply = scope.request(state, client, method, params).await?;
     if let Some(error) = reply.error {
         anyhow::bail!(match error["code"].as_str() {
             Some("attachment_missing") => "file_not_found",
@@ -114,16 +122,39 @@ pub(super) struct DownloadTarget {
     pub tenant_root_guard: Option<PathBuf>,
 }
 
+/// The tenant's one project tree. `TenantManager::workspace_root_dir` must return
+/// exactly `<user root>/workspaces`: [`member_trees`] refuses any other layout, so a
+/// drift between this guard and the tenant manager fails closed instead of widening
+/// or silently shrinking what a member may read.
+const TENANT_WORKSPACES_DIR: &str = "workspaces";
+
 /// Check the lexical boundary BEFORE inspecting links. Never canonicalize a
 /// member path: that would erase evidence of a symlink in the authorized path.
+/// `root` is the tenant's own `<users>/<id>` directory. `downloads::open` re-checks
+/// with this same root and function, so this subtree list is the one boundary for
+/// previews, binary reads and downloads alike.
 pub(super) fn check_tenant_path(root: &std::path::Path, path: &std::path::Path) -> Result<()> {
-    let relative = path.strip_prefix(root).context("source_not_authorized")?;
     ensure!(root.is_absolute() && path.is_absolute(), "source_not_authorized");
+    // Validate the supplied root's ancestors before accepting its canonical
+    // Windows spelling (which adds a verbatim drive prefix). Never canonicalize
+    // the requested file: doing so would erase link/traversal evidence.
+    for ancestor in root.ancestors() {
+        let metadata = std::fs::symlink_metadata(ancestor).context("source_not_authorized")?;
+        ensure!(!metadata.file_type().is_symlink(), "source_not_authorized");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(metadata.file_attributes() & 0x400 == 0, "source_not_authorized");
+        }
+    }
+    let canonical_root = std::fs::canonicalize(root).context("source_not_authorized")?;
+    let relative = path.strip_prefix(root)
+        .or_else(|_| path.strip_prefix(&canonical_root))
+        .context("source_not_authorized")?;
     ensure!(relative.components().all(|part| matches!(part, std::path::Component::Normal(_))), "source_not_authorized");
     ensure!([
-        root.join("core/uploads"), root.join("core/camp-attachments"), root.join("camp-files"),
-        root.join("attachments"),
-    ].iter().any(|allowed| path.starts_with(allowed)), "source_not_authorized");
+        "core/uploads", "core/camp-attachments", "camp-files", "attachments", TENANT_WORKSPACES_DIR,
+    ].iter().any(|allowed| relative.starts_with(allowed)), "source_not_authorized");
     for ancestor in path.ancestors() {
         let metadata = std::fs::symlink_metadata(ancestor).context("source_not_authorized")?;
         ensure!(!metadata.file_type().is_symlink(), "source_not_authorized");
@@ -134,6 +165,252 @@ pub(super) fn check_tenant_path(root: &std::path::Path, path: &std::path::Path) 
         }
     }
     Ok(())
+}
+
+// -- member source authority ----------------------------------------------------
+
+/// One member's own trees and the tenant child that authorizes its sources.
+struct MemberScope {
+    tenant: tenants::TenantHandle,
+    /// `<users>/<id>`: every member path is checked against this root.
+    root: PathBuf,
+    /// `<users>/<id>/workspaces`: the only project tree a member may preview.
+    workspace_root: PathBuf,
+}
+
+/// Which Core and which trees a file request belongs to. Resolved once per request
+/// from the proved Session; a request body never selects it.
+enum SourceScope {
+    Owner,
+    Member(MemberScope),
+}
+
+impl SourceScope {
+    async fn resolve(state: &WebState, session: &Session) -> Result<Self> {
+        // The trusted routing key is the Session's own identity. `None` is the
+        // Owner; a tenant id is never accepted from a request body.
+        let Some(user_id) = session_tenant_key(session) else {
+            return Ok(Self::Owner);
+        };
+        // Opening the tenant is the member's only Core path; failing to open is a
+        // refusal, never the Owner's Core.
+        let tenant = state.tenants.get_or_open(user_id).await?;
+        let (root, workspace_root) = member_trees(state, user_id)?;
+        Ok(Self::Member(MemberScope {
+            tenant,
+            root,
+            workspace_root,
+        }))
+    }
+    fn member(&self) -> Option<&MemberScope> {
+        match self {
+            Self::Owner => None,
+            Self::Member(member) => Some(member),
+        }
+    }
+    fn is_owner(&self) -> bool {
+        matches!(self, Self::Owner)
+    }
+    /// The single Core seam. The Owner keeps the Host Core as owner; a member is
+    /// served by its own tenant child, where `is_owner = false` is hardcoded.
+    async fn request(
+        &self,
+        state: &WebState,
+        client: &DraftClient,
+        method: &str,
+        params: Value,
+    ) -> Result<loom_core::application::CoreReply> {
+        match self {
+            Self::Owner => {
+                state
+                    .core
+                    .request_for_editor_as_owner(method, params, client.clone(), true)
+                    .await
+            }
+            Self::Member(member) => {
+                member
+                    .tenant
+                    .core
+                    .request_for_editor_as_owner(method, params, client.clone(), false)
+                    .await
+            }
+        }
+    }
+}
+
+/// `<users>/<id>` and the workspace tree the tenant manager designates. They must
+/// agree with [`TENANT_WORKSPACES_DIR`], because the immutable download guard
+/// re-checks a member path from the tenant root alone.
+fn member_trees(state: &WebState, user_id: &str) -> Result<(PathBuf, PathBuf)> {
+    let root = state.tenants.user_root_dir(user_id)?;
+    let workspace_root = state.tenants.workspace_root_dir(user_id)?;
+    ensure!(
+        root.is_absolute() && workspace_root == root.join(TENANT_WORKSPACES_DIR),
+        "source_not_authorized"
+    );
+    Ok((root, workspace_root))
+}
+
+/// The editor identity and the tenant that opened a handle. Liveness is a separate
+/// fence: a stored handle outlives the Session that created it.
+fn handle_bound(handle: &Handle, client: &str, owner: bool, user_id: &str) -> bool {
+    handle.client == client
+        && match (owner, handle.tenant.as_deref()) {
+            (true, None) => true,
+            (false, Some(tenant)) => tenant == user_id,
+            _ => false,
+        }
+}
+
+fn admits(
+    sessions: &Sessions,
+    scope: &SourceScope,
+    client: &DraftClient,
+    handle: &Handle,
+) -> bool {
+    let (owner, user_id) = match scope {
+        SourceScope::Owner => (true, ""),
+        SourceScope::Member(member) => (false, member.tenant.user_id.as_str()),
+    };
+    handle_bound(handle, client.id(), owner, user_id)
+        && (owner || sessions.is_live(&handle.session))
+}
+
+/// Core's own source kinds a member may resolve. Attachments keep their exact
+/// locator branch; runtime evidence and activity files stay Owner capabilities
+/// because they describe Host runs, not tenant files.
+fn member_source_kind_allowed(kind: Option<&str>) -> bool {
+    matches!(kind, Some("camp_workspace" | "message_reference"))
+}
+
+/// One-time percent decode: the same transformation the Owner's URL join applies,
+/// examined here BEFORE any join can collapse a dot segment. An invalid escape stays
+/// literal, exactly as the Owner's URL round-trip leaves it.
+fn decode_reference_bytes(text: &str) -> Result<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let escape = (bytes[index] == b'%')
+            .then(|| bytes.get(index + 1..index + 3))
+            .flatten()
+            // Two hex digits exact: a sign or any other byte stays literal, as the
+            // Owner's URL round-trip leaves an invalid escape.
+            .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        match escape {
+            Some(value) => {
+                out.push(value);
+                index += 3;
+            }
+            None => {
+                out.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).map_err(|_| anyhow::anyhow!("source_not_authorized"))
+}
+
+/// The member form of one concrete reference: the Owner's text rules, then a
+/// one-time decode, then component admission. Absolute paths, drive/URL/UNC syntax,
+/// `.`/`..`, separators that a decode could manufacture and control characters
+/// never reach a join, a resolver or the filesystem, so a member reference can
+/// neither probe a host path nor hide an escape attempt behind normalization.
+fn member_reference(raw: &str) -> Result<PathBuf> {
+    let decoded = decode_reference_bytes(reference_path_text(raw)?)?;
+    ensure!(
+        !decoded.chars().any(|c| c.is_control() || matches!(c, '\\' | ':')),
+        "source_not_authorized"
+    );
+    let mut path = PathBuf::new();
+    for part in std::path::Path::new(&decoded).components() {
+        match part {
+            std::path::Component::Normal(name) => path.push(name),
+            std::path::Component::CurDir => {}
+            _ => anyhow::bail!("source_not_authorized"),
+        }
+    }
+    Ok(path)
+}
+
+/// Bind one Core-authorized project path to this member's workspace tree and return
+/// `(path, root)`.
+///
+/// The tenant child authorized the source; this fence decides the bytes. The
+/// Owner-only "exact external file, parent becomes the boundary" rule is never
+/// applied: a member path that leaves the tenant's own trees is refused. Nothing is
+/// canonicalized here — the canonical form would erase the evidence of the raw
+/// reference, and `open_resolved_file_without_following` already walks the admitted
+/// components without following a link.
+fn member_project_path(
+    member: &MemberScope,
+    root_path: &str,
+    base_path: &str,
+    raw_reference: &str,
+) -> Result<(PathBuf, PathBuf)> {
+    // Core names the root from the tenant's own database; it must be a workspace
+    // entry of this tenant and never a host directory.
+    let root = tenants::resolve_tenant_workspace_path(
+        &member.workspace_root,
+        std::path::Path::new(root_path),
+    )?;
+    let relative = member_reference(raw_reference)?;
+    let candidate = std::path::Path::new(base_path).join(&relative);
+    // Containment is decided by the tenant's own workspace resolver, on the lexical
+    // candidate and before any filesystem call: a `..` or a link is refused as
+    // evidence instead of being collapsed into an innocent path.
+    let path = tenants::resolve_tenant_workspace_path(&root, &candidate)?;
+    ensure!(path.starts_with(&root), "outside_authorized_root");
+    // Independent fence on the whole tenant root, including the ancestor-link walk.
+    check_tenant_path(&member.root, &path)?;
+    Ok((path, root))
+}
+
+/// One member child of an already-authorized handle. The reference is admitted as
+/// text and the joined path must stay inside the parent's own boundary and inside the
+/// tenant, without canonicalizing either side.
+fn member_child_path(member: &MemberScope, parent: &Handle, raw: &str) -> Result<PathBuf> {
+    let relative = member_reference(raw)?;
+    let candidate = parent
+        .path
+        .parent()
+        .context("source_not_authorized")?
+        .join(&relative);
+    ensure!(candidate.starts_with(&parent.root), "outside_authorized_root");
+    check_tenant_path(&member.root, &candidate)?;
+    Ok(candidate)
+}
+
+/// The member fence around one handle read: the tenant boundary, the live Session
+/// and the exact path the handle authorized. Called before and after a read so a
+/// revoked Session or a moved path never yields bytes.
+fn member_read_fence(state: &WebState, scope: &SourceScope, handle: &Handle) -> Result<()> {
+    let Some(member) = scope.member() else {
+        return Ok(());
+    };
+    ensure!(
+        handle.tenant.as_deref() == Some(member.tenant.user_id.as_str())
+            && state.sessions.is_live(&handle.session),
+        "session_required"
+    );
+    check_tenant_path(&member.root, &handle.path)
+}
+
+/// Rebuild the scope a stored handle must be used under. The preview-asset route
+/// carries no Session, so the handle's own Session decides the tenant and the
+/// binding is re-proved instead of trusted.
+async fn handle_scope(state: &WebState, handle: &Handle) -> Result<SourceScope> {
+    let scope = SourceScope::resolve(state, &handle.session).await?;
+    match (scope.member(), handle.tenant.as_deref()) {
+        (None, None) => {}
+        (Some(member), Some(user_id)) => ensure!(
+            member.tenant.user_id == user_id && state.sessions.is_live(&handle.session),
+            "source_not_authorized"
+        ),
+        _ => anyhow::bail!("source_not_authorized"),
+    }
+    Ok(scope)
 }
 
 async fn member_attachment_source(state: &WebState, session: &Session, source: &Value) -> Result<DownloadTarget> {
@@ -167,7 +444,54 @@ pub(super) async fn download_source(
         normalize_thread_scope(locator)?;
     }
     if !session.is_cloud_owner() {
-        return member_attachment_source(state, session, &source).await;
+        // Attachments keep their exact locator path, including Core's own receipt.
+        if source["kind"] == "attachment" {
+            return member_attachment_source(state, session, &source).await;
+        }
+        let scope = SourceScope::resolve(state, session)
+            .await
+            .context("tenant_unavailable")?;
+        let member = scope.member().context("source_not_authorized")?;
+        let client = DraftClient::verified_web(&session.client_id)?;
+        let (path, name) = if source["kind"] == "child_of_handle" {
+            let parent = state
+                .files
+                .0
+                .lock()
+                .expect("file registry poisoned")
+                .get(
+                    source["parentHandleId"]
+                        .as_str()
+                        .context("source_not_authorized")?,
+                )
+                .filter(|handle| admits(&state.sessions, &scope, &client, handle) && handle.allow_children)
+                .cloned()
+                .context("source_not_authorized")?;
+            reauthorize(&scope, state, &client, &parent).await?;
+            let path = member_child_path(
+                member,
+                &parent,
+                source["rawReference"]
+                    .as_str()
+                    .context("source_not_authorized")?,
+            )?;
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .context("source_not_authorized")?
+                .to_owned();
+            (path, name)
+        } else {
+            let resolved = resolve(&scope, state, &client, &source).await?;
+            (resolved.path, resolved.name)
+        };
+        // The immutable download guard re-checks this same tenant root around the
+        // open, so the ticket can never serve another tenant's bytes.
+        return Ok(DownloadTarget {
+            path,
+            name,
+            tenant_root_guard: Some(member.root.clone()),
+        });
     }
     let client = DraftClient::verified_web(&session.client_id)?;
     if source["kind"] == "child_of_handle" {
@@ -184,7 +508,7 @@ pub(super) async fn download_source(
             .filter(|handle| handle.client == client.id() && handle.allow_children)
             .cloned()
             .context("source_not_authorized")?;
-        reauthorize(state, &client, &parent).await?;
+        reauthorize(&SourceScope::Owner, state, &client, &parent).await?;
         let candidate = reference_path(
             source["rawReference"]
                 .as_str()
@@ -202,7 +526,7 @@ pub(super) async fn download_source(
             .to_owned();
         return Ok(DownloadTarget { path, name, tenant_root_guard: None });
     }
-    let resolved = resolve(state, &client, &source).await?;
+    let resolved = resolve(&SourceScope::Owner, state, &client, &source).await?;
     Ok(DownloadTarget {
         path: resolved.path,
         name: resolved.name,
@@ -215,7 +539,9 @@ pub(super) async fn download_preview(
     session: &Arc<Session>,
     id: &str,
 ) -> Result<DownloadTarget> {
-    ensure!(session.is_cloud_owner(), "source_not_authorized");
+    let scope = SourceScope::resolve(state, session)
+        .await
+        .context("tenant_unavailable")?;
     let client = DraftClient::verified_web(&session.client_id)?;
     let handle = state
         .files
@@ -223,16 +549,24 @@ pub(super) async fn download_preview(
         .lock()
         .expect("file registry poisoned")
         .get(id)
-        // Handles belong to the proved editor identity, as do ordinary preview
-        // reads. Reauthentication grants a new Session, never revives its tickets.
-        .filter(|handle| handle.client == client.id())
+        // Handles belong to the proved editor identity and, for a member, to the
+        // tenant that opened them. Reauthentication grants a new Session, never
+        // revives its tickets.
+        .filter(|handle| admits(&state.sessions, &scope, &client, handle))
         .cloned()
         .context("source_not_authorized")?;
-    reauthorize(state, &client, &handle).await?;
+    reauthorize(&scope, state, &client, &handle).await?;
+    let guard = match scope.member() {
+        Some(member) => {
+            member_read_fence(state, &scope, &handle)?;
+            Some(member.root.clone())
+        }
+        None => None,
+    };
     Ok(DownloadTarget {
         path: handle.path,
         name: handle.name,
-        tenant_root_guard: None,
+        tenant_root_guard: guard,
     })
 }
 
@@ -324,13 +658,19 @@ fn reference_path(raw: &str, base: &std::path::Path) -> Result<PathBuf> {
         .map_err(|_| anyhow::anyhow!("source_not_authorized"))
 }
 
-async fn resolve(state: &WebState, client: &DraftClient, source: &Value) -> Result<ResolvedSource> {
+async fn resolve(
+    scope: &SourceScope,
+    state: &WebState,
+    client: &DraftClient,
+    source: &Value,
+) -> Result<ResolvedSource> {
     if source["kind"] == "attachment" {
         ensure!(
             source["threadId"] == source["locator"]["threadId"],
             "source_not_authorized"
         );
         let target = core_value(
+            scope,
             state,
             client,
             "host.attachment.resolve",
@@ -338,7 +678,23 @@ async fn resolve(state: &WebState, client: &DraftClient, source: &Value) -> Resu
         )
         .await?;
         ensure!(target["kind"] == "file", "not_regular_file");
-        let path = PathBuf::from(target["path"].as_str().context("source_not_authorized")?);
+        let declared = target["path"].as_str().context("source_not_authorized")?;
+        if let Some(member) = scope.member() {
+            // The declared attachment path is judged before anything can normalize or
+            // collapse it; a member attachment is never canonicalized.
+            check_tenant_path(&member.root, std::path::Path::new(declared))?;
+            let path = PathBuf::from(declared);
+            return Ok(ResolvedSource {
+                root: path.parent().context("source_not_authorized")?.to_owned(),
+                path,
+                name: target["displayName"]
+                    .as_str()
+                    .context("source_not_authorized")?
+                    .to_owned(),
+                allow_children: true,
+            });
+        }
+        let path = PathBuf::from(declared);
         let path = tokio::fs::canonicalize(path)
             .await
             .context("file_not_found")?;
@@ -356,7 +712,45 @@ async fn resolve(state: &WebState, client: &DraftClient, source: &Value) -> Resu
         is_core_file_source_kind(source["kind"].as_str()),
         "source_not_authorized"
     );
-    let target = core_value(state, client, "filePreview.resolveSource", source.clone()).await?;
+    if let Some(member) = scope.member() {
+        ensure!(
+            member_source_kind_allowed(source["kind"].as_str()),
+            "source_not_authorized"
+        );
+        let target = core_value(
+            scope,
+            state,
+            client,
+            "filePreview.resolveSource",
+            source.clone(),
+        )
+        .await?;
+        ensure!(target["kind"] == "file_target", "source_not_authorized");
+        let (path, root) = member_project_path(
+            member,
+            target["rootPath"]
+                .as_str()
+                .context("source_not_authorized")?,
+            target["basePath"]
+                .as_str()
+                .context("source_not_authorized")?,
+            target["rawReference"]
+                .as_str()
+                .context("source_not_authorized")?,
+        )?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("source_not_authorized")?
+            .to_owned();
+        return Ok(ResolvedSource {
+            path,
+            root,
+            name,
+            allow_children: target["allowChildren"] == true,
+        });
+    }
+    let target = core_value(scope, state, client, "filePreview.resolveSource", source.clone()).await?;
     ensure!(target["kind"] == "file_target", "source_not_authorized");
     let mut root = tokio::fs::canonicalize(
         target["rootPath"]
@@ -507,6 +901,8 @@ async fn cached_remote_workspace(
         .to_owned();
     Ok(Some(Handle {
         client: client.id().to_owned(),
+        // The remote-preview cache is an Owner capability only.
+        tenant: None,
         session: session.clone(),
         preview_token: new_token()?,
         source: request.clone(),
@@ -524,8 +920,25 @@ async fn cached_remote_workspace(
     }))
 }
 
-async fn reauthorize(state: &WebState, client: &DraftClient, handle: &Handle) -> Result<()> {
+async fn reauthorize(
+    scope: &SourceScope,
+    state: &WebState,
+    client: &DraftClient,
+    handle: &Handle,
+) -> Result<()> {
+    if let Some(member) = scope.member() {
+        // A member handle is only usable by the tenant that opened it, and only
+        // while its own Session is still live. Reauthentication never revives it.
+        ensure!(
+            handle.tenant.as_deref() == Some(member.tenant.user_id.as_str())
+                && state.sessions.is_live(&handle.session),
+            "source_not_authorized"
+        );
+    }
     if handle.cached {
+        // Only the Owner remote-workspace cache creates these; no member request can
+        // reach a cached copy of a node's file.
+        ensure!(scope.is_owner(), "source_not_authorized");
         let path = tokio::fs::canonicalize(&handle.path)
             .await
             .context("file_not_found")?;
@@ -535,18 +948,26 @@ async fn reauthorize(state: &WebState, client: &DraftClient, handle: &Handle) ->
         );
         return Ok(());
     }
-    let source = resolve(state, client, &handle.source).await?;
+    let source = resolve(scope, state, client, &handle.source).await?;
     ensure!(
         source.path == handle.anchor_path && source.root == handle.root,
         "source_not_authorized"
     );
-    let path = tokio::fs::canonicalize(&handle.path)
-        .await
-        .context("file_not_found")?;
-    ensure!(
-        path == handle.path && path.starts_with(&source.root),
-        "outside_authorized_root"
-    );
+    if scope.is_owner() {
+        let path = tokio::fs::canonicalize(&handle.path)
+            .await
+            .context("file_not_found")?;
+        ensure!(
+            path == handle.path && path.starts_with(&source.root),
+            "outside_authorized_root"
+        );
+        return Ok(());
+    }
+    // A member path is never canonicalized: Core re-resolved the exact source above,
+    // the path must stay inside that source's root, and the tenant fence (which walks
+    // every ancestor for a link) plus the no-follow open carry the remaining proof.
+    ensure!(handle.path.starts_with(&source.root), "outside_authorized_root");
+    member_read_fence(state, scope, handle)?;
     Ok(())
 }
 
@@ -682,6 +1103,7 @@ pub async fn files(
             "file_not_found" => "file_not_found",
             "source_not_authorized" => "source_not_authorized",
             "node_offline" => "node_offline",
+            "tenant_unavailable" => "tenant_unavailable",
             _ => "read_failed",
         })
     }))
@@ -697,6 +1119,26 @@ fn normalize_thread_scope(value: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// File actions a member Session may perform. Owner actions that name Host
+/// locations stay Owner-only; previews and composer attachment changes operate
+/// on the member's own Core and upload spool, never the Host's.
+const MEMBER_FILE_ACTIONS: [&str; 13] = [
+    "open",
+    "restore",
+    "reload",
+    "reopen",
+    "release",
+    "updates",
+    "readPage",
+    "resolveLine",
+    "readText",
+    "readHtml",
+    // These existing internal RPCs are editor-scoped on the tenant's own Core.
+    "removePastedText",
+    "discardPastedText",
+    "restoreComposerAttachments",
+];
+
 async fn file_operation(
     state: &WebState,
     client: &DraftClient,
@@ -704,7 +1146,13 @@ async fn file_operation(
     body: FileRequest,
     permit: Arc<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<Value> {
-    ensure!(session.is_cloud_owner(), "source_not_authorized");
+    let scope = SourceScope::resolve(state, session).await?;
+    if scope.member().is_some() {
+        ensure!(
+            MEMBER_FILE_ACTIONS.contains(&body.action.as_str()),
+            "source_not_authorized"
+        );
+    }
     let mut request = body.request;
     normalize_thread_scope(&mut request)?;
     if request["kind"] == "attachment" {
@@ -713,7 +1161,7 @@ async fn file_operation(
         }
     }
     if body.action == "attachmentLocation" {
-        return core_value(state, client, "camp.attachments.location", request).await;
+        return core_value(&scope, state, client, "camp.attachments.location", request).await;
     }
     if matches!(
         body.action.as_str(),
@@ -724,10 +1172,10 @@ async fn file_operation(
         } else {
             "host.upload.discardPastedText"
         };
-        return core_value(state, client, method, request).await;
+        return core_value(&scope, state, client, method, request).await;
     }
     if body.action == "restoreComposerAttachments" {
-        return core_value(state, client, "host.upload.restore", request).await;
+        return core_value(&scope, state, client, "host.upload.restore", request).await;
     }
     if body.action == "updates" {
         let handles: Vec<_> = state
@@ -736,7 +1184,7 @@ async fn file_operation(
             .lock()
             .expect("file registry poisoned")
             .iter()
-            .filter(|(_, handle)| handle.client == client.id())
+            .filter(|(_, handle)| admits(&state.sessions, &scope, client, handle))
             .map(|(id, handle)| (id.clone(), handle.clone()))
             .collect();
         let mut updates: HashMap<String, Vec<String>> = HashMap::new();
@@ -780,7 +1228,9 @@ async fn file_operation(
     }
     if matches!(body.action.as_str(), "open" | "restore") {
         if request["kind"] == "run_evidence" && request["action"] == "review" {
-            let value = core_value(state, client, "filePreview.resolveSource", request).await?;
+            // Runtime evidence describes Host runs; it stays an Owner capability.
+            ensure!(scope.is_owner(), "source_not_authorized");
+            let value = core_value(&scope, state, client, "filePreview.resolveSource", request).await?;
             ensure!(value["kind"] == "evidence_review", "source_not_authorized");
             return Ok(json!({"ok":true,"value":value}));
         }
@@ -797,7 +1247,7 @@ async fn file_operation(
                         .context("source_not_authorized")?,
                 )
                 .filter(|h| {
-                    h.client == client.id()
+                    admits(&state.sessions, &scope, client, h)
                         && request
                             .get("threadId")
                             .is_none_or(|camp| *camp == h.source["threadId"])
@@ -805,17 +1255,28 @@ async fn file_operation(
                 })
                 .cloned()
                 .context("source_not_authorized")?;
-            reauthorize(state, client, &parent).await?;
-            let candidate = reference_path(
-                request["rawReference"]
-                    .as_str()
-                    .context("source_not_authorized")?,
-                parent.path.parent().context("source_not_authorized")?,
-            )?;
-            let path = tokio::fs::canonicalize(candidate)
-                .await
-                .context("file_not_found")?;
-            ensure!(path.starts_with(&parent.root), "outside_authorized_root");
+            reauthorize(&scope, state, client, &parent).await?;
+            let path = if let Some(member) = scope.member() {
+                member_child_path(
+                    member,
+                    &parent,
+                    request["rawReference"]
+                        .as_str()
+                        .context("source_not_authorized")?,
+                )?
+            } else {
+                let candidate = reference_path(
+                    request["rawReference"]
+                        .as_str()
+                        .context("source_not_authorized")?,
+                    parent.path.parent().context("source_not_authorized")?,
+                )?;
+                let path = tokio::fs::canonicalize(candidate)
+                    .await
+                    .context("file_not_found")?;
+                ensure!(path.starts_with(&parent.root), "outside_authorized_root");
+                path
+            };
             let name = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -824,7 +1285,7 @@ async fn file_operation(
             // Match Desktop: only project children get a durable independent
             // restore request. External children retain their exact parent source.
             let workspace = json!({"kind":"camp_workspace","threadId":parent.source["threadId"],"rawReference":"."});
-            let restore = if let Ok(root) = resolve(state, client, &workspace).await {
+            let restore = if let Ok(root) = resolve(&scope, state, client, &workspace).await {
                 path.strip_prefix(&root.root).ok().and_then(|relative| relative.to_str()).map(|relative|
                     json!({"kind":"camp_workspace","threadId":parent.source["threadId"],"rawReference":relative}))
             } else {
@@ -842,13 +1303,13 @@ async fn file_operation(
                 ..parent
             }
         } else {
-            let resolved = resolve(state, client, &request).await?;
+            let resolved = resolve(&scope, state, client, &request).await?;
             let workspace =
                 json!({"kind":"camp_workspace","threadId":request["threadId"],"rawReference":"."});
             let project_root = if request["kind"] == "attachment" {
                 None
             } else {
-                resolve(state, client, &workspace)
+                resolve(&scope, state, client, &workspace)
                     .await
                     .ok()
                     .map(|source| source.root)
@@ -856,6 +1317,7 @@ async fn file_operation(
             Handle {
                 project_root,
                 client: client.id().to_owned(),
+                tenant: scope.member().map(|member| member.tenant.user_id.clone()),
                 source: request.clone(),
                 restore: Some(request),
                 anchor_path: resolved.path.clone(),
@@ -885,7 +1347,7 @@ async fn file_operation(
             handles
                 .iter()
                 .find(|(_, handle)| {
-                    handle.client == client.id()
+                    admits(&state.sessions, &scope, client, handle)
                         && Some(handle.token.as_str()) == request["reopenToken"].as_str()
                         && handle.source["threadId"] == request["threadId"]
                 })
@@ -894,7 +1356,7 @@ async fn file_operation(
             request["handleId"].as_str().and_then(|id| {
                 handles
                     .get(id)
-                    .filter(|handle| handle.client == client.id())
+                    .filter(|handle| admits(&state.sessions, &scope, client, handle))
                     .map(|handle| (id.to_owned(), handle.clone()))
             })
         }
@@ -909,7 +1371,7 @@ async fn file_operation(
             .remove(&id);
         return Ok(json!({"released":true}));
     }
-    reauthorize(state, client, &handle).await?;
+    reauthorize(&scope, state, client, &handle).await?;
     if matches!(body.action.as_str(), "reload" | "reopen") {
         ensure!(
             Some(handle.token.as_str()) == request["reopenToken"].as_str(),
@@ -949,10 +1411,17 @@ async fn file_operation(
         "readHtml" | "readText" => Selection::All,
         _ => anyhow::bail!("source_not_authorized"),
     };
+    // The member fence runs before the descriptor is opened and again after the
+    // bytes are read: a revoked Session or a moved path never yields content.
+    member_read_fence(state, &scope, &handle)?;
     let known = handle.analysis.filter(|analysis| {
         Some(analysis.generation.as_str()) == request["expectedGeneration"].as_str()
     });
     let content = content::read_known(&handle.path, selection, known, Some(permit)).await?;
+    if let Some(member) = scope.member() {
+        ensure!(state.sessions.is_live(&handle.session), "session_required");
+        check_tenant_path(&member.root, &handle.path)?;
+    }
     let (bytes, version, generation) = (content.bytes, content.version, content.generation);
     ensure!(
         Some(generation.as_str()) == request["expectedGeneration"].as_str(),
@@ -1040,6 +1509,9 @@ pub async fn binary(
             ),
             "source_not_authorized"
         );
+        let scope = SourceScope::resolve(&state, &session)
+            .await
+            .context("tenant_unavailable")?;
         let client = DraftClient::verified_web(&session.client_id).expect("Host editor identity");
         let mut request = body.request;
         normalize_thread_scope(&mut request)?;
@@ -1058,10 +1530,11 @@ pub async fn binary(
                     .as_str()
                     .context("source_not_authorized")?,
             )
-            .filter(|handle| handle.client == client.id())
+            .filter(|handle| admits(&state.sessions, &scope, &client, handle))
             .cloned()
             .context("source_not_authorized")?;
-        reauthorize(&state, &client, &handle).await?;
+        reauthorize(&scope, &state, &client, &handle).await?;
+        member_read_fence(&state, &scope, &handle)?;
         let parent = content::read(
             &handle.path,
             if body.action == "readChildImage" {
@@ -1080,18 +1553,32 @@ pub async fn binary(
         );
         if body.action == "readChildImage" {
             ensure!(handle.allow_children, "source_not_authorized");
-            let candidate = reference_path(
-                request["rawReference"]
-                    .as_str()
-                    .context("source_not_authorized")?,
-                handle.path.parent().context("source_not_authorized")?,
-            )?;
-            let path = tokio::fs::canonicalize(candidate)
-                .await
-                .context("file_not_found")?;
-            ensure!(path.starts_with(&handle.root), "outside_authorized_root");
+            let path = if let Some(member) = scope.member() {
+                member_child_path(
+                    member,
+                    &handle,
+                    request["rawReference"]
+                        .as_str()
+                        .context("source_not_authorized")?,
+                )?
+            } else {
+                let candidate = reference_path(
+                    request["rawReference"]
+                        .as_str()
+                        .context("source_not_authorized")?,
+                    handle.path.parent().context("source_not_authorized")?,
+                )?;
+                let path = tokio::fs::canonicalize(candidate)
+                    .await
+                    .context("file_not_found")?;
+                ensure!(path.starts_with(&handle.root), "outside_authorized_root");
+                path
+            };
             (bytes, version, generation) = content(&path, Some(permit.clone())).await?;
         }
+        // The post-read fence: a revoked Session or a path moved out of the tenant
+        // never produces a body.
+        member_read_fence(&state, &scope, &handle)?;
         let mime = if body.action == "download" {
             "application/octet-stream"
         } else {
@@ -1123,6 +1610,7 @@ pub async fn binary(
             "file_not_found" => "file_not_found",
             "source_not_authorized" => "source_not_authorized",
             "node_offline" => "node_offline",
+            "tenant_unavailable" => "tenant_unavailable",
             _ => "read_failed",
         }))
         .into_response()
@@ -1206,7 +1694,12 @@ pub async fn preview_asset(
             "source_not_authorized"
         );
         let client = DraftClient::verified_web(&handle.client)?;
-        reauthorize(&state, &client, &handle).await?;
+        // A member asset is rebuilt from the handle's own Session: the same tenant,
+        // the same live Session, and the same tenant boundary as the preview that
+        // opened it. There is no Session in this route to re-derive from.
+        let scope = handle_scope(&state, &handle).await?;
+        reauthorize(&scope, &state, &client, &handle).await?;
+        member_read_fence(&state, &scope, &handle)?;
         // Axum decodes the route once. Do not give encoded separators, dot
         // segments, absolute paths or Windows syntax another interpretation.
         ensure!(
@@ -1221,6 +1714,12 @@ pub async fn preview_asset(
             "outside_authorized_root"
         );
         let candidate = handle.root.join(&relative);
+        if let Some(member) = scope.member() {
+            // Judged on the joined candidate, before canonicalization could absorb a
+            // link: the sandbox document addresses a child of the authorized root, and
+            // the child is checked against the whole tenant boundary too.
+            check_tenant_path(&member.root, &candidate)?;
+        }
         let path = tokio::fs::canonicalize(&candidate)
             .await
             .context("file_not_found")?;
@@ -1310,6 +1809,136 @@ mod tests {
             std::fs::remove_file(link).unwrap();
         }
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn member_workspace_tree_is_the_only_project_subtree() {
+        let base = std::env::temp_dir().join(format!("tenant-workspaces-{}", uuid::Uuid::new_v4()));
+        let a = base.join("a");
+        let b = base.join("b");
+        for root in [&a, &b] {
+            std::fs::create_dir_all(root.join("workspaces/project/docs")).unwrap();
+            std::fs::write(root.join("workspaces/project/docs/a.md"), b"own").unwrap();
+            std::fs::write(root.join("core/loom.sqlite"), b"db").unwrap();
+        }
+        let own = a.join("workspaces/project/docs/a.md");
+        // The tenant's own workspace entry is a member path; nothing else is.
+        assert!(check_tenant_path(&a, &own).is_ok());
+        assert!(check_tenant_path(&b, &own).is_err());
+        assert!(check_tenant_path(&a, &a.join("workspaces/project/../project/docs/a.md")).is_err());
+        assert!(check_tenant_path(&a, &a.join("core/loom.sqlite")).is_err());
+        #[cfg(unix)]
+        {
+            let link = a.join("workspaces/link");
+            std::os::unix::fs::symlink(b.join("workspaces/project"), &link).unwrap();
+            assert!(check_tenant_path(&a, &link.join("docs/a.md")).is_err());
+            std::fs::remove_file(link).unwrap();
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn member_file_kinds_exclude_runtime_evidence_and_skills() {
+        for kind in ["camp_workspace", "message_reference"] {
+            assert!(member_source_kind_allowed(Some(kind)), "{kind}");
+        }
+        for kind in [
+            "run_evidence",
+            "run_activity_file",
+            "skill_reference",
+            "child_of_handle",
+            "",
+        ] {
+            assert!(!member_source_kind_allowed(Some(kind)), "{kind}");
+        }
+        assert!(!member_source_kind_allowed(None));
+    }
+
+    #[test]
+    fn member_references_are_admitted_before_any_join_can_normalize_them() {
+        assert_eq!(member_reference("docs/a.md").unwrap(), PathBuf::from("docs/a.md"));
+        // The one-time decode the Owner's URL join applies, judged as components.
+        assert_eq!(member_reference("a%20b.md").unwrap(), PathBuf::from("a b.md"));
+        assert_eq!(member_reference("100%.md").unwrap(), PathBuf::from("100%.md"));
+        assert_eq!(member_reference("docs/a.md#L3").unwrap(), PathBuf::from("docs/a.md"));
+        assert_eq!(member_reference("docs/a.md:3:2").unwrap(), PathBuf::from("docs/a.md"));
+        assert!(member_reference(".").unwrap().as_os_str().is_empty());
+        // Every escape shape is refused as text, before a canonicalize could absorb it.
+        for raw in [
+            "../secret.md",
+            "a/../../secret.md",
+            "%2e%2e/secret.md",
+            "a%2f..%2fsecret.md",
+            "/etc/passwd",
+            "file:///etc/passwd",
+            r"C:\Windows\win.ini",
+            r"\\server\share\a.md",
+            r"..\secret.md",
+            "https://example.com/a.md",
+            "a\0b",
+            "a\nb",
+        ] {
+            assert!(member_reference(raw).is_err(), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn member_handles_are_bound_to_one_tenant_one_editor_and_a_live_session() {
+        let administrator = new_token().unwrap();
+        let roster = crate::auth::CloudUsers::parse(&format!(
+            "member-a={},member-b={}",
+            new_token().unwrap(),
+            new_token().unwrap()
+        ));
+        let sessions = Sessions::new_with_cloud_users(&administrator, roster).unwrap();
+        let grant = sessions.authorize_cloud_login(&administrator).ok().unwrap();
+        let a = sessions.find_cloud_user("member-a").unwrap();
+        let b = sessions.find_cloud_user("member-b").unwrap();
+        // One browser editor identity, re-issued to a second member.
+        let editor = new_token().unwrap();
+        let (_, session_a) = sessions
+            .issue_cloud(grant.generation, editor.clone(), &a)
+            .ok()
+            .unwrap();
+        let anchor = PathBuf::from("tenant-a/workspaces/project/docs/a.md");
+        let handle = Handle {
+            client: editor.clone(),
+            tenant: Some("member-a".to_owned()),
+            session: session_a.clone(),
+            preview_token: new_token().unwrap(),
+            source: Value::Null,
+            path: anchor.clone(),
+            anchor_path: anchor,
+            root: PathBuf::from("tenant-a/workspaces/project"),
+            allow_children: true,
+            restore: None,
+            project_root: None,
+            name: "a.md".to_owned(),
+            token: new_token().unwrap(),
+            version: Value::Null,
+            analysis: None,
+            cached: false,
+        };
+        let owner_handle = Handle {
+            tenant: None,
+            ..handle.clone()
+        };
+        assert!(handle_bound(&handle, &editor, false, "member-a"));
+        // The same editor id in another member never inherits the handle, and an
+        // Owner Session never uses a member handle (or a member an Owner one).
+        assert!(!handle_bound(&handle, &editor, false, "member-b"));
+        assert!(!handle_bound(&handle, &editor, true, ""));
+        assert!(!handle_bound(&owner_handle, &editor, false, "member-a"));
+        assert!(handle_bound(&owner_handle, &editor, true, ""));
+        assert!(!handle_bound(&handle, "another-editor", false, "member-a"));
+        // Liveness is the second fence: re-issuing the same editor id to another
+        // identity ends the first Session, so the handle stops answering.
+        assert!(sessions.is_live(&session_a));
+        let (_, _session_b) = sessions
+            .issue_cloud(grant.generation, editor.clone(), &b)
+            .ok()
+            .unwrap();
+        assert!(!sessions.is_live(&session_a));
     }
 
     #[test]

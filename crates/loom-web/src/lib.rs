@@ -26,6 +26,12 @@ mod shares;
 mod updates;
 mod uploads;
 mod workspaces;
+#[cfg(test)]
+mod tenant_parity_tests;
+
+// The private tenant-core transport repeats the gateway's path validation.
+pub use tenants::admit_tenant_workspace_root;
+pub use workspaces::{member_workspace_inspection, validate_member_workspace_params};
 pub use updates::{UpdateFuture, UpdateHost, UpdateRequest};
 /// Host CLI recovery step: forget the bound Owner GitHub identity so a fresh
 /// one-time claim code is minted on the next start. Delegates to the identity
@@ -606,13 +612,9 @@ impl Drop for WebServer {
 }
 
 fn routes(state: WebState) -> Router {
-    // Host-global capability: the Host's own machine (its screen, input and the
-    // nodes paired to it), Host paths, and the Host's global settings (MCP/skill
-    // discovery, channel bridge, release channel, workspace browsing, Host file
-    // reads). The multi-user sidecar proves which camps and agents a member owns
-    // and never a node, a Host path or a Host setting, so these routes admit the
-    // Owner alone while more than one identity exists. A single-identity Host is
-    // unaffected.
+    // Host-global capabilities stay Owner-only. Workspace browsing/file reads
+    // live in the authenticated router below and enforce their Session's tenant
+    // root in the handler. No unisolated node/channel/desktop handler is opened.
     let host_global = Router::new()
         .route("/native-discovery", post(native_discovery::catalog))
         .route("/native-discovery/preview", post(native_discovery::preview))
@@ -697,9 +699,6 @@ fn routes(state: WebState) -> Router {
             "/avatars",
             post(avatars::avatar).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
         )
-        .route("/workspaces", post(workspaces::browse))
-        .route("/files", post(resources::files))
-        .route("/files/bytes", post(resources::binary))
         .route("/channels", post(channels::request))
         .route("/updates", post(updates::request))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_owner));
@@ -749,6 +748,14 @@ fn routes(state: WebState) -> Router {
         .route("/downloads", post(downloads::prepare))
         .route("/auth/me/export", get(member_export::export))
         .route("/attachments", post(resources::attachment))
+        // These handlers derive their root/Core solely from the authenticated Session.
+        .route("/workspaces", post(workspaces::browse))
+        .route("/workspaces/inspect", post(workspaces::inspect))
+        .route("/workspaces/create", post(workspaces::create_directory))
+        .route("/workspaces/read", post(workspaces::read_file))
+        .route("/workspaces/write", post(workspaces::write_file).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
+        .route("/files", post(resources::files))
+        .route("/files/bytes", post(resources::binary))
         .route("/capabilities", get(capabilities))
         .route("/request", post(request))
         .route("/events", get(events))
@@ -1882,13 +1889,25 @@ fn cloud_member_failure(failure: auth::CloudMemberFailure) -> Response {
     error(status, code)
 }
 
+/// Trusted routing key; never accept tenantId/memberId as a routing selector.
+fn session_tenant_key(session: &Session) -> Option<&str> {
+    (!session.is_cloud_owner()).then_some(session.cloud_user_id.as_str())
+}
+
+// TODO(merge-1b2): switch each capability only alongside its tenant-keyed
+// registry/handler wiring. Existing nodes/computer_agent/channels calls remain
+// Owner-gated and keep their current signatures in this independently buildable track.
+fn member_nodes_enabled() -> bool { false }
+fn member_approval_enabled() -> bool { false }
+fn member_channels_enabled() -> bool { false }
+
 async fn capabilities(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
 ) -> Json<Value> {
-    // Members transfer only their own tenant attachments, never Host files.
+    // Member workspace and file access is confined to the Session's tenant.
     match session_role(&state, &session) {
-        Some(UserRole::Member) => Json(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":false,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":"unsupported","workspaces":false,"nodes":false,"updates":false})),
+        Some(UserRole::Member) => Json(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":member_approval_enabled(),"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if member_channels_enabled() { "desktop" } else { "unsupported" },"workspaces":true,"nodes":member_nodes_enabled(),"updates":false})),
         _ => Json(
             json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":true,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}),
         ),
@@ -2114,10 +2133,23 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
             }))
             && p.get("content").and_then(|v|v.get("segments")).and_then(serde_json::Value::as_array).is_some_and(|v| (!v.is_empty() || p.get("sourceAttachments").and_then(Value::as_array).is_some_and(|sources| !sources.is_empty())) && v.iter().all(|seg|seg.as_object().is_some_and(|o|o.len()==2 && o.get("kind").and_then(|v|v.as_str())==Some("text") && o.get("text").is_some_and(serde_json::Value::is_string))))
         }),
+        // Admission is only the first layer. Gateway AND tenant-core normalize
+        // these paths against the trusted workspace root before dispatch.
+        "workspaces.inspect" | "workspaces.validate" => params.as_object().is_some_and(|p| {
+            p.len() == 1 && p.get("path").is_some_and(Value::is_string)
+        }),
         "threads.create" | "camps.create" => params.as_object().is_some_and(|p| {
-            ["workspace", "projectPath", "projectRoot", "cwd", "directory", "runtime"].iter()
+            ["projectPath", "projectRoot", "cwd", "directory", "runtime", "tenantId", "memberId"].iter()
                 .all(|key| p.get(*key).is_none_or(serde_json::Value::is_null))
+            && p.get("workspace").is_none_or(|v| v.is_null() || v.as_object().is_some_and(|workspace| {
+                workspace.len() == 1 && workspace.get("projectPath").is_some_and(Value::is_string)
+            }))
             && p.get("projectBindingKind").is_none_or(|v| v.is_null() || v.as_str() == Some("quick_chat"))
+        }),
+        "missions.create" => params.get("command").and_then(Value::as_object).is_some_and(|command| {
+            command.get("projectPath").is_some_and(Value::is_string)
+                && command.get("projectBindingKind").and_then(Value::as_str)
+                    .is_some_and(|kind| matches!(kind, "directory" | "quick_chat"))
         }),
         "state.snapshot" | "bootstrap.get" | "app.info" | "camps.list" | "camps.get" | "camps.open" | "camps.exists" |
         "camps.enter" | "camps.memberTimeline" | "camps.hiddenList" | "camps.creationPreflight" |
@@ -2130,6 +2162,28 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
         "loom.bundles.getMany" | "preferences.tasks.get" | "preferences.newConversation.get" | "teams.list" |
         "pi.extensionUi.pending" | "agentRunExecution.page" | "agentRunExecution.changes" |
         "agentRunEvidence.list" | "threadReferences.list" |
+        // Database-only personal actions. Native runtime setup, automation runs,
+        // mission start/control dispatch and approval remain explicitly absent.
+        "tasks.create" | "tasks.update" |
+        "missions.update" | "missions.status" | "missions.linkPr" |
+        "missions.activity" | "missions.delivery" |
+        "threads.delete" | "camps.delete" | "threads.deletionIssues" | "camps.deletionIssues" |
+        "threads.retryDeletion" | "camps.retryDeletion" | "threads.discardPending" | "camps.discardPending" |
+        "camps.members.add" | "camps.members.remove" | "camps.members.removalPreview" |
+        "camps.changeDefaultLead" | "camps.members.fast.check" | "camps.members.fast.set" |
+        "members.update" | "members.removalPreview" | "members.remove" | "members.reorder" |
+        "teams.save" | "teams.delete" | "preferences.tasks.set" |
+        "preferences.newConversation.setTeam" | "preferences.newConversation.setDefaults" |
+        "preferences.newConversation.setOneClick" | "preferences.newConversation.invalidate" |
+        "memory.supersede" | "memory.review.schedule" |
+        "memory.hearthReviewItems.accept" | "memory.hearthReviewItems.reject" |
+        "singleChat.open" | "singleChat.send" | "singleChat.end" |
+        "singleChat.pendingInputs.edit" | "singleChat.composerDraft.removeAttachment" |
+        "messageQuotes.mutateDraft" | "messageQuotes.capture" |
+        "loom.plan.get" | "loom.tasks.list" | "loom.dependencies.list" | "loom.candidates.list" |
+        "loom.claims.list" | "loom.artifacts.list" | "loom.artifact.preview" |
+        "loom.reviews.list" | "loom.verifications.list" | "loom.control.get" |
+        "loom.task.release" | "loom.review.record" | "loom.verification.record" |
         "tasks.list" | "tasks.get" | "memory.list" | "memory.get" | "memory.hearthReviewItems.list" |
         "memory.export" | "memory.assign" | "memory.create" | "memory.revise" | "memory.retire" | "memory.reactivate" |
         "memory.forget" | "notifications.inbox" | "notifications.changesSince" |
@@ -2160,6 +2214,9 @@ pub fn tenant_core_operation_allowed(method: &str, params: &serde_json::Value) -
                 | "host.upload.discardPastedText"
                 | "host.upload.restore"
                 | "host.attachment.resolve"
+                // Exact-source authorization is internal to the resource handler;
+                // it checks the returned path against the Session's workspace root.
+                | "filePreview.resolveSource"
         )
 }
 
@@ -2197,6 +2254,16 @@ async fn member_request(
     mut body: OperationRequest,
 ) -> Response {
     if !member_operation_allowed(body.operation.method(), &body.params) { return error(StatusCode::FORBIDDEN, "owner_only"); }
+    let Some(tenant_key) = session_tenant_key(&session) else {
+        return error(StatusCode::FORBIDDEN, "session_required");
+    };
+    let root = match state.tenants.workspace_root_dir(tenant_key) {
+        Ok(root) => root,
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"),
+    };
+    if validate_member_workspace_params(&root, body.operation.method(), &mut body.params).is_err() {
+        return error(StatusCode::FORBIDDEN, "outside_tenant_workspace");
+    }
     // Core idempotency receipts are namespaced per identity on the Owner path; the
     // member keeps the same rule so a replayed command id can never collide across
     // accounts inside one installation.
@@ -3564,7 +3631,7 @@ mod tests {
         let source = include_str!("lib.rs");
         let host_routes = source.split("let host_global = Router::new()").nth(1).unwrap()
             .split("let auth_public:").next().unwrap();
-        for route in ["/files", "/files/bytes", "/nodes"] {
+        for route in ["/nodes", "/updates", "/computer/status", "/computer/input", "/channels"] {
             assert!(host_routes.contains(format!(".route(\"{route}\"").as_str()));
         }
         assert!(host_routes.contains("require_owner"));

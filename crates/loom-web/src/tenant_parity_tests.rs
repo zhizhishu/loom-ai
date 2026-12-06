@@ -1,0 +1,711 @@
+//! Tenant-isolation regressions for the Owner/Member workspace boundary.
+//!
+//! Real temporary trees, real production resolvers and request structs, no mocks.
+//! The handlers (`member_request`, `capabilities`, `workspaces::*`,
+//! `resources::files`) need `State<WebState>` and have no state-free constructor,
+//! so their Session/body decisions are exercised through the same functions they
+//! call, and reachability is pinned by the route-wiring test at the end. The
+//! member HTTP extraction is not driven here. The actual anchored directory
+//! listing/create/write primitives used by those handlers are exercised below,
+//! including a deterministic parent-link replacement regression on Linux.
+
+use crate::auth::{CLOUD_OWNER_ID, Session, Sessions};
+use crate::identity_store::UserRole;
+use crate::tenants;
+use crate::{
+    member_approval_enabled, member_channels_enabled, member_nodes_enabled,
+    member_operation_allowed, owner_route_denial, session_tenant_key,
+};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const MEMBER_A: &str = "usr_0000000000000001";
+const MEMBER_B: &str = "usr_0000000000000002";
+
+/// A temporary tree removed on drop, including on assertion failure.
+struct TempTree {
+    root: PathBuf,
+}
+
+impl TempTree {
+    fn new(label: &str) -> Self {
+        // Canonicalize the temp base first: `admit_tenant_workspace_root` checks
+        // every ancestor for links, and some platforms (e.g. `/var` on macOS) put
+        // the temp directory behind one. The fixture must not depend on that.
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let root = base.join(format!("loom-tenant-parity-{label}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("create the temporary root");
+        Self { root }
+    }
+
+    fn dir(&self, parts: &[&str]) -> PathBuf {
+        let path = parts.iter().fold(self.root.clone(), |path, part| path.join(part));
+        std::fs::create_dir_all(&path).expect("create a fixture directory");
+        path
+    }
+
+    fn file(&self, parts: &[&str], bytes: &[u8]) -> PathBuf {
+        let path = parts.iter().fold(self.root.clone(), |path, part| path.join(part));
+        std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("parent");
+        std::fs::write(&path, bytes).expect("write a fixture file");
+        path
+    }
+}
+
+impl Drop for TempTree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// One installation: the Owner tree plus two member tenants laid out the way
+/// `TenantManager` lays them out (`<data>/users/<id>/workspaces`).
+struct Tenants {
+    tree: TempTree,
+    owner_ws: PathBuf,
+    a_user: PathBuf,
+    a_ws: PathBuf,
+    b_ws: PathBuf,
+}
+
+impl Tenants {
+    fn new() -> Self {
+        let tree = TempTree::new("tenants");
+        let owner_ws = tree.dir(&["owner", "workspaces"]);
+        let a_user = tree.dir(&["users", MEMBER_A]);
+        let a_ws = tree.dir(&["users", MEMBER_A, "workspaces"]);
+        let b_ws = tree.dir(&["users", MEMBER_B, "workspaces"]);
+        tree.file(&["owner", "workspaces", "owner-project", "notes.md"], b"owner notes");
+        tree.file(&["users", MEMBER_A, "workspaces", "alpha", "notes.md"], b"tenant A notes");
+        tree.file(&["users", MEMBER_B, "workspaces", "beta", "secret.md"], b"tenant B secret");
+        // A sibling whose *name* starts with the tenant tree: a string prefix
+        // comparison would admit it, a component boundary never does.
+        tree.file(&["users", MEMBER_A, "workspaces-evil", "outside.txt"], b"not tenant A");
+        // The tests that compare a validated path with this fixture's own text
+        // rely on the fixture spelling already being canonical (on Windows
+        // `canonicalize` returns a `\\?\` verbatim form). Fail loudly here if a
+        // platform ever violates that, instead of in a tenant assertion.
+        assert_eq!(same_tree(&a_ws), a_ws, "the fixture root must be canonical");
+        assert_eq!(same_tree(&b_ws), b_ws, "the fixture root must be canonical");
+        Self { tree, owner_ws, a_user, a_ws, b_ws }
+    }
+
+    fn a_project(&self) -> PathBuf {
+        self.a_ws.join("alpha")
+    }
+    fn a_notes(&self) -> PathBuf {
+        self.a_project().join("notes.md")
+    }
+    fn b_secret(&self) -> PathBuf {
+        self.b_ws.join("beta").join("secret.md")
+    }
+    fn evil(&self) -> PathBuf {
+        self.tree.root.join("users").join(MEMBER_A).join("workspaces-evil")
+    }
+}
+
+/// A real `Session` minted through the production ticket path, so the identity
+/// and Owner-ness are the registry's decision rather than a literal.
+fn session_for(cloud_user_id: &str) -> Arc<Session> {
+    let sessions = Sessions::new(&crate::new_token().expect("administrator token"))
+        .expect("in-memory session registry");
+    let ticket = sessions.login_ticket_for_user(cloud_user_id).expect("ticket");
+    let grant = sessions.authorize_ticket(&ticket).expect("grant");
+    sessions.issue_ticket(grant, crate::new_token().expect("client id")).expect("session").1
+}
+
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn home_directory() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+}
+
+fn host_credentials() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    #[cfg(unix)]
+    {
+        paths.push(PathBuf::from("/etc/passwd"));
+        paths.push(PathBuf::from("/root/.ssh/id_ed25519"));
+    }
+    #[cfg(windows)]
+    {
+        paths.push(PathBuf::from(r"C:\Windows\win.ini"));
+        paths.push(PathBuf::from(r"C:\Windows\System32\config\SAM"));
+    }
+    paths
+}
+
+/// Compare by subtree, never by prefix spelling: an existing path is canonicalized
+/// (Windows verbatim forms), a missing one is its canonical parent plus the final
+/// component.
+fn same_tree(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => same_tree(parent).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+#[track_caller]
+fn assert_same_path(actual: &Path, expected: &Path, label: &str) {
+    assert_eq!(same_tree(actual), same_tree(expected), "{label}: wrong path");
+}
+
+#[track_caller]
+fn assert_refused(root: &Path, requested: &Path, label: &str) {
+    assert!(tenants::resolve_tenant_workspace_path(root, requested).is_err(),
+        "{label}: {} must be refused", requested.display());
+    assert!(tenants::resolve_tenant_workspace_creation_path(root, requested).is_err(),
+        "{label}: {} must be refused for creation too", requested.display());
+}
+
+#[track_caller]
+fn assert_params_refused(root: &Path, method: &str, params: Value) {
+    let mut body = params;
+    let outcome = crate::validate_member_workspace_params(root, method, &mut body);
+    assert!(outcome.is_err(), "{method} must refuse {body}");
+}
+
+#[track_caller]
+fn assert_params_untouched(root: &Path, method: &str, params: Value) {
+    let mut body = params.clone();
+    crate::validate_member_workspace_params(root, method, &mut body)
+        .unwrap_or_else(|failure| panic!("{method} must be admitted: {failure:#}"));
+    assert_eq!(body, params, "{method} carries no workspace path, nothing may be rewritten");
+}
+
+// -- the trusted tenant key -------------------------------------------------
+
+#[test]
+fn the_session_identity_is_the_only_tenant_selector() {
+    assert_eq!(session_tenant_key(&session_for(CLOUD_OWNER_ID)), None);
+    for member in [MEMBER_A, MEMBER_B, "usr_owner", "ownerly"] {
+        let session = session_for(member);
+        assert!(!session.is_cloud_owner(), "{member} must not be the Owner");
+        assert_eq!(session_tenant_key(&session), Some(member));
+    }
+}
+
+// -- the resolver -----------------------------------------------------------
+
+#[test]
+fn each_tenant_resolves_only_its_own_tree() {
+    let tenants = Tenants::new();
+    let owner_notes = tenants.owner_ws.join("owner-project").join("notes.md");
+    for (root, file, expected) in [
+        (&tenants.a_ws, tenants.a_notes(), "tenant A notes"),
+        (&tenants.b_ws, tenants.b_secret(), "tenant B secret"),
+        (&tenants.owner_ws, owner_notes, "owner notes"),
+    ] {
+        let resolved = tenants::resolve_tenant_workspace_path(root, &file)
+            .unwrap_or_else(|failure| panic!("own file refused: {failure:#}"));
+        assert_same_path(&resolved, &file, "own file");
+        assert_eq!(std::fs::read_to_string(resolved).unwrap(), expected);
+    }
+    // The root itself, and a relative request resolved against the trusted root
+    // rather than the process working directory.
+    assert_same_path(
+        &tenants::resolve_tenant_workspace_path(&tenants.a_ws, &tenants.a_ws).expect("own root"),
+        &tenants.a_ws, "own root");
+    assert_same_path(
+        &tenants::resolve_tenant_workspace_path(&tenants.a_ws, Path::new("alpha")).expect("relative"),
+        &tenants.a_project(), "relative project");
+
+    for (foreign, label) in [
+        (tenants.b_secret(), "another tenant's file"),
+        (tenants.b_ws.clone(), "another tenant's root"),
+        (tenants.owner_ws.clone(), "the Owner tree"),
+        (tenants.a_user.join("core"), "the member's own core dir"),
+        (tenants.evil(), "the sibling lookalike"),
+        (tenants.tree.root.clone(), "the installation root"),
+        (tenants.tree.root.join("users"), "the shared users dir"),
+        (tenants.a_ws.join("..").join(MEMBER_B).join("workspaces"), "traversal"),
+    ] {
+        assert_refused(&tenants.a_ws, &foreign, label);
+    }
+    // The Owner root is scoped too: it is not a universal root.
+    assert_refused(&tenants.owner_ws, &tenants.a_notes(), "member tree from the Owner root");
+}
+
+#[test]
+fn traversal_escapes_and_host_credentials_are_refused() {
+    let tenants = Tenants::new();
+    let root = &tenants.a_ws;
+    let mut requested = vec![
+        (PathBuf::from("/"), "the filesystem root"),
+        (root.join(".."), "parent"),
+        (root.join("..").join(".."), "two parents"),
+        (root.join("alpha").join("..").join("..").join("workspaces-evil"), "traversal"),
+        (PathBuf::from(".."), "relative parent"),
+        (PathBuf::from("alpha/../../workspaces-evil"), "relative traversal"),
+        (PathBuf::from("notes:stream"), "an alternate-data-stream name"),
+        (PathBuf::from(vec!["a"; 40].join("/")), "an over-deep path"),
+        (PathBuf::from("a".repeat(256)), "an over-long component"),
+    ];
+    requested.extend(host_credentials().into_iter().map(|path| (path, "a host credential")));
+    if let Some(home) = home_directory() {
+        requested.push((home.clone(), "the login home"));
+        requested.push((home.join(".ssh").join("id_rsa"), "a home credential"));
+    }
+    for (path, label) in requested {
+        assert_refused(root, &path, label);
+    }
+}
+
+#[test]
+fn a_missing_child_is_creatable_only_through_the_creation_resolver() {
+    // This is the anchor `workspaces::create_directory` / `write_file` share with
+    // Core; the handlers themselves need `WebState` and are not driven here.
+    let tenants = Tenants::new();
+    let root = &tenants.a_ws;
+    let missing = tenants.a_project().join("new-project");
+    assert!(tenants::resolve_tenant_workspace_path(root, &missing).is_err(),
+        "the read/browse resolver must not invent a directory");
+    let created = tenants::resolve_tenant_workspace_creation_path(root, &missing)
+        .expect("a missing child under a checked ancestor is creatable");
+    assert_same_path(&created, &missing, "missing project");
+    assert!(!created.exists(), "resolving must not create");
+    // A missing tail under a *file* is not a directory chain; another tenant's
+    // missing child is still another tenant.
+    assert!(tenants::resolve_tenant_workspace_creation_path(root, &tenants.a_notes().join("child")).is_err());
+    assert_refused(root, &tenants.b_ws.join("not-created-yet"), "another tenant's missing child");
+    // Once it exists, the read resolver admits the same path.
+    std::fs::create_dir(&created).expect("create the project");
+    assert_same_path(&tenants::resolve_tenant_workspace_path(root, &created).expect("created"),
+        &created, "created project");
+}
+
+#[test]
+fn the_workspace_root_must_be_a_real_normalized_directory() {
+    let tenants = Tenants::new();
+    assert_eq!(tenants::admit_tenant_workspace_root(&tenants.a_ws).expect("own root"),
+        same_tree(&tenants.a_ws));
+    for (root, label) in [
+        (tenants.tree.root.join("users"), "the shared users directory"),
+        (tenants.tree.root.join("missing-root"), "a missing root"),
+        (if cfg!(windows) { PathBuf::from(r"C:\") } else { PathBuf::from("/") }, "the filesystem root"),
+        (tenants.a_ws.join(".."), "a root through traversal"),
+        (PathBuf::from("relative/workspaces"), "a relative root"),
+    ] {
+        assert!(tenants::admit_tenant_workspace_root(&root).is_err(), "{label} must not be admitted");
+    }
+    let linked = tenants.tree.root.join("linked-workspaces");
+    if create_directory_link(&tenants.b_ws, &linked) {
+        assert!(tenants::admit_tenant_workspace_root(&linked).is_err(), "a link is never a root");
+        let _ = std::fs::remove_dir(&linked);
+    } else {
+        skip_unprivileged_symlink();
+    }
+}
+
+#[test]
+fn a_link_inside_the_tenant_cannot_reach_another_tree() {
+    let tenants = Tenants::new();
+    let link = tenants.a_ws.join("escape");
+    if !create_directory_link(&tenants.b_ws, &link) {
+        skip_unprivileged_symlink();
+        return;
+    }
+    for requested in [link.clone(), link.join("secret.md"), link.join("new-project")] {
+        assert_refused(&tenants.a_ws, &requested, "a link escape");
+    }
+    assert!(crate::member_workspace_inspection(&tenants.a_ws, &link).is_err());
+    // The target is still fine from its own tenant: the refusal is about the link.
+    assert!(tenants::resolve_tenant_workspace_path(&tenants.b_ws, &tenants.b_secret()).is_ok());
+    let _ = std::fs::remove_dir(&link);
+}
+
+/// Only Windows without Developer Mode reaches this: the directory-link fixture
+/// cannot be created there, and the link assertions are skipped instead of being
+/// asserted green against a fixture that never existed.
+fn skip_unprivileged_symlink() {
+    if !cfg!(windows) {
+        panic!("the directory-link fixture failed on this platform");
+    }
+    eprintln!("skipping the link assertions: no symlink privilege on this Windows host");
+}
+
+/// Create a directory link. `false` only when the platform refuses symlink creation
+/// (Windows without Developer Mode); any other error is a broken fixture.
+#[cfg(unix)]
+fn create_directory_link(target: &Path, link: &Path) -> bool {
+    std::os::unix::fs::symlink(target, link).map(|()| true)
+        .unwrap_or_else(|error| panic!("link fixture {link:?}: {error}"))
+}
+
+#[cfg(windows)]
+fn create_directory_link(target: &Path, link: &Path) -> bool {
+    match std::os::windows::fs::symlink_dir(target, link) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => false,
+        Err(error) => panic!("link fixture {link:?}: {error}"),
+    }
+}
+
+// -- member workspace parameters -------------------------------------------
+
+#[test]
+fn member_inspect_and_validate_paths_are_confined_to_the_tenant() {
+    let tenants = Tenants::new();
+    let root = &tenants.a_ws;
+    let own = text(&tenants.a_project());
+    let git_dir = tenants.tree.dir(&["users", MEMBER_A, "workspaces", "alpha", ".git"]);
+
+    for method in ["workspaces.inspect", "workspaces.validate"] {
+        for input in [own.clone(), "alpha".to_owned()] {
+            let mut params = json!({"path": input});
+            crate::validate_member_workspace_params(root, method, &mut params)
+                .unwrap_or_else(|failure| panic!("{method} own project: {failure:#}"));
+            assert_eq!(params["path"], json!(own), "{method} must dispatch an absolute path");
+        }
+        let mut refused = vec![
+            json!({"path": text(&tenants.a_notes())}),
+            json!({"path": text(&tenants.a_ws.join("new-project"))}),
+            json!({"path": text(&git_dir)}),
+            json!({"path": text(&tenants.b_ws)}),
+            json!({"path": text(&tenants.b_secret())}),
+            json!({"path": text(&tenants.owner_ws)}),
+            json!({"path": text(&tenants.evil())}),
+            json!({"path": text(&tenants.a_ws.join("..").join("workspaces-evil"))}),
+            json!({"path": "../workspaces-evil"}),
+            json!({"path": text(&tenants.a_user.join("core"))}),
+            json!({}),
+            json!({"path": null}),
+            json!({"path": 7}),
+            json!({"path": own, "tenantId": MEMBER_B}),
+            json!({"path": own, "root": text(&tenants.b_ws)}),
+            json!(null),
+        ];
+        refused.extend(host_credentials().into_iter().map(|path| json!({"path": text(&path)})));
+        if let Some(home) = home_directory() {
+            refused.push(json!({"path": text(&home)}));
+        }
+        for params in refused {
+            assert_params_refused(root, method, params);
+        }
+    }
+    let _ = std::fs::remove_dir(&git_dir);
+}
+
+#[test]
+fn member_camps_create_project_path_is_confined_to_the_tenant() {
+    let tenants = Tenants::new();
+    let root = &tenants.a_ws;
+    let own = text(&tenants.a_project());
+
+    let mut params = json!({"workspace": {"projectPath": "alpha"}});
+    crate::validate_member_workspace_params(root, "camps.create", &mut params)
+        .expect("own project is a valid binding");
+    assert_eq!(params["workspace"]["projectPath"], json!(own));
+    assert_eq!(params["workspace"].as_object().expect("workspace").len(), 1);
+    // The alias shares the rule; Quick Chat carries no path and is untouched.
+    assert_params_refused(root, "threads.create",
+        json!({"workspace": {"projectPath": text(&tenants.b_ws)}}));
+    assert_params_untouched(root, "threads.create", json!({}));
+    assert_params_untouched(root, "camps.create", json!({}));
+    assert_params_untouched(root, "camps.create", json!({"workspace": null}));
+
+    let mut refused = vec![
+        json!({"workspace": {"projectPath": text(&tenants.a_ws.join("new-project"))}}),
+        json!({"workspace": {"projectPath": text(&tenants.a_notes())}}),
+        json!({"workspace": {"projectPath": text(&tenants.b_ws)}}),
+        json!({"workspace": {"projectPath": text(&tenants.owner_ws)}}),
+        json!({"workspace": {"projectPath": text(&tenants.evil())}}),
+        json!({"workspace": {"projectPath": "../workspaces-evil"}}),
+        json!({"workspace": {"projectPath": text(&tenants.a_user.join("core"))}}),
+        json!({"workspace": {"projectPath": 7}}),
+        json!({"workspace": {}}),
+        json!({"workspace": "alpha"}),
+    ];
+    refused.extend(host_credentials().into_iter()
+        .map(|path| json!({"workspace": {"projectPath": text(&path)}})));
+    if let Some(home) = home_directory() {
+        refused.push(json!({"workspace": {"projectPath": text(&home)}}));
+    }
+    for params in refused {
+        assert_params_refused(root, "camps.create", params);
+    }
+    // Layering: the shape is the admission gate's job (one workspace object with
+    // only projectPath); this validator owns the path it would dispatch.
+    for refused_by_admission in [
+        json!({"workspace": {"projectPath": own, "tenantId": MEMBER_B}}),
+        json!({"projectPath": text(&tenants.b_ws)}),
+    ] {
+        assert!(!member_operation_allowed("camps.create", &refused_by_admission));
+    }
+}
+
+#[test]
+fn member_missions_create_binding_is_confined_to_the_tenant() {
+    let tenants = Tenants::new();
+    let root = &tenants.a_ws;
+    let mut params = json!({"command": {"projectBindingKind": "directory", "projectPath": "alpha"}});
+    crate::validate_member_workspace_params(root, "missions.create", &mut params)
+        .expect("own directory binding");
+    assert_eq!(params["command"]["projectPath"], json!(text(&tenants.a_project())));
+    assert_eq!(params["command"]["projectBindingKind"], json!("directory"));
+
+    // Quick Chat: Core substitutes its own data-dir child, so the body is never
+    // rewritten and a foreign path there is never adopted.
+    for untouched in [
+        json!({}),
+        json!({"command": null}),
+        json!({"command": {"projectBindingKind": "quick_chat", "projectPath": text(&tenants.b_ws)}}),
+    ] {
+        assert_params_untouched(root, "missions.create", untouched);
+    }
+    for refused in [
+        json!({"command": {"projectBindingKind": "directory"}}),
+        json!({"command": {"projectBindingKind": "directory", "projectPath": text(&tenants.b_ws)}}),
+        json!({"command": {"projectBindingKind": "directory", "projectPath": text(&tenants.a_ws.join("new-project"))}}),
+        json!({"command": {"projectBindingKind": "directory", "projectPath": text(&tenants.a_notes())}}),
+        json!({"command": {"projectBindingKind": "directory", "projectPath": text(&tenants.owner_ws)}}),
+        json!({"command": {"projectBindingKind": "remote", "projectPath": "alpha"}}),
+    ] {
+        assert_params_refused(root, "missions.create", refused);
+    }
+    // Methods with no workspace path are byte-identical.
+    for (method, params) in [
+        ("camps.list", json!({})),
+        ("state.snapshot", json!({"path": text(&tenants.b_secret())})),
+        ("nodes.list", json!({"path": text(&tenants.b_ws)})),
+        ("updates.status", json!({})),
+    ] {
+        assert_params_untouched(root, method, params);
+    }
+}
+
+#[test]
+fn member_workspace_inspection_projects_only_the_callers_tree() {
+    let tenants = Tenants::new();
+    let root = &tenants.a_ws;
+    let gamma = tenants.tree.dir(&["users", MEMBER_A, "workspaces", "gamma"]);
+    let inspection =
+        crate::member_workspace_inspection(root, Path::new("gamma")).expect("own project inspects");
+    assert_eq!(inspection["name"], json!("gamma"));
+    assert_eq!(inspection["gitObservation"]["state"], json!("not_git"));
+    assert_same_path(Path::new(inspection["projectPath"].as_str().expect("path")), &gamma, "gamma");
+    let at_root = crate::member_workspace_inspection(root, root).expect("own root inspects");
+    assert_same_path(Path::new(at_root["projectPath"].as_str().expect("path")), root, "tenant root");
+
+    for (requested, label) in [
+        (tenants.a_notes(), "own file"),
+        (tenants.a_ws.join("new-project"), "missing project"),
+        (tenants.b_ws.clone(), "another tenant's root"),
+        (tenants.owner_ws.clone(), "the Owner tree"),
+        (tenants.evil(), "the sibling lookalike"),
+    ] {
+        assert!(crate::member_workspace_inspection(root, &requested).is_err(),
+            "{label} must not inspect");
+    }
+    // Git metadata is never a workspace, and a member repository is never handed
+    // to Git: an incomplete one degrades instead of reporting a repository.
+    let git_dir = tenants.tree.dir(&["users", MEMBER_A, "workspaces", "gamma", ".git"]);
+    assert!(crate::member_workspace_inspection(root, &git_dir).is_err());
+    let with_git = crate::member_workspace_inspection(root, &gamma).expect("still inspects");
+    assert_ne!(with_git["gitObservation"]["state"], json!("git_valid"));
+    let _ = std::fs::remove_dir_all(&git_dir);
+}
+
+// -- capabilities and the Owner gate ---------------------------------------
+
+#[test]
+fn member_capabilities_keep_nodes_approval_and_channels_closed() {
+    assert!(!member_nodes_enabled());
+    assert!(!member_approval_enabled());
+    assert!(!member_channels_enabled());
+    for method in ["nodes.list", "host.upload.bind", "host.editor.resolve"] {
+        assert!(!member_operation_allowed(method, &json!({})), "{method} is Owner-only");
+        assert!(!member_operation_allowed(method, &json!(null)), "{method} is Owner-only");
+    }
+    for method in ["tasks.create", "tasks.update", "memory.create", "memory.supersede", "singleChat.open", "singleChat.send", "loom.artifacts.list", "teams.save"] {
+        assert!(member_operation_allowed(method, &json!({})), "{method}");
+        assert!(crate::tenant_core_operation_allowed(method, &json!({})), "{method}");
+    }
+    for method in ["updates.install", "updates.download", "computer.input", "members.runtime.set", "nodes.exec", "action.approvals.resolve", "missions.start"] {
+        assert!(!member_operation_allowed(method, &json!({})), "{method}");
+        assert!(!crate::tenant_core_operation_allowed(method, &json!({})), "{method}");
+    }
+    assert!(!member_operation_allowed("filePreview.resolveSource", &json!({})));
+    assert!(crate::tenant_core_operation_allowed("filePreview.resolveSource", &json!({})));
+    assert!(member_operation_allowed("app.info", &json!({})), "version read remains available");
+    assert!(member_operation_allowed("workspaces.inspect", &json!({"path": "alpha"})));
+    for params in [json!({}), json!({"path": 7}), json!({"path": "alpha", "tenantId": MEMBER_B})] {
+        assert!(!member_operation_allowed("workspaces.inspect", &params), "{params}");
+    }
+    assert!(member_operation_allowed("camps.create", &json!({"workspace": {"projectPath": "alpha"}})));
+    for params in [json!({"tenantId": MEMBER_B}), json!({"cwd": "/"}), json!({"runtime": "remote"})] {
+        assert!(!member_operation_allowed("camps.create", &params), "{params}");
+    }
+}
+
+/// The member request prefix in `member_request` order: admission, then the
+/// trusted tenant key, then the trusted workspace root.
+fn member_request_prefix(
+    workspace_root: &Path,
+    session: &Session,
+    method: &str,
+    params: &mut Value,
+) -> Result<(), &'static str> {
+    if !member_operation_allowed(method, params) {
+        return Err("owner_only");
+    }
+    if session_tenant_key(session).is_none() {
+        return Err("session_required");
+    }
+    crate::validate_member_workspace_params(workspace_root, method, params)
+        .map_err(|_| "outside_tenant_workspace")
+}
+
+#[test]
+fn the_member_request_prefix_refuses_a_foreign_tree_with_one_stable_code() {
+    let tenants = Tenants::new();
+    let member = session_for(MEMBER_A);
+    let mut own = json!({"path": text(&tenants.a_project())});
+    assert_eq!(member_request_prefix(&tenants.a_ws, &member, "workspaces.inspect", &mut own), Ok(()));
+    for (method, mut body) in [
+        ("workspaces.inspect", json!({"path": text(&tenants.b_secret())})),
+        ("workspaces.inspect", json!({"path": text(&tenants.owner_ws)})),
+        ("camps.create", json!({"workspace": {"projectPath": text(&tenants.b_ws)}})),
+        ("camps.create", json!({"workspace": {"projectPath": "../workspaces-evil"}})),
+        ("missions.create",
+            json!({"command": {"projectBindingKind": "directory", "projectPath": text(&tenants.owner_ws)}})),
+    ] {
+        let outcome = member_request_prefix(&tenants.a_ws, &member, method, &mut body);
+        assert_eq!(outcome, Err("outside_tenant_workspace"), "{method} {body}");
+    }
+    for (method, mut body) in [
+        ("nodes.list", json!({"path": text(&tenants.a_project())})),
+        ("camps.create", json!({"projectPath": text(&tenants.b_ws)})),
+        ("camps.create", json!({"workspace": {"projectPath": text(&tenants.a_project()), "tenantId": MEMBER_B}})),
+    ] {
+        let outcome = member_request_prefix(&tenants.a_ws, &member, method, &mut body);
+        assert_eq!(outcome, Err("owner_only"), "{method} {body}");
+    }
+    // The Owner has no tenant key, so the member branch cannot re-root it.
+    let mut owner_body = json!({"path": text(&tenants.a_project())});
+    assert_eq!(member_request_prefix(&tenants.a_ws, &session_for(CLOUD_OWNER_ID),
+        "workspaces.inspect", &mut owner_body), Err("session_required"));
+}
+
+#[tokio::test]
+async fn owner_only_routes_answer_a_member_with_the_not_found_gate() {
+    let denial = owner_route_denial(Some(UserRole::Member)).expect("member denied");
+    assert_eq!(denial.status(), axum::http::StatusCode::NOT_FOUND);
+    let bytes = axum::body::to_bytes(denial.into_body(), 1024).await.expect("body");
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"error": {"code": "resource_not_found"}}));
+    assert!(owner_route_denial(Some(UserRole::Owner)).is_none());
+    assert_eq!(owner_route_denial(None).expect("unknown role denied").status(),
+        axum::http::StatusCode::NOT_FOUND);
+}
+
+// -- request bodies (real serde contracts, no WebState needed) -------------
+
+#[test]
+fn workspace_request_bodies_keep_their_closed_schemas() {
+    // Owner browse keeps its unchanged contract: optional path + offset.
+    serde_json::from_value::<crate::workspaces::Browse>(
+        json!({"path": text(Path::new("/")), "offset": 4096})).expect("owner browse body");
+    serde_json::from_value::<crate::workspaces::Browse>(json!({})).expect("optional path");
+    assert!(serde_json::from_value::<crate::workspaces::Browse>(json!({"path": "/", "admin": true})).is_err());
+    assert!(serde_json::from_value::<crate::workspaces::Browse>(json!({"path": "/", "offset": -1})).is_err());
+    // Member bodies are closed schemas: no second selector, no other mode.
+    serde_json::from_value::<crate::workspaces::WorkspacePath>(json!({"path": "alpha"}))
+        .expect("inspect/read body");
+    assert!(serde_json::from_value::<crate::workspaces::WorkspacePath>(
+        json!({"path": "alpha", "offset": 0})).is_err());
+    assert!(serde_json::from_value::<crate::workspaces::WriteWorkspaceFile>(
+        json!({"path": "alpha/plan.md", "contentBase64": "", "mode": "append"})).is_err());
+    assert!(serde_json::from_value::<crate::workspaces::WriteWorkspaceFile>(
+        json!({"path": "alpha/plan.md", "contentBase64": "", "owner": true})).is_err());
+    for mode in ["create", "replace"] {
+        serde_json::from_value::<crate::workspaces::WriteWorkspaceFile>(
+            json!({"path":"alpha/plan.md","contentBase64":"aGVsbG8=","mode":mode})).expect("valid write body");
+    }
+    assert!(serde_json::from_value::<crate::workspaces::WriteMode>(json!("create")).is_ok());
+    assert!(serde_json::from_value::<crate::workspaces::WriteMode>(json!("append")).is_err());
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn three_accounts_use_the_actual_workspace_io_primitives() {
+    use crate::workspaces::{WorkspaceAnchor, create_anchored_directory, write_anchored_file, read_anchored_directories};
+    use std::ffi::OsStr;
+    let tenants = Tenants::new();
+    for root in [&tenants.owner_ws, &tenants.a_ws, &tenants.b_ws] {
+        let anchor = WorkspaceAnchor::open(root, root).expect("anchor own root");
+        create_anchored_directory(&anchor, OsStr::new("created")).expect("create directory");
+        write_anchored_file(&anchor, OsStr::new("written.txt"), b"first", true).expect("create file");
+        assert!(write_anchored_file(&anchor, OsStr::new("written.txt"), b"overwrite", true).is_err());
+        write_anchored_file(&anchor, OsStr::new("written.txt"), b"replaced", false).expect("replace file");
+        let path = tenants::resolve_tenant_workspace_path(root, &root.join("written.txt")).unwrap();
+        let mut file = loom_core::local_attachment_snapshot::open_resolved_file_without_following(&path).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+        assert_eq!(bytes, b"replaced");
+        let (listing, _) = read_anchored_directories(&anchor, 0).unwrap();
+        assert!(listing.iter().any(|entry| entry["name"] == "created"));
+    }
+    assert!(WorkspaceAnchor::open(&tenants.a_ws, &tenants.b_ws).is_err());
+    assert!(WorkspaceAnchor::open(&tenants.b_ws, &tenants.owner_ws).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn anchored_write_cannot_follow_a_replaced_parent_into_another_tenant() {
+    use crate::workspaces::{WorkspaceAnchor, write_anchored_file};
+    let tenants = Tenants::new();
+    let parent = tenants.a_project();
+    let anchor = WorkspaceAnchor::open(&tenants.a_ws, &parent).unwrap();
+    let saved = tenants.a_ws.join("original-alpha");
+    std::fs::rename(&parent, &saved).unwrap();
+    std::os::unix::fs::symlink(&tenants.b_ws, &parent).unwrap();
+    write_anchored_file(&anchor, std::ffi::OsStr::new("safe.txt"), b"tenant A", true).unwrap();
+    assert_eq!(std::fs::read(saved.join("safe.txt")).unwrap(), b"tenant A");
+    assert!(!tenants.b_ws.join("safe.txt").exists());
+    assert!(WorkspaceAnchor::open(&tenants.a_ws, &parent).is_err());
+    std::fs::remove_file(parent).unwrap();
+}
+
+// -- route wiring (a supplement, not the primary evidence) -----------------
+
+/// The route table is a literal `Router` inside `routes()` with no state-free seam,
+/// so this reads the source. It pins only which group each surface is mounted in,
+/// because that decides whether a member can reach it at all.
+#[test]
+fn workspace_files_are_member_reachable_but_nodes_computer_channels_updates_are_not() {
+    let source = include_str!("lib.rs");
+    let host = source.split("let host_global = Router::new()").nth(1).expect("host group")
+        .split("// The identity surface").next().expect("host group end");
+    assert!(host.contains("require_owner"), "the host group keeps its Owner gate");
+    for route in ["/nodes", "/computer/status", "/computer/input", "/channels", "/updates"] {
+        assert!(host.contains(format!(".route(\"{route}\"").as_str()), "{route} stays Owner-only");
+    }
+    for route in ["/workspaces", "/files", "/files/bytes"] {
+        assert!(!host.contains(format!(".route(\"{route}\"").as_str()), "{route} is not Owner-gated");
+    }
+    let member = source.split("let authenticated: Router<WebState> = Router::new()").nth(1)
+        .expect("authenticated group").split("let cloud: Router<WebState>").next()
+        .expect("authenticated group end");
+    for route in [
+        "/workspaces", "/workspaces/inspect", "/workspaces/create", "/workspaces/read",
+        "/workspaces/write", "/files", "/files/bytes", "/capabilities", "/request",
+    ] {
+        assert!(member.contains(format!(".route(\"{route}\"").as_str()),
+            "{route} is reachable with a member Session");
+    }
+    for route in ["/nodes", "/computer/", "/channels", "/updates"] {
+        assert!(!member.contains(format!(".route(\"{route}\"").as_str()),
+            "{route} only comes from the merged Owner-gated host group");
+    }
+    assert!(member.contains(".merge(host_global)"), "the host routes are merged, not copied");
+}
