@@ -91,26 +91,32 @@ existing tag. No `latest`.
 This is a fresh installation, not an upgrade. The image and this document have
 no path from an earlier installation generation: nothing here imports that
 database, Owner token, session, pairing or node identity, and nothing cleans it
-up either. Mount a **new, empty** volume at `/data`.
+up either. Mount a **new, empty** volume at `/data` — never reuse a volume from
+an earlier installation (note that `docker volume create <name>` silently
+reuses an existing volume of the same name).
 
-Publish only to host loopback; the Server speaks plain HTTP on 8767 unless you
-put TLS or a private network (Tailscale, VPN) in front of it:
+Pick a fresh volume name (for example `loom-data` on a clean host, or
+`loom-data-fresh` if `loom-data` already exists) and verify it does not exist
+before creating it. Publish only to host loopback; the Server speaks plain HTTP
+on 8767 unless you put TLS or a private network (Tailscale, VPN) in front of it:
 
 ```sh
-docker volume create loom-data          # a new, empty volume
+LOOM_DATA_VOLUME=loom-data-fresh
+if docker volume inspect "$LOOM_DATA_VOLUME" >/dev/null 2>&1; then
+  echo "Refusing to reuse existing volume: $LOOM_DATA_VOLUME" >&2
+  exit 1
+fi
+docker volume create "$LOOM_DATA_VOLUME"   # guaranteed new, empty volume
 docker run -d --name loom \
   -p 127.0.0.1:8767:8767 \
-  -v loom-data:/data \
+  -v "$LOOM_DATA_VOLUME:/data" \
   ghcr.io/<owner>/<repo>-server-candidate:sha-<commit>
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8767/   # 200, public index
 ```
 
-Then open `http://127.0.0.1:8767/` and log in with the Owner token.
-
-On a host that already has a `loom-data` volume from an earlier installation,
-create a differently named volume (for example `loom-data-2026`), mount that at
-`/data` instead, and start from scratch: the old volume's contents are neither
-read, migrated nor deleted.
+Then open `http://127.0.0.1:8767/` and log in with the Owner token. If an older
+volume exists on the host, leave it untouched and start from a brand-new volume
+name: the old volume's contents are neither read, migrated nor deleted.
 
 ### Read the Owner token
 

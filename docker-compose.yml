@@ -72,9 +72,12 @@ services:
     # Fresh installation only: this stack never migrates, adopts, repairs or
     # deletes a data root left by an earlier installation, and the database,
     # Owner token, sessions, pairings and node identities stored there are not
-    # reused. Start from a new empty volume; if a `loom-data` volume from an
-    # earlier installation already exists, create a differently named volume
-    # and mount that at /data instead of reusing it.
+    # reused. Compose prefixes named volumes with the project name:
+    # `<project>_loom-data` (for example `loomcloud_loom-data` when invoked via
+    # scripts/cloud/bero-up.sh). Start from a new empty volume; if that volume
+    # already exists from an earlier installation, start Compose with a fresh
+    # project name (`docker compose -p loom-fresh up -d`) or rename the volume
+    # key so `/data` mounts a guaranteed empty volume.
     volumes:
       - "loom-data:/data"
 
