@@ -46,6 +46,10 @@ pnpm core:build:debug
 
 独立 Host/Web 的运行与当前能力边界见 [Server 开发预览](server-preview.md)。
 
+## 个人版备份与全新重装
+
+业务数据导出只覆盖该导出声明的业务范围，**不是全量备份**；「导出诊断」也不能恢复业务数据。完整备份须先确认当前实例的真实数据目录（Windows 默认 `%LOCALAPPDATA%\LOOM`，含 `Core` 与 `Electron`，显式 `--user-data-dir` 优先；其他桌面平台确认 Electron `userData`，服务器确认服务器上的 `--data-dir`），退出桌面应用及托盘、停止对应 Host/Core 后，拷贝整个目录，不能只拷贝 SQLite 主文件而漏掉 WAL；目录外的 `runtime-files`、Skill Library、源附件、用户项目及 AI 引擎原生凭据须独立保留。保留原备份后全新安装，仅用支持**同一数据契约**的版本，在所有写入进程停止时恢复，并保持原路径、权限及目录身份要求；准入失败就停止，不改写标记或用旧版本强开，不承诺跨机器搬迁、原地升级或跨版本迁移。备份包含私密数据，不上传仓库或诊断。
+
 ## 执行评测
 
 修改上下文或内置 Skill、运行每周回归、配置每日 Trace 分析时，读取[Gate 与双轨评测](evaluation.md)。规则、实际执行、Judge 与统计覆盖分别保留证据。

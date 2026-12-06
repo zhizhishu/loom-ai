@@ -7,10 +7,89 @@ import type { ComputerAgentApproval, ComputerControl, ComputerEvent, ComputerFra
 import { hostFeatureError, screenPoint } from './host-services'
 import { Icon, IconButton } from './icons'
 import { FormMessage } from './Controls'
-import { uiAttribute } from '../interface-language'
+import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 import { presentErrorMessage } from '../error-message'
 
 const KEYS: Record<string, string> = { Enter:'enter', Tab:'tab', Backspace:'backspace', Delete:'delete', ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', Home:'home', End:'end', PageUp:'pageup', PageDown:'pagedown' }
+
+/** A person driving the screen needs a near-live echo of each confirmed input; a
+ * view-only screen can idle far slower. Both stay inside the band this UI promises. */
+const CONTROL_FRAME_INTERVAL_MS = 260
+const VIEW_FRAME_INTERVAL_MS = 950
+/** Mirrors the Host's own minimum capture interval, so an immediate refresh after a
+ * confirmed input never spends its single request on a throttle rejection. */
+export const COMPUTER_MIN_FRAME_INTERVAL_MS = 200
+
+export function computerFrameIntervalMs(controlling: boolean): number {
+  return controlling ? CONTROL_FRAME_INTERVAL_MS : VIEW_FRAME_INTERVAL_MS
+}
+
+/** Frame age is a live measurement, not a catalog sentence: both readings live here,
+ * beside the number they describe, in the language the interface already shows. */
+export function computerFrameAgeText(english: boolean, seconds: number): string {
+  const whole = Math.floor(seconds)
+  if (whole <= 0) return english ? 'Just now' : '刚刚'
+  return english ? `${whole}s ago` : `${whole} 秒前`
+}
+
+export type ComputerFramePump = { start: () => void; wake: () => void; stop: () => void }
+
+/** One capture at a time, always. A confirmed click/key/text asks for a fresh frame
+ * through `wake`; while a capture is already in flight that request coalesces into a
+ * single follow-up instead of a second concurrent read, and every capture is spaced
+ * from the previous completion so the Host floor holds even for an immediate refresh. */
+export function createComputerFramePump(options: {
+  capture: () => Promise<ComputerFrame>
+  onFrame: (frame: ComputerFrame) => void
+  onError: (cause: unknown) => void
+  interval: () => number
+  minIntervalMs: number
+  active?: () => boolean
+}): ComputerFramePump {
+  const active = options.active ?? (() => true)
+  let stopped = false
+  let inFlight = false
+  let coalesced = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // Local completion time of the last capture: the conservative edge of the Host floor.
+  let lastCaptureAt = 0
+  const floorWait = () => lastCaptureAt === 0 ? 0 : Math.max(0, options.minIntervalMs - (Date.now() - lastCaptureAt))
+  const clear = () => { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
+  const schedule = (delay: number) => { clear(); timer = setTimeout(() => { timer = undefined; void run() }, delay) }
+  const run = async (): Promise<void> => {
+    if (stopped) return
+    if (inFlight) { coalesced = true; return }
+    if (!active()) return
+    const wait = floorWait()
+    if (wait > 0) { schedule(wait); return }
+    inFlight = true
+    try {
+      const value = await options.capture()
+      if (!stopped) options.onFrame(value)
+    } catch (cause) {
+      // A failed read ends the loop, like the single-flight poll this replaced: the reader
+      // closes the view in onError, so nothing here re-arms a timer for another try.
+      if (!stopped) { stopped = true; options.onError(cause) }
+    } finally {
+      inFlight = false
+      lastCaptureAt = Date.now()
+    }
+    if (stopped) return
+    if (coalesced) { coalesced = false; schedule(floorWait()) }
+    else schedule(options.interval())
+  }
+  return {
+    start: () => { void run() },
+    wake: () => {
+      if (stopped || !active()) return
+      if (inFlight) { coalesced = true; return }
+      const wait = floorWait()
+      if (wait > 0) schedule(wait)
+      else { clear(); void run() }
+    },
+    stop: () => { stopped = true; clear() }
+  }
+}
 
 /** A user-consented live Host view. Capture and input are separate grants.
  * No automatic reacquisition, invisible heartbeat, credential or screenshot storage. */
@@ -18,7 +97,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
   const [status, setStatus] = useState<ComputerStatus | null>(null)
   const [view, setView] = useState<ComputerView | null>(null)
   const [control, setControl] = useState<ComputerControl | null>(null)
-  const [frame, setFrame] = useState<(Omit<ComputerFrame, 'blob'> & { url: string }) | null>(null)
+  const [frame, setFrame] = useState<(Omit<ComputerFrame, 'blob'> & { url: string; receivedAt: number }) | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [statusCheckFailed, setStatusCheckFailed] = useState(false)
@@ -34,11 +113,17 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
   const screen = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const clockSkew = useRef(0)
+  const wakeFrame = useRef<(() => void) | null>(null)
+  const interfaceLanguage = useInterfaceLanguage()
+  // The Host publishes its own floor; the UI never asks for a frame closer than that.
+  const minFrameIntervalMs = Math.max(COMPUTER_MIN_FRAME_INTERVAL_MS, status?.limits?.minFrameIntervalMs ?? 0)
 
   const dropControl = useCallback(async (notify = true) => {
     const previous = controlRef.current
     controlRef.current = null
     setControl(null)
+    // Back to view-only: re-rate the pending frame now instead of at the control cadence.
+    if (previous) wakeFrame.current?.()
     if (previous && port) {
       try { await port.release({ viewId: previous.viewId, controlId: previous.controlId, generation: previous.generation }) }
       catch (cause) { if (notify) setError(uiAttribute("已停止输入，尚未确认权限已撤销。{0}", hostFeatureError(cause))) }
@@ -73,32 +158,42 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
   }, [stop])
   useEffect(() => {
     if (!view || !port) return
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
     const abort = new AbortController()
     const ticket = epoch.current
-    const poll = async () => {
-      if (cancelled || ticket !== epoch.current || document.visibilityState === 'hidden') return
-      try {
-        const value = await port.frame(view.viewId, abort.signal)
-        if (cancelled || ticket !== epoch.current) return
+    const pump = createComputerFramePump({
+      capture: () => port.frame(view.viewId, abort.signal),
+      onFrame: value => {
+        if (ticket !== epoch.current) return
         const url = URL.createObjectURL(value.blob)
         const previous = objectUrl.current
         objectUrl.current = url
         const { blob: _blob, ...meta } = value
-        setFrame({ ...meta, url })
+        setFrame({ ...meta, url, receivedAt: Date.now() })
         if (previous) URL.revokeObjectURL(previous)
-      } catch (cause) {
-        if (cancelled || abort.signal.aborted || ticket !== epoch.current) return
+      },
+      onError: cause => {
+        if (abort.signal.aborted || ticket !== epoch.current) return
         setError(hostFeatureError(cause))
-        await stop(false)
-        return
-      }
-      if (!cancelled) timer = setTimeout(() => { void poll() }, 650)
-    }
-    void poll()
-    return () => { cancelled = true; abort.abort(); if (timer) clearTimeout(timer) }
-  }, [view, port, stop])
+        void stop(false)
+      },
+      // Read when the next frame is scheduled, so taking or returning control re-rates
+      // the cadence without tearing down the request already in flight.
+      interval: () => computerFrameIntervalMs(!!controlRef.current),
+      minIntervalMs: minFrameIntervalMs,
+      active: () => ticket === epoch.current && viewRef.current?.viewId === view.viewId && document.visibilityState !== 'hidden'
+    })
+    wakeFrame.current = pump.wake
+    pump.start()
+    return () => { wakeFrame.current = null; abort.abort(); pump.stop() }
+  }, [view, port, stop, minFrameIntervalMs])
+  const hasFrame = frame !== null
+  const holdingControl = control !== null
+  // View-only holds no control lease ticker, so frame age needs its own clock.
+  useEffect(() => {
+    if (!hasFrame || holdingControl) return
+    const timer = setInterval(() => setTick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [hasFrame, holdingControl])
   useEffect(() => {
     if (!control || !port) return
     let ended = false
@@ -143,6 +238,8 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
       if (ticket !== epoch.current || !viewRef.current || document.visibilityState !== 'visible') { await port.release({ viewId: next.viewId, controlId: next.controlId, generation: next.generation }); return }
       nextSequence.current = next.seq ?? 0
       controlRef.current = next; setControl(next); screen.current?.focus()
+      // Control just began: read the screen now instead of waiting out the view cadence.
+      wakeFrame.current?.()
     } catch (cause) { setError(hostFeatureError(cause)) }
     finally { setBusy(false) }
   }
@@ -157,6 +254,9 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
       const seq = ++nextSequence.current
       const result = await port.input({ viewId: latest.viewId, controlId: latest.controlId, generation: latest.generation }, seq, event)
       if (!result.applied || result.seq !== seq || result.generation !== latest.generation) throw new Error(uiAttribute("未收到输入确认，控制已停止。"))
+      // The ACK can land after this view closed or after control moved to another lease:
+      // only the session that is still live and visible may read a fresh frame for it.
+      if (ticket === epoch.current && controlRef.current?.controlId === id && document.visibilityState === 'visible') wakeFrame.current?.()
     }).catch(cause => { if (controlRef.current?.controlId === id) { setError(hostFeatureError(cause)); void dropControl(false) } })
   }, [port, dropControl])
   useEffect(() => {
@@ -187,6 +287,9 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     return () => { cancelled = true; clearInterval(timer) }
   }, [port?.agents, agent?.agentId])
   const seconds = control ? Math.max(0, Math.ceil((control.totalDeadline - tick - clockSkew.current) / 1000)) : 0
+  // Server capture time mapped to the local clock; a Host that sends no timestamp still
+  // gets an honest age from the moment the frame reached this window.
+  const frameAgeSeconds = frame ? Math.max(0, Math.floor((tick - (frame.capturedAt > 0 ? frame.capturedAt - clockSkew.current : frame.receivedAt)) / 1000)) : 0
   const pendingApproval = agentApprovals[0]
   const rawRect = pendingApproval?.rect ?? (pendingApproval?.x != null && pendingApproval.y != null ? { x: pendingApproval.x - 16, y: pendingApproval.y - 16, w: 32, h: 32 } : null)
   const targetRect = frame && rawRect && frame.bounds.width > 0 && frame.bounds.height > 0 ? {
@@ -224,7 +327,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     </div>
     <div className="ln-computer-actions">{!view ? <button type="button" className="ln-action is-primary" disabled={busy || !port || !status?.ready || !status.device} onClick={() => { void beginView() }}>{uiAttribute("允许本次查看屏幕")}</button> : <><button type="button" className="ln-action" onClick={() => { void stop() }}>{uiAttribute("断开画面")}</button>{control ? <button type="button" className="ln-action is-danger" onClick={() => { void dropControl() }}>{uiAttribute("交还助手 · {0}秒", seconds)}</button> : <button type="button" className="ln-action is-primary" disabled={busy || !frame} onClick={() => { void acquire() }}>{uiAttribute("接管电脑")}</button>}</>}</div>
     {control && <div className="ln-computer-inputs"><p>{uiAttribute("点击画面后可打字。按 Esc 交还助手；离开页面或五分钟后自动停止。")}</p><div className="ln-computer-keys">{[['Enter','enter'],['Tab','tab'],['Esc','escape'],['⌫','backspace'],['↑','up'],['↓','down']].map(([label,key]) => <button key={key} type="button" className="ln-action" onClick={() => send({ kind: 'key', key: key! })}>{label}</button>)}</div><form onSubmit={event => { event.preventDefault(); if (text.trim()) { send({ kind: 'text', text }); setText('') } }}><input value={text} onChange={event => setText(event.target.value)} maxLength={2048} placeholder={uiAttribute("向电脑输入文字…")} aria-label={uiAttribute("发送到电脑的文字")} autoComplete="off"/><button type="submit" className="ln-action" disabled={!text}>{uiAttribute("输入")}</button></form></div>}
-    {frame && <small className="ln-computer-footnote">{frame.width} × {frame.height} · {view?.platform} {uiAttribute("· 查看授权仅限本次连接")}</small>}
+    {frame && <small className="ln-computer-footnote">{frame.width} × {frame.height} · {view?.platform} · {computerFrameAgeText(interfaceLanguage === 'en', frameAgeSeconds)} {uiAttribute("· 查看授权仅限本次连接")}</small>}
     {client && <ComputerAgentAccess key={agent?.agentId} port={port?.agents} client={client} agent={agent} device={status?.device ?? null} theme={theme}/>}
   </section>
 }

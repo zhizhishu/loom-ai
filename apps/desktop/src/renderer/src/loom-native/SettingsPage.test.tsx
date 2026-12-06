@@ -3,7 +3,9 @@ import { createElement } from 'react'
 import { readFileSync } from 'node:fs'
 import { Writable } from 'node:stream'
 import { renderToPipeableStream, renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { changeInterfaceLanguage } from '../interface-language'
+import { languageTestApi } from '../interface-language-test-api'
 import { SETTINGS_NAV_PANEL_ID, SettingsSidebar, settingsNavEscape } from './SettingsSidebar'
 import { SettingRow, SettingsSection } from './SettingsPrimitives'
 import { SETTINGS_SECTIONS } from './settings-sections'
@@ -116,6 +118,23 @@ const renderPage = (section: SettingsSectionId, environment: BusinessEnvironment
 } satisfies SettingsPageProps))
 const page = (section: SettingsSectionId) => renderPage(section)
 const h1 = (html: string) => (html.match(/<h1[\s>]/g) ?? []).length
+
+describe('personal backup guidance', () => {
+  afterEach(async () => { await changeInterfaceLanguage(languageTestApi, 'zh-CN') })
+
+  it('separates business export, diagnostics and offline full backups', async () => {
+    await changeInterfaceLanguage(languageTestApi, 'zh-CN')
+    const html = page('diagnostics')
+    for (const copy of ['业务数据导出（非全量备份）', '导出诊断', '不能用于恢复数据', '完整数据目录备份', '备份与全新重装指引', '%LOCALAPPDATA%\\LOOM', 'Core 与 Electron', '停止对应服务', '目录身份', '不是原地升级或跨版本迁移']) expect(html).toContain(copy)
+  })
+
+  it('also shows the actual directory and restore boundary in English', async () => {
+    await changeInterfaceLanguage(languageTestApi, 'en')
+    const html = page('diagnostics')
+    for (const copy of ['Business data export (not a full backup)', 'cannot restore your data', 'Full data directory backup', 'Backup &amp; fresh reinstall guide', '%LOCALAPPDATA%\\LOOM', 'including Core and Electron', 'all writers stopped', 'same data contract', 'not in-place upgrade or cross-version migration']) expect(html).toContain(copy)
+    expect(html).not.toContain('业务数据导出')
+  })
+})
 
 // SSR does not run effects and `renderToStaticMarkup` stops at Suspense, so the
 // lazy section screens need the streaming renderer: it waits for the real imports

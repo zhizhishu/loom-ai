@@ -20,7 +20,7 @@ import { useCurrentUserProfile } from '../CurrentUserProfile'
 import { LanguagePreferenceOptions } from '../LanguagePreferenceControl'
 import { MobileLayoutProvider, useMobileViewport } from '../MobileLayout'
 import { RemoteAboutSettings } from '../RemoteAboutSettings'
-import { useInterfaceLanguageSnapshot, useUiText } from '../interface-language'
+import { useInterfaceLanguage, useInterfaceLanguageSnapshot, useUiText } from '../interface-language'
 import { useAppUpdates } from '../useAppUpdates'
 import { WindowCloseSettings } from '../WindowCloseSettings'
 import type { AgentProfile } from './types'
@@ -404,9 +404,37 @@ export function DiagnosticsSection({ onConnections, onRuntime }: SettingsPersona
     if (section === 'mcp') onConnections()
     else onRuntime()
   }, [onConnections, onRuntime])
-  return <LazyPanel label={t('正在打开诊断…')} rows={5}>
-    <DiagnosticsCenterLazy platform={rendererPlatform()} onNavigate={navigate}/>
-  </LazyPanel>
+  // This small guide stays bilingual here: the task's file boundary excludes the catalog.
+  const english = useInterfaceLanguage() === 'en'
+  return <>
+    <SettingsSection id="settings-data-backup" title={english ? 'Data directory & backup' : '数据目录与备份'}>
+      <SettingRow title={english ? 'Business data export (not a full backup)' : '业务数据导出（非全量备份）'}
+        description={english
+          ? 'A business export covers only its stated scope, not the entire data directory. Export diagnostics below is for troubleshooting only and cannot restore your data.'
+          : '业务导出仅覆盖该导出声明的范围，不等于完整数据目录备份；下方「导出诊断」仅供排障，不能用于恢复数据。'}/>
+      <SettingRow title={english ? 'Full data directory backup' : '完整数据目录备份'}
+        description={english
+          ? 'Confirm the actual data directories, quit the desktop app (including the tray) and stop the connected service before copying the whole directories. Never copy just the SQLite main file.'
+          : '先确认真实数据目录，退出桌面应用（含托盘）并停止对应服务后，拷贝整个目录；不能只拷贝 SQLite 主文件。'}/>
+      <details className="ln-native-source">
+        <summary>{english ? 'Backup & fresh reinstall guide' : '备份与全新重装指引'}</summary>
+        <ol>
+          <li>{english
+            ? 'Use the actual configured paths, not the program folder. Windows normally uses %LOCALAPPDATA%\\LOOM (including Core and Electron); an explicit --user-data-dir overrides it. For other desktop platforms, confirm Electron userData; for a server, confirm its --data-dir on that server.'
+            : '以实际配置路径为准，不是程序安装目录。Windows 默认根为 %LOCALAPPDATA%\\LOOM（含 Core 与 Electron），显式 --user-data-dir 会覆盖它；其他桌面平台确认 Electron userData，服务器确认服务器上的 --data-dir。'}</li>
+          <li>{english
+            ? 'After shutdown, copy the full data directories and any external runtime-files, Skill Library, source attachments and project folders separately. AI engine credentials are separate; protect backups as private data.'
+            : '停机后拷贝完整数据目录；目录外的 runtime-files、Skill Library、源附件和项目另行保留。AI 引擎凭据独立保存；备份按私密数据保护。'}</li>
+          <li>{english
+            ? 'Keep the backup untouched, install afresh, then restore only with a version supporting the same data contract, with all writers stopped and the original paths, permissions and directory identity requirements preserved. If admission fails, stop; do not edit markers or open it with an older version. This is not in-place upgrade or cross-version migration.'
+            : '保留原备份，全新安装后，仅用支持同一数据契约的版本，在所有写入进程停止时恢复，保持原路径、权限与目录身份要求；准入失败即停止，不改标记、不用旧版本强开。这不是原地升级或跨版本迁移。'}</li>
+        </ol>
+      </details>
+    </SettingsSection>
+    <LazyPanel label={t('正在打开诊断…')} rows={5}>
+      <DiagnosticsCenterLazy platform={rendererPlatform()} onNavigate={navigate}/>
+    </LazyPanel>
+  </>
 }
 
 /** 关于: the installed version and updates. A Desktop host owns its updater; Web and the

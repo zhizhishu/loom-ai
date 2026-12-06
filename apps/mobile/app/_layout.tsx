@@ -75,6 +75,7 @@ function Gate() {
     >
       <Stack.Screen name="index" />
       <Stack.Screen name="sign-in" />
+      <Stack.Screen name="settings" />
       <Stack.Screen name="thread/[id]" />
       <Stack.Screen name="+not-found" />
     </Stack>
