@@ -1475,8 +1475,9 @@ mod tests {
     fn fixture() -> (Database, PathBuf, String) {
         let directory =
             std::env::temp_dir().join(format!("loom-managed-attachment-v2-{}", Uuid::new_v4()));
+        crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
         let data_dir = directory.join("data");
-        fs::create_dir_all(&data_dir).unwrap();
+        crate::platform::private_storage::prepare_private_directory(&data_dir).unwrap();
         let runtime_root = directory.join("runtime-files");
         let view = ThreadAttachmentViewStore::for_isolated_test_root(&runtime_root).unwrap();
         let mut database = Database::open_with_runtime_camp_files_root(

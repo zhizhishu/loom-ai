@@ -1143,7 +1143,7 @@ mod tests {
     fn policy_reconciliation_is_idempotent_and_epochs_real_changes() {
         let directory =
             std::env::temp_dir().join(format!("loom-compaction-policy-test-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
+        crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
         let mut database = Database::open(&directory).unwrap();
         let initial = reconcile_detector_policies(&mut database, &release_policies()).unwrap();
         assert_eq!(initial.changed_adapters.len(), POLICY_ADAPTERS.len());

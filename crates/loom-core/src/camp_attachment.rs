@@ -142,9 +142,11 @@ fn pause_composer_prepare_for_test(camp_root: &Path) {
     }
 }
 
-#[cfg(all(test, any(windows, feature = "slow-tests")))]
+// Pins the `loom-directory-snapshot-v1\0` stream, including dotfiles and empty
+// directories. A domain-tag change requires a new golden on every platform.
+#[cfg(test)]
 const DIRECTORY_SNAPSHOT_FIXTURE_DIGEST: &str =
-    "sha256:69c6a7b4e706d0177bdcc3b806c25daac505628a8d9f22c4976fd5c93ef87501";
+    "sha256:99d10feddaead79b2634bc51bd8d9137d64f9a14679c6c65d594c3bdb13aa19b";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ManagedAttachmentSummary {
@@ -3911,8 +3913,11 @@ mod agent_source_tests {
     }
 }
 
-#[cfg(all(test, windows))]
+// Keep the canonical snapshot vector in the default Unix suite too, not only
+// in the slow database-backed test. Retain the Windows test names for CI filters.
+#[cfg(test)]
 mod windows_attachment_tests {
+    #[cfg(windows)]
     use std::process::Command;
 
     use super::*;
@@ -3953,6 +3958,7 @@ mod windows_attachment_tests {
         fs::remove_dir_all(fixture).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn windows_attachment_directory_rejects_junctions_and_cleans_only_owned_tree() {
         let fixture = std::env::temp_dir().join(format!(

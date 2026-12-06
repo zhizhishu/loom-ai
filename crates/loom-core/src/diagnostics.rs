@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn database_check_is_read_only_and_reports_ok() {
         let root = std::env::temp_dir().join(format!("loom-diagnostics-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
+        crate::platform::private_storage::prepare_private_directory(&root).unwrap();
         let database = Database::open(&root).unwrap();
         let before = fs::metadata(database.path()).unwrap().len();
         let check = database_integrity_check(&database);
