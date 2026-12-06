@@ -454,7 +454,12 @@ test('an installed pre-rename version still starts by its own program names', t 
   assert.match(started.stdout, /^ENABLED=pi$/m)
   // The state files and their schema are untouched by program-name resolution.
   assert.equal(readFileSync(join(f.install, '.loom-current'), 'utf8').trim(), 'a'.repeat(40))
-  assert.equal(readFileSync(join(f.install, '.loom-data-dir'), 'utf8').trim(), f.data)
+  // The shell stores a physical POSIX path, including when these fixtures run under Git Bash.
+  const canonicalData = spawnSync('sh', ['-c', 'CDPATH= cd -- "$1" && pwd -P', 'sh', f.data], {
+    encoding: 'utf8', timeout: 60000
+  })
+  assert.equal(canonicalData.status, 0, canonicalData.stderr || canonicalData.stdout)
+  assert.equal(readFileSync(join(f.install, '.loom-data-dir'), 'utf8').trim(), canonicalData.stdout.trim())
   assert.equal(savedRuntimes(f), 'pi')
   assert.match(manage(f, ['status']).stdout, /^current=a{40}$/m)
 })
@@ -700,7 +705,7 @@ test('linux workflow runs the node pairing TLS acceptance fail-closed and upload
   assert.ok(upload.includes('path: ${{ runner.temp }}/' + evidenceDirectory + '/' + tapName),
     'the upload must carry the exact TAP this gate wrote')
   assert.match(upload, /^ {10}if-no-files-found: error$/m)
-  assert.match(upload, /^ {10}retention-days: 3$/m)
+  assert.match(upload, /^ {10}retention-days: 7$/m)
 })
 
 // The Linux job only protects the branch when a PR re-runs it. The harness lives in

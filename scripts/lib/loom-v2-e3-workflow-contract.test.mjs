@@ -86,12 +86,14 @@ test('Pi source dependency lock pins every package to public registry bytes', ()
 })
 
 test('V2 E3 CI uploads only validated, short-lived text evidence', () => {
-  assert.match(workflow, /if: success\(\)/)
+  const upload = workflow.split('      - name: Upload only validated candidate E3 evidence (no build binaries)')[1]?.split('      - name:')[0]
+  assert.ok(upload, 'the validated E3 evidence upload must exist')
+  assert.match(upload, /^ {8}if: success\(\)$/m)
   assert.doesNotMatch(workflow, /if: always\(\)/)
-  assert.match(workflow, /retention-days: 3/)
-  assert.match(workflow, /if-no-files-found: error/)
-  assert.match(workflow, /e3-tap\.txt/)
-  assert.match(workflow, /e3-manifest\.json/)
+  assert.match(upload, /^ {10}retention-days: 7$/m)
+  assert.match(upload, /if-no-files-found: error/)
+  assert.match(upload, /e3-tap\.txt/)
+  assert.match(upload, /e3-manifest\.json/)
   assert.match(workflow, /Potential credential-shaped output in TAP/)
   assert.doesNotMatch(workflow, /^\s+(?:docker\s+(?:push|login)|gh\s+release|git\s+push)/m)
 })
@@ -103,6 +105,7 @@ test('compiler outputs stay explicitly unaccepted and omit runtime state', () =>
   assert.match(workflow, /Same-source Core\/helper binaries missing/)
   const upload = workflow.split('name: loom-v2-compile-only-windows-')[1]?.split('      - name:')[0]
   assert.ok(upload)
+  assert.match(upload, /^ {10}retention-days: 3$/m)
   for (const path of ['loom-host.exe', 'loom-core.exe', 'loom.exe', 'compile-only-manifest.json', 'out/web/']) assert.ok(upload.includes(path))
   // Legacy rovai*-named build outputs must not come back into the artifact set.
   for (const path of ['rovai-host.exe', 'rovai-server.exe', 'rovai-core.exe', 'rovai.exe']) {
@@ -205,7 +208,7 @@ test('candidate runs the node pairing TLS acceptance fail-closed after the real 
   assert.match(upload, /^ {8}if: success\(\)$/m)
   assert.match(upload, /^ {8}uses: actions\/upload-artifact@[0-9a-f]{40} # v4$/m)
   assert.match(upload, /^ {10}name: loom-v2-e3-win-\$\{\{ env\.LOOM_SOURCE_COMMIT \}\}$/m)
-  assert.match(upload, /^ {10}retention-days: 3$/m)
+  assert.match(upload, /^ {10}retention-days: 7$/m)
   assert.match(upload, /^ {10}path: \|$/m)
   // The upload path block must admit the exact TAP file this step wrote, exactly once.
   const tapPath = '${{ runner.temp }}/' + evidenceDirectory + '/' + tapName

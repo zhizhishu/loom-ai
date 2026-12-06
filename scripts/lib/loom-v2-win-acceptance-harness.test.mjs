@@ -2,12 +2,11 @@
 //
 // Two regressions are pinned here, both of them harness-only (no product code, no runner):
 //
-//   1. .github/workflows/loom-v2-win-acceptance-sim.yml must test the code the branch
-//      actually pushed. A `push` to loom/trial-* therefore resolves package_commit from
-//      github.sha, discovers the "LOOM V2 Windows isolated E3" run for that head sha, waits
-//      for it to complete successfully and only then takes that run's
-//      loom-personal-preview-windows-<sha> artifact. The workflow_dispatch default commit
-//      must never be reached from a push.
+//   1. .github/workflows/loom-v2-win-acceptance-sim.yml is manual-only and requires explicit
+//      package_commit and source_run_id inputs without stale defaults. Its historical push
+//      path remains inert, but must still resolve package_commit from github.sha, discover
+//      the "LOOM V2 Windows isolated E3" run for that head sha, wait for success and take only
+//      that run's loom-personal-preview-windows-<sha> artifact if ever re-enabled.
 //
 //   2. scripts/acceptance/windows-real-install-acceptance.draft.ps1 must not turn the
 //      install-only STOP race into a false FAIL: with no Runtime/model/credential/provider
@@ -35,9 +34,6 @@ const e3Workflow = readFileSync(
   'utf8'
 )
 
-const DISPATCH_DEFAULT_COMMIT = '864537843aefe88b45b677a50841e776d397ad00'
-const DISPATCH_DEFAULT_RUN = '46141704596'
-
 // GitHub expressions treat '' as falsy, so `cond && '' || other` never yields an empty
 // string: it falls through to `other`. Any env default that tries to blank an input this way
 // silently substitutes the other operand on the branch that was supposed to be empty.
@@ -58,7 +54,20 @@ const preflight = section(
 )
 const jobEnv = section(workflow, '    env:\n', '    steps:')
 
-test('push acceptance pulls the package of the pushed commit, never the dispatch default', () => {
+test('acceptance is manual-only with required candidate inputs and no defaults', () => {
+  const dispatch = section(workflow, 'on:\n', '\npermissions:')
+  assert.deepEqual(dispatch.match(/^ {2}[\w_]+:/gm), ['  workflow_dispatch:'])
+  assert.deepEqual(dispatch.match(/^ {6}[\w_]+:/gm), ['      package_commit:', '      source_run_id:'])
+  for (const input of ['package_commit', 'source_run_id']) {
+    const block = section(dispatch, `      ${input}:\n`, '      source_run_id:')
+    assert.match(block, /^ {8}type: string$/m)
+    assert.match(block, /^ {8}required: true$/m)
+    assert.doesNotMatch(block, /^ {8}required: (?!true$)/m)
+  }
+  assert.doesNotMatch(dispatch, /^\s*default\s*:/m, 'the operator must explicitly select both candidate inputs')
+})
+
+test('historical push acceptance pulls the pushed commit, never an input fallback', () => {
   // The job env splits the two events explicitly: push -> github.sha. LOOM_SOURCE_RUN_ID is
   // NOT blanked by an expression (see the next test); it maps straight to the operator input
   // and the preflight drops it on push.
@@ -67,19 +76,14 @@ test('push acceptance pulls the package of the pushed commit, never the dispatch
     /LOOM_PACKAGE_COMMIT: \$\{\{ github\.event_name == 'push' && github\.sha \|\| inputs\.package_commit \}\}/
   )
   assert.match(jobEnv, /^\s*LOOM_SOURCE_RUN_ID: \$\{\{ inputs\.source_run_id \}\}$/m)
-  // The old shape (inputs fallback to the hard-coded preview) must be gone from the runtime
-  // paths. The commit may still be documented as a workflow_dispatch default only.
-  assert.doesNotMatch(jobEnv, new RegExp(DISPATCH_DEFAULT_COMMIT))
-  assert.doesNotMatch(jobEnv, new RegExp(DISPATCH_DEFAULT_RUN))
+  // No hard-coded preview or input fallback may select an unrelated candidate.
+  assert.doesNotMatch(jobEnv, /LOOM_(?:PACKAGE_COMMIT|SOURCE_RUN_ID):\s*['"]?[0-9a-f]{10,}/)
   assert.doesNotMatch(workflow, /inputs\.package_commit \|\|/)
   assert.doesNotMatch(workflow, /inputs\.source_run_id \|\|/)
   assert.match(
     workflow,
     /name: loom-win-acceptance-install-only-\$\{\{ github\.event_name == 'push' && github\.sha \|\| inputs\.package_commit \}\}/
   )
-  // The dispatch口径 stays available as the documented manual default.
-  assert.match(workflow, new RegExp(`default: '${DISPATCH_DEFAULT_COMMIT}'`))
-  assert.match(workflow, new RegExp(`default: '${DISPATCH_DEFAULT_RUN}'`))
 })
 
 test('no workflow expression blanks a value with a falsy empty-string fallthrough', () => {
@@ -95,7 +99,7 @@ test('no workflow expression blanks a value with a falsy empty-string fallthroug
     /if \(\$env:GITHUB_EVENT_NAME -eq 'push'\) \{[\s\S]*?\$runId = \$null\s*\n\s*\} else \{\s*\n\s*\$runId = \$inputRunId/
   )
   assert.match(preflight, /ignoring source_run_id '\$inputRunId' on a push event/)
-  // The resolved id is republished, so no later step can read the raw (default) input.
+  // The resolved id is republished, so no later step can read the raw operator input.
   assert.match(preflight, /Add-Content -LiteralPath \$env:GITHUB_ENV -Value "LOOM_SOURCE_RUN_ID=\$runId"/)
   assert.match(preflight, /Add-Content -LiteralPath \$env:GITHUB_OUTPUT -Value "source_run_id=\$runId"/)
   // The push path can never validate the operator input run id before discovery: the numeric
@@ -106,10 +110,13 @@ test('no workflow expression blanks a value with a falsy empty-string fallthroug
   )
 })
 
-test('the comment states why an empty-string expression cannot work', () => {
-  assert.match(workflow, /Expressions treat '' as falsy/)
-  assert.match(workflow, /returns the dispatch default\s*\n?# on a push/)
-  assert.match(workflow, /the preflight DROPS it whenever\s*\n?# GITHUB_EVENT_NAME is push/)
+test('the source-run comment explains falsy fallthrough and assigns push handling to preflight', () => {
+  const comment = section(jobEnv, '      # The operator-named run only.', '      LOOM_SOURCE_RUN_ID:')
+  assert.match(comment, /`a && '' \|\| b` cannot\s*\r?\n\s*# yield an empty string/)
+  assert.match(comment, /an empty string is falsy/)
+  assert.match(comment, /GitHub expressions fall\s*\r?\n\s*# through to `b`/)
+  assert.match(comment, /Ignoring this input on push is the preflight's job \(GITHUB_EVENT_NAME\), not an\s*\r?\n\s*# expression's job/)
+  assert.match(preflight, /if \(\[string\]::IsNullOrEmpty\(\$runId\)\) \{\s*# push path:[^\r\n]*\r?\n\s*if \(\$env:GITHUB_EVENT_NAME -ne 'push'\) \{ throw 'source_run_id is required for a non-push dispatch' \}/)
 })
 
 test('the E3 wait is bounded, outlasts E3, and fits inside the job timeout', () => {
@@ -294,7 +301,7 @@ test('B2 fence is implemented in the preflight, not only in the model above', ()
 
 test('the resolved source run id is republished for evidence and summary', () => {
   // The push path records which E3 run it used, so the summary/evidence can name it instead of
-  // the raw workflow_dispatch default.
+  // the raw workflow_dispatch input.
   assert.match(preflight, /e3_run_id=\$runId/)
   assert.match(preflight, /source_run_id=\$runId/)
 })
