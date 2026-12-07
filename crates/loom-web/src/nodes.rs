@@ -7858,6 +7858,34 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             .expect("still live");
         assert!(share_admit(&state, &proof, share::ShareScope::View, "computer.view.frame").is_ok());
 
+        // Ordinary sign-in (password login) records `last_login_at` without moving
+        // `updated_at`, so signing in to view a shared device never revokes the grant.
+        state
+            .identities
+            .update_settings(true, crate::auth::CLOUD_OWNER_ID)
+            .expect("enable member login");
+        let stamp_before_login = state
+            .identities
+            .get_user(&member_b.id)
+            .map(|user| user.updated_at);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        state
+            .identities
+            .authenticate_password("share-b", "share-b-password-123!", None)
+            .expect("ordinary member b password login");
+        assert_eq!(
+            state
+                .identities
+                .get_user(&member_b.id)
+                .map(|user| user.updated_at),
+            stamp_before_login,
+            "ordinary sign-in must not move updated_at or revoke active device grants"
+        );
+        assert!(
+            share_admit(&state, &proof, share::ShareScope::View, "computer.view.frame").is_ok(),
+            "active device share survives an ordinary grantee sign-in"
+        );
+
         // A disable that is reversed immediately still ends the grant: the identity's
         // own `updatedAt` moved, so the consent is revoked for good and the re-enabled
         // account cannot resume it.

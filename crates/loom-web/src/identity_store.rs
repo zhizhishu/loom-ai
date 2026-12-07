@@ -1069,7 +1069,9 @@ impl IdentityStore {
         let now = wall_clock();
         next.users[position].last_login_at = Some(now);
         next.users[position].last_login_ip = ip.clone();
-        next.users[position].updated_at = now;
+        // Ordinary sign-in records `last_login_at`/`last_login_ip` without mutating
+        // `updated_at`, which tracks identity/status/credential lifecycle changes
+        // (checked by device-share grant fencing).
         let user = next.users[position].clone();
         push_audit(
             &mut next,
@@ -1159,7 +1161,9 @@ impl IdentityStore {
         let now = wall_clock();
         next.users[position].last_login_at = Some(now);
         next.users[position].last_login_ip = ip.clone();
-        next.users[position].updated_at = now;
+        // Ordinary sign-in records `last_login_at`/`last_login_ip` without mutating
+        // `updated_at`, which tracks identity/status/credential lifecycle changes
+        // (checked by device-share grant fencing).
         let user = next.users[position].clone();
         push_audit(
             &mut next,
