@@ -1,8 +1,10 @@
 use super::*;
 
 #[cfg(unix)]
+#[path = "tests/async_io.rs"]
 mod async_io;
 #[cfg(target_os = "linux")]
+#[path = "tests/unix_spawn.rs"]
 mod unix_spawn;
 
 fn config() -> TerminalConfig {
@@ -472,7 +474,8 @@ async fn admitted_env_does_not_include_ambient_secrets() {
         }
     }
     let output = String::from_utf8_lossy(&output);
-    // Names the PTY itself sets, plus the few an interactive shell exports
+    // Names the PTY itself sets (portable-pty also fills SHELL from the OS
+    // passwd entry when unset), plus the few an interactive shell exports
     // about itself. Anything else means an inherited variable leaked.
     let allowed = [
         "PATH",
@@ -482,6 +485,7 @@ async fn admitted_env_does_not_include_ambient_secrets() {
         "PWD",
         "OLDPWD",
         "SHLVL",
+        "SHELL",
         "ENV",
         "_",
         "IFS",

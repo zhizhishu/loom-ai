@@ -65,6 +65,17 @@ pub(crate) struct Journal {
     _owner: File,
 }
 
+#[cfg(unix)]
+impl Drop for Journal {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        // Release the advisory lock explicitly before closing the fd so a
+        // concurrent fork()-before-exec() in another thread cannot hold the
+        // flock open past drop().
+        let _ = unsafe { libc::flock(self._owner.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 impl Journal {
     pub fn open(data_dir: &Path, node_id: &str) -> Result<Self> {
         if node_id.is_empty() || node_id.len() > 128 || node_id.chars().any(char::is_control) {

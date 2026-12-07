@@ -344,6 +344,7 @@ impl Terminal {
         command.args(spec.arguments());
         // Inherited daemon variables must never reach an admitted child.
         command.env_clear();
+        command.env_remove("SHELL");
         for (key, value) in spec.environment() {
             command.env(key, value);
         }

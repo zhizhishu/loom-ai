@@ -14,4 +14,5 @@
 
 mod terminal;
 
+#[allow(unused_imports)]
 pub use terminal::{Terminal, TerminalConfig, TerminalError, TerminalEvent};

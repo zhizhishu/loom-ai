@@ -225,6 +225,12 @@ function finiteBox(box) {
     && Number.isFinite(box.width) && Number.isFinite(box.height);
 }
 
+function finiteBounds(bounds) {
+  return bounds !== null && typeof bounds === 'object'
+    && Number.isFinite(bounds.x) && Number.isFinite(bounds.y)
+    && Number.isFinite(bounds.width) && Number.isFinite(bounds.height);
+}
+
 /**
  * The rectangle an `Image resizeMode="contain"` actually paints inside its box: the image
  * keeps its aspect ratio and is centred, so a phone screen is letterboxed on one axis. The
@@ -247,7 +253,7 @@ export function containFit(container, imageWidth, imageHeight) {
  * A tap outside the picture is `null`: it is not a click at the picture's edge.
  */
 export function screenPoint(painted, bounds, x, y) {
-  if (!finiteBox(painted) || !finiteBox(bounds)) return null;
+  if (!finiteBox(painted) || !finiteBounds(bounds)) return null;
   if (painted.width <= 0 || painted.height <= 0 || bounds.width <= 0 || bounds.height <= 0) return null;
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   const ratioX = (x - painted.left) / painted.width;

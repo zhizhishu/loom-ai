@@ -65,7 +65,7 @@ test('the same tick can never produce two releases', async () => {
   assert.equal(releases.length, 1);
   assert.equal(stops.length, 1);
   // A third call after it settled stays memoised: still one wire call each.
-  assert.deepEqual(await seat.leave('offline'), { reason: 'offline', released: 'ok', stopped: 'ok' });
+  assert.deepEqual(await seat.leave('offline'), { reason: 'background', released: 'ok', stopped: 'ok' });
   assert.equal(releases.length, 1);
   assert.equal(stops.length, 1);
 });

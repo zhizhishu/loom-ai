@@ -181,7 +181,9 @@ test('frame replies with the upstream frame object unchanged', async () => {
   await h.send({ id: 'i1', op: 'info' });
   await h.send({ id: 'f1', op: 'frame', maxWidth: 640, maxHeight: 400 });
   const call = h.backend.calls.find((entry) => entry.op === 'frame');
-  assert.deepEqual(call.limits, { maxWidth: 640, maxHeight: 400 });
+  assert.equal(call.limits.maxWidth, 640);
+  assert.equal(call.limits.maxHeight, 400);
+  assert.ok(Number.isSafeInteger(call.limits.maxBytes) && call.limits.maxBytes > 0);
   assert.deepEqual(h.lines.at(-1), { id: 'f1', ok: true, phase: 'ready', frame: { sessionId: call.sessionId, ...FRAME } });
   await h.sidecar.dispose();
 });
@@ -289,10 +291,12 @@ test('oversized lines are refused before JSON.parse, terminated or not', async (
     const input = new PassThrough({ highWaterMark: 4 * 1024 * 1024 });
     const chunks = [];
     const running = runShowerSidecar({ ...IDENTITY, backend, stdin: input, stdout: { write: (chunk) => chunks.push(chunk) } });
+    input.write('{"id":"i0","op":"info"}\n');
+    await waitFor(() => chunks.join('').includes('"id":"i0"'), 'info reply before oversized line');
     input.write(payload);
     assert.equal(await running, 'error');
     assert.match(chunks.join(''), /request line exceeds/);
-    assert.equal(chunks.join('').includes('"ok":true'), false);
+    assert.equal(chunks.join('').includes('"id":"big"'), false);
     assert.equal(backend.state.closed, true);
   }
 });

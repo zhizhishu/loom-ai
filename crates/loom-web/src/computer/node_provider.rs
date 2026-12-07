@@ -186,6 +186,7 @@ impl NodeProvider {
             version: COMPUTER_VERSION,
             request_id: uuid::Uuid::new_v4().simple().to_string(),
             op,
+            surface: None,
         };
         request_blocking(
             &self.hub,
@@ -301,7 +302,9 @@ fn input_transport_failure(code: &'static str) -> Failure {
 /// unknown is a failure, never a success.
 fn failure(code: ComputerCodeV1) -> Failure {
     match code {
-        ComputerCodeV1::Unsupported | ComputerCodeV1::UnsupportedVersion => Failure::Unavailable,
+        ComputerCodeV1::Unsupported
+        | ComputerCodeV1::UnsupportedVersion
+        | ComputerCodeV1::VirtualScreenUnavailable => Failure::Unavailable,
         ComputerCodeV1::EncoderUnavailable => Failure::EncoderUnavailable,
         ComputerCodeV1::BackendUnavailable | ComputerCodeV1::DeviceUnavailable => {
             Failure::BackendUnavailable
@@ -316,6 +319,7 @@ fn failure(code: ComputerCodeV1) -> Failure {
         ComputerCodeV1::ReleaseUnconfirmed => Failure::Unconfirmed,
         ComputerCodeV1::Ok
         | ComputerCodeV1::Busy
+        | ComputerCodeV1::VirtualScreenBusy
         | ComputerCodeV1::CaptureFailed
         | ComputerCodeV1::Cancelled => Failure::Failed,
     }

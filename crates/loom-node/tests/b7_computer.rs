@@ -70,6 +70,7 @@ fn frame_request() -> ComputerRequestV1 {
             max_width: 1920,
             max_height: 1080,
         },
+        surface: None,
     }
 }
 
@@ -192,6 +193,7 @@ fn header() -> ComputerFrameHeaderV1 {
         chunk_bytes: MAX_CHUNK_BYTES,
         chunk_count: 4,
         total_bytes: MAX_FRAME_BYTES,
+        mime_type: None,
     }
 }
 
@@ -296,6 +298,8 @@ fn release_has_its_own_unconfirmed_code() -> Result<(), String> {
         ComputerCodeV1::SessionLocked,
         ComputerCodeV1::ReleaseUnconfirmed,
         ComputerCodeV1::Cancelled,
+        ComputerCodeV1::VirtualScreenUnavailable,
+        ComputerCodeV1::VirtualScreenBusy,
     ] {
         if seen.contains(&code.code()) {
             return Err(format!("duplicate code {}", code.code()));

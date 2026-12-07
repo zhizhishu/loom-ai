@@ -5119,6 +5119,7 @@ mod tests {
             version: COMPUTER_VERSION,
             request_id: id.to_owned(),
             op: ComputerOpV1::Info {},
+            surface: None,
         };
 
         // Not advertised: refused before a single byte reaches the socket.
@@ -5236,6 +5237,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             chunk_bytes,
             chunk_count: chunk_count(png.len() as u32, chunk_bytes).unwrap() as u32,
             total_bytes: png.len() as u32,
+            mime_type: None,
         };
         let call = tokio::spawn({
             let hub = Arc::clone(&hub);
@@ -5251,6 +5253,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                             max_width: 4096,
                             max_height: 4096,
                         },
+                        surface: None,
                     },
                     Duration::from_secs(5),
                 )
@@ -5350,6 +5353,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                     text: "a".to_owned(),
                 },
             },
+            surface: None,
         };
         // Step 3: registered under the old generation, after the reconnect.
         assert_eq!(
@@ -5442,6 +5446,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                                 text: "a".to_owned(),
                             },
                         },
+                        surface: None,
                     },
                     Duration::from_secs(30),
                 )
@@ -5483,6 +5488,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                                 text: "a".to_owned(),
                             },
                         },
+                        surface: None,
                     },
                     Duration::from_millis(50),
                 )

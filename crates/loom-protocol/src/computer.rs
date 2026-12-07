@@ -920,11 +920,11 @@ mod tests {
             r#""virtual_screen_busy""#
         );
         assert_eq!(
-            serde_json::from_str::<ComputerCodeV1>(r#""virtual_screen_unavailable""#").unwrap(),
+            serde_json::from_str::<ComputerCodeV1>(r#""virtual_screen_unavailable""#).unwrap(),
             ComputerCodeV1::VirtualScreenUnavailable
         );
         assert_eq!(
-            serde_json::from_str::<ComputerCodeV1>(r#""virtual_screen_busy""#").unwrap(),
+            serde_json::from_str::<ComputerCodeV1>(r#""virtual_screen_busy""#).unwrap(),
             ComputerCodeV1::VirtualScreenBusy
         );
         assert_eq!(

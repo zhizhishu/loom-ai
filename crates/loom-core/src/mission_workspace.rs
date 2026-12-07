@@ -594,7 +594,7 @@ impl MissionGit {
     async fn abandon_child_worktree(&self, child: &ChildWorktree) {
         {
             let mut git = self.clone();
-            git.child_deadline = Some(Instant::now() + Duration::from_secs(2));
+            git.child_deadline = Some(Instant::now() + Duration::from_secs(10));
             let Ok(_writer) = git.child_writer(&child.git_common_dir).await else { return; };
             let _ = git.output(
                     &child.repository_root,
@@ -2114,7 +2114,7 @@ impl ChildWorktree {
     ) -> Result<Self> {
         let child_call_id = validate_child_call_id(child_call_id)?;
         let mut git = MissionGit::discover()?;
-        git.child_deadline = Some(Instant::now() + Duration::from_secs(3));
+        git.child_deadline = Some(Instant::now() + Duration::from_secs(15));
         let parent_cwd = fs::canonicalize(parent_cwd).context("pi.subagent_parent_missing")?;
         ensure!(
             !git.executable.starts_with(&parent_cwd),
@@ -2298,7 +2298,7 @@ impl ChildWorktree {
     pub async fn changes(&self) -> Result<ChildChanges> {
         let cwd = self.worktree_path.as_path();
         let mut git = self.git.clone();
-        git.child_deadline = Some(Instant::now() + Duration::from_secs(2));
+        git.child_deadline = Some(Instant::now() + Duration::from_secs(10));
         let committed = git
             .bytes(
                 cwd,
@@ -2407,7 +2407,7 @@ impl ChildWorktree {
             };
         }
         let mut git = self.git.clone();
-        git.child_deadline = Some(Instant::now() + Duration::from_secs(2));
+        git.child_deadline = Some(Instant::now() + Duration::from_secs(10));
         if let Err(error) = git.verify_child_identity(self).await {
             return ChildSettlement::Failed {
                 reason: "ownership",

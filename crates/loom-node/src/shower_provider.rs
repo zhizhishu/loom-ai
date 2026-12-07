@@ -1442,8 +1442,9 @@ mod tests {
             let mut script = testing::ready_script();
             script.push(("input", json!({"ok": false, "code": code})));
             let sidecar = testing::mock(&script);
+            let shower = provider(&sidecar);
             assert_eq!(
-                provider(&sidecar).apply_input(&epoch(), 0, &enter()),
+                shower.apply_input(&epoch(), 0, &enter()),
                 Err(expected),
                 "code {code} was not mapped"
             );
@@ -1451,6 +1452,7 @@ mod tests {
             // next operation finds the same prepared process.
             assert_eq!(sidecar.first().shutdowns(), 0);
             assert_eq!(sidecar.spawns(), 1);
+            drop(shower);
         }
         // A device that cannot be proven is not reported either, and an unknown
         // code, a missing code or a missing `ok` all prove nothing.
@@ -1546,12 +1548,14 @@ mod tests {
         let mut script = testing::ready_script();
         script.push(("input", json!({"ok": true, "phase": "starting"})));
         let sidecar = testing::mock(&script);
+        let shower = provider(&sidecar);
         assert_eq!(
-            provider(&sidecar).apply_input(&epoch(), 0, &enter()),
+            shower.apply_input(&epoch(), 0, &enter()),
             Err(ComputerCodeV1::VirtualScreenBusy)
         );
         // The sidecar answered, so this is its own verdict and it stays up.
         assert_eq!(sidecar.first().shutdowns(), 0);
+        drop(shower);
 
         // The same rule refuses a frame and a startup `info` that is not ready.
         let mut script = testing::ready_script();

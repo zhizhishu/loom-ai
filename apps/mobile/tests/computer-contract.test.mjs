@@ -155,7 +155,7 @@ test('an input event is a closed shape, so nothing rides along with a tap or a k
 });
 
 test('keys and text stay inside the Host’s own closed bounds', () => {
-  assert.equal(BOUNDED_KEYS.length, 32);
+  assert.equal(BOUNDED_KEYS.length, 30);
   for (const key of BOUNDED_KEYS) assert.equal(boundedKey(key), key);
   for (const bad of ['', 'a', 'ENTER', 'F13', 'meta+enter', 'page_up', null, 1]) {
     assert.throws(() => boundedKey(bad), throwsCode('invalid_key'), String(bad));

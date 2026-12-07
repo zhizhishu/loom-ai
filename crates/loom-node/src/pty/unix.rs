@@ -16,6 +16,7 @@ use super::{
     backend, lock,
 };
 
+#[path = "unix/process.rs"]
 mod process;
 use process::Process;
 
@@ -112,12 +113,9 @@ fn io(master: &dyn MasterPty) -> Result<(AsyncFd<FileDescriptor>, AsyncFd<FileDe
     let writer = reader
         .try_clone()
         .map_err(|error| backend("open writer", error))?;
-    // SAFETY: each FileDescriptor owns its duplicated FD. Neither FD is replaced
-    // or closed until its AsyncFd is dropped, which deregisters it first.
-    let reader = unsafe { AsyncFd::register_with_interest(reader, Interest::READABLE) }
+    let reader = AsyncFd::with_interest(reader, Interest::READABLE)
         .map_err(|error| backend("register reader", error))?;
-    // SAFETY: the writer owns a different duplicated FD with the same lifetime guarantee.
-    let writer = unsafe { AsyncFd::register_with_interest(writer, Interest::WRITABLE) }
+    let writer = AsyncFd::with_interest(writer, Interest::WRITABLE)
         .map_err(|error| backend("register writer", error))?;
     Ok((reader, writer))
 }

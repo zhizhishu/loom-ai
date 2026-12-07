@@ -381,4 +381,17 @@ Local handling, recorded in full in `resources/shower/UPSTREAM.md`:
   MCP tool surface is shipped; and no PiBot Host, Harness or Center code is
   included.
 
+## 16. DeskFleet Native PTY (MIT)
+
+Wave 3C directly reuses DeskFleet's native Rust PTY/ConPTY implementation from
+`https://github.com/yet-another-ai/deskfleet.git` at commit
+`fdc5d02476133b7b29f710f67aef8d7801e24dc5d`: `crates/native/src/terminal.rs`,
+`terminal/unix.rs`, `terminal/unix/process.rs`, `terminal/windows.rs`, and
+`terminal/cursor_query.rs`, placed under `crates/loom-node/src/pty/`.
+Adaptations (flat module layout, admitted `ProcessSpec` validation and
+environment clearing, `windows-sys` handle wait replacing the full `windows`
+crate, and honest leader/handle lifecycle reporting without forging
+`tree_stopped`) plus the verbatim MIT License (Copyright (c) 2026 DeskFleet
+contributors) are recorded in `crates/loom-node/src/pty/UPSTREAM.md`.
+
 Future reuse must record its exact snapshot commit and `path:line` here.
