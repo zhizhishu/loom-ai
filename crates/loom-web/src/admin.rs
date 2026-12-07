@@ -973,8 +973,6 @@ mod deletion_tests {
             let ticket = sessions.login_ticket().unwrap();
             let grant = sessions.authorize_ticket(&ticket).unwrap();
             let (_, owner) = sessions.issue_ticket(grant, crate::new_token().unwrap()).unwrap();
-            let (identities, code) = IdentityStore::open(&root, true, None, None).unwrap();
-            identities.claim_owner_github("42", "owner", None, None, code.as_deref()).unwrap();
             let (core, runner) = embedded(
                 CoreConfig {
                     data_dir: root.clone(),
@@ -989,6 +987,8 @@ mod deletion_tests {
             ).unwrap();
             tokio::spawn(runner.run());
             core.wait_ready().await.unwrap();
+            let (identities, code) = IdentityStore::open(&root, true, None, None).unwrap();
+            identities.claim_owner_github("42", "owner", None, None, code.as_deref()).unwrap();
             let events = super::super::EventLog::new("deletion-test");
             let nodes = crate::nodes::Hub::for_core(&core, sessions.clone(), &root).unwrap();
             let multiuser = Arc::new(crate::multiuser::Multiuser::open(&root, sessions.clone()).unwrap());
