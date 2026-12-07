@@ -3627,7 +3627,7 @@ pub(crate) mod test_fixtures {
         let canonical_data_dir =
             std::fs::canonicalize(&data_dir).expect("canonicalize fixture core directory");
         let runtime_camp_files_root =
-            tenant_runtime_camp_files_root(&root, &data_dir, &canonical_data_dir)
+            super::tenant_runtime_camp_files_root(&root, &data_dir, &canonical_data_dir)
                 .expect("derive fixture runtime camp files root");
         #[cfg(not(any(target_os = "macos", windows)))]
         loom_core::platform::prepare_private_directory(&runtime_camp_files_root)
