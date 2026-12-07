@@ -342,6 +342,52 @@ class WindowsInputPlan(unittest.TestCase):
                          {0x0004, 0x0010, 0x0040})
 
 
+class WheelDetents(unittest.TestCase):
+    """One wire detent is one notch: Windows gets WHEEL_DELTA units, X11 one click.
+
+    The desktop UI sends one detent per scroll gesture, so the helper must never
+    scale that twice: the single x120 lives in the Windows `mouse_data` field, and
+    X11 has no wheel unit at all, so one detent is exactly one button-4/5 click.
+    """
+
+    def test_each_scroll_direction_is_one_detent(self):
+        # The wire delta counts detents: the same unit the agent `wheel` tool uses.
+        for delta in (1, -1):
+            self.assertEqual(
+                helper.plan_input({"op": "wheel", "x": 1, "y": 2, "delta": delta},
+                                  BOUNDS, unicode_text=True),
+                [("wheel", 1, 2, delta)],
+            )
+
+    def test_windows_multiplies_a_detent_by_wheel_delta_exactly_once(self):
+        self.assertEqual(helper.WHEEL_UNITS_PER_DETENT, 120)
+        up = helper.build_send_input([("wheel", 0, 0, 1)], BOUNDS)[-1]
+        down = helper.build_send_input([("wheel", 0, 0, -1)], BOUNDS)[-1]
+        self.assertEqual(
+            up[1],
+            helper.MOUSEEVENTF_ABSOLUTE | helper.MOUSEEVENTF_VIRTUALDESK
+            | helper.MOUSEEVENTF_WHEEL,
+        )
+        # +1 is one notch away from the user, -1 is one notch toward them.
+        self.assertEqual(up[4], 120)
+        self.assertEqual(down[4], -120)
+        # Two detents are 240 units, so no second scaling factor rides along.
+        self.assertEqual(helper.build_send_input([("wheel", 0, 0, 2)], BOUNDS)[-1][4], 240)
+
+    def test_x11_maps_one_detent_to_one_click(self):
+        self.assertEqual(helper.wheel_clicks(1), (4, 1))
+        self.assertEqual(helper.wheel_clicks(-1), (5, 1))
+        self.assertEqual(helper.wheel_clicks(3), (4, 3))
+        self.assertEqual(helper.wheel_clicks(-3), (5, 3))
+
+    def test_x11_click_cap_bounds_one_request(self):
+        self.assertLess(helper.MAX_WHEEL_CLICKS, helper.MAX_WHEEL)
+        self.assertEqual(helper.wheel_clicks(helper.MAX_WHEEL),
+                         (4, helper.MAX_WHEEL_CLICKS))
+        self.assertEqual(helper.wheel_clicks(-helper.MAX_WHEEL),
+                         (5, helper.MAX_WHEEL_CLICKS))
+
+
 class WindowsUnicodeText(unittest.TestCase):
     """Typed text must arrive whole: one down *and* one up per UTF-16 code unit.
 

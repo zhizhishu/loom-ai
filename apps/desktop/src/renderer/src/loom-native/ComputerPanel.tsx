@@ -4,7 +4,7 @@ import { ComputerAgentAccess } from './ComputerAgentAccess'
 import { ComputerUnavailableHint } from './ComputerUnavailableHint'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComputerAgentApproval, ComputerControl, ComputerEvent, ComputerFrame, ComputerPort, ComputerStatus, ComputerView } from './host-services'
-import { hostFeatureError, screenPoint } from './host-services'
+import { hostFeatureError, screenPoint, wheelDetent } from './host-services'
 import { Icon, IconButton } from './icons'
 import { FormMessage } from './Controls'
 import { uiAttribute, useInterfaceLanguage } from '../interface-language'
@@ -265,10 +265,15 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     const wheel = (event: WheelEvent) => {
       const current = image.current
       if (!current || !frame) return
+      // A wheel event carries a device-specific pixel distance; the wire delta counts
+      // detents, so this maps one gesture to one bounded integer detent (never a raw
+      // pixel delta) and the Host scales it exactly once for its platform.
+      const detent = wheelDetent(event.deltaY)
+      if (detent === 0) return
       const point = screenPoint(current.getBoundingClientRect(), frame.bounds, event.clientX, event.clientY)
       if (!point) return
       event.preventDefault()
-      send({ kind: 'wheel', ...point, delta: event.deltaY > 0 ? -120 : 120 })
+      send({ kind: 'wheel', ...point, delta: detent })
     }
     target.addEventListener('wheel', wheel, { passive: false })
     return () => target.removeEventListener('wheel', wheel)

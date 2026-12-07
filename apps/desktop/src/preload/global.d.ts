@@ -1,8 +1,8 @@
-import type { LoomApi } from '@contracts'
+import type { DesktopLoomApi } from './workbench-api'
 
 declare global {
   interface Window {
-    loom: LoomApi
+    loom: DesktopLoomApi
   }
 }
 
