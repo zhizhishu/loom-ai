@@ -1032,8 +1032,8 @@ impl TenantManager {
         let workspace_root = self.workspace_root_dir(user_id)?;
         ensure_within(root, &workspace_root)?;
         for dir in [&data_dir, &skill_library_root, &runtime_camp_files_root] {
-            std::fs::create_dir_all(dir)
-                .with_context(|| format!("failed to create tenant directory {}", dir.display()))?;
+            loom_core::platform::prepare_private_directory(dir)
+                .with_context(|| format!("failed to prepare tenant directory {}", dir.display()))?;
             ensure_within(root, dir)?;
         }
 
@@ -1056,6 +1056,7 @@ impl TenantManager {
         command.env_clear();
         for (key, dir) in [
             ("HOME", root.join("home")),
+            ("USERPROFILE", root.join("home")),
             ("XDG_DATA_HOME", root.join("xdg-data")),
             ("XDG_CONFIG_HOME", root.join("xdg-config")),
             ("XDG_RUNTIME_DIR", root.join("xdg-runtime")),
@@ -1066,8 +1067,8 @@ impl TenantManager {
             ("TEMP", root.join("tmp")),
             ("TMP", root.join("tmp")),
         ] {
-            std::fs::create_dir_all(&dir)
-                .with_context(|| format!("failed to create tenant {key} at {}", dir.display()))?;
+            loom_core::platform::prepare_private_directory(&dir)
+                .with_context(|| format!("failed to prepare tenant {key} at {}", dir.display()))?;
             ensure_within(root, &dir)?;
             command.env(key, dir);
         }
@@ -1100,6 +1101,28 @@ impl TenantManager {
             .stdout
             .take()
             .ok_or_else(|| TenantError::SpawnUnavailable("child stdout unavailable".into()))?;
+        let stderr_tail: Arc<StdMutex<Vec<u8>>> = Arc::new(StdMutex::new(Vec::new()));
+        let stderr_task = child.stderr.take().map(|mut stderr| {
+            let tail = stderr_tail.clone();
+            tokio::spawn(async move {
+                use tokio::io::AsyncReadExt;
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match stderr.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => {
+                            if let Ok(mut buffer) = tail.lock() {
+                                buffer.extend_from_slice(&chunk[..read]);
+                                if buffer.len() > 2048 {
+                                    let excess = buffer.len() - 2048;
+                                    buffer.drain(..excess);
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+        });
 
         let events = EventLog::new(format!("{}:{}", self.epoch, user_id));
         let (ready_tx, ready_rx) = tokio::sync::watch::channel(false);
@@ -1127,7 +1150,18 @@ impl TenantManager {
         };
         if let Err(error) = handle.wait_ready().await {
             client.shutdown().await;
-            return Err(error);
+            if let Some(task) = stderr_task {
+                let _ = tokio::time::timeout(Duration::from_millis(200), task).await;
+            }
+            let detail = stderr_tail
+                .lock()
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+                .filter(|text| !text.is_empty());
+            return Err(match detail {
+                Some(stderr) => anyhow!("{error}; stderr={stderr}"),
+                None => error,
+            });
         }
         // Prepare `core/uploads` AFTER the tenant Core has admitted and initialized
         // its fresh data_dir; pre-creating it beforehand trips `nonempty_unmarked_directory`.
@@ -1505,8 +1539,8 @@ impl TenantManager {
             std::process::id()
         ));
         if let Some(parent) = temporary.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create export directory {}", parent.display()))?;
+            loom_core::platform::prepare_private_directory(parent)
+                .with_context(|| format!("failed to prepare export directory {}", parent.display()))?;
         }
         let built = (|| -> Result<Vec<u8>> {
             let _ = std::fs::remove_file(&temporary);
@@ -3502,7 +3536,8 @@ pub(crate) mod test_fixtures {
                 std::process::id(),
                 uuid::Uuid::new_v4().simple()
             ));
-            std::fs::create_dir_all(&root).expect("create the temporary root");
+            loom_core::platform::prepare_private_directory(&root)
+                .expect("prepare the temporary root");
             Self { root }
         }
 
@@ -3510,7 +3545,8 @@ pub(crate) mod test_fixtures {
             let path = parts
                 .iter()
                 .fold(self.root.clone(), |path, part| path.join(part));
-            std::fs::create_dir_all(&path).expect("create a fixture directory");
+            loom_core::platform::prepare_private_directory(&path)
+                .expect("prepare a fixture directory");
             path
         }
     }
