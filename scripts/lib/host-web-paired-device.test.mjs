@@ -298,10 +298,13 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
 
     stage = 'phone native settings memory list, detail and back'
     await t.test('native phone settings opens memory details and returns to the filtered list', async () => {
+      const members = await host.request('members.list')
+      const member = members.find(row => row.presence === 'present') ?? members[0]
+      assert.ok(member?.agentId, 'Core must expose a seeded assistant for companion memory')
       const body = '手机设置记忆详情与返回的真实回归记录'
       const created = await host.request('memory.create', { commandId: randomUUID(), command: {
-        scope: 'hearth', kind: 'preference', body, retrievalKeys: ['手机设置回归'],
-        companionAgentId: null, relationshipAgentIds: [], direction: null, directedActorAgentId: null, reviewAfter: null
+        scope: 'companion', kind: 'preference', body, retrievalKeys: ['手机设置回归'],
+        companionAgentId: member.agentId, relationshipAgentIds: [], direction: null, directedActorAgentId: null, reviewAfter: null
       } })
       assert.equal(created.status, 'applied', 'seed one real memory through the isolated Core')
       await phone.send('Page.navigate', { url: `${service.origin}/?section=memory` })
