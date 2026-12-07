@@ -1,6 +1,12 @@
 //! Execution text has one durable position per message, not one row per transport frame.
 //! The Database owner serializes ingress, reads and terminal settlement. Only accepted bytes
 //! live here; terminal flush is therefore allowed after cancellation without admitting late input.
+//!
+//! Private reasoning additionally has a *live* display channel: every accepted `thinking`
+//! delta is masked incrementally (Mikka tail window + the existing `CredentialRedactor`) and
+//! queued for the ingress caller to emit, so an open item is readable before it seals. That
+//! fragment is transport state only. The durable body keeps the stricter order: aggregate the
+//! raw body, redact the whole block exactly once, then cut to the display budget.
 use crate::{
     db::Database,
     execution_evidence::{
@@ -92,10 +98,75 @@ impl ThoughtBlockInvalidation {
     }
 }
 
+/// Queue caps for the live private-reasoning preview. A preview is already-masked display
+/// state, never a body, so an unwired consumer may not grow this process without limit.
+const MAX_PENDING_THOUGHT_PREVIEWS: usize = 512;
+const MAX_PENDING_THOUGHT_PREVIEW_BYTES: usize = 256 * 1024;
+/// The marker the sealed private block already writes (`CredentialRedactor::text`), reused
+/// here so a live fragment and the durable row it becomes read identically.
+const THOUGHT_PREVIEW_MARKER: &str = "[redacted]";
+/// The transient method a preview travels on: the *existing* transport name of the private
+/// reasoning stream (`pi` `thinking_delta`, codex reasoning delta). No new method name, no
+/// new bus, and never the durable block name: `text` is already-masked display state.
+pub(crate) const THOUGHT_PREVIEW_EVENT: &str = "agent.thought.delta";
+/// Recorded in `params().masking` so a reader can prove which masking produced the text.
+const THOUGHT_PREVIEW_MASKING: &str = "credential-redactor+tail-window/v1";
+
+/// One already-masked fragment of a *live* private reasoning item.
+///
+/// It is display/transport state only: it never becomes a row, a log line, a trace entry or a
+/// canonical projection, and the folded block the chat eventually reads is still produced by
+/// the whole-block single-pass redaction in `seal_thought`.
+#[derive(Debug, Clone)]
+pub(crate) struct ThoughtPreviewFragment {
+    pub(crate) agent_run_id: String,
+    pub(crate) execution_epoch: i64,
+    pub(crate) item_id: String,
+    /// The block event this item will seal as (`agent.thought.block` / the summary block). It
+    /// identifies the folded item a consumer must merge the fragment into; it is never the
+    /// method the fragment itself travels on.
+    pub(crate) block_event_type: &'static str,
+    /// Already masked, display-bounded bytes. Never the accepted body.
+    pub(crate) text: String,
+    /// Masked bytes already released for this item before `text`.
+    pub(crate) offset: usize,
+    /// No further preview bytes will follow for this item: its display budget is spent, or the
+    /// bounded queue refused the item (the last fragment of it already queued is retro-marked
+    /// here, so a consumer still learns the stream ended).
+    pub(crate) truncated: bool,
+}
+
+impl ThoughtPreviewFragment {
+    /// The transient method this fragment travels on (see `THOUGHT_PREVIEW_EVENT`).
+    pub(crate) fn method(&self) -> &'static str {
+        THOUGHT_PREVIEW_EVENT
+    }
+    /// Wire shape: identity plus masked display text. `masked`/`masking` state where the
+    /// text came from, so no consumer can mistake it for a raw delta.
+    pub(crate) fn params(&self) -> Value {
+        json!({
+            "agentRunId": self.agent_run_id,
+            "executionEpoch": self.execution_epoch,
+            "itemId": self.item_id,
+            "blockEventType": self.block_event_type,
+            "text": self.text,
+            "offset": self.offset,
+            "truncated": self.truncated,
+            "masked": true,
+            "masking": THOUGHT_PREVIEW_MASKING,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ExecutionTextBuffer {
     blocks: BTreeMap<String, TextBlock>,
     thoughts: BTreeMap<String, ThoughtBlock>,
+    /// Live private-reasoning fragments waiting for the ingress caller to hand them to the
+    /// output stream. Bounded by `MAX_PENDING_THOUGHT_PREVIEW_*`, never persisted.
+    thought_previews: Vec<ThoughtPreviewFragment>,
+    /// Masked bytes currently queued, so the byte cap stays O(1).
+    thought_preview_bytes: usize,
     /// One open anonymous private item per `(run, epoch)`; never an upstream field.
     anonymous_thought: BTreeMap<String, String>,
     /// Block key -> `(run, epoch)`: an over-budget item stays closed until its boundary.
@@ -157,10 +228,109 @@ struct ThoughtBlock {
     redactor: CredentialRedactor,
     /// The whole accepted body; truncation only happens after redaction at seal time.
     text: String,
+    /// Incremental Mikka tail-window masker for the live chat preview. Its input is the *raw*
+    /// accepted delta, so `max_form_len` and `raw_holdback` still see the original forms; a
+    /// pre-masked prefix would destroy the match this window depends on.
+    preview: StreamSecretMasker,
+    /// Masked bytes already released for this item (the display budget is spent here).
+    preview_released: usize,
+    /// Set once this item stops previewing: display budget spent, queue refused it, or the
+    /// item was dropped. A closed item never reopens.
+    preview_closed: bool,
+}
+
+impl ThoughtBlock {
+    fn new(
+        run: &str,
+        epoch: i64,
+        item_id: &str,
+        event: &'static str,
+        redactor: &CredentialRedactor,
+    ) -> Self {
+        Self {
+            run: run.to_owned(),
+            epoch,
+            item_id: item_id.to_owned(),
+            event,
+            redactor: redactor.clone(),
+            text: String::new(),
+            preview: StreamSecretMasker::with_tail_window_and_replacement(
+                redactor.clone(),
+                STREAM_TAIL_WINDOW,
+                THOUGHT_PREVIEW_MARKER,
+            ),
+            preview_released: 0,
+            preview_closed: false,
+        }
+    }
+
+    /// One already-accepted transport delta becomes at most one masked, display-bounded
+    /// fragment. `None` means nothing new may leave the process for this item.
+    ///
+    /// Safety is the masker's, not this function's: it holds back everything it cannot prove
+    /// safe (raw token window, known-form suffixes) and drops the continuation of an
+    /// over-window token until a delimiter. This function only spends the display budget and
+    /// refuses to cut inside the replacement marker.
+    fn preview_fragment(&mut self, delta: &str) -> Option<ThoughtPreviewFragment> {
+        if self.preview_closed {
+            return None;
+        }
+        let remaining = THOUGHT_BLOCK_TEXT_LIMIT_BYTES.saturating_sub(self.preview_released);
+        if remaining == 0 {
+            self.preview_closed = true;
+            return None;
+        }
+        let released = self.preview.push(delta);
+        if released.is_empty() {
+            return None;
+        }
+        let (text, clipped) = preview_prefix(&released, remaining, THOUGHT_PREVIEW_MARKER);
+        if text.is_empty() {
+            // Nothing but a partial marker fits: close honestly instead of showing half a
+            // replacement (or nothing while pretending the item still streams).
+            self.preview_closed = true;
+            return None;
+        }
+        let offset = self.preview_released;
+        self.preview_released += text.len();
+        // A clipped fragment drops its own tail, so the item must stop here: the released
+        // prefix stays contiguous and no later fragment may skip over the gap.
+        let closed = clipped || self.preview_released >= THOUGHT_BLOCK_TEXT_LIMIT_BYTES;
+        self.preview_closed = closed;
+        Some(ThoughtPreviewFragment {
+            agent_run_id: self.run.clone(),
+            execution_epoch: self.epoch,
+            item_id: self.item_id.clone(),
+            block_event_type: self.event,
+            text: text.to_owned(),
+            offset,
+            truncated: closed,
+        })
+    }
+}
+
+/// Display cut for an already-masked preview: always on a char boundary and never inside the
+/// replacement marker, so a fragment can not end with half of `[redacted]` (which would also
+/// hide that a credential was replaced right at the boundary). The sealed block keeps its
+/// existing redact-then-cut order and is untouched by this helper.
+fn preview_prefix<'a>(text: &'a str, limit: usize, marker: &str) -> (&'a str, bool) {
+    if text.len() <= limit {
+        return (text, false);
+    }
+    let mut end = floor_char_boundary(text, limit);
+    for length in (1..marker.len()).rev() {
+        if end >= length && text[..end].ends_with(&marker[..length]) {
+            end -= length;
+            break;
+        }
+    }
+    (&text[..end], true)
 }
 
 /// Streamed masking tail window, matching Mikka's credential holdback cap.
 const STREAM_TAIL_WINDOW: usize = 4096;
+/// Marker the narration path already uses for one masked credential.
+const STREAM_MASK_MARKER: &str = "[REDACTED]";
 
 /// Bounded streaming masker for one streamed part.
 ///
@@ -172,6 +342,10 @@ pub struct StreamSecretMasker {
     redactor: CredentialRedactor,
     pending: String,
     tail_window: usize,
+    /// What one matched credential is replaced with. Streamed narration keeps the canonical
+    /// `[REDACTED]`; the private thinking preview passes the legacy `[redacted]` marker so a
+    /// live fragment reads exactly like the sealed block row it becomes.
+    replacement: &'static str,
     continuation: bool,
     finished: bool,
 }
@@ -182,6 +356,7 @@ impl std::fmt::Debug for StreamSecretMasker {
             .debug_struct("StreamSecretMasker")
             .field("pending", &self.pending.len())
             .field("tailWindow", &self.tail_window)
+            .field("replacement", &self.replacement)
             .field("continuation", &self.continuation)
             .finish()
     }
@@ -191,14 +366,22 @@ impl StreamSecretMasker {
     pub fn new(redactor: CredentialRedactor) -> Self {
         Self::with_tail_window(redactor, STREAM_TAIL_WINDOW)
     }
+    pub fn with_tail_window(redactor: CredentialRedactor, tail_window: usize) -> Self {
+        Self::with_tail_window_and_replacement(redactor, tail_window, STREAM_MASK_MARKER)
+    }
     /// The effective window never shrinks below the longest known form, so every raw,
     /// URL-encoded or Base64 form can be held whole at any split.
-    pub fn with_tail_window(redactor: CredentialRedactor, tail_window: usize) -> Self {
+    pub fn with_tail_window_and_replacement(
+        redactor: CredentialRedactor,
+        tail_window: usize,
+        replacement: &'static str,
+    ) -> Self {
         let known = redactor.max_form_len().saturating_sub(1);
         Self {
             redactor,
             pending: String::new(),
             tail_window: tail_window.max(known).max(64),
+            replacement,
             continuation: false,
             finished: false,
         }
@@ -214,7 +397,7 @@ impl StreamSecretMasker {
         }
         let hold = self.redactor.raw_holdback(&self.pending);
         if hold > self.tail_window {
-            let scan = self.redactor.mask_scan(&self.pending, "[REDACTED]");
+            let scan = self.redactor.mask_scan(&self.pending, self.replacement);
             if scan.open {
                 self.pending.clear();
                 self.continuation = true;
@@ -223,7 +406,7 @@ impl StreamSecretMasker {
         }
         let split = floor_char_boundary(&self.pending, self.pending.len() - hold.min(self.pending.len()));
         let tail = self.pending.split_off(split);
-        let scan = self.redactor.mask_scan(&self.pending, "[REDACTED]");
+        let scan = self.redactor.mask_scan(&self.pending, self.replacement);
         let open = scan.open;
         let mut release = scan.text;
         let keep = if open {
@@ -245,7 +428,7 @@ impl StreamSecretMasker {
         }
         self.finished = true;
         self.drain_continuation();
-        let scan = self.redactor.mask_scan(&self.pending, "[REDACTED]");
+        let scan = self.redactor.mask_scan(&self.pending, self.replacement);
         self.pending.clear();
         self.continuation = false;
         scan.text
@@ -376,7 +559,13 @@ fn admitted(database: &Database, run: &str, epoch: i64) -> Result<bool> {
     Ok(database.connection().query_row("SELECT EXISTS(SELECT 1 FROM agent_run WHERE id=?1 AND execution_epoch=?2 AND status IN ('running','waiting') AND cancel_requested_at IS NULL)", params![run, epoch], |r| r.get(0))?)
 }
 
-fn is_thought_delta(event: &str) -> bool {
+/// The only two events whose body this module accumulates, and therefore the only two that
+/// the ingress may hand over **raw**: a per-transport-frame redaction would gut a credential
+/// that straddles two frames (the `sk-` form needs 12 trailing token bytes to match at all),
+/// and neither the whole-block redaction at seal time nor the live tail window could repair
+/// it. Everything else must keep arriving already redacted, because its text can reach a
+/// preview, a log or a row without passing through `accumulate_thought`.
+pub(crate) fn is_thought_delta(event: &str) -> bool {
     matches!(
         event,
         "agent.thought.delta" | "agent.reasoning.summary.delta"
@@ -576,6 +765,133 @@ fn suppress_thought(
         .insert(k.to_owned(), (run.to_owned(), epoch));
 }
 
+/// Queues one already-masked fragment for the ingress caller.
+///
+/// The queue is bounded and fail closed: when it cannot take one more safe fragment, that
+/// item stops previewing. The prefix already produced stays a contiguous, correctly masked
+/// prefix of what the block will seal as, which is far better than dropping a fragment out of
+/// the middle and leaving a hole (or, worse, a gap filled with raw bytes).
+fn push_thought_preview(buffer: &mut ExecutionTextBuffer, fragment: ThoughtPreviewFragment) {
+    let over_cap = buffer.thought_previews.len() >= MAX_PENDING_THOUGHT_PREVIEWS
+        || buffer
+            .thought_preview_bytes
+            .saturating_add(fragment.text.len())
+            > MAX_PENDING_THOUGHT_PREVIEW_BYTES;
+    if over_cap {
+        close_thought_preview(
+            buffer,
+            &fragment.agent_run_id,
+            fragment.execution_epoch,
+            &fragment.item_id,
+        );
+        // `preview_released` already advanced and the item is closed, so this stream ended in
+        // silence unless a consumer finds out. A fragment of this item that is still queued
+        // carries the news; when nothing of it was ever queued the fail-closed answer is to
+        // emit nothing at all (no shell fragment, no invented truncation marker).
+        if let Some(last) = buffer.thought_previews.iter_mut().rev().find(|queued| {
+            queued.agent_run_id == fragment.agent_run_id
+                && queued.execution_epoch == fragment.execution_epoch
+                && queued.item_id == fragment.item_id
+        }) {
+            last.truncated = true;
+        }
+        return;
+    }
+    buffer.thought_preview_bytes += fragment.text.len();
+    buffer.thought_previews.push(fragment);
+}
+
+/// Stops an item from previewing again. The item's own pending fragments stay queued: they are
+/// masked display bytes that were already promised, and dropping them would make the rendered
+/// prefix skip forward over bytes the reader never saw.
+fn close_thought_preview(
+    buffer: &mut ExecutionTextBuffer,
+    run: &str,
+    epoch: i64,
+    item_id: &str,
+) {
+    if let Some(block) = buffer
+        .thoughts
+        .get_mut(&key(run, epoch, "thought", Some(item_id)))
+    {
+        block.preview_closed = true;
+    }
+}
+
+/// Hands the safe, already-masked fragments of one Run/epoch to its ingress caller.
+///
+/// This is the only reader: the queue is ingress state inside the Database owner, not a bus,
+/// and a fragment never becomes a row, a log line or a trace entry. A fragment of another
+/// epoch of the same Run is dropped, because a Run has exactly one live epoch and those bytes
+/// are stale display state that must never be re-bound to a newer reader.
+pub(crate) fn drain_thought_previews(
+    database: &mut Database,
+    agent_run_id: &str,
+    execution_epoch: i64,
+    out: &mut Vec<ThoughtPreviewFragment>,
+) {
+    let buffer = &mut database.execution_text;
+    if buffer.thought_previews.is_empty() {
+        return;
+    }
+    let mut kept = Vec::with_capacity(buffer.thought_previews.len());
+    let mut kept_bytes = 0usize;
+    for fragment in std::mem::take(&mut buffer.thought_previews) {
+        if fragment.agent_run_id != agent_run_id {
+            kept_bytes += fragment.text.len();
+            kept.push(fragment);
+        } else if fragment.execution_epoch == execution_epoch {
+            out.push(fragment);
+        }
+    }
+    buffer.thought_previews = kept;
+    buffer.thought_preview_bytes = kept_bytes;
+}
+
+/// Settlement is the memory-release boundary for live previews.
+///
+/// A queued fragment is only readable while its Run can still stream, so once that Run
+/// settles, is cancelled or moves to a newer epoch nothing can consume those bytes any more
+/// and they are dropped here instead of sitting in the buffer until process exit. A live Run
+/// keeps its queue untouched, so the ingress call that is about to hand its fragments over
+/// never loses them (settlement runs under the same Database lock as ingress, so the two can
+/// not interleave).
+///
+/// Every lookup happens **before** the queue is touched: a failed query returns `Err` with the
+/// fragments and `thought_preview_bytes` exactly as they were, which is what makes the caller's
+/// retry (the next settlement request) meaningful. Mutating first would drop fragments that the
+/// counter still accounts for.
+fn clear_settled_thought_previews(
+    database: &Database,
+    buffer: &mut ExecutionTextBuffer,
+) -> Result<()> {
+    if buffer.thought_previews.is_empty() {
+        return Ok(());
+    }
+    // Distinct (Run, epoch) pairs are few; ask once per pair and only keep the live ones.
+    let mut live: Vec<(String, i64)> = Vec::new();
+    for fragment in &buffer.thought_previews {
+        if live.iter().any(|(run, epoch)| {
+            run == &fragment.agent_run_id && *epoch == fragment.execution_epoch
+        }) {
+            continue;
+        }
+        if admitted(database, &fragment.agent_run_id, fragment.execution_epoch)? {
+            live.push((fragment.agent_run_id.clone(), fragment.execution_epoch));
+        }
+    }
+    buffer.thought_previews.retain(|fragment| {
+        live.iter()
+            .any(|(run, epoch)| run == &fragment.agent_run_id && *epoch == fragment.execution_epoch)
+    });
+    buffer.thought_preview_bytes = buffer
+        .thought_previews
+        .iter()
+        .map(|fragment| fragment.text.len())
+        .sum();
+    Ok(())
+}
+
 fn sealed_thought_exists(
     database: &Database,
     run: &str,
@@ -629,26 +945,26 @@ fn accumulate_thought(
         }
         buffer.thoughts.insert(
             k.clone(),
-            ThoughtBlock {
-                run: run.to_owned(),
-                epoch,
-                item_id: item_id.clone(),
-                event: thought_block_event(event),
-                redactor: redactor.clone(),
-                text: String::new(),
-            },
+            ThoughtBlock::new(run, epoch, &item_id, thought_block_event(event), redactor),
         );
     }
+    let mut preview = None;
     let over_budget = {
         let entry = buffer.thoughts.get_mut(&k).expect("created thought block");
         let over = entry.text.len().saturating_add(text.len()) > THOUGHT_BLOCK_MEMORY_LIMIT_BYTES;
         if !over {
             entry.text.push_str(text);
+            // The preview is derived from the same *raw* delta the body just accepted, so it
+            // can never show bytes this item refused, and the masker keeps the forms it has
+            // not proven safe instead of a pre-masked prefix.
+            preview = entry.preview_fragment(text);
         }
         over
     };
     if over_budget {
         suppress_thought(buffer, &k, run, epoch, &item_id);
+    } else if let Some(fragment) = preview {
+        push_thought_preview(buffer, fragment);
     }
     Ok(())
 }
@@ -1261,6 +1577,12 @@ fn attempt_flush_settled(
     let mut thought_invalidations = Vec::new();
     let mut deferred = false;
     let result = (|| -> Result<()> {
+        // Display state must never gate public narration finalization or a thought seal, so a
+        // failed release is only logged here (same contract as the empty settlement path); the
+        // queue and its counter stay consistent and the next settlement request retries it.
+        if let Err(error) = clear_settled_thought_previews(database, buffer) {
+            eprintln!("settled thought preview release deferred: {error:#}");
+        }
         let store = ManagedBlobStore::new(database.path().parent().context("database directory")?);
         let mut close = Vec::new();
         for (k, b) in &buffer.blocks {
@@ -1407,7 +1729,11 @@ pub(crate) fn request_settlement(database: &mut Database) {
     // Commands only enqueue maintenance. The worker owns all finalization I/O
     // and retry timing, including the first attempt after a successful commit.
     let buffer = &mut database.execution_text;
-    if (buffer.blocks.is_empty() && buffer.thoughts.is_empty()) || buffer.retry.is_some() {
+    if (buffer.blocks.is_empty()
+        && buffer.thoughts.is_empty()
+        && buffer.thought_previews.is_empty())
+        || buffer.retry.is_some()
+    {
         return;
     }
     buffer.retry = Some(FlushRetry {
@@ -1458,6 +1784,13 @@ fn maintain_settled_until(
 
     let mut buffer = std::mem::take(&mut database.execution_text);
     if buffer.blocks.is_empty() && buffer.thoughts.is_empty() {
+        // Settlement also releases private display state: nothing is pending to flush, but a
+        // queue nobody drained must not outlive the Runs that produced it. A failed release is
+        // only logged: display state is never worth failing a settlement, and the next
+        // settlement request retries it because this wake guard also counts queued previews.
+        if let Err(error) = clear_settled_thought_previews(database, &mut buffer) {
+            eprintln!("settled thought preview release deferred: {error:#}");
+        }
         buffer.retry = None;
         database.execution_text = buffer;
         return ExecutionTextMaintenanceOutcome {
@@ -1534,11 +1867,13 @@ mod thought_tests {
         CredentialRedactor::from_values(vec![SECRET.to_string()])
     }
 
-    /// What one ingress call produced: public Evidence plus metadata-only announcements.
+    /// What one ingress call produced: public Evidence, metadata-only announcements and the
+    /// masked live fragments the same call queued.
     #[derive(Debug)]
     struct Written {
         evidence: Option<AgentRunExecutionEvidence>,
         invalidations: Vec<ThoughtBlockInvalidation>,
+        previews: Vec<ThoughtPreviewFragment>,
     }
 
     /// An admitted Run in a real Thread: `camps.snapshot` and `threads.open` both need it.
@@ -1647,11 +1982,14 @@ mod thought_tests {
         let recorded = ExecutionEvidenceService.record_runtime_event_with_ingress_redactor(
             database, store, run, epoch, event, &payload, None, redactor,
         )?;
+        let mut previews = Vec::new();
+        drain_thought_previews(database, run, epoch, &mut previews);
         Ok(Written {
             evidence: recorded
                 .evidence
                 .map(RecordedExecutionEvidence::into_evidence),
             invalidations: recorded.thought_invalidations,
+            previews,
         })
     }
 
@@ -2188,17 +2526,11 @@ mod thought_tests {
 
         // A vanished Run behaves identically; the pending entry is injected directly
         // because no admitted ingress can exist for a Run that is gone.
-        database.execution_text.thoughts.insert(
-            key("run-that-vanished", 1, "thought", Some("ghost")),
-            ThoughtBlock {
-                run: "run-that-vanished".to_string(),
-                epoch: 1,
-                item_id: "ghost".to_string(),
-                event: THOUGHT_BLOCK_EVENT,
-                redactor: redactor.clone(),
-                text: "never stored".to_string(),
-            },
-        );
+        let ghost_run = "run-that-vanished";
+        let ghost_key = key(ghost_run, 1, "thought", Some("ghost"));
+        let mut ghost = ThoughtBlock::new(ghost_run, 1, "ghost", THOUGHT_BLOCK_EVENT, &redactor);
+        ghost.text = "never stored".to_string();
+        database.execution_text.thoughts.insert(ghost_key, ghost);
         request_settlement(&mut database);
         let vanished = maintain_settled(&mut database);
         assert!(vanished.thought_invalidations.is_empty());
@@ -3135,6 +3467,719 @@ mod thought_tests {
         assert_eq!(payloads.len(), 2);
         assert_eq!(payloads[0]["text"], "thought of msg-a");
         assert_eq!(payloads[1]["text"], "thought of msg-b");
+    }
+
+    /// Everything the live preview released for one item, in stream order.
+    fn preview_text(previews: &[ThoughtPreviewFragment], item_id: &str) -> String {
+        previews
+            .iter()
+            .filter(|fragment| fragment.item_id == item_id)
+            .map(|fragment| fragment.text.as_str())
+            .collect()
+    }
+
+    /// No fragment may carry an 8-byte window of the secret. Eight bytes is longer than any
+    /// "a token is short" assumption, so this also shows safety does not depend on length.
+    fn assert_no_secret_window(text: &str, secret: &str) {
+        assert!(secret.len() >= 8);
+        for window in secret.as_bytes().windows(8) {
+            let window = std::str::from_utf8(window).expect("ascii secret window");
+            assert!(
+                !text.contains(window),
+                "preview leaked {window:?} in {text:?}"
+            );
+        }
+    }
+
+    // The live channel must not depend on a secret staying inside one transport frame: every
+    // split of the same body has to yield the same masked prefix and never a fragment of it.
+    #[test]
+    fn incremental_thought_previews_never_leak_a_secret_at_any_chunk_split() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let body = format!("before {SECRET} after");
+        let expected = redactor.text(&body);
+        assert!(expected.contains(THOUGHT_PREVIEW_MARKER));
+        let mut splits = 0usize;
+        for split in 1..body.len() {
+            if !body.is_char_boundary(split) {
+                continue;
+            }
+            splits += 1;
+            let item = format!("split-{split}");
+            let mut released = String::new();
+            for piece in [&body[..split], &body[split..]] {
+                let written = write(
+                    &mut database,
+                    &store,
+                    &run,
+                    epoch,
+                    "agent.thought.delta",
+                    json!({"itemId": item, "delta": piece}),
+                    Some(&redactor),
+                );
+                assert!(written.evidence.is_none());
+                assert!(written.invalidations.is_empty());
+                for fragment in &written.previews {
+                    assert_no_secret_window(&fragment.text, SECRET);
+                }
+                released.push_str(&preview_text(&written.previews, &item));
+            }
+            assert_no_secret_window(&released, SECRET);
+            assert!(
+                expected.starts_with(&released),
+                "split {split}: {released:?} is not a prefix of {expected:?}"
+            );
+            assert_eq!(
+                released.matches(THOUGHT_PREVIEW_MARKER).count(),
+                1,
+                "split {split} never replaced the credential: {released:?}"
+            );
+            // A real stream, not a buffer: at most the masker's own holdback (a few bytes)
+            // is still withheld after the last transport frame.
+            assert!(
+                released.len() + 64 >= expected.len(),
+                "split {split} withheld more than a tail: {released:?}"
+            );
+        }
+        assert!(splits > 10, "the body must exercise many splits");
+        assert!(
+            rows(&database, &run).is_empty(),
+            "a preview is never a durable row"
+        );
+    }
+
+    // A token larger than the tail window can never release its continuation: the masker
+    // emits the replacement once and swallows the rest until a delimiter, so safety does not
+    // depend on the token being short.
+    #[test]
+    fn generic_over_window_token_keeps_its_suffix_out_of_previews() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        // No saved secret at all: the empty form set is a legitimate no-op scrubber, so only
+        // the structural token masking stands between the body and the reader.
+        let redactor = CredentialRedactor::from_values(Vec::new());
+        let body = format!("前缀 sk-{} 后缀", "A".repeat(STREAM_TAIL_WINDOW + 1000));
+        let mut released = String::new();
+        let mut pushed = 0usize;
+        for chunk in body.chars().collect::<Vec<_>>().chunks(137) {
+            let piece: String = chunk.iter().collect();
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId": "long-token", "delta": piece}),
+                Some(&redactor),
+            );
+            for fragment in &written.previews {
+                assert!(
+                    !fragment.text.contains("AAAA"),
+                    "preview released a token suffix: {:?}",
+                    fragment.text
+                );
+            }
+            released.push_str(&preview_text(&written.previews, "long-token"));
+            pushed += 1;
+        }
+        assert!(pushed > 20);
+        assert!(!released.contains("AAAA"), "released: {released:?}");
+        assert_eq!(
+            released.matches(THOUGHT_PREVIEW_MARKER).count(),
+            1,
+            "released: {released:?}"
+        );
+        assert!(released.starts_with("前缀 "), "released: {released:?}");
+        assert!(released.ends_with(" 后缀"), "released: {released:?}");
+    }
+
+    // A *saved* form far larger than the default window still grows the window, so it is held
+    // whole instead of being released in pieces.
+    #[test]
+    fn long_saved_secret_larger_than_the_window_is_held_whole() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let secret = format!("sk-live-{}", "Q".repeat(6000));
+        let redactor = CredentialRedactor::from_values(vec![secret.clone()]);
+        let body = format!("head {secret} tail");
+        let mut released = String::new();
+        for chunk in body.as_bytes().chunks(97) {
+            let piece = String::from_utf8(chunk.to_vec()).unwrap();
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId": "huge-form", "delta": piece}),
+                Some(&redactor),
+            );
+            for fragment in &written.previews {
+                assert!(
+                    !fragment.text.contains("QQQQ"),
+                    "preview released a saved form in pieces: {:?}",
+                    fragment.text
+                );
+            }
+            released.push_str(&preview_text(&written.previews, "huge-form"));
+        }
+        assert!(!released.contains("QQQQ"), "released: {released:?}");
+        assert_eq!(
+            released.matches(THOUGHT_PREVIEW_MARKER).count(),
+            1,
+            "released: {released:?}"
+        );
+        assert!(released.starts_with("head "), "released: {released:?}");
+        assert!(released.ends_with(" tail"), "released: {released:?}");
+    }
+
+    // The point of the change: an item that has not sealed is already readable, fragment by
+    // fragment, without waiting for any boundary event.
+    #[test]
+    fn open_thought_is_readable_incrementally_before_it_seals() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let item = "pi-text-message-live-1";
+        let body = "first step\nsecond step\nthird step\n";
+        let mut released = String::new();
+        let mut fragments = 0usize;
+        for piece in ["first step\n", "second step\n", "third step\n"] {
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId": item, "delta": piece}),
+                Some(&redactor),
+            );
+            let fresh = preview_text(&written.previews, item);
+            assert!(!fresh.is_empty(), "an open item must stream: {piece:?}");
+            for fragment in &written.previews {
+                assert_eq!(fragment.agent_run_id, run);
+                assert_eq!(fragment.execution_epoch, epoch);
+                assert_eq!(fragment.item_id, item);
+                assert_eq!(fragment.block_event_type, THOUGHT_BLOCK_EVENT);
+                assert_eq!(fragment.offset, released.len());
+                assert!(!fragment.truncated);
+                assert_eq!(fragment.method(), THOUGHT_PREVIEW_EVENT);
+                let params = fragment.params();
+                assert_eq!(params["masked"], true);
+                assert_eq!(params["agentRunId"], run.as_str());
+                assert_eq!(params["executionEpoch"], epoch);
+                assert_eq!(params["itemId"], item);
+                assert_eq!(params["blockEventType"], THOUGHT_BLOCK_EVENT);
+                assert_eq!(params["offset"], released.len());
+                assert_eq!(params["truncated"], false);
+                assert!(params.get("payload").is_none());
+                assert!(params.get("canonical").is_none());
+                assert!(params.get("evidenceId").is_none());
+            }
+            released.push_str(&fresh);
+            fragments += written.previews.len();
+        }
+        assert_eq!(fragments, 3, "one fragment per delta, none buffered");
+        assert_eq!(released, body);
+        assert!(rows(&database, &run).is_empty(), "still nothing durable");
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId": item}),
+            Some(&redactor),
+        );
+        assert_eq!(sealed.invalidations.len(), 1);
+        assert!(
+            sealed.previews.is_empty(),
+            "sealing never previews: the row is authoritative"
+        );
+        let payload = block_payloads(&database, &run).remove(0);
+        assert_eq!(payload["text"], body);
+    }
+
+    // The live display budget is the same 16 KiB as the sealed body and is spent on
+    // already-masked bytes: a multi-byte body is cut on a char boundary, never mid-char.
+    #[test]
+    fn thought_preview_display_budget_truncates_on_char_boundaries() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let item = "pi-text-budget-1";
+        let chunk = "思".repeat(512);
+        let mut released = String::new();
+        let mut truncated = false;
+        for _ in 0..16 {
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId": item, "delta": chunk}),
+                Some(&redactor),
+            );
+            for fragment in &written.previews {
+                assert_eq!(fragment.offset, released.len());
+                truncated |= fragment.truncated;
+            }
+            released.push_str(&preview_text(&written.previews, item));
+        }
+        assert!(truncated, "the display cap must be reported");
+        assert!(released.len() <= THOUGHT_BLOCK_TEXT_LIMIT_BYTES);
+        assert!(released.chars().all(|character| character == '思'));
+        assert_eq!(released.len(), THOUGHT_BLOCK_TEXT_LIMIT_BYTES - 1);
+        // A closed item never reopens: its prefix stays contiguous.
+        let after = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId": item, "delta": "思"}),
+            Some(&redactor),
+        );
+        assert!(after.previews.is_empty());
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId": item}),
+            Some(&redactor),
+        );
+        assert_eq!(sealed.invalidations.len(), 1);
+        let stored = block_rows(&database, &run);
+        assert_eq!(stored.len(), 1);
+        assert!(stored[0].2, "the sealed body reports its truncation");
+        let payload = block_payloads(&database, &run).remove(0);
+        assert_eq!(
+            payload["text"].as_str().unwrap().len(),
+            THOUGHT_BLOCK_TEXT_LIMIT_BYTES - 1
+        );
+    }
+
+    // The display cut must not land inside the replacement marker: half a `[redacted]` would
+    // hide that a credential was replaced exactly at the boundary.
+    #[test]
+    fn thought_preview_never_cuts_inside_the_replacement_marker() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let filler = "x".repeat(THOUGHT_BLOCK_TEXT_LIMIT_BYTES - 7);
+        let written = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId": "pi-text-marker-1", "delta": format!("{filler}{SECRET} tail")}),
+            Some(&redactor),
+        );
+        let released = preview_text(&written.previews, "pi-text-marker-1");
+        assert_eq!(released.len(), THOUGHT_BLOCK_TEXT_LIMIT_BYTES - 7);
+        assert_eq!(released, filler);
+        assert!(!released.contains("[red"));
+        assert!(written.previews.last().is_some_and(|f| f.truncated));
+    }
+
+    // Display state is bound to one Run and one epoch: it is delivered exactly once, never
+    // stolen by another Run, and never re-bound to a newer epoch of the same Run.
+    #[test]
+    fn thought_preview_is_bound_to_its_run_and_epoch() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let record = |database: &mut Database, item: &str, delta: &str| {
+            ExecutionEvidenceService::record_runtime_event_with_ingress_redactor(
+                database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                &json!({"itemId": item, "delta": delta}),
+                None,
+                Some(&redactor),
+            )
+            .unwrap()
+        };
+        let recorded = record(&mut database, "pi-text-bound-1", "bound preview");
+        assert!(recorded.evidence.is_none());
+        let mut stolen = Vec::new();
+        drain_thought_previews(&mut database, "another-run", epoch, &mut stolen);
+        assert!(stolen.is_empty(), "another Run can not read this fragment");
+        let mut stale = Vec::new();
+        drain_thought_previews(&mut database, &run, epoch + 1, &mut stale);
+        assert!(stale.is_empty());
+        let mut late = Vec::new();
+        drain_thought_previews(&mut database, &run, epoch, &mut late);
+        assert!(
+            late.is_empty(),
+            "a stale-epoch fragment is dropped, never delivered later"
+        );
+        record(&mut database, "pi-text-bound-2", "second preview");
+        let mut live = Vec::new();
+        drain_thought_previews(&mut database, &run, epoch, &mut live);
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].agent_run_id, run);
+        assert_eq!(live[0].execution_epoch, epoch);
+        assert_eq!(live[0].item_id, "pi-text-bound-2");
+        assert_eq!(live[0].text, "second preview");
+        assert_eq!(live[0].offset, 0);
+        let mut again = Vec::new();
+        drain_thought_previews(&mut database, &run, epoch, &mut again);
+        assert!(again.is_empty(), "a fragment is delivered exactly once");
+    }
+
+    // Everything that must stay invisible stays invisible on the live channel too.
+    #[test]
+    fn child_missing_redactor_and_over_budget_thoughts_preview_nothing() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let child = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"child", "delta":"CHILD_SECRET_THOUGHT", "runtimeRootOutput": false}),
+            Some(&redactor),
+        );
+        assert!(child.previews.is_empty(), "a child thought never previews");
+        let unscrubbed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"no-redactor", "delta": SECRET}),
+            None,
+        );
+        assert!(
+            unscrubbed.previews.is_empty(),
+            "no redactor is fail closed, never a raw fragment"
+        );
+        let huge = "z".repeat(THOUGHT_BLOCK_MEMORY_LIMIT_BYTES + 1);
+        let over = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"over-budget", "delta": huge}),
+            Some(&redactor),
+        );
+        assert!(
+            over.previews.is_empty(),
+            "the delta that overflows the item previews nothing"
+        );
+        assert!(database.execution_text.thoughts.is_empty());
+        assert!(rows(&database, &run).is_empty());
+        // A present-but-empty form set is legitimate and still previews.
+        let plain = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"empty-redactor", "delta":"plain thinking"}),
+            Some(&CredentialRedactor::from_values(Vec::new())),
+        );
+        assert_eq!(
+            preview_text(&plain.previews, "empty-redactor"),
+            "plain thinking"
+        );
+    }
+
+    // The ingress caller may hand a *raw* private delta straight to this module once it stops
+    // pre-redacting per transport frame (a per-chunk mask guts a token that straddles two
+    // frames and destroys the known-form match the whole-block redaction and the tail window
+    // both depend on). That is only safe while every accumulating event type is intercepted
+    // here, produces no Evidence at all, and leaves only already-masked display text.
+    #[test]
+    fn raw_private_deltas_never_become_a_row_and_only_preview_masked_text() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        for event in ["agent.thought.delta", "agent.reasoning.summary.delta"] {
+            assert!(
+                is_thought_delta(event),
+                "{event} must be the accumulator's own exemption"
+            );
+            assert!(
+                ExecutionEvidenceService::is_private_thought_event(event),
+                "{event} must stay on the private intercept list"
+            );
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                event,
+                json!({"itemId": format!("raw-{event}"), "delta": format!("raw {SECRET} end")}),
+                Some(&redactor),
+            );
+            assert!(written.evidence.is_none(), "{event} produced public Evidence");
+            assert!(written.invalidations.is_empty());
+            let released: String = written
+                .previews
+                .iter()
+                .map(|fragment| fragment.text.as_str())
+                .collect();
+            assert_eq!(released, format!("raw {THOUGHT_PREVIEW_MARKER} end"));
+            for fragment in &written.previews {
+                assert!(!fragment.text.contains(SECRET));
+            }
+        }
+        assert!(
+            rows(&database, &run).is_empty(),
+            "a private delta never leaves a raw row"
+        );
+        // Only the accumulating deltas may be handed over raw. The title and the block
+        // boundaries feed public metadata (a `thinkingTitle`), so their text must keep
+        // arriving already redacted per frame.
+        for event in [
+            "agent.thinking.title",
+            "agent.thought.started",
+            "agent.thought.completed",
+            "agent.thought.block",
+            "agent.reasoning.summary.block",
+        ] {
+            assert!(!is_thought_delta(event), "{event} must not be exempted");
+            assert!(ExecutionEvidenceService::is_private_thought_event(event));
+        }
+    }
+
+    /// Drives one private delta *without* draining, so a test can inspect the queue itself.
+    fn write_undrained(
+        database: &mut Database,
+        store: &ManagedBlobStore,
+        run: &str,
+        epoch: i64,
+        item: &str,
+        delta: &str,
+        redactor: &CredentialRedactor,
+    ) {
+        ExecutionEvidenceService::record_runtime_event_with_ingress_redactor(
+            database,
+            store,
+            run,
+            epoch,
+            "agent.thought.delta",
+            &json!({"itemId": item, "delta": delta}),
+            None,
+            Some(redactor),
+        )
+        .expect("private delta ingress");
+    }
+
+    // Settlement is the release boundary for live display state: a queue nobody drained after
+    // its Run settled must not sit in the process forever, and a live Run must keep its bytes so
+    // the ingress call that is about to hand them over never loses them.
+    #[test]
+    fn settlement_releases_queued_previews_of_settled_runs_only() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write_undrained(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "pi-text-life-1",
+            "live thinking",
+            &redactor,
+        );
+        assert_eq!(database.execution_text.thought_previews.len(), 1);
+        // What a consumer that never drained a Run which has already settled would leave behind.
+        database
+            .execution_text
+            .thought_previews
+            .push(ThoughtPreviewFragment {
+                agent_run_id: "settled-run".to_string(),
+                execution_epoch: 7,
+                item_id: "ghost".to_string(),
+                block_event_type: THOUGHT_BLOCK_EVENT,
+                text: "already masked".to_string(),
+                offset: 0,
+                truncated: false,
+            });
+        database.execution_text.thought_preview_bytes += "already masked".len();
+        request_settlement(&mut database);
+        let maintenance = maintain_settled(&mut database);
+        assert!(maintenance.thought_invalidations.is_empty());
+        assert!(maintenance.finalized.is_empty());
+        let mut live = Vec::new();
+        drain_thought_previews(&mut database, &run, epoch, &mut live);
+        assert_eq!(live.len(), 1, "a live Run keeps its queued preview");
+        assert_eq!(live[0].text, "live thinking");
+        assert_eq!(database.execution_text.thought_preview_bytes, 0);
+        let mut ghost = Vec::new();
+        drain_thought_previews(&mut database, "settled-run", 7, &mut ghost);
+        assert!(
+            ghost.is_empty(),
+            "a settled Run's queue is released, never delivered late"
+        );
+    }
+
+    // A process that only ever queued display state still has to release it: the wake guard
+    // counts queued previews and the empty settlement path runs the same release.
+    #[test]
+    fn settlement_releases_previews_when_nothing_else_is_pending() {
+        let (mut database, _, _, _, _) = admitted_run();
+        database
+            .execution_text
+            .thought_previews
+            .push(ThoughtPreviewFragment {
+                agent_run_id: "gone-run".to_string(),
+                execution_epoch: 3,
+                item_id: "ghost".to_string(),
+                block_event_type: THOUGHT_BLOCK_EVENT,
+                text: "masked".to_string(),
+                offset: 0,
+                truncated: false,
+            });
+        database.execution_text.thought_preview_bytes = "masked".len();
+        request_settlement(&mut database);
+        assert!(
+            retry_deadline(&database).is_some(),
+            "queued previews must wake settlement"
+        );
+        let maintenance = maintain_settled(&mut database);
+        assert!(maintenance.finalized.is_empty());
+        assert!(
+            database.execution_text.thought_previews.is_empty(),
+            "nothing else is pending, so settlement is the only release"
+        );
+        assert_eq!(database.execution_text.thought_preview_bytes, 0);
+    }
+
+    // A failed liveness lookup must leave the queue and its byte count exactly as they were:
+    // mutating first would drop fragments the counter still accounts for and make the caller's
+    // retry premise false.
+    #[test]
+    fn preview_release_failure_keeps_the_queue_and_its_byte_count() {
+        let (mut database, _, _, _, _) = admitted_run();
+        database
+            .execution_text
+            .thought_previews
+            .push(ThoughtPreviewFragment {
+                agent_run_id: "kept-run".to_string(),
+                execution_epoch: 2,
+                item_id: "kept-item".to_string(),
+                block_event_type: THOUGHT_BLOCK_EVENT,
+                text: "kept".to_string(),
+                offset: 0,
+                truncated: false,
+            });
+        database.execution_text.thought_preview_bytes = "kept".len();
+        // The liveness lookup reads `agent_run`; denying that read fails the query without
+        // touching the queue and without any global fault switch.
+        database
+            .connection()
+            .authorizer(Some(
+                |context: rusqlite::hooks::AuthContext<'_>| match context.action {
+                    rusqlite::hooks::AuthAction::Read {
+                        table_name: "agent_run",
+                        ..
+                    } => rusqlite::hooks::Authorization::Deny,
+                    _ => rusqlite::hooks::Authorization::Allow,
+                },
+            ))
+            .unwrap();
+        let mut buffer = std::mem::take(&mut database.execution_text);
+        let released = clear_settled_thought_previews(&database, &mut buffer);
+        database.execution_text = buffer;
+        assert!(released.is_err(), "the lookup must report its failure");
+        assert_eq!(database.execution_text.thought_previews.len(), 1);
+        assert_eq!(database.execution_text.thought_previews[0].text, "kept");
+        assert_eq!(database.execution_text.thought_preview_bytes, "kept".len());
+    }
+
+    // When the bounded queue refuses a fragment the item is closed on the spot, so the last
+    // fragment of that item already queued has to say so; an item with nothing queued stays
+    // silent (fail closed) instead of inventing a shell fragment.
+    #[test]
+    fn queue_refusal_marks_the_last_queued_fragment_of_that_item_truncated() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write_undrained(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "pi-text-cap-1",
+            "first",
+            &redactor,
+        );
+        while database.execution_text.thought_previews.len() < MAX_PENDING_THOUGHT_PREVIEWS {
+            database
+                .execution_text
+                .thought_previews
+                .push(ThoughtPreviewFragment {
+                    agent_run_id: "other-run".to_string(),
+                    execution_epoch: 1,
+                    item_id: "other-item".to_string(),
+                    block_event_type: THOUGHT_BLOCK_EVENT,
+                    text: "x".to_string(),
+                    offset: 0,
+                    truncated: false,
+                });
+            database.execution_text.thought_preview_bytes += 1;
+        }
+        write_undrained(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "pi-text-cap-1",
+            "second",
+            &redactor,
+        );
+        let mut queued = database
+            .execution_text
+            .thought_previews
+            .iter()
+            .filter(|fragment| fragment.agent_run_id == run && fragment.item_id == "pi-text-cap-1")
+            .map(|fragment| (fragment.text.clone(), fragment.truncated));
+        let first = queued.next().expect("the first fragment stays queued");
+        assert!(
+            queued.next().is_none(),
+            "the refused fragment is never queued"
+        );
+        assert_eq!(first.0, "first");
+        assert!(first.1, "the last queued fragment reports the stop");
+        // An item whose fragment was never queued has nothing to mark: it stays silent.
+        write_undrained(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "pi-text-cap-2",
+            "third",
+            &redactor,
+        );
+        assert!(
+            !database
+                .execution_text
+                .thought_previews
+                .iter()
+                .any(|fragment| fragment.item_id == "pi-text-cap-2"),
+            "no shell fragment for an item that never reached the queue"
+        );
+        let closed = database
+            .execution_text
+            .thoughts
+            .get(&key(&run, epoch, "thought", Some("pi-text-cap-1")))
+            .is_some_and(|block| block.preview_closed);
+        assert!(closed, "a refused item stops previewing");
     }
 }
 

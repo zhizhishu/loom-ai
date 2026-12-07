@@ -1804,6 +1804,57 @@ mod tests {
         assert!(!serialized.contains("loom member call"));
     }
 
+    /// This owner is the ONLY input-schema authority for the managed Pi projection. The managed
+    /// workflow set (47) and the separate managed share-page set (3) partition the catalog, and every
+    /// managed operation resolves to exactly one CLOSED definition here — so the managed bridge can
+    /// never grow a second schema table beside this one, and no catalog entry is unreachable or
+    /// projected twice.
+    ///
+    /// "Closed" is read recursively, because a real Core schema is not always a flat object:
+    /// `memory.view`, `memory.write`, `automation.create` and `thread.read` are rooted at `oneOf` and
+    /// carry no root `properties`. A flat-root assumption here would fail — and, worse, it is what
+    /// once refused the whole managed Host at load time.
+    #[test]
+    fn every_managed_projection_operation_has_exactly_one_closed_definition() {
+        use crate::builtin_tool_transport::{
+            MANAGED_SHARE_PAGE_OPERATIONS, MANAGED_WORKFLOW_OPERATIONS,
+        };
+
+        let definitions = builtin_tool_definitions();
+        for operation in MANAGED_WORKFLOW_OPERATIONS
+            .iter()
+            .chain(MANAGED_SHARE_PAGE_OPERATIONS.iter())
+        {
+            let matching = definitions
+                .iter()
+                .filter(|definition| definition["name"].as_str() == Some(*operation))
+                .collect::<Vec<_>>();
+            assert_eq!(matching.len(), 1, "{operation} must be defined exactly once");
+            // Closed root OR closed branches — the same rule the managed bridge applies.
+            assert!(
+                crate::builtin_tool_transport::closed_input_schema(&matching[0]["inputSchema"]),
+                "{operation} must keep its closed input schema"
+            );
+            assert!(
+                matching[0]["outputSchema"].is_object(),
+                "{operation} must publish its output schema"
+            );
+        }
+        for definition in definitions {
+            let name = definition["name"].as_str().unwrap();
+            assert!(
+                MANAGED_WORKFLOW_OPERATIONS.contains(&name)
+                    || MANAGED_SHARE_PAGE_OPERATIONS.contains(&name),
+                "{name} is in the catalog but outside every managed projection"
+            );
+        }
+        // The two managed sets are disjoint: a share-page operation is never reachable through the
+        // model-facing workflow tool, so a model can never confirm its own share.
+        for operation in MANAGED_SHARE_PAGE_OPERATIONS {
+            assert!(!MANAGED_WORKFLOW_OPERATIONS.contains(&operation));
+        }
+    }
+
     /// The three managed share-page operations reach the same closed admission path as every other
     /// built-in operation. `application::handle_builtin_operation` validates the CLI input through
     /// this owner BEFORE dispatch, so an operation missing from the arms above refused every

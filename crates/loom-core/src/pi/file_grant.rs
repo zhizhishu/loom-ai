@@ -24,9 +24,13 @@
 //   derived here from the frozen mode, never from the caller.
 // - `workspace_workflow`: the same three native file tools plus exactly one managed Core business
 //   tool (`loom_loom`) that reaches only the managed operation set Core already ships. The
-//   additional tool can never be composed by a caller: the name and the operation set live here (Rust)
-//   and in the shared guard / managed Host extension (TypeScript), and a Run without this frozen mode
-//   neither loads nor may call it. `bash`, arbitrary CLI, MCP and every other tool stay outside.
+//   additional tool can never be composed by a caller: the tool NAME is frozen here, the closed
+//   operation set is `builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS` (with
+//   `team_tool_catalog` as the only schema owner), and the shared guard re-checks every operation
+//   name for a workflow parent. The managed Host extension holds no copy of that set: Core
+//   materializes this grant's tool list, the operation list and each operation's fixed CLI words
+//   beside the binding, and the bridge derives its projection from them. A Run without this frozen
+//   mode neither loads nor may call it. `bash`, arbitrary CLI, MCP and every other tool stay outside.
 //
 // Claim binding (P0 step 2): a write authorisation is issued for the exact LOOM claim the Run holds.
 // The grant therefore always carries the three claim fields — `claimId`, `fenceGeneration` and

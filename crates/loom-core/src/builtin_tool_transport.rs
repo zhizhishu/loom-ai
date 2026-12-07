@@ -33,13 +33,25 @@ pub const LOOM_ATTACHMENT_OUTPUT_DIR_ENV: &str = "LOOM_ATTACHMENT_OUTPUT_DIR";
 /// operations only (`accepts_managed_request_id`); every other operation keeps its previous
 /// request-id behaviour.
 pub const LOOM_BUILTIN_REQUEST_ID_ENV: &str = "LOOM_BUILTIN_REQUEST_ID";
-/// The complete operation set the managed workflow tool may reach: the ten LOOM business
-/// operations the CLI already ships, plus the one bounded read-only child (`loom.subagent.run`),
-/// plus the three workspace RPC operations a managed Run needs to move real bytes into and out of
-/// its authorized workspace, plus the one ordinary group send that turns those bytes into an
-/// attachment, plus approved workspace run/poll/cancel.
+/// The complete operation set the managed workflow tool (`loom_loom`) may reach: the ten LOOM
+/// business operations the CLI already ships, plus the one bounded read-only child
+/// (`loom.subagent.run`), plus the three workspace RPC operations a managed Run needs to move real
+/// bytes into and out of its authorized workspace, plus approved workspace run/poll/cancel, plus
+/// the one ordinary group send that turns those bytes into an attachment, plus the on-demand
+/// directory/Memory/Mission/task/thread/automation/Member reads and writes a managed Run needs to
+/// orient itself before it acts.
+///
+/// This is a CLOSED set: every entry is a shipped CLI identity ([`BUILTIN_TOOL_CLI_IDENTITIES`]),
+/// every entry resolves to exactly one `team_tool_catalog` definition (the only schema authority),
+/// and the set is exactly the CLI identities minus [`MANAGED_SHARE_PAGE_OPERATIONS`] — the share
+/// bridge is a separate managed tool, and `share.page.confirm` must never be reachable from the
+/// model-facing workflow tool (a model cannot confirm its own share).
+///
 /// Native `bash`, MCP and every other operation stay outside it.
-pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 18] = [
+///
+/// The first eighteen entries are the original managed delivery set and keep their order so the
+/// published workflow Host contract only ever grows by appending.
+pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 47] = [
     "loom.status",
     "loom.skill_suggest",
     "loom.plan",
@@ -58,10 +70,171 @@ pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 18] = [
     "loom.workspace.poll",
     "loom.workspace.cancel",
     "thread.message.send",
+    // The on-demand directory tier. Each of these is an existing CLI identity whose input schema
+    // and Core handler already exist; the managed bridge adds reach, never a second schema.
+    "memory.view",
+    "memory.search",
+    "memory.read",
+    "memory.write",
+    "mission.list",
+    "mission.get",
+    "mission.update",
+    "mission.status",
+    "team.create_task",
+    "team.get_task",
+    "team.list_tasks",
+    "team.update_task",
+    "thread.list",
+    "thread.search",
+    "thread.read",
+    "thread.runs",
+    "single_chat.history",
+    "history.search",
+    "automation.list",
+    "automation.get",
+    "automation.create",
+    "automation.run",
+    "automation.close",
+    "automation.update",
+    "automation.delete",
+    "member.list",
+    "member.get",
+    "member.update",
+    "member.create",
 ];
 
 pub fn is_managed_workflow_operation(operation: &str) -> bool {
     MANAGED_WORKFLOW_OPERATIONS.contains(&operation)
+}
+
+/// The fixed CLI words for one built-in operation, derived from [`BUILTIN_TOOL_CLI_IDENTITIES`].
+///
+/// This is the ONE place a managed operation's argv is named, so the managed workflow contract the
+/// Host materializes and the CLI's own parser can never disagree: the model never supplies a word,
+/// and a new operation cannot invent one. `thread.message.send` is the single one-word form.
+pub fn builtin_tool_cli_argv(operation: &str) -> Option<Vec<String>> {
+    let identity = builtin_tool_identity_by_operation(operation)?;
+    Some(if identity.action.is_empty() {
+        vec![identity.group.to_string()]
+    } else {
+        vec![identity.group.to_string(), identity.action.to_string()]
+    })
+}
+
+/// The CLI group word (`loom`, `workspace`, `memory`, `task`, …) one operation belongs to.
+///
+/// Discovery groups by this word, so a managed Run can ask for one family at a time instead of
+/// receiving every schema at once.
+pub fn managed_workflow_group(operation: &str) -> Option<&'static str> {
+    builtin_tool_identity_by_operation(operation).map(|identity| identity.group)
+}
+
+/// How one managed operation behaves, for the projection-coverage test and for the documentation
+/// the bridge publishes. It is NOT a second authorization path: Core remains the only authority,
+/// and [`Self::UserConfirmed`] exists precisely to record that Core's own user confirmation sits in
+/// front of the operation and must never be bypassed by the bridge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagedWorkflowEffect {
+    /// Reads only; no domain state changes.
+    ReadOnly,
+    /// Changes domain state under Core's normal per-operation authorization.
+    Mutating,
+    /// Changes domain state AND requires a real user confirmation Core itself enforces
+    /// (`member.user_confirmation_required`). The bridge can never supply that confirmation.
+    UserConfirmed,
+}
+
+/// The behaviour classification of one managed operation (`None` for anything outside the closed
+/// set, and `None` for a member of it whose class nobody decided yet).
+///
+/// The mutating remainder is enumerated explicitly on purpose: a catch-all `_ => Mutating` would
+/// silently classify a future operation, and the projection-coverage test would then prove nothing.
+pub fn managed_workflow_effect(operation: &str) -> Option<ManagedWorkflowEffect> {
+    if !is_managed_workflow_operation(operation) {
+        return None;
+    }
+    Some(match operation {
+        // Core asks the User before either mutation, so neither is plain mutating.
+        "member.create" | "member.update" => ManagedWorkflowEffect::UserConfirmed,
+        // Reads: memory, mission, task lookup, thread, history, automation views, member views,
+        // workspace listing/reading, LOOM status/inspection/claim polling, and the read-only child.
+        "memory.view"
+        | "memory.search"
+        | "memory.read"
+        | "mission.list"
+        | "mission.get"
+        | "team.get_task"
+        | "team.list_tasks"
+        | "thread.list"
+        | "thread.search"
+        | "thread.read"
+        | "thread.runs"
+        | "single_chat.history"
+        | "history.search"
+        | "automation.list"
+        | "automation.get"
+        | "member.list"
+        | "member.get"
+        | "loom.status"
+        | "loom.inspect"
+        | "loom.subagent.run"
+        | "loom.workspace.list"
+        | "loom.workspace.read"
+        | "loom.workspace.poll" => ManagedWorkflowEffect::ReadOnly,
+        // Every remaining mutation, named one by one: a new managed operation has NO class until
+        // somebody decides it, so the coverage test below cannot pass by inheritance.
+        "loom.skill_suggest"
+        | "loom.plan"
+        | "loom.release"
+        | "loom.claim"
+        | "loom.claim_heartbeat"
+        | "loom.evidence"
+        | "loom.submit"
+        | "loom.stage-review"
+        | "loom.workspace.write"
+        | "loom.workspace.run"
+        | "loom.workspace.cancel"
+        | "thread.message.send"
+        | "memory.write"
+        | "mission.update"
+        | "mission.status"
+        | "team.create_task"
+        | "team.update_task"
+        | "automation.create"
+        | "automation.run"
+        | "automation.close"
+        | "automation.update"
+        | "automation.delete" => ManagedWorkflowEffect::Mutating,
+        _ => return None,
+    })
+}
+
+/// A schema is closed when every object that declares `properties` also forbids undeclared ones; a
+/// container that declares none (`oneOf`/`anyOf` branches) delegates the rule to its branches.
+///
+/// This is the projection-side reading of Core's own schemas, used by the tests of BOTH owners (the
+/// transport projection and `team_tool_catalog`), so neither can invent a flatter assumption than
+/// the schemas Core actually ships (`memory.view`, `memory.write`, `automation.create` and
+/// `thread.read` are rooted at `oneOf`).
+#[cfg(test)]
+pub(crate) fn closed_input_schema(schema: &Value) -> bool {
+    let Some(object) = schema.as_object() else {
+        return false;
+    };
+    let mut closed = true;
+    if object.get("properties").is_some_and(Value::is_object)
+        && object.get("additionalProperties") != Some(&Value::Bool(false))
+    {
+        closed = false;
+    }
+    for keyword in ["oneOf", "anyOf", "allOf"] {
+        if let Some(variants) = object.get(keyword).and_then(Value::as_array) {
+            for variant in variants {
+                closed &= closed_input_schema(variant);
+            }
+        }
+    }
+    closed
 }
 
 /// The three managed share-page operations the `loom_share_page` tool reaches: request → user
@@ -1420,7 +1593,32 @@ mod tests {
 
     #[test]
     fn managed_workflow_operations_are_the_loom_business_operations_plus_workspace_and_send() {
-        assert_eq!(MANAGED_WORKFLOW_OPERATIONS.len(), 18);
+        assert_eq!(MANAGED_WORKFLOW_OPERATIONS.len(), 47);
+        // The original eighteen managed delivery operations keep their exact order and prefix, so the
+        // published Host contract only ever grows by appending.
+        assert_eq!(
+            &MANAGED_WORKFLOW_OPERATIONS[..18],
+            &[
+                "loom.status",
+                "loom.skill_suggest",
+                "loom.plan",
+                "loom.release",
+                "loom.claim",
+                "loom.claim_heartbeat",
+                "loom.evidence",
+                "loom.submit",
+                "loom.inspect",
+                "loom.stage-review",
+                "loom.subagent.run",
+                "loom.workspace.list",
+                "loom.workspace.read",
+                "loom.workspace.write",
+                "loom.workspace.run",
+                "loom.workspace.poll",
+                "loom.workspace.cancel",
+                "thread.message.send",
+            ]
+        );
         // The read-only child is one managed operation like any other: it takes the bridge-supplied
         // request id and is reachable only through the closed catalog identity.
         assert!(is_managed_workflow_operation("loom.subagent.run"));
@@ -1472,17 +1670,319 @@ mod tests {
                 "{operation} must not take a bridge-supplied request id"
             );
         }
-        // `run`, the poll/cancel controls, bash and every other operation stay outside the managed set.
+        // The on-demand directory tier reads only: they reach the same closed catalog and never a
+        // second schema, a generic Core method or an arbitrary command.
         for operation in [
-            "thread.list",
-            "thread.read",
+            "memory.view",
+            "memory.search",
+            "memory.read",
             "memory.write",
+            "mission.list",
+            "mission.get",
             "mission.update",
-            "bash",
-            "",
+            "mission.status",
+            "team.create_task",
+            "team.get_task",
+            "team.list_tasks",
+            "team.update_task",
+            "thread.list",
+            "thread.search",
+            "thread.read",
+            "thread.runs",
+            "single_chat.history",
+            "history.search",
+            "automation.list",
+            "automation.get",
+            "automation.create",
+            "automation.run",
+            "automation.close",
+            "automation.update",
+            "automation.delete",
+            "member.list",
+            "member.get",
+            "member.update",
+            "member.create",
         ] {
+            assert!(is_managed_workflow_operation(operation), "{operation} must be managed");
+        }
+        // bash, an empty name and the retired/alias spellings stay outside the managed set.
+        for operation in ["bash", "", "share.page", "shares.create", "team.call_member"] {
             assert!(!is_managed_workflow_operation(operation), "{operation} must stay outside");
         }
+    }
+
+    /// The 50-operation catalog is projected exactly once: 47 managed workflow operations plus the
+    /// three operations of the separate managed share-page bridge. Every managed operation resolves
+    /// to exactly one catalog definition (the ONLY schema authority), one fixed CLI argv, one group
+    /// and one behaviour class — and nothing else in the catalog is projected at all.
+    #[test]
+    fn managed_projection_covers_the_whole_fifty_operation_catalog_once() {
+        assert_eq!(BUILTIN_TOOL_CLI_IDENTITIES.len(), 50);
+        assert_eq!(
+            MANAGED_WORKFLOW_OPERATIONS.len() + MANAGED_SHARE_PAGE_OPERATIONS.len(),
+            BUILTIN_TOOL_CLI_IDENTITIES.len()
+        );
+        let identities = BUILTIN_TOOL_CLI_IDENTITIES
+            .iter()
+            .map(|identity| identity.operation)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(identities.len(), BUILTIN_TOOL_CLI_IDENTITIES.len());
+
+        let mut projected = BTreeSet::new();
+        for operation in MANAGED_WORKFLOW_OPERATIONS {
+            assert!(projected.insert(operation), "{operation} is projected twice");
+            // One shipped CLI identity, whose derived argv is fixed lowercase words.
+            let identity = builtin_tool_identity_by_operation(operation)
+                .unwrap_or_else(|| panic!("{operation} has no CLI identity"));
+            assert_eq!(managed_workflow_group(operation), Some(identity.group));
+            let argv = builtin_tool_cli_argv(operation)
+                .unwrap_or_else(|| panic!("{operation} has no CLI argv"));
+            assert!(!argv.is_empty(), "{operation} has an empty argv");
+            if identity.action.is_empty() {
+                assert_eq!(argv, vec![identity.group.to_string()]);
+            } else {
+                assert_eq!(argv, vec![identity.group.to_string(), identity.action.to_string()]);
+            }
+            for word in &argv {
+                assert!(
+                    !word.is_empty()
+                        && word
+                            .chars()
+                            .all(|character| character.is_ascii_lowercase() || character == '-'),
+                    "{operation} has a non-literal CLI word: {word}"
+                );
+            }
+            // Exactly one definition in the single schema authority, and it is a closed shape.
+            // A real Core schema is not always a flat object — `memory.view`, `memory.write`,
+            // `automation.create` and `thread.read` are rooted at `oneOf` — so closure is read
+            // recursively: every object that declares `properties` forbids undeclared ones, and a
+            // branch container delegates that rule to its branches.
+            let definitions = builtin_tool_definitions()
+                .iter()
+                .filter(|definition| definition["name"].as_str() == Some(operation))
+                .collect::<Vec<_>>();
+            assert_eq!(definitions.len(), 1, "{operation} must have exactly one definition");
+            let schema = &definitions[0]["inputSchema"];
+            assert!(
+                closed_input_schema(schema),
+                "{operation} must keep Core's closed input schema"
+            );
+            // The recursive union the bridge accepts keys from is Core's own collector, and every
+            // key the schema requires is one it actually declares.
+            let mut fields = BTreeMap::new();
+            collect_schema_properties(schema, &mut fields);
+            for key in required_in_every_variant(schema) {
+                assert!(
+                    fields.contains_key(&key),
+                    "{operation} requires an undeclared input key {key}"
+                );
+            }
+            // A projection identity and an error contract exist for it like for every other op.
+            assert!(
+                !projection_identity(operation).unwrap().is_empty(),
+                "{operation} has no projection identity"
+            );
+            assert!(!error_contracts(operation).is_empty(), "{operation} has no error contract");
+            // ...and it is classified exactly once.
+            assert!(
+                managed_workflow_effect(operation).is_some(),
+                "{operation} has no behaviour classification"
+            );
+        }
+        for operation in MANAGED_SHARE_PAGE_OPERATIONS {
+            assert!(projected.insert(operation), "{operation} is projected twice");
+            assert!(!is_managed_workflow_operation(operation));
+        }
+        // A model-facing workflow call can never confirm a share on the User's behalf: the one
+        // confirming operation lives in the separate share bridge and is refused here outright.
+        assert!(!is_managed_workflow_operation("share.page.confirm"));
+        assert_eq!(
+            projected,
+            identities,
+            "the managed projection must cover the whole 50-operation catalog and nothing else"
+        );
+        // The confirmation gate belongs to Core: the only managed operations that ask the User are
+        // the two Member mutations, and that is recorded, not bypassed.
+        for operation in MANAGED_WORKFLOW_OPERATIONS {
+            let expected = matches!(operation, "member.create" | "member.update");
+            assert_eq!(
+                managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::UserConfirmed),
+                expected,
+                "{operation} user-confirmation classification drifted"
+            );
+        }
+    }
+
+    /// The caller's own authority and command identity. Mirrors `AUTHORITY_INPUT_KEYS` in the
+    /// managed bridge (asserted below from its embedded source). `requestId` is deliberately NOT
+    /// here: `member.update` requires it as a caller-chosen UUID and the workspace RPC operations
+    /// document it as an explicit retry id, so it is a TARGET field Core validates — while this
+    /// bridge's own per-call identity stays derived from the Run binding and travels as
+    /// `LOOM_BUILTIN_REQUEST_ID`.
+    const AUTHORITY_INPUT_KEYS: [&str; 11] = [
+        "agentRunId",
+        "runId",
+        "botId",
+        "creatorId",
+        "commandId",
+        "executionEpoch",
+        "reviewerAgentId",
+        "reviewedAt",
+        "tenantId",
+        "workspaceReal",
+        "logPath",
+    ];
+    /// The User's own decision. Mirrors `USER_DECISION_INPUT_KEYS` in the managed bridge.
+    const USER_DECISION_INPUT_KEYS: [&str; 10] = [
+        "confirm",
+        "confirmed",
+        "confirmation",
+        "approve",
+        "approved",
+        "approval",
+        "userConfirmed",
+        "force",
+        "skipConfirmation",
+        "bypassApproval",
+    ];
+
+    /// The recursive union of every key Core declares for one operation.
+    fn declared_input_keys(operation: &str) -> BTreeMap<String, Value> {
+        let definition = builtin_tool_definitions()
+            .iter()
+            .find(|definition| definition["name"].as_str() == Some(operation))
+            .unwrap_or_else(|| panic!("{operation} has no catalog definition"));
+        let mut fields = BTreeMap::new();
+        collect_schema_properties(&definition["inputSchema"], &mut fields);
+        fields
+    }
+
+    /// The equivalent of `validateLoomParams`' admission rule, expressed over the real catalog:
+    /// Core must declare the key for THIS operation, and it must be neither the User's decision nor
+    /// the caller's own authority.
+    fn bridge_accepts_input_key(operation: &str, key: &str) -> bool {
+        if !declared_input_keys(operation).contains_key(key) {
+            return false;
+        }
+        if USER_DECISION_INPUT_KEYS.contains(&key) {
+            return false;
+        }
+        !AUTHORITY_INPUT_KEYS.contains(&key)
+    }
+
+    /// The blocker this test closes: a blanket identity refusal made legitimate TARGET identifiers
+    /// unreachable, so `mission.get` (missionId), `member.get`/`member.update` (agentId) and
+    /// `thread.runs` (threadId/agentId) could never be called through the managed tool. Every key a
+    /// real catalog operation declares must pass the bridge's condition except the caller's own
+    /// authority and the User's decision.
+    #[test]
+    fn every_declared_catalog_key_is_admitted_unless_it_is_authority_or_user_decision() {
+        for operation in MANAGED_WORKFLOW_OPERATIONS {
+            for key in declared_input_keys(operation).keys() {
+                let blocked_by_policy =
+                    AUTHORITY_INPUT_KEYS.contains(&key.as_str()) || USER_DECISION_INPUT_KEYS.contains(&key.as_str());
+                assert_eq!(
+                    bridge_accepts_input_key(operation, key),
+                    !blocked_by_policy,
+                    "{operation}.{key} admission drifted"
+                );
+            }
+        }
+        // The exact targets the review named, checked one by one.
+        for (operation, key) in [
+            ("mission.get", "missionId"),
+            ("mission.list", "query"),
+            ("member.get", "agentId"),
+            ("member.update", "agentId"),
+            // `member.update` REQUIRES this caller-chosen UUID; refusing it made the operation
+            // unreachable. It is a business idempotency key, not this bridge's call identity.
+            ("member.update", "requestId"),
+            ("member.create", "creationKey"),
+            ("member.list", "agentId"),
+            ("thread.runs", "threadId"),
+            ("thread.runs", "agentId"),
+            ("thread.read", "messageId"),
+            ("thread.read", "replyChain"),
+            ("thread.search", "threadId"),
+            ("history.search", "threadIds"),
+            ("single_chat.history", "threadId"),
+            ("automation.get", "automationId"),
+            ("automation.create", "prompt"),
+            ("automation.create", "member"),
+            ("memory.view", "scope"),
+            ("memory.search", "query"),
+            ("memory.read", "memoryIds"),
+            ("memory.write", "scope"),
+            ("team.get_task", "taskId"),
+            // A workspace RPC retry id Core documents as caller-chosen.
+            ("loom.workspace.read", "requestId"),
+            ("loom.workspace.poll", "requestId"),
+            ("loom.workspace.cancel", "requestId"),
+        ] {
+            if declared_input_keys(operation).contains_key(key) {
+                assert!(
+                    bridge_accepts_input_key(operation, key),
+                    "{operation}.{key} is a legitimate catalog input and must be admitted"
+                );
+            }
+        }
+        // ...and the refusals that must survive the split.
+        for (operation, key) in [
+            ("mission.get", "agentRunId"),
+            ("member.get", "confirm"),
+            ("member.update", "approved"),
+            ("thread.message.send", "force"),
+            ("loom.stage-review", "reviewerAgentId"),
+            ("loom.plan", "creatorId"),
+        ] {
+            assert!(
+                !bridge_accepts_input_key(operation, key),
+                "{operation}.{key} must stay refused"
+            );
+        }
+        // The one field the review found mis-blocked is required by Core, and the bridge must keep
+        // its OWN call identity out of it.
+        let member_update = builtin_tool_definitions()
+            .iter()
+            .find(|definition| definition["name"] == "member.update")
+            .unwrap();
+        assert!(
+            required_in_every_variant(&member_update["inputSchema"]).contains(&"requestId".to_string()),
+            "member.update must require requestId"
+        );
+        assert!(!AUTHORITY_INPUT_KEYS.contains(&"requestId"));
+        assert!(
+            crate::pi::MANAGED_WORKFLOW_TOOL_EXTENSION.contains("env[REQUEST_ID_ENV] = requestId"),
+            "the child request identity must come from the derived id, never from an input field"
+        );
+        // The bridge's own lists are the same two sets: every name appears in its embedded source, so
+        // the TypeScript policy and this boundary test cannot drift apart silently.
+        let source = crate::pi::MANAGED_WORKFLOW_TOOL_EXTENSION;
+        for key in AUTHORITY_INPUT_KEYS.iter().chain(USER_DECISION_INPUT_KEYS.iter()) {
+            assert!(source.contains(*key), "the bridge source lost {key}");
+        }
+        for key in ["missionId", "agentId", "threadId", "campId", "memberId"] {
+            assert!(
+                !AUTHORITY_INPUT_KEYS.contains(&key),
+                "{key} is a TARGET identifier, not caller authority"
+            );
+        }
+        // The classification is explicit: no catch-all can hide a new operation behind `Mutating`.
+        let read_only = MANAGED_WORKFLOW_OPERATIONS
+            .iter()
+            .filter(|operation| managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::ReadOnly))
+            .count();
+        let mutating = MANAGED_WORKFLOW_OPERATIONS
+            .iter()
+            .filter(|operation| managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::Mutating))
+            .count();
+        let user_confirmed = MANAGED_WORKFLOW_OPERATIONS
+            .iter()
+            .filter(|operation| managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::UserConfirmed))
+            .count();
+        assert_eq!((read_only, mutating, user_confirmed), (23, 22, 2));
+        assert_eq!(managed_workflow_effect("bash"), None);
+        assert_eq!(managed_workflow_effect("share.page.confirm"), None);
     }
 
     #[test]

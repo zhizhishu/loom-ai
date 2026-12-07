@@ -8,11 +8,21 @@
  *   deliberately outside every guarded policy. The result was that a human/test host recorded the
  *   Run's own artifacts for it.
  * - This module is the *typed bridge* for exactly that gap: one tool (`loom_loom`) that can reach
- *   only the managed operations Core already ships for a managed delivery — the ten `loom.*`
- *   business operations, one bounded read-only `loom.subagent.run`, the six `loom.workspace.*` RPC
- *   operations that move real bytes into and out of the Run's authorized workspace, and one
- *   ordinary `thread.message.send` — spawned as a fixed trusted executable with no shell, with the
- *   operation parameters on stdin as one JSON object.
+ *   only the managed operations Core already ships — the ten `loom.*` business operations, one
+ *   bounded read-only `loom.subagent.run`, the six `loom.workspace.*` RPC operations that move real
+ *   bytes into and out of the Run's authorized workspace, one ordinary `thread.message.send`, and the
+ *   on-demand directory tier (memory, mission, task, thread, history, single chat, automation,
+ *   member) a Run needs to orient itself before it acts — spawned as a fixed trusted executable with
+ *   no shell, with the operation parameters on stdin as one JSON object.
+ *
+ * One schema authority, projected on demand: the operation set, every input schema and every CLI
+ * argv word come from the Core-materialized contract this Host already receives
+ * (`loom-workflow-contract.json`, built from `team_tool_catalog` and
+ * `builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS`). This file keeps NO second operation,
+ * schema or argv table: it derives them. Because the whole catalog would be far too much prompt for
+ * one tool, the delivery family is described eagerly and everything else is answered by `help`
+ * (alias `list_operations`) — a discovery call that starts no child and returns one family, or one
+ * operation's complete Core schema, at a time.
  *
  * Binary deliveries: Pi's own `write` tool is text-only, so a Run cannot materialize a `.docx` with
  * it. After an untruncated `loom.workspace.read`, this bridge decodes the returned bytes itself and
@@ -35,8 +45,11 @@
  *
  * Non-goals (hard boundaries):
  * - No `bash`, no arbitrary CLI, no MCP, no `--input-file` path, and no model text in argv. The argv
- *   is two fixed words (one for `send`) taken from a closed table; the model's parameters travel on
- *   stdin only.
+ *   is Core's own published `command` for the operation (one word for `send`); the model's
+ *   parameters travel on stdin only.
+ * - No generic Core forwarder: a call names one operation of the published closed set, and an
+ *   operation, key, identity field or confirmation Core did not publish is refused before a child
+ *   starts.
  * - No arbitrary output path and no delete: the only file this module ever creates is one generated
  *   copy under the Run's attachment output root, and it never overwrites an existing name.
  * - No silent retry: an unknown outcome is reported as indeterminate instead of being re-sent with a
@@ -58,100 +71,162 @@ export const REQUEST_ID_ENV = "LOOM_BUILTIN_REQUEST_ID"
 export const CLI_ENV = "LOOM_AGENT_CLI"
 
 /**
- * The only operations this tool may reach, in Core's catalog order: the ten `loom.*` business
- * operations, the one bounded read-only `loom.subagent.run`, the six workspace RPC operations a
- * managed delivery needs, and the one ordinary group send. Native `bash` and MCP stay outside it.
+ * The discovery operation names. They are NOT Core business operations and are never forwarded to a
+ * child: `help` answers from the Core-materialized contract this bridge already loaded, so a model
+ * asks for one family — or one operation — at a time instead of receiving every schema at once.
+ * `list_operations` is accepted as the alias of a no-argument `help`.
  */
-export const LOOM_OPERATIONS = Object.freeze([
-  "loom.status",
-  "loom.skill_suggest",
-  "loom.plan",
-  "loom.release",
-  "loom.claim",
-  "loom.claim_heartbeat",
-  "loom.evidence",
-  "loom.submit",
-  "loom.inspect",
-  "loom.stage-review",
-  "loom.subagent.run",
-  "loom.workspace.list",
-  "loom.workspace.read",
-  "loom.workspace.write",
-  "loom.workspace.run",
-  "loom.workspace.poll",
-  "loom.workspace.cancel",
-  "thread.message.send",
-])
+export const HELP_OPERATION = "help"
+export const LIST_OPERATIONS_ALIAS = "list_operations"
+export const DISCOVERY_OPERATIONS: readonly string[] = Object.freeze([HELP_OPERATION, LIST_OPERATIONS_ALIAS])
+/** The only keys a discovery call may carry. */
+export const DISCOVERY_INPUT_KEYS: readonly string[] = Object.freeze(["group", "operation"])
+/** A discovery answer is documentation, never a payload: far below any result budget. */
+export const MAX_DISCOVERY_BYTES = 16 * 1024
 
-/** Operation → the two fixed CLI words. Never assembled from model text. */
-export const LOOM_OPERATION_ARGV: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  "loom.status": ["loom", "status"],
-  "loom.skill_suggest": ["loom", "skill-suggest"],
-  "loom.plan": ["loom", "plan"],
-  "loom.release": ["loom", "release"],
-  "loom.claim": ["loom", "claim"],
-  "loom.claim_heartbeat": ["loom", "claim-heartbeat"],
-  "loom.evidence": ["loom", "evidence"],
-  "loom.submit": ["loom", "submit"],
-  "loom.inspect": ["loom", "inspect"],
-  "loom.stage-review": ["loom", "stage-review"],
-  // One bounded read-only child of this Run; Core mints the child call identity.
-  "loom.subagent.run": ["loom", "subagent-run"],
-  "loom.workspace.list": ["workspace", "list"],
-  "loom.workspace.read": ["workspace", "read"],
-  "loom.workspace.write": ["workspace", "write"],
-  "loom.workspace.run": ["workspace", "run"],
-  "loom.workspace.poll": ["workspace", "poll"],
-  "loom.workspace.cancel": ["workspace", "cancel"],
-  // The one operation outside the `loom loom` family: the ordinary group send whose `files` names
-  // the local copy this bridge materialized under LOOM_ATTACHMENT_OUTPUT_DIR.
-  "thread.message.send": ["send"],
-})
+export function isDiscoveryOperation(operation: unknown): boolean {
+  return typeof operation === "string" && DISCOVERY_OPERATIONS.includes(operation)
+}
 
 /**
- * The exact parameter keys each operation may carry, mirroring Core's closed input schemas
- * (`crates/loom-core/src/loom_tool.rs`). Anything else — `agentRunId`, `commandId`, `missionId`,
- * `creatorId`, `executionEpoch`, … — is rejected before a child is started, and Core's
- * `additionalProperties: false` schemas reject it again on the wire.
+ * The managed operation set, IN CORE'S ORDER, derived from the Core-materialized contract document.
  *
- * `claimId`/`fenceGeneration` are the one exception below, and only as input to
- * `loom.claim_heartbeat`: a heartbeat names which of *this Run's own* claims to renew, and Core
- * still refuses a claim this Run does not hold. No other operation lists them, so the per-operation
- * key set below stays the authority.
+ * There is deliberately no operation table here. Core's `managed_workflow_contract()`
+ * (`crates/loom-core/src/pi.rs`) projects `MANAGED_WORKFLOW_OPERATIONS` from the one
+ * `team_tool_catalog` schema owner, and this bridge reads exactly that document; a second table in
+ * TypeScript would be a second authority for the same closed set.
  */
-export const LOOM_INPUT_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  "loom.status": [],
-  "loom.skill_suggest": ["name", "description", "instructions", "rationale"],
-  "loom.plan": ["goal", "acceptanceCriteriaVersion", "criteria", "tasks", "dependencies"],
-  "loom.release": ["taskId"],
-  "loom.claim": ["taskId", "leaseSeconds"],
-  "loom.claim_heartbeat": ["claimId", "fenceGeneration"],
-  "loom.evidence": ["relativePath", "taskId", "contentType"],
-  "loom.submit": ["taskId", "evidenceIds", "previousCandidateId"],
-  "loom.inspect": ["taskId"],
-  "loom.stage-review": [
-    "taskId",
-    "candidateId",
-    "policyRevision",
-    "manifestHash",
-    "verdict",
-    "reason",
-    "criteriaResults",
-  ],
-  // The read-only child takes one task and two bounds that may only narrow Core's defaults.
-  "loom.subagent.run": ["task", "focus", "timeoutSeconds", "maxSummaryChars"],
-  // The workspace keys are Core's own closed catalog keys, never a second registry. `data` is the
-  // complete base64 payload of one write; there is no mode, append, delete or output-path key.
-  "loom.workspace.list": ["workspaceId", "path", "limit", "requestId", "timeoutMs"],
-  "loom.workspace.read": ["workspaceId", "path", "offset", "maxBytes", "requestId", "timeoutMs"],
-  "loom.workspace.write": ["workspaceId", "path", "data", "requestId", "timeoutMs"],
-  "loom.workspace.run": ["workspaceId", "toolId", "args", "cwd", "requestId", "timeoutMs"],
-  "loom.workspace.poll": ["requestId", "afterSeq", "limit"],
-  "loom.workspace.cancel": ["requestId"],
-  // `thread.message.send` declares exactly five keys in Core's catalog schema. `taskId` is a legacy
-  // input alias the Core validator tolerates, not a schema key, so it is not offered here.
-  "thread.message.send": ["body", "to", "mentionUser", "publicOnly", "files"],
-})
+export function loomOperations(contracts: WorkflowContracts): readonly string[] {
+  return Object.keys(contracts ?? {})
+}
+
+/**
+ * The fixed CLI words Core published for one operation (its `command`, projected from
+ * `BUILTIN_TOOL_CLI_IDENTITIES`). The model never supplies a word, and a contract without one is
+ * refused rather than guessed: an operation that cannot name its CLI identity is not callable.
+ */
+export function operationCommand(contracts: WorkflowContracts, operation: string): readonly string[] {
+  const command = contracts?.[operation]?.command
+  if (!Array.isArray(command) || command.length === 0) throw new Error("loom_contract_command_missing")
+  return command as readonly string[]
+}
+
+/** The CLI group word one operation belongs to (`loom`, `workspace`, `memory`, `task`, …). */
+export function operationGroup(contracts: WorkflowContracts, operation: string): string {
+  const command = publishedCommand(contracts, operation)
+  if (command !== null) return command[0]
+  // A Core that has not published `command` yet still gets usable discovery: group by the
+  // operation's own leading word. Only the label is provisional — a call still needs the real
+  // command, so this can never invent an argv word.
+  return operation.split(".")[0]
+}
+
+/**
+ * The closed input key names of one operation, unioned over every `oneOf`/`anyOf`/`allOf` branch.
+ *
+ * Deriving them is what keeps this bridge free of a second schema table: a key Core does not declare
+ * cannot pass `validateLoomParams`, and a key Core adds needs no edit here. `missionId`, `agentId`,
+ * `threadId` and every other TARGET identifier are declared by Core per operation and are therefore
+ * accepted exactly where Core accepts them.
+ */
+export function operationInputKeys(contracts: WorkflowContracts, operation: string): readonly string[] {
+  const fields = contracts?.[operation]?.inputFields
+  return isRecord(fields) ? Object.keys(fields) : []
+}
+
+/** The keys Core requires in EVERY variant of that operation's input, and nothing more. */
+export function operationRequiredKeys(contracts: WorkflowContracts, operation: string): readonly string[] {
+  const required = contracts?.[operation]?.requiredKeys
+  return Array.isArray(required) ? (required as readonly string[]) : []
+}
+
+/** One Core input schema exactly as Core wrote it, without this bridge's computed companions. */
+export function publishedInputSchema(row: Record<string, unknown>): Record<string, unknown> {
+  const published: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(row)) {
+    if (key === "command" || key === "inputFields" || key === "requiredKeys") continue
+    published[key] = value
+  }
+  return published
+}
+
+/** The recursive closed shape of one Core input schema. */
+export type WorkflowInputShape = {
+  /** Every property name declared at the root or in any branch, first declaration wins. */
+  inputFields: Record<string, unknown>
+  /** The keys required by every `oneOf`/`anyOf` variant. */
+  requiredKeys: string[]
+}
+
+/**
+ * Read one Core input schema as a closed shape, following `properties` through `oneOf`/`anyOf`/
+ * `allOf` exactly like Core's own `collect_schema_properties` / `required_in_every_variant`.
+ *
+ * A real Core schema is often a branch container rather than a flat object: `memory.view`,
+ * `memory.write`, `automation.create` and `thread.read` are rooted at `oneOf` and carry no root
+ * `properties` at all. Treating those as "not an object schema" refused the whole managed Host, so
+ * the rule is: every object that declares `properties` must also forbid undeclared ones
+ * (`additionalProperties: false`), and a container that declares none delegates that rule to its
+ * branches. Nothing is rewritten: the full schema — branches included — is what `help` publishes.
+ */
+export function closedInputShape(schema: unknown): WorkflowInputShape | null {
+  const inputFields: Record<string, unknown> = {}
+  if (!collectClosedFields(schema, inputFields)) return null
+  return { inputFields, requiredKeys: requiredInEveryVariant(schema) }
+}
+
+function collectClosedFields(schema: unknown, inputFields: Record<string, unknown>): boolean {
+  if (!isRecord(schema)) return false
+  let closed = true
+  const properties = schema.properties
+  if (isRecord(properties)) {
+    for (const [name, definition] of Object.entries(properties)) {
+      if (!Object.hasOwn(inputFields, name)) inputFields[name] = definition
+    }
+    // A schema that declares properties must refuse everything else.
+    if (schema.additionalProperties !== false) closed = false
+  }
+  for (const keyword of ["oneOf", "anyOf", "allOf"]) {
+    const variants = schema[keyword]
+    if (!Array.isArray(variants)) continue
+    for (const variant of variants) {
+      if (!collectClosedFields(variant, inputFields)) closed = false
+    }
+  }
+  return closed
+}
+
+/** The keys required by every variant, mirroring Core's `required_in_every_variant`. */
+function requiredInEveryVariant(schema: unknown): string[] {
+  if (!isRecord(schema)) return []
+  for (const keyword of ["oneOf", "anyOf"]) {
+    const variants = schema[keyword]
+    if (!Array.isArray(variants) || variants.length === 0) continue
+    let intersection: Set<string> | null = null
+    for (const variant of variants) {
+      const next = new Set(requiredInEveryVariant(variant))
+      if (intersection === null) {
+        intersection = next
+        continue
+      }
+      for (const key of [...intersection]) {
+        if (!next.has(key)) intersection.delete(key)
+      }
+    }
+    return [...(intersection ?? new Set<string>())]
+  }
+  const declared = schema.required
+  const required = new Set<string>(
+    Array.isArray(declared) ? declared.filter((key): key is string => typeof key === "string") : [],
+  )
+  const all = schema.allOf
+  if (Array.isArray(all)) {
+    for (const variant of all) {
+      for (const key of requiredInEveryVariant(variant)) required.add(key)
+    }
+  }
+  return [...required]
+}
 
 /**
  * The input keys this bridge projects to a provider as bare scalars.
@@ -176,29 +251,56 @@ export const WORKSPACE_PROVIDER_KEYS = Object.freeze([
 ])
 
 /**
- * Identity an operation could try to claim for itself. Never accepted from the model.
+ * The caller's own authority, and the command identity Core mints.
  *
- * `claimId` and `fenceGeneration` are intentionally absent: `loom.claim_heartbeat` takes them as
- * input to name the lease it renews. They grant nothing on their own — Core renews only a claim
- * held by the authenticated Run at the current fence — and every other operation's key set above
- * still refuses them.
+ * These are refused even where a Core schema declares them: naming them can only be an attempt to act
+ * as somebody else. Core authenticates the Run, bot, epoch, tenant, workspace and command from the
+ * binding this Host was launched with, never from a tool input.
+ *
+ * TARGET identifiers — `missionId`, `agentId`, `memberId`, `threadId`, `campId`, … — are deliberately
+ * NOT listed here. Core declares them per operation, they name an object the authenticated Run may
+ * already address, and Core authorizes that access itself; the operation's own closed key set
+ * (`operationInputKeys`) is what keeps them out of every operation that does not declare them.
+ *
+ * `requestId` is a TARGET too, and it is never the call identity: `member.update` REQUIRES it as a
+ * caller-chosen, Core-validated UUID (`member_update_input_schema`), and the workspace RPC operations
+ * document it as an explicit retry id. This bridge's own per-call request id is derived from the Run
+ * binding and passed as the `LOOM_BUILTIN_REQUEST_ID` environment value (never read from, or written
+ * to, a model parameter), so the two can never be confused.
  */
-export const FORBIDDEN_INPUT_KEYS = Object.freeze([
+export const AUTHORITY_INPUT_KEYS: readonly string[] = Object.freeze([
   "agentRunId",
   "runId",
   "botId",
-  "agentId",
-  "missionId",
-  "campId",
   "creatorId",
   "commandId",
-  "requestId",
   "executionEpoch",
   "reviewerAgentId",
   "reviewedAt",
   "tenantId",
   "workspaceReal",
   "logPath",
+])
+
+/**
+ * The User's own decision, which no model may assert for them.
+ *
+ * Kept separate from [`AUTHORITY_INPUT_KEYS`] because it is a different fact: not "who is this" but
+ * "what did the human decide". Core's Member card, automation confirmation, workspace command
+ * approval and share page are all decided outside a tool input, and this bridge must never be able to
+ * stand in for them.
+ */
+export const USER_DECISION_INPUT_KEYS: readonly string[] = Object.freeze([
+  "confirm",
+  "confirmed",
+  "confirmation",
+  "approve",
+  "approved",
+  "approval",
+  "userConfirmed",
+  "force",
+  "skipConfirmation",
+  "bypassApproval",
 ])
 
 /**
@@ -430,36 +532,86 @@ export function materializedExtension(requestedPath: unknown): string {
 
 export type LoomCall = { operation: string; input: Record<string, unknown> }
 export type WorkflowContracts = Readonly<Record<string, Record<string, unknown>>>
+/** Bound on the closed set Core may publish: a runaway document must fail the tool, not the Host. */
+export const MAX_MANAGED_OPERATIONS = 64
+/** Bound on the materialized contract file: the whole 47-operation catalog fits, nothing streams. */
+export const MAX_CONTRACT_FILE_BYTES = 262_144
+/** The operations of the separate managed share bridge, which this tool may never reach. */
+export const SHARE_PAGE_PREFIX = "share.page."
+const OPERATION_NAME = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_.-]*$/u
+const CLOSED_INPUT_KEY = /^[A-Za-z][A-Za-z0-9_]*$/u
+const CLI_WORD = /^[a-z][a-z-]*$/u
+
+/**
+ * The projection contract this bridge reads, materialized by Core beside the private Host binding.
+ *
+ * `2` is the managed-projection contract: every row carries its `inputSchema` AND the fixed CLI
+ * `command` Core projects from its own CLI identity table, so this bridge needs no argv table of its
+ * own. A document of any other version is refused instead of being half-understood.
+ */
+export const WORKFLOW_CONTRACT_SCHEMA_VERSION = 2
 
 /** Core materializes its existing schemas beside the private Host binding. */
 export function workflowContracts(value: unknown): WorkflowContracts {
-  if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.operations)
-    || value.operations.length !== LOOM_OPERATIONS.length) throw new Error("loom_contract_invalid")
+  if (!isRecord(value) || value.schemaVersion !== WORKFLOW_CONTRACT_SCHEMA_VERSION
+    || !Array.isArray(value.operations)
+    || value.operations.length === 0 || value.operations.length > MAX_MANAGED_OPERATIONS) {
+    throw new Error(isRecord(value) && value.schemaVersion !== WORKFLOW_CONTRACT_SCHEMA_VERSION
+      ? "loom_contract_version_unsupported"
+      : "loom_contract_invalid")
+  }
   const contracts: Record<string, Record<string, unknown>> = Object.create(null)
   for (const row of value.operations) {
-    if (!isRecord(row) || typeof row.operation !== "string" || !LOOM_OPERATIONS.includes(row.operation)
-      || Object.hasOwn(contracts, row.operation) || !isRecord(row.inputSchema)) throw new Error("loom_contract_invalid")
+    if (!isRecord(row) || typeof row.operation !== "string" || !OPERATION_NAME.test(row.operation)
+      || Object.hasOwn(contracts, row.operation) || !isRecord(row.inputSchema)) {
+      throw new Error("loom_contract_invalid")
+    }
+    // A share-page operation has its own managed bridge and ends in a real user confirmation, so it
+    // can never be reachable through this tool — `share.page.confirm` above all. A contract that
+    // tries to smuggle one in fails the whole load instead of being silently ignored.
+    if (row.operation.startsWith(SHARE_PAGE_PREFIX)) throw new Error("loom_contract_share_operation")
     const schema = row.inputSchema
-    if (schema.type !== "object" || schema.additionalProperties !== false || !isRecord(schema.properties)) {
-      throw new Error("loom_contract_invalid")
+    // A real Core input schema is not always a flat object: `memory.view`, `memory.write`,
+    // `automation.create` and `thread.read` are rooted at `oneOf`. The closed shape is read
+    // recursively, and the full schema (branches included) is what this bridge keeps.
+    const shape = closedInputShape(schema)
+    if (shape === null) throw new Error("loom_contract_invalid")
+    const keys = Object.keys(shape.inputFields)
+    if (keys.some(key => !CLOSED_INPUT_KEY.test(key))) throw new Error("loom_contract_invalid")
+    if (shape.requiredKeys.some(key => !keys.includes(key))) throw new Error("loom_contract_invalid")
+    // Core's fixed CLI words for this operation, projected from its own CLI identity table. A
+    // contract row without a usable command is not callable at all, so it fails the load instead of
+    // leaving a tool that cannot reach anything.
+    const command = closedCommand(row.command)
+    if (command === null) throw new Error("loom_contract_command_missing")
+    contracts[row.operation] = {
+      ...schema,
+      command,
+      inputFields: shape.inputFields,
+      requiredKeys: shape.requiredKeys,
     }
-    const expected = [...LOOM_INPUT_KEYS[row.operation]].sort()
-    if (JSON.stringify(Object.keys(schema.properties).sort()) !== JSON.stringify(expected)) {
-      throw new Error("loom_contract_keys_changed")
-    }
-    const required = schema.required ?? []
-    if (!Array.isArray(required) || required.some(key => typeof key !== "string" || !expected.includes(key))) {
-      throw new Error("loom_contract_invalid")
-    }
-    contracts[row.operation] = schema
   }
   return Object.freeze(contracts)
+}
+
+/** One published `command` array, or `null` when Core did not publish a usable one. */
+function closedCommand(raw: unknown): readonly string[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 2) return null
+  for (const word of raw) {
+    if (typeof word !== "string" || !CLI_WORD.test(word)) return null
+  }
+  return Object.freeze([...raw]) as readonly string[]
 }
 
 export function readWorkflowContracts(file: string): WorkflowContracts {
   if (!isAbsolute(file)) throw new Error("loom_contract_path_invalid")
   const info = lstatSync(file)
-  if (!info.isFile() || info.isSymbolicLink() || info.size > 65536) throw new Error("loom_contract_file_invalid")
+  // The document now carries the whole managed catalog (47 Core input schemas plus their fixed CLI
+  // words), so the bound is one block large enough for it and still far below anything a Host would
+  // stream. The file is Core-written inside the private Host root and never model-influenced.
+  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_CONTRACT_FILE_BYTES) {
+    throw new Error("loom_contract_file_invalid")
+  }
   return workflowContracts(JSON.parse(readFileSync(file, "utf8")))
 }
 
@@ -474,16 +626,27 @@ export function validateLoomParams(
     if (key !== "operation" && key !== "input") return { ok: false, code: `loom_param_unknown:${key}` }
   }
   const operation = params.operation
-  if (typeof operation !== "string" || !LOOM_OPERATIONS.includes(operation)) {
+  if (typeof operation !== "string" || operation.length === 0) {
+    return { ok: false, code: "loom_operation_not_allowed" }
+  }
+  // Discovery is this bridge's own documentation path: it starts no child and names no Core
+  // operation, so it is answered from the loaded contract itself (see `discoveryAnswer`).
+  if (isDiscoveryOperation(operation)) return validateDiscoveryParams(operation, params.input)
+  if (!Object.hasOwn(contracts, operation)) {
     return { ok: false, code: "loom_operation_not_allowed" }
   }
   const rawInput = params.input === undefined || params.input === null ? {} : params.input
   if (!isRecord(rawInput)) return { ok: false, code: "loom_input_not_object" }
-  const allowed = LOOM_INPUT_KEYS[operation] ?? []
+  // The closed key set is Core's own schema (every `oneOf`/`anyOf` branch unioned), never a second
+  // table here: a key Core does not declare for THIS operation cannot reach a child, and no operation
+  // can be widened by naming a field another operation happens to accept.
+  const allowed = operationInputKeys(contracts, operation)
   for (const key of Object.keys(rawInput)) {
-    const controlId = key === "requestId" && (operation === "loom.workspace.poll" || operation === "loom.workspace.cancel")
-    if (FORBIDDEN_INPUT_KEYS.includes(key) && !controlId) return { ok: false, code: `loom_identity_not_allowed:${key}` }
     if (!allowed.includes(key)) return { ok: false, code: `loom_input_not_allowed:${key}` }
+    // Core's catalog decides which TARGET identifiers exist per operation; only the caller's own
+    // authority and the User's decision survive that rule, and neither may ever be asserted here.
+    if (USER_DECISION_INPUT_KEYS.includes(key)) return { ok: false, code: `loom_user_decision_not_allowed:${key}` }
+    if (AUTHORITY_INPUT_KEYS.includes(key)) return { ok: false, code: `loom_authority_not_allowed:${key}` }
   }
   if (operation === "loom.workspace.poll" || operation === "loom.workspace.cancel") {
     if (typeof rawInput.requestId !== "string" || !/^wrpc_[0-9a-f]{64}$/.test(rawInput.requestId)) return { ok: false, code: "loom_request_id_invalid" }
@@ -496,9 +659,8 @@ export function validateLoomParams(
     }
     if (rawInput.cwd !== undefined && rawInput.cwd !== "" && workspacePathProblem(rawInput.cwd, { write: false })) return { ok: false, code: "loom_workspace_cwd_invalid" }
   }
-  const schema = contracts?.[operation]
-  if (!schema) return { ok: false, code: "loom_contract_missing" }
-  const missing = ((schema.required ?? []) as string[]).filter(key => !Object.hasOwn(rawInput, key))
+  // `Object.hasOwn` above already proved this operation's row exists.
+  const missing = operationRequiredKeys(contracts, operation).filter(key => !Object.hasOwn(rawInput, key))
   if (missing.length) return { ok: false, code: `loom_input_required:${missing.join(",")}` }
   if (operation === "loom.evidence") {
     const problem = evidencePathProblem(rawInput.relativePath)
@@ -530,6 +692,120 @@ export function validateLoomParams(
     if (problem) return { ok: false, code: `loom_subagent_${problem}` }
   }
   return { ok: true, call: { operation, input: rawInput } }
+}
+
+/**
+ * Accept exactly `{ group? }` or `{ operation? }` for a discovery call.
+ *
+ * Discovery is documentation, not business: it carries no identity, no request id and no Core
+ * payload, so it can neither read nor change anything. `list_operations` is the alias of a
+ * no-argument `help`; naming a target through the alias is refused so there is only one spelling per
+ * request.
+ */
+function validateDiscoveryParams(
+  operation: string,
+  rawInput: unknown,
+): { ok: true; call: LoomCall } | { ok: false; code: string } {
+  const input = rawInput === undefined || rawInput === null ? {} : rawInput
+  if (!isRecord(input)) return { ok: false, code: "loom_input_not_object" }
+  for (const key of Object.keys(input)) {
+    if (!DISCOVERY_INPUT_KEYS.includes(key)) return { ok: false, code: `loom_input_not_allowed:${key}` }
+  }
+  const group = input.group
+  const target = input.operation
+  if (group !== undefined && (typeof group !== "string" || !/^[a-z][a-z0-9-]*$/u.test(group))) {
+    return { ok: false, code: "loom_discovery_group_invalid" }
+  }
+  if (target !== undefined
+    && (typeof target !== "string" || target.length === 0 || target.length > 200 || target.includes("\0"))) {
+    return { ok: false, code: "loom_discovery_operation_invalid" }
+  }
+  if (group !== undefined && target !== undefined) return { ok: false, code: "loom_discovery_target_ambiguous" }
+  if (operation === LIST_OPERATIONS_ALIAS && (group !== undefined || target !== undefined)) {
+    return { ok: false, code: "loom_discovery_target_ambiguous" }
+  }
+  return { ok: true, call: { operation, input } }
+}
+
+/**
+ * The answer to one discovery call, built only from the Core-materialized contract.
+ *
+ * Layering: no argument returns every family and its operations (a few short lines), `{group}`
+ * returns one family with the required/optional keys of each operation, and `{operation}` returns
+ * that operation's complete Core input schema. The model therefore pays for one schema at a time
+ * instead of receiving the whole catalog in its prompt.
+ */
+export function discoveryAnswer(contracts: WorkflowContracts, input: Record<string, unknown>): string {
+  const target = typeof input.operation === "string" ? input.operation : null
+  const group = typeof input.group === "string" ? input.group : null
+  const operations = loomOperations(contracts)
+  if (target !== null) {
+    const schema = contracts[target]
+    if (!isRecord(schema)) {
+      return boundedDiscovery(JSON.stringify({
+        error: "loom_discovery_unknown_operation",
+        operation: target,
+        hint: "Call help with no arguments for the published families.",
+      }))
+    }
+    const required = [...operationRequiredKeys(contracts, target)]
+    return boundedDiscovery(JSON.stringify({
+      operation: target,
+      group: operationGroup(contracts, target),
+      command: publishedCommand(contracts, target),
+      required,
+      optional: operationInputKeys(contracts, target).filter(key => !required.includes(key)),
+      // Core's schema EXACTLY as written, `oneOf`/`anyOf` branches included: discovery must never be a
+      // lossy rewrite, or the model would be calling a shape Core does not accept.
+      inputSchema: publishedInputSchema(schema),
+    }))
+  }
+  const families = new Map<string, string[]>()
+  for (const operation of operations) {
+    const key = operationGroup(contracts, operation)
+    const members = families.get(key) ?? []
+    members.push(operation)
+    families.set(key, members)
+  }
+  if (group !== null) {
+    const members = families.get(group)
+    if (members === undefined) {
+      return boundedDiscovery(JSON.stringify({
+        error: "loom_discovery_unknown_group",
+        group,
+        groups: [...families.keys()],
+      }))
+    }
+    return boundedDiscovery(JSON.stringify({
+      group,
+      operations: members.map(operation => {
+        const required = [...operationRequiredKeys(contracts, operation)]
+        return {
+          operation,
+          required,
+          optional: operationInputKeys(contracts, operation).filter(key => !required.includes(key)),
+        }
+      }),
+      hint: "Call help with {operation} for that operation's complete input schema.",
+    }))
+  }
+  return boundedDiscovery(JSON.stringify({
+    operations: operations.length,
+    groups: [...families.entries()].map(([name, members]) => ({ group: name, operations: members })),
+    hint: "Call help with {group} for one family, or {operation} for one complete input schema. The caller's own Run, Member, Mission and bot authority and the User's own confirmation always come from Core; a target identifier such as missionId or agentId is passed only where Core declares it.",
+  }))
+}
+
+/** One bounded discovery answer in UTF-8 bytes. */
+function boundedDiscovery(text: string): string {
+  if (Buffer.byteLength(text, "utf8") <= MAX_DISCOVERY_BYTES) return text
+  return `${text.slice(0, MAX_DISCOVERY_BYTES)}\n[loom] help answer truncated; ask for one group or one operation.`
+}
+
+/** The published CLI words of one operation, or `null` when this Core did not publish them. */
+export function publishedCommand(contracts: WorkflowContracts, operation: string): readonly string[] | null {
+  const command = contracts?.[operation]?.command
+  return Array.isArray(command) && command.length > 0 ? (command as readonly string[]) : null
 }
 
 /**
@@ -661,41 +937,90 @@ function containedIn(root: string, target: string): boolean {
 }
 
 /**
+ * The delivery tier: the operations whose input hints are published eagerly.
+ *
+ * The managed bridge carries the whole catalog, but the model's prompt should not carry every
+ * schema. The eager tier is the original managed delivery surface — the `loom.*` family plus the one
+ * ordinary group send — whose hints Core has always projected; every other family (memory, mission,
+ * task, thread, history, single chat, automation, member) is reached through `help` on demand. The
+ * rule is a family test, not a table: a new directory operation needs no edit here.
+ */
+export function eagerDeliveryOperation(operation: string): boolean {
+  return operation.startsWith("loom.") || operation === "thread.message.send"
+}
+
+/**
  * Preserve Core's field shapes for providers. Per-operation required keys are named in the
  * description and checked before a child starts; Core still owns final validation.
  *
- * Every original operation mirrors its catalog schema byte-for-byte. The three workspace
- * operations are the one projection: their flat scalar keys are published without
+ * Every published hint mirrors its catalog schema byte-for-byte. The workspace operations are the one
+ * projection: their flat scalar keys are published without
  * `minimum`/`maximum`/`default`/`format`/`minLength`/`maxLength`/`pattern` or a long description,
  * because OCT/Mistral otherwise refuses this whole tool as too complex. That shallow shape is a
  * provider-compatibility projection only: `validateLoomParams` still refuses an unknown key before
  * a child exists, and Core's closed catalog schema still owns every real bound.
+ *
+ * `input` is open (`additionalProperties: true`) on the provider side alone. Core still validates
+ * every call against its own closed schema, and `validateLoomParams` refuses any key Core did not
+ * declare for that operation. Publishing all 50 operations' schemas in one flat object is what this
+ * layering avoids — and a shared key with two different shapes degrades to its bare `type` (or is
+ * omitted) instead of failing the whole tool registration.
  */
 export function loomToolParameters(contracts: WorkflowContracts): Record<string, unknown> {
-  const properties: Record<string, unknown> = {}
-  for (const operation of LOOM_OPERATIONS) {
-    const fields = contracts[operation]?.properties
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["operation", "input"],
+    properties: {
+      operation: { type: "string", enum: [...loomOperations(contracts), ...DISCOVERY_OPERATIONS] },
+      input: {
+        type: "object",
+        additionalProperties: true,
+        properties: providerInputHints(contracts),
+        description:
+          "Operation parameters from Core's own catalog schema. Call operation \"help\" with no input for the families, {group} for one family, or {operation} for one complete input schema.",
+      },
+    },
+  }
+}
+
+/**
+ * The merged provider hints of the delivery tier.
+ *
+ * A name every declaring operation shapes identically keeps that shape; a shared name with differing
+ * shapes keeps only the `type` they agree on (or is omitted when they do not even agree on that), so
+ * one flat map can never misdescribe an operation or abort registration. `help` carries the exact
+ * per-operation shape.
+ */
+function providerInputHints(contracts: WorkflowContracts): Record<string, unknown> {
+  const variants = new Map<string, unknown[]>()
+  for (const operation of loomOperations(contracts)) {
+    if (!eagerDeliveryOperation(operation)) continue
+    // The union of every branch's properties, exactly as Core declares them.
+    const fields = contracts[operation]?.inputFields
     if (!isRecord(fields)) throw new Error("loom_contract_missing")
     const workspace = operation.startsWith("loom.workspace.")
     for (const [name, schema] of Object.entries(fields)) {
       const projected = workspace && WORKSPACE_PROVIDER_KEYS.includes(name)
         ? providerScalarSchema(name, schema)
         : JSON.parse(JSON.stringify(schema))
-      if (Object.hasOwn(properties, name) && JSON.stringify(properties[name]) !== JSON.stringify(projected)) {
-        throw new Error("loom_contract_property_conflict")
-      }
-      properties[name] = projected
+      const seen = variants.get(name) ?? []
+      seen.push(projected)
+      variants.set(name, seen)
     }
   }
-  return {
-    type: "object",
-    additionalProperties: false,
-    required: ["operation", "input"],
-    properties: {
-      operation: { type: "string", enum: [...LOOM_OPERATIONS] },
-      input: { type: "object", additionalProperties: false, properties },
-    },
+  const properties: Record<string, unknown> = {}
+  for (const [name, shapes] of variants) {
+    const first = JSON.stringify(shapes[0])
+    if (shapes.every(shape => JSON.stringify(shape) === first)) {
+      properties[name] = shapes[0]
+      continue
+    }
+    const types = shapes.map(shape => (isRecord(shape) ? shape.type : undefined))
+    const distinct = types.filter((type, index) => types.findIndex(other => JSON.stringify(other) === JSON.stringify(type)) === index)
+    if (distinct.length === 1 && distinct[0] !== undefined) properties[name] = { type: distinct[0] }
   }
+  return properties
 }
 
 /** The bare `{ type }` shape a provider sees for one workspace input key. */
@@ -732,7 +1057,7 @@ export function loomToolDescription(contracts: WorkflowContracts): string {
     "thread.message.send": { body: "Delivery attached.", files: ["<localFile path returned by loom.workspace.read>"] },
   }
   const lines = [
-    "Call one current-Mission operation as {operation, input}. Put the operation's JSON fields inside input. Run, Member and Mission identity come from Core authentication.",
+    "Call one current-Mission operation as {operation, input}. Put the operation's JSON fields inside input. The caller's own identity — which Run, bot, Member and execution epoch is asking — always comes from Core authentication and is never an input field.",
     "Read status first. Only the Default Lead imports the one plan; importing starts the approved automatic dispatch for assigned tasks. Do not release, message, claim, or implement those tasks in the Lead run. In a multi-task plan, task acceptanceCriteria must name only that task's own output; cross-task Mission criteria belong only on the terminal task. An assigned worker claims only its own task before writing, registers each actual file with relativePath, then submits the returned artifactId values. Submit leaves the delivery awaiting User acceptance.",
     "For stage-review, inspect first and copy that candidateId, policyRevision and manifestHash. Review only an authorized task assigned to you; do not review your own output or accept for the User.",
     "Examples show JSON shape. Replace example task, member, candidate and artifact identifiers with actual current values. relativePath is a file path relative to the Mission workspace.",
@@ -742,13 +1067,30 @@ export function loomToolDescription(contracts: WorkflowContracts): string {
     "thread.message.send files accepts only a path relative to the Mission workspace or that returned run-private `localFile` path; any other absolute host path is refused.",
     "loom.subagent.run starts one synchronous read-only child for research or summarization and returns {childCallId,status,summary,usage,artifactRef}. The child inherits this Run's workspace boundary and can only read: it cannot write, run workspace commands, message or claim work. timeoutSeconds (1-120, default 120) and maxSummaryChars (1-8192, default 8192) may only narrow those defaults, and Core chooses the child's identity and model. Inspect status before acting on summary; failed, cancelled, timed_out and budget_exceeded are real outcomes, and a call without a result is unknown rather than retryable.",
   ]
-  for (const operation of LOOM_OPERATIONS) {
-    const schema = contracts[operation]
-    if (!schema || !isRecord(schema.properties)) throw new Error("loom_contract_missing")
-    const required = (schema.required ?? []) as string[]
-    const optional = Object.keys(schema.properties).filter(key => !required.includes(key))
+  for (const operation of loomOperations(contracts)) {
+    // The delivery tier keeps its concrete example; every other operation is described only by its
+    // family line below and reached through `help`, so adding a family never grows this prompt.
+    if (!Object.hasOwn(examples, operation)) continue
+    const required = operationRequiredKeys(contracts, operation)
+    const optional = operationInputKeys(contracts, operation).filter(key => !required.includes(key))
     lines.push(`${operation}: required input fields: ${required.join(", ") || "none"}; optional: ${optional.join(", ") || "none"}. Example: ${JSON.stringify({ operation, input: examples[operation] })}`)
   }
+  // One bounded line per non-delivery family: the model sees what exists without carrying every
+  // schema, then asks `help` for exactly the one it needs. Grouping comes from Core's own command
+  // word, so a new operation joins its family with no edit here.
+  const families = new Map<string, string[]>()
+  for (const operation of loomOperations(contracts)) {
+    if (Object.hasOwn(examples, operation)) continue
+    const group = operationGroup(contracts, operation)
+    const members = families.get(group) ?? []
+    members.push(operation)
+    families.set(group, members)
+  }
+  for (const [group, members] of families) {
+    lines.push(`${group} (on demand): ${members.join(", ")}`)
+  }
+  lines.push("Call {operation:\"help\"} with no input for every family and its operations, {group} for one family's required and optional fields, or {operation} for one complete Core input schema. Discovery is a local answer: it starts no command.")
+  lines.push("This tool never supplies a decision. The caller's own Run, bot, Member, epoch and workspace authority comes from Core's binding, and the User's confirmations (Member creation or update, a remote command approval, the share page) come from the User. A TARGET identifier Core declares for an operation — missionId, agentId, memberId, threadId — is a normal input there, authorized by Core against that same Run; it is refused for every operation that does not declare it, and an authority or confirmation field is refused everywhere.")
   return lines.join("\n")
 }
 
@@ -761,12 +1103,18 @@ export type InvocationPlan = {
   stdin: string
   operation: string
   requestId: string
+  /**
+   * Set only for a discovery call (`help` / `list_operations`): the bounded answer this bridge
+   * produced from the Core contract. `runInvocation` returns it without starting a child, so the
+   * managed Host needs no second code path for it.
+   */
+  answer?: string
 }
 
 /**
- * Build the exact invocation for one tool call: the frozen operation table plus a per-child
- * environment carrying this call's request id. Nothing here reads or writes `process.env`, so two
- * concurrent calls in one Host cannot cross request ids.
+ * Build the exact invocation for one tool call: the operation Core's contract published, plus a
+ * per-child environment carrying this call's request id. Nothing here reads or writes `process.env`,
+ * so two concurrent calls in one Host cannot cross request ids.
  *
  * `materialized` is the extension process's own record of the files this bridge wrote. It is never
  * derived from the environment, so a Run cannot widen its own absolute-path allow-list by naming a
@@ -806,10 +1154,34 @@ export function planInvocation(options: {
     materialized: options.materialized ?? null,
   })
   if (!validated.ok) return validated
+  // Discovery answers from the loaded contract and starts nothing: no CLI path, no child, no request
+  // id. The live grant above was still checked first, so an expired or re-bound policy cannot
+  // discover either.
+  if (isDiscoveryOperation(validated.call.operation)) {
+    return {
+      ok: true,
+      plan: {
+        cliPath: "",
+        argv: [],
+        env: {},
+        stdin: "",
+        operation: validated.call.operation,
+        requestId: "",
+        answer: discoveryAnswer(options.contracts, validated.call.input),
+      },
+    }
+  }
   const resolved = resolveTrustedCli(options.cliPath)
   if (!resolved.ok) return resolved
-  const argv = LOOM_OPERATION_ARGV[validated.call.operation]
-  if (!argv) return { ok: false, code: "loom_operation_not_allowed" }
+  // The argv is Core's own published `command` for this operation, never a word from the model and
+  // never a table kept in this file. A Core that has not published it refuses the call rather than
+  // letting the bridge guess.
+  let argv: readonly string[]
+  try {
+    argv = operationCommand(options.contracts, validated.call.operation)
+  } catch {
+    return { ok: false, code: "loom_contract_command_missing" }
+  }
   const requestId = deriveRequestId({
     runId: binding.agentRunId,
     executionEpoch: binding.executionEpoch,
@@ -843,7 +1215,6 @@ export function planInvocation(options: {
 // ---------------------------------------------------------------------------
 // Readback materialization
 // ---------------------------------------------------------------------------
-
 /** The bytes of one untruncated read, decoded by encoding, never by guesswork. */
 export type ReadPayload = { bytes: Buffer; encoding: "utf8" | "base64"; offset: number }
 
@@ -1229,7 +1600,7 @@ function boundedText(value: unknown): string {
 /**
  * Run one planned invocation.
  *
- * - no shell: `spawn(cliPath, argv, { shell: false })`, argv from the frozen table only;
+ * - no shell: `spawn(cliPath, argv, { shell: false })`, argv from Core's published `command` only;
  * - the model's parameters are written to stdin as one JSON object, then stdin is closed;
  * - stdout is bounded by its real UTF-8 byte length and decoded through a `StringDecoder`, so a
  *   multibyte character split across chunks is never corrupted and CJK output cannot pass as "small";
@@ -1251,6 +1622,11 @@ export async function runInvocation(options: {
   // Initial remote run must obtain its durable id once launched, but a cancellation
   // already observed before spawn must never start a command. Controls stay abortable.
   if (options.signal?.aborted) return failure("loom_cancelled", "LOOM tool call was cancelled before launch.", false)
+  // A discovery answer is this bridge's own documentation of Core's contract: no child is started, no
+  // request id is minted, and an unknown outcome is impossible because nothing was executed.
+  if (typeof plan.answer === "string") {
+    return { isError: false, code: "ok", text: plan.answer, indeterminate: false }
+  }
   const signal = plan.operation === "loom.workspace.run" ? undefined : options.signal
   const timeoutMs =
     typeof options.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : invocationTimeoutMs(plan.operation)

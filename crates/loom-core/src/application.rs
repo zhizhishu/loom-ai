@@ -9027,14 +9027,15 @@ impl Core {
             &user_camp_command_envelope(params.command_id, camp_id, params.command),
         )?;
         let database_ms = database_started_at.elapsed().as_millis();
-        drop(database);
         let Some(outcome) = outcome else {
             return Ok(None);
         };
         let projection = outcome.projection;
         let projection_ms = outcome.projection_duration.as_millis();
         let serialization_started_at = Instant::now();
-        let value = serde_json::to_value(&projection)?;
+        let mut value = serde_json::to_value(&projection)?;
+        project_subagent_progress(database.connection(), &mut value)?;
+        drop(database);
         let payload_bytes = serde_json::to_vec(&value)?.len();
         let serialization_ms = serialization_started_at.elapsed().as_millis();
         log_camp_open_projection(
@@ -12402,10 +12403,12 @@ impl Core {
                 let params: SingleChatSnapshotParams =
                     serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
-                Ok(serde_json::to_value(
+                let mut value = serde_json::to_value(
                     SingleChatService::for_client(request.client.clone())
                         .snapshot(&database, &params.conversation_id)?,
-                )?)
+                )?;
+                project_subagent_progress(database.connection(), &mut value)?;
+                Ok(value)
             }
             "singleChat.sourceAttachments.addFromPath" => {
                 let params: AddSingleChatSourceAttachmentFromPathParams =
@@ -12573,6 +12576,8 @@ impl Core {
                     &user_camp_command_envelope(params.command_id, camp_id, params.command),
                 )?;
                 let projection = outcome.projection;
+                let mut value = serde_json::to_value(&projection)?;
+                project_subagent_progress(database.connection(), &mut value)?;
                 let database_ms = database_started_at.elapsed().as_millis();
                 drop(database);
                 if outcome.navigation_changed {
@@ -12588,7 +12593,6 @@ impl Core {
                     .unwrap_or(0);
                 let projection_ms = outcome.projection_duration.as_millis();
                 let serialization_started_at = std::time::Instant::now();
-                let value = serde_json::to_value(&projection)?;
                 let payload_bytes = serde_json::to_vec(&value)?.len();
                 let serialization_ms = serialization_started_at.elapsed().as_millis();
                 log_camp_open_projection(
@@ -12623,11 +12627,12 @@ impl Core {
                 let database_started_at = std::time::Instant::now();
                 let outcome = ThreadOpenService.open(&mut database, params.camp_id.as_str())?;
                 let projection = outcome.projection;
+                let mut value = serde_json::to_value(&projection)?;
+                project_subagent_progress(database.connection(), &mut value)?;
                 let database_ms = database_started_at.elapsed().as_millis();
                 drop(database);
                 let projection_ms = outcome.projection_duration.as_millis();
                 let serialization_started_at = std::time::Instant::now();
-                let value = serde_json::to_value(&projection)?;
                 let payload_bytes = serde_json::to_vec(&value)?.len();
                 let serialization_ms = serialization_started_at.elapsed().as_millis();
                 log_camp_open_projection(
@@ -12872,9 +12877,11 @@ impl Core {
             "camps.snapshot" => {
                 let params: ThreadIdParams = serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                Ok(serde_json::to_value(
+                let mut value = serde_json::to_value(
                     ReadModelService.camp_snapshot(&mut database, params.camp_id.as_str())?,
-                )?)
+                )?;
+                project_subagent_progress(database.connection(), &mut value)?;
+                Ok(value)
             }
             "agentRunImages.read" => {
                 let params: AgentRunImageParams = serde_json::from_value(request.params.clone())?;
@@ -24436,6 +24443,163 @@ async fn process_codex_events(
     }
 }
 
+/// Enrich the existing Thread wire projection from the existing SubagentAudit event log.
+/// Only runs already admitted by that projection (including its private-conversation scope)
+/// are queried; neither task/prompt text nor an arbitrary event payload is published.
+fn project_subagent_progress(connection: &rusqlite::Connection, value: &mut Value) -> Result<()> {
+    let Some(runs) = value.get_mut("agentRuns").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let identities: Vec<Value> = runs.iter().filter_map(|run| {
+        Some(json!([run.get("id")?.as_str()?, run.get("executionEpoch")?.as_i64()?]))
+    }).collect();
+    let mut statement = connection.prepare(
+        "WITH latest AS (
+           SELECT e.entity_id, e.execution_epoch, e.event_type, e.payload_json,
+                  e.global_sequence, e.created_at,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY e.entity_id, e.execution_epoch,
+                      json_extract(e.payload_json, '$.childCallId'), e.event_type
+                    ORDER BY e.global_sequence DESC) AS ordinal
+           FROM event_log e
+           JOIN json_each(?1) requested
+             ON e.entity_id = json_extract(requested.value, '$[0]')
+            AND e.execution_epoch = json_extract(requested.value, '$[1]')
+           WHERE e.entity_type = 'agent_run'
+             AND e.event_type IN ('loom.subagent.started', 'loom.subagent.usage',
+                                  'loom.subagent.terminal', 'loom.subagent.rejected')
+         ) SELECT entity_id, execution_epoch, event_type, payload_json, created_at
+           FROM latest WHERE ordinal = 1 ORDER BY global_sequence"
+    )?;
+    let events = statement.query_map([serde_json::to_string(&identities)?], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?, row.get::<_, String>(4)?))
+    })?;
+    let mut children: std::collections::BTreeMap<(String, i64, String), Value> =
+        std::collections::BTreeMap::new();
+    for event in events {
+        let (run, epoch, event_type, payload, occurred_at) = event?;
+        let payload: Value = serde_json::from_str(&payload)?;
+        let Some(child_id) = payload.get("childCallId").and_then(Value::as_str) else {
+            continue;
+        };
+        let child = children.entry((run, epoch, child_id.to_owned())).or_insert_with(|| {
+            json!({"childCallId": child_id, "status": "running"})
+        });
+        child["updatedAt"] = json!(occurred_at);
+        match event_type.as_str() {
+            "loom.subagent.started" => {
+                child["startedAt"] = json!(occurred_at);
+                for key in ["depth", "tools", "deadlineEpochMs"] {
+                    if let Some(field) = payload.get(key) { child[key] = field.clone(); }
+                }
+            }
+            "loom.subagent.terminal" | "loom.subagent.rejected" => {
+                child["status"] = if event_type == "loom.subagent.rejected" {
+                    json!("rejected")
+                } else { payload.get("status").cloned().unwrap_or(json!("failed")) };
+                child["endedAt"] = json!(occurred_at);
+                for key in ["reason", "cleanupConfirmed"] {
+                    if let Some(field) = payload.get(key) { child[key] = field.clone(); }
+                }
+            }
+            _ => {}
+        }
+        for key in ["usage", "durationMs"] {
+            if let Some(field) = payload.get(key) { child[key] = field.clone(); }
+        }
+    }
+    for run in runs {
+        if !run.is_object() { continue; }
+        let id = run.get("id").and_then(Value::as_str).unwrap_or("");
+        let epoch = run.get("executionEpoch").and_then(Value::as_i64).unwrap_or(0);
+        let progress: Vec<Value> = children.iter()
+            .filter(|((parent, generation, _), _)| parent == id && *generation == epoch)
+            .map(|(_, child)| child.clone()).collect();
+        run["subagents"] = json!(progress);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod subagent_projection_tests {
+    use super::*;
+
+    #[test]
+    fn subagent_audits_enter_thread_projection_with_epoch_and_conversation_scope() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch(
+            "CREATE TABLE event_log (entity_id TEXT, execution_epoch INTEGER,
+               entity_type TEXT, event_type TEXT, payload_json TEXT,
+               global_sequence INTEGER, created_at TEXT);"
+        ).unwrap();
+        for (sequence, run, epoch, event_type, payload) in [
+            (1, "parent", 2, "loom.subagent.started", json!({"childCallId":"child", "tools":["read"], "depth":1, "task":"never publish"})),
+            (2, "parent", 2, "loom.subagent.usage", json!({"childCallId":"child", "usage":{"inputTokens":12}, "durationMs":3})),
+            (3, "parent", 2, "loom.subagent.terminal", json!({"childCallId":"child", "status":"cancelled", "reason":"revoked", "cleanupConfirmed":true, "usage":{"inputTokens":20}})),
+            (4, "parent", 1, "loom.subagent.started", json!({"childCallId":"stale"})),
+            (5, "private-parent", 2, "loom.subagent.started", json!({"childCallId":"private"})),
+            (6, "parent", 2, "loom.subagent.rejected", json!({"childCallId":"rejected", "reason":"capacity"})),
+            (7, "parent", 2, "loom.subagent.started", json!({"childCallId":"running", "tools":["read"]})),
+        ] {
+            connection.execute(
+                "INSERT INTO event_log VALUES (?1, ?2, 'agent_run', ?3, ?4, ?5, 'now')",
+                rusqlite::params![run, epoch, event_type, payload.to_string(), sequence],
+            ).unwrap();
+        }
+        let mut projection = json!({"agentRuns":[{"id":"parent", "executionEpoch":2}]});
+        project_subagent_progress(&connection, &mut projection).unwrap();
+        let children = projection["agentRuns"][0]["subagents"].as_array().unwrap();
+        assert_eq!(children.len(), 3);
+        let child = children.iter().find(|child| child["childCallId"] == "child").unwrap();
+        assert_eq!(child["status"], "cancelled");
+        assert_eq!(child["usage"]["inputTokens"], 20);
+        assert_eq!(child["reason"], "revoked");
+        assert_eq!(child["tools"], json!(["read"]));
+        assert!(children.iter().any(|child| child["status"] == "rejected"));
+        assert!(children.iter().any(|child| child["childCallId"] == "running" && child["status"] == "running"));
+        let wire = projection.to_string();
+        assert!(!wire.contains("never publish"));
+        assert!(!wire.contains("stale"));
+        assert!(!wire.contains("private"));
+    }
+
+    #[test]
+    fn runtime_phase_title_only_joins_safe_summary_fragments() {
+        use loom_core::execution_text::{ThoughtPreviewFragment, REASONING_SUMMARY_BLOCK_EVENT, THOUGHT_BLOCK_EVENT, StreamSecretMasker};
+        let secret = "sk-live-THOUGHT-7f3a91";
+        let redactor = loom_core::runtime_custom_api::CredentialRedactor::from_values(vec![secret.to_owned()]);
+        let mut masker = StreamSecretMasker::with_tail_window_and_replacement(redactor.clone(), 4096, "[redacted]");
+        let mut thinking = crate::runtime_thinking::RuntimeThinking::default();
+        for raw in ["**检查 ", "sk-live-", "THOUGHT-7f3a91 完成**\n", "safe tail"] {
+            let preview = ThoughtPreviewFragment {
+                agent_run_id: "run".into(), execution_epoch: 1,
+                item_id: "item:summary".into(), block_event_type: REASONING_SUMMARY_BLOCK_EVENT,
+                text: masker.push(raw), offset: 0, truncated: false,
+            };
+            let payload = runtime_phase_payload("agent.reasoning.summary.delta",
+                &json!({"itemId":"item", "delta":raw, "content":{"text":secret}}),
+                Some(&redactor), &[preview]);
+            assert!(payload.get("content").is_none());
+            thinking.observe("agent.reasoning.summary.delta", &payload);
+            if let Some(title) = thinking.title() {
+                for window in secret.as_bytes().windows(8) {
+                    assert!(!title.contains(std::str::from_utf8(window).unwrap()));
+                }
+            }
+        }
+        assert_eq!(thinking.title(), Some("检查 [redacted] 完成"));
+        let raw = ThoughtPreviewFragment {
+            agent_run_id: "run".into(), execution_epoch: 1, item_id:"item".into(),
+            block_event_type:THOUGHT_BLOCK_EVENT, text:"**not a summary**\n".into(), offset:0, truncated:false,
+        };
+        let phase = runtime_phase_payload("agent.reasoning.summary.delta",
+            &json!({"itemId":"item", "delta":secret}), Some(&redactor), &[raw]);
+        assert_eq!(phase["delta"], "");
+        assert!(runtime_phase_payload("agent.thought.delta", &json!(7), None, &[]).is_object());
+    }
+}
+
 async fn process_pi_events(
     core: Arc<Core>,
     mut receiver: mpsc::UnboundedReceiver<PiIncoming>,
@@ -24516,18 +24680,19 @@ async fn process_pi_events(
                 payload,
             } => {
                 // Only Core constructs this variant; Pi JSON frames cannot forge audit records.
-                let recorded: Result<()> = async {
+                let recorded: Result<(String, String)> = async {
                     anyhow::ensure!(matches!(event_type.as_str(),
                         "loom.subagent.started" | "loom.subagent.terminal"
                         | "loom.subagent.usage" | "loom.subagent.rejected"),
                         "invalid Pi subagent audit event");
                     let mut database = core.database.lock().await;
-                    let (camp_id, agent_id): (String, String) = database.connection().query_row(
-                        "SELECT camp_turn.camp_id, agent_run.agent_id FROM agent_run
-                         JOIN camp_turn ON camp_turn.id = agent_run.camp_turn_id
-                         WHERE agent_run.id = ?1",
-                        [&agent_run_id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    let (camp_id, agent_id, conversation_id): (String, String, String) = database.connection().query_row(
+                        "SELECT COALESCE(agent_run.camp_id, camp_turn.camp_id),
+                                agent_run.agent_id, agent_run.conversation_id FROM agent_run
+                         LEFT JOIN camp_turn ON camp_turn.id = agent_run.camp_turn_id
+                         WHERE agent_run.id = ?1 AND agent_run.execution_epoch = ?2",
+                        rusqlite::params![agent_run_id, execution_epoch],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                     )?;
                     let transaction = database.connection_mut().transaction()?;
                     crate::collaboration::append_domain_event(
@@ -24537,15 +24702,21 @@ async fn process_pi_events(
                         Some(execution_epoch), &payload,
                     )?;
                     transaction.commit()?;
-                    Ok(())
+                    Ok((camp_id, conversation_id))
                 }.await;
-                if let Err(error) = recorded {
-                    eprintln!("failed to persist Pi subagent audit for {agent_run_id}: {error:#}");
-                } else {
-                    emit(&output, &event_type, json!({
-                        "agentRunId": agent_run_id, "executionEpoch": execution_epoch,
-                        "payload": payload,
-                    }));
+                match recorded {
+                    Err(error) => eprintln!("failed to persist Pi subagent audit for {agent_run_id}: {error:#}"),
+                    Ok((camp_id, conversation_id)) => {
+                        emit(&output, &event_type, json!({
+                            "threadId": camp_id, "conversationId": conversation_id,
+                            "agentRunId": agent_run_id, "executionEpoch": execution_epoch,
+                            "payload": payload,
+                        }));
+                        emit_navigation_invalidated(&output, &event_type, Some(&camp_id));
+                        emit(&output, "single_chat.changed", json!({
+                            "threadId": camp_id, "conversationId": conversation_id,
+                        }));
+                    }
                 }
             }
             PiIncoming::Diagnostic {
@@ -24753,7 +24924,10 @@ async fn process_agent_run_pi_message(
             flush_closed_streamed_part(core, output, agent_run_id, execution_epoch, event_type, &payload)
                 .await;
         }
-        let payload = runtime.redact_output(&payload);
+        // Preserve raw private deltas until the stateful tail masker has seen their full shape.
+        let payload = if loom_core::execution_text::is_thought_delta(event_type) {
+            payload
+        } else { runtime.redact_output(&payload) };
         if event_type != "runtime.usage" {
             let recorded = persist_runtime_evidence(
                 core,
@@ -26286,7 +26460,9 @@ async fn process_agent_run_acp_message(
         flush_closed_streamed_part(core, output, agent_run_id, execution_epoch, event_type, &payload)
             .await;
     }
-    let payload = runtime.redact_output(&payload);
+    let payload = if loom_core::execution_text::is_thought_delta(event_type) {
+        payload
+    } else { runtime.redact_output(&payload) };
     let evidence = match persist_runtime_evidence(
         core,
         agent_run_id,
@@ -26919,10 +27095,11 @@ async fn process_runtime_event(
     }
     // Routing, native observations and image ingestion above consume raw data.
     // Only this independently stored/displayed evidence payload is redacted.
-    let public_payload = output_redactor.map_or_else(
-        || payload.clone(),
-        |redactor| redactor.redacted_value(payload),
-    );
+    let public_payload = if loom_core::execution_text::is_thought_delta(event_type) {
+        payload.clone()
+    } else {
+        output_redactor.map_or_else(|| payload.clone(), |redactor| redactor.redacted_value(payload))
+    };
     let recorded = persist_runtime_evidence(
         core,
         scope.agent_run_id,
@@ -26998,6 +27175,30 @@ async fn persist_runtime_images(
     }
 }
 
+/// Phase aggregation may join deltas too. Private bodies must never be fed to it a second
+/// time through a stateless per-chunk redactor; reuse only this item's released summary text.
+fn runtime_phase_payload(
+    event_type: &str,
+    payload: &Value,
+    redactor: Option<&loom_core::runtime_custom_api::CredentialRedactor>,
+    previews: &[loom_core::execution_text::ThoughtPreviewFragment],
+) -> Value {
+    if !loom_core::execution_text::is_thought_delta(event_type) {
+        return redactor.map_or_else(|| payload.clone(), |redactor| redactor.redacted_value(payload));
+    }
+    let mut fields = serde_json::Map::new();
+    for key in ["itemId", "summaryIndex", "runtimeRootOutput", "runtimePhaseBoundary"] {
+        if let Some(field) = payload.get(key) { fields.insert(key.to_owned(), field.clone()); }
+    }
+    let native_item = payload.get("itemId").and_then(Value::as_str);
+    let safe_delta: String = previews.iter().filter(|preview| {
+        preview.block_event_type == loom_core::execution_text::REASONING_SUMMARY_BLOCK_EVENT
+            && native_item.is_some_and(|item| preview.item_id == format!("{item}:summary"))
+    }).map(|preview| preview.text.as_str()).collect();
+    fields.insert("delta".to_owned(), json!(safe_delta));
+    Value::Object(fields)
+}
+
 async fn persist_runtime_evidence(
     core: &Core,
     agent_run_id: &str,
@@ -27038,6 +27239,11 @@ async fn persist_runtime_evidence(
             |row| row.get::<_, bool>(0),
         ).unwrap_or(false);
     let thought_invalidations = recorded.thought_invalidations;
+    let mut previews = Vec::new();
+    loom_core::execution_text::drain_thought_previews(
+        &mut database, agent_run_id, execution_epoch, &mut previews,
+    );
+    let phase_payload = runtime_phase_payload(event_type, payload, redactor, &previews);
     // Keep `RecordedExecutionEvidence` here: this struct is the ingress result, not the
     // wire value. Each emit site converts once, where it needs the owned Evidence.
     let evidence = recorded.evidence;
@@ -27058,7 +27264,7 @@ async fn persist_runtime_evidence(
                 crate::runtime_thinking::RuntimeThinking::default(),
             );
         }
-        let changed = entry.1.observe(event_type, payload) || fresh;
+        let changed = entry.1.observe(event_type, &phase_payload) || fresh;
         let phase = entry.1.phase();
         let title = entry.1.title().map(str::to_owned);
         drop(phases);
@@ -27074,6 +27280,9 @@ async fn persist_runtime_evidence(
         }
     }
     drop(database);
+    for preview in previews {
+        emit(&core.output, preview.method(), preview.params());
+    }
     if should_reproject {
         core.project_agent_run_file_changes_after_terminal(agent_run_id, execution_epoch)
             .await;
@@ -28732,7 +28941,9 @@ async fn process_agent_run_codex_message(
         flush_closed_streamed_part(core, output, agent_run_id, execution_epoch, event_type, &payload)
             .await;
     }
-    let payload = runtime.redact_output(&payload);
+    let payload = if loom_core::execution_text::is_thought_delta(event_type) {
+        payload
+    } else { runtime.redact_output(&payload) };
     let evidence = match persist_runtime_evidence(
         core,
         agent_run_id,
