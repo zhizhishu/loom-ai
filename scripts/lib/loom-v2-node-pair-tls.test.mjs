@@ -27,7 +27,7 @@
 //   * Legs (one claim each, in order):
 //       L0 loopback listener: eight character Base32 code, TTL 600, plaintext ws pair
 //       L1 non-loopback listener: a direct plaintext ws channel is refused with
-//          `node_channel_requires_https` on every authority this Host advertises,
+//          `node_channel_requires_https` on advertised authorities the boundary admits,
 //          including a raw-port dial that forges the public `Host`/`Origin`,
 //          even though the socket is reachable
 //       L2 the same channel through the wss proxy: pair -> paired -> hello -> welcome,
@@ -37,7 +37,8 @@
 //       L5 a redeemed code reused -> `pairing_invalid`
 //       L6 after the failed-attempt budget the next valid code -> `pairing_rate_limited`
 //          and it is not consumed
-//       L7 a member token may not mint a code -> `node_pair_owner_only`
+//       L7 a Member pairs its own node over TLS; neither tenant can list or revoke
+//          the other's nodes; the Member revokes its own test node
 //       L8 revoke: the live socket is told `token_revoked` (or dropped), the old token
 //          is refused on a fresh connection, and `GET /nodes` carries `revokedAt`
 //   * No pairing code and no node token is printed, stored in the report or written to a
@@ -46,14 +47,14 @@
 //
 // Run: node --test --test-force-exit scripts/lib/loom-v2-node-pair-tls.test.mjs
 // Env: LOOM_HOST_BIN (default target/debug/loom-host), LOOM_NODE_TLS_OPENSSL.
-//      LOOM_CLOUD_USERS and LOOM_TEST_PAIRING_TTL_SECONDS are NOT inherited: this file
-//      owns both inputs and never takes them from the operator's environment.
+//      Deployment, identity/OAuth inputs and LOOM_TEST_PAIRING_TTL_SECONDS are owned
+//      by this fixture, never inherited from the operator's environment.
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { accessSync, chmodSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { connect as netConnect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
@@ -75,12 +76,15 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 const BASE32_CODE = /^[A-Z2-7]{8}$/u
 const NODE_TOKEN = /^[0-9a-f]{64}$/u
 const CONNECT_PATH = '/api/v1/nodes/connect'
-const OWNER_ONLY = 'node_pair_owner_only'
 const CHANNEL_HTTPS = 'node_channel_requires_https'
 /** What the Web boundary answers before the node channel rule is ever reached. */
 const BOUNDARY_DENIED = 'origin_not_allowed'
 /** Failed redemptions one peer is allowed inside the Host's window. */
 const PAIRING_FAILURE_LIMIT = 8
+/** Production peer failure window in nodes.rs; never disable or reset the limiter. */
+const PAIRING_WINDOW_MS = 60_000
+const GITHUB_CLIENT = { id: 'tls-fixture-github-client', secret: 'tls-fixture-github-secret' }
+const OWNER_GITHUB = { id: 4242, login: 'tls-fixture-owner' }
 /** Every leg this file claims, in order. A report without all of them is withheld. */
 const LEG_NAMES = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8']
 /** The one machine readable line this file prints, and only for a complete run. */
@@ -500,13 +504,87 @@ function httpJson ({ url, method = 'GET', headers = {}, body, timeoutMs = 30_000
   })
 }
 
+/* ------------------------------------------------------ local GitHub fixture */
+
+/** Only the Server Owner claim uses this provider; no real provider is contacted. */
+async function startGithubFixture () {
+  const pending = new Map()
+  const tokens = new Set()
+  const handle = async (request, response) => {
+    const send = (status, value, headers = {}) => {
+      response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers })
+      response.end(value === undefined ? '' : JSON.stringify(value))
+    }
+    const url = new URL(request.url ?? '/', 'http://fixture.invalid')
+    if (request.method === 'GET' && url.pathname === '/login/oauth/authorize') {
+      const params = url.searchParams
+      const redirect = params.get('redirect_uri')
+      const state = params.get('state')
+      const challenge = params.get('code_challenge')
+      if (params.get('client_id') !== GITHUB_CLIENT.id || params.get('response_type') !== 'code' ||
+          params.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/u.test(challenge ?? '') ||
+          !state || redirect !== `${callbackOrigin}/api/v1/auth/oauth/github/callback`) {
+        send(400, { error: 'invalid_request' })
+        return
+      }
+      const code = randomBytes(16).toString('hex')
+      pending.set(code, { challenge, redirect })
+      send(302, undefined, { location: `${redirect}?code=${code}&state=${encodeURIComponent(state)}` })
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/login/oauth/access_token') {
+      let raw = ''
+      for await (const chunk of request) {
+        raw += chunk
+        if (raw.length > 8192) { send(413); return }
+      }
+      const form = new URLSearchParams(raw)
+      const record = pending.get(form.get('code'))
+      if (!record || form.get('grant_type') !== 'authorization_code' ||
+          form.get('client_id') !== GITHUB_CLIENT.id || form.get('client_secret') !== GITHUB_CLIENT.secret ||
+          form.get('redirect_uri') !== record.redirect ||
+          createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url') !== record.challenge) {
+        send(400, { error: 'invalid_grant' })
+        return
+      }
+      pending.delete(form.get('code'))
+      const token = randomBytes(32).toString('hex')
+      tokens.add(token)
+      send(200, { access_token: token, token_type: 'bearer' })
+      return
+    }
+    if (request.method === 'GET' && url.pathname === '/user' &&
+        tokens.has(String(request.headers.authorization ?? '').replace(/^Bearer /u, ''))) {
+      send(200, { ...OWNER_GITHUB, name: 'TLS Fixture Owner', email: null, avatar_url: null })
+      return
+    }
+    send(404)
+  }
+  let callbackOrigin = null
+  const server = createServer((request, response) => {
+    void handle(request, response).catch(() => { response.destroy() })
+  })
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen)
+    server.listen(0, '127.0.0.1', resolveListen)
+  })
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    setCallbackOrigin (origin) { callbackOrigin = origin },
+    close: () => new Promise(resolveClose => {
+      server.closeAllConnections()
+      server.close(() => resolveClose())
+    })
+  }
+}
+
 /* ----------------------------------------------------------------- the fixture */
 
 let fixture = null
 /** Why this run cannot prove its legs; repeated by every leg so that none can skip. */
 let fixtureFailure = null
 
-/** The one process of this run owns the real Host, the proxy and every socket. */
+/** This test runner owns both Host children, the proxy, the provider and every socket. */
 test.before(async () => {
   const missing = prerequisiteFailure()
   if (missing !== null) {
@@ -518,7 +596,9 @@ test.before(async () => {
   try {
     fixture = await startFixture()
   } catch (error) {
-    fixtureFailure = `the isolated Host fixture did not start: ${error?.message ?? error}`
+    const detail = String(error?.message ?? error)
+      .replace(/(loom-web: one-time Owner GitHub claim code:)\s+\S+/gu, '$1 [REDACTED]')
+    fixtureFailure = `the isolated Host fixture did not start: ${detail}`
     throw new Error(fixtureFailure)
   }
   if (fixture.ttlKnobHonored !== true) {
@@ -582,7 +662,7 @@ function requireFixture () {
 }
 
 /**
- * One real Host process, one real TLS proxy and the two logins this acceptance needs.
+ * Two real Host processes, one real TLS proxy and an isolated GitHub claim fixture.
  * The run-time CA and leaf are generated here into this fixture's temporary directory,
  * and that CA is the only trust input of every TLS client in this file. Every child,
  * socket and temporary directory is owned here and released by `stop()`.
@@ -601,10 +681,11 @@ async function startFixture () {
   // A fixture Web shell only satisfies the production "absolute directory with
   // index.html" gate; nothing here asserts anything about rendering.
   writeFileSync(join(ui, 'index.html'), '<!doctype html><title>LOOM node channel fixture</title>\n')
-  const memberToken = randomBytes(32).toString('hex')
   const isolated = extra => {
     const environment = { ...process.env }
-    for (const name of ['LOOM_CLOUD_USERS', 'LOOM_TEST_PAIRING_TTL_SECONDS']) delete environment[name]
+    for (const name of Object.keys(environment)) {
+      if (/^LOOM_(?:CLOUD_USERS$|DEPLOYMENT_MODE$|OWNER_GITHUB_|OAUTH_|GITHUB_|GOOGLE_|TEST_PAIRING_TTL_SECONDS$|MAIL_|SMTP_)/iu.test(name)) delete environment[name]
+    }
     return {
       ...environment,
       HOME: home,
@@ -641,15 +722,16 @@ async function startFixture () {
 
   const state = {
     root,
-    memberToken,
     /** The run-time CA every TLS client in this file trusts, and nothing else trusts. */
     ca: null,
     legs: {},
     hosts: [],
     sockets: [],
     proxy: null,
+    github: null,
     issuedCodes: [],
     pairingFailures: 0,
+    lastPairingFailureAt: null,
     liveNode: null,
     revokeSignal: null,
     revokeCloseReason: null,
@@ -661,6 +743,7 @@ async function startFixture () {
         try { socket.destroy() } catch { /* already gone */ }
       }
       try { await this.proxy?.close() } catch { /* already closed */ }
+      try { await this.github?.close() } catch { /* already closed */ }
       for (const host of this.hosts.splice(0).reverse()) { try { await host.close() } catch { /* already gone */ } }
       for (const name of ['core-a', 'core-b']) {
         try { await removeEphemeralRuntimeCampFilesRoot(join(root, name), { homeDirectory: home }) } catch { /* nothing to clean */ }
@@ -680,7 +763,7 @@ async function startFixture () {
     // what both TLS clients below are handed through their own `ca` option.
     const material = generateCertificates({ root: tlsDirectory, opensslBinary })
     state.ca = readFileSync(material.caCertificate)
-    const environmentA = isolated({})
+    const environmentA = isolated({ LOOM_DEPLOYMENT_MODE: 'personal' })
     const hostA = launch(prepareDataRoot('core-a', environmentA), environmentA)
     state.hosts.push(hostA)
     await within(hostA.ready, 120_000, 'loom-host (loopback) ready')
@@ -694,10 +777,20 @@ async function startFixture () {
       privateKeyPath: material.leafKey
     })
     state.proxy = proxy
+    const github = await startGithubFixture()
+    state.github = github
+    github.setCallbackOrigin(proxy.origin)
     const environmentB = isolated({
-      // The documented debug-build inputs of this run: a synthetic member identity and a
-      // code TTL a test can wait out. Neither value is ever printed.
-      LOOM_CLOUD_USERS: `member=${memberToken}`,
+      // A non-loopback Personal listener must fail. Keep the production gate intact:
+      // explicitly exercise Server mode and its real GitHub claim + invite login doors.
+      LOOM_DEPLOYMENT_MODE: 'server',
+      LOOM_OAUTH_ALLOW_TEST_ENDPOINTS: '1',
+      LOOM_OWNER_GITHUB_ID: String(OWNER_GITHUB.id),
+      LOOM_OWNER_GITHUB_LOGIN: OWNER_GITHUB.login,
+      LOOM_GITHUB_CLIENT_ID: GITHUB_CLIENT.id,
+      LOOM_GITHUB_CLIENT_SECRET: GITHUB_CLIENT.secret,
+      LOOM_GITHUB_OAUTH_BASE_URL: github.origin,
+      LOOM_GITHUB_API_BASE_URL: github.origin,
       LOOM_TEST_PAIRING_TTL_SECONDS: String(PAIRING_TTL_SECONDS)
     })
     const hostB = launch(prepareDataRoot('core-b', environmentB), environmentB)
@@ -713,7 +806,8 @@ async function startFixture () {
     const httpAddresses = (Array.isArray(webB.addresses) ? webB.addresses : [])
       .map(address => { try { return new URL(address.origin) } catch { return null } })
       .filter(url => url !== null && url.protocol === 'http:')
-    const rawPort = Number(httpAddresses[0]?.port ?? (webB.origin ? new URL(webB.origin).port : ''))
+    assert.match(String(webB.listen), /^0\.0\.0\.0:\d+$/u, 'host B really bound the non-loopback Server listener')
+    const rawPort = Number(webB.listen.split(':')[1])
     if (!Number.isSafeInteger(rawPort) || rawPort < 1) {
       throw new Error('the non-loopback listener did not report the plaintext port it bound')
     }
@@ -721,42 +815,21 @@ async function startFixture () {
     proxy.setUpstream({ targetPort: rawPort })
     state.public = {
       origin: proxy.origin,
-      administratorToken: webB.administratorToken,
       rawPort,
       addresses: httpAddresses.map(url => url.origin)
     }
 
-    /* ---- the two logins --------------------------------------------------------- */
-    const loginWith = async (origin, administratorToken) => {
-      const login = await httpJson({
-        url: `${origin}/api/v1/login`,
-        method: 'POST',
-        headers: origin === state.public.origin ? { origin } : {},
-        // The https login rides on the run-time CA; the loopback one is plain http.
-        ca: state.ca,
-        body: { protocolVersion: 6, administratorToken }
-      })
-      if (login.status !== 200 || typeof login.json?.token !== 'string') {
-        throw new Error(`a login on ${origin} answered ${login.status} (${login.json?.error?.code ?? 'no code'})`)
-      }
-      return login.json.token
-    }
-    state.loopback.session = await loginWith(state.loopback.origin, state.loopback.administratorToken)
-    state.public.session = await loginWith(state.public.origin, state.public.administratorToken)
-    const memberLogin = await httpJson({
-      url: `${state.public.origin}/api/v1/login`,
+    /* ---- the Personal Owner login and the Server identity bootstrap ------------- */
+    const loopbackLogin = await httpJson({
+      url: `${state.loopback.origin}/api/v1/login`,
       method: 'POST',
-      headers: { origin: state.public.origin },
-      ca: state.ca,
-      body: { protocolVersion: 6, administratorToken: memberToken }
+      body: { protocolVersion: 6, administratorToken: state.loopback.administratorToken }
     })
-    if (memberLogin.status !== 200 || typeof memberLogin.json?.token !== 'string') {
-      throw new Error(`the member login answered ${memberLogin.status}: is LOOM_CLOUD_USERS honoured?`)
-    }
-    state.member = { session: memberLogin.json.token }
+    assert.equal(loopbackLogin.status, 200, 'the Personal Host admits its local Owner token')
+    assert.equal(typeof loopbackLogin.json?.token, 'string')
+    state.loopback.session = loopbackLogin.json.token
 
-    /* ---- bound helpers ---------------------------------------------------------- */
-    state.publicJson = (path, { method = 'GET', body, session = state.public.session } = {}) => httpJson({
+    state.publicJson = (path, { method = 'GET', body, session = state.public.session, timeoutMs = 30_000 } = {}) => httpJson({
       url: `${state.public.origin}${path}`,
       method,
       headers: {
@@ -765,10 +838,83 @@ async function startFixture () {
         ...(session === null ? {} : { authorization: `Bearer ${session}` })
       },
       ca: state.ca,
+      timeoutMs,
       body
     })
-    state.issueCode = async () => {
-      const answer = await state.publicJson('/api/v1/nodes/pair', { method: 'POST' })
+    const policy = await state.publicJson('/api/v1/auth/status', { session: null })
+    assert.equal(policy.status, 200)
+    assert.equal(policy.json?.deployment, 'server', 'host B must not use Personal loopback exemptions')
+    const legacyLogin = await state.publicJson('/api/v1/login', {
+      method: 'POST', session: null,
+      body: { protocolVersion: 6, administratorToken: webB.administratorToken }
+    })
+    assert.equal(legacyLogin.status, 404, 'the Server does not admit the Desktop token door')
+    assert.equal(legacyLogin.json?.error?.code, 'resource_not_found')
+    const claimDeadline = Date.now() + 30_000
+    let claimCode = null
+    while (Date.now() < claimDeadline) {
+      const match = /loom-web: one-time Owner GitHub claim code: ([A-Za-z0-9_-]{16,128})/u.exec(hostB.stderr())
+      if (match) { claimCode = match[1]; break }
+      await pause(25)
+    }
+    assert.equal(typeof claimCode, 'string', 'the Server did not emit its one-time Owner claim code within 30 seconds')
+    const started = await state.publicJson('/api/v1/auth/oauth/github/start', {
+      method: 'POST', session: null, body: { intent: 'claimOwner', bootstrapCode: claimCode }
+    })
+    assert.equal(started.status, 200, 'the Server starts its real Owner claim')
+    const redirect = new URL(started.json.redirectUrl)
+    assert.equal(redirect.origin, github.origin, 'the claim never contacts a real provider')
+    assert.equal(redirect.searchParams.get('redirect_uri'), `${proxy.origin}/api/v1/auth/oauth/github/callback`)
+    const setCookie = started.headers['set-cookie']?.[0]
+    assert.equal(typeof setCookie, 'string')
+    assert.ok(setCookie.split(';').some(part => part.trim() === 'Secure'), 'the HTTPS claim cookie stays Secure')
+    const authorized = await httpJson({ url: redirect.href })
+    assert.equal(authorized.status, 302)
+    const callback = new URL(authorized.headers.location)
+    assert.equal(callback.origin, proxy.origin)
+    const completed = await httpJson({
+      url: callback.href, ca: state.ca,
+      headers: { origin: proxy.origin, cookie: setCookie.split(';')[0] }
+    })
+    assert.equal(completed.status, 302)
+    const ownerTicket = /^\/#login-ticket=([0-9a-f]{64})$/u.exec(completed.headers.location ?? '')?.[1]
+    assert.equal(typeof ownerTicket, 'string', 'the verified Owner claim returns a one-time ticket')
+    const loginTicket = async ticket => {
+      const answer = await state.publicJson('/api/v1/login-ticket', {
+        method: 'POST', session: null, timeoutMs: 120_000, body: { protocolVersion: 6, ticket }
+      })
+      assert.equal(answer.status, 200, 'an admitted identity redeems its own ticket')
+      assert.equal(typeof answer.json?.token, 'string')
+      return answer.json
+    }
+    const ownerLogin = await loginTicket(ownerTicket)
+    assert.equal(ownerLogin.cloudUser.id, 'owner')
+    assert.equal(ownerLogin.cloudUser.role, 'owner')
+    state.public.session = ownerLogin.token
+    const opened = await state.publicJson('/api/v1/admin/settings', {
+      method: 'PATCH', body: { allowMemberLogin: true }
+    })
+    assert.equal(opened.status, 200)
+    assert.equal(opened.json?.settings?.allowMemberLogin, true)
+    const invite = await state.publicJson('/api/v1/admin/invites', {
+      method: 'POST', body: { note: 'TLS node tenant fixture', ttlSecs: 600 }
+    })
+    assert.equal(invite.status, 201, 'only the Owner invites the test Member')
+    const redeemed = await state.publicJson('/api/v1/auth/invite/redeem', {
+      method: 'POST', session: null,
+      body: { token: invite.json.token, displayName: 'TLS Fixture Member',
+        identifier: 'tls-fixture-member', password: randomBytes(24).toString('base64url') }
+    })
+    assert.equal(redeemed.status, 200)
+    const memberLogin = await loginTicket(redeemed.json.ticket)
+    assert.equal(memberLogin.cloudUser.role, 'member')
+    assert.equal(memberLogin.cloudUser.id, redeemed.json.user.id)
+    assert.notEqual(memberLogin.cloudUser.id, ownerLogin.cloudUser.id)
+    state.member = { session: memberLogin.token, userId: memberLogin.cloudUser.id }
+
+    /* ---- bound node helpers ----------------------------------------------------- */
+    state.issueCode = async (session = state.public.session) => {
+      const answer = await state.publicJson('/api/v1/nodes/pair', { method: 'POST', session })
       if (answer.status !== 200 || typeof answer.json?.pairingCode !== 'string') {
         throw new Error(`POST /nodes/pair answered ${answer.status} (${answer.json?.error?.code ?? 'no code'})`)
       }
@@ -788,7 +934,10 @@ async function startFixture () {
       const answer = await socket.waitFor(message => message.type === 'paired' || message.type === 'error', { timeoutMs: 15_000 })
       if (answer === null) throw new Error('the pairing answer never arrived')
       if (answer.type === 'error') {
-        if (answer.code === 'pairing_invalid') state.pairingFailures += 1
+        if (answer.code === 'pairing_invalid') {
+          state.pairingFailures += 1
+          state.lastPairingFailureAt = Date.now()
+        }
         socket.close()
         return { ok: false, code: answer.code, socket: null }
       }
@@ -1029,7 +1178,7 @@ test('L6: after the failed-attempt budget the next valid code is refused as pair
   // instead of assuming how many attempts the earlier legs left inside the window: at
   // most `PAIRING_FAILURE_LIMIT` invalid codes are accepted before the limiter engages.
   let limitedAfter = null
-  for (let attempt = 0; attempt < PAIRING_FAILURE_LIMIT; attempt += 1) {
+  for (let attempt = 0; attempt <= PAIRING_FAILURE_LIMIT; attempt += 1) {
     const refused = await state.pairOverTls(randomBase32ThatIsNot(state.issuedCodes))
     if (refused.code === 'pairing_rate_limited') {
       limitedAfter = attempt
@@ -1056,13 +1205,81 @@ test('L6: after the failed-attempt budget the next valid code is refused as pair
 
 /* ------------------------------------------------------------------- L7 */
 
-test('L7: a member token may not mint a pairing code and is answered node_pair_owner_only', async () => {
+test('L7: over TLS a Member pairs and revokes its own node while Owner and Member nodes stay isolated', async () => {
   const state = requireFixture()
-  const denied = await state.publicJson('/api/v1/nodes/pair', { method: 'POST', session: state.member.session })
-  assert.equal(denied.status, 403)
-  assert.equal(denied.json?.error?.code, OWNER_ONLY)
-  // The same member session may still read the list: only minting a code is Owner-only.
-  assert.equal((await state.publicJson('/api/v1/nodes', { session: state.member.session })).status, 200)
+  const session = state.member.session
+  const ownerNode = state.liveNode
+  assert.ok(ownerNode !== null, 'L2 supplied the live Owner node')
+  assert.equal(typeof state.lastPairingFailureAt, 'number', 'L6 exercised the real peer limiter')
+  // Refresh the real channel before the wait: the proxy has a 120-second idle
+  // timeout, independent of node presence. Its acknowledgement proves L2 is live.
+  ownerNode.socket.send({ type: 'heartbeat', runIds: [] })
+  assert.ok(await ownerNode.socket.waitFor(message => message.type === 'heartbeatAck'))
+  // L6 deliberately exhausted the proxy's TCP peer budget. Wait out the production
+  // window instead of changing peers, restarting the Host or weakening the limiter.
+  // Mint only afterwards: the eight-second test TTL must not expire during the wait.
+  await pause(Math.max(0, state.lastPairingFailureAt + PAIRING_WINDOW_MS + 1000 - Date.now()))
+  const issued = await state.issueCode(session)
+  assert.match(issued.pairingCode, BASE32_CODE, 'a Member may mint its own pairing code')
+  assert.equal(issued.expiresInSeconds, PAIRING_TTL_SECONDS)
+  assert.equal(issued.connectUrl, `wss://${state.proxy.authority}${CONNECT_PATH}`)
+  assert.equal(issued.reachabilityWarning, false)
+  const paired = await state.pairOverTls(issued.pairingCode)
+  assert.equal(paired.ok, true, `the Member node pairing was refused (${paired.code ?? 'no answer'})`)
+  try {
+    assert.match(String(paired.nodeId), /^node_t[0-9a-f]{32}$/u)
+    assert.match(String(paired.token), NODE_TOKEN)
+    assert.equal(paired.socket.tls?.authorized, true, 'the Member also uses real CA-verified TLS')
+    assert.match(String(paired.socket.tls?.protocol), /^TLSv1\.[23]$/u)
+    const welcome = await state.hello(paired.socket, paired.nodeId, paired.token)
+    assert.equal(welcome.type, 'welcome')
+    assert.equal(welcome.nodeId, paired.nodeId)
+    const memberNode = await waitForNode(state, paired.nodeId, row => row.status === 'online', { session })
+    assert.equal(memberNode.role, 'remote')
+    assert.equal(memberNode.ownerTenantId, state.member.userId)
+    assert.equal(memberNode.revokedAt, null)
+
+    const memberRows = await listNodes(state, session)
+    assert.ok(memberRows.some(row => row.nodeId === paired.nodeId), 'the Member sees its own node')
+    assert.equal(memberRows.some(row => row.nodeId === ownerNode.nodeId), false, 'the Member cannot see the Owner node')
+    assert.ok(memberRows.every(row => row.ownerTenantId === state.member.userId), 'the Member list contains only its tenant')
+    const ownerRows = await listNodes(state)
+    assert.ok(ownerRows.some(row => row.nodeId === ownerNode.nodeId), 'the Owner still sees its own node')
+    assert.equal(ownerRows.some(row => row.nodeId === paired.nodeId), false, 'the Owner cannot see the Member node')
+    assert.ok(ownerRows.every(row => row.ownerTenantId === null), 'the Owner list contains only its tenant')
+
+    const memberDenied = await state.publicJson(`/api/v1/nodes/${ownerNode.nodeId}/revoke`, { method: 'POST', session })
+    assert.equal(memberDenied.status, 404, 'cross-tenant revoke is not an existence oracle')
+    assert.equal(memberDenied.json?.error?.code, 'node_not_found')
+    const ownerDenied = await state.publicJson(`/api/v1/nodes/${paired.nodeId}/revoke`, { method: 'POST' })
+    assert.equal(ownerDenied.status, 404, 'even the Owner cannot directly revoke a Member node')
+    assert.equal(ownerDenied.json?.error?.code, 'node_not_found')
+    for (const [nodeId, nodeSession] of [[ownerNode.nodeId, state.public.session], [paired.nodeId, session]]) {
+      const unchanged = await waitForNode(state, nodeId, row => row.status === 'online', { session: nodeSession })
+      assert.equal(unchanged.revokedAt, null, 'a denied revoke did not mutate the other tenant node')
+    }
+    for (const socket of [ownerNode.socket, paired.socket]) {
+      socket.send({ type: 'heartbeat', runIds: [] })
+      assert.ok(await socket.waitFor(message => message.type === 'heartbeatAck'),
+        'both real node channels still work after cross-tenant revoke refusals')
+    }
+    assert.equal(ownerNode.socket.closeReason, null)
+    assert.equal(paired.socket.closeReason, null)
+  } finally {
+    // Even a failed isolation assertion must leave no active Member test credential.
+    try {
+      const revoked = await state.publicJson(`/api/v1/nodes/${paired.nodeId}/revoke`, { method: 'POST', session })
+      assert.equal(revoked.status, 200, 'the Member revokes its own test node')
+      assert.equal(revoked.json?.nodeId, paired.nodeId)
+      assert.match(String(revoked.json?.revokedAt ?? ''), /^\d{4}-\d{2}-\d{2}T/u)
+    } finally {
+      paired.socket.close()
+    }
+  }
+  const revokedMember = await waitForNode(state, paired.nodeId, row => row.status !== 'online', { session })
+  assert.match(String(revokedMember.revokedAt ?? ''), /^\d{4}-\d{2}-\d{2}T/u)
+  assert.equal((await listNodes(state)).some(row => row.nodeId === paired.nodeId), false,
+    'a revoked Member node stays hidden from the Owner too')
   state.legs.L7 = 'PASS'
 })
 
@@ -1074,6 +1291,7 @@ test('L8: revoke tells the live socket, refuses the old token and reports revoke
   assert.ok(live !== null, 'the node paired in L2 must still be connected')
   const before = await waitForNode(state, live.nodeId, row => row.status === 'online')
   assert.equal(before.status, 'online')
+  assert.equal(live.socket.closeReason, null, 'the L2 socket is still live immediately before revocation')
 
   const revoked = await state.publicJson(`/api/v1/nodes/${live.nodeId}/revoke`, { method: 'POST' })
   assert.equal(revoked.status, 200, 'the Owner revokes the node over the same https channel')
@@ -1128,18 +1346,19 @@ function randomBase32ThatIsNot (known) {
   }
 }
 
-async function listNodes (state) {
-  const answer = await state.publicJson('/api/v1/nodes')
-  assert.equal(answer.status, 200, 'GET /nodes answers the Owner')
-  return Array.isArray(answer.json?.nodes) ? answer.json.nodes : []
+async function listNodes (state, session = state.public.session) {
+  const answer = await state.publicJson('/api/v1/nodes', { session })
+  assert.equal(answer.status, 200, 'GET /nodes answers the authenticated tenant')
+  assert.ok(Array.isArray(answer.json?.nodes), 'GET /nodes returns a real node list')
+  return answer.json.nodes
 }
 
 /** Presence is written by the attach itself, so a short bounded poll is honest here. */
-async function waitForNode (state, nodeId, predicate, { timeoutMs = 15_000 } = {}) {
+async function waitForNode (state, nodeId, predicate, { timeoutMs = 15_000, session = state.public.session } = {}) {
   const deadline = Date.now() + timeoutMs
   let last = null
   while (Date.now() < deadline) {
-    const rows = await listNodes(state)
+    const rows = await listNodes(state, session)
     last = rows.find(row => row.nodeId === nodeId) ?? null
     if (last !== null && predicate(last)) return last
     await pause(250)
@@ -1151,6 +1370,7 @@ function buildReport (state) {
   return {
     scope: 'loom-v2-node-pair-tls',
     channel: 'https public origin through a loopback TLS proxy',
+    deployment: 'Server with a claimed GitHub Owner and an invited Member; separate Personal loopback control',
     legs: { ...state.legs },
     pairingCodeShape: 'eight characters of RFC 4648 Base32 (A-Z2-7)',
     pairingCodeTtlSeconds: PAIRING_TTL_SECONDS,
@@ -1169,6 +1389,7 @@ function buildReport (state) {
     notes: [
       'the node side is a hand written WebSocket client: the built-in API exposes neither header control nor a refused upgrade',
       'L0 and L2 pair with the same code shape the CLI acceptance now requires',
+      'L7 waits out the production peer limiter, proves bidirectional tenant isolation, and revokes the Member test node',
       'nothing here claims a Runtime load, a model call or an Owner review'
     ]
   }
@@ -1176,7 +1397,9 @@ function buildReport (state) {
 
 function assertNoSecretInReport (state) {
   const text = JSON.stringify(state.report)
-  assert.equal(text.includes(state.memberToken), false, 'the member token must never reach the report')
+  for (const session of [state.loopback.session, state.public.session, state.member.session]) {
+    assert.equal(text.includes(session), false, 'a login session must never reach the report')
+  }
   for (const code of state.issuedCodes) {
     assert.equal(text.includes(code), false, 'an issued pairing code must never reach the report')
   }
