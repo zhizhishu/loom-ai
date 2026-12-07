@@ -883,7 +883,9 @@ async function startFixture () {
       const answer = await state.publicJson('/api/v1/login-ticket', {
         method: 'POST', session: null, timeoutMs: 120_000, body: { protocolVersion: 6, ticket }
       })
-      assert.equal(answer.status, 200, 'an admitted identity redeems its own ticket')
+      if (answer.status !== 200) {
+        throw new Error(`an admitted identity redeems its own ticket: ${answer.status} ${JSON.stringify(answer.json)} stderr=${hostB.stderr().slice(-1200)}`)
+      }
       assert.equal(typeof answer.json?.token, 'string')
       return answer.json
     }
