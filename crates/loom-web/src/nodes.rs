@@ -6084,6 +6084,22 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         tokio::time::timeout(Duration::from_secs(60), core.wait_ready()).await.unwrap().unwrap();
         let connection = rusqlite::Connection::open(data_dir.join("loom.sqlite")).unwrap();
         connection.busy_timeout(Duration::from_secs(5)).unwrap();
+        connection
+            .create_scalar_function(
+                "loom_runtime_camp_files_root",
+                0,
+                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                |_| Ok(String::new()),
+            )
+            .unwrap();
+        connection
+            .create_scalar_function(
+                "loom_runtime_camp_files_root_identity_digest",
+                0,
+                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                |_| Ok(String::new()),
+            )
+            .unwrap();
         connection.execute(
             "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
              VALUES(?1,'Node security test','quick_chat','',?2,?2)",

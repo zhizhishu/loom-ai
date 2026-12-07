@@ -1359,7 +1359,10 @@ async fn finish_login(
     let (client_id, identity) = if member {
         let tenant = match state.tenants.get_or_open(&user_id).await {
             Ok(tenant) => tenant,
-            Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"),
+            Err(err) => {
+                eprintln!("loom-web: tenant get_or_open failed for {user_id}: {err:#}");
+                return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable");
+            }
         };
         let bootstrap = match new_token().and_then(|id| DraftClient::verified_web(&id)) {
             Ok(client) => client,

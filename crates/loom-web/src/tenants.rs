@@ -3573,6 +3573,22 @@ pub(crate) mod test_fixtures {
         mission_id: &str,
     ) {
         let connection = rusqlite::Connection::open(database).expect("open the Core database");
+        connection
+            .create_scalar_function(
+                "loom_runtime_camp_files_root",
+                0,
+                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                |_| Ok(String::new()),
+            )
+            .expect("register camp files root UDF");
+        connection
+            .create_scalar_function(
+                "loom_runtime_camp_files_root_identity_digest",
+                0,
+                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                |_| Ok(String::new()),
+            )
+            .expect("register camp files root identity digest UDF");
         let stamp = "2026-11-18T00:00:00Z";
         connection
             .execute(

@@ -965,7 +965,7 @@ mod deletion_tests {
     }
 
     impl Fixture {
-        fn new() -> Self {
+        async fn new() -> Self {
             let root = std::fs::canonicalize(std::env::temp_dir()).unwrap()
                 .join(format!("loom-delete-cascade-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
@@ -975,9 +975,9 @@ mod deletion_tests {
             let (_, owner) = sessions.issue_ticket(grant, crate::new_token().unwrap()).unwrap();
             let (identities, code) = IdentityStore::open(&root, true, None, None).unwrap();
             identities.claim_owner_github("42", "owner", None, None, code.as_deref()).unwrap();
-            let (core, _runner) = embedded(
+            let (core, runner) = embedded(
                 CoreConfig {
-                    data_dir: root.join("core"),
+                    data_dir: root.clone(),
                     skill_library_root: root.join("skills"),
                     runtime_camp_files_root: root.join("camp-files"),
                     mcp_config_path: None,
@@ -987,6 +987,8 @@ mod deletion_tests {
                 },
                 Arc::new(RuntimeSearchEnvironment::capture_initial()),
             ).unwrap();
+            tokio::spawn(runner.run());
+            core.wait_ready().await.unwrap();
             let events = super::super::EventLog::new("deletion-test");
             let nodes = crate::nodes::Hub::for_core(&core, sessions.clone(), &root).unwrap();
             let multiuser = Arc::new(crate::multiuser::Multiuser::open(&root, sessions.clone()).unwrap());
@@ -1060,7 +1062,7 @@ mod deletion_tests {
 
     #[tokio::test]
     async fn admin_deletion_retries_after_grant_cleanup_failure() {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let invite = fixture.state.identities.create_invite(CLOUD_OWNER_ID, String::new(), 3600, None, None).unwrap();
         let member = fixture.state.identities.redeem_invite_with_password(
             &invite.token, "Guest", "guest", "correct horse battery",
@@ -1092,7 +1094,7 @@ mod deletion_tests {
 
     #[tokio::test]
     async fn cloud_deletion_retries_after_node_store_failure() {
-        let mut fixture = Fixture::new();
+        let mut fixture = Fixture::new().await;
         fixture.state.sessions.create_cloud_member(&fixture.owner, "guest", None).unwrap();
         fixture.state.sessions.create_cloud_member(&fixture.owner, "other", None).unwrap();
         let (bearer, session) = fixture.member_session("guest");
