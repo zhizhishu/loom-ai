@@ -153,11 +153,20 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
         let mut events = core.subscribe();
         let mut runner = tokio::spawn(runner.run());
         let startup = tokio::time::timeout(Duration::from_secs(120), core.wait_ready()).await;
-        if !matches!(startup, Ok(Ok(_))) {
-            let _ = tenant_frame(&output, json!({"kind":"core_startup","status":"failed","error":"tenant_startup_failed"})).await;
-            runner.abort();
-            let _ = runner.await;
-            anyhow::bail!("tenant Core failed readiness");
+        match startup {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                let _ = tenant_frame(&output, json!({"kind":"core_startup","status":"failed","error":"tenant_startup_failed"})).await;
+                runner.abort();
+                let _ = runner.await;
+                anyhow::bail!("tenant Core failed readiness: {error:#}");
+            }
+            Err(_) => {
+                let _ = tenant_frame(&output, json!({"kind":"core_startup","status":"failed","error":"tenant_startup_failed"})).await;
+                runner.abort();
+                let _ = runner.await;
+                anyhow::bail!("tenant Core failed readiness: timed out waiting for ready");
+            }
         }
         tenant_frame(&output, json!({"kind":"core_startup","status":"ready"})).await?;
         let event_output = output.clone();

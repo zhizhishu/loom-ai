@@ -287,6 +287,51 @@ fn users_root(owner_data_dir: &Path) -> PathBuf {
     owner_data_dir.join("users")
 }
 
+/// Resolves the Runtime Camp Files directory for one tenant.
+///
+/// Linux keeps `<tenant_root>/camp-files` as its established sibling layout.
+/// Windows and macOS `ThreadAttachmentViewStore::admit` only admit the exact
+/// standalone Server layout (`<data_dir>/instances/<key>/runtime-files`) or a
+/// fixed host root, so on those platforms the tenant uses its own standalone
+/// runtime root under `data_dir` and lets Core create it during startup after
+/// `DatabaseAdmission::assess`.
+fn tenant_runtime_camp_files_root(
+    root: &Path,
+    data_dir: &Path,
+    canonical_data_dir: &Path,
+) -> Result<PathBuf> {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let _ = root;
+        let key = loom_core::camp_attachment_view::instance_key(canonical_data_dir)?;
+        Ok(data_dir.join("instances").join(key).join("runtime-files"))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = (data_dir, canonical_data_dir);
+        Ok(root.join(BUSINESS_FILE_ROOTS[0]))
+    }
+}
+
+fn tenant_camp_files_export_dir(root: &Path) -> PathBuf {
+    let sibling = root.join(BUSINESS_FILE_ROOTS[0]);
+    if sibling.is_dir() {
+        return sibling;
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let data_dir = root.join("core");
+        if let Some(standalone) = std::fs::canonicalize(&data_dir)
+            .ok()
+            .and_then(|canonical| tenant_runtime_camp_files_root(root, &data_dir, &canonical).ok())
+            .filter(|path| path.is_dir())
+        {
+            return standalone;
+        }
+    }
+    sibling
+}
+
 /// A validated, immutable per-User identifier. Never derived from user text.
 pub fn validate_user_id(user_id: &str) -> Result<()> {
     ensure!(!user_id.is_empty(), "tenant user id is empty");
@@ -1025,17 +1070,33 @@ impl TenantManager {
         let data_dir = root.join("core");
         let uploads_dir = data_dir.join("uploads");
         let skill_library_root = root.join("skills");
-        let runtime_camp_files_root = root.join("camp-files");
         let mcp_config_path = root.join("mcp.json");
         // The child owns the same workspace root the Host derives for this User, so its
         // own admission repeats this derivation rather than trusting a request body.
         let workspace_root = self.workspace_root_dir(user_id)?;
         ensure_within(root, &workspace_root)?;
-        for dir in [&data_dir, &skill_library_root, &runtime_camp_files_root] {
-            loom_core::platform::prepare_private_directory(dir)
-                .with_context(|| format!("failed to prepare tenant directory {}", dir.display()))?;
-            ensure_within(root, dir)?;
-        }
+        let canonical_data_dir = loom_core::platform::prepare_private_directory(&data_dir)
+            .with_context(|| format!("failed to prepare tenant directory {}", data_dir.display()))?;
+        ensure_within(root, &data_dir)?;
+        loom_core::platform::prepare_private_directory(&skill_library_root).with_context(|| {
+            format!(
+                "failed to prepare tenant directory {}",
+                skill_library_root.display()
+            )
+        })?;
+        ensure_within(root, &skill_library_root)?;
+        let runtime_camp_files_root =
+            tenant_runtime_camp_files_root(root, &data_dir, &canonical_data_dir)?;
+        #[cfg(not(any(target_os = "macos", windows)))]
+        loom_core::platform::prepare_private_directory(&runtime_camp_files_root).with_context(
+            || {
+                format!(
+                    "failed to prepare tenant directory {}",
+                    runtime_camp_files_root.display()
+                )
+            },
+        )?;
+        ensure_within(root, &runtime_camp_files_root)?;
 
         ensure_within(root, &uploads_dir)?;
 
@@ -1264,7 +1325,7 @@ impl TenantManager {
     pub fn list_user_files(&self, user_id: &str) -> Result<Vec<TenantFileEntry>> {
         let root = self.user_root_dir(user_id)?;
         let mut entries = Vec::new();
-        let camp_files = root.join(BUSINESS_FILE_ROOTS[0]);
+        let camp_files = tenant_camp_files_export_dir(&root);
         if camp_files.is_dir() {
             collect_business_files(&camp_files, BUSINESS_FILE_ROOTS[0], &mut entries)?;
         }
@@ -1284,7 +1345,7 @@ impl TenantManager {
         let root = self.user_root_dir(user_id)?;
         match business_file_prefix(rel_path)? {
             BusinessFileRoot::CampFiles => {
-                let path = resolve_relative(&root.join(BUSINESS_FILE_ROOTS[0]), rel_path_suffix(rel_path)?)?;
+                let path = resolve_relative(&tenant_camp_files_export_dir(&root), rel_path_suffix(rel_path)?)?;
                 read_verified_file(&path, TENANT_INLINE_LIMIT_BYTES.saturating_mul(64))
             }
             BusinessFileRoot::Attachment => {
@@ -3561,11 +3622,21 @@ pub(crate) mod test_fixtures {
     /// `mcp.json`. Only the search-environment fixture differs from `loom-core`'s own,
     /// because `for_test_paths` is `#[cfg(test)]` inside `loom-core`.
     pub(crate) fn core_config(tree: &TempTree, label: &str) -> CoreConfig {
+        let root = tree.dir(&[label]);
+        let data_dir = tree.dir(&[label, "core"]);
+        let canonical_data_dir =
+            std::fs::canonicalize(&data_dir).expect("canonicalize fixture core directory");
+        let runtime_camp_files_root =
+            tenant_runtime_camp_files_root(&root, &data_dir, &canonical_data_dir)
+                .expect("derive fixture runtime camp files root");
+        #[cfg(not(any(target_os = "macos", windows)))]
+        loom_core::platform::prepare_private_directory(&runtime_camp_files_root)
+            .expect("prepare fixture camp-files directory");
         CoreConfig {
-            data_dir: tree.dir(&[label, "core"]),
+            data_dir,
             skill_library_root: tree.dir(&[label, "skills"]),
-            runtime_camp_files_root: tree.dir(&[label, "camp-files"]),
-            mcp_config_path: Some(tree.dir(&[label]).join("mcp.json")),
+            runtime_camp_files_root,
+            mcp_config_path: Some(root.join("mcp.json")),
             require_existing_authority: false,
             automation_scheduler_control: None,
             removed_skill_project_roots: RemovedSkillProjectRoots::default(),
