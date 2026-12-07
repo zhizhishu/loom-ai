@@ -48,6 +48,17 @@
 // `requiresClaim:false` and keeps the unchanged pre-P0 behaviour. A non-empty triple always implies
 // the requirement (the flag is derived as an OR), so no caller can switch the gate off while
 // presenting a claim.
+//
+// Worktree write child (Wave 2): a `loom.subagent.run` child that may WRITE is not a second
+// authorisation, and never a wider one. `worktree_write_child` derives it from the parent grant
+// through `read_only_child` — same Run/bot/epoch binding, bounded child call id, absolute log, an
+// expiry that may only narrow — and changes exactly two things: the guard's workspace becomes the
+// canonical root of the INDEPENDENT Git worktree Core created and verified for this dispatch, and the
+// tool set becomes Pi's three native file tools (`read`/`write`/`edit`, the shared guard's second
+// exact grant set), never `bash` and never an extension/MCP tool. It is issued only under a complete,
+// still-live parent claim, and the child's expiry is capped by that claim's lease so the child can
+// never outlive the authorisation it inherits. Revocation is not decided here: the dispatching runtime
+// re-reads the live parent grant on its own bounded loop, exactly as it does for a read-only child.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -395,9 +406,157 @@ impl PiFileGrant {
         })
     }
 
+    /// Derive the one read-WRITE child grant a Pi subagent may run under inside an INDEPENDENT Git
+    /// worktree (Wave 2).
+    ///
+    /// The derivation IS [`Self::read_only_child`]: the bounded child call id, the refusal to reuse
+    /// the parent Run id, the absolute guard log, the parent's Run/bot/epoch/claim identity and an
+    /// expiry that may only narrow are not restated here, so there is one child identity rule in the
+    /// crate and this method cannot drift from it. What a write child changes is exactly:
+    ///
+    /// - `workspaceReal` becomes the CANONICAL root of the worktree Core created and verified for this
+    ///   dispatch. It must be DISJOINT from the parent workspace — not the parent root itself, not a
+    ///   directory below it, not a directory that contains it. Core's own Mission worktrees are
+    ///   siblings of the repository root (`<repo parent>/<repo>-mission-NNN`), so an independent root
+    ///   is the shape production already produces; anything else is a wiring bug that fails closed
+    ///   instead of handing a child the parent's tree (or a directory that contains the parent).
+    /// - the tool set becomes Pi's three native file tools, compared in order by the shared guard's
+    ///   exact `GRANT_TOOL_SETS`. `bash`, arbitrary CLI and every extension/MCP tool stay outside by
+    ///   construction: the list is a constant here, never an argument, and the parent must already
+    ///   hold all three, so a child can never widen what its parent holds.
+    ///
+    /// Hard precondition: the parent must REQUIRE a claim and present a COMPLETE, still-live one
+    /// (`claimId`, `fenceGeneration >= 1`, a lease in the future). A pre-claim parent in the r9 shape
+    /// has an empty triple, so no write child is issued for it. The child's expiry is additionally
+    /// capped by that lease, so the child can never outlive the authorisation it inherits.
+    ///
+    /// Revocation is deliberately NOT decided here: the dispatching runtime already re-reads the live
+    /// parent grant on its own bounded loop and stops the child when it changes.
+    ///
+    /// The write-child dispatch is wired by `super::subagent` in the same wave; until that call site
+    /// lands, the unit tests below are the only callers.
+    pub(crate) fn worktree_write_child(
+        &self,
+        child_call_id: &str,
+        expires_at_epoch_ms: i64,
+        log_path: &Path,
+        worktree: &Path,
+    ) -> Result<Self> {
+        let mut child = self.read_only_child(child_call_id, expires_at_epoch_ms, log_path)?;
+
+        // The child may only hold what the parent already holds, and only the frozen three-tool set.
+        for tool in PI_FILE_GRANT_READ_WRITE_TOOLS {
+            anyhow::ensure!(
+                self.allowed_tools.iter().any(|granted| granted == tool),
+                "Pi worktree child parent grant does not include {tool}"
+            );
+        }
+
+        // A write child is only ever issued under a complete, live claim. An ungated parent, the empty
+        // triple of a pre-claim Run, a zero fence, or a lease that already lapsed is not one.
+        anyhow::ensure!(
+            self.requires_claim,
+            "Pi worktree child requires a parent that is gated on a claim"
+        );
+        let Some((_, fence_generation, lease_expires_at_epoch_ms)) = self.claim() else {
+            bail!("Pi worktree child requires a complete parent claim and fence");
+        };
+        anyhow::ensure!(
+            fence_generation >= 1 && lease_expires_at_epoch_ms >= 1,
+            "Pi worktree child requires a complete parent claim and fence"
+        );
+        anyhow::ensure!(
+            lease_expires_at_epoch_ms > now_epoch_ms(),
+            "Pi worktree child parent claim lease already lapsed"
+        );
+        anyhow::ensure!(
+            expires_at_epoch_ms <= lease_expires_at_epoch_ms,
+            "Pi worktree child expiry may not outlive the parent claim lease"
+        );
+
+        // The root the shared guard binds this child to, canonicalized HERE and immediately before the
+        // grant is written: a symlink, junction or `..` in the caller's path can never re-point the
+        // guard at another directory.
+        let parent_real = dunce::canonicalize(Path::new(&self.workspace_real)).with_context(|| {
+            format!(
+                "Pi worktree child parent workspace is unresolvable: {}",
+                self.workspace_real
+            )
+        })?;
+        let worktree_real = dunce::canonicalize(worktree)
+            .with_context(|| format!("Pi worktree child root is unresolvable: {}", worktree.display()))?;
+        anyhow::ensure!(
+            worktree_real.is_absolute(),
+            "Pi worktree child root must be absolute"
+        );
+        anyhow::ensure!(
+            worktree_real.is_dir(),
+            "Pi worktree child root must be a directory"
+        );
+        let worktree_key = workspace_key(&worktree_real);
+        let parent_key = workspace_key(&parent_real);
+        anyhow::ensure!(
+            !nested_or_equal(&parent_key, &worktree_key)
+                && !nested_or_equal(&worktree_key, &parent_key),
+            "Pi worktree child root must be a worktree independent of the parent workspace"
+        );
+
+        // The child's own decision log stays outside the tree the child may write: otherwise the model
+        // could read (or overwrite) the evidence this dispatch is judged by.
+        let log_directory = log_path
+            .parent()
+            .context("Pi worktree child guard log has no directory")?;
+        let log_directory_real = dunce::canonicalize(log_directory).with_context(|| {
+            format!(
+                "Pi worktree child guard log directory is unresolvable: {}",
+                log_directory.display()
+            )
+        })?;
+        anyhow::ensure!(
+            !nested_or_equal(&worktree_key, &workspace_key(&log_directory_real)),
+            "Pi worktree child guard log must live outside the worktree"
+        );
+
+        child.workspace_real = worktree_real.to_string_lossy().into_owned();
+        child.allowed_tools = PI_FILE_GRANT_READ_WRITE_TOOLS
+            .iter()
+            .map(|tool| (*tool).to_string())
+            .collect();
+        child.requires_claim = true;
+        Ok(child)
+    }
+
     pub(crate) fn to_document(&self) -> Result<Value> {
         serde_json::to_value(self).context("Pi file grant is not serializable")
     }
+}
+
+/// The comparison key the shared guard uses for workspace containment (its `compareKey`): separators
+/// are unified to `/` and the path is case-folded on Windows, so this crate's independence check and
+/// the guard's own `inside()` agree on what "below the workspace" means. A trailing separator is
+/// dropped, which turns `C:\` into `c:` and `/` into the empty key — [`nested_or_equal`] then needs no
+/// trailing-separator special case.
+fn workspace_key(path: &Path) -> String {
+    let unified = path.to_string_lossy().replace('\\', "/");
+    let folded = if cfg!(windows) {
+        unified.to_ascii_lowercase()
+    } else {
+        unified
+    };
+    folded.trim_end_matches('/').to_string()
+}
+
+/// `child` is `parent` itself, or lies below it. The split is on the separator, exactly like the
+/// guard's `inside()`: a sibling whose NAME merely starts with the parent's name (`wt` versus
+/// `wt-restart`) is not inside it.
+fn nested_or_equal(parent: &str, child: &str) -> bool {
+    if child == parent {
+        return true;
+    }
+    if !child.starts_with(parent) {
+        return false;
+    }
+    child.as_bytes().get(parent.len()) == Some(&b'/')
 }
 
 /// The claim triple a grant may carry, in (claimId, fenceGeneration, leaseExpiresAtEpochMs) form.
@@ -1179,5 +1338,303 @@ mod tests {
             .to_string();
         assert!(error.contains("another AgentRun"), "{error}");
         std::fs::remove_dir_all(workspace).ok();
+    }
+
+    /// A parent workspace plus independent sibling directories, in the shape Core's Mission worktrees
+    /// have: a worktree is created BESIDE the repository root, never inside it.
+    struct WorktreeFixture {
+        base: PathBuf,
+        parent: PathBuf,
+        worktree: PathBuf,
+    }
+
+    fn worktree_fixture(name: &str) -> WorktreeFixture {
+        let base = std::env::temp_dir().join(format!("loom-pi-worktree-{name}-{}", std::process::id()));
+        let parent = base.join("repo");
+        let worktree = base.join("repo-mission-002");
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(parent.join("notes.md"), "parent\n").unwrap();
+        std::fs::write(worktree.join("notes.md"), "child\n").unwrap();
+        WorktreeFixture { base, parent, worktree }
+    }
+
+    /// The parent grant a write-child dispatch starts from: some policy, bound to a live claim.
+    fn live_parent_grant(fixture: &WorktreeFixture, mode: PiFileAccessMode) -> PiFileGrant {
+        let now = now_epoch_ms();
+        let claim = live_claim("run-1", "claim-1", 3, now + 90_000);
+        PiFileGrant::for_run(
+            mode,
+            "run-1",
+            "bot-1",
+            7,
+            &fixture.parent,
+            &fixture.parent.join("guard.jsonl"),
+            now,
+            Some(&claim),
+            true,
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    /// Wave 2: the write child is bound to the INDEPENDENT worktree root Core verified, with exactly
+    /// Pi's three native file tools, while every other identity field still comes from the parent.
+    #[test]
+    fn worktree_write_child_binds_the_independent_root_and_the_three_file_tools() {
+        let fixture = worktree_fixture("child-root");
+        let parent = live_parent_grant(&fixture, PiFileAccessMode::WorkspaceWorkflow);
+        let log = fixture.base.join("child-guard.jsonl");
+        let deadline = parent.lease_expires_at_epoch_ms - 1_000;
+        let child = parent
+            .worktree_write_child("call-write-1", deadline, &log, &fixture.worktree)
+            .unwrap();
+        assert_eq!(child.run_id, "call-write-1");
+        assert_eq!(child.bot_id, parent.bot_id);
+        assert_eq!(child.execution_epoch, parent.execution_epoch);
+        assert_eq!(
+            child.workspace_real,
+            dunce::canonicalize(&fixture.worktree)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        );
+        assert_ne!(child.workspace_real, parent.workspace_real);
+        assert_eq!(child.allowed_tools, ["read", "write", "edit"]);
+        assert_eq!(child.expires_at_epoch_ms, deadline);
+        assert_eq!(child.log_path, log.to_string_lossy().into_owned());
+        assert_eq!(child.claim(), parent.claim());
+        assert!(child.requires_claim);
+        // The document is still the one 12-key shape the shared guard validates, and its tool list is
+        // exactly the second `GRANT_TOOL_SETS` entry: no shell, no business tool, no MCP.
+        let document = child.to_document().unwrap();
+        assert_eq!(document.as_object().unwrap().len(), 12);
+        assert_eq!(document["allowedTools"], json!(["read", "write", "edit"]));
+        for forbidden in ["bash", PI_LOOM_TOOL_NAME, "mcp__server__tool"] {
+            assert!(!child.allowed_tools.iter().any(|tool| tool == forbidden));
+        }
+        // A write child is a DIFFERENT guard identity: the parent's own document check refuses it.
+        assert!(!parent.same_identity(&child));
+        let bytes = serde_json::to_vec(&document).unwrap();
+        assert!(parent.live_document(&bytes).is_err());
+        // The parent grant itself is untouched by the derivation.
+        assert_eq!(parent.run_id, "run-1");
+        assert_eq!(
+            parent.workspace_real,
+            dunce::canonicalize(&fixture.parent)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        );
+        assert_eq!(
+            parent.allowed_tools,
+            ["read", "write", "edit", PI_LOOM_TOOL_NAME, PI_SHARE_PAGE_TOOL_NAME]
+        );
+        // A sibling whose NAME merely shares the child root's prefix is independent too: containment is
+        // compared component-wise, never as a string prefix (the guard's `inside()` rule).
+        let twin_root = fixture.base.join("repo-mission-002-restart");
+        std::fs::create_dir_all(&twin_root).unwrap();
+        let twin = parent
+            .worktree_write_child("call-write-2", deadline, &log, &twin_root)
+            .unwrap();
+        assert_eq!(
+            twin.workspace_real,
+            dunce::canonicalize(&twin_root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        );
+        std::fs::remove_dir_all(fixture.base).ok();
+    }
+
+    /// A write child is never issued against the parent's own tree: the root must be disjoint.
+    #[test]
+    fn worktree_write_child_refuses_a_root_that_is_not_independent_of_the_parent() {
+        let fixture = worktree_fixture("child-not-independent");
+        let parent = live_parent_grant(&fixture, PiFileAccessMode::WorkspaceWorkflow);
+        let log = fixture.base.join("child-guard.jsonl");
+        let deadline = parent.lease_expires_at_epoch_ms - 1_000;
+        let nested = fixture.parent.join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        for root in [
+            fixture.parent.clone(),
+            nested,
+            fixture.parent.join("..").join("repo"),
+            fixture.base.clone(),
+        ] {
+            let error = parent
+                .worktree_write_child("call-write-1", deadline, &log, &root)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("independent"),
+                "{root:?} must be refused: {error}"
+            );
+        }
+        // A missing root, and a regular file, are not worktrees either.
+        let error = parent
+            .worktree_write_child("call-write-1", deadline, &log, &fixture.parent.join("missing"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unresolvable"), "{error}");
+        let file = fixture.base.join("not-a-directory");
+        std::fs::write(&file, "x").unwrap();
+        let error = parent
+            .worktree_write_child("call-write-1", deadline, &log, &file)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("directory"), "{error}");
+        std::fs::remove_dir_all(fixture.base).ok();
+    }
+
+    /// No write child without a complete, live parent claim — and none that outlives its lease.
+    #[test]
+    fn worktree_write_child_requires_a_complete_live_parent_claim() {
+        let fixture = worktree_fixture("child-claim");
+        let log = fixture.base.join("child-guard.jsonl");
+        let now = now_epoch_ms();
+        let deadline = now + 60_000;
+        let derive = |grant: &PiFileGrant, expiry: i64| {
+            grant
+                .worktree_write_child("call-write-1", expiry, &log, &fixture.worktree)
+                .unwrap_err()
+                .to_string()
+        };
+        // The r9 window: a bound parent that has not claimed yet carries an empty triple.
+        let pending = PiFileGrant::for_run(
+            PiFileAccessMode::WorkspaceWorkflow,
+            "run-1",
+            "bot-1",
+            7,
+            &fixture.parent,
+            &fixture.parent.join("guard.jsonl"),
+            now,
+            None,
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        let error = derive(&pending, deadline);
+        assert!(error.contains("complete parent claim"), "{error}");
+        // A lease that lapsed between the issue and this dispatch is not an authorisation.
+        let mut lapsed = live_parent_grant(&fixture, PiFileAccessMode::WorkspaceWorkflow);
+        lapsed.lease_expires_at_epoch_ms = now - 1;
+        let error = derive(&lapsed, deadline);
+        assert!(error.contains("lapsed"), "{error}");
+        // A zero fence is an incomplete claim.
+        let mut no_fence = live_parent_grant(&fixture, PiFileAccessMode::WorkspaceWorkflow);
+        no_fence.fence_generation = 0;
+        let error = derive(&no_fence, deadline);
+        assert!(error.contains("complete parent claim"), "{error}");
+        // An ordinary chat parent is not gated on a claim, so it can never issue a write child.
+        let mut ungated = PiFileGrant::for_run(
+            PiFileAccessMode::WorkspaceReadWrite,
+            "run-1",
+            "bot-1",
+            7,
+            &fixture.parent,
+            &fixture.parent.join("guard.jsonl"),
+            now,
+            None,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        ungated.claim_id = "claim-1".to_string();
+        ungated.fence_generation = 1;
+        ungated.lease_expires_at_epoch_ms = now + 60_000;
+        let error = derive(&ungated, deadline);
+        assert!(error.contains("gated on a claim"), "{error}");
+        // The child can never outlive the lease it inherits ...
+        let live = live_parent_grant(&fixture, PiFileAccessMode::WorkspaceWorkflow);
+        let error = derive(&live, live.lease_expires_at_epoch_ms + 1);
+        assert!(error.contains("lease"), "{error}");
+        // ... while a deadline at the very end of that lease is still accepted.
+        assert!(
+            live.worktree_write_child(
+                "call-write-1",
+                live.lease_expires_at_epoch_ms,
+                &log,
+                &fixture.worktree
+            )
+            .is_ok()
+        );
+        std::fs::remove_dir_all(fixture.base).ok();
+    }
+
+    /// A write child needs all three native file tools on the parent side: it never widens a parent.
+    #[test]
+    fn worktree_write_child_requires_the_parent_to_carry_all_three_file_tools() {
+        let fixture = worktree_fixture("child-tools");
+        let log = fixture.base.join("child-guard.jsonl");
+        let read_only = live_parent_grant(&fixture, PiFileAccessMode::WorkspaceReadOnly);
+        let error = read_only
+            .worktree_write_child(
+                "call-write-1",
+                read_only.lease_expires_at_epoch_ms - 1_000,
+                &log,
+                &fixture.worktree,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("write"), "{error}");
+        let mut half = live_parent_grant(&fixture, PiFileAccessMode::WorkspaceWorkflow);
+        half.allowed_tools = vec!["read".to_string(), "write".to_string()];
+        let error = half
+            .worktree_write_child(
+                "call-write-1",
+                half.lease_expires_at_epoch_ms - 1_000,
+                &log,
+                &fixture.worktree,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("edit"), "{error}");
+        std::fs::remove_dir_all(fixture.base).ok();
+    }
+
+    /// Every rule the read-only child already enforces is inherited, plus the write child's own rule
+    /// that its decision log may not live inside the tree it may write.
+    #[test]
+    fn worktree_write_child_keeps_every_child_rule_and_its_log_outside_the_worktree() {
+        let fixture = worktree_fixture("child-rules");
+        let parent = live_parent_grant(&fixture, PiFileAccessMode::WorkspaceWorkflow);
+        let log = fixture.base.join("child-guard.jsonl");
+        let deadline = parent.lease_expires_at_epoch_ms - 1_000;
+        for (child_call_id, log_path) in [
+            ("".to_string(), log.clone()),
+            ("   ".to_string(), log.clone()),
+            ("run-1".to_string(), log.clone()),
+            ("a".repeat(129), log.clone()),
+            ("call-write-1".to_string(), PathBuf::from("relative.jsonl")),
+        ] {
+            assert!(
+                parent
+                    .worktree_write_child(&child_call_id, deadline, &log_path, &fixture.worktree)
+                    .is_err(),
+                "{child_call_id:?}/{log_path:?} must be refused"
+            );
+        }
+        // The child's decision log may not live in the tree the child may write.
+        let inside = dunce::canonicalize(&fixture.worktree)
+            .unwrap()
+            .join("guard.jsonl");
+        let error = parent
+            .worktree_write_child("call-write-1", deadline, &inside, &fixture.worktree)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("outside the worktree"), "{error}");
+        // A log directory that cannot be probed is refused rather than trusted.
+        let error = parent
+            .worktree_write_child(
+                "call-write-1",
+                deadline,
+                &fixture.base.join("missing").join("guard.jsonl"),
+                &fixture.worktree,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unresolvable"), "{error}");
+        std::fs::remove_dir_all(fixture.base).ok();
     }
 }

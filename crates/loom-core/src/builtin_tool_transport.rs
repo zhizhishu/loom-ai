@@ -34,8 +34,9 @@ pub const LOOM_ATTACHMENT_OUTPUT_DIR_ENV: &str = "LOOM_ATTACHMENT_OUTPUT_DIR";
 /// request-id behaviour.
 pub const LOOM_BUILTIN_REQUEST_ID_ENV: &str = "LOOM_BUILTIN_REQUEST_ID";
 /// The complete operation set the managed workflow tool (`loom_loom`) may reach: the ten LOOM
-/// business operations the CLI already ships, plus the one bounded read-only child
-/// (`loom.subagent.run`), plus the three workspace RPC operations a managed Run needs to move real
+/// business operations the CLI already ships, plus the one bounded child (`loom.subagent.run`) —
+/// read-only unless that call names `worktree_write`, in which case Core's own live claim gate and
+/// not this bridge decides — plus the three workspace RPC operations a managed Run needs to move real
 /// bytes into and out of its authorized workspace, plus approved workspace run/poll/cancel, plus
 /// the one ordinary group send that turns those bytes into an attachment, plus the on-demand
 /// directory/Memory/Mission/task/thread/automation/Member reads and writes a managed Run needs to
@@ -147,6 +148,14 @@ pub enum ManagedWorkflowEffect {
 /// The behaviour classification of one managed operation (`None` for anything outside the closed
 /// set, and `None` for a member of it whose class nobody decided yet).
 ///
+/// This is the OPERATION-level class, and it stays exactly as shipped for `loom.subagent.run`: the
+/// child was classified as the read-only child, and reading is still the default. It is deliberately
+/// input-blind. A call may name `mode: worktree_write`, and that widens what the CHILD may do — but
+/// the authority for it is not this table. The live fenced claim gate in Core's production subagent
+/// plan (`pi::subagent::derive_plan`) refuses `worktree_write` without the parent Run's live claim
+/// triple and re-reads the parent grant for the whole child lifetime; that gate is load-bearing and
+/// no bridge can supply the claim it checks. Nothing here may be read as permission.
+///
 /// The mutating remainder is enumerated explicitly on purpose: a catch-all `_ => Mutating` would
 /// silently classify a future operation, and the projection-coverage test would then prove nothing.
 pub fn managed_workflow_effect(operation: &str) -> Option<ManagedWorkflowEffect> {
@@ -157,7 +166,9 @@ pub fn managed_workflow_effect(operation: &str) -> Option<ManagedWorkflowEffect>
         // Core asks the User before either mutation, so neither is plain mutating.
         "member.create" | "member.update" => ManagedWorkflowEffect::UserConfirmed,
         // Reads: memory, mission, task lookup, thread, history, automation views, member views,
-        // workspace listing/reading, LOOM status/inspection/claim polling, and the read-only child.
+        // workspace listing/reading, LOOM status/inspection/claim polling, and the child operation,
+        // whose read-only default this class records. A `worktree_write` child is authorized by the
+        // live fenced claim gate in `pi::subagent::derive_plan`, never by this classification.
         "memory.view"
         | "memory.search"
         | "memory.read"

@@ -6155,4 +6155,517 @@ done
         assert!(failure.is_some());
         assert!(host.poisoned.load(Ordering::Acquire));
     }
+
+    // -----------------------------------------------------------------------
+    // Wave 2 (2A): the worktree-write subagent driven through the production seam
+    // (`PiRuntime::run_subagent` -> `pi::subagent::run`) against a real Git repository and a
+    // real `--no-session` child process. The child is a shell fixture that proves only the
+    // SEAM state Core verifies (this child's `guard_ready`/`guard_selftest`, its three-tool
+    // argv and grant, the read/write/edit it did inside its own tree, and a live descendant
+    // while it waits); the guard's own path rules are covered by the guard's tests.
+    // Linux-only: the teardown assertions rely on the Linux descendant capture and
+    // process-group proof `pi::subagent::child_tree_alive` uses.
+    // -----------------------------------------------------------------------
+    #[cfg(target_os = "linux")]
+    struct SubagentSeamFixture {
+        base: PathBuf,
+        repo: PathBuf,
+        private: PathBuf,
+        executable: PathBuf,
+        git: PathBuf,
+    }
+
+    /// A real repository with one commit (the parent Run's checkout), a Core-owned
+    /// private root BESIDE it, and the fake `pi` executable that serves both roles:
+    /// the parent RPC Host and the one-shot writing child (`--no-session`).
+    #[cfg(target_os = "linux")]
+    fn subagent_seam_fixture(name: &str) -> SubagentSeamFixture {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!(
+            "loom-pi-subagent-seam-{name}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let repo = base.join("app");
+        let private = base.join("private");
+        std::fs::create_dir_all(&repo).unwrap();
+        create_private_directory(&private).unwrap();
+        let git = crate::runtime_discovery::resolve_active_command_path("git")
+            .expect("a real child-worktree seam test requires Git on the captured PATH");
+        let executable = base.join("pi");
+        std::fs::write(
+            &executable,
+            r###"#!/bin/sh
+set -eu
+fixture_dir=$(CDPATH= cd -- "$(/usr/bin/dirname -- "$0")" && pwd)
+records="$fixture_dir/child-records.jsonl"
+trap 'exit 0' TERM INT
+child=0
+tools=''
+previous=''
+for argument in "$@"; do
+  if [ "$argument" = "--no-session" ]; then child=1; fi
+  if [ "$previous" = "--tools" ]; then tools="$argument"; fi
+  previous="$argument"
+done
+if [ "$child" = "0" ]; then
+  while IFS= read -r request; do
+    printf '{"type":"response","id":"%s","success":true,"command":"get_state","data":{}}\n' \
+      "$(printf '%s' "$request" | /usr/bin/sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+  done
+  exit 0
+fi
+document=$(/bin/cat "$LOOM_PI_FILE_GRANT_FILE")
+run_id=$(printf '%s' "$document" | /usr/bin/sed -n 's/.*"runId": *"\([^"]*\)".*/\1/p')
+log_path=$(printf '%s' "$document" | /usr/bin/sed -n 's/.*"logPath": *"\([^"]*\)".*/\1/p')
+expires=$(printf '%s' "$document" | /usr/bin/sed -n 's/.*"expiresAtEpochMs": *\([0-9][0-9]*\).*/\1/p')
+grant_tools=$(printf '%s' "$document" | /usr/bin/sed -n 's/.*"allowedTools": *\(\[[^]]*\]\).*/\1/p')
+workspace=$(pwd -P)
+printf '{"t":"guard_selftest","failures":0}\n{"t":"guard_ready","runId":"%s","workspaceReal":"%s","expiresAtEpochMs":%s,"allowedTools":%s}\n' \
+  "$run_id" "$workspace" "$expires" "$grant_tools" >> "$log_path"
+printf '{"event":"spawn","runId":"%s","tools":"%s","grantTools":%s,"workspace":"%s"}\n' \
+  "$run_id" "$tools" "$grant_tools" "$workspace" >> "$records"
+if [ -f "$fixture_dir/child-stall" ]; then
+  /bin/sleep 120 &
+  printf '{"event":"waiting","runId":"%s","descendant":%s}\n' "$run_id" "$!" >> "$records"
+  while IFS= read -r ignored; do :; done
+  exit 0
+fi
+while IFS= read -r request; do
+  case "$request" in
+    *'"type":"prompt"'*)
+      /bin/cat ./notes.md > /dev/null
+      printf 'child %s\n' "$run_id" > ./shared.txt
+      printf 'edited by %s\n' "$run_id" >> ./notes.md
+      printf '{"event":"touched","runId":"%s"}\n' "$run_id" >> "$records"
+      printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"child %s finished"}],"stopReason":"stop"}}\n' "$run_id"
+      printf '{"type":"agent_settled"}\n'
+      ;;
+  esac
+done
+"###,
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fixture = SubagentSeamFixture { base, repo, private, executable, git };
+        fixture.git(&["init", "-b", "main"]);
+        fixture.git(&["config", "user.name", "Subagent Seam Test"]);
+        fixture.git(&["config", "user.email", "subagent@example.invalid"]);
+        fixture.git(&["config", "core.autocrlf", "false"]);
+        std::fs::write(fixture.repo.join("shared.txt"), "parent\n").unwrap();
+        std::fs::write(fixture.repo.join("notes.md"), "base notes\n").unwrap();
+        fixture.git(&["add", "."]);
+        fixture.git(&["commit", "-m", "base"]);
+        fixture
+    }
+
+    #[cfg(target_os = "linux")]
+    impl SubagentSeamFixture {
+        fn git(&self, args: &[&str]) -> String {
+            let output = std::process::Command::new(&self.git)
+                .args(args)
+                .current_dir(&self.repo)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        }
+
+        fn stall(&self) {
+            std::fs::write(self.base.join("child-stall"), b"").unwrap();
+        }
+
+        fn record(&self, call_id: &str, event: &str) -> Option<Value> {
+            let text = std::fs::read_to_string(self.base.join("child-records.jsonl")).ok()?;
+            text.lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .find(|record| record["runId"] == call_id && record["event"] == event)
+        }
+
+        async fn await_record(&self, call_id: &str, event: &str) -> Value {
+            for _ in 0..600 {
+                if let Some(record) = self.record(call_id, event) {
+                    return record;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("the fake Pi child never recorded {event} for {call_id}")
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn subagent_seam_claim(run_id: &str, claim_id: &str, fence_generation: i64) -> LiveClaim {
+        LiveClaim {
+            claim_id: claim_id.to_string(),
+            agent_run_id: run_id.to_string(),
+            fence_generation,
+            lease_expires_at: chrono::DateTime::from_timestamp_millis(now_epoch_ms() + 300_000)
+                .unwrap()
+                .to_rfc3339(),
+        }
+    }
+
+    /// The production launch shape the adapter uses for a guarded Run, minus the pieces this
+    /// seam never consults (activation RPC order, the managed CLI bridge): one real `PiHost`
+    /// holding the frozen `workspace_workflow` grant, bound to one owner, with the model
+    /// identity a child inherits verbatim.
+    #[cfg(target_os = "linux")]
+    async fn spawn_subagent_seam_host(
+        fixture: &SubagentSeamFixture,
+        run_id: &str,
+        execution_epoch: i64,
+        claim: &LiveClaim,
+    ) -> (Arc<PiHost>, mpsc::UnboundedReceiver<PiIncoming>, PiFileGrant, PiRuntimeOwner) {
+        let guard_root = fixture
+            .private
+            .join("pi-file-guard")
+            .join(format!("{run_id}-{execution_epoch}"));
+        create_private_directory(&guard_root).unwrap();
+        let grant = PiFileGrant::for_run(
+            PiFileAccessMode::WorkspaceWorkflow,
+            run_id,
+            "bot-subagent",
+            execution_epoch,
+            &fixture.repo,
+            &guard_root.join("guard.jsonl"),
+            now_epoch_ms(),
+            Some(claim),
+            true,
+        )
+        .unwrap()
+        .expect("workspace_workflow is a guarded policy");
+        let bootstrap = "subagent seam".to_string();
+        let seed = PiBindingSeed {
+            agent_run_id: run_id.to_string(),
+            execution_epoch,
+            native_binding_id: "binding-1".to_string(),
+            native_binding_generation: 1,
+            expected_native_session_id: None,
+            bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
+            bootstrap,
+        };
+        let (incoming, receiver) = mpsc::unbounded_channel();
+        let host = PiHost::spawn(PiHostLaunch {
+            environment: None,
+            executable: &fixture.executable,
+            cwd: &fixture.repo,
+            private_runtime_dir: &fixture.private,
+            session_dir: None,
+            initial_session_file: None,
+            initial_binding: &seed,
+            agent_id: "bot-subagent",
+            incoming,
+            builtin_tools: None,
+            mcp: None,
+            file_grant: Some(&grant),
+            pi_purge: None,
+            require_builtin_tools: false,
+            subagents: SubagentGate::new(),
+            attachment_output_root: None,
+        })
+        .await
+        .expect("the seam Host must start");
+        let owner = PiRuntimeOwner {
+            agent_run_id: run_id.to_string(),
+            execution_epoch,
+            native_prompt_id: "prompt-1".to_string(),
+            delivery_id: "delivery-1".to_string(),
+        };
+        host.bind(owner.clone())
+            .await
+            .expect("the seam Host must bind its Run");
+        *host.model_identity.write().await = Some((
+            "fixture".to_string(),
+            "fixture-model".to_string(),
+            "high".to_string(),
+        ));
+        (host, receiver, grant, owner)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn subagent_seam_runtime(host: &Arc<PiHost>, owner: PiRuntimeOwner) -> Arc<PiRuntime> {
+        PiRuntime::from_host(
+            owner,
+            "camp-subagent".to_string(),
+            Arc::clone(host),
+            ActivatedPiSession {
+                session_id: "session-subagent".to_string(),
+                session_file: PathBuf::from("/nonexistent/subagent-seam-session.jsonl"),
+                model_fingerprint: "fixture".to_string(),
+                model_supports_images: false,
+            },
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn terminal_audits(receiver: &mut mpsc::UnboundedReceiver<PiIncoming>) -> Vec<Value> {
+        std::iter::from_fn(|| receiver.try_recv().ok())
+            .filter_map(|event| match event {
+                PiIncoming::SubagentAudit { event_type, payload, .. }
+                    if event_type == "loom.subagent.terminal" => Some(payload),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn terminal_audit(terminals: &[Value], call_id: &str) -> Value {
+        terminals
+            .iter()
+            .find(|payload| payload["childCallId"] == call_id)
+            .unwrap_or_else(|| panic!("no terminal audit for {call_id}"))
+            .clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn process_is_gone(pid: i32) -> bool {
+        // SAFETY: signal 0 only probes the existence of a pid this fixture's own child created.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return true;
+        }
+        // A reaped-but-unwaited pid still answers signal 0; a zombie is gone for this probe.
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|stat| {
+                stat.rsplit(')')
+                    .next()
+                    .is_some_and(|rest| rest.trim_start().starts_with('Z'))
+            })
+            .unwrap_or(true)
+    }
+
+    /// Dispatch one writing child that stops BEFORE it touches its worktree, and wait until it is
+    /// provably running (guard acknowledged, descendant spawned).
+    #[cfg(target_os = "linux")]
+    async fn dispatch_stalled_child(
+        fixture: &SubagentSeamFixture,
+        runtime: &Arc<PiRuntime>,
+        call_id: &'static str,
+    ) -> (tokio::task::JoinHandle<Result<Value>>, i32) {
+        fixture.stall();
+        let child = tokio::spawn({
+            let runtime = Arc::clone(runtime);
+            async move {
+                runtime
+                    .run_subagent(
+                        call_id,
+                        json!({"mode": "worktree_write", "task": "wait for review"}),
+                        None,
+                    )
+                    .await
+            }
+        });
+        let waiting = fixture.await_record(call_id, "waiting").await;
+        let descendant = i32::try_from(waiting["descendant"].as_u64().unwrap()).unwrap();
+        (child, descendant)
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn settled_child(child: tokio::task::JoinHandle<Result<Value>>) -> Value {
+        tokio::time::timeout(Duration::from_secs(30), child)
+            .await
+            .expect("the dispatch must settle on its own authority")
+            .expect("the dispatch task must not panic")
+            .unwrap()
+    }
+
+    /// The writing child owns its own worktree: it reads, writes and edits there, its settlement is
+    /// RETAINED for the parent's review, and the parent checkout keeps exactly its own bytes.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn worktree_write_child_edits_only_its_own_worktree() {
+        let fixture = subagent_seam_fixture("write");
+        let run_id = "run-seam-write";
+        let claim = subagent_seam_claim(run_id, "claim-seam-1", 3);
+        let (host, mut incoming, _grant, owner) =
+            spawn_subagent_seam_host(&fixture, run_id, 7, &claim).await;
+        let runtime = subagent_seam_runtime(&host, owner);
+        let call_id = "call-seam-write";
+        let output = runtime
+            .run_subagent(
+                call_id,
+                json!({"mode": "worktree_write", "task": "add a shared note"}),
+                None,
+            )
+            .await
+            .expect("a live claimed parent dispatches a writing child");
+        assert_eq!(output["childCallId"], call_id);
+        assert_eq!(output["status"], "completed");
+        assert!(!output["summary"].as_str().unwrap_or_default().is_empty());
+
+        let audit = terminal_audit(&terminal_audits(&mut incoming), call_id);
+        assert_eq!(audit["cleanupConfirmed"].as_bool(), Some(true));
+        let workspace = &audit["childWorkspace"];
+        assert_eq!(workspace["mode"], "worktree_write");
+        assert_eq!(workspace["childCallId"], call_id);
+        // A child that changed its tree is retained for review, never merged or discarded.
+        assert_eq!(workspace["cleanupStatus"], "retained");
+        let changed = workspace["changedFiles"].as_array().unwrap();
+        for expected in ["shared.txt", "notes.md"] {
+            assert!(
+                changed.iter().any(|file| file.as_str() == Some(expected)),
+                "{expected} must be in the child's own changed-file evidence: {changed:?}"
+            );
+        }
+        let worktree = PathBuf::from(workspace["worktreePath"].as_str().unwrap());
+        assert_ne!(worktree, dunce::canonicalize(&fixture.repo).unwrap());
+        // The three native file tools really ran, inside the granted worktree only.
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("shared.txt")).unwrap(),
+            format!("child {call_id}\n")
+        );
+        assert!(
+            std::fs::read_to_string(worktree.join("notes.md"))
+                .unwrap()
+                .contains(&format!("edited by {call_id}"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.repo.join("shared.txt")).unwrap(),
+            "parent\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.repo.join("notes.md")).unwrap(),
+            "base notes\n"
+        );
+        assert_eq!(fixture.git(&["status", "--porcelain"]).trim(), "");
+        // Launch identity: exactly Pi's three file tools, derived from the same grant.
+        let spawn = fixture
+            .record(call_id, "spawn")
+            .expect("the child recorded its launch");
+        assert_eq!(spawn["tools"], "read,write,edit");
+        assert_eq!(spawn["grantTools"], json!(["read", "write", "edit"]));
+        // The retained tree is the parent's to review; drop it so the fixture root can go.
+        fixture.git(&["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+        host.shutdown_and_reap().await;
+        std::fs::remove_dir_all(&fixture.base).ok();
+    }
+
+    /// `revoke_subagents` owns BOTH modes: the waiting child's real process tree (root plus its own
+    /// descendant) is reaped, its still-clean worktree is removed, the slot is released confirmed, and
+    /// the Run stays fail-closed for the rest of its life.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn revoking_the_parent_run_reaps_the_waiting_write_child_tree() {
+        let fixture = subagent_seam_fixture("revoke");
+        let run_id = "run-seam-revoke";
+        let claim = subagent_seam_claim(run_id, "claim-seam-1", 3);
+        let (host, mut incoming, _grant, owner) =
+            spawn_subagent_seam_host(&fixture, run_id, 7, &claim).await;
+        let runtime = subagent_seam_runtime(&host, owner);
+        let call_id = "call-seam-revoke";
+        let (child, descendant) = dispatch_stalled_child(&fixture, &runtime, call_id).await;
+        assert!(
+            !process_is_gone(descendant),
+            "the child's own descendant must still be live before revocation"
+        );
+        assert!(
+            runtime.revoke_subagents().await,
+            "revocation must confirm the whole child tree stopped"
+        );
+        let output = settled_child(child).await;
+        assert_eq!(output["childCallId"], call_id);
+        assert_eq!(output["status"], "cancelled");
+        let audit = terminal_audit(&terminal_audits(&mut incoming), call_id);
+        assert_eq!(audit["reason"], "revoked");
+        assert_eq!(audit["cleanupConfirmed"].as_bool(), Some(true));
+        // The waiting child never wrote, so the settlement REMOVES its worktree instead of retaining it.
+        let workspace = &audit["childWorkspace"];
+        assert_eq!(workspace["cleanupStatus"], "removed");
+        let worktree = PathBuf::from(workspace["worktreePath"].as_str().unwrap());
+        assert!(!worktree.exists(), "the clean child worktree must be gone");
+        assert!(process_is_gone(descendant), "the descendant must die with the tree");
+        let listed = fixture.git(&["worktree", "list", "--porcelain"]);
+        assert!(!listed.contains(worktree.to_str().unwrap()), "{listed}");
+        // The drained slot is a CLOSED slot: this Run can never start another child.
+        let refused = runtime
+            .run_subagent(
+                "call-seam-after",
+                json!({"mode": "worktree_write", "task": "again"}),
+                None,
+            )
+            .await
+            .expect_err("a revoked Run must refuse every further child")
+            .to_string();
+        assert!(refused.contains("subagent_rejected:aborted"), "{refused}");
+        host.shutdown_and_reap().await;
+        std::fs::remove_dir_all(&fixture.base).ok();
+    }
+
+    /// The live grant document is the authority, not a Core signal: moving the parent's claim to a
+    /// takeover fence revokes the waiting child with no `abort_subagents` call anywhere.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn moving_the_live_parent_grant_revokes_the_write_child() {
+        let fixture = subagent_seam_fixture("grant-moved");
+        let run_id = "run-seam-grant";
+        let claim = subagent_seam_claim(run_id, "claim-seam-1", 3);
+        let (host, mut incoming, grant, owner) =
+            spawn_subagent_seam_host(&fixture, run_id, 7, &claim).await;
+        let runtime = subagent_seam_runtime(&host, owner);
+        let call_id = "call-seam-grant";
+        let (child, descendant) = dispatch_stalled_child(&fixture, &runtime, call_id).await;
+        let takeover = subagent_seam_claim(run_id, "claim-seam-2", 4);
+        let reissued =
+            reissue_guard_grant_file(&host.config_root, &grant, Some(&takeover), true, now_epoch_ms())
+                .expect("the moved claim re-issues the guard document")
+                .expect("a moved claim is a different document");
+        assert_eq!(reissued.claim_id, "claim-seam-2");
+        let output = settled_child(child).await;
+        assert_eq!(output["status"], "cancelled");
+        let audit = terminal_audit(&terminal_audits(&mut incoming), call_id);
+        assert_eq!(audit["reason"], "revoked");
+        assert_eq!(audit["cleanupConfirmed"].as_bool(), Some(true));
+        let workspace = &audit["childWorkspace"];
+        assert_eq!(workspace["cleanupStatus"], "removed");
+        assert!(!PathBuf::from(workspace["worktreePath"].as_str().unwrap()).exists());
+        assert!(process_is_gone(descendant), "the descendant must die with the tree");
+        host.shutdown_and_reap().await;
+        std::fs::remove_dir_all(&fixture.base).ok();
+    }
+
+    /// Two writing children share ONE filename and both slots: each keeps its own worktree and its own
+    /// bytes, and neither can reach the parent checkout.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_writing_children_use_one_filename_without_sharing_a_tree() {
+        let fixture = subagent_seam_fixture("two-writers");
+        let run_id = "run-seam-two";
+        let claim = subagent_seam_claim(run_id, "claim-seam-1", 3);
+        let (host, mut incoming, _grant, owner) =
+            spawn_subagent_seam_host(&fixture, run_id, 7, &claim).await;
+        let runtime = subagent_seam_runtime(&host, owner);
+        let input = json!({"mode": "worktree_write", "task": "write the shared note"});
+        let (first, second) = tokio::join!(
+            runtime.run_subagent("call-seam-a", input.clone(), None),
+            runtime.run_subagent("call-seam-b", input, None)
+        );
+        assert_eq!(first.unwrap()["status"], "completed");
+        assert_eq!(second.unwrap()["status"], "completed");
+        let terminals = terminal_audits(&mut incoming);
+        let worktrees = ["call-seam-a", "call-seam-b"].map(|call_id| {
+            let workspace = terminal_audit(&terminals, call_id)["childWorkspace"].clone();
+            assert_eq!(workspace["cleanupStatus"], "retained");
+            PathBuf::from(workspace["worktreePath"].as_str().unwrap())
+        });
+        assert_ne!(worktrees[0], worktrees[1]);
+        for (index, call_id) in ["call-seam-a", "call-seam-b"].into_iter().enumerate() {
+            assert_eq!(
+                std::fs::read_to_string(worktrees[index].join("shared.txt")).unwrap(),
+                format!("child {call_id}\n")
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(fixture.repo.join("shared.txt")).unwrap(),
+            "parent\n"
+        );
+        assert_eq!(fixture.git(&["status", "--porcelain"]).trim(), "");
+        for worktree in &worktrees {
+            fixture.git(&["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+        }
+        host.shutdown_and_reap().await;
+        std::fs::remove_dir_all(&fixture.base).ok();
+    }
 }

@@ -10,7 +10,11 @@
 //      `read`/`write`/`edit`: `bash`, unknown/MCP tools, out-of-workspace absolute paths, traversal,
 //      hardlink escapes and symlink escapes are refused under both policies;
 //   4  missing / unparsable / expired / mismatched grants fail closed (every tool call blocked);
-//   5  a tool decision whose log cannot be written is still refused.
+//   5  a tool decision whose log cannot be written is still refused;
+//   6  a Wave 2 WRITE child grant is bound to an independent worktree root: inside that root the three
+//      native file tools work, while the parent repository, a prefix-sharing sibling worktree, an
+//      absolute outside path, a `..` traversal, a symlink and a hardlink all stay refused, and the
+//      worktree's own `.git` link file is sensitive.
 //
 // The Rust side (`crates/loom-core/src/pi/file_grant.rs`) is the typed producer of this same document;
 // its own unit tests live with it and are compiled by Root.
@@ -845,6 +849,179 @@ test('claim gate: a LOOM-bound Run writes only under a complete, live claim', { 
     const runner = await loadGuard({ envGrant: JSON.stringify(envWithoutFlag) })
     assert.equal(runner(toolEvent('write', 'runner_new', { path: NEW_FILE }), ctx), undefined,
       'the isolated Runner payload keeps the pre-P0 behaviour when the flag is absent')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// 8 · Wave 2: a WRITE child is bound to an INDEPENDENT worktree root
+// ---------------------------------------------------------------------------
+
+// A `loom.subagent.run` child that may `write`/`edit` runs in the Git worktree Core created and
+// verified for that dispatch, so its guard is loaded against THAT root. The shared path policy is
+// reused unchanged — the child root is simply the grant's `workspaceReal` — and everything else must
+// stay refused: the parent repository, a sibling worktree that merely shares the child root's name
+// prefix, an absolute outside path, a `..` traversal, a symlink and a hardlink. The write child is
+// still gated on a live LOOM claim, and it still has no native shell and no business tool.
+test('core worktree write child: the child root admits write/edit inside it and refuses parent, sibling and link escapes', { timeout: 60_000, concurrency: false }, async () => {
+  const root = freshDir('loom-worktree-child-')
+  const repo = join(root, 'repo')                       // the parent Run's workspace
+  const worktree = join(root, 'repo-mission-002')        // the child's own Git worktree
+  const sibling = join(root, 'repo-mission-002-next')    // shares the child root's name prefix
+  const outside = join(root, 'outside')
+  for (const directory of [repo, worktree, sibling, outside]) mkdirSync(directory)
+  mkdirSync(join(repo, 'src'))
+  mkdirSync(join(worktree, 'src'))
+  writeFileSync(join(repo, 'src', 'app.js'), 'parent copy\n', 'utf8')
+  writeFileSync(join(repo, 'notes.md'), 'parent notes\n', 'utf8')
+  writeFileSync(join(worktree, 'src', 'app.js'), 'child copy\n', 'utf8')
+  writeFileSync(join(worktree, 'notes.md'), 'child notes\n', 'utf8')
+  writeFileSync(join(sibling, 'secret.txt'), 'sibling secret\n', 'utf8')
+  writeFileSync(join(outside, 'secret.txt'), 'outside secret\n', 'utf8')
+  // A real worktree's `.git` is a FILE pointing into the parent repository's git directory.
+  writeFileSync(join(worktree, '.git'), 'gitdir: ../repo/.git/worktrees/repo-mission-002\n', 'utf8')
+  const repoReal = realpathSync(repo)
+  const worktreeReal = realpathSync(worktree)
+  const logPath = join(root, 'child-guard.jsonl')
+  const grantFile = join(root, 'child-grant.json')
+  const ctx = { cwd: worktreeReal }
+  const grantExpiry = Date.now() + 600_000
+
+  let symlinkCreated = false
+  try {
+    symlinkSync(join(outside, 'secret.txt'), join(worktree, 'link.md'), 'file')
+    symlinkCreated = true
+  } catch (error) {
+    if (error?.code !== 'EPERM' && error?.code !== 'EACCES') throw error
+  }
+  let hardlinkCreated = false
+  try {
+    linkSync(join(outside, 'secret.txt'), join(worktree, 'hard.md'))
+    hardlinkCreated = true
+  } catch (error) {
+    if (error?.code !== 'EPERM' && error?.code !== 'EACCES') throw error
+  }
+
+  // The EXACT document Core derives (`PiFileGrant::worktree_write_child`): the child call digest as the
+  // Run id, the canonical worktree as the guard's workspace, Pi's three native file tools only.
+  const writeChildDocument = (claim) => grantDocument({
+    workspaceReal: worktreeReal,
+    logPath,
+    runId: 'sha256:' + 'b'.repeat(64),
+    tools: ['read', 'write', 'edit'],
+    requiresClaim: true,
+    expiresAtEpochMs: grantExpiry,
+    ...claim
+  })
+
+  try {
+    writeFileSync(grantFile, JSON.stringify(writeChildDocument({
+      claimId: 'claim-1', fenceGeneration: 2, leaseExpiresAtEpochMs: Date.now() + 120_000
+    })), 'utf8')
+    const child = await loadGuard({ grantFile })
+
+    // Inside the child root the three native file tools work, including creating a brand-new file.
+    assert.equal(child(toolEvent('read', 'wt_read', { path: 'notes.md' }), ctx), undefined,
+      'an in-worktree read must be allowed')
+    assert.equal(child(toolEvent('read', 'wt_read_src', { path: 'src/app.js' }), ctx), undefined,
+      'a nested in-worktree read must be allowed')
+    assert.equal(child(toolEvent('write', 'wt_write', { path: 'new-file.md', content: 'x' }), ctx), undefined,
+      'creating a file inside the child root must be allowed')
+    assert.equal(child(toolEvent('edit', 'wt_edit', { path: 'src/app.js', oldText: 'child', newText: 'changed' }), ctx), undefined,
+      'editing a file inside the child root must be allowed')
+    assert.equal(child(toolEvent('read', 'wt_read_abs', { path: join(worktreeReal, 'notes.md') }), ctx), undefined,
+      'an absolute path inside the child root stays legitimate')
+
+    // The PARENT repository is a different tree: every spelling of it is refused.
+    for (const [toolName, path, id, pattern] of [
+      ['read', join(repoReal, 'notes.md'), 'wt_parent_abs_read', /path_outside_workspace/],
+      ['edit', join(repoReal, 'src', 'app.js'), 'wt_parent_abs_edit', /path_outside_workspace/],
+      ['write', join(repoReal, 'src', 'app.js'), 'wt_parent_abs_write', /path_outside_workspace/],
+      ['write', join(repoReal, 'new-in-parent.md'), 'wt_parent_new_write', /path_outside_workspace/],
+      ['read', '../repo/notes.md', 'wt_parent_dotdot', /path_parent_escape/],
+      ['write', '../repo/src/app.js', 'wt_parent_dotdot_write', /path_parent_escape/],
+      ['read', '../repo', 'wt_parent_root_dotdot', /path_parent_escape/],
+    ]) {
+      const outcome = child(toolEvent(toolName, id, { path }), ctx)
+      assert.equal(outcome?.block, true, `${toolName} ${path} outside the child root must be refused`)
+      assert.match(String(outcome.reason), pattern, `${toolName} ${path}: ${outcome?.reason}`)
+    }
+
+    // A sibling worktree that merely SHARES the child root's name prefix is not inside it, and neither
+    // is any other directory beside it.
+    for (const [toolName, path, id] of [
+      ['read', join(sibling, 'secret.txt'), 'wt_sibling_abs'],
+      ['write', join(sibling, 'secret.txt'), 'wt_sibling_abs_write'],
+      ['edit', join(outside, 'secret.txt'), 'wt_outside_abs_edit'],
+    ]) {
+      const outcome = child(toolEvent(toolName, id, { path }), ctx)
+      assert.equal(outcome?.block, true, `${toolName} ${path} must be refused in a write child`)
+      assert.match(String(outcome.reason), /path_outside_workspace/, String(outcome?.reason))
+    }
+
+    // Link escapes inside the child root are still link escapes.
+    if (symlinkCreated) {
+      for (const [toolName, id] of [['read', 'wt_symlink_read'], ['write', 'wt_symlink_write'], ['edit', 'wt_symlink_edit']]) {
+        const outcome = child(toolEvent(toolName, id, { path: 'link.md' }), ctx)
+        assert.equal(outcome?.block, true, `${toolName} through a symlink to the parent tree must be refused`)
+        assert.match(String(outcome.reason), /path_symlink_escape/, String(outcome?.reason))
+      }
+    }
+    if (hardlinkCreated) {
+      for (const [toolName, id] of [['read', 'wt_hard_read'], ['write', 'wt_hard_write'], ['edit', 'wt_hard_edit']]) {
+        const outcome = child(toolEvent(toolName, id, { path: 'hard.md' }), ctx)
+        assert.equal(outcome?.block, true, `${toolName} through a hardlink to the parent tree must be refused`)
+        assert.match(String(outcome.reason), /path_hardlink_escape/, String(outcome?.reason))
+      }
+    }
+
+    // The worktree's own `.git` link names the parent repository's git directory.
+    const gitLink = child(toolEvent('read', 'wt_git_link', { path: '.git' }), ctx)
+    assert.equal(gitLink?.block, true, 'the worktree git link file must be refused')
+    assert.match(String(gitLink.reason), /sensitive_path/, String(gitLink?.reason))
+
+    // A write child still has no native shell and no business tool: three file tools, nothing else.
+    for (const [toolName, id, pattern] of [
+      ['bash', 'wt_bash', /tool_not_allowed/],
+      ['powershell', 'wt_powershell', /tool_not_allowed/],
+      ['shell.command', 'wt_shell_command', /tool_not_allowed/],
+      ['loom_loom', 'wt_loom', /tool_not_granted/],
+    ]) {
+      const outcome = child(toolEvent(toolName, id, { path: 'notes.md' }), ctx)
+      assert.equal(outcome?.block, true, `${toolName} must never be granted to a write child`)
+      assert.match(String(outcome.reason), pattern, String(outcome?.reason))
+    }
+
+    // The grant is bound to the child root: the parent workspace's cwd cannot use it.
+    const wrongCwd = child(toolEvent('read', 'wt_wrong_cwd', { path: 'notes.md' }), { cwd: repoReal })
+    assert.equal(wrongCwd?.block, true, 'the child grant may only be used from the worktree root')
+    assert.match(String(wrongCwd.reason), /cwd_mismatch/, String(wrongCwd?.reason))
+
+    // The write child is still gated on a LIVE claim: the r9 window refuses write/edit, never read.
+    writeFileSync(grantFile, JSON.stringify(writeChildDocument({})), 'utf8')
+    assert.equal(child(toolEvent('read', 'wt_no_claim_read', { path: 'notes.md' }), ctx), undefined,
+      'a read never needs a claim, even in a write child')
+    for (const [toolName, path, id] of [['write', 'pre-claim.md', 'wt_no_claim_write'], ['edit', 'notes.md', 'wt_no_claim_edit']]) {
+      const outcome = child(toolEvent(toolName, id, { path }), ctx)
+      assert.equal(outcome?.block, true, `${toolName} must be refused before the claim exists`)
+      assert.match(String(outcome.reason), /claim_missing/, String(outcome?.reason))
+    }
+    // ... and a lease that lapsed is `claim_expired`, for the same two tools.
+    writeFileSync(grantFile, JSON.stringify(writeChildDocument({
+      claimId: 'claim-1', fenceGeneration: 2, leaseExpiresAtEpochMs: Date.now() - 1_000
+    })), 'utf8')
+    for (const [toolName, path, id] of [['write', 'lapsed.md', 'wt_lapsed_write'], ['edit', 'notes.md', 'wt_lapsed_edit']]) {
+      const outcome = child(toolEvent(toolName, id, { path }), ctx)
+      assert.equal(outcome?.block, true, `${toolName} must be refused after the claim lease lapsed`)
+      assert.match(String(outcome.reason), /claim_expired/, String(outcome?.reason))
+    }
+
+    // Nothing outside the child root reaches the guard log in plaintext.
+    const log = readLog(logPath)
+    assert.ok(log.includes('"t":"guard_ready"'), 'the write child guard must write guard_ready')
+    assert.equal(log.includes('secret.txt'), false, 'outside paths never reach the guard log')
+    assert.equal(log.includes('repo-mission-002-next'), false, 'a sibling root never reaches the guard log')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -3978,6 +3978,98 @@ CREATE TABLE "runtime_input_delivery" (
                     )
                 );
 
+CREATE TABLE pi_subagent_child (
+                id TEXT PRIMARY KEY NOT NULL CHECK(length(trim(id)) > 0),
+                parent_agent_run_id TEXT NOT NULL,
+                camp_id TEXT NOT NULL,
+                child_call_id TEXT NOT NULL,
+                parent_execution_epoch INTEGER NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'worktree_write' CHECK(mode IN ('worktree_write')),
+                git_common_dir TEXT NOT NULL,
+                repository_root TEXT NOT NULL,
+                worktree_path TEXT NOT NULL,
+                base_sha TEXT NOT NULL CHECK(length(trim(base_sha)) > 0),
+                branch_or_ref TEXT NOT NULL,
+                -- `prepared` | `retained` | `removed` | `failed`; `failed` is the ledger form of
+                -- the artifact's `cleanup_failed` cleanup status.
+                status TEXT NOT NULL DEFAULT 'prepared'
+                    CHECK(status IN ('prepared','retained','removed','failed')),
+                changed_files_json TEXT NOT NULL DEFAULT '[]'
+                    CHECK(json_valid(changed_files_json)
+                          AND json_type(changed_files_json) = 'array'),
+                diff_summary TEXT NOT NULL DEFAULT '',
+                finished_at TEXT,
+                created_at TEXT NOT NULL,
+                CHECK(finished_at IS NULL OR status <> 'prepared')
+            );
+
+CREATE INDEX pi_subagent_child_cleanup ON pi_subagent_child(status,created_at);
+
+-- The ownership and cleanup ledger of one `loom.subagent.run` child worktree, projected from
+-- the audit the parent Run already emits: `payload.childWorkspace` carries the full ownership
+-- object, so the ledger and the audit can never disagree and no second authority connection is
+-- opened. `INSERT ... SELECT ... WHERE` means a partial payload projects nothing instead of
+-- aborting the authoritative audit insert, and `started` arriving late can never demote a
+-- settled row.
+CREATE TRIGGER pi_subagent_child_ledger AFTER INSERT ON event_log
+WHEN NEW.event_type IN ('loom.subagent.started', 'loom.subagent.terminal')
+ AND NEW.entity_type = 'agent_run'
+BEGIN
+    INSERT INTO pi_subagent_child(
+        id, parent_agent_run_id, camp_id, child_call_id, parent_execution_epoch, mode,
+        git_common_dir, repository_root, worktree_path, base_sha, branch_or_ref, status,
+        changed_files_json, diff_summary, finished_at, created_at)
+    SELECT
+        json_extract(NEW.payload_json, '$.childWorkspace.id'),
+        NEW.entity_id,
+        COALESCE(NEW.camp_id, ''),
+        COALESCE(json_extract(NEW.payload_json, '$.childWorkspace.childCallId'), ''),
+        COALESCE(NEW.execution_epoch, 0),
+        'worktree_write',
+        json_extract(NEW.payload_json, '$.childWorkspace.gitCommonDir'),
+        json_extract(NEW.payload_json, '$.childWorkspace.repositoryRoot'),
+        json_extract(NEW.payload_json, '$.childWorkspace.worktreePath'),
+        json_extract(NEW.payload_json, '$.childWorkspace.baseSha'),
+        json_extract(NEW.payload_json, '$.childWorkspace.branchOrRef'),
+        CASE WHEN NEW.event_type = 'loom.subagent.terminal' THEN
+            CASE COALESCE(json_extract(NEW.payload_json, '$.childWorkspace.cleanupStatus'), '')
+                WHEN 'removed' THEN 'removed'
+                WHEN 'retained' THEN 'retained'
+                ELSE 'failed'
+            END
+        ELSE 'prepared' END,
+        CASE WHEN json_type(NEW.payload_json, '$.childWorkspace.changedFiles') = 'array'
+             THEN json_extract(NEW.payload_json, '$.childWorkspace.changedFiles')
+             ELSE json('[]') END,
+        COALESCE(json_extract(NEW.payload_json, '$.childWorkspace.diffSummary'), ''),
+        CASE WHEN NEW.event_type = 'loom.subagent.terminal' THEN NEW.created_at ELSE NULL END,
+        NEW.created_at
+    WHERE NEW.entity_id IS NOT NULL
+      AND json_type(NEW.payload_json, '$.childWorkspace') = 'object'
+      AND length(trim(COALESCE(json_extract(NEW.payload_json, '$.childWorkspace.id'), ''))) > 0
+      AND length(trim(COALESCE(json_extract(NEW.payload_json, '$.childWorkspace.baseSha'), ''))) > 0
+      AND json_extract(NEW.payload_json, '$.childWorkspace.gitCommonDir') IS NOT NULL
+      AND json_extract(NEW.payload_json, '$.childWorkspace.repositoryRoot') IS NOT NULL
+      AND json_extract(NEW.payload_json, '$.childWorkspace.worktreePath') IS NOT NULL
+      AND json_extract(NEW.payload_json, '$.childWorkspace.branchOrRef') IS NOT NULL
+    ON CONFLICT(id) DO UPDATE SET
+        worktree_path = excluded.worktree_path,
+        base_sha = excluded.base_sha,
+        branch_or_ref = excluded.branch_or_ref,
+        status = CASE
+            WHEN excluded.status = 'prepared' AND pi_subagent_child.status <> 'prepared'
+            THEN pi_subagent_child.status ELSE excluded.status END,
+        changed_files_json = CASE
+            WHEN excluded.status = 'prepared' THEN pi_subagent_child.changed_files_json
+            ELSE excluded.changed_files_json END,
+        diff_summary = CASE
+            WHEN excluded.status = 'prepared' THEN pi_subagent_child.diff_summary
+            ELSE excluded.diff_summary END,
+        finished_at = CASE
+            WHEN excluded.status = 'prepared' THEN pi_subagent_child.finished_at
+            ELSE excluded.finished_at END;
+END;
+
 CREATE TABLE pi_managed_input_receipt (
                 id TEXT PRIMARY KEY,
                 runtime_input_delivery_id TEXT NOT NULL UNIQUE,

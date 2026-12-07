@@ -75,9 +75,10 @@ pub fn validate_builtin_tool_input(canonical_name: &str, input: &Value) -> Resul
     }
     if canonical_name == LOOM_SUBAGENT_RUN_TOOL_NAME {
         // `Option` would otherwise coerce an explicit JSON `null` into "omitted"; the contract
-        // wants the key absent, so a caller can never name a bound as null. The byte bounds and
-        // the non-whitespace task rule are the part of this contract JSON Schema cannot express.
-        for key in ["focus", "timeoutSeconds", "maxSummaryChars"] {
+        // wants the key absent, so a caller can never name a bound — or a mode — as null. The byte
+        // bounds and the non-whitespace task rule are the part of this contract JSON Schema cannot
+        // express; the two-value mode rule is stated here once for the schema and the parser.
+        for key in ["mode", "focus", "timeoutSeconds", "maxSummaryChars"] {
             anyhow::ensure!(
                 input.get(key).is_none_or(|value| !value.is_null()),
                 "{canonical_name} input does not match its schema"
@@ -181,8 +182,8 @@ pub fn validate_builtin_tool_input(canonical_name: &str, input: &Value) -> Resul
     valid.map_err(|_| anyhow::anyhow!("{canonical_name} input does not match its schema"))
 }
 
-/// The one managed read-only child-agent operation. Core mints the child call identity; the model
-/// supplies only the task text and two optional bounds that may narrow, never widen, the defaults.
+/// The one managed child-agent operation. Core mints the child call identity; the model supplies
+/// only the task text, the mode and two optional bounds that may narrow, never widen, the defaults.
 pub const LOOM_SUBAGENT_RUN_TOOL_NAME: &str = "loom.subagent.run";
 pub const LOOM_SUBAGENT_TASK_MAX_BYTES: usize = 16_384;
 pub const LOOM_SUBAGENT_FOCUS_MAX_BYTES: usize = 4_096;
@@ -190,10 +191,45 @@ pub const LOOM_SUBAGENT_TIMEOUT_SECONDS_MAX: u32 = 120;
 pub const LOOM_SUBAGENT_SUMMARY_CHARS_MAX: u32 = 8_192;
 /// The child summary budget in UTF-8 bytes, independent of the caller's `maxSummaryChars`.
 pub const LOOM_SUBAGENT_SUMMARY_MAX_BYTES: usize = 8_192;
+/// The two child modes, in schema order. These strings ARE the wire names: they are exactly the
+/// `snake_case` serde names of [`LoomSubagentMode`], and the only two values the input schema's
+/// `enum` admits.
+pub const LOOM_SUBAGENT_MODE_READ_ONLY: &str = "read_only";
+pub const LOOM_SUBAGENT_MODE_WORKTREE_WRITE: &str = "worktree_write";
+pub const LOOM_SUBAGENT_MODES: [&str; 2] = [
+    LOOM_SUBAGENT_MODE_READ_ONLY,
+    LOOM_SUBAGENT_MODE_WORKTREE_WRITE,
+];
+/// The child-worktree evidence bounds, shared by the schema and by whatever fills the document, so a
+/// parent never receives an unbounded list or an unbounded diff text.
+pub const LOOM_SUBAGENT_WORKTREE_CHANGED_FILES_MAX: usize = 256;
+pub const LOOM_SUBAGENT_WORKTREE_DIFF_SUMMARY_CHARS_MAX: u32 = 4_096;
+/// Every `cleanupStatus` value, in schema order. The schema's `enum` and whatever emits the
+/// document read this one list, so Core can never emit a status its own schema refuses.
+pub const LOOM_SUBAGENT_CLEANUP_STATUSES: [&str; 3] = ["retained", "removed", "cleanup_failed"];
+
+/// The child mode one `loom.subagent.run` call names.
+///
+/// `ReadOnly` is the shipped default and the only mode an omitted `mode` selects; `WorktreeWrite`
+/// lets the child write inside one fresh child worktree. The caller never supplies an identity, a
+/// path, a branch or a deadline — only this word — and Core mints everything else. This is the one
+/// shared definition of that word: `pi::subagent` reuses it instead of keeping a second enum.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoomSubagentMode {
+    #[default]
+    ReadOnly,
+    WorktreeWrite,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LoomSubagentRunInput {
+    /// The child mode. Absence is `read_only`; an explicit `null`, an unknown string or a non-string
+    /// is a deserialize error before this struct exists, so a caller can never fall back to the
+    /// default by naming a mode Core does not know.
+    #[serde(default)]
+    pub mode: LoomSubagentMode,
     pub task: String,
     #[serde(default)]
     pub focus: Option<String>,
@@ -239,15 +275,17 @@ impl LoomSubagentRunInput {
 
 /// The closed output contract of `loom.subagent.run`: a completed, failed, cancelled, timed-out or
 /// budget-exhausted child still returns exactly one document; `Err` alone means no child ran.
-/// `artifactRef` is reserved for a later read-only artifact and is `null` in the current MVP.
+/// `artifactRef` is `null` for a `read_only` child (the shipped document, unchanged), the closed
+/// child-worktree evidence object for a `worktree_write` child, and may later be a bounded string.
 fn loom_subagent_run_definition() -> Value {
     json!({
         "name": LOOM_SUBAGENT_RUN_TOOL_NAME,
-        "title": "Run one read-only child agent",
-        "description": "Run one bounded, read-only child of this Run for research or summarization. The child inherits this Run's workspace boundary and can only read: it cannot write files, run workspace commands, message, or claim work. One call is synchronous and may take up to 120 seconds; timeoutSeconds and maxSummaryChars may only narrow their defaults. Core chooses the child's identity and model. Inspect status before acting on the summary: failed, cancelled, timed_out and budget_exceeded are real outcomes, and a call without a result is unknown rather than retryable.",
+        "title": "Run one bounded child agent",
+        "description": "Run one bounded child of this Run for research, summarization or one isolated edit. The default mode read_only inherits this Run's workspace boundary and can only read: it cannot write files, run workspace commands, message, or claim work. The optional mode worktree_write instead writes only inside one fresh child worktree, and Core refuses it unless this Run holds a live fenced write claim. One call is synchronous and may take up to 120 seconds; timeoutSeconds and maxSummaryChars may only narrow their defaults. Core chooses the child's identity, worktree, branch and model; the task never names them. Inspect status before acting on the summary: failed, cancelled, timed_out and budget_exceeded are real outcomes, and a call without a result is unknown rather than retryable.",
         "inputSchema": {
             "type": "object", "additionalProperties": false, "required": ["task"],
             "properties": {
+                "mode": {"type": "string", "enum": LOOM_SUBAGENT_MODES, "default": LOOM_SUBAGENT_MODE_READ_ONLY, "description": "read_only (the default) lets the child read only. worktree_write lets it write inside one fresh child worktree and returns that worktree as artifactRef; Core refuses it without this Run's live fenced write claim."},
                 "task": {"type": "string", "minLength": 1, "maxLength": 16384},
                 "focus": {"type": "string", "maxLength": 4096},
                 "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 120},
@@ -274,8 +312,45 @@ fn loom_subagent_run_definition() -> Value {
                         "turns": {"type": "number", "minimum": 0, "default": 0}
                     }
                 },
-                "artifactRef": {"type": ["string", "null"], "minLength": 1, "maxLength": 128}
+                "artifactRef": {"oneOf": [
+                    {"type": "null"},
+                    {"type": "string", "minLength": 1, "maxLength": 128},
+                    loom_subagent_worktree_evidence_schema()
+                ]}
             }
+        }
+    })
+}
+
+/// The closed child-worktree evidence object a `worktree_write` child reports in `artifactRef`.
+///
+/// It is only ever reached from the `artifactRef` union above: a `read_only` child reports `null`
+/// instead of an empty object, so the absence of a worktree is expressed as `null`, never as a
+/// partially filled evidence document. `baseSha` is bounded by length only — the selected validator
+/// does not implement `pattern` — and Core fills it from Git, never from child text.
+fn loom_subagent_worktree_evidence_schema() -> Value {
+    json!({
+        "type": "object", "additionalProperties": false,
+        "required": [
+            "mode", "worktreePath", "branchOrRef", "baseSha", "changedFiles",
+            "diffSummary", "cleanupStatus"
+        ],
+        "properties": {
+            "mode": {"const": LOOM_SUBAGENT_MODE_WORKTREE_WRITE},
+            "worktreePath": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "branchOrRef": {"type": "string", "minLength": 1, "maxLength": 256},
+            "baseSha": {"type": "string", "minLength": 7, "maxLength": 64},
+            "changedFiles": {
+                "type": "array",
+                "maxItems": LOOM_SUBAGENT_WORKTREE_CHANGED_FILES_MAX,
+                "uniqueItems": true,
+                "items": {"type": "string", "minLength": 1, "maxLength": 512}
+            },
+            "diffSummary": {
+                "type": "string",
+                "maxLength": LOOM_SUBAGENT_WORKTREE_DIFF_SUMMARY_CHARS_MAX
+            },
+            "cleanupStatus": {"type": "string", "enum": LOOM_SUBAGENT_CLEANUP_STATUSES}
         }
     })
 }
@@ -2564,8 +2639,9 @@ mod workspace_rpc_contract_tests {
         assert!(validate_schema(&over, &schema).is_err());
     }
 
-    /// The read-only child takes one bounded task and two narrowing bounds. The JSON Schema bounds
-    /// code points only, so the UTF-8 byte rule and the explicit-null refusal are proven here.
+    /// The child takes one bounded task, one of two modes and two narrowing bounds. The JSON Schema
+    /// bounds code points only, so the UTF-8 byte rule, the two-word mode rule and the explicit-null
+    /// refusal are proven here.
     #[test]
     fn subagent_run_accepts_one_bounded_task_and_refuses_identity_depth_or_unbounded_input() {
         let definition = builtin_tool_definitions()
@@ -2577,11 +2653,24 @@ mod workspace_rpc_contract_tests {
             json!({"task": "Read the README", "focus": "only the build section"}),
             json!({"task": "t", "timeoutSeconds": 1, "maxSummaryChars": 1}),
             json!({"task": "t", "timeoutSeconds": 120, "maxSummaryChars": 8192}),
+            json!({"task": "t", "mode": "read_only"}),
+            json!({"task": "t", "mode": "worktree_write"}),
         ] {
             validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &accepted)
                 .unwrap_or_else(|error| panic!("{accepted} must be accepted: {error:#}"));
             validate_schema(&accepted, &definition["inputSchema"]).unwrap();
         }
+        // `mode` is optional, closed to the two shipped words and defaults to the read-only child;
+        // the required set is still exactly `task`, so an old caller payload stays valid.
+        assert_eq!(definition["inputSchema"]["required"], json!(["task"]));
+        assert_eq!(
+            definition["inputSchema"]["properties"]["mode"]["enum"],
+            json!(LOOM_SUBAGENT_MODES)
+        );
+        assert_eq!(
+            definition["inputSchema"]["properties"]["mode"]["default"],
+            json!(LOOM_SUBAGENT_MODE_READ_ONLY)
+        );
         let max_task = "a".repeat(LOOM_SUBAGENT_TASK_MAX_BYTES);
         validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &json!({"task": max_task})).unwrap();
         let max_focus = "f".repeat(LOOM_SUBAGENT_FOCUS_MAX_BYTES);
@@ -2612,6 +2701,12 @@ mod workspace_rpc_contract_tests {
             json!({"task": "t", "maxSummaryChars": 0}),
             json!({"task": "t", "maxSummaryChars": 8193}),
             json!({"task": "t", "maxSummaryChars": "8192"}),
+            json!({"task": "t", "mode": null}),
+            json!({"task": "t", "mode": "write"}),
+            json!({"task": "t", "mode": "Worktree_Write"}),
+            json!({"task": "t", "mode": ""}),
+            json!({"task": "t", "mode": true}),
+            json!({"task": "t", "mode": "task"}),
             json!({"task": "t", "childCallId": "child-1"}),
             json!({"task": "t", "status": "completed"}),
             json!({"task": "t", "summary": "already done"}),
@@ -2679,9 +2774,136 @@ mod workspace_rpc_contract_tests {
         let mut long_summary = base.clone();
         long_summary["summary"] = json!("x".repeat(8_193));
         assert!(validate_schema(&long_summary, schema).is_err());
-        // `artifactRef` is null in the MVP but the schema reserves a bounded string for a later path.
+        // `artifactRef` stays a bounded string for a later read-only artifact, and the schema also
+        // admits exactly one closed worktree-evidence object; anything else is refused.
         let mut artifact = base.clone();
         artifact["artifactRef"] = json!("artifact-1");
         validate_schema(&artifact, schema).unwrap();
+        for refused in [
+            json!(1),
+            json!(true),
+            json!(""),
+            json!("x".repeat(129)),
+            json!(["artifact-1"]),
+            json!({}),
+        ] {
+            let mut value = base.clone();
+            value["artifactRef"] = refused.clone();
+            assert!(
+                validate_schema(&value, schema).is_err(),
+                "{refused} must be refused as artifactRef"
+            );
+        }
+    }
+
+    /// The child worktree evidence rides `artifactRef` as ONE closed object: the seven contracted
+    /// keys, a fixed `worktree_write` mode word, bounded paths, a bounded unique file list and a
+    /// closed cleanup status. There is no second `status` inside it — the child's terminal status
+    /// stays the top-level `status` of the same document, and `cleanupStatus` is the only worktree
+    /// lifecycle. A `read_only` child keeps the shipped `null`, so its document did not change. The
+    /// document below is a plain JSON fixture: Core's producer emits this JSON itself, so no second
+    /// shape of it lives in Rust.
+    #[test]
+    fn subagent_worktree_evidence_is_one_closed_object_in_artifact_ref() {
+        let definition = builtin_tool_definitions()
+            .iter()
+            .find(|definition| definition["name"] == LOOM_SUBAGENT_RUN_TOOL_NAME)
+            .expect("the catalog must define loom.subagent.run");
+        let schema = &definition["outputSchema"];
+        let document = json!({
+            "mode": "worktree_write",
+            "worktreePath": "C:/runs/run-1/worktrees/child-1",
+            "branchOrRef": "loom/child-1",
+            "baseSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "changedFiles": ["crates/loom-core/src/team_tool_catalog.rs"],
+            "diffSummary": "1 file changed, 12 insertions(+), 3 deletions(-)",
+            "cleanupStatus": "retained"
+        });
+        let keys = document.as_object().expect("the evidence is one object");
+        assert_eq!(keys.len(), 7, "the evidence carries exactly seven keys");
+        for key in [
+            "mode",
+            "worktreePath",
+            "branchOrRef",
+            "baseSha",
+            "changedFiles",
+            "diffSummary",
+            "cleanupStatus",
+        ] {
+            assert!(keys.contains_key(key), "artifactRef evidence needs {key}");
+        }
+        let usage = json!({
+            "inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0, "cacheWriteTokens": 0,
+            "costUsd": 0, "contextTokens": 0, "turns": 0
+        });
+        let result = json!({
+            "childCallId": "child-1", "status": "completed", "summary": "done",
+            "usage": usage, "artifactRef": document
+        });
+        validate_schema(&result, schema).unwrap();
+        // Every documented cleanup status is one the schema admits.
+        for status in LOOM_SUBAGENT_CLEANUP_STATUSES {
+            let mut value = result.clone();
+            value["artifactRef"]["cleanupStatus"] = json!(status);
+            validate_schema(&value, schema).unwrap_or_else(|error| {
+                panic!("{status} must be a contract cleanup status: {error:#}")
+            });
+        }
+        // Each way the evidence can be wrong is refused, never projected.
+        for (field, wrong) in [
+            ("mode", json!("read_only")),
+            ("mode", json!(null)),
+            ("worktreePath", json!("")),
+            ("worktreePath", json!(42)),
+            ("worktreePath", json!("x".repeat(1_025))),
+            ("branchOrRef", json!("")),
+            ("baseSha", json!("abc12")),
+            ("baseSha", json!("a".repeat(65))),
+            ("changedFiles", json!(["same", "same"])),
+            ("changedFiles", json!([""])),
+            (
+                "changedFiles",
+                json!(vec!["f"; LOOM_SUBAGENT_WORKTREE_CHANGED_FILES_MAX + 1]),
+            ),
+            (
+                "diffSummary",
+                json!("x".repeat(LOOM_SUBAGENT_WORKTREE_DIFF_SUMMARY_CHARS_MAX as usize + 1)),
+            ),
+            ("cleanupStatus", json!("gone")),
+            ("cleanupStatus", json!(null)),
+        ] {
+            let mut value = result.clone();
+            value["artifactRef"][field] = wrong.clone();
+            assert!(
+                validate_schema(&value, schema).is_err(),
+                "artifactRef.{field} = {wrong} must be refused"
+            );
+        }
+        // A missing key and an undeclared key are both refused: the object is closed.
+        for field in [
+            "mode",
+            "worktreePath",
+            "branchOrRef",
+            "baseSha",
+            "changedFiles",
+            "diffSummary",
+            "cleanupStatus",
+        ] {
+            let mut value = result.clone();
+            value["artifactRef"]
+                .as_object_mut()
+                .expect("the evidence is one object")
+                .remove(field);
+            assert!(
+                validate_schema(&value, schema).is_err(),
+                "artifactRef requires {field}"
+            );
+        }
+        let mut extra = result.clone();
+        extra["artifactRef"]["status"] = json!("completed");
+        assert!(
+            validate_schema(&extra, schema).is_err(),
+            "artifactRef carries no second status"
+        );
     }
 }

@@ -96,6 +96,8 @@ pub struct GitRepository {
 #[derive(Debug, Clone)]
 pub struct MissionGit {
     executable: PathBuf,
+    /// Child preparation/inspection shares one short budget across every Git probe.
+    child_deadline: Option<Instant>,
     #[cfg(test)]
     invocations: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
 }
@@ -200,9 +202,19 @@ impl MissionGit {
         );
         Ok(Self {
             executable,
+            child_deadline: None,
             #[cfg(test)]
             invocations: Arc::new(std::sync::Mutex::new(Vec::new())),
         })
+    }
+
+    /// Resolve the one Git executable this process already trusts, through the same captured
+    /// PATH every Runtime command uses. A child helper needs no Core handle, no database and
+    /// no working-directory lookup; an untrusted or missing Git fails closed.
+    pub fn discover() -> Result<Self> {
+        let executable = crate::runtime_discovery::resolve_active_command_path("git")
+            .context("pi.subagent_git_unavailable")?;
+        Self::new(executable)
     }
     #[cfg(test)]
     fn reset_command_count(&self) {
@@ -260,11 +272,24 @@ impl MissionGit {
         if let Some(index) = index {
             command.env("GIT_INDEX_FILE", git_compatible_path(index));
         }
+        let deadline = match self.child_deadline {
+            Some(deadline) => deadline.checked_duration_since(Instant::now())
+                .context("pi.subagent_git_budget_exhausted")?,
+            None => Duration::from_secs(120),
+        };
+        if self.child_deadline.is_some() {
+            // Suppress incidental repository hooks/fsmonitor during Core-owned probes.
+            command.env("GIT_CONFIG_COUNT", "3")
+                .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+                .env("GIT_CONFIG_VALUE_0", if cfg!(windows) { "NUL" } else { "/dev/null" })
+                .env("GIT_CONFIG_KEY_1", "core.fsmonitor").env("GIT_CONFIG_VALUE_1", "false")
+                .env("GIT_CONFIG_KEY_2", "protocol.ext.allow").env("GIT_CONFIG_VALUE_2", "never");
+        }
         let output = run_bounded_command_with_input(
             &mut command,
             input,
             ProbeCommandLimits {
-                deadline: Duration::from_secs(120),
+                deadline,
                 stdout_bytes: 16 * 1024 * 1024,
                 stderr_bytes: 64 * 1024,
                 cleanup_timeout: Duration::from_secs(2),
@@ -419,6 +444,176 @@ impl MissionGit {
             _ => bail!("mission.git_failed: {}", output.stderr.lossy_text()),
         }
     }
+
+    /// Snapshot the parent's commit through THIS child's ref, never shared FETCH_HEAD (Mikka).
+    /// This local fetch needs no remote/network and its temporary ref is deleted even on failure.
+    async fn fetch_pi_subagent_base(
+        &self,
+        repository: &GitRepository,
+        parent_cwd: &Path,
+        child_id: &str,
+    ) -> Result<String> {
+        let base = self.text(parent_cwd, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+        ensure!(Self::valid_object_id(&base), "pi.subagent_base_invalid");
+        ensure!(
+            !child_id.is_empty()
+                && child_id.len() <= 64
+                && !child_id.starts_with('-')
+                && child_id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')),
+            "pi.subagent_child_id_invalid"
+        );
+        let reference = format!("refs/loom/pi-subagent/{child_id}");
+        let _writer = self.child_writer(&repository.common_dir).await?;
+        let fetched = self
+            .output(
+                &repository.root,
+                &[
+                    "-c".into(),
+                    "protocol.ext.allow=never".into(),
+                    "fetch".into(),
+                    "--no-tags".into(),
+                    "--no-write-fetch-head".into(),
+                    "--no-recurse-submodules".into(),
+                    "--end-of-options".into(),
+                    parent_cwd.as_os_str().to_owned(),
+                    format!("+{base}:{reference}").into(),
+                ],
+                None,
+                None,
+            )
+            .await;
+        let resolved = match fetched {
+            Ok(output) if output.status.success() => {
+                self.text(
+                    &repository.root,
+                    &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+                )
+                .await
+            }
+            Ok(output) => Err(anyhow::anyhow!(
+                "pi.subagent_base_fetch_failed: {}", output.stderr.lossy_text()
+            )),
+            Err(error) => Err(error),
+        };
+        // Give ref deletion its own small budget even if fetch consumed the preparation budget.
+        let mut cleanup = self.clone();
+        cleanup.child_deadline = Some(Instant::now() + Duration::from_millis(500));
+        let _ = cleanup.output(
+                &repository.root,
+                &["update-ref".into(), "-d".into(), reference.into()],
+                None,
+                None,
+            )
+            .await;
+        resolved
+    }
+
+    async fn child_writer(&self, key: &Path) -> Result<GitWriter> {
+        let remaining = self.child_deadline.context("pi.subagent_git_budget_missing")?
+            .checked_duration_since(Instant::now()).context("pi.subagent_git_budget_exhausted")?;
+        tokio::time::timeout(remaining, git_writer(key)).await
+            .context("pi.subagent_git_writer_timeout")
+    }
+
+    /// Prove the tree at `child.worktree_path` is the registered worktree of this repository
+    /// and carries this child's own ownership marker.
+    async fn verify_child_identity(&self, child: &ChildWorktree) -> Result<()> {
+        let path = child.worktree_path.as_path();
+        ensure!(
+            fs::canonicalize(path)? == path,
+            "pi.subagent_child_path_changed"
+        );
+        ensure!(
+            fs::canonicalize(self.text(path, &["rev-parse", "--show-toplevel"]).await?)? == path,
+            "pi.subagent_child_root_mismatch"
+        );
+        ensure!(
+            fs::canonicalize(
+                self.text(
+                    path,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+                )
+                .await?
+            )? == child.git_common_dir,
+            "mission.repository_mismatch"
+        );
+        let admin = self.admin_dir(path).await?;
+        ensure!(
+            admin.starts_with(child.git_common_dir.join("worktrees")),
+            "pi.subagent_child_registration_missing"
+        );
+        let registered = fs::read_to_string(admin.join("gitdir"))?;
+        ensure!(
+            fs::canonicalize(registered.trim_end_matches(['\r', '\n']))?
+                == fs::canonicalize(path.join(".git"))?,
+            "pi.subagent_child_registration_mismatch"
+        );
+        let marker = admin.join(CHILD_WORKTREE_OWNER_MARKER);
+        ensure!(
+            path_occupied(&marker)? && fs::read_to_string(&marker)? == child.id,
+            "pi.subagent_child_owner_mismatch"
+        );
+        Ok(())
+    }
+
+    /// Take ownership of a freshly added child tree: prove its identity, write the private
+    /// marker into Git's admin dir (never a tracked file) and capture the base it really has.
+    async fn adopt_child_worktree(&self, child: &ChildWorktree) -> Result<()> {
+        let path = child.worktree_path.as_path();
+        let admin = self.admin_dir(path).await?;
+        let marker = admin.join(CHILD_WORKTREE_OWNER_MARKER);
+        if path_occupied(&marker)? {
+            ensure!(
+                fs::read_to_string(&marker)? == child.id,
+                "pi.subagent_child_owner_mismatch"
+            );
+        } else {
+            use std::io::Write;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&marker)?;
+            file.write_all(child.id.as_bytes())?;
+            file.sync_all()?;
+        }
+        self.verify_child_identity(child).await?;
+        ensure!(
+            self.text(path, &["rev-parse", "--verify", "HEAD^{commit}"])
+                .await?
+                == child.base_sha,
+            "pi.subagent_base_changed"
+        );
+        Ok(())
+    }
+
+    /// Remove a child tree this call just created. Only for a tree no child ever ran in, so the
+    /// forced removal can only discard checkout content; every other teardown goes through
+    /// [`ChildWorktree::finish`], which refuses to force anything.
+    async fn abandon_child_worktree(&self, child: &ChildWorktree) {
+        {
+            let mut git = self.clone();
+            git.child_deadline = Some(Instant::now() + Duration::from_secs(2));
+            let Ok(_writer) = git.child_writer(&child.git_common_dir).await else { return; };
+            let _ = git.output(
+                    &child.repository_root,
+                    &[
+                        "worktree".into(),
+                        "remove".into(),
+                        "--force".into(),
+                        child.worktree_path.clone().into_os_string(),
+                    ],
+                    None,
+                    None,
+                )
+                .await;
+        }
+        if path_occupied(&child.worktree_path).unwrap_or(false) {
+            let _ = fs::remove_dir_all(&child.worktree_path);
+        }
+    }
+
     fn staging_root(workspace: &MissionWorkspace) -> Result<PathBuf> {
         Ok(Path::new(&workspace.repository_root)
             .parent()
@@ -532,9 +727,11 @@ impl MissionGit {
                 }
                 .into(),
             );
-            let output = self
-                .output(Path::new(&workspace.repository_root), &args, None, None)
-                .await?;
+            let output = {
+                let _writer = git_writer(Path::new(&workspace.git_common_dir)).await;
+                self.output(Path::new(&workspace.repository_root), &args, None, None)
+                    .await?
+            };
             if !output.status.success() {
                 let error = output.stderr.lossy_text();
                 if create_branch
@@ -577,8 +774,9 @@ impl MissionGit {
             file.write_all(workspace.preparation_token.as_bytes())?;
             file.sync_all()?;
         }
-        let output = self
-            .output(
+        let output = {
+            let _writer = git_writer(Path::new(&workspace.git_common_dir)).await;
+            self.output(
                 Path::new(&workspace.repository_root),
                 &[
                     "worktree".into(),
@@ -589,7 +787,8 @@ impl MissionGit {
                 None,
                 None,
             )
-            .await?;
+            .await?
+        };
         if !output.status.success() {
             let error = output.stderr.lossy_text();
             if path_occupied(target)?
@@ -633,6 +832,7 @@ impl MissionGit {
             let checkout = staging.join("checkout");
             if path_occupied(&checkout)? {
                 self.verify_tree(&checkout, workspace, false).await?;
+                let _writer = git_writer(Path::new(&workspace.git_common_dir)).await;
                 self.bytes(
                     Path::new(&workspace.repository_root),
                     &[
@@ -1016,6 +1216,9 @@ impl MissionGit {
         reference: &str,
         expected_oid: &str,
     ) -> Result<()> {
+        // Held across the in-use check and the conditional delete, so no concurrent writer can
+        // add a worktree on this branch between them.
+        let _writer = git_writer(Path::new(&workspace.git_common_dir)).await;
         let worktrees = self
             .common_output(
                 workspace,
@@ -1181,8 +1384,9 @@ impl MissionGit {
         verified: &VerifiedWorktreeCleanup,
     ) -> Result<()> {
         if verified.target_present {
-            let output = self
-                .common_output(
+            let output = {
+                let _writer = git_writer(Path::new(&workspace.git_common_dir)).await;
+                self.common_output(
                     workspace,
                     &[
                         "worktree".into(),
@@ -1190,7 +1394,8 @@ impl MissionGit {
                         workspace.worktree_path.clone().into(),
                     ],
                 )
-                .await?;
+                .await?
+            };
             if !output.status.success() {
                 let diagnostic = output.stderr.lossy_text();
                 if diagnostic
@@ -1215,8 +1420,9 @@ impl MissionGit {
         if let Some(staging) = verified.staging_root.as_ref() {
             let checkout = staging.join("checkout");
             if verified.staging_checkout_present {
-                let output = self
-                    .common_output(
+                let output = {
+                    let _writer = git_writer(Path::new(&workspace.git_common_dir)).await;
+                    self.common_output(
                         workspace,
                         &[
                             "worktree".into(),
@@ -1225,7 +1431,8 @@ impl MissionGit {
                             checkout.into_os_string(),
                         ],
                     )
-                    .await?;
+                    .await?
+                };
                 ensure!(
                     output.status.success(),
                     "mission.staging_cleanup_failed: {}",
@@ -1714,6 +1921,623 @@ pub fn has_git_marker(path: &Path) -> bool {
             || (p.join("HEAD").is_file() && p.join("objects").is_dir())
     })
 }
+
+// ---------------------------------------------------------------------------
+// Core-owned child worktrees (`loom.subagent.run`, `worktree_write` mode)
+// ---------------------------------------------------------------------------
+
+/// One serialized Git writer per repository git dir. `worktree add`, `worktree remove`,
+/// `worktree move`, ref updates and `fetch` all take `.git/config.lock` or read another
+/// worktree's admin files, and Git fails instead of waiting while a writer holds them. Every
+/// mutating Git operation in this module therefore queues on the repository's git dir
+/// (reference Mikka `withRepoConfig`).
+static GIT_WRITERS: std::sync::Mutex<BTreeMap<PathBuf, Arc<tokio::sync::Mutex<()>>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// Held for exactly one mutating Git operation on one repository.
+struct GitWriter {
+    key: PathBuf,
+    // An `Option` so `Drop` releases the lock before it decides whether the queue entry is idle.
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for GitWriter {
+    fn drop(&mut self) {
+        self.guard = None;
+        let Ok(mut writers) = GIT_WRITERS.lock() else {
+            return;
+        };
+        // A waiter holds its own clone, so the entry only goes away when the queue is empty.
+        if writers.get(&self.key).map(Arc::strong_count) == Some(1) {
+            writers.remove(&self.key);
+        }
+    }
+}
+
+async fn git_writer(key: &Path) -> GitWriter {
+    let slot = {
+        let mut writers = GIT_WRITERS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(writers.entry(key.to_path_buf()).or_default())
+    };
+    let guard = Arc::clone(&slot).lock_owned().await;
+    GitWriter {
+        key: key.to_path_buf(),
+        guard: Some(guard),
+    }
+}
+
+/// The only `loom.subagent.run` mode that owns an isolated child worktree.
+pub const CHILD_WORKTREE_MODE: &str = "worktree_write";
+/// Proof of ownership for one child tree, kept in Git's admin dir (never a tracked file).
+const CHILD_WORKTREE_OWNER_MARKER: &str = "loom-pi-subagent-owner";
+/// The public artifact lists at most this many changed paths.
+const CHILD_MAX_CHANGED_FILES: usize = 128;
+/// The path list is also bounded by cumulative JSON bytes, not only by count.
+const CHILD_MAX_CHANGED_FILES_BYTES: usize = 4_096;
+/// A changed path longer than this is omitted conservatively: the totals and the digest still
+/// describe it, and one absurd filename can never crowd out the ownership metadata.
+const CHILD_MAX_CHANGED_PATH_CHARS: usize = 512;
+/// `diffSummary` is bounded so one audit payload stays inside its size cap.
+const CHILD_MAX_DIFF_SUMMARY_BYTES: usize = 4_096;
+/// The digest covers at most this many paths (bounded memory on a huge change set).
+const CHILD_MAX_DIGEST_FILES: usize = 4_096;
+/// A `diagnostic` is a bounded code plus Git's own line: never a whole stderr.
+const CHILD_MAX_DIAGNOSTIC_BYTES: usize = 512;
+/// Every ownership path is rejected before a single directory is created when it is longer
+/// than this, so the ownership block of the audit can never be the reason a payload is shed.
+const CHILD_MAX_OWNED_PATH_CHARS: usize = 1_024;
+/// The four ownership paths together must stay inside this many characters.
+const CHILD_MAX_OWNED_PATH_CHARS_TOTAL: usize = 2_048;
+/// Hard ceiling for the whole `childWorkspace` object, well inside the 16 KiB audit cap and
+/// the 12 KiB this integration guarantees.
+const CHILD_MAX_EVIDENCE_BYTES: usize = 12_000;
+
+fn bounded_utf8(value: &str, limit: usize) -> String {
+    if value.len() <= limit {
+        return value.to_string();
+    }
+    let mut end = limit;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_string()
+}
+
+fn bounded_diagnostic(value: &str) -> String {
+    bounded_utf8(value, CHILD_MAX_DIAGNOSTIC_BYTES)
+}
+
+/// What one child tree holds now: uncommitted paths, committed paths and how far HEAD moved.
+#[derive(Debug, Clone, Default)]
+pub struct ChildChanges {
+    /// Bounded to [`CHILD_MAX_CHANGED_FILES`]; `total` keeps the real count.
+    pub files: Vec<String>,
+    pub total: usize,
+    pub committed: usize,
+    pub dirty: usize,
+    pub ahead: u64,
+    /// Sum of the listed paths' current sizes; a deleted path counts as zero.
+    pub bytes: u64,
+    pub digest: String,
+    pub stat: String,
+}
+
+impl ChildChanges {
+    /// One bounded line: the counts, how far HEAD moved and the list digest.
+    pub fn diff_summary(&self, listed: usize) -> String {
+        let omitted = self.total.saturating_sub(listed);
+        bounded_utf8(
+            &format!(
+                "{} file(s) changed; {} listed, {} omitted; {} committed, {} uncommitted; \
+                 commits ahead of base: {}; {} byte(s) listed; sha256:{}\n{}", 
+                self.total,
+                listed,
+                omitted,
+                self.committed,
+                self.dirty,
+                self.ahead,
+                self.bytes,
+                self.digest,
+                self.stat
+            ),
+            CHILD_MAX_DIFF_SUMMARY_BYTES,
+        )
+    }
+}
+
+/// The one teardown decision for a child tree. `Removed` is the only outcome that deletes
+/// anything; every other outcome keeps the tree for a person to look at.
+#[derive(Debug)]
+pub enum ChildSettlement {
+    Removed { changes: ChildChanges },
+    Retained {
+        changes: ChildChanges,
+        /// `tree_unconfirmed` | `changed` | `commits`
+        reason: &'static str,
+    },
+    Failed {
+        reason: &'static str,
+        diagnostic: String,
+    },
+}
+
+impl ChildSettlement {
+    /// The one public cleanup status vocabulary: `retained` | `removed` | `cleanup_failed`.
+    pub fn cleanup_status(&self) -> &'static str {
+        match self {
+            Self::Removed { .. } => "removed",
+            Self::Retained { .. } => "retained",
+            Self::Failed { .. } => "cleanup_failed",
+        }
+    }
+
+    pub fn changes(&self) -> Option<&ChildChanges> {
+        match self {
+            Self::Removed { changes } | Self::Retained { changes, .. } => Some(changes),
+            Self::Failed { .. } => None,
+        }
+    }
+
+    /// Whether the tree was kept for a person to look at.
+    pub fn retained(&self) -> bool {
+        matches!(self, Self::Retained { .. })
+    }
+}
+
+/// One isolated detached child worktree under a Core-owned directory.
+///
+/// It owns no database handle: the audit the parent already emits carries [`Self::evidence`],
+/// and `pi_subagent_child` is projected from that event inside the same transaction
+/// (`baseline_schema.sql`), so the ledger can never drift from the audit.
+pub struct ChildWorktree {
+    git: MissionGit,
+    id: String,
+    child_call_id: String,
+    git_common_dir: PathBuf,
+    repository_root: PathBuf,
+    worktree_path: PathBuf,
+    /// Metadata only: the child's own cwd and grant root is always the whole worktree.
+    working_directory: PathBuf,
+    base_sha: String,
+    base_kind: &'static str,
+    branch_or_ref: String,
+}
+
+impl ChildWorktree {
+    /// Core entry: detach the child at the parent Run's own HEAD commit.
+    pub async fn create(
+        parent_cwd: &Path,
+        root: &Path,
+        child_call_id: &str,
+    ) -> Result<Self> {
+        let child_call_id = validate_child_call_id(child_call_id)?;
+        let mut git = MissionGit::discover()?;
+        git.child_deadline = Some(Instant::now() + Duration::from_secs(3));
+        let parent_cwd = fs::canonicalize(parent_cwd).context("pi.subagent_parent_missing")?;
+        ensure!(
+            !git.executable.starts_with(&parent_cwd),
+            "pi.subagent_git_untrusted"
+        );
+        // Admission, not best effort: a writing child needs Git and its own worktree. Without
+        // both the Run keeps the parent tree and is refused, never silently written in place.
+        let repository = git
+            .inspect(&parent_cwd)
+            .await?
+            .context("pi.subagent_repository_required")?;
+        let root = prepare_child_root(root, &repository.root)?;
+        let id = Uuid::new_v4().to_string();
+        let requested = root.join(&id);
+        ensure!(
+            requested.parent() == Some(root.as_path()),
+            "pi.subagent_child_path_escapes_root"
+        );
+        let working_directory = requested.clone();
+        // Rejected before any child directory or registration exists: an ownership path that
+        // cannot fit the audit budget never reaches disk.
+        enforce_child_path_budget(&[
+            &repository.common_dir,
+            &repository.root,
+            &requested,
+            &working_directory,
+        ])?;
+        ensure!(!path_occupied(&requested)?, "pi.subagent_child_path_occupied");
+        // Local snapshot only: still use a private run ref and never shared FETCH_HEAD.
+        // This is the production Mikka fetch path, not a remote-selection framework.
+        let base_sha = git.fetch_pi_subagent_base(&repository, &parent_cwd, &id).await?;
+        let branch_or_ref = format!("detached@{base_sha}");
+        let output = {
+            let _writer = git.child_writer(&repository.common_dir).await?;
+            let args: Vec<OsString> = vec![
+                "worktree".into(),
+                "add".into(),
+                // Detached: no branch is created, so no ref and no upstream can be left behind.
+                "--detach".into(),
+                requested.clone().into_os_string(),
+                // The base came from Core; never let it read as an option.
+                "--end-of-options".into(),
+                base_sha.clone().into(),
+            ];
+            git.output(&repository.root, &args, None, None).await?
+        };
+        if !output.status.success() {
+            bail!(
+                "pi.subagent_worktree_create_failed: {}",
+                output.stderr.lossy_text()
+            );
+        }
+        let child = Self {
+            git,
+            id,
+            child_call_id: child_call_id.to_string(),
+            git_common_dir: repository.common_dir.clone(),
+            repository_root: repository.root.clone(),
+            worktree_path: fs::canonicalize(&requested)
+                .context("pi.subagent_worktree_missing")?,
+            working_directory,
+            base_sha,
+            base_kind: "parent_head",
+            branch_or_ref,
+        };
+        if let Err(error) = child.git.adopt_child_worktree(&child).await {
+            // Nothing ran in this tree, so a forced removal of our own fresh checkout is safe.
+            child.git.abandon_child_worktree(&child).await;
+            return Err(error);
+        }
+        Ok(child)
+    }
+
+    /// The child's own cwd and the root of its file grant: always the whole worktree.
+    pub fn worktree_path(&self) -> &Path {
+        &self.worktree_path
+    }
+
+    /// Metadata only: the parent's relative subdirectory inside the child tree.
+    pub fn working_directory(&self) -> &Path {
+        &self.working_directory
+    }
+
+    pub fn base_sha(&self) -> &str {
+        &self.base_sha
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// `payload.childWorkspace` for the existing `loom.subagent.started` audit.
+    pub fn evidence(&self) -> serde_json::Value {
+        self.evidence_document(None, "prepared")
+    }
+
+    /// `payload.childWorkspace` for the existing `loom.subagent.terminal` audit.
+    pub fn settlement_evidence(&self, settlement: &ChildSettlement) -> serde_json::Value {
+        let mut evidence = self.evidence_document(settlement.changes(), settlement.cleanup_status());
+        match settlement {
+            ChildSettlement::Retained { reason, .. } => evidence["cleanupReason"] = serde_json::json!(reason),
+            ChildSettlement::Failed { reason, diagnostic } => {
+                evidence["cleanupReason"] = serde_json::json!(reason);
+                evidence["diagnostic"] = serde_json::json!(diagnostic);
+            }
+            ChildSettlement::Removed { .. } => {}
+        }
+        evidence
+    }
+
+    fn evidence_document(
+        &self,
+        changes: Option<&ChildChanges>,
+        cleanup_status: &str,
+    ) -> serde_json::Value {
+        let mut listed: Vec<String> = Vec::new();
+        let mut listed_bytes = 0usize;
+        if let Some(changes) = changes {
+            for file in changes.files.iter().take(CHILD_MAX_CHANGED_FILES) {
+                // A path too long to carry is omitted conservatively; `total` and the digest
+                // still describe it.
+                if file.chars().count() > CHILD_MAX_CHANGED_PATH_CHARS {
+                    continue;
+                }
+                let size = file.len().saturating_add(3);
+                if listed_bytes.saturating_add(size) > CHILD_MAX_CHANGED_FILES_BYTES {
+                    break;
+                }
+                listed_bytes = listed_bytes.saturating_add(size);
+                listed.push(file.clone());
+            }
+        }
+        let mut summary = changes
+            .map(|changes| changes.diff_summary(listed.len()))
+            .unwrap_or_default();
+        // The ownership metadata is never shed: only the bounded path list and the bounded
+        // summary yield, and the create-time path budget keeps the rest far under the ceiling.
+        loop {
+            let document = self.evidence_value(&listed, &summary, cleanup_status);
+            let size = serde_json::to_vec(&document).map_or(0, |bytes| bytes.len());
+            if size <= CHILD_MAX_EVIDENCE_BYTES {
+                return document;
+            }
+            if listed.pop().is_some() {
+                summary = changes
+                    .map(|changes| changes.diff_summary(listed.len()))
+                    .unwrap_or_default();
+                continue;
+            }
+            if summary.is_empty() {
+                return document;
+            }
+            summary = bounded_utf8(&summary, summary.len() / 2);
+        }
+    }
+
+    fn evidence_value(
+        &self,
+        listed: &[String],
+        summary: &str,
+        cleanup_status: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "mode": CHILD_WORKTREE_MODE,
+            "id": self.id.as_str(),
+            "childCallId": self.child_call_id.as_str(),
+            "gitCommonDir": self.git_common_dir.to_string_lossy(),
+            "repositoryRoot": self.repository_root.to_string_lossy(),
+            "worktreePath": self.worktree_path.to_string_lossy(),
+            "workingDirectory": self.working_directory.to_string_lossy(),
+            "baseSha": self.base_sha.as_str(),
+            "baseKind": self.base_kind,
+            "branchOrRef": self.branch_or_ref.as_str(),
+            "changedFiles": listed,
+            "diffSummary": summary,
+            "cleanupStatus": cleanup_status,
+        })
+    }
+
+    /// Uncommitted paths and committed paths since `base_sha`, bounded for the artifact.
+    pub async fn changes(&self) -> Result<ChildChanges> {
+        let cwd = self.worktree_path.as_path();
+        let mut git = self.git.clone();
+        git.child_deadline = Some(Instant::now() + Duration::from_secs(2));
+        let committed = git
+            .bytes(
+                cwd,
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-renames",
+                    "--name-only",
+                    "-z",
+                    self.base_sha.as_str(),
+                    "HEAD",
+                    "--",
+                ],
+            )
+            .await?;
+        let status = git.bytes(
+                cwd,
+                &[
+                    "status",
+                    "--porcelain=v1",
+                    "-z",
+                    "--untracked-files=all",
+                    "--no-renames",
+                ],
+            )
+            .await?;
+        let mut all: Vec<String> = Vec::new();
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut total = 0usize;
+        let mut committed_count = 0usize;
+        let mut dirty_count = 0usize;
+        for path in parse_name_only_paths(&committed) {
+            committed_count += 1;
+            if seen.insert(path.clone()) {
+                total += 1;
+                if all.len() < CHILD_MAX_DIGEST_FILES {
+                    all.push(path);
+                }
+            }
+        }
+        for path in parse_status_paths(&status) {
+            dirty_count += 1;
+            if seen.insert(path.clone()) {
+                total += 1;
+                if all.len() < CHILD_MAX_DIGEST_FILES {
+                    all.push(path);
+                }
+            }
+        }
+        let mut sorted = all.clone();
+        sorted.sort();
+        let digest = format!("{:x}", Sha256::digest(sorted.join("\0").as_bytes()));
+        let mut files = all;
+        files.truncate(CHILD_MAX_CHANGED_FILES);
+        let mut bytes = 0u64;
+        for file in &files {
+            if let Ok(metadata) = fs::metadata(self.worktree_path.join(file)) {
+                bytes = bytes.saturating_add(metadata.len());
+            }
+        }
+        let ahead_sha = format!("{}..HEAD", self.base_sha);
+        let ahead = git.text(cwd, &["rev-list", "--count", &ahead_sha])
+            .await?
+            .parse::<u64>()
+            .unwrap_or(0);
+        let stat = git.text(cwd, &[
+            "diff", "--no-ext-diff", "--no-textconv", "--stat", &self.base_sha, "--",
+        ]).await?;
+        Ok(ChildChanges {
+            files, total, committed: committed_count, dirty: dirty_count,
+            ahead, bytes, digest, stat: bounded_utf8(&stat, CHILD_MAX_DIFF_SUMMARY_BYTES),
+        })
+    }
+
+    /// Settle the tree exactly once. Never fails: a teardown that cannot be proven keeps the
+    /// tree and reports `Failed`, so the child's own outcome can never be rewritten as success.
+    ///
+    /// `tree_confirmed` is the caller's proof that the child's whole process tree is reaped and
+    /// empty. Without it nothing is deleted, whatever the tree contains.
+    pub async fn finish(&self, tree_confirmed: bool) -> ChildSettlement {
+        if !tree_confirmed {
+            return ChildSettlement::Retained {
+                changes: ChildChanges::default(), reason: "tree_unconfirmed",
+            };
+        }
+        let changes = match self.changes().await {
+            Ok(changes) => changes,
+            Err(error) => {
+                return ChildSettlement::Failed {
+                    reason: "inspect",
+                    diagnostic: bounded_diagnostic(&format!("{error:#}")),
+                };
+            }
+        };
+        // Uncommitted work, committed work and even an empty commit are all kept.
+        if changes.total > 0 {
+            return ChildSettlement::Retained {
+                changes,
+                reason: "changed",
+            };
+        }
+        if changes.ahead > 0 {
+            return ChildSettlement::Retained {
+                changes,
+                reason: "commits",
+            };
+        }
+        let mut git = self.git.clone();
+        git.child_deadline = Some(Instant::now() + Duration::from_secs(2));
+        if let Err(error) = git.verify_child_identity(self).await {
+            return ChildSettlement::Failed {
+                reason: "ownership",
+                diagnostic: bounded_diagnostic(&format!("{error:#}")),
+            };
+        }
+        {
+            let _writer = match git.child_writer(&self.git_common_dir).await {
+                Ok(writer) => writer,
+                Err(error) => return ChildSettlement::Failed {
+                    reason: "writer_timeout", diagnostic: bounded_diagnostic(&format!("{error:#}")),
+                },
+            };
+            let removed = git.output(
+                    &self.repository_root,
+                    &[
+                        "worktree".into(),
+                        "remove".into(),
+                        // No `--force`: a tree that turned dirty after the scan stays.
+                        self.worktree_path.clone().into_os_string(),
+                    ],
+                    None,
+                    None,
+                )
+                .await;
+            match removed {
+                Ok(output) if output.status.success() => {}
+                Ok(output) => {
+                    return ChildSettlement::Failed {
+                        reason: "remove",
+                        diagnostic: bounded_diagnostic(&output.stderr.lossy_text()),
+                    };
+                }
+                Err(error) => {
+                    return ChildSettlement::Failed {
+                        reason: "remove",
+                        diagnostic: bounded_diagnostic(&format!("{error:#}")),
+                    };
+                }
+            }
+        }
+        if path_occupied(&self.worktree_path).unwrap_or(true) {
+            return ChildSettlement::Failed {
+                reason: "remove_incomplete",
+                diagnostic: String::new(),
+            };
+        }
+        // The shared Core-owned root only disappears when this child was its last user.
+        if let Some(root) = self.worktree_path.parent() {
+            let _ = fs::remove_dir(root);
+        }
+        ChildSettlement::Removed { changes }
+    }
+}
+
+/// A private child root: absolute, Core-created, and never inside the repository it serves.
+fn prepare_child_root(root: &Path, repository_root: &Path) -> Result<PathBuf> {
+    ensure!(root.is_absolute(), "pi.subagent_root_relative");
+    // Resolve the existing ancestor before creating anything, including a symlinked parent.
+    let mut ancestor = root;
+    let mut suffix = Vec::new();
+    while !ancestor.exists() {
+        suffix.push(ancestor.file_name().context("pi.subagent_root_invalid")?.to_owned());
+        ancestor = ancestor.parent().context("pi.subagent_root_invalid")?;
+    }
+    let mut candidate = fs::canonicalize(ancestor)?;
+    for component in suffix.into_iter().rev() { candidate.push(component); }
+    ensure!(!candidate.starts_with(repository_root) && !repository_root.starts_with(&candidate),
+        "pi.subagent_root_inside_repository");
+    fs::create_dir_all(root)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+    }
+    let root = fs::canonicalize(root).context("pi.subagent_root_missing")?;
+    ensure!(
+        !root.starts_with(repository_root) && !repository_root.starts_with(&root),
+        "pi.subagent_root_inside_repository"
+    );
+    Ok(root)
+}
+
+/// The ownership block of one audit payload must always fit: every path is bounded on its own
+/// and the four together are bounded as well, so the metadata is never the part that is shed.
+fn enforce_child_path_budget(paths: &[&Path]) -> Result<()> {
+    let mut total = 0usize;
+    for path in paths {
+        let chars = path.as_os_str().to_string_lossy().chars().count();
+        ensure!(chars <= CHILD_MAX_OWNED_PATH_CHARS, "pi.subagent_path_too_long");
+        total = total.saturating_add(chars);
+    }
+    ensure!(
+        total <= CHILD_MAX_OWNED_PATH_CHARS_TOTAL,
+        "pi.subagent_path_too_long"
+    );
+    Ok(())
+}
+
+fn validate_child_call_id(call_id: &str) -> Result<&str> {
+    let call_id = call_id.trim();
+    ensure!(
+        !call_id.is_empty() && call_id.len() <= 160,
+        "pi.subagent_call_id_invalid"
+    );
+    ensure!(
+        !call_id.chars().any(char::is_control),
+        "pi.subagent_call_id_invalid"
+    );
+    Ok(call_id)
+}
+
+/// `diff --name-only -z`: one path per NUL-terminated record.
+fn parse_name_only_paths(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+        .map(|record| String::from_utf8_lossy(record).into_owned())
+        .collect()
+}
+
+/// `status --porcelain=v1 -z --no-renames`: `XY <path>` per NUL-terminated record.
+fn parse_status_paths(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split(|byte| *byte == 0)
+        .filter(|record| record.len() > 3)
+        .map(|record| String::from_utf8_lossy(&record[3..]).into_owned())
+        .collect()
+}
+
 pub fn load_workspaces(connection: &Connection, mission_id: &str) -> Result<Vec<MissionWorkspace>> {
     let mut stmt=connection.prepare("SELECT id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,preparation_kind,generation,state,cleanup_command_id,cleanup_expected_branch_oid,cleanup_worktree_removed,cleanup_branch_removed,diagnostic FROM mission_workspace WHERE mission_id=?1 ORDER BY created_at,id")?;
     Ok(stmt
@@ -2946,5 +3770,425 @@ mod tests {
             (false, false, false, None)
         );
         assert_eq!(execution_directory(connection, &camp_id).unwrap(), None);
+    }
+
+    /// A real repository with one commit: the parent Run's own checkout plus a Core-owned
+    /// child root outside it.
+    async fn child_repo_fixture() -> (Fixture, MissionGit, PathBuf, PathBuf) {
+        let git = MissionGit::new(
+            crate::runtime_discovery::resolve_active_command_path("git")
+                .expect("Git required for a real child worktree test"),
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("loom-pi-child-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let repo = root.join("app");
+        fs::create_dir(&repo).unwrap();
+        git.bytes(&repo, &["init", "-b", "main"]).await.unwrap();
+        git.bytes(&repo, &["config", "user.name", "Child Test"])
+            .await
+            .unwrap();
+        git.bytes(&repo, &["config", "user.email", "child@example.invalid"])
+            .await
+            .unwrap();
+        git.bytes(&repo, &["config", "core.autocrlf", "false"])
+            .await
+            .unwrap();
+        fs::write(repo.join("shared.txt"), "parent\n").unwrap();
+        git.bytes(&repo, &["add", "."]).await.unwrap();
+        git.bytes(&repo, &["commit", "-m", "base"]).await.unwrap();
+        let children = root.join("pi-subagent-worktrees");
+        (Fixture(root), git, repo, children)
+    }
+
+    /// Two children write the SAME path with different contents at the same time: each keeps
+    /// its own work, the parent checkout is never written through, and every mutating Git
+    /// operation ran alone on the repository's writer queue.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_children_write_the_same_name_without_touching_the_parent() {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let parent_head = git.text(&repo, &["rev-parse", "HEAD"]).await.unwrap();
+        let repository = git.inspect(&repo).await.unwrap().unwrap();
+        let writer = git_writer(&repository.common_dir).await;
+        let queued = Arc::clone(GIT_WRITERS.lock().unwrap().get(&repository.common_dir).unwrap());
+        assert!(queued.try_lock().is_err(), "same-repository config writers must queue");
+        drop(writer);
+        let call_ids = [
+            format!("sha256:{}", "a".repeat(64)),
+            format!("sha256:{}", "b".repeat(64)),
+        ];
+        let (first, second) = tokio::join!(
+            ChildWorktree::create(&repo, &children, &call_ids[0]),
+            ChildWorktree::create(&repo, &children, &call_ids[1])
+        );
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert_ne!(first.worktree_path(), second.worktree_path());
+        assert_eq!(first.base_sha(), parent_head.as_str());
+        assert_eq!(second.base_sha(), parent_head.as_str());
+        fs::write(first.worktree_path().join("result.txt"), "first\n").unwrap();
+        fs::write(second.worktree_path().join("result.txt"), "second\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(first.worktree_path().join("result.txt")).unwrap(),
+            "first\n"
+        );
+        assert_eq!(
+            fs::read_to_string(second.worktree_path().join("result.txt")).unwrap(),
+            "second\n"
+        );
+        // The parent's own checkout still holds exactly what it held before the children ran.
+        assert!(!repo.join("result.txt").exists());
+        assert_eq!(
+            fs::read_to_string(repo.join("shared.txt")).unwrap(),
+            "parent\n"
+        );
+        assert!(git
+            .bytes(&repo, &["status", "--porcelain"])
+            .await
+            .unwrap()
+            .is_empty());
+        let started = first.evidence();
+        assert_eq!(started["mode"], CHILD_WORKTREE_MODE);
+        assert_eq!(started["cleanupStatus"], "prepared");
+        assert_eq!(started["changedFiles"], serde_json::json!([]));
+        assert_eq!(started["diffSummary"], "");
+        assert!(
+            serde_json::to_vec(&started).unwrap().len() <= CHILD_MAX_EVIDENCE_BYTES,
+            "the ownership metadata must always fit the audit budget"
+        );
+        assert_eq!(
+            started["worktreePath"].as_str().unwrap(),
+            &first.worktree_path().to_string_lossy()[..]
+        );
+        for child in [&first, &second] {
+            let changes = child.changes().await.unwrap();
+            assert_eq!(changes.files, vec!["result.txt".to_string()]);
+            assert_eq!(changes.total, 1);
+            assert_eq!(changes.dirty, 1);
+            let settlement = child.finish(true).await;
+            assert!(settlement.retained(), "uncommitted work is never deleted");
+            assert_eq!(settlement.changes().unwrap().total, 1);
+            let evidence = child.settlement_evidence(&settlement);
+            assert_eq!(evidence["cleanupStatus"], "retained");
+            assert_eq!(evidence["changedFiles"], serde_json::json!(["result.txt"]));
+            assert!(
+                serde_json::to_vec(&evidence).unwrap().len() <= CHILD_MAX_EVIDENCE_BYTES,
+                "the settled evidence must fit the audit budget too"
+            );
+            assert!(evidence["diffSummary"]
+                .as_str()
+                .unwrap()
+                .contains("sha256:"));
+            assert!(child.worktree_path().is_dir());
+        }
+        // Both concurrent add/remove sequences completed without config.lock races.
+    }
+
+    /// No Git and no independent worktree means no writing child: the request is refused
+    /// instead of silently handing the Run the parent's tree.
+    #[tokio::test]
+    async fn child_worktree_refuses_a_directory_without_git() {
+        let root = std::env::temp_dir().join(format!("loom-pi-child-plain-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("plain")).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let plain = root.join("plain");
+        let children = root.join("pi-subagent-worktrees");
+        let error = ChildWorktree::create(&plain, &children, "sha256:plain")
+            .await
+            .err()
+            .expect("a writing child needs Git and its own worktree");
+        assert!(
+            error.to_string().contains("pi.subagent_repository_required"),
+            "{error:#}"
+        );
+        assert!(!children.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The production local snapshot fetch uses a private ref, never shared `FETCH_HEAD`.
+    #[tokio::test]
+    async fn child_base_fetch_uses_a_private_ref_and_never_writes_fetch_head() {
+        let (fixture, git, repo, children) = child_repo_fixture().await;
+        let _fixture = fixture;
+        let release = git.text(&repo, &["rev-parse", "HEAD"]).await.unwrap();
+        let fetch_head = git
+            .text(
+                &repo,
+                &["rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD"],
+            )
+            .await
+            .unwrap();
+        assert!(!Path::new(&fetch_head).exists());
+        git.reset_command_count();
+        let child = ChildWorktree::create(&repo, &children, "sha256:fetch")
+        .await
+        .unwrap();
+        assert_eq!(child.base_sha(), release.as_str());
+        let calls = child.git.take_invocations();
+        let fetch = calls
+            .iter()
+            .find(|args| args.iter().any(|arg| arg == "fetch"))
+            .expect("the base came from a fetch");
+        for expected in [
+            "--no-write-fetch-head",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--end-of-options",
+        ] {
+            assert!(
+                fetch.iter().any(|arg| arg.as_str() == expected),
+                "missing {expected}: {fetch:?}"
+            );
+        }
+        assert!(
+            fetch
+                .iter()
+                .any(|arg| arg == &format!("+{release}:refs/loom/pi-subagent/{}", child.id())),
+
+            "{fetch:?}"
+        );
+        // The private ref existed only for this call, and FETCH_HEAD was never written.
+        assert!(!Path::new(&fetch_head).exists());
+        assert!(git
+            .bytes(
+                &repo,
+                &["for-each-ref", "--format=%(refname)", "refs/loom/"],
+            )
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(matches!(
+            child.finish(true).await,
+            ChildSettlement::Removed { .. }
+        ));
+    }
+
+    /// Only a proven-clean tree whose process tree the caller confirmed is deleted. Unconfirmed
+    /// teardown, uncommitted work and even an empty commit all keep the tree.
+    #[tokio::test]
+    async fn clean_child_is_removed_only_after_tree_confirmation() {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let clean = ChildWorktree::create(&repo, &children, "sha256:clean")
+            .await
+            .unwrap();
+        let clean_path = clean.worktree_path().to_path_buf();
+        let unconfirmed = clean.finish(false).await;
+        assert!(
+            matches!(
+                &unconfirmed,
+                ChildSettlement::Retained {
+                    reason: "tree_unconfirmed",
+                    ..
+                }
+            ),
+            "{unconfirmed:?}"
+        );
+        assert!(clean_path.is_dir());
+        let removed = clean.finish(true).await;
+        assert!(matches!(&removed, ChildSettlement::Removed { .. }));
+        assert_eq!(removed.cleanup_status(), "removed");
+        assert!(!clean_path.exists());
+        assert!(clean.settlement_evidence(&removed)["changedFiles"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        let dirty = ChildWorktree::create(&repo, &children, "sha256:dirty")
+            .await
+            .unwrap();
+        fs::write(dirty.worktree_path().join("kept.txt"), "kept\n").unwrap();
+        let retained = dirty.finish(true).await;
+        assert!(
+            matches!(&retained, ChildSettlement::Retained { reason: "changed", .. }),
+            "{retained:?}"
+        );
+        assert!(dirty.worktree_path().join("kept.txt").is_file());
+
+        let committing = ChildWorktree::create(&repo, &children, "sha256:commit")
+            .await
+            .unwrap();
+        fs::write(
+            committing.worktree_path().join("committed.txt"),
+            "committed\n",
+        )
+        .unwrap();
+        git.bytes(committing.worktree_path(), &["add", "committed.txt"])
+            .await
+            .unwrap();
+        git.bytes(committing.worktree_path(), &["commit", "-m", "child commit"])
+            .await
+            .unwrap();
+        let committed = committing.finish(true).await;
+        assert!(
+            matches!(&committed, ChildSettlement::Retained { reason: "changed", .. }),
+            "a commit is work too: {committed:?}"
+        );
+
+        let empty = ChildWorktree::create(&repo, &children, "sha256:empty")
+            .await
+            .unwrap();
+        git.bytes(
+            empty.worktree_path(),
+            &["commit", "--allow-empty", "-m", "empty"],
+        )
+        .await
+        .unwrap();
+        let empty_settlement = empty.finish(true).await;
+        assert!(
+            matches!(
+                &empty_settlement,
+                ChildSettlement::Retained {
+                    reason: "commits",
+                    ..
+                }
+            ),
+            "{empty_settlement:?}"
+        );
+        assert!(empty.worktree_path().is_dir());
+    }
+
+    /// The ledger is projected from the audit the parent already emits, one row per child, and
+    /// the Mission's one-worktree-per-repository rule is untouched.
+    #[test]
+    fn child_ledger_projects_audits_without_weakening_mission_workspace() {
+        let (database, _directory) = crate::test_support::seeded_runtime_database_fast();
+        let connection = database.connection();
+        let child_workspace = |id: &str, cleanup_status: &str| {
+            serde_json::json!({
+                "mode": "worktree_write",
+                "id": id,
+                "childCallId": "sha256:child",
+                "gitCommonDir": "/srv/repo/.git",
+                "repositoryRoot": "/srv/repo",
+                "worktreePath": format!("/srv/children/{id}"),
+                "workingDirectory": format!("/srv/children/{id}"),
+                "baseSha": "a".repeat(40),
+                "baseKind": "parent_head",
+                "branchOrRef": format!("detached@{}", "a".repeat(40)),
+                "changedFiles": [],
+                "diffSummary": "",
+                "cleanupStatus": cleanup_status,
+            })
+        };
+        let insert = |event_type: &str, payload: &serde_json::Value| {
+            connection
+                .execute(
+                    "INSERT INTO event_log(
+                        event_id,event_type,payload_json,camp_id,entity_type,entity_id,
+                        actor_type,actor_id,source_agent_run_id,execution_epoch,created_at
+                     ) VALUES(?1,?2,?3,'camp-child','agent_run','run-child',
+                        'agent','agent_1','run-child',7,'2026-01-01T00:00:00Z')",
+                    rusqlite::params![
+                        Uuid::new_v4().to_string(),
+                        event_type,
+                        serde_json::to_string(payload).unwrap()
+                    ],
+                )
+                .unwrap();
+        };
+        insert(
+            "loom.subagent.started",
+            &serde_json::json!({
+                "schema": "loom.pi-subagent.v1",
+                "childCallId": "sha256:child",
+                "childWorkspace": child_workspace("child-one", "prepared"),
+            }),
+        );
+        let started: (String, String, String, Option<String>) = connection
+            .query_row(
+                "SELECT mode,status,branch_or_ref,finished_at FROM pi_subagent_child WHERE id='child-one'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(started.0, "worktree_write");
+        assert_eq!(started.1, "prepared");
+        assert_eq!(started.2, format!("detached@{}", "a".repeat(40)));
+        assert_eq!(started.3, None);
+        insert(
+            "loom.subagent.terminal",
+            &serde_json::json!({
+                "schema": "loom.pi-subagent.v1",
+                "childCallId": "sha256:child",
+                "cleanupConfirmed": false,
+                "childWorkspace": {
+                    "mode": "worktree_write",
+                    "id": "child-one",
+                    "childCallId": "sha256:child",
+                    "gitCommonDir": "/srv/repo/.git",
+                    "repositoryRoot": "/srv/repo",
+                    "worktreePath": "/srv/children/child-one",
+                    "workingDirectory": "/srv/children/child-one",
+                    "baseSha": "a".repeat(40),
+                    "baseKind": "parent_head",
+                    "branchOrRef": format!("detached@{}", "a".repeat(40)),
+                    "changedFiles": ["result.txt"],
+                    "diffSummary": "1 file(s) changed; 1 listed, 0 omitted",
+                    "cleanupStatus": "retained",
+                },
+            }),
+        );
+        let settled: (String, String, String, Option<String>) = connection
+            .query_row(
+                "SELECT status,changed_files_json,diff_summary,finished_at
+                 FROM pi_subagent_child WHERE id='child-one'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(settled.0, "retained");
+        assert_eq!(settled.1, "[\"result.txt\"]");
+        assert!(settled.2.starts_with("1 file(s) changed"));
+        assert!(settled.3.is_some());
+        // A late `started` never demotes a settled row back to `prepared`.
+        insert(
+            "loom.subagent.started",
+            &serde_json::json!({
+                "schema": "loom.pi-subagent.v1",
+                "childWorkspace": child_workspace("child-one", "prepared"),
+            }),
+        );
+        let status: String = connection
+            .query_row(
+                "SELECT status FROM pi_subagent_child WHERE id='child-one'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "retained");
+        // Two children of the same repository coexist: the ledger is keyed by child, not by
+        // Mission, so no Mission-wide uniqueness had to be weakened.
+        insert(
+            "loom.subagent.started",
+            &serde_json::json!({
+                "schema": "loom.pi-subagent.v1",
+                "childWorkspace": child_workspace("child-two", "prepared"),
+            }),
+        );
+        let children: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM pi_subagent_child WHERE git_common_dir='/srv/repo/.git'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(children, 2);
+        let insert_workspace = |id: &str| {
+            connection.execute(
+                "INSERT INTO mission_workspace(
+                    id,mission_id,camp_id,execution_host_id,source_directory,repository_root,
+                    git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,
+                    preparation_token,preparation_kind,generation,state,created_at,updated_at
+                 ) VALUES(?1,'mission-child','camp-child','host-1','/srv/repo','/srv/repo',
+                    '/srv/repo/.git',?2,?2,'main','loom/mission/001','a','token','create',1,
+                    'ready','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                rusqlite::params![id, format!("/srv/children/{id}")],
+            )
+        };
+        insert_workspace("workspace-one").unwrap();
+        assert!(
+            insert_workspace("workspace-two").is_err(),
+            "one Mission worktree per host and repository is still enforced"
+        );
     }
 }
