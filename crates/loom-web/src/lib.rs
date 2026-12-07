@@ -1832,9 +1832,9 @@ async fn cloud_create_user(
 }
 
 /// `DELETE /api/v1/cloud/users/{userId}`: the Owner removes one cloud identity.
-/// The registry's one durable write deletes the account, reserves its id,
-/// revokes the devices it owned and drops its Sessions; this boundary then drops
-/// every grant the sidecar still holds for it, so a camp it owned becomes
+/// The registry first persists a tombstone; shared cleanup then revokes its
+/// execution nodes, Sessions/devices, tenant core and sidecar grants. A retry
+/// accepts that tombstone even after the account row is gone, so a camp it owned becomes
 /// invisible instead of outliving its identity. Deleting the last member returns
 /// the Host to personal mode. The acting identity may never delete itself, and
 /// every refusal is the same small denial.
@@ -1850,23 +1850,18 @@ async fn cloud_delete_user(
         return error(StatusCode::NOT_FOUND, "resource_not_found");
     }
     let _transition = state.multiuser.identity_transition.write().await;
-    let removed = match state.sessions.delete_cloud_member(&session, &user_id) {
-        Ok(removed) => removed,
+    let revoked_at = match state.sessions.tombstone_cloud_member(&session, &user_id) {
+        Ok(revoked_at) => revoked_at,
         Err(failure) => return cloud_member_failure(failure),
     };
-    // The identity is gone, so no sidecar record may keep naming it. A failed
-    // cleanup is reported, never swallowed: nothing it leaves behind widens
-    // access, but the Owner is told the boundary store needs attention.
-    if state.multiuser.forget_user(&removed.user_id).is_err() {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "multiuser_store_unavailable",
-        );
-    }
+    let removed = match admin::finish_user_deletion(&state, &user_id).await {
+        Ok(removed) => removed,
+        Err(code) => return error(StatusCode::SERVICE_UNAVAILABLE, code),
+    };
     Json(json!({
         "ok": true,
         "userId": removed.user_id,
-        "revokedAt": removed.revoked_at,
+        "revokedAt": revoked_at,
         "sessionsRemoved": removed.sessions_removed,
         "devicesRevoked": removed.devices_revoked,
     }))

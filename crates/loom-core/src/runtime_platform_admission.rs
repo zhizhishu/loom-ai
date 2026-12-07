@@ -52,29 +52,156 @@ pub const ZCODE_MACOS_ARM64_EVIDENCE_REVISION: &str =
 pub const ZCODE_WINDOWS_X64_EVIDENCE_REVISION: &str =
     "sha256:9c40aa1c943bc3b2e823ea2a9a48ac41441a3924190ec46d493135a46b0b00b0";
 
-/// LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 已按产品决定禁用——
-/// 只识别（PATH/文件存在仍可被发现），不启动任何进程。这是产品策略，不是能力或
-/// 证据不足，所以它既不是 `Unsupported`（上游不支持）也不是 `NotQualified`（缺证据）。
-///
-/// 唯一开关：只有显式 opt-in（环境变量 `LOOM_CLAUDE_RUNTIME_ENABLED=1`）才回到原有的
-/// 各平台准入规则。该开关只用于经渠道网关（如 oct）的 Claude 端点测试，不得用于
-/// 个人账号（个人账号直连 Anthropic 官方端点，产品已决定不启动）。
+/// 四外接默认启用（Claude Code / Codex / 外部 Pi / DSH）：Claude Code 与另外三个
+/// 外接运行端一样，默认按各平台准入规则参与——有装即可选，没装自然缺席，只有
+/// 操作员显式关闭时才回到 `Disabled`。因此本变量不再是启用开关，而是「显式关闭」
+/// 的一种写法：`LOOM_CLAUDE_RUNTIME_ENABLED=0`。
 pub const CLAUDE_RUNTIME_ENABLED_ENV: &str = "LOOM_CLAUDE_RUNTIME_ENABLED";
 
-/// `disabled` 准入状态的 blocker code。产品策略拒绝而不是平台/证据拒绝，
-/// 因此单独一个值，便于 UI 与命令层区分「已禁用」与「未通过资格矩阵」。
+/// 「显式关闭」的第二种写法：`LOOM_CLAUDE_RUNTIME_DISABLED=1`。
+///
+/// 两个变量都只表达关闭，不表达启用：未设置、空值、`true`、`01` 等一律保持默认
+/// 启用。两个变量同时命中时关闭优先——关闭必须是永远赢的单向动作。
+pub const CLAUDE_RUNTIME_DISABLED_ENV: &str = "LOOM_CLAUDE_RUNTIME_DISABLED";
+
+/// `disabled` 准入状态的 blocker code。策略关闭而不是平台/证据拒绝，
+/// 因此单独一个值，便于 UI 与命令层区分「已关闭」与「未通过资格矩阵」。
 pub const RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE: &str = "runtime_disabled_by_policy";
 
-/// 纯函数形式的 opt-in 判定，便于在不改动进程环境（避免并行测试互相污染）
-/// 的前提下单测。只有 `1`（允许首尾空白）算 opt-in，其余一切值都不算。
+/// 历史兼容名：旧策略下只有 `1`（允许首尾空白）算 opt-in，默认启用之后它不再
+/// 决定任何准入，只为既有调用方、脚本与文档保留。判断当前策略请用
+/// [`claude_runtime_disabled_value`] / [`claude_runtime_enabled_by_policy_value`]。
 pub fn claude_runtime_opt_in_value(raw: Option<&str>) -> bool {
     raw.map(str::trim) == Some("1")
 }
 
-/// 全仓唯一读取上述环境变量的地方。放在这里是为了让准入矩阵、启动策略与
-/// Claude Adapter 共用同一个判断，不再各自读环境。
+/// 纯函数形式的「显式关闭」判定：不成立即默认启用。
+///
+/// 只有 trim 后精确等于 `1` 的 [`CLAUDE_RUNTIME_DISABLED_ENV`]，或 trim 后精确
+/// 等于 `0` 的 [`CLAUDE_RUNTIME_ENABLED_ENV`]，才算关闭；两者冲突时关闭优先。
+/// 纯函数形态让双向回归测试不需要改动进程环境（并行测试会互相污染，且
+/// `std::env::set_var` 在并行用例里本身不安全）。
+pub fn claude_runtime_disabled_value(enabled_raw: Option<&str>, disabled_raw: Option<&str>) -> bool {
+    if disabled_raw.map(str::trim) == Some("1") {
+        return true;
+    }
+    enabled_raw.map(str::trim) == Some("0")
+}
+
+/// [`claude_runtime_disabled_value`] 的严格互补：默认启用，只有显式关闭才为 false。
+pub fn claude_runtime_enabled_by_policy_value(
+    enabled_raw: Option<&str>,
+    disabled_raw: Option<&str>,
+) -> bool {
+    !claude_runtime_disabled_value(enabled_raw, disabled_raw)
+}
+
+/// 全仓唯一读取上述环境变量的地方。放在这里是为了让准入矩阵、启动策略、
+/// cospan 目标与 Claude Adapter 共用同一个判断，不再各自读环境。
+///
+/// 函数名 `..._opt_in` 是历史兼容名（见 [`claude_runtime_opt_in_value`]）：默认
+/// 已启用，返回 `false` 只表示操作员显式关闭了 Claude Code，不再表示「未 opt-in」。
+/// 保留旧名是为了不动非本模块的调用点（`agent_runtime_adapter`、`runtime_discovery`、
+/// `application`、`cospan`），它们全部是 `&& !this()` 形式的关闭闸门。
 pub fn claude_runtime_enabled_by_policy_opt_in() -> bool {
-    claude_runtime_opt_in_value(std::env::var(CLAUDE_RUNTIME_ENABLED_ENV).ok().as_deref())
+    match test_policy_override_disabled() {
+        Some(disabled) => !disabled,
+        None => !claude_runtime_disabled_by_policy(),
+    }
+}
+
+/// [`claude_runtime_disabled_value`] 读取进程环境的形态。
+pub fn claude_runtime_disabled_by_policy() -> bool {
+    claude_runtime_disabled_value(
+        std::env::var(CLAUDE_RUNTIME_ENABLED_ENV).ok().as_deref(),
+        std::env::var(CLAUDE_RUNTIME_DISABLED_ENV).ok().as_deref(),
+    )
+}
+
+/// 测试专用的策略覆盖读数；非 `cfg(test)` 构建恒为 `None`（生产没有覆盖）。
+#[cfg(not(test))]
+#[inline]
+fn test_policy_override_disabled() -> Option<bool> {
+    None
+}
+
+#[cfg(test)]
+#[inline]
+fn test_policy_override_disabled() -> Option<bool> {
+    claude_policy_test_override::current()
+}
+
+/// 测试专用的线程局部策略覆盖。
+///
+/// 策略读取点是全仓唯一的，但它只认进程环境；并行测试不能改进程环境。所以给
+/// **同一个测试进程**里的用例一个作用域化的覆盖：thread-local + RAII guard。
+///
+/// 线程可见性（新增用例前必读）：`#[tokio::test]` 默认是 current-thread runtime，
+/// 被测代码（准入矩阵、启动闸门、Claude Adapter 的 run 前置检查、健康探测闸门）
+/// 都在测试线程上同步走到策略读取点，所以 guard 覆盖的正是它们。若某条被测路径
+/// 把策略判定挪到另一个线程（`spawn_blocking`、`std::thread`、multi-thread runtime
+/// 的 worker），覆盖会读不到——那种用例必须改用子进程（参考
+/// `application::tests::claude_probe_gateway_tests`），不要扩大这里的作用域。
+/// 用例之间天然隔离：每个 `#[test]` 跑在独立线程上，guard 退出即恢复。
+#[cfg(test)]
+mod claude_policy_test_override {
+    use std::cell::Cell;
+
+    thread_local! {
+        static DISABLED: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    pub fn current() -> Option<bool> {
+        DISABLED.with(Cell::get)
+    }
+
+    pub fn set(disabled: bool) -> Option<bool> {
+        DISABLED.with(|cell| cell.replace(Some(disabled)))
+    }
+
+    pub fn restore(previous: Option<bool>) {
+        DISABLED.with(|cell| cell.set(previous));
+    }
+}
+
+/// 把策略读数压成「显式关闭」或「默认启用」的作用域守卫（仅 crate 内测试可用）。
+///
+/// 它不写进程环境，因此不会污染同进程并行跑的其他用例，也让用例**不依赖机器 env**：
+/// 机器上恰好设了关闭变量时，[`enabled`](Self::enabled) 仍然给出默认启用读数。
+///
+/// `PhantomData<*const ()>` 让守卫 `!Send`/`!Sync`：覆盖值存在 thread-local 里，
+/// 若守卫被移到另一个线程再 drop，就会在错误的线程上恢复，所以编译器必须直接拒绝。
+#[cfg(test)]
+pub(crate) struct ClaudeRuntimeDisabledPolicyGuard {
+    previous: Option<bool>,
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+#[cfg(test)]
+impl ClaudeRuntimeDisabledPolicyGuard {
+    /// 在 drop 之前，本线程上的 [`claude_runtime_enabled_by_policy_opt_in`] 读作关闭。
+    pub(crate) fn explicit_disable() -> Self {
+        Self::force(true)
+    }
+
+    /// 在 drop 之前，本线程上的策略读数强制为「默认启用」（不读取进程环境）。
+    pub(crate) fn enabled() -> Self {
+        Self::force(false)
+    }
+
+    fn force(disabled: bool) -> Self {
+        Self {
+            previous: claude_policy_test_override::set(disabled),
+            _not_send: std::marker::PhantomData,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for ClaudeRuntimeDisabledPolicyGuard {
+    fn drop(&mut self) {
+        claude_policy_test_override::restore(self.previous);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -84,7 +211,8 @@ pub enum RuntimePlatformAdmissionStatus {
     Preview,
     NotQualified,
     Unsupported,
-    /// LOOM 自有决定（Claude 禁用，2026-11-18）：只识别，不启动。
+    /// 操作员显式关闭（`LOOM_CLAUDE_RUNTIME_DISABLED=1` 或
+    /// `LOOM_CLAUDE_RUNTIME_ENABLED=0`）：只识别，不启动。不是默认状态。
     Disabled,
 }
 
@@ -177,10 +305,10 @@ impl RuntimePlatformAdmission {
         }
     }
 
-    /// LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 按产品决定禁用——只识别，
-    /// 不启动。这不是证据不足，所以没有 evidence revision；区分放在 `Disabled` 状态与
-    /// `runtime_disabled_by_policy` blocker code 上，reason code 复用既有的封闭枚举值
-    /// （不扩 TS 联合类型）。
+    /// 操作员显式关闭：Claude Code 只识别，不启动。默认启用策略下它不是默认值，
+    /// 只由 [`claude_runtime_disabled_value`] 为真时产生。这不是证据不足，所以没有
+    /// evidence revision；区分放在 `Disabled` 状态与 `runtime_disabled_by_policy`
+    /// blocker code 上，reason code 复用既有的封闭枚举值（不扩 TS 联合类型）。
     pub fn disabled(runtime_kind: AdapterKind, platform: HostPlatformKey) -> Self {
         Self {
             runtime_kind,
@@ -229,7 +357,7 @@ impl RuntimePlatformAdmission {
             }
             RuntimePlatformAdmissionStatus::NotQualified => Some("runtime_platform_not_qualified"),
             RuntimePlatformAdmissionStatus::Unsupported => Some("runtime_platform_unsupported"),
-            // LOOM 自有决定（Claude 禁用，2026-11-18）：策略禁用与平台/证据拒绝分开表达。
+            // 策略关闭与平台/证据拒绝分开表达。
             RuntimePlatformAdmissionStatus::Disabled => {
                 Some(RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE)
             }
@@ -422,16 +550,8 @@ mod tests {
                             );
                             assert!(admission.evidence_revision().is_none());
                         }
-                        AdapterKind::ClaudeCodeCli => {
-                            // LOOM 自有决定（Claude 禁用，2026-11-18）：Linux 不再隐式 Preview。
-                            assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Disabled);
-                            assert!(!admission.allows_runtime_use());
-                            assert_eq!(
-                                admission.blocker_code(),
-                                Some("runtime_disabled_by_policy")
-                            );
-                            assert!(admission.evidence_revision().is_none());
-                        }
+                        // 四外接默认启用：Linux 不再有 Claude 策略特区，它和其他
+                        // 无 Linux 证据的 Runtime 走同一条 Preview 分支（见 `_`）。
                         _ => {
                             assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Preview);
                             assert!(admission.allows_runtime_use());
@@ -517,16 +637,6 @@ mod tests {
                 );
                 assert_eq!(admission.evidence_revision(), None);
                 assert_eq!(admission.blocker_code(), None);
-            } else if runtime_kind == AdapterKind::ClaudeCodeCli {
-                // LOOM 自有决定（Claude 禁用，2026-11-18）：Windows 不再隐式 Qualified。
-                assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Disabled);
-                assert!(!admission.allows_runtime_use());
-                assert!(!admission.is_qualified());
-                assert_eq!(
-                    admission.blocker_code(),
-                    Some("runtime_disabled_by_policy")
-                );
-                assert_eq!(admission.evidence_revision(), None);
             } else if !matches!(
                 runtime_kind,
                 AdapterKind::CursorAgent
@@ -536,8 +646,9 @@ mod tests {
                     | AdapterKind::HermesCli
                     | AdapterKind::ZcodeApp
                     | AdapterKind::DeepseekHarness
-                    | AdapterKind::ClaudeCodeCli
             ) {
+                // 四外接默认启用：Claude Code 也走这条通用 Windows 合格分支
+                // （WINDOWS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION）。
                 assert!(admission.is_qualified());
                 assert!(admission.allows_runtime_use());
                 assert_eq!(admission.reason_code(), None);
@@ -659,7 +770,6 @@ mod tests {
                     | AdapterKind::GrokBuild
                     | AdapterKind::ZcodeApp
                     | AdapterKind::DeepseekHarness
-                    | AdapterKind::ClaudeCodeCli
             )
         }) {
             for platform in [HostPlatformKey::MacosArm64, HostPlatformKey::MacosX64] {
@@ -685,14 +795,18 @@ mod tests {
             );
             assert_eq!(command.evidence_revision(), None);
 
-            // LOOM 自有决定（Claude 禁用，2026-11-18）：macOS 不再隐式使用
-            // MACOS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION 把 Claude 归为已合格。
+            // 四外接默认启用：Claude Code 归为已合格，证据就是它绑定到适配器的
+            // macOS 资格证据（与上面通用分支同一份 revision）。
             let claude = registry.platform_admission(AdapterKind::ClaudeCodeCli, platform);
-            assert_eq!(claude.status(), RuntimePlatformAdmissionStatus::Disabled);
-            assert!(!claude.is_qualified());
-            assert!(!claude.allows_runtime_use());
-            assert_eq!(claude.blocker_code(), Some("runtime_disabled_by_policy"));
-            assert_eq!(claude.evidence_revision(), None);
+            assert_eq!(claude.status(), RuntimePlatformAdmissionStatus::Qualified);
+            assert!(claude.is_qualified());
+            assert!(claude.allows_runtime_use());
+            assert_eq!(claude.blocker_code(), None);
+            assert_eq!(claude.reason_code(), None);
+            assert_eq!(
+                claude.evidence_revision(),
+                Some(MACOS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION)
+            );
 
             for kind in [AdapterKind::CursorAgent, AdapterKind::ClineCli] {
                 let admission = registry.platform_admission(kind, platform);
@@ -840,45 +954,128 @@ mod tests {
             WINDOWS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION
         );
 
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：线上契约必须把产品策略禁用
-        // 作为独立的 `disabled` 状态串输出，而不是伪装成 `unsupported`/`not_qualified`。
-        for platform in HostPlatformKey::ALL {
+        // 四外接默认启用：Claude Code 在线上契约里就是一个普通的准入行——有证据
+        // 的平台报 `qualified` 并带真实 evidence revision，缺证据的平台报 `preview`。
+        // 只有操作员显式关闭时才会出现独立的 `disabled` 串（见后面的策略用例）。
+        for (platform, platform_name, status, revision) in [
+            (
+                HostPlatformKey::MacosArm64,
+                "macos-arm64",
+                "qualified",
+                Some(MACOS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION),
+            ),
+            (
+                HostPlatformKey::MacosX64,
+                "macos-x64",
+                "qualified",
+                Some(MACOS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION),
+            ),
+            (
+                HostPlatformKey::WindowsX64,
+                "windows-x64",
+                "qualified",
+                Some(WINDOWS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION),
+            ),
+            (
+                HostPlatformKey::LinuxX64,
+                "linux-x64",
+                "preview",
+                None,
+            ),
+        ] {
             let claude = serde_json::to_value(
                 registry.platform_admission(AdapterKind::ClaudeCodeCli, platform),
             )
             .unwrap();
             assert_eq!(claude["runtimeKind"], "claude-code-cli");
-            assert_eq!(claude["status"], "disabled");
-            assert_eq!(
-                claude["reasonCode"],
-                "runtime_platform.upstream_unsupported"
-            );
-            assert!(claude["evidenceRevision"].is_null());
+            assert_eq!(claude["platform"], platform_name);
+            assert_eq!(claude["status"], status);
+            match revision {
+                Some(revision) => {
+                    assert!(claude["reasonCode"].is_null(), "{platform_name}");
+                    assert_eq!(claude["evidenceRevision"], revision);
+                }
+                None => {
+                    assert_eq!(
+                        claude["reasonCode"],
+                        "runtime_platform.qualification_evidence_missing"
+                    );
+                    assert!(claude["evidenceRevision"].is_null());
+                }
+            }
             assert_eq!(
                 registry
                     .platform_admission(AdapterKind::ClaudeCodeCli, platform)
                     .blocker_code(),
-                Some("runtime_disabled_by_policy")
+                None
             );
         }
     }
 
-    /// LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 只识别、不启动，
-    /// 所有平台的准入都是 `disabled`，且没有 evidence revision（没有可指向的资格证据）。
+    /// 四外接默认启用：Claude Code 与 Codex / 外部 Pi / DSH 一样，默认按各平台准入
+    /// 规则参与（Windows/macOS 合格、Linux preview），不再需要任何 opt-in。
     #[test]
-    fn claude_code_is_recognised_but_never_admitted_on_any_platform() {
-        assert!(
-            !claude_runtime_enabled_by_policy_opt_in(),
-            "这个用例断言默认策略（Claude 已禁用）；LOOM_CLAUDE_RUNTIME_ENABLED=1 是
-             手工的渠道网关测试开关，不要在测试进程里设置"
-        );
+    fn claude_code_is_admitted_by_platform_rules_by_default() {
+        // 不读机器 env：guard 强制「默认启用」读数。纯函数形态的「什么都不设即启用」
+        // 由 claude_runtime_policy_defaults_to_enabled_and_needs_an_explicit_disable 断言。
+        let _enabled = ClaudeRuntimeDisabledPolicyGuard::enabled();
         let registry = AgentRuntimeAdapterRegistry::default();
+        for platform in HostPlatformKey::ALL {
+            let admission = registry.platform_admission(AdapterKind::ClaudeCodeCli, platform);
+            assert!(
+                admission.allows_runtime_use(),
+                "{platform:?} must admit Claude Code under the default policy"
+            );
+            assert_eq!(admission.blocker_code(), None);
+            assert_ne!(admission.status(), RuntimePlatformAdmissionStatus::Disabled);
+            assert_eq!(admission.runtime_kind(), AdapterKind::ClaudeCodeCli);
+            assert_eq!(admission.platform(), platform);
+            match platform {
+                HostPlatformKey::MacosArm64 | HostPlatformKey::MacosX64 => {
+                    assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Qualified);
+                    assert_eq!(admission.reason_code(), None);
+                    assert_eq!(
+                        admission.evidence_revision(),
+                        Some(MACOS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION)
+                    );
+                }
+                HostPlatformKey::WindowsX64 => {
+                    assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Qualified);
+                    assert_eq!(admission.reason_code(), None);
+                    assert_eq!(
+                        admission.evidence_revision(),
+                        Some(WINDOWS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION)
+                    );
+                }
+                HostPlatformKey::LinuxX64 => {
+                    assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Preview);
+                    assert_eq!(
+                        admission.reason_code(),
+                        Some(RuntimePlatformAdmissionReasonCode::QualificationEvidenceMissing)
+                    );
+                    assert!(admission.evidence_revision().is_none());
+                }
+            }
+        }
+    }
+
+    /// 显式关闭是唯一的关闭方式：guard 模拟操作员设置 `LOOM_CLAUDE_RUNTIME_DISABLED=1`
+    /// （或 `LOOM_CLAUDE_RUNTIME_ENABLED=0`）后的读数，准入矩阵必须回到 `disabled`
+    /// 与 `runtime_disabled_by_policy`，且线上契约恢复 `disabled` 独立状态串。
+    #[test]
+    fn claude_code_is_disabled_only_by_the_explicit_switch() {
+        let registry = AgentRuntimeAdapterRegistry::default();
+        // 外层先钉住「默认启用」读数：inner guard drop 之后读数回到这里的覆盖，
+        // 而不是机器 env——否则最后一条「已恢复默认」断言会随开发者 shell 里的
+        // LOOM_CLAUDE_RUNTIME_DISABLED=1（或 …_ENABLED=0）而失败。
+        let _default_reading = ClaudeRuntimeDisabledPolicyGuard::enabled();
+        let guard = ClaudeRuntimeDisabledPolicyGuard::explicit_disable();
+        assert!(!claude_runtime_enabled_by_policy_opt_in());
         for platform in HostPlatformKey::ALL {
             let admission = registry.platform_admission(AdapterKind::ClaudeCodeCli, platform);
             assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Disabled);
             assert!(!admission.allows_runtime_use());
             assert!(!admission.is_qualified());
-            assert_eq!(admission.blocker_code(), Some("runtime_disabled_by_policy"));
             assert_eq!(
                 admission.blocker_code(),
                 Some(RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE)
@@ -886,10 +1083,67 @@ mod tests {
             assert!(admission.evidence_revision().is_none());
             assert_eq!(admission.runtime_kind(), AdapterKind::ClaudeCodeCli);
             assert_eq!(admission.platform(), platform);
+            let wire = serde_json::to_value(&admission).unwrap();
+            assert_eq!(wire["status"], "disabled");
+            assert_eq!(
+                wire["reasonCode"],
+                "runtime_platform.upstream_unsupported"
+            );
+            assert!(wire["evidenceRevision"].is_null());
+        }
+        drop(guard);
+        assert!(
+            registry
+                .platform_admission(AdapterKind::ClaudeCodeCli, HostPlatformKey::WindowsX64)
+                .allows_runtime_use(),
+            "the guard must restore the default reading on drop"
+        );
+    }
+
+    /// 默认启用 + 明确关闭的双向纯解析真值表（不依赖机器 env，也不改进程环境）。
+    #[test]
+    fn claude_runtime_policy_defaults_to_enabled_and_needs_an_explicit_disable() {
+        // 未设 / 空 / 任意非关闭值 → 默认启用。
+        for (enabled, disabled) in [
+            (None, None),
+            (Some(""), Some("")),
+            (Some(" "), Some(" ")),
+            (Some("1"), None),
+            (Some(" 1 "), None),
+            (None, Some("0")),
+            (Some("true"), Some("true")),
+            (Some("yes"), Some("false")),
+            (Some("01"), Some("01")),
+        ] {
+            assert!(
+                !claude_runtime_disabled_value(enabled, disabled),
+                "{enabled:?}/{disabled:?} must keep Claude Code enabled"
+            );
+            assert!(
+                claude_runtime_enabled_by_policy_value(enabled, disabled),
+                "{enabled:?}/{disabled:?}"
+            );
+        }
+        // 任一变量命中关闭值 → 关闭。
+        for (enabled, disabled) in [
+            (Some("0"), None),
+            (Some(" 0 "), None),
+            (None, Some("1")),
+            (None, Some(" 1 ")),
+            (Some("0"), Some("1")),
+            // 冲突时关闭优先：关闭必须永远赢。
+            (Some("1"), Some("1")),
+            (Some("0"), Some("0")),
+        ] {
+            assert!(
+                claude_runtime_disabled_value(enabled, disabled),
+                "{enabled:?}/{disabled:?} must disable Claude Code"
+            );
+            assert!(!claude_runtime_enabled_by_policy_value(enabled, disabled));
         }
     }
 
-    /// 开关本身也是策略的一部分：只认显式 `1`，`0`/空/未设都不是 opt-in。
+    /// 历史兼容：旧策略下只有 `1` 算 opt-in；默认启用后它不再决定任何准入。
     #[test]
     fn claude_runtime_opt_in_accepts_only_the_explicit_value() {
         assert!(claude_runtime_opt_in_value(Some("1")));

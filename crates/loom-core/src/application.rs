@@ -2605,8 +2605,9 @@ enum RuntimeCheckFinalization {
 }
 
 fn windows_runtime_qualification_allows(runtime_kind: AdapterKind) -> bool {
-    // LOOM 自有决定（Claude 禁用，2026-11-18）：debug Windows 的本地资格开关不得把
-    // Claude Code 放回启用集合/准入（它与验证的准入矩阵共用同一个产品策略）。
+    // 四外接默认启用：Claude Code 不再有策略特区，默认按准入矩阵参与；这里的
+    // 前置短路只为保留一条不变量——操作员显式关闭后，debug Windows 的本地资格
+    // 开关不得把 Claude Code 放回启用集合/准入（它与准入矩阵共用同一个策略）。
     if runtime_kind == AdapterKind::ClaudeCodeCli
         && !crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in()
     {
@@ -2637,8 +2638,8 @@ fn apply_windows_runtime_qualification_override(
     admission: RuntimePlatformAdmission,
     locally_qualified: bool,
 ) -> RuntimePlatformAdmission {
-    // LOOM 自有决定（Claude 禁用，2026-11-18）：产品策略禁用不可被 Windows 本地资格
-    // 证据覆盖，否则调试开关会绕过「只识别，不启动」。
+    // 显式关闭（`LOOM_CLAUDE_RUNTIME_DISABLED=1` 或 `LOOM_CLAUDE_RUNTIME_ENABLED=0`）
+    // 的状态不可被 Windows 本地资格证据覆盖，否则调试开关会绕过「只识别，不启动」。
     if admission.status() == RuntimePlatformAdmissionStatus::Disabled {
         return admission;
     }
@@ -36295,21 +36296,57 @@ done
         assert_eq!(admission.evidence_revision().is_some(), qualified);
     }
 
-    /// LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 只识别，不启动，
-    /// 所以选择 Claude 派发在任何进程存在之前就被策略拒绝，且本地 Windows 资格证据
-    /// 不得把它翻回启用。
+    /// 四外接默认启用：选择 Claude Code 派发按各平台准入规则放行（Windows/macOS 合格、
+    /// Linux preview），不再需要任何 opt-in；本地 Windows debug 资格覆盖也不改变它。
     #[test]
-    fn selecting_claude_code_dispatch_is_rejected_before_any_process() {
+    fn selecting_claude_code_dispatch_is_admitted_by_platform_rules() {
+        // 不读机器 env：guard 强制「默认启用」读数。
+        use crate::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+        let _enabled = ClaudeRuntimeDisabledPolicyGuard::enabled();
+        // 显式选择形态：不读、也不依赖进程里的 LOOM_ENABLED_RUNTIMES。
+        let every_selectable = crate::runtime_selection::parse_enabled_runtimes(None);
         assert!(
-            !crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
-            "这个用例断言默认策略（Claude 已禁用）；LOOM_CLAUDE_RUNTIME_ENABLED=1 是\
-             经渠道网关（如 oct）的手工测试开关，不要在测试进程里设置"
+            current_platform_enabled_runtime_kinds_with_enabled(&every_selectable)
+                .contains(&AdapterKind::ClaudeCodeCli),
+            "the default deployment must offer Claude Code"
         );
-        let enabled = current_platform_enabled_runtime_kinds();
-        assert!(!enabled.contains(&AdapterKind::ClaudeCodeCli));
+        assert!(current_runtime_platform_blocker_with_enabled(
+            &every_selectable,
+            AdapterKind::ClaudeCodeCli
+        )
+        .is_none());
 
-        let blocker = current_runtime_platform_blocker(AdapterKind::ClaudeCodeCli)
-            .expect("a policy-disabled Runtime has a blocker");
+        let admission = current_runtime_platform_admission(AdapterKind::ClaudeCodeCli).unwrap();
+        assert!(admission.allows_runtime_use());
+        assert!(admission.blocker_code().is_none());
+
+        // debug Windows 的本地资格覆盖不得把一个已准入的 Runtime 变成拒绝。
+        let overridden = apply_windows_runtime_qualification_override(
+            AgentRuntimeAdapterRegistry::default()
+                .platform_admission(AdapterKind::ClaudeCodeCli, HostPlatformKey::WindowsX64),
+            true,
+        );
+        assert!(overridden.allows_runtime_use());
+        assert!(overridden.blocker_code().is_none());
+    }
+
+    /// 显式关闭：guard 模拟 `LOOM_CLAUDE_RUNTIME_DISABLED=1`，派发必须在任何进程
+    /// 存在之前就被策略拒绝，且本地 Windows 资格证据不得把它翻回启用。
+    #[test]
+    fn selecting_claude_code_dispatch_is_rejected_when_the_policy_is_explicitly_disabled() {
+        use crate::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+        let _disabled = ClaudeRuntimeDisabledPolicyGuard::explicit_disable();
+        let every_selectable = crate::runtime_selection::parse_enabled_runtimes(None);
+        assert!(
+            !current_platform_enabled_runtime_kinds_with_enabled(&every_selectable)
+                .contains(&AdapterKind::ClaudeCodeCli)
+        );
+
+        let blocker = current_runtime_platform_blocker_with_enabled(
+            &every_selectable,
+            AdapterKind::ClaudeCodeCli,
+        )
+        .expect("an explicitly disabled Runtime is refused before any process");
         assert_eq!(blocker.code, "runtime_disabled_by_policy");
         assert_eq!(blocker.status, crate::command::CommandResultStatus::Rejected);
         assert_eq!(blocker.payload["runtimeKind"], "claude-code-cli");
@@ -36319,7 +36356,7 @@ done
         assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Disabled);
         assert!(!admission.allows_runtime_use());
 
-        // debug Windows 的本地资格覆盖不得绕过产品策略。
+        // debug Windows 的本地资格覆盖不得绕过显式关闭。
         let overridden = apply_windows_runtime_qualification_override(
             AgentRuntimeAdapterRegistry::default()
                 .platform_admission(AdapterKind::ClaudeCodeCli, HostPlatformKey::WindowsX64),
@@ -41584,27 +41621,45 @@ for line in sys.stdin:
         );
     }
 
-    /// A selected Runtime is not an admitted Runtime. Claude stays refused by
-    /// product policy, and that refusal must not leak back into the selection
-    /// signal (nor may the Claude opt-in widen it).
+    /// The deployment selection is only a signal: it never widens admission by
+    /// itself. Under the default policy a selected Claude is admitted by the
+    /// platform rules.
     #[test]
-    fn selected_claude_is_reported_without_overriding_platform_admission() {
-        assert!(
-            !crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
-            "this test pins the default policy; do not set LOOM_CLAUDE_RUNTIME_ENABLED"
-        );
+    fn selected_claude_is_reported_and_admitted_by_platform_rules() {
+        // 不读机器 env：guard 强制「默认启用」读数。
+        use crate::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+        let _enabled = ClaudeRuntimeDisabledPolicyGuard::enabled();
         let enabled = crate::runtime_selection::parse_enabled_runtimes(Some("claude"));
         let selection = runtime_deployment_selection_with_enabled(&enabled);
         assert_eq!(selection.get("claude-code-cli"), Some(&true));
+        assert!(
+            current_platform_enabled_runtime_kinds_with_enabled(&enabled)
+                .contains(&AdapterKind::ClaudeCodeCli),
+            "a selected Claude must be admitted by the platform rules"
+        );
+        assert!(
+            current_runtime_platform_blocker_with_enabled(&enabled, AdapterKind::ClaudeCodeCli)
+                .is_none()
+        );
+    }
 
+    /// The selection signal stays independent of the policy refusal: an explicitly
+    /// disabled Claude is still reported as selected, and refused by the policy.
+    #[test]
+    fn selected_claude_stays_refused_when_the_policy_is_explicitly_disabled() {
+        use crate::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+        let _disabled = ClaudeRuntimeDisabledPolicyGuard::explicit_disable();
+        let enabled = crate::runtime_selection::parse_enabled_runtimes(Some("claude"));
+        let selection = runtime_deployment_selection_with_enabled(&enabled);
+        assert_eq!(selection.get("claude-code-cli"), Some(&true));
         assert!(
             !current_platform_enabled_runtime_kinds_with_enabled(&enabled)
                 .contains(&AdapterKind::ClaudeCodeCli),
-            "selection must not put Claude back into the admitted Runtime set"
+            "selection must not put an explicitly disabled Claude into the admitted set"
         );
         let blocker =
             current_runtime_platform_blocker_with_enabled(&enabled, AdapterKind::ClaudeCodeCli)
-                .expect("Claude stays refused by product policy even when selected");
+                .expect("an explicitly disabled Claude is refused even when selected");
         assert_eq!(blocker.code, "runtime_disabled_by_policy");
     }
 

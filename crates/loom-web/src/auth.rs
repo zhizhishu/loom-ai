@@ -167,6 +167,14 @@ impl MemberTable {
     fn is_reserved(&self, id: &str) -> bool {
         self.reserved.iter().any(|member| member.id == id)
     }
+    /// The tombstone time of a deleted member, if the id is reserved. It is the
+    /// stable answer for every retry: the deletion happened once, at that time.
+    fn reserved_revoked_at(&self, id: &str) -> Option<u64> {
+        self.reserved
+            .iter()
+            .find(|member| member.id == id)
+            .map(|member| member.revoked_at)
+    }
     fn live(&self, id: &str) -> Option<&StoredMember> {
         self.members.iter().find(|member| member.id == id)
     }
@@ -1127,6 +1135,14 @@ impl Sessions {
         let token = new_token()?;
         let mut state = self.state.lock().expect("session registry poisoned");
         ensure!(state.enabled, "Web service is disabled");
+        // A deleted member's reserved id is closed at the door, not only at the
+        // durable write: a login that began before the tombstone must not mint a
+        // ticket that outlives it. Only durable tombstones are consulted, so an
+        // identity-store id that was never an Owner-created member still logs in.
+        ensure!(
+            !state.cloud_users.durable.is_reserved(user_id),
+            "login ticket subject is a deleted cloud identity"
+        );
         let now = Instant::now();
         // Expired rows are dropped first, so the bound counts live tickets only.
         state.tickets.retain(|ticket| ticket.expires_at > now && (!rotate_subject || ticket.cloud_user_id != user_id));
@@ -1289,7 +1305,16 @@ impl Sessions {
         cloud_user_id: String,
         claim: DeviceClaim,
     ) -> std::result::Result<(String, Arc<Session>), DeviceLoginFailure> {
-        if !state.enabled || state.generation != generation || !valid_token(&client_id) {
+        if !state.enabled
+            || state.generation != generation
+            || !valid_token(&client_id)
+            // A preserved tombstone closes every issuance path for that id: a
+            // ticket minted or authorized just before the deletion can no longer
+            // become a Session, and neither can a stored roster projection. Only
+            // durable tombstones are consulted, so an identity-store id that was
+            // never an Owner-created member is still issued.
+            || state.cloud_users.durable.is_reserved(&cloud_user_id)
+        {
             return Err(DeviceLoginFailure::Login(LoginFailure::Unauthorized));
         }
         let now = self.now();
@@ -1453,6 +1478,15 @@ impl Sessions {
         state.enabled
             && session.expiry() > now
             && !*session.revoked.borrow()
+            // The tombstone is the fence, not only the credential sweep: between
+            // the begin write and the finish sweep a deleted identity's Session
+            // is already unusable, so a crash in that window cannot leave a live
+            // credential behind. Reserved ids are the only ones consulted; an
+            // identity-store id that was never a durable member stays live.
+            && !state
+                .cloud_users
+                .durable
+                .is_reserved(session.cloud_user_id.as_str())
             && (session.device_id.is_empty()
                 || !state
                     .devices
@@ -1647,14 +1681,121 @@ impl Sessions {
         })
     }
 
-    /// Owner-authorized deletion of one durable member account.
+    /// Owner-authorized begin of one account deletion: reserve the id, drop the
+    /// roster row, and change nothing else.
     ///
-    /// One lock and one durable write delete the member row, reserve its id,
-    /// revoke every login device that identity owned and drop every Session bound
-    /// to it; the removed Sessions have their `revoked` watch fired after that
-    /// same commit, so no in-flight stream, fork or renewal can outlive the
-    /// deletion and a reopened document cannot resurrect any of it. A failed write
-    /// leaves the member, its devices and its Sessions exactly as they were.
+    /// This is the first half of a two-step deletion. One lock and one durable
+    /// write remove the live member row and persist the tombstone, so a reopen
+    /// after a crash can never show the account again and the id is never handed
+    /// to a later account. Sessions, devices and login tickets are deliberately
+    /// left untouched: the shared finish step shuts the identity's node down
+    /// first and only then sweeps its credentials. Every login path already
+    /// refuses a reserved id (`mint_login_ticket`, `issue_locked_with_device`,
+    /// `live_at`), so the window between the two steps can neither mint nor renew
+    /// a credential. Repeating the begin on an already-reserved id returns the
+    /// original tombstone time and writes nothing; a live member is tombstoned
+    /// once, an unknown id is `NotFound`, a fixed id is `Fixed`, and a non-Owner
+    /// caller is `Forbidden` before any lookup. A failed write leaves the member
+    /// live and the document unchanged.
+    pub(crate) fn tombstone_cloud_member(
+        &self,
+        actor: &Session,
+        id: &str,
+    ) -> std::result::Result<u64, CloudMemberFailure> {
+        let mut state = self.state.lock().expect("session registry poisoned");
+        if !actor.is_cloud_owner() || !self.live(&state, actor) {
+            return Err(CloudMemberFailure::Forbidden);
+        }
+        let id = id.trim();
+        if !valid_cloud_user_id(id) {
+            return Err(CloudMemberFailure::Invalid);
+        }
+        if state.cloud_users.is_fixed(id) {
+            return Err(CloudMemberFailure::Fixed);
+        }
+        let mut members = state.cloud_users.durable.clone();
+        if let Some(revoked_at) = members.reserved_revoked_at(id) {
+            return Ok(revoked_at);
+        }
+        if members.live(id).is_none() {
+            return Err(CloudMemberFailure::NotFound);
+        }
+        let revoked_at = self.now();
+        members.members.retain(|member| member.id != id);
+        members.reserved.push(ReservedMember {
+            id: id.to_owned(),
+            revoked_at,
+        });
+        let administrator = state.administrator_plaintext.clone();
+        // Session and device rows are passed through unchanged (the same Arcs),
+        // so this commit fires no `revoked` watch: revocation belongs to the
+        // finish step, which runs after the identity's node is shut down.
+        let sessions = state.sessions.clone();
+        let devices = state.devices.clone();
+        self.replace_all(&mut state, &administrator, sessions, devices, members)
+            .map_err(|error| CloudMemberFailure::Storage(AuthStoreFailure::saving(error)))?;
+        Ok(revoked_at)
+    }
+
+    /// Removes every credential of one identity in the already-locked state and
+    /// commits the whole change with at most one durable write.
+    ///
+    /// `members` is the member table to install in the same write, so a caller
+    /// that also changes the roster keeps its single-commit guarantee. Nothing is
+    /// published before the write succeeds: the removed Sessions have their
+    /// `revoked` watch fired by `replace_all` only after the commit, and leftover
+    /// login tickets are dropped only then, so a failed write leaves memory, disk,
+    /// tickets and every Session exactly as they were. When the requested state is
+    /// already on disk - an idempotent retry - nothing is written at all.
+    fn revoke_identity_credentials_locked(
+        &self,
+        state: &mut SessionState,
+        user_id: &str,
+        revoked_at: u64,
+        members: MemberTable,
+    ) -> Result<RemovedCloudMember> {
+        let mut sessions = state.sessions.clone();
+        sessions.retain(|_, session| session.cloud_user_id != user_id);
+        let sessions_removed = state.sessions.len() - sessions.len();
+        let mut devices = state.devices.clone();
+        let mut devices_revoked = 0;
+        for device in &mut devices {
+            if device.cloud_user_id == user_id && device.revoked_at.is_none() {
+                device.revoked_at = Some(revoked_at);
+                devices_revoked += 1;
+            }
+        }
+        if members != state.cloud_users.durable || sessions_removed > 0 || devices_revoked > 0 {
+            let administrator = state.administrator_plaintext.clone();
+            self.replace_all(&mut *state, &administrator, sessions, devices, members)?;
+        }
+        // Only after the durable commit: a ticket left behind could mint a fresh
+        // Session for the identity that was just revoked.
+        state.tickets.retain(|ticket| ticket.cloud_user_id != user_id);
+        Ok(RemovedCloudMember {
+            user_id: user_id.to_owned(),
+            revoked_at,
+            sessions_removed,
+            devices_revoked,
+        })
+    }
+
+    /// Owner-authorized deletion of one durable member account in a single commit.
+    ///
+    /// This is the one-write compatibility path: the member row, its id
+    /// reservation, its login devices and its Sessions all change in the same
+    /// private-document write, and the removed Sessions have their `revoked` watch
+    /// fired after that commit, so no in-flight stream, fork or renewal can outlive
+    /// the deletion and a reopened document cannot resurrect any of it. Leftover
+    /// login tickets of the identity are dropped after the same commit, so the
+    /// credential sweep is complete on this path too. A failed write leaves the
+    /// member, its devices, its tickets and its Sessions exactly as they were.
+    ///
+    /// Retrying a deletion whose tombstone is already durable is not an error: the
+    /// original `revokedAt` is reported again and any credential the window between
+    /// the two steps left behind is revoked now, with no second tombstone. An
+    /// unknown id is `NotFound`, a fixed id is `Fixed`, and a non-Owner caller is
+    /// `Forbidden` before any lookup.
     pub fn delete_cloud_member(
         &self,
         actor: &Session,
@@ -1671,41 +1812,26 @@ impl Sessions {
         if state.cloud_users.is_fixed(id) {
             return Err(CloudMemberFailure::Fixed);
         }
-        if state.cloud_users.durable.live(id).is_none() {
-            let refusal = if state.cloud_users.durable.is_reserved(id) {
-                CloudMemberFailure::Reserved
-            } else {
-                CloudMemberFailure::NotFound
-            };
-            return Err(refusal);
-        }
-        let revoked_at = self.now();
         let mut members = state.cloud_users.durable.clone();
-        members.members.retain(|member| member.id != id);
-        members.reserved.push(ReservedMember {
-            id: id.to_owned(),
-            revoked_at,
-        });
-        let mut sessions = state.sessions.clone();
-        sessions.retain(|_, session| session.cloud_user_id != id);
-        let sessions_removed = state.sessions.len() - sessions.len();
-        let mut devices = state.devices.clone();
-        let mut devices_revoked = 0;
-        for device in &mut devices {
-            if device.cloud_user_id == id && device.revoked_at.is_none() {
-                device.revoked_at = Some(revoked_at);
-                devices_revoked += 1;
+        let revoked_at = match members.reserved_revoked_at(id) {
+            // Already deleted: keep the original tombstone time and never write a
+            // second reservation for the same id.
+            Some(revoked_at) => revoked_at,
+            None => {
+                if members.live(id).is_none() {
+                    return Err(CloudMemberFailure::NotFound);
+                }
+                let revoked_at = self.now();
+                members.members.retain(|member| member.id != id);
+                members.reserved.push(ReservedMember {
+                    id: id.to_owned(),
+                    revoked_at,
+                });
+                revoked_at
             }
-        }
-        let administrator = state.administrator_plaintext.clone();
-        self.replace_all(&mut state, &administrator, sessions, devices, members)
-            .map_err(|error| CloudMemberFailure::Storage(AuthStoreFailure::saving(error)))?;
-        Ok(RemovedCloudMember {
-            user_id: id.to_owned(),
-            revoked_at,
-            sessions_removed,
-            devices_revoked,
-        })
+        };
+        self.revoke_identity_credentials_locked(&mut state, id, revoked_at, members)
+            .map_err(|error| CloudMemberFailure::Storage(AuthStoreFailure::saving(error)))
     }
 
     /// Read-only device list. The Owner sees every row; a member sees only its
@@ -1851,21 +1977,46 @@ impl Sessions {
         ensure!(valid_cloud_user_id(user_id), "invalid reset identity");
         let mut state = self.state.lock().expect("session registry poisoned");
         let revoked_at = self.now();
-        let mut sessions = state.sessions.clone();
-        sessions.retain(|_, session| session.cloud_user_id != user_id);
-        let mut devices = state.devices.clone();
-        for device in &mut devices {
-            if device.cloud_user_id == user_id && device.revoked_at.is_none() {
-                device.revoked_at = Some(revoked_at);
-            }
-        }
-        let administrator = state.administrator_plaintext.clone();
         let members = state.cloud_users.durable.clone();
-        self.replace_all(&mut state, &administrator, sessions, devices, members)?;
-        // Only after the durable commit: a ticket left behind could mint a fresh
-        // Session for the identity that was just revoked.
-        state.tickets.retain(|ticket| ticket.cloud_user_id != user_id);
+        self.revoke_identity_credentials_locked(&mut state, user_id, revoked_at, members)?;
         Ok(())
+    }
+
+    /// Finish-only revocation of one identity that is being deleted.
+    ///
+    /// Same Owner protection as [`Self::revoke_user_sessions`] - a valid id, never
+    /// the fixed Owner - and the same single-lock, write-before-publish transaction
+    /// as [`Self::revoke_all_sessions_for_password_reset`], which it reuses so the
+    /// two sweeps can never drift apart. Unlike that reset path it reports what the
+    /// write actually changed, so the shared deletion finish can hand the Owner a
+    /// receipt for the identity's Sessions and devices.
+    ///
+    /// It is idempotent: a retry after a crash (or after the begin step tombstoned
+    /// the id) revokes only what is still live, and reports the tombstone's own
+    /// `revokedAt` when one exists, so the receipt time of a deletion never moves.
+    /// A failed write reports the error and changes nothing - no Session watch fires
+    /// and no ticket is dropped. The roster row and any tombstone are untouched:
+    /// this ends credentials, it never deletes or re-creates identity data.
+    pub(crate) fn revoke_user_sessions_for_deletion(
+        &self,
+        user_id: &str,
+    ) -> Result<RemovedCloudMember> {
+        ensure!(
+            valid_cloud_user_id(user_id),
+            "revocation subject must be a valid cloud identity id"
+        );
+        ensure!(
+            user_id != CLOUD_OWNER_ID,
+            "the fixed Owner identity can never be mass-revoked"
+        );
+        let mut state = self.state.lock().expect("session registry poisoned");
+        let revoked_at = state
+            .cloud_users
+            .durable
+            .reserved_revoked_at(user_id)
+            .unwrap_or_else(|| self.now());
+        let members = state.cloud_users.durable.clone();
+        self.revoke_identity_credentials_locked(&mut state, user_id, revoked_at, members)
     }
 
     /// Revokes every member credential at once and never touches the Owner.
@@ -3362,11 +3513,27 @@ mod tests {
                 .unwrap_err(),
             CloudMemberFailure::Reserved
         );
+        // A retried deletion of an already-reserved id is not a refusal: the same
+        // tombstone time comes back, nothing new is reserved, and the credential
+        // sweep reports that it had nothing left to revoke.
+        let retried = registry
+            .delete_cloud_member(&owner_session, "dave")
+            .ok()
+            .unwrap();
+        assert_eq!(retried.user_id, "dave");
+        assert_eq!(retried.revoked_at, removed.revoked_at);
+        assert_eq!(retried.sessions_removed, 0);
+        assert_eq!(retried.devices_revoked, 0);
         assert_eq!(
             registry
-                .delete_cloud_member(&owner_session, "dave")
-                .unwrap_err(),
-            CloudMemberFailure::Reserved
+                .state
+                .lock()
+                .unwrap()
+                .cloud_users
+                .durable
+                .reserved
+                .len(),
+            1
         );
         assert_eq!(
             registry
@@ -3543,6 +3710,467 @@ mod tests {
         assert_eq!(replacement.user.id, "dave-2");
         drop(reopened);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Owns the two-step deletion: the begin reserves the id in one durable write
+    // without sweeping credentials, every login path refuses the reserved id in
+    // the window that follows, the finish sweep is idempotent at the tombstone's
+    // own time, and both a retried begin and a reopen agree with it.
+    #[test]
+    fn tombstoning_first_closes_logins_and_finish_revokes_idempotently() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!("loom-auth-tombstone-{}", new_token().unwrap()));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let now = Arc::new(AtomicU64::new(1_800_000_000_000));
+        let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
+            let now = now.clone();
+            Arc::new(move || now.load(Ordering::SeqCst))
+        };
+        let registry = Sessions::open_with_clock(&root, None, clock.clone()).unwrap();
+        let administrator = registry.administrator_token();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
+        let (owner_bearer, owner_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        registry
+            .create_cloud_member(&owner_session, "dave", Some("Dave"))
+            .ok()
+            .unwrap();
+        let dave = registry.find_cloud_user("dave").expect("member row");
+        let phone = new_token().unwrap();
+        let (phone_bearer, phone_session) = registry
+            .issue_cloud_with_device(
+                owner.generation,
+                new_token().unwrap(),
+                &dave,
+                DeviceClaim {
+                    id: Some(phone.clone()),
+                    label: Some("Dave phone".to_owned()),
+                },
+            )
+            .ok()
+            .unwrap();
+        let ticket = registry.login_ticket_for_user("dave").unwrap();
+
+        // Begin: one durable write reserves the id, and it is the identity - not
+        // the credential rows - that closes the door.
+        let revoked_at = now.load(Ordering::SeqCst);
+        assert_eq!(
+            registry
+                .tombstone_cloud_member(&owner_session, "dave")
+                .ok()
+                .unwrap(),
+            revoked_at
+        );
+        assert!(registry.find_cloud_user("dave").is_none());
+        assert_eq!(
+            registry
+                .cloud_users()
+                .iter()
+                .map(|user| user.id.as_str())
+                .collect::<Vec<_>>(),
+            [CLOUD_OWNER_ID]
+        );
+        // The Session row survives the begin, but it is already unusable: no
+        // authentication, renewal, fork, ticket mint or ticket redemption.
+        assert!(registry.authenticate(&phone_bearer).is_none());
+        assert!(!registry.is_live(&phone_session));
+        assert_eq!(registry.count(), 1);
+        assert!(matches!(
+            registry.renew(&phone_session),
+            Err(LoginFailure::Unauthorized)
+        ));
+        assert!(matches!(
+            registry.fork(&phone_session, new_token().unwrap()),
+            Err(LoginFailure::Unauthorized)
+        ));
+        assert!(registry.login_ticket_for_user("dave").is_err());
+        let grant = registry.authorize_ticket(&ticket).ok().unwrap();
+        assert_eq!(grant.user_id(), "dave");
+        assert!(registry
+            .issue_ticket(grant, new_token().unwrap())
+            .is_err());
+        // A stale roster projection is refused by the same issuance fence.
+        assert!(registry
+            .issue_cloud_with_device(
+                owner.generation,
+                new_token().unwrap(),
+                &dave,
+                DeviceClaim::default()
+            )
+            .is_err());
+        // Only durable tombstones are closed: an IdentityStore id still logs in.
+        assert!(
+            registry
+                .login_ticket_for_user("usr_0000000000000001")
+                .is_ok()
+        );
+        // Device rows are untouched by the begin: the finish owns that sweep.
+        let listed = registry.devices_for_user("dave");
+        assert_eq!(listed["devices"][0]["deviceId"], phone.as_str());
+        assert!(listed["devices"][0]["revokedAt"].is_null());
+        assert_eq!(listed["devices"][0]["online"], false);
+
+        // A retried begin writes nothing, keeps the original time and never
+        // duplicates the tombstone.
+        assert_eq!(
+            registry
+                .tombstone_cloud_member(&owner_session, "dave")
+                .ok()
+                .unwrap(),
+            revoked_at
+        );
+        let path = root.join(STORE_FILE);
+        let document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(document["members"].as_array().unwrap().len(), 0);
+        assert_eq!(document["reservedMembers"].as_array().unwrap().len(), 1);
+        assert_eq!(document["reservedMembers"][0]["id"], "dave");
+        assert_eq!(document["reservedMembers"][0]["revokedAt"], revoked_at);
+        // The unfinished Session is still on disk; only the reservation makes it
+        // dead, and a reopen drops it entirely.
+        assert!(
+            document["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["cloudUserId"] == "dave")
+        );
+
+        // Finish: the sweep reports what it actually revoked, at the begin time.
+        let finished = registry
+            .revoke_user_sessions_for_deletion("dave")
+            .ok()
+            .unwrap();
+        assert_eq!(finished.user_id, "dave");
+        assert_eq!(finished.revoked_at, revoked_at);
+        assert_eq!(finished.sessions_removed, 1);
+        assert_eq!(finished.devices_revoked, 1);
+        assert!(*phone_session.revoked.borrow());
+        assert!(registry.authenticate(&phone_bearer).is_none());
+        assert!(registry.authorize_ticket(&ticket).is_err());
+        let rows = registry.devices_for_user("dave");
+        assert_eq!(rows["devices"][0]["revokedAt"], revoked_at);
+        assert_eq!(rows["devices"][0]["online"], false);
+        // Idempotent: a second finish revokes nothing and repeats the same time.
+        let again = registry
+            .revoke_user_sessions_for_deletion("dave")
+            .ok()
+            .unwrap();
+        assert_eq!(again.revoked_at, revoked_at);
+        assert_eq!(again.sessions_removed, 0);
+        assert_eq!(again.devices_revoked, 0);
+        assert!(*phone_session.revoked.borrow());
+        // The Owner is untouched by the whole flow.
+        assert!(registry.authenticate(&owner_bearer).is_some());
+        drop(registry);
+
+        // Reopen: the reservation survives, the credential does not, and the id
+        // is still refused for a later account.
+        let reopened = Sessions::open_with_clock(&root, None, clock).unwrap();
+        assert!(reopened.find_cloud_user("dave").is_none());
+        assert!(reopened.authenticate(&phone_bearer).is_none());
+        let owner = reopened.authorize_cloud_login(&administrator).ok().unwrap();
+        let (_, owner_session) = reopened
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        assert_eq!(
+            reopened
+                .create_cloud_member(&owner_session, "dave", None)
+                .unwrap_err(),
+            CloudMemberFailure::Reserved
+        );
+        // A crash after the begin but before the finish is recoverable: the
+        // reopen (which already dropped the dead Session) can still sweep the
+        // device row, and the deletion keeps the begin time.
+        let recovered = reopened
+            .revoke_user_sessions_for_deletion("dave")
+            .ok()
+            .unwrap();
+        assert_eq!(recovered.revoked_at, revoked_at);
+        assert_eq!(recovered.sessions_removed, 0);
+        assert_eq!(recovered.devices_revoked, 0);
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Owns the failure contract of both deletion steps: a failed private-document
+    // write publishes nothing - no tombstone, no revoked device, no dead Session,
+    // no dropped ticket - and the retry after the disk recovers completes the
+    // deletion at the time the begin recorded.
+    #[test]
+    fn failed_deletion_writes_never_publish_a_partial_state() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!(
+            "loom-auth-tombstone-failure-{}",
+            new_token().unwrap()
+        ));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let now = Arc::new(AtomicU64::new(1_800_000_000_000));
+        let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
+            let now = now.clone();
+            Arc::new(move || now.load(Ordering::SeqCst))
+        };
+        let registry = Sessions::open_with_clock(&root, None, clock.clone()).unwrap();
+        let administrator = registry.administrator_token();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
+        let (_, owner_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        registry
+            .create_cloud_member(&owner_session, "dave", Some("Dave"))
+            .ok()
+            .unwrap();
+        let dave = registry.find_cloud_user("dave").expect("member row");
+        let (dave_bearer, dave_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &dave)
+            .ok()
+            .unwrap();
+        let ticket = registry.login_ticket_for_user("dave").unwrap();
+        assert_eq!(registry.count(), 2);
+
+        // The durable write is made impossible: the store path is a directory.
+        let path = root.join(STORE_FILE);
+        let backup = root.join("saved-auth");
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+
+        // The one-write compatibility delete publishes nothing at all.
+        assert!(matches!(
+            registry.delete_cloud_member(&owner_session, "dave"),
+            Err(CloudMemberFailure::Storage(_))
+        ));
+        assert!(registry.find_cloud_user("dave").is_some());
+        assert!(registry.authenticate(&dave_bearer).is_some());
+        assert!(!*dave_session.revoked.borrow());
+        assert!(
+            registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null()
+        );
+        // Neither does the begin step.
+        assert!(matches!(
+            registry.tombstone_cloud_member(&owner_session, "dave"),
+            Err(CloudMemberFailure::Storage(_))
+        ));
+        assert!(registry.find_cloud_user("dave").is_some());
+        assert!(registry.authenticate(&dave_bearer).is_some());
+        assert!(registry.login_ticket_for_user("dave").is_ok());
+
+        // The store recovers, and the begin commits at the current time.
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+        let revoked_at = now.load(Ordering::SeqCst);
+        assert_eq!(
+            registry
+                .tombstone_cloud_member(&owner_session, "dave")
+                .ok()
+                .unwrap(),
+            revoked_at
+        );
+        assert!(registry.find_cloud_user("dave").is_none());
+
+        // The finish is made to fail too: nothing is published, so the identity
+        // keeps its Session, its unrevoked device row and its ticket.
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(registry.revoke_user_sessions_for_deletion("dave").is_err());
+        assert!(!*dave_session.revoked.borrow());
+        assert!(
+            registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null()
+        );
+        assert!(registry.authorize_ticket(&ticket).is_ok());
+        // The reserved id is already closed for new logins even while the sweep
+        // keeps failing.
+        assert!(registry.login_ticket_for_user("dave").is_err());
+        // The single-write delete retry goes through the same failed write and
+        // publishes nothing either, so it never fires the revocation watch.
+        assert!(matches!(
+            registry.delete_cloud_member(&owner_session, "dave"),
+            Err(CloudMemberFailure::Storage(_))
+        ));
+        assert!(!*dave_session.revoked.borrow());
+        assert!(
+            registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null()
+        );
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+
+        // With the disk back, the same finish completes the deletion at the
+        // begin time and takes the leftover ticket with it.
+        let finished = registry
+            .revoke_user_sessions_for_deletion("dave")
+            .ok()
+            .unwrap();
+        assert_eq!(finished.revoked_at, revoked_at);
+        assert_eq!(finished.sessions_removed, 1);
+        assert_eq!(finished.devices_revoked, 1);
+        assert!(*dave_session.revoked.borrow());
+        assert!(registry.authenticate(&dave_bearer).is_none());
+        assert!(registry.authorize_ticket(&ticket).is_err());
+        assert_eq!(
+            registry.devices_for_user("dave")["devices"][0]["revokedAt"],
+            revoked_at
+        );
+        // A reservation made by the begin survives the reopen with its time.
+        drop(registry);
+        let reopened = Sessions::open_with_clock(&root, None, clock).unwrap();
+        assert!(reopened.find_cloud_user("dave").is_none());
+        assert!(reopened.authenticate(&dave_bearer).is_none());
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Owns the boundary refusals of both deletion steps: the begin is Owner-only
+    // and decided before any lookup, fixed and unknown ids are never reserved, and
+    // the finish keeps the administrative Owner guard while still serving an
+    // identity-store id that was never a durable member.
+    #[test]
+    fn deletion_steps_keep_owner_fixed_and_unknown_guards() {
+        let administrator = new_token().unwrap();
+        let configured = new_token().unwrap();
+        let cloud = CloudUsers::parse(&format!("carol={configured}"));
+        let registry = Sessions::new_with_cloud_users(&administrator, cloud).unwrap();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
+        let (_, owner_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        let carol = registry.find_cloud_user("carol").expect("configured member");
+        let (_, carol_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &carol)
+            .ok()
+            .unwrap();
+        registry
+            .create_cloud_member(&owner_session, "dave", Some("Dave"))
+            .ok()
+            .unwrap();
+        // A non-roster identity: an IdentityStore id that was never a durable
+        // member. No reservation exists for it, so nothing may close it.
+        let store_id = "usr_0000000000000001";
+        let (store_bearer, store_session) = registry
+            .issue_cloud(
+                owner.generation,
+                new_token().unwrap(),
+                &CloudUser {
+                    id: store_id.to_owned(),
+                    display_name: "Alice".to_owned(),
+                    role: CloudRole::Member,
+                },
+            )
+            .ok()
+            .unwrap();
+        assert!(registry.authenticate(&store_bearer).is_some());
+        assert!(registry.login_ticket_for_user(store_id).is_ok());
+
+        // Only a live Owner Session may begin a deletion, and that is decided
+        // before any lookup.
+        assert_eq!(
+            registry
+                .tombstone_cloud_member(&carol_session, "dave")
+                .unwrap_err(),
+            CloudMemberFailure::Forbidden
+        );
+        assert_eq!(
+            registry
+                .tombstone_cloud_member(&carol_session, "nobody")
+                .unwrap_err(),
+            CloudMemberFailure::Forbidden
+        );
+        // Malformed, fixed and unknown ids never reserve anything.
+        for invalid in ["", "Dave", "dave dave"] {
+            assert_eq!(
+                registry
+                    .tombstone_cloud_member(&owner_session, invalid)
+                    .unwrap_err(),
+                CloudMemberFailure::Invalid
+            );
+        }
+        assert_eq!(
+            registry
+                .tombstone_cloud_member(&owner_session, CLOUD_OWNER_ID)
+                .unwrap_err(),
+            CloudMemberFailure::Fixed
+        );
+        assert_eq!(
+            registry
+                .tombstone_cloud_member(&owner_session, "carol")
+                .unwrap_err(),
+            CloudMemberFailure::Fixed
+        );
+        assert_eq!(
+            registry
+                .tombstone_cloud_member(&owner_session, "nobody")
+                .unwrap_err(),
+            CloudMemberFailure::NotFound
+        );
+        // The one-write compatibility path keeps the same refusals.
+        assert_eq!(
+            registry
+                .delete_cloud_member(&carol_session, "dave")
+                .unwrap_err(),
+            CloudMemberFailure::Forbidden
+        );
+        assert_eq!(
+            registry
+                .delete_cloud_member(&owner_session, CLOUD_OWNER_ID)
+                .unwrap_err(),
+            CloudMemberFailure::Fixed
+        );
+        assert_eq!(
+            registry
+                .delete_cloud_member(&owner_session, "nobody")
+                .unwrap_err(),
+            CloudMemberFailure::NotFound
+        );
+        // Every refusal above left the table untouched: dave is still a live
+        // member and no id is reserved.
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, "dave", None)
+                .unwrap_err(),
+            CloudMemberFailure::Duplicate
+        );
+        assert!(
+            registry
+                .state
+                .lock()
+                .unwrap()
+                .cloud_users
+                .durable
+                .reserved
+                .is_empty()
+        );
+        // The finish refuses the fixed Owner exactly like the administrative
+        // revocation it mirrors, and serves the roster-less identity.
+        assert!(
+            registry
+                .revoke_user_sessions_for_deletion(CLOUD_OWNER_ID)
+                .is_err()
+        );
+        assert!(registry.revoke_user_sessions_for_deletion("").is_err());
+        let finished = registry
+            .revoke_user_sessions_for_deletion(store_id)
+            .ok()
+            .unwrap();
+        assert_eq!(finished.user_id, store_id);
+        assert_eq!(finished.sessions_removed, 1);
+        assert_eq!(finished.devices_revoked, 1);
+        assert!(finished.revoked_at > 0);
+        assert!(*store_session.revoked.borrow());
+        assert!(registry.authenticate(&store_bearer).is_none());
+        // No tombstone exists for that identity, so the gateway can mint a fresh
+        // ticket for it after its own verification.
+        assert!(registry.login_ticket_for_user(store_id).is_ok());
+        // A refused begin never reserves a fixed id, so the configured member and
+        // the Owner keep their credentials.
+        assert!(registry.find_cloud_user("carol").is_some());
+        assert!(registry.login_ticket_for_user("carol").is_ok());
+        assert!(registry.login_ticket().is_ok());
+        assert!(registry.authenticate(&store_bearer).is_none());
     }
 
     // Owns the durability of dynamic accounts: only an opaque digest is written,
