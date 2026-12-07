@@ -6175,7 +6175,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         jobs: &mut Vec<tokio::task::JoinHandle<anyhow::Result<()>>>,
     ) -> loom_core::application::CoreService {
         let data_dir = root.join("data");
-        std::fs::create_dir_all(&data_dir).unwrap();
+        loom_core::platform::prepare_private_directory(&data_dir).unwrap();
         let (core, runner) = loom_core::application::embedded(
             loom_core::application::CoreConfig {
                 data_dir: data_dir.clone(),

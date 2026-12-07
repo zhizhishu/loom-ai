@@ -2999,7 +2999,7 @@ mod tests {
     #[test]
     fn deletion_tombstone_survives_reopen_and_retry_without_another_write() {
         let root = std::env::temp_dir().join(format!("loom-identity-delete-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let (store, code) = IdentityStore::open(&root, true, None, None).unwrap();
         store.claim_owner_github("42", "echo", None, None, code.as_deref()).unwrap();
         let invite = store.create_invite(OWNER_USER_ID, String::new(), 3600, None, None).unwrap();
@@ -3028,7 +3028,7 @@ mod tests {
     #[test]
     fn failed_deletion_does_not_publish_a_tombstone() {
         let root = std::env::temp_dir().join(format!("loom-identity-delete-fail-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let (store, code) = IdentityStore::open(&root, true, None, None).unwrap();
         store.claim_owner_github("42", "echo", None, None, code.as_deref()).unwrap();
         let invite = store.create_invite(OWNER_USER_ID, String::new(), 3600, None, None).unwrap();

@@ -5279,10 +5279,8 @@ mod tests {
         let root = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("loom-node-agent-scope-{}", crate::new_token().unwrap()));
-        std::fs::create_dir_all(&root).unwrap();
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let data_dir = root.join("data");
-        std::fs::create_dir_all(&data_dir).unwrap();
         // The durable ownership side table and the node database both live here, so the
         // directory is admitted privately exactly as the Host admits its own data directory.
         loom_core::platform::prepare_private_directory(&data_dir).unwrap();
