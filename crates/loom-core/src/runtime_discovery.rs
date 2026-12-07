@@ -43,13 +43,17 @@ use crate::windows_runtime_entrypoint::{
 
 use crate::{
     agent_profile::{
-        AdapterKind, InstallationSource, RuntimeEntrypointLocatorIdentity,
-        VerifiedDiscoveredRuntimeEntry,
+        AdapterKind, AdapterPermissionConfig, DiscoveredRuntimeEntry, InstallationSource,
+        RuntimeEntrypointLocatorIdentity, VerifiedDiscoveredRuntimeEntry,
     },
     agent_runtime_adapter::{
         ExecutableFileIdentity, grok_build_minimum_version_satisfied, pi_minimum_version_satisfied,
     },
     runtime_probe_process::{ProbeCommandLimits, run_bounded_command},
+    runtime_selection::{
+        BundledPiProvenance, CommittedInstallation, DiscoveredRouteEvidence, PiInstallationSource,
+        RuntimeAvailability, RuntimeFallbackAvailability, RuntimeHardUnavailableReason,
+    },
 };
 
 #[cfg(unix)]
@@ -275,24 +279,267 @@ pub fn runtime_launch_allowed_with_selection(
     // 路径发现仍报 Found，版本探测退回 `discover_runtime_version_scoped` 的静态读取
     // 分支（`runtime_version_unavailable_static_only`）。
     // 策略读数见 runtime_platform_admission::claude_runtime_disabled_value。
-    if kind == AdapterKind::ClaudeCodeCli
-        && !crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in()
-    {
-        return false;
-    }
-    // The deployment selection (`LOOM_ENABLED_RUNTIMES`) is a second, independent
-    // refusal: an operator that did not enable one of the four scoped Runtimes
-    // must not have a process launched for it, for any purpose. Unscoped
-    // Adapters are unaffected.
-    if !crate::runtime_selection::runtime_enabled_by_selection(enabled, kind) {
-        return false;
-    }
+    //
+    // The refusal reason itself is owned by `runtime_selection`, so this gate and
+    // the routing decision can never disagree about *why* a Runtime may not
+    // launch. The purpose is retained because every launch purpose shares one rule
+    // today and a future purpose-scoped rule must stay explicit here.
     let _ = purpose;
-    // Every other current Product Runtime participates in the same purpose-scoped
-    // lifecycle. Keeping this gate central ensures new Adapters must still make
-    // an explicit launch-policy decision without reintroducing caller-local
-    // exceptions.
-    true
+    crate::runtime_selection::runtime_launch_refusal_with_selection(enabled, kind).is_none()
+}
+
+/// Provenance of this process's verified packaged Pi bundle.
+///
+/// `None` when no root is configured or it does not verify. `crate::embedded_pi`
+/// owns manifest, per-file hash and tree-digest verification, so this is never a
+/// claim: provenance exists only after verification succeeded.
+pub fn bundled_pi_provenance(embedded_root: Option<&OsStr>) -> Option<BundledPiProvenance> {
+    match crate::embedded_pi::explicit_embedded_pi(embedded_root) {
+        crate::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => {
+            Some(BundledPiProvenance::verified(
+                bundle.launcher.to_string_lossy().to_string(),
+                bundle.pi_version,
+                bundle.tree_sha256,
+            ))
+        }
+        crate::embedded_pi::ExplicitEmbeddedPi::Unset
+        | crate::embedded_pi::ExplicitEmbeddedPi::Refused(_) => None,
+    }
+}
+
+/// Which Pi installation one discovered entry is.
+///
+/// Bundled identity comes from the manifest launcher, never from the candidate's
+/// own spelling or its PATH position.
+pub fn pi_installation_source(
+    executable_path: &Path,
+    bundled: Option<&BundledPiProvenance>,
+) -> PiInstallationSource {
+    match bundled {
+        Some(provenance) => {
+            if runtime_paths_equal(executable_path, Path::new(provenance.launcher())) {
+                PiInstallationSource::Bundled
+            } else {
+                PiInstallationSource::External
+            }
+        }
+        None => PiInstallationSource::External,
+    }
+}
+
+/// Routing evidence for one verified discovery result.
+///
+/// Takes the verified entry on purpose: routing may only freeze what discovery
+/// verified, and the crate-internal twin below is the only other entry point, so
+/// evidence cannot be minted from a caller-invented path or fingerprint.
+pub fn discovered_route_evidence(
+    verified: &VerifiedDiscoveredRuntimeEntry,
+    search_environment_generation: i64,
+    embedded_pi_root: Option<&OsStr>,
+) -> DiscoveredRouteEvidence {
+    route_evidence_from_entry(
+        verified.entry(),
+        search_environment_generation,
+        embedded_pi_root,
+    )
+}
+
+/// [`discovered_route_evidence`] over an entry whose verification the caller
+/// already holds (the verifying type is the only source).
+pub(crate) fn route_evidence_from_entry(
+    entry: &DiscoveredRuntimeEntry,
+    search_environment_generation: i64,
+    embedded_pi_root: Option<&OsStr>,
+) -> DiscoveredRouteEvidence {
+    if entry.adapter_kind != AdapterKind::Pi {
+        return DiscoveredRouteEvidence::from_verified_entry(
+            entry.clone(),
+            search_environment_generation,
+            None,
+            None,
+        );
+    }
+    let provenance = bundled_pi_provenance(embedded_pi_root);
+    let pi_source = pi_installation_source(Path::new(&entry.executable_path), provenance.as_ref());
+    let bundled_pi = match pi_source {
+        PiInstallationSource::Bundled => provenance,
+        PiInstallationSource::External => None,
+    };
+    DiscoveredRouteEvidence::from_verified_entry(
+        entry.clone(),
+        search_environment_generation,
+        Some(pi_source),
+        bundled_pi,
+    )
+}
+
+/// The discovery-owned inputs a routing decision must not re-read itself.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeDiscoveryRoutingContext {
+    pub embedded_pi_root: Option<OsString>,
+    pub embedded_dsh_root: Option<OsString>,
+    pub runtime_override: Option<OsString>,
+}
+
+impl RuntimeDiscoveryRoutingContext {
+    /// Read the process once for one Runtime.
+    pub fn from_process(kind: AdapterKind) -> Self {
+        Self {
+            embedded_pi_root: env::var_os(crate::embedded_pi::EMBEDDED_PI_ROOT_ENV),
+            embedded_dsh_root: env::var_os(crate::embedded_dsh::EMBEDDED_DSH_ROOT_ENV),
+            runtime_override: env::var_os(kind.override_environment_key()),
+        }
+    }
+
+    fn pi_root(&self) -> Option<&OsStr> {
+        self.embedded_pi_root.as_deref()
+    }
+
+    fn dsh_root(&self) -> Option<&OsStr> {
+        self.embedded_dsh_root.as_deref()
+    }
+
+    fn configured_override(&self) -> Option<&OsStr> {
+        self.runtime_override
+            .as_deref()
+            .filter(|value| !value.is_empty())
+    }
+}
+
+/// What discovery concluded about one requested Runtime, in routing terms.
+///
+/// Fail closed: `Found` without matching verified evidence is a hard
+/// unavailability (never a fallback), and so is an explicit configuration — a
+/// refused packaged bundle or a configured `LOOM_*_BIN` override — that produced
+/// no entry.
+pub fn routing_availability(
+    kind: AdapterKind,
+    context: &RuntimeDiscoveryRoutingContext,
+    observation: &RuntimeDiscoveryObservation,
+    verified: Option<&VerifiedDiscoveredRuntimeEntry>,
+) -> RuntimeAvailability {
+    availability_from_entry(
+        kind,
+        context,
+        observation,
+        verified.map(VerifiedDiscoveredRuntimeEntry::entry),
+    )
+}
+
+/// [`routing_availability`] over an entry whose verification the caller holds.
+pub(crate) fn availability_from_entry(
+    kind: AdapterKind,
+    context: &RuntimeDiscoveryRoutingContext,
+    observation: &RuntimeDiscoveryObservation,
+    verified: Option<&DiscoveredRuntimeEntry>,
+) -> RuntimeAvailability {
+    if observation.discovery_status == RuntimeDiscoveryStatus::Found {
+        let Some(entry) = verified else {
+            return RuntimeAvailability::HardUnavailable(
+                RuntimeHardUnavailableReason::EntryIdentityChanged,
+            );
+        };
+        if entry.adapter_kind != kind
+            || observation.executable_path.as_deref() != Some(entry.executable_path.as_str())
+            || observation.executable_fingerprint.as_deref()
+                != Some(entry.executable_fingerprint.as_str())
+        {
+            return RuntimeAvailability::HardUnavailable(
+                RuntimeHardUnavailableReason::EntryIdentityChanged,
+            );
+        }
+        return RuntimeAvailability::InstalledUsable(route_evidence_from_entry(
+            entry,
+            i64::try_from(observation.search_generation).unwrap_or(i64::MAX),
+            context.pi_root(),
+        ));
+    }
+    if explicit_embedded_pi_refused(kind, context.pi_root())
+        || explicit_embedded_dsh_refused(kind, context.dsh_root())
+    {
+        return RuntimeAvailability::HardUnavailable(
+            RuntimeHardUnavailableReason::PackagedBundleRefused,
+        );
+    }
+    if context.configured_override().is_some() {
+        return RuntimeAvailability::HardUnavailable(
+            RuntimeHardUnavailableReason::ExplicitOverrideRefused,
+        );
+    }
+    RuntimeAvailability::NotInstalled {
+        diagnostic_code: observation.diagnostic_code.clone().unwrap_or_else(|| {
+            missing_diagnostic_code(kind, context.pi_root(), context.dsh_root()).to_string()
+        }),
+    }
+}
+
+/// The automatic fallback target, or why there is none.
+///
+/// Only a fully verified packaged bundle, discovered through its own manifest
+/// launcher, can take over. A PATH Pi — and any entry resolved through an
+/// entrypoint locator — is never a fallback target.
+pub fn verified_bundled_pi_fallback(
+    embedded_pi_root: Option<&OsStr>,
+    verified_pi: Option<&VerifiedDiscoveredRuntimeEntry>,
+    search_environment_generation: i64,
+    installation: Option<CommittedInstallation>,
+    permissions: AdapterPermissionConfig,
+) -> RuntimeFallbackAvailability {
+    bundled_pi_fallback_from_entry(
+        embedded_pi_root,
+        verified_pi.map(VerifiedDiscoveredRuntimeEntry::entry),
+        search_environment_generation,
+        installation,
+        permissions,
+    )
+}
+
+/// [`verified_bundled_pi_fallback`] over an entry whose verification the caller
+/// holds.
+pub(crate) fn bundled_pi_fallback_from_entry(
+    embedded_pi_root: Option<&OsStr>,
+    verified_pi: Option<&DiscoveredRuntimeEntry>,
+    search_environment_generation: i64,
+    installation: Option<CommittedInstallation>,
+    permissions: AdapterPermissionConfig,
+) -> RuntimeFallbackAvailability {
+    let provenance = match crate::embedded_pi::explicit_embedded_pi(embedded_pi_root) {
+        crate::embedded_pi::ExplicitEmbeddedPi::Unset => {
+            return RuntimeFallbackAvailability::NotConfigured;
+        }
+        crate::embedded_pi::ExplicitEmbeddedPi::Refused(_) => {
+            return RuntimeFallbackAvailability::Unverified;
+        }
+        crate::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => {
+            BundledPiProvenance::verified(
+                bundle.launcher.to_string_lossy().to_string(),
+                bundle.pi_version,
+                bundle.tree_sha256,
+            )
+        }
+    };
+    let Some(entry) = verified_pi else {
+        return RuntimeFallbackAvailability::Unverified;
+    };
+    if entry.adapter_kind != AdapterKind::Pi
+        || entry.entrypoint_locator_identity.is_some()
+        || !runtime_paths_equal(
+            Path::new(&entry.executable_path),
+            Path::new(provenance.launcher()),
+        )
+    {
+        return RuntimeFallbackAvailability::Unverified;
+    }
+    RuntimeFallbackAvailability::VerifiedBundledPi {
+        evidence: DiscoveredRouteEvidence::from_verified_entry(
+            entry.clone(),
+            search_environment_generation,
+            Some(PiInstallationSource::Bundled),
+            Some(provenance),
+        ),
+        installation,
+        permissions,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3819,4 +4066,307 @@ pub async fn with_launch_environment<F: Future<Output = T>, T>(
     future: F,
 ) -> T {
     LAUNCH_ENVIRONMENT.scope(environment, future).await
+}
+
+/// Regressions for the discovery-side routing evidence. These exercise the seam
+/// between discovery and the unified decision, not the decision policy itself.
+#[cfg(test)]
+#[allow(clippy::items_after_test_module)]
+mod routing_tests {
+    use super::*;
+    use crate::runtime_selection::{
+        ADAPTER_PERMISSION_SCHEMA_VERSION, PiInstallationSource, RuntimeAvailability,
+        RuntimeFallbackAvailability, RuntimeHardUnavailableReason,
+    };
+    // The public seam takes `VerifiedDiscoveredRuntimeEntry`, which only a real
+    // `discover()` can build; these pure tests use the crate-internal entry form
+    // of the same three builders.
+    use super::{
+        availability_from_entry as routing_availability,
+        bundled_pi_fallback_from_entry as verified_bundled_pi_fallback,
+        route_evidence_from_entry as discovered_route_evidence,
+    };
+
+    fn pi_permissions() -> AdapterPermissionConfig {
+        AdapterPermissionConfig {
+            adapter_kind: AdapterKind::Pi,
+            schema_version: ADAPTER_PERMISSION_SCHEMA_VERSION,
+            values: serde_json::json!({"loom_file_access": "native"}),
+        }
+    }
+
+    fn verified_pi_entry(path: &str, fingerprint: &str) -> DiscoveredRuntimeEntry {
+        DiscoveredRuntimeEntry {
+            adapter_kind: AdapterKind::Pi,
+            executable_path: path.to_string(),
+            source: InstallationSource::Env,
+            executable_fingerprint: fingerprint.to_string(),
+            entrypoint_locator_identity: None,
+        }
+    }
+
+    fn found_observation(
+        kind: AdapterKind,
+        path: &str,
+        fingerprint: &str,
+    ) -> RuntimeDiscoveryObservation {
+        let mut observation = RuntimeDiscoveryObservation::detecting(kind, 5);
+        observation.discovery_status = RuntimeDiscoveryStatus::Found;
+        observation.executable_path = Some(path.to_string());
+        observation.executable_fingerprint = Some(fingerprint.to_string());
+        observation
+    }
+
+    fn missing_observation(
+        kind: AdapterKind,
+        diagnostic_code: Option<&str>,
+    ) -> RuntimeDiscoveryObservation {
+        let mut observation = RuntimeDiscoveryObservation::detecting(kind, 5);
+        observation.discovery_status = RuntimeDiscoveryStatus::Missing;
+        observation.diagnostic_code = diagnostic_code.map(str::to_string);
+        observation
+    }
+
+    #[test]
+    fn the_launch_gate_and_its_reason_never_disagree() {
+        use crate::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+        // Pin the policy reading so the assertion cannot depend on the machine.
+        let _enabled = ClaudeRuntimeDisabledPolicyGuard::enabled();
+        let selections = [
+            crate::runtime_selection::parse_enabled_runtimes(None),
+            crate::runtime_selection::parse_enabled_runtimes(Some("pi")),
+            crate::runtime_selection::parse_enabled_runtimes(Some("codex,claude,dsh")),
+        ];
+        for enabled in &selections {
+            for purpose in [
+                RuntimeLaunchPurpose::DiscoveryVersion,
+                RuntimeLaunchPurpose::AvailabilityCheck,
+                RuntimeLaunchPurpose::InstallationRefresh,
+                RuntimeLaunchPurpose::HealthProbe,
+                RuntimeLaunchPurpose::DispatchPreflight,
+                RuntimeLaunchPurpose::AgentExecution,
+            ] {
+                for kind in AdapterKind::ALL {
+                    let allowed = runtime_launch_allowed_with_selection(enabled, kind, purpose);
+                    let refusal =
+                        crate::runtime_selection::runtime_launch_refusal_with_selection(
+                            enabled, kind,
+                        );
+                    assert_eq!(allowed, refusal.is_none(), "{kind:?}/{purpose:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bundled_pi_identity_follows_the_manifest_launcher() {
+        let launcher = Path::new("/opt/loom/resources/runtime/pi/pi");
+        let provenance = BundledPiProvenance::verified(
+            launcher.to_string_lossy().to_string(),
+            "0.85.1".to_string(),
+            "sha256:tree".to_string(),
+        );
+        assert_eq!(
+            pi_installation_source(launcher, Some(&provenance)),
+            PiInstallationSource::Bundled
+        );
+        assert_eq!(
+            pi_installation_source(Path::new("/usr/local/bin/pi"), Some(&provenance)),
+            PiInstallationSource::External
+        );
+        assert_eq!(
+            pi_installation_source(launcher, None),
+            PiInstallationSource::External
+        );
+
+        // Discovery evidence for a non-Pi entry never claims a Pi source.
+        let codex = DiscoveredRuntimeEntry {
+            adapter_kind: AdapterKind::CodexCli,
+            executable_path: "/usr/local/bin/codex".to_string(),
+            source: InstallationSource::InheritedPath,
+            executable_fingerprint: "sha256:codex".to_string(),
+            entrypoint_locator_identity: None,
+        };
+        let evidence = discovered_route_evidence(&codex, 5, Some(launcher.as_os_str()));
+        assert_eq!(evidence.pi_source(), None);
+        assert!(evidence.bundled_pi().is_none());
+        assert_eq!(evidence.search_environment_generation(), 5);
+    }
+
+    #[test]
+    fn routing_availability_fails_closed_on_identity_and_explicit_configuration() {
+        let context = RuntimeDiscoveryRoutingContext::default();
+        let verified = verified_pi_entry("/opt/loom/resources/runtime/pi/pi", "sha256:bundled-pi");
+
+        // Verified identity becomes usable evidence owned by discovery.
+        let availability = routing_availability(
+            AdapterKind::Pi,
+            &context,
+            &found_observation(
+                AdapterKind::Pi,
+                &verified.executable_path,
+                &verified.executable_fingerprint,
+            ),
+            Some(&verified),
+        );
+        match availability {
+            RuntimeAvailability::InstalledUsable(evidence) => {
+                assert_eq!(evidence.entry().executable_path, verified.executable_path);
+                assert_eq!(evidence.search_environment_generation(), 5);
+                assert_eq!(evidence.pi_source(), Some(PiInstallationSource::External));
+            }
+            other => panic!("expected installed evidence, got {other:?}"),
+        }
+
+        // Found without verified evidence is a hard refusal, never a fallback.
+        let availability = routing_availability(
+            AdapterKind::Pi,
+            &context,
+            &found_observation(AdapterKind::Pi, "/usr/local/bin/pi", "sha256:path-pi"),
+            None,
+        );
+        assert!(matches!(
+            availability,
+            RuntimeAvailability::HardUnavailable(
+                RuntimeHardUnavailableReason::EntryIdentityChanged
+            )
+        ));
+
+        // A verified entry that no longer matches the observation is hard too.
+        let availability = routing_availability(
+            AdapterKind::Pi,
+            &context,
+            &found_observation(
+                AdapterKind::Pi,
+                &verified.executable_path,
+                "sha256:other",
+            ),
+            Some(&verified),
+        );
+        assert!(matches!(
+            availability,
+            RuntimeAvailability::HardUnavailable(
+                RuntimeHardUnavailableReason::EntryIdentityChanged
+            )
+        ));
+
+        // A configured but refused packaged Pi refuses instead of falling back.
+        let refused_bundle = RuntimeDiscoveryRoutingContext {
+            embedded_pi_root: Some(OsString::from("resources/runtime/pi")),
+            ..RuntimeDiscoveryRoutingContext::default()
+        };
+        let availability = routing_availability(
+            AdapterKind::Pi,
+            &refused_bundle,
+            &missing_observation(
+                AdapterKind::Pi,
+                Some("runtime_embedded_pi_override_refused"),
+            ),
+            None,
+        );
+        assert!(matches!(
+            availability,
+            RuntimeAvailability::HardUnavailable(
+                RuntimeHardUnavailableReason::PackagedBundleRefused
+            )
+        ));
+
+        // A configured `LOOM_*_BIN` override is a terminal choice as well.
+        let overridden = RuntimeDiscoveryRoutingContext {
+            runtime_override: Some(OsString::from("/opt/codex/codex")),
+            ..RuntimeDiscoveryRoutingContext::default()
+        };
+        let availability = routing_availability(
+            AdapterKind::CodexCli,
+            &overridden,
+            &missing_observation(AdapterKind::CodexCli, Some("runtime_not_found")),
+            None,
+        );
+        assert!(matches!(
+            availability,
+            RuntimeAvailability::HardUnavailable(
+                RuntimeHardUnavailableReason::ExplicitOverrideRefused
+            )
+        ));
+
+        // Plain absence stays soft and keeps the shipped diagnostic.
+        let availability = routing_availability(
+            AdapterKind::CodexCli,
+            &context,
+            &missing_observation(AdapterKind::CodexCli, Some("runtime_not_found")),
+            None,
+        );
+        match availability {
+            RuntimeAvailability::NotInstalled { diagnostic_code } => {
+                assert_eq!(diagnostic_code, "runtime_not_found");
+            }
+            other => panic!("expected a soft absence, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_fallback_target_is_only_the_verified_manifest_launcher() {
+        assert!(matches!(
+            verified_bundled_pi_fallback(None, None, 3, None, pi_permissions()),
+            RuntimeFallbackAvailability::NotConfigured
+        ));
+        assert!(matches!(
+            verified_bundled_pi_fallback(
+                Some(OsStr::new("resources/runtime/pi")),
+                None,
+                3,
+                None,
+                pi_permissions(),
+            ),
+            RuntimeFallbackAvailability::Unverified
+        ));
+
+        let root = env::temp_dir().join(format!("loom-routing-pi-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let launcher = crate::embedded_pi::write_verified_test_bundle(&root);
+        let entry = verified_pi_entry(&launcher.to_string_lossy(), "sha256:bundled-pi");
+        let installation = CommittedInstallation {
+            installation_id: "bundled-pi-installation".to_string(),
+            installation_generation: 1,
+        };
+        match verified_bundled_pi_fallback(
+            Some(root.as_os_str()),
+            Some(&entry),
+            3,
+            Some(installation),
+            pi_permissions(),
+        ) {
+            RuntimeFallbackAvailability::VerifiedBundledPi {
+                evidence,
+                installation,
+                ..
+            } => {
+                assert!(installation.is_some());
+                assert_eq!(evidence.pi_source(), Some(PiInstallationSource::Bundled));
+                let provenance = evidence.bundled_pi().expect("verified provenance");
+                assert!(runtime_paths_equal(
+                    Path::new(provenance.launcher()),
+                    &launcher,
+                ));
+                assert_eq!(provenance.pi_version(), crate::embedded_pi::EMBEDDED_PI_VERSION);
+                assert!(!provenance.tree_sha256().is_empty());
+            }
+            other => panic!("expected a verified target, got {other:?}"),
+        }
+
+        // The user's own Pi can never be the packaged target.
+        let path_pi = verified_pi_entry("/usr/local/bin/pi", "sha256:path-pi");
+        assert!(matches!(
+            verified_bundled_pi_fallback(
+                Some(root.as_os_str()),
+                Some(&path_pi),
+                3,
+                None,
+                pi_permissions(),
+            ),
+            RuntimeFallbackAvailability::Unverified
+        ));
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }

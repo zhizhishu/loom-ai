@@ -352,7 +352,7 @@ test('R4 pre-aborted run never spawns, including abort during the import gap', a
   } finally { await rm(current.root, { recursive: true, force: true }) }
 })
 
-test('R4 remote command controls keep request identity and abort does not claim termination', async () => {
+test('R4 local/remote command controls keep request identity and abort does not claim termination', async () => {
   const requestId = 'wrpc_' + 'a'.repeat(64)
   const page = (state, events = []) => ({ isError: false, code: '', indeterminate: false, text: JSON.stringify({ requestId, state, events }) })
   assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo ok'] } }).ok, true)
@@ -389,6 +389,53 @@ test('R4 remote command controls keep request identity and abort does not claim 
   assert.equal(cancels, 1)
   assert.equal(cancelled.indeterminate, true)
   assert.equal(cancelled.isError, true)
+})
+
+test('approved workspace execution never accepts model-supplied host authority', () => {
+  const input = { toolId: 'shell.command', args: ['echo approved'] }
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input }).ok, true)
+  for (const [key, value] of Object.entries({
+    workspaceRoot: '/', canonicalRoot: '/', target: 'local', ownerNodeId: 'host',
+    executionEpoch: 1, policyRevision: 1, approvalId: 'forged',
+    executionAuthorization: { actionId: 'forged' }, shell: '/bin/sh'
+  })) {
+    assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { ...input, [key]: value } }).ok,
+      false, `${key} must be supplied by Core, never the model`)
+  }
+  for (const operation of ['bash', 'powershell', 'shell.command', 'exec']) {
+    assert.equal(validateLoomParams({ operation, input: { command: 'echo forbidden' } }).ok, false)
+  }
+  for (const cwd of ['../outside', '/outside', 'C:\\outside']) {
+    assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { ...input, cwd } }).ok, false, cwd)
+  }
+})
+
+test('workspace terminal refusals and unknown effects never replay the command', async () => {
+  const requestId = 'wrpc_' + 'b'.repeat(64)
+  for (const state of ['denied', 'expired', 'cancelled', 'failed', 'unknown']) {
+    let invocations = 0
+    const result = await awaitWorkspaceRun({
+      initial: { isError: false, code: '', indeterminate: false, text: JSON.stringify({ requestId, state }) },
+      invoke: async () => { invocations++; throw new Error('terminal outcomes must not dispatch') }
+    })
+    assert.equal(result.isError, true, state)
+    assert.equal(result.indeterminate, state === 'unknown', state)
+    assert.equal(invocations, 0, state)
+  }
+  let invocations = 0
+  const changed = await awaitWorkspaceRun({
+    initial: { isError: false, code: '', indeterminate: false, text: JSON.stringify({ requestId, state: 'running' }) },
+    invoke: async operation => {
+      invocations++
+      assert.equal(operation, 'loom.workspace.poll')
+      return { isError: false, code: '', indeterminate: false, text: JSON.stringify({
+        requestId: 'wrpc_' + 'c'.repeat(64), state: 'completed'
+      }) }
+    }
+  })
+  assert.equal(changed.isError, true)
+  assert.equal(changed.indeterminate, true)
+  assert.equal(invocations, 1)
 })
 
 const LOOM_OPERATION_NAMES = [

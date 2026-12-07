@@ -38,6 +38,10 @@ use crate::{
         RuntimePlatformAdmissionReasonCode, WINDOWS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION,
         ZCODE_MACOS_ARM64_EVIDENCE_REVISION, ZCODE_WINDOWS_X64_EVIDENCE_REVISION,
     },
+    runtime_selection::{
+        FrozenRuntimeRoute, PiInstallationSource, adapter_permission_config_digest,
+        same_runtime_path,
+    },
 };
 
 /// The stable, built-in boundary between LOOM runtime configuration and a
@@ -1046,6 +1050,88 @@ impl AgentRuntimeAdapterRegistry {
             | AdapterKind::CommandCodeCli => resolve_acp_runtime(kind, input),
             AdapterKind::ClineCli => resolve_acp_runtime(kind, input),
         }
+    }
+
+    /// Why a frozen routing receipt may not be resolved through this registry.
+    ///
+    /// An identity check against the AgentProfile / AdapterInstallation evidence
+    /// the dispatch path already holds: installation, entry path and fingerprint,
+    /// saved permission values and the Pi installation source. It never
+    /// re-derives evidence and never accepts a claimed packaged-bundle label
+    /// without the verified provenance discovery records.
+    pub fn runtime_route_alignment_defect(
+        &self,
+        route: &FrozenRuntimeRoute,
+        input: &AdapterRuntimeResolutionInput<'_>,
+    ) -> Option<&'static str> {
+        if route.adapter_kind != input.permissions.adapter_kind {
+            return Some("runtime_permission_adapter_mismatch");
+        }
+        if route.installation_id != input.installation_id {
+            return Some("runtime_installation_changed");
+        }
+        if !same_runtime_path(&route.executable_path, input.executable_path) {
+            return Some("runtime_path_invalid");
+        }
+        if route.executable_fingerprint != input.executable_fingerprint {
+            return Some("runtime_snapshot_changed");
+        }
+        if route.permission_schema_version != input.permissions.schema_version {
+            return Some("runtime_permission_schema_mismatch");
+        }
+        match adapter_permission_config_digest(input.permissions) {
+            Ok(digest) if digest == route.permissions_digest => {}
+            _ => return Some("runtime_permissions_changed"),
+        }
+        if route.adapter_kind == AdapterKind::Pi {
+            let Some(pi_source) = route.pi_source else {
+                return Some("runtime_pi_source_missing");
+            };
+            match (pi_source, route.bundled_pi.as_ref()) {
+                (PiInstallationSource::Bundled, Some(provenance)) => {
+                    // The pinned provenance must describe *this* route: the launcher
+                    // is the frozen entry, and the verified package identity is
+                    // present. Real verification stays with discovery.
+                    if !same_runtime_path(provenance.launcher(), &route.executable_path) {
+                        return Some("runtime_bundled_pi_launcher_mismatch");
+                    }
+                    if provenance.pi_version().trim().is_empty()
+                        || provenance.tree_sha256().trim().is_empty()
+                    {
+                        return Some("runtime_bundled_pi_provenance_missing");
+                    }
+                }
+                (PiInstallationSource::Bundled, None) => {
+                    return Some("runtime_bundled_pi_provenance_missing");
+                }
+                (PiInstallationSource::External, Some(_)) => {
+                    return Some("runtime_pi_source_unexpected");
+                }
+                (PiInstallationSource::External, None) => {}
+            }
+            return None;
+        }
+        if route.pi_source.is_some() || route.bundled_pi.is_some() {
+            return Some("runtime_pi_source_unexpected");
+        }
+        None
+    }
+
+    /// Resolve one frozen routing receipt.
+    ///
+    /// A thin wrapper around the shipped entry point: it refuses a receipt that
+    /// does not describe the exact installation being resolved, then delegates to
+    /// [`Self::resolve_runtime`] so the Adapter resolution logic stays the single
+    /// implementation.
+    pub fn resolve_route(
+        &self,
+        route: &FrozenRuntimeRoute,
+        input: AdapterRuntimeResolutionInput<'_>,
+    ) -> Result<AdapterRuntimeProjection> {
+        if let Some(defect) = self.runtime_route_alignment_defect(route, &input) {
+            anyhow::bail!("{defect}");
+        }
+        self.resolve_runtime(route.adapter_kind, input)
     }
 
     pub fn skill_discovery(&self, kind: AdapterKind) -> SkillDiscoveryCapability {
@@ -5845,5 +5931,311 @@ mod tests {
             assert_eq!(capability.same_name_policy, None);
             assert_eq!(capability.approval_control, McpApprovalControl::Unsupported);
         }
+    }
+}
+
+/// Regressions for resolving a frozen routing receipt through the registry.
+///
+/// Not gated on `extended-tests`: the alignment seam is what keeps a receipt and
+/// the Adapter resolution inputs from drifting apart.
+#[cfg(test)]
+#[allow(clippy::items_after_test_module)]
+mod routing_tests {
+    use super::*;
+    use crate::{
+        agent_profile::{AdapterPermissionConfig, DiscoveredRuntimeEntry, InstallationSource},
+        runtime_selection::{
+            ADAPTER_PERMISSION_SCHEMA_VERSION, BundledPiProvenance, CommittedInstallation,
+            DiscoveredRouteEvidence, FrozenRuntimeRoute,
+        },
+    };
+
+    fn installation(installation_id: &str) -> CommittedInstallation {
+        CommittedInstallation {
+            installation_id: installation_id.to_string(),
+            installation_generation: 2,
+        }
+    }
+
+    fn pi_permissions() -> AdapterPermissionConfig {
+        AdapterPermissionConfig {
+            adapter_kind: AdapterKind::Pi,
+            schema_version: ADAPTER_PERMISSION_SCHEMA_VERSION,
+            values: json!({"loom_file_access": "native"}),
+        }
+    }
+
+    fn pi_route(pi_source: PiInstallationSource, path: &str) -> FrozenRuntimeRoute {
+        let bundled_pi = (pi_source == PiInstallationSource::Bundled).then(|| {
+            BundledPiProvenance::verified(
+                path.to_string(),
+                "0.85.1".to_string(),
+                "sha256:tree".to_string(),
+            )
+        });
+        FrozenRuntimeRoute::freeze(
+            &DiscoveredRouteEvidence::from_verified_entry(
+                DiscoveredRuntimeEntry {
+                    adapter_kind: AdapterKind::Pi,
+                    executable_path: path.to_string(),
+                    source: InstallationSource::Env,
+                    executable_fingerprint: "sha256:pi".to_string(),
+                    entrypoint_locator_identity: None,
+                },
+                3,
+                Some(pi_source),
+                bundled_pi,
+            ),
+            &installation("pi-installation"),
+            &pi_permissions(),
+        )
+        .unwrap()
+    }
+
+    fn pi_input<'a>(
+        route: &'a FrozenRuntimeRoute,
+        permissions: &'a AdapterPermissionConfig,
+        protocols: &'a [String],
+    ) -> AdapterRuntimeResolutionInput<'a> {
+        AdapterRuntimeResolutionInput {
+            installation_id: &route.installation_id,
+            executable_path: &route.executable_path,
+            auth_scope: "local_user",
+            reported_version: Some("0.85.1"),
+            executable_fingerprint: &route.executable_fingerprint,
+            protocols,
+            native_session_compatibility_key: None,
+            permissions,
+            permission_descriptors: &[],
+        }
+    }
+
+    fn codex_route(permissions: &AdapterPermissionConfig) -> FrozenRuntimeRoute {
+        FrozenRuntimeRoute::freeze(
+            &DiscoveredRouteEvidence::from_verified_entry(
+                DiscoveredRuntimeEntry {
+                    adapter_kind: AdapterKind::CodexCli,
+                    executable_path: "/usr/local/bin/codex".to_string(),
+                    source: InstallationSource::InheritedPath,
+                    executable_fingerprint: "sha256:codex".to_string(),
+                    entrypoint_locator_identity: None,
+                },
+                3,
+                None,
+                None,
+            ),
+            &installation("codex-installation"),
+            permissions,
+        )
+        .unwrap()
+    }
+
+    fn codex_input<'a>(
+        route: &'a FrozenRuntimeRoute,
+        permissions: &'a AdapterPermissionConfig,
+    ) -> AdapterRuntimeResolutionInput<'a> {
+        AdapterRuntimeResolutionInput {
+            installation_id: &route.installation_id,
+            executable_path: &route.executable_path,
+            auth_scope: "local_user",
+            reported_version: Some("1.2.3"),
+            executable_fingerprint: &route.executable_fingerprint,
+            protocols: &[],
+            native_session_compatibility_key: None,
+            permissions,
+            permission_descriptors: &[],
+        }
+    }
+
+    #[test]
+    fn external_and_bundled_pi_resolve_through_one_adapter() {
+        let registry = AgentRuntimeAdapterRegistry::default();
+        let protocols = vec![PI_MACHINE_PROTOCOL.to_string()];
+        let permissions = pi_permissions();
+
+        let external = pi_route(PiInstallationSource::External, "/usr/local/bin/pi");
+        let bundled = pi_route(
+            PiInstallationSource::Bundled,
+            "/opt/loom/resources/runtime/pi/pi",
+        );
+        for route in [&external, &bundled] {
+            assert_eq!(
+                registry.runtime_route_alignment_defect(
+                    route,
+                    &pi_input(route, &permissions, &protocols)
+                ),
+                None
+            );
+            let projection = registry
+                .resolve_route(route, pi_input(route, &permissions, &protocols))
+                .expect("a verified Pi route resolves");
+            assert_eq!(projection.protocol_version, PI_MACHINE_PROTOCOL);
+        }
+
+        // The wrapper is not a second implementation: it returns exactly what the
+        // shipped entry point returns for the same evidence.
+        let wrapped = registry
+            .resolve_route(&external, pi_input(&external, &permissions, &protocols))
+            .unwrap();
+        let direct = registry
+            .resolve_runtime(
+                AdapterKind::Pi,
+                pi_input(&external, &permissions, &protocols),
+            )
+            .unwrap();
+        assert_eq!(wrapped, direct);
+    }
+
+    #[test]
+    fn route_alignment_rejects_evidence_that_is_not_the_frozen_route() {
+        let registry = AgentRuntimeAdapterRegistry::default();
+        let protocols = vec![PI_MACHINE_PROTOCOL.to_string()];
+        let permissions = pi_permissions();
+        let route = pi_route(PiInstallationSource::External, "/usr/local/bin/pi");
+
+        let mut other_installation = pi_input(&route, &permissions, &protocols);
+        other_installation.installation_id = "other-installation";
+        assert_eq!(
+            registry.runtime_route_alignment_defect(&route, &other_installation),
+            Some("runtime_installation_changed")
+        );
+
+        let mut replaced_entry = pi_input(&route, &permissions, &protocols);
+        replaced_entry.executable_fingerprint = "sha256:replaced";
+        assert_eq!(
+            registry.runtime_route_alignment_defect(&route, &replaced_entry),
+            Some("runtime_snapshot_changed")
+        );
+
+        let mut moved_entry = pi_input(&route, &permissions, &protocols);
+        moved_entry.executable_path = "/opt/other/pi";
+        assert_eq!(
+            registry.runtime_route_alignment_defect(&route, &moved_entry),
+            Some("runtime_path_invalid")
+        );
+
+        let mut changed_values = pi_permissions();
+        changed_values.values = json!({"loom_file_access": "workspace_read_only"});
+        assert_eq!(
+            registry.runtime_route_alignment_defect(
+                &route,
+                &pi_input(&route, &changed_values, &protocols)
+            ),
+            Some("runtime_permissions_changed")
+        );
+
+        let mut wrong_schema = pi_permissions();
+        wrong_schema.schema_version = ADAPTER_PERMISSION_SCHEMA_VERSION + 1;
+        assert_eq!(
+            registry.runtime_route_alignment_defect(
+                &route,
+                &pi_input(&route, &wrong_schema, &protocols)
+            ),
+            Some("runtime_permission_schema_mismatch")
+        );
+
+        let mut foreign = pi_permissions();
+        foreign.adapter_kind = AdapterKind::CodexCli;
+        assert_eq!(
+            registry.runtime_route_alignment_defect(&route, &pi_input(&route, &foreign, &protocols)),
+            Some("runtime_permission_adapter_mismatch")
+        );
+
+        // A receipt that does not align is never resolved.
+        assert!(
+            registry
+                .resolve_route(&route, other_installation)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn an_unverified_pi_label_is_never_resolved() {
+        let registry = AgentRuntimeAdapterRegistry::default();
+        let protocols = vec![PI_MACHINE_PROTOCOL.to_string()];
+        let permissions = pi_permissions();
+
+        // Claiming the packaged bundle without verified provenance.
+        let mut claimed = pi_route(PiInstallationSource::External, "/usr/local/bin/pi");
+        claimed.pi_source = Some(PiInstallationSource::Bundled);
+        assert_eq!(
+            registry.runtime_route_alignment_defect(
+                &claimed,
+                &pi_input(&claimed, &permissions, &protocols)
+            ),
+            Some("runtime_bundled_pi_provenance_missing")
+        );
+
+        // A Pi receipt that does not say which installation it pins.
+        let mut unnamed = pi_route(PiInstallationSource::External, "/usr/local/bin/pi");
+        unnamed.pi_source = None;
+        assert_eq!(
+            registry.runtime_route_alignment_defect(
+                &unnamed,
+                &pi_input(&unnamed, &permissions, &protocols)
+            ),
+            Some("runtime_pi_source_missing")
+        );
+
+        // Provenance that describes another launcher cannot be trusted.
+        let mut foreign_provenance = pi_route(
+            PiInstallationSource::Bundled,
+            "/opt/loom/resources/runtime/pi/pi",
+        );
+        foreign_provenance.bundled_pi = Some(BundledPiProvenance::verified(
+            "/usr/local/bin/pi".to_string(),
+            "0.85.1".to_string(),
+            "sha256:tree".to_string(),
+        ));
+        let foreign_input = pi_input(&foreign_provenance, &permissions, &protocols);
+        assert_eq!(
+            registry.runtime_route_alignment_defect(&foreign_provenance, &foreign_input),
+            Some("runtime_bundled_pi_launcher_mismatch")
+        );
+
+        // A bundle label without the verified package identity is refused.
+        let mut missing_digest = pi_route(
+            PiInstallationSource::Bundled,
+            "/opt/loom/resources/runtime/pi/pi",
+        );
+        missing_digest.bundled_pi = Some(BundledPiProvenance::verified(
+            "/opt/loom/resources/runtime/pi/pi".to_string(),
+            "0.85.1".to_string(),
+            String::new(),
+        ));
+        let missing_digest_input = pi_input(&missing_digest, &permissions, &protocols);
+        assert_eq!(
+            registry.runtime_route_alignment_defect(&missing_digest, &missing_digest_input),
+            Some("runtime_bundled_pi_provenance_missing")
+        );
+
+        // A non-Pi receipt must not carry a Pi source or Pi provenance.
+        let codex_permissions = AdapterPermissionConfig {
+            adapter_kind: AdapterKind::CodexCli,
+            schema_version: ADAPTER_PERMISSION_SCHEMA_VERSION,
+            values: json!({"sandbox_mode": "danger-full-access"}),
+        };
+        let mut labelled_codex = codex_route(&codex_permissions);
+        labelled_codex.pi_source = Some(PiInstallationSource::External);
+        let labelled_input = codex_input(&labelled_codex, &codex_permissions);
+        assert_eq!(
+            registry.runtime_route_alignment_defect(&labelled_codex, &labelled_input),
+            Some("runtime_pi_source_unexpected")
+        );
+
+        let mut provenance_only_codex = codex_route(&codex_permissions);
+        provenance_only_codex.bundled_pi = Some(BundledPiProvenance::verified(
+            "/usr/local/bin/codex".to_string(),
+            "0.85.1".to_string(),
+            "sha256:tree".to_string(),
+        ));
+        let provenance_only_input = codex_input(&provenance_only_codex, &codex_permissions);
+        assert_eq!(
+            registry.runtime_route_alignment_defect(
+                &provenance_only_codex,
+                &provenance_only_input
+            ),
+            Some("runtime_pi_source_unexpected")
+        );
     }
 }
