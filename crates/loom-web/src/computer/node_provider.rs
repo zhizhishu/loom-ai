@@ -69,6 +69,16 @@ impl NodeComputers {
         self.install(node_id, generation, provider)
     }
 
+    /// Immediately retire and drop any cached computer device for `node_id`,
+    /// regardless of whether the node currently holds a live socket generation.
+    pub(crate) fn retire_cached(&self, node_id: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            if let Some(cached) = entries.remove(node_id) {
+                cached.computer.retire();
+            }
+        }
+    }
+
     /// The device already installed for exactly this connection generation.
     fn current(
         &self,

@@ -323,14 +323,15 @@ test('R10 refusal proof reads the product denial node, not only the transcript',
   assert.equal(await refusalPresented({ wait: async () => { throw Error('Evidence page condition timed out') } }), false, 'a wait timeout stays a failure')
 })
 
-test('R06 needs the explicit claude isolation switch; R12 needs in-session run records and ordered parseable clocks', async () => {
-  await assert.rejects(R06({ options: { r: {} } }), error => error.blocked === true)
-  // Claude on the controlled end is enabled by config OR the isolation-machine env switch.
+test('R06 enables claude by default and honors explicit disable; R12 needs in-session run records and ordered parseable clocks', async () => {
+  await assert.rejects(R06({ options: { r: { claudeRuntimeEnabled: false } } }), error => error.blocked === true)
+  // Claude on the controlled end is enabled by default and disabled only by explicit policy.
+  assert.equal(claudeRuntimeEnabled({}, {}), true)
   assert.equal(claudeRuntimeEnabled({ claudeRuntimeEnabled: true }, {}), true)
   assert.equal(claudeRuntimeEnabled({}, { LOOM_CLAUDE_RUNTIME_ENABLED: '1' }), true)
-  assert.equal(claudeRuntimeEnabled({}, { LOOM_CLAUDE_RUNTIME_ENABLED: 'true' }), false, 'only the exact value 1 enables it')
+  assert.equal(claudeRuntimeEnabled({}, { LOOM_CLAUDE_RUNTIME_ENABLED: '0' }), false)
+  assert.equal(claudeRuntimeEnabled({}, { LOOM_CLAUDE_RUNTIME_DISABLED: '1' }), false)
   assert.equal(claudeRuntimeEnabled({ claudeRuntimeEnabled: false }, {}), false)
-  assert.equal(claudeRuntimeEnabled({}, {}), false)
   await assert.rejects(R12({ options: {} }), error => error.blocked === true && /R03/.test(error.message))
   assertReceiptClock({ caseId: 'R03', startedAt: '2026-01-01T00:00:01Z', finishedAt: '2026-01-01T00:00:02Z' })
   assert.throws(() => assertReceiptClock({ caseId: 'R04', startedAt: null, finishedAt: null }), /not parseable/, 'null clocks never pass')

@@ -602,29 +602,12 @@ pub(crate) async fn finish_user_deletion(
     if !super::auth::valid_cloud_user_id(user_id) || user_id == CLOUD_OWNER_ID {
         return Err("identity_invalid_input");
     }
-    revoke_user_execution_nodes(&state.nodes, user_id).await?;
+    crate::nodes::revoke_all_nodes_for_tenant(state, user_id).await.map(|_| ())?;
     let removed = state.sessions.revoke_user_sessions_for_deletion(user_id)
         .map_err(|_| "session_revocation_failed")?;
     state.tenants.shutdown_tenant(user_id).await;
     state.multiuser.forget_user(user_id).map_err(|_| "multiuser_store_unavailable")?;
     Ok(removed)
-}
-
-/// Compatibility implementation using the Hub's existing public tenant APIs.
-/// WAVE0-WIRE: replace this body with the track 0A bulk
-/// `nodes::revoke_all_nodes_for_tenant` API after merge. That API must also
-/// fence pairing/reconnect races and revoke pending pairing tickets/run grants.
-async fn revoke_user_execution_nodes(
-    nodes: &super::nodes::Hub,
-    user_id: &str,
-) -> Result<(), &'static str> {
-    let listed = nodes.list_nodes_for_tenant(Some(user_id)).await?;
-    let rows = listed.get("nodes").and_then(Value::as_array).ok_or("node_store_unavailable")?;
-    for row in rows {
-        let node_id = row.get("nodeId").and_then(Value::as_str).ok_or("node_store_unavailable")?;
-        nodes.revoke_node_for_tenant(Some(user_id), node_id).await?;
-    }
-    Ok(())
 }
 
 async fn user_delete(

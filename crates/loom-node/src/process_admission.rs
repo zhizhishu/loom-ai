@@ -80,30 +80,43 @@ fn local_environment(
 ) -> Result<BTreeMap<OsString, OsString>, &'static str> {
     let mut environment = local_environment_for_adapter(&launch.adapter_kind, material_root)?;
     for (name, value) in &launch.environment {
-        // The B operator's Claude opt-in is control-plane state consumed by the
+        // The B operator's Claude policy variables are control-plane state consumed by the
         // admission gate above; a wire-carried copy never reaches the child.
-        if name != CLAUDE_RUNTIME_ENABLED_ENV {
+        if name != CLAUDE_RUNTIME_ENABLED_ENV && name != CLAUDE_RUNTIME_DISABLED_ENV {
             environment.insert(name.into(), value.into());
         }
     }
     Ok(environment)
 }
 
-/// B-side copy of the product's Claude opt-in variable name
-/// (`loom_core::runtime_platform_admission::CLAUDE_RUNTIME_ENABLED_ENV`).
-/// loom-node does not depend on loom-core, so the exact name is pinned here in
-/// one place and read only through the injected lookup — never from A's
-/// ProcessOpen overrides, and never forwarded into the native environment.
+/// B-side copies of the product's Claude explicit-disable policy variable names
+/// (`loom_core::runtime_platform_admission::CLAUDE_RUNTIME_{ENABLED,DISABLED}_ENV`).
+/// Claude Code is enabled by default alongside the other external runtimes; only
+/// explicit `LOOM_CLAUDE_RUNTIME_ENABLED=0` or `LOOM_CLAUDE_RUNTIME_DISABLED=1`
+/// disables it on this node. Wire overrides can never alter B's policy.
 const CLAUDE_RUNTIME_ENABLED_ENV: &str = "LOOM_CLAUDE_RUNTIME_ENABLED";
+const CLAUDE_RUNTIME_DISABLED_ENV: &str = "LOOM_CLAUDE_RUNTIME_DISABLED";
 
-/// Pure form of the B opt-in rule, mirroring the A-side product policy
-/// (`runtime_platform_admission::claude_runtime_opt_in_value`): only a trimmed
-/// `1` opts in. Unset, `0`, `true`, `01` and any other value stay disabled.
-fn claude_runtime_opt_in(raw: Option<OsString>) -> bool {
-    raw.as_deref()
+/// Pure form of the B policy rule, mirroring A-side
+/// (`runtime_platform_admission::claude_runtime_enabled_by_policy_value`):
+/// enabled by default; disabled only when `DISABLED=1` or `ENABLED=0` (trimmed).
+fn claude_runtime_enabled_by_policy(
+    enabled_raw: Option<OsString>,
+    disabled_raw: Option<OsString>,
+) -> bool {
+    if disabled_raw
+        .as_deref()
         .and_then(std::ffi::OsStr::to_str)
         .map(str::trim)
         == Some("1")
+    {
+        return false;
+    }
+    enabled_raw
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::trim)
+        != Some("0")
 }
 
 /// B-owned environment only. The caller must separately validate wire overrides.
@@ -123,17 +136,16 @@ pub(crate) fn local_environment_for_adapter_with(
     material_root: &Path,
     lookup: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<BTreeMap<OsString, OsString>, &'static str> {
-    // B-local Claude policy gate. Claude Code is disabled on this node unless
-    // its own operator set the opt-in; a wire-carried flag can never open it.
-    // Both admission paths (ProcessPipe prepare and the legacy session helper)
-    // funnel through this one function. Discovery may still advertise an
-    // installed Claude; launch admission refuses here, before any environment
-    // or filesystem work.
+    // B-local Claude policy gate. Enabled by default; disabled only when B's own
+    // operator explicitly sets LOOM_CLAUDE_RUNTIME_ENABLED=0 or
+    // LOOM_CLAUDE_RUNTIME_DISABLED=1. Wire flags never open or close it.
     if matches!(
         loom_protocol::run_bundle::canonical_adapter_kind(adapter_kind),
         Some(loom_protocol::run_bundle::ADAPTER_CLAUDE_CODE)
-    ) && !claude_runtime_opt_in(lookup(CLAUDE_RUNTIME_ENABLED_ENV))
-    {
+    ) && !claude_runtime_enabled_by_policy(
+        lookup(CLAUDE_RUNTIME_ENABLED_ENV),
+        lookup(CLAUDE_RUNTIME_DISABLED_ENV),
+    ) {
         return Err("pipe_claude_runtime_disabled");
     }
     let mut environment = BTreeMap::new();
@@ -366,7 +378,7 @@ mod provider_environment_tests {
     // returned environment, so it can never ride onto the native process.
     // Deterministic: no global environment mutation.
     #[test]
-    fn claude_launch_requires_explicit_local_opt_in_and_refuses_everything_else() {
+    fn claude_launch_is_enabled_by_default_and_honors_explicit_local_disable() {
         let root = std::env::temp_dir().join(format!(
             "loom-claude-gate-{}",
             uuid::Uuid::new_v4()
@@ -375,21 +387,18 @@ mod provider_environment_tests {
         let run = |values: &[(&str, &str)]| {
             local_environment_for_adapter_with("claude-code-cli", &root, &lookup_of(values))
         };
-        // Unset is disabled.
-        assert!(matches!(run(&[]), Err("pipe_claude_runtime_disabled")));
-        // Every non-1 value is disabled.
-        for value in ["0", "true", "TRUE", "", "01", "2", "yes", "1x"] {
-            assert!(
-                matches!(
-                    run(&[("LOOM_CLAUDE_RUNTIME_ENABLED", value)]),
-                    Err("pipe_claude_runtime_disabled")
-                ),
-                "{value}"
-            );
-        }
-        // Only the exact (trimmed) 1 opts in, under both spellings.
+        // Unset and non-disable values are enabled by default under both spellings.
         for spelling in ["claude-code-cli", "claude-code"] {
-            for value in ["1", " 1 "] {
+            assert!(
+                local_environment_for_adapter_with(
+                    spelling,
+                    &root,
+                    &lookup_of(&[("PATH", "/fixture/bin")])
+                )
+                .is_ok(),
+                "{spelling} default enabled"
+            );
+            for value in ["1", " 1 ", "true", ""] {
                 assert!(
                     local_environment_for_adapter_with(
                         spelling,
@@ -404,30 +413,44 @@ mod provider_environment_tests {
                 );
             }
         }
-        // The gate never forwards the control variable into the environment.
+        // Explicit disable values refuse launch.
+        for values in [
+            &[("LOOM_CLAUDE_RUNTIME_ENABLED", "0")][..],
+            &[("LOOM_CLAUDE_RUNTIME_ENABLED", " 0 ")][..],
+            &[("LOOM_CLAUDE_RUNTIME_DISABLED", "1")][..],
+            &[("LOOM_CLAUDE_RUNTIME_DISABLED", " 1 ")][..],
+            &[("LOOM_CLAUDE_RUNTIME_ENABLED", "1"), ("LOOM_CLAUDE_RUNTIME_DISABLED", "1")][..],
+        ] {
+            assert!(
+                matches!(run(values), Err("pipe_claude_runtime_disabled")),
+                "{values:?}"
+            );
+        }
+        // The gate never forwards either control variable into the environment.
         let enabled = local_environment_for_adapter_with(
             "claude-code-cli",
             &root,
             &lookup_of(&[
                 ("LOOM_CLAUDE_RUNTIME_ENABLED", "1"),
+                ("LOOM_CLAUDE_RUNTIME_DISABLED", "0"),
                 ("PATH", "/fixture/bin"),
             ]),
         )
         .unwrap();
         assert!(!enabled.contains_key(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")));
-        // Other runtimes are unaffected: no flag, no refusal; and the flag is
-        // not forwarded for them either.
+        assert!(!enabled.contains_key(OsStr::new("LOOM_CLAUDE_RUNTIME_DISABLED")));
+        // Other runtimes are unaffected even when Claude is disabled.
         for adapter in ["codex-cli", "pi", "deepseek-harness", "kiro-cli"] {
             let environment = local_environment_for_adapter_with(
                 adapter,
                 &root,
                 &lookup_of(&[
-                    ("LOOM_CLAUDE_RUNTIME_ENABLED", "1"),
+                    ("LOOM_CLAUDE_RUNTIME_DISABLED", "1"),
                     ("PATH", "/fixture/bin"),
                 ]),
             )
             .unwrap_or_else(|error| panic!("{adapter} must build without the gate: {error}"));
-            assert!(!environment.contains_key(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")));
+            assert!(!environment.contains_key(OsStr::new("LOOM_CLAUDE_RUNTIME_DISABLED")));
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

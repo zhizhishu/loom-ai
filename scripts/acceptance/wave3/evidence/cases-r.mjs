@@ -16,10 +16,14 @@ import { errorDetails, redactText, redactValue } from './diagnostics.mjs'
 import { click, fill } from './cases-w.mjs'
 
 const MODEL = 'deepseek-v4.1-flash'
-/** Claude on the controlled end needs an explicit switch: the config flag OR the
- * isolation-machine environment variable `LOOM_CLAUDE_RUNTIME_ENABLED=1`. */
+/** Claude on the controlled end is enabled by default; only an explicit disable
+ * flag (`claudeRuntimeEnabled: false`, `LOOM_CLAUDE_RUNTIME_ENABLED=0`, or
+ * `LOOM_CLAUDE_RUNTIME_DISABLED=1`) disables it. */
 export function claudeRuntimeEnabled(config, env = process.env) {
-  return config?.claudeRuntimeEnabled === true || env?.LOOM_CLAUDE_RUNTIME_ENABLED === '1'
+  if (config?.claudeRuntimeEnabled === false) return false
+  if (String(env?.LOOM_CLAUDE_RUNTIME_DISABLED ?? '').trim() === '1') return false
+  if (String(env?.LOOM_CLAUDE_RUNTIME_ENABLED ?? '').trim() === '0') return false
+  return true
 }
 // The closed runtime set (crates/loom-protocol v2 RuntimeKind / line-R adapters).
 export const adapters = Object.freeze({ codex: 'codex-cli', claude: 'claude-code-cli', pi: 'pi', dsh: 'deepseek-harness' })

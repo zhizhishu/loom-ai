@@ -3187,13 +3187,14 @@ pub(crate) async fn revoke_all_nodes_for_tenant(
     let nodes = state.nodes.nodes_for_tenant_revocation(user_id)?;
     let mut failure = None;
     for node_id in &nodes {
-        // Capture the current device before revocation makes it inaccessible.
-        // An offline device is already fenced by its lost socket generation.
+        // Capture any live device before revocation makes it inaccessible, and
+        // also retire offline cached computer leases immediately.
         let device = state.node_computers.for_node(&state.nodes, node_id).await.ok();
         let result = state.nodes.revoke_node_for_tenant(tenant, node_id).await;
         if let Some(device) = device {
             device.retire();
         }
+        state.node_computers.retire_cached(node_id);
         if let Err(code) = result {
             failure.get_or_insert(code);
         }
