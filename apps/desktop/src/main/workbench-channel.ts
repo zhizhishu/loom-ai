@@ -61,7 +61,13 @@ export const WORKBENCH_OPERATIONS = [
   'agentModeStatus',
   'agentSetMode',
   'agentApprovalsList',
-  'agentDecideApproval'
+  'agentDecideApproval',
+  // Tenant device sharing. The same four routes the Web adapter calls; the node id is
+  // the only caller-supplied route segment and it is validated here.
+  'sharesList',
+  'sharesCreate',
+  'sharesRevoke',
+  'sharedComputerNodes'
 ] as const
 
 export type WorkbenchOperation = (typeof WORKBENCH_OPERATIONS)[number]
@@ -88,6 +94,8 @@ type WorkbenchPlan =
   | { kind: 'json'; path: string; body: Record<string, unknown>; deadlineMs: number }
   | { kind: 'frame'; path: string; body: Record<string, unknown>; deadlineMs: number }
   | { kind: 'nodes'; path: string; deadlineMs: number }
+  /** A plain authenticated read: GET, no body, the Host's own JSON passed through. */
+  | { kind: 'read'; path: string; deadlineMs: number }
 
 type Lease = { viewId: string; controlId: string; generation: number }
 
@@ -140,6 +148,10 @@ function computerPath(nodeId: string | null, suffix = ''): string {
 
 function json(path: string, body: Record<string, unknown>, deadlineMs: number): WorkbenchPlan {
   return { kind: 'json', path, body, deadlineMs }
+}
+
+function read(path: string, deadlineMs: number): WorkbenchPlan {
+  return { kind: 'read', path, deadlineMs }
 }
 
 function coordinate(value: unknown): number {
@@ -206,6 +218,40 @@ function approvalScope(value: unknown): 'once' | 'run' {
   return value === 'once' || value === 'run' ? value : invalid()
 }
 
+/** The three device-sharing scopes, each at most once. Their names are the only ones
+ *  the Host accepts here; `view`/`control` from the assistant grant family are a
+ *  different contract and are never accepted or translated into these. */
+const SHARE_SCOPES = ['computer.view', 'computer.control', 'computer.agent_control'] as const
+
+function shareScopes(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > SHARE_SCOPES.length) return invalid()
+  const scopes: string[] = []
+  for (const entry of value) {
+    const scope = SHARE_SCOPES.find(candidate => candidate === entry)
+    if (scope === undefined || scopes.includes(scope)) return invalid()
+    scopes.push(scope)
+  }
+  return scopes
+}
+
+/** Absent means "the Host's own default", `null` means "no expiry", a number is an
+ *  absolute epoch-ms instant. Anything else is refused before it reaches the Host. */
+function shareExpiry(value: unknown): { expiresAt?: number | null } {
+  if (value === undefined) return {}
+  if (value === null) return { expiresAt: null }
+  return { expiresAt: count(value) }
+}
+
+/** A share operation is always per device, so a missing node id is a refusal. */
+function requiredNode(nodeId: string | null): string {
+  return nodeId === null ? invalid() : nodeId
+}
+
+/** The two assistant-grant families: node-scoped for a paired device, Owner-only otherwise. */
+function agentsBase(nodeId: string | null): string {
+  return nodeId === null ? 'computer/agents' : `computer/nodes/${nodeId}/agents`
+}
+
 /** The whole allowlist: one `case` per operation, each body assembled field by
  *  field. Nothing from `input` is ever forwarded wholesale. */
 function buildPlan(name: WorkbenchOperation, input: Record<string, unknown>): WorkbenchPlan {
@@ -260,12 +306,14 @@ function buildPlan(name: WorkbenchOperation, input: Record<string, unknown>): Wo
         event: eventOf(input.event),
         consent: true
       }, REQUEST_TIMEOUT_MS)
-    // Agent tooling is authorized on the Host for a remote desktop too, so these
-    // routes never move under `/nodes/`: only `agentsGrant` names the node.
+    // Agent tooling follows the device: with a node id the Member-scoped
+    // `…/nodes/{id}/agents/*` family is used (a tenant that reached the device through a
+    // share may only call those); without one the Owner-only `computer/agents/*` family.
+    // The approval queue is not node-scoped on the Host, so it always stays on the tenant route.
     case 'agentsList':
-      return json('computer/agents/list', {}, AGENT_TIMEOUT_MS)
+      return json(`${agentsBase(nodeId)}/list`, {}, AGENT_TIMEOUT_MS)
     case 'agentsGrant':
-      return json('computer/agents/grant', {
+      return json(`${agentsBase(nodeId)}/grant`, {
         assistantId: token(input.assistantId),
         deviceId: token(input.deviceId),
         scope: agentScope(input.scope),
@@ -277,11 +325,11 @@ function buildPlan(name: WorkbenchOperation, input: Record<string, unknown>): Wo
         consent: true
       }, AGENT_TIMEOUT_MS)
     case 'agentsRevoke':
-      return json('computer/agents/revoke', { grantId: token(input.grantId) }, AGENT_TIMEOUT_MS)
+      return json(`${agentsBase(nodeId)}/revoke`, { grantId: token(input.grantId) }, AGENT_TIMEOUT_MS)
     case 'agentModeStatus':
-      return json('computer/agents/mode/status', { assistantId: token(input.assistantId) }, AGENT_TIMEOUT_MS)
+      return json(`${agentsBase(nodeId)}/mode/status`, { assistantId: token(input.assistantId) }, AGENT_TIMEOUT_MS)
     case 'agentSetMode':
-      return json('computer/agents/mode', {
+      return json(`${agentsBase(nodeId)}/mode`, {
         assistantId: token(input.assistantId),
         mode: agentMode(input.mode)
       }, AGENT_TIMEOUT_MS)
@@ -299,6 +347,20 @@ function buildPlan(name: WorkbenchOperation, input: Record<string, unknown>): Wo
         ...(digest === undefined ? {} : { digest })
       }, AGENT_TIMEOUT_MS)
     }
+    // Device sharing stays on the node routes: the same `/nodes/{id}/shares` family the
+    // Web adapter calls, plus the one read that lists what other tenants shared here.
+    case 'sharesList':
+      return read(`nodes/${requiredNode(nodeId)}/shares`, REQUEST_TIMEOUT_MS)
+    case 'sharesCreate':
+      return json(`nodes/${requiredNode(nodeId)}/shares`, {
+        granteeTenantId: token(input.granteeTenantId),
+        scopes: shareScopes(input.scopes),
+        ...shareExpiry(input.expiresAt)
+      }, REQUEST_TIMEOUT_MS)
+    case 'sharesRevoke':
+      return json(`nodes/${requiredNode(nodeId)}/shares/${token(input.grantId)}/revoke`, {}, REQUEST_TIMEOUT_MS)
+    case 'sharedComputerNodes':
+      return read('computer/shared-nodes', REQUEST_TIMEOUT_MS)
     default:
       return invalid()
   }
@@ -322,10 +384,11 @@ function requestInit(plan: WorkbenchPlan, bearer: string): RequestInit {
     Accept: plan.kind === 'frame' ? 'image/png' : 'application/json',
     Authorization: `Bearer ${bearer}`
   }
-  const body = plan.kind === 'nodes' ? undefined : JSON.stringify(plan.body)
+  // Only the two write plans carry a body; `nodes` and `read` are plain GETs.
+  const body = plan.kind === 'json' ? JSON.stringify(plan.body) : plan.kind === 'frame' ? JSON.stringify(plan.body) : undefined
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   return {
-    method: plan.kind === 'nodes' ? 'GET' : 'POST',
+    method: plan.kind === 'json' || plan.kind === 'frame' ? 'POST' : 'GET',
     headers,
     ...(body === undefined ? {} : { body }),
     // The token rides in the header, so nothing else may follow the request:

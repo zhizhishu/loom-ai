@@ -525,10 +525,25 @@ impl WebServer {
         sessions.enable();
         let tenants = state.tenants.clone();
         let idle_tenants = tenants.clone();
+        // One housekeeping task, not two: the device-share ACL is swept every second
+        // (an idle Host reads nothing but its own in-memory ledger and does no I/O)
+        // and idle tenants are still evicted on the original minute. The share sweep
+        // is what closes the window between two requests: a disabled-then-re-enabled
+        // identity moved its `updatedAt`, so its grants are revoked here even if the
+        // grantee never sends another request. The task ends with the same abort the
+        // idle reaper already relied on.
+        let share_state = state.clone();
         let reaper = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut ticks: u64 = 0;
             loop {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                idle_tenants.evict_idle(Duration::from_secs(15 * 60)).await;
+                tick.tick().await;
+                ticks = ticks.wrapping_add(1);
+                nodes::share::sweep_dead_shares(&share_state).await;
+                if ticks % 60 == 0 {
+                    idle_tenants.evict_idle(Duration::from_secs(15 * 60)).await;
+                }
             }
         });
         let app = routes(state);
@@ -788,6 +803,24 @@ fn routes(state: WebState) -> Router {
         .route("/nodes/workspaces/files", post(nodes::workspace_files))
         .route("/nodes/runs/{run_id}/output/{from}", get(nodes::output))
         .route("/nodes/{node_id}/revoke", post(nodes::revoke))
+        // Device-share ACL (Wave3 3A): the owner tenant grants a closed, non-implying
+        // scope set of one of its own nodes. The grantee then reaches the *same*
+        // node-scoped computer and agent routes above through the proof it was
+        // minted; no new transport and no new device path is introduced here. Every
+        // handler derives the tenant from the verified Session alone.
+        .route(
+            "/nodes/{node_id}/shares",
+            get(nodes::share::list_grants).post(nodes::share::create_grant),
+        )
+        .route(
+            "/nodes/{node_id}/shares/{grant_id}/revoke",
+            post(nodes::share::revoke_grant),
+        )
+        .route("/computer/shared-nodes", get(nodes::share::shared_nodes))
+        // The node list the desktop client has always read. One handler, one
+        // projection: `/computer/nodes` is an alias of `/nodes`, never a second
+        // implementation and never a different shape.
+        .route("/computer/nodes", get(nodes::list))
         // Tenant-keyed channel admission: Owner keeps Desktop channels; Member fails
         // closed (`501 channel_tenant_unsupported`) unless a tenant adapter is mounted.
         .route("/channels", post(channels_request_session))
@@ -3739,6 +3772,29 @@ mod tests {
         assert!(identities.authenticate_password("owner@example.test", "replacement password phrase", None).is_ok());
         let replay = app.oneshot(request("/reset", json!({"token":reset.token,"password":"replacement password phrase"}))).await.unwrap();
         assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// The desktop client's node list is one handler, not two projections:
+    /// `/computer/nodes` is mounted inside the Session-scoped group and runs the
+    /// same `nodes::list` as `/nodes`, so the shape can never drift.
+    #[test]
+    fn computer_nodes_list_is_the_same_handler_as_nodes() {
+        let source = include_str!("lib.rs");
+        let member = source
+            .split("let authenticated: Router<WebState> = Router::new()")
+            .nth(1)
+            .expect("authenticated group")
+            .split("let cloud: Router<WebState>")
+            .next()
+            .expect("authenticated group end");
+        assert!(
+            member.contains(r#".route("/computer/nodes", get(nodes::list))"#),
+            "the client's node list is the tenant-scoped nodes handler"
+        );
+        assert!(
+            member.contains(r#".route("/nodes", get(nodes::list))"#),
+            "/nodes keeps the same handler"
+        );
     }
 
     #[tokio::test]

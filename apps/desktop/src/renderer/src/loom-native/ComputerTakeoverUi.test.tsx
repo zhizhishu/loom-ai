@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ComputerAgentApprovalCards, ComputerAgentModeControls } from './ComputerAgentAccess'
-import type { ComputerFrame } from './host-services'
+import { ComputerAgentApprovalCards, ComputerAgentModeControls, ComputerShareScopeBadges, createDeviceShare, revokeDeviceShare } from './ComputerAgentAccess'
+import type { ComputerFrame, ComputerShareGrant, ComputerShareListing, ComputerShareScope, ComputerSharingPort, ComputerSharedNode } from './host-services'
 import { COMPUTER_MIN_FRAME_INTERVAL_MS, ComputerPanel, computerFrameAgeText, computerFrameIntervalMs, createComputerFramePump } from './ComputerPanel'
+import { SharedDeviceList } from './ComputerWorkspace'
 
 function frame(seq: number, capturedAt = Date.now()): ComputerFrame {
   return { blob: new Blob([]), bounds: { x: 0, y: 0, width: 1280, height: 720 }, width: 1280, height: 720, seq, capturedAt }
@@ -210,5 +211,122 @@ describe('single-flight frame pump', () => {
     pump.stop()
     await vi.advanceTimersByTimeAsync(computerFrameIntervalMs(false))
     expect(capture).toHaveBeenCalledTimes(1)
+  })
+})
+
+const OWNER_TENANT = 'auth::CLOUD_OWNER_ID'
+
+function shareGrant(overrides: Partial<ComputerShareGrant> = {}): ComputerShareGrant {
+  return {
+    grantId: 'grant-1', nodeId: 'node_a', ownerTenantId: OWNER_TENANT, granteeTenantId: 'tenant-b',
+    scopes: ['computer.view'], expiresAt: null, revokedAt: null, revision: 1, grantedBy: OWNER_TENANT,
+    createdAt: 1767225600000, ...overrides
+  }
+}
+
+/** Only the four port methods, so a call has exactly one place to be recorded. */
+function sharingPort(overrides: Partial<ComputerSharingPort> = {}): ComputerSharingPort & { calls: string[] } {
+  const calls: string[] = []
+  const port: ComputerSharingPort & { calls: string[] } = {
+    calls,
+    sharedNodes: async () => { calls.push('sharedNodes'); return [] },
+    list: async nodeId => { calls.push(`list:${nodeId}`); return { shares: [], audit: [] } },
+    create: async (nodeId, input) => {
+      calls.push(`create:${nodeId}:${input.granteeTenantId}:${input.scopes.join('+')}`)
+      return shareGrant({ nodeId, granteeTenantId: input.granteeTenantId, scopes: [...input.scopes] })
+    },
+    revoke: async (nodeId, grantId) => {
+      calls.push(`revoke:${nodeId}:${grantId}`)
+      return shareGrant({ grantId, nodeId, revokedAt: 1767225700000, revision: 2 })
+    },
+    ...overrides
+  }
+  return port
+}
+
+describe('device sharing in the computer panel', () => {
+  it('shows one badge per issued scope and never one for a scope that was not issued', () => {
+    const view = renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.view'], english: false }))
+    expect(view).toContain('ln-share-scope is-view')
+    expect(view).toContain('查看')
+    expect(view).not.toContain('人工控制')
+    expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.control'], english: false })))
+      .toContain('人工控制')
+    expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.control'], english: false })))
+      .not.toContain('助手控屏')
+    expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.agent_control'], english: false })))
+      .not.toContain('人工控制')
+    expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: [], english: false }))).toBe('')
+    // An unknown scope is dropped, never drawn as the view badge.
+    expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.root'] as unknown as ComputerShareScope[], english: false }))).toBe('')
+    expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.view', 'computer.view'], english: false })))
+      .toContain('ln-share-scope is-view')
+    expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.view', 'computer.view'], english: false }))
+      .match(/ln-share-scope is-view/g)).toHaveLength(1)
+  })
+
+  it('lists devices other tenants shared under the product label, with their scopes', () => {
+    const nodes: ComputerSharedNode[] = [
+      { nodeId: 'node_shared', displayName: '机房电脑', status: 'online', os: 'linux', computerProtocolVersions: [1], shared: true, ownerTenantId: 'tenant-a', scopes: ['computer.view'] }
+    ]
+    const html = renderToStaticMarkup(createElement(SharedDeviceList, { nodes, english: false }))
+    expect(html).toContain('共享给我的设备')
+    expect(html).toContain('机房电脑')
+    expect(html).toContain('tenant-a')
+    expect(html).toContain('查看')
+    expect(html).not.toContain('人工控制')
+    expect(renderToStaticMarkup(createElement(SharedDeviceList, { nodes: [], english: false }))).toContain('还没有共享给我的设备。')
+  })
+
+  it('revokes a real grant through the port, once, and requires a revoked receipt', async () => {
+    const port = sharingPort()
+    const item = shareGrant()
+    await expect(revokeDeviceShare(port, 'node_a', item.grantId, '未确认')).resolves.toMatchObject({ grantId: 'grant-1', revokedAt: 1767225700000 })
+    expect(port.calls).toEqual(['revoke:node_a:grant-1'])
+    // A receipt that does not say this grant is revoked is not a success.
+    const stale = sharingPort({ revoke: async () => shareGrant({ revokedAt: null }) })
+    await expect(revokeDeviceShare(stale, 'node_a', item.grantId, '未确认')).rejects.toThrow('未确认')
+    // A receipt for another grant is not this grant either.
+    const other = sharingPort({ revoke: async () => shareGrant({ grantId: 'grant-2', revokedAt: 1767225700000 }) })
+    await expect(revokeDeviceShare(other, 'node_a', item.grantId, '未确认')).rejects.toThrow('未确认')
+    // A receipt without a revocation time (the desktop bridge used to hand back whatever
+    // Main passed through) is not a success either.
+    for (const receipt of [{}, { grantId: 'grant-1' }, { ...shareGrant(), revokedAt: undefined }, { ...shareGrant(), revokedAt: 0 }] as unknown[]) {
+      const shapeless = sharingPort({ revoke: async () => receipt as ComputerShareGrant })
+      await expect(revokeDeviceShare(shapeless, 'node_a', item.grantId, '未确认')).rejects.toThrow('未确认')
+    }
+  })
+
+  it('creates a grant with exactly the ticked scopes and refuses a receipt that widens or drops one', async () => {
+    const port = sharingPort()
+    await createDeviceShare(port, 'node_a', 'tenant-b', ['computer.view', 'computer.control'], '未确认')
+    expect(port.calls).toEqual(['create:node_a:tenant-b:computer.view+computer.control'])
+    // The Host intersects: a receipt that hands back an extra scope is not this request.
+    const widened = sharingPort({ create: async () => shareGrant({ scopes: ['computer.view', 'computer.control', 'computer.agent_control'] }) })
+    await expect(createDeviceShare(widened, 'node_a', 'tenant-b', ['computer.view', 'computer.control'], '未确认')).rejects.toThrow('未确认')
+    const dropped = sharingPort({ create: async () => shareGrant({ scopes: [] }) })
+    await expect(createDeviceShare(dropped, 'node_a', 'tenant-b', ['computer.view'], '未确认')).rejects.toThrow('未确认')
+    const elsewhere = sharingPort({ create: async () => shareGrant({ nodeId: 'node_b' }) })
+    await expect(createDeviceShare(elsewhere, 'node_a', 'tenant-b', ['computer.view'], '未确认')).rejects.toThrow('未确认')
+    const anotherTenant = sharingPort({ create: async () => shareGrant({ granteeTenantId: 'tenant-c' }) })
+    await expect(createDeviceShare(anotherTenant, 'node_a', 'tenant-b', ['computer.view'], '未确认')).rejects.toThrow('未确认')
+    // A shapeless receipt is refused before any field is read off it.
+    const shapeless = sharingPort({ create: async () => ({}) as ComputerShareGrant })
+    await expect(createDeviceShare(shapeless, 'node_a', 'tenant-b', ['computer.view'], '未确认')).rejects.toThrow('未确认')
+  })
+
+  // No DOM harness here, so the two things a click could break are pinned where they live:
+  // a read-only share keeps a disabled takeover button, and the sharing port keeps one
+  // identity per workbench so the list cannot re-fetch on every render.
+  it('renders a disabled takeover button for a read-only share instead of hiding it', () => {
+    const panel = readFileSync(new URL('./ComputerPanel.tsx', import.meta.url), 'utf8')
+    expect(panel).toContain('<button type="button" className="ln-action" disabled aria-disabled="true">{copy.takeoverReadOnly}</button>')
+    expect(panel).toContain('const access = computerShareAccess(scopes)')
+    expect(panel).toContain('if (!port || !access.control || !viewRef.current || busy) return')
+    const workspace = readFileSync(new URL('./ComputerWorkspace.tsx', import.meta.url), 'utf8')
+    expect(workspace).toContain('const sharing=useMemo(()=>workbench?.sharing??desktopComputerSharing(),[workbench])')
+    expect(workspace).toContain('},[workbench,sharing])')
+    // A shared device must reach the node-scoped assistant routes, not the Owner-only ones.
+    expect(workspace).toContain('if(sharedSelected)return desktopRemoteComputer(nodeId)??workbench?.remoteComputer?.(nodeId)')
   })
 })

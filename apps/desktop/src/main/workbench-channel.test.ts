@@ -109,17 +109,34 @@ const routeCases: RouteCase[] = [
   ['input', 'POST', 'computer/input', { viewId: 'view-1', controlId: 'control-1', generation: 2, seq: 11, event: { kind: 'key', key: 'enter' } }, { viewId: 'view-1', controlId: 'control-1', generation: 2, seq: 11, event: { kind: 'key', key: 'enter' }, consent: true }],
   ['input', 'POST', 'computer/input', { viewId: 'view-1', controlId: 'control-1', generation: 2, seq: 12, event: { kind: 'text', text: '你好 loom' } }, { viewId: 'view-1', controlId: 'control-1', generation: 2, seq: 12, event: { kind: 'text', text: '你好 loom' }, consent: true }],
   ['agentsList', 'POST', 'computer/agents/list', {}, {}],
+  // A node id moves the whole assistant family to the Member-scoped node routes, exactly
+  // where the Web adapter puts it; approvals stay on the tenant route either way.
+  ['agentsList', 'POST', 'computer/nodes/node_remote-1/agents/list', { nodeId: 'node_remote-1' }, {}],
   ['agentsGrant', 'POST', 'computer/agents/grant', { assistantId: 'member-1', deviceId: 'screen-1', scope: 'control', expectedConfigDigest: digest, ttlSeconds: 600 }, { assistantId: 'member-1', deviceId: 'screen-1', scope: 'control', expectedConfigDigest: digest, ttlSeconds: 600, consent: true }],
-  ['agentsGrant', 'POST', 'computer/agents/grant', { assistantId: 'member-1', deviceId: 'screen-1', scope: 'view', expectedConfigDigest: `sha256:${digest}`, ttlSeconds: 60, nodeId: 'node_remote-1' }, { assistantId: 'member-1', deviceId: 'screen-1', scope: 'view', expectedConfigDigest: `sha256:${digest}`, ttlSeconds: 60, nodeId: 'node_remote-1', consent: true }],
+  ['agentsGrant', 'POST', 'computer/nodes/node_remote-1/agents/grant', { assistantId: 'member-1', deviceId: 'screen-1', scope: 'view', expectedConfigDigest: `sha256:${digest}`, ttlSeconds: 60, nodeId: 'node_remote-1' }, { assistantId: 'member-1', deviceId: 'screen-1', scope: 'view', expectedConfigDigest: `sha256:${digest}`, ttlSeconds: 60, nodeId: 'node_remote-1', consent: true }],
   // 0 is the Host's own default grant length, exactly as the wire type allows.
   ['agentsGrant', 'POST', 'computer/agents/grant', { assistantId: 'member-1', deviceId: 'screen-1', scope: 'control', expectedConfigDigest: digest, ttlSeconds: 0 }, { assistantId: 'member-1', deviceId: 'screen-1', scope: 'control', expectedConfigDigest: digest, ttlSeconds: 0, consent: true }],
   ['agentsRevoke', 'POST', 'computer/agents/revoke', { grantId: 'grant-1' }, { grantId: 'grant-1' }],
+  ['agentsRevoke', 'POST', 'computer/nodes/node_remote-1/agents/revoke', { grantId: 'grant-1', nodeId: 'node_remote-1' }, { grantId: 'grant-1' }],
   ['agentModeStatus', 'POST', 'computer/agents/mode/status', { assistantId: 'member-1' }, { assistantId: 'member-1' }],
+  ['agentModeStatus', 'POST', 'computer/nodes/node_remote-1/agents/mode/status', { assistantId: 'member-1', nodeId: 'node_remote-1' }, { assistantId: 'member-1' }],
   ['agentSetMode', 'POST', 'computer/agents/mode', { assistantId: 'member-1', mode: 'full' }, { assistantId: 'member-1', mode: 'full' }],
+  ['agentSetMode', 'POST', 'computer/nodes/node_remote-1/agents/mode', { assistantId: 'member-1', mode: 'full', nodeId: 'node_remote-1' }, { assistantId: 'member-1', mode: 'full' }],
   ['agentApprovalsList', 'POST', 'computer/agents/approvals/list', {}, {}],
   ['agentApprovalsList', 'POST', 'computer/agents/approvals/list', { assistantId: 'member-1' }, { assistantId: 'member-1' }],
   ['agentDecideApproval', 'POST', 'computer/agents/approvals/decide', { approvalId: 'approval-1', decision: 'approve' }, { approvalId: 'approval-1', decision: 'approve', scope: 'once' }],
-  ['agentDecideApproval', 'POST', 'computer/agents/approvals/decide', { approvalId: 'approval-1', decision: 'deny', scope: 'run', digest }, { approvalId: 'approval-1', decision: 'deny', scope: 'run', digest }]
+  ['agentDecideApproval', 'POST', 'computer/agents/approvals/decide', { approvalId: 'approval-1', decision: 'deny', scope: 'run', digest }, { approvalId: 'approval-1', decision: 'deny', scope: 'run', digest }],
+  // Device sharing: the same node routes the Web adapter calls, plus the one read that
+  // lists what other tenants shared here. Both reads are plain GETs without a body.
+  ['sharesList', 'GET', 'nodes/node_remote-1/shares', { nodeId: 'node_remote-1' }, null],
+  ['sharesCreate', 'POST', 'nodes/node_remote-1/shares', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['computer.view'] }, { granteeTenantId: 'tenant-b', scopes: ['computer.view'] }],
+  // Each device scope stands alone: control and assistant control are separate requests,
+  // never added because another scope was ticked.
+  ['sharesCreate', 'POST', 'nodes/node_remote-1/shares', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['computer.control'] }, { granteeTenantId: 'tenant-b', scopes: ['computer.control'] }],
+  ['sharesCreate', 'POST', 'nodes/node_remote-1/shares', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['computer.view', 'computer.control', 'computer.agent_control'], expiresAt: 1767225600000 }, { granteeTenantId: 'tenant-b', scopes: ['computer.view', 'computer.control', 'computer.agent_control'], expiresAt: 1767225600000 }],
+  ['sharesCreate', 'POST', 'nodes/node_remote-1/shares', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['computer.view'], expiresAt: null }, { granteeTenantId: 'tenant-b', scopes: ['computer.view'], expiresAt: null }],
+  ['sharesRevoke', 'POST', 'nodes/node_remote-1/shares/grant-1/revoke', { nodeId: 'node_remote-1', grantId: 'grant-1' }, {}],
+  ['sharedComputerNodes', 'GET', 'computer/shared-nodes', {}, null]
 ]
 
 describe('desktop workbench channel', () => {
@@ -227,7 +244,25 @@ describe('desktop workbench channel', () => {
       ['agentsRevoke', {}],
       ['agentSetMode', { assistantId: 'member-1', mode: 'root' }],
       ['agentDecideApproval', { approvalId: 'approval-1', decision: 'maybe' }],
-      ['agentDecideApproval', { approvalId: 'approval-1', decision: 'deny', scope: 'forever' }]
+      ['agentDecideApproval', { approvalId: 'approval-1', decision: 'deny', scope: 'forever' }],
+      // Sharing: no node id, no scopes, an unknown scope, a duplicate, the assistant
+      // grant family's own `view`/`control` names, and an unusable expiry are all refused
+      // in Main before any Host request exists.
+      ['sharesList', {}],
+      ['sharesList', { nodeId: '../node_remote-1' }],
+      ['sharesCreate', { granteeTenantId: 'tenant-b', scopes: ['computer.view'] }],
+      ['sharesCreate', { nodeId: 'node_remote-1', scopes: ['computer.view'] }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: '', scopes: ['computer.view'] }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: [] }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: 'computer.view' }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['computer.view', 'computer.view'] }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['view'] }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['control'] }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['computer.view'], expiresAt: -1 }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['computer.view'], expiresAt: 1.5 }],
+      ['sharesCreate', { nodeId: 'node_remote-1', granteeTenantId: 'tenant-b', scopes: ['computer.view'], expiresAt: 'tomorrow' }],
+      ['sharesRevoke', { nodeId: 'node_remote-1' }],
+      ['sharesRevoke', { nodeId: 'node_remote-1', grantId: '' }]
     ]
     for (const [operation, input] of rejected) {
       const calls = host(() => Response.json({ ok: true }))

@@ -3,8 +3,8 @@ import type { AgentProfile } from './types'
 import { ComputerAgentAccess } from './ComputerAgentAccess'
 import { ComputerUnavailableHint } from './ComputerUnavailableHint'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ComputerAgentApproval, ComputerControl, ComputerEvent, ComputerFrame, ComputerPort, ComputerStatus, ComputerView } from './host-services'
-import { hostFeatureError, screenPoint, wheelDetent } from './host-services'
+import type { ComputerAgentApproval, ComputerControl, ComputerEvent, ComputerFrame, ComputerPort, ComputerShareScope, ComputerStatus, ComputerView } from './host-services'
+import { computerShareAccess, computerShareCopy, hostFeatureError, screenPoint, wheelDetent } from './host-services'
 import { Icon, IconButton } from './icons'
 import { FormMessage } from './Controls'
 import { uiAttribute, useInterfaceLanguage } from '../interface-language'
@@ -93,7 +93,7 @@ export function createComputerFramePump(options: {
 
 /** A user-consented live Host view. Capture and input are separate grants.
  * No automatic reacquisition, invisible heartbeat, credential or screenshot storage. */
-export function ComputerPanel({ port, client, agent = null, theme = 'day', retryDiscovery, openSettings }: { port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void }) {
+export function ComputerPanel({ port, client, agent = null, theme = 'day', scopes, retryDiscovery, openSettings }: { port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; scopes?: readonly ComputerShareScope[]; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void }) {
   const [status, setStatus] = useState<ComputerStatus | null>(null)
   const [view, setView] = useState<ComputerView | null>(null)
   const [control, setControl] = useState<ComputerControl | null>(null)
@@ -115,6 +115,10 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
   const clockSkew = useRef(0)
   const wakeFrame = useRef<(() => void) | null>(null)
   const interfaceLanguage = useInterfaceLanguage()
+  // Own device (`scopes` undefined) keeps every capability; a shared device gets exactly
+  // the scopes the Host issued. View only is a real state of this panel, not a hidden one.
+  const copy = computerShareCopy(interfaceLanguage === 'en')
+  const access = computerShareAccess(scopes)
   // The Host publishes its own floor; the UI never asks for a frame closer than that.
   const minFrameIntervalMs = Math.max(COMPUTER_MIN_FRAME_INTERVAL_MS, status?.limits?.minFrameIntervalMs ?? 0)
 
@@ -218,7 +222,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
   }, [control?.controlId, port, dropControl])
 
   const beginView = async () => {
-    if (!port || !status?.device || busy) return
+    if (!port || !access.view || !status?.device || busy) return
     const ticket = ++epoch.current
     setBusy(true); setError('')
     try {
@@ -229,7 +233,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     finally { setBusy(false) }
   }
   const acquire = async () => {
-    if (!port || !viewRef.current || busy) return
+    if (!port || !access.control || !viewRef.current || busy) return
     const current = viewRef.current
     const ticket = epoch.current
     setBusy(true); setError('')
@@ -308,11 +312,11 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     y: ((pendingApproval.y - frame.bounds.y) / frame.bounds.height) * 100,
   } : null
   return <section className="ln-computer-panel" aria-label={uiAttribute("电脑控制")}>
-    <div className="ln-computer-title"><div><strong>{uiAttribute("电脑")}</strong><span>{control ? uiAttribute("由你控制") : view ? uiAttribute("仅查看") : uiAttribute("未连接")}</span></div><IconButton icon="refresh" label={uiAttribute("检查电脑连接")} disabled={busy || !!view} onClick={() => { void refreshStatus() }}/></div>
-    <p className="ln-computer-scope">{uiAttribute("先允许查看屏幕；点一下画面立即接管鼠标和键盘，最长五分钟，可点“交还助手”停止。")}</p>
+    <div className="ln-computer-title"><div><strong>{uiAttribute("电脑")}</strong><span>{control ? uiAttribute("由你控制") : view ? access.readOnly && scopes !== undefined ? copy.readOnly : uiAttribute("仅查看") : uiAttribute("未连接")}</span></div><IconButton icon="refresh" label={uiAttribute("检查电脑连接")} disabled={busy || !!view} onClick={() => { void refreshStatus() }}/></div>
+    <p className="ln-computer-scope">{access.readOnly && scopes !== undefined ? copy.readOnlyNote : uiAttribute("先允许查看屏幕；点一下画面立即接管鼠标和键盘，最长五分钟，可点“交还助手”停止。")}</p>
     {error && <><FormMessage error>{uiAttribute(presentErrorMessage(error))}</FormMessage>{presentErrorMessage(error) !== error && <details><summary>{uiAttribute('诊断详情')}</summary><pre>{error}</pre></details>}</>}
     <ComputerUnavailableHint status={status} viewActive={!!view} busy={busy} hasPort={!!port} statusFailed={statusCheckFailed} refreshStatus={port ? refreshStatus : undefined} retryDiscovery={retryDiscovery} openSettings={openSettings}/>
-    <div ref={screen} className={`ln-computer-screen${control ? ' is-controlled' : ''}`} tabIndex={control ? 0 : -1} role={control ? 'application' : undefined} aria-label={control ? uiAttribute("远程桌面输入区域；Escape交还助手") : uiAttribute("所选电脑屏幕；点击接管")} onKeyDown={event => {
+    <div ref={screen} className={`ln-computer-screen${control ? ' is-controlled' : ''}`} tabIndex={control ? 0 : -1} role={control ? 'application' : undefined} aria-label={control ? uiAttribute("远程桌面输入区域；Escape交还助手") : access.readOnly ? copy.screenReadOnly : uiAttribute("所选电脑屏幕；点击接管")} onKeyDown={event => {
       if (!controlRef.current) return
       if (event.key === 'Escape') { event.preventDefault(); void dropControl(); return }
       if (event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return
@@ -330,9 +334,9 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
         if (point) send({ kind: 'pointer', action: 'click', button: 'right', ...point })
       }}/>{pendingApproval && targetRect && <span aria-hidden="true" className="ln-computer-approval-target" style={{ left: `${targetRect.x}%`, top: `${targetRect.y}%`, width: `${targetRect.w}%`, height: `${targetRect.h}%` }}/>}{pendingApproval && targetPoint && <span aria-hidden="true" className="ln-computer-cursor" style={{ left: `${targetPoint.x}%`, top: `${targetPoint.y}%` }}><svg viewBox="0 0 16 16" focusable="false"><path d="M0 0 L15 6.5 L7.5 8.5 L5.5 15 Z"/></svg></span>}</div> : <div className="ln-computer-placeholder"><Icon name="computer" size={43}/><strong>{view ? uiAttribute("正在连接屏幕…") : !port ? uiAttribute("此设备暂不支持查看屏幕") : status?.ready ? uiAttribute("查看这台电脑的屏幕") : uiAttribute("电脑连接未就绪")}</strong><span>{view ? uiAttribute("请稍候") : status?.ready ? uiAttribute("点击下方按钮开始查看") : uiAttribute("请检查电脑连接")}</span></div>}
     </div>
-    <div className="ln-computer-actions">{!view ? <button type="button" className="ln-action is-primary" disabled={busy || !port || !status?.ready || !status.device} onClick={() => { void beginView() }}>{uiAttribute("允许本次查看屏幕")}</button> : <><button type="button" className="ln-action" onClick={() => { void stop() }}>{uiAttribute("断开画面")}</button>{control ? <button type="button" className="ln-action is-danger" onClick={() => { void dropControl() }}>{uiAttribute("交还助手 · {0}秒", seconds)}</button> : <button type="button" className="ln-action is-primary" disabled={busy || !frame} onClick={() => { void acquire() }}>{uiAttribute("接管电脑")}</button>}</>}</div>
+    <div className="ln-computer-actions">{!view ? <button type="button" className="ln-action is-primary" disabled={busy || !port || !access.view || !status?.ready || !status.device} onClick={() => { void beginView() }}>{uiAttribute("允许本次查看屏幕")}</button> : <><button type="button" className="ln-action" onClick={() => { void stop() }}>{uiAttribute("断开画面")}</button>{control ? <button type="button" className="ln-action is-danger" onClick={() => { void dropControl() }}>{uiAttribute("交还助手 · {0}秒", seconds)}</button> : access.control ? <button type="button" className="ln-action is-primary" disabled={busy || !frame} onClick={() => { void acquire() }}>{uiAttribute("接管电脑")}</button> : <button type="button" className="ln-action" disabled aria-disabled="true">{copy.takeoverReadOnly}</button>}</>}</div>
     {control && <div className="ln-computer-inputs"><p>{uiAttribute("点击画面后可打字。按 Esc 交还助手；离开页面或五分钟后自动停止。")}</p><div className="ln-computer-keys">{[['Enter','enter'],['Tab','tab'],['Esc','escape'],['⌫','backspace'],['↑','up'],['↓','down']].map(([label,key]) => <button key={key} type="button" className="ln-action" onClick={() => send({ kind: 'key', key: key! })}>{label}</button>)}</div><form onSubmit={event => { event.preventDefault(); if (text.trim()) { send({ kind: 'text', text }); setText('') } }}><input value={text} onChange={event => setText(event.target.value)} maxLength={2048} placeholder={uiAttribute("向电脑输入文字…")} aria-label={uiAttribute("发送到电脑的文字")} autoComplete="off"/><button type="submit" className="ln-action" disabled={!text}>{uiAttribute("输入")}</button></form></div>}
     {frame && <small className="ln-computer-footnote">{frame.width} × {frame.height} · {view?.platform} · {computerFrameAgeText(interfaceLanguage === 'en', frameAgeSeconds)} {uiAttribute("· 查看授权仅限本次连接")}</small>}
-    {client && <ComputerAgentAccess key={agent?.agentId} port={port?.agents} client={client} agent={agent} device={status?.device ?? null} theme={theme}/>}
+    {client && access.agent && <ComputerAgentAccess key={agent?.agentId} port={port?.agents} client={client} agent={agent} device={status?.device ?? null} theme={theme}/>}
   </section>
 }

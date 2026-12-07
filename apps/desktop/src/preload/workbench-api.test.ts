@@ -19,7 +19,8 @@ beforeEach(() => {
 
 describe('actual preload workbench API', () => {
   it('exposes fixed methods, not a request/URL proxy', async () => {
-    expect(Object.keys(api.workbench).sort()).toEqual(['catalog', 'computer', 'computerNodes', 'importMcp', 'preview'])
+    expect(Object.keys(api.workbench).sort()).toEqual(['catalog', 'computer', 'computerNodes', 'importMcp', 'preview', 'sharing'])
+    expect(Object.keys(api.workbench.sharing).sort()).toEqual(['create', 'list', 'revoke', 'sharedNodes'])
     await api.workbench.catalog('thread')
     expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'catalog', { threadId: 'thread' })
     await api.workbench.preview('source', 'digest')
@@ -71,6 +72,35 @@ describe('actual preload workbench API', () => {
     expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'agentApprovalsList', { assistantId: 'assistant' })
     await agents.decideApproval('approval', 'approve')
     expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'agentDecideApproval', { approvalId: 'approval', decision: 'approve', scope: 'once', digest: undefined })
+  })
+
+  it('carries the node id on every assistant call so a shared tenant stays on the node routes', async () => {
+    const agents = api.workbench.computer.agents
+    await agents.list('node_a')
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'agentsList', { nodeId: 'node_a' })
+    await agents.revoke('grant', 'node_a')
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'agentsRevoke', { grantId: 'grant', nodeId: 'node_a' })
+    await agents.modeStatus('assistant', 'node_a')
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'agentModeStatus', { assistantId: 'assistant', nodeId: 'node_a' })
+    await agents.setMode('assistant', 'full', 'node_a')
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'agentSetMode', { assistantId: 'assistant', mode: 'full', nodeId: 'node_a' })
+    // Without a node id the Owner-only family keeps its exact old payloads.
+    await agents.list()
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'agentsList', {})
+    await agents.revoke('grant')
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'agentsRevoke', { grantId: 'grant' })
+  })
+
+  it('keeps every device sharing call on the same fixed channel', async () => {
+    const sharing = api.workbench.sharing
+    await sharing.sharedNodes()
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'sharedComputerNodes', {})
+    await sharing.list('node_a')
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'sharesList', { nodeId: 'node_a' })
+    await sharing.create('node_a', { granteeTenantId: 'tenant-b', scopes: ['computer.view'] })
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'sharesCreate', { granteeTenantId: 'tenant-b', scopes: ['computer.view'], nodeId: 'node_a' })
+    await sharing.revoke('node_a', 'grant-1')
+    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('loom:workbench', 'sharesRevoke', { nodeId: 'node_a', grantId: 'grant-1' })
   })
 
   it('preserves cloneable Host error codes instead of Electron remote errors', async () => {

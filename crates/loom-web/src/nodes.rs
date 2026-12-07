@@ -52,6 +52,12 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 pub(crate) mod computer;
 mod process_bridge;
 pub(crate) mod process_pipe;
+/// The device-share ACL of this same side table.
+pub(crate) mod share;
+/// The share types the transports import. Re-exported at the node level so a
+/// transport may name `crate::nodes::{NodeShareProof, ShareScope}` instead of the
+/// module path; both resolve to the one definition.
+pub(crate) use share::{NodeShareProof, ShareScope};
 mod workspace_rpc;
 
 pub const PAIRING_TTL: Duration = Duration::from_secs(10 * 60);
@@ -75,7 +81,11 @@ const PAIRING_KIND: &[u8] = b"loom-node-pairing-v1\0";
 /// private file beside that store rather than in memory, where a restart would
 /// turn one member's node back into an Owner node.
 const TENANT_LEDGER_FILE: &str = "node-tenants.json";
-const TENANT_LEDGER_VERSION: u32 = 1;
+/// Version 2 added the device-share map. A version-1 document is still read (it
+/// simply granted nothing); a Host older than this refuses the whole file rather
+/// than dropping the grants on its next publish, which is the only answer that
+/// cannot silently revive a share.
+const TENANT_LEDGER_VERSION: u32 = 2;
 /// A side table larger than this was not written by this Host. It is refused
 /// whole, because a partial read could silently drop a binding.
 const MAX_TENANT_LEDGER_BYTES: u64 = 512 * 1024;
@@ -324,13 +334,20 @@ struct TenantBinding {
 /// tenant is read from the node it ran on (see `run_owner_tenant`), so there is
 /// nothing to evict and a finished member's output can never turn into the Owner's.
 /// The `runs` key is still accepted when an older document has one.
-#[derive(Debug, Default, Deserialize, Serialize)]
+///
+/// `shares` is the device-share ACL of exactly the same nodes, keyed by grant id.
+/// It lives here rather than in a second table so one lock, one strict reader and
+/// one atomic publish decide both ownership and sharing: a grant can never describe
+/// a node whose ownership row was published separately.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct TenantLedgerFile {
     #[serde(default)]
     version: u32,
     #[serde(default)]
     nodes: BTreeMap<String, TenantBinding>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    shares: BTreeMap<String, share::ShareGrantRecord>,
 }
 
 /// Node and run ownership, loaded once from the private side table and mutated in
@@ -402,6 +419,16 @@ impl TenantLedger {
     }
 
     fn persist(&mut self) -> Result<(), &'static str> {
+        let file = self.file.clone();
+        self.persist_candidate(file)
+    }
+
+    /// Publish one candidate document and commit it in memory only after the
+    /// durable write succeeded.
+    ///
+    /// The ACL needs this shape: a grant is built in a copy of the file, so a failed
+    /// write leaves no in-memory grant that a later read could mint a proof from.
+    fn persist_candidate(&mut self, file: TenantLedgerFile) -> Result<(), &'static str> {
         if self.poisoned {
             return Err("node_tenant_unavailable");
         }
@@ -410,12 +437,15 @@ impl TenantLedger {
             // binding survives its own restart.
             return Err("node_tenant_unavailable");
         };
-        self.file.version = TENANT_LEDGER_VERSION;
-        let bytes = serde_json::to_vec(&self.file).map_err(|_| "node_tenant_unavailable")?;
+        let mut file = file;
+        file.version = TENANT_LEDGER_VERSION;
+        let bytes = serde_json::to_vec(&file).map_err(|_| "node_tenant_unavailable")?;
         if bytes.len() as u64 > MAX_TENANT_LEDGER_BYTES {
             return Err("node_tenant_unavailable");
         }
-        atomic_write_private_bytes(&path, &bytes).map_err(|_| "node_tenant_unavailable")
+        atomic_write_private_bytes(&path, &bytes).map_err(|_| "node_tenant_unavailable")?;
+        self.file = file;
+        Ok(())
     }
 }
 
@@ -496,6 +526,10 @@ fn read_tenant_ledger(path: &FsPath) -> Result<Option<TenantLedgerFile>, ()> {
     }) {
         return Err(());
     }
+    // The share map is admitted by the ACL itself, strictly and before any authority
+    // is read: one bad row refuses the whole document rather than half-loading a
+    // grant.
+    share::read_ledger_shares(&document)?;
     let file: TenantLedgerFile = serde_json::from_value(document).map_err(|_| ())?;
     // A newer version may mean something this Host cannot read. Refusing is the
     // only answer that cannot downgrade a member's node to the Owner.
@@ -578,6 +612,22 @@ pub struct Hub {
     /// covers an in-memory lookup plus, on the two write paths, one bounded
     /// private-file publish, and it is never held across an `.await`.
     tenants: StdMutex<TenantLedger>,
+    /// Serializes the whole read-modify-publish of the device-share audit trail.
+    ///
+    /// It is a separate lock from `tenants`, always taken with **no** ledger guard
+    /// held, because a concurrent append that read the file before another one wrote
+    /// it would publish over it and silently drop a row. The ledger lock is always
+    /// the *inner* one of the two.
+    share_audit: StdMutex<()>,
+    /// Node ids whose device-share authority was revoked but whose transport state
+    /// (views, control lease, agent grants) is not yet confirmed released.
+    ///
+    /// A gate that detects a deadline or an identity death revokes the row on the
+    /// spot, with no request left to follow; this queue is what carries that node to
+    /// the one-second sweep, which owns the async release. Bounded and deduplicated:
+    /// the grant is already dead when it is enqueued, so evicting an entry only
+    /// delays a best-effort release, it never reopens access.
+    share_invalidation: StdMutex<Vec<String>>,
     /// Test-only pause after a hello is accepted and before the socket is registered.
     #[cfg(test)]
     attach_gate: Mutex<Option<Arc<AttachGate>>>,
@@ -614,6 +664,8 @@ impl Hub {
             runtime_directory: OnceLock::new(),
             workspace_prepare: Mutex::new(()),
             builtin_jobs: Arc::new(tokio::sync::Semaphore::new(16)),
+            share_audit: StdMutex::new(()),
+            share_invalidation: StdMutex::new(Vec::new()),
             inner: Mutex::new(Inner {
                 pairings: HashMap::new(),
                 pairing_failures: PairingLimiter {
@@ -2252,6 +2304,11 @@ impl Hub {
                 revoked_at
             }
         };
+        // Every device-share grant on this node dies with it, in the same durable
+        // ledger the ownership binding lives in. Idempotent, so the retryable tenant
+        // cascade keeps working, and a failed publish never reopens access: the node
+        // itself is already revoked and every share gate re-reads the pairing state.
+        let _ = self.revoke_shares_for_node(node_id, share::now_ms(), tenant_id);
         let running = self.store.running_for_node(node_id);
         let mut interrupt_failed = running.is_err();
         for run in running.unwrap_or_default() {
@@ -4090,6 +4147,51 @@ fn validate_exec(body: &ExecRequest) -> Result<(), &'static str> {
 /// read) has to derive it the same way before it calls the hub's guards.
 pub(crate) fn tenant_scope(session: &Session) -> Option<&str> {
     (!session.is_cloud_owner()).then_some(session.cloud_user_id.as_str())
+}
+
+/// The device-share decision gate. See [`share::check`]: the grant row, the node's
+/// current owner, the node's pairing state and both identities are re-read on every
+/// call, and a deadline or a dead/changed identity is made permanent. It writes no
+/// audit row - a transport that re-checks per frame must not multiply writes.
+///
+/// Synchronous on purpose: a transport may run it inside the device's own input
+/// gate, and it never takes that gate, never awaits and never calls back into the
+/// transport.
+///
+/// Ownership is *not* widened by this gate: `assert_node_owned_by_tenant`, the run
+/// and output gates, the workspace gates and the shim binding are untouched, so
+/// `exec`, the process pipes, run output and the shim stay owner-only.
+pub(crate) fn share_check(
+    state: &WebState,
+    proof: &NodeShareProof,
+    scope: ShareScope,
+) -> Result<(), &'static str> {
+    share::check(state, proof, scope)
+}
+
+/// The admission gate for one operation or one agent tool call: [`share::admit`]
+/// runs the same decision and writes one durable `allow`/`deny` row named by the
+/// caller, before the caller reaches the device or the bridge. A failed append
+/// refuses the call.
+pub(crate) fn share_admit(
+    state: &WebState,
+    proof: &NodeShareProof,
+    scope: ShareScope,
+    action: &'static str,
+) -> Result<(), &'static str> {
+    share::admit(state, proof, scope, action)
+}
+
+/// Record how an admitted operation ended, when its transport can report it. The
+/// stored result is the closed set `"ok"`/`"failed"`; a failed append never
+/// reverses work that already reached the device.
+pub(crate) fn share_complete(
+    state: &WebState,
+    proof: &NodeShareProof,
+    action: &'static str,
+    result: &str,
+) -> Result<(), &'static str> {
+    share::complete(state, proof, action, result)
 }
 
 fn valid_scope_id(value: &str, max: usize) -> bool {
@@ -7038,5 +7140,788 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let (code, ttl) = hub.issue_pairing().await;
         assert_eq!(code.len(), 8);
         assert_eq!(ttl, pairing_ttl().as_secs());
+    }
+
+    // -----------------------------------------------------------------------
+    // Device-share ACL (Wave3 3A)
+    // -----------------------------------------------------------------------
+
+    /// A `WebState` session for one identity, minted through the real ticket path so
+    /// every handler sees exactly what a browser would.
+    fn session_for(state: &WebState, user_id: &str, client: char) -> Arc<Session> {
+        let ticket = state
+            .sessions
+            .login_ticket_for_user(user_id)
+            .expect("a login ticket for this identity");
+        let grant = state.sessions.authorize_ticket(&ticket).expect("the grant");
+        let (_, session) = state
+            .sessions
+            .issue_ticket(grant, client.to_string().repeat(64))
+            .expect("the session");
+        session
+    }
+
+    async fn response_json(response: Response) -> Value {
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME)
+            .await
+            .expect("a bounded body");
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    }
+
+    fn share_body(grantee: &str, scopes: &[&str], expires_at: Option<u64>) -> share::CreateShareBody {
+        share::CreateShareBody {
+            grantee_tenant_id: grantee.to_owned(),
+            scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+            expires_at,
+        }
+    }
+
+    /// The stored ACL: one live grant per device and grantee, a revision bump on
+    /// every revocation path, idempotent cascades, a bounded audit trail, and a
+    /// strict reader that refuses a damaged row instead of half-loading it.
+    #[tokio::test]
+    async fn share_rows_are_one_per_grantee_bump_revision_and_fail_closed() {
+        let fixture = tenant_fixture();
+        let member = "member_a";
+        let (issued, _frames) = fixture.pair_and_attach(Some(member), Vec::new()).await;
+        let node_id = issued.node_id.clone();
+        let now = share::now_ms();
+        let (first, first_json) = fixture
+            .hub
+            .create_share_grant(
+                &node_id,
+                Some(member),
+                Some("member_b"),
+                &[share::ShareScope::View],
+                None,
+                member,
+                now,
+                Some(1),
+                Some(2),
+            )
+            .expect("grant b view");
+        assert!(first.starts_with("share_"));
+        assert_eq!(first_json["revision"], json!(1));
+        assert_eq!(first_json["ownerTenantId"], json!(member));
+        assert_eq!(first_json["granteeTenantId"], json!("member_b"));
+        assert_eq!(first_json["scopes"], json!(["computer.view"]));
+        // A second grant for the same device and grantee revokes the first in the
+        // same publish: one live row, so a stale proof can never be chosen.
+        let (second, _) = fixture
+            .hub
+            .create_share_grant(
+                &node_id,
+                Some(member),
+                Some("member_b"),
+                &[share::ShareScope::AgentControl],
+                None,
+                member,
+                now + 1,
+                Some(1),
+                Some(2),
+            )
+            .expect("grant b agent control");
+        let document = fixture.ledger_document();
+        assert_eq!(document["version"], json!(TENANT_LEDGER_VERSION));
+        assert_eq!(document["shares"][first.as_str()]["revokedAt"], json!(now + 1));
+        assert_eq!(document["shares"][first.as_str()]["revision"], json!(2));
+        assert_eq!(document["shares"][second.as_str()]["revision"], json!(1));
+        assert_eq!(
+            document["nodes"][node_id.as_str()]["ownerTenantId"],
+            json!(member),
+            "the ownership rows are untouched by the ACL"
+        );
+        // The live proof is the new grant, and it holds only the new scope.
+        let proof = fixture
+            .hub
+            .share_proof(&node_id, Some("member_b"), now + 2)
+            .expect("the live proof");
+        assert_eq!(proof.grant_id, second);
+        assert_eq!(proof.revision, 1);
+        assert!(proof.allows(share::ShareScope::AgentControl));
+        assert!(!proof.allows(share::ShareScope::View));
+        assert_eq!(
+            fixture
+                .hub
+                .share_guard(&proof, share::ShareScope::Control, now + 2),
+            Err("node_share_denied"),
+            "control is never implied by another scope"
+        );
+        // A proof minted from the revoked row carries a stale revision.
+        let mut stale = proof.clone();
+        stale.grant_id = first.clone();
+        stale.revision = 1;
+        assert_eq!(
+            fixture
+                .hub
+                .share_guard(&stale, share::ShareScope::View, now + 2),
+            Err("node_share_denied")
+        );
+        // Revocation is idempotent: the second call leaves the revision alone.
+        let (_, changed) = fixture
+            .hub
+            .revoke_share_grant(&node_id, Some(member), &second, now + 3, Some(member))
+            .expect("revoke");
+        assert!(changed);
+        let (_, changed) = fixture
+            .hub
+            .revoke_share_grant(&node_id, Some(member), &second, now + 4, Some(member))
+            .expect("revoke again");
+        assert!(!changed, "a retry never bumps the revision twice");
+        assert_eq!(
+            fixture.ledger_document()["shares"][second.as_str()]["revision"],
+            json!(2)
+        );
+        // A deadline revokes durably, and only once it has passed.
+        let (deadline, _) = fixture
+            .hub
+            .create_share_grant(
+                &node_id,
+                Some(member),
+                Some("member_c"),
+                &[share::ShareScope::View],
+                Some(now + 100),
+                member,
+                now + 5,
+                Some(1),
+                Some(2),
+            )
+            .expect("grant c view");
+        assert_eq!(fixture.hub.expire_shares(now + 50), Ok((0, Vec::new())));
+        let (expired, affected) = fixture.hub.expire_shares(now + 101).expect("expire");
+        assert_eq!(expired, 1);
+        assert_eq!(affected, vec![node_id.clone()]);
+        assert_eq!(
+            fixture.ledger_document()["shares"][deadline.as_str()]["revokedAt"],
+            json!(now + 101)
+        );
+        assert_eq!(
+            fixture.ledger_document()["shares"][deadline.as_str()]["revision"],
+            json!(2)
+        );
+        // Unbinding the device revokes every grant on it, and the cascade is
+        // retryable without moving a revision.
+        assert!(fixture
+            .hub
+            .revoke_node_for_tenant(Some(member), &node_id)
+            .await
+            .is_ok());
+        // Every durable revocation queued the device for one transport release, and
+        // the queue is a set: a second drain is empty.
+        let queued = fixture.hub.take_share_invalidations();
+        assert!(queued.contains(&node_id), "the revoked device is queued");
+        assert!(fixture.hub.take_share_invalidations().is_empty());
+        let after_unbind = fixture.ledger_document();
+        assert!(after_unbind["shares"]
+            .as_object()
+            .expect("shares")
+            .values()
+            .all(|row| row["revokedAt"].is_number()));
+        let (revoked, _) = fixture
+            .hub
+            .revoke_shares_for_node(&node_id, now + 200, Some(member))
+            .expect("a retry");
+        assert_eq!(revoked, 0);
+        assert_eq!(fixture.ledger_document(), after_unbind);
+        // The bounded trail exists, carries the contracted fields, and stays inside
+        // its caps.
+        let audit_path = fixture.root.join("node-share-audit.json");
+        let audit: Value = serde_json::from_slice(&std::fs::read(&audit_path).expect("audit"))
+            .expect("audit json");
+        let entries = audit["entries"].as_array().expect("entries");
+        assert!(!entries.is_empty());
+        assert!(entries.len() <= 512);
+        assert!(std::fs::metadata(&audit_path).expect("metadata").len() <= 256 * 1024);
+        for entry in entries {
+            let mut keys: Vec<&str> = entry
+                .as_object()
+                .expect("object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                vec![
+                    "action",
+                    "actorTenantId",
+                    "deviceOwnerTenantId",
+                    "grantId",
+                    "nodeId",
+                    "result",
+                    "revision",
+                    "timestamp",
+                ]
+            );
+        }
+    }
+
+    /// A damaged share map is refused whole: a Host that cannot read its own ACL
+    /// never grants, and never half-loads a row into authority.
+    #[tokio::test]
+    async fn a_damaged_share_map_never_loads_as_authority() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+        let now = share::now_ms();
+        fixture
+            .hub
+            .create_share_grant(
+                &issued.node_id,
+                Some("member_a"),
+                Some("member_b"),
+                &[share::ShareScope::View],
+                None,
+                "member_a",
+                now,
+                None,
+                None,
+            )
+            .expect("grant");
+        let mut document = fixture.ledger_document();
+        let grant_id = document["shares"]
+            .as_object()
+            .expect("shares")
+            .keys()
+            .next()
+            .expect("one grant")
+            .clone();
+        // A scope this Host never writes, and a row missing its identity stamps.
+        document["shares"][grant_id.as_str()]["scopes"] = json!(["exec"]);
+        atomic_write_private_bytes(&fixture.ledger_path(), &serde_json::to_vec(&document).unwrap())
+            .expect("write");
+        let reopened = Hub::new(
+            Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
+            NodeStore::open_ephemeral().unwrap(),
+        );
+        reopened
+            .use_tenant_ledger_file(fixture.ledger_path())
+            .expect("install");
+        assert_eq!(
+            reopened
+                .share_proof(&issued.node_id, Some("member_b"), now + 1)
+                .err(),
+            Some("node_share_unavailable")
+        );
+        assert_eq!(
+            reopened
+                .create_share_grant(
+                    &issued.node_id,
+                    Some("member_a"),
+                    Some("member_b"),
+                    &[share::ShareScope::View],
+                    None,
+                    "member_a",
+                    now + 2,
+                    None,
+                    None,
+                )
+                .err(),
+            Some("node_share_unavailable"),
+            "a poisoned ACL never publishes over itself"
+        );
+    }
+
+    /// The ledger is mutated for its whole read-modify-publish inside **one** guard,
+    /// so two racing writers can never publish over each other.
+    ///
+    /// Before that guard covered the clone as well, a create that took its snapshot
+    /// before a revoke published it afterwards and *resurrected* the revoked grant,
+    /// while a revoke that took its snapshot before a create dropped the new one.
+    /// This is the regression for both halves.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_grants_and_revocations_never_lose_or_revive_a_row() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+        let node_id = issued.node_id.clone();
+        let hub = fixture.hub.clone();
+        let now = share::now_ms();
+
+        // Twelve owners' worth of grants to one device, all minted at once.
+        std::thread::scope(|scope| {
+            for index in 0..12 {
+                let hub = hub.clone();
+                let node_id = node_id.clone();
+                scope.spawn(move || {
+                    hub.create_share_grant(
+                        &node_id,
+                        Some("member_a"),
+                        Some(&format!("guest{index}")),
+                        &[share::ShareScope::View],
+                        None,
+                        "member_a",
+                        now,
+                        None,
+                        None,
+                    )
+                    .expect("a concurrent grant is never lost");
+                });
+            }
+        });
+        let rows = fixture.ledger_document()["shares"]
+            .as_object()
+            .expect("shares")
+            .clone();
+        assert_eq!(rows.len(), 12, "every concurrent grant is durable");
+        for index in 0..12 {
+            let row = rows
+                .values()
+                .find(|row| row["granteeTenantId"] == json!(format!("guest{index}")))
+                .unwrap_or_else(|| panic!("grant for guest{index} was dropped"));
+            assert!(row["revokedAt"].is_null());
+            assert_eq!(row["revision"], json!(1));
+        }
+
+        // Now revoke six of them while two more are minted: neither side may
+        // overwrite the other's publish.
+        let ids: Vec<(String, String)> = rows
+            .iter()
+            .filter_map(|(grant_id, row)| {
+                let grantee = row["granteeTenantId"].as_str()?.to_owned();
+                let index: usize = grantee.trim_start_matches("guest").parse().ok()?;
+                (index < 6).then(|| (grant_id.clone(), grantee))
+            })
+            .collect();
+        assert_eq!(ids.len(), 6);
+        std::thread::scope(|scope| {
+            for (grant_id, _) in &ids {
+                let hub = hub.clone();
+                let node_id = node_id.clone();
+                let grant_id = grant_id.clone();
+                scope.spawn(move || {
+                    let (_, changed) = hub
+                        .revoke_share_grant(&node_id, Some("member_a"), &grant_id, now + 1, Some("member_a"))
+                        .expect("a concurrent revoke");
+                    assert!(changed);
+                });
+            }
+            for index in [12, 13] {
+                let hub = hub.clone();
+                let node_id = node_id.clone();
+                scope.spawn(move || {
+                    hub.create_share_grant(
+                        &node_id,
+                        Some("member_a"),
+                        Some(&format!("guest{index}")),
+                        &[share::ShareScope::Control],
+                        None,
+                        "member_a",
+                        now + 1,
+                        None,
+                        None,
+                    )
+                    .expect("a concurrent grant is never lost");
+                });
+            }
+        });
+        let rows = fixture.ledger_document()["shares"]
+            .as_object()
+            .expect("shares")
+            .clone();
+        assert_eq!(rows.len(), 14, "the racing creates are both durable");
+        for (_, grantee) in &ids {
+            let row = rows
+                .values()
+                .find(|row| row["granteeTenantId"] == json!(grantee))
+                .expect("the revoked row still exists");
+            assert!(
+                row["revokedAt"].is_number(),
+                "{grantee} was resurrected by a racing create"
+            );
+            assert_eq!(
+                row["revision"],
+                json!(2),
+                "one transition, one revision bump for {grantee}"
+            );
+        }
+        for index in [12, 13] {
+            let row = rows
+                .values()
+                .find(|row| row["granteeTenantId"] == json!(format!("guest{index}")))
+                .expect("the racing create survives");
+            assert!(row["revokedAt"].is_null(), "guest{index} is live");
+        }
+        // And the gate agrees with the file: only the four surviving guests mint a
+        // proof, and only with the scope that was actually granted.
+        assert!(hub.share_proof(&node_id, Some("guest0"), now + 2).is_err());
+        let live = hub
+            .share_proof(&node_id, Some("guest12"), now + 2)
+            .expect("guest12 is live");
+        assert!(live.allows(share::ShareScope::Control));
+        assert!(!live.allows(share::ShareScope::View));
+    }
+
+    /// The whole surface through the real handlers: one member shares its node with
+    /// two others, and only the granted scope works. Ownership is unchanged for every
+    /// other gate, so a share can never become `exec`, output, a pipe or a shim, and a
+    /// disable - even one reversed immediately - ends the grant for good.
+    #[tokio::test]
+    async fn a_share_is_explicit_scoped_and_never_widens_ownership() {
+        let fixture = tenant_fixture();
+        let (state, jobs) = security_state(&fixture).await;
+        state.sessions.enable();
+        let member_a = state
+            .identities
+            .list_users()
+            .into_iter()
+            .find(|user| user.role == crate::identity_store::UserRole::Member)
+            .expect("one member");
+        let member_b = {
+            let invite = state
+                .identities
+                .create_invite(crate::auth::CLOUD_OWNER_ID, "share b".into(), 3600, None, None)
+                .expect("invite b");
+            state
+                .identities
+                .redeem_invite_with_password(
+                    &invite.token,
+                    "Bee",
+                    "share-b",
+                    "share-b-password-123!",
+                )
+                .expect("member b")
+        };
+        let member_c = {
+            let invite = state
+                .identities
+                .create_invite(crate::auth::CLOUD_OWNER_ID, "share c".into(), 3600, None, None)
+                .expect("invite c");
+            state
+                .identities
+                .redeem_invite_with_password(
+                    &invite.token,
+                    "Cee",
+                    "share-c",
+                    "share-c-password-123!",
+                )
+                .expect("member c")
+        };
+        // A pairs the one device it is going to share.
+        let (issued, _frames) = fixture.pair_and_attach(Some(&member_a.id), Vec::new()).await;
+        let node_id = issued.node_id.clone();
+        let session_a = session_for(&state, &member_a.id, 'a');
+        let session_b = session_for(&state, &member_b.id, 'b');
+        let session_c = session_for(&state, &member_c.id, 'c');
+        let session_owner = session_for(&state, crate::auth::CLOUD_OWNER_ID, '0');
+
+        // Only the node's own owner can mint a grant: another member, and the
+        // deployment Owner, get the same 404 as an id this Host never paired.
+        for (session, client) in [
+            (session_c.clone(), 'c'),
+            (session_owner.clone(), 'o'),
+        ] {
+            let response = share::create_grant(
+                State(state.clone()),
+                Extension(session),
+                Path(node_id.clone()),
+                Ok(Json(share_body(&member_b.id, &["computer.view"], None))),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{client} may not grant");
+        }
+        assert!(
+            fixture.ledger_document()["shares"].is_null(),
+            "a refused grant writes nothing"
+        );
+
+        // A grants B view only, and C nothing at all.
+        let granted = share::create_grant(
+            State(state.clone()),
+            Extension(session_a.clone()),
+            Path(node_id.clone()),
+            Ok(Json(share_body(&member_b.id, &["computer.view"], None))),
+        )
+        .await;
+        assert_eq!(granted.status(), StatusCode::OK);
+        let grant = response_json(granted).await;
+        let grant_id = grant["grantId"].as_str().expect("grantId").to_owned();
+        assert_eq!(grant["ownerTenantId"], json!(member_a.id));
+        assert_eq!(grant["granteeTenantId"], json!(member_b.id));
+        assert_eq!(grant["scopes"], json!(["computer.view"]));
+        assert!(grant["expiresAt"].is_null());
+
+        // An empty scope set, a self share and an unknown scope are all refused.
+        for body in [
+            share_body(&member_b.id, &[], None),
+            share_body(&member_a.id, &["computer.view"], None),
+            share_body(&member_c.id, &["computer.exec"], None),
+            share_body(&member_c.id, &["computer.view"], Some(1)),
+        ] {
+            let refused = share::create_grant(
+                State(state.clone()),
+                Extension(session_a.clone()),
+                Path(node_id.clone()),
+                Ok(Json(body)),
+            )
+            .await;
+            assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // Exactly one live grant, and only its own scope answers.
+        let proof = fixture
+            .hub
+            .share_proof(&node_id, Some(&member_b.id), share::now_ms())
+            .expect("the proof");
+        assert!(
+            share_admit(&state, &proof, share::ShareScope::View, "computer.view.frame").is_ok()
+        );
+        assert_eq!(
+            share_check(&state, &proof, share::ShareScope::Control),
+            Err("node_share_denied")
+        );
+        assert_eq!(
+            share_check(&state, &proof, share::ShareScope::AgentControl),
+            Err("node_share_denied")
+        );
+        // The per-frame trail exists, one row per decision.
+        let audit_path = fixture.root.join("node-share-audit.json");
+        let audit: Value =
+            serde_json::from_slice(&std::fs::read(&audit_path).expect("audit")).expect("json");
+        let rows = audit["entries"].as_array().expect("entries");
+        assert!(
+            rows.iter()
+                .filter(|row| row["result"] == json!("allow"))
+                .count()
+                >= 1,
+            "every admitted frame is recorded"
+        );
+        assert!(rows.iter().any(|row| row["action"] == json!("computer.view.frame")));
+
+        // Widening control and agent control is a separate, explicit grant, and each
+        // replacement grant replaces the prior scope set rather than accumulating it.
+        for (scope, expected, denied) in [
+            (
+                "computer.control",
+                share::ShareScope::Control,
+                share::ShareScope::AgentControl,
+            ),
+            (
+                "computer.agent_control",
+                share::ShareScope::AgentControl,
+                share::ShareScope::Control,
+            ),
+        ] {
+            let granted = share::create_grant(
+                State(state.clone()),
+                Extension(session_a.clone()),
+                Path(node_id.clone()),
+                Ok(Json(share_body(&member_b.id, &["computer.view", scope], None))),
+            )
+            .await;
+            assert_eq!(granted.status(), StatusCode::OK, "{scope}");
+            let scoped_proof = fixture
+                .hub
+                .share_proof(&node_id, Some(&member_b.id), share::now_ms())
+                .expect("the scoped proof");
+            assert!(share_check(&state, &scoped_proof, share::ShareScope::View).is_ok());
+            assert!(share_check(&state, &scoped_proof, expected).is_ok());
+            assert_eq!(
+                share_check(&state, &scoped_proof, denied),
+                Err("node_share_denied"),
+                "{scope} must not imply {denied:?}"
+            );
+        }
+        // Granting all three scopes explicitly admits all three.
+        let granted_all = share::create_grant(
+            State(state.clone()),
+            Extension(session_a.clone()),
+            Path(node_id.clone()),
+            Ok(Json(share_body(
+                &member_b.id,
+                &["computer.view", "computer.control", "computer.agent_control"],
+                None,
+            ))),
+        )
+        .await;
+        assert_eq!(granted_all.status(), StatusCode::OK);
+        let proof = fixture
+            .hub
+            .share_proof(&node_id, Some(&member_b.id), share::now_ms())
+            .expect("the proof");
+        for scope in share::ShareScope::ALL {
+            assert!(share_check(&state, &proof, scope).is_ok());
+        }
+
+        // The grantee sees the device, without the owner's runs, paths or the
+        // right to revoke the node itself.
+        let shared = response_json(
+            share::shared_nodes(State(state.clone()), Extension(session_b.clone())).await,
+        )
+        .await;
+        let nodes = shared["nodes"].as_array().expect("nodes");
+        assert_eq!(nodes.len(), 1);
+        let row = &nodes[0];
+        assert_eq!(row["nodeId"], json!(node_id));
+        assert_eq!(row["shared"], json!(true));
+        assert_eq!(row["ownerTenantId"], json!(member_a.id));
+        assert_eq!(row["revocable"], json!(false));
+        assert_eq!(row["activeRuns"], json!([]));
+        assert_eq!(row["recentRuns"], json!([]));
+        for cli in row["clis"].as_array().expect("clis") {
+            assert!(cli["path"].is_null(), "the owner's paths never leak");
+        }
+        // C was granted nothing.
+        let empty = response_json(
+            share::shared_nodes(State(state.clone()), Extension(session_c.clone())).await,
+        )
+        .await;
+        assert_eq!(empty["nodes"], json!([]));
+
+        // No other gate moved. B still owns nothing: not the node, not a run of it,
+        // not the exec target, not the shim binding.
+        assert_eq!(
+            fixture
+                .hub
+                .assert_node_owned_by_tenant(Some(&member_b.id), &node_id)
+                .await,
+            Err("node_not_found")
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .revoke_node_for_tenant(Some(&member_b.id), &node_id)
+                .await
+                .err(),
+            Some("node_not_found"),
+            "a grantee can never take the device away"
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .try_dispatch(
+                    Some(&member_b.id),
+                    "codex-cli",
+                    "/work",
+                    &[],
+                    None,
+                    &RunScope::default(),
+                    Some(&node_id),
+                )
+                .await
+                .err(),
+            Some("node_not_found"),
+            "a shared screen is never an exec target"
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .output_from_for_tenant(Some(&member_b.id), &format!("run_t{}", uuid::Uuid::new_v4().simple()), 1)
+                .err(),
+            Some("node_run_not_found"),
+            "run output is never shared"
+        );
+        assert_eq!(
+            fixture.hub.shim_owner_tenant(&node_id),
+            Ok(Some(member_a.id.clone())),
+            "the shim binding never moves to a grantee"
+        );
+
+        // Only the owner lists and revokes its own grants.
+        for (session, client) in [
+            (session_c.clone(), 'c'),
+            (session_owner.clone(), 'o'),
+        ] {
+            let listed = share::list_grants(
+                State(state.clone()),
+                Extension(session),
+                Path(node_id.clone()),
+            )
+            .await;
+            assert_eq!(listed.status(), StatusCode::NOT_FOUND, "{client} may not list");
+        }
+        let listed = response_json(
+            share::list_grants(
+                State(state.clone()),
+                Extension(session_a.clone()),
+                Path(node_id.clone()),
+            )
+            .await,
+        )
+        .await;
+        let shares = listed["shares"].as_array().expect("shares");
+        assert_eq!(shares.len(), 4);
+        assert_eq!(
+            shares.iter().filter(|row| row["revokedAt"].is_null()).count(),
+            1,
+            "exactly one live grant after replacements"
+        );
+        assert!(!listed["audit"].as_array().expect("audit").is_empty());
+        let refused = share::revoke_grant(
+            State(state.clone()),
+            Extension(session_c.clone()),
+            Path((node_id.clone(), grant_id.clone())),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND, "C may not revoke B's grant");
+        let proof = fixture
+            .hub
+            .share_proof(&node_id, Some(&member_b.id), share::now_ms())
+            .expect("still live");
+        assert!(share_admit(&state, &proof, share::ShareScope::View, "computer.view.frame").is_ok());
+
+        // A disable that is reversed immediately still ends the grant: the identity's
+        // own `updatedAt` moved, so the consent is revoked for good and the re-enabled
+        // account cannot resume it.
+        let stamp = fixture
+            .hub
+            .share_identity_stamps(&proof)
+            .expect("stamps")
+            .expect("live row")
+            .1;
+        // Clock resolution: the store stamps whole milliseconds, and this test needs
+        // the two status writes to land after the snapshot it just read.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        state
+            .identities
+            .set_user_status(&member_b.id, crate::identity_store::UserStatus::Disabled, crate::auth::CLOUD_OWNER_ID)
+            .expect("disable b");
+        state
+            .identities
+            .set_user_status(&member_b.id, crate::identity_store::UserStatus::Active, crate::auth::CLOUD_OWNER_ID)
+            .expect("re-enable b");
+        assert!(
+            state
+                .identities
+                .is_user_active_for_session(&member_b.id)
+                .is_ok(),
+            "the account is live again"
+        );
+        assert_ne!(
+            state
+                .identities
+                .get_user(&member_b.id)
+                .map(|user| user.updated_at),
+            stamp,
+            "a disable moves the identity's own stamp"
+        );
+        assert_eq!(
+            share_check(&state, &proof, share::ShareScope::View),
+            Err("node_share_identity_changed"),
+            "a re-enabled identity never resumes a device grant"
+        );
+        // The gate revoked the row with no request left to follow, so the device is
+        // on the release queue for the sweep: its lease is not left dangling.
+        assert!(
+            state.nodes.take_share_invalidations().contains(&node_id),
+            "the gate's own revoke queues the device for its release"
+        );
+        assert!(
+            fixture
+                .hub
+                .share_proof(&node_id, Some(&member_b.id), share::now_ms())
+                .is_err(),
+            "the revoked grant mints no further proof"
+        );
+        let document = fixture.ledger_document();
+        let live = document["shares"]
+            .as_object()
+            .expect("shares")
+            .values()
+            .filter(|row| row["revokedAt"].is_null())
+            .count();
+        assert_eq!(live, 0, "no grant survives the identity change");
+        for job in jobs {
+            job.abort();
+            let _ = job.await;
+        }
     }
 }

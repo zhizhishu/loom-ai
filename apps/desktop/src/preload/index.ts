@@ -74,13 +74,20 @@ const api: DesktopLoomApi = {
     preview: (sourceId, expectedDigest, threadId) => invokeWorkbench('preview', { sourceId, expectedDigest, threadId }),
     importMcp: (sourceId, expectedDigest, expectedConfigDigest, threadId) => invokeWorkbench('importMcp', { sourceId, expectedDigest, expectedConfigDigest, threadId }),
     computerNodes: () => invokeWorkbench('computerNodes'),
+    sharing: {
+      sharedNodes: () => invokeWorkbench('sharedComputerNodes'),
+      list: nodeId => invokeWorkbench('sharesList', { nodeId }),
+      // The fixed node id wins over anything the caller's object might carry.
+      create: (nodeId, input) => invokeWorkbench('sharesCreate', { ...input, nodeId }),
+      revoke: (nodeId, grantId) => invokeWorkbench('sharesRevoke', { nodeId, grantId })
+    },
     computer: {
       agents: {
-        list: () => invokeWorkbench('agentsList'),
+        list: nodeId => invokeWorkbench('agentsList', nodeId ? { nodeId } : {}),
         grant: input => invokeWorkbench('agentsGrant', input),
-        revoke: grantId => invokeWorkbench('agentsRevoke', { grantId }),
-        modeStatus: assistantId => invokeWorkbench('agentModeStatus', { assistantId }),
-        setMode: (assistantId, mode) => invokeWorkbench('agentSetMode', { assistantId, mode }),
+        revoke: (grantId, nodeId) => invokeWorkbench('agentsRevoke', nodeId ? { grantId, nodeId } : { grantId }),
+        modeStatus: (assistantId, nodeId) => invokeWorkbench('agentModeStatus', nodeId ? { assistantId, nodeId } : { assistantId }),
+        setMode: (assistantId, mode, nodeId) => invokeWorkbench('agentSetMode', nodeId ? { assistantId, mode, nodeId } : { assistantId, mode }),
         approvalsList: assistantId => invokeWorkbench('agentApprovalsList', { assistantId }),
         decideApproval: (approvalId, decision, scope = 'once', digest) => invokeWorkbench('agentDecideApproval', { approvalId, decision, scope, digest })
       },

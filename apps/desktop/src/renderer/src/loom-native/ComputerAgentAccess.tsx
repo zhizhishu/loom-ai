@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { uiAttribute } from '../interface-language'
+import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 import { presentErrorMessage } from '../error-message'
 import type { ThreadClient } from '../camp-client'
 import type { AgentProfile } from './types'
-import type { ComputerAgentApproval, ComputerAgentGrant, ComputerAgentGrants, ComputerAgentMode, ComputerAgentPort, ComputerDevice } from './host-services'
-import { hostFeatureError } from './host-services'
+import type { ComputerAgentApproval, ComputerAgentGrant, ComputerAgentGrants, ComputerAgentMode, ComputerAgentPort, ComputerDevice, ComputerShareGrant, ComputerShareListing, ComputerShareScope, ComputerSharingPort } from './host-services'
+import { COMPUTER_SHARE_SCOPES, computerShareCopy, hostFeatureError } from './host-services'
 import { readMcpConnections } from './mcp-service'
 import { Avatar } from './Avatar'
 import { FormMessage, SurfaceDialog } from './Controls'
@@ -167,4 +167,134 @@ export function ComputerAgentAccess({ port, client, agent, device, theme }: {
     </>}
     <SurfaceDialog open={review !== null} title={review?.scope === 'control' ? uiAttribute('允许助手操作这台电脑？') : uiAttribute('允许助手查看这台电脑？')} theme={theme} onClose={() => { if (!busy) setReview(null) }} className="ln-room-dialog"><div className="ln-room-content"><p>{uiAttribute('{0} 将可以使用这台电脑的{1}工具。屏幕内容会随截图发送给这个助手使用的模型。', agent.displayName, review?.scope === 'control' ? uiAttribute('截图、点击、按键和文字输入') : uiAttribute('截图'))}</p><p className="ln-settings-copy">{uiAttribute('授权最长五分钟，可随时撤销。请先关闭不希望助手看到的内容，再发消息安排任务。')}</p><div className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setReview(null)}>{uiAttribute('取消')}</button><button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void grant() }}>{busy ? uiAttribute('正在授权…') : uiAttribute('允许本次')}</button></div></div></SurfaceDialog>
   </div>
+}
+
+/** The issued scopes of one device, one badge each: seeing them side by side is the
+ *  point, because no badge implies another. Anything that is not one of the three contract
+ *  scopes is dropped — it is never drawn as "view". */
+export function ComputerShareScopeBadges({ scopes, english }: { scopes: readonly ComputerShareScope[]; english: boolean }) {
+  const copy = computerShareCopy(english)
+  const known = (scope: ComputerShareScope): boolean => COMPUTER_SHARE_SCOPES.includes(scope)
+  const issued = scopes.filter((scope, index) => known(scope) && scopes.indexOf(scope) === index)
+  const text = (scope: ComputerShareScope): string => scope === 'computer.control' ? copy.control : scope === 'computer.agent_control' ? copy.agent : copy.view
+  if (issued.length === 0) return null
+  return <div className="ln-share-scopes" aria-label={copy.scopes}>
+    {issued.map(scope => <span key={scope} className={`ln-share-scope is-${scope === 'computer.control' ? 'control' : scope === 'computer.agent_control' ? 'agent' : 'view'}`}>{text(scope)}</span>)}
+  </div>
+}
+
+/** One create round trip: the receipt must be a complete grant for the same device and
+ *  tenant, still standing, carrying exactly the ticked scopes. The Host intersects — it
+ *  never hands back more than was asked for — so a wider, narrower or shapeless receipt is
+ *  refused rather than read as success. */
+export async function createDeviceShare(
+  sharing: ComputerSharingPort, nodeId: string, granteeTenantId: string, scopes: readonly ComputerShareScope[],
+  unconfirmed: string
+): Promise<ComputerShareGrant> {
+  const grant = await sharing.create(nodeId, { granteeTenantId, scopes: scopes.slice() })
+  if (!grant || typeof grant.grantId !== 'string' || !Array.isArray(grant.scopes) || grant.revokedAt !== null) throw new Error(unconfirmed)
+  const sameScopes = grant.scopes.length === scopes.length && scopes.every(scope => grant.scopes.includes(scope))
+  if (grant.nodeId !== nodeId || grant.granteeTenantId !== granteeTenantId || !sameScopes) throw new Error(unconfirmed)
+  return grant
+}
+
+/** One revoke round trip: the receipt must name the same grant and carry an epoch-ms
+ *  revocation. An absent or non-numeric time is not a revocation. */
+export async function revokeDeviceShare(sharing: ComputerSharingPort, nodeId: string, grantId: string, unconfirmed: string): Promise<ComputerShareGrant> {
+  const grant = await sharing.revoke(nodeId, grantId)
+  if (!grant || grant.grantId !== grantId || typeof grant.revokedAt !== 'number' || !Number.isSafeInteger(grant.revokedAt) || grant.revokedAt <= 0) throw new Error(unconfirmed)
+  return grant
+}
+
+/** Owner-side device sharing: which tenant window holds which of the three independent
+ *  scopes, until when, and what the Host last recorded about it. New grants start with the
+ *  smallest scope on offer; ticking control never ticks assistant tools, and the Host's own
+ *  intersection stays the authority for every request the other tenant makes. */
+export function DeviceSharing({ sharing, nodeId, displayName }: { sharing?: ComputerSharingPort; nodeId: string; displayName: string }) {
+  const english = useInterfaceLanguage() === 'en'
+  const copy = computerShareCopy(english)
+  const [listing, setListing] = useState<ComputerShareListing | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [grantee, setGrantee] = useState('')
+  const [scopes, setScopes] = useState<ComputerShareScope[]>(['computer.view'])
+  const generation = useRef(0)
+  const reload = useCallback(async () => {
+    if (!sharing) return
+    const ticket = ++generation.current
+    try {
+      const next = await sharing.list(nodeId)
+      if (ticket === generation.current) { setListing(next); setError('') }
+    } catch (cause) {
+      if (ticket === generation.current) setError(hostFeatureError(cause))
+    }
+  }, [sharing, nodeId])
+  useEffect(() => {
+    setListing(null); setNotice('')
+    void reload()
+    return () => { generation.current++ }
+  }, [reload])
+  if (!sharing) return null
+  // One narrowed binding for the closures below, so no callback has to re-check the port.
+  const port = sharing
+  const now = Date.now()
+  const toggle = (scope: ComputerShareScope, checked: boolean): void => {
+    setScopes(current => checked ? current.includes(scope) ? current : [...current, scope] : current.filter(value => value !== scope))
+  }
+  const create = async () => {
+    const tenant = grantee.trim()
+    if (busy || !tenant || scopes.length === 0) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      // Exactly the ticked scopes, in contract order; nothing is added on the caller's behalf.
+      await createDeviceShare(port, nodeId, tenant, scopes, copy.unconfirmed)
+      setGrantee('')
+      setNotice(copy.grantCreated)
+      await reload()
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message === copy.unconfirmed ? copy.unconfirmed : hostFeatureError(cause))
+      // Reads reconcile an unknown outcome; the write itself is never replayed here.
+      try { setListing(await port.list(nodeId)) } catch { /* The first failure stays on screen. */ }
+    } finally { setBusy(false) }
+  }
+  const revoke = async (item: ComputerShareGrant) => {
+    if (busy) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await revokeDeviceShare(port, nodeId, item.grantId, copy.unconfirmed)
+      setNotice(copy.grantRevoked)
+      await reload()
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message === copy.unconfirmed ? copy.unconfirmed : hostFeatureError(cause))
+    } finally { setBusy(false) }
+  }
+  const shares = listing?.shares ?? []
+  const audit = listing?.audit ?? []
+  return <section className="ln-device-sharing" aria-label={`${copy.deviceSharing} · ${displayName}`}>
+    <header><strong>{copy.deviceSharing}</strong><small>{displayName}</small><button type="button" className="ln-text-action" disabled={busy} onClick={() => { void reload() }}>{copy.refresh}</button></header>
+    <p className="ln-muted">{copy.independent}</p>
+    {error && <><FormMessage error>{uiAttribute(presentErrorMessage(error))}</FormMessage>{presentErrorMessage(error) !== error && <details><summary>{uiAttribute('诊断详情')}</summary><pre>{error}</pre></details>}</>}
+    {notice && <FormMessage>{notice}</FormMessage>}
+    {shares.length === 0 ? <p className="ln-muted">{copy.noGrants}</p> : <div className="ln-share-rows">{shares.map(item => {
+      const expired = item.expiresAt !== null && item.expiresAt <= now
+      const state = item.revokedAt !== null ? copy.revoked : expired ? copy.expired : copy.active
+      return <div key={item.grantId} className="ln-share-row">
+        <span><strong>{item.granteeTenantId}</strong><small>{copy.tenant} · {item.expiresAt === null ? copy.noExpiry : new Date(item.expiresAt).toLocaleString()}</small></span>
+        <ComputerShareScopeBadges scopes={item.scopes} english={english}/>
+        <small className={`ln-share-state${item.revokedAt === null && !expired ? ' is-active' : ''}`}>{state}</small>
+        {item.revokedAt === null && <button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void revoke(item) }}>{copy.revoke}</button>}
+      </div>
+    })}</div>}
+    <div className="ln-share-new">
+      <label className="ln-share-field"><span>{copy.tenantId}</span><input value={grantee} onChange={event => setGrantee(event.target.value)} maxLength={128} autoComplete="off" placeholder={copy.tenantId} disabled={busy}/></label>
+      <fieldset className="ln-share-choices" aria-label={copy.selectedScopes}>
+        {([['computer.view', copy.view], ['computer.control', copy.control], ['computer.agent_control', copy.agent]] as ReadonlyArray<readonly [ComputerShareScope, string]>).map(([scope, label]) => <label key={scope}><input type="checkbox" checked={scopes.includes(scope)} disabled={busy} onChange={event => toggle(scope, event.target.checked)}/><span>{label}</span></label>)}
+      </fieldset>
+      <button type="button" className="ln-action is-primary" disabled={busy || !grantee.trim() || scopes.length === 0} onClick={() => { void create() }}>{copy.newGrant}</button>
+    </div>
+    <details className="ln-share-audit"><summary>{copy.recentAudit}</summary>
+      <ul>{audit.slice(0, 5).map(row => <li key={`${row.grantId}:${row.revision}:${row.timestamp}`}><strong>{row.action}</strong><small>{row.result} · {new Date(row.timestamp).toLocaleString()} · {row.actorTenantId}</small></li>)}</ul>
+    </details>
+  </section>
 }

@@ -1295,3 +1295,117 @@ describe('account and admin console wire contracts', () => {
     expect(calls).toEqual([{ url: `${origin}/api/v1/auth/me/credentials/cred%201`, method: 'DELETE', body: undefined }])
   })
 })
+
+// 设备共享（租户级）：创建 / 列表（含最近审计）/ 撤销都是节点路由，共享设备列表是
+// `computer/shared-nodes`。三条 scope 互不隐含，客户端不替调用方补任何一个。
+describe('device sharing wire contracts', () => {
+  const origin = 'http://127.0.0.1:4317'
+  const session = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
+  const OWNER = 'auth::CLOUD_OWNER_ID'
+  const grant = {
+    grantId: 'grant-1', nodeId: 'node_a', ownerTenantId: OWNER, granteeTenantId: 'tenant-b',
+    scopes: ['computer.view'], expiresAt: null, revokedAt: null, revision: 1, grantedBy: OWNER, createdAt: 1767225600000
+  }
+  const audit = {
+    timestamp: 1767225600000, action: 'grant.created', grantId: 'grant-1', revision: 1, result: 'ok',
+    actorTenantId: OWNER, deviceOwnerTenantId: OWNER, nodeId: 'node_a'
+  }
+  type Call = { url: string; method: string; body: unknown }
+  const signIn = async (respond: (call: Call) => Response): Promise<{ client: ConsoleClient; calls: Call[] }> => {
+    const calls: Call[] = []
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith('/login')) return Response.json(session)
+      const call = { url: String(input), method: String(init?.method ?? 'GET'), body: init?.body ? JSON.parse(String(init.body)) : undefined }
+      calls.push(call)
+      return respond(call)
+    })
+    const client = new ConsoleClient(origin, fetcher)
+    await client.login('b'.repeat(64))
+    return { client, calls }
+  }
+
+  it('creates a grant with exactly the ticked scopes and never an implied one', async () => {
+    const { client, calls } = await signIn(() => Response.json(grant))
+    await client.createNodeShare('node_a', { granteeTenantId: 'tenant-b', scopes: ['computer.view'] })
+    await client.createNodeShare('node_a', { granteeTenantId: 'tenant-b', scopes: ['computer.control'] })
+    await client.createNodeShare('node_a', { granteeTenantId: 'tenant-b', scopes: ['computer.agent_control'], expiresAt: 1767312000000 })
+    await client.createNodeShare('node_a', { granteeTenantId: 'tenant-b', scopes: ['computer.view'], expiresAt: null })
+    expect(calls).toEqual([
+      { url: `${origin}/api/v1/nodes/node_a/shares`, method: 'POST', body: { granteeTenantId: 'tenant-b', scopes: ['computer.view'] } },
+      { url: `${origin}/api/v1/nodes/node_a/shares`, method: 'POST', body: { granteeTenantId: 'tenant-b', scopes: ['computer.control'] } },
+      { url: `${origin}/api/v1/nodes/node_a/shares`, method: 'POST', body: { granteeTenantId: 'tenant-b', scopes: ['computer.agent_control'], expiresAt: 1767312000000 } },
+      { url: `${origin}/api/v1/nodes/node_a/shares`, method: 'POST', body: { granteeTenantId: 'tenant-b', scopes: ['computer.view'], expiresAt: null } }
+    ])
+  })
+
+  it('reads the shares list with the recent audit rows', async () => {
+    const { client, calls } = await signIn(() => Response.json({ shares: [grant], audit: [audit] }))
+    await expect(client.listNodeShares('node_a')).resolves.toEqual({ shares: [grant], audit: [audit] })
+    expect(calls).toEqual([{ url: `${origin}/api/v1/nodes/node_a/shares`, method: 'GET', body: undefined }])
+    const empty = await signIn(() => Response.json({ shares: [], audit: [] }))
+    await expect(empty.client.listNodeShares('node_a')).resolves.toEqual({ shares: [], audit: [] })
+    // Both arrays are the contract: an envelope missing either one is unreadable, not empty.
+    for (const body of [{ grants: [] }, { shares: [] }, { audit: [] }, null]) {
+      const broken = await signIn(() => body === null ? new Response('null', { headers: { 'Content-Type': 'application/json' } }) : Response.json(body))
+      await expect(broken.client.listNodeShares('node_a')).rejects.toMatchObject({ code: 'share_invalid' })
+    }
+  })
+
+  it('revokes one grant on its own node route and returns the Host receipt', async () => {
+    const revoked = { ...grant, revokedAt: 1767225700000, revision: 2 }
+    const { client, calls } = await signIn(() => Response.json(revoked))
+    await expect(client.revokeNodeShare('node_a', 'grant-1')).resolves.toEqual(revoked)
+    expect(calls).toEqual([{ url: `${origin}/api/v1/nodes/node_a/shares/grant-1/revoke`, method: 'POST', body: undefined }])
+    // An envelope without a revocation time, a receipt for another grant, or a shapeless
+    // body is never a success.
+    for (const receipt of [{ grantId: 'grant-1' }, { ...grant, revokedAt: null }, { ...grant, grantId: 'grant-2', revokedAt: 1767225700000 }]) {
+      const unconfirmed = await signIn(() => Response.json(receipt))
+      await expect(unconfirmed.client.revokeNodeShare('node_a', 'grant-1')).rejects.toMatchObject({ code: 'share_invalid' })
+    }
+  })
+
+  it('lists the devices other tenants shared with this one and keeps own nodes untouched', async () => {
+    const own = { nodeId: 'node_own', displayName: 'Studio', status: 'online', os: 'windows', computer: { advertised: true, version: 1 } }
+    const shared = { nodeId: 'node_shared', displayName: '机房电脑', status: 'online', os: 'linux', ownerTenantId: 'tenant-a', scopes: ['computer.view'], computer: { advertised: true, version: 1 } }
+    const { client, calls } = await signIn(call => call.url.endsWith('/computer/shared-nodes')
+      ? Response.json({ nodes: [shared] })
+      : Response.json({ nodes: [own] }))
+    await expect(client.workbench.sharing!.sharedNodes()).resolves.toEqual([
+      { nodeId: 'node_shared', displayName: '机房电脑', status: 'online', os: 'linux', computerProtocolVersions: [1], shared: true, ownerTenantId: 'tenant-a', scopes: ['computer.view'] }
+    ])
+    await expect(client.workbench.computerNodes!()).resolves.toEqual([
+      { nodeId: 'node_own', displayName: 'Studio', status: 'online', computerProtocolVersions: [1], os: 'windows' }
+    ])
+    expect(calls.map(call => `${call.method} ${call.url}`)).toEqual([
+      `GET ${origin}/api/v1/computer/shared-nodes`,
+      `GET ${origin}/api/v1/nodes`
+    ])
+    // The envelope is the contract: a body without a `nodes` array is refused rather than
+    // read as "nothing shared", while rows inside a valid array may still be dropped.
+    for (const body of [{}, { nodes: 'node_shared' }, { nodeId: 'node_shared' }, null]) {
+      const broken = await signIn(() => body === null ? new Response('null', { headers: { 'Content-Type': 'application/json' } }) : Response.json(body))
+      await expect(broken.client.sharedComputerNodes()).rejects.toMatchObject({ code: 'share_invalid' })
+    }
+    const droppable = await signIn(() => Response.json({ nodes: [{ displayName: 'no id' }] }))
+    await expect(droppable.client.sharedComputerNodes()).resolves.toEqual([])
+  })
+
+  it('routes the workbench sharing port to the same four node calls', async () => {
+    const revoked = { ...grant, revokedAt: 1767225700000, revision: 2 }
+    const { client, calls } = await signIn(call => call.url.endsWith('/revoke') ? Response.json(revoked)
+      : call.method === 'POST' ? Response.json(grant)
+        : call.url.endsWith('/shares') ? Response.json({ shares: [grant], audit: [audit] })
+          : Response.json({ nodes: [] }))
+    const sharing = client.workbench.sharing!
+    await sharing.list('node_a')
+    await sharing.create('node_a', { granteeTenantId: 'tenant-b', scopes: ['computer.view', 'computer.agent_control'] })
+    await sharing.revoke('node_a', 'grant-1')
+    await sharing.sharedNodes()
+    expect(calls).toEqual([
+      { url: `${origin}/api/v1/nodes/node_a/shares`, method: 'GET', body: undefined },
+      { url: `${origin}/api/v1/nodes/node_a/shares`, method: 'POST', body: { granteeTenantId: 'tenant-b', scopes: ['computer.view', 'computer.agent_control'] } },
+      { url: `${origin}/api/v1/nodes/node_a/shares/grant-1/revoke`, method: 'POST', body: undefined },
+      { url: `${origin}/api/v1/computer/shared-nodes`, method: 'GET', body: undefined }
+    ])
+  })
+})

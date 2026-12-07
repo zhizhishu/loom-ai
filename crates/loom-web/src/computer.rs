@@ -34,9 +34,17 @@
 //! * Reading the epoch and retiring a device never wait for the input gate: the
 //!   epoch is a shared atomic allocator, so a reconnect cannot stall on an input
 //!   that is still running.
+//! * A paired node's device is admitted either by its owner's own path or by one
+//!   explicit owner share. The owner's path is unchanged; a caller that does not
+//!   own the node is admitted only by a live `NodeShareProof` for exactly that node
+//!   and its own tenant, re-proved at every request and again inside the device gate
+//!   immediately before the OS call. There is no role or admin shortcut, and a share
+//!   can never see a pixel without the capture scope: a control-only admission binds
+//!   a lease to a view that can never produce a frame.
 //! * Nothing about a session, a frame or an input event is persisted or logged.
 
 use crate::auth::{Session, Sessions};
+use crate::nodes::{NodeShareProof, ShareScope};
 use crate::{WebState, error};
 use axum::{
     Extension, Json,
@@ -109,7 +117,9 @@ fn http_status(code: &'static str) -> StatusCode {
         "session_required" => StatusCode::UNAUTHORIZED,
         "computer_owner_session_required" | "computer_tenant_local_denied" => StatusCode::FORBIDDEN,
         "computer_invalid_request" | "computer_input_invalid" => StatusCode::BAD_REQUEST,
-        "computer_consent_required" => StatusCode::FORBIDDEN,
+        "computer_consent_required"
+        | "computer_share_denied"
+        | "computer_view_scope_denied" => StatusCode::FORBIDDEN,
         "computer_view_unknown" => StatusCode::NOT_FOUND,
         "node_not_found" => StatusCode::NOT_FOUND,
         "computer_node_unsupported" => StatusCode::CONFLICT,
@@ -627,10 +637,40 @@ impl Config {
     }
 }
 
+/// What one admitted view or lease remembers of the explicit share that created it.
+///
+/// Both halves are compared, never just the id: a revocation followed by a fresh grant
+/// produces a new `grant_id`, while an in-place change (a scope edit, a re-issue) moves
+/// the `revision`. A view admitted under one and driven under the other is refused, so a
+/// re-grant can never revive the session the old share's owner already ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShareStamp {
+    grant_id: String,
+    revision: u64,
+}
+
+impl ShareStamp {
+    pub(crate) fn of(proof: &NodeShareProof) -> Self {
+        Self {
+            grant_id: proof.grant_id.clone(),
+            revision: proof.revision,
+        }
+    }
+}
+
 struct View {
     client_id: String,
     created_at: u64,
     bounds: Bounds,
+    /// True only when the admission proved the capture scope. A control-only share
+    /// creates a view that can bind a lease but never yields a frame, so `control`
+    /// never quietly becomes `view`.
+    capture: bool,
+    /// Which explicit share admitted this view, or `None` on the owner's own path.
+    /// Only the stamp is kept: it is enough to refuse a superseded share and to drop
+    /// exactly this share's lease, and it never holds Host state (which would close a
+    /// reference cycle through `WebState -> Computer -> view`).
+    share: Option<ShareStamp>,
 }
 
 struct Control {
@@ -644,6 +684,8 @@ struct Control {
     seq_high: u64,
     last_input_at: u64,
     agent: bool,
+    /// Inherited from the view this lease was taken on (see [`View::share`]).
+    share: Option<ShareStamp>,
 }
 
 impl Control {
@@ -658,6 +700,15 @@ impl Control {
 /// must not keep the physical device reserved until the idle deadman fires.
 fn control_alive(gate: &Gate, control: &Control, now: u64) -> bool {
     control.alive(now) && gate.views.contains_key(&control.view_id)
+}
+
+/// Does the state that was admitted still belong to the share this request presents?
+///
+/// `None == None` is the owner's own path. Anything else must match exactly, so a view or
+/// lease admitted under one share can never be driven by another — not by a fresh grant of
+/// the same tenant and node, and not by the owner path either.
+fn share_matches(admitted: Option<&ShareStamp>, presented: Option<&ShareStamp>) -> bool {
+    admitted == presented
 }
 
 #[derive(Default)]
@@ -826,6 +877,55 @@ impl Computer {
             self.expire_control(&mut gate);
         }
         self.epoch.clone()
+    }
+
+    /// Best-effort local cleanup after one explicit share was refused: drop only the
+    /// views (and the lease bound to one of them) that this share admitted.
+    ///
+    /// `try_lock`, deliberately: a refusal must never wait for the input gate, and it
+    /// must not be able to deadlock against an input that is already inside it. Dropping
+    /// the lease advances the epoch, so an input the caller queued for it can no longer
+    /// execute; the confirmed physical release is the separate claim
+    /// [`Computer::fence_and_release`] makes. Returns whether anything was dropped.
+    pub(crate) fn drop_share(&self, grant_id: &str) -> bool {
+        let Ok(mut gate) = self.gate.try_lock() else {
+            return false;
+        };
+        let before = gate.views.len();
+        gate.views.retain(|_, view| {
+            !view
+                .share
+                .as_ref()
+                .is_some_and(|share| share.grant_id == grant_id)
+        });
+        let leased = gate.control.as_ref().is_some_and(|control| {
+            control
+                .share
+                .as_ref()
+                .is_some_and(|share| share.grant_id == grant_id)
+        });
+        if leased {
+            self.expire_control(&mut gate);
+        }
+        before != gate.views.len() || leased
+    }
+
+    /// Clear every live view and lease on this device and release physical input, with
+    /// the device gate held for the whole section.
+    ///
+    /// The release stays inside the same critical section on purpose: releasing after
+    /// the gate was dropped could release the input of a newer holder admitted in
+    /// between. Callers reach this through [`blocking`]
+    /// ([`invalidate_node_authorizations`]), which bounds the wait and keeps it off the
+    /// async runtime; this is not `try_lock`, because an invalidation is a barrier and a
+    /// device that cannot be fenced in time must be reported instead of silently skipped.
+    pub(crate) fn fence_and_release(&self) -> Result<(), &'static str> {
+        let mut gate = self.gate()?;
+        gate.views.clear();
+        self.expire_control(&mut gate);
+        self.provider
+            .release()
+            .map_err(|failure| failure.release_code())
     }
 
     fn is_retired(&self) -> bool {
@@ -1121,6 +1221,23 @@ impl Computer {
         session: &Arc<Session>,
         body: ViewBody,
     ) -> Result<Value, &'static str> {
+        self.start_view_admitted(sessions, session, body, true, None)
+    }
+
+    /// [`Self::start_view`] plus the two facts a node admission decides: whether this
+    /// view may ever produce pixels (`capture`; false for a control-only share) and
+    /// which explicit share admitted it, so a refusal can drop exactly that lease.
+    ///
+    /// The node owner's own path and every local entry pass `(true, None)` and behave
+    /// exactly as before.
+    pub(crate) fn start_view_admitted(
+        &self,
+        sessions: &Sessions,
+        session: &Arc<Session>,
+        body: ViewBody,
+        capture: bool,
+        share: Option<ShareStamp>,
+    ) -> Result<Value, &'static str> {
         self.supported_or("computer_unsupported")?;
         if !body.consent {
             return Err("computer_consent_required");
@@ -1149,6 +1266,8 @@ impl Computer {
                 client_id: session.client_id.clone(),
                 created_at: now,
                 bounds: device.bounds,
+                capture,
+                share,
             },
         );
         Ok(json!({
@@ -1158,6 +1277,9 @@ impl Computer {
             "bounds": bounds_json(device.bounds),
             "expiresAt": now + VIEW_LIFETIME_MS,
             "serverTime": now,
+            // Additive: false means this view can bind a lease but never yields a
+            // frame, which is exactly what a control-only share buys.
+            "capture": capture,
         }))
     }
 
@@ -1197,7 +1319,7 @@ impl Computer {
         session: &Arc<Session>,
         body: FrameBody,
     ) -> Result<(Frame, u64), &'static str> {
-        self.frame_guarded(sessions, session, body, &|| Ok(()))
+        self.frame_admitted(sessions, session, body, None, &|| Ok(()))
     }
 
     /// Same capture contract as [`Self::frame`], plus a trusted admission closure
@@ -1210,6 +1332,23 @@ impl Computer {
         sessions: &Sessions,
         session: &Arc<Session>,
         body: FrameBody,
+        guard: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<(Frame, u64), &'static str> {
+        self.frame_admitted(sessions, session, body, None, guard)
+    }
+
+    /// [`Self::frame_guarded`] plus the explicit share this request presents.
+    ///
+    /// The view must have been admitted under exactly that share, compared under the
+    /// device gate against the stamp the view was created with: a view bound to a share
+    /// that was since revoked and replaced is refused even when the new proof carries the
+    /// same scopes.
+    pub(crate) fn frame_admitted(
+        &self,
+        sessions: &Sessions,
+        session: &Arc<Session>,
+        body: FrameBody,
+        share: Option<&ShareStamp>,
         guard: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<(Frame, u64), &'static str> {
         self.supported_or("computer_unsupported")?;
@@ -1230,6 +1369,15 @@ impl Computer {
             {
                 return Err("computer_view_unknown");
             }
+            // A view admitted for input only never produces pixels, even when the
+            // caller holds a live lease on it.
+            if !view.capture {
+                return Err("computer_view_scope_denied");
+            }
+            // Bound to the share that admitted it, under the same gate hold.
+            if !share_matches(view.share.as_ref(), share) {
+                return Err("computer_share_denied");
+            }
             self.throttle(&gate, now)?;
             guard()?;
             // Reserved inside the same gate hold, so two concurrent captures can no
@@ -1248,7 +1396,8 @@ impl Computer {
             match gate.views.get(&body.view_id) {
                 Some(view)
                     if view.client_id == session.client_id
-                        && now.saturating_sub(view.created_at) <= VIEW_LIFETIME_MS => {}
+                        && now.saturating_sub(view.created_at) <= VIEW_LIFETIME_MS
+                        && share_matches(view.share.as_ref(), share) => {}
                 _ => return Err("computer_view_unknown"),
             }
             guard()?;
@@ -1274,7 +1423,7 @@ impl Computer {
         session: &Arc<Session>,
         body: ControlBody,
     ) -> Result<Value, &'static str> {
-        self.acquire_kind(sessions, session, body, false)
+        self.acquire_kind(sessions, session, body, false, None, &|| Ok(()))
     }
 
     pub(crate) fn acquire_agent(
@@ -1283,7 +1432,33 @@ impl Computer {
         session: &Arc<Session>,
         body: ControlBody,
     ) -> Result<Value, &'static str> {
-        self.acquire_kind(sessions, session, body, true)
+        self.acquire_kind(sessions, session, body, true, None, &|| Ok(()))
+    }
+
+    /// [`Self::acquire`] for one node route: the view must belong to the share this
+    /// request presents, and `guard` re-proves that share while the gate is held,
+    /// immediately before the lease is issued.
+    pub(crate) fn acquire_admitted(
+        &self,
+        sessions: &Sessions,
+        session: &Arc<Session>,
+        body: ControlBody,
+        share: Option<&ShareStamp>,
+        guard: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<Value, &'static str> {
+        self.acquire_kind(sessions, session, body, false, share, guard)
+    }
+
+    /// [`Self::acquire_agent`] with the same explicit-share binding.
+    pub(crate) fn acquire_agent_admitted(
+        &self,
+        sessions: &Sessions,
+        session: &Arc<Session>,
+        body: ControlBody,
+        share: Option<&ShareStamp>,
+        guard: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<Value, &'static str> {
+        self.acquire_kind(sessions, session, body, true, share, guard)
     }
 
     pub(crate) fn human_control_active(&self) -> bool {
@@ -1302,6 +1477,8 @@ impl Computer {
         session: &Arc<Session>,
         body: ControlBody,
         agent_control: bool,
+        share: Option<&ShareStamp>,
+        guard: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
         self.supported_or("computer_unsupported")?;
         if !body.consent {
@@ -1360,6 +1537,14 @@ impl Computer {
         if view.client_id != session.client_id {
             return Err("computer_view_unknown");
         }
+        // The lease belongs to the share the view was admitted under: a superseded
+        // share can never take a new lease through the old view.
+        if !share_matches(view.share.as_ref(), share) {
+            return Err("computer_share_denied");
+        }
+        // Copied before the gate is mutated, so the lease records the share of the
+        // view it was taken on without borrowing the map again later.
+        let stamp = view.share.clone();
         let requested = u64::from(body.ttl_seconds).saturating_mul(1000);
         let ttl_ms = if requested == 0 {
             CONTROL_TTL_DEFAULT_MS
@@ -1367,6 +1552,9 @@ impl Computer {
             requested.clamp(1000, CONTROL_TTL_MAX_MS)
         };
         let id = crate::new_token().map_err(|_| "computer_busy")?;
+        // Last admission point before the lease exists: a share revoked while this
+        // takeover waited for the gate must not issue one.
+        guard()?;
         #[cfg(test)]
         self.park_acquire(AcquirePark::BeforeAllocation);
         let generation = self.next_epoch();
@@ -1389,6 +1577,7 @@ impl Computer {
             seq_high: 0,
             last_input_at: now,
             agent: agent_control,
+            share: stamp,
         });
         Ok(json!({
             "controlId": id,
@@ -1405,6 +1594,34 @@ impl Computer {
         sessions: &Sessions,
         session: &Arc<Session>,
         body: HeartbeatBody,
+    ) -> Result<Value, &'static str> {
+        self.heartbeat_admitted(sessions, session, body, None, &|| Ok(()))
+    }
+
+    /// [`Self::heartbeat`] with a trusted admission closure, run while the device gate
+    /// is held, immediately before the renewal is committed. A renewal is an
+    /// authorization decision (`expiresAt` moves forward), so a share that was revoked
+    /// or expired while this call queued must not extend the lease.
+    pub(crate) fn heartbeat_guarded(
+        &self,
+        sessions: &Sessions,
+        session: &Arc<Session>,
+        body: HeartbeatBody,
+        guard: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<Value, &'static str> {
+        self.heartbeat_admitted(sessions, session, body, None, guard)
+    }
+
+    /// [`Self::heartbeat_guarded`] plus the explicit share this request presents: the
+    /// lease's own view must have been admitted under exactly that share, compared here,
+    /// with the gate held, so a re-granted share cannot renew the old lease either.
+    pub(crate) fn heartbeat_admitted(
+        &self,
+        sessions: &Sessions,
+        session: &Arc<Session>,
+        body: HeartbeatBody,
+        share: Option<&ShareStamp>,
+        guard: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
         self.supported_or("computer_unsupported")?;
         if !body.consent {
@@ -1433,6 +1650,15 @@ impl Computer {
         if control.generation != body.generation {
             return Err("computer_input_stale");
         }
+        let view_share = match gate.views.get(&body.view_id) {
+            Some(view) if view.client_id == session.client_id => view.share.clone(),
+            _ => return Err("computer_view_unknown"),
+        };
+        if !share_matches(view_share.as_ref(), share) {
+            return Err("computer_share_denied");
+        }
+        // Last admission point before the renewal is committed.
+        guard()?;
         let expired = !control_alive(&gate, control, now);
         if expired {
             self.expire_control(&mut gate);
@@ -1552,7 +1778,7 @@ impl Computer {
         session: &Arc<Session>,
         body: InputBody,
     ) -> Result<Value, &'static str> {
-        self.input_guarded(sessions, session, body, &|| Ok(()))
+        self.input_admitted(sessions, session, body, None, &|| Ok(()))
     }
 
     /// The single input gate with a trusted admission closure. `guard` runs while
@@ -1564,6 +1790,22 @@ impl Computer {
         sessions: &Sessions,
         session: &Arc<Session>,
         body: InputBody,
+        guard: &dyn Fn() -> Result<(), &'static str>,
+    ) -> Result<Value, &'static str> {
+        self.input_admitted(sessions, session, body, None, guard)
+    }
+
+    /// [`Self::input_guarded`] plus the explicit share this request presents.
+    ///
+    /// The view that admits the coordinates must have been created under exactly
+    /// this share, and the lease must have been issued through that view, so a share
+    /// that was revoked and re-granted can never type through the old session.
+    pub(crate) fn input_admitted(
+        &self,
+        sessions: &Sessions,
+        session: &Arc<Session>,
+        body: InputBody,
+        share: Option<&ShareStamp>,
         guard: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Value, &'static str> {
         self.supported_or("computer_unsupported")?;
@@ -1602,7 +1844,12 @@ impl Computer {
             return Err("computer_lease_expired");
         }
         let bounds = match gate.views.get(&body.view_id) {
-            Some(view) if view.client_id == session.client_id => view.bounds,
+            Some(view) if view.client_id == session.client_id => {
+                if !share_matches(view.share.as_ref(), share) {
+                    return Err("computer_share_denied");
+                }
+                view.bounds
+            }
             _ => return Err("computer_view_unknown"),
         };
         let Some(control) = gate.control.as_mut() else {
@@ -2007,6 +2254,36 @@ where
     }
 }
 
+/// Fence and release every live authorization on one paired node's device.
+///
+/// The persistent owner-side change (revoked, expired, revision moved) has already been
+/// committed by the caller; this is only the in-memory half. It deliberately takes the
+/// device gate through [`blocking`] instead of fencing around it, so the physical release
+/// belongs to exactly the state that was cleared and can never release a newer holder's
+/// input that was admitted a moment later. An unprovable release is reported, never
+/// assumed: the caller can then say `released: false` instead of claiming a clean revoke.
+///
+/// A node with no live connection generation has nothing to release; its cached (already
+/// retired) instance is dropped so a later reconnect starts from an empty device.
+pub(crate) async fn invalidate_node_authorizations(
+    state: &WebState,
+    node_id: &str,
+) -> Result<(), &'static str> {
+    let computer = match state.node_computers.for_node(&state.nodes, node_id).await {
+        Ok(computer) => computer,
+        Err(_) => {
+            state.node_computers.retire_cached(node_id);
+            return Ok(());
+        }
+    };
+    let device = Arc::clone(&computer);
+    // `blocking` is `Result<T, _>` where `T` is what the closure returns, and
+    // `fence_and_release` returns `Result<(), &'static str>`, so `T = ()` and this call is
+    // the one `Result<(), &'static str>` this function returns. A trailing `?` here would
+    // unwrap it to `()`.
+    blocking(&computer, move || device.fence_and_release()).await
+}
+
 #[allow(clippy::result_large_err)]
 fn json_or_bad<T>(body: Result<Json<T>, axum::extract::rejection::JsonRejection>) -> Result<T, Response> {
     body.map(|Json(value)| value)
@@ -2018,6 +2295,16 @@ macro_rules! body {
         match json_or_bad($body) {
             Ok(body) => body,
             Err(response) => return response,
+        }
+    };
+}
+
+/// Unwrap one node admission, or answer with its public refusal.
+macro_rules! access {
+    ($access:expr) => {
+        match $access {
+            Ok(access) => access,
+            Err(code) => return reject(code),
         }
     };
 }
@@ -2165,27 +2452,138 @@ pub(crate) async fn input(
     }
 }
 
-/// Resolve the device a request targets, inside exactly one tenant.
+/// Owner-or-share admission for one node computer route.
 ///
-/// A caller supplies only a node id; the Host resolves it to a paired, online node that
-/// advertised the computer transport on its *current* connection generation. No URL, host
-/// or port is ever taken from a request, and a stale generation is discarded instead of
-/// reused.
+/// The node owner keeps its original path: `assert_node_owned_by_tenant` decides and no
+/// share is involved. A caller that does not own the node is admitted only by one explicit
+/// owner share for exactly this node and the caller's *own* tenant (the grantee is taken
+/// from the verified session, never from a body field), and only for the scopes the route
+/// needs. There is no role or admin shortcut: a caller with no row answers `node_not_found`
+/// exactly like a node this Host never paired, and a row without the scope answers
+/// `computer_share_denied`. `exec`, run output, PTY and the shim are never reached here.
+struct NodeAccess {
+    computer: Arc<Computer>,
+    /// `None` is the owner's own path. `Some` is the explicit share every later gate in
+    /// this request re-proves, right before the OS call.
+    proof: Option<NodeShareProof>,
+}
+
+/// The one place a share refusal becomes a public code: a missing grant is a `404`, a
+/// store that cannot answer is a `503`, and everything else (no scope, expired, revoked,
+/// revision moved, revision mismatch) is the same `403` that never says which one it was.
+fn share_code(code: &'static str) -> &'static str {
+    if code.ends_with("_unavailable") {
+        "computer_share_unavailable"
+    } else if code.ends_with("not_found") {
+        "node_not_found"
+    } else {
+        "computer_share_denied"
+    }
+}
+
+/// Admit one share for one route.
 ///
-/// The node registry is the ownership authority and compares the owner exactly: the Owner
-/// tenant owns only its own nodes, a member tenant only the nodes it paired, and a node
-/// another tenant owns answers like an id this Host never paired. This is the only ownership
-/// check a computer route performs, so no route can name another tenant's node.
-async fn node_computer_for_tenant(
+/// `scopes` is the set that satisfies the route, narrowed to a scope the proof really
+/// carries and then decided against the live ledger through `share_admit`, which writes the
+/// one durable `allow`/`deny` row for this operation and fails closed when that row cannot
+/// be written.
+fn share_scopes(
     state: &WebState,
-    tenant_id: Option<&str>,
+    proof: &NodeShareProof,
+    scopes: &[ShareScope],
+    action: &'static str,
+) -> Result<ShareScope, &'static str> {
+    let scope = scopes
+        .iter()
+        .copied()
+        .find(|scope| proof.allows(*scope))
+        .ok_or("computer_share_denied")?;
+    crate::nodes::share_admit(state, proof, scope, action).map_err(share_code)?;
+    Ok(scope)
+}
+
+/// Drop this share's own live state only when its proof died as a whole.
+///
+/// A scope refusal is *not* that: the same grantee may still hold the other scopes it was
+/// granted, and killing its view would make a refused click also stop a legitimate screen
+/// view. A proof that is revoked, expired or re-issued is refused before any state is
+/// touched, and the background invalidation performs the confirmed physical release.
+fn drop_dead_share<T>(
+    computer: &Computer,
+    proof: Option<&NodeShareProof>,
+    outcome: &Result<T, &'static str>,
+) {
+    if let (Some(proof), Err("computer_share_denied")) = (proof, outcome) {
+        computer.drop_share(&proof.grant_id);
+    }
+}
+
+/// Close the audit row of one share-admitted operation with how it really ended.
+///
+/// The admission already wrote its `allow`/`deny` row; this is the `ok`/`failed` half, so
+/// a frame or an input that the admission allowed but the device refused is still on the
+/// record as a failure rather than as a clean action. A completion that cannot be written
+/// never changes the answer: the operation keeps its own result (an input that reached the
+/// OS is never reported as unsent, and never retried here) and only the cleanup problem is
+/// reported.
+fn share_complete(
+    state: &WebState,
+    proof: Option<&NodeShareProof>,
+    action: &'static str,
+    ok: bool,
+) {
+    let Some(proof) = proof else {
+        return;
+    };
+    let result = if ok { "ok" } else { "failed" };
+    if crate::nodes::share_complete(state, proof, action, result).is_err() {
+        eprintln!(
+            "loom-web: node share audit completion unconfirmed for {action}; the operation's own result stands"
+        );
+    }
+}
+
+/// The device behind one node route, plus the share that admitted it.
+async fn node_access(
+    state: &WebState,
+    session: &Arc<Session>,
     node_id: &str,
-) -> Result<Arc<Computer>, &'static str> {
-    state
+    scopes: &[ShareScope],
+    action: &'static str,
+) -> Result<NodeAccess, &'static str> {
+    let tenant = tenant_of(session);
+    match state
         .nodes
-        .assert_node_owned_by_tenant(tenant_id, node_id)
-        .await?;
-    state.node_computers.for_node(&state.nodes, node_id).await
+        .assert_node_owned_by_tenant(tenant, node_id)
+        .await
+    {
+        // The owner's own path: unchanged, no proof read, no share required beyond it.
+        Ok(()) => Ok(NodeAccess {
+            computer: state.node_computers.for_node(&state.nodes, node_id).await?,
+            proof: None,
+        }),
+        Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => Err(code),
+        Err(_) => {
+            // The grantee is this Session's own tenant and the share must be live right
+            // now; a superseded or never-minted grant answers like an unknown node.
+            let proof = state
+                .nodes
+                .share_proof(node_id, tenant, wall_clock())
+                .map_err(share_code)?;
+            // Authorize the scope *before* the device is resolved, so an unauthorized
+            // caller never makes the Host talk to a node it may not use.
+            share_scopes(state, &proof, scopes, action)?;
+            let computer = state
+                .node_computers
+                .for_node(&state.nodes, node_id)
+                .await
+                .map_err(|_| "computer_share_denied")?;
+            Ok(NodeAccess {
+                computer,
+                proof: Some(proof),
+            })
+        }
+    }
 }
 
 /// Per-node port of `status`. Metadata only: it probes the device and never
@@ -2205,20 +2603,25 @@ pub(crate) async fn node_status(
 }
 
 /// Tenant-scoped [`node_status`]. The tenant comes from the verified session, so the same
-/// route serves a Member for its own node and nothing else.
+/// route serves a Member for its own node and a share grantee for the node it was granted.
+/// Metadata only: any of the three scopes names the device, and no scope ever returns pixels.
 pub(crate) async fn node_status_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
-    };
+    let scopes = [
+        ShareScope::View,
+        ShareScope::Control,
+        ShareScope::AgentControl,
+    ];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "status").await);
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.status(&sessions, &session)).await {
+    let outcome = blocking(&job, move || computer.status(&sessions, &session)).await;
+    share_complete(&state, access.proof.as_ref(), "status", outcome.is_ok());
+    match outcome {
         Ok(mut value) => {
             value["nodeId"] = json!(node_id);
             value["target"] = json!("node");
@@ -2242,22 +2645,24 @@ pub(crate) async fn node_preview(
     node_preview_for_tenant(State(state), Extension(session), Path(node_id), body).await
 }
 
-/// Tenant-scoped [`node_preview`].
+/// Tenant-scoped [`node_preview`]. A stateless capture, so it needs the capture scope
+/// exactly: a control-only share is refused (`computer_share_denied`), never given a
+/// single frame.
 pub(crate) async fn node_preview_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<PreviewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
+    let scopes = [ShareScope::View];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "preview").await);
     let body = body!(body);
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
-    };
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.preview(&sessions, &session, body)).await {
+    let outcome = blocking(&job, move || computer.preview(&sessions, &session, body)).await;
+    share_complete(&state, access.proof.as_ref(), "preview", outcome.is_ok());
+    match outcome {
         Ok((frame, seq)) => frame_response(frame, seq, None),
         Err(code) => reject(code),
     }
@@ -2278,21 +2683,35 @@ pub(crate) async fn node_view(
 }
 
 /// Tenant-scoped [`node_view`].
+///
+/// A view is the one admission that needs no pixels: the capture scope creates a capture
+/// view, and a control-only share creates a view that can bind a lease but can never
+/// produce a frame. The owner's own path is unchanged (capture view, no proof).
 pub(crate) async fn node_view_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<ViewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
+    let scopes = [ShareScope::View, ShareScope::Control];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "view").await);
     let body = body!(body);
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
+    // Capture is a scope of its own: a control-only share gets a view that can bind a lease
+    // but never yields a frame, so `control` never quietly becomes `view`.
+    let capture = match &access.proof {
+        None => true,
+        Some(proof) => proof.allows(ShareScope::View),
     };
+    let stamp = access.proof.as_ref().map(ShareStamp::of);
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.start_view(&sessions, &session, body)).await {
+    let outcome = blocking(&job, move || {
+        computer.start_view_admitted(&sessions, &session, body, capture, stamp)
+    })
+    .await;
+    share_complete(&state, access.proof.as_ref(), "view", outcome.is_ok());
+    match outcome {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2313,22 +2732,39 @@ pub(crate) async fn node_frame(
 }
 
 /// Tenant-scoped [`node_frame`].
+///
+/// Two checks hold the same share decision twice: the call is admitted against the capture
+/// scope before the device is touched, and the guard re-proves that exact proof while the
+/// device gate is held, immediately before any bytes are returned. A revocation that lands
+/// while this request waits therefore discards the frame.
 pub(crate) async fn node_frame_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<FrameBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
+    let scopes = [ShareScope::View];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "frame").await);
     let body = body!(body);
     let view_id = body.view_id.clone();
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
-    };
+    let share_state = state.clone();
+    let proof = access.proof;
+    let check = proof.clone();
+    let stamp = proof.as_ref().map(ShareStamp::of);
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.frame(&sessions, &session, body)).await {
+    let outcome = blocking(&job, move || {
+        let guard = || match &proof {
+            Some(proof) => crate::nodes::share_check(&share_state, proof, ShareScope::View),
+            None => Ok(()),
+        };
+        computer.frame_admitted(&sessions, &session, body, stamp.as_ref(), &guard)
+    })
+    .await;
+    drop_dead_share(&job, check.as_ref(), &outcome);
+    share_complete(&state, check.as_ref(), "frame", outcome.is_ok());
+    match outcome {
         Ok((frame, seq)) => frame_response(frame, seq, Some(&view_id)),
         Err(code) => reject(code),
     }
@@ -2348,22 +2784,35 @@ pub(crate) async fn node_control(
     node_control_for_tenant(State(state), Extension(session), Path(node_id), body).await
 }
 
-/// Tenant-scoped [`node_control`].
+/// Tenant-scoped [`node_control`]. Taking the device is control exactly: a view-only share
+/// cannot type, and the assistant-delegation scope never stands in for it.
 pub(crate) async fn node_control_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<ControlBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
+    let scopes = [ShareScope::Control];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "control").await);
     let body = body!(body);
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
-    };
+    let share_state = state.clone();
+    let proof = access.proof;
+    let check = proof.clone();
+    let stamp = proof.as_ref().map(ShareStamp::of);
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.acquire(&sessions, &session, body)).await {
+    let outcome = blocking(&job, move || {
+        let guard = || match &proof {
+            Some(proof) => crate::nodes::share_check(&share_state, proof, ShareScope::Control),
+            None => Ok(()),
+        };
+        computer.acquire_admitted(&sessions, &session, body, stamp.as_ref(), &guard)
+    })
+    .await;
+    drop_dead_share(&job, check.as_ref(), &outcome);
+    share_complete(&state, check.as_ref(), "control", outcome.is_ok());
+    match outcome {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2384,21 +2833,36 @@ pub(crate) async fn node_heartbeat(
 }
 
 /// Tenant-scoped [`node_heartbeat`].
+///
+/// Renewal is an authorization decision: the same share is re-proved while the device gate
+/// is held, immediately before `expiresAt` moves forward.
 pub(crate) async fn node_heartbeat_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<HeartbeatBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
+    let scopes = [ShareScope::Control];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "heartbeat").await);
     let body = body!(body);
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
-    };
+    let share_state = state.clone();
+    let proof = access.proof;
+    let check = proof.clone();
+    let stamp = proof.as_ref().map(ShareStamp::of);
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.heartbeat(&sessions, &session, body)).await {
+    let outcome = blocking(&job, move || {
+        let guard = || match &proof {
+            Some(proof) => crate::nodes::share_check(&share_state, proof, ShareScope::Control),
+            None => Ok(()),
+        };
+        computer.heartbeat_admitted(&sessions, &session, body, stamp.as_ref(), &guard)
+    })
+    .await;
+    drop_dead_share(&job, check.as_ref(), &outcome);
+    share_complete(&state, check.as_ref(), "heartbeat", outcome.is_ok());
+    match outcome {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2418,22 +2882,28 @@ pub(crate) async fn node_release(
     node_release_for_tenant(State(state), Extension(session), Path(node_id), body).await
 }
 
-/// Tenant-scoped [`node_release`].
+/// Tenant-scoped [`node_release`]. Handing the device back is teardown, so any scope the
+/// proof still carries may do it: a share that lost control must never be unable to
+/// release the physical input it took.
 pub(crate) async fn node_release_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<ReleaseBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
+    let scopes = [
+        ShareScope::Control,
+        ShareScope::View,
+        ShareScope::AgentControl,
+    ];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "release").await);
     let body = body!(body);
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
-    };
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.release_control(&sessions, &session, body)).await {
+    let outcome = blocking(&job, move || computer.release_control(&sessions, &session, body)).await;
+    share_complete(&state, access.proof.as_ref(), "release", outcome.is_ok());
+    match outcome {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2453,22 +2923,27 @@ pub(crate) async fn node_stop(
     node_stop_for_tenant(State(state), Extension(session), Path(node_id), body).await
 }
 
-/// Tenant-scoped [`node_stop`].
+/// Tenant-scoped [`node_stop`]. Teardown of one view, so any scope the proof still carries
+/// may stop it.
 pub(crate) async fn node_stop_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<StopBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
+    let scopes = [
+        ShareScope::View,
+        ShareScope::Control,
+        ShareScope::AgentControl,
+    ];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "view.stop").await);
     let body = body!(body);
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
-    };
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.stop_view(&sessions, &session, body)).await {
+    let outcome = blocking(&job, move || computer.stop_view(&sessions, &session, body)).await;
+    share_complete(&state, access.proof.as_ref(), "view.stop", outcome.is_ok());
+    match outcome {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2488,22 +2963,37 @@ pub(crate) async fn node_input(
     node_input_for_tenant(State(state), Extension(session), Path(node_id), body).await
 }
 
-/// Tenant-scoped [`node_input`].
+/// Tenant-scoped [`node_input`]. Control exactly: `view` alone reaches no synthetic input,
+/// and `agent_control` alone is the delegation right, not the right to type. The guard
+/// re-proves the very same share while the device gate is held, immediately before the OS
+/// call, so an input queued behind a revocation can no longer be injected.
 pub(crate) async fn node_input_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
     body: Result<Json<InputBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let tenant = tenant_of(&session).map(str::to_owned);
+    let scopes = [ShareScope::Control];
+    let access = access!(node_access(&state, &session, &node_id, &scopes, "input").await);
     let body = body!(body);
-    let computer = match node_computer_for_tenant(&state, tenant.as_deref(), &node_id).await {
-        Ok(computer) => computer,
-        Err(code) => return reject(code),
-    };
+    let share_state = state.clone();
+    let proof = access.proof;
+    let check = proof.clone();
+    let stamp = proof.as_ref().map(ShareStamp::of);
+    let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    match blocking(&job, move || computer.input(&sessions, &session, body)).await {
+    let outcome = blocking(&job, move || {
+        let guard = || match &proof {
+            Some(proof) => crate::nodes::share_check(&share_state, proof, ShareScope::Control),
+            None => Ok(()),
+        };
+        computer.input_admitted(&sessions, &session, body, stamp.as_ref(), &guard)
+    })
+    .await;
+    drop_dead_share(&job, check.as_ref(), &outcome);
+    share_complete(&state, check.as_ref(), "input", outcome.is_ok());
+    match outcome {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -3846,6 +4336,335 @@ mod tests {
         assert_eq!(
             http_status("computer_unavailable"),
             StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[test]
+    fn a_control_only_view_binds_a_lease_but_never_produces_a_frame() {
+        let fixture = fixture();
+        let stamp = ShareStamp {
+            grant_id: "share-1".to_owned(),
+            revision: 3,
+        };
+        let shared = fixture
+            .computer
+            .start_view_admitted(
+                &fixture.sessions,
+                &fixture.session,
+                ViewBody {
+                    consent: true,
+                    device_id: fixture.mock.device.id.clone(),
+                },
+                false,
+                Some(stamp.clone()),
+            )
+            .unwrap();
+        assert_eq!(shared["capture"], json!(false));
+        let view = shared["viewId"].as_str().unwrap().to_owned();
+        // No capture scope, no pixel: the same live view refuses a frame.
+        assert_eq!(
+            fixture
+                .computer
+                .frame_admitted(
+                    &fixture.sessions,
+                    &fixture.session,
+                    FrameBody {
+                        view_id: view.clone(),
+                        consent: true,
+                    },
+                    Some(&stamp),
+                    &|| Ok(()),
+                )
+                .unwrap_err(),
+            "computer_view_scope_denied"
+        );
+        assert_eq!(fixture.mock.captures.load(Ordering::SeqCst), 0);
+        // "Control without view" is not a screen: it is a lease on a view that can
+        // bind input and nothing else.
+        let taken = fixture
+            .computer
+            .acquire_admitted(
+                &fixture.sessions,
+                &fixture.session,
+                ControlBody {
+                    view_id: view.clone(),
+                    device_id: fixture.mock.device.id.clone(),
+                    consent: true,
+                    ttl_seconds: 30,
+                },
+                Some(&stamp),
+                &|| Ok(()),
+            )
+            .unwrap();
+        let control = taken["controlId"].as_str().unwrap().to_owned();
+        let generation = taken["generation"].as_u64().unwrap();
+        assert!(
+            fixture
+                .computer
+                .input_admitted(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 1),
+                    Some(&stamp),
+                    &|| Ok(()),
+                )
+                .is_ok()
+        );
+        assert_eq!(fixture.mock.inputs.lock().unwrap().len(), 1);
+        assert_eq!(fixture.mock.captures.load(Ordering::SeqCst), 0);
+        // The same lease cannot type through a request that presents no share.
+        assert_eq!(
+            fixture
+                .computer
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 2),
+                )
+                .unwrap_err(),
+            "computer_share_denied"
+        );
+        // A revoked-and-re-granted share is a different stamp, so the old view can
+        // never serve the new grant.
+        let regranted = ShareStamp {
+            grant_id: "share-2".to_owned(),
+            revision: 1,
+        };
+        assert_eq!(
+            fixture
+                .computer
+                .input_admitted(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 3),
+                    Some(&regranted),
+                    &|| Ok(()),
+                )
+                .unwrap_err(),
+            "computer_share_denied"
+        );
+        assert_eq!(fixture.mock.inputs.lock().unwrap().len(), 1);
+        // The owner's own path is unchanged: a capture view still yields a frame.
+        let capture_view = fixture.view();
+        fixture.tick(MIN_FRAME_INTERVAL_MS);
+        assert!(
+            fixture
+                .computer
+                .frame(
+                    &fixture.sessions,
+                    &fixture.session,
+                    FrameBody {
+                        view_id: capture_view,
+                        consent: true,
+                    },
+                )
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_share_refusal_drops_only_the_state_that_share_admitted() {
+        let fixture = fixture();
+        let other = fixture.second_session();
+        let owner_view = fixture.view();
+        let shared = fixture
+            .computer
+            .start_view_admitted(
+                &fixture.sessions,
+                &other,
+                ViewBody {
+                    consent: true,
+                    device_id: fixture.mock.device.id.clone(),
+                },
+                false,
+                Some(ShareStamp {
+                    grant_id: "share-1".to_owned(),
+                    revision: 1,
+                }),
+            )
+            .unwrap()["viewId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(fixture.computer.drop_share("share-1"));
+        // Exactly one share died: its own view is gone and the owner's is untouched.
+        assert_eq!(
+            fixture
+                .computer
+                .stop_view(
+                    &fixture.sessions,
+                    &other,
+                    StopBody {
+                        view_id: shared,
+                    },
+                )
+                .unwrap_err(),
+            "computer_view_unknown"
+        );
+        assert!(
+            fixture
+                .computer
+                .stop_view(
+                    &fixture.sessions,
+                    &fixture.session,
+                    StopBody {
+                        view_id: owner_view,
+                    },
+                )
+                .is_ok()
+        );
+        // Dropping a share that owns nothing is a no-op, never a failure.
+        assert!(!fixture.computer.drop_share("share-2"));
+    }
+
+    #[test]
+    fn status_never_reports_another_sessions_view_or_lease() {
+        let fixture = fixture();
+        let other = fixture.second_session();
+        let shared = fixture
+            .computer
+            .start_view_admitted(
+                &fixture.sessions,
+                &other,
+                ViewBody {
+                    consent: true,
+                    device_id: fixture.mock.device.id.clone(),
+                },
+                false,
+                Some(ShareStamp {
+                    grant_id: "share-1".to_owned(),
+                    revision: 1,
+                }),
+            )
+            .unwrap();
+        let shared_id = shared["viewId"].as_str().unwrap();
+        // The session that owns the view reads exactly its own id...
+        let own = fixture.computer.status(&fixture.sessions, &other).unwrap();
+        assert_eq!(own["view"]["viewId"], json!(shared_id));
+        // ...and a different session reads no view at all, not another one's id and
+        // not another one's lease. Nothing about a share leaks through metadata.
+        let stranger = fixture
+            .computer
+            .status(&fixture.sessions, &fixture.session)
+            .unwrap();
+        assert_eq!(stranger["view"], Value::Null);
+        assert_eq!(stranger["control"], Value::Null);
+    }
+
+    #[test]
+    fn a_refused_guard_never_renews_the_lease_and_never_types() {
+        let fixture = fixture();
+        let view = fixture.view();
+        let (control, generation) = fixture.control(&view);
+        let refuse = || -> Result<(), &'static str> { Err("computer_share_denied") };
+        assert_eq!(
+            fixture
+                .computer
+                .heartbeat_guarded(
+                    &fixture.sessions,
+                    &fixture.session,
+                    HeartbeatBody {
+                        view_id: view.clone(),
+                        control_id: control.clone(),
+                        generation,
+                        consent: true,
+                    },
+                    &refuse,
+                )
+                .unwrap_err(),
+            "computer_share_denied"
+        );
+        assert_eq!(
+            fixture
+                .computer
+                .input_guarded(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 1),
+                    &refuse,
+                )
+                .unwrap_err(),
+            "computer_share_denied"
+        );
+        // Nothing reached the OS and the sequence was not consumed.
+        assert_eq!(fixture.mock.inputs.lock().unwrap().len(), 0);
+        assert!(
+            fixture
+                .computer
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 1)
+                )
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn invalidation_waits_for_the_input_gate_and_releases_before_returning() {
+        let (mock, entered, proceed) = Mock::blocking_input();
+        let fixture = fixture_with(Arc::new(mock));
+        let view = fixture.view();
+        let (control, generation) = fixture.control(&view);
+        let worker = {
+            let computer = fixture.computer.clone();
+            let sessions = fixture.sessions.clone();
+            let session = fixture.session.clone();
+            let body = fixture.click(&view, &control, generation, 1);
+            std::thread::spawn(move || computer.input(&sessions, &session, body))
+        };
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("input never entered the backend");
+        let done = Arc::new(AtomicBool::new(false));
+        let invalidator = {
+            let computer = fixture.computer.clone();
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let result = computer.fence_and_release();
+                done.store(true, Ordering::SeqCst);
+                result
+            })
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !done.load(Ordering::SeqCst),
+            "an invalidation must not clear the device while an input is inside the gate"
+        );
+        proceed.send(()).unwrap();
+        worker.join().unwrap().unwrap();
+        assert!(invalidator.join().unwrap().is_ok());
+        assert!(done.load(Ordering::SeqCst));
+        // The release happened inside the same critical section, before the return.
+        assert_eq!(fixture.mock.releases.load(Ordering::SeqCst), 1);
+        // The barrier: the cleared epoch rejects the same queued shape afterwards.
+        assert_eq!(
+            fixture
+                .computer
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 2)
+                )
+                .unwrap_err(),
+            "computer_input_stale"
+        );
+        assert_eq!(fixture.mock.inputs.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_share_refusal_is_forbidden_and_a_missing_grant_is_not_found() {
+        assert_eq!(http_status("computer_share_denied"), StatusCode::FORBIDDEN);
+        assert_eq!(
+            http_status("computer_view_scope_denied"),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(share_code("node_not_found"), "node_not_found");
+        assert_eq!(share_code("node_share_revoked"), "computer_share_denied");
+        assert_eq!(share_code("node_share_expired"), "computer_share_denied");
+        assert_eq!(
+            share_code("node_store_unavailable"),
+            "computer_share_unavailable"
         );
     }
 }

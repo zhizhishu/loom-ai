@@ -51,9 +51,10 @@
 
 use crate::auth::{Session, Sessions};
 use crate::computer::{
-    self, Computer, ControlBody, EventBody, EventKind, FrameBody, InputBody, ReleaseBody, StopBody,
-    ViewBody, WireButton, WireKey, tenant_local_allowed, tenant_of,
+    self, Computer, ControlBody, EventBody, EventKind, FrameBody, InputBody, ReleaseBody, ShareStamp,
+    StopBody, ViewBody, WireButton, WireKey, tenant_local_allowed, tenant_of,
 };
+use crate::nodes::{NodeShareProof, ShareScope};
 use crate::{WebState, error};
 use axum::{
     Extension, Json,
@@ -170,6 +171,7 @@ fn http_status(code: &'static str) -> StatusCode {
         | "computer_agent_owner_session_required" => StatusCode::UNAUTHORIZED,
         "computer_agent_consent_required"
         | "computer_agent_scope_denied"
+        | "computer_agent_share_denied"
         | "computer_agent_origin_denied"
         | "computer_agent_runtime_unsupported"
         | "computer_agent_tenant_local_denied"
@@ -850,6 +852,11 @@ pub(crate) struct Grant {
     /// The paired node that owns [`Grant::target`], or `None` for the local screen. Recorded
     /// so a revocation, the sweep and the report name the same device the user reviewed.
     node_id: Option<String>,
+    /// The explicit node share this grant was minted under. `None` is the Host's own screen
+    /// or the node owner's own path, and both keep exactly the behaviour they had. Only the
+    /// small proof is kept — never `WebState` — so a grant can never close the
+    /// `WebState -> AgentGrants -> grant -> WebState` reference cycle.
+    share: Option<NodeShareProof>,
     /// The tenant that consented: `None` for the Host Owner and `Some(id)` for exactly one
     /// member tenant. Taken from the authenticated session at creation and re-proved against
     /// the node registry on every call; no request body can supply, replace or widen it. A
@@ -925,8 +932,17 @@ impl Grant {
 
     /// The upstream visibility deadline in wall-clock milliseconds: the earlier of this
     /// grant's own expiry and the end of the lease that backs it ([`visible_until`]).
+    ///
+    /// A node share adds the third deadline the review really has: once the owner's share
+    /// stops being valid, the delegation it carried is over even if this grant's own TTL and
+    /// its private session would still be running.
     fn visible_until(&self) -> u64 {
-        visible_until(self.expires_at, self.session.expiry())
+        let share = self
+            .share
+            .as_ref()
+            .and_then(|share| share.expires_at)
+            .unwrap_or(u64::MAX);
+        visible_until(self.expires_at, self.session.expiry()).min(share)
     }
 
     fn state_label(&self, now: u64) -> &'static str {
@@ -1021,6 +1037,118 @@ fn admit_pending(grant: &Grant, browser: &Sessions) -> Result<(), &'static str> 
         return Err("computer_agent_grant_revoked");
     }
     Ok(())
+}
+
+/// The explicit node share one call is bound to, plus the Host state needed to re-prove it.
+///
+/// It is built per request and never stored: a stored `WebState` inside a grant would close
+/// the `WebState -> AgentGrants -> grant -> WebState` cycle, while the proof alone is enough
+/// to remember which share a grant belongs to.
+struct ShareAccess {
+    state: WebState,
+    proof: NodeShareProof,
+}
+
+impl ShareAccess {
+    /// The audited entry gate for one agent tool call: the delegation right and then the
+    /// scope this call needs, each recorded as its own durable row before anything reaches
+    /// the device or the bridge.
+    fn admit(&self, scope: ShareScope, action: &'static str) -> Result<(), &'static str> {
+        crate::nodes::share_admit(&self.state, &self.proof, ShareScope::AgentControl, action)?;
+        if scope == ShareScope::AgentControl {
+            return Ok(());
+        }
+        crate::nodes::share_admit(&self.state, &self.proof, scope, action)
+    }
+
+    /// The in-gate re-check: the same two scopes against the live ledger, with no audit row,
+    /// because a transport that re-checks per frame must not multiply writes.
+    fn check(&self, scope: ShareScope) -> Result<(), &'static str> {
+        crate::nodes::share_check(&self.state, &self.proof, ShareScope::AgentControl)?;
+        crate::nodes::share_check(&self.state, &self.proof, scope)
+    }
+
+    /// Close the audit row of one tool call with how it really ended, so an admitted call
+    /// whose device work failed is on the record as a failure rather than as a clean action.
+    ///
+    /// A completion that cannot be written never rewrites the answer: the caller keeps the
+    /// result it already has (an input that reached the OS is never reported as unsent), and
+    /// only the cleanup problem is reported.
+    fn complete(&self, action: &'static str, ok: bool) {
+        let result = if ok { "ok" } else { "failed" };
+        if crate::nodes::share_complete(&self.state, &self.proof, action, result).is_err() {
+            eprintln!(
+                "loom-web: node share audit completion unconfirmed for {action}; the tool result stands"
+            );
+        }
+    }
+}
+
+/// `None` is the Host's own screen or the node owner's own path, where no share exists.
+fn share_check(share: Option<&ShareAccess>, scope: ShareScope) -> Result<(), &'static str> {
+    match share {
+        Some(share) => share.check(scope),
+        None => Ok(()),
+    }
+}
+
+/// The one place a share refusal becomes a public bridge code: a missing grant is a `404`, a
+/// ledger that cannot answer is a `503`, and everything else (no scope, expired, revoked,
+/// revision moved) is the same `403` that never says which one it was.
+fn share_code(code: &'static str) -> &'static str {
+    if code.ends_with("_unavailable") {
+        "computer_agent_share_unavailable"
+    } else if code.ends_with("not_found") {
+        "node_not_found"
+    } else {
+        "computer_agent_share_denied"
+    }
+}
+
+/// The explicit share one agent grant is minted under, or `None` for the owner's path.
+///
+/// A grant that names a paired node is never minted on ownership alone: the caller either
+/// owns the node (unchanged) or presents exactly the scopes the delegation will hand to the
+/// assistant. A view-only share can never mint any agent grant, and a control grant also
+/// needs the capture scope, because its assistant keeps the reviewed "control screenshots"
+/// surface. Nothing here can widen the share: the required scopes are a subset test.
+async fn node_share(
+    state: &WebState,
+    tenant_id: Option<&str>,
+    node_id: Option<&str>,
+    scope: Scope,
+) -> Result<Option<NodeShareProof>, &'static str> {
+    let Some(node_id) = node_id.filter(|id| !id.is_empty()) else {
+        // The Host's own screen: no share exists and the owner path is unchanged.
+        return Ok(None);
+    };
+    match state
+        .nodes
+        .assert_node_owned_by_tenant(tenant_id, node_id)
+        .await
+    {
+        Ok(()) => Ok(None),
+        Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => Err(code),
+        Err(_) => {
+            let proof = state
+                .nodes
+                .share_proof(node_id, tenant_id, wall_clock())
+                .map_err(share_code)?;
+            let required: &[ShareScope] = match scope {
+                Scope::View => &[ShareScope::AgentControl, ShareScope::View],
+                Scope::Control => &[
+                    ShareScope::AgentControl,
+                    ShareScope::Control,
+                    ShareScope::View,
+                ],
+            };
+            for needed in required {
+                crate::nodes::share_admit(state, &proof, *needed, "agent.grant")
+                    .map_err(share_code)?;
+            }
+            Ok(Some(proof))
+        }
+    }
 }
 
 /// Is the grant still backed by the exact Core configuration it was minted from?
@@ -2264,6 +2392,48 @@ fn fence(computer: &Computer, grant: &Grant) -> bool {
     fenced
 }
 
+/// Fence every grant bound to one paired node after the owner changed its share ledger.
+///
+/// The persistent truth is already committed by the caller; this is only the in-memory half.
+/// Every affected grant is marked revoked and closed first, before any fallible work, so no
+/// queued or later tool call can be admitted whatever happens below. Each one is then torn
+/// down through the ordinary [`retire`] path, which fences the device and disables and
+/// deletes the exact MCP server. A teardown that cannot be proved stays in the registry (so
+/// `retire_due` retries it) and is reported, never called done.
+pub(crate) async fn invalidate_for_node(
+    state: &WebState,
+    node_id: &str,
+) -> Result<(), &'static str> {
+    // The map lock is released before any fence or Core call, so this can never deadlock
+    // against a tool call or a creation that is still holding it.
+    let due: Vec<Arc<Grant>> = {
+        let Ok(grants) = state.agents.grants.lock() else {
+            return Err("computer_agent_endpoint_busy");
+        };
+        grants
+            .values()
+            .filter(|grant| grant.node_id.as_deref() == Some(node_id))
+            .cloned()
+            .collect()
+    };
+    for grant in &due {
+        grant.revoked.store(true, Ordering::Release);
+        grant.closed.store(true, Ordering::Release);
+    }
+    let mut failure = None;
+    for grant in due {
+        if retire(&grant.target, &grant.mcp, &grant).await.is_ok() {
+            state.agents.forget(&grant.digest);
+        } else {
+            failure.get_or_insert("computer_agent_cleanup_unconfirmed");
+        }
+    }
+    match failure {
+        Some(code) => Err(code),
+        None => Ok(()),
+    }
+}
+
 /// Prove the `{node_id}` path segment names a node that belongs to exactly this tenant.
 ///
 /// `tenant_id` is the verified session's tenant (`None` = the Host Owner), never a body field
@@ -2283,6 +2453,27 @@ async fn node_scope(
         Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => Err(code),
         Err(_) => Err("node_not_found"),
     }
+}
+
+/// The explicit share that admits one node agent route.
+///
+/// The grantee is the caller's own tenant. Only the delegation scope is required here; what a
+/// grant may then hand to an assistant is a subset test inside [`node_share`], so an
+/// `agent_control` share never becomes the right to watch or type, and a view/control share
+/// never becomes the right to delegate.
+async fn node_share_agent(
+    state: &WebState,
+    tenant_id: Option<&str>,
+    node_id: &str,
+    action: &'static str,
+) -> Result<NodeShareProof, &'static str> {
+    let proof = state
+        .nodes
+        .share_proof(node_id, tenant_id, wall_clock())
+        .map_err(share_code)?;
+    crate::nodes::share_admit(state, &proof, ShareScope::AgentControl, action)
+        .map_err(share_code)?;
+    Ok(proof)
 }
 
 /// The private configuration a Member tenant's grants own.
@@ -2382,6 +2573,7 @@ async fn resolve_target(
     tenant_id: Option<&str>,
     node_id: Option<&str>,
     device_id: &str,
+    share: Option<&NodeShareProof>,
 ) -> Result<(Arc<Computer>, String, Option<String>), &'static str> {
     // A caller can never resolve a device for a tenant its own session does not hold.
     tenant_checked(session, tenant_id)?;
@@ -2408,11 +2600,17 @@ async fn resolve_target(
     // node another tenant owns answers like an id this Host never paired. Every failure is
     // folded into the same refusal as an unknown or offline device, so a caller can never
     // tell "another tenant's node" from "no such node".
-    state
-        .nodes
-        .assert_node_owned_by_tenant(tenant_id, node_id)
-        .await
-        .map_err(|_| "computer_agent_device_unavailable")?;
+    //
+    // A grant minted from an explicit owner share reaches a node it does not own: the share
+    // was already proved by [`node_share`], so ownership is not asked a second time. The
+    // device still has to answer with the one desktop the user reviewed.
+    if share.is_none() {
+        state
+            .nodes
+            .assert_node_owned_by_tenant(tenant_id, node_id)
+            .await
+            .map_err(|_| "computer_agent_device_unavailable")?;
+    }
     let target = state
         .node_computers
         .for_node(&state.nodes, node_id)
@@ -2469,12 +2667,16 @@ async fn current_target(state: &WebState, grant: &Grant) -> Result<Arc<Computer>
     };
     // Re-proved on every call against the same strict ownership comparison: a node that was
     // re-paired to another tenant, revoked or removed stops serving this grant instead of
-    // being driven by it.
-    state
-        .nodes
-        .assert_node_owned_by_tenant(grant.owner_tenant_id.as_deref(), node_id)
-        .await
-        .map_err(|_| "computer_agent_device_unavailable")?;
+    // being driven by it. A grant minted from an explicit owner share is re-proved against
+    // that share instead (see [`ShareAccess`]), which is what makes a re-issued share stop
+    // the old session instead of reviving it.
+    if grant.share.is_none() {
+        state
+            .nodes
+            .assert_node_owned_by_tenant(grant.owner_tenant_id.as_deref(), node_id)
+            .await
+            .map_err(|_| "computer_agent_device_unavailable")?;
+    }
     let Ok(current) = state.node_computers.for_node(&state.nodes, node_id).await else {
         return Ok(grant.target.clone());
     };
@@ -2615,6 +2817,14 @@ async fn grant_in(
     // just above, so this read can never name another tenant's assistant, and no Host-side
     // ownership sidecar has to be consulted (or trusted) for the answer.
     agents.retire_due(wall_clock()).await;
+    // The explicit owner share this delegation would run under, if the caller does not own the
+    // named node. A view-only share can never mint any agent grant, and a control grant also
+    // needs the capture scope: the reviewed surface of a control grant still screenshots.
+    let share = node_share(&state, tenant_id.as_deref(), body.node_id.as_deref(), scope).await;
+    let share = match share {
+        Ok(share) => share,
+        Err(code) => return reject(code),
+    };
     // The reviewed device, resolved before anything is minted: the local screen, or the
     // desktop of the one paired node the page named. A node that is unknown, offline or
     // without a desktop has no device and is refused rather than falling back to the local
@@ -2625,6 +2835,7 @@ async fn grant_in(
         tenant_id.as_deref(),
         body.node_id.as_deref(),
         &body.device_id,
+        share.as_ref(),
     )
     .await
     {
@@ -2774,6 +2985,7 @@ async fn grant_in(
         owner_sessions: state.sessions.clone(),
         target: target.clone(),
         node_id: node_id.clone(),
+        share,
         owner_tenant_id: tenant_id.clone(),
         authority,
         created_server_id: Mutex::new(String::new()),
@@ -2825,6 +3037,7 @@ async fn grant_in(
                 owner_sessions: pending.owner_sessions.clone(),
                 target: pending.target.clone(),
                 node_id: pending.node_id.clone(),
+                share: pending.share.clone(),
                 owner_tenant_id: pending.owner_tenant_id.clone(),
                 authority: pending.authority.clone(),
                 created_server_id: Mutex::new(server_id),
@@ -3036,8 +3249,18 @@ pub(crate) async fn node_grant(
     body: Result<Json<GrantBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let tenant = tenant_of(&session).map(str::to_owned);
-    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
-        return reject(code);
+    // Owner path unchanged; a caller that does not own the node continues only with an
+    // explicit `agent_control` share, and `node_share` inside the mint still has to prove the
+    // scope this particular grant would carry.
+    match node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        Ok(()) => {}
+        Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => return reject(code),
+        Err(_) => {
+            let shared = node_share_agent(&state, tenant.as_deref(), &node_id, "agent.grant").await;
+            if let Err(code) = shared {
+                return reject(code);
+            }
+        }
     }
     let Ok(Json(mut body)) = body else {
         return reject("computer_agent_invalid_request");
@@ -3059,8 +3282,15 @@ pub(crate) async fn node_list(
     RoutePath(node_id): RoutePath<String>,
 ) -> Response {
     let tenant = tenant_of(&session).map(str::to_owned);
-    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
-        return reject(code);
+    match node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        Ok(()) => {}
+        Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => return reject(code),
+        Err(_) => {
+            let shared = node_share_agent(&state, tenant.as_deref(), &node_id, "agent.list").await;
+            if let Err(code) = shared {
+                return reject(code);
+            }
+        }
     }
     let now = wall_clock();
     state.agents.retire_due(now).await;
@@ -3082,8 +3312,16 @@ pub(crate) async fn node_revoke(
     body: Result<Json<RevokeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let tenant = tenant_of(&session).map(str::to_owned);
-    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
-        return reject(code);
+    match node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        Ok(()) => {}
+        Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => return reject(code),
+        Err(_) => {
+            let shared =
+                node_share_agent(&state, tenant.as_deref(), &node_id, "agent.revoke").await;
+            if let Err(code) = shared {
+                return reject(code);
+            }
+        }
     }
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
@@ -3128,8 +3366,16 @@ pub(crate) async fn node_set_mode(
     body: Result<Json<ModeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let tenant = tenant_of(&session).map(str::to_owned);
-    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
-        return reject(code);
+    match node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        Ok(()) => {}
+        Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => return reject(code),
+        Err(_) => {
+            let shared =
+                node_share_agent(&state, tenant.as_deref(), &node_id, "agent.mode.set").await;
+            if let Err(code) = shared {
+                return reject(code);
+            }
+        }
     }
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
@@ -3182,8 +3428,16 @@ pub(crate) async fn node_mode_status(
     body: Result<Json<ModeStatusBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let tenant = tenant_of(&session).map(str::to_owned);
-    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
-        return reject(code);
+    match node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        Ok(()) => {}
+        Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => return reject(code),
+        Err(_) => {
+            let shared =
+                node_share_agent(&state, tenant.as_deref(), &node_id, "agent.mode.status").await;
+            if let Err(code) = shared {
+                return reject(code);
+            }
+        }
     }
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
@@ -3432,6 +3686,28 @@ pub(crate) async fn rpc(
         Err(code) => return rpc_error(&body.request_id, code),
     }
 
+    // The explicit node share this grant was minted under, re-proved and audited before
+    // anything touches the device. A revoked, expired or re-issued share ends the delegation
+    // here instead of leaving a grant that looks active until its TTL, and the refusal is the
+    // same one the matching computer route would give.
+    let share = grant.share.clone().map(|proof| ShareAccess {
+        state: state.clone(),
+        proof,
+    });
+    if let Some(share) = &share {
+        let tool_scope = match tool.required_scope() {
+            Scope::View => ShareScope::View,
+            Scope::Control => ShareScope::Control,
+        };
+        if let Err(code) = share.admit(tool_scope, "agent.tool") {
+            // A ledger that cannot answer is not a revocation; anything else is.
+            if !code.ends_with("_unavailable") {
+                let _ = try_retire(&state, &grant).await;
+            }
+            return rpc_error(&body.request_id, share_code(code));
+        }
+    }
+
     // The device this call drives now: a node grant is re-bound to its node's current
     // connection generation, so a desktop that reconnected since the consent still serves
     // the same grant. Nothing here can move it to another node or machine.
@@ -3455,15 +3731,16 @@ pub(crate) async fn rpc(
         spawn_blocking(move || {
             // Bounded admission: a burst is refused instead of flooding the pool.
             let _permit = permit;
-            run_tool(
-                &worker,
-                &browser,
-                Some(agents.as_ref()),
-                &task,
+            run_call(Call {
+                computer: &worker,
+                browser: &browser,
+                agents: Some(agents.as_ref()),
+                grant: &task,
                 tool,
-                &call_id,
+                request_id: &call_id,
                 arguments,
-            )
+                share: share.as_ref(),
+            })
         }),
     )
     .await;
@@ -3547,6 +3824,12 @@ fn map_computer(code: &'static str) -> Failure {
         | "computer_view_unknown"
         | "computer_view_limit" => Failure::code("computer_agent_view_unavailable"),
         "computer_device_mismatch" => Failure::code("computer_agent_device_mismatch"),
+        // A share refusal is definitive: the owner withdrew (or re-issued) the delegation, so
+        // the grant ends here instead of staying usable until its TTL.
+        "computer_share_denied" => Failure::fatal("computer_agent_share_denied"),
+        "computer_share_unavailable" => Failure::code("computer_agent_share_unavailable"),
+        // An input-only view never produces a frame, and a view-only share never types.
+        "computer_view_scope_denied" => Failure::code("computer_agent_scope_denied"),
         // An unconfirmed input is not a revocation: the physical lease was already fenced
         // inside `Computer::input_guarded` (expired control, burnt sequence, no replay),
         // and the grant with its MCP server stays for the next call.
@@ -3561,6 +3844,21 @@ fn map_computer(code: &'static str) -> Failure {
     }
 }
 
+/// One tool call: the request, the ambient references it may consult, and the explicit node
+/// share it is bound to.
+struct Call<'a> {
+    computer: &'a Computer,
+    browser: &'a Sessions,
+    agents: Option<&'a AgentGrants>,
+    grant: &'a Grant,
+    tool: Tool,
+    request_id: &'a str,
+    arguments: Value,
+    share: Option<&'a ShareAccess>,
+}
+
+/// The entry with no explicit share, so the Host's own screen and the node owner's own path
+/// keep exactly their previous behaviour.
 fn run_tool(
     computer: &Computer,
     browser: &Sessions,
@@ -3570,6 +3868,42 @@ fn run_tool(
     request_id: &str,
     arguments: Value,
 ) -> Result<Value, Failure> {
+    run_call(Call {
+        computer,
+        browser,
+        agents,
+        grant,
+        tool,
+        request_id,
+        arguments,
+        share: None,
+    })
+}
+
+fn run_call(call: Call<'_>) -> Result<Value, Failure> {
+    // The proof is read before the call consumes the bundle, so the completion row can be
+    // written whatever path the call took, including a `?` that abandoned it early.
+    let share = call.share;
+    let outcome = run_call_inner(call);
+    // The admission recorded the `allow`; this records what actually happened, so a device
+    // refusal after an admitted call is a `failed` row instead of a clean action.
+    if let Some(share) = share {
+        share.complete("agent.tool", outcome.is_ok());
+    }
+    outcome
+}
+
+fn run_call_inner(call: Call<'_>) -> Result<Value, Failure> {
+    let Call {
+        computer,
+        browser,
+        agents,
+        grant,
+        tool,
+        request_id,
+        arguments,
+        share,
+    } = call;
     // Independent authorization first: a view grant reaches no synthetic input even when
     // the rest of the grant is healthy.
     grant.authority.authorizes(tool).map_err(Failure::code)?;
@@ -3595,9 +3929,19 @@ fn run_tool(
         }
     }
     let view_id = ensure_view(computer, grant, browser, &mut run)?;
+    // The physical boundary re-proves the grant *and* the explicit share with the device gate
+    // held: once for a capture, and once immediately before an event reaches the OS.
+    let view_guard = || {
+        admit(grant, browser)?;
+        share_check(share, ShareScope::View)
+    };
+    let control_guard = || {
+        admit(grant, browser)?;
+        share_check(share, ShareScope::Control)
+    };
     match tool {
         Tool::Screenshot => {
-            let frame = capture(computer, grant, browser, &view_id, &mut run)?;
+            let frame = capture(computer, grant, browser, &view_id, &mut run, &view_guard)?;
             let png = base64::engine::general_purpose::STANDARD.encode(&frame.png);
             Ok(json!({
                 "pngBase64": png,
@@ -3624,7 +3968,15 @@ fn run_tool(
             }
             // Approved or full-permission input still re-proves the live grant at the
             // physical boundary; a human takeover wins there even if it lands now.
-            send(computer, grant, browser, &mut run, &view_id, event)
+            send(
+                computer,
+                grant,
+                browser,
+                &mut run,
+                &view_id,
+                event,
+                &control_guard,
+            )
         }
     }
 }
@@ -3640,13 +3992,19 @@ fn ensure_view(
     }
     admit(grant, browser).map_err(Failure::code)?;
     let value = computer
-        .start_view(
+        .start_view_admitted(
             &grant.sessions,
             &grant.session,
             ViewBody {
                 consent: true,
                 device_id: grant.authority.device_id.clone(),
             },
+            // Every grant's reviewed scope includes the capture tool (the legacy "control"
+            // surface screenshots too), and the frame guard re-proves the share's View bit on
+            // every capture anyway; what the view must carry is the share stamp, so a
+            // superseded share and a revocation both refuse it.
+            true,
+            grant.share.as_ref().map(ShareStamp::of),
         )
         .map_err(map_computer)?;
     let view = value["viewId"]
@@ -3663,16 +4021,18 @@ fn capture(
     browser: &Sessions,
     view_id: &str,
     run: &mut RunState,
+    guard: &dyn Fn() -> Result<(), &'static str>,
 ) -> Result<computer::Frame, Failure> {
-    let guard = || admit(grant, browser);
-    let attempt = computer.frame_guarded(
+    let stamp = grant.share.as_ref().map(ShareStamp::of);
+    let attempt = computer.frame_admitted(
         &grant.sessions,
         &grant.session,
         FrameBody {
             view_id: view_id.to_owned(),
             consent: true,
         },
-        &guard,
+        stamp.as_ref(),
+        guard,
     );
     match attempt {
         Ok((frame, _seq)) => Ok(frame),
@@ -3681,14 +4041,15 @@ fn capture(
             run.view_id = None;
             let fresh = ensure_view(computer, grant, browser, run)?;
             computer
-                .frame_guarded(
+                .frame_admitted(
                     &grant.sessions,
                     &grant.session,
                     FrameBody {
                         view_id: fresh,
                         consent: true,
                     },
-                    &guard,
+                    stamp.as_ref(),
+                    guard,
                 )
                 .map(|(frame, _seq)| frame)
                 .map_err(map_computer)
@@ -3703,13 +4064,15 @@ fn ensure_control(
     browser: &Sessions,
     run: &mut RunState,
     view_id: &str,
+    guard: &dyn Fn() -> Result<(), &'static str>,
 ) -> Result<(), Failure> {
     if run.control_id.is_some() {
         return Ok(());
     }
     admit(grant, browser).map_err(Failure::code)?;
+    let stamp = grant.share.as_ref().map(ShareStamp::of);
     let value = computer
-        .acquire_agent(
+        .acquire_agent_admitted(
             &grant.sessions,
             &grant.session,
             ControlBody {
@@ -3718,6 +4081,8 @@ fn ensure_control(
                 consent: true,
                 ttl_seconds: TOOL_CONTROL_TTL_SECONDS,
             },
+            stamp.as_ref(),
+            guard,
         )
         .map_err(map_computer)?;
     run.control_id = value["controlId"].as_str().map(str::to_owned);
@@ -3735,10 +4100,11 @@ fn send(
     run: &mut RunState,
     view_id: &str,
     event: EventBody,
+    guard: &dyn Fn() -> Result<(), &'static str>,
 ) -> Result<Value, Failure> {
-    ensure_control(computer, grant, browser, run, view_id)?;
-    let guard = || admit(grant, browser);
+    ensure_control(computer, grant, browser, run, view_id, guard)?;
     let retry_event = clone_event(&event);
+    let stamp = grant.share.as_ref().map(ShareStamp::of);
     let send_once = |run: &mut RunState, event: EventBody| -> Result<Value, &'static str> {
         let seq = run.seq_high.wrapping_add(1);
         run.seq_high = seq;
@@ -3751,7 +4117,7 @@ fn send(
             event,
         };
         computer
-            .input_guarded(&grant.sessions, &grant.session, input, &guard)
+            .input_admitted(&grant.sessions, &grant.session, input, stamp.as_ref(), guard)
             .map(|_| json!({"seq": seq}))
     };
     match send_once(run, event) {
@@ -3763,7 +4129,7 @@ fn send(
             // not consumed. Reacquiring is allowed only while the device is free; a human
             // holder is never stolen.
             run.control_id = None;
-            ensure_control(computer, grant, browser, run, view_id)?;
+            ensure_control(computer, grant, browser, run, view_id, guard)?;
             send_once(run, retry_event).map_err(map_computer)
         }
         Err(code) => Err(map_computer(code)),
@@ -4148,6 +4514,7 @@ mod tests {
             owner_sessions: browser.clone(),
             target: Arc::new(Computer::from_env()),
             node_id: node.map(str::to_owned),
+            share: None,
             owner_tenant_id: tenant.map(str::to_owned),
             authority: fixture_authority(owner, Scope::Control),
             created_server_id: Mutex::new("server-abc12345".to_owned()),

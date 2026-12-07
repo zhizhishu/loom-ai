@@ -1,5 +1,6 @@
 // rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
-import type { HostWorkbench, ComputerPort, ComputerFrame, NativeCatalog, NativePreview } from '../../desktop/src/renderer/src/loom-native/host-services'
+import type { HostWorkbench, ComputerPort, ComputerFrame, NativeCatalog, NativePreview, ComputerShareCreation, ComputerShareGrant, ComputerShareListing, ComputerSharedNode } from '../../desktop/src/renderer/src/loom-native/host-services'
+import { readComputerShareGrant, readComputerShareListing, readComputerSharedNodes } from '../../desktop/src/renderer/src/loom-native/host-services'
 import type { CloudUser, CloudUserCreation } from '../../desktop/src/renderer/src/business-environment'
 // 账号区 / 管理台的展示类型直接取组件里的那一份：端口的形状只有一处权威，接线层不再抄一套。
 import type { AccountCredential, AccountCredentialKind, AccountDevice, AccountRole, AccountSnapshot, AccountStatus, AccountUser } from './AuthAccountSection'
@@ -1591,6 +1592,47 @@ export class ConsoleClient {
     return this.#node(`nodes/${encodeURIComponent(nodeId)}/revoke`, 'POST')
   }
 
+  /** Device sharing (tenant level). The Host is the authority for who may see or drive a
+   * paired device; these three calls only carry the tenant window, the three independent
+   * scopes and an optional expiry, and never a person, a token or a hidden extra scope. */
+  async listNodeShares(nodeId: string): Promise<ComputerShareListing> {
+    const body = await this.#node<unknown>(`nodes/${encodeURIComponent(nodeId)}/shares`, 'GET')
+    const listing = readComputerShareListing(body)
+    if (listing === null) throw new HttpRequestError(0, 'share_invalid', '这次共享读取的答复无效，没有显示任何默认值。')
+    return listing
+  }
+
+  async createNodeShare(nodeId: string, input: ComputerShareCreation): Promise<ComputerShareGrant> {
+    const body = await this.#node<unknown>(`nodes/${encodeURIComponent(nodeId)}/shares`, 'POST', {
+      granteeTenantId: input.granteeTenantId,
+      scopes: [...input.scopes],
+      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt })
+    })
+    const grant = readComputerShareGrant(body)
+    if (grant === null) throw new HttpRequestError(0, 'share_invalid', '这条共享授权没有完整回执，请重新读取后再确认。')
+    return grant
+  }
+
+  async revokeNodeShare(nodeId: string, grantId: string): Promise<ComputerShareGrant> {
+    const body = await this.#node<unknown>(`nodes/${encodeURIComponent(nodeId)}/shares/${encodeURIComponent(grantId)}/revoke`, 'POST')
+    // The receipt must revoke this grant and carry its own epoch-ms time; an absent
+    // `revokedAt` is an unreadable answer, never a success.
+    const revokedAt = body && typeof body === 'object' ? (body as { revokedAt?: unknown }).revokedAt : undefined
+    const grant = readComputerShareGrant(body)
+    if (typeof revokedAt !== 'number' || grant === null || grant.grantId !== grantId || grant.revokedAt !== revokedAt) throw new HttpRequestError(0, 'share_invalid', '撤销的回执不完整，请重新读取后再确认。')
+    return grant
+  }
+
+  /** Devices another tenant shared with this one; own devices keep `listNodes`.
+   *  The Host answers `{nodes: shared node records[]}`; a body without that array is
+   *  refused instead of being read as "nothing shared" or mapped as an envelope. */
+  async sharedComputerNodes(): Promise<ComputerSharedNode[]> {
+    const body = await this.#node<unknown>('computer/shared-nodes', 'GET')
+    const nodes = readComputerSharedNodes(body)
+    if (nodes === null) throw new HttpRequestError(0, 'share_invalid', '共享设备列表的答复无效，没有显示任何默认值。')
+    return nodes
+  }
+
   /** Login devices registered in the Host's Web boundary. Only the Web adapter
    * supplies this provider; Desktop does not show the block. */
   readonly devices: PairedDevicesApi = {
@@ -2017,7 +2059,11 @@ export class ConsoleClient {
   }
 
   async #node<T>(path: string, method: 'GET' | 'POST', body?: unknown): Promise<T> {
-    if (!path.startsWith('nodes')) throw new HttpRequestError(400, 'nodes_unavailable')
+    // Node-scoped routes only. `computer/shared-nodes` is the one route of the same
+    // node family that is not spelled under `/nodes`: it lists the devices other
+    // tenants shared with this one, so it shares this transport (same Bearer, same
+    // failure codes, no connection flip) instead of borrowing the workbench helper.
+    if (!path.startsWith('nodes') && path !== 'computer/shared-nodes') throw new HttpRequestError(400, 'nodes_unavailable')
     if (!this.#token) throw new SessionRequired()
     this.#assertConnected(true)
     if (this.#localExpiry !== null && this.#localExpiry - this.#now() <= this.#renewalWindow) await this.renewIfNeeded()
@@ -2106,6 +2152,12 @@ export class ConsoleClient {
     preview: (sourceId, expectedDigest, threadId) => this.#workbenchJson<NativePreview>('native-discovery/preview', { sourceId, expectedDigest, ...(threadId ? { threadId } : {}) }),
     importMcp: (sourceId, expectedDigest, expectedConfigDigest, threadId) => this.#workbenchJson('native-discovery/import-mcp', { sourceId, expectedDigest, expectedConfigDigest, consent: true, ...(threadId ? { threadId } : {}) }),
     computerNodes: async () => { const list = await this.listNodes(); return list.nodes.map(node => ({ nodeId:node.nodeId, displayName:node.displayName, status:node.status, computerProtocolVersions:node.computer?.advertised === true && Number.isInteger(node.computer.version) ? [node.computer.version] : [], os:node.os })) },
+    sharing: {
+      sharedNodes: () => this.sharedComputerNodes(),
+      list: nodeId => this.listNodeShares(nodeId),
+      create: (nodeId, input) => this.createNodeShare(nodeId, input),
+      revoke: (nodeId, grantId) => this.revokeNodeShare(nodeId, grantId)
+    },
     remoteComputer: nodeId => this.#remoteComputer(nodeId),
     computer: {
       agents: {

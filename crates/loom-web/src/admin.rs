@@ -603,6 +603,21 @@ pub(crate) async fn finish_user_deletion(
         return Err("identity_invalid_input");
     }
     crate::nodes::revoke_all_nodes_for_tenant(state, user_id).await.map(|_| ())?;
+    // Device-share ACL: a deleted identity can never be a device owner or a device
+    // grantee again, and every device it was sharing has to drop the lease that
+    // grant was holding. Retryable like every other step here: an already revoked
+    // grant is left exactly as it is, so a retry cannot double-bump a revision.
+    let (_, shared_nodes) = state
+        .nodes
+        .revoke_all_shares_for_tenant(
+            Some(user_id),
+            crate::nodes::share::now_ms(),
+            Some(CLOUD_OWNER_ID),
+        )
+        .map_err(|_| "node_share_unavailable")?;
+    for node_id in shared_nodes {
+        crate::nodes::share::invalidate_node_authorizations(state, &node_id).await;
+    }
     let removed = state.sessions.revoke_user_sessions_for_deletion(user_id)
         .map_err(|_| "session_revocation_failed")?;
     state.tenants.shutdown_tenant(user_id).await;
