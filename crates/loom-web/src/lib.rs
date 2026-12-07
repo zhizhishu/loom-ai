@@ -103,10 +103,16 @@ pub(crate) enum Deployment {
 }
 
 impl Deployment {
-    /// Fail-closed: anything other than the explicit personal marker is a Server.
+    /// Fail-closed: a standalone Server stays `Server` unless explicitly opted into
+    /// `LOOM_DEPLOYMENT_MODE=personal` (and loopback-only, enforced on startup);
+    /// a Desktop Host (`desktop_channels = true`) defaults to `Personal` unless
+    /// overridden to another mode such as `server`.
     fn from_host(desktop_channels: bool) -> Self {
-        let mode = std::env::var("LOOM_DEPLOYMENT_MODE");
-        if desktop_channels && (matches!(&mode, Err(std::env::VarError::NotPresent)) || mode.as_ref().is_ok_and(|s| s.trim().eq_ignore_ascii_case("personal"))) { Self::Personal } else { Self::Server }
+        match std::env::var("LOOM_DEPLOYMENT_MODE") {
+            Ok(value) if value.trim().eq_ignore_ascii_case("personal") => Self::Personal,
+            Err(std::env::VarError::NotPresent) if desktop_channels => Self::Personal,
+            _ => Self::Server,
+        }
     }
 
     fn is_personal(self) -> bool {

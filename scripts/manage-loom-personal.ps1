@@ -526,6 +526,10 @@ function Data-Contract($Manifest) {
 
 function Run-Loom([string]$Root, [string]$DataRoot, [int]$ListenPort, $Manifest, $EnabledRuntimes) {
     Assert-DataSeparate $DataRoot $Root
+    # Personal preview launcher always binds loopback (`127.0.0.1:<port>`);
+    # explicitly opt into personal deployment so `loom-server.exe` admits its
+    # local `server-token` login door while hosted Servers remain fail-closed.
+    $env:LOOM_DEPLOYMENT_MODE = 'personal'
     # Every packaged runtime stays installed; this list only tells LOOM which
     # ones this installation advertises to the Host and the web UI.
     $env:LOOM_ENABLED_RUNTIMES = Format-RuntimeSelection $EnabledRuntimes
