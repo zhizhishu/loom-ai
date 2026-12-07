@@ -1218,9 +1218,15 @@ test('L7: over TLS a Member pairs and revokes its own node while Owner and Membe
   ownerNode.socket.send({ type: 'heartbeat', runIds: [] })
   assert.ok(await ownerNode.socket.waitFor(message => message.type === 'heartbeatAck'))
   // L6 deliberately exhausted the proxy's TCP peer budget. Wait out the production
-  // window instead of changing peers, restarting the Host or weakening the limiter.
-  // Mint only afterwards: the eight-second test TTL must not expire during the wait.
-  await pause(Math.max(0, state.lastPairingFailureAt + PAIRING_WINDOW_MS + 1000 - Date.now()))
+  // window instead of changing peers, restarting the Host or weakening the limiter,
+  // sending real 15-second node heartbeats while waiting so the 60s server liveness
+  // timeout does not legitimately reap the idle fake socket.
+  const waitUntil = state.lastPairingFailureAt + PAIRING_WINDOW_MS + 1000
+  while (Date.now() < waitUntil) {
+    await pause(Math.min(15_000, Math.max(0, waitUntil - Date.now())))
+    ownerNode.socket.send({ type: 'heartbeat', runIds: [] })
+    assert.ok(await ownerNode.socket.waitFor(message => message.type === 'heartbeatAck'))
+  }
   const issued = await state.issueCode(session)
   assert.match(issued.pairingCode, BASE32_CODE, 'a Member may mint its own pairing code')
   assert.equal(issued.expiresInSeconds, PAIRING_TTL_SECONDS)
