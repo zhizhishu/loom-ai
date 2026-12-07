@@ -176,6 +176,15 @@ export default function ThreadListScreen() {
       </View>
       <View style={styles.headerActions}>
         <Pressable
+          testID="open-screens"
+          onPress={() => router.push('/computer')}
+          accessibilityRole="button"
+          accessibilityLabel="Open the computers of this account"
+          hitSlop={8}
+        >
+          <Text style={{ color: theme.colors.text, fontSize: theme.text.meta, letterSpacing: 0.6 }}>SCREENS</Text>
+        </Pressable>
+        <Pressable
           onPress={() => router.push('/settings')}
           accessibilityRole="button"
           accessibilityLabel="Open settings"

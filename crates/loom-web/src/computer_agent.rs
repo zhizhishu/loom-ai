@@ -57,7 +57,7 @@ use crate::computer::{
 use crate::{WebState, error};
 use axum::{
     Extension, Json,
-    extract::State,
+    extract::{Path as RoutePath, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -177,7 +177,11 @@ fn http_status(code: &'static str) -> StatusCode {
         | "computer_agent_target_unsupported" => StatusCode::FORBIDDEN,
         "computer_agent_grant_unknown_for_owner"
         | "computer_agent_assistant_unknown"
-        | "computer_agent_approval_unknown" => StatusCode::NOT_FOUND,
+        | "computer_agent_approval_unknown"
+        // The node registry's one refusal for a node this tenant does not own, a node this
+        // Host never paired and an id of the wrong shape. A wrong guess is never an
+        // existence oracle, so all three answer `404`.
+        | "node_not_found" => StatusCode::NOT_FOUND,
         "computer_agent_invalid_request" | "computer_agent_assistant_removed" => {
             StatusCode::BAD_REQUEST
         }
@@ -851,6 +855,12 @@ pub(crate) struct Grant {
     /// the node registry on every call; no request body can supply, replace or widen it. A
     /// `Some(_)` tenant never drives this Host's own desktop.
     owner_tenant_id: Option<String>,
+    /// The MCP bridge that owns this grant's server: the Host Owner's own Core, or the Member
+    /// tenant's own managed `tenant-core`. It is chosen from the authenticated session at
+    /// creation and recorded here, so every later read, cleanup and tool-call re-proof reaches
+    /// the same Core that holds the server — never a shared default and never another
+    /// tenant's Core.
+    mcp: Arc<dyn McpOps>,
     /// The identity this grant was minted for. Every tool call is re-authorized against
     /// it, and nothing in a request body can supply or widen it.
     authority: Authority,
@@ -863,6 +873,10 @@ pub(crate) struct Grant {
     sessions: Arc<Sessions>,
     session: Arc<Session>,
     token_path: Option<PathBuf>,
+    /// The private data directory that owns this tenant's approval policy: the Owner's own
+    /// directory, or the Member's own core directory. `None` answers `ask` rather than
+    /// borrowing another tenant's setting.
+    pref_dir: Option<PathBuf>,
     expires_at: u64,
     /// True until the creation attempt finishes. Reserved grants are never swept away,
     /// so `MAX_GRANTS` cannot be under-counted by an in-flight attempt.
@@ -1138,14 +1152,27 @@ fn server_entry(servers: &[Value], server_id: &str) -> Option<ServerEntry> {
     })
 }
 
+/// Which Core one grant's MCP bridge writes through.
+///
+/// The Host Owner keeps its own embedded Core and full Owner admission. A Member reaches only
+/// its own managed `tenant-core`, through [`crate::tenants::TenantCore`], and only ever with
+/// `is_owner = false` — the child refuses an owner claim rather than dropping it. There is no
+/// fallback between the arms: a tenant Core that cannot answer fails the grant closed instead
+/// of reaching this Host's Owner Core.
+#[derive(Clone)]
+enum McpHost {
+    Owner(loom_core::application::CoreService),
+    Tenant(crate::tenants::TenantCore),
+}
+
 struct CoreMcp {
-    core: loom_core::application::CoreService,
+    host: McpHost,
 }
 
 impl CoreMcp {
     fn clone_inner(&self) -> Self {
         Self {
-            core: self.core.clone(),
+            host: self.host.clone(),
         }
     }
 
@@ -1157,13 +1184,24 @@ impl CoreMcp {
     ) -> Result<Value, &'static str> {
         let client = loom_core::draft_client::DraftClient::verified_web(owner)
             .map_err(|_| "computer_agent_core_unavailable")?;
-        let reply = tokio::time::timeout(
-            CORE_DEADLINE,
-            self.core.request_for_editor_as_owner(method, params, client, true),
-        )
-        .await
-        .map_err(|_| "computer_agent_core_unavailable")?
-        .map_err(|_| "computer_agent_core_unavailable")?;
+        let reply = match &self.host {
+            McpHost::Owner(core) => tokio::time::timeout(
+                CORE_DEADLINE,
+                core.request_for_editor_as_owner(method, params, client, true),
+            )
+            .await
+            .map_err(|_| "computer_agent_core_unavailable")?
+            .map_err(|_| "computer_agent_core_unavailable")?,
+            // The Member's own Core, always as a non-owner. The member's editor id comes from
+            // that same Core's `host.editor.resolve`, so it is the identity the child expects.
+            McpHost::Tenant(core) => tokio::time::timeout(
+                CORE_DEADLINE,
+                core.request_for_editor_as_owner(method, params, client, false),
+            )
+            .await
+            .map_err(|_| "computer_agent_core_unavailable")?
+            .map_err(|_| "computer_agent_core_unavailable")?,
+        };
         if reply.error.is_some() {
             return Err("computer_agent_mcp_unavailable");
         }
@@ -1501,20 +1539,25 @@ pub(crate) struct AgentGrants {
     config: Option<Config>,
     mcp: Arc<dyn McpOps>,
     grants: Mutex<HashMap<[u8; 32], Arc<Grant>>>,
-    modes: Mutex<HashMap<String, AgentControlMode>>,
+    modes: Mutex<HashMap<(Option<String>, String), AgentControlMode>>,
     approvals: Mutex<Vec<Approval>>,
     approval_wake: Condvar,
     run_approved: Mutex<HashSet<String>>,
 }
 
 impl AgentGrants {
-    /// Core-backed production instance.
+    /// Core-backed production instance: the Host Owner's own embedded Core.
     pub(crate) fn with_core(
         data_dir: &Path,
         port: u16,
         core: loom_core::application::CoreService,
     ) -> Arc<Self> {
-        Self::with_config(Config::from_env(data_dir, port), Arc::new(CoreMcp { core }))
+        Self::with_config(
+            Config::from_env(data_dir, port),
+            Arc::new(CoreMcp {
+                host: McpHost::Owner(core),
+            }),
+        )
     }
 
     fn with_config(config: Option<Config>, mcp: Arc<dyn McpOps>) -> Arc<Self> {
@@ -1564,36 +1607,68 @@ impl AgentGrants {
         )
     }
 
-    fn mode(&self, assistant_id: &str) -> AgentControlMode {
+    /// One tenant's approval policy for one assistant, or `ask`.
+    ///
+    /// The cache is keyed by tenant *and* assistant, so one tenant's `full` can never answer
+    /// for another tenant's assistant of the same id. When nothing was answered in this
+    /// process, the value is read from the data directory that belongs to the same tenant
+    /// (`pref_dir`): the Owner's own directory, or the Member's own core directory. A tenant
+    /// with no directory of its own answers `ask` instead of borrowing the Owner's value.
+    fn mode_for(
+        &self,
+        tenant_id: Option<&str>,
+        pref_dir: Option<&Path>,
+        assistant_id: &str,
+    ) -> AgentControlMode {
+        let key = (tenant_id.map(str::to_owned), assistant_id.to_owned());
         if let Some(mode) = self
             .modes
             .lock()
             .ok()
-            .and_then(|modes| modes.get(assistant_id).copied())
+            .and_then(|modes| modes.get(&key).copied())
         {
             return mode;
         }
-        if let Some(config) = &self.config {
-            return AgentControlMode::parse(&loom_core::creation_preferences::bot_control_mode(
-                &config.data_dir,
-                assistant_id,
-            ))
-            .unwrap_or(AgentControlMode::Ask);
+        pref_dir
+            .and_then(|dir| {
+                AgentControlMode::parse(&loom_core::creation_preferences::bot_control_mode(
+                    dir,
+                    assistant_id,
+                ))
+            })
+            .unwrap_or(AgentControlMode::Ask)
+    }
+
+    fn set_mode_for(&self, tenant_id: Option<&str>, assistant_id: &str, mode: AgentControlMode) {
+        let key = (tenant_id.map(str::to_owned), assistant_id.to_owned());
+        if let Ok(mut modes) = self.modes.lock() {
+            modes.insert(key, mode);
         }
-        AgentControlMode::Ask
+    }
+
+    /// The Host Owner's own entry, used by the legacy Owner-only routes and the Owner's grants.
+    fn mode(&self, assistant_id: &str) -> AgentControlMode {
+        self.mode_for(
+            None,
+            self.config.as_ref().map(|config| config.data_dir.as_path()),
+            assistant_id,
+        )
     }
 
     fn set_mode(&self, assistant_id: &str, mode: AgentControlMode) {
-        if let Ok(mut modes) = self.modes.lock() {
-            modes.insert(assistant_id.to_owned(), mode);
-        }
+        self.set_mode_for(None, assistant_id, mode);
     }
 
-    fn owner_computer_permission(&self) -> String {
-        let Some(config) = &self.config else {
-            return "ask".to_string();
+    /// The computer-use policy of exactly one tenant, read from that tenant's own directory.
+    ///
+    /// A tenant whose directory states no policy keeps the permissive default this bridge has
+    /// always used, and a grant that records no directory at all (a Host with no configured
+    /// data dir) reads the same default. A tenant never reads another tenant's policy.
+    fn owner_computer_permission(&self, pref_dir: Option<&Path>) -> String {
+        let Some(dir) = pref_dir else {
+            return "allow".to_string();
         };
-        loom_core::creation_preferences::owner_permission(&config.data_dir, "computer_use")
+        loom_core::creation_preferences::owner_permission(dir, "computer_use")
             .unwrap_or_else(|| "allow".to_string())
     }
 
@@ -1604,7 +1679,7 @@ impl AgentGrants {
         event: &EventBody,
         step: Option<&str>,
     ) -> Result<String, Failure> {
-        let owner_permission = self.owner_computer_permission();
+        let owner_permission = self.owner_computer_permission(grant.pref_dir.as_deref());
         if owner_permission == "deny" {
             return Err(Failure::code("computer_agent_permission_denied"));
         }
@@ -1613,7 +1688,13 @@ impl AgentGrants {
                 .run_approved
                 .lock()
                 .is_ok_and(|approved| approved.contains(&grant.id));
-        if self.mode(&grant.authority.bot_id) == AgentControlMode::Full || run_approved {
+        if self.mode_for(
+            grant.owner_tenant_id.as_deref(),
+            grant.pref_dir.as_deref(),
+            &grant.authority.bot_id,
+        ) == AgentControlMode::Full
+            || run_approved
+        {
             return Ok(String::new());
         }
         let now = wall_clock();
@@ -1844,7 +1925,11 @@ impl AgentGrants {
             // reservation is created with `revoked` already set (it has no browser token
             // yet), so keying on `revoked` would let two concurrent creations for the same
             // assistant+device+scope both pass and publish duplicate servers.
-            let same = existing.authority.bot_id == grant.authority.bot_id
+            // The tenant is part of the identity: one tenant's standing grant never blocks
+            // another tenant's grant for the same assistant id on the same device id, because
+            // those are two different Cores with two different servers.
+            let same = existing.owner_tenant_id == grant.owner_tenant_id
+                && existing.authority.bot_id == grant.authority.bot_id
                 && existing.authority.device_id == grant.authority.device_id
                 && existing.authority.permission == grant.authority.permission
                 && !existing.closed.load(Ordering::Acquire)
@@ -1890,6 +1975,31 @@ impl AgentGrants {
             .collect()
     }
 
+    /// Grants of exactly one browser session, exactly one tenant and exactly one paired node.
+    ///
+    /// The node-scoped routes are the only callers. A grant minted for another node of the
+    /// same tenant, for the Owner's local screen, or for another tenant is absent rather than
+    /// redacted, so a wrong id reads exactly like an id this Host never minted.
+    fn owned_on_node(
+        &self,
+        client_id: &str,
+        tenant_id: Option<&str>,
+        node_id: &str,
+        _now: u64,
+    ) -> Vec<Arc<Grant>> {
+        let Ok(grants) = self.grants.lock() else {
+            return Vec::new();
+        };
+        grants
+            .values()
+            .filter(|grant| grant.owner_id() == client_id)
+            .filter(|grant| grant.owner_tenant_id.as_deref() == tenant_id)
+            .filter(|grant| grant.node_id.as_deref() == Some(node_id))
+            .filter(|grant| !grant.pending.load(Ordering::Acquire))
+            .cloned()
+            .collect()
+    }
+
     /// Retire every grant that is revoked or expired. The map lock is released before any
     /// fence or Core call, so this can never deadlock against a tool call.
     async fn retire_due(&self, now: u64) {
@@ -1913,7 +2023,9 @@ impl AgentGrants {
         };
         for grant in due {
             // Retained while the cleanup is unconfirmed, so the next sweep retries it.
-            if retire(&grant.target, &self.mcp, &grant).await.is_ok() {
+            // The bridge is the grant's own: a Member's server is cleaned up in the Member's
+            // own Core and never through this Host's default handle.
+            if retire(&grant.target, &grant.mcp, &grant).await.is_ok() {
                 self.forget(&grant.digest);
             }
         }
@@ -2075,7 +2187,9 @@ async fn try_retire_on(
     agents: &AgentGrants,
     grant: &Arc<Grant>,
 ) -> Result<(), &'static str> {
-    match retire(computer, &agents.mcp, grant).await {
+    // The MCP cleanup runs on the bridge that owns this grant's server, so a Member's entry
+    // is never disabled or deleted in the Owner's Core.
+    match retire(computer, &grant.mcp, grant).await {
         Ok(()) => {
             agents.forget(&grant.digest);
             Ok(())
@@ -2148,6 +2262,106 @@ fn fence(computer: &Computer, grant: &Grant) -> bool {
         );
     }
     fenced
+}
+
+/// Prove the `{node_id}` path segment names a node that belongs to exactly this tenant.
+///
+/// `tenant_id` is the verified session's tenant (`None` = the Host Owner), never a body field
+/// and never a path segment. The node registry is the only ownership authority and compares
+/// the owner by equality, so a Member reaches only the nodes it paired and the Owner only its
+/// own. Every refusal is the same `node_not_found` an id this Host never paired produces: a
+/// wrong guess is never an existence oracle. A registry that cannot answer is
+/// `node_tenant_unavailable`, never a pass.
+async fn node_scope(
+    hub: &crate::nodes::Hub,
+    tenant_id: Option<&str>,
+    node_id: &str,
+) -> Result<(), &'static str> {
+    let node_id = node_key(node_id).map_err(|_| "node_not_found")?;
+    match hub.assert_node_owned_by_tenant(tenant_id, node_id).await {
+        Ok(()) => Ok(()),
+        Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => Err(code),
+        Err(_) => Err("node_not_found"),
+    }
+}
+
+/// The private configuration a Member tenant's grants own.
+///
+/// The bridge program and the loopback origin are Host-owned (a tenant cannot name either).
+/// Everything the grant writes — the token file and the approval policy — goes to the
+/// Member's own private core directory, so the Owner's directory is never touched.
+fn tenant_config(state: &WebState, tenant_id: &str) -> Result<Config, &'static str> {
+    let Some(owner) = state.agents.config.as_ref() else {
+        return Err("computer_agent_unsupported");
+    };
+    let data_dir = state
+        .tenants
+        .share_data_dir(Some(tenant_id))
+        .map_err(|_| "computer_agent_core_unavailable")?;
+    // The tenant's core directory is opened by its own Core, so this bridge only admits it and
+    // never re-permissions it. The token directory below is this bridge's own private child.
+    if !data_dir.is_dir() {
+        return Err("computer_agent_core_unavailable");
+    }
+    let config = Config {
+        python: owner.python.clone(),
+        bridge: owner.bridge.clone(),
+        origin: owner.origin.clone(),
+        root: data_dir.join("computer-grants"),
+        data_dir,
+    };
+    admit_tenant_token_root(&config.root)?;
+    Ok(config)
+}
+
+/// Admit this bridge's own private token directory, and nothing else.
+///
+/// Admission only: this runs on the request path, where a **live** grant of the same tenant
+/// already owns its `grant-*` token file in exactly this directory. Nothing here may enumerate
+/// or remove anything. (The Owner's own directory is swept once, in [`AgentGrants::with_config`]
+/// at construction, where this process cannot hold a grant yet. A Member's directory has no such
+/// construction point, and a request is never one.)
+fn admit_tenant_token_root(root: &Path) -> Result<(), &'static str> {
+    loom_core::platform::prepare_private_directory(root)
+        .map(|_| ())
+        .map_err(|_| "computer_agent_core_unavailable")
+}
+
+/// The MCP bridge and private configuration of exactly one Member tenant.
+///
+/// The Core handle is the Member's own managed `tenant-core`, reached through the same
+/// [`crate::tenants::TenantManager`] its login used, and every call goes as `is_owner =
+/// false`. A tenant that cannot be opened fails the request closed: this Host never falls
+/// back to writing the Owner's Core on a member's behalf.
+async fn tenant_grant_host(
+    state: &WebState,
+    tenant_id: &str,
+) -> Result<(Arc<dyn McpOps>, Config), &'static str> {
+    let handle = state
+        .tenants
+        .get_or_open(tenant_id)
+        .await
+        .map_err(|_| "computer_agent_core_unavailable")?;
+    let config = tenant_config(state, tenant_id)?;
+    let mcp: Arc<dyn McpOps> = Arc::new(CoreMcp {
+        host: McpHost::Tenant(handle.core),
+    });
+    Ok((mcp, config))
+}
+
+/// The Core that owns the assistants of exactly one tenant: the Host Owner's own Core, or the
+/// Member's own managed `tenant-core`. There is no cross-tenant fallback in either direction.
+async fn tenant_mcp(
+    state: &WebState,
+    tenant_id: Option<&str>,
+) -> Result<(Arc<dyn McpOps>, Config), &'static str> {
+    match tenant_id {
+        None => match state.agents.config.clone() {
+            Some(config) => Ok((state.agents.mcp.clone(), config)),
+            None => Err("computer_agent_unsupported"),
+        },
+        Some(tenant_id) => tenant_grant_host(state, tenant_id).await,
+    }
 }
 
 /// Resolve the device a grant is being minted for, inside exactly one tenant.
@@ -2341,7 +2555,22 @@ pub(crate) async fn grant_for_tenant(
     if let Err(code) = tenant_checked(&session, tenant_id) {
         return reject(code);
     }
-    grant_in(state, session, body, tenant_id.map(str::to_owned)).await
+    // The bridge follows the same tenant: the Owner's embedded Core for `None`, the Member's
+    // own managed Core for `Some(id)`. A tenant that cannot be resolved refuses the grant
+    // instead of writing into another tenant's Core.
+    let (mcp, config) = match tenant_mcp(&state, tenant_id).await {
+        Ok(resolved) => resolved,
+        Err(code) => return reject(code),
+    };
+    grant_in(
+        state,
+        session,
+        body,
+        tenant_id.map(str::to_owned),
+        mcp,
+        Some(config),
+    )
+    .await
 }
 
 /// Route-compatible sibling of [`grant_for_tenant`]: the same tenant, derived from the
@@ -2362,14 +2591,15 @@ async fn grant_in(
     session: Arc<Session>,
     body: Result<Json<GrantBody>, axum::extract::rejection::JsonRejection>,
     tenant_id: Option<String>,
+    mcp: Arc<dyn McpOps>,
+    config: Option<Config>,
 ) -> Response {
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
     };
     let agents = state.agents.clone();
-    let config = match agents.supported() {
-        Ok(config) => config.clone(),
-        Err(code) => return reject(code),
+    let Some(config) = config else {
+        return reject("computer_agent_unsupported");
     };
     if !body.consent {
         return reject("computer_agent_consent_required");
@@ -2380,15 +2610,10 @@ async fn grant_in(
     if !state.sessions.is_live(&session) {
         return reject("session_required");
     }
-    // A member tenant may only grant an assistant the Host's own ownership record assigns to
-    // that tenant. This is read here — not from the body — and answered exactly like an
-    // unknown assistant, so one tenant can never mint a grant for another tenant's assistant
-    // (in particular the Owner's) through the shared Core configuration.
-    if let Some(tenant) = tenant_id.as_deref()
-        && !state.multiuser.agent_owned(tenant, &body.assistant_id)
-    {
-        return reject("computer_agent_assistant_unknown");
-    }
+    // The assistant is proved by reading the Core that owns it: the Owner's Core for the Owner
+    // tenant, the Member's own Core for a member. `mcp` was chosen from this Session's tenant
+    // just above, so this read can never name another tenant's assistant, and no Host-side
+    // ownership sidecar has to be consulted (or trusted) for the answer.
     agents.retire_due(wall_clock()).await;
     // The reviewed device, resolved before anything is minted: the local screen, or the
     // desktop of the one paired node the page named. A node that is unknown, offline or
@@ -2433,7 +2658,7 @@ async fn grant_in(
     // The reviewed digest is compared exactly. A newer configuration is never adopted
     // silently: the user must look at it again.
     let owner = session.client_id.clone();
-    let current = match agents.mcp.digest(owner.clone()).await {
+    let current = match mcp.digest(owner.clone()).await {
         Ok(digest) => digest,
         Err(code) => return reject(code),
     };
@@ -2443,8 +2668,7 @@ async fn grant_in(
 
     // The assistant must exist, must not be removed, must run an accepted adapter and
     // must execute on this local Host.
-    let assistant = match agents
-        .mcp
+    let assistant = match mcp
         .assistant(owner.clone(), body.assistant_id.clone())
         .await
     {
@@ -2560,6 +2784,8 @@ async fn grant_in(
         session: private_session,
         // The pending record never owns the token file; only the live grant does.
         token_path: None,
+        pref_dir: Some(config.data_dir.clone()),
+        mcp: mcp.clone(),
         expires_at,
         pending: AtomicBool::new(true),
         revoked: AtomicBool::new(true),
@@ -2578,14 +2804,14 @@ async fn grant_in(
 
     // Digest-chained wiring. Every write revalidates the browser session first, and each
     // write uses the digest the previous step actually reported.
-    let outcome = run_creation(&agents, &state.sessions, &pending, &owner, definition).await;
+    let outcome = run_creation(&mcp, &state.sessions, &pending, &owner, definition).await;
 
     match outcome {
         Ok(server_id) => {
             if let Err(code) = admit_pending(&pending, &state.sessions) {
                 // The user logged out or the grant expired while Core was working: the
                 // server that already exists must be cleaned up, not published.
-                let cleanup = retire(&pending.target, &agents.mcp, &pending).await;
+                let cleanup = retire(&pending.target, &mcp, &pending).await;
                 agents.forget(&pending.digest);
                 let _ = std::fs::remove_file(&token_path);
                 if cleanup.is_err() {
@@ -2608,6 +2834,8 @@ async fn grant_in(
                 sessions: pending.sessions.clone(),
                 session: pending.session.clone(),
                 token_path: Some(token_path.clone()),
+                pref_dir: Some(config.data_dir.clone()),
+                mcp: mcp.clone(),
                 expires_at: pending.expires_at,
                 pending: AtomicBool::new(false),
                 revoked: AtomicBool::new(false),
@@ -2628,7 +2856,7 @@ async fn grant_in(
             // This reservation was never published, so no browser ever held its id: it is
             // dropped either way, because a stuck reservation would occupy a slot and
             // block the user's retry with `grant_conflict`.
-            let cleanup = retire(&pending.target, &agents.mcp, &pending).await;
+            let cleanup = retire(&pending.target, &mcp, &pending).await;
             agents.forget(&pending.digest);
             let _ = std::fs::remove_file(&token_path);
             if code == "computer_agent_cleanup_unconfirmed" || cleanup.is_err() {
@@ -2640,25 +2868,21 @@ async fn grant_in(
 }
 
 async fn run_creation(
-    agents: &Arc<AgentGrants>,
+    mcp: &Arc<dyn McpOps>,
     sessions: &Sessions,
     pending: &Arc<Grant>,
     owner: &str,
     definition: String,
 ) -> Result<String, &'static str> {
-    let mut digest = agents.mcp.digest(owner.to_owned()).await?;
+    let mut digest = mcp.digest(owner.to_owned()).await?;
     // Pending admission: this grant has no browser token yet, so `revoked` is still set.
     admit_pending(pending, sessions)?;
-    let (server_id, next) = agents
-        .mcp
-        .create(owner.to_owned(), digest, definition)
-        .await?;
+    let (server_id, next) = mcp.create(owner.to_owned(), digest, definition).await?;
     // Recorded immediately: a later failure must be able to delete this exact server.
     pending.record_server(&server_id);
     digest = next;
     admit_pending(pending, sessions)?;
-    digest = agents
-        .mcp
+    digest = mcp
         .set_members(
             owner.to_owned(),
             digest,
@@ -2667,8 +2891,7 @@ async fn run_creation(
         )
         .await?;
     admit_pending(pending, sessions)?;
-    let final_digest = agents
-        .mcp
+    let final_digest = mcp
         .set_enabled(owner.to_owned(), digest, server_id.clone(), true)
         .await?;
     if final_digest.is_empty() {
@@ -2693,6 +2916,11 @@ pub(crate) async fn list(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
 ) -> Response {
+    // Defense in depth: the route is already behind the Owner gate, and the handler refuses a
+    // Member again rather than relying on the routing alone.
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
     let now = wall_clock();
     state.agents.retire_due(now).await;
     let owned: Vec<Value> = state
@@ -2709,6 +2937,10 @@ pub(crate) async fn revoke(
     Extension(session): Extension<Arc<Session>>,
     body: Result<Json<RevokeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    // Defense in depth, exactly as in [`list`]: a Member never revokes through the Owner's entry.
+    if let Err(code) = owner_only(&session) {
+        return reject(code);
+    }
     let Ok(Json(body)) = body else {
         return reject("computer_agent_invalid_request");
     };
@@ -2722,7 +2954,7 @@ pub(crate) async fn revoke(
         return reject("computer_agent_grant_unknown_for_owner");
     };
     let grant_id = grant.id.clone();
-    match retire(&grant.target, &state.agents.mcp, &grant).await {
+    match retire(&grant.target, &grant.mcp, &grant).await {
         Ok(()) => {
             state.agents.forget(&grant.digest);
             Json(json!({"revoked": true, "grantId": grant_id})).into_response()
@@ -2782,6 +3014,205 @@ pub(crate) async fn control_mode_status(
     }
     let mode = state.agents.mode(&body.assistant_id);
     Json(json!({"assistantId": body.assistant_id, "mode": mode.label()})).into_response()
+}
+
+// ------------------------------------------------- node-scoped agent grants
+//
+// One route family, `/computer/nodes/{node_id}/agents/*`, serves the Owner and every Member
+// for the one machine it names. The tenant is derived from the verified Session alone and the
+// node must be owned by exactly that tenant; the assistant and its MCP server live in that
+// same tenant's Core. The Host's own `/computer/agents/*` entries above stay Owner-only and
+// are never reached from here.
+
+/// Mint one grant for one paired node of this Session's tenant.
+///
+/// The `{node_id}` path is the whole scope: a body that names another node — even one this
+/// tenant also owns — is refused instead of silently retargeting the review, and a node that
+/// belongs to another tenant answers `404` exactly like an id this Host never paired.
+pub(crate) async fn node_grant(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    RoutePath(node_id): RoutePath<String>,
+    body: Result<Json<GrantBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
+    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        return reject(code);
+    }
+    let Ok(Json(mut body)) = body else {
+        return reject("computer_agent_invalid_request");
+    };
+    match body.node_id.as_deref() {
+        // Absent or empty: the path is the only driver, so it becomes the named node.
+        None | Some("") => {}
+        Some(named) if named == node_id => {}
+        Some(_) => return reject("computer_agent_invalid_request"),
+    }
+    body.node_id = Some(node_id);
+    grant_for_tenant(state, session, Ok(Json(body)), tenant.as_deref()).await
+}
+
+/// The standing grants of exactly one paired node of this Session's tenant.
+pub(crate) async fn node_list(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    RoutePath(node_id): RoutePath<String>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
+    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        return reject(code);
+    }
+    let now = wall_clock();
+    state.agents.retire_due(now).await;
+    let owned: Vec<Value> = state
+        .agents
+        .owned_on_node(&session.client_id, tenant.as_deref(), &node_id, now)
+        .iter()
+        .map(|grant| public_grant(grant, now))
+        .collect();
+    Json(json!({"nodeId": node_id, "grants": owned, "limits": state.agents.report()}))
+        .into_response()
+}
+
+/// Revoke one grant of exactly one paired node of this Session's tenant.
+pub(crate) async fn node_revoke(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    RoutePath(node_id): RoutePath<String>,
+    body: Result<Json<RevokeBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
+    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        return reject(code);
+    }
+    let Ok(Json(body)) = body else {
+        return reject("computer_agent_invalid_request");
+    };
+    let found = state
+        .agents
+        .owned_on_node(
+            &session.client_id,
+            tenant.as_deref(),
+            &node_id,
+            wall_clock(),
+        )
+        .into_iter()
+        .find(|grant| grant.id == body.grant_id);
+    let Some(grant) = found else {
+        // Another node's, another tenant's or an id this Host never minted: never acknowledged.
+        return reject("computer_agent_grant_unknown_for_owner");
+    };
+    let grant_id = grant.id.clone();
+    // The cleanup runs on the bridge that owns this grant's server, so a Member's entry is
+    // removed from the Member's own Core and an Owner's from the Owner's Core.
+    match retire(&grant.target, &grant.mcp, &grant).await {
+        Ok(()) => {
+            state.agents.forget(&grant.digest);
+            Json(json!({"revoked": true, "grantId": grant_id, "nodeId": node_id}))
+                .into_response()
+        }
+        Err(_) => reject("computer_agent_cleanup_unconfirmed"),
+    }
+}
+
+/// Set one assistant's approval policy inside this Session's tenant.
+///
+/// The assistant is read from the Core that owns it — the Member's own `tenant-core` — and
+/// answered exactly like an unknown assistant when it is not there. The policy is written to
+/// that same tenant's own data directory, so the Owner's setting is never rewritten for a
+/// member and a member's `full` never applies to the Owner's assistants.
+pub(crate) async fn node_set_mode(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    RoutePath(node_id): RoutePath<String>,
+    body: Result<Json<ModeBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
+    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        return reject(code);
+    }
+    let Ok(Json(body)) = body else {
+        return reject("computer_agent_invalid_request");
+    };
+    if body.assistant_id.is_empty() {
+        return reject("computer_agent_invalid_request");
+    }
+    let Some(mode) = AgentControlMode::parse(&body.mode) else {
+        return reject("computer_agent_invalid_request");
+    };
+    let (mcp, config) = match tenant_mcp(&state, tenant.as_deref()).await {
+        Ok(resolved) => resolved,
+        Err(code) => return reject(code),
+    };
+    if mcp
+        .assistant(session.client_id.clone(), body.assistant_id.clone())
+        .await
+        .is_err()
+    {
+        return reject("computer_agent_assistant_unknown");
+    }
+    if loom_core::creation_preferences::set_bot_control_mode(
+        &config.data_dir,
+        &body.assistant_id,
+        mode.label(),
+    )
+    .is_err()
+    {
+        return reject("computer_agent_mode_save_failed");
+    }
+    state
+        .agents
+        .set_mode_for(tenant.as_deref(), &body.assistant_id, mode);
+    Json(json!({
+        "assistantId": body.assistant_id,
+        "mode": mode.label(),
+        "nodeId": node_id
+    }))
+    .into_response()
+}
+
+/// Read one assistant's approval policy inside this Session's tenant.
+///
+/// Same assistant proof as [`node_set_mode`]: the value is answered only for an assistant the
+/// tenant's own Core holds, and only from that tenant's own policy.
+pub(crate) async fn node_mode_status(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    RoutePath(node_id): RoutePath<String>,
+    body: Result<Json<ModeStatusBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let tenant = tenant_of(&session).map(str::to_owned);
+    if let Err(code) = node_scope(&state.nodes, tenant.as_deref(), &node_id).await {
+        return reject(code);
+    }
+    let Ok(Json(body)) = body else {
+        return reject("computer_agent_invalid_request");
+    };
+    if body.assistant_id.is_empty() {
+        return reject("computer_agent_invalid_request");
+    }
+    let (mcp, config) = match tenant_mcp(&state, tenant.as_deref()).await {
+        Ok(resolved) => resolved,
+        Err(code) => return reject(code),
+    };
+    if mcp
+        .assistant(session.client_id.clone(), body.assistant_id.clone())
+        .await
+        .is_err()
+    {
+        return reject("computer_agent_assistant_unknown");
+    }
+    let mode = state.agents.mode_for(
+        tenant.as_deref(),
+        Some(config.data_dir.as_path()),
+        &body.assistant_id,
+    );
+    Json(json!({
+        "assistantId": body.assistant_id,
+        "mode": mode.label(),
+        "nodeId": node_id
+    }))
+    .into_response()
 }
 
 /// The pending review queue.
@@ -2966,7 +3397,7 @@ pub(crate) async fn rpc(
     // removed member or a new execution target revokes this grant before any OS call. This
     // is the gate that keeps a grant minted for Codex/DSH from serving after the member is
     // switched to Pi without the explicit opt-in.
-    match admit_live_authority(state.agents.mcp.as_ref(), &grant).await {
+    match admit_live_authority(grant.mcp.as_ref(), &grant).await {
         Ok(()) => {}
         // The member could not be read at all: fail closed without claiming a revocation.
         Err(code) if code == "computer_agent_assistant_unknown" => {
@@ -2980,8 +3411,7 @@ pub(crate) async fn rpc(
 
     // Current Core state, not the stored stamp: a Core-side disable, unassign or definition
     // replacement revokes an active grant before any OS call is admitted.
-    match state
-        .agents
+    match grant
         .mcp
         .server(grant.owner_id().to_owned(), grant.server_id())
         .await
@@ -3727,6 +4157,10 @@ mod tests {
             sessions: registry,
             session,
             token_path: None,
+            pref_dir: None,
+            // Fixture grants answer their assistant and server reads from this fake bridge; the
+            // production path records the Core that actually holds the server.
+            mcp: FakeMcp::new(),
             expires_at,
             pending: AtomicBool::new(false),
             revoked: AtomicBool::new(revoked),
@@ -4192,6 +4626,381 @@ mod tests {
             Err("computer_agent_tenant_mismatch"),
             "a Member can never act as another Member's tenant"
         );
+    }
+
+    /// One browser session inside one Member tenant, on its own registry.
+    fn member_session(tenant: &str) -> (Arc<Sessions>, Arc<Session>) {
+        let token = crate::new_token().unwrap();
+        let sessions = Arc::new(Sessions::new(&token).unwrap());
+        let generation = sessions
+            .authorize_login(&token)
+            .expect("issue must be authorized");
+        let member = crate::auth::CloudUser {
+            id: tenant.to_owned(),
+            display_name: tenant.to_owned(),
+            role: crate::auth::CloudRole::Member,
+        };
+        let (_, session) = sessions
+            .issue_cloud(generation, crate::new_token().unwrap(), &member)
+            .expect("a member session must be issued");
+        (sessions, session)
+    }
+
+    /// A fixture grant registered under its own digest and public id, so several grants can
+    /// coexist in the one registry the node routes read.
+    fn grant_registered(
+        browser: &Arc<Sessions>,
+        owner: &Arc<Session>,
+        tenant: Option<&str>,
+        node: Option<&str>,
+        marker: u8,
+    ) -> Arc<Grant> {
+        let mut grant = grant_bound_to(browser, owner, tenant, node, wall_clock() + 60_000, false);
+        let hex = format!("{marker:02x}");
+        {
+            let grant = Arc::get_mut(&mut grant).expect("the fixture holds the only reference");
+            grant.id = hex.repeat(32);
+            grant.digest = [marker; 32];
+        }
+        grant
+    }
+
+    /// The node routes read and revoke exactly one tenant's grant on exactly one node. Another
+    /// node of the same tenant, the Owner's own node grant and another tenant's grant are all
+    /// absent, so the revoke selector answers exactly like an id this Host never minted.
+    #[test]
+    fn node_scoped_grants_are_isolated_by_tenant_node_and_session() {
+        let agents = AgentGrants::for_test(FakeMcp::new());
+        let (owner_browser, owner, _) = browser();
+        let (a_browser, member_a) = member_session("tenant-a");
+        let (b_browser, member_b) = member_session("tenant-b");
+        let now = wall_clock();
+        let a = grant_registered(&a_browser, &member_a, Some("tenant-a"), Some("node-1"), 0x11);
+        let b = grant_registered(&b_browser, &member_b, Some("tenant-b"), Some("node-1"), 0x22);
+        let owner_grant = grant_registered(&owner_browser, &owner, None, Some("node-1"), 0x33);
+        let a_other_node =
+            grant_registered(&a_browser, &member_a, Some("tenant-a"), Some("node-2"), 0x44);
+        for grant in [&a, &b, &owner_grant, &a_other_node] {
+            agents.publish(grant.clone());
+        }
+        let select = |client: &str, tenant: Option<&str>, node: &str| -> Vec<String> {
+            agents
+                .owned_on_node(client, tenant, node, now)
+                .iter()
+                .map(|grant| grant.id.clone())
+                .collect()
+        };
+        // Each caller sees exactly its own row on its own node.
+        assert_eq!(select(&member_a.client_id, Some("tenant-a"), "node-1"), vec![a.id.clone()]);
+        assert_eq!(select(&member_b.client_id, Some("tenant-b"), "node-1"), vec![b.id.clone()]);
+        assert_eq!(select(&owner.client_id, None, "node-1"), vec![owner_grant.id.clone()]);
+        assert_eq!(
+            select(&member_a.client_id, Some("tenant-a"), "node-2"),
+            vec![a_other_node.id.clone()]
+        );
+        // The same node read as the Owner, or another tenant, is empty — a wrong guess is not
+        // an existence oracle, and the revoke selector therefore answers `grant_unknown`.
+        assert!(select(&member_a.client_id, None, "node-1").is_empty());
+        assert!(select(&member_a.client_id, Some("tenant-b"), "node-1").is_empty());
+        assert!(select(&member_b.client_id, Some("tenant-a"), "node-1").is_empty());
+        assert!(
+            agents
+                .owned_on_node(&member_a.client_id, Some("tenant-a"), "node-1", now)
+                .iter()
+                .all(|grant| grant.id != b.id && grant.id != owner_grant.id),
+            "another tenant's grant is never selectable through this node"
+        );
+        // A grant on the Host's own screen has no node and belongs to no node route.
+        let local = grant_registered(&owner_browser, &owner, None, None, 0x55);
+        agents.publish(local.clone());
+        assert!(
+            agents
+                .owned_on_node(&owner.client_id, None, "node-1", now)
+                .iter()
+                .all(|grant| grant.id != local.id)
+        );
+    }
+
+    /// A tenant's approval policy is its own: the same assistant id answers differently per
+    /// tenant, and one tenant's `full` never reaches another tenant or the Owner.
+    #[test]
+    fn tenant_control_modes_never_cross_tenants_or_the_owner() {
+        let agents = AgentGrants::for_test(FakeMcp::new());
+        agents.set_mode_for(Some("tenant-a"), "assistant-1", AgentControlMode::Full);
+        assert_eq!(
+            agents.mode_for(Some("tenant-a"), None, "assistant-1"),
+            AgentControlMode::Full
+        );
+        assert_eq!(
+            agents.mode_for(Some("tenant-b"), None, "assistant-1"),
+            AgentControlMode::Ask
+        );
+        assert_eq!(agents.mode_for(None, None, "assistant-1"), AgentControlMode::Ask);
+        // The legacy Owner entry reads only the Owner's own answer.
+        assert_eq!(agents.mode("assistant-1"), AgentControlMode::Ask);
+        agents.set_mode("assistant-1", AgentControlMode::Ask);
+        assert_eq!(
+            agents.mode_for(Some("tenant-a"), None, "assistant-1"),
+            AgentControlMode::Full
+        );
+        // A directory that carries no policy answers the memory value, and a tenant with
+        // nothing recorded answers `ask` instead of borrowing the Owner's file.
+        assert_eq!(
+            agents.mode_for(
+                Some("tenant-a"),
+                Some(std::path::Path::new("/nonexistent-prefs")),
+                "assistant-1"
+            ),
+            AgentControlMode::Full
+        );
+        assert_eq!(
+            agents.mode_for(
+                Some("tenant-c"),
+                Some(std::path::Path::new("/nonexistent-prefs")),
+                "assistant-1"
+            ),
+            AgentControlMode::Ask
+        );
+    }
+
+    /// A Member's token directory is admitted on the request path, where a **live** grant of the
+    /// same tenant already owns its `grant-*` token file there. Admitting it must therefore never
+    /// enumerate or delete anything: a sweep would revoke a running grant's bridge token.
+    #[test]
+    fn admitting_a_tenant_token_root_never_deletes_a_live_token() {
+        let root = std::env::temp_dir().join(format!(
+            "loom-tenant-token-root-{}",
+            crate::new_token().unwrap()
+        ));
+        // Created through the private-storage admission, as the Host would create it.
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let live = root.join(format!("{TOKEN_PREFIX}live"));
+        std::fs::write(&live, b"token").unwrap();
+        // Twice on purpose: every later request must be just as harmless as the first.
+        admit_tenant_token_root(&root).unwrap();
+        admit_tenant_token_root(&root).unwrap();
+        assert_eq!(std::fs::read(&live).unwrap(), b"token");
+        assert!(live.exists(), "a live grant token must survive admission");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every node-scoped handler derives the tenant from the Session and proves the node scope
+    /// before it interprets a request body, so a foreign node is refused unanswered. The bridge,
+    /// transport and sweep paths are pinned to the grant's own Core in the same way: a Member's
+    /// grant is never read, written or cleaned up through this Host's Owner Core.
+    #[test]
+    fn node_agent_handlers_prove_the_scope_first_and_never_reach_the_owner_core() {
+        let source = include_str!("computer_agent.rs");
+        for handler in [
+            "pub(crate) async fn node_grant",
+            "pub(crate) async fn node_list",
+            "pub(crate) async fn node_revoke",
+            "pub(crate) async fn node_set_mode",
+            "pub(crate) async fn node_mode_status",
+        ] {
+            let rest = source
+                .split(handler)
+                .nth(1)
+                .unwrap_or_else(|| panic!("{handler} must exist"));
+            // One handler only: the next definition is not part of this body.
+            let body = rest.split("\npub(crate) async fn ").next().unwrap();
+            let tenant = body
+                .find("tenant_of(&session)")
+                .unwrap_or_else(|| panic!("{handler} derives its tenant from the Session"));
+            let scope = body
+                .find("node_scope(")
+                .unwrap_or_else(|| panic!("{handler} proves the node scope"));
+            assert!(
+                tenant < scope,
+                "{handler} derives the Session tenant before the node check"
+            );
+            for read in ["Json(body)", "Json(mut body)"] {
+                if let Some(at) = body.find(read) {
+                    assert!(scope < at, "{handler} must not read a body before the node scope");
+                }
+            }
+            assert!(
+                !body.contains("owner_only("),
+                "{handler} is tenant-scoped, never Owner-gated"
+            );
+        }
+        // A member bridge is the member's own Core; there is no fallback to the Owner's.
+        let member_host = source
+            .split("async fn tenant_grant_host")
+            .nth(1)
+            .unwrap()
+            .split("async fn tenant_mcp")
+            .next()
+            .unwrap();
+        assert!(member_host.contains("McpHost::Tenant"));
+        assert!(
+            !member_host.contains("state.agents.mcp"),
+            "a member bridge never falls back to the Host Owner's Core"
+        );
+        // The tool transport, the sweep and the revoke path all use the grant's own bridge.
+        let rpc = source
+            .split("pub(crate) async fn rpc(")
+            .nth(1)
+            .unwrap()
+            .split("\nfn bearer(")
+            .next()
+            .unwrap();
+        assert!(rpc.contains("grant.mcp"));
+        assert!(
+            !rpc.contains("state.agents.mcp"),
+            "the tool transport never reads a grant through the Owner's Core"
+        );
+        let sweep = source
+            .split("async fn retire_due")
+            .nth(1)
+            .unwrap()
+            .split("\nfn token_file_path")
+            .next()
+            .unwrap();
+        assert!(sweep.contains("&grant.mcp"));
+        assert!(!sweep.contains("&self.mcp"));
+        let approvals = source
+            .split("fn queue_approval(")
+            .nth(1)
+            .unwrap()
+            .split("let now = wall_clock();")
+            .next()
+            .unwrap();
+        assert!(approvals.contains("mode_for("));
+        assert!(approvals.contains("grant.pref_dir.as_deref()"));
+        assert!(
+            !approvals.contains("self.mode("),
+            "one tenant's approval policy never answers for another tenant"
+        );
+        // The tenant token root is admitted, never swept: this runs while grants are alive.
+        let tenant_config = source
+            .split("fn tenant_config(")
+            .nth(1)
+            .unwrap()
+            .split("\n/// Admit this bridge's own private token directory")
+            .next()
+            .unwrap();
+        assert!(tenant_config.contains("admit_tenant_token_root("));
+        assert!(
+            !tenant_config.contains("read_dir"),
+            "the request path never enumerates the tenant token root"
+        );
+        assert!(
+            !tenant_config.contains("remove_file"),
+            "the request path never deletes a live tenant token"
+        );
+        let admission = source
+            .split("fn admit_tenant_token_root(")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(admission.contains("prepare_private_directory"));
+        assert!(!admission.contains("read_dir"));
+        assert!(!admission.contains("remove_file"));
+    }
+
+    /// The node scope is the registry's own ownership decision, so the real `Hub` is the
+    /// fixture: two nodes are paired through the public pairing API into a real node store and
+    /// the real durable ownership side table. A Member's node is admitted for that Member
+    /// alone, the Owner's for the Owner alone, and every other combination answers the same
+    /// `node_not_found` an id this Host never paired produces.
+    #[tokio::test]
+    async fn a_node_scope_admits_only_the_sessions_own_tenant_node() {
+        use std::net::{IpAddr, Ipv4Addr};
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("loom-node-agent-scope-{}", crate::new_token().unwrap()));
+        std::fs::create_dir_all(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        // The durable ownership side table and the node database both live here, so the
+        // directory is admitted privately exactly as the Host admits its own data directory.
+        loom_core::platform::prepare_private_directory(&data_dir).unwrap();
+        // A real Core owns the node schema the registry writes into. Nothing here reaches a
+        // module-private test hook: the pairing below is the production public path.
+        let (core, runner) = loom_core::application::embedded(
+            loom_core::application::CoreConfig {
+                data_dir: data_dir.clone(),
+                skill_library_root: root.join("skills"),
+                runtime_camp_files_root: loom_core::storage_layout::server_runtime_root(&data_dir)
+                    .unwrap(),
+                mcp_config_path: Some(root.join("mcp.json")),
+                require_existing_authority: false,
+                automation_scheduler_control: None,
+                removed_skill_project_roots: Default::default(),
+            },
+            Arc::new(loom_core::runtime_discovery::RuntimeSearchEnvironment::capture_initial()),
+        )
+        .unwrap();
+        let runner = tokio::spawn(runner.run());
+        tokio::time::timeout(Duration::from_secs(60), core.wait_ready())
+            .await
+            .expect("the node fixture Core must become ready")
+            .unwrap();
+        let (sessions, _owner, _token) = browser();
+        let hub = crate::nodes::Hub::start(
+            sessions,
+            loom_core::execution_node::NodeStore::open(&data_dir.join("loom.sqlite")).unwrap(),
+        );
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let (code, _ttl) = hub
+            .create_pairing_ticket_for_tenant(Some("tenant-a"))
+            .await
+            .expect("a member pairing ticket must be minted");
+        let member_node = hub
+            .redeem_pairing_ticket_for_tenant(Some("tenant-a"), &code, peer)
+            .await
+            .expect("the member node must pair")
+            .node_id;
+        let (code, _ttl) = hub
+            .create_pairing_ticket_for_tenant(None)
+            .await
+            .expect("an Owner pairing ticket must be minted");
+        let owner_node = hub
+            .redeem_pairing_ticket_for_tenant(None, &code, peer)
+            .await
+            .expect("the Owner node must pair")
+            .node_id;
+        // Its own node, for its own tenant only.
+        assert_eq!(node_scope(&hub, Some("tenant-a"), &member_node).await, Ok(()));
+        assert_eq!(node_scope(&hub, None, &owner_node).await, Ok(()));
+        // The Owner's node is not a Member's, and a Member's node is not the Owner's.
+        assert_eq!(
+            node_scope(&hub, Some("tenant-a"), &owner_node).await,
+            Err("node_not_found")
+        );
+        assert_eq!(
+            node_scope(&hub, None, &member_node).await,
+            Err("node_not_found")
+        );
+        // Another Member tenant, an id this Host never paired, and a malformed id all answer
+        // the same refusal.
+        assert_eq!(
+            node_scope(&hub, Some("tenant-b"), &member_node).await,
+            Err("node_not_found")
+        );
+        assert_eq!(
+            node_scope(&hub, Some("tenant-a"), "member-00000000000000000000000000000000").await,
+            Err("node_not_found")
+        );
+        assert_eq!(
+            node_scope(&hub, Some("tenant-a"), "bad/id").await,
+            Err("node_not_found")
+        );
+        // Revoking the node takes the whole scope away from its own tenant too.
+        let _revoked = hub
+            .revoke_node_for_tenant(Some("tenant-a"), &member_node)
+            .await
+            .expect("its own tenant may revoke the node");
+        assert_eq!(
+            node_scope(&hub, Some("tenant-a"), &member_node).await,
+            Err("node_not_found")
+        );
+        runner.abort();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -4921,7 +5730,7 @@ mod tests {
             .unwrap();
         let outcome = runtime.block_on(async {
             run_creation(
-                &grants,
+                &grants.mcp,
                 &sessions,
                 &grant,
                 &owner.client_id,
@@ -5655,7 +6464,10 @@ mod tests {
         fake.present(true, &["assistant-1"], "");
         let grants = AgentGrants::for_test(fake.clone());
         let (sessions, owner, _token) = browser();
-        let grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
+        let mut grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
+        // The grant records the bridge that owns its server, so the cleanup below runs on the
+        // same fake Core this test configured.
+        Arc::get_mut(&mut grant).expect("the fixture holds the only reference").mcp = fake.clone();
         grants.publish(grant.clone());
         let computer = idle_computer();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -5717,7 +6529,8 @@ mod tests {
         fake.present(true, &["assistant-1"], "");
         let grants = AgentGrants::for_test(fake.clone());
         let (sessions, owner, _token) = browser();
-        let grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
+        let mut grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
+        Arc::get_mut(&mut grant).expect("the fixture holds the only reference").mcp = fake.clone();
         grants.publish(grant.clone());
         let computer = idle_computer();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -5847,7 +6660,10 @@ mod tests {
         fake.present(true, &["assistant-1"], "");
         let grants = AgentGrants::for_test(fake.clone());
         let (sessions, owner, _token) = browser();
-        let grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
+        let mut grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
+        // The sweep cleans up on the bridge this grant recorded, so the fixture hands the
+        // grant the fake Core it configures.
+        Arc::get_mut(&mut grant).expect("the fixture holds the only reference").mcp = fake.clone();
         grants.reserve(grant.clone()).unwrap();
         // Nothing is expired or explicitly revoked; only the browser session goes away.
         sessions.rotate(&crate::new_token().unwrap()).unwrap();
@@ -6065,7 +6881,7 @@ mod tests {
             .unwrap();
         let outcome = runtime.block_on(async {
             run_creation(
-                &grants,
+                &grants.mcp,
                 &sessions,
                 &pending,
                 &pending.authority.owner_id,
@@ -6096,7 +6912,7 @@ mod tests {
             .unwrap();
         let outcome = runtime.block_on(async {
             run_creation(
-                &grants,
+                &grants.mcp,
                 &sessions,
                 &pending,
                 &pending.authority.owner_id,
