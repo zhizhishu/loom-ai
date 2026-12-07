@@ -370,8 +370,17 @@ test('workflow policy: managed operations keep the Core boundary, and evidence u
       assert.match(String(outcome.reason), /tool_not_(allowed|granted)/)
     }
 
-    // Operations outside the managed workflow bridge stay unreachable, even with a plausible name.
-    for (const operation of ['loom.accept', 'thread.list', 'bash', 'powershell', 'shell.command', 'memory.write', '']) {
+    // On-demand Core directory operations and local discovery are admitted by the closed workflow set.
+    for (const operation of ['thread.list', 'memory.write', 'mission.list', 'automation.list', 'member.list', 'help', 'list_operations']) {
+      assert.equal(
+        workflow(toolEvent('loom_loom', `op_dir_${operation}`, { operation, input: {} }), ctx),
+        undefined,
+        `${operation} must be allowed by the expanded 47+2 closed workflow set`
+      )
+    }
+
+    // Operations outside the managed workflow bridge (including share.page.* self-confirmation) stay unreachable.
+    for (const operation of ['loom.accept', 'share.page.confirm', 'share.page.prepare', 'bash', 'powershell', 'shell.command', 'system.exec', '']) {
       const outcome = workflow(toolEvent('loom_loom', `op_bad_${operation}`, { operation, input: {} }), ctx)
       assert.equal(outcome?.block, true, `${operation} must be refused`)
       assert.match(String(outcome.reason), /loom_operation_not_allowed/)

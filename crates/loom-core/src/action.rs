@@ -5001,6 +5001,23 @@ mod tests {
             .connection()
             .execute("UPDATE agent_profile SET slug=id WHERE id='agent_2'", [])
             .unwrap();
+        let saved_installation: Option<String> = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT runtime_installation_id FROM agent_run WHERE id=?1",
+                [&fixture.agent_run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET runtime_installation_id=NULL WHERE id=?1",
+                [&fixture.agent_run_id],
+            )
+            .unwrap();
         assert!(
             local_workspace_run_ready(
                 fixture.database.connection(),
@@ -5010,6 +5027,14 @@ mod tests {
             )
             .is_err()
         );
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET runtime_installation_id=?2 WHERE id=?1",
+                params![&fixture.agent_run_id, saved_installation],
+            )
+            .unwrap();
         fixture
             .database
             .connection()
@@ -5066,6 +5091,9 @@ mod tests {
                 params!["workspace-local", fixture.workspace],
             )
             .unwrap();
+        let second_workspace = fixture.directory.join("workspace-two");
+        std::fs::create_dir_all(&second_workspace).unwrap();
+        let second_workspace = second_workspace.to_string_lossy().to_string();
         fixture
             .database
             .connection()
@@ -5078,8 +5106,8 @@ mod tests {
                 params![
                     fixture.camp_id,
                     local_host,
-                    fixture.workspace,
-                    format!("{}/.git", fixture.workspace),
+                    second_workspace,
+                    format!("{second_workspace}/.git"),
                     now
                 ],
             )

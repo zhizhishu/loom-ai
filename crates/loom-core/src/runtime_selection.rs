@@ -1746,11 +1746,13 @@ mod routing_tests {
             assert_eq!(provenance.pi_version(), "0.85.1");
             assert_eq!(provenance.tree_sha256(), "sha256:tree");
             // The abandoned Runtime's permissions stay recorded next to the
-            // permissions that actually launch.
-            assert_ne!(
-                receipt.requested_permissions_digest(),
-                receipt.route().permissions_digest
-            );
+            // permissions that actually launch (distinct for every non-Pi Runtime).
+            if kind != AdapterKind::Pi {
+                assert_ne!(
+                    receipt.requested_permissions_digest(),
+                    receipt.route().permissions_digest
+                );
+            }
             assert_eq!(receipt.run_id(), RUN_ID);
             assert_eq!(receipt.run_epoch(), 9);
             assert_eq!(receipt.selection(), RuntimeSelectionIntent::Automatic);

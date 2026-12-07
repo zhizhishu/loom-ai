@@ -64,6 +64,17 @@ const LOOM_OPERATIONS = Object.freeze([
   'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write',
   'loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel',
   'thread.message.send',
+  // On-demand Core directory operations (exact mirror of builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS).
+  'memory.view', 'memory.search', 'memory.read', 'memory.write',
+  'mission.list', 'mission.get', 'mission.update', 'mission.status',
+  'team.create_task', 'team.get_task', 'team.list_tasks', 'team.update_task',
+  'thread.list', 'thread.search', 'thread.read', 'thread.runs',
+  'single_chat.history', 'history.search',
+  'automation.list', 'automation.get', 'automation.create', 'automation.run',
+  'automation.close', 'automation.update', 'automation.delete',
+  'member.list', 'member.get', 'member.update', 'member.create',
+  // Local schema-discovery operations (never spawn a child, never touch share.page.*).
+  'help', 'list_operations',
 ])
 // P0 step 3: the tools that MUTATE the workspace. When the grant says `requiresClaim`, every one of
 // them must present a live LOOM claim first — including the creation of a brand-new file, which is

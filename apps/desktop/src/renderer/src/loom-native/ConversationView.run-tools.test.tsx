@@ -81,9 +81,8 @@ const fileBlock = (): AgentRunExecutionBlock => ({
   counts: { completed: 1, failed: 0, stopped: 0, recorded: 0, running: 0, waiting: 0 },
   evidence: [{
     id: 'ev-file-1', agentRunId: 'run-1', executionEpoch: 1, sequence: 2,
-    eventType: 'activity.completed', kind: 'file_change', phase: 'completed',
+    eventType: 'runtime.action', kind: 'tool_call', phase: 'completed',
     payload: {
-      item: { type: 'fileRead', status: 'completed' },
       runtimeFileOperation: { schemaVersion: 2, status: 'available', operationKind: 'read', path: 'src/app.ts' }
     },
     contentBlobId: null, contentByteCount: 0, isTruncated: false, occurredAt: '2026-11-27T10:00:05.000Z',
@@ -110,9 +109,29 @@ const changesPage = (): AgentRunExecutionBlockChanges => ({
 } as unknown as AgentRunExecutionBlockChanges)
 
 function fakeClient(blocks: AgentRunExecutionBlock[] = [toolBlock()]) {
-  const request = vi.fn(async (method: string, _params?: unknown) => {
-    if (method === 'agentRunExecution.page') return blockPage(blocks)
-    if (method === 'agentRunExecution.changes') return changesPage()
+  const request = vi.fn(async (method: string, params?: unknown) => {
+    const record = (params && typeof params === 'object' ? params : {}) as Record<string, unknown>
+    if (method === 'agentRunExecution.page') {
+      if (typeof record.groupSequence === 'number') {
+        return {
+          schemaVersion: 3, threadId: 'th-1', agentRunId: 'run-1', groupSequence: record.groupSequence,
+          requestedBeforeSequence: null, requestedAfterSequence: null, nextBeforeSequence: null, nextAfterSequence: null,
+          throughSequence: 3, throughChangeSequence: 1, hasMore: false,
+          evidence: blocks.flatMap(block => block.evidence)
+        }
+      }
+      return blockPage(blocks)
+    }
+    if (method === 'agentRunExecution.changes') {
+      if (typeof record.groupSequence === 'number') {
+        return {
+          schemaVersion: 3, threadId: 'th-1', agentRunId: 'run-1',
+          requestedAfterChangeSequence: 1, nextAfterChangeSequence: 1, throughSequence: 3, throughChangeSequence: 1,
+          hasMore: false, evidence: []
+        }
+      }
+      return changesPage()
+    }
     return null
   })
   return { client: { request } as unknown as ThreadClient, request }

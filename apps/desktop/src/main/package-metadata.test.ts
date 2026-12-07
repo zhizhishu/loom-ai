@@ -65,7 +65,9 @@ describe('desktop package metadata', () => {
       'bin/loom-host',
       'bin/loom',
       'web-ui',
-      'skills'
+      'skills',
+      'scripts',
+      'node_modules'
     ])
   })
 
@@ -81,7 +83,9 @@ describe('desktop package metadata', () => {
         to: 'bin/loom'
       },
       { from: 'out/web', to: 'web-ui' },
-      { from: 'skills', to: 'skills' }
+      { from: 'skills', to: 'skills' },
+      { from: 'out/canvas-runtime/scripts', to: 'scripts' },
+      { from: 'out/canvas-runtime/node_modules', to: 'node_modules' }
     ])
     expect(packageMetadata.build.win.extraResources).toEqual([
       {
@@ -94,7 +98,9 @@ describe('desktop package metadata', () => {
         to: 'bin/loom.exe'
       },
       { from: 'out/web', to: 'web-ui' },
-      { from: 'skills', to: 'skills' }
+      { from: 'skills', to: 'skills' },
+      { from: 'out/canvas-runtime/scripts', to: 'scripts' },
+      { from: 'out/canvas-runtime/node_modules', to: 'node_modules' }
     ])
     expect(packageMetadata.build).not.toHaveProperty('extraResources')
     expect(packageMetadata.build.mac.binaries).toEqual([

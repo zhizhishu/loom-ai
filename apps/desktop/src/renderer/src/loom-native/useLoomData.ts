@@ -60,6 +60,58 @@ const THREAD_SCOPE_EVENTS = new Set([
 
 const EVENT_REOPEN_DEBOUNCE_MS = 200
 
+const THOUGHT_PREVIEW_MASKING = 'credential-redactor+tail-window/v1'
+
+interface LiveThinkingEntry {
+  agentRunId: string
+  executionEpoch: number
+  itemId: string
+  text: string
+  updatedAt: string
+}
+
+/** Merge one already-masked incremental thought preview fragment into the open snapshot so
+ * live thinking streams without waiting for a full thread reopen roundtrip. Raw/unmasked
+ * deltas are strictly ignored (fail closed). */
+export function applyMaskedThoughtDelta(
+  snapshot: ThreadSnapshot | null,
+  params: Record<string, unknown>
+): ThreadSnapshot | null {
+  if (!snapshot) return snapshot
+  if (params.masked !== true || params.masking !== THOUGHT_PREVIEW_MASKING) return snapshot
+  const agentRunId = typeof params.agentRunId === 'string' ? params.agentRunId : ''
+  const itemId = typeof params.itemId === 'string' ? params.itemId : ''
+  const text = typeof params.text === 'string' ? params.text : ''
+  const executionEpoch = typeof params.executionEpoch === 'number' && Number.isFinite(params.executionEpoch)
+    ? params.executionEpoch : null
+  const offset = typeof params.offset === 'number' && Number.isFinite(params.offset) && params.offset >= 0
+    ? params.offset : null
+  if (!agentRunId || !itemId || !text || executionEpoch === null || offset === null) return snapshot
+  const run = snapshot.agentRuns.find(entry => entry.id === agentRunId)
+  if (!run || run.executionEpoch !== executionEpoch) return snapshot
+  const rawExisting = (snapshot as unknown as Record<string, unknown>).liveThinking
+  const existing: LiveThinkingEntry[] = Array.isArray(rawExisting)
+    ? (rawExisting as LiveThinkingEntry[]).map(item => ({ ...item }))
+    : []
+  const now = new Date().toISOString()
+  const idx = existing.findIndex(entry =>
+    entry.agentRunId === agentRunId && entry.executionEpoch === executionEpoch && entry.itemId === itemId
+  )
+  if (idx >= 0) {
+    const current = existing[idx]
+    const nextText = offset === 0
+      ? (text.length >= current.text.length ? text : current.text)
+      : offset <= current.text.length
+        ? `${current.text.slice(0, offset)}${text}`
+        : `${current.text}${text}`
+    if (nextText === current.text) return snapshot
+    existing[idx] = { ...current, text: nextText, updatedAt: now }
+  } else {
+    existing.push({ agentRunId, executionEpoch, itemId, text, updatedAt: now })
+  }
+  return { ...snapshot, liveThinking: existing } as ThreadSnapshot
+}
+
 /** Preserve additive authorized runtime projections across the legacy snapshot adapter.
  * Old Hosts omit these arrays. Raw events are never a substitute for this read.
  */
@@ -444,6 +496,13 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
         : null
       const scopeThreadId = threadId ?? runThreadId
       if (scopeThreadId !== null && scopeThreadId === live.current.selectedThreadId && scopedEvent) {
+        if (event.method === 'agent.thought.delta' && params.masked === true) {
+          const next = applyMaskedThoughtDelta(live.current.snapshot, params)
+          if (next && next !== live.current.snapshot) {
+            commit({ snapshot: next })
+            return
+          }
+        }
         reopen()
         return
       }

@@ -1237,6 +1237,7 @@ mod tests {
     use loom_protocol::workspace_rpc::{CallerScope, WorkspaceRequest};
     use rusqlite::params;
     use serde_json::json;
+    use sha2::Digest;
     use std::task::{Context, Poll};
     use tokio::io::ReadBuf;
 
@@ -1426,20 +1427,39 @@ mod tests {
             contained_working_directory(&root, &missing).unwrap_err(),
             RpcErrorCode::NotFound
         );
-        // A cwd outside the approved prefix is refused before the filesystem.
-        let outside_prefix = dispatch_with(
-            WorkspaceOperation::Run {
-                tool_id: "shell.command".into(),
-                args: vec!["printf hello".into()],
-                cwd: "src".into(),
+        // A cwd outside the approved prefix is refused at authorization binding (before any filesystem probe).
+        let outside_err = WorkspaceDispatch::new(
+            WorkspaceRequest {
+                version: RPC_VERSION,
+                request_id: "wrpc_outside".into(),
+                workspace_id: "ws".into(),
+                operation: WorkspaceOperation::Run {
+                    tool_id: "shell.command".into(),
+                    args: vec!["printf hello".into()],
+                    cwd: "src".into(),
+                },
+                timeout_ms: 5_000,
             },
-            "other",
-            1_700_000_000_000 + 15 * 60 * 1000,
-        );
-        assert_eq!(
-            contained_working_directory(&root, &outside_prefix).unwrap_err(),
-            RpcErrorCode::PathRejected
-        );
+            CallerScope {
+                run_id: "run".into(),
+                attempt: 1,
+                session_id: "session".into(),
+                member_id: "member".into(),
+                mission_id: "mission".into(),
+            },
+            "host".into(),
+            1,
+            1_700_000_000_000,
+        )
+        .unwrap()
+        .with_execution_authorization(WorkspaceExecutionAuthorization {
+            action_id: "action_wrpc_local".into(),
+            action_digest: "a".repeat(64),
+            cwd_prefix: "other".into(),
+            expires_at_unix_ms: 1_700_000_000_000 + 15 * 60 * 1000,
+        })
+        .unwrap_err();
+        assert_eq!(outside_err, RpcErrorCode::PathRejected);
         std::fs::remove_dir_all(&root).ok();
     }
 

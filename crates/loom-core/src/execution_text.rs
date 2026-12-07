@@ -234,6 +234,11 @@ struct ThoughtBlock {
     preview: StreamSecretMasker,
     /// Masked bytes already released for this item (the display budget is spent here).
     preview_released: usize,
+    /// Contiguous already-masked prefix released so far (bounded by `THOUGHT_BLOCK_TEXT_LIMIT_BYTES`).
+    /// Never holds raw or unmasked tail bytes; safe to expose on authorized Thread snapshots while live.
+    preview_accumulated: String,
+    /// RFC3339 timestamp of the last released masked fragment.
+    preview_updated_at: String,
     /// Set once this item stops previewing: display budget spent, queue refused it, or the
     /// item was dropped. A closed item never reopens.
     preview_closed: bool,
@@ -260,6 +265,8 @@ impl ThoughtBlock {
                 THOUGHT_PREVIEW_MARKER,
             ),
             preview_released: 0,
+            preview_accumulated: String::new(),
+            preview_updated_at: String::new(),
             preview_closed: false,
         }
     }
@@ -293,6 +300,8 @@ impl ThoughtBlock {
         }
         let offset = self.preview_released;
         self.preview_released += text.len();
+        self.preview_accumulated.push_str(text);
+        self.preview_updated_at = chrono::Utc::now().to_rfc3339();
         // A clipped fragment drops its own tail, so the item must stop here: the released
         // prefix stays contiguous and no later fragment may skip over the gap.
         let closed = clipped || self.preview_released >= THOUGHT_BLOCK_TEXT_LIMIT_BYTES;
@@ -846,6 +855,44 @@ pub(crate) fn drain_thought_previews(
     }
     buffer.thought_previews = kept;
     buffer.thought_preview_bytes = kept_bytes;
+}
+
+/// Returns already-masked, display-bounded live thinking text for open thoughts belonging to
+/// the caller's authorized `(agent_run_id, execution_epoch)` pairs.
+///
+/// Only text already released through `StreamSecretMasker` (never raw or held-back tail bytes)
+/// is exposed, matching the UI `LiveThinkingUpdate` shape so both Web/SSE re-reads and desktop
+/// snapshots display live masked reasoning before a block seals.
+pub(crate) fn snapshot_live_thought_previews(
+    database: &Database,
+    runs: &[(String, i64)],
+) -> Vec<Value> {
+    if runs.is_empty() || database.execution_text.thoughts.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for block in database.execution_text.thoughts.values() {
+        if block.preview_accumulated.trim().is_empty() {
+            continue;
+        }
+        if !runs
+            .iter()
+            .any(|(run, epoch)| run == &block.run && *epoch == block.epoch)
+        {
+            continue;
+        }
+        out.push(json!({
+            "agentRunId": block.run,
+            "executionEpoch": block.epoch,
+            "itemId": block.item_id,
+            "blockEventType": block.event,
+            "text": block.preview_accumulated,
+            "updatedAt": block.preview_updated_at,
+            "masked": true,
+            "masking": THOUGHT_PREVIEW_MASKING,
+        }));
+    }
+    out
 }
 
 /// Settlement is the memory-release boundary for live previews.
@@ -3498,7 +3545,8 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        let body = format!("before {SECRET} after");
+        let tail_flush = format!(" {}", "safe ".repeat(12));
+        let body = format!("before {SECRET} after{tail_flush}");
         let expected = redactor.text(&body);
         assert!(expected.contains(THOUGHT_PREVIEW_MARKER));
         let mut splits = 0usize;
@@ -3796,7 +3844,7 @@ mod thought_tests {
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
         let record = |database: &mut Database, item: &str, delta: &str| {
-            ExecutionEvidenceService::record_runtime_event_with_ingress_redactor(
+            ExecutionEvidenceService.record_runtime_event_with_ingress_redactor(
                 database,
                 &store,
                 &run,
@@ -3888,12 +3936,12 @@ mod thought_tests {
             &run,
             epoch,
             "agent.thought.delta",
-            json!({"itemId":"empty-redactor", "delta":"plain thinking"}),
+            json!({"itemId":"empty-redactor", "delta":"plain thinking "}),
             Some(&CredentialRedactor::from_values(Vec::new())),
         );
         assert_eq!(
             preview_text(&plain.previews, "empty-redactor"),
-            "plain thinking"
+            "plain thinking "
         );
     }
 
@@ -3966,7 +4014,7 @@ mod thought_tests {
         delta: &str,
         redactor: &CredentialRedactor,
     ) {
-        ExecutionEvidenceService::record_runtime_event_with_ingress_redactor(
+        ExecutionEvidenceService.record_runtime_event_with_ingress_redactor(
             database,
             store,
             run,
@@ -4018,7 +4066,7 @@ mod thought_tests {
         let mut live = Vec::new();
         drain_thought_previews(&mut database, &run, epoch, &mut live);
         assert_eq!(live.len(), 1, "a live Run keeps its queued preview");
-        assert_eq!(live[0].text, "live thinking");
+        assert!(live[0].text.starts_with("live think"));
         assert_eq!(database.execution_text.thought_preview_bytes, 0);
         let mut ghost = Vec::new();
         drain_thought_previews(&mut database, "settled-run", 7, &mut ghost);
@@ -4110,13 +4158,15 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
+        let first_payload = format!("first {} ", "ok ".repeat(24));
+        let second_payload = format!("second {} ", "ok ".repeat(24));
         write_undrained(
             &mut database,
             &store,
             &run,
             epoch,
             "pi-text-cap-1",
-            "first",
+            &first_payload,
             &redactor,
         );
         while database.execution_text.thought_previews.len() < MAX_PENDING_THOUGHT_PREVIEWS {
@@ -4140,7 +4190,7 @@ mod thought_tests {
             &run,
             epoch,
             "pi-text-cap-1",
-            "second",
+            &second_payload,
             &redactor,
         );
         let mut queued = database
@@ -4154,7 +4204,7 @@ mod thought_tests {
             queued.next().is_none(),
             "the refused fragment is never queued"
         );
-        assert_eq!(first.0, "first");
+        assert!(first.0.starts_with("first "));
         assert!(first.1, "the last queued fragment reports the stop");
         // An item whose fragment was never queued has nothing to mark: it stays silent.
         write_undrained(

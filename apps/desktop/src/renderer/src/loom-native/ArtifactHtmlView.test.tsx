@@ -51,7 +51,7 @@ vi.mock('./ArtifactPptxPreview', () => ({ ArtifactPptxPreview: () => null }))
 /** Canvas 类页面：界面由内联脚本在运行时挂上去（没有脚本就是空白），另带一个外部图片探测。 */
 const PAGE = '<!DOCTYPE html><html><head><title>报表</title></head><body><div id="root"></div>'
   + '<script>document.getElementById("root").textContent = "已挂载";</script>'
-  + '<img src="https://example.com/track.png"></body></html>'
+  + '<img src="https://example.invalid/track.png"></body></html>'
 const FRAME_NOTE = '隔离预览：脚本在沙箱内运行、读不到应用数据；CDN、远程图片与接口请求被策略挡住。多文件网页请用「当前工作区网页预览」。'
 const WORKSPACE_NOTE = '同名当前文件，不是归档；任务若在独立工作目录生成，此处可能没有该文件。'
 const TOO_LARGE_NOTE = '该文件较大，暂不支持预览。'
@@ -67,7 +67,29 @@ const bundleOf = (entry: LoomArtifact): WorkBundle => ({
 })
 
 const roots: Root[] = []
-beforeEach(() => { hoisted.filePreview = null })
+// happy-dom 15 hangs inside HTMLIFrameElement.#loadPage upon DOM insertion whenever `srcdoc` is
+// present. Static markup tests above verify the real `<iframe>` element; mounted switching tests
+// use an inert DOM stand-in carrying the exact same attributes (real browser execution is verified
+// in Playwright).
+const originalCreateElement = document.createElement.bind(document)
+beforeEach(() => {
+  hoisted.filePreview = null
+  vi.spyOn(document, 'createElement').mockImplementation(((tagName: string, options?: ElementCreationOptions) => {
+    if (tagName.toLowerCase() === 'iframe') {
+      const stub = originalCreateElement('div', options)
+      Object.defineProperty(stub, 'srcdoc', {
+        configurable: true,
+        get() { return stub.getAttribute('srcdoc') ?? '' },
+        set(v: string) { stub.setAttribute('srcdoc', String(v)) }
+      })
+      return stub
+    }
+    return originalCreateElement(tagName, options)
+  }) as typeof document.createElement)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.innerHTML = ''

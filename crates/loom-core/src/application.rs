@@ -9035,6 +9035,7 @@ impl Core {
         let serialization_started_at = Instant::now();
         let mut value = serde_json::to_value(&projection)?;
         project_subagent_progress(database.connection(), &mut value)?;
+        project_live_thought_previews(&database, &mut value);
         drop(database);
         let payload_bytes = serde_json::to_vec(&value)?.len();
         let serialization_ms = serialization_started_at.elapsed().as_millis();
@@ -12408,6 +12409,7 @@ impl Core {
                         .snapshot(&database, &params.conversation_id)?,
                 )?;
                 project_subagent_progress(database.connection(), &mut value)?;
+                project_live_thought_previews(&database, &mut value);
                 Ok(value)
             }
             "singleChat.sourceAttachments.addFromPath" => {
@@ -12578,6 +12580,7 @@ impl Core {
                 let projection = outcome.projection;
                 let mut value = serde_json::to_value(&projection)?;
                 project_subagent_progress(database.connection(), &mut value)?;
+                project_live_thought_previews(&database, &mut value);
                 let database_ms = database_started_at.elapsed().as_millis();
                 drop(database);
                 if outcome.navigation_changed {
@@ -12629,6 +12632,7 @@ impl Core {
                 let projection = outcome.projection;
                 let mut value = serde_json::to_value(&projection)?;
                 project_subagent_progress(database.connection(), &mut value)?;
+                project_live_thought_previews(&database, &mut value);
                 let database_ms = database_started_at.elapsed().as_millis();
                 drop(database);
                 let projection_ms = outcome.projection_duration.as_millis();
@@ -12881,6 +12885,7 @@ impl Core {
                     ReadModelService.camp_snapshot(&mut database, params.camp_id.as_str())?,
                 )?;
                 project_subagent_progress(database.connection(), &mut value)?;
+                project_live_thought_previews(&database, &mut value);
                 Ok(value)
             }
             "agentRunImages.read" => {
@@ -24509,16 +24514,62 @@ fn project_subagent_progress(connection: &rusqlite::Connection, value: &mut Valu
             if let Some(field) = payload.get(key) { child[key] = field.clone(); }
         }
     }
+    let mut flat_activity: Vec<Value> = Vec::new();
     for run in runs {
         if !run.is_object() { continue; }
         let id = run.get("id").and_then(Value::as_str).unwrap_or("");
         let epoch = run.get("executionEpoch").and_then(Value::as_i64).unwrap_or(0);
         let progress: Vec<Value> = children.iter()
             .filter(|((parent, generation, _), _)| parent == id && *generation == epoch)
-            .map(|(_, child)| child.clone()).collect();
+            .map(|((_, _, child_id), child)| {
+                let mut row = json!({
+                    "key": format!("{id}:{epoch}:{child_id}"),
+                    "parentAgentRunId": id,
+                    "executionEpoch": epoch,
+                    "status": child.get("status").cloned().unwrap_or_else(|| json!("running")),
+                    "startedAt": child.get("startedAt").cloned().unwrap_or_else(|| child.get("updatedAt").cloned().unwrap_or_else(|| json!(""))),
+                    "updatedAt": child.get("updatedAt").cloned().unwrap_or_else(|| json!("")),
+                });
+                if let Some(duration) = child.get("durationMs") {
+                    row["durationMs"] = duration.clone();
+                }
+                if let Some(usage) = child.get("usage") {
+                    row["usage"] = usage.clone();
+                }
+                if let Some(reason) = child.get("reason").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                    row["summary"] = json!(reason);
+                }
+                flat_activity.push(row);
+                child.clone()
+            })
+            .collect();
         run["subagents"] = json!(progress);
     }
+    if !flat_activity.is_empty() {
+        value["subagentActivity"] = json!(flat_activity);
+    }
     Ok(())
+}
+
+/// Enrich the existing Thread wire projection with already-masked live thinking previews for
+/// currently open thoughts of admitted runs. Never exposes raw or unmasked bytes.
+fn project_live_thought_previews(database: &Database, value: &mut Value) {
+    let Some(runs) = value.get("agentRuns").and_then(Value::as_array) else {
+        return;
+    };
+    let identities: Vec<(String, i64)> = runs
+        .iter()
+        .filter_map(|run| {
+            Some((
+                run.get("id")?.as_str()?.to_owned(),
+                run.get("executionEpoch")?.as_i64()?,
+            ))
+        })
+        .collect();
+    let previews = loom_core::execution_text::snapshot_live_thought_previews(database, &identities);
+    if !previews.is_empty() {
+        value["liveThinking"] = json!(previews);
+    }
 }
 
 #[cfg(test)]
