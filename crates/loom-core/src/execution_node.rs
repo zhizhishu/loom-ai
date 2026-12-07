@@ -320,6 +320,9 @@ pub enum TaskHost {
 
 #[derive(Debug)]
 pub struct RunGrant {
+    /// The node recorded on the shim credential (`node_run_credential.node_id`),
+    /// not an id supplied by the shim request.
+    pub node_id: String,
     pub member_id: Option<String>,
     pub mission_id: Option<String>,
     pub usable: bool,
@@ -567,6 +570,15 @@ impl NodeStore {
             return Ok(RevokeResult::Local);
         }
         if let Some(revoked_at) = revoked_at {
+            // A retry also stamps any credentials left by an interrupted older
+            // teardown; the node fence already denies them, and this makes the
+            // durable credential revocation itself idempotently complete.
+            tx.execute(
+                "UPDATE node_run_credential SET revoked_at=?2
+                  WHERE node_id=?1 AND revoked_at IS NULL",
+                params![node_id, revoked_at],
+            )?;
+            tx.commit()?;
             return Ok(RevokeResult::Already { revoked_at });
         }
         let now = now_stamp();
@@ -613,13 +625,14 @@ impl NodeStore {
         Ok(found)
     }
 
-    /// Scope bound to a shim digest. `usable` is false once the attempt has
-    /// ended or the node has been revoked.
+    /// Scope bound to a shim digest: the node the credential was issued for, the
+    /// member and mission it names, and whether it is still usable. `usable` is
+    /// false once the attempt has ended or the node has been revoked.
     pub fn run_grant(&self, digest_hex: &str) -> Result<Option<RunGrant>> {
         let connection = self.lock()?;
         let row = connection
             .query_row(
-                "SELECT c.member_id, c.mission_id, c.revoked_at, n.revoked_at, d.status
+                "SELECT c.node_id, c.member_id, c.mission_id, c.revoked_at, n.revoked_at, d.status
                    FROM node_run_credential AS c
                    JOIN execution_node AS n ON n.node_id = c.node_id
                    JOIN node_dispatch AS d ON d.run_id = c.run_id AND d.attempt = c.attempt
@@ -627,20 +640,22 @@ impl NodeStore {
                 [digest_hex],
                 |row| {
                     Ok((
-                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, String>(0)?,
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, Option<String>>(3)?,
-                        row.get::<_, String>(4)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, String>(5)?,
                     ))
                 },
             )
             .optional()?;
         Ok(row.map(
-            |(member_id, mission_id, credential_revoked, node_revoked, status)| RunGrant {
+            |(node_id, member_id, mission_id, credential_revoked, node_revoked, status)| RunGrant {
                 usable: credential_revoked.is_none()
                     && node_revoked.is_none()
                     && status == "running",
+                node_id,
                 member_id,
                 mission_id,
             },
@@ -2115,6 +2130,7 @@ mod tests {
             .unwrap();
         let grant = store.run_grant(&"12".repeat(32)).unwrap().unwrap();
         assert!(grant.usable);
+        assert_eq!(grant.node_id, "node_a");
         assert_eq!(grant.member_id.as_deref(), Some("member_b4"));
         assert_eq!(grant.mission_id.as_deref(), Some("mission_b4"));
         assert!(store.remote_digest_exists(&"ab".repeat(32)).unwrap());
@@ -2131,6 +2147,50 @@ mod tests {
         assert!(store.run_grant(&"34".repeat(32)).unwrap().unwrap().usable);
         store.revoke("node_a").unwrap();
         assert!(!store.run_grant(&"34".repeat(32)).unwrap().unwrap().usable);
+    }
+
+    /// The grant names the node its credential was issued for. The column is read
+    /// from the credential row (`c.node_id`), never inferred from the dispatch, the
+    /// member or the mission, so the index mapping cannot silently shift.
+    #[test]
+    fn a_run_grant_names_the_node_its_credential_was_issued_for() {
+        let store = NodeStore::open_ephemeral().unwrap();
+        store
+            .insert_remote("node_a", "desk-a", &"ab".repeat(32))
+            .unwrap();
+        store
+            .insert_remote("node_b", "desk-b", &"cd".repeat(32))
+            .unwrap();
+        store
+            .begin_dispatch("run_1", 1, "node_a", "codex-cli")
+            .unwrap();
+        store
+            .issue_run_credential(&"12".repeat(32), "run_1", 1, "node_b", None, None)
+            .unwrap();
+        let grant = store.run_grant(&"12".repeat(32)).unwrap().unwrap();
+        assert_eq!(grant.node_id, "node_b");
+        assert_eq!(grant.member_id, None);
+        assert_eq!(grant.mission_id, None);
+        assert!(grant.usable);
+        // A node token digest and an unissued digest are not run credentials.
+        assert!(store.run_grant(&"ab".repeat(32)).unwrap().is_none());
+        assert!(store.run_grant(&"ef".repeat(32)).unwrap().is_none());
+    }
+
+    #[test]
+    fn revocation_retry_stamps_credentials_left_after_an_earlier_revoke() {
+        let store = NodeStore::open_ephemeral().unwrap();
+        store.insert_remote("node_retry", "retry", &"ab".repeat(32)).unwrap();
+        store.begin_dispatch("run_retry", 1, "node_retry", "codex-cli").unwrap();
+        store.revoke("node_retry").unwrap();
+        store.issue_run_credential(&"12".repeat(32), "run_retry", 1, "node_retry", None, None).unwrap();
+        assert!(!store.run_grant(&"12".repeat(32)).unwrap().unwrap().usable);
+        assert!(matches!(store.revoke("node_retry").unwrap(), RevokeResult::Already { .. }));
+        let revoked: bool = store.lock().unwrap().query_row(
+            "SELECT revoked_at IS NOT NULL FROM node_run_credential WHERE token_digest=?1",
+            ["12".repeat(32)], |row| row.get(0),
+        ).unwrap();
+        assert!(revoked);
     }
 
     fn listed_cli(store: &NodeStore, kind: &str) -> CliRecord {
