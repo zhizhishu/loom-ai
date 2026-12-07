@@ -82,6 +82,20 @@ const TENANT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const TENANT_MAX_USER_ID: usize = 64;
 const TENANT_MAX_RELATED_PATH_BYTES: usize = 4096;
 
+/// The complete read surface of the `loom` shim: four fixed read-only queries, in
+/// this order. They are the same four `nodes.rs::read_loom_status` asks the Owner's
+/// Core for, so a Member's stdout is the document the Owner's shim already prints.
+const LOOM_STATUS_METHODS: [&str; 4] = [
+    "loom.plan.get",
+    "loom.tasks.list",
+    "loom.dependencies.list",
+    "loom.claims.list",
+];
+/// One `missionId`-scoped LOOM read must not outlive this.
+const TENANT_LOOM_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+/// A Mission id is bounded like the node credential column that carries it.
+const TENANT_MAX_MISSION_ID_BYTES: usize = 200;
+
 /// The only database file name this module admits.
 ///
 /// `loom.sqlite` is the current name (`crates/loom-core/src/storage_layout.rs`,
@@ -619,6 +633,7 @@ impl TenantCore {
         client: DraftClient,
         is_owner: bool,
     ) -> Result<CoreReply> {
+        tenant_editor_client_id(&client)?;
         match self {
             Self::Embedded(core) => {
                 core.request_for_editor_as_owner(method, params, client, is_owner)
@@ -667,6 +682,8 @@ pub enum TenantError {
     CrossTenantScan(String),
     /// The requested root or file is not on a business allowlist.
     NotAuthorized(String),
+    /// The identity behind a tenant request is not a live `Member`.
+    IdentityNotMember(String),
     /// A link, hard link or a path swapped under us while opening.
     LinkRefused(String),
     /// A registered blob's bytes do not match its registered digest.
@@ -696,6 +713,9 @@ impl std::fmt::Display for TenantError {
             Self::PathEscape(why) => write!(f, "tenant path escaped its root: {why}"),
             Self::CrossTenantScan(why) => write!(f, "refused cross-tenant read: {why}"),
             Self::NotAuthorized(why) => write!(f, "not an authorized tenant export: {why}"),
+            Self::IdentityNotMember(why) => {
+                write!(f, "tenant identity is not a live Member: {why}")
+            }
             Self::LinkRefused(why) => write!(f, "refused linked or swapped path: {why}"),
             Self::AttachmentUnverified(why) => {
                 write!(f, "registered attachment failed verification: {why}")
@@ -1117,6 +1137,74 @@ impl TenantManager {
             return Err(error);
         }
         Ok(handle)
+    }
+
+    /// Test-only entry point for an already-open tenant.
+    ///
+    /// The Web route tests build their own Core and put it in the map so the same
+    /// seam the Host uses is exercised without spawning a child process. Production
+    /// code has no such entry point: a tenant is only ever created by
+    /// [`Self::get_or_open`], which owns the admission and the spawn.
+    #[cfg(test)]
+    pub(crate) async fn install_test_tenant(&self, handle: TenantHandle) {
+        self.tenants
+            .write()
+            .await
+            .insert(handle.user_id.clone(), handle);
+    }
+
+    // -- the `loom` shim read ------------------------------------------------
+
+    /// The one read the `loom` shim may make on a Member's behalf: that tenant's own
+    /// LOOM status, rendered exactly as `nodes.rs::read_loom_status` renders the
+    /// Owner's, so the shim's stdout does not depend on whose tenant answered.
+    ///
+    /// Every rule below is a refusal, never a fallback:
+    ///
+    /// * **Identity first, and again last.** [`admit_live_member_identity`] runs
+    ///   before anything opens and once more after the last read, so a deleted,
+    ///   disabled or non-Member identity never receives the document it assembled.
+    /// * **Tenant only.** [`Self::get_or_open`] is the only way in: there is no Owner
+    ///   branch, no `owner_core()` fallback and no `owner_data_dir` read.
+    /// * **The tenant's own editor.** [`tenant_editor_for`] derives the editor from
+    ///   this manager's epoch and the User id — 64 hex, never `DraftClient::default()`
+    ///   (`desktop`) — and every query states `is_owner = false`.
+    /// * **Exactly four fixed read-only queries**, each carrying `missionId` alone, each
+    ///   bounded by [`TENANT_LOOM_QUERY_TIMEOUT`]. Any transport error, error reply or
+    ///   timeout fails closed; a partial document is never returned.
+    /// * **One scope proof.** The Plan the tenant returned must exist and must name
+    ///   exactly this Mission ([`admit_loom_plan_scope`]). `loom.plan.get` answers
+    ///   `null` for a Mission with no Plan (`loom-core/src/loom.rs:219`,
+    ///   `plan_get` -> `Option`), so this is the only place a foreign Mission — one
+    ///   the Owner's Core knows and this tenant does not — can be refused. A Mission
+    ///   without a LOOM Plan is deliberately unavailable on this narrow path.
+    ///
+    /// Only the authenticated run-token route in `nodes.rs` calls this entry.
+    pub(crate) async fn read_loom_status_for_shim(
+        &self,
+        identities: &crate::identity_store::IdentityStore,
+        user_id: &str,
+        mission_id: &str,
+    ) -> anyhow::Result<String> {
+        admit_live_member_identity(identities, user_id)?;
+        let handle = self.get_or_open(user_id).await?;
+        let editor = tenant_editor_for(&self.epoch, user_id)?;
+        let [plan_method, tasks_method, dependencies_method, claims_method] = LOOM_STATUS_METHODS;
+        let plan = tenant_loom_status_query(&handle.core, &editor, plan_method, mission_id).await?;
+        // The Plan is the Mission's identity proof inside this tenant. Without one,
+        // the remaining reads describe nothing this caller may be served.
+        admit_loom_plan_scope(&plan, mission_id)?;
+        let tasks =
+            tenant_loom_status_query(&handle.core, &editor, tasks_method, mission_id).await?;
+        let dependencies =
+            tenant_loom_status_query(&handle.core, &editor, dependencies_method, mission_id)
+                .await?;
+        let claims =
+            tenant_loom_status_query(&handle.core, &editor, claims_method, mission_id).await?;
+        // The read is finished; the identity that started it must still be the one
+        // that receives it.
+        admit_live_member_identity(identities, user_id)?;
+        loom_status_stdout(mission_id, plan, tasks, dependencies, claims)
     }
 
     // -- authorized file exports ------------------------------------------------
@@ -2381,6 +2469,133 @@ fn tenant_editor_client_id(client: &DraftClient) -> Result<&str> {
     Ok(id)
 }
 
+// ---------------------------------------------------------------------------
+// The `loom` shim read: four fixed queries, one scope proof, nothing else
+// ---------------------------------------------------------------------------
+
+/// Refuses any method that is not one of the four fixed LOOM reads.
+///
+/// This is the only gate between a shim read and a Core method name, so a later
+/// caller cannot widen the surface with a different string: the list is closed, and
+/// the four are reads (`*.get` / `*.list`) that never write.
+fn admit_loom_status_method(method: &str) -> Result<()> {
+    ensure!(
+        LOOM_STATUS_METHODS.contains(&method),
+        TenantError::NotAuthorized(format!("{method} is not one of the four LOOM shim reads"))
+    );
+    Ok(())
+}
+
+/// The only parameters a shim read ever sends: one `missionId`, nothing else.
+///
+/// An empty, unbounded or NUL-bearing Mission id is refused here rather than handed
+/// to a tenant Core.
+fn loom_mission_params(mission_id: &str) -> Result<Value> {
+    ensure!(
+        !mission_id.trim().is_empty()
+            && mission_id.len() <= TENANT_MAX_MISSION_ID_BYTES
+            && !mission_id.contains('\0'),
+        "a tenant LOOM read requires one bounded missionId"
+    );
+    Ok(serde_json::json!({ "missionId": mission_id }))
+}
+
+/// The one scope proof the shim read takes from the tenant's own data.
+///
+/// The Plan must exist and must name exactly the requested Mission. `loom.plan.get`
+/// answers `null` for a Mission with no Plan row (`loom-core/src/loom.rs:219`), so
+/// this is where a Mission this tenant does not hold is refused instead of printed
+/// as an empty status.
+fn admit_loom_plan_scope(plan: &Value, mission_id: &str) -> Result<()> {
+    ensure!(
+        !plan.is_null(),
+        TenantError::NotAuthorized(format!(
+            "mission {mission_id} has no LOOM plan in this tenant"
+        ))
+    );
+    ensure!(
+        plan.get("missionId").and_then(Value::as_str) == Some(mission_id),
+        TenantError::NotAuthorized(format!(
+            "the LOOM plan read for {mission_id} does not name that mission"
+        ))
+    );
+    Ok(())
+}
+
+/// One bounded, `is_owner = false` LOOM read inside the tenant's own Core.
+async fn tenant_loom_status_query(
+    core: &TenantCore,
+    editor: &DraftClient,
+    method: &str,
+    mission_id: &str,
+) -> Result<Value> {
+    admit_loom_status_method(method)?;
+    let params = loom_mission_params(mission_id)?;
+    let reply = tokio::time::timeout(
+        TENANT_LOOM_QUERY_TIMEOUT,
+        core.request_for_editor_as_owner(method, params, editor.clone(), false),
+    )
+    .await
+    .map_err(|_| anyhow!("tenant LOOM read {method} timed out"))?
+    .with_context(|| format!("tenant LOOM read {method} could not be answered"))?;
+    ensure!(
+        reply.error.is_none(),
+        "tenant LOOM read {method} returned an error"
+    );
+    Ok(reply.result.unwrap_or(Value::Null))
+}
+
+/// The stdout document, field for field the one `nodes.rs::read_loom_status` renders
+/// for the Owner: `missionId`, `plan`, `tasks`, `dependencies`, the `claims` array,
+/// `evaluatedAt`, and the trailing newline a CLI expects.
+fn loom_status_stdout(
+    mission_id: &str,
+    plan: Value,
+    tasks: Value,
+    dependencies: Value,
+    claims: Value,
+) -> Result<String> {
+    let evaluated_at = claims.get("evaluatedAt").cloned().unwrap_or(Value::Null);
+    let claim_rows = claims
+        .get("claims")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!([]));
+    let document = serde_json::json!({
+        "missionId": mission_id,
+        "plan": plan,
+        "tasks": tasks,
+        "dependencies": dependencies,
+        "claims": claim_rows,
+        "evaluatedAt": evaluated_at,
+    });
+    let mut text =
+        serde_json::to_string(&document).context("failed to render the tenant LOOM status")?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// The identity decision behind every shim read.
+///
+/// Only a live `Member` is admitted. A deleted account (unknown id), a disabled row
+/// and the `Owner` are the same refusal: the Owner keeps the embedded Core this
+/// boundary never reaches, and a dead identity has no document to receive.
+fn admit_live_member_identity(
+    identities: &crate::identity_store::IdentityStore,
+    user_id: &str,
+) -> Result<()> {
+    match identities.is_user_active_for_session(user_id) {
+        Ok(crate::identity_store::UserRole::Member) => Ok(()),
+        Ok(crate::identity_store::UserRole::Owner) => Err(TenantError::IdentityNotMember(
+            "the Owner's embedded Core is not a tenant and has no shim read".into(),
+        )
+        .into()),
+        Err(error) => Err(TenantError::IdentityNotMember(format!(
+            "tenant {user_id} is not a live Member identity: {error}"
+        ))
+        .into()),
+    }
+}
+
 fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -2496,6 +2711,10 @@ fn base64_encode(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::test_fixtures::{
+        TempTree, as_tenant, core_config, live_core, seed_thread_and_mission,
+    };
+    use crate::identity_store::{IdentityStore, UserRole, UserStatus};
 
     /// A stand-in for the identifiers that must never appear in an export.
     const FORBIDDEN_IDENTIFIERS: [&str; 9] = [
@@ -2807,5 +3026,568 @@ mod tests {
                 "{key} must never be on the allowlist"
             );
         }
+    }
+
+    // -- the `loom` shim read ------------------------------------------------
+
+    /// The claimed Owner plus one invited Member: the rows a production Server holds.
+    fn claimed_identities(tree: &TempTree) -> (IdentityStore, String) {
+        let data = tree.dir(&["identity"]);
+        let (store, bootstrap) =
+            IdentityStore::open(&data, true, None, None).expect("open the identity store");
+        let code = bootstrap.expect("a fresh store mints one bootstrap code");
+        store
+            .claim_owner_github("42", "echo", None, None, Some(&code))
+            .expect("claim the Owner");
+        let invite = store
+            .create_invite(crate::auth::CLOUD_OWNER_ID, String::new(), 3600, None, None)
+            .expect("issue one invite");
+        let member = store
+            .redeem_invite_with_password(
+                &invite.token,
+                "Guest",
+                "guest@example.com",
+                "correct horse battery",
+            )
+            .expect("redeem the invite");
+        (store, member.id)
+    }
+
+    /// The whole read surface is closed: four queries, and a fifth name never passes
+    /// the gate every call goes through.
+    #[test]
+    fn the_shim_read_allows_exactly_four_fixed_read_only_queries() {
+        assert_eq!(
+            LOOM_STATUS_METHODS,
+            [
+                "loom.plan.get",
+                "loom.tasks.list",
+                "loom.dependencies.list",
+                "loom.claims.list",
+            ]
+        );
+        for method in LOOM_STATUS_METHODS {
+            assert!(admit_loom_status_method(method).is_ok(), "{method}");
+            assert!(
+                method.ends_with(".get") || method.ends_with(".list"),
+                "{method} is a read"
+            );
+        }
+        for refused in [
+            // Real LOOM reads the shim must never widen itself to.
+            "loom.artifacts.list",
+            "loom.candidates.list",
+            "loom.reviews.list",
+            "loom.verifications.list",
+            "loom.control.get",
+            // Writes, one non-LOOM method and the tenant's own lifecycle frame.
+            "loom.plan.import",
+            "loom.claims.acquire",
+            "loom.control.configure",
+            "camps.list",
+            "core.shutdown",
+            "",
+        ] {
+            let error = admit_loom_status_method(refused).unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref::<TenantError>(),
+                    Some(TenantError::NotAuthorized(_))
+                ),
+                "{refused} must be refused"
+            );
+        }
+    }
+
+    /// A shim read names one Mission and nothing else: no user, no tenant, no flag.
+    #[test]
+    fn a_shim_read_sends_one_mission_id_and_no_other_parameter() {
+        let params = loom_mission_params("mission_a").unwrap();
+        assert_eq!(params, serde_json::json!({"missionId": "mission_a"}));
+        assert_eq!(params.as_object().map(|object| object.len()), Some(1));
+        assert!(loom_mission_params("").is_err());
+        assert!(loom_mission_params("   ").is_err());
+        assert!(loom_mission_params("mission\0a").is_err());
+        let too_long = "m".repeat(TENANT_MAX_MISSION_ID_BYTES + 1);
+        assert!(loom_mission_params(&too_long).is_err());
+        let at_limit = "m".repeat(TENANT_MAX_MISSION_ID_BYTES);
+        assert_eq!(
+            loom_mission_params(&at_limit).unwrap(),
+            serde_json::json!({"missionId": at_limit})
+        );
+    }
+
+    /// The one scope proof: no Plan, or a Plan for another Mission, is refused before
+    /// the status document exists.
+    #[test]
+    fn a_shim_read_requires_a_plan_that_names_its_own_mission() {
+        let plan = serde_json::json!({
+            "planId": "plan_a",
+            "missionId": "mission_a",
+            "goal": "Ship it",
+        });
+        assert!(admit_loom_plan_scope(&plan, "mission_a").is_ok());
+        for (case, refused) in [
+            ("an absent Mission answers null", Value::Null),
+            (
+                "a plan for another Mission",
+                serde_json::json!({"planId": "plan_b", "missionId": "mission_b"}),
+            ),
+            ("a plan with no missionId", serde_json::json!({"planId": "plan_c"})),
+            ("a plan whose missionId is not a string", serde_json::json!({"missionId": 7})),
+            ("a non-object plan", serde_json::json!(["plan_d"])),
+        ] {
+            let error = admit_loom_plan_scope(&refused, "mission_a").unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref::<TenantError>(),
+                    Some(TenantError::NotAuthorized(_))
+                ),
+                "{case} must be refused"
+            );
+        }
+    }
+
+    /// The stdout document is the node shim's document: the same six fields, the claims
+    /// array (not the claims result), the server clock, and one trailing newline.
+    #[test]
+    fn the_shim_stdout_is_the_document_the_node_shim_prints() {
+        let text = loom_status_stdout(
+            "mission_a",
+            serde_json::json!({"planId": "plan_a"}),
+            serde_json::json!({"tasks": [{"taskId": "task_a"}]}),
+            serde_json::json!({"dependencies": []}),
+            serde_json::json!({
+                "evaluatedAt": "2026-11-18T00:00:00Z",
+                "claims": [{"claimId": "claim_a"}],
+            }),
+        )
+        .unwrap();
+        assert!(text.ends_with('\n'), "a CLI reads one newline-terminated document");
+        assert_eq!(text.matches('\n').count(), 1);
+        let document: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(document["missionId"], serde_json::json!("mission_a"));
+        assert_eq!(document["plan"], serde_json::json!({"planId": "plan_a"}));
+        assert_eq!(
+            document["tasks"],
+            serde_json::json!({"tasks": [{"taskId": "task_a"}]})
+        );
+        assert_eq!(
+            document["dependencies"],
+            serde_json::json!({"dependencies": []})
+        );
+        assert_eq!(
+            document["claims"],
+            serde_json::json!([{"claimId": "claim_a"}]),
+            "claims is the array, never the claims result object"
+        );
+        assert_eq!(
+            document["evaluatedAt"],
+            serde_json::json!("2026-11-18T00:00:00Z")
+        );
+        assert_eq!(document.as_object().map(|object| object.len()), Some(6));
+        assert!(document.get("userId").is_none() && document.get("tenantId").is_none());
+
+        // A Core that answers null still produces the same shape, exactly like the node
+        // shim does for an empty result.
+        let empty: Value = serde_json::from_str(
+            &loom_status_stdout(
+                "mission_b",
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Null,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(empty["plan"], Value::Null);
+        assert_eq!(empty["claims"], serde_json::json!([]));
+        assert_eq!(empty["evaluatedAt"], Value::Null);
+        assert_eq!(empty.as_object().map(|object| object.len()), Some(6));
+    }
+
+    /// The identity gate: a live Member passes; a deleted id, a disabled row and the
+    /// Owner are the same refusal, taken from the store's own session check.
+    #[test]
+    fn a_shim_read_admits_only_a_live_member_identity() {
+        let tree = TempTree::new("identity");
+        let (identities, member_id) = claimed_identities(&tree);
+        let refused = |user_id: &str| {
+            matches!(
+                admit_live_member_identity(&identities, user_id)
+                    .unwrap_err()
+                    .downcast_ref::<TenantError>(),
+                Some(TenantError::IdentityNotMember(_))
+            )
+        };
+        assert_eq!(
+            identities.is_user_active_for_session(&member_id),
+            Ok(UserRole::Member)
+        );
+        assert!(admit_live_member_identity(&identities, &member_id).is_ok());
+
+        // The Owner's embedded Core is not a tenant, so the Owner is not a shim target.
+        assert!(refused(crate::auth::CLOUD_OWNER_ID));
+
+        // A disabled identity keeps its rows but loses its Session.
+        identities
+            .set_user_status(
+                &member_id,
+                UserStatus::Disabled,
+                crate::auth::CLOUD_OWNER_ID,
+            )
+            .unwrap();
+        assert!(refused(&member_id));
+        identities
+            .set_user_status(
+                &member_id,
+                UserStatus::Active,
+                crate::auth::CLOUD_OWNER_ID,
+            )
+            .unwrap();
+        assert!(admit_live_member_identity(&identities, &member_id).is_ok());
+
+        // A deletion is the same refusal as an id that never existed.
+        identities
+            .delete_user(&member_id, crate::auth::CLOUD_OWNER_ID)
+            .unwrap();
+        assert!(identities.get_user(&member_id).is_none());
+        assert!(refused(&member_id));
+        assert!(refused("u-never-existed"));
+    }
+
+    /// A live embedded Core standing in for one Member's tenant: the shim's four reads
+    /// answer from that tenant, the Owner's own Mission is refused rather than printed
+    /// as empty progress, and the Owner's Core — which is not even serving requests
+    /// here — is never reached.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_live_tenant_core_answers_the_shims_four_reads_for_its_own_mission() {
+        let tree = TempTree::new("live");
+        let (identities, member_id) = claimed_identities(&tree);
+        let (tenant_core, tenant_task) = live_core(&tree, "member").await;
+        // The Owner's Core exists but its runner is dropped, so a fallback to it can
+        // only fail: a successful document proves the Member's tenant answered.
+        let (owner_core, owner_runner) = loom_core::application::embedded(
+            core_config(&tree, "owner"),
+            Arc::new(loom_core::runtime_discovery::RuntimeSearchEnvironment::capture_initial()),
+        )
+        .expect("the Owner's Core is constructible too");
+        drop(owner_runner);
+
+        let manager = TenantManager::new(
+            owner_core,
+            EventLog::new("epoch-1:owner"),
+            tree.dir(&["owner-data"]),
+            tree.root.join("core-not-installed"),
+            "epoch-1".to_owned(),
+        );
+        let data_dir = tree.dir(&["member", "core"]);
+        manager
+            .install_test_tenant(TenantHandle {
+                user_id: member_id.clone(),
+                core: TenantCore::Embedded(tenant_core.clone()),
+                events: EventLog::new("epoch-1:member"),
+                data_dir: data_dir.clone(),
+            })
+            .await;
+
+        // A real Thread and Mission in this tenant's own database, then the product's
+        // own plan import: the four reads below therefore describe real rows.
+        let database = data_dir.join("loom.sqlite");
+        let own_mission = "rvm_shim_own";
+        seed_thread_and_mission(
+            &database,
+            &tree.root.to_string_lossy(),
+            "camp_shim_own",
+            own_mission,
+        );
+        let imported = as_tenant(
+            &tenant_core,
+            "loom.plan.import",
+            serde_json::json!({
+                "missionId": own_mission,
+                "goal": "Ship the shim read",
+                "acceptanceCriteriaVersion": "ac-v1",
+                "criteria": [{"criterionId": "criterion_one", "text": "one"}],
+                "tasks": [{
+                    "taskId": "task_a",
+                    "title": "Task A",
+                    "acceptanceCriteria": [
+                        {"criterionId": "criterion_one", "text": "one"}
+                    ],
+                }],
+                "dependencies": [],
+            }),
+        )
+        .await;
+        assert!(
+            imported.error.is_none(),
+            "the tenant's own plan import must succeed: {:?}",
+            imported.error
+        );
+
+        let text = tokio::time::timeout(
+            Duration::from_secs(30),
+            manager.read_loom_status_for_shim(&identities, &member_id, own_mission),
+        )
+        .await
+        .expect("the shim read is bounded")
+        .expect("the Member's own Mission answers");
+        assert!(text.ends_with('\n'));
+        let document: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(document["missionId"], serde_json::json!(own_mission));
+        assert_eq!(document["plan"]["missionId"], serde_json::json!(own_mission));
+        assert_eq!(
+            document["plan"]["goal"],
+            serde_json::json!("Ship the shim read")
+        );
+        assert!(text.contains("task_a"), "the plan's Task is in the document");
+        assert_eq!(document["claims"], serde_json::json!([]));
+        let evaluated_at = document["evaluatedAt"]
+            .as_str()
+            .expect("the live Core stamped its own clock");
+        assert!(evaluated_at.contains('T') && evaluated_at.len() >= 20, "{evaluated_at}");
+        assert_eq!(document.as_object().map(|object| object.len()), Some(6));
+
+        // A Mission only the Owner's Core could know has no Plan in this tenant, so the
+        // shim refuses it instead of printing an empty status for it.
+        let foreign = manager
+            .read_loom_status_for_shim(&identities, &member_id, "rvm_owner_only")
+            .await;
+        assert!(
+            foreign.is_err(),
+            "a Mission with no plan in this tenant must be refused"
+        );
+
+        // The Owner has no tenant and no fallback; the Owner's Core cannot answer anyway.
+        assert!(
+            manager
+                .read_loom_status_for_shim(&identities, crate::auth::CLOUD_OWNER_ID, own_mission)
+                .await
+                .is_err()
+        );
+
+        // A deletion revokes the read while the tenant is still open in the map.
+        identities
+            .delete_user(&member_id, crate::auth::CLOUD_OWNER_ID)
+            .unwrap();
+        assert!(
+            manager
+                .read_loom_status_for_shim(&identities, &member_id, own_mission)
+                .await
+                .is_err()
+        );
+
+        tenant_task.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shim_read_never_falls_back_when_the_tenant_cannot_start() {
+        let tree = TempTree::new("unavailable");
+        let (identities, member_id) = claimed_identities(&tree);
+        let (owner_core, owner_runner) = loom_core::application::embedded(
+            core_config(&tree, "owner"),
+            Arc::new(loom_core::runtime_discovery::RuntimeSearchEnvironment::capture_initial()),
+        ).unwrap();
+        drop(owner_runner);
+        let manager = TenantManager::new(
+            owner_core, EventLog::new("unavailable-test"), tree.dir(&["owner-data"]),
+            tree.root.join("missing-tenant-executable"), "unavailable-test".into(),
+        ).with_verified_editor_identity(true);
+        assert!(tokio::time::timeout(Duration::from_secs(5),
+            manager.read_loom_status_for_shim(&identities, &member_id, "owner_mission"),
+        ).await.unwrap().is_err());
+        assert!(manager.tenants.read().await.is_empty());
+    }
+
+    /// `loom.plan.get` does not refuse an absent Mission (`loom.rs:219`: `plan_get`
+    /// returns `Option`), which is exactly why the shim's plan-scope proof exists; the
+    /// refusal for an absent Mission lives in the import. Verified against a live Core.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_absent_mission_reads_as_null_and_only_the_import_refuses_it() {
+        let tree = TempTree::new("absent");
+        let (core, task) = live_core(&tree, "member").await;
+        let absent = "rvm_absent";
+
+        let plan = as_tenant(
+            &core,
+            "loom.plan.get",
+            serde_json::json!({"missionId": absent}),
+        )
+        .await;
+        assert!(plan.error.is_none(), "plan get does not refuse an absent Mission");
+        assert_eq!(plan.result.unwrap_or(Value::Null), Value::Null);
+
+        let claims = as_tenant(
+            &core,
+            "loom.claims.list",
+            serde_json::json!({"missionId": absent}),
+        )
+        .await;
+        let claims = claims.result.expect("claims list answers a projection");
+        assert_eq!(claims["claims"], serde_json::json!([]));
+        assert!(claims["evaluatedAt"].is_string());
+
+        let refused = as_tenant(
+            &core,
+            "loom.plan.import",
+            serde_json::json!({
+                "missionId": absent,
+                "goal": "Ship it",
+                "acceptanceCriteriaVersion": "ac-v1",
+                "criteria": [{"criterionId": "criterion_one", "text": "one"}],
+                "tasks": [{"taskId": "task_a", "title": "Task A"}],
+                "dependencies": [],
+            }),
+        )
+        .await;
+        assert!(
+            refused.error.is_some(),
+            "an absent Mission is refused by the import, not by the read"
+        );
+
+        task.abort();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures for tests that drive a real Core instead of a spawned child
+// ---------------------------------------------------------------------------
+
+/// One private tree, one live embedded Core, and the two rows a Mission needs.
+///
+/// `loom-core` keeps `Database::open`, `create_camp_in_tx` and
+/// `RuntimeSearchEnvironment::for_test_paths` crate-private or `#[cfg(test)]`, so a Web
+/// test builds the same tree itself: the `CoreConfig` shape comes from
+/// `loom-core/src/application/transport.rs:598-613` and
+/// `loom-core/src/application.rs:36584-36596`, the layout mirrors what
+/// `TenantManager::spawn_tenant` gives a child, and only the required columns of the
+/// production `camp` and `mission` writes are inserted. A LOOM Plan is never fabricated
+/// here: it always comes from the product's own `loom.plan.import` through the live
+/// Core.
+#[cfg(test)]
+pub(crate) mod test_fixtures {
+    use std::{path::PathBuf, sync::Arc, time::Duration};
+
+    use serde_json::Value;
+
+    use loom_core::application::{
+        CoreConfig, CoreReply, CoreService, RemovedSkillProjectRoots, embedded,
+    };
+    use loom_core::draft_client::DraftClient;
+    use loom_core::runtime_discovery::RuntimeSearchEnvironment;
+
+    /// A temporary tree removed on drop, including on assertion failure.
+    pub(crate) struct TempTree {
+        pub(crate) root: PathBuf,
+    }
+
+    impl TempTree {
+        pub(crate) fn new(label: &str) -> Self {
+            let base = std::fs::canonicalize(std::env::temp_dir())
+                .unwrap_or_else(|_| std::env::temp_dir());
+            let root = base.join(format!(
+                "loom-tenant-{label}-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::fs::create_dir_all(&root).expect("create the temporary root");
+            Self { root }
+        }
+
+        pub(crate) fn dir(&self, parts: &[&str]) -> PathBuf {
+            let path = parts
+                .iter()
+                .fold(self.root.clone(), |path, part| path.join(part));
+            std::fs::create_dir_all(&path).expect("create a fixture directory");
+            path
+        }
+    }
+
+    impl Drop for TempTree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// The layout `spawn_tenant` gives a child: `<root>/core`, `skills`, `camp-files`,
+    /// `mcp.json`. Only the search-environment fixture differs from `loom-core`'s own,
+    /// because `for_test_paths` is `#[cfg(test)]` inside `loom-core`.
+    pub(crate) fn core_config(tree: &TempTree, label: &str) -> CoreConfig {
+        CoreConfig {
+            data_dir: tree.dir(&[label, "core"]),
+            skill_library_root: tree.dir(&[label, "skills"]),
+            runtime_camp_files_root: tree.dir(&[label, "camp-files"]),
+            mcp_config_path: Some(tree.dir(&[label]).join("mcp.json")),
+            require_existing_authority: false,
+            automation_scheduler_control: None,
+            removed_skill_project_roots: RemovedSkillProjectRoots::default(),
+        }
+    }
+
+    /// One live in-process Core on a private tree, ready to serve requests. The task
+    /// handle keeps it running; aborting or dropping it stops the Core.
+    pub(crate) async fn live_core(
+        tree: &TempTree,
+        label: &str,
+    ) -> (CoreService, tokio::task::JoinHandle<anyhow::Result<()>>) {
+        let (core, runner) = embedded(
+            core_config(tree, label),
+            Arc::new(RuntimeSearchEnvironment::capture_initial()),
+        )
+        .expect("an embedded Core owns its runner without another process");
+        let task = tokio::spawn(runner.run());
+        tokio::time::timeout(Duration::from_secs(60), core.wait_ready())
+            .await
+            .expect("the embedded Core becomes ready inside the test budget")
+            .expect("the embedded Core reports ready");
+        (core, task)
+    }
+
+    /// One request as a tenant's own non-owner Web editor sends it, which is the same
+    /// admission the tenant shim uses.
+    pub(crate) async fn as_tenant(core: &CoreService, method: &str, params: Value) -> CoreReply {
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            core.request_for_editor_as_owner(
+                method,
+                params,
+                DraftClient::verified_web(&"a".repeat(64)).expect("a verified web editor"),
+                false,
+            ),
+        )
+        .await
+        .expect("the Core answers inside the test budget")
+        .expect("the Core keeps its request ingress")
+    }
+
+    /// One Thread and one Mission row with only the required columns of the production
+    /// `INSERT`s (`collaboration.rs` `create_camp_in_tx`, `mission.rs`
+    /// `MissionService::create`). `created_at`/`updated_at` are stamped at a fixed
+    /// instant: no LOOM read parses them, and a fixed value keeps two runs comparable.
+    pub(crate) fn seed_thread_and_mission(
+        database: &std::path::Path,
+        project_path: &str,
+        camp_id: &str,
+        mission_id: &str,
+    ) {
+        let connection = rusqlite::Connection::open(database).expect("open the Core database");
+        let stamp = "2026-11-18T00:00:00Z";
+        connection
+            .execute(
+                "INSERT INTO camp(id, title, name_origin, collaboration_mode, project_binding_kind,
+                                  project_path, activation_state, created_at, updated_at)
+                 VALUES(?1, 'Fixture Thread', 'user', 'peer', 'quick_chat', ?2, 'active', ?3, ?3)",
+                rusqlite::params![camp_id, project_path, stamp],
+            )
+            .expect("seed the Thread row");
+        connection
+            .execute(
+                "INSERT INTO mission(id, number, camp_id, title, description, status, created_at, updated_at)
+                 VALUES(?1, 1, ?2, 'Fixture Mission', 'fixture', 'not_started', ?3, ?3)",
+                rusqlite::params![mission_id, camp_id, stamp],
+            )
+            .expect("seed the Mission row");
     }
 }

@@ -58,6 +58,9 @@ pub const PAIRING_TTL: Duration = Duration::from_secs(10 * 60);
 const NODE_WAIT: Duration = Duration::from_secs(30);
 const RUN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
+/// Three 20-second heartbeat periods. Any valid protocol text, WS ping or pong
+/// keeps the authenticated socket alive; no database presence timer is added.
+const SOCKET_LIVENESS_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_FRAME: usize = 2 * 1024 * 1024;
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 const OUTPUT_PAGE: usize = 1000;
@@ -125,6 +128,16 @@ async fn receive_outbound(
         Some(item) = regular.recv() => Some(item),
         else => None,
     }
+}
+
+async fn next_live_frame<S, E>(
+    stream: &mut S,
+    deadline: tokio::time::Instant,
+) -> Result<Option<Result<Message, E>>, tokio::time::error::Elapsed>
+where
+    S: futures_util::Stream<Item = Result<Message, E>> + Unpin,
+{
+    tokio::time::timeout_at(deadline, stream.next()).await
 }
 
 #[derive(Clone)]
@@ -295,11 +308,9 @@ struct PairingTicket {
 
 /// One persisted ownership binding.
 ///
-/// `owner_tenant_id` is `None` only when the Owner itself is the owner, and a
-/// missing key loads as `None` for compatibility with a document written before
-/// this field existed. That never widens anything: a member is admitted only by
-/// an exact `Some(member)` entry, so an absent or null binding can only ever
-/// remove a member's access.
+/// `owner_tenant_id` is `None` only for an explicit Owner binding. The file
+/// reader rejects bindings without this key before deserialization, so a partial
+/// document cannot silently manufacture Owner authority.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct TenantBinding {
@@ -372,11 +383,11 @@ impl TenantLedger {
         )
     }
 
-    /// Record that `tenant_id` paired `node_id`, before that node exists, and only
-    /// for the id shape a member-paired node is minted with. Only an entry already
-    /// on disk counts: there is no in-memory fallback.
-    fn bind_node(&mut self, node_id: &str, tenant_id: &str) -> Result<(), &'static str> {
-        if !is_member_node_id(node_id) {
+    /// Record who paired `node_id` before it exists. Member bindings must use
+    /// marked ids; an explicit null binding records an Owner node. Only entries
+    /// published to disk count: there is no in-memory fallback.
+    fn bind_node(&mut self, node_id: &str, tenant_id: Option<&str>) -> Result<(), &'static str> {
+        if is_member_node_id(node_id) != tenant_id.is_some() {
             // This Host mints a member's node with the member marker, so a
             // member binding for any other id could not have been written here.
             return Err("node_tenant_unavailable");
@@ -384,7 +395,7 @@ impl TenantLedger {
         self.file.nodes.insert(
             node_id.to_owned(),
             TenantBinding {
-                owner_tenant_id: Some(tenant_id.to_owned()),
+                owner_tenant_id: tenant_id.map(str::to_owned),
             },
         );
         self.persist()
@@ -472,7 +483,20 @@ fn read_tenant_ledger(path: &FsPath) -> Result<Option<TenantLedgerFile>, ()> {
     if bytes.len() as u64 > MAX_TENANT_LEDGER_BYTES {
         return Err(());
     }
-    let file: TenantLedgerFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    // A partially damaged binding must not deserialize an omitted field as an
+    // explicit Owner grant. Every version this Host writes includes all three
+    // keys; null ownerTenantId is deliberate, an absent one is not authority.
+    let document: Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    if document.get("version").and_then(Value::as_u64).is_none() {
+        return Err(());
+    }
+    let bindings = document.get("nodes").and_then(Value::as_object).ok_or(())?;
+    if bindings.values().any(|binding| {
+        !matches!(binding.get("ownerTenantId"), Some(Value::Null | Value::String(_)))
+    }) {
+        return Err(());
+    }
+    let file: TenantLedgerFile = serde_json::from_value(document).map_err(|_| ())?;
     // A newer version may mean something this Host cannot read. Refusing is the
     // only answer that cannot downgrade a member's node to the Owner.
     if file.version > TENANT_LEDGER_VERSION {
@@ -672,6 +696,25 @@ impl Hub {
         self.node_ownership()?.owner(node_id)
     }
 
+    /// Shim authority is always an explicit binding read from disk, never the
+    /// legacy unmarked-id Owner fallback or a cached ledger after file loss.
+    fn shim_owner_tenant(&self, node_id: &str) -> Result<Option<String>, &'static str> {
+        let ledger = self.tenants()?;
+        if ledger.poisoned {
+            return Err("node_tenant_denied");
+        }
+        let path = ledger.path.as_ref().ok_or("node_tenant_denied")?;
+        let file = read_tenant_ledger(path)
+            .map_err(|_| "node_tenant_denied")?
+            .ok_or("node_tenant_denied")?;
+        let binding = file.nodes.get(node_id).ok_or("node_tenant_denied")?;
+        match binding.owner_tenant_id.as_deref() {
+            Some(tenant) => member_tenant(tenant).map(Some).map_err(|_| "node_tenant_denied"),
+            None if !is_member_node_id(node_id) => Ok(None),
+            None => Err("node_tenant_denied"),
+        }
+    }
+
     /// The tenant that started `run_id`.
     ///
     /// A run belongs to the owner of the node it ran on, and the run id says
@@ -846,8 +889,13 @@ impl Hub {
         // before the node exists in the store: a member's node that this Host
         // could not record would be an unowned node after a restart, so the
         // pairing is refused instead and no node is created.
-        if let Some(tenant) = ticket.owner_tenant_id.as_deref() {
-            self.tenants()?.bind_node(&node_id, tenant)?;
+        {
+            let mut ledger = self.tenants()?;
+            // New Owner nodes also get an explicit durable binding. Legacy Owner
+            // nodes remain usable elsewhere, but shim reads never infer ownership.
+            if ticket.owner_tenant_id.is_some() || ledger.path.is_some() {
+                ledger.bind_node(&node_id, ticket.owner_tenant_id.as_deref())?;
+            }
         }
         self.store
             .insert_remote(&node_id, &display_name, &token_digest)
@@ -2204,15 +2252,14 @@ impl Hub {
                 revoked_at
             }
         };
-        let running = self
-            .store
-            .running_for_node(node_id)
-            .map_err(|_| "node_store_unavailable")?;
-        for run in running {
-            let _ = self.store.interrupt(&run.run_id, run.attempt);
+        let running = self.store.running_for_node(node_id);
+        let mut interrupt_failed = running.is_err();
+        for run in running.unwrap_or_default() {
+            interrupt_failed |= self.store.interrupt(&run.run_id, run.attempt).is_err();
         }
         let mut inner = self.inner.lock().await;
         inner.revoked.insert(node_id.to_owned());
+        let generation = inner.nodes.get(node_id).map(|node| node.generation);
         if let Some(node) = inner.nodes.get_mut(node_id) {
             if let Some(outbound) = &node.outbound {
                 outbound.try_text(
@@ -2230,6 +2277,17 @@ impl Hub {
         }
         fail_node_waiters(&mut inner, node_id);
         computer::fail_computer_waiters(&mut inner, node_id);
+        drop(inner);
+        if let Some(generation) = generation {
+            self.report_session(node_id, generation, false);
+            if let Some(pipes) = self.pipes.get() {
+                pipes.node_disconnected(node_id, generation).await;
+            }
+            workspace_rpc::node_disconnected(self, node_id, generation).await;
+        }
+        if interrupt_failed {
+            return Err("node_store_unavailable");
+        }
         Ok(json!({
             "nodeId": node_id,
             "revokedAt": revoked_at,
@@ -2237,7 +2295,54 @@ impl Hub {
         }))
     }
 
+    /// Snapshot every durable binding for this tenant, including revoked/offline
+    /// nodes. No ownership entry is ever removed by revocation.
+    fn nodes_for_tenant_revocation(&self, user_id: &str) -> Result<Vec<String>, &'static str> {
+        let tenant = if user_id == crate::auth::CLOUD_OWNER_ID {
+            None
+        } else {
+            Some(member_tenant(user_id)?)
+        };
+        let nodes = self.store.list_nodes().map_err(|_| "node_store_unavailable")?;
+        if nodes.iter().all(|node| node.role == "local") {
+            return Ok(Vec::new());
+        }
+        let ledger = self.tenants()?;
+        if ledger.poisoned {
+            return Err("node_tenant_unavailable");
+        }
+        let path = ledger.path.as_ref().ok_or("node_tenant_unavailable")?;
+        let file = read_tenant_ledger(path)
+            .map_err(|_| "node_tenant_unavailable")?
+            .ok_or("node_tenant_unavailable")?;
+        Ok(nodes.into_iter().filter_map(|node| {
+            if node.role == "local" {
+                return None;
+            }
+            let binding = file.nodes.get(&node.node_id);
+            let owned = match tenant.as_deref() {
+                Some(tenant) => binding.is_some_and(|binding| {
+                    binding.owner_tenant_id.as_deref() == Some(tenant)
+                }),
+                None => !is_member_node_id(&node.node_id)
+                    && binding.is_none_or(|binding| binding.owner_tenant_id.is_none()),
+            };
+            owned.then_some(node.node_id)
+        }).collect())
+    }
+
     async fn handle(self: Arc<Self>, socket: WebSocket, peer: IpAddr) {
+        self.handle_with_liveness(socket, peer, SOCKET_LIVENESS_TIMEOUT).await;
+    }
+
+    // The production bound is fixed; tests pass a short per-socket timeout,
+    // without a process-global environment knob or a second presence system.
+    async fn handle_with_liveness(
+        self: Arc<Self>,
+        socket: WebSocket,
+        peer: IpAddr,
+        liveness_timeout: Duration,
+    ) {
         let (mut sink, mut stream) = socket.split();
         let acks = Arc::new(StdMutex::new(HashMap::new()));
         let (tx, mut incoming) = mpsc::channel(OUTBOUND_QUEUE);
@@ -2276,14 +2381,23 @@ impl Hub {
         let mut attached: Option<(String, u64)> = None;
         let deadline = Instant::now() + HELLO_DEADLINE;
         let mut welcomed = false;
+        let mut live_deadline = tokio::time::Instant::now() + liveness_timeout;
         loop {
             let frame = if welcomed {
+                // timeout_at may poll an immediately ready stream before its
+                // timer. Ignored binary traffic must not starve the deadline.
+                if tokio::time::Instant::now() >= live_deadline {
+                    break;
+                }
                 tokio::select! {
                     _ = &mut cancel_rx => break,
                     // Nothing can be sent on this socket any more, so the session it opened is
                     // closed now rather than at the peer's next read.
                     _ = &mut writer_exit_rx => break,
-                    frame = stream.next() => frame,
+                    frame = next_live_frame(&mut stream, live_deadline) => match frame {
+                        Ok(frame) => frame,
+                        Err(_) => break,
+                    },
                 }
             } else {
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -2315,7 +2429,13 @@ impl Hub {
             let Some(frame) = frame else { break };
             let Ok(frame) = frame else { break };
             match frame {
-                Message::Ping(data) => outbound.try_pong(data.to_vec()),
+                Message::Ping(data) => {
+                    live_deadline = tokio::time::Instant::now() + liveness_timeout;
+                    outbound.try_pong(data.to_vec());
+                }
+                Message::Pong(_) => {
+                    live_deadline = tokio::time::Instant::now() + liveness_timeout;
+                }
                 Message::Close(_) => break,
                 Message::Text(text) => {
                     if text.len() > MAX_FRAME {
@@ -2333,6 +2453,9 @@ impl Hub {
                             break;
                         }
                     };
+                    // Invalid JSON never extends the deadline. A well-formed
+                    // protocol frame is liveness, not proof a command completed.
+                    live_deadline = tokio::time::Instant::now() + liveness_timeout;
                     match message {
                         ClientMessage::Pair { pairing_code } => {
                             if welcomed {
@@ -2439,6 +2562,7 @@ impl Hub {
                                             attached = Some((node_id.clone(), generation));
                                             let resumes = self.reconcile(&node_id, generation, &runs).await;
                                             welcomed = true;
+                                            live_deadline = tokio::time::Instant::now() + liveness_timeout;
                                             if !outbound
                                                 .send_text(
                                                     ServerMessage::Welcome {
@@ -2627,7 +2751,7 @@ impl Hub {
                         }
                     }
                 }
-                Message::Binary(_) | Message::Pong(_) => {}
+                Message::Binary(_) => {}
             }
         }
         if let Some((node_id, generation)) = attached {
@@ -3034,6 +3158,52 @@ pub(crate) async fn output(
     }
 }
 
+/// Retryable tenant teardown for `admin` / `auth`: call
+/// `crate::nodes::revoke_all_nodes_for_tenant(&state, user_id).await`.
+/// Returns the number of matching persisted remote nodes (already-revoked nodes
+/// count again on retry). On error, earlier revocations remain durable; retry
+/// the whole call. Offline nodes and run credentials are revoked too. Ownership
+/// bindings are permanent tombstones, never deleted or reassigned to the Owner.
+/// Existing socket cancellation, generation fences and waiter failure retain
+/// unknown input semantics: this function never replays a command. Online
+/// computer devices are retired explicitly. Offline cached devices are already
+/// unreachable through the connection fence; their inactive lease state expires
+/// under the existing computer lease deadline (no offline-cache API is exposed).
+pub(crate) async fn revoke_all_nodes_for_tenant(
+    state: &WebState,
+    user_id: &str,
+) -> Result<usize, &'static str> {
+    let tenant = if user_id == crate::auth::CLOUD_OWNER_ID {
+        None
+    } else {
+        member_tenant(user_id)?;
+        Some(user_id)
+    };
+    // Redemption uses this same lock: a previously minted pairing ticket cannot
+    // create a late node after the durable-node snapshot is taken.
+    state.nodes.inner.lock().await.pairings.retain(|_, ticket| {
+        ticket.owner_tenant_id.as_deref() != tenant
+    });
+    let nodes = state.nodes.nodes_for_tenant_revocation(user_id)?;
+    let mut failure = None;
+    for node_id in &nodes {
+        // Capture the current device before revocation makes it inaccessible.
+        // An offline device is already fenced by its lost socket generation.
+        let device = state.node_computers.for_node(&state.nodes, node_id).await.ok();
+        let result = state.nodes.revoke_node_for_tenant(tenant, node_id).await;
+        if let Some(device) = device {
+            device.retire();
+        }
+        if let Err(code) = result {
+            failure.get_or_insert(code);
+        }
+    }
+    match failure {
+        Some(code) => Err(code),
+        None => Ok(nodes.len()),
+    }
+}
+
 pub(crate) async fn revoke(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -3082,6 +3252,21 @@ pub(crate) async fn exec(
         return error(StatusCode::BAD_REQUEST, code);
     }
     let tenant = tenant_scope(&session);
+    if let Some(mission_id) = body.mission_id.as_deref() {
+        let thread_id = match mission_thread(
+            &state, tenant, Some(&session.client_id), mission_id,
+        ).await {
+            Ok(thread_id) => thread_id,
+            Err((status, code)) => return error(status, code),
+        };
+        if let Some(member_id) = body.member_id.as_deref()
+            && let Err((status, code)) = mission_member(
+                &state, tenant, &session.client_id, &thread_id, member_id,
+            ).await
+        {
+            return error(status, code);
+        }
+    }
     // On the Owner path (including single-core pre-identity multi-user simulation),
     // verify ownership via `state.multiuser` and freeze from `state.core`. On a real
     // Cloud Member path (`tenant.is_some()`), never touch Owner's `state.core`: freeze
@@ -3300,6 +3485,43 @@ fn prepare_remote_params(
 /// Web Host does not invent a `campId` for a Mission it was only given the id of.
 /// For a Member (`tenant_id.is_some()`), this queries that Member's own isolated
 /// tenant-core and never the Owner's `state.core`.
+async fn mission_member(
+    state: &WebState,
+    tenant_id: Option<&str>,
+    client_id: &str,
+    thread_id: &str,
+    member_id: &str,
+) -> Result<(), (StatusCode, &'static str)> {
+    let params = json!({"threadId": thread_id});
+    let reply = if let Some(tenant_id) = tenant_id {
+        let editor = loom_core::draft_client::DraftClient::verified_web(client_id)
+            .map_err(|_| (StatusCode::UNAUTHORIZED, "session_required"))?;
+        let tenant = state.tenants.get_or_open(tenant_id).await
+            .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"))?;
+        tokio::time::timeout(Duration::from_secs(30), tenant.core.request_for_editor_as_owner(
+            "camps.snapshot", params, editor, false,
+        )).await
+    } else {
+        tokio::time::timeout(Duration::from_secs(30), state.core.request(
+            "camps.snapshot", params,
+        )).await
+    };
+    let reply = match reply {
+        Ok(Ok(reply)) if reply.error.is_none() => reply,
+        _ => return Err((StatusCode::FORBIDDEN, "node_member_mission_denied")),
+    };
+    let bound = reply.result.as_ref().and_then(|result| result["members"].as_array())
+        .is_some_and(|members| members.iter().any(|member| {
+            member["agentId"].as_str() == Some(member_id)
+                && member["membershipStatus"].as_str() == Some("active")
+                && member["leaveRequestedAt"].is_null()
+        }));
+    if !bound {
+        return Err((StatusCode::FORBIDDEN, "node_member_mission_denied"));
+    }
+    Ok(())
+}
+
 async fn mission_thread(
     state: &WebState,
     tenant_id: Option<&str>,
@@ -4094,6 +4316,16 @@ pub(crate) async fn shim(
     let Some(grant) = grant.filter(|grant| grant.usable) else {
         return error(StatusCode::UNAUTHORIZED, "shim_token_invalid");
     };
+    let owner_tenant = match state.nodes.shim_owner_tenant(&grant.node_id) {
+        Ok(owner) => owner,
+        Err(code) => return error(StatusCode::FORBIDDEN, code),
+    };
+    if let Some(user_id) = owner_tenant.as_deref()
+        && !matches!(state.identities.is_user_active_for_session(user_id),
+            Ok(crate::identity_store::UserRole::Member))
+    {
+        return error(StatusCode::FORBIDDEN, "shim_tenant_denied");
+    }
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "invalid_shim_request");
     };
@@ -4120,13 +4352,31 @@ pub(crate) async fn shim(
         }))
         .into_response();
     };
-    match read_loom_status(&state.core, &mission_id).await {
+    let stdout = match owner_tenant.as_deref() {
+        Some(user_id) => state.tenants
+            .read_loom_status_for_shim(&state.identities, user_id, &mission_id)
+            .await
+            .map_err(|_| "shim_tenant_denied"),
+        None => read_loom_status(&state.core, &mission_id).await,
+    };
+    // Re-check after awaited tenant I/O: a concurrent revoke, deletion or ledger
+    // loss must not publish the status read under an authority that has ended.
+    if !state.nodes.store.run_grant(&digest_hex_kind(RUN_KIND, token))
+        .ok().flatten().is_some_and(|current| current.usable && current.node_id == grant.node_id)
+    {
+        return error(StatusCode::UNAUTHORIZED, "shim_token_invalid");
+    }
+    if state.nodes.shim_owner_tenant(&grant.node_id) != Ok(owner_tenant.clone()) {
+        return error(StatusCode::FORBIDDEN, "node_tenant_denied");
+    }
+    match stdout {
         Ok(stdout) => Json(json!({
             "exitCode": 0,
             "stdout": stdout,
             "stderr": "",
         }))
         .into_response(),
+        Err("shim_tenant_denied") => error(StatusCode::FORBIDDEN, "shim_tenant_denied"),
         Err(code) => error(StatusCode::SERVICE_UNAVAILABLE, code),
     }
 }
@@ -5675,7 +5925,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
     /// wrote it. The directory is private and removed when the fixture drops.
     struct TenantFixture {
         root: std::path::PathBuf,
-        hub: Hub,
+        hub: Arc<Hub>,
         peer: IpAddr,
     }
 
@@ -5746,9 +5996,342 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             .expect("install the ownership side table");
         TenantFixture {
             root,
-            hub,
+            hub: Arc::new(hub),
             peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
         }
+    }
+
+    async fn security_state(
+        fixture: &TenantFixture,
+    ) -> (WebState, Vec<tokio::task::JoinHandle<anyhow::Result<()>>>) {
+        let mut jobs = Vec::new();
+        let core = security_core(&fixture.root.join("owner"), "owner_mission", "OWNER_SECRET", &mut jobs).await;
+        let member_core = security_core(&fixture.root.join("member"), "member_mission", "MEMBER_STATUS", &mut jobs).await;
+        let (identities, _) = crate::identity_store::IdentityStore::open(
+            &fixture.root.join("identity"), false, None, None,
+        ).unwrap();
+        identities.claim_owner_github("12345", "test-owner", None, None, None).unwrap();
+        let invite = identities.create_invite(
+            crate::auth::CLOUD_OWNER_ID, "node test".into(), 3600, None, None,
+        ).unwrap();
+        let member = identities.redeem_invite_with_password(
+            &invite.token, "Member", "node-member", "node-test-password-123!",
+        ).unwrap();
+        let events = crate::EventLog::new("security-test");
+        let tenants = Arc::new(crate::tenants::TenantManager::new(
+            core.clone(), events.clone(), fixture.root.clone(),
+            fixture.root.join("missing-tenant-executable"), "security-test".into(),
+        ));
+        tenants.install_test_tenant(crate::tenants::TenantHandle {
+            user_id: member.id,
+            core: crate::tenants::TenantCore::Embedded(member_core),
+            events: crate::EventLog::new("member-test"),
+            data_dir: fixture.root.join("member/data"),
+        }).await;
+        let sessions = fixture.hub.sessions.read().unwrap().clone();
+        let state = WebState {
+            agents: crate::computer_agent::AgentGrants::with_core(&fixture.root, 0, core.clone()),
+            computer: Arc::new(crate::computer::Computer::from_env()),
+            node_computers: Arc::new(crate::computer::NodeComputers::new()),
+            native_discovery: Arc::new(crate::native_discovery::NativeDiscovery::from_env()),
+            core,
+            channels: None,
+            updates: None,
+            sessions: sessions.clone(),
+            network: Arc::new(crate::network::Network::new("127.0.0.1:12345".parse().unwrap(), None).unwrap()),
+            assets: fixture.root.clone(),
+            cached_assets: Arc::new(HashMap::new()),
+            epoch: "security-test".into(),
+            requests: Arc::new(tokio::sync::Semaphore::new(4)),
+            uploads: Arc::new(tokio::sync::Semaphore::new(1)),
+            upload_attempts: Arc::new(crate::uploads::Attempts::default()),
+            files: Arc::new(crate::resources::Handles::default()),
+            downloads: Arc::new(crate::downloads::Downloads::new().unwrap()),
+            nodes: fixture.hub.clone(),
+            multiuser: Arc::new(crate::multiuser::Multiuser::open(&fixture.root, sessions).unwrap()),
+            events,
+            identities: Arc::new(identities),
+            mail_jobs: Arc::new(tokio::sync::Semaphore::new(1)),
+            oauth: Arc::new(crate::oauth::OAuthManager::new(crate::oauth::OAuthConfig::from_env())),
+            tenants,
+            deployment: crate::Deployment::Personal,
+        };
+        (state, jobs)
+    }
+
+    async fn security_core(
+        root: &FsPath,
+        mission_id: &str,
+        goal: &str,
+        jobs: &mut Vec<tokio::task::JoinHandle<anyhow::Result<()>>>,
+    ) -> loom_core::application::CoreService {
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let (core, runner) = loom_core::application::embedded(
+            loom_core::application::CoreConfig {
+                data_dir: data_dir.clone(),
+                skill_library_root: root.join("skills"),
+                runtime_camp_files_root: loom_core::storage_layout::server_runtime_root(&data_dir).unwrap(),
+                mcp_config_path: Some(root.join("mcp.json")),
+                require_existing_authority: false,
+                automation_scheduler_control: None,
+                removed_skill_project_roots: Default::default(),
+            },
+            Arc::new(loom_core::runtime_discovery::RuntimeSearchEnvironment::capture_initial()),
+        ).unwrap();
+        jobs.push(tokio::spawn(runner.run()));
+        tokio::time::timeout(Duration::from_secs(60), core.wait_ready()).await.unwrap().unwrap();
+        let connection = rusqlite::Connection::open(data_dir.join("loom.sqlite")).unwrap();
+        connection.busy_timeout(Duration::from_secs(5)).unwrap();
+        connection.execute(
+            "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
+             VALUES(?1,'Node security test','quick_chat','',?2,?2)",
+            rusqlite::params![mission_id, "2026-01-01T00:00:00Z"],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO mission(id,number,camp_id,title,description,status,created_at,updated_at)
+             VALUES(?1,1,?1,'Node mission','','not_started',?2,?2)",
+            rusqlite::params![mission_id, "2026-01-01T00:00:00Z"],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO loom_plan(plan_id,mission_id,goal,acceptance_criteria_json,created_at,revision)
+             VALUES(?1,?1,?2,'[]',?3,1)",
+            rusqlite::params![mission_id, goal, "2026-01-01T00:00:00Z"],
+        ).unwrap();
+        core
+    }
+
+    async fn shim_response(state: &WebState, token: &str) -> Response {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        shim(State(state.clone()), headers, Ok(Json(ShimRequest {
+            args: vec!["loom".into(), "status".into()],
+        }))).await
+    }
+
+    fn issue_shim(hub: &Hub, node_id: &str, mission_id: &str) -> String {
+        let run_id = format!("run_t{}", uuid::Uuid::new_v4().simple());
+        hub.store.begin_dispatch(&run_id, 1, node_id, "codex-cli").unwrap();
+        hub.bind_shim(&run_id, 1, node_id, &RunScope {
+            mission_id: Some(mission_id.into()),
+            member_id: None,
+            frozen_bundle: None,
+        }).unwrap()
+    }
+
+    #[tokio::test]
+    async fn shim_and_exec_never_read_the_owner_core_for_a_member_node() {
+        let fixture = tenant_fixture();
+        let (state, jobs) = security_state(&fixture).await;
+        let member = state.identities.list_users().into_iter()
+            .find(|user| user.role == crate::identity_store::UserRole::Member).unwrap();
+        let (issued, _frames) = fixture.pair_and_attach(Some(&member.id), Vec::new()).await;
+        let forbidden = issue_shim(&fixture.hub, &issued.node_id, "owner_mission");
+        let response = shim_response(&state, &forbidden).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME).await.unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("OWNER_SECRET"));
+
+        state.sessions.enable();
+        let ticket = state.sessions.login_ticket_for_user(&member.id).unwrap();
+        let grant = state.sessions.authorize_ticket(&ticket).unwrap();
+        let (_, session) = state.sessions.issue_ticket(grant, "a".repeat(64)).unwrap();
+        let response = exec(State(state.clone()), Extension(session.clone()), Ok(Json(ExecRequest {
+            runtime: "codex-cli".into(), cwd: "/work".into(), args: Vec::new(),
+            run_id: None, mission_id: Some("owner_mission".into()), member_id: None,
+        }))).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let response = exec(State(state.clone()), Extension(session), Ok(Json(ExecRequest {
+            runtime: "codex-cli".into(), cwd: "/work".into(), args: Vec::new(),
+            run_id: None, mission_id: Some("member_mission".into()),
+            member_id: Some("foreign_member".into()),
+        }))).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(fixture.hub.store.running_for_node(&issued.node_id).unwrap().len(), 1,
+            "exec must refuse before writing a dispatch or credential");
+
+        assert_eq!(shim_response(&state, &issued.token).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(shim_response(&state, &state.sessions.administrator_token()).await.status(), StatusCode::FORBIDDEN);
+        let own = issue_shim(&fixture.hub, &issued.node_id, "member_mission");
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, format!("Bearer {own}").parse().unwrap());
+        assert_eq!(shim(State(state.clone()), headers, Ok(Json(ShimRequest {
+            args: vec!["loom".into(), "status".into(), "owner_mission".into()],
+        }))).await.status(), StatusCode::FORBIDDEN);
+        assert!(serde_json::from_value::<ShimRequest>(json!({
+            "args":["loom","status"], "missionId":"owner_mission", "tenantId":"owner",
+        })).is_err());
+        let response = shim_response(&state, &own).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(body["stdout"].as_str().unwrap().contains("MEMBER_STATUS"));
+        assert!(!body["stdout"].as_str().unwrap().contains("OWNER_SECRET"));
+
+        let (owner_node, _owner_frames) = fixture.pair_and_attach(None, Vec::new()).await;
+        let owner_token = issue_shim(&fixture.hub, &owner_node.node_id, "owner_mission");
+        let response = shim_response(&state, &owner_token).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME).await.unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("OWNER_SECRET"));
+        fixture.hub.revoke_node_for_tenant(Some(&member.id), &issued.node_id).await.unwrap();
+        assert_eq!(shim_response(&state, &own).await.status(), StatusCode::UNAUTHORIZED);
+        for job in jobs { job.abort(); let _ = job.await; }
+    }
+
+    #[tokio::test]
+    async fn shim_refuses_missing_corrupt_or_deleted_ownership() {
+        let fixture = tenant_fixture();
+        let (state, jobs) = security_state(&fixture).await;
+        let member = state.identities.list_users().into_iter()
+            .find(|user| user.role == crate::identity_store::UserRole::Member).unwrap();
+        let (issued, _frames) = fixture.pair_and_attach(Some(&member.id), Vec::new()).await;
+        let token = issue_shim(&fixture.hub, &issued.node_id, "member_mission");
+        let ledger = std::fs::read(fixture.ledger_path()).unwrap();
+        for damaged in [None, Some(b"not JSON".as_slice()), Some(b"{\"version\":1,\"nodes\":{}}".as_slice()),
+            Some(b"{\"version\":1,\"nodes\":{\"node_owner\":{}}}".as_slice())] {
+            match damaged {
+                None => std::fs::remove_file(fixture.ledger_path()).unwrap(),
+                Some(bytes) => atomic_write_private_bytes(&fixture.ledger_path(), bytes).unwrap(),
+            }
+            assert_eq!(shim_response(&state, &token).await.status(), StatusCode::FORBIDDEN);
+            atomic_write_private_bytes(&fixture.ledger_path(), &ledger).unwrap();
+        }
+        state.identities.delete_user(&member.id, crate::auth::CLOUD_OWNER_ID).unwrap();
+        assert_eq!(shim_response(&state, &token).await.status(), StatusCode::FORBIDDEN);
+        for job in jobs { job.abort(); let _ = job.await; }
+    }
+
+    #[tokio::test]
+    async fn tenant_cascade_revokes_online_offline_runs_and_keeps_tombstones_on_retry() {
+        let fixture = tenant_fixture();
+        let (state, jobs) = security_state(&fixture).await;
+        let member = state.identities.list_users().into_iter()
+            .find(|user| user.role == crate::identity_store::UserRole::Member).unwrap();
+        let (online, _frames) = fixture.pair_and_attach(Some(&member.id), Vec::new()).await;
+        let (offline, _frames) = fixture.pair_and_attach(Some(&member.id), Vec::new()).await;
+        let (other, _frames) = fixture.pair_and_attach(Some("another_member"), Vec::new()).await;
+        let (owner, _frames) = fixture.pair_and_attach(None, Vec::new()).await;
+        let generation = fixture.hub.inner.lock().await.nodes[&offline.node_id].generation;
+        fixture.hub.detach(&offline.node_id, generation).await;
+        let online_token = issue_shim(&fixture.hub, &online.node_id, "member_mission");
+        let offline_token = issue_shim(&fixture.hub, &offline.node_id, "member_mission");
+        let generation = fixture.hub.inner.lock().await.nodes[&online.node_id].generation;
+        fixture.hub.set_computer_versions(&online.node_id, generation, vec![COMPUTER_VERSION]).await;
+        let device = state.node_computers.for_node(&state.nodes, &online.node_id).await.unwrap();
+        let ledger = fixture.ledger_document();
+        let (late_code, _) = fixture.hub.create_pairing_ticket_for_tenant(Some(&member.id)).await.unwrap();
+        state.sessions.enable();
+        for _ in 0..2 {
+            assert_eq!(revoke_all_nodes_for_tenant(&state, &member.id).await, Ok(2));
+            for token in [&online_token, &offline_token] {
+                assert!(!fixture.hub.store.run_grant(&digest_hex_kind(RUN_KIND, token))
+                    .unwrap().unwrap().usable);
+            }
+            for issued in [&online, &offline] {
+                assert_eq!(fixture.hub.authorize(&issued.node_id, &issued.token).await, Err("token_revoked"));
+                assert!(fixture.hub.store.running_for_node(&issued.node_id).unwrap().is_empty());
+                assert_eq!(fixture.hub.node_owner_tenant(&issued.node_id).unwrap().as_deref(), Some(member.id.as_str()));
+                assert!(!fixture.hub.node_ownership().unwrap().reaches(None, &issued.node_id));
+                assert!(fixture.hub.inner.lock().await.nodes[&issued.node_id].outbound.is_none());
+            }
+            assert_eq!(fixture.ledger_document(), ledger);
+            assert!(fixture.hub.authorize(&other.node_id, &other.token).await.is_ok());
+            assert!(fixture.hub.authorize(&owner.node_id, &owner.token).await.is_ok());
+        }
+        assert_eq!(fixture.hub.redeem(&late_code, fixture.peer).await.err(), Some("pairing_invalid"));
+        let ticket = state.sessions.login_ticket_for_user(&member.id).unwrap();
+        let grant = state.sessions.authorize_ticket(&ticket).unwrap();
+        let (_, session) = state.sessions.issue_ticket(grant, "b".repeat(64)).unwrap();
+        let sessions = state.sessions.clone();
+        assert_eq!(tokio::task::spawn_blocking(move || device.status(&sessions, &session)).await.unwrap().err(),
+            Some("computer_unavailable"));
+        for job in jobs { job.abort(); let _ = job.await; }
+    }
+
+    #[tokio::test]
+    async fn a_live_frame_deadline_expires_and_old_generation_cleanup_is_fenced() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+        let old = fixture.hub.inner.lock().await.nodes[&issued.node_id].generation;
+        let mut silent = futures_util::stream::pending::<Result<Message, std::io::Error>>();
+        assert!(next_live_frame(&mut silent, tokio::time::Instant::now() + Duration::from_millis(5)).await.is_err());
+        let (tx, _rx) = mpsc::channel(8);
+        let (cancel, _cancel_rx) = oneshot::channel();
+        let new = fixture.hub.attach(&issued.node_id, Outbox {
+            tx, urgent: None, acks: Arc::new(StdMutex::new(HashMap::new())),
+        }, cancel, "linux", "x86_64", Vec::new()).await.unwrap();
+        assert!(new > old);
+        fixture.hub.detach(&issued.node_id, old).await;
+        assert!(fixture.hub.current_connection(&issued.node_id, new).await);
+        let mut pong = futures_util::stream::iter([Ok::<_, std::io::Error>(Message::Pong(Vec::new().into()))]);
+        assert!(matches!(next_live_frame(&mut pong, tokio::time::Instant::now() + Duration::from_secs(1)).await,
+            Ok(Some(Ok(Message::Pong(_))))));
+        fixture.hub.detach(&issued.node_id, new).await;
+        assert!(!fixture.hub.current_connection(&issued.node_id, new).await);
+    }
+
+    #[tokio::test]
+    async fn an_authenticated_silent_websocket_is_closed_by_liveness_timeout() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let fixture = tenant_fixture();
+        let (code, _) = fixture.hub.create_pairing_ticket_for_tenant(Some("member_a")).await.unwrap();
+        let issued = fixture.hub.redeem(&code, fixture.peer).await.unwrap();
+        let hub = fixture.hub.clone();
+        let app = axum::Router::new().route("/socket", axum::routing::get(
+            move |upgrade: WebSocketUpgrade| {
+                let hub = hub.clone();
+                async move { upgrade.on_upgrade(move |socket| async move {
+                    hub.handle_with_liveness(socket, IpAddr::V4(Ipv4Addr::LOCALHOST), Duration::from_millis(100)).await;
+                }) }
+            },
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        client.write_all(format!("GET /socket HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        while !response.ends_with(b"\r\n\r\n") {
+            response.push(client.read_u8().await.unwrap());
+            assert!(response.len() < 4096);
+        }
+        assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 101"));
+        let hello = json!({"type":"hello", "nodeId":issued.node_id, "token":issued.token,
+            "os":"linux", "arch":"x86_64", "clis":[], "runs":[]}).to_string();
+        let mask = [1_u8, 2, 3, 4];
+        let mut frame = vec![0x81];
+        if hello.len() < 126 {
+            frame.push(0x80 | hello.len() as u8);
+        } else {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(hello.len() as u16).to_be_bytes());
+        }
+        frame.extend_from_slice(&mask);
+        frame.extend(hello.bytes().enumerate().map(|(index, byte)| byte ^ mask[index % 4]));
+        client.write_all(&frame).await.unwrap();
+        let text = tokio::time::timeout(Duration::from_secs(2), async {
+            let opcode = client.read_u8().await.unwrap();
+            assert_eq!(opcode & 0x0f, 1);
+            let length = client.read_u8().await.unwrap() & 0x7f;
+            let length = if length == 126 { client.read_u16().await.unwrap() as usize } else { length as usize };
+            let mut text = vec![0; length];
+            client.read_exact(&mut text).await.unwrap();
+            String::from_utf8(text).unwrap()
+        }).await.unwrap();
+        assert!(text.contains("welcome"));
+        let closed = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let mut bytes = [0; 512];
+                match client.read(&mut bytes).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        }).await;
+        assert!(closed.is_ok(), "silent authenticated socket must close");
+        assert!(fixture.hub.inner.lock().await.nodes[&issued.node_id].outbound.is_none());
+        server.abort(); let _ = server.await;
     }
 
     fn node_count(listed: &Value) -> usize {
