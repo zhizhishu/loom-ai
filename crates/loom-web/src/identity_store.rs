@@ -874,6 +874,22 @@ impl IdentityStore {
             .cloned()
     }
 
+    /// Owner-only deletion marker, retained after the live row is removed.
+    /// A caller may retry cascade cleanup after a crash without reviving the user.
+    pub fn deleted_at_for_user(
+        &self,
+        user_id: &str,
+        actor: &str,
+    ) -> std::result::Result<Option<u64>, IdentityError> {
+        let document = self.state.lock().expect("identity store poisoned");
+        authorize_owner(&document, actor)?;
+        Ok(document
+            .tombstones
+            .iter()
+            .find(|tombstone| tombstone.user_id == user_id)
+            .map(|tombstone| tombstone.deleted_at))
+    }
+
     /// Credentials of one identity, never including a password hash. Transport
     /// must gate this to the Owner or the same user.
     pub fn list_credentials_for_user(&self, user_id: &str) -> Vec<PublicCredential> {
@@ -1752,8 +1768,9 @@ impl IdentityStore {
 
     /// Owner-only deletion. The account and its credentials disappear, and one
     /// tombstone reserves the user id and every subject it held so a later
-    /// account can never inherit them. The caller must drop that identity's
-    /// Sessions separately.
+    /// account can never inherit them. Repeating a tombstoned deletion is a
+    /// no-write success, so callers can retry Node/Session/tenant/grant cleanup.
+    /// The caller must drop that identity's Sessions separately.
     pub fn delete_user(
         &self,
         user_id: &str,
@@ -1762,6 +1779,9 @@ impl IdentityStore {
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
         authorize_owner(&next, actor)?;
+        if next.tombstones.iter().any(|tombstone| tombstone.user_id == user_id) {
+            return Ok(());
+        }
         let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
         if next.users[position].role == UserRole::Owner {
             return Err(IdentityError::CannotModifyOwner);
@@ -2970,6 +2990,60 @@ mod tests {
             store.delete_user(OWNER_USER_ID, OWNER_USER_ID),
             Err(IdentityError::CannotModifyOwner)
         );
+    }
+
+    #[test]
+    fn deletion_tombstone_survives_reopen_and_retry_without_another_write() {
+        let root = std::env::temp_dir().join(format!("loom-identity-delete-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (store, code) = IdentityStore::open(&root, true, None, None).unwrap();
+        store.claim_owner_github("42", "echo", None, None, code.as_deref()).unwrap();
+        let invite = store.create_invite(OWNER_USER_ID, String::new(), 3600, None, None).unwrap();
+        let member = store.redeem_invite_with_password(
+            &invite.token, "Guest", "guest", "correct horse battery",
+        ).unwrap();
+        assert_eq!(store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap(), None);
+        store.delete_user(&member.id, OWNER_USER_ID).unwrap();
+        let deleted_at = store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap().unwrap();
+        assert!(deleted_at > 0);
+        assert_eq!(store.is_user_active_for_session(&member.id), Err(IdentityError::UserNotFound));
+        let bytes = std::fs::read(root.join(STORE_FILE)).unwrap();
+        drop(store);
+        let (store, _) = IdentityStore::open(&root, true, None, None).unwrap();
+        assert_eq!(store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap(), Some(deleted_at));
+        store.delete_user(&member.id, OWNER_USER_ID).unwrap();
+        assert_eq!(std::fs::read(root.join(STORE_FILE)).unwrap(), bytes);
+        assert_eq!(store.state.lock().unwrap().tombstones.len(), 1);
+        assert!(store.delete_user(&member.id, &member.id).is_err());
+        assert!(store.deleted_at_for_user(&member.id, &member.id).is_err());
+        assert_eq!(store.delete_user("unknown", OWNER_USER_ID), Err(IdentityError::UserNotFound));
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_deletion_does_not_publish_a_tombstone() {
+        let root = std::env::temp_dir().join(format!("loom-identity-delete-fail-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (store, code) = IdentityStore::open(&root, true, None, None).unwrap();
+        store.claim_owner_github("42", "echo", None, None, code.as_deref()).unwrap();
+        let invite = store.create_invite(OWNER_USER_ID, String::new(), 3600, None, None).unwrap();
+        let member = store.redeem_invite_with_password(
+            &invite.token, "Guest", "guest", "correct horse battery",
+        ).unwrap();
+        let path = root.join(STORE_FILE);
+        let backup = root.join("saved-identities");
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(matches!(store.delete_user(&member.id, OWNER_USER_ID), Err(IdentityError::Storage(_))));
+        assert!(store.get_user(&member.id).is_some());
+        assert_eq!(store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap(), None);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(backup, path).unwrap();
+        store.delete_user(&member.id, OWNER_USER_ID).unwrap();
+        assert!(store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap().is_some());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

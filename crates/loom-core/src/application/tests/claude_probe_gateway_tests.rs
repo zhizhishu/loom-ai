@@ -1,11 +1,13 @@
 //! Isolated contract test for the global Claude probe using a member gateway
 //! overlay.
 //!
-//! The parent test never sets the Claude opt-in in its own process. It re-execs
-//! this test binary so only the child process sees
-//! `LOOM_CLAUDE_RUNTIME_ENABLED=1`, keeping the rest of the lib test process on
-//! the default "Claude disabled" policy. The child drives the real
-//! `Core::deep_probe_candidate` twice:
+//! Claude Code is enabled by the default policy, so this contract no longer
+//! needs an opt-in. The parent test still re-execs this test binary, but now it
+//! does the opposite job: it removes both close switches from the inherited
+//! environment, so a developer shell or CI job that exported
+//! `LOOM_CLAUDE_RUNTIME_DISABLED=1` (or `LOOM_CLAUDE_RUNTIME_ENABLED=0`)
+//! cannot turn the child off. The child asserts the current policy reads
+//! enabled before it drives the real `Core::deep_probe_candidate` twice:
 //!
 //! 1. with no member overlay, the fake Claude reports unauthenticated;
 //! 2. after a member Claude gateway overlay is committed, the same probe becomes
@@ -59,8 +61,10 @@ fn install_fake_claude(root: &Path) -> PathBuf {
     executable
 }
 
-/// Runs the child in a fresh test process so the opt-in cannot leak into the
-/// shared lib test process (whose default-policy assertions must stay strict).
+/// Runs the child in a fresh test process with both close switches removed, so a
+/// developer shell or CI job that exported them cannot leak the closed policy
+/// into the shared lib test process (whose default-policy assertions must stay
+/// strict).
 #[test]
 fn claude_gateway_probe_contract_runs_in_an_isolated_child() {
     let root = std::env::temp_dir().join(format!(
@@ -80,7 +84,6 @@ fn claude_gateway_probe_contract_runs_in_an_isolated_child() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env("LOOM_CLAUDE_RUNTIME_ENABLED", "1")
         .env("LOOM_CLAUDE_PROBE_ROOT", &root);
 
     // A developer shell may already have real Claude credentials. The child's
@@ -99,6 +102,11 @@ fn claude_gateway_probe_contract_runs_in_an_isolated_child() {
     // gateway. These two removals cover the remaining process-wide switches.
     command.env_remove("CLAUDE_CONFIG_DIR");
     command.env_remove("LOOM_ENABLED_RUNTIMES");
+    // 四外接默认启用：不向子进程传任何启用开关，并把两个关闭开关从继承环境里
+    // 移除，否则父进程 shell 里的 LOOM_CLAUDE_RUNTIME_DISABLED=1（或
+    // LOOM_CLAUDE_RUNTIME_ENABLED=0）会把子进程的策略读成关闭。
+    command.env_remove(crate::runtime_platform_admission::CLAUDE_RUNTIME_DISABLED_ENV);
+    command.env_remove(crate::runtime_platform_admission::CLAUDE_RUNTIME_ENABLED_ENV);
 
     let output = command
         .output()
@@ -121,10 +129,13 @@ fn claude_gateway_probe_contract_runs_in_an_isolated_child() {
 #[tokio::test]
 #[ignore = "spawned by claude_gateway_probe_contract_runs_in_an_isolated_child"]
 async fn claude_gateway_probe_child() {
-    assert_eq!(
-        std::env::var("LOOM_CLAUDE_RUNTIME_ENABLED").as_deref(),
-        Ok("1"),
-        "this child must be the only process with the Claude launch opt-in"
+    // 四外接默认启用：子进程不靠任何 opt-in，只需要两个关闭开关都没设；父用例已把
+    // 它们从继承环境里移除，所以这里断言当前策略读数就是启用。
+    assert!(
+        crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
+        "the child must run under the default (enabled) Claude policy: {} unset, {} unset",
+        crate::runtime_platform_admission::CLAUDE_RUNTIME_DISABLED_ENV,
+        crate::runtime_platform_admission::CLAUDE_RUNTIME_ENABLED_ENV
     );
     let root = PathBuf::from(
         std::env::var_os("LOOM_CLAUDE_PROBE_ROOT")

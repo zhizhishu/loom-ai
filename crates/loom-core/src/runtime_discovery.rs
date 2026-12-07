@@ -267,14 +267,14 @@ pub fn runtime_launch_allowed_with_selection(
     kind: AdapterKind,
     purpose: RuntimeLaunchPurpose,
 ) -> bool {
-    // LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 只识别，不启动。
-    // 所有 purpose（DiscoveryVersion / AvailabilityCheck / InstallationRefresh /
-    // HealthProbe / DispatchPreflight / AgentExecution）一律拒绝启动进程："只识别"=
-    // 只看 PATH/文件存在。路径发现仍报 Found，版本探测退回
-    // `discover_runtime_version_scoped` 的静态读取分支（
-    // `runtime_version_unavailable_static_only`），因此不需要新类型。
-    // 唯一例外：显式 opt-in（经渠道网关的 Claude 端点测试），见
-    // runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in。
+    // 四外接默认启用：Claude Code 与 Codex / 外部 Pi / DSH 一样，默认在每个 purpose
+    // （DiscoveryVersion / AvailabilityCheck / InstallationRefresh / HealthProbe /
+    // DispatchPreflight / AgentExecution）上走同一条启动规则。下面这个闸门只在
+    // 操作员显式关闭时生效（`LOOM_CLAUDE_RUNTIME_DISABLED=1` 或
+    // `LOOM_CLAUDE_RUNTIME_ENABLED=0`），此时所有 purpose 一律拒绝启动进程；
+    // 路径发现仍报 Found，版本探测退回 `discover_runtime_version_scoped` 的静态读取
+    // 分支（`runtime_version_unavailable_static_only`）。
+    // 策略读数见 runtime_platform_admission::claude_runtime_disabled_value。
     if kind == AdapterKind::ClaudeCodeCli
         && !crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in()
     {
@@ -2813,32 +2813,11 @@ mod tests {
             );
 
             discover_runtime_version(&mut observation, &search).await;
-            if kind == AdapterKind::ClaudeCodeCli {
-                // LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 只识别，不启动。
-                // 路径发现仍报 Found，但版本必须退回静态读取（这里的 shell 夹具没有可读的
-                // 版本元数据，所以给出 runtime_version_unavailable_static_only）。
-                assert_eq!(
-                    observation.reported_version, None,
-                    "disabled Claude Code must not run --version"
-                );
-                assert_eq!(
-                    observation.diagnostic_code.as_deref(),
-                    Some("runtime_version_unavailable_static_only")
-                );
-                assert_eq!(
-                    fs::read_to_string(&marker)
-                        .unwrap_or_default()
-                        .lines()
-                        .count(),
-                    executions,
-                    "disabled Claude Code must not execute any command"
-                );
-                continue;
-            }
             let expected_version = match kind {
                 AdapterKind::CodexCli => "codex 1.2.3",
                 AdapterKind::TraeCnCli => "trae 9.9.9",
                 AdapterKind::CursorAgent => "2026.08.11-e8db854",
+                // 四外接默认启用：Claude Code 也走同一条版本探测路径（夹具回 1.2.3）。
                 _ => "1.2.3",
             };
             assert_eq!(
@@ -2866,14 +2845,14 @@ mod tests {
 
         let invocations = fs::read_to_string(&marker).unwrap();
         let lines = invocations.lines().collect::<Vec<_>>();
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：ZcodeApp 不用 `--version`，
-        // Claude Code 是策略禁用的「只识别」Runtime，两者都不在一个启动计数内。
-        assert_eq!(lines.len(), AdapterKind::ALL.len() - 2);
+        // 四外接默认启用：ZcodeApp 不用 `--version`，是唯一不计入启动次数的 Runtime；
+        // Claude Code 现在与 Codex / Pi / DSH 一样探一次版本。
+        assert_eq!(lines.len(), AdapterKind::ALL.len() - 1);
         assert!(
-            !lines
+            lines
                 .iter()
                 .any(|line| line.contains(AdapterKind::ClaudeCodeCli.command_name())),
-            "disabled Claude Code must never appear in the launch log"
+            "the default-enabled Claude Code must probe its version like any other Runtime"
         );
         assert!(lines.iter().all(|line| line.ends_with(":--version")));
         assert!(!invocations.contains("acp"));
@@ -2945,11 +2924,6 @@ mod tests {
             RuntimeLaunchPurpose::AgentExecution,
         ] {
             for kind in AdapterKind::ALL {
-                // LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 是这个
-                // 统一启动策略的显式例外（只识别，不启动）。
-                if kind == AdapterKind::ClaudeCodeCli {
-                    continue;
-                }
                 assert!(runtime_launch_allowed_with_selection(
                     &every_selectable,
                     kind,
@@ -2959,15 +2933,45 @@ mod tests {
         }
     }
 
-    /// LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 的每个启动 purpose
-    /// 都必须被拒，包括版本探测与健康探测——否则「只识别」就不成立。
+    /// 四外接默认启用：Claude Code 的每个启动 purpose 都与其他 Runtime 一样放行
+    /// （版本探测、健康探测、派发前置与 Agent 执行同一套规则）。
     #[test]
-    fn claude_code_launch_is_refused_for_every_purpose() {
-        assert!(
-            !crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
-            "这个用例断言默认策略（Claude 已禁用）；LOOM_CLAUDE_RUNTIME_ENABLED=1 是
-             手工的渠道网关测试开关，不要在测试进程里设置"
-        );
+    fn claude_code_launch_is_allowed_under_the_default_policy() {
+        // 不读机器 env：guard 强制「默认启用」读数（纯函数 None 默认见
+        // runtime_platform_admission 的真值表用例）。
+        use crate::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+        let _enabled = ClaudeRuntimeDisabledPolicyGuard::enabled();
+        let every_selectable = crate::runtime_selection::parse_enabled_runtimes(None);
+        for purpose in [
+            RuntimeLaunchPurpose::DiscoveryVersion,
+            RuntimeLaunchPurpose::AvailabilityCheck,
+            RuntimeLaunchPurpose::InstallationRefresh,
+            RuntimeLaunchPurpose::HealthProbe,
+            RuntimeLaunchPurpose::DispatchPreflight,
+            RuntimeLaunchPurpose::AgentExecution,
+        ] {
+            assert!(
+                runtime_launch_allowed(AdapterKind::ClaudeCodeCli, purpose),
+                "{purpose:?} must launch Claude Code under the default policy"
+            );
+            assert!(
+                runtime_launch_allowed_with_selection(
+                    &every_selectable,
+                    AdapterKind::ClaudeCodeCli,
+                    purpose
+                ),
+                "{purpose:?} must launch Claude Code under the default selection"
+            );
+        }
+    }
+
+    /// 显式关闭是唯一的关闭方式；关闭后每个启动 purpose 都必须被拒，包括版本探测
+    /// 与健康探测。
+    #[test]
+    fn claude_code_launch_is_refused_when_the_policy_is_explicitly_disabled() {
+        use crate::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+        let _disabled = ClaudeRuntimeDisabledPolicyGuard::explicit_disable();
+        assert!(!crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in());
         for purpose in [
             RuntimeLaunchPurpose::DiscoveryVersion,
             RuntimeLaunchPurpose::AvailabilityCheck,
@@ -2978,7 +2982,7 @@ mod tests {
         ] {
             assert!(
                 !runtime_launch_allowed(AdapterKind::ClaudeCodeCli, purpose),
-                "{purpose:?} must not launch Claude Code"
+                "{purpose:?} must not launch an explicitly disabled Claude Code"
             );
         }
     }

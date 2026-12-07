@@ -1,18 +1,21 @@
 use super::*;
 use std::{fs, os::unix::fs::PermissionsExt};
 
-// LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 只识别，不启动。
+// 四外接默认启用（Claude Code / Codex / 外部 Pi / DSH）：Claude Code 默认与其它外接
+// 一样可选，只有操作员显式关闭（`LOOM_CLAUDE_RUNTIME_DISABLED=1` 或
+// `LOOM_CLAUDE_RUNTIME_ENABLED=0`）时，策略闸门才在 spawn 之前拒绝。
 //
-// 这个 owner 原本跨过真实的 managed-process/NDJSON 边界（list_models、
-// initialize 回退、超时、超长帧等 13 个夹具场景）。产品禁用后，策略闸门在
-// spawn 之前就拒绝，那些场景已经不可达；此用例改为固化策略事实：
-// 未 opt-in 时模型目录查询与健康探测都被拒绝，且夹具从未被执行。
+// 下面两条用例分别固化两侧：默认侧（本文件的手工 smoke 需真的能启动）与
+// 显式关闭侧（模型目录查询与健康探测都被拒，且夹具从未被执行）。
 #[tokio::test]
 async fn claude_catalog_probe_is_refused_by_policy_before_any_process() {
+    // guard 只在本次用例的线程上把策略读数压成 disabled（thread-local + RAII），
+    // 不改进程环境，因此同进程并行跑的默认策略用例不受影响。
+    use loom_core::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+    let _disabled = ClaudeRuntimeDisabledPolicyGuard::explicit_disable();
     assert!(
         !loom_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
-        "这个用例断言默认策略（Claude 已禁用）；LOOM_CLAUDE_RUNTIME_ENABLED=1 是\
-         经渠道网关（如 oct）的手工测试开关，不要在测试进程里设置"
+        "the guard must make the policy read disabled for this test thread"
     );
     let root = env::temp_dir().join(format!("loom-claude-catalog-{}", uuid::Uuid::new_v4()));
     let _cleanup = ProbeRootCleanup(root.clone());
@@ -65,13 +68,14 @@ async fn claude_catalog_probe_is_refused_by_policy_before_any_process() {
 }
 
 #[tokio::test]
-#[ignore = "manual installed Claude Code no-Prompt catalog smoke; requires LOOM_CLAUDE_RUNTIME_ENABLED=1 and native authentication"]
+#[ignore = "manual installed Claude Code no-Prompt catalog smoke; requires an installed, authenticated Claude Code"]
 async fn claude_catalog_real_runtime_smoke() {
-    // LOOM 自有决定（Claude 禁用，2026-11-18）：这条手工探测只在显式 opt-in
-    // （经渠道网关的 Claude 端点）时才有意义，默认策略下必须没有任何 Claude 进程。
+    // 四外接默认启用：这条手工探测在默认策略下就应可行，不再需要 opt-in；
+    // 若操作员显式关闭了 Claude，它会显式失败并指向策略闸门。
     assert!(
         loom_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
-        "Claude Code is disabled by product policy; set {}=1 only for the gateway endpoint",
+        "Claude Code is explicitly disabled; unset {}=1 / {} instead of 0",
+        loom_core::runtime_platform_admission::CLAUDE_RUNTIME_DISABLED_ENV,
         loom_core::runtime_platform_admission::CLAUDE_RUNTIME_ENABLED_ENV
     );
     let executable =

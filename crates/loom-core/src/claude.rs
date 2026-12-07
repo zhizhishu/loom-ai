@@ -2932,20 +2932,22 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// LOOM 自有决定（Claude 禁用，2026-11-18）：Claude Code 只识别，不启动。
+    /// 四外接默认启用后，这些用例固化的是「操作员显式关闭」时的行为。
     ///
-    /// 未 opt-in 时 AgentExecution 在 active 登记与任何 `tokio::spawn` 之前就被策略拒绝，
-    /// 因此原本的进程级夹具场景已不可达。这些用例固化的新事实是：被拒的启动报出
-    /// `runtime_disabled_by_policy`，而且不登记、不启动任何 Claude 进程（测试里不真的
-    /// 启动 claude）。
+    /// guard 只在本次调用内把策略读数压成 disabled（thread-local + RAII，不改进程
+    /// 环境，因此不污染同进程并行跑的其它用例）；被拒的启动在 active 登记与任何
+    /// `tokio::spawn` 之前就返回，报出 `runtime_disabled_by_policy`，而且不登记、
+    /// 不启动任何 Claude 进程（测试里不真的启动 claude）。
     async fn assert_claude_launch_is_refused_by_policy(
         adapter: &ClaudeCodeCliRuntimeAdapter,
         request: ClaudeCodeRunRequest,
         run_id: &str,
     ) {
+        use loom_core::runtime_platform_admission::ClaudeRuntimeDisabledPolicyGuard;
+        let _disabled = ClaudeRuntimeDisabledPolicyGuard::explicit_disable();
         assert!(
             !loom_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
-            "LOOM_CLAUDE_RUNTIME_ENABLED=1 是经渠道网关的手工测试开关，不要在测试进程里设置"
+            "the guard must make the policy read disabled for this test thread"
         );
         let error = adapter
             .run(request)
@@ -2968,7 +2970,8 @@ mod tests {
         );
     }
 
-    /// LOOM 自有决定（Claude 禁用，2026-11-18）：未 opt-in 时 Claude 启动一律被策略拒绝。
+    /// 四外接默认启用后，这条用例覆盖「操作员显式关闭」侧：显式关闭时 Claude 启动
+    /// 在任何进程存在之前就被策略拒绝。默认启用侧由准入矩阵与启动策略用例覆盖。
     #[tokio::test]
     async fn claude_launch_is_refused_by_policy_before_any_process() {
         let (root, workspace) = claude_fixture();
@@ -3344,9 +3347,8 @@ mod tests {
 
     #[tokio::test]
     async fn launch_files_are_removed_after_a_normal_claude_exit() {
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：未 opt-in 时 AgentExecution 在登记
-        // 进程与 spawn 之前就被拒绝，正常退出后的启动文件清理不可达；新事实是：被拒之后
-        // 既没有启动文件也没有登记项。
+        // 显式关闭（guard）：AgentExecution 在登记进程与 spawn 之前就被拒绝，正常退出后的
+        // 启动文件清理不可达；用例固化的事实是：被拒之后既没有启动文件也没有登记项。
         let (root, workspace) = claude_fixture();
         let session_id = "0bdd2166-d420-40c6-94be-70b93eb290c5";
         let executable = fake_claude_executable(&root, "normal", session_id, "normal");
@@ -3361,8 +3363,8 @@ mod tests {
 
     #[tokio::test]
     async fn pre_spawn_failure_removes_launch_files_and_registration() {
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：策略拒绝比 pre-spawn 失败更早，
-        // 用例固化的新事实仍是「失败之后没有启动文件、没有登记项」。
+        // 显式关闭（guard）：策略拒绝比 pre-spawn 失败更早，用例固化的事实仍是
+        // 「失败之后没有启动文件、没有登记项」。
         let (root, workspace) = claude_fixture();
         let session_id = "0bdd2166-d420-40c6-94be-70b93eb290c5";
         let executable = fake_claude_executable(&root, "invalid", session_id, "spawn-error");
@@ -3377,8 +3379,8 @@ mod tests {
 
     #[tokio::test]
     async fn early_stdin_or_initialization_failure_reaps_before_removing_launch_files() {
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：策略拒绝早于 stdin/初始化阶段，
-        // 这里对「新会话」与「恢复会话」两种形状都固化「被拒绝且不登记进程」。
+        // 显式关闭（guard）：策略拒绝早于 stdin/初始化阶段，这里对「新会话」与
+        // 「恢复会话」两种形状都固化「被拒绝且不登记进程」。
         for missing in [false, true] {
             let (root, workspace) = claude_fixture();
             let session_id = "0bdd2166-d420-40c6-94be-70b93eb290c5";
@@ -3410,8 +3412,8 @@ mod tests {
 
     #[tokio::test]
     async fn output_failure_terminates_the_still_running_process_before_cleanup() {
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：策略拒绝早于任何 stdout 读取，
-        // 因此不再存在「仍在运行的进程需要终止」的前提；用例固化的新事实是被拒绝。
+        // 显式关闭（guard）：策略拒绝早于任何 stdout 读取，因此不存在「仍在运行的进程
+        // 需要终止」的前提；用例固化的事实是被拒绝。
         let (root, workspace) = claude_fixture();
         let session_id = "0bdd2166-d420-40c6-94be-70b93eb290c5";
         let executable =
@@ -3427,8 +3429,8 @@ mod tests {
 
     #[tokio::test]
     async fn interrupt_during_stdin_write_keeps_files_until_the_tree_is_reaped() {
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：策略拒绝早于 stdin 写入与中断处理，
-        // 夹具永不会被除，因此中断语义不可达；用例固化的新事实是被拒绝。
+        // 显式关闭（guard）：策略拒绝早于 stdin 写入与中断处理，夹具永不会被除，因此
+        // 中断语义不可达；用例固化的事实是被拒绝。
         for before_dispatch in [false, true] {
             let (root, workspace) = claude_fixture();
             let session_id = "0bdd2166-d420-40c6-94be-70b93eb290c5";
@@ -3451,8 +3453,8 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_claude_runs_delete_only_their_own_launch_files() {
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：两个并发 Run 都无法启动，
-        // 「只删自己的启动文件」不可达；这里固化两个 Run 都被拒绝。
+        // 显式关闭（guard）：两个并发 Run 都无法启动，「只删自己的启动文件」不可达；
+        // 这里固化两个 Run 都被拒绝。
         let (root, workspace) = claude_fixture();
         let session_id = "0bdd2166-d420-40c6-94be-70b93eb290c5";
         let blocked = fake_claude_executable(&root, "blocked", session_id, "blocked");
@@ -3709,8 +3711,8 @@ mod tests {
 
     #[tokio::test]
     async fn aborted_caller_leaves_the_registered_run_to_clean_up_at_shutdown() {
-        // LOOM 自有决定（Claude 禁用，2026-11-18）：策略拒绝早于登记，所以调用方中断
-        // 时根本没有需要交给 shutdown 清理的 Claude Run；用例固化这一点。
+        // 显式关闭（guard）：策略拒绝早于登记，所以调用方中断时根本没有需要交给
+        // shutdown 清理的 Claude Run；用例固化这一点。
         let (root, workspace) = claude_fixture();
         let session_id = "0bdd2166-d420-40c6-94be-70b93eb290c5";
         let executable = fake_claude_executable(&root, "blocked", session_id, "blocked");
@@ -3819,7 +3821,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    #[ignore = "LOOM 自有决定（Claude 禁用，2026-11-18）：AgentExecution 在 spawn 之前就被策略拒绝，这个 explicit×fast×resume 的进程级矩阵已不可达；默认策略由 claude_launch_is_refused_by_policy_before_any_process 断言"]
+    #[ignore = "四外接默认启用后这条 explicit×fast×resume 进程级矩阵重新可达，但未在真实 claude 夹具上验证过（本机 Win11 禁运行）；需在 Linux/macOS runner 上取消 ignore 并跑绿后再删除本属性"]
     async fn nonzero_exit_with_empty_stderr_preserves_structured_provider_failure() {
         use loom_core::agent_profile::AdapterKind;
         use loom_core::runtime_discovery::{RuntimeSearchEnvironment, with_runtime_configuration};

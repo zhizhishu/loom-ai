@@ -592,6 +592,41 @@ struct UserDelete {
     purge_data: Option<bool>,
 }
 
+/// Shared post-tombstone cleanup for both identity stores. The caller holds the
+/// identity transition write lock from the durable tombstone through this call.
+/// Every step is retryable; do not drop grant mappings before Node revocation.
+pub(crate) async fn finish_user_deletion(
+    state: &WebState,
+    user_id: &str,
+) -> Result<super::auth::RemovedCloudMember, &'static str> {
+    if !super::auth::valid_cloud_user_id(user_id) || user_id == CLOUD_OWNER_ID {
+        return Err("identity_invalid_input");
+    }
+    revoke_user_execution_nodes(&state.nodes, user_id).await?;
+    let removed = state.sessions.revoke_user_sessions_for_deletion(user_id)
+        .map_err(|_| "session_revocation_failed")?;
+    state.tenants.shutdown_tenant(user_id).await;
+    state.multiuser.forget_user(user_id).map_err(|_| "multiuser_store_unavailable")?;
+    Ok(removed)
+}
+
+/// Compatibility implementation using the Hub's existing public tenant APIs.
+/// WAVE0-WIRE: replace this body with the track 0A bulk
+/// `nodes::revoke_all_nodes_for_tenant` API after merge. That API must also
+/// fence pairing/reconnect races and revoke pending pairing tickets/run grants.
+async fn revoke_user_execution_nodes(
+    nodes: &super::nodes::Hub,
+    user_id: &str,
+) -> Result<(), &'static str> {
+    let listed = nodes.list_nodes_for_tenant(Some(user_id)).await?;
+    let rows = listed.get("nodes").and_then(Value::as_array).ok_or("node_store_unavailable")?;
+    for row in rows {
+        let node_id = row.get("nodeId").and_then(Value::as_str).ok_or("node_store_unavailable")?;
+        nodes.revoke_node_for_tenant(Some(user_id), node_id).await?;
+    }
+    Ok(())
+}
+
 async fn user_delete(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -612,11 +647,24 @@ async fn user_delete(
     {
         return failure(StatusCode::BAD_REQUEST, "identity_invalid_input");
     }
+    let _transition = state.multiuser.identity_transition.write().await;
     // Persist first: the store removes the account, reserves its id and every
     // subject it held via tombstones, and writes the audit row in one commit.
     if let Err(error) = state.identities.delete_user(&user_id, actor) {
         return identity_failure(error);
     }
+    let deleted_at = match state.identities.deleted_at_for_user(&user_id, actor) {
+        Ok(deleted_at) => deleted_at,
+        Err(error) => return identity_failure(error),
+    };
+    if let Err(code) = finish_user_deletion(&state, &user_id).await {
+        return message_failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            code,
+            "删除已持久化，级联清理未完成；请重试同一操作。",
+        );
+    }
+    // Supplementary transport audit must not prevent credential revocation.
     if audit(
         &state.identities,
         actor,
@@ -626,14 +674,6 @@ async fn user_delete(
         &headers,
         address,
     ).record_checked(json!({"purgeData": body.purge_data == Some(true)})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
-    if let Err(_failure) = state.sessions.revoke_user_sessions(&user_id) {
-        return message_failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "session_revocation_failed",
-            "删除已持久化，该用户会话撤销未完成；请重试同一操作以再次撤销。",
-        );
-    }
-    state.tenants.shutdown_tenant(&user_id).await;
     // Default keeps every byte of data. An explicit purge only clears an empty
     // directory: `purge_user_dir` refuses non-empty roots by design, so a real
     // retention decision is always an operator action, never a route side effect.
@@ -648,6 +688,7 @@ async fn user_delete(
     Json(json!({
         "ok": true,
         "userId": user_id,
+        "deletedAt": deleted_at,
         "purged": purged,
         "purgeNote": purge_note,
         "dataRetention": if body.purge_data == Some(true) { "purge_requested" } else { "kept" },
@@ -925,6 +966,183 @@ async fn audit_list(
         return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
     }
     Json(json!({"audit": rows})).into_response()
+}
+
+#[cfg(test)]
+mod deletion_tests {
+    use super::*;
+    use crate::auth::{CloudMemberFailure, DeviceClaim, Sessions};
+    use loom_core::application::{CoreConfig, embedded};
+    use loom_core::runtime_discovery::RuntimeSearchEnvironment;
+
+    struct Fixture {
+        state: WebState,
+        owner: Arc<Session>,
+        root: std::path::PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::fs::canonicalize(std::env::temp_dir()).unwrap()
+                .join(format!("loom-delete-cascade-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&root).unwrap();
+            let sessions = Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap());
+            let ticket = sessions.login_ticket().unwrap();
+            let grant = sessions.authorize_ticket(&ticket).unwrap();
+            let (_, owner) = sessions.issue_ticket(grant, crate::new_token().unwrap()).unwrap();
+            let (identities, code) = IdentityStore::open(&root, true, None, None).unwrap();
+            identities.claim_owner_github("42", "owner", None, None, code.as_deref()).unwrap();
+            let (core, _runner) = embedded(
+                CoreConfig {
+                    data_dir: root.join("core"),
+                    skill_library_root: root.join("skills"),
+                    runtime_camp_files_root: root.join("camp-files"),
+                    mcp_config_path: None,
+                    require_existing_authority: false,
+                    automation_scheduler_control: None,
+                    removed_skill_project_roots: Default::default(),
+                },
+                Arc::new(RuntimeSearchEnvironment::capture_initial()),
+            ).unwrap();
+            let events = super::super::EventLog::new("deletion-test");
+            let nodes = crate::nodes::Hub::for_core(&core, sessions.clone(), &root).unwrap();
+            let multiuser = Arc::new(crate::multiuser::Multiuser::open(&root, sessions.clone()).unwrap());
+            let state = WebState {
+                agents: crate::computer_agent::AgentGrants::with_core(&root, 4317, core.clone()),
+                computer: Arc::new(crate::computer::Computer::from_env()),
+                node_computers: Arc::new(crate::computer::NodeComputers::new()),
+                native_discovery: Arc::new(crate::native_discovery::NativeDiscovery::from_env()),
+                tenants: Arc::new(crate::tenants::TenantManager::new(
+                    core.clone(), events.clone(), root.clone(), root.join("unused-host"), "deletion-test".into(),
+                )),
+                core,
+                channels: None,
+                updates: None,
+                sessions,
+                network: Arc::new(crate::network::Network::new("127.0.0.1:4317".parse().unwrap(), None).unwrap()),
+                assets: root.join("assets"),
+                cached_assets: Arc::new(std::collections::HashMap::new()),
+                epoch: "deletion-test".into(),
+                requests: Arc::new(tokio::sync::Semaphore::new(1)),
+                uploads: Arc::new(tokio::sync::Semaphore::new(1)),
+                upload_attempts: Arc::new(crate::uploads::Attempts::default()),
+                files: Arc::new(crate::resources::Handles::default()),
+                downloads: Arc::new(crate::downloads::Downloads::new().unwrap()),
+                nodes,
+                multiuser,
+                events,
+                identities: Arc::new(identities),
+                mail_jobs: Arc::new(tokio::sync::Semaphore::new(1)),
+                oauth: Arc::new(crate::oauth::OAuthManager::new(crate::oauth::OAuthConfig::from_env())),
+                deployment: crate::Deployment::Personal,
+            };
+            Self { state, owner, root }
+        }
+
+        fn member_session(&self, id: &str) -> (String, Arc<Session>) {
+            let ticket = self.state.sessions.login_ticket_for_user(id).unwrap();
+            let grant = self.state.sessions.authorize_ticket(&ticket).unwrap();
+            self.state.sessions.issue_ticket_with_device(
+                grant, crate::new_token().unwrap(), DeviceClaim::default(),
+            ).unwrap()
+        }
+
+        async fn pair(&self, id: &str) -> String {
+            let (code, _) = self.state.nodes.create_pairing_ticket_for_tenant(Some(id)).await.unwrap();
+            self.state.nodes.redeem_pairing_ticket_for_tenant(
+                Some(id), &code, "127.0.0.1".parse().unwrap(),
+            ).await.unwrap().node_id
+        }
+
+        async fn admin_delete(&self, id: &str) -> Response {
+            user_delete(
+                State(self.state.clone()), Extension(self.owner.clone()), Method::DELETE,
+                HeaderMap::new(), ConnectInfo("127.0.0.1:4317".parse().unwrap()),
+                Path(id.to_owned()), Json(UserDelete { confirm_user_id: id.to_owned(), purge_data: None }),
+            ).await
+        }
+
+        async fn cloud_delete(&self, id: &str) -> Response {
+            crate::cloud_delete_user(
+                State(self.state.clone()), Extension(self.owner.clone()), Path(id.to_owned()),
+            ).await
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_deletion_retries_after_grant_cleanup_failure() {
+        let fixture = Fixture::new();
+        let invite = fixture.state.identities.create_invite(CLOUD_OWNER_ID, String::new(), 3600, None, None).unwrap();
+        let member = fixture.state.identities.redeem_invite_with_password(
+            &invite.token, "Guest", "guest", "correct horse battery",
+        ).unwrap();
+        let (bearer, session) = fixture.member_session(&member.id);
+        let node = fixture.pair(&member.id).await;
+        fixture.state.multiuser.record_camp("member-camp", &member.id).unwrap();
+        let path = fixture.root.join("cloud-multiuser.json");
+        let backup = fixture.root.join("saved-grants");
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(fixture.admin_delete(&member.id).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let deleted_at = fixture.state.identities.deleted_at_for_user(&member.id, CLOUD_OWNER_ID).unwrap();
+        assert!(deleted_at.is_some());
+        assert!(fixture.state.identities.get_user(&member.id).is_none());
+        assert!(fixture.state.sessions.authenticate(&bearer).is_none());
+        assert!(*session.revoked.borrow());
+        assert!(fixture.state.nodes.assert_node_owned_by_tenant(Some(&member.id), &node).await.is_err());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(backup, path).unwrap();
+        assert_eq!(fixture.admin_delete(&member.id).await.status(), StatusCode::OK);
+        assert_eq!(fixture.admin_delete(&member.id).await.status(), StatusCode::OK);
+        assert_eq!(fixture.state.identities.deleted_at_for_user(&member.id, CLOUD_OWNER_ID).unwrap(), deleted_at);
+        let grants: Value = serde_json::from_slice(&std::fs::read(fixture.root.join("cloud-multiuser.json")).unwrap()).unwrap();
+        assert!(!serde_json::to_string(&grants).unwrap().contains(&member.id));
+        assert_eq!(fixture.admin_delete("unknown").await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(fixture.admin_delete(CLOUD_OWNER_ID).await.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn cloud_deletion_retries_after_node_store_failure() {
+        let mut fixture = Fixture::new();
+        fixture.state.sessions.create_cloud_member(&fixture.owner, "guest", None).unwrap();
+        fixture.state.sessions.create_cloud_member(&fixture.owner, "other", None).unwrap();
+        let (bearer, session) = fixture.member_session("guest");
+        let (other_bearer, _) = fixture.member_session("other");
+        let node = fixture.pair("guest").await;
+        fixture.state.multiuser.record_camp("member-camp", "guest").unwrap();
+        // A broken ownership side table refuses Node cleanup before credentials
+        // or grant mappings are touched. The durable auth tombstone still gates login.
+        let ledger = fixture.root.join("node-tenants.json");
+        let original = std::fs::read(&ledger).unwrap();
+        std::fs::write(&ledger, b"broken").unwrap();
+        // Ownership is cached once per Hub. Reopen the Hub to exercise the
+        // restart path instead of assuming a live cache rereads disk.
+        fixture.state.nodes = crate::nodes::Hub::start(
+            fixture.state.sessions.clone(), fixture.state.nodes.store.clone(),
+        );
+        assert_eq!(fixture.cloud_delete("guest").await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(fixture.state.sessions.find_cloud_user("guest").is_none());
+        assert!(fixture.state.sessions.login_ticket_for_user("guest").is_err());
+        std::fs::write(&ledger, original).unwrap();
+        fixture.state.nodes = crate::nodes::Hub::start(
+            fixture.state.sessions.clone(), fixture.state.nodes.store.clone(),
+        );
+        assert_eq!(fixture.cloud_delete("guest").await.status(), StatusCode::OK);
+        assert_eq!(fixture.cloud_delete("guest").await.status(), StatusCode::OK);
+        assert!(fixture.state.sessions.authenticate(&bearer).is_none());
+        assert!(*session.revoked.borrow());
+        assert!(fixture.state.sessions.authenticate(&other_bearer).is_some());
+        assert!(fixture.state.nodes.assert_node_owned_by_tenant(Some("guest"), &node).await.is_err());
+        assert_eq!(fixture.state.sessions.create_cloud_member(&fixture.owner, "guest", None).err().unwrap(), CloudMemberFailure::Reserved);
+        assert_eq!(fixture.cloud_delete("unknown").await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(fixture.cloud_delete(CLOUD_OWNER_ID).await.status(), StatusCode::NOT_FOUND);
+    }
 }
 
 
