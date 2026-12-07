@@ -1013,8 +1013,8 @@ describe('renewable browser authentication', () => {
     await remote!.agents!.grant({ assistantId: 'agent-a', deviceId: 'sha256:node', scope: 'control', expectedConfigDigest: 'f'.repeat(64), ttlSeconds: 300 })
     // The device lives on the node while the consent and the standing grant live on the Host,
     // so the grant request must name the node instead of letting the Host guess it.
-    expect(bodies.filter(entry => entry.path === '/api/v1/computer/agents/grant')).toEqual([
-      { path: '/api/v1/computer/agents/grant', body: expect.objectContaining({ nodeId: 'node_a', deviceId: 'sha256:node', consent: true, assistantId: 'agent-a', scope: 'control' }) }
+    expect(bodies.filter(entry => entry.path === '/api/v1/computer/nodes/node_a/agents/grant')).toEqual([
+      { path: '/api/v1/computer/nodes/node_a/agents/grant', body: expect.objectContaining({ deviceId: 'sha256:node', consent: true, assistantId: 'agent-a', scope: 'control' }) }
     ])
     await remote!.agents!.decideApproval!('approval-1', 'approve', 'run', 'd'.repeat(64))
     expect(bodies.filter(entry => entry.path === '/api/v1/computer/agents/approvals/decide')).toEqual([

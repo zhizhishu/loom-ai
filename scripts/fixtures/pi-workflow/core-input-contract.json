@@ -413,6 +413,15 @@
           "task"
         ],
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "read_only",
+              "worktree_write"
+            ],
+            "default": "read_only",
+            "description": "read_only (the default) lets the child read only. worktree_write lets it write inside one fresh child worktree and returns that worktree as artifactRef; Core refuses it without this Run's live fenced write claim."
+          },
           "task": {
             "type": "string",
             "minLength": 1,

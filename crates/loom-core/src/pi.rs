@@ -1578,10 +1578,12 @@ mod managed_workflow_source_tests {
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(schema["required"], json!(["task"]));
         let properties = schema["properties"].as_object().unwrap();
-        assert_eq!(properties.len(), 4);
-        for key in ["task", "focus", "timeoutSeconds", "maxSummaryChars"] {
+        assert_eq!(properties.len(), 5);
+        for key in ["mode", "task", "focus", "timeoutSeconds", "maxSummaryChars"] {
             assert!(properties.contains_key(key), "missing {key}");
         }
+        assert_eq!(properties["mode"]["enum"], json!(["read_only", "worktree_write"]));
+        assert_eq!(properties["mode"]["default"], "read_only");
         assert_eq!(properties["timeoutSeconds"]["maximum"], 120);
         assert_eq!(properties["maxSummaryChars"]["maximum"], 8192);
         for forbidden in ["runId", "depth", "tools", "model", "cwd", "workspaceReal"] {
