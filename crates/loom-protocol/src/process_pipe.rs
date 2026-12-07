@@ -75,6 +75,22 @@ pub enum ProcessArgument {
     MaterializedFile { path: String },
 }
 
+/// Optional PTY shape requested at launch. `None` keeps the classic separate
+/// stdout/stderr pipe transport with no terminal emulation. Both dimensions
+/// must be positive; u16 bounds the shape at the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PtySize {
+    pub cols: u16,
+    pub rows: u16,
+}
+impl PtySize {
+    pub fn validate(&self) -> PipeResult<()> {
+        if self.cols == 0 || self.rows == 0 { return Err("pipe_pty_size"); }
+        Ok(())
+    }
+}
+
 /// A closed request built by trusted Core. Node admission additionally verifies
 /// its own published CLI identity and workspace policy before a spec is built.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +115,10 @@ pub struct ProcessOpenV1 {
     /// v2 only: authenticated Core binds the exact frozen command settings and review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_hook_grant: Option<crate::command_hooks::CodexHookGrantV1>,
+    /// Optional PTY shape. Absent keeps the pre-PTY serialization byte-identical
+    /// for old digests; present must be a positive terminal shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pty: Option<PtySize>,
 }
 impl std::fmt::Debug for ProcessOpenV1 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -151,6 +171,7 @@ impl ProcessOpenV1 {
                 return Err("pipe_environment");
             }
         }
+        if let Some(pty) = &self.pty { pty.validate()?; }
         if let Some(bundle) = &self.bundle {
             if bundle.agent_id != self.session.member_id { return Err("pipe_bundle_owner"); }
             crate::run_bundle::validate(bundle, &crate::run_bundle::BundleExpectation {
@@ -262,6 +283,39 @@ impl BindProcessOwner {
     }
 }
 
+/// A controller's PTY resize request. The node answers with the existing
+/// `State` snapshot or a `Refused` echoing this exact request id; resize never
+/// creates a new control receipt kind.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProcessResize {
+    pub key: RemoteProcessKey,
+    pub owner: AgentRunOwner,
+    pub controller_id: String,
+    pub request_id: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+impl std::fmt::Debug for ProcessResize {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessResize").field("key", &self.key)
+            .field("request_id", &self.request_id)
+            .field("cols", &self.cols).field("rows", &self.rows)
+            .finish_non_exhaustive()
+    }
+}
+impl ProcessResize {
+    pub fn validate(&self) -> PipeResult<()> {
+        self.key.validate()?;
+        self.owner.validate()?;
+        if !valid_id(&self.controller_id) || !valid_id(&self.request_id) {
+            return Err("pipe_resize_identity");
+        }
+        if self.cols == 0 || self.rows == 0 { return Err("pipe_pty_size"); }
+        Ok(())
+    }
+}
+
 // Protocol frames are heap-allocated and serialized one at a time; the enum's
 // stack size has no performance meaning here. Boxing Open would churn
 // cross-crate constructors without changing the JSON wire format.
@@ -272,6 +326,7 @@ pub enum ProcessPipeCommand {
     Open { launch: ProcessOpenV1 },
     Input { input: ProcessInputV1 },
     BindOwner { binding: BindProcessOwner },
+    Resize { resize: ProcessResize },
     Terminate { key: RemoteProcessKey, request_id: String, budget_ms: u32 },
     Release { key: RemoteProcessKey, controller_id: String, request_id: String,
         acked_event_seq: u64, abandon_output: bool },
@@ -284,6 +339,7 @@ impl std::fmt::Debug for ProcessPipeCommand {
             Self::Open { launch } => ("open", &launch.key),
             Self::Input { input } => ("input", &input.key),
             Self::BindOwner { binding } => ("bindOwner", &binding.key),
+            Self::Resize { resize } => ("resize", &resize.key),
             Self::Terminate { key, .. } => ("terminate", key),
             Self::Release { key, .. } => ("release", key),
             Self::Resume { key, .. } => ("resume", key),
@@ -299,6 +355,7 @@ impl ProcessPipeCommand {
             Self::Open { launch } => launch.validate(),
             Self::Input { input } => input.decode().map(|_| ()),
             Self::BindOwner { binding } => binding.validate(),
+            Self::Resize { resize } => resize.validate(),
             Self::Terminate { key, request_id, budget_ms } => {
                 key.validate()?;
                 if !valid_id(request_id) || !(1..=5000).contains(budget_ms) {
@@ -582,5 +639,94 @@ mod tests {
         let invalid = ProcessControlReply { key, body: ProcessControlBody::Terminated {
             request_id: "stop-1".into(), leader_exited: false, tree_stopped: true } };
         assert_eq!(invalid.validate(), Err("pipe_termination_receipt"));
+    }
+    #[test]
+    fn pty_launch_roundtrips_and_legacy_open_bytes_and_digest_stay_identical() {
+        // An old launch without `pty` must serialize byte-identically: the
+        // absent option never enters the canonical Open digest.
+        let legacy = concat!(
+            r#"{"version":1,"key":{"nodeId":"node-1","processId":"process-1","processEpoch":3},"#,
+            r#""session":{"memberId":"member-1","logicalSessionId":"session-1","workspaceId":"workspace-1","controllerId":"controller-1"},"#,
+            r#""owner":{"agentRunId":"run-1","executionEpoch":7},"builtinTasksEnabled":false,"adapterKind":"codex-cli","catalogGeneration":1,"#,
+            r#""programIdentity":"identity","program":"/bin/codex","cwd":"/workspace","args":[{"kind":"literal","value":"app-server"}],"environment":[]}"#
+        );
+        let plain: ProcessOpenV1 = serde_json::from_str(legacy).unwrap();
+        plain.validate().unwrap();
+        assert_eq!(serde_json::to_vec(&plain).unwrap(), legacy.as_bytes());
+        assert_eq!(plain.digest().unwrap(), digest(legacy.as_bytes()));
+        assert!(serde_json::to_value(&plain).unwrap().get("pty").is_none());
+
+        // A PTY launch carries the shape on the wire and roundtrips exactly.
+        let mut sized = plain.clone();
+        sized.pty = Some(PtySize { cols: 120, rows: 40 });
+        sized.validate().unwrap();
+        let json = serde_json::to_string(&sized).unwrap();
+        assert!(json.contains(r#""pty":{"cols":120,"rows":40}"#));
+        let parsed: ProcessOpenV1 = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, sized);
+        assert_eq!(parsed.digest().unwrap(), sized.digest().unwrap());
+        assert_ne!(sized.digest().unwrap(), plain.digest().unwrap());
+
+        // Bounds: zero dimensions are refused, and the wire refuses a width
+        // beyond u16 instead of wrapping it.
+        assert_eq!(PtySize { cols: 0, rows: 40 }.validate(), Err("pipe_pty_size"));
+        assert_eq!(PtySize { cols: 120, rows: 0 }.validate(), Err("pipe_pty_size"));
+        let mut zero = plain.clone();
+        zero.pty = Some(PtySize { cols: 1, rows: 0 });
+        assert_eq!(zero.validate(), Err("pipe_pty_size"));
+        let mut value = serde_json::to_value(&sized).unwrap();
+        value["pty"]["cols"] = serde_json::json!(70_000);
+        assert!(serde_json::from_value::<ProcessOpenV1>(value).is_err());
+        let mut value = serde_json::to_value(&sized).unwrap();
+        value["pty"]["unknown"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<ProcessOpenV1>(value).is_err());
+    }
+    #[test]
+    fn resize_command_roundtrips_and_validates_identity_and_bounds() {
+        let key = input().key;
+        let resize = ProcessResize {
+            key: key.clone(),
+            owner: AgentRunOwner { agent_run_id: "run-1".into(), execution_epoch: 7 },
+            controller_id: "controller-1".into(), request_id: "resize.1".into(),
+            cols: 80, rows: 24,
+        };
+        resize.validate().unwrap();
+        let command = ProcessPipeCommand::Resize { resize: resize.clone() };
+        command.validate().unwrap();
+        let json = serde_json::to_string(&command).unwrap();
+        assert!(json.contains(r#""operation":"resize""#));
+        assert!(json.contains(r#""cols":80"#) && json.contains(r#""rows":24"#));
+        assert_eq!(serde_json::from_str::<ProcessPipeCommand>(&json).unwrap(), command);
+        assert!(!format!("{command:?}").contains("controller-1"));
+
+        // Identity and bounds refusals keep the frame closed end to end.
+        let mut bad = resize.clone();
+        bad.controller_id = String::new();
+        assert_eq!(bad.validate(), Err("pipe_resize_identity"));
+        bad = resize.clone();
+        bad.request_id = "../escape".into();
+        assert_eq!(bad.validate(), Err("pipe_resize_identity"));
+        bad = resize.clone();
+        bad.owner.execution_epoch = 0;
+        assert_eq!(bad.validate(), Err("pipe_run_identity"));
+        bad = resize.clone();
+        bad.key.process_id = "".into();
+        assert_eq!(bad.validate(), Err("pipe_process_identity"));
+        bad = resize.clone();
+        bad.cols = 0;
+        assert_eq!(bad.validate(), Err("pipe_pty_size"));
+        bad = resize.clone();
+        bad.rows = 0;
+        assert_eq!(ProcessPipeCommand::Resize { resize: bad }.validate(), Err("pipe_pty_size"));
+        // Overflow: u16 cannot represent a huge width, so the wire refuses it.
+        let mut value = serde_json::to_value(&resize).unwrap();
+        value["cols"] = serde_json::json!(70_000);
+        assert!(serde_json::from_value::<ProcessResize>(value).is_err());
+
+        // No new control receipt kind: a resize is answered with the existing
+        // State snapshot or a Refused echoing this exact request id.
+        let refused = ProcessControlReply { key, body: ProcessControlBody::Refused {
+            request_id: Some("resize.1".into()), code: "pipe_pty_size".into() } };
+        refused.validate().unwrap();
     }
 }

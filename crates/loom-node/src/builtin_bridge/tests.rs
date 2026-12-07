@@ -25,7 +25,7 @@ impl Fixture {
             adapter_kind: "claude-code-cli".into(), catalog_generation: 1,
             program_identity: "fixture-native-identity".into(),
             program: std::env::current_exe().unwrap().to_string_lossy().into_owned(),
-            cwd: root.to_string_lossy().into_owned(), args: vec![], environment: vec![], bundle: None,
+            cwd: root.to_string_lossy().into_owned(), args: vec![], environment: vec![], bundle: None, pty: None,
         };
         Self { root, bridge, launch }
     }

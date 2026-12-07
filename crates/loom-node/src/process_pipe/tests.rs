@@ -15,7 +15,7 @@ fn launch(id: &str) -> ProcessOpenV1 {
         program_identity: loom_process_boundary::inspect_application_identity(&std::env::current_exe().unwrap()).unwrap(),
         program: std::env::current_exe().unwrap().to_string_lossy().into(),
         cwd: std::env::current_dir().unwrap().to_string_lossy().into(),
-        args: vec![], environment: vec![], bundle: None,
+        args: vec![], environment: vec![], bundle: None, pty: None,
     }
 }
 fn private_root(name: &str) -> PathBuf {

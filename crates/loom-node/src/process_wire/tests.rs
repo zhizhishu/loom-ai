@@ -107,6 +107,7 @@ impl Fixture {
             args: vec![],
             environment: vec![],
             bundle: None,
+            pty: None,
         };
         let materials = bridge.prepare(&launch).unwrap();
         let context_path = PathBuf::from(
