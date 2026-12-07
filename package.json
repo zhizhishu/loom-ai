@@ -40,7 +40,9 @@
     "test:rust:staged": "node scripts/check-rust-staged.mjs",
     "dev": "pnpm build:execution-web && pnpm core:build:debug && node scripts/dev-desktop.mjs",
     "build:execution-web": "node scripts/build-execution-web.mjs",
-    "build:desktop": "node scripts/check-release-source.mjs && pnpm build:web && pnpm build:execution-web && electron-vite build",
+    "build:desktop": "node scripts/check-release-source.mjs && pnpm build:web && pnpm build:execution-web && electron-vite build && pnpm canvas:stage",
+    "canvas:stage": "node scripts/lib/server-canvas-runtime.mjs --destination out/canvas-runtime",
+    "canvas:test": "node --test scripts/lib/server-canvas-runtime.test.mjs",
     "build": "pnpm core:build && pnpm build:desktop",
     "build:macos:arm64": "pnpm core:build:macos:arm64 && pnpm build:desktop",
     "build:macos:x64": "pnpm core:build:macos:x64 && pnpm build:desktop",
@@ -234,6 +236,7 @@
     },
     "files": [
       "out/**/*",
+      "!out/canvas-runtime/**/*",
       "package.json"
     ],
     "afterPack": "scripts/after-pack.cjs",
@@ -270,6 +273,14 @@
         {
           "from": "skills",
           "to": "skills"
+        },
+        {
+          "from": "out/canvas-runtime/scripts",
+          "to": "scripts"
+        },
+        {
+          "from": "out/canvas-runtime/node_modules",
+          "to": "node_modules"
         }
       ],
       "binaries": [
@@ -331,6 +342,14 @@
         {
           "from": "skills",
           "to": "skills"
+        },
+        {
+          "from": "out/canvas-runtime/scripts",
+          "to": "scripts"
+        },
+        {
+          "from": "out/canvas-runtime/node_modules",
+          "to": "node_modules"
         }
       ],
       "artifactName": "LOOM-${version}-${arch}.${ext}"

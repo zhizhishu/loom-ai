@@ -5,6 +5,8 @@ import remarkGfm from 'remark-gfm'
 import type { LoomReviewRecordReceipt } from '@contracts'
 import { useThreadClient } from '../camp-client'
 import { readErrorMessage } from '../error-message'
+import { useOptionalFilePreview } from '../FilePreviewContext'
+import { AgentMarkdown } from './AgentMarkdown'
 import { ArtifactPdfPreview } from './ArtifactPdfPreview'
 import { ArtifactPptxPreview } from './ArtifactPptxPreview'
 import { ArtifactSelectionActions } from './ArtifactSelectionActions'
@@ -17,14 +19,17 @@ import './artifact-ux.css'
 import type { ArtifactSelection } from './types'
 import {
   acceptanceLabel,
+  ARTIFACT_HTML_FRAME_SANDBOX,
   artifactCandidateFacts,
   artifactDownload,
   artifactFileName,
+  artifactHtmlFrameDocument,
   artifactPreviewKind,
   artifactReviewLabel,
   artifactReviewRejectionMessage,
   artifactSizeLabel,
   artifactVersionLabel,
+  artifactWorkspaceReference,
   newReviewDraft,
   readArtifactPreview,
   reviewDraftComplete,
@@ -121,6 +126,109 @@ export function ArtifactReviewBlockedNotice({ reason, onRefresh, onReleaseRework
 }
 
 /**
+ * 网页成果（Canvas 单文件页面）的两个阅读态：视觉预览与源码。默认视觉——文本只做两态显示，
+ * 不改变归档字节，也不额外渲染第二份正文。
+ */
+export type ArtifactHtmlView = 'visual' | 'source'
+
+/**
+ * 网页预览 / 源码查看的切换。`.html`/`.htm` 才有它；视觉态是默认值，源码态只是同一份文本的
+ * 另一个显示形态，不重新取数、不改变验收或归档。
+ */
+export function ArtifactHtmlViewSwitch({ mode, onChange }: {
+  mode: ArtifactHtmlView
+  onChange(next: ArtifactHtmlView): void
+}): React.JSX.Element {
+  return <span className="ln-artifact-html-switch" role="group" aria-label="网页视图" data-testid="artifact-html-switch">
+    <button
+      type="button" className="ln-artifact-download" data-testid="artifact-html-visual"
+      data-active={mode === 'visual' ? 'true' : 'false'} aria-pressed={mode === 'visual'}
+      onClick={() => onChange('visual')}
+    >网页预览</button>
+    <button
+      type="button" className="ln-artifact-download" data-testid="artifact-html-source"
+      data-active={mode === 'source' ? 'true' : 'false'} aria-pressed={mode === 'source'}
+      onClick={() => onChange('source')}
+    >源码查看</button>
+  </span>
+}
+
+/**
+ * 网页成果的隔离预览。iframe 的 `sandbox` 只放行脚本，且永远不带 `allow-same-origin`：
+ * 文档在不透明来源里跑脚本，读不到应用的存储、cookie 与 DOM，也不能提交表单、弹窗或改顶层。
+ * 文档另带一条固定 CSP：脚本与样式只认内联（Canvas 单文件），图片/字体/媒体只认 data: 与 blob:，
+ * 连接、表单与 base 改写全关——CDN、远程图片、接口请求与相对路径资源都进不来。
+ * srcdoc 里只有「一条 doctype + 一条 CSP meta + 原件文本」，不改原件字节，也不做任何 HTML 解析或重写。
+ * 多文件网页请看旁边的「当前工作区网页预览」，不要在这里给口子。
+ */
+export function ArtifactHtmlFrame({ text, fileName }: { text: string; fileName: string }): React.JSX.Element {
+  return <div className="ln-artifact-media" data-html-view="visual">
+    <iframe
+      className="ln-artifact-frame"
+      data-testid="artifact-html-frame"
+      title={`${fileName} · 网页预览`}
+      srcDoc={artifactHtmlFrameDocument(text)}
+      sandbox={ARTIFACT_HTML_FRAME_SANDBOX}
+      referrerPolicy="no-referrer"
+      style={{ width: '100%', height: 'min(70vh, 720px)', minHeight: '320px', border: '0', borderRadius: '12px', background: '#fff' }}
+    />
+    <p className="ln-artifact-image-hint">隔离预览：脚本在沙箱内运行、读不到应用数据；CDN、远程图片与接口请求被策略挡住。多文件网页请用「当前工作区网页预览」。</p>
+  </div>
+}
+
+/**
+ * 「当前工作区网页预览」：把会话工作区里的同名路径交给桌面端内置的文件预览（真 HtmlFileViewer），
+ * 不是在弹窗里再开一个渲染器。这是唯一能看多文件网页与超过归档预览上限的回退入口。
+ *
+ * 事实边界刻意写明：这个入口读的是当前工作区里的同名文件，不是你正在验收的那份不可变归档：
+ * 同一路径可能已被改动、已不存在，Mission 若在独立工作目录（worktree）里生成过文件，同名路径
+ * 还可能根本不在当前工作区。没有 FilePreview 上下文时（浏览器/嵌入式挂载）不渲染任何按钮，
+ * 调用方走原有提示，不造一个点不动的入口。
+ *
+ * 真的打开成功后必须交还浮层（`onOpened`）：文件预览面站在成果浮层后面，遮罩不关就会被焦点陷阱
+ * 卡住，用户点不到任何东西。失败不交还，错误留在原地。
+ */
+export function ArtifactWorkspacePreviewEntry({ threadId, reference, onOpened = null }: {
+  threadId: string
+  /** 已过 `artifactWorkspaceReference` 的工作区引用；null 由调用方决定不渲染。 */
+  reference: string
+  /** 已在预览或系统应用里真的打开之后的回调（成果浮层用它关自己）；error 不调。 */
+  onOpened?: (() => void) | null
+}): React.JSX.Element | null {
+  const preview = useOptionalFilePreview()
+  const [opening, setOpening] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  // 端口/工作区不成立就不画按钮：绝不交一个不存在的入口给用户点。
+  if (preview === null || threadId.trim() === '') return null
+  const open = async (): Promise<void> => {
+    if (opening) return
+    setOpening(true)
+    setFailure(null)
+    let opened = false
+    try {
+      // 只发既有的 camp_workspace 授权引用；路径授权、根目录校验与打开结果全由文件预览服务决定。
+      const outcome = await preview.open({ kind: 'camp_workspace', threadId, rawReference: reference })
+      if (outcome.kind === 'error') setFailure(outcome.error.message === '' ? '打不开这个工作区文件。' : outcome.error.message)
+      // preview = 已在内置预览里打开；system = 已交给系统应用打开。两者都是真的打开，才交还浮层。
+      else if (outcome.kind === 'preview' || outcome.kind === 'system') opened = true
+    } catch (error) {
+      setFailure(readErrorMessage(error, '打不开这个工作区文件。'))
+    }
+    // 先收掉这次点击的 pending，再交还浮层：不让回调触发卸载后还在自己身上 setState。
+    setOpening(false)
+    if (opened) onOpened?.()
+  }
+  return <div className="ln-artifact-workspace-preview" data-workspace-preview="true">
+    <button
+      type="button" className="ln-artifact-retry" data-testid="artifact-workspace-preview"
+      disabled={opening} aria-busy={opening} onClick={() => { void open() }}
+    >{opening ? '正在打开当前工作区网页…' : '当前工作区网页预览'}</button>
+    <p className="ln-artifact-fact-note">同名当前文件，不是归档；任务若在独立工作目录生成，此处可能没有该文件。</p>
+    {failure !== null && <p className="ln-artifact-error" role="alert">{failure}</p>}
+  </div>
+}
+
+/**
  * 成果浮层（原生界面）。焦点陷阱、Escape 关闭、滚动锁由 Radix Dialog 提供；
  * 正文只显示 loom.artifact.preview 真实返回的文本，上下文只显示真实的候选/评审/核验投影。
  * 这里不缓存第二份正文，也不在挂载或刷新时自动写任何验收结论。
@@ -150,7 +258,13 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   const { artifact, bundle } = selection
   const missionId = bundle.mission.missionId
   const fileName = artifactFileName(artifact.relativePath)
-  const markdown = artifactPreviewKind(artifact.relativePath) === 'markdown'
+  const previewKind = artifactPreviewKind(artifact.relativePath)
+  const markdown = previewKind === 'markdown'
+  const html = previewKind === 'html'
+  // 只有网页成果才谈得上「当前工作区网页预览」；引用不成立时整条入口不渲染。
+  const workspaceReference = html ? artifactWorkspaceReference(artifact.relativePath) : null
+  // 网页成果默认进隔离的视觉预览；源码只在用户显式切换后显示，切回就重新挂 iframe。
+  const [htmlView, setHtmlView] = useState<ArtifactHtmlView>('visual')
 
   // 触发浮层的那个元素：关闭后焦点必须回到它，找不到就交给浏览器默认处理。
   const opener = useRef<HTMLElement | null>(typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
@@ -190,6 +304,8 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     setComparing(false)
     setPreviousPreview(null)
     setTextSelection(null)
+    // 换一份成果就回到默认的视觉入口，不让上一份的源码态留到下一份网页上。
+    setHtmlView('visual')
   }, [artifact.artifactId])
   useEffect(() => {
     if (!comparing || previousArtifact === null) return
@@ -361,6 +477,12 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     : preview.status === 'unavailable'
       ? <div className="ln-artifact-state" data-state="unavailable" data-reason={preview.reason}>
           {unavailableText(preview.reason)}
+          {/* 网页的归档副本超过 256 KiB 上限时 Core 不交正文（crates/loom-core/src/loom.rs:3889-3896）：
+              这里不造假预览；「当前工作区里的同名文件」是唯一真实的回退，是否有端口由入口自己判断。 */}
+          {html && preview.reason === 'too_large' && workspaceReference !== null && <>
+            <p className="ln-artifact-fact-note">超上限的是归档副本：Core 不会把更大的归档正文交给界面，这里不显示归档预览。</p>
+            <ArtifactWorkspacePreviewEntry threadId={bundle.mission.threadId} reference={workspaceReference} onOpened={onClose}/>
+          </>}
         </div>
       : preview.status === 'error'
         ? <div className="ln-artifact-state" data-state="error" role="alert">
@@ -396,22 +518,29 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                     <p className="ln-artifact-image-hint">{preview.media.mediaType} {uiAttribute("· 点击图片放大")}</p>
                   </div>
           : markdown
-            ? <div className="ln-markdown">
-                {comparing && previousPreview?.status === 'reading' && <div className="ln-artifact-state">{uiAttribute("正在读取上一版…")}</div>}
-                {comparing && previousPreview?.status === 'error' && <div className="ln-artifact-state" role="alert">{previousPreview.message}</div>}
-                {comparing && previousPreview?.status !== 'ready'
-                  ? null
-                  : <ReactMarkdown
-                      remarkPlugins={[[remarkGfm, { singleTilde: false }], ...(comparing ? [remarkDiff] : [])]}
+            // 非对比阅读直接走对话侧同一个 AgentMarkdown（Mermaid/KaTeX/OpenUI 一条链）：它自己就带
+            // `ln-markdown` 外壳，所以这里不再套第二层；对比阅读仍用带 remarkDiff 的 ReactMarkdown。
+            ? comparing
+              ? <div className="ln-markdown">
+                  {previousPreview?.status === 'reading' && <div className="ln-artifact-state">{uiAttribute("正在读取上一版…")}</div>}
+                  {previousPreview?.status === 'error' && <div className="ln-artifact-state" role="alert">{previousPreview.message}</div>}
+                  {previousPreview?.status === 'ready' && <ReactMarkdown
+                      remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkDiff]}
                       skipHtml
                       disallowedElements={['img', 'iframe', 'object', 'embed', 'script', 'style']}
                       unwrapDisallowed
                       urlTransform={defaultUrlTransform}
-                    >{comparing && previousPreview?.status === 'ready'
-                      ? stripLeadingHeading(markdownDiff(previousPreview.text, preview.text))
-                      : stripLeadingHeading(preview.text)}</ReactMarkdown>}
-              </div>
-            : <pre className="ln-artifact-text">{preview.text}</pre>
+                    >{stripLeadingHeading(markdownDiff(previousPreview.text, preview.text))}</ReactMarkdown>}
+                </div>
+              : <AgentMarkdown text={stripLeadingHeading(preview.text)}/>
+            : html && htmlView === 'visual'
+              ? preview.text.trim() === ''
+                ? <div className="ln-artifact-state" data-state="unavailable" data-reason="empty">这份网页没有内容。</div>
+                : <>
+                    <ArtifactHtmlFrame text={preview.text} fileName={fileName}/>
+                    {workspaceReference !== null && <ArtifactWorkspacePreviewEntry threadId={bundle.mission.threadId} reference={workspaceReference} onOpened={onClose}/>}
+                  </>
+              : <pre className="ln-artifact-text" data-html-view={html ? 'source' : undefined}>{preview.text}</pre>
 
   // 可写入口只有一种条件：候选是链头且尚无评审；已有回执则一律锁住。
   const candidate = facts.candidate
@@ -442,6 +571,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 {versionLabel}
               </span>}
             <span className="ln-artifact-head-actions">
+              {html && preview.status === 'ready' && <ArtifactHtmlViewSwitch mode={htmlView} onChange={setHtmlView}/>}
               {openShare !== null && <button
                 type="button" className="ln-artifact-download" data-testid="artifact-share"
                 title={uiAttribute("分享")} aria-label={uiAttribute("分享成果")}

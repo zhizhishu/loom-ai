@@ -1,0 +1,292 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LoomArtifact, MissionRecord } from '@contracts'
+import { ArtifactView, ArtifactHtmlFrame, ArtifactHtmlViewSwitch } from './ArtifactView'
+import {
+  ARTIFACT_HTML_FRAME_SANDBOX,
+  artifactHtmlFrameDocument,
+  type ArtifactPreviewState
+} from './artifact-service'
+import type { ArtifactSelection, WorkBundle } from './types'
+
+/**
+ * 网页成果的两态阅读面：`.html`/`.htm` 默认进隔离的视觉预览（sandbox 只放行脚本，Canvas 页面
+ * 才能在运行时挂载），用户显式切到源码查看；两边读的是同一份归档文本。
+ *
+ * 三种 seam，各证明一件事：
+ * - `renderToStaticMarkup` 证明开关与 iframe 自己画的标记：`sandbox="allow-scripts"`（没有
+ *   same-origin）、srcdoc 里固定 doctype + 固定 CSP 在前、隔离文案。
+ * - 真挂载（`createRoot` + `act`，happy-dom）证明切换行为：默认视觉、点源码换正文、点回视觉重挂、
+ *   换一份成果回到默认视觉；也证明 markdown 走 AgentMarkdown 且只有一层 `ln-markdown`。
+ * - 「当前工作区网页预览」用假的 FilePreview 上下文证明接线：请求是 `camp_workspace` 授权引用、
+ *   没有上下文就不画按钮、打开失败会显示出来。它证明的是接线，不是真的读写工作区。
+ * 脚本真的在 iframe 里跑起来、以及真实工作区文件的预览，仍要 E3 实机。
+ */
+
+const hoisted = vi.hoisted(() => ({
+  client: { request: vi.fn() },
+  readArtifactPreview: vi.fn(),
+  filePreview: null as null | { open: (request: unknown) => Promise<unknown> }
+}))
+
+// 只替换真正发 RPC / 打文件预览的那两个端口：预览回执与打开结果由测试给出，渲染链路保持原样。
+vi.mock('../camp-client', () => ({ useThreadClient: () => hoisted.client }))
+vi.mock('../FilePreviewContext', () => ({ useOptionalFilePreview: () => hoisted.filePreview }))
+vi.mock('./artifact-service', async importOriginal => ({
+  ...(await importOriginal<typeof import('./artifact-service')>()),
+  readArtifactPreview: hoisted.readArtifactPreview
+}))
+// 分享端口、Office/PDF 查看器都带自己的解析器与环境假设，与本轮的网页两态无关：
+// 它们各自的用例（ArtifactPptxPreview.test.tsx、office-preview.test.ts）继续盖住那条链路。
+vi.mock('./share-dialog', () => ({ useOpenShareDialog: () => null }))
+vi.mock('./ArtifactPdfPreview', () => ({ ArtifactPdfPreview: () => null }))
+vi.mock('./ArtifactXlsxPreview', () => ({ ArtifactXlsxPreview: () => null }))
+vi.mock('./ArtifactPptxPreview', () => ({ ArtifactPptxPreview: () => null }))
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+/** Canvas 类页面：界面由内联脚本在运行时挂上去（没有脚本就是空白），另带一个外部图片探测。 */
+const PAGE = '<!DOCTYPE html><html><head><title>报表</title></head><body><div id="root"></div>'
+  + '<script>document.getElementById("root").textContent = "已挂载";</script>'
+  + '<img src="https://example.com/track.png"></body></html>'
+const FRAME_NOTE = '隔离预览：脚本在沙箱内运行、读不到应用数据；CDN、远程图片与接口请求被策略挡住。多文件网页请用「当前工作区网页预览」。'
+const WORKSPACE_NOTE = '同名当前文件，不是归档；任务若在独立工作目录生成，此处可能没有该文件。'
+const TOO_LARGE_NOTE = '该文件较大，暂不支持预览。'
+
+const artifact = (relativePath: string, artifactId = 'file1'): LoomArtifact => ({
+  artifactId, planId: 'p', taskId: 't', agentRunId: 'r', relativePath,
+  sha256: 'a'.repeat(64), sizeBytes: PAGE.length, contentType: 'text/html',
+  creatorId: 'a', createdAt: '2026-11-13T00:00:00Z'
+})
+const mission = { missionId: 'm', threadId: 'th', title: 'Real mission', runningAgentIds: [] } as unknown as MissionRecord
+const bundleOf = (entry: LoomArtifact): WorkBundle => ({
+  mission, plan: null, tasks: [], candidates: [], artifacts: [entry], reviews: [], verifications: []
+})
+
+const roots: Root[] = []
+beforeEach(() => { hoisted.filePreview = null })
+afterEach(() => {
+  for (const root of roots.splice(0)) act(() => root.unmount())
+  document.body.innerHTML = ''
+  hoisted.readArtifactPreview.mockReset()
+})
+
+/** 挂一份成果；预览回执由 mock 给出，等效应里的读取落定后才返回。 */
+async function mount(path: string, state: ArtifactPreviewState, artifactId = 'file1'): Promise<{
+  selection: ArtifactSelection
+  root: Root
+  onClose: ReturnType<typeof vi.fn>
+}> {
+  hoisted.readArtifactPreview.mockResolvedValue(state)
+  const entry = artifact(path, artifactId)
+  const selection: ArtifactSelection = { artifact: entry, candidate: null, bundle: bundleOf(entry) }
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  roots.push(root)
+  const onClose = vi.fn()
+  await act(async () => {
+    root.render(createElement(ArtifactView, { selection, onClose, onRefresh: async () => {} }))
+  })
+  await act(async () => {})
+  return { selection, root, onClose }
+}
+
+/** Radix 的 Dialog 走 Portal，所以正文在 body 上，不在挂载容器里。 */
+const query = <T extends Element>(selector: string): T | null => document.body.querySelector<T>(selector)
+const frame = (): HTMLIFrameElement | null => query<HTMLIFrameElement>('[data-testid="artifact-html-frame"]')
+const sourceButton = (): HTMLButtonElement | null => query<HTMLButtonElement>('[data-testid="artifact-html-source"]')
+const visualButton = (): HTMLButtonElement | null => query<HTMLButtonElement>('[data-testid="artifact-html-visual"]')
+const workspaceEntry = (): HTMLButtonElement | null => query<HTMLButtonElement>('[data-testid="artifact-workspace-preview"]')
+
+/** 从静态标记里取回 srcdoc：属性值被 React 转义过，按同一套实体还原后才是原文。 */
+function srcdocOf(markup: string): string {
+  const value = /srcdoc="([^"]*)"/iu.exec(markup)?.[1] ?? '<missing srcdoc>'
+  return value
+    .replace(/&quot;/gu, '"')
+    .replace(/&#x27;|&#39;/gu, "'")
+    .replace(/&lt;/gu, '<')
+    .replace(/&gt;/gu, '>')
+    .replace(/&amp;/gu, '&')
+}
+
+/** 一个按钮标签；只按名字取整段，不依赖属性顺序。 */
+function buttonTag(markup: string, testId: string): string {
+  return new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`, 'u').exec(markup)?.[0] ?? '<missing button>'
+}
+
+describe('the switch and the frame are drawn without a renderer of their own', () => {
+  it('marks the active mode with aria-pressed and data-active', () => {
+    const visual = renderToStaticMarkup(createElement(ArtifactHtmlViewSwitch, { mode: 'visual', onChange: () => {} }))
+    expect(visual).toContain('role="group"')
+    expect(visual).toContain('aria-label="网页视图"')
+    expect(buttonTag(visual, 'artifact-html-visual')).toContain('data-active="true"')
+    expect(buttonTag(visual, 'artifact-html-visual')).toContain('aria-pressed="true"')
+    expect(buttonTag(visual, 'artifact-html-source')).toContain('data-active="false"')
+    expect(buttonTag(visual, 'artifact-html-source')).toContain('aria-pressed="false"')
+    expect(visual).toContain('网页预览')
+    expect(visual).toContain('源码查看')
+    const source = renderToStaticMarkup(createElement(ArtifactHtmlViewSwitch, { mode: 'source', onChange: () => {} }))
+    expect(buttonTag(source, 'artifact-html-source')).toContain('data-active="true"')
+    expect(buttonTag(source, 'artifact-html-visual')).toContain('data-active="false"')
+  })
+
+  it('runs scripts in an opaque origin and keeps the fixed CSP ahead of the archived page', () => {
+    const html = renderToStaticMarkup(createElement(ArtifactHtmlFrame, { text: PAGE, fileName: 'report.html' }))
+    expect(html).toContain('data-testid="artifact-html-frame"')
+    // 只放行脚本：Canvas 能挂载，但没有 same-origin / 表单 / 弹窗 / 顶层跳转。
+    expect(html).toContain('sandbox="allow-scripts"')
+    expect(html).not.toContain('allow-same-origin')
+    expect(html).not.toContain('allow-forms')
+    expect(html).not.toContain('allow-popups')
+    expect(html).not.toContain('allow-top-navigation')
+    expect(html).toMatch(/referrerpolicy="no-referrer"/iu)
+    expect(html).toContain('data-html-view="visual"')
+    expect(html).toContain(FRAME_NOTE)
+    // srcdoc：固定 doctype 在最前，然后固定 CSP，然后原件逐字符保留（内联脚本还在里面）。
+    const srcdoc = srcdocOf(html)
+    expect(srcdoc).toBe(artifactHtmlFrameDocument(PAGE))
+    expect(srcdoc.startsWith('<!doctype html>')).toBe(true)
+    expect(srcdoc).toContain("script-src 'unsafe-inline'")
+    expect(srcdoc.endsWith(PAGE)).toBe(true)
+    expect(ARTIFACT_HTML_FRAME_SANDBOX).toBe('allow-scripts')
+  })
+})
+
+describe('a web page opens on the isolated preview and switches to its source', () => {
+  it('defaults to the visual preview with the archived page inside', async () => {
+    await mount('out/report.html', { status: 'ready', text: PAGE })
+    const element = frame()
+    expect(element).not.toBeNull()
+    expect(element!.getAttribute('sandbox')).toBe('allow-scripts')
+    const srcdoc = element!.getAttribute('srcdoc') ?? ''
+    expect(srcdoc).toBe(artifactHtmlFrameDocument(PAGE))
+    expect(srcdoc.startsWith('<!doctype html>')).toBe(true)
+    expect(srcdoc.endsWith(PAGE)).toBe(true)
+    expect(srcdoc).toContain("connect-src 'none'")
+    expect(element!.getAttribute('referrerpolicy')).toBe('no-referrer')
+    expect(visualButton()?.getAttribute('aria-pressed')).toBe('true')
+    expect(sourceButton()?.getAttribute('aria-pressed')).toBe('false')
+    expect(document.body.textContent).toContain(FRAME_NOTE)
+  })
+
+  it('shows the untouched archived text in source mode and re-mounts the frame on the way back', async () => {
+    await mount('out/report.html', { status: 'ready', text: PAGE })
+    await act(async () => { sourceButton()!.click() })
+    expect(frame()).toBeNull()
+    const pre = query<HTMLPreElement>('pre[data-html-view="source"]')
+    expect(pre?.textContent).toBe(PAGE)
+    expect(sourceButton()?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.body.textContent).not.toContain(FRAME_NOTE)
+
+    await act(async () => { visualButton()!.click() })
+    expect(frame()?.getAttribute('srcdoc')).toBe(artifactHtmlFrameDocument(PAGE))
+  })
+
+  it('returns to the visual entry when another page opens', async () => {
+    const other = '<html><body><p>第二份</p></body></html>'
+    const { root } = await mount('out/report.html', { status: 'ready', text: PAGE })
+    await act(async () => { sourceButton()!.click() })
+    expect(frame()).toBeNull()
+    hoisted.readArtifactPreview.mockResolvedValue({ status: 'ready', text: other })
+    const next = artifact('out/landing.htm', 'file2')
+    await act(async () => {
+      root.render(createElement(ArtifactView, {
+        selection: { artifact: next, candidate: null, bundle: bundleOf(next) },
+        onClose: () => {}, onRefresh: async () => {}
+      }))
+    })
+    await act(async () => {})
+    expect(frame()?.getAttribute('srcdoc')).toBe(artifactHtmlFrameDocument(other))
+  })
+
+  it('keeps an empty page from drawing a blank frame', async () => {
+    await mount('out/empty.html', { status: 'ready', text: '   \n' })
+    expect(frame()).toBeNull()
+    expect(query('[data-reason="empty"]')).not.toBeNull()
+  })
+})
+
+describe('the current-workspace entry is the only route to a live or multi-file page', () => {
+  it('hands the artifact modal back only after a real open, with the authorized reference', async () => {
+    const open = vi.fn(async () => ({ kind: 'preview', tabId: 'file-preview-1' }))
+    hoisted.filePreview = { open }
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: PAGE })
+    expect(document.body.textContent).toContain(WORKSPACE_NOTE)
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => { workspaceEntry()!.click() })
+    await act(async () => {})
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith({ kind: 'camp_workspace', threadId: 'th', rawReference: 'out/report.html' })
+    // 预览面站在浮层后面：打开成功后必须交还浮层，否则遮罩与焦点陷阱把预览挡住。
+    expect(onClose).toHaveBeenCalledTimes(1)
+    // 归档的视觉预览仍在，入口是并列的第二个读入口，不替换它。
+    expect(frame()).not.toBeNull()
+  })
+
+  it('treats an external system open as a real open too', async () => {
+    const open = vi.fn(async () => ({ kind: 'system' }))
+    hoisted.filePreview = { open }
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: PAGE })
+    await act(async () => { workspaceEntry()!.click() })
+    await act(async () => {})
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the modal open and shows the failure instead of pretending the file opened', async () => {
+    const open = vi.fn(async () => ({
+      kind: 'error', error: { code: 'file_not_found', message: '这个文件已经不在工作区。', retryable: false }
+    }))
+    hoisted.filePreview = { open }
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: PAGE })
+    await act(async () => { workspaceEntry()!.click() })
+    await act(async () => {})
+    expect(onClose).not.toHaveBeenCalled()
+    expect(query('[role="alert"]')?.textContent).toContain('这个文件已经不在工作区。')
+  })
+
+  it('opens the same entry for a page whose archived copy is over the preview ceiling', async () => {
+    const open = vi.fn(async () => ({ kind: 'preview', tabId: 'file-preview-2' }))
+    hoisted.filePreview = { open }
+    const { onClose } = await mount('out/huge.html', { status: 'unavailable', reason: 'too_large' })
+    expect(frame()).toBeNull()
+    expect(document.body.textContent).toContain(TOO_LARGE_NOTE)
+    expect(document.body.textContent).toContain(WORKSPACE_NOTE)
+    await act(async () => { workspaceEntry()!.click() })
+    await act(async () => {})
+    expect(open).toHaveBeenCalledWith({ kind: 'camp_workspace', threadId: 'th', rawReference: 'out/huge.html' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws no inert entry when the file preview context is absent', async () => {
+    await mount('out/huge.html', { status: 'unavailable', reason: 'too_large' })
+    // 没有上下文就只有原本的 too_large 提示，绝不放一个点不动的按钮。
+    expect(workspaceEntry()).toBeNull()
+    expect(document.body.textContent).toContain(TOO_LARGE_NOTE)
+    expect(document.body.textContent).not.toContain(WORKSPACE_NOTE)
+  })
+})
+
+describe('other kinds keep their own reading view', () => {
+  it('routes markdown through AgentMarkdown with a single ln-markdown wrapper', async () => {
+    await mount('out/report.md', { status: 'ready', text: '# 报表\n\n正文' })
+    expect(query('[data-testid="artifact-html-switch"]')).toBeNull()
+    expect(frame()).toBeNull()
+    expect(document.body.textContent).toContain('正文')
+    // 对话侧同一个渲染链（Markdown/Mermaid/KaTeX/OpenUI 一条链），且不再套第二层 ln-markdown。
+    const wrappers = document.body.querySelectorAll('.ln-markdown')
+    expect(wrappers).toHaveLength(1)
+    expect(wrappers[0].hasAttribute('data-agent-markdown')).toBe(true)
+  })
+
+  it('keeps binary and unreadable states exactly as they were', async () => {
+    await mount('out/unknown.bin', { status: 'unavailable', reason: 'binary' })
+    expect(query('[data-testid="artifact-html-switch"]')).toBeNull()
+    expect(frame()).toBeNull()
+    expect(workspaceEntry()).toBeNull()
+    expect(query('[data-reason="binary"]')).not.toBeNull()
+  })
+})

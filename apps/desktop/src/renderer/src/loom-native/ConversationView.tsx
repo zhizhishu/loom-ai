@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { uiAttribute } from '../interface-language'
-import type { ActionApprovalView, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
+import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
 import { AgentMarkdown } from './AgentMarkdown'
 import { AgentOpenUiProvider, type AgentOpenUiHost } from './AgentOpenUiButton'
@@ -15,10 +15,15 @@ import { useComposerSendPreference } from './ComposerSendPreference'
 import { Icon, IconButton } from './icons'
 import { MessageAttachments, PendingAttachments, addPickedAttachments, pasteAttachments, type AttachmentPreviewLoader } from './UserAttachments'
 import { USER_ATTACHMENT_ACCEPT } from './user-attachments'
-import { RunEventLine, RunningActivity } from './RunningActivity'
+import { RunEventLine, RunningActivity, ThinkingLoader } from './RunningActivity'
 import { ThinkingBubbles, ThinkingShell } from './ThinkingBubble'
-import { chatThinkingAnchors, chatThinkingByRun } from './thinking-projection'
+import { chatThinkingAnchors, chatThinkingByRun, thinkingEntryKey, type ChatThinkingEntry } from './thinking-projection'
 import { manualRetryUx } from './retry-ux'
+import { formatExecutionDuration } from '../execution-run-summary'
+import { agentRunPresentation, buildLiveExecutionProgress, liveRuntimeEventFromExecutionEvidence } from '../../../shared/execution-presentation'
+import type { ToolProgressItem } from '../execution-tool-grouping'
+import { selectCompletePresentableExecutionEvidence, ToolActivityGroup } from '../ExecutionToolGroup'
+import { useExecutionWindow } from '../useExecutionWindow'
 import { wakeRestoreLines } from './wake-restore'
 import { approvalAging, approvalAgingText } from './approval-aging'
 import { AgentCitationContext, type CitationContextValue, type CitationReference } from './AgentCitations'
@@ -32,7 +37,6 @@ import { RuntimeFailureNotice } from '../RuntimeFailureNotice'
 import { RuntimeInstallationGuide } from '../RuntimeInstallationGuide'
 import { runtimeInstallGuide } from '../runtime-install-guide'
 import { isNewConversationMemberAvailable, newConversationMemberStatus } from '../new-conversation-availability'
-import { agentRunPresentation } from '../../../shared/execution-presentation'
 import { shouldSendComposerKey } from '../../../shared/shortcuts'
 import { adapterLabel } from '../runtime-products'
 import { hasThreadResults, resultStatusLabel, threadResultEntries, type ThreadSegment } from './thread-artifacts'
@@ -51,11 +55,17 @@ export type MemberSystemLine = {
   createdAt: string
 }
 
-/** 聊天流条目：消息与群成员系统行按时间合并后的统一形状。 */
+/** 聊天流条目：消息、群成员系统行、子代理审计行与 run 事件按时间合并后的统一形状。 */
 type ChatFlowEntry =
   | { kind: 'message'; key: string; at: string; message: ThreadMessageView }
   | { kind: 'member-line'; key: string; at: string; line: MemberSystemLine }
+  | { kind: 'subagent-line'; key: string; at: string; line: SubagentActivityLine }
   | { kind: 'run-event'; key: string; at: string; run: AgentRunView }
+
+/** run 仍在「可能产出聊天活动」的阶段：工具行自动出现、思考块自动展开。 */
+const CHAT_ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting'])
+/** 只有真正在跑的 run 才出状态脉冲/自动展开；排队与等待不算「正在思考」。 */
+const CHAT_LIVE_RUN_STATUSES = new Set(['running'])
 
 /** DomainEventView.payload 是 unknown：只有能在 payload 里归属到 agentId 的事件才出系统行，不做猜测。 */
 function memberEventPayloadAgentId(payload: unknown): string | null {
@@ -68,6 +78,343 @@ function memberEventKind(eventType: string): 'added' | 'removed' | null {
   if (eventType === 'camp.member_added' || eventType === 'thread.member_added') return 'added'
   if (eventType === 'camp.member_removed' || eventType === 'thread.member_removed') return 'removed'
   return null
+}
+
+// --------------------------------------------------------------- 可选投影字段（结构化读取）
+
+/**
+ * contracts 不在本次改动范围：两个可选投影字段用**本地结构化类型**读，形状不符就整行跳过。
+ * 两个字段都是「有就用、没有就当不存在」，所以旧 Core / 旧快照下本文件不多出任何节点。
+ */
+function optionalSnapshotField(snapshot: ThreadSnapshot | null | undefined, field: 'liveThinking' | 'subagentActivity'): unknown {
+  return snapshot && typeof snapshot === 'object' ? (snapshot as unknown as Record<string, unknown>)[field] : undefined
+}
+
+/** 非负有限数；其它一律当「没有这个事实」，绝不用 0 兜底伪造。 */
+function optionalCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+/**
+ * 运行中的思考正文更新（Core 已遮蔽后的**整段**正文，不是 delta 原文）：
+ * `{ agentRunId, executionEpoch, itemId, text, updatedAt }`。缺字段的行整行跳过。
+ *
+ * **现状：Core 还没有下发这个字段。** 没有这个字段时本文件完全按已封口块渲染，
+ * 不假装有逐 token 流式；它只是留给以后真正有整段更新时的现成入口。
+ */
+export type LiveThinkingUpdate = {
+  agentRunId: string
+  executionEpoch: number
+  itemId: string
+  text: string
+  updatedAt: string
+}
+
+export function snapshotLiveThinking(snapshot: ThreadSnapshot | null | undefined): LiveThinkingUpdate[] {
+  const raw = optionalSnapshotField(snapshot, 'liveThinking')
+  if (!Array.isArray(raw)) return []
+  const updates: LiveThinkingUpdate[] = []
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+    const row = entry as Record<string, unknown>
+    if (typeof row.agentRunId !== 'string' || row.agentRunId === '') continue
+    const executionEpoch = optionalCount(row.executionEpoch)
+    if (executionEpoch === null) continue
+    if (typeof row.itemId !== 'string' || row.itemId === '') continue
+    if (typeof row.text !== 'string' || row.text.trim() === '') continue
+    updates.push({
+      agentRunId: row.agentRunId,
+      executionEpoch,
+      itemId: row.itemId,
+      text: row.text,
+      updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : ''
+    })
+  }
+  return updates
+}
+
+/**
+ * 把运行中的整段正文并回已封口的思考块：**同一个稳定 key**（`thinkingEntryKey`）就替换正文，
+ * 没有就按 run 末尾追加一块（sequence 接在后面）。只接受仍在运行的 run 的更新：run 收尾后
+ * 以 Core 封口的那一行为准，绝不拿运行期快照覆盖历史。已有正文不会被更短的一段盖掉。
+ * 纯函数，不读时间、不读 DOM。
+ */
+export function mergeLiveThinking(
+  byRun: ReadonlyMap<string, readonly ChatThinkingEntry[]>,
+  updates: readonly LiveThinkingUpdate[],
+  runningRunIds: ReadonlySet<string>
+): Map<string, ChatThinkingEntry[]> {
+  const merged = new Map<string, ChatThinkingEntry[]>([...byRun].map(([runId, entries]) => [runId, [...entries]]))
+  for (const update of updates) {
+    if (!runningRunIds.has(update.agentRunId)) continue
+    const key = thinkingEntryKey(update.agentRunId, update.executionEpoch, update.itemId)
+    const entries = merged.get(update.agentRunId) ?? []
+    const at = entries.findIndex(entry => entry.key === key)
+    if (at >= 0) {
+      const entry = entries[at]
+      if (update.text.length >= entry.text.length) {
+        entries[at] = { ...entry, text: update.text, occurredAt: update.updatedAt || entry.occurredAt }
+      }
+      merged.set(update.agentRunId, entries)
+      continue
+    }
+    const sequence = entries.reduce((max, entry) => Math.max(max, entry.sequence), 0) + 1
+    entries.push({
+      key, agentRunId: update.agentRunId, executionEpoch: update.executionEpoch, itemId: update.itemId,
+      sequence, text: update.text, truncated: false, occurredAt: update.updatedAt
+    })
+    entries.sort((left, right) => left.sequence - right.sequence || left.key.localeCompare(right.key))
+    merged.set(update.agentRunId, entries)
+  }
+  return merged
+}
+
+// ------------------------------------------------------------- 子代理审计行（可选投影）
+
+/**
+ * 子代理审计行的前端**最小形状**：Core 的投影若下发，只带这些字段（任务/提示词/摘要原文不在这里，
+ * 那是 Core 侧遮蔽后的事）。`status` 同时接受审计事件名（started/usage/rejected）与终态值
+ * （completed/failed/cancelled/timed_out/budget_exceeded）；仓库里没有单独的 running/completed
+ * 审计事件，“运行中”由 started 之后、terminal 之前的事实表达。
+ */
+export type ThreadSubagentActivity = {
+  key: string
+  parentAgentRunId: string
+  executionEpoch: number
+  status: string
+  startedAt: string
+  updatedAt: string
+  /** 只在 Core 已遮蔽后才可能出现；前端当纯文本，不解析 markdown/HTML。 */
+  summary?: string | null
+  durationMs?: number | null
+  usage?: {
+    inputTokens?: number
+    outputTokens?: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+    contextTokens?: number
+    turns?: number
+    costUsd?: number
+  } | null
+}
+
+function subagentUsage(raw: unknown): ThreadSubagentActivity['usage'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const row = raw as Record<string, unknown>
+  const usage: NonNullable<ThreadSubagentActivity['usage']> = {}
+  const fields = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'contextTokens', 'turns'] as const
+  for (const field of fields) {
+    const value = optionalCount(row[field])
+    if (value !== null) usage[field] = value
+  }
+  const cost = row.costUsd
+  if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) usage.costUsd = cost
+  return Object.keys(usage).length > 0 ? usage : null
+}
+
+/** 结构化读取 `snapshot.subagentActivity`：形状齐全的行才进聊天流，其余整行跳过。 */
+export function snapshotSubagentActivity(snapshot: ThreadSnapshot | null | undefined): ThreadSubagentActivity[] {
+  const raw = optionalSnapshotField(snapshot, 'subagentActivity')
+  if (!Array.isArray(raw)) return []
+  const rows: ThreadSubagentActivity[] = []
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+    const row = entry as Record<string, unknown>
+    if (typeof row.key !== 'string' || row.key === '') continue
+    if (typeof row.parentAgentRunId !== 'string' || row.parentAgentRunId === '') continue
+    if (typeof row.status !== 'string' || row.status === '') continue
+    const executionEpoch = optionalCount(row.executionEpoch)
+    if (executionEpoch === null) continue
+    rows.push({
+      key: row.key,
+      parentAgentRunId: row.parentAgentRunId,
+      executionEpoch,
+      status: row.status,
+      startedAt: typeof row.startedAt === 'string' ? row.startedAt : '',
+      updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : '',
+      summary: typeof row.summary === 'string' && row.summary.trim() !== '' ? row.summary : null,
+      durationMs: optionalCount(row.durationMs),
+      usage: subagentUsage(row.usage)
+    })
+  }
+  return rows
+}
+
+const SUBAGENT_TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'timed_out', 'budget_exceeded', 'rejected'])
+
+/** 同一 child call 的多个审计行只留一行：状态越靠后越算数，时间取最早那一次。 */
+function subagentStatusRank(status: string): number {
+  if (SUBAGENT_TERMINAL_STATUSES.has(status)) return 5
+  if (status === 'usage') return 3
+  if (status === 'running') return 2
+  return 1
+}
+
+/**
+ * 状态词只描述审计行到过的阶段，不推测模型内部细节。
+ * `live` 为 false 时**不许**说「运行中」：旧执行轮次的 started/usage 行是历史，
+ * 现在这个 epoch 已经结束、或者父 run 已经换到更新的轮次。
+ */
+function subagentStatusText(status: string, live: boolean): string {
+  if (status === 'completed') return '子代理已完成'
+  if (status === 'failed') return '子代理失败'
+  if (status === 'cancelled') return '子代理已取消'
+  if (status === 'timed_out') return '子代理超时'
+  if (status === 'budget_exceeded') return '子代理超出预算'
+  if (status === 'rejected') return '子代理被拒绝'
+  if (status === 'started') return '子代理已启动'
+  if (status === 'usage' || status === 'running') return live ? '子代理运行中' : '子代理未完成'
+  // 不认识的终态词原样带上，不猜语义。
+  return `子代理 · ${status}`
+}
+
+/** 复用既有 formatter 的措辞（秒/分/小时），只把毫秒差交给它，不另写一套时长表。 */
+export function subagentDurationText(durationMs: number): string {
+  const end = Math.max(0, Math.round(durationMs))
+  return formatExecutionDuration(new Date(0).toISOString(), new Date(end).toISOString())
+}
+
+function subagentUsageText(usage: ThreadSubagentActivity['usage']): string | null {
+  if (!usage) return null
+  const format = (value: number): string => new Intl.NumberFormat('zh-CN').format(value)
+  const parts: string[] = []
+  if (usage.inputTokens !== undefined) parts.push(`输入 ${format(usage.inputTokens)}`)
+  if (usage.outputTokens !== undefined) parts.push(`输出 ${format(usage.outputTokens)}`)
+  if (usage.contextTokens !== undefined) parts.push(`上下文 ${format(usage.contextTokens)}`)
+  if (usage.turns !== undefined) parts.push(`${format(usage.turns)} 轮`)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+/** 聊天流里的一行子代理活动：`live` 只在父 run 仍在运行且还没有终态行时为真。 */
+export type SubagentActivityLine = {
+  key: string
+  at: string
+  status: string
+  live: boolean
+  text: string
+  detail: string | null
+}
+
+/**
+ * 折叠 Core 下发的子代理审计行：一个 child call 只出一行紧凑活动行（状态取最靠后的一个，
+ * 耗时/用量/已遮蔽摘要按事实拼接）。父 run 不在运行、或已经有终态行时**不出脉冲**，
+ * 不把一个已经结束的子代理画成永动机。
+ *
+ * 分组口径：`parentAgentRunId + executionEpoch + key`。同名 child call 跨执行轮次不能并成一行
+ * （继续对话会把 epoch 推上去）；归属不到当前快照 run 的行整行跳过。更早轮次的行仍当历史保留
+ * （那是这个 run 真实发生过的审计），但**比 run 当前轮次还新**的行不可能存在，一律丢掉。
+ * 纯函数，输入为空就返回空数组（旧快照零节点）。
+ */
+export function subagentActivityLines(
+  rows: readonly ThreadSubagentActivity[],
+  runs: readonly Pick<AgentRunView, 'id' | 'status' | 'executionEpoch'>[]
+): SubagentActivityLine[] {
+  if (rows.length === 0) return []
+  const parents = new Map(runs.map(run => [run.id, run]))
+  const byKey = new Map<string, { parent: Pick<AgentRunView, 'id' | 'status' | 'executionEpoch'>; rows: ThreadSubagentActivity[] }>()
+  for (const row of rows) {
+    const parent = parents.get(row.parentAgentRunId)
+    if (!parent) continue
+    if (row.executionEpoch > parent.executionEpoch) continue
+    const groupKey = [row.parentAgentRunId, row.executionEpoch, row.key].join('\u0000')
+    const group = byKey.get(groupKey)
+    if (group) group.rows.push(row)
+    else byKey.set(groupKey, { parent, rows: [row] })
+  }
+  const lines: SubagentActivityLine[] = []
+  for (const group of byKey.values()) {
+    const list = group.rows
+    const ordered = [...list].sort((left, right) => subagentStatusRank(left.status) - subagentStatusRank(right.status)
+      || left.updatedAt.localeCompare(right.updatedAt))
+    const latest = ordered[ordered.length - 1]
+    const first = [...list].sort((left, right) => (left.startedAt || left.updatedAt).localeCompare(right.startedAt || right.updatedAt))[0]
+    const durationMs = list.reduce<number | null>((max, row) => row.durationMs === null || row.durationMs === undefined
+      ? max : Math.max(max ?? 0, row.durationMs), null)
+    const usage = [...list].reverse().map(row => row.usage).find(Boolean) ?? null
+    const summary = [...list].reverse().map(row => row.summary).find(value => typeof value === 'string' && value.trim() !== '') ?? null
+    // 脉冲只给「当前执行轮次 + 父 run 正在跑 + 还没有终态行」的子代理：
+    // 旧轮次留下的 started/usage 行当历史，绝不能在更新的 epoch 跑着的时候继续闪。
+    const live = !SUBAGENT_TERMINAL_STATUSES.has(latest.status)
+      && group.parent.status === 'running'
+      && latest.executionEpoch === group.parent.executionEpoch
+    const detail: string[] = []
+    if (durationMs !== null) detail.push(subagentDurationText(durationMs))
+    const usageText = subagentUsageText(usage)
+    if (usageText) detail.push(usageText)
+    if (summary) detail.push(summary.length > 240 ? `${summary.slice(0, 240)}…` : summary)
+    lines.push({
+      key: `subagent:${latest.parentAgentRunId}:${latest.executionEpoch}:${latest.key}`,
+      at: first.startedAt || first.updatedAt,
+      status: latest.status,
+      live,
+      text: subagentStatusText(latest.status, live),
+      detail: detail.length > 0 ? detail.join(' · ') : null
+    })
+  }
+  return lines.sort((left, right) => left.at.localeCompare(right.at) || left.key.localeCompare(right.key))
+}
+
+// ---------------------------------------------------------------- 工具行（复用既有组件/分页 API）
+
+/**
+ * 当前 run 的真实工具行：读的是**既有分页 API**（`agentRunExecution.page|changes`，`projection:'blocks'`），
+ * 渲染仍然交给既有 `ToolActivityGroup`（工具卡一个字都不重写），证据行折成 `ToolProgressItem`
+ * 也走既有 `shared/execution-presentation`。`tailOnly` 只取最后一块：聊天里要的是「现在在做什么」，
+ * 展开某一块时 `ToolActivityGroup` 继续用同一个读取窗口分页。
+ *
+ * 刷新驱动：`liveRevision` 是**当前会话快照对象本身**（`unknown`，只用作依赖值），所以即使 run 的
+ * 标量（version / updatedAt / evidence change sequence）与全局事件序号都没变，只要会话重读出新的
+ * 快照对象（正文/工具/动作带回来的内存更新），这个尾部窗口也会去拉 `agentRunExecution.changes`。
+ * 浏览器端另有现成的 `client.onInvalidated` resync 通道（tailOnly 分支）作为第二条。
+ */
+function RunChatTools({ threadId, run, live, liveRevision }: {
+  threadId: string; run: AgentRunView; live: boolean; liveRevision: unknown
+}) {
+  // 变量名不叫 `window`：本文件其它地方用浏览器 `window`，不在这里遮住它。
+  const reading = useExecutionWindow(true, threadId, run, liveRevision, run.executionEvidenceChangeSequence, true)
+  // 文件预览失败是真实错误：留下可见的一行，不允许被 `() => undefined` 吃掩。
+  const [fileError, setFileError] = useState<string | null>(null)
+  const groups = useMemo(() => reading.blocks.filter(
+    (block): block is AgentRunExecutionBlock => block.kind === 'toolGroup' && block.toolCount > 0
+  ), [reading.blocks])
+  const prepared = useMemo(() => groups.map(block => ({
+    block,
+    items: buildLiveExecutionProgress(block.evidence.map(liveRuntimeEventFromExecutionEvidence), run.id, { includePublicResults: false })
+      .items.filter((item): item is ToolProgressItem => item.kind === 'tool'),
+    complete: selectCompletePresentableExecutionEvidence(block.evidence)
+  })), [groups, run.id])
+  if (reading.error) return <p className="ln-chat-tools-state" data-slot="run-tools-error" role="alert">执行记录暂时没有加载
+    <button type="button" onClick={() => { void reading.move('retry') }}>重试</button></p>
+  const visible = prepared.filter(entry => entry.items.length > 0)
+  if (visible.length === 0 && !fileError) return null
+  return <div className="ln-chat-tools" data-slot="run-tools" data-run-id={run.id} ref={reading.root}>
+    {visible.map((entry, index) => <ToolActivityGroup key={entry.block.key} threadId={threadId} runId={run.id}
+      runStatus={run.status} block={entry.block} items={entry.items}
+      liveTail={live && index === visible.length - 1}
+      cancelling={run.cancelRequestedAt !== null}
+      completeEvidence={entry.complete} onFileOpenError={message => setFileError(message)}/>)}
+    {fileError && <p className="ln-chat-tools-state" data-slot="run-tools-file-error" role="alert">{fileError}
+      <button type="button" onClick={() => setFileError(null)}>关闭</button></p>}
+  </div>
+}
+
+/**
+ * 一次 run 在聊天里的活动区：**运行中自动出现**（工具行跟着最新一块走，无需点击）；
+ * 收尾后收成一行「工具调用」折叠，展开才第一次读分页 API（历史 run 不做零成本预读）。
+ * 与思考块同位置（该 run 自己的助手回复，或同款气泡壳），一个 run 只挂一处，绝不双份。
+ */
+export function RunChatActivity({ threadId, run, live, liveRevision }: {
+  threadId: string; run: AgentRunView; live: boolean; liveRevision: unknown
+}) {
+  const [opened, setOpened] = useState(false)
+  if (live) return <RunChatTools threadId={threadId} run={run} live liveRevision={liveRevision}/>
+  // 旧快照没有证据计数：不画一个恒空的折叠行。
+  if (!run.executionEvidenceCount || run.executionEvidenceCount <= 0) return null
+  return <details className="ln-chat-tools-shell" data-slot="run-tools-shell" data-run-id={run.id} open={opened}
+    onToggle={event => { if (event.target === event.currentTarget) setOpened(event.currentTarget.open) }}>
+    <summary>工具调用</summary>
+    {opened && <RunChatTools threadId={threadId} run={run} live={false} liveRevision={liveRevision}/>}
+  </details>
 }
 
 /**
@@ -238,17 +585,30 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
     [snapshot?.timeline, displayAgents, snapshot?.members]
   )
   // 思考气泡（Core 已遮蔽正文）：投影结果按 run 取气泡；稳定 key 去重后重复快照不会多出气泡。
-  const thinkingByRun = useMemo(() => chatThinkingByRun(snapshot?.executionEvidence), [snapshot?.executionEvidence])
-  // 有思考块的 run 按 run 先后排：同一条助手消息被多个 run 锚定时，块序就是 run 序。
-  const thinkingRuns = useMemo(() => (snapshot?.agentRuns ?? [])
-    .filter(run => thinkingByRun.has(run.id))
+  // 运行中的可选 `liveThinking`（Core 已遮蔽的**整段**正文，不是 delta）按同一个稳定 key 并回来：
+  // 已有封口行只换正文不新增气泡，新块接在 run 末尾；run 收尾后一律以 Core 封口行为准。
+  const liveThinking = useMemo(() => snapshotLiveThinking(snapshot), [snapshot])
+  // 只收「当前执行轮次」的整段正文：run 继续对话会把 epoch 推上去，旧轮次的更新不能盖到新快照上。
+  // 过滤在做合并之前（`mergeLiveThinking` 仍是纯函数，签名不变）。
+  const liveThinkingEpochs = useMemo(() => new Map((snapshot?.agentRuns ?? [])
+    .filter(run => run.status === 'running')
+    .map(run => [run.id, run.executionEpoch] as const)), [snapshot?.agentRuns])
+  const currentLiveThinking = useMemo(() => liveThinking.filter(update => liveThinkingEpochs.get(update.agentRunId) === update.executionEpoch),
+    [liveThinking, liveThinkingEpochs])
+  const liveThinkingRunIds = useMemo(() => new Set(liveThinkingEpochs.keys()), [liveThinkingEpochs])
+  const thinkingByRun = useMemo(() => mergeLiveThinking(chatThinkingByRun(snapshot?.executionEvidence), currentLiveThinking, liveThinkingRunIds),
+    [snapshot?.executionEvidence, currentLiveThinking, liveThinkingRunIds])
+  // 有聊天活动的 run（思考块 / 工具证据 / 还在跑）按 run 先后排：同一条助手消息被多个 run 锚定时，
+  // 块序与工具行序就是 run 序。旧快照缺 executionEvidenceCount 时按思考块判定，不猜其它的。
+  const chatActivityRuns = useMemo(() => (snapshot?.agentRuns ?? [])
+    .filter(run => CHAT_ACTIVE_RUN_STATUSES.has(run.status) || (run.executionEvidenceCount ?? 0) > 0 || thinkingByRun.has(run.id))
     .sort((left, right) => (left.startedAt ?? left.createdAt).localeCompare(right.startedAt ?? right.createdAt) || left.id.localeCompare(right.id)),
     [snapshot?.agentRuns, thinkingByRun])
-  // 思考挂在**助手消息**里：runId → 该 run 的第一条助手回复（口径见 chatThinkingAnchors 的注释）。
-  const thinkingAnchors = useMemo(() => chatThinkingAnchors(thinkingRuns, visibleMessages), [thinkingRuns, visibleMessages])
+  // 活动挂在**助手消息**里：runId → 该 run 的第一条助手回复（口径见 chatThinkingAnchors 的注释）。
+  const thinkingAnchors = useMemo(() => chatThinkingAnchors(chatActivityRuns, visibleMessages), [chatActivityRuns, visibleMessages])
   const thinkingByMessage = useMemo(() => {
     const byMessage = new Map<string, AgentRunView[]>()
-    for (const run of thinkingRuns) {
+    for (const run of chatActivityRuns) {
       const messageId = thinkingAnchors.get(run.id)
       if (!messageId) continue
       const anchored = byMessage.get(messageId)
@@ -256,20 +616,52 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       else byMessage.set(messageId, [run])
     }
     return byMessage
-  }, [thinkingRuns, thinkingAnchors])
-  // 回复还没落地的 run（运行中、或回复缺失/被撤回）用同款助手气泡壳占位；已锚进消息的一律返回 null，不双份。
-  const thinkingShell = (run: AgentRunView) => thinkingAnchors.has(run.id) ? null : <ThinkingShell key={run.id}
-    runId={run.id} entries={thinkingByRun.get(run.id)}
-    agent={displayAgents.find(agent => agent.agentId === run.agentId) ?? null}
-    authorName={displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}
-    showAuthor={Boolean(snapshot && snapshot.members.length > 1)}/>
+  }, [chatActivityRuns, thinkingAnchors])
+  const threadId = snapshot?.thread.id ?? null
+  // 工具尾部窗口的刷新杠杆：**快照对象本身**。全局事件序号不一定前进（内存里的正文/证据更新
+  // 也会重读出新的快照对象），所以只用序号无法保证新鲜；`useExecutionWindow` 只把这个值放进
+  // 依赖数组（类型 `unknown`），同一份快照对象身份稳定，不会在无关重渲染里反复拉取。
+  const snapshotLiveRevision: unknown = snapshot
+  const runIsLive = (run: AgentRunView): boolean => CHAT_LIVE_RUN_STATUSES.has(run.status)
+  // 「这个 run 在聊天里有东西可画」：思考块，或 Core 已经记账的工具证据。
+  // 两样都没有就不出壳/不加气泡样式——绝不用一个空助手气泡占位。
+  const runHasChatSurface = (run: AgentRunView): boolean => thinkingByRun.has(run.id) || (run.executionEvidenceCount ?? 0) > 0
+  // 运行耗时用既有 formatter；结束时间缺失（还在跑）就不出这一事实。
+  const runDurationText = (run: AgentRunView): string | null => run.endedAt
+    ? formatExecutionDuration(run.startedAt ?? run.createdAt, run.endedAt)
+    : null
+  // 回复还没落地的 run（运行中、或回复缺失/被撤回）用同款助手气泡壳占位：思考块与工具行同壳；
+  // 已锚进消息的一律返回 null，不双份；没东西可画就不出壳（不画空气泡）。
+  const thinkingShell = (run: AgentRunView) => {
+    if (thinkingAnchors.has(run.id)) return null
+    const entries = thinkingByRun.get(run.id)
+    const hasThinking = Boolean(entries && entries.length > 0)
+    if (!hasThinking && !runHasChatSurface(run)) return null
+    const inChat = chatActivityRuns.some(candidate => candidate.id === run.id)
+    return <ThinkingShell key={run.id} runId={run.id} entries={entries}
+      live={runIsLive(run)} runDuration={runDurationText(run)}
+      agent={displayAgents.find(agent => agent.agentId === run.agentId) ?? null}
+      authorName={displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}
+      showAuthor={Boolean(snapshot && snapshot.members.length > 1)}>
+      {inChat && threadId && <RunChatActivity threadId={threadId} run={run} live={runIsLive(run)} liveRevision={snapshotLiveRevision}/>}
+    </ThinkingShell>
+  }
+  // 还在跑、但快照还没记到任何证据的 run：工具行先裸挂在「正在处理」上方（不借空气泡壳），
+  // 一旦有思考块/证据就改由壳或消息承载，两条分支互斥，因此永远只有一份。
+  const runLiveToolRow = (run: AgentRunView) => {
+    if (!runIsLive(run) || !threadId || thinkingAnchors.has(run.id) || runHasChatSurface(run)) return null
+    return <RunChatActivity key={`tools:${run.id}`} threadId={threadId} run={run} live liveRevision={snapshotLiveRevision}/>
+  }
+  // 子代理审计行（可选投影；缺字段的旧快照零节点）：按 child call 折成一行紧凑活动行。
+  const subagentLines = useMemo(() => subagentActivityLines(snapshotSubagentActivity(snapshot), snapshot?.agentRuns ?? []), [snapshot])
   const flowEntries = useMemo<ChatFlowEntry[]>(() => {
     const entries: ChatFlowEntry[] = visibleMessages.map(message => ({ kind: 'message' as const, key: `message:${message.id}`, at: message.createdAt, message }))
     for (const line of memberLines) entries.push({ kind: 'member-line', key: line.key, at: line.createdAt, line })
+    for (const line of subagentLines) entries.push({ kind: 'subagent-line', key: line.key, at: line.at, line })
     for (const run of terminalRuns) entries.push({ kind: 'run-event', key: `run-event:${run.id}`, at: run.endedAt ?? run.createdAt, run })
     // ISO 时间字符串按字典序即按时间序；等值时 sort 稳定，消息保持原序，系统行排在同刻消息之后。
     return entries.sort((left, right) => left.at.localeCompare(right.at))
-  }, [visibleMessages, memberLines, terminalRuns])
+  }, [visibleMessages, memberLines, subagentLines, terminalRuns])
   const lastId = flowEntries[flowEntries.length - 1]?.key
   const hasFailedRun = (snapshot?.agentRuns ?? []).some(run => run.status === 'failed')
   const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun
@@ -443,6 +835,18 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         if (entry.kind === 'member-line') {
           return <p key={entry.key} className="ln-member-system-line" data-member-event-kind={entry.line.kind} data-event-id={entry.line.eventId ?? undefined} data-agent-id={entry.line.agentId ?? undefined}>{entry.line.text}</p>
         }
+        if (entry.kind === 'subagent-line') {
+          const line = entry.line
+          // 子代理审计行：一行紧凑活动行（父 run 还在跑且没有终态行时才出脉冲）；
+          // 摘要/用量/耗时都是 Core 已遮蔽的计数与代码，原文只当纯文本。
+          return <p key={entry.key} className="ln-member-system-line ln-subagent-line" data-subagent-key={line.key}
+            data-subagent-status={line.status} data-subagent-live={line.live || undefined}>
+            {line.live
+              ? <ThinkingLoader className="ln-subagent-pulse" size="sm" variant="plain" phases={[line.text]}/>
+              : <span className="ln-subagent-state">{line.text}</span>}
+            {line.detail && <small className="ln-subagent-detail">{line.detail}</small>}
+          </p>
+        }
         if (entry.kind === 'run-event') {
           const run = entry.run
           // 思考块属于助手消息：回复落地时它在那条消息里，这里不再放一份（不双份）；只有回复缺失
@@ -458,7 +862,9 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         const author = displayAgents.find(agent => agent.agentId === message.authorId)
         const handoff = !user && /\[LOOM_HANDOFF|"dispatchId"|"tool_call_id"/.test(message.body)
         const quoted = splitQuote(message.body)
-        const messageThinking = user ? [] : (thinkingByMessage.get(message.id) ?? []).filter(run => thinkingByRun.has(run.id))
+        const messageRuns = user ? [] : (thinkingByMessage.get(message.id) ?? [])
+          .filter(run => runHasChatSurface(run) || runIsLive(run))
+        const messageThinking = messageRuns.filter(run => thinkingByRun.has(run.id))
         const messageContent = handoff
           ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>执行记录</strong><small>查看派发与工具过程</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
           : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>
@@ -481,10 +887,12 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
             : <Avatar agent={author} name={senderName} size={28}/>}</span>
           <div className="ln-message-body">
             {!groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
-            {/* 思考与回复共用一个气泡背景；只有助手自己的封口块才能进入这个容器。 */}
-            {handoff && messageThinking.length === 0 ? messageContent
-              : <div className={`ln-message-content${messageThinking.length ? ' ln-message-with-thinking' : ''}`}>
-                {messageThinking.map(run => <ThinkingBubbles key={run.id} entries={thinkingByRun.get(run.id)}/>)}
+            {/* 思考、工具行与回复共用一个气泡背景；只有该 run 自己的封口块才能进入这个容器。 */}
+            {handoff && messageRuns.length === 0 ? messageContent
+              : <div className={`ln-message-content${messageRuns.length ? ' ln-message-with-thinking' : ''}`}>
+                {messageThinking.map(run => <ThinkingBubbles key={`thinking:${run.id}`} entries={thinkingByRun.get(run.id)}
+                  live={runIsLive(run)} runDuration={runDurationText(run)}/>)}
+                {threadId && messageRuns.map(run => <RunChatActivity key={`tools:${run.id}`} threadId={threadId} run={run} live={runIsLive(run)} liveRevision={snapshotLiveRevision}/>)}
                 {messageContent}
               </div>}
             {message.attachments.length > 0 && snapshot && <MessageAttachments attachments={message.attachments} threadId={snapshot.thread.id} messageId={message.id} loadPreview={onPreviewAttachment} onOpen={attachmentId => onAttachment(message.id, attachmentId)}/>}
@@ -495,6 +903,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       {artifacts.length > 0 && <div className="ln-delivered-files">{artifacts.map(selection => <button type="button" className="ln-artifact-card" key={selection.artifact.artifactId} onClick={() => onArtifact(selection)}><span className="ln-document-icon"><Icon name="file" size={22}/></span><span><strong>{selection.artifact.relativePath.split(/[\\/]/).pop()}</strong><small>{resultStatusLabel(selection.candidate)}</small></span><Icon name="right" size={15}/></button>)}</div>}
       {pendingQuestions.map(question => onAnswerQuestion && <PiQuestionCard key={questionKey(question)} question={question} name={displayAgents.find(agent => agent.agentId === question.agentId)?.displayName || uiAttribute('助手')} onAnswer={onAnswerQuestion}/>)}
       {running.map(run => <Fragment key={run.id}>
+        {runLiveToolRow(run)}
         {thinkingShell(run)}
         {waitingRuns.has(run.id)
           ? <p role="status">{displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')} · 等你回答</p>

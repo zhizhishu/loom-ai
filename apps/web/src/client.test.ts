@@ -164,6 +164,8 @@ describe('console transport', () => {
     expect(scoped.push('event: invalidate\ndata: {"messages":[{"threadId":"t","indexChanged":false,"throughGlobalSequence":42}]}\n\n')).toBe(true)
     expect(scoped.takeChanges()).toEqual([{ messages: [{ threadId: 't', indexChanged: false, throughGlobalSequence: 42 }] }])
     expect(scoped.takeChanges()).toEqual([])
+    scoped.push('event: invalidate\ndata: {"resync":true,"liveThinking":"private body","subagentActivity":"private payload"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], resync: true }])
     scoped.push('event: invalidate\ndata: {"notificationsChanged":true,"private":"ignored"}\n\n')
     expect(scoped.takeChanges()).toEqual([{ messages: [], notificationsChanged: true }])
     scoped.push('event: invalidate\ndata: {"notificationsChanged":"true"}\n\n')
