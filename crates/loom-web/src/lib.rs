@@ -753,6 +753,31 @@ fn routes(state: WebState) -> Router {
             "/computer/nodes/{node_id}/view/stop",
             post(computer::node_stop_for_tenant),
         )
+        // Node-scoped agent screen control: one paired node of this Session's tenant, the
+        // assistant and its MCP server from that same tenant's Core. The tenant comes from the
+        // verified Session alone and the node must be owned by exactly that tenant. The Host's
+        // own `/computer/agents/*` group stays Owner-only (`host_global` above) and is never
+        // reached from these paths.
+        .route(
+            "/computer/nodes/{node_id}/agents/grant",
+            post(computer_agent::node_grant),
+        )
+        .route(
+            "/computer/nodes/{node_id}/agents/list",
+            post(computer_agent::node_list),
+        )
+        .route(
+            "/computer/nodes/{node_id}/agents/revoke",
+            post(computer_agent::node_revoke),
+        )
+        .route(
+            "/computer/nodes/{node_id}/agents/mode",
+            post(computer_agent::node_set_mode),
+        )
+        .route(
+            "/computer/nodes/{node_id}/agents/mode/status",
+            post(computer_agent::node_mode_status),
+        )
         // Tenant-isolated node registry & execution: every route scopes nodes, pairing
         // tickets, workspaces and run output strictly by `Session` tenant ownership.
         .route("/nodes", get(nodes::list))
@@ -2270,6 +2295,32 @@ pub fn tenant_core_operation_allowed(method: &str, params: &serde_json::Value) -
                 // so a Member freezes only its own tenant-core assistant bundle.
                 | "members.runBundle.freeze"
         )
+        // Node-scoped agent grants for one Member's own machine. These six MCP methods
+        // write the *member's own* `mcp.json` — the child is started with its own
+        // `--mcp-config-path` — so this is the member's own configuration, never the
+        // Owner's. The browser `/api/v1/request` path still refuses every one of them:
+        // only this private Host pipe admits them, and no parameter can name a tenant,
+        // a member or an owner, so a request body cannot redirect the write.
+        || (matches!(
+            method,
+            "mcp.config.get"
+                | "mcp.servers.reveal"
+                | "mcp.servers.create"
+                | "mcp.servers.setMembers"
+                | "mcp.servers.setEnabled"
+                | "mcp.servers.delete"
+        ) && params.as_object().is_some_and(|params| {
+            params.len() <= 8
+                && ["tenantId", "memberId", "owner", "ownerTenantId"]
+                    .iter()
+                    .all(|key| !params.contains_key(*key))
+        }))
+        // The assistant's execution target, read as the same member: the grant review
+        // needs it to refuse a member that does not run on this Host.
+        || (method == "members.executionTarget.get"
+            && params.as_object().is_some_and(|params| {
+                params.len() == 1 && params.get("memberId").is_some_and(Value::is_string)
+            }))
 }
 
 /// A tenant path alone is not a capability: require the same editor's upload
@@ -3707,6 +3758,79 @@ mod tests {
         let bytes = axum::body::to_bytes(denial.into_body(), 1024).await.unwrap();
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["error"]["code"], "resource_not_found");
         assert!(super::owner_route_denial(Some(super::UserRole::Owner)).is_none());
+    }
+
+    /// The node-scoped agent routes are Member-reachable and tenant-owned; the Host's own
+    /// `/computer/agents/*` entries stay behind `require_owner`, and the private tenant pipe
+    /// admits exactly the seven member-Core operations the node grant needs — never on the
+    /// browser `/api/v1/request` path.
+    #[test]
+    fn node_scoped_agent_routes_are_tenant_owned_while_host_agents_stay_owner_only() {
+        let source = include_str!("lib.rs");
+        let host_routes = source.split("let host_global = Router::new()").nth(1).unwrap()
+            .split("let auth_public:").next().unwrap();
+        for route in [
+            "/computer/agents/grant",
+            "/computer/agents/list",
+            "/computer/agents/revoke",
+            "/computer/agents/mode",
+            "/computer/agents/mode/status",
+        ] {
+            assert!(host_routes.contains(format!("\"{route}\"").as_str()),
+                "{route} stays Owner-only");
+        }
+        assert!(host_routes.contains("require_owner"));
+        for route in [
+            "/computer/nodes/{node_id}/agents/grant",
+            "/computer/nodes/{node_id}/agents/list",
+            "/computer/nodes/{node_id}/agents/revoke",
+            "/computer/nodes/{node_id}/agents/mode",
+            "/computer/nodes/{node_id}/agents/mode/status",
+        ] {
+            assert!(!host_routes.contains(format!("\"{route}\"").as_str()),
+                "{route} is tenant-scoped, not Owner-gated");
+        }
+        let member_routes = source.split("let authenticated: Router<WebState> = Router::new()").nth(1).unwrap()
+            .split("let cloud: Router<WebState>").next().unwrap();
+        for (route, handler) in [
+            ("/computer/nodes/{node_id}/agents/grant", "node_grant"),
+            ("/computer/nodes/{node_id}/agents/list", "node_list"),
+            ("/computer/nodes/{node_id}/agents/revoke", "node_revoke"),
+            ("/computer/nodes/{node_id}/agents/mode", "node_set_mode"),
+            ("/computer/nodes/{node_id}/agents/mode/status", "node_mode_status"),
+        ] {
+            assert!(member_routes.contains(format!("\"{route}\"").as_str()),
+                "{route} is mounted with Session tenant scoping");
+            assert!(member_routes.contains(format!("computer_agent::{handler}").as_str()),
+                "{route} runs the tenant handler");
+        }
+        // The private tenant pipe admits the member-Core MCP operations the member's own node
+        // grant needs, and nothing on the browser request path does.
+        for (method, params) in [
+            ("mcp.config.get", json!({})),
+            ("mcp.servers.reveal", json!({"expectedConfigDigest":"d","serverId":"s"})),
+            ("mcp.servers.create", json!({"expectedConfigDigest":"d","definitionJson":"{}"})),
+            ("mcp.servers.setMembers", json!({"expectedConfigDigest":"d","serverId":"s","agentIds":["a"],"acknowledgeHighRisk":false})),
+            ("mcp.servers.setEnabled", json!({"expectedConfigDigest":"d","serverId":"s","enabled":true})),
+            ("mcp.servers.delete", json!({"expectedConfigDigest":"d","serverId":"s"})),
+            ("members.executionTarget.get", json!({"memberId":"a"})),
+        ] {
+            assert!(super::tenant_core_operation_allowed(method, &params),
+                "{method} is admitted on the private tenant pipe");
+            assert!(!super::member_operation_allowed(method, &params),
+                "{method} must stay closed to browser /request");
+        }
+        // No parameter can name another tenant or the Owner, so the pipe cannot be steered.
+        for params in [
+            json!({"tenantId":"boba","definitionJson":"{}"}),
+            json!({"owner":"owner","serverId":"s"}),
+            json!({"memberId":"agent","serverId":"s"}),
+        ] {
+            assert!(!super::tenant_core_operation_allowed("mcp.servers.create", &params),
+                "{params} must not select a tenant");
+        }
+        assert!(!super::tenant_core_operation_allowed("members.executionTarget.get", &json!({"memberId":7})));
+        assert!(!super::tenant_core_operation_allowed("mcp.servers.create", &json!(null)));
     }
 
     #[test]

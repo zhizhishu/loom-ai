@@ -2131,17 +2131,19 @@ export class ConsoleClient {
   #remoteComputer(nodeId: string): ComputerPort {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(nodeId)) throw new Error('执行节点身份无效。')
     const base = `computer/nodes/${nodeId}` as const
-    // Agent tooling for a remote desktop is authorized on the Host (the consent, the
-    // standing grant and its MCP server all live there) while the device stays on the node.
-    // The grant therefore names the node explicitly instead of letting the Host guess which
-    // machine a device id belongs to.
+    // Agent authorization for a paired node is its own Member-scoped family
+    // (`…/nodes/{id}/agents/{grant,list,revoke,mode,mode/status}`): the same Host consent and
+    // reviewed configuration digest as the Owner-only `computer/agents/*` routes, scoped to this
+    // one machine. The grant also names the node in its body, because the Host resolves the
+    // reviewed device from `nodeId` and the two must agree. The approval queue is not node-scoped
+    // on the Host — it stays on the tenant route, which already filters by the caller's tenant.
     return {
       agents: {
-        list: () => this.#workbenchJson('computer/agents/list', {}),
-        grant: input => this.#workbenchJson('computer/agents/grant', { ...input, nodeId, consent: true }),
-        revoke: grantId => this.#workbenchJson('computer/agents/revoke', { grantId }),
-        modeStatus: assistantId => this.#workbenchJson('computer/agents/mode/status', { assistantId }),
-        setMode: (assistantId, mode) => this.#workbenchJson('computer/agents/mode', { assistantId, mode }),
+        list: () => this.#workbenchJson(`${base}/agents/list`, {}),
+        grant: input => this.#workbenchJson(`${base}/agents/grant`, { ...input, nodeId, consent: true }),
+        revoke: grantId => this.#workbenchJson(`${base}/agents/revoke`, { grantId }),
+        modeStatus: assistantId => this.#workbenchJson(`${base}/agents/mode/status`, { assistantId }),
+        setMode: (assistantId, mode) => this.#workbenchJson(`${base}/agents/mode`, { assistantId, mode }),
         approvalsList: assistantId => this.#workbenchJson('computer/agents/approvals/list', assistantId ? { assistantId } : {}),
         decideApproval: (approvalId, decision, scope = 'once', digest) => this.#workbenchJson('computer/agents/approvals/decide', { approvalId, decision, scope, digest })
       },
@@ -2159,7 +2161,9 @@ export class ConsoleClient {
   async #workbenchJson<T>(path: WorkbenchPath, body: unknown): Promise<T> {
     // Native discovery may inspect multiple bounded roots. Computer calls have a
     // shorter local helper deadline too; no request is allowed to hang forever.
-    const timeout = path.startsWith('computer/agents/') ? 45_000 : path.startsWith('native-discovery') ? 25_000 : 10_000
+    // `…/agents/*` reads and writes the Core MCP configuration, so both the Owner and the
+    // node-scoped Member family get the long deadline.
+    const timeout = path.startsWith('computer/agents/') || path.includes('/agents/') ? 45_000 : path.startsWith('native-discovery') ? 25_000 : 10_000
     return this.#json<T>(path, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) })
   }
 

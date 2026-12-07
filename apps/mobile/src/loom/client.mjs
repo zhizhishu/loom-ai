@@ -33,6 +33,7 @@
 
 import { normalizeApiBase } from './endpoint.mjs';
 import { normalizeDeviceLabel } from './device-store.mjs';
+import { createComputerPort } from './computer.mjs';
 import { InvalidationDecoder, SseLimitExceeded } from './sse.mjs';
 
 export const HOST_WEB_PROTOCOL_VERSION = 6;
@@ -541,6 +542,42 @@ export class LoomMobileClient {
     };
     void run();
     return () => { unsubscribe(); controller.abort(); };
+  }
+
+  // ---- nodes and their screens -----------------------------------------
+
+  /**
+   * Every execution node this Session's tenant holds, exactly as the Host lists it
+   * (`GET /api/v1/nodes` → `ExecutionNodeList`). Rows are handed over untouched:
+   * `status` and `computer.advertised` are the Host's own facts, and this module never
+   * infers one from another.
+   */
+  async listNodes() {
+    return this.#readJson(await this.#request('nodes'));
+  }
+
+  /**
+   * A `ComputerPort` for one paired node (`/api/v1/computer/nodes/{nodeId}/…`), shaped like
+   * `apps/desktop/src/renderer/src/loom-native/host-services.ts ComputerPort`.
+   *
+   * Every call rides this client's own transport, so the Session Bearer, the 401 rule,
+   * `redirect: 'error'`, `credentials: 'omit'`, the bounded reply read and this client's
+   * lifetime abort are the same ones every other mobile request uses. There is no second
+   * session, no second credential and no retry.
+   */
+  remoteComputer(nodeId) {
+    const send = (path, body, signal) => this.#request(path, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
+    });
+    return createComputerPort({
+      nodeId,
+      request: {
+        json: async (path, body, signal) => this.#readJson(await send(path, body, signal)),
+        raw: (path, body, signal) => send(path, body, signal),
+      },
+    });
   }
 
   // ---- transport -------------------------------------------------------
