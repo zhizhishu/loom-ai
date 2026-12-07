@@ -13,6 +13,7 @@ mod process_wire;
 mod run_bundle;
 mod session;
 mod shim;
+mod shower_provider;
 pub mod workspace_authority;
 pub mod workspace_rpc;
 

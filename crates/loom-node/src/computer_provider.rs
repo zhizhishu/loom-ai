@@ -27,11 +27,13 @@
 //!   cancellation, refusal) leaves the device *unproven*, and all further input is
 //!   refused until a release from the current epoch proves cleanup.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use crate::shower_provider::ShowerProvider;
 use loom_protocol::ClientMessage;
 use loom_protocol::computer::{
     COMPUTER_VERSION, ComputerBoundsV1, ComputerCodeV1, ComputerDeviceV1, ComputerFrameChunkV1,
     ComputerFrameHeaderV1, ComputerInputV1, ComputerOpV1, ComputerReplyV1, ComputerRequestV1,
-    MAX_CHUNK_BYTES, MAX_FRAME_BYTES, chunk_count, known_platform, platform_accepts_text,
+    ComputerSurfaceV1, MAX_CHUNK_BYTES, MAX_FRAME_BYTES, chunk_count, known_platform,
+    platform_accepts_text,
 };
 use serde_json::{Value, json};
 use std::{
@@ -98,6 +100,10 @@ impl HelperRunner for ProcessHelper {
 
 pub(crate) struct ComputerHost {
     helper: Option<Arc<dyn HelperRunner>>,
+    /// The optional virtual screen, configured from the operator's environment
+    /// alone. It is a second, independent device: a virtual request never falls
+    /// back to the physical helper, and a physical request never reaches it.
+    shower: Option<Arc<ShowerProvider>>,
     /// Empty unless the startup metadata probe succeeded on a known backend.
     advertised: Vec<u32>,
     platform: String,
@@ -120,6 +126,9 @@ impl ComputerHost {
     /// here: a node only advertises the transport after its own device answered,
     /// so a headless Linux box reports no screen instead of inventing one.
     pub(crate) fn open(helper: Option<PathBuf>, python: Option<PathBuf>) -> Arc<Self> {
+        // Trusted operator configuration only: this reads the six
+        // `LOOM_SHOWER_*` values and never anything from a request.
+        let shower = ShowerProvider::open_from_env();
         let launch = match (helper, python) {
             (Some(script), Some(python))
                 if script.is_absolute()
@@ -139,6 +148,7 @@ impl ComputerHost {
         };
         let mut platform = String::new();
         let mut advertised = Vec::new();
+        let configured = shower.is_some();
         let helper: Option<Arc<dyn HelperRunner>> =
             launch.map(|launch| Arc::new(ProcessHelper { launch }) as Arc<dyn HelperRunner>);
         if let Some(runner) = helper.as_ref() {
@@ -157,7 +167,11 @@ impl ComputerHost {
         }
         Arc::new(Self {
             helper,
-            advertised,
+            shower,
+            // A configured virtual screen is advertised on its own: a node with
+            // no physical helper still offers it, and neither device is ever
+            // advertised on the other's behalf.
+            advertised: advertisement(!advertised.is_empty(), configured),
             platform,
             input: StdMutex::new(()),
             seen: StdMutex::new(VecDeque::new()),
@@ -171,7 +185,31 @@ impl ComputerHost {
     fn with_runner(helper: Arc<dyn HelperRunner>, platform: &str) -> Arc<Self> {
         Arc::new(Self {
             helper: Some(helper),
+            shower: None,
             advertised: vec![COMPUTER_VERSION],
+            platform: platform.to_owned(),
+            input: StdMutex::new(()),
+            seen: StdMutex::new(VecDeque::new()),
+            epoch: AtomicU64::new(0),
+            unproven: AtomicBool::new(false),
+            jobs: Arc::new(Semaphore::new(MAX_JOBS)),
+        })
+    }
+
+    /// A host with both devices, so the tests can prove the routing barrier in
+    /// both directions without an operator environment or a real helper.
+    #[cfg(test)]
+    fn with_devices(
+        helper: Option<Arc<dyn HelperRunner>>,
+        shower: Option<Arc<ShowerProvider>>,
+        platform: &str,
+    ) -> Arc<Self> {
+        let physical = helper.is_some();
+        let virtual_screen = shower.is_some();
+        Arc::new(Self {
+            helper,
+            shower,
+            advertised: advertisement(physical, virtual_screen),
             platform: platform.to_owned(),
             input: StdMutex::new(()),
             seen: StdMutex::new(VecDeque::new()),
@@ -188,6 +226,8 @@ impl ComputerHost {
 
     /// A new socket owns a new epoch. Moving it is what cancels: every running
     /// helper polls it, and every queued request re-checks it before starting.
+    /// The virtual screen is fenced by the same counter and cancels itself from
+    /// its own operation thread, so this never blocks the session loop on a pipe.
     pub(crate) fn disconnect(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
     }
@@ -201,6 +241,17 @@ impl ComputerHost {
     ) {
         // The epoch of the socket this request arrived on.
         let epoch = self.epoch.load(Ordering::SeqCst);
+        // A virtual request is answered by the virtual screen alone: this runs
+        // before the physical helper is even considered, so an unavailable
+        // physical device never hides a configured virtual one. There is no
+        // fallback in either direction.
+        if matches!(
+            request.surface.as_ref(),
+            Some(ComputerSurfaceV1::Virtual)
+        ) {
+            self.handle_virtual(request, epoch, output);
+            return;
+        }
         if self.helper.is_none() {
             let reply = ComputerReplyV1::refusal(&request.request_id, ComputerCodeV1::Unsupported);
             let _ = output.try_send(ClientMessage::ComputerReply { reply });
@@ -224,38 +275,106 @@ impl ComputerHost {
             if host.epoch.load(Ordering::SeqCst) != epoch {
                 return;
             }
-            let (reply, png) = host.execute(&request, epoch);
-            // Re-check before every single frame, not once per operation.
+            let result = host.execute(&request, epoch);
+            host.deliver(output, epoch, result);
+        });
+    }
+
+    /// The virtual route. Nothing here touches the physical helper, and a node
+    /// with no configured virtual screen refuses instead of substituting one.
+    fn handle_virtual(
+        self: &Arc<Self>,
+        request: ComputerRequestV1,
+        epoch: u64,
+        output: mpsc::Sender<ClientMessage>,
+    ) {
+        let Some(shower) = self.shower.clone() else {
+            let reply = ComputerReplyV1::refusal(
+                &request.request_id,
+                ComputerCodeV1::VirtualScreenUnavailable,
+            );
+            let _ = output.try_send(ClientMessage::ComputerReply { reply });
+            return;
+        };
+        if request.validate().is_err() {
+            let reply =
+                ComputerReplyV1::refusal(&request.request_id, ComputerCodeV1::InvalidRequest);
+            let _ = output.try_send(ClientMessage::ComputerReply { reply });
+            return;
+        }
+        // The node's own replay memory is shared with the physical path: an
+        // input or release identity is consumed before the sidecar can act on
+        // it, so a replayed frame can never be applied twice.
+        let Ok(permit) = self.jobs.clone().try_acquire_owned() else {
+            // The virtual screen has its own busy code: a saturated node must not
+            // be reported as a physical-device refusal.
+            let reply = ComputerReplyV1::refusal(
+                &request.request_id,
+                ComputerCodeV1::VirtualScreenBusy,
+            );
+            let _ = output.try_send(ClientMessage::ComputerReply { reply });
+            return;
+        };
+        let consumes_identity = matches!(
+            &request.op,
+            ComputerOpV1::Input { .. } | ComputerOpV1::Release {}
+        );
+        if consumes_identity && !self.consume(&request.request_id) {
+            let reply =
+                ComputerReplyV1::refusal(&request.request_id, ComputerCodeV1::InvalidRequest);
+            let _ = output.try_send(ClientMessage::ComputerReply { reply });
+            return;
+        }
+        let host = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             if host.epoch.load(Ordering::SeqCst) != epoch {
                 return;
             }
+            let result = shower.execute(&host.epoch, epoch, &request);
+            host.deliver(output, epoch, result);
+        });
+    }
+
+    /// Send one reply and, for a capture, every chunk. The epoch is re-checked
+    /// before the reply and before each frame, so a replaced socket never
+    /// receives a capture that was admitted on the previous one.
+    fn deliver(
+        &self,
+        output: mpsc::Sender<ClientMessage>,
+        epoch: u64,
+        result: (ComputerReplyV1, Option<(String, ComputerFrameHeaderV1, Vec<u8>)>),
+    ) {
+        if self.epoch.load(Ordering::SeqCst) != epoch {
+            return;
+        }
+        let (reply, capture) = result;
+        if output
+            .blocking_send(ClientMessage::ComputerReply { reply })
+            .is_err()
+        {
+            return;
+        }
+        let Some((request_id, header, bytes)) = capture else {
+            return;
+        };
+        for (index, slice) in bytes.chunks(header.chunk_bytes as usize).enumerate() {
+            if self.epoch.load(Ordering::SeqCst) != epoch {
+                return;
+            }
+            let chunk = ComputerFrameChunkV1 {
+                version: COMPUTER_VERSION,
+                request_id: request_id.clone(),
+                seq: (index as u32).saturating_add(1),
+                data: STANDARD.encode(slice),
+            };
             if output
-                .blocking_send(ClientMessage::ComputerReply { reply })
+                .blocking_send(ClientMessage::ComputerFrameChunk { chunk })
                 .is_err()
             {
                 return;
             }
-            let Some((request_id, header, png)) = png else {
-                return;
-            };
-            for (index, slice) in png.chunks(header.chunk_bytes as usize).enumerate() {
-                if host.epoch.load(Ordering::SeqCst) != epoch {
-                    return;
-                }
-                let chunk = ComputerFrameChunkV1 {
-                    version: COMPUTER_VERSION,
-                    request_id: request_id.clone(),
-                    seq: (index as u32).saturating_add(1),
-                    data: STANDARD.encode(slice),
-                };
-                if output
-                    .blocking_send(ClientMessage::ComputerFrameChunk { chunk })
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        });
+        }
     }
 
     /// Returns the reply plus, for a capture, the id, header and pixels.
@@ -365,6 +484,9 @@ impl ComputerHost {
             chunk_bytes,
             chunk_count: u32::try_from(count).map_err(|_| ComputerCodeV1::CaptureFailed)?,
             total_bytes,
+            // Absent means PNG, which is exactly what the physical helper
+            // emits; the virtual screen declares its own encoding.
+            mime_type: None,
         };
         frame.validate()?;
         Ok((device, frame, png))
@@ -447,6 +569,17 @@ impl ComputerHost {
             seen.pop_front();
         }
         true
+    }
+}
+
+/// What `Hello` advertises. Each device stands on its own: a configured virtual
+/// screen is offered even when the physical helper is absent, and nothing is
+/// announced twice.
+pub(crate) fn advertisement(physical: bool, virtual_screen: bool) -> Vec<u32> {
+    if physical || virtual_screen {
+        vec![COMPUTER_VERSION]
+    } else {
+        Vec::new()
     }
 }
 
@@ -876,6 +1009,7 @@ mod tests {
             epoch: AtomicU64::new(0),
             unproven: AtomicBool::new(false),
             jobs: Arc::new(Semaphore::new(MAX_JOBS)),
+            shower: None,
         });
         let epoch = host.epoch.load(Ordering::SeqCst);
         let worker = {
@@ -1020,6 +1154,173 @@ mod tests {
             ComputerHost::open(Some(PathBuf::from("/nonexistent/host_desktop.py")), None)
                 .advertised_versions()
                 .is_empty()
+        );
+    }
+
+    fn virtual_request(id: &str, op: ComputerOpV1) -> ComputerRequestV1 {
+        ComputerRequestV1 {
+            version: COMPUTER_VERSION,
+            request_id: id.to_owned(),
+            op,
+            surface: Some(ComputerSurfaceV1::Virtual),
+        }
+    }
+
+    fn physical_request(id: &str, op: ComputerOpV1) -> ComputerRequestV1 {
+        ComputerRequestV1 {
+            version: COMPUTER_VERSION,
+            request_id: id.to_owned(),
+            op,
+            surface: None,
+        }
+    }
+
+    /// The one reply a request produces, within the test's own budget.
+    async fn next_reply(rx: &mut tokio::sync::mpsc::Receiver<ClientMessage>) -> ComputerReplyV1 {
+        match tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("a reply within the test budget")
+        {
+            Some(ClientMessage::ComputerReply { reply }) => reply,
+            Some(_) => panic!("the first message was not a reply"),
+            None => panic!("the node closed without replying"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_virtual_request_never_reaches_the_physical_helper() {
+        let runner = Arc::new(OkRunner {
+            calls: AtomicU64::new(0),
+        });
+        // The sidecar refuses at prepare: the routing decision, not a fallback,
+        // is what the caller must see.
+        let sidecar = crate::shower_provider::testing::mock(&[(
+            "prepare",
+            json!({"ok": false, "code": "virtual_screen_unavailable"}),
+        )]);
+        let physical: Option<Arc<dyn HelperRunner>> = Some(runner.clone());
+        let host = ComputerHost::with_devices(
+            physical,
+            Some(sidecar.provider(crate::shower_provider::testing::budgets())),
+            "linux-x11",
+        );
+        let (output, mut replies) = tokio::sync::mpsc::channel(8);
+        host.handle(virtual_request("req_virtual_1", ComputerOpV1::Info {}), output);
+        let answer = next_reply(&mut replies).await;
+        assert_eq!(answer.request_id, "req_virtual_1");
+        assert_eq!(answer.code, ComputerCodeV1::VirtualScreenUnavailable);
+        assert_eq!(
+            runner.calls.load(Ordering::SeqCst),
+            0,
+            "the physical helper ran for a virtual request"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_virtual_request_without_a_configured_screen_fails_closed() {
+        let runner = Arc::new(OkRunner {
+            calls: AtomicU64::new(0),
+        });
+        // A physical device is configured; the request names the virtual one.
+        let physical: Arc<dyn HelperRunner> = runner.clone();
+        let host = ComputerHost::with_runner(physical, "linux-x11");
+        let (output, mut replies) = tokio::sync::mpsc::channel(8);
+        host.handle(virtual_request("req_virtual_2", ComputerOpV1::Info {}), output);
+        assert_eq!(
+            next_reply(&mut replies).await.code,
+            ComputerCodeV1::VirtualScreenUnavailable
+        );
+        assert_eq!(
+            runner.calls.load(Ordering::SeqCst),
+            0,
+            "a virtual request was substituted with the physical device"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_physical_request_never_reaches_the_virtual_screen() {
+        let sidecar = crate::shower_provider::testing::mock(
+            &crate::shower_provider::testing::ready_script(),
+        );
+        let host = ComputerHost::with_devices(
+            None,
+            Some(sidecar.provider(crate::shower_provider::testing::budgets())),
+            "linux-x11",
+        );
+        let (output, mut replies) = tokio::sync::mpsc::channel(8);
+        host.handle(physical_request("req_physical_1", ComputerOpV1::Info {}), output);
+        // No physical helper is configured, so this is refused instead of being
+        // routed to the virtual screen.
+        assert_eq!(
+            next_reply(&mut replies).await.code,
+            ComputerCodeV1::Unsupported
+        );
+        assert_eq!(
+            sidecar.spawns(),
+            0,
+            "a physical request started the virtual sidecar"
+        );
+    }
+
+    #[test]
+    fn a_configured_virtual_screen_is_advertised_without_a_physical_helper() {
+        assert!(advertisement(false, false).is_empty());
+        assert_eq!(advertisement(true, false), vec![COMPUTER_VERSION]);
+        assert_eq!(advertisement(false, true), vec![COMPUTER_VERSION]);
+        assert_eq!(
+            advertisement(true, true),
+            vec![COMPUTER_VERSION],
+            "the transport must not be announced twice"
+        );
+        let sidecar = crate::shower_provider::testing::mock(
+            &crate::shower_provider::testing::ready_script(),
+        );
+        let host = ComputerHost::with_devices(
+            None,
+            Some(sidecar.provider(crate::shower_provider::testing::budgets())),
+            "linux-x11",
+        );
+        assert!(host.helper.is_none());
+        assert_eq!(host.advertised_versions(), vec![COMPUTER_VERSION]);
+    }
+
+    #[tokio::test]
+    async fn a_virtual_input_identity_is_consumed_before_the_sidecar_acts() {
+        let mut script = crate::shower_provider::testing::ready_script();
+        script.push(("input", json!({"ok": true, "phase": "ready"})));
+        let sidecar = crate::shower_provider::testing::mock(&script);
+        let host = ComputerHost::with_devices(
+            None,
+            Some(sidecar.provider(crate::shower_provider::testing::budgets())),
+            "linux-x11",
+        );
+        let input = ComputerInputV1::Pointer {
+            x: 5,
+            y: 6,
+            button: Some(loom_protocol::computer::ComputerButtonV1::Left),
+            action: loom_protocol::computer::ComputerActionV1::Click,
+        };
+        let (output, mut replies) = tokio::sync::mpsc::channel(8);
+        let ask = virtual_request(
+            "req_input_1",
+            ComputerOpV1::Input {
+                input: input.clone(),
+            },
+        );
+        host.handle(ask, output.clone());
+        assert_eq!(next_reply(&mut replies).await.code, ComputerCodeV1::Ok);
+        // The same identity can never be applied twice on the virtual path
+        // either, even though the sidecar would have accepted it.
+        let replay = virtual_request("req_input_1", ComputerOpV1::Input { input });
+        host.handle(replay, output);
+        assert_eq!(
+            next_reply(&mut replies).await.code,
+            ComputerCodeV1::InvalidRequest
+        );
+        assert_eq!(
+            sidecar.first().ops(),
+            vec!["prepare", "info", "input"],
+            "a replayed virtual input reached the sidecar"
         );
     }
 

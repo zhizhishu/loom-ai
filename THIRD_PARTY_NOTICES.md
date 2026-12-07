@@ -342,3 +342,43 @@ assignment and assistant-only memory selection. These are design/identity-policy
 references, not a claim that the Java service or JavaScript Hindsight bank code
 was transplanted into Rust. No additional dependency or upstream source file is
 vendored by this change; existing upstream copyright and MIT notices are retained.
+
+## 15. PiBot Shower virtual screen (MIT)
+
+Wave 3B vendors PiBot's unified Shower virtual-screen manager and its Windows and
+Linux backends at `resources/shower/upstream/`: `host-core/shower-manager.js`,
+`shower-windows.js`, `shower-linux.js`, `shower-protocol.js`,
+`shower-protocol.d.ts` and `cua-protocol.js`. The upstream revision named by the
+Wave3B handoff is `790d566291ad95c94bc42b6463063a9d98eef97b`; those files were
+copied into the tree by the dispatching supervisor/user. That commit id is a
+handoff record, not a locally verified fact: the change that imported them ran no
+`git`, no checksum command and no network access, so the revision, per-file blob
+ids and licence hashes still need an independent verification before publication.
+The copied MIT text (Copyright (c) 2026 FireSpoonYZ and PiBot contributors) is
+retained verbatim at `resources/shower/upstream/LICENSE`; the same PiBot MIT
+notice is recorded in §10 above with the SHA-256 of
+`legal/licenses/pibot/LICENSE` (not recomputed by this change).
+
+Local handling, recorded in full in `resources/shower/UPSTREAM.md`:
+
+- Virtual-screen core stays upstream code: Windows/Linux frame capture, input
+  injection, private-Xvnc environment management, the native Windows JSONL client
+  and the 300 s idle release have no LOOM edit; the only edit in this set is the
+  removal of the static Android import and its `nativeBridge` factory in
+  `shower-manager.js`. Per-file state, plus the caveat that byte identity with the
+  supplied copies was not externally verified, is recorded in
+  `resources/shower/UPSTREAM.md` §2 and §6.
+- `cua-tools.js` upstream content was not vendored because it registers tools
+  through PiBot's Harness (`@earendil-works/pi-durable`, `getHarness`); the path now
+  holds a comment-only exclusion marker. `resources/shower/upstream/message-protocol.js`,
+  `cua-driver.js` and `cua-mcp.js` are LOOM-written compatibility modules (two
+  boundary helpers; fail-closed `SHOWER_UNSUPPORTED` for the optional CUA path).
+  `loom-shower-sidecar.mjs`, its tests and `package.json` are likewise first-party
+  and use Node built-ins only, so this wave adds no JavaScript dependency.
+- Excluded and not distributed: no Android or Operit source is shipped
+  (`host-core/shower-android.js` was neither copied, read nor adapted, and no
+  statement is made here about that bridge's licence); no `cua-driver-rs` binary or
+  MCP tool surface is shipped; and no PiBot Host, Harness or Center code is
+  included.
+
+Future reuse must record its exact snapshot commit and `path:line` here.

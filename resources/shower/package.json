@@ -1,0 +1,7 @@
+{
+  "name": "loom-shower-sidecar",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "LOOM Wave3B Shower sidecar over the vendored PiBot virtual-screen manager"
+}

@@ -7,8 +7,9 @@
 //! connection generation is what makes a request attributable, exactly as in
 //! `workspace_rpc`. Serde success is never authorization.
 //!
-//! The node owns exactly one thing here: its own physical device. Session
-//! ownership, view lifetime, control leases and consent are Host concerns and
+//! The node owns exactly one thing here: its own physical device, or the
+//! virtual screen a request explicitly names. Session ownership, view
+//! lifetime, control leases and consent are Host concerns and
 //! deliberately absent from this module, so there is no second scheduler and no
 //! duplicated lease state to desynchronize.
 //!
@@ -16,7 +17,8 @@
 //! [`ComputerFrameHeaderV1`] followed by [`ComputerFrameChunkV1`] frames, so one
 //! chunk always stays far below the node channel's 2 MiB frame ceiling. The
 //! chunk bounds below are owned here and must not be relaxed to fit a bigger
-//! screenshot.
+//! screenshot. The header names the chunk encoding; a header without a MIME
+//! type is PNG.
 
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +29,8 @@ pub const COMPUTER_VERSION: u32 = 1;
 /// which leaves ample room under the node channel's 2 MiB frame ceiling.
 pub const MAX_CHUNK_BYTES: u32 = 1_048_576;
 
-/// Maximum raw PNG bytes for one capture. Matches the Host's own frame bound.
+/// Maximum raw bytes for one capture, whatever the encoding. Matches the
+/// Host's own frame bound.
 pub const MAX_FRAME_BYTES: u32 = 4 * 1024 * 1024;
 
 /// Maximum capture dimension on either axis.
@@ -62,6 +65,14 @@ pub enum ComputerCodeV1 {
     SessionLocked,
     ReleaseUnconfirmed,
     Cancelled,
+    /// The node has no virtual screen to hand out. The wire spelling is
+    /// explicitly snake_case, unlike the camelCase of the older codes.
+    #[serde(rename = "virtual_screen_unavailable")]
+    VirtualScreenUnavailable,
+    /// The node's virtual screen exists but is busy right now. Explicit
+    /// snake_case wire spelling.
+    #[serde(rename = "virtual_screen_busy")]
+    VirtualScreenBusy,
 }
 
 impl ComputerCodeV1 {
@@ -83,6 +94,8 @@ impl ComputerCodeV1 {
             Self::SessionLocked => "computer_session_locked",
             Self::ReleaseUnconfirmed => "computer_release_unconfirmed",
             Self::Cancelled => "computer_cancelled",
+            Self::VirtualScreenUnavailable => "virtual_screen_unavailable",
+            Self::VirtualScreenBusy => "virtual_screen_busy",
         }
     }
 
@@ -291,6 +304,15 @@ pub enum ComputerOpV1 {
     Release {},
 }
 
+/// Which screen a request targets. A request without this field targets the
+/// node's physical device, so the pre-surface wire is unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ComputerSurfaceV1 {
+    Physical,
+    Virtual,
+}
+
 /// The external, identity-free request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -298,6 +320,13 @@ pub struct ComputerRequestV1 {
     pub version: u32,
     pub request_id: String,
     pub op: ComputerOpV1,
+    /// Target screen. `None` means the node's physical device, which keeps
+    /// the pre-surface wire byte-identical; `Virtual` asks for the node's
+    /// virtual screen, which the node may refuse with
+    /// [`ComputerCodeV1::VirtualScreenUnavailable`] or
+    /// [`ComputerCodeV1::VirtualScreenBusy`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<ComputerSurfaceV1>,
 }
 
 impl ComputerRequestV1 {
@@ -416,6 +445,15 @@ fn validate_id(value: &str) -> Result<(), ComputerCodeV1> {
 // Replies and frame chunks
 // ---------------------------------------------------------------------------
 
+/// Closed set of capture encodings. The wire value is the MIME type itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ComputerMimeTypeV1 {
+    #[serde(rename = "image/png")]
+    Png,
+    #[serde(rename = "image/jpeg")]
+    Jpeg,
+}
+
 /// Header for one capture. The pixels follow in `chunk_count` chunk frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -428,6 +466,10 @@ pub struct ComputerFrameHeaderV1 {
     pub chunk_bytes: u32,
     pub chunk_count: u32,
     pub total_bytes: u32,
+    /// Encoding of the chunks that follow. `None` means PNG, the encoding of
+    /// every capture sent before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<ComputerMimeTypeV1>,
 }
 
 impl ComputerFrameHeaderV1 {
@@ -451,6 +493,12 @@ impl ComputerFrameHeaderV1 {
 
     pub fn scale(&self) -> f64 {
         f64::from(self.scale_millis) / 1000.0
+    }
+
+    /// The encoding in force for this capture: the declared MIME type, or PNG
+    /// when the header predates the field.
+    pub fn effective_mime_type(&self) -> ComputerMimeTypeV1 {
+        self.mime_type.unwrap_or(ComputerMimeTypeV1::Png)
     }
 }
 
@@ -568,6 +616,7 @@ mod tests {
             version: COMPUTER_VERSION,
             request_id: "req_1".to_owned(),
             op,
+            surface: None,
         }
     }
 
@@ -717,6 +766,7 @@ mod tests {
             chunk_bytes: MAX_CHUNK_BYTES,
             chunk_count: 4,
             total_bytes: MAX_FRAME_BYTES,
+            mime_type: None,
         };
         assert_eq!(header.validate(), Ok(()));
         assert_eq!(header.scale(), 1.0);
@@ -847,6 +897,8 @@ mod tests {
             ComputerCodeV1::SessionLocked,
             ComputerCodeV1::ReleaseUnconfirmed,
             ComputerCodeV1::Cancelled,
+            ComputerCodeV1::VirtualScreenUnavailable,
+            ComputerCodeV1::VirtualScreenBusy,
         ];
         let mut seen: Vec<&'static str> = Vec::new();
         for code in codes {
@@ -855,6 +907,136 @@ mod tests {
             assert!(!seen.contains(&code.code()), "duplicate {}", code.code());
             seen.push(code.code());
         }
-        assert_eq!(seen.len(), 15);
+        assert_eq!(seen.len(), 17);
+
+        // The virtual-screen codes keep explicit snake_case wire spellings,
+        // and code() matches them.
+        assert_eq!(
+            serde_json::to_string(&ComputerCodeV1::VirtualScreenUnavailable).unwrap(),
+            r#""virtual_screen_unavailable""#
+        );
+        assert_eq!(
+            serde_json::to_string(&ComputerCodeV1::VirtualScreenBusy).unwrap(),
+            r#""virtual_screen_busy""#
+        );
+        assert_eq!(
+            serde_json::from_str::<ComputerCodeV1>(r#""virtual_screen_unavailable""#").unwrap(),
+            ComputerCodeV1::VirtualScreenUnavailable
+        );
+        assert_eq!(
+            serde_json::from_str::<ComputerCodeV1>(r#""virtual_screen_busy""#").unwrap(),
+            ComputerCodeV1::VirtualScreenBusy
+        );
+        assert_eq!(
+            ComputerCodeV1::VirtualScreenUnavailable.code(),
+            "virtual_screen_unavailable"
+        );
+        assert_eq!(ComputerCodeV1::VirtualScreenBusy.code(), "virtual_screen_busy");
+    }
+
+    #[test]
+    fn surface_and_mime_are_optional_selectors_with_closed_values() {
+        // Old wire: no surface, no mimeType. It decodes with the defaults and
+        // serializes byte-identically, so nothing already deployed breaks.
+        let old = r#"{"version":1,"requestId":"req_1","op":{"kind":"info"}}"#;
+        let decoded: ComputerRequestV1 = serde_json::from_str(old).expect("old request decodes");
+        assert_eq!(decoded.surface, None);
+        assert_eq!(decoded.op, ComputerOpV1::Info {});
+        assert_eq!(serde_json::to_string(&request(ComputerOpV1::Info {})).unwrap(), old);
+
+        // The surface set is closed and case-sensitive: physical or virtual.
+        let explicit = r#"{"version":1,"requestId":"req_1","op":{"kind":"info"},"surface":"physical"}"#;
+        assert_eq!(
+            serde_json::from_str::<ComputerRequestV1>(explicit)
+                .unwrap()
+                .surface,
+            Some(ComputerSurfaceV1::Physical)
+        );
+        let mut virtual_ask = request(ComputerOpV1::Info {});
+        virtual_ask.surface = Some(ComputerSurfaceV1::Virtual);
+        assert_eq!(virtual_ask.validate(), Ok(()));
+        let virtual_json = serde_json::to_string(&virtual_ask).unwrap();
+        assert!(virtual_json.contains(r#""surface":"virtual""#), "{virtual_json}");
+        assert_eq!(
+            serde_json::from_str::<ComputerRequestV1>(&virtual_json).unwrap(),
+            virtual_ask
+        );
+        assert!(
+            serde_json::from_str::<ComputerRequestV1>(&with_unknown_field(&virtual_json)).is_err()
+        );
+        for raw in [
+            r#"{"version":1,"requestId":"req_1","op":{"kind":"info"},"surface":"remote"}"#,
+            r#"{"version":1,"requestId":"req_1","op":{"kind":"info"},"surface":"Physical"}"#,
+            r#"{"version":1,"requestId":"req_1","op":{"kind":"info"},"surface":3}"#,
+        ] {
+            assert!(serde_json::from_str::<ComputerRequestV1>(raw).is_err(), "{raw}");
+        }
+
+        // A virtual surface changes no bounds: dimension checks still apply.
+        let mut wide = request(ComputerOpV1::Frame {
+            max_width: MAX_DIMENSION + 1,
+            max_height: 1,
+        });
+        wide.surface = Some(ComputerSurfaceV1::Virtual);
+        assert_eq!(wide.validate(), Err(ComputerCodeV1::InvalidRequest));
+
+        // MIME: absent means PNG, present is only PNG or JPEG.
+        let legacy = ComputerFrameHeaderV1 {
+            width: 640,
+            height: 480,
+            scale_millis: 1000,
+            captured_at: 1,
+            chunk_bytes: MAX_CHUNK_BYTES,
+            chunk_count: 1,
+            total_bytes: 10,
+            mime_type: None,
+        };
+        assert_eq!(legacy.validate(), Ok(()));
+        assert_eq!(legacy.effective_mime_type(), ComputerMimeTypeV1::Png);
+        let legacy_json = serde_json::to_string(&legacy).unwrap();
+        assert!(!legacy_json.contains("mimeType"), "{legacy_json}");
+        assert_eq!(
+            serde_json::from_str::<ComputerFrameHeaderV1>(&legacy_json).unwrap(),
+            legacy
+        );
+
+        let jpeg = ComputerFrameHeaderV1 {
+            mime_type: Some(ComputerMimeTypeV1::Jpeg),
+            ..legacy
+        };
+        assert_eq!(jpeg.effective_mime_type(), ComputerMimeTypeV1::Jpeg);
+        assert_eq!(jpeg.validate(), Ok(()));
+        let jpeg_json = serde_json::to_string(&jpeg).unwrap();
+        assert!(jpeg_json.contains(r#""mimeType":"image/jpeg""#), "{jpeg_json}");
+        assert_eq!(
+            serde_json::from_str::<ComputerFrameHeaderV1>(&jpeg_json).unwrap(),
+            jpeg
+        );
+
+        let png_raw = format!(
+            r#"{{"width":640,"height":480,"scaleMillis":1000,"capturedAt":1,"chunkBytes":{},"chunkCount":1,"totalBytes":10,"mimeType":"image/png"}}"#,
+            MAX_CHUNK_BYTES
+        );
+        let png: ComputerFrameHeaderV1 = serde_json::from_str(&png_raw).unwrap();
+        assert_eq!(png.effective_mime_type(), ComputerMimeTypeV1::Png);
+        for mime in ["image/webp", "image/jpg", "png", "IMAGE/PNG"] {
+            let raw = format!(
+                r#"{{"width":640,"height":480,"scaleMillis":1000,"capturedAt":1,"chunkBytes":{},"chunkCount":1,"totalBytes":10,"mimeType":"{mime}"}}"#,
+                MAX_CHUNK_BYTES
+            );
+            assert!(serde_json::from_str::<ComputerFrameHeaderV1>(&raw).is_err(), "{raw}");
+        }
+        let numeric = format!(
+            r#"{{"width":640,"height":480,"scaleMillis":1000,"capturedAt":1,"chunkBytes":{},"chunkCount":1,"totalBytes":10,"mimeType":3}}"#,
+            MAX_CHUNK_BYTES
+        );
+        assert!(serde_json::from_str::<ComputerFrameHeaderV1>(&numeric).is_err());
+
+        // The byte ceiling is untouched by the new fields: an overclaiming
+        // JPEG header is refused exactly like a PNG one.
+        let mut over = jpeg;
+        over.total_bytes = MAX_FRAME_BYTES + 1;
+        over.chunk_count = 5;
+        assert_eq!(over.validate(), Err(ComputerCodeV1::InvalidRequest));
     }
 }
