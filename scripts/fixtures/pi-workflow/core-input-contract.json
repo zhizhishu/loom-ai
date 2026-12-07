@@ -1,8 +1,13 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "operations": [
     {
       "operation": "loom.status",
+      "group": "loom",
+      "command": [
+        "loom",
+        "status"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -11,6 +16,11 @@
     },
     {
       "operation": "loom.skill_suggest",
+      "group": "loom",
+      "command": [
+        "loom",
+        "skill-suggest"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -47,6 +57,11 @@
     },
     {
       "operation": "loom.plan",
+      "group": "loom",
+      "command": [
+        "loom",
+        "plan"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -182,6 +197,11 @@
     },
     {
       "operation": "loom.release",
+      "group": "loom",
+      "command": [
+        "loom",
+        "release"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -199,6 +219,11 @@
     },
     {
       "operation": "loom.claim",
+      "group": "loom",
+      "command": [
+        "loom",
+        "claim"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -221,6 +246,11 @@
     },
     {
       "operation": "loom.claim_heartbeat",
+      "group": "loom",
+      "command": [
+        "loom",
+        "claim-heartbeat"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -243,6 +273,11 @@
     },
     {
       "operation": "loom.evidence",
+      "group": "loom",
+      "command": [
+        "loom",
+        "evidence"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -270,6 +305,11 @@
     },
     {
       "operation": "loom.submit",
+      "group": "loom",
+      "command": [
+        "loom",
+        "submit"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -301,6 +341,11 @@
     },
     {
       "operation": "loom.inspect",
+      "group": "loom",
+      "command": [
+        "loom",
+        "inspect"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -318,6 +363,11 @@
     },
     {
       "operation": "loom.stage-review",
+      "group": "loom",
+      "command": [
+        "loom",
+        "stage-review"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -406,6 +456,11 @@
     },
     {
       "operation": "loom.subagent.run",
+      "group": "loom",
+      "command": [
+        "loom",
+        "subagent-run"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -446,6 +501,11 @@
     },
     {
       "operation": "loom.workspace.list",
+      "group": "workspace",
+      "command": [
+        "workspace",
+        "list"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -487,6 +547,11 @@
     },
     {
       "operation": "loom.workspace.read",
+      "group": "workspace",
+      "command": [
+        "workspace",
+        "read"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -536,6 +601,11 @@
     },
     {
       "operation": "loom.workspace.write",
+      "group": "workspace",
+      "command": [
+        "workspace",
+        "write"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -579,34 +649,125 @@
     },
     {
       "operation": "loom.workspace.run",
+      "group": "workspace",
+      "command": [
+        "workspace",
+        "run"
+      ],
       "inputSchema": {
-        "type": "object", "additionalProperties": false, "required": ["toolId"],
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "toolId"
+        ],
         "properties": {
-          "workspaceId": {"type":"string","minLength":1,"maxLength":128,"description":"Optional prepared workspace ID. Omit it and Core uses this Mission's only ready remote workspace; when the Mission has more than one, name the one to use."},
-          "requestId": {"type":"string","format":"uuid","minLength":36,"maxLength":36,"description":"Optional UUID for an explicit retry. Reuse with identical arguments within the same Run; Core retains the original deadline and never executes it twice."},
-          "timeoutMs": {"type":"integer","minimum":1,"maximum":300000,"default":30000},
-          "toolId": {"type":"string","enum":["git.status","shell.command"]},
-          "args": {"type":"array","maxItems":1,"items":{"type":"string","maxLength":8192},"default":[]},
-          "cwd": {"type":"string","maxLength":4096,"description":"Path relative to the prepared workspace; absolute paths and traversal are refused."}
+          "workspaceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional prepared workspace ID. Omit it and Core uses this Mission's only ready remote workspace; when the Mission has more than one, name the one to use."
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "minLength": 36,
+            "maxLength": 36,
+            "description": "Optional UUID for an explicit retry. Reuse with identical arguments within the same Run; Core retains the original deadline and never executes it twice."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000,
+            "default": 30000
+          },
+          "toolId": {
+            "type": "string",
+            "enum": [
+              "git.status",
+              "shell.command"
+            ]
+          },
+          "args": {
+            "type": "array",
+            "maxItems": 1,
+            "items": {
+              "type": "string",
+              "maxLength": 8192
+            },
+            "default": []
+          },
+          "cwd": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "Path relative to the prepared workspace; absolute paths and traversal are refused."
+          }
         }
       }
     },
     {
       "operation": "loom.workspace.poll",
-      "inputSchema": {"type":"object","additionalProperties":false,"required":["requestId"],"properties":{
-        "requestId":{"type":"string","minLength":69,"maxLength":69,"pattern":"^wrpc_[0-9a-f]{64}$"},
-        "afterSeq":{"type":"integer","minimum":0,"maximum":18446744073709551615,"default":0},
-        "limit":{"type":"integer","minimum":1,"maximum":256,"default":256}
-      }}
+      "group": "workspace",
+      "command": [
+        "workspace",
+        "poll"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requestId"
+        ],
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 69,
+            "maxLength": 69,
+            "pattern": "^wrpc_[0-9a-f]{64}$"
+          },
+          "afterSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 18446744073709551615,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256,
+            "default": 256
+          }
+        }
+      }
     },
     {
       "operation": "loom.workspace.cancel",
-      "inputSchema": {"type":"object","additionalProperties":false,"required":["requestId"],"properties":{
-        "requestId":{"type":"string","minLength":69,"maxLength":69,"pattern":"^wrpc_[0-9a-f]{64}$"}
-      }}
+      "group": "workspace",
+      "command": [
+        "workspace",
+        "cancel"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requestId"
+        ],
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 69,
+            "maxLength": 69,
+            "pattern": "^wrpc_[0-9a-f]{64}$"
+          }
+        }
+      }
     },
     {
       "operation": "thread.message.send",
+      "group": "send",
+      "command": [
+        "send"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

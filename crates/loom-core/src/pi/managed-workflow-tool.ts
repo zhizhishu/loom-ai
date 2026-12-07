@@ -642,16 +642,20 @@ export function validateLoomParams(
   // can be widened by naming a field another operation happens to accept.
   const allowed = operationInputKeys(contracts, operation)
   for (const key of Object.keys(rawInput)) {
-    if (!allowed.includes(key)) return { ok: false, code: `loom_input_not_allowed:${key}` }
     // Core's catalog decides which TARGET identifiers exist per operation; only the caller's own
     // authority and the User's decision survive that rule, and neither may ever be asserted here.
     if (USER_DECISION_INPUT_KEYS.includes(key)) return { ok: false, code: `loom_user_decision_not_allowed:${key}` }
     if (AUTHORITY_INPUT_KEYS.includes(key)) return { ok: false, code: `loom_authority_not_allowed:${key}` }
+    if (!allowed.includes(key)) return { ok: false, code: `loom_input_not_allowed:${key}` }
   }
   if (operation === "loom.workspace.poll" || operation === "loom.workspace.cancel") {
     if (typeof rawInput.requestId !== "string" || !/^wrpc_[0-9a-f]{64}$/.test(rawInput.requestId)) return { ok: false, code: "loom_request_id_invalid" }
   }
   if (operation === "loom.workspace.run") {
+    if (Object.hasOwn(rawInput, "requestId") && (typeof rawInput.requestId !== "string"
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawInput.requestId))) {
+      return { ok: false, code: "loom_request_id_invalid" }
+    }
     const args = rawInput.args ?? []
     if (!Array.isArray(args) || (rawInput.toolId === "git.status" ? args.length !== 0
       : rawInput.toolId !== "shell.command" || args.length !== 1 || typeof args[0] !== "string" || !args[0].trim() || args[0].includes("\0") || Buffer.byteLength(args[0], "utf8") > 8192)) {

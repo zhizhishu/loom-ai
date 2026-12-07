@@ -32,15 +32,14 @@ import managedHost from '../crates/loom-core/src/pi/managed-host.ts'
 
 import {
   ATTACHMENT_OUTPUT_DIR_ENV,
+  AUTHORITY_INPUT_KEYS,
   CLI_ENV,
+  DISCOVERY_OPERATIONS,
   applyReadbackForCall,
   awaitWorkspaceRun,
   ENVELOPE_VERSION,
   EXIT_CODES,
   FILE_GRANT_SCHEMA,
-  LOOM_INPUT_KEYS,
-  LOOM_OPERATIONS,
-  LOOM_OPERATION_ARGV,
   LOOM_TOOL_NAME,
   MATERIALIZED_PREFIX,
   MATERIALIZE_OPERATION,
@@ -55,13 +54,17 @@ import {
   deriveRequestId,
   evidencePathProblem,
   invocationTimeoutMs,
+  loomOperations,
   loomToolDescription,
   loomToolParameters as nativeToolParameters,
   materializeReadBack,
   materializedExtension,
+  operationCommand,
+  operationInputKeys,
   parseEnvelope,
   planInvocation,
   piToolResult,
+  publishedCommand,
   readPayload,
   readWorkflowContracts,
   resolveTrustedCli,
@@ -80,7 +83,7 @@ const loomToolParameters = () => nativeToolParameters(CONTRACTS)
 
 test('Core input contracts replace guessed fields and reject incomplete operations before dispatch', async () => {
   const fields = loomToolParameters().properties.input
-  assert.equal(fields.additionalProperties, false)
+  assert.equal(fields.additionalProperties, true)
   assert.deepEqual(fields.properties.relativePath, CONTRACTS['loom.evidence'].properties.relativePath)
   assert.deepEqual(fields.properties.tasks.items.required, ['taskId', 'title'])
   // `loom.status`, `thread.message.send` and `loom.workspace.list` declare no required key in
@@ -128,10 +131,11 @@ test('Core input contracts replace guessed fields and reject incomplete operatio
   assert.match(help, /An assigned worker claims only its own task before writing/u)
   const fixturePath = new URL('./fixtures/pi-workflow/core-input-contract.json', import.meta.url)
   assert.deepEqual(readWorkflowContracts(fileURLToPath(fixturePath)), CONTRACTS)
-  const changed = structuredClone(CORE_CONTRACT)
-  changed.operations[0].inputSchema.properties.missionId = { type: 'string' }
-  assert.throws(() => workflowContracts(changed), /loom_contract_keys_changed/u)
-  assert.throws(() => workflowContracts({ schemaVersion: 1, operations: [] }), /loom_contract_invalid/u)
+  const missingCmd = structuredClone(CORE_CONTRACT)
+  missingCmd.operations[0].command = []
+  assert.throws(() => workflowContracts(missingCmd), /loom_contract_command_missing/u)
+  assert.throws(() => workflowContracts({ schemaVersion: 1, operations: [] }), /loom_contract_version_unsupported/u)
+  assert.throws(() => workflowContracts({ schemaVersion: 2, operations: [] }), /loom_contract_invalid/u)
   // Exercise the actual extension load path, including the adjacent Core schema file. No child
   // can start: the only invocation deliberately lacks the required plan input.
   const current = fixture()
@@ -361,7 +365,7 @@ test('R4 local/remote command controls keep request identity and abort does not 
   }
   assert.equal(validateLoomParams({ operation: 'loom.workspace.poll', input: { requestId } }).ok, true)
   assert.equal(validateLoomParams({ operation: 'loom.workspace.poll', input: { requestId: 'invented' } }).ok, false)
-  assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo'], requestId } }).code, 'loom_identity_not_allowed:requestId')
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo'], requestId } }).code, 'loom_request_id_invalid')
   const calls = []
   const result = await awaitWorkspaceRun({ initial: page('awaitingApproval'), invoke: async (operation, input, sequence) => {
     calls.push({ operation, input, sequence })
@@ -568,26 +572,27 @@ function fakeSpawn(options = {}) {
 
 test('1 · the tool reaches exactly the managed operations through fixed argv words', () => {
   assert.equal(LOOM_TOOL_NAME, 'loom_loom')
-  assert.deepEqual([...LOOM_OPERATIONS], LOOM_OPERATION_NAMES)
-  assert.equal(new Set(LOOM_OPERATIONS).size, LOOM_OPERATION_NAMES.length, 'no duplicate operations')
+  const ops = loomOperations(CONTRACTS)
+  assert.deepEqual([...ops], LOOM_OPERATION_NAMES)
+  assert.equal(new Set(ops).size, LOOM_OPERATION_NAMES.length, 'no duplicate operations')
   for (const operation of LOOM_OPERATION_NAMES) {
-    const argv = LOOM_OPERATION_ARGV[operation]
+    const argv = operationCommand(CONTRACTS, operation)
     assert.ok(Array.isArray(argv), `${operation} must map to argv`)
     assert.deepEqual([...argv], EXPECTED_ARGV[operation], `${operation} argv is fixed`)
     // No word is ever derived from model text: every argv entry is a literal CLI word.
     for (const word of argv) assert.match(word, /^[a-z-]+$/u)
-    assert.ok(LOOM_INPUT_KEYS[operation], `${operation} must declare its closed input keys`)
+    assert.ok(operationInputKeys(CONTRACTS, operation), `${operation} must declare its closed input keys`)
   }
   // Anything outside the managed set has no argv and no input keys.
   for (const operation of ['bash', 'thread.list', '']) {
-    assert.equal(LOOM_OPERATION_ARGV[operation], undefined)
-    assert.equal(LOOM_INPUT_KEYS[operation], undefined)
+    assert.equal(publishedCommand(CONTRACTS, operation), null)
+    assert.deepEqual([...operationInputKeys(CONTRACTS, operation)], [])
   }
-  // The provider-facing schema offers exactly the closed enum.
+  // The provider-facing schema offers the closed contract operations plus local discovery.
   const schema = loomToolParameters()
   assert.equal(schema.additionalProperties, false)
   assert.deepEqual(schema.required, ['operation', 'input'])
-  assert.deepEqual([...schema.properties.operation.enum], LOOM_OPERATION_NAMES)
+  assert.deepEqual([...schema.properties.operation.enum], [...LOOM_OPERATION_NAMES, ...DISCOVERY_OPERATIONS])
   assert.deepEqual(Object.keys(schema.properties).sort(), ['input', 'operation'])
 })
 
@@ -616,14 +621,15 @@ test('2 · parameters accept only a known operation and its existing input keys'
     assert.equal(validateLoomParams(params).ok, false, `${JSON.stringify(params)} must be refused`)
   }
 
-  // Identity can never be claimed from the payload.
+  // Authority keys can never be claimed from the payload; undeclared target keys are refused too.
   for (const key of [
     'agentRunId', 'runId', 'botId', 'missionId', 'campId', 'creatorId',
     'commandId', 'requestId', 'executionEpoch', 'reviewerAgentId',
   ]) {
     const outcome = validateLoomParams({ operation: 'loom.submit', input: { taskId: 't1', evidenceIds: [], [key]: 'forged' } })
     assert.equal(outcome.ok, false, `${key} must be refused`)
-    assert.match(outcome.code, /loom_identity_not_allowed/)
+    const expected = AUTHORITY_INPUT_KEYS.includes(key) ? /loom_authority_not_allowed/ : /loom_input_not_allowed/
+    assert.match(outcome.code, expected)
   }
   // The lease identity is the one pair a caller may name, and only to `loom.claim_heartbeat`: every
   // other operation's closed key set still refuses it, so it can never become a second authority.
@@ -1338,11 +1344,12 @@ test('16 · thread.message.send is the ordinary attachment path for a materializ
     assert.deepEqual([...planned.plan.argv], ['send'], 'the fixed CLI word is the one group-send verb')
     assert.deepEqual(JSON.parse(planned.plan.stdin), { body: 'Delivery attached.', files: [localFile] })
 
-    // Identity is never claimable from the payload, and no other key is reachable.
+    // Authority is never claimable from the payload, and no undeclared key is reachable.
     for (const key of ['agentRunId', 'runId', 'botId', 'missionId', 'campId', 'creatorId', 'commandId', 'requestId', 'executionEpoch', 'workspaceReal', 'logPath']) {
+      const expected = AUTHORITY_INPUT_KEYS.includes(key) ? /loom_authority_not_allowed/u : /loom_input_not_allowed/u
       assert.match(
         validateLoomParams({ operation: 'thread.message.send', input: { [key]: 'forged' } }).code,
-        /loom_identity_not_allowed/u,
+        expected,
         `${key} must be refused`,
       )
     }
@@ -1494,15 +1501,15 @@ test('15c · the extension wiring resolves the requested path and LOOM_ATTACHMEN
 
 test('17 · the managed bridge mirrors Core catalog keys for every bridged operation', () => {
   const fields = loomToolParameters().properties.input
-  for (const [operation, keys] of Object.entries(LOOM_INPUT_KEYS)) {
+  for (const operation of loomOperations(CONTRACTS)) {
     assert.deepEqual(
-      [...keys].sort(),
+      [...operationInputKeys(CONTRACTS, operation)].sort(),
       Object.keys(CONTRACTS[operation].properties).sort(),
       `${operation} keys must mirror Core's catalog exactly`,
     )
   }
-  assert.deepEqual([...LOOM_INPUT_KEYS['loom.workspace.write']].sort(), ['data', 'path', 'requestId', 'timeoutMs', 'workspaceId'])
-  assert.deepEqual([...LOOM_INPUT_KEYS['thread.message.send']].sort(), ['body', 'files', 'mentionUser', 'publicOnly', 'to'])
+  assert.deepEqual([...operationInputKeys(CONTRACTS, 'loom.workspace.write')].sort(), ['data', 'path', 'requestId', 'timeoutMs', 'workspaceId'])
+  assert.deepEqual([...operationInputKeys(CONTRACTS, 'thread.message.send')].sort(), ['body', 'files', 'mentionUser', 'publicOnly', 'to'])
   // Provider-facing: every workspace key is a bare scalar, while Core's catalog keeps the metadata.
   for (const key of WORKSPACE_PROVIDER_KEYS) {
     const catalog = Object.values(CONTRACTS).map(schema => schema.properties[key]).find(property => property)
@@ -1652,7 +1659,7 @@ test('18 · subagent.run is one bounded read-only call with its own long budget'
     assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', focus: 'x'.repeat(4_097) } }).code, 'loom_subagent_focus_too_large')
     assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', timeoutSeconds: 121 } }).code, 'loom_subagent_timeout_invalid')
     assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', maxSummaryChars: 0 } }).code, 'loom_subagent_max_summary_chars_invalid')
-    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', agentRunId: 'run-1' } }).code, 'loom_identity_not_allowed:agentRunId')
+    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', agentRunId: 'run-1' } }).code, 'loom_authority_not_allowed:agentRunId')
     assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', model: 'gpt-4' } }).code, 'loom_input_not_allowed:model')
 
     // No grant at all still refuses before a child can exist.
