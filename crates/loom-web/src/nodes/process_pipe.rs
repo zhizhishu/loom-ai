@@ -212,6 +212,7 @@ fn open_from_launch(
         // canonical Open digest the journal and both sides bind to.
         bundle: launch.bundle.clone(),
         codex_hook_grant: launch.codex_hook_grant.clone(),
+        pty: None,
     };
     open.validate()
         .map_err(|_| RemoteProcessError::LaunchRejected)?;

@@ -10,6 +10,7 @@ mod mcp_environment;
 mod process_admission;
 mod process_pipe;
 mod process_wire;
+pub(crate) mod pty;
 mod run_bundle;
 mod session;
 mod shim;

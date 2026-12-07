@@ -286,6 +286,7 @@ impl NodePipes {
                 Ok(Some(reply))
             }
             ProcessPipeCommand::Input { input } => self.manager.input(input).await.map(Some),
+            ProcessPipeCommand::Resize { resize } => self.manager.resize(resize).await.map(Some),
             ProcessPipeCommand::BindOwner { binding } => {
                 let reply = self.manager.bind_owner(binding.clone()).await?;
                 // A refused FIFO boundary never changed the actor lease. Do
@@ -595,6 +596,7 @@ fn command_identity(command: &ProcessPipeCommand) -> (RemoteProcessKey, Option<S
     match command {
         ProcessPipeCommand::Open { launch } => (launch.key.clone(), None),
         ProcessPipeCommand::Input { input } => (input.key.clone(), Some(input.request_id.clone())),
+        ProcessPipeCommand::Resize { resize } => (resize.key.clone(), Some(resize.request_id.clone())),
         ProcessPipeCommand::BindOwner { binding } => {
             (binding.key.clone(), Some(binding.request_id.clone()))
         }

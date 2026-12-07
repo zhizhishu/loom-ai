@@ -409,6 +409,7 @@ mod tests {
             environment: Vec::new(),
             bundle: Some(bundle),
             codex_hook_grant: None,
+            pty: None,
         }
     }
 

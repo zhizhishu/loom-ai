@@ -91,6 +91,7 @@ fn open_for(key: &RemoteProcessKey, controller: &str) -> ProcessOpenV1 {
         }],
         environment: Vec::new(),
         bundle: None,
+        pty: None,
     }
 }
 

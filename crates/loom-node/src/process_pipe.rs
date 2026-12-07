@@ -8,10 +8,11 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use loom_protocol::process_pipe::{
     AgentRunOwner, BindProcessOwner, MAX_INPUT_RECEIPTS, MAX_OUTPUT_CHUNK,
     MAX_PENDING_INPUTS, MAX_SAFE_COUNTER, MAX_UNACKED_EVENTS, PipeResult, PipeStream,
-    ProcessControlBody, ProcessControlReply, ProcessInputV1, ProcessOpenV1,
+    ProcessControlBody, ProcessControlReply, ProcessInputV1, ProcessOpenV1, ProcessResize,
     ProcessOutputBody, ProcessOutputEvent, ProcessSessionOwner, RemoteProcessKey, digest, valid_id,
 };
 use loom_process_boundary::{NativeProcess, ProcessSpec, ProcessStdin, StdinPolicy};
+use crate::pty::{Terminal, TerminalEvent};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -55,6 +56,13 @@ struct Ledger {
     receipts: VecDeque<InputReceipt>, binding_receipt: Option<BindingReceipt>,
     #[serde(default)]
     stopping: bool,
+    // PTY leader/handle facts are deliberately not process-tree receipts.
+    #[serde(default)]
+    pty: bool,
+    #[serde(default)]
+    pty_leader_reaped: bool,
+    #[serde(default)]
+    pty_handles_closed: bool,
     #[serde(default)]
     release_receipt: Option<ReleaseReceipt>,
 }
@@ -68,6 +76,7 @@ impl Ledger {
             leader_exited: false, tree_stopped: false, input_unknown: false, stdin_closed: false,
             prepared_input_seq: 0, written_input_seq: 0, binding_seq: 0,
             receipts: VecDeque::new(), binding_receipt: None, stopping: false, release_receipt: None,
+            pty: launch.pty.is_some(), pty_leader_reaped: false, pty_handles_closed: false,
         }
     }
     fn check_input(&self, input: &ProcessInputV1, envelope: &str) -> PipeResult<Option<InputReceipt>> {
@@ -101,9 +110,13 @@ impl Ledger {
 struct PendingOutput { event: ProcessOutputEvent, _permit: OwnedSemaphorePermit }
 #[derive(Default)]
 struct OutputState { next_seq: u64, acked_seq: u64, pending: VecDeque<PendingOutput>, closed: bool }
-enum WriteRequest { Input(ProcessInputV1, ReplySender), Bind(BindProcessOwner, ReplySender) }
+enum WriteRequest {
+    Input(ProcessInputV1, ReplySender), Bind(BindProcessOwner, ReplySender),
+    Resize(ProcessResize, ReplySender),
+}
 struct LiveProcess {
-    key: RemoteProcessKey, path: PathBuf, ledger: Mutex<Ledger>, process: Mutex<NativeProcess>,
+    key: RemoteProcessKey, path: PathBuf, ledger: Mutex<Ledger>, process: Mutex<Option<NativeProcess>>,
+    terminal: Option<Arc<Terminal>>,
     writer: mpsc::Sender<WriteRequest>, output: Mutex<OutputState>, output_slots: Arc<Semaphore>,
     wake: watch::Sender<u64>, shutdown: watch::Sender<bool>, materials: Mutex<Option<Materials>>,
     output_finished: AtomicBool,
@@ -151,7 +164,10 @@ impl Drop for ManagerInner {
             for live in live.values() {
                 live.shutdown.send_replace(true);
                 live.output_slots.close();
-                if let Ok(mut process) = live.process.try_lock() { let _ = process.terminate_tree(); }
+                if let Some(terminal) = &live.terminal { let _ = terminal.request_close(); }
+                if let Ok(mut process) = live.process.try_lock() {
+                    if let Some(process) = process.as_mut() { let _ = process.terminate_tree(); }
+                }
             }
         }
     }
@@ -239,15 +255,27 @@ impl PipeManager {
         }
         let mut ledger = Ledger::prepared(launch, launch_digest.clone());
         create_ledger(&path, &ledger)?;
-        let mut process = NativeProcess::spawn(&spec).map_err(|_| "pipe_spawn_unconfirmed")?;
-        let stdin = process.take_stdin().ok_or("pipe_stdin_missing")?;
-        let stdout = process.take_stdout().ok_or("pipe_stdout_missing")?;
-        let stderr = process.take_stderr().ok_or("pipe_stderr_missing")?;
-        let pid = process.id();
+        let (process, terminal, stdin, stdout, stderr, pid) = if let Some(size) = &launch.pty {
+            // Uses the exact admitted image/argv/environment; never the upstream
+            // default login-shell path. DeskFleet owns the PTY child and reaper.
+            let terminal = Terminal::spawn_admitted(&spec, size.cols, size.rows)
+                .map_err(|_| "pipe_pty_spawn_unconfirmed")?;
+            let pid = terminal.process_id().map_err(|_| "pipe_pty_pid_unknown")?;
+            (None, Some(Arc::new(terminal)), None, None, None, pid)
+        } else {
+            let mut process = NativeProcess::spawn(&spec).map_err(|_| "pipe_spawn_unconfirmed")?;
+            let stdin = process.take_stdin().ok_or("pipe_stdin_missing")?;
+            let stdout = process.take_stdout().ok_or("pipe_stdout_missing")?;
+            let stderr = process.take_stderr().ok_or("pipe_stderr_missing")?;
+            let pid = process.id();
+            (Some(process), None, Some(stdin), Some(stdout), Some(stderr), pid)
+        };
         ledger.launched = true;
         ledger.node_pid = Some(pid);
-        ledger.start_identity = process.start_identity();
-        ledger.windows_job_name = process.windows_job_name().map(str::to_owned);
+        if let Some(process) = &process {
+            ledger.start_identity = process.start_identity();
+            ledger.windows_job_name = process.windows_job_name().map(str::to_owned);
+        }
         // Failed save leaves a prepared tombstone; NativeProcess Drop kills the
         // just-created owned process without claiming a cleanup receipt.
         save_ledger(&path, &ledger)?;
@@ -255,6 +283,7 @@ impl PipeManager {
         let (shutdown, _) = watch::channel(false);
         let live = Arc::new(LiveProcess {
             key: launch.key.clone(), path, ledger: Mutex::new(ledger), process: Mutex::new(process),
+            terminal: terminal.clone(),
             writer, output: Mutex::new(OutputState::default()),
             output_slots: Arc::new(Semaphore::new(MAX_UNACKED_EVENTS)),
             wake: self.inner.wake.clone(), shutdown, materials: Mutex::new(materials),
@@ -263,9 +292,14 @@ impl PipeManager {
         processes.insert(launch.key.clone(), live.clone());
         drop(processes);
         tokio::spawn(write_loop(live.clone(), stdin, receiver));
-        let out = tokio::spawn(pump(live.clone(), stdout, PipeStream::Stdout));
-        let err = tokio::spawn(pump(live.clone(), stderr, PipeStream::Stderr));
-        tokio::spawn(monitor(live.clone(), out, err));
+        if let Some(terminal) = terminal {
+            let output = tokio::spawn(pump_pty(live.clone(), terminal.clone()));
+            tokio::spawn(monitor_pty(live.clone(), terminal, output));
+        } else {
+            let out = tokio::spawn(pump(live.clone(), stdout.expect("pipe stdout"), PipeStream::Stdout));
+            let err = tokio::spawn(pump(live.clone(), stderr.expect("pipe stderr"), PipeStream::Stderr));
+            tokio::spawn(monitor(live.clone(), out, err));
+        }
         Ok(live.reply(ProcessControlBody::Opened { launch_digest, node_pid: pid, materialization:None }))
     }
     fn get(&self, key: &RemoteProcessKey) -> PipeResult<Arc<LiveProcess>> {
@@ -313,6 +347,17 @@ impl PipeManager {
         })?;
         receive.await.map_err(|_| "pipe_owner_outcome_unknown")
     }
+    pub(crate) async fn resize(&self, resize: ProcessResize) -> PipeResult<ProcessControlReply> {
+        resize.validate()?;
+        let live = self.get(&resize.key)?;
+        let (send, receive) = oneshot::channel();
+        // Share the input/bind FIFO: an old owner cannot race a handoff.
+        live.writer.try_send(WriteRequest::Resize(resize, send)).map_err(|error| match error {
+            mpsc::error::TrySendError::Full(_) => "pipe_input_queue_full",
+            mpsc::error::TrySendError::Closed(_) => "pipe_stdin_closed",
+        })?;
+        receive.await.map_err(|_| "pipe_resize_outcome_unknown")
+    }
     pub(crate) async fn resume(&self, key: &RemoteProcessKey, controller: &str,
         after_event_seq: u64) -> PipeResult<ProcessControlReply> {
         let live = self.get(key)?;
@@ -350,8 +395,28 @@ impl PipeManager {
         // A disk error must never prevent an already authorized process stop.
         live.shutdown.send_replace(true);
         let deadline = tokio::time::Instant::now() + Duration::from_millis(budget_ms.into());
+        if let Some(terminal) = &live.terminal {
+            // Start close independently of this request's deadline: dropping a
+            // timeout must not cancel kill-before-writer or the child reap.
+            let _ = terminal.request_close();
+            let closed = tokio::time::timeout_at(deadline, terminal.close()).await;
+            let exited = terminal.try_exit().ok().flatten().is_some();
+            let mut ledger = live.ledger.lock().await;
+            ledger.stopping = true;
+            ledger.pty_handles_closed |= matches!(closed, Ok(Ok(())));
+            ledger.pty_leader_reaped |= exited;
+            ledger.leader_exited |= exited;
+            // Neither Unix foreground-group SIGHUP nor a signalled Windows
+            // child handle proves all descendants are gone. Retain materials.
+            save_ledger(&live.path, &ledger)?;
+            return Ok(live.reply(ProcessControlBody::Terminated {
+                request_id: request_id.into(), leader_exited: ledger.leader_exited,
+                tree_stopped: ledger.tree_stopped,
+            }));
+        }
         let result = tokio::time::timeout_at(deadline, async {
-            let mut process = live.process.lock().await;
+            let mut guard = live.process.lock().await;
+            let process = guard.as_mut().ok_or_else(|| std::io::Error::other("missing owned process"))?;
             process.terminate_and_wait(deadline.saturating_duration_since(tokio::time::Instant::now())).await
         }).await;
         let confirmed = matches!(result, Ok(Ok(ref receipt)) if receipt.tree_empty);
@@ -435,8 +500,7 @@ impl PipeManager {
     }
 }
 
-async fn write_loop(live: Arc<LiveProcess>, stdin: ProcessStdin, mut receiver: mpsc::Receiver<WriteRequest>) {
-    let mut stdin = Some(stdin);
+async fn write_loop(live: Arc<LiveProcess>, mut stdin: Option<ProcessStdin>, mut receiver: mpsc::Receiver<WriteRequest>) {
     let mut shutdown = live.shutdown.subscribe();
     loop {
         if *shutdown.borrow() { break; }
@@ -447,6 +511,7 @@ async fn write_loop(live: Arc<LiveProcess>, stdin: ProcessStdin, mut receiver: m
         match request {
             WriteRequest::Input(input, respond) => { let _ = respond.send(write_one(&live, &mut stdin, input).await); }
             WriteRequest::Bind(binding, respond) => { let _ = respond.send(bind_one(&live, binding).await); }
+            WriteRequest::Resize(resize, respond) => { let _ = respond.send(resize_one(&live, resize).await); }
         }
     }
     receiver.close();
@@ -454,6 +519,7 @@ async fn write_loop(live: Arc<LiveProcess>, stdin: ProcessStdin, mut receiver: m
         let (id, respond) = match request {
             WriteRequest::Input(input, respond) => (input.request_id, respond),
             WriteRequest::Bind(binding, respond) => (binding.request_id, respond),
+            WriteRequest::Resize(resize, respond) => (resize.request_id, respond),
         };
         let _ = respond.send(live.refused(Some(id), "pipe_stdin_closed"));
     }
@@ -462,6 +528,9 @@ async fn write_one(live: &Arc<LiveProcess>, stdin: &mut Option<ProcessStdin>, in
     let refused = |code| live.refused(Some(input.request_id.clone()), code);
     if *live.shutdown.borrow() { return refused("pipe_stdin_closed"); }
     let bytes = match input.decode() { Ok(bytes) => bytes, Err(code) => return refused(code) };
+    // A terminal is bidirectional, not a pipe with a half-close operation.
+    // EOF control characters remain explicit input bytes owned by the caller.
+    if live.terminal.is_some() && input.close { return refused("pipe_pty_half_close_unsupported"); }
     let envelope = match input.envelope_digest() { Ok(value) => value, Err(code) => return refused(code) };
     {
         let mut ledger = live.ledger.lock().await;
@@ -477,6 +546,9 @@ async fn write_one(live: &Arc<LiveProcess>, stdin: &mut Option<ProcessStdin>, in
         }
     }
     let result = tokio::time::timeout(INPUT_WRITE_BUDGET, async {
+        if let Some(terminal) = &live.terminal {
+            return terminal.write(bytes).await.map_err(std::io::Error::other);
+        }
         let writer = stdin.as_mut().ok_or_else(|| std::io::Error::new(
             std::io::ErrorKind::BrokenPipe, "native stdin is already closed"))?;
         writer.write_all(&bytes).await?;
@@ -508,7 +580,8 @@ async fn write_one(live: &Arc<LiveProcess>, stdin: &mut Option<ProcessStdin>, in
     drop(ledger);
     if !receipt.written {
         live.shutdown.send_replace(true);
-        let _ = live.process.lock().await.terminate_tree();
+        if let Some(terminal) = &live.terminal { let _ = terminal.request_close(); }
+        if let Some(process) = live.process.lock().await.as_mut() { let _ = process.terminate_tree(); }
     }
     input_receipt(live, &receipt)
 }
@@ -556,6 +629,107 @@ async fn bind_one(live: &LiveProcess, binding: BindProcessOwner) -> ProcessContr
         owner: binding.next_owner, builtin_tasks_enabled: binding.builtin_tasks_enabled,
         input_seq: binding.after_input_seq })
 }
+async fn resize_one(live: &LiveProcess, resize: ProcessResize) -> ProcessControlReply {
+    let refused = |code| live.refused(Some(resize.request_id.clone()), code);
+    {
+        let ledger = live.ledger.lock().await;
+        if resize.key != ledger.key || resize.controller_id != ledger.session.controller_id
+            || ledger.owner.as_ref() != Some(&resize.owner) { return refused("pipe_owner_mismatch"); }
+        if ledger.leader_exited || ledger.stopping || ledger.input_unknown || *live.shutdown.borrow() {
+            return refused("pipe_process_not_running");
+        }
+    }
+    let Some(terminal) = &live.terminal else { return refused("pipe_not_pty"); };
+    match terminal.resize(resize.cols, resize.rows).await {
+        Ok(()) => live.snapshot().await,
+        Err(_) => refused("pipe_resize_failed"),
+    }
+}
+
+// DeskFleet's bounded terminal queue feeds LOOM's existing bounded ACK window.
+// A PTY combines stdout/stderr, so its bytes use the stdout stream unchanged.
+async fn pump_pty(live: Arc<LiveProcess>, terminal: Arc<Terminal>) -> bool {
+    let mut exit_emitted = false;
+    loop {
+        match terminal.next_event().await {
+            Ok(Some(TerminalEvent::Data(bytes))) => {
+                if live.emit(ProcessOutputBody::Output {
+                    stream: PipeStream::Stdout, data: STANDARD.encode(bytes),
+                }).await.is_err() { break; }
+            }
+            Ok(Some(TerminalEvent::Exit { exit_code })) => {
+                exit_emitted = live.emit(ProcessOutputBody::Exited {
+                    exit_code: Some(exit_code as i32), signal: None,
+                }).await.is_ok();
+                break;
+            }
+            Ok(Some(TerminalEvent::Error(_))) | Err(_) => {
+                live.shutdown.send_replace(true);
+                let _ = terminal.request_close();
+                let _ = live.emit(ProcessOutputBody::OutputFault {
+                    stream: PipeStream::Stdout, code: "pipe_pty_read_failed".into(),
+                }).await;
+                break;
+            }
+            Ok(None) => break,
+        }
+    }
+    live.output_finished.store(true, Ordering::Release);
+    exit_emitted
+}
+
+async fn monitor_pty(live: Arc<LiveProcess>, terminal: Arc<Terminal>, output: JoinHandle<bool>) {
+    loop {
+        let stopping = *live.shutdown.borrow();
+        let exited = match terminal.try_exit() {
+            Ok(exit) => exit,
+            Err(_) => { live.shutdown.send_replace(true); None }
+        };
+        if exited.is_some() {
+            let mut ledger = live.ledger.lock().await;
+            if !ledger.pty_leader_reaped {
+                ledger.leader_exited = true;
+                ledger.pty_leader_reaped = true;
+                let _ = save_ledger(&live.path, &ledger);
+            }
+            drop(ledger);
+            // The upstream exit observation precedes its bounded reader drain.
+            // Never cancel it early merely because the leader has exited.
+            if !stopping && !live.output_finished.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                continue;
+            }
+        }
+        if stopping || exited.is_some() {
+            // close retains the upstream cancel -> release PTY -> kill/wait
+            // ordering and does not depend on ACK/output consumer progress.
+            let closed = terminal.close().await.is_ok();
+            let reaped = terminal.try_exit().ok().flatten().is_some();
+            let mut ledger = live.ledger.lock().await;
+            ledger.stopping |= stopping;
+            ledger.leader_exited |= reaped;
+            ledger.pty_leader_reaped |= reaped;
+            ledger.pty_handles_closed |= closed;
+            let _ = save_ledger(&live.path, &ledger);
+            drop(ledger);
+            live.shutdown.send_replace(true);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // No synthetic tree receipt, no release of material guards on leader exit.
+    // Explicit close suppresses DeskFleet's Exit event; report only an actually
+    // observed reaped status after the queued bytes, never invent success.
+    if !output.await.unwrap_or(false) {
+        if let Ok(Some(code)) = terminal.try_exit() {
+            let _ = live.emit(ProcessOutputBody::Exited {
+                exit_code: Some(code as i32), signal: None,
+            }).await;
+        }
+    }
+    live.output_finished.store(true, Ordering::Release);
+}
+
 async fn pump<R: AsyncRead + Send + Unpin>(live: Arc<LiveProcess>, mut reader: R, stream: PipeStream) {
     let mut bytes = vec![0u8; MAX_OUTPUT_CHUNK];
     loop {
@@ -579,13 +753,14 @@ async fn monitor(live: Arc<LiveProcess>, stdout: JoinHandle<()>, stderr: JoinHan
             ledger.stopping = true;
             let _ = save_ledger(&live.path, &ledger);
         }
-        let mut process = live.process.lock().await;
+        let mut guard = live.process.lock().await;
+        let Some(process) = guard.as_mut() else { return; };
         if should_stop || exit.is_some() { let _ = process.terminate_tree(); }
         match process.try_wait() {
             Ok(Some(status)) => { exit = Some(status); }
             Ok(None) => {}
             Err(_) => {
-                drop(process);
+                drop(guard);
                 let mut ledger = live.ledger.lock().await;
                 ledger.input_unknown = true;
                 let _ = save_ledger(&live.path, &ledger);
@@ -598,7 +773,7 @@ async fn monitor(live: Arc<LiveProcess>, stdout: JoinHandle<()>, stderr: JoinHan
             }
         }
         let tree_stopped = exit.is_some() && process.tree_is_empty().unwrap_or(false);
-        drop(process);
+        drop(guard);
         if exit.is_some() {
             let mut ledger = live.ledger.lock().await;
             let changed = !ledger.leader_exited || (tree_stopped && !ledger.tree_stopped);
@@ -694,3 +869,111 @@ fn read_ledger(path: &Path) -> PipeResult<Ledger> {
 #[cfg(test)]
 #[path = "process_pipe/tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod pty_tests {
+    use super::*;
+    use loom_protocol::process_pipe::{ProcessArgument, PtySize, PROCESS_PIPE_VERSION};
+    use std::{collections::BTreeMap, ffi::OsString};
+
+    fn fixture(script: &str) -> (PathBuf, PipeManager, ProcessOpenV1, ProcessSpec) {
+        let root = std::env::temp_dir().join(format!("loom-pty-pipe-{}", uuid::Uuid::new_v4()));
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let program = PathBuf::from("/bin/sh").canonicalize().unwrap();
+        let spec = ProcessSpec::new(program.clone(),
+            vec![OsString::from("-c"), OsString::from(script)], root.clone(),
+            BTreeMap::new(), StdinPolicy::Piped).unwrap();
+        let launch = ProcessOpenV1 {
+            version: PROCESS_PIPE_VERSION,
+            key: RemoteProcessKey { node_id: "pty-node".into(), process_id: "pty-process".into(), process_epoch: 1 },
+            session: ProcessSessionOwner { member_id: "member".into(), logical_session_id: "session".into(),
+                workspace_id: "workspace".into(), controller_id: "controller".into() },
+            owner: AgentRunOwner { agent_run_id: "run".into(), execution_epoch: 1 },
+            builtin_tasks_enabled: false, adapter_kind: "fixture".into(), catalog_generation: 1,
+            program_identity: spec.application_identity_digest(), program: program.to_string_lossy().into(),
+            cwd: root.to_string_lossy().into(),
+            args: vec![ProcessArgument::Literal { value: "-c".into() },
+                ProcessArgument::Literal { value: script.into() }], environment: vec![],
+            bundle: None, codex_hook_grant: None, pty: Some(PtySize { cols: 80, rows: 24 }),
+        };
+        let manager = PipeManager::new(&root, "pty-node").unwrap();
+        (root, manager, launch, spec)
+    }
+
+    async fn collect(manager: &PipeManager, launch: &ProcessOpenV1, needle: &[u8]) -> Vec<u8> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let events = manager.pending_events(&launch.key, "controller", 0).await.unwrap();
+                let bytes: Vec<u8> = events.iter().filter_map(|event| match &event.body {
+                    ProcessOutputBody::Output { data, .. } => Some(STANDARD.decode(data).unwrap()),
+                    _ => None,
+                }).flatten().collect();
+                if bytes.windows(needle.len()).any(|part| part == needle) { return bytes; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("PTY production output deadline")
+    }
+
+    #[tokio::test]
+    async fn admitted_pty_unicode_resize_owner_fence_and_honest_exit() {
+        let (root, manager, launch, spec) = fixture(
+            "printf 'READY\\n'; IFS= read -r line; stty size; printf 'PTY:%s\\n' \"$line\"");
+        manager.open(&launch, spec, None).unwrap();
+        collect(&manager, &launch, b"READY").await;
+        let resize = ProcessResize { key: launch.key.clone(), owner: launch.owner.clone(),
+            controller_id: "controller".into(), request_id: "resize-one".into(), cols: 103, rows: 41 };
+        let mut wrong = resize.clone();
+        wrong.owner.execution_epoch += 1;
+        assert!(matches!(manager.resize(wrong).await.unwrap().body,
+            ProcessControlBody::Refused { code, .. } if code == "pipe_owner_mismatch"));
+        assert!(matches!(manager.resize(resize).await.unwrap().body, ProcessControlBody::State { .. }));
+        let input = ProcessInputV1::new(launch.key.clone(), launch.owner.clone(), "controller".into(),
+            1, "你好 🦀\n".as_bytes(), false).unwrap();
+        assert!(matches!(manager.input(input.clone()).await.unwrap().body, ProcessControlBody::InputWritten { .. }));
+        // Identical sequence is a receipt replay, not a second PTY write.
+        assert!(matches!(manager.input(input).await.unwrap().body, ProcessControlBody::InputWritten { .. }));
+        let bytes = collect(&manager, &launch, "PTY:你好 🦀".as_bytes()).await;
+        assert!(bytes.windows(6).any(|part| part == b"41 103"));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let live = manager.get(&launch.key).unwrap();
+                let ledger = live.ledger.lock().await;
+                if ledger.pty_handles_closed {
+                    assert!(ledger.leader_exited && ledger.pty_leader_reaped);
+                    assert!(!ledger.tree_stopped);
+                    break;
+                }
+                drop(ledger);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        let events = manager.pending_events(&launch.key, "controller", 0).await.unwrap();
+        assert!(matches!(events.last().unwrap().body, ProcessOutputBody::Exited { .. }));
+        assert_eq!(manager.release(&launch.key, "controller", "release", 0, true).await.unwrap_err(),
+            "pipe_release_unconfirmed");
+        drop(manager);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn saturated_pty_ack_window_does_not_block_revocation_reap() {
+        let (root, manager, launch, spec) = fixture("exec /usr/bin/yes PTY_BACKPRESSURE");
+        manager.open(&launch, spec, None).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let live = manager.get(&launch.key).unwrap();
+                if live.output.lock().await.pending.len() == MAX_UNACKED_EVENTS { break; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        let reply = manager.terminate(&launch.key, "cancel", 5000).await.unwrap();
+        assert!(matches!(reply.body, ProcessControlBody::Terminated { leader_exited: true, tree_stopped: false, .. }));
+        let ledger = read_ledger(&ledger_path(&manager.inner.root, &launch.key)).unwrap();
+        assert!(ledger.pty && ledger.pty_leader_reaped && ledger.pty_handles_closed);
+        assert!(!ledger.tree_stopped);
+        // Closing the manager's semaphore also wakes the ACK-blocked pump.
+        drop(manager);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

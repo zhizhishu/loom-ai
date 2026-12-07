@@ -1062,6 +1062,7 @@ mod tests {
                 environment: Vec::new(),
                 bundle: Some(bundle.clone()),
                 codex_hook_grant: None,
+                pty: None,
             };
             launch.validate().unwrap();
             for storage in [&parent, &missing] {
@@ -1121,7 +1122,7 @@ mod tests {
             builtin_tasks_enabled:false, adapter_kind:ADAPTER_PI.into(), catalog_generation:1,
             program_identity:format!("sha256:{}", "1".repeat(64)), program:"pi".into(),
             cwd:workspace.to_string_lossy().into_owned(), args:Vec::new(), environment:Vec::new(),
-            bundle:Some(bundle.clone()), codex_hook_grant:None,
+            bundle:Some(bundle.clone()), codex_hook_grant:None, pty:None,
         };
         let prepared = materialize_pipe(&parent, &launch).unwrap();
         assert!(!prepared.args().iter().any(|arg| arg == "-c"));
@@ -1271,7 +1272,7 @@ mod tests {
             owner:AgentRunOwner { agent_run_id:bundle.run_id.clone(), execution_epoch:7 }, builtin_tasks_enabled:false,
             adapter_kind:ADAPTER_DEEPSEEK_HARNESS.into(), catalog_generation:1, program_identity:format!("sha256:{}", "1".repeat(64)),
             program:"dsh".into(), cwd:workspace.to_string_lossy().into_owned(), args:Vec::new(), environment:Vec::new(),
-            bundle:Some(bundle), codex_hook_grant:None,
+            bundle:Some(bundle), codex_hook_grant:None, pty:None,
         };
         assert_eq!(materialize_pipe(&parent, &launch).err(), Some("dsh_native_modules_required"));
         let module_root = parent.canonicalize().unwrap();
@@ -1551,6 +1552,7 @@ mod tests {
                 .collect(),
             environment: Vec::new(),
             bundle: Some(selected.clone()),
+            pty: None,
         };
         let persistent = materialize_pipe(&parent, &launch).unwrap();
         assert!(
@@ -1831,7 +1833,7 @@ mod tests {
                 builtin_tasks_enabled: false, adapter_kind: ADAPTER_PI.into(), catalog_generation: 1,
                 program_identity: format!("sha256:{}", "1".repeat(64)), program: "pi".into(),
                 cwd: workspace.to_string_lossy().into_owned(), args: Vec::new(), environment: Vec::new(),
-                bundle: Some(bundle), codex_hook_grant: None,
+                bundle: Some(bundle), codex_hook_grant: None, pty: None,
             }
         };
         let prepared = materialize_pipe(&parent, &make_launch(&["read", "write", "edit", "loom_loom"])).unwrap();
@@ -1933,7 +1935,7 @@ mod tests {
                 builtin_tasks_enabled: false, adapter_kind: ADAPTER_PI.into(), catalog_generation: 1,
                 program_identity: format!("sha256:{}", "1".repeat(64)), program: "pi".into(),
                 cwd: workspace.to_string_lossy().into_owned(), args: Vec::new(), environment: Vec::new(),
-                bundle: Some(bundle), codex_hook_grant: None,
+                bundle: Some(bundle), codex_hook_grant: None, pty: None,
             }
         };
         // Initial pre-claim grant: required, empty triple.
