@@ -1038,13 +1038,6 @@ impl TenantManager {
         }
 
         ensure_within(root, &uploads_dir)?;
-        loom_core::platform::prepare_private_directory(&uploads_dir)?;
-        ensure_within(root, &uploads_dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&uploads_dir, std::fs::Permissions::from_mode(0o700))?;
-        }
 
         let mut command = tokio::process::Command::new(&self.core_executable);
         command
@@ -1133,6 +1126,23 @@ impl TenantManager {
             data_dir,
         };
         if let Err(error) = handle.wait_ready().await {
+            client.shutdown().await;
+            return Err(error);
+        }
+        // Prepare `core/uploads` AFTER the tenant Core has admitted and initialized
+        // its fresh data_dir; pre-creating it beforehand trips `nonempty_unmarked_directory`.
+        let prepare_uploads = (|| -> Result<()> {
+            ensure_within(root, &uploads_dir)?;
+            loom_core::platform::prepare_private_directory(&uploads_dir)?;
+            ensure_within(root, &uploads_dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&uploads_dir, std::fs::Permissions::from_mode(0o700))?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = prepare_uploads {
             client.shutdown().await;
             return Err(error);
         }
