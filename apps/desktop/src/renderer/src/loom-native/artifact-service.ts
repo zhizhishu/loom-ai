@@ -130,9 +130,65 @@ export function artifactFileName(relativePath: string): string {
   return name === '' ? relativePath : name
 }
 
-/** 正文渲染方式：Markdown 走 ReactMarkdown，其余一律按纯文本进 pre。 */
-export function artifactPreviewKind(relativePath: string): 'markdown' | 'text' {
-  return /\.(md|markdown|mdx)$/iu.test(relativePath) ? 'markdown' : 'text'
+/**
+ * 正文渲染方式：Markdown 走 ReactMarkdown，网页（Canvas 单文件页面）有隔离预览与源码两态，
+ * 其余一律按纯文本进 pre。判定只看路径末尾的扩展名（`dir.html/notes.txt` 仍是文本）。
+ */
+export type ArtifactPreviewKind = 'markdown' | 'html' | 'text'
+
+export function artifactPreviewKind(relativePath: string): ArtifactPreviewKind {
+  if (/\.(md|markdown|mdx)$/iu.test(relativePath)) return 'markdown'
+  // `.html` 与 `.htm` 同义，大小写不敏感；Core 不在媒体白名单里，所以网页正文是归档文本。
+  return /\.html?$/iu.test(relativePath) ? 'html' : 'text'
+}
+
+/**
+ * 网页成果隔离预览的 iframe sandbox：只放行脚本，其他 capability 一个不给。
+ *
+ * Canvas 类单文件网页靠运行时脚本把界面挂上去（React 之类），没有脚本就是一片空白，
+ * 所以脚本必须在；但永远不加 `allow-same-origin`——那等于把不透明来源变回应用来源，
+ * 也就丢掉了这一层的全部意义。表单、弹窗、原生弹窗、顶层跳转与下载也一律不放。
+ *
+ * 能力档位与公开分享页的沙箱帧一致（`apps/web/src/SharePage.tsx:74` 的 `sandbox="allow-scripts"`
+ * 加 `crates/loom-web/src/lib.rs:944-945` 的画布 CSP）：脚本能跑，但读不到应用的同源存储、
+ * cookie 与 DOM。本地文件预览（`HtmlFileViewer.tsx:163`，独立 preview 源上的
+ * `allow-scripts allow-same-origin`）不受影响，也不向这里借口子。
+ */
+export const ARTIFACT_HTML_FRAME_SANDBOX = 'allow-scripts'
+
+/**
+ * srcdoc 拿不到响应头，所以把公开分享页画布帧的策略写进文档本身（`crates/loom-web/src/lib.rs:944-945`），
+ * 只去掉 meta 策略里本来就会被忽略的 `sandbox` / `frame-ancestors`：
+ * 内联脚本与内联样式可用（Canvas 单文件），其余外部资源一律不许——图片/字体/媒体只认
+ * `data:` 与 `blob:`，连接、表单提交与 base 改写全部关掉，所以 CDN、远程图片与接口请求都进不来。
+ * 策略是固定常量，不随文件内容变化；这里只做字符串前缀，不解析、不改写、不重排原件字节。
+ */
+export const ARTIFACT_HTML_FRAME_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+
+/**
+ * iframe 的 srcdoc 载荷：固定 doctype + 固定 CSP meta + 原件文本。
+ * doctype 在最前面，文档进标准模式；原件自带 doctype 时它只是后面一个被忽略的 token，
+ * 原件文本依然自第一字节起原样跟在后头（不改写、不重排）。
+ */
+export function artifactHtmlFrameDocument(text: string): string {
+  return `<!doctype html>\n<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_HTML_FRAME_CSP}">\n${text}`
+}
+
+/**
+ * 归档相对路径 → 会话工作区引用，只给「当前工作区网页预览」用。
+ *
+ * 语义：Core 登记时已把 `relativePath` 收窄成不离开 Mission 工作区的相对路径
+ * （`crates/loom-core/src/loom.rs:3106-3140`），这里再挡一次绝对路径、盘符、`..`、`.`、
+ * 空段与 NUL，可疑字符串一律不给入口；真正的授权仍由 Main 的文件预览服务重做，
+ * 这个函数不承担任何权限判断。返回的是「工作区里的同名路径」，不是归档字节。
+ */
+export function artifactWorkspaceReference(relativePath: string): string | null {
+  const reference = relativePath.trim().replace(/\\/gu, '/')
+  if (reference === '' || reference.length > 4096 || reference.includes('\u0000')) return null
+  if (reference.startsWith('/') || /^[A-Za-z]:/u.test(reference)) return null
+  const segments = reference.split('/')
+  if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) return null
+  return segments.join('/')
 }
 
 /** 字节数只换单位，不回写、不取整成「看起来更整」的值。 */

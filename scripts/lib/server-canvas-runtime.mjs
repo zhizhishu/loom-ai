@@ -1,7 +1,8 @@
 // Standalone runtime closure: copy only Canvas production packages, not the checkout's node_modules.
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { hostArch, hostPlatform, verifyBundledPi } from '../package-embedded-pi.mjs'
 
 export function stageCanvasRuntime(repository, destination) {
@@ -52,4 +53,54 @@ export async function serverPiRuntime(repository, target, configured = process.e
 
 export function stageServerPiRuntime(root, destination) {
   cpSync(root, join(destination, 'runtime/pi'), { recursive: true, dereference: true })
+}
+
+// Desktop packaging reuses the Server closure verbatim instead of staging a second
+// wheel: electron-builder copies `scripts/` and `node_modules/` into the App's
+// Resources root, the same release-root shape the Server package and the container
+// image already keep (`scripts/loom-canvas/compile-canvas.mjs` beside
+// `node_modules/esbuild`). The compiler resolves esbuild, react and react-dom by
+// walking up from `scripts/loom-canvas`, so both directories must stay siblings.
+const invokedDirectly = process.argv[1] !== undefined
+  && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+
+if (invokedDirectly) {
+  stageCanvasRuntimeForPackaging(process.argv.slice(2)).catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  })
+}
+
+async function stageCanvasRuntimeForPackaging(arguments_) {
+  const usage = 'Usage: node scripts/lib/server-canvas-runtime.mjs --destination out/canvas-runtime [--platform <darwin|win32>] [--arch <arm64|x64>]'
+  const options = { destination: undefined, platform: process.platform, arch: process.arch }
+  for (let index = 0; index < arguments_.length; index += 2) {
+    const name = arguments_[index]
+    const value = arguments_[index + 1]
+    if (!['--destination', '--platform', '--arch'].includes(name) || value === undefined) {
+      throw new Error(`Unknown or incomplete Canvas staging option: ${String(name)}\n${usage}`)
+    }
+    options[name.slice(2)] = value
+  }
+  if (options.destination === undefined) throw new Error(`--destination is required\n${usage}`)
+  // The esbuild closure is host-native (`@esbuild/${process.platform}-${process.arch}`),
+  // so a package for another platform or architecture must fail instead of shipping
+  // one machine's binary under another machine's name.
+  if (options.platform !== process.platform || options.arch !== process.arch) {
+    throw new Error(`Canvas runtime staging must run on its native platform and architecture (@esbuild/${process.platform}-${process.arch}); requested ${options.platform}-${options.arch}`)
+  }
+  const root = resolve(import.meta.dirname, '..', '..')
+  const destination = resolve(root, options.destination)
+  // Staging deletes the two subtrees it owns, so the target may only ever be a
+  // new directory under `out/`: a build output, never a source tree.
+  const inside = relative(join(root, 'out'), destination)
+  // `relative` returns the absolute destination itself when the two paths sit on
+  // different Windows drives, so an absolute remnant must be rejected as well.
+  if (inside === '' || isAbsolute(inside) || inside.startsWith('..')) {
+    throw new Error(`--destination must name a subdirectory of out/, such as out/canvas-runtime: ${destination}`)
+  }
+  rmSync(join(destination, 'node_modules'), { recursive: true, force: true })
+  rmSync(join(destination, 'scripts/loom-canvas'), { recursive: true, force: true })
+  const { nativePackage } = stageCanvasRuntime(root, destination)
+  console.log(`Canvas runtime staged at ${destination} (native ${nativePackage})`)
 }

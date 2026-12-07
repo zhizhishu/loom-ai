@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AgentProfile, HiddenThreadItem, CoreEvent, MissionRecord, ThreadSnapshot } from '@contracts'
+import type { AgentProfile, HiddenThreadItem, CoreEvent, CoreMethod, MissionRecord, ThreadSnapshot } from '@contracts'
+import type { ThreadClient } from '../camp-client'
 import type { BusinessEnvironment } from '../business-environment'
 import { readErrorMessage } from '../error-message'
 import { uiAttribute } from '../interface-language'
@@ -37,13 +38,48 @@ const THREAD_SCOPE_EVENTS = new Set([
   'agent_run.terminal',
   'agent_run.images.updated',
   'agent_run.file_changes_completed',
-  // 思考块（Core 已遮蔽正文、落库即持久）：运行中「思考过程」气泡在块完成约 200ms 后自己出现，
-  // 不用等终态。这两条运行期事件只带 agentRunId（不带 threadId），归属由下面的 run 归属判定。
+  // Runtime notifications invalidate authorized reads; never render their raw payloads.
   'agent.thought.block',
-  'agent.reasoning.summary.block'
+  'agent.reasoning.summary.block',
+  'agent.thought.delta',
+  'agent.reasoning.summary.delta',
+  'agent.thinking.title',
+  'activity.started',
+  'activity.completed',
+  'runtime.action',
+  'file.change.updated',
+  'agent_run.runtime_phase_changed',
+  'loom.subagent.started',
+  'loom.subagent.running',
+  'loom.subagent.usage',
+  'loom.subagent.terminal',
+  'loom.subagent.completed',
+  'loom.subagent.rejected',
+  'loom.subagent.cancelled'
 ])
 
 const EVENT_REOPEN_DEBOUNCE_MS = 200
+
+/** Preserve additive authorized runtime projections across the legacy snapshot adapter.
+ * Old Hosts omit these arrays. Raw events are never a substitute for this read.
+ */
+export async function readLoomThreadSnapshot(client: Pick<ThreadClient, 'request'>, threadId: string): Promise<ThreadSnapshot> {
+  let projection: Record<string, unknown> = {}
+  const snapshot = await readThreadSnapshot({
+    request: async <T,>(method: CoreMethod, params?: unknown): Promise<T> => {
+      const result = await client.request<T>(method, params)
+      if (method === 'threads.open' && result && typeof result === 'object') {
+        projection = result as Record<string, unknown>
+      }
+      return result
+    }
+  }, threadId)
+  return {
+    ...snapshot,
+    ...(Array.isArray(projection.liveThinking) ? { liveThinking: projection.liveThinking } : {}),
+    ...(Array.isArray(projection.subagentActivity) ? { subagentActivity: projection.subagentActivity } : {})
+  }
+}
 
 interface LiveState {
   agents: AgentProfile[]
@@ -94,6 +130,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   const listGeneration = useRef(0)
   const workCache = useRef(new WorkBundleCache())
   const snapshotGeneration = useRef(0)
+  const selectionGeneration = useRef(0)
   // An explicit open/select survives background navigation refreshes.
   const requestedThread = useRef<string | null>(null)
   const bootstrapDone = useRef(false)
@@ -123,7 +160,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   /** One Thread read. A superseded ticket or a switched selection never writes. */
   const openThread = useCallback(async (threadId: string, list: number): Promise<void> => {
     const ticket = ++snapshotGeneration.current
-    const next = await readThreadSnapshot(client, threadId)
+    const next = await readLoomThreadSnapshot(client, threadId)
     if (ticket !== snapshotGeneration.current || list !== listGeneration.current) return
     if (live.current.selectedThreadId !== threadId) return
     commit({ snapshot: next })
@@ -131,7 +168,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
 
   const reloadSnapshot = useCallback(async (threadId: string): Promise<void> => {
     const ticket = ++snapshotGeneration.current
-    const next = await readThreadSnapshot(client, threadId)
+    const next = await readLoomThreadSnapshot(client, threadId)
     if (ticket !== snapshotGeneration.current || live.current.selectedThreadId !== threadId) return
     commit({ snapshot: next })
   }, [client, commit])
@@ -197,7 +234,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     bootstrapDone.current = true
     const generation = ++listGeneration.current
     const ticket = ++snapshotGeneration.current
-    const nextSnapshot = await readThreadSnapshot(client, threadId)
+    const nextSnapshot = await readLoomThreadSnapshot(client, threadId)
     const [nextAgents, navigation, nextMissions] = await Promise.all([
       readAgents(client),
       readNavigation(client),
@@ -212,8 +249,14 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       missions: nextMissions,
       selectedId: selected?.id ?? live.current.selectedId,
       selectedThreadId: selected?.threadId ?? threadId,
-      ...(ticket === snapshotGeneration.current ? { snapshot: nextSnapshot } : {})
+      // A newer background read may belong to the previously selected room.
+      // Keep a newer same-room snapshot, never keep another room's transcript.
+      ...(ticket === snapshotGeneration.current || live.current.snapshot?.thread.id !== threadId
+        ? { snapshot: nextSnapshot } : {})
     })
+    // This explicit open can supersede a select whose finally block belongs to another room.
+    ++selectionGeneration.current
+    setLoading(false)
     const mission = selected?.missionId
       ? nextMissions.find(candidate => candidate.missionId === selected.missionId) ?? null
       : null
@@ -229,6 +272,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   }, [client, commit])
 
   const select = useCallback(async (item: ConversationItem): Promise<void> => {
+    const selectionTicket = ++selectionGeneration.current
     requestedThread.current = item.threadId
     bootstrapDone.current = true
     setError(null)
@@ -243,7 +287,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     setLoading(true)
     const ticket = ++snapshotGeneration.current
     try {
-      const next = await readThreadSnapshot(client, item.threadId)
+      const next = await readLoomThreadSnapshot(client, item.threadId)
       if (ticket !== snapshotGeneration.current || live.current.selectedThreadId !== item.threadId) return
       commit({ snapshot: next })
     } catch (nextError) {
@@ -251,7 +295,8 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       setError(readErrorMessage(nextError))
       throw nextError
     } finally {
-      if (ticket === snapshotGeneration.current) setLoading(false)
+      // Runtime rereads share the snapshot cursor, not the explicit selection's loading state.
+      if (selectionTicket === selectionGeneration.current && live.current.selectedThreadId === item.threadId) setLoading(false)
     }
   }, [client, commit])
 
@@ -362,12 +407,26 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       if (dirtyWork) workCache.current.invalidate(missionId)
       void coordinatorRef.current?.refresh('invalidation').catch(() => undefined)
     }
-    // Debounced: one burst of runtime events re-reads the open Thread once.
-    const reopen = (threadId: string): void => {
-      if (reopenTimer.current !== null) clearTimeout(reopenTimer.current)
+    let disposed = false
+    let reopening = false
+    let reopenRequested = false
+    // Bound the rate without resetting the deadline or overlapping slow reads.
+    // Read the current selection when the timer fires, never a previously opened room.
+    const reopen = (): void => {
+      reopenRequested = true
+      if (reopening || reopenTimer.current !== null) return
       reopenTimer.current = setTimeout(() => {
         reopenTimer.current = null
-        void reloadSnapshotRef.current(threadId).catch(nextError => setError(readErrorMessage(nextError)))
+        const threadId = live.current.selectedThreadId
+        reopenRequested = false
+        if (disposed || threadId === null) return
+        reopening = true
+        void reloadSnapshotRef.current(threadId)
+          .catch(nextError => { if (!disposed) setError(readErrorMessage(nextError)) })
+          .finally(() => {
+            reopening = false
+            if (!disposed && reopenRequested) reopen()
+          })
       }, EVENT_REOPEN_DEBOUNCE_MS)
     }
     const onEvent = (event: CoreEvent): void => {
@@ -385,7 +444,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
         : null
       const scopeThreadId = threadId ?? runThreadId
       if (scopeThreadId !== null && scopeThreadId === live.current.selectedThreadId && scopedEvent) {
-        reopen(scopeThreadId)
+        reopen()
         return
       }
       if (shouldRefreshMissionsForEvent(event, new Set(live.current.missions.map(mission => mission.threadId)))) {
@@ -402,11 +461,21 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     // Browser transport emits read-invalidations instead of raw Core events.
     // A plan/candidate write can leave Mission.updatedAt unchanged, so keeping
     // the bundle cache here would redraw a stale empty plan indefinitely.
-    const offInvalidated = client.onInvalidated?.(() => refreshFromEvent(true))
+    const offInvalidated = client.onInvalidated?.(change => {
+      const threadId = live.current.selectedThreadId
+      // Only a proven, open-thread content-only change can skip navigation/work refresh.
+      // Flagless legacy invalidations can also represent plan/candidate or other-room writes.
+      const contentOnly = change && !change.resync && !change.referencesChanged && !change.tasksChanged
+        && !change.teamsChanged && !change.notificationsChanged && Boolean(change.messages?.length)
+        && change.messages!.every(message => message.threadId === threadId && !message.indexChanged)
+      if (contentOnly) reopen()
+      else refreshFromEvent(true)
+    })
     const onFocus = (): void => { if (document.visibilityState === 'visible') refreshFromEvent(true) }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onFocus)
     return () => {
+      disposed = true
       offEvent?.()
       offInvalidated?.()
       window.removeEventListener('focus', onFocus)

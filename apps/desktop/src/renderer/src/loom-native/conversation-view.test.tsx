@@ -417,13 +417,14 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
   }
   const shellMarkup = (html: string): string => articleMarkup(html, 'data-slot="thinking-shell"')
 
-  it('回复已落地：details 没有 open、summary 是思考过程、正文原文进 pre，且在那条助手消息里、正文之前', () => {
+  it('回复已落地：收尾后折叠，summary 带段数与运行耗时，正文原文进 pre，且在那条助手消息里、正文之前', () => {
     const html = view(threadWith({
       agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
       messages: [reply()],
       executionEvidence: [thoughtRow()]
     }))
-    expect(html).toContain('<details class="ln-thinking-bubble" data-slot="thinking-bubble"><summary>思考过程</summary><pre>这是一段已遮蔽的思考</pre></details>')
+    // 收尾后：不展开，summary 同时报段数、字数与该 run 的真实耗时（标注「运行耗时」，不谎称思考时长）。
+    expect(html).toContain('<details class="ln-thinking-bubble" data-slot="thinking-bubble" data-state="done"><summary><span class="ln-thinking-title">思考过程</span><span class="ln-thinking-count">· 第 1/1 段</span><span class="ln-thinking-chars">· 10 字</span><span class="ln-thinking-elapsed">· 运行耗时 1 分 0 秒</span></summary><pre>这是一段已遮蔽的思考</pre></details>')
     expect(html).toContain('class="ln-message-content ln-message-with-thinking"><details class="ln-thinking-bubble"')
     // 任何形式的 open 属性都会让气泡默认展开，这里一个都不许有。
     expect(html).not.toMatch(/<details[^>]*ln-thinking-bubble[^>]*\bopen\b/)
@@ -438,6 +439,26 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
     // 终态 run 的「运行完成」行旁边没有裸放的思考块：唯一那份在消息里，位于事件行之前。
     expect(html).toContain('ln-run-event-line')
     expect(html.indexOf('ln-thinking-bubble')).toBeLessThan(html.indexOf('ln-run-event-line'))
+  })
+
+  it('运行中自动展开并出状态脉冲（不再等用户点开）', () => {
+    const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()] }))
+    expect(html).toMatch(/<details[^>]*ln-thinking-bubble[^>]*\bopen\b/)
+    expect(html).toContain('data-state="thinking"')
+    expect(html).toContain('ln-thinking-pulse')
+    expect(html).toContain('· 第 1/1 段')
+    expect(html).toContain('· 10 字')
+    // 还在跑就没有「运行耗时」这个事实。
+    expect(html).not.toContain('运行耗时')
+  })
+
+  it('字数按码位数：代理对算一个字（不是两个 UTF-16 单元）', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+      messages: [reply()],
+      executionEvidence: [thoughtRow({ payload: { itemId: 'item-1', text: '😀思考' } })]
+    }))
+    expect(html).toContain('<span class="ln-thinking-chars">· 3 字</span>')
   })
 
   it('运行中尚无回复：出同款助手气泡壳，位于「正在处理」之前，且不伪造消息操作行', () => {
@@ -636,6 +657,303 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
     expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
     expect(html).toContain('第二个 run 的思考')
     // run-1 没有思考块，不应出壳。
+    expect(html).not.toContain('thinking-shell')
+  })
+})
+
+// 运行中的可选 `liveThinking`：Core 已遮蔽的**整段**正文（不是 delta 原文）按同一个稳定 key 并回来。
+// 投影与合并口径由 `thinkingEntryKey` 钉死：同一块永远只有一个气泡，收尾后以封口行为准。
+const optionalThread = (over: {
+  agentRuns?: unknown[]
+  messages?: unknown[]
+  executionEvidence?: unknown[]
+  liveThinking?: unknown[]
+  subagentActivity?: unknown[]
+}): ThreadSnapshot => ({
+  ...snapshot('与 Nova 的对话', [member('a1', 'Nova')]),
+  agentRuns: over.agentRuns ?? [],
+  messages: over.messages ?? [],
+  executionEvidence: over.executionEvidence ?? [],
+  ...(over.liveThinking ? { liveThinking: over.liveThinking } : {}),
+  ...(over.subagentActivity ? { subagentActivity: over.subagentActivity } : {})
+} as unknown as ThreadSnapshot)
+
+const liveUpdate = (over: Record<string, unknown> = {}) => ({
+  agentRunId: 'run-1', executionEpoch: 1, itemId: 'item-1',
+  text: '这是一段已遮蔽的思考，还在继续写', updatedAt: '2026-11-27T10:00:02.000Z', ...over
+})
+
+describe('live thinking: 运行中的整段正文按稳定 key 并回思考块', () => {
+  const bubbles = (html: string): number => html.split('ln-thinking-bubble').length - 1
+
+  it('同一稳定 key 只替换正文，绝不多出第二个气泡', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()],
+      liveThinking: [liveUpdate()]
+    }))
+    expect(bubbles(html)).toBe(1)
+    expect(html).toContain('这是一段已遮蔽的思考，还在继续写')
+    expect(html).not.toContain('><pre>这是一段已遮蔽的思考</pre>')
+  })
+
+  it('还没有封口行的新 block 接在这个 run 的末尾（跨执行轮次也不串）', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()],
+      liveThinking: [liveUpdate({ itemId: 'item-2', text: '第二块还在写' })]
+    }))
+    expect(bubbles(html)).toBe(2)
+    expect(html.indexOf('这是一段已遮蔽的思考')).toBeLessThan(html.indexOf('第二块还在写'))
+    expect(html).toContain('· 第 2/2 段')
+  })
+
+  it('更短的一段绝不盖掉已有正文（运行期快照不乱改历史）', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun()], messages: [reply()],
+      executionEvidence: [thoughtRow({ payload: { itemId: 'item-1', text: '已经很长的一段正文' } })],
+      liveThinking: [liveUpdate({ text: '短' })]
+    }))
+    expect(html).toContain('已经很长的一段正文')
+    expect(html).not.toContain('><pre>短</pre>')
+  })
+
+  it('已收尾的 run 一律以 Core 封口行为准（运行期正文不再生效）', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+      messages: [reply()], executionEvidence: [thoughtRow()], liveThinking: [liveUpdate()]
+    }))
+    expect(html).toContain('这是一段已遮蔽的思考')
+    expect(html).not.toContain('还在继续写')
+  })
+
+  it('形状不对的行整行跳过：不猜正文、不猜 key', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()],
+      liveThinking: [
+        { agentRunId: 'run-1', executionEpoch: 1, itemId: 'item-1', text: '   ', updatedAt: '' },
+        { agentRunId: '', executionEpoch: 1, itemId: 'item-1', text: '无主正文', updatedAt: '' },
+        { agentRunId: 'run-1', executionEpoch: 'x', itemId: 'item-1', text: 'epoch 不对', updatedAt: '' },
+        { agentRunId: 'run-1', executionEpoch: 1, text: '没有 itemId', updatedAt: '' }
+      ]
+    }))
+    expect(html).toContain('这是一段已遮蔽的思考')
+    expect(html).not.toContain('无主正文')
+    expect(html).not.toContain('epoch 不对')
+    expect(html).not.toContain('没有 itemId')
+    expect(bubbles(html)).toBe(1)
+  })
+
+  it('只并当前执行轮次的更新：旧轮次的整段正文不能盖到新快照上', () => {
+    const sealed = thoughtRow({ executionEpoch: 2, payload: { itemId: 'item-1', text: '当前轮次的封口正文' } })
+    const stale = view(optionalThread({
+      agentRuns: [thinkingRun({ executionEpoch: 2 })], messages: [reply()], executionEvidence: [sealed],
+      liveThinking: [liveUpdate({ executionEpoch: 1, text: '旧轮次的更长的正文，不应该出现' })]
+    }))
+    expect(stale).toContain('当前轮次的封口正文')
+    expect(stale).not.toContain('旧轮次的更长的正文')
+    expect(bubbles(stale)).toBe(1)
+
+    const current = view(optionalThread({
+      agentRuns: [thinkingRun({ executionEpoch: 2 })], messages: [reply()], executionEvidence: [sealed],
+      liveThinking: [liveUpdate({ executionEpoch: 2, text: '当前轮次的整段更新，比封口更长' })]
+    }))
+    expect(current).toContain('当前轮次的整段更新，比封口更长')
+    expect(bubbles(current)).toBe(1)
+  })
+})
+
+// 子代理审计行：仓库里没有 `loom.subagent.running|completed|cancelled` 事件——started 之后、
+// terminal 之前就是运行中，completed/cancelled/failed 都是 terminal 的 status。这里把可选投影行
+// 折成**一行**紧凑活动行；父 run 不在跑就不出脉冲，不把结束的子代理画成永动机。
+const subagentRow = (over: Record<string, unknown> = {}) => ({
+  key: 'call-1', parentAgentRunId: 'run-1', executionEpoch: 1, status: 'started',
+  startedAt: '2026-11-27T10:00:05.000Z', updatedAt: '2026-11-27T10:00:05.000Z', ...over
+})
+
+describe('subagent activity: 审计行 → 一行紧凑聊天活动行', () => {
+  const subagentMarkup = (html: string): string => {
+    const at = html.indexOf('class="ln-member-system-line ln-subagent-line"')
+    return at < 0 ? '' : html.slice(at, html.indexOf('</p>', at) + '</p>'.length)
+  }
+  // 按 data-subagent-key 截到它所在那一行：跨轮次时同页会有多行，不能只看第一行。
+  const rowMarkup = (html: string, key: string): string => {
+    const at = html.indexOf(`data-subagent-key="${key}"`)
+    if (at < 0) return ''
+    const start = html.lastIndexOf('<p ', at)
+    return html.slice(start, html.indexOf('</p>', at) + '</p>'.length)
+  }
+
+  it('started + usage + terminal 折成一行：状态取终态，耗时/用量/摘要一起报', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+      messages: [reply()], executionEvidence: [thoughtRow()],
+      subagentActivity: [
+        subagentRow(),
+        subagentRow({ status: 'usage', updatedAt: '2026-11-27T10:00:09.000Z', usage: { inputTokens: 1200, outputTokens: 340, turns: 2 } }),
+        subagentRow({ status: 'completed', updatedAt: '2026-11-27T10:00:12.000Z', durationMs: 7000, summary: '只读子代理的遮蔽摘要' })
+      ]
+    }))
+    expect(html.split('ln-subagent-line').length - 1).toBe(1)
+    const markup = subagentMarkup(html)
+    // 分组口径包含父 run 与执行轮次：同名 child call 跨轮次不会被并成一行。
+    expect(markup).toContain('data-subagent-key="subagent:run-1:1:call-1"')
+    expect(markup).toContain('data-subagent-status="completed"')
+    expect(markup).toContain('子代理已完成')
+    expect(markup).toContain('7 秒')
+    expect(markup).toContain('输入 1,200')
+    expect(markup).toContain('2 轮')
+    expect(markup).toContain('只读子代理的遮蔽摘要')
+    // 终态行不出脉冲。
+    expect(markup).not.toContain('ln-subagent-pulse')
+    expect(markup).not.toContain('data-subagent-live')
+  })
+
+  it('父 run 还在跑且没有终态行：一行运行中 + 脉冲', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()],
+      subagentActivity: [subagentRow({ status: 'usage', usage: { inputTokens: 10 } })]
+    }))
+    const markup = subagentMarkup(html)
+    expect(markup).toContain('data-subagent-status="usage"')
+    expect(markup).toContain('子代理运行中')
+    expect(markup).toContain('ln-subagent-pulse')
+    expect(markup).toContain('data-subagent-live="true"')
+  })
+
+  it('父 run 已收尾但没有终态行：不出脉冲，也不是「已完成」', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+      messages: [reply()], executionEvidence: [thoughtRow()],
+      subagentActivity: [subagentRow()]
+    }))
+    const markup = subagentMarkup(html)
+    expect(markup).toContain('子代理已启动')
+    expect(markup).not.toContain('子代理已完成')
+    expect(markup).not.toContain('ln-subagent-pulse')
+  })
+
+  it('rejected / cancelled / 带下划线的真实终态词都能出词，未知状态原样带上不猜语义', () => {
+    const cases: Array<[string, string]> = [
+      ['rejected', '子代理被拒绝'],
+      ['cancelled', '子代理已取消'],
+      ['timed_out', '子代理超时'],
+      ['budget_exceeded', '子代理超出预算'],
+      ['failed', '子代理失败'],
+      ['weird_state', '子代理 · weird_state']
+    ]
+    for (const [status, expected] of cases) {
+      const html = view(optionalThread({
+        agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+        messages: [reply()], executionEvidence: [thoughtRow()],
+        subagentActivity: [subagentRow({ status })]
+      }))
+      expect(subagentMarkup(html)).toContain(expected)
+    }
+  })
+
+  it('同名 child call 跨执行轮次不合并；归属不到当前 run / 轮次比 run 还新的行跳过', () => {
+    const crossEpoch = view(optionalThread({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEpoch: 2 })],
+      messages: [reply()], executionEvidence: [thoughtRow()],
+      subagentActivity: [
+        subagentRow({ status: 'completed', executionEpoch: 1 }),
+        subagentRow({ status: 'completed', executionEpoch: 2, startedAt: '2026-11-27T10:05:00.000Z', updatedAt: '2026-11-27T10:05:01.000Z' })
+      ]
+    }))
+    // 两轮各一行（key 相同，但 epoch 不同）。
+    expect(crossEpoch.split('ln-subagent-line').length - 1).toBe(2)
+    expect(crossEpoch).toContain('data-subagent-key="subagent:run-1:1:call-1"')
+    expect(crossEpoch).toContain('data-subagent-key="subagent:run-1:2:call-1"')
+
+    // 父 run 不在当前快照里、或轮次比 run 当前轮次还新：两行都不可能存在，一律不画。
+    const unattributable = view(optionalThread({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEpoch: 1 })],
+      messages: [reply()], executionEvidence: [thoughtRow()],
+      subagentActivity: [
+        subagentRow({ parentAgentRunId: 'run-9' }),
+        subagentRow({ executionEpoch: 3 })
+      ]
+    }))
+    expect(unattributable).not.toContain('ln-subagent-line')
+  })
+
+  it('旧轮次的 started/usage 行不在更新的轮次里闪脉冲，也不说「运行中」', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({ executionEpoch: 2 })], messages: [reply()], executionEvidence: [thoughtRow()],
+      subagentActivity: [
+        subagentRow({ executionEpoch: 1, status: 'started' }),
+        subagentRow({ key: 'call-usage-old', executionEpoch: 1, status: 'usage', usage: { inputTokens: 5 } }),
+        subagentRow({ key: 'call-usage-current', executionEpoch: 2, status: 'usage', usage: { inputTokens: 5 } })
+      ]
+    }))
+    expect(html.split('ln-subagent-line').length - 1).toBe(3)
+
+    // 旧轮次：一行已启动、一行未完成，都不带脉冲。
+    const oldStarted = rowMarkup(html, 'subagent:run-1:1:call-1')
+    expect(oldStarted).toContain('子代理已启动')
+    expect(oldStarted).not.toContain('ln-subagent-pulse')
+    expect(oldStarted).not.toContain('data-subagent-live')
+    const oldUsage = rowMarkup(html, 'subagent:run-1:1:call-usage-old')
+    expect(oldUsage).toContain('子代理未完成')
+    expect(oldUsage).not.toContain('子代理运行中')
+    expect(oldUsage).not.toContain('ln-subagent-pulse')
+
+    // 当前轮次才是真的在跑：一行脉冲，且全页只有这一个。
+    const currentUsage = rowMarkup(html, 'subagent:run-1:2:call-usage-current')
+    expect(currentUsage).toContain('子代理运行中')
+    expect(currentUsage).toContain('ln-subagent-pulse')
+    expect(currentUsage).toContain('data-subagent-live="true"')
+    expect(html.split('ln-subagent-pulse').length - 1).toBe(1)
+  })
+
+  it('旧快照没有 subagentActivity：一行都不出现；形状不对的行同样跳过', () => {
+    const legacy = view(optionalThread({ agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()] }))
+    expect(legacy).not.toContain('ln-subagent-line')
+    const bad = view(optionalThread({
+      agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()],
+      subagentActivity: [
+        { key: '', parentAgentRunId: 'run-1', executionEpoch: 1, status: 'started' },
+        { key: 'call-2', parentAgentRunId: '', executionEpoch: 1, status: 'started' },
+        { key: 'call-3', parentAgentRunId: 'run-1', status: 'started' },
+        { key: 'call-4', parentAgentRunId: 'run-1', executionEpoch: 1, status: 42 },
+        'not-an-object'
+      ]
+    }))
+    expect(bad).not.toContain('ln-subagent-line')
+  })
+})
+
+// 工具行宿主（SSR 侧）：运行中的 run 自动挂载（分页读取在浏览器里发生，静态渲染不出内容）；
+// 终态 run 收成一行折叠，只有展开才去读既有分页 API。没有证据计数的旧快照不出任何折叠行。
+describe('tool activity host: 不画空的工具折叠行', () => {
+  it('终态 run 有证据计数：出「工具调用」折叠且默认不展开', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 2 })],
+      executionEvidence: []
+    }))
+    expect(html).toContain('data-slot="run-tools-shell"')
+    expect(html).toContain('<summary>工具调用</summary>')
+    expect(html).not.toMatch(/<details[^>]*run-tools-shell[^>]*\bopen\b/)
+    // 没展开就没有分页读取，也没有工具卡。
+    expect(html).not.toContain('data-slot="run-tools"')
+    expect(html).not.toContain('tool-activity-group')
+  })
+
+  it('旧快照没有证据计数、也没有思考块：不出壳、不出工具折叠行', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+      executionEvidence: []
+    }))
+    expect(html).not.toContain('data-slot="run-tools-shell"')
+    expect(html).not.toContain('thinking-shell')
+  })
+
+  it('锚进助手回复的 run 只在消息里挂一次工具宿主（不另出壳）', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 2 })],
+      messages: [reply()], executionEvidence: [thoughtRow()]
+    }))
+    expect(html.split('data-slot="run-tools-shell"').length - 1).toBe(1)
+    expect(html.indexOf('data-slot="run-tools-shell"')).toBeGreaterThan(html.indexOf('data-message-id="m-agent-1"'))
     expect(html).not.toContain('thinking-shell')
   })
 })

@@ -435,7 +435,7 @@ export class InvalidationDecoder {
           const messages = Array.isArray(payload.messages) ? payload.messages.filter(change =>
             typeof change.threadId === 'string' && typeof change.indexChanged === 'boolean'
             && Number.isSafeInteger(change.throughGlobalSequence)) : []
-          this.#changes.push({ messages, ...(payload.referencesChanged === true ? { referencesChanged: true } : {}), ...(payload.tasksChanged === true ? { tasksChanged: true } : {}), ...(payload.teamsChanged === true ? { teamsChanged: true } : {}), ...(payload.notificationsChanged === true ? { notificationsChanged: true } : {}) })
+          this.#changes.push({ messages, ...(payload.resync === true ? { resync: true } : {}), ...(payload.referencesChanged === true ? { referencesChanged: true } : {}), ...(payload.tasksChanged === true ? { tasksChanged: true } : {}), ...(payload.teamsChanged === true ? { teamsChanged: true } : {}), ...(payload.notificationsChanged === true ? { notificationsChanged: true } : {}) })
         }
       }
     }

@@ -1,0 +1,239 @@
+// @vitest-environment happy-dom
+/**
+ * 工具行接缝：聊天里的工具行必须走**既有分页 API**（`agentRunExecution.page|changes`，`projection:'blocks'`），
+ * 渲染必须复用既有 `ToolActivityGroup`（工具卡不重写）。
+ *
+ * 这里只 mock 依赖（ThreadClient），断言的是接缝本身：
+ * 1. 运行中的 run 自动可见 → 挂载即拿到最后一块（`tailOnly` 的 `limit: 1`），并渲染出既有工具卡；
+ * 2. 终态 run 只出「工具调用」折叠行，展开前一次分页读取都不发生（历史是惰性的）；
+ * 3. 旧快照（没有证据计数）不出任何工具宿主。
+ */
+import { act, type ReactElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentRunExecutionBlock, AgentRunExecutionBlockChanges, AgentRunExecutionBlockPage } from '@contracts'
+import type { ThreadClient } from '../camp-client'
+import { ThreadClientProvider } from '../camp-client'
+import { ExecutionToolGroupStateContext } from '../ExecutionToolGroup'
+import { ConversationView } from './ConversationView'
+import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
+
+// React 19 的 `act` 需要这个全局声明（与 AgentChart.test.tsx 同一做法）。
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const agent = (agentId: string, displayName: string): AgentProfile =>
+  ({ agentId, displayName, avatarRef: null, teamRole: '助手', runtimeConfiguration: null,
+    runtimeReadiness: { status: 'runtime_not_configured', blockers: [] } } as unknown as AgentProfile)
+const member = (agentId: string, displayName: string) =>
+  ({ agentId, displayName, avatarRef: null, teamRole: '助手', profilePresence: 'present', membershipStatus: 'active' })
+const nova = agent('a1', 'Nova')
+
+const item = (over: Partial<ConversationItem> = {}): ConversationItem => ({
+  id: 'th-1', title: '与 Nova 的对话', subtitle: '', agentId: 'a1', threadId: 'th-1',
+  missionId: null, unread: false, updatedAt: null, ...over
+})
+
+const run = (over: Record<string, unknown> = {}) => ({
+  id: 'run-1', threadId: 'th-1', agentId: 'a1', status: 'running', version: 1, executionEpoch: 1,
+  cancelRequestedAt: null, createdAt: '2026-11-27T10:00:00.000Z', startedAt: '2026-11-27T10:00:00.000Z',
+  endedAt: null, anchorMessageId: null, failure: null, updatedAt: '2026-11-27T10:00:00.000Z',
+  executionEvidenceCount: 0, executionEvidenceChangeSequence: 0, ...over
+})
+
+const reply = (over: Record<string, unknown> = {}) => ({
+  id: 'm-agent-1', sequence: 2, authorType: 'agent', authorId: 'a1', authorDisplayName: null,
+  body: '助手回复正文', withdrawn: false, attachments: [], sourceAgentRunId: 'run-1',
+  createdAt: '2026-11-27T10:00:30.000Z', ...over
+})
+
+const snapshot = (over: { agentRuns: unknown[]; messages?: unknown[] }): ThreadSnapshot => ({
+  schemaVersion: 9, throughGlobalSequence: 1,
+  thread: { id: 'th-1', title: '与 Nova 的对话', defaultLeadAgentId: 'a1',
+    projectPath: '/repo/app', projectBindingKind: 'directory', version: 1 },
+  members: [member('a1', 'Nova')], membershipReconciliations: [], tasksEnabled: false, tasks: [], memberCreations: [],
+  messages: over.messages ?? [], messageDeliveries: [], turns: [], agentRuns: over.agentRuns,
+  executionEvidence: [], agentRunFileChanges: [], agentRunImages: [], approvals: [],
+  contextManifests: [], actions: [], timeline: []
+} as unknown as ThreadSnapshot)
+
+/** 一条由既有 `activity.*` 证据折出来的工具块（形状按 `ExecutionWindow.valid` 的硬校验给满）。 */
+const toolBlock = (): AgentRunExecutionBlock => ({
+  key: 'block-1', kind: 'toolGroup', sequence: 1, lastSequence: 2, changeSequence: 1, toolCount: 1,
+  counts: { completed: 1, failed: 0, stopped: 0, recorded: 0, running: 0, waiting: 0 },
+  evidence: [{
+    id: 'ev-tool-1', agentRunId: 'run-1', executionEpoch: 1, sequence: 2,
+    eventType: 'activity.completed', kind: 'tool_call', phase: 'completed',
+    payload: { item: { type: 'commandExecution', status: 'completed', command: 'pnpm test', output: 'ok' } },
+    contentBlobId: null, contentByteCount: 0, isTruncated: false, occurredAt: '2026-11-27T10:00:05.000Z',
+    canonical: {
+      operationId: 'op-1', activityDomain: 'tool', semanticKind: 'tool.shell', toolName: 'Bash',
+      presentationHint: '工具调用', diffProjection: null,
+      phase: 'terminal', outcome: 'succeeded', credibility: 'runtime_structured', coverageLevel: 'fine_grained',
+      sourceAuthority: 'runtime', sourceEvidenceIds: ['ev-tool-1'], classifierVersion: 'v1',
+      firstEvidenceSequence: 2, lastEvidenceSequence: 2, revision: 1
+    }
+  }]
+} as unknown as AgentRunExecutionBlock)
+
+/** 同一块但读的是文件：聊天里点文件名会走既有预览入口（没有预览端口时必须报错，不能吞）。 */
+const fileBlock = (): AgentRunExecutionBlock => ({
+  key: 'block-1', kind: 'toolGroup', sequence: 1, lastSequence: 2, changeSequence: 1, toolCount: 1,
+  counts: { completed: 1, failed: 0, stopped: 0, recorded: 0, running: 0, waiting: 0 },
+  evidence: [{
+    id: 'ev-file-1', agentRunId: 'run-1', executionEpoch: 1, sequence: 2,
+    eventType: 'activity.completed', kind: 'file_change', phase: 'completed',
+    payload: {
+      item: { type: 'fileRead', status: 'completed' },
+      runtimeFileOperation: { schemaVersion: 2, status: 'available', operationKind: 'read', path: 'src/app.ts' }
+    },
+    contentBlobId: null, contentByteCount: 0, isTruncated: false, occurredAt: '2026-11-27T10:00:05.000Z',
+    canonical: {
+      operationId: 'op-file-1', activityDomain: 'file', semanticKind: 'file.read', toolName: 'Read',
+      presentationHint: '阅读文件', diffProjection: null,
+      phase: 'terminal', outcome: 'succeeded', credibility: 'runtime_structured', coverageLevel: 'fine_grained',
+      sourceAuthority: 'runtime', sourceEvidenceIds: ['ev-file-1'], classifierVersion: 'v1',
+      firstEvidenceSequence: 2, lastEvidenceSequence: 2, revision: 1
+    }
+  }]
+} as unknown as AgentRunExecutionBlock)
+
+const blockPage = (blocks: AgentRunExecutionBlock[]): AgentRunExecutionBlockPage => ({
+  schemaVersion: 3, threadId: 'th-1', agentRunId: 'run-1',
+  requestedBeforeSequence: null, requestedAfterSequence: null, nextBeforeSequence: null, nextAfterSequence: null,
+  throughSequence: 3, throughChangeSequence: 1, hasMore: false, blocks, activeBlocks: []
+} as unknown as AgentRunExecutionBlockPage)
+
+const changesPage = (): AgentRunExecutionBlockChanges => ({
+  schemaVersion: 3, threadId: 'th-1', agentRunId: 'run-1',
+  requestedAfterChangeSequence: 1, nextAfterChangeSequence: 1, throughSequence: 3, throughChangeSequence: 1,
+  hasMore: false, blocks: [], refreshedBlocks: []
+} as unknown as AgentRunExecutionBlockChanges)
+
+function fakeClient(blocks: AgentRunExecutionBlock[] = [toolBlock()]) {
+  const request = vi.fn(async (method: string, _params?: unknown) => {
+    if (method === 'agentRunExecution.page') return blockPage(blocks)
+    if (method === 'agentRunExecution.changes') return changesPage()
+    return null
+  })
+  return { client: { request } as unknown as ThreadClient, request }
+}
+
+/** 工具宿主挂在既有 provider 上（`children` 是它必填的 prop，用 JSX 才满足 @types/react）。 */
+const view = (client: ThreadClient, thread: ThreadSnapshot, expandedGroups: string[] = []): ReactElement =>
+  <ThreadClientProvider client={client}>
+    <ExecutionToolGroupStateContext.Provider value={{ expanded: new Set(expandedGroups), change: () => undefined }}>
+      <ConversationView
+        item={item()} snapshot={thread} agents={[nova]} bundles={[]} loading={false} sending={false}
+        draft="" files={[]} error={null} onDraft={() => {}} onFiles={() => {}} onSend={() => {}} onProfile={() => {}}
+        onArtifact={() => {}} onShowSidebar={() => {}} sidebarHidden={false} onShowWork={() => {}} inspectorHidden={false}
+        onAttachment={() => {}} onResolveApproval={() => {}} approvalBusy={false}/>
+    </ExecutionToolGroupStateContext.Provider>
+  </ThreadClientProvider>
+
+interface Mounted {
+  host: HTMLElement
+  /** 用新的 props 重渲染（同一根、同一组件树），用来打「新快照对象」的刷新。 */
+  rerender(next: ReactElement): Promise<void>
+  unmount(): void
+}
+
+async function render(element: ReactElement): Promise<Mounted> {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => { root.render(element) })
+  // `useExecutionWindow` 的首读发生在下一帧（没有 drawer 宿主就直接读），多跑两拍把响应落下来。
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
+  return { host, rerender: async next => { await act(async () => { root.render(next) }) }, unmount: () => act(() => root.unmount()) }
+}
+
+const executionReads = (request: ReturnType<typeof fakeClient>['request']): unknown[][] =>
+  request.mock.calls.filter(call => String(call[0]).startsWith('agentRunExecution.'))
+
+describe('chat tool rows reuse the existing paged execution API', () => {
+  it('运行中的 run 自动可见：tailOnly 读最后一块并渲染既有 ToolActivityGroup', async () => {
+    const { client, request } = fakeClient()
+    const { host, unmount } = await render(view(client, snapshot({ agentRuns: [run()], messages: [reply()] })))
+
+    const reads = executionReads(request)
+    expect(reads[0]).toEqual(['agentRunExecution.page', expect.objectContaining({
+      threadId: 'th-1', agentRunId: 'run-1', beforeSequence: null, limit: 1, projection: 'blocks'
+    })])
+    // 首读只有一页（tailOnly），没有把整条历史拉进来。
+    expect(reads.filter(call => call[0] === 'agentRunExecution.page')).toHaveLength(1)
+    expect(host.querySelector('[data-slot="run-tools"]')).not.toBeNull()
+    // 真正复用的是既有工具组组件（它自己的 details/summary 与状态类名）。
+    expect(host.querySelector('.tool-activity-group')).not.toBeNull()
+    expect(host.querySelectorAll('.tool-activity-group')).toHaveLength(1)
+    // 只挂一处：工具行在该 run 的助手回复里。
+    const article = host.querySelector('article[data-message-id="m-agent-1"]')
+    expect(article?.querySelector('.tool-activity-group')).not.toBeNull()
+    expect(host.querySelector('[data-slot="thinking-shell"]')).toBeNull()
+    unmount()
+  })
+
+  it('终态 run 只出「工具调用」折叠行，展开前一次分页读取都不发生', async () => {
+    const { client, request } = fakeClient()
+    const { host, unmount } = await render(view(client, snapshot({
+      agentRuns: [run({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 2 })]
+    })))
+
+    const shell = host.querySelector('[data-slot="run-tools-shell"]')
+    expect(shell).not.toBeNull()
+    expect(shell?.hasAttribute('open')).toBe(false)
+    expect(shell?.querySelector('summary')?.textContent).toBe('工具调用')
+    expect(executionReads(request)).toHaveLength(0)
+    expect(host.querySelector('.tool-activity-group')).toBeNull()
+    unmount()
+  })
+
+  it('旧快照没有证据计数：不出工具宿主也不读分页 API', async () => {
+    const { client, request } = fakeClient()
+    const { host, unmount } = await render(view(client, snapshot({
+      agentRuns: [run({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: undefined })]
+    })))
+
+    expect(host.querySelector('[data-slot="run-tools-shell"]')).toBeNull()
+    expect(host.querySelector('[data-slot="run-tools"]')).toBeNull()
+    expect(host.querySelector('[data-slot="thinking-shell"]')).toBeNull()
+    expect(executionReads(request)).toHaveLength(0)
+    unmount()
+  })
+
+  it('相同全局序号、但全新的快照对象也会刷新工具尾部（内存里的正文/证据更新不一定推进序号）', async () => {
+    const { client, request } = fakeClient()
+    const first = snapshot({ agentRuns: [run()], messages: [reply()] })
+    const mounted = await render(view(client, first))
+    const changes = (): number => executionReads(request).filter(call => call[0] === 'agentRunExecution.changes').length
+    expect(changes()).toBe(0)
+    // hook 每次重读都产出新对象；这里全局序号一样，只换对象身份。
+    const refreshed = snapshot({ agentRuns: [run()], messages: [reply()] })
+    expect(refreshed.throughGlobalSequence).toBe(first.throughGlobalSequence)
+    expect(refreshed).not.toBe(first)
+    await mounted.rerender(view(client, refreshed))
+    // 尾部窗口的刷新是 300ms 防抖，等它落地。
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
+    expect(changes()).toBe(1)
+    mounted.unmount()
+  })
+
+  it('文件预览失败不吞：聊天自己出一行可见错误', async () => {
+    const { client } = fakeClient([fileBlock()])
+    const { host, unmount } = await render(view(
+      client,
+      snapshot({ agentRuns: [run()], messages: [reply()] }),
+      // 展开这一组（既有工具组的展开状态本来就可以由外部上下文托管）。
+      ['run-1:block:block-1']
+    ))
+    const link = host.querySelector<HTMLButtonElement>('button.tool-file-link')
+    expect(link?.textContent).toBe('app.ts')
+    await act(async () => { link?.click() })
+    const error = host.querySelector('[data-slot="run-tools-file-error"]')
+    expect(error).not.toBeNull()
+    // 稳定公开文案（不暴露宿主细节），并且能被用户关掉。
+    expect(error?.textContent).toContain('无法打开该文件')
+    unmount()
+  })
+})
