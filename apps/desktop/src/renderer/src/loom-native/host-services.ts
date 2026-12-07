@@ -41,6 +41,9 @@ export type ComputerStatus = {
 }
 export type ComputerEvent =
   | { kind: 'pointer'; action: 'click' | 'move'; x: number; y: number; button?: 'left' | 'right' | 'middle' }
+  /** `delta` counts wheel detents (one scroll notch), never pixels: the Host backend is
+   * the only place that turns a detent into platform units (Windows `WHEEL_DELTA` = 120,
+   * X11 one button-4/5 click), so a caller must not pre-scale it. */
   | { kind: 'wheel'; x: number; y: number; delta: number }
   | { kind: 'key'; key: string }
   | { kind: 'text'; text: string }
@@ -135,4 +138,15 @@ export function screenPoint(rect: Pick<DOMRect, 'left' | 'top' | 'width' | 'heig
   const y = (clientY - rect.top) / rect.height
   if (x < 0 || y < 0 || x >= 1 || y >= 1) return null
   return { x: bounds.x + Math.min(bounds.width - 1, Math.floor(x * bounds.width)), y: bounds.y + Math.min(bounds.height - 1, Math.floor(y * bounds.height)) }
+}
+
+/** The wheel detents one browser wheel event carries: always a bounded integer.
+ *
+ * A `WheelEvent.deltaY` magnitude is a scroll distance in pixels, so it differs per
+ * device and per OS; the wire contract only promises notches. One browser event is one
+ * notch here (`deltaY > 0` = scroll down = `-1`), and `0` means this event carries no
+ * vertical scroll at all and must not be sent. */
+export function wheelDetent(deltaY: number): -1 | 0 | 1 {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 0
+  return deltaY > 0 ? -1 : 1
 }

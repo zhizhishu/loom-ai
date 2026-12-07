@@ -18,7 +18,8 @@ coordinates never reach an OS process list, shell history or argv log.
      "maxWidth":1920,"maxHeight":1080}    "originX":..,"originY":..,"scale":..,
                                            "bytes":..,"screenWidth":..,..}
     {"op":"pointer","x":..,"y":..,"button":"left","action":"click"}
-    {"op":"wheel","x":..,"y":..,"delta":..}
+    {"op":"wheel","x":..,"y":..,"delta":..}   (integer detents: +1 = one notch up,
+                                              -1 = one notch down; 0 is refused)
     {"op":"key","key":"enter"}
     {"op":"text","text":"..."}          (<= 2048 codepoints, no control chars)
     {"op":"release"}                    (best effort: release every button)
@@ -52,8 +53,13 @@ MAX_TEXT_CODEPOINTS = 2048
 MAX_DIMENSION = 4096
 MAX_CAPTURE_BYTES = 4 * 1024 * 1024
 MAX_REQUEST_BYTES = 8 * 1024
-MAX_WHEEL = 1000
+MAX_WHEEL = 1000  # Wire bound on a detent count; mirrors loom-protocol MAX_WHEEL.
+# X11 has no wheel unit at all: one detent is one button-4/5 click, capped so a
+# single request can never turn into an unbounded burst of injected clicks.
 MAX_WHEEL_CLICKS = 20
+# Windows `MOUSEINPUT.mouseData` is in WHEEL_DELTA units, 120 per detent. This is the
+# only place a detent is scaled, and it is scaled exactly once.
+WHEEL_UNITS_PER_DETENT = 120
 OFFSET_LIMIT = 1 << 20
 
 KEYS = frozenset(
@@ -229,6 +235,8 @@ def plan_input(request, bounds, unicode_text):
         # request: no request can leave a button held after it returns.
         return [("button", x, y, button, "down"), ("button", x, y, button, "up")]
     if op == "wheel":
+        # `delta` counts detents, not pixels: the client sends one notch per scroll
+        # gesture, and each backend converts it once (Windows x120, X11 one click).
         delta = _integer(request, "delta", -MAX_WHEEL, MAX_WHEEL)
         if delta == 0:
             raise Failure("invalid_request", "delta")
@@ -348,7 +356,7 @@ def build_send_input(plan, bounds):
                 continue
             if kind == "wheel":
                 steps.append((0, MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_WHEEL,
-                              nx, ny, step[3] * 120, 0, 0))
+                              nx, ny, step[3] * WHEEL_UNITS_PER_DETENT, 0, 0))
                 continue
             _, _, _, button, action = step
             steps.append((0, MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
@@ -849,6 +857,16 @@ def read_keyboard_levels(ctypes, x11, display):
     return keyboard_levels(rows), locked
 
 
+def wheel_clicks(delta):
+    """X11 wheel plan for one request: `(synthetic button, click count)`.
+
+    X11 has no wheel unit, only buttons 4 (up) and 5 (down), so one detent is
+    exactly one click. `MAX_WHEEL_CLICKS` bounds a single request, so a large
+    detent count cannot turn into an unbounded burst of injected clicks.
+    """
+    return (4 if delta > 0 else 5), min(abs(delta), MAX_WHEEL_CLICKS)
+
+
 def linux_apply(plan, bounds):
     ctypes, x11, display, screen, bounds = linux_display()
     xtst = _xtst()
@@ -880,8 +898,8 @@ def linux_apply(plan, bounds):
                 _, x, y = step[0], step[1], step[2]
                 xtst.XTestFakeMotionEvent(display, screen, x, y, 0)
                 if kind == "wheel":
-                    synthetic = 4 if step[3] > 0 else 5
-                    for _ in range(min(abs(step[3]), MAX_WHEEL_CLICKS)):
+                    synthetic, clicks = wheel_clicks(step[3])
+                    for _ in range(clicks):
                         xtst.XTestFakeButtonEvent(display, synthetic, 1, 0)
                         xtst.XTestFakeButtonEvent(display, synthetic, 0, 0)
                 elif kind == "button":

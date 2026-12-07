@@ -34,6 +34,12 @@ describe('desktop node channel', () => {
         const body = JSON.parse(String(init?.body))
         expect(body.administratorToken).toBe('a'.repeat(64))
         expect(body.protocolVersion).toBe(6)
+        // The login carries the administrator token, so it is fenced like every other
+        // Host request: no ambient credentials, no redirect, no cache, bounded deadline.
+        expect(init?.credentials).toBe('omit')
+        expect(init?.redirect).toBe('error')
+        expect(init?.cache).toBe('no-store')
+        expect(init?.signal?.aborted).toBe(false)
         return Response.json({ token: 'session-token' })
       }
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer session-token')

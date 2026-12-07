@@ -23,6 +23,9 @@ type StatusShape = {
 
 // Host Web accepts exactly this protocol version; an older client is rejected at login.
 const HOST_WEB_PROTOCOL_VERSION = 6
+// The administrator login carries the token in its body, so it gets the same request
+// flags as every other Host call plus a deadline of its own.
+const LOGIN_TIMEOUT_MS = 10_000
 
 export class NodeChannelError extends Error {
   constructor(readonly code: string) {
@@ -53,15 +56,21 @@ export function nodeOrigin(status: StatusShape): string | null {
   return first ? first.replace(/\/$/, '') : null
 }
 
-function errorCode(body: unknown, status: number): string {
+/** The one field of a Host error body that may reach the renderer: a short lowercase
+ *  token, never a message, a path or free text. */
+export function hostErrorCode(body: unknown): string | null {
   if (body && typeof body === 'object' && 'error' in body) {
     const code = (body as { error?: { code?: unknown } }).error?.code
-    if (typeof code === 'string' && code.length > 0 && code.length < 80) return code
+    if (typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code)) return code
   }
-  return status === 401 ? 'session_required' : 'nodes_unavailable'
+  return null
 }
 
-async function readJson(response: Response): Promise<unknown> {
+function errorCode(body: unknown, status: number): string {
+  return hostErrorCode(body) ?? (status === 401 ? 'session_required' : 'nodes_unavailable')
+}
+
+export async function readJson(response: Response): Promise<unknown> {
   const text = await response.text()
   if (!text) return null
   try {
@@ -71,7 +80,7 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-async function ensureSession(core: NodeCore, session: NodeChannelSession, fetchImpl: NodeFetch): Promise<NodeSession> {
+export async function ensureSession(core: NodeCore, session: NodeChannelSession, fetchImpl: NodeFetch): Promise<NodeSession> {
   const status = await core.request('host.web.status') as StatusShape
   if (!status || status.enabled !== true) throw new NodeChannelError('nodes_unavailable')
   const origin = nodeOrigin(status)
@@ -85,7 +94,11 @@ async function ensureSession(core: NodeCore, session: NodeChannelSession, fetchI
   const response = await fetchImpl(`${origin}/api/v1/login`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ protocolVersion: HOST_WEB_PROTOCOL_VERSION, administratorToken })
+    body: JSON.stringify({ protocolVersion: HOST_WEB_PROTOCOL_VERSION, administratorToken }),
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(LOGIN_TIMEOUT_MS)
   })
   const body = await readJson(response)
   if (!response.ok) throw new NodeChannelError(errorCode(body, response.status))

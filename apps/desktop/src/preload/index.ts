@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { createCloseTabShortcutHandler } from '../shared/close-tab-shortcut'
 import { createWindowCloseApi } from './window-close-api'
+import type { DesktopLoomApi } from './workbench-api'
 import {
   APP_PREPARE_QUIT_CHANNEL,
   type AppQuitPreparationResponse
@@ -22,7 +23,6 @@ import type {
   NavigationPin,
   NavigationPreferencesSnapshot,
   LoomRequestTransport,
-  LoomApi,
   SupervisorSnapshot,
   ThemePreference
 } from '@contracts'
@@ -61,7 +61,39 @@ async function invokeHostWeb<T>(operation: string, input?: unknown): Promise<T> 
   return transport.value
 }
 
-const api: LoomApi = {
+async function invokeWorkbench<T>(operation: string, input: object = {}): Promise<T> {
+  const result = await ipcRenderer.invoke('loom:workbench', operation, input) as
+    { ok: true; value: T } | { ok: false; code: string }
+  if (!result.ok) return Promise.reject({ code: result.code })
+  return result.value
+}
+
+const api: DesktopLoomApi = {
+  workbench: {
+    catalog: threadId => invokeWorkbench('catalog', { threadId }),
+    preview: (sourceId, expectedDigest, threadId) => invokeWorkbench('preview', { sourceId, expectedDigest, threadId }),
+    importMcp: (sourceId, expectedDigest, expectedConfigDigest, threadId) => invokeWorkbench('importMcp', { sourceId, expectedDigest, expectedConfigDigest, threadId }),
+    computerNodes: () => invokeWorkbench('computerNodes'),
+    computer: {
+      agents: {
+        list: () => invokeWorkbench('agentsList'),
+        grant: input => invokeWorkbench('agentsGrant', input),
+        revoke: grantId => invokeWorkbench('agentsRevoke', { grantId }),
+        modeStatus: assistantId => invokeWorkbench('agentModeStatus', { assistantId }),
+        setMode: (assistantId, mode) => invokeWorkbench('agentSetMode', { assistantId, mode }),
+        approvalsList: assistantId => invokeWorkbench('agentApprovalsList', { assistantId }),
+        decideApproval: (approvalId, decision, scope = 'once', digest) => invokeWorkbench('agentDecideApproval', { approvalId, decision, scope, digest })
+      },
+      status: nodeId => invokeWorkbench('status', { nodeId }),
+      startView: (deviceId, nodeId) => invokeWorkbench('startView', { deviceId, nodeId }),
+      frame: (viewId, nodeId) => invokeWorkbench('frame', { viewId, nodeId }),
+      acquire: (viewId, deviceId, nodeId) => invokeWorkbench('acquire', { viewId, deviceId, nodeId }),
+      heartbeat: (identity, nodeId) => invokeWorkbench('heartbeat', { ...identity, nodeId }),
+      release: (identity, nodeId) => invokeWorkbench('release', { ...identity, nodeId }),
+      stop: (viewId, nodeId) => invokeWorkbench('stop', { viewId, nodeId }),
+      input: (identity, seq, event, nodeId) => invokeWorkbench('input', { ...identity, seq, event, nodeId })
+    }
+  },
   shortcuts: {
     setTasksEnabled: (enabled) => ipcRenderer.invoke('loom:shortcuts-tasks-enabled', enabled),
     get: () => ipcRenderer.invoke('loom:shortcuts-get'),

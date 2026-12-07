@@ -80,6 +80,7 @@ import { CurrentUserProfileStore } from './current-user-profile'
 import { NavigationPreferencesStore } from './navigation-preferences'
 import { RemoteHostError, RemoteHostsStore, RemoteHostWindows } from './remote-hosts'
 import { nodeChannelCall, type NodeChannelSession } from './node-channel'
+import { workbenchChannelCall } from './workbench-channel'
 import { isNavigationThreadReadState } from '../shared/navigation-preferences-model'
 import { revealProjectDirectory } from './reveal-project-directory'
 import {
@@ -1407,6 +1408,20 @@ ipcMain.handle('loom:nodes', async (event, operation: unknown, value: unknown) =
     return await nodeChannelCall(core, nodeChannelSession, operation, nodeId, fetch, output)
   } catch {
     return { ok: false, code: 'nodes_unavailable' }
+  }
+})
+
+// Fixed-route HostWorkbench transport. The renderer names an operation and its
+// fields; Main owns the Host origin, the session and every URL it calls.
+ipcMain.handle('loom:workbench', async (event, operation: unknown, value: unknown) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+    || event.senderFrame !== event.sender.mainFrame) {
+    return { ok: false, code: 'computer_unavailable' }
+  }
+  try {
+    return await workbenchChannelCall(core, nodeChannelSession, operation, value, fetch)
+  } catch {
+    return { ok: false, code: 'computer_unavailable' }
   }
 })
 
