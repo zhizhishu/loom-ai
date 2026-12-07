@@ -76,9 +76,14 @@ pub(crate) fn enrich_remote_message(settings: &DshRemoteSettingsV1, message: &mu
     Ok(())
 }
 /// The private Hook executor keeps its own upstream dependency closure. It is
-/// not the embedded DSH runtime version and must not follow it.
+/// not the embedded DSH runtime version and must not follow it: the main
+/// Runtime contract is [`MINIMUM_VERSION`], while this pin only admits the
+/// legacy command envelope described at [`configure_local_hooks`].
 const LOCAL_HOOK_DSH_VERSION: &str = "0.1.5-rc.2";
 pub const BOOTSTRAP_REVISION: &str = "dsh-local-hook-private-executor-v9";
+/// The chain the native ACP adapter reports once it has re-verified the pinned
+/// executor. Readiness is never accepted for a chain this Host did not admit.
+const LOCAL_HOOK_CHAIN: &str = "private-pinned";
 const BOOTSTRAP_PLUGIN: &str = include_str!("dsh/bootstrap.mjs");
 const MODEL_PLUGIN: &str = include_str!("dsh/models.mjs");
 const LOCAL_HOOK_PLUGIN: &str = include_str!("dsh/local-hooks.mjs");
@@ -972,6 +977,15 @@ fn apply_tool_observation(session_id: &str, update: &mut Value, observation: &Va
     Ok(())
 }
 
+/// Selects the local Hook path this Run's native ACP Host loads.
+///
+/// `localHook` is the native ACP path: the adapter runs inside the Host, owns
+/// the root-Session/turn fence and appends the native `hook/invoked` and
+/// `hook/result` receipts, so it is configured whenever a Hook is selected and
+/// stays the default. `localHookExecutor` is the pinned private command
+/// envelope that the DSH 0.2 main contract has not replaced yet; it is admitted
+/// with the checks below, and the patch carrying both halves is written last,
+/// so a refused admission never leaves a half-configured Hook behind.
 pub(crate) fn configure_local_hooks(
     root: &Path,
     launch: &crate::local_hook::LocalHookLaunch,
@@ -1138,7 +1152,7 @@ pub(crate) async fn await_local_hook_preparation(root: &Path) -> Result<()> {
                             && ready["executionEpoch"] == launch.execution_epoch
                             && ready["snapshotDigest"] == launch.snapshot_digest
                             && ready["sandboxMode"] == launch.sandbox_mode
-                            && ready["chain"] == "private-pinned"
+                            && ready["chain"] == LOCAL_HOOK_CHAIN
                             && ready["manifestDigest"] == executor["manifestDigest"],
                         "local_hook_preparation_mismatch"
                     );
@@ -2100,5 +2114,352 @@ mod tests {
                 .to_string();
             assert!(error.contains("loader"), "{name}: {error}");
         }
+    }
+
+    /// One frozen local Hook launch exactly as Core hands it to this Host.
+    fn local_hook_launch(root: &Path) -> crate::local_hook::LocalHookLaunch {
+        crate::local_hook::LocalHookLaunch {
+            schema_version: 1,
+            agent_run_id: "run-hook".to_string(),
+            execution_epoch: 1,
+            snapshot_digest: "a".repeat(64),
+            hook_id: "reviewed-hook".to_string(),
+            workspace_root: root.canonicalize().unwrap().to_string_lossy().into_owned(),
+            sandbox_mode: "workspace-write".to_string(),
+            model: "reviewed-model".to_string(),
+            settings: json!({"hooks":{"PostToolUse":[{"matcher":"^read$","hooks":[
+                {"type":"command","command":"reviewed command","timeout":1}]}]}}),
+        }
+    }
+
+    /// The `loom-bootstrap` configuration this Host's private patch carries.
+    fn host_bootstrap_config(patch: &Value) -> Value {
+        let bootstrap = patch
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row.get("insert").and_then(Value::as_array))
+            .flat_map(|rows| rows.iter())
+            .find(|row| row["id"] == "loom-bootstrap")
+            .expect("loom-bootstrap insert");
+        bootstrap["config"].clone()
+    }
+
+    /// One native `hook/invoked` or `hook/result` receipt as the adapter writes it.
+    fn local_hook_observation(
+        seq: i64,
+        kind: &str,
+        session: &str,
+    ) -> crate::local_hook::HookObservation {
+        crate::local_hook::HookObservation {
+            schema_version: 1,
+            agent_run_id: "run-hook".to_string(),
+            execution_epoch: 1,
+            snapshot_digest: "a".repeat(64),
+            hook_id: "reviewed-hook".to_string(),
+            session_id: session.to_string(),
+            seq,
+            turn: 1,
+            handler_id: format!("loom:{}:{seq}", "a".repeat(16)),
+            point: "PostToolUse".to_string(),
+            kind: kind.to_string(),
+            exit_code: Some(0),
+            decision: Some("pass".to_string()),
+            duration_ms: Some(1.5),
+            stderr_digest: Some(format!("sha256:{}", "b".repeat(64))),
+            sandbox_enforcement: Some("partial".to_string()),
+            sandbox_denied: Some(false),
+            aborted: Some(false),
+            timed_out: Some(false),
+        }
+    }
+
+    #[test]
+    fn private_hook_executor_closure_is_independent_of_the_native_runtime_contract() {
+        // The main Runtime contract and the legacy command envelope are frozen
+        // separately: a 0.1.5 executor closure is never read as a 0.2 Host.
+        assert_eq!(MINIMUM_VERSION, "0.2.0-rc.2");
+        assert_ne!(LOCAL_HOOK_DSH_VERSION, MINIMUM_VERSION);
+        assert!(!supported_version(Some(LOCAL_HOOK_DSH_VERSION)));
+        assert!(supported_version(Some(MINIMUM_VERSION)));
+    }
+
+    #[test]
+    fn local_hook_switch_configures_the_native_acp_path_with_the_admitted_executor() {
+        // The adapter runs inside the native ACP Host (`localHook`) and is the
+        // default whenever a Hook is selected; the pinned private envelope is
+        // the second half of the same switch. Both are committed together and
+        // every legacy admission check stays in force.
+        let root = std::env::temp_dir().join(format!(
+            "loom-dsh-hook-switch-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        configure_host(
+            &mut Command::new("dsh"),
+            &root,
+            &root,
+            &json!({"sandbox_mode":"workspace-write","approval_policy":"ask"}),
+            &[],
+        )
+        .unwrap();
+        let launch = local_hook_launch(&root);
+        let bytes = fs::read(root.join(HOST_PATCH_FILE)).unwrap();
+        let patch: Value = serde_json::from_slice(&bytes).unwrap();
+        // A Run that selected no Hook carries neither half.
+        assert!(host_bootstrap_config(&patch).get("localHook").is_none());
+        assert!(host_bootstrap_config(&patch).get("localHookExecutor").is_none());
+        // A malformed frozen launch never reaches the patch.
+        let before = bytes;
+        for (schema_version, execution_epoch) in [(2, 1), (1, -1)] {
+            let mut invalid = local_hook_launch(&root);
+            invalid.schema_version = schema_version;
+            invalid.execution_epoch = execution_epoch;
+            let error = configure_local_hooks(&root, &invalid).unwrap_err().to_string();
+            assert!(error.contains("local_hook_launch_invalid"), "{error}");
+            assert_eq!(fs::read(root.join(HOST_PATCH_FILE)).unwrap(), before);
+        }
+        match configure_local_hooks(&root, &launch) {
+            Ok(()) => {
+                let bytes = fs::read(root.join(HOST_PATCH_FILE)).unwrap();
+                let patch: Value = serde_json::from_slice(&bytes).unwrap();
+                let config = host_bootstrap_config(&patch);
+                assert_eq!(config["localHook"]["snapshotDigest"], launch.snapshot_digest);
+                assert_eq!(config["localHook"]["agentRunId"], launch.agent_run_id);
+                assert_eq!(config["localHook"]["sandboxMode"], launch.sandbox_mode);
+                // The native adapter is staged beside the patch that loads it.
+                let adapter = fs::read(root.join("local-hooks.mjs")).unwrap();
+                assert_eq!(adapter.as_slice(), LOCAL_HOOK_PLUGIN.as_bytes());
+                let executor = &config["localHookExecutor"];
+                assert_eq!(executor["schemaVersion"], 1);
+                for key in ["node", "root", "launchPath"] {
+                    assert!(Path::new(executor[key].as_str().unwrap()).is_absolute(), "{key}");
+                }
+                for key in ["manifestDigest", "launchDigest"] {
+                    let digest = executor[key].as_str().unwrap();
+                    assert_eq!(digest.len(), 64, "{key}");
+                    assert!(
+                        digest
+                            .bytes()
+                            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()),
+                        "{key}"
+                    );
+                }
+                // Both handed-over markers are exactly the admitted contract.
+                let marker = root.join("local-hook-executor.json");
+                let written: Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+                assert_eq!(written, *executor);
+                let marker = root.join("local-hook-launch.json");
+                let written: Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+                assert_eq!(written, serde_json::to_value(&launch).unwrap());
+            }
+            Err(error) => {
+                // An unadmitted private envelope fails the Host; it is never
+                // dropped in favour of an unverified chain, and no half-written
+                // switch reaches the patch.
+                assert_eq!(fs::read(root.join(HOST_PATCH_FILE)).unwrap(), before);
+                assert_eq!(host_bootstrap_config(&patch).get("localHook"), None);
+                if cfg!(not(windows)) {
+                    assert!(
+                        error.to_string().contains("local_hook_executor_platform_unsupported"),
+                        "{error}"
+                    );
+                }
+            }
+        }
+        // Only the Host's own bootstrap insert can receive the switch.
+        fs::write(root.join(HOST_PATCH_FILE), b"[]").unwrap();
+        let error = configure_local_hooks(&root, &launch).unwrap_err().to_string();
+        assert!(error.contains("local_hook_bootstrap_missing"), "{error}");
+        // A second switch for the same Host is an error, not last-wins.
+        let duplicate = json!([{"insert":[{"id":"loom-bootstrap","name":"bootstrap.mjs",
+            "config":{"localHook":{}}}]}]);
+        fs::write(
+            root.join(HOST_PATCH_FILE),
+            serde_json::to_vec(&duplicate).unwrap(),
+        )
+        .unwrap();
+        let error = configure_local_hooks(&root, &launch).unwrap_err().to_string();
+        assert!(error.contains("local_hook_duplicate_configuration"), "{error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_hook_preparation_admits_only_the_pinned_chain_and_its_exact_facts() {
+        let root = std::env::temp_dir().join(format!(
+            "loom-dsh-hook-ready-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(root.join("observations")).unwrap();
+        // A Run that selected no Hook owns no marker and never waits.
+        assert!(await_local_hook_preparation(&root).await.is_ok());
+        let launch = local_hook_launch(&root);
+        let executor = json!({"schemaVersion":1,"node":"/trusted/node",
+            "root":"/trusted/hook-executor","manifestDigest":"b".repeat(64),
+            "launchPath":"/trusted/local-hook-launch.json","launchDigest":"c".repeat(64)});
+        fs::write(
+            root.join("local-hook-launch.json"),
+            serde_json::to_vec(&launch).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("local-hook-executor.json"),
+            serde_json::to_vec(&executor).unwrap(),
+        )
+        .unwrap();
+        // The native ACP app may accept stdio before this adapter is ready, and
+        // the Host is never handed over without the receipt.
+        let pending = tokio::time::timeout(
+            std::time::Duration::from_millis(150),
+            await_local_hook_preparation(&root),
+        );
+        assert!(pending.await.is_err(), "readiness is a startup gate");
+        let ready = json!({"schemaVersion":1,"status":"ready",
+            "agentRunId":launch.agent_run_id.clone(),
+            "executionEpoch":launch.execution_epoch,
+            "snapshotDigest":launch.snapshot_digest.clone(),
+            "sandboxMode":launch.sandbox_mode.clone(),
+            "chain":LOCAL_HOOK_CHAIN,
+            "manifestDigest":executor["manifestDigest"].clone()});
+        let ready_path = root.join("observations/local-hook-ready.json");
+        let write = |ready: &Value| {
+            fs::write(&ready_path, serde_json::to_vec(ready).unwrap()).unwrap()
+        };
+        // Every field is a fence: another Run, epoch, frozen snapshot, policy,
+        // chain or executor bundle is a refusal, never a ready Host.
+        for (field, value) in [
+            ("schemaVersion", json!(2)),
+            ("status", json!("pending")),
+            ("agentRunId", json!("another-run")),
+            ("executionEpoch", json!(2)),
+            ("snapshotDigest", json!("d".repeat(64))),
+            ("sandboxMode", json!("read-only")),
+            ("chain", json!("native-acp")),
+            ("manifestDigest", json!("e".repeat(64))),
+        ] {
+            let mut changed = ready.clone();
+            changed[field] = value;
+            write(&changed);
+            let error = await_local_hook_preparation(&root).await.unwrap_err().to_string();
+            assert!(error.contains("local_hook_preparation_mismatch"), "{field}: {error}");
+        }
+        write(&ready);
+        await_local_hook_preparation(&root).await.unwrap();
+        // An unreadable receipt is a refusal, not a ready Host.
+        fs::write(root.join("observations/local-hook-ready.json"), b"not-json").unwrap();
+        assert!(await_local_hook_preparation(&root).await.is_err());
+        fs::remove_file(root.join("observations/local-hook-ready.json")).unwrap();
+        fs::create_dir(root.join("observations/local-hook-ready.json")).unwrap();
+        let error = await_local_hook_preparation(&root).await.unwrap_err().to_string();
+        assert!(error.contains("local_hook_preparation_unreadable"), "{error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn native_hook_receipts_are_fenced_bounded_sorted_and_consumed_once() {
+        // The native ACP adapter writes one `<sha256(session)>.hook-<seq>.json`
+        // receipt per native hook/invoked and hook/result event. Core consumes
+        // each receipt once, orders it by the native sequence, and never reads
+        // another Session's receipts or the sibling tool-observation channel.
+        let root = std::env::temp_dir().join(format!(
+            "loom-dsh-hook-receipts-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(root.join("observations")).unwrap();
+        let prefix = format!("{:x}.hook-", Sha256::digest(b"session-a"));
+        let receipt = |seq: i64| root.join("observations").join(format!("{prefix}{seq}.json"));
+        let write = |seq: i64, kind: &str, session: &str| {
+            fs::write(
+                receipt(seq),
+                serde_json::to_vec(&local_hook_observation(seq, kind, session)).unwrap(),
+            )
+            .unwrap()
+        };
+        // `tools/result` observations share the directory and stay untouched.
+        let tool_name = format!(
+            "{:x}.json",
+            Sha256::digest(serde_json::to_vec(&json!(["session-a", "call-a"])).unwrap())
+        );
+        let tool = root.join("observations").join(tool_name);
+        fs::write(&tool, b"{\"schemaVersion\":1}").unwrap();
+        write(2, "result", "session-a");
+        write(1, "invoked", "session-a");
+        let message = || {
+            json!({"method":"session/update","params":{"sessionId":"session-a",
+                "update":{"sessionUpdate":"agent_message_chunk",
+                    "content":{"type":"text","text":"native"}}}})
+        };
+        let mut enriched = message();
+        enrich_message(&root, &mut enriched).unwrap();
+        let rows = enriched
+            .pointer("/params/update/_meta/dshHooks")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            rows.iter().map(|row| row["seq"].as_i64()).collect::<Vec<_>>(),
+            [Some(1), Some(2)]
+        );
+        assert_eq!(rows[0]["kind"], "invoked");
+        assert_eq!(rows[1]["kind"], "result");
+        for row in &rows {
+            assert_eq!(row["agentRunId"], "run-hook");
+            assert_eq!(row["executionEpoch"], 1);
+            assert_eq!(row["snapshotDigest"], "a".repeat(64));
+            assert_eq!(row["hookId"], "reviewed-hook");
+            assert_eq!(row["point"], "PostToolUse");
+            assert_eq!(row["sessionId"], "session-a");
+        }
+        // The reviewed command and its stderr text never travel in a receipt.
+        assert!(!serde_json::to_string(&enriched).unwrap().contains("reviewed command"));
+        assert!(!receipt(1).exists());
+        assert!(!receipt(2).exists());
+        assert!(tool.exists(), "tool observations are a separate channel");
+        // Each receipt is consumed exactly once.
+        let mut again = message();
+        enrich_message(&root, &mut again).unwrap();
+        assert!(again.pointer("/params/update/_meta/dshHooks").is_none());
+        // A child Session never consumes the root Session's receipts.
+        write(3, "invoked", "session-a");
+        let mut child = json!({"method":"session/update","params":{"sessionId":"child",
+            "update":{"sessionUpdate":"agent_message_chunk"}}});
+        enrich_message(&root, &mut child).unwrap();
+        assert!(child.pointer("/params/update/_meta/dshHooks").is_none());
+        assert!(receipt(3).exists());
+        // A receipt bound to another Session is a refusal and stays unread.
+        write(4, "result", "session-b");
+        let error = enrich_message(&root, &mut message()).unwrap_err().to_string();
+        assert!(error.contains("local_hook_observation_mismatch"), "{error}");
+        assert!(receipt(4).exists());
+        fs::remove_file(receipt(3)).unwrap();
+        fs::remove_file(receipt(4)).unwrap();
+        // Oversized receipts are refused before their fields are trusted.
+        let mut oversized = local_hook_observation(5, "result", "session-a");
+        oversized.handler_id = "h".repeat(20_000);
+        fs::write(receipt(5), serde_json::to_vec(&oversized).unwrap()).unwrap();
+        let error = enrich_message(&root, &mut message()).unwrap_err().to_string();
+        assert!(error.contains("local_hook_observation_budget"), "{error}");
+        assert!(receipt(5).exists());
+        fs::remove_file(receipt(5)).unwrap();
+        // The row budget mirrors the 256-event native receipt budget: exactly
+        // 256 receipts are admitted, and one more valid receipt is refused.
+        for seq in 1_000..1_256 {
+            write(seq, "invoked", "session-a");
+        }
+        let mut full = message();
+        enrich_message(&root, &mut full).unwrap();
+        let rows = full
+            .pointer("/params/update/_meta/dshHooks")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(rows.len(), 256);
+        assert!((1_000..1_256).all(|seq| !receipt(seq).exists()));
+        for seq in 1_000..1_257 {
+            write(seq, "invoked", "session-a");
+        }
+        let error = enrich_message(&root, &mut message()).unwrap_err().to_string();
+        assert!(error.contains("local_hook_observation_budget"), "{error}");
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -312,7 +312,7 @@ test('fail closed: missing, unparsable, expired and mismatched grants block ever
 // 5b · workspace_workflow: the same file boundary plus one managed business tool
 // ---------------------------------------------------------------------------
 
-test('workflow policy: the managed loom tool reaches the eight operations only, and its evidence path uses the read policy', { timeout: 60_000 }, async () => {
+test('workflow policy: managed operations keep the Core boundary, and evidence uses the read policy', { timeout: 60_000 }, async () => {
   const root = freshDir('loom-workflow-grant-')
   const workspace = join(root, 'ws')
   const outside = join(root, 'outside')
@@ -356,8 +356,22 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
       )
     }
 
+    // Approved local commands still use the single Core business-tool boundary. This guard
+    // admits the RPC name, not shell authority: native shells remain unavailable even when
+    // their payload claims to carry an approval. Core alone validates that approval.
+    assert.equal(workflow(toolEvent('loom_loom', 'approved_local_rpc', {
+      operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo approved'] }
+    }), ctx), undefined)
+    for (const toolName of ['bash', 'powershell', 'shell.command', 'cmd', 'exec']) {
+      const outcome = workflow(toolEvent(toolName, `raw_${toolName}`, {
+        command: 'echo forbidden', approvalId: 'model-forged', requestId: 'model-forged'
+      }), ctx)
+      assert.equal(outcome?.block, true, `${toolName} must never become a native workflow tool`)
+      assert.match(String(outcome.reason), /tool_not_(allowed|granted)/)
+    }
+
     // Operations outside the managed workflow bridge stay unreachable, even with a plausible name.
-    for (const operation of ['loom.accept', 'thread.list', 'bash', 'memory.write', '']) {
+    for (const operation of ['loom.accept', 'thread.list', 'bash', 'powershell', 'shell.command', 'memory.write', '']) {
       const outcome = workflow(toolEvent('loom_loom', `op_bad_${operation}`, { operation, input: {} }), ctx)
       assert.equal(outcome?.block, true, `${operation} must be refused`)
       assert.match(String(outcome.reason), /loom_operation_not_allowed/)

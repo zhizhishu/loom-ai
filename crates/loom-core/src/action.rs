@@ -705,6 +705,14 @@ impl ActionSafetyService {
         let (_, grant) = crate::workspace_rpc_authority::resolve_workspace_authority(
             database.connection(), authenticated, &request.workspace_id, None,
         )?;
+        // A local owner executes on this Host. The database-provable half of the
+        // personal-local admission is enforced before any approval can exist, so a
+        // Member's cloud Host never even shows a command approval card.
+        if local_execution_host(database.connection(), &grant.owner_node_id)? {
+            local_workspace_run_ready(
+                database.connection(), authenticated, &request.workspace_id, &grant.owner_node_id,
+            )?;
+        }
         let action_id = format!("action_{}", request.request_id);
         let input = CanonicalActionInput::WorkspaceRun {
             request, owner_node_id: grant.owner_node_id, policy_revision: grant.policy_revision,
@@ -3939,6 +3947,146 @@ fn bot_full_permission(transaction: &rusqlite::Transaction<'_>, agent_id: &str) 
         == Some("full"))
 }
 
+/// Is `owner_node_id` this Host's own execution row?
+///
+/// The local row is the machine this Core process runs on. A Member's workspace
+/// always belongs to that Member's own remote Node, so a local owner can only
+/// appear on the personal Host.
+pub(crate) fn local_execution_host(
+    conn: &rusqlite::Connection,
+    owner_node_id: &str,
+) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM execution_node n
+           JOIN mission_execution_host h ON h.id=n.node_id AND h.singleton=1
+          WHERE n.node_id=?1 AND n.role='local' AND n.revoked_at IS NULL)",
+        [owner_node_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The database-provable half of the personal-local workspace command admission.
+///
+/// Proves, from Core-owned state only, that the owner is this Host's own
+/// execution row, that the Run's frozen Runtime is the managed or seeded Pi, and
+/// that the target is this Mission's ready local worktree whose stored paths are
+/// still their own canonical paths. It says nothing about *who* drives this Core:
+/// a shared cloud Host must still refuse on its own instance policy, so no caller
+/// may read this as proof of host mode.
+pub(crate) fn local_workspace_run_ready(
+    conn: &rusqlite::Connection,
+    authenticated: &crate::team_tool::AuthenticatedTeamToolRun,
+    workspace_id: &str,
+    owner_node_id: &str,
+) -> Result<()> {
+    anyhow::ensure!(
+        local_execution_host(conn, owner_node_id)?,
+        "Workspace owner is not this Host"
+    );
+    let runtime: Option<(Option<String>, Option<String>, bool)> = conn
+        .query_row(
+            "SELECT r.runtime_adapter_kind,
+                    (SELECT i.installation_class FROM adapter_installation i
+                      WHERE i.id=r.runtime_installation_id),
+                    EXISTS(SELECT 1 FROM agent_profile p WHERE p.id=c.agent_id AND p.slug=?5)
+               FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
+              WHERE r.id=?1 AND r.execution_epoch=?2 AND c.agent_id=?3 AND c.camp_id=?4
+                AND r.status IN ('running','waiting') AND r.cancel_requested_at IS NULL",
+            params![
+                authenticated.agent_run_id,
+                authenticated.execution_epoch,
+                authenticated.agent_id,
+                authenticated.camp_id,
+                crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((adapter_kind, installation_class, seeded)) = runtime else {
+        anyhow::bail!("Workspace Run is not current");
+    };
+    anyhow::ensure!(
+        adapter_kind.as_deref() == Some("pi"),
+        "Only the Pi Runtime may run a local workspace command"
+    );
+    anyhow::ensure!(
+        seeded || installation_class.as_deref() == Some("managed_default"),
+        "Only the managed or seeded Pi Runtime may run a local workspace command"
+    );
+    let workspace: Option<(String, String)> = conn
+        .query_row(
+            "SELECT w.worktree_path,w.working_directory
+               FROM mission_workspace w
+               JOIN mission m ON m.id=w.mission_id
+               JOIN agent_run r ON r.id=?1
+               JOIN conversation c ON c.id=r.conversation_id
+              WHERE w.id=?2 AND w.state='ready' AND length(w.preparation_token)>0
+                AND w.execution_host_id=?3 AND w.camp_id=c.camp_id AND m.camp_id=c.camp_id
+                AND r.execution_epoch=?4 AND c.agent_id=?5 AND c.camp_id=?6
+                AND r.status IN ('running','waiting') AND r.cancel_requested_at IS NULL",
+            params![
+                authenticated.agent_run_id,
+                workspace_id,
+                owner_node_id,
+                authenticated.execution_epoch,
+                authenticated.agent_id,
+                authenticated.camp_id
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let (worktree, working_directory) = workspace.context("Workspace is not this Host's ready workspace")?;
+    let root = std::fs::canonicalize(&worktree).context("Local workspace root is unavailable")?;
+    anyhow::ensure!(
+        root == std::path::Path::new(&worktree),
+        "Local workspace root was replaced"
+    );
+    let working = std::fs::canonicalize(&working_directory)
+        .context("Local workspace directory is unavailable")?;
+    anyhow::ensure!(
+        working == std::path::Path::new(&working_directory) && working.starts_with(&root),
+        "Local workspace directory was replaced or left its root"
+    );
+    Ok(())
+}
+
+/// This Run's own Mission local prepared workspaces, bounded to two so an
+/// ambiguous Host can be told apart from a single Core-bound answer.
+pub(crate) fn local_mission_workspace_candidates(
+    conn: &rusqlite::Connection,
+    authenticated: &crate::team_tool::AuthenticatedTeamToolRun,
+) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT w.id FROM mission_workspace w
+           JOIN mission m ON m.id=w.mission_id
+           JOIN agent_run r ON r.id=?1
+           JOIN conversation c ON c.id=r.conversation_id
+           JOIN camp_member cm ON cm.camp_id=c.camp_id AND cm.agent_id=c.agent_id
+           JOIN execution_node n ON n.node_id=w.execution_host_id
+          WHERE r.execution_epoch=?2 AND r.status IN ('running','waiting')
+            AND r.cancel_requested_at IS NULL
+            AND c.agent_id=?3 AND c.camp_id=?4
+            AND cm.status='active' AND cm.leave_requested_at IS NULL
+            AND w.state='ready' AND length(w.preparation_token)>0
+            AND w.camp_id=c.camp_id AND m.camp_id=c.camp_id
+            AND w.execution_host_id=(SELECT id FROM mission_execution_host WHERE singleton=1)
+            AND n.role='local' AND n.revoked_at IS NULL
+          ORDER BY w.created_at,w.id LIMIT 2",
+    )?;
+    let ids = statement
+        .query_map(
+            params![
+                authenticated.agent_run_id,
+                authenticated.execution_epoch,
+                authenticated.agent_id,
+                authenticated.camp_id
+            ],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(ids)
+}
+
 /// Reuse only the original user-approved cwd grant, never another automatic approval.
 pub(crate) fn workspace_scoped_grant(
     conn:&rusqlite::Connection, member:&str, user:&str,
@@ -4714,6 +4862,236 @@ mod tests {
                 requested_for_user_id: "local_user".to_string(),
             },
         }
+    }
+
+    /// The local-owner half of the admission is Core state, not model input:
+    /// one ready local worktree on this Host and only the managed/seeded Pi.
+    #[test]
+    fn a_local_owner_command_requires_this_hosts_ready_worktree_and_the_managed_or_seeded_pi() {
+        let fixture = fixture("allow");
+        let now = chrono::Utc::now().to_rfc3339();
+        // The row must hold the Canonical spelling of the worktree: a Windows
+        // verbatim prefix or a symlinked temp root is a different string, and the
+        // admission compares the stored path with its own canonical form.
+        let canonical_workspace = std::fs::canonicalize(&fixture.workspace)
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let local_host: String = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT id FROM mission_execution_host WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        fixture
+            .database
+            .connection()
+            .execute(
+                "INSERT INTO mission(id,number,camp_id,title,description,status,created_at,updated_at)
+                 VALUES('local-mission',9101,?1,'Local command','','in_progress',?2,?2)",
+                params![fixture.camp_id, now],
+            )
+            .unwrap();
+        fixture
+            .database
+            .connection()
+            .execute(
+                "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,
+                 repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,
+                 base_sha,preparation_token,generation,state,created_at,updated_at)
+                 VALUES('workspace-local','local-mission',?1,?2,?3,?3,?4,?3,?3,'main','local-test','base',
+                 'prepared',1,'ready',?5,?5)",
+                params![
+                    fixture.camp_id,
+                    local_host,
+                    canonical_workspace,
+                    format!("{canonical_workspace}/.git"),
+                    now
+                ],
+            )
+            .unwrap();
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET runtime_adapter_kind='pi' WHERE id=?1",
+                [&fixture.agent_run_id],
+            )
+            .unwrap();
+        // The seeded primary is the second admitted spelling of `managed Pi`.
+        // The reserved slug is held by the preseeded builtin profile, so free it
+        // first or the unique slug index rejects the reassignment.
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE agent_profile SET slug=id WHERE slug=?1",
+                [crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG],
+            )
+            .unwrap();
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE agent_profile SET slug=?2 WHERE id='agent_2'",
+                params!["agent_2", crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG],
+            )
+            .unwrap();
+        let auth = crate::team_tool::AuthenticatedTeamToolRun {
+            camp_id: fixture.camp_id.clone(),
+            agent_id: "agent_2".into(),
+            agent_run_id: fixture.agent_run_id.clone(),
+            execution_epoch: 1,
+        };
+        local_workspace_run_ready(
+            fixture.database.connection(),
+            &auth,
+            "workspace-local",
+            &local_host,
+        )
+        .unwrap();
+        assert_eq!(
+            local_mission_workspace_candidates(fixture.database.connection(), &auth).unwrap(),
+            vec!["workspace-local".to_string()]
+        );
+        assert!(local_execution_host(fixture.database.connection(), &local_host).unwrap());
+        // A remote Node id is never this Host's own execution row.
+        assert!(!local_execution_host(fixture.database.connection(), "workspace-node").unwrap());
+        assert!(
+            local_workspace_run_ready(
+                fixture.database.connection(),
+                &auth,
+                "workspace-local",
+                "workspace-node"
+            )
+            .is_err()
+        );
+        // Any other Runtime kind may not run a local command, even when seeded.
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET runtime_adapter_kind='claude-code-cli' WHERE id=?1",
+                [&fixture.agent_run_id],
+            )
+            .unwrap();
+        assert!(
+            local_workspace_run_ready(
+                fixture.database.connection(),
+                &auth,
+                "workspace-local",
+                &local_host
+            )
+            .is_err()
+        );
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET runtime_adapter_kind='pi' WHERE id=?1",
+                [&fixture.agent_run_id],
+            )
+            .unwrap();
+        // An ordinary member is not the seeded primary and has no managed Pi here.
+        fixture
+            .database
+            .connection()
+            .execute("UPDATE agent_profile SET slug=id WHERE id='agent_2'", [])
+            .unwrap();
+        assert!(
+            local_workspace_run_ready(
+                fixture.database.connection(),
+                &auth,
+                "workspace-local",
+                &local_host
+            )
+            .is_err()
+        );
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE agent_profile SET slug=?2 WHERE id='agent_2'",
+                params!["agent_2", crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG],
+            )
+            .unwrap();
+        // A workspace that is no longer prepared, or a directory that was moved,
+        // is refused rather than executed in.
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE mission_workspace SET state='cleanup_pending' WHERE id='workspace-local'",
+                [],
+            )
+            .unwrap();
+        assert!(
+            local_workspace_run_ready(
+                fixture.database.connection(),
+                &auth,
+                "workspace-local",
+                &local_host
+            )
+            .is_err()
+        );
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE mission_workspace SET state='ready',worktree_path=?2 WHERE id='workspace-local'",
+                params![
+                    "workspace-local",
+                    format!("{}-moved", fixture.workspace)
+                ],
+            )
+            .unwrap();
+        assert!(
+            local_workspace_run_ready(
+                fixture.database.connection(),
+                &auth,
+                "workspace-local",
+                &local_host
+            )
+            .is_err()
+        );
+        // An ambiguous Host is a real choice and is never guessed.
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE mission_workspace SET worktree_path=?2 WHERE id='workspace-local'",
+                params!["workspace-local", fixture.workspace],
+            )
+            .unwrap();
+        fixture
+            .database
+            .connection()
+            .execute(
+                "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,
+                 repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,
+                 base_sha,preparation_token,generation,state,created_at,updated_at)
+                 VALUES('workspace-local-two','local-mission',?1,?2,?3,?3,?4,?3,?3,'main','local-test-2',
+                 'base','prepared',1,'ready',?5,?5)",
+                params![
+                    fixture.camp_id,
+                    local_host,
+                    fixture.workspace,
+                    format!("{}/.git", fixture.workspace),
+                    now
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            local_mission_workspace_candidates(fixture.database.connection(), &auth)
+                .unwrap()
+                .len(),
+            2,
+            "two ready local workspaces must be reported, never guessed"
+        );
+        std::fs::remove_dir_all(&fixture.directory).ok();
     }
 
     #[test]

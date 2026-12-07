@@ -2757,7 +2757,7 @@ pub fn authorize_builtin_operation(
 fn single_chat_workspace_run_authority(
     database: &Database, run: &str, epoch: i64, operation: &str, input: &Value,
 ) -> Result<bool> {
-    let row: Option<(String,String,String)> = database.connection().query_row(
+    let row: Option<(String,String,Option<String>)> = database.connection().query_row(
         "SELECT c.agent_id,c.camp_id,r.runtime_permission_config_json FROM agent_run r
          JOIN conversation c ON c.id=r.conversation_id
          JOIN agent_profile p ON p.id=c.agent_id
@@ -2770,6 +2770,8 @@ fn single_chat_workspace_run_authority(
         |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
     ).optional()?;
     let Some((agent_id,camp_id,permissions))=row else {return Ok(false)};
+    // An unpersisted permission config is not evidence of the workspace workflow.
+    let Some(permissions)=permissions else {return Ok(false)};
     let permissions: crate::agent_profile::AdapterPermissionConfig = serde_json::from_str(&permissions)?;
     if permissions.adapter_kind != crate::agent_profile::AdapterKind::Pi
         || crate::pi::mode_from_permissions(&permissions.values)? != crate::pi::PiFileAccessMode::WorkspaceWorkflow {
@@ -2782,7 +2784,23 @@ fn single_chat_workspace_run_authority(
         match input.get("workspaceId") {
             Some(Value::String(id)) if !id.is_empty()=>id.clone(),
             Some(_)=>return Ok(false),
-            None=>crate::workspace_rpc_authority::resolve_mission_remote_workspace(database.connection(),&authenticated)?,
+            None=>match crate::workspace_rpc_authority::resolve_mission_remote_workspace(database.connection(),&authenticated) {
+                Ok(id)=>id,
+                Err(failure)=>{
+                    // Only a closed `NotFound` may fall back to this Host's own local
+                    // workspace, and only when exactly one exists. Ambiguity and
+                    // storage failures keep their exact meaning.
+                    if failure != loom_protocol::workspace_rpc::RpcErrorCode::NotFound {
+                        return Err(failure.into());
+                    }
+                    let local=crate::action::local_mission_workspace_candidates(database.connection(),&authenticated)
+                        .unwrap_or_default();
+                    match local.len() {
+                        1=>local.into_iter().next().unwrap_or_default(),
+                        _=>return Err(failure.into()),
+                    }
+                }
+            },
         }
     } else {
         let Some(id)=input.get("requestId").and_then(Value::as_str) else {return Ok(false)};
@@ -2799,8 +2817,21 @@ fn single_chat_workspace_run_authority(
         }
     };
     let (_,grant)=crate::workspace_rpc_authority::resolve_workspace_authority(database.connection(),&authenticated,&workspace,None)?;
-    Ok(database.connection().query_row("SELECT role='remote' FROM execution_node WHERE node_id=?1",
-        [grant.owner_node_id],|row|row.get(0))?)
+    let role: Option<String> = database.connection().query_row(
+        "SELECT role FROM execution_node WHERE node_id=?1 AND revoked_at IS NULL",
+        [&grant.owner_node_id],|row|row.get(0)).optional()?;
+    match role.as_deref() {
+        // A Member's own remote Node keeps the existing behaviour exactly.
+        Some("remote") => Ok(true),
+        // This Host's own directory. This function can only prove the persisted
+        // half — managed or seeded Pi plus one ready Canonical worktree of this
+        // Mission. The instance-level personal-host proof belongs to the RPC
+        // adapter, which refuses a confined Host before an approval can exist, so
+        // nothing here may be read as proof of host mode.
+        Some("local") => Ok(crate::action::local_workspace_run_ready(
+            database.connection(), &authenticated, &workspace, &grant.owner_node_id).is_ok()),
+        _ => Ok(false),
+    }
 }
 
 fn load_single_chat_history_target(
@@ -4292,13 +4323,33 @@ mod tests {
             assert!(authorize_builtin_operation(&database,&run,1,operation,&json!({"requestId":request_id})).unwrap().is_none());
             assert!(authorize_builtin_operation(&database,&run,1,operation,&json!({"requestId":format!("wrpc_{}","b".repeat(64))})).unwrap().is_some());
         }
-        // The prepared remote workspace is mandatory; it is never inferred from A's cwd.
-        // Pointing the workspace at the existing local execution_node must be refused.
+        // A local owner is this Host's own directory, so the local node id alone is
+        // not enough: it must also be this Host's ready Canonical worktree. A row
+        // that only names the local node while pointing somewhere else is refused.
         let local_node_id: String = database.connection().query_row(
             "SELECT node_id FROM execution_node WHERE role='local' LIMIT 1", [], |r| r.get(0)
         ).unwrap();
         database.connection().execute("UPDATE mission_workspace SET execution_host_id=?1 WHERE id='ws-sc'", [&local_node_id]).unwrap();
-        assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_some());
+        assert!(
+            authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_some(),
+            "naming the local node is not the same as owning a prepared local worktree"
+        );
+        let local_root = database.directory().join("sc-local-workspace");
+        std::fs::create_dir_all(&local_root).unwrap();
+        let local_root = std::fs::canonicalize(&local_root).unwrap();
+        database.connection().execute(
+            "UPDATE mission_workspace SET worktree_path=?1,working_directory=?1 WHERE id='ws-sc'",
+            [local_root.to_str().unwrap()],
+        ).unwrap();
+        assert!(
+            authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_none(),
+            "the managed or seeded Pi may use this Host's own ready worktree"
+        );
+        // The frozen Runtime still decides: another adapter kind is refused locally too.
+        database.connection().execute("UPDATE agent_run SET runtime_adapter_kind='claude-code-cli' WHERE id=?1", [&run]).unwrap();
+        assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run", &input).unwrap().is_some());
+        database.connection().execute("UPDATE agent_run SET runtime_adapter_kind='pi' WHERE id=?1", [&run]).unwrap();
+        std::fs::remove_dir_all(&local_root).ok();
         database.connection().execute("UPDATE mission_workspace SET execution_host_id='node-sc' WHERE id='ws-sc'", []).unwrap();
         for mode in ["native","workspace_read_only","workspace_read_write"] {
             database.connection().execute("UPDATE agent_run SET runtime_permission_config_json=?2 WHERE id=?1",params![run,permission(mode)]).unwrap();

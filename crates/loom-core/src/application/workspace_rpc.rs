@@ -10,12 +10,14 @@ use crate::{
         archive_completed_results,
     },
     workspace_rpc_authority::{resolve_mission_remote_workspace, resolve_workspace_authority},
+    workspace_rpc_transport::{LocalWorkspaceRpcTransport, WorkspaceRpcTransport},
 };
 use base64::Engine as _;
 use loom_protocol::workspace_rpc::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::time::Duration;
 
 fn timeout() -> u64 {
@@ -225,6 +227,12 @@ fn settled(state: RequestState) -> bool {
             | RequestState::Unknown
     )
 }
+/// Only a closed "nothing to resolve" answer may fall back to this Host's own
+/// local workspace. Ambiguity and storage failures keep their exact meaning.
+fn omission_fallback_allowed(code: RpcErrorCode) -> bool {
+    code == RpcErrorCode::NotFound
+}
+
 /// The four operations that reach a prepared workspace. `poll` and `cancel` name
 /// a request, so they never carry a workspace target.
 fn targets_workspace(operation: &str) -> bool {
@@ -235,6 +243,22 @@ fn targets_workspace(operation: &str) -> bool {
             | "loom.workspace.write"
             | "loom.workspace.run"
     )
+}
+
+/// The instance-level half of the personal-local proof, kept as a pure decision
+/// so the polarity can never drift.
+///
+/// A Host that serves other people starts its Core confined
+/// (`loom_host`'s `with_confined_attachment_sources(true)`), so it is refused
+/// even before any Member request exists. A remote owner keeps the Node path.
+fn local_command_host_admission(confined: bool, owner_is_local: bool) -> Result<(), RpcErrorCode> {
+    if !owner_is_local {
+        return Ok(());
+    }
+    if confined {
+        return Err(RpcErrorCode::ToolDenied);
+    }
+    Ok(())
 }
 
 impl Core {
@@ -273,6 +297,97 @@ impl Core {
         WorkspaceRpcStore::replay(database.connection_mut(), &principal, id, after, limit)
     }
 
+    /// Whether this Core instance was started for a Host that serves other
+    /// people. `loom_host` starts every tenant Core confined
+    /// (`with_confined_attachment_sources(true)`), and any non-owner request
+    /// latches the same flag for the rest of the process, so a Member's cloud
+    /// Host is refused from startup and again before every launch. A desktop
+    /// Core whose only caller is the local owner stays clear.
+    fn tenant_confined(&self) -> bool {
+        self.tenant_confined_attachment_policy
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// PERSONAL LOCAL: this Core serves exactly one person, this Host's owner.
+    fn personal_local_host(&self) -> bool {
+        !self.tenant_confined()
+    }
+
+    /// Is `owner_node_id` this Host's own execution row? A local row is the
+    /// machine this process runs on; a Member's workspace always belongs to that
+    /// Member's own remote Node.
+    async fn workspace_owner_is_local(
+        &self,
+        owner_node_id: &str,
+    ) -> Result<bool, RpcErrorCode> {
+        let database = self.database.lock().await;
+        database
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM execution_node n
+                   JOIN mission_execution_host h ON h.id=n.node_id AND h.singleton=1
+                  WHERE n.node_id=?1 AND n.role='local' AND n.revoked_at IS NULL)",
+                [owner_node_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| RpcErrorCode::StorageUnavailable)
+    }
+
+    /// A local owner executes on this Host; every other owner keeps the remote
+    /// Node transport. `None` still means "no transport installed", which callers
+    /// report as `NodeOffline` for a new request.
+    async fn workspace_transport_for(
+        &self,
+        owner_node_id: &str,
+        operation: &WorkspaceOperation,
+    ) -> Result<Option<Arc<dyn WorkspaceRpcTransport>>, RpcErrorCode> {
+        if !matches!(operation, WorkspaceOperation::Run { tool_id, .. } if tool_id == "shell.command")
+            || !self.workspace_owner_is_local(owner_node_id).await?
+        {
+            return Ok(self.remote_runtime_services.workspace_transport().ok());
+        }
+        if !self.personal_local_host() {
+            return Err(RpcErrorCode::ToolDenied);
+        }
+        Ok(Some(
+            Arc::new(LocalWorkspaceRpcTransport::new(
+                self.database.clone(),
+                owner_node_id.to_owned(),
+                self.personal_local_host(),
+            )) as Arc<dyn WorkspaceRpcTransport>,
+        ))
+    }
+
+    /// Refuse a local-owner command unless the instance is a personal Host and the
+    /// persisted Run, Runtime and ready worktree all still admit it. A remote owner
+    /// is unaffected. Every failure is a hard refusal before the side effect.
+    ///
+    /// The confinement flag is a deployment fact: `loom_host` starts tenant Cores
+    /// confined, and any non-owner request latches it for the process. Its value is
+    /// captured when the local transport is built and cannot be re-read from the
+    /// spawned task; what is re-evaluated live at every later step is the persisted
+    /// half (Run, epoch, membership, owner, Mission, policy revision, root).
+    async fn local_owner_gate(
+        &self,
+        authenticated: &AuthenticatedTeamToolRun,
+        workspace_id: &str,
+        owner_node_id: &str,
+    ) -> Result<(), RpcErrorCode> {
+        let owner_is_local = self.workspace_owner_is_local(owner_node_id).await?;
+        local_command_host_admission(self.tenant_confined(), owner_is_local)?;
+        if !owner_is_local {
+            return Ok(());
+        }
+        let database = self.database.lock().await;
+        crate::action::local_workspace_run_ready(
+            database.connection(),
+            authenticated,
+            workspace_id,
+            owner_node_id,
+        )
+        .map_err(|_| RpcErrorCode::ToolDenied)
+    }
+
     async fn workspace_rpc_operation(
         &self,
         authenticated: &AuthenticatedTeamToolRun,
@@ -285,14 +400,12 @@ impl Core {
         // built, so the wire request still carries one concrete id and
         // `WorkspaceRequest` keeps its single meaning.
         let targeted = if targets_workspace(operation) {
-            self.workspace_target_input(authenticated, input).await?
+            self.workspace_target_input(authenticated, input, operation)
+                .await?
         } else {
             input.clone()
         };
         let input = &targeted;
-        // Cached status remains readable when no transport is online. New
-        // requests still fail closed through the grant's missing generation.
-        let transport = self.remote_runtime_services.workspace_transport().ok();
         match operation {
             "loom.workspace.poll" => {
                 let input: PollInput = decode(input)?;
@@ -308,6 +421,16 @@ impl Core {
                         input.limit,
                     )
                     .await?;
+                // Cached status stays readable without a transport: a local owner
+                // is served by this Host's own executor, a remote owner by its Node.
+                let transport = self
+                    .workspace_transport_for(
+                        &first.status.dispatch.owner_node_id,
+                        &first.status.dispatch.request.operation,
+                    )
+                    .await
+                    .ok()
+                    .flatten();
                 let mut delivery_error = None;
                 if !settled(first.status.state) || first.status.state == RequestState::Unknown {
                     delivery_error = match transport.as_ref() {
@@ -352,6 +475,16 @@ impl Core {
                 let first = self
                     .workspace_rpc_page(authenticated, &input.request_id, 0, 256)
                     .await?;
+                // Cancellation is never gated by host policy, and it is forwarded
+                // to this Host's own executor for a local owner.
+                let transport = self
+                    .workspace_transport_for(
+                        &first.status.dispatch.owner_node_id,
+                        &first.status.dispatch.request.operation,
+                    )
+                    .await
+                    .ok()
+                    .flatten();
                 let outcome = {
                     let mut database = self.database.lock().await;
                     let (principal, _) = resolve_workspace_authority(
@@ -407,6 +540,22 @@ impl Core {
             | "loom.workspace.run" => {
                 let request = build_request(authenticated, operation, input, call_id)?;
                 if matches!(&request.operation, WorkspaceOperation::Run { tool_id, .. } if tool_id == "shell.command") {
+                    // A local owner executes on this Host. The instance-level and
+                    // database-provable gates run before any approval can exist, so
+                    // a Member's cloud Host never shows a command approval card.
+                    let owner = {
+                        let database = self.database.lock().await;
+                        resolve_workspace_authority(
+                            database.connection(),
+                            authenticated,
+                            &request.workspace_id,
+                            None,
+                        )?
+                        .1
+                        .owner_node_id
+                    };
+                    self.local_owner_gate(authenticated, &request.workspace_id, &owner)
+                        .await?;
                     let mut database = self.database.lock().await;
                     let service = crate::action::ActionSafetyService::default();
                     service.prepare_workspace_run(&mut database, authenticated, request.clone())
@@ -428,6 +577,9 @@ impl Core {
                     .1
                     .owner_node_id
                 };
+                let transport = self
+                    .workspace_transport_for(&owner, &request.operation)
+                    .await?;
                 let generation = match transport.as_ref() {
                     Some(transport) => transport.connection_generation(owner.clone()).await?,
                     None => None,
@@ -538,12 +690,16 @@ impl Core {
             return Ok(Some(json!({"requestId":request_id,"state":"unknown"})));
         }
         if result["state"] != "awaitingExecution" { return Ok(Some(result)); }
-        let transport = self.remote_runtime_services.workspace_transport().map_err(|_| RpcErrorCode::NodeOffline)?;
         let owner = {
             let database = self.database.lock().await;
             resolve_workspace_authority(database.connection(),authenticated,&request.workspace_id,None)?.1.owner_node_id
         };
-        let generation = transport.connection_generation(owner).await?.ok_or(RpcErrorCode::NodeOffline)?;
+        // Rechecked immediately before the claim and again before the launch is
+        // submitted. Cancellation above is never gated: stopping a child wins.
+        self.local_owner_gate(authenticated, &request.workspace_id, &owner).await?;
+        let transport = self.workspace_transport_for(&owner, &request.operation).await?
+            .ok_or(RpcErrorCode::NodeOffline)?;
+        let generation = transport.connection_generation(owner.clone()).await?.ok_or(RpcErrorCode::NodeOffline)?;
         let admission = {
             let mut database = self.database.lock().await;
             let Some((request,authorization)) = service.claim_workspace_run(&mut database,authenticated,request_id)
@@ -552,6 +708,26 @@ impl Core {
             WorkspaceRpcStore::admit_authorized(database.connection_mut(),&principal,&grant,request,now_ms(),Some(authorization))?
         };
         if let Admission::Dispatch(dispatch) = admission {
+            // Last gate before the side effect: the personal-Host proof and the
+            // persisted owner/scope are both re-evaluated here.
+            if let Err(code) = self.local_owner_gate(authenticated, &request.workspace_id, &owner).await {
+                // Nothing was delivered; close the queued request locally, which
+                // settles the Action through the journal cancel hook.
+                let mut database = self.database.lock().await;
+                WorkspaceRpcStore::cancel(
+                    database.connection_mut(),
+                    &TrustedPrincipal::AgentRun(dispatch.scope.clone()),
+                    request_id,
+                    CancelCause::User,
+                    now_ms(),
+                )?;
+                drop(database);
+                let mut result = self
+                    .workspace_rpc_wait(authenticated, request_id, 0, 256, Duration::from_millis(0))
+                    .await?;
+                result["deliveryError"] = json!(code.code());
+                return Ok(Some(result));
+            }
             if let Err(code) = transport.submit(dispatch.clone(),generation).await {
                 let mut indeterminate=false;
                 {
@@ -584,11 +760,14 @@ impl Core {
     /// existing authority behaviour. An omitted one is resolved from the
     /// authenticated Run, never from model-supplied identity: exactly one ready
     /// remote workspace is used, none is `NotFound` and several are
-    /// `InvalidRequest` because guessing would write on the wrong machine.
+    /// `InvalidRequest` because guessing would write on the wrong machine. A
+    /// personal Host may also answer with exactly one of its own Core-bound local
+    /// workspaces, and only for a command; a confined Host never does.
     async fn workspace_target_input(
         &self,
         authenticated: &AuthenticatedTeamToolRun,
         input: &Value,
+        operation: &str,
     ) -> Result<Value, RpcErrorCode> {
         let mut payload = input.clone();
         let explicit = {
@@ -610,7 +789,37 @@ impl Core {
         }
         let workspace_id = {
             let database = self.database.lock().await;
-            resolve_mission_remote_workspace(database.connection(), authenticated)?
+            match resolve_mission_remote_workspace(database.connection(), authenticated) {
+                Ok(workspace_id) => workspace_id,
+                Err(failure) => {
+                    // Only a closed `NotFound` may fall back to this Host's own
+                    // Core-bound local workspace. Ambiguity or a storage failure is
+                    // reported exactly as before an ordinary remote-only Host would.
+                    if !omission_fallback_allowed(failure) {
+                        return Err(failure);
+                    }
+                    // A personal Host may answer with its own Core-bound local
+                    // workspace, but only for a command and only when exactly one
+                    // exists; every other case keeps the original closed answer.
+                    let local = if operation == "loom.workspace.run" && self.personal_local_host() {
+                        crate::action::local_mission_workspace_candidates(
+                            database.connection(),
+                            authenticated,
+                        )
+                        .map_err(|_| RpcErrorCode::InvalidRequest)?
+                    } else {
+                        Vec::new()
+                    };
+                    match local.len() {
+                        1 => local
+                            .into_iter()
+                            .next()
+                            .ok_or(RpcErrorCode::InvalidRequest)?,
+                        0 => return Err(failure),
+                        _ => return Err(RpcErrorCode::InvalidRequest),
+                    }
+                }
+            }
         };
         payload
             .as_object_mut()
@@ -819,6 +1028,41 @@ fn render_page(page: ReplayResponse, after: u64) -> Result<Value, RpcErrorCode> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_closed_not_found_may_fall_back_to_the_local_workspace() {
+        assert!(omission_fallback_allowed(RpcErrorCode::NotFound));
+        for refused in [
+            RpcErrorCode::InvalidRequest,
+            RpcErrorCode::StorageUnavailable,
+            RpcErrorCode::Unauthorized,
+            RpcErrorCode::PolicyMismatch,
+            RpcErrorCode::NodeOffline,
+        ] {
+            assert!(
+                !omission_fallback_allowed(refused),
+                "{} must propagate unchanged",
+                refused.code()
+            );
+        }
+    }
+
+    /// PERSONAL LOCAL polarity. A Host that serves other people is confined from
+    /// startup, so a local owner is refused with a hard `tool_denied`; a Member's
+    /// own remote Node is never touched by this gate; and an unconfined Core whose
+    /// owner is this Host stays admissible.
+    #[test]
+    fn the_personal_local_gate_refuses_a_confined_host_and_never_gates_a_remote_node() {
+        assert!(local_command_host_admission(false, false).is_ok());
+        assert!(
+            local_command_host_admission(true, false).is_ok(),
+            "a Member must keep its own remote Node"
+        );
+        assert!(local_command_host_admission(false, true).is_ok());
+        let refusal = local_command_host_admission(true, true).unwrap_err();
+        assert_eq!(refusal, RpcErrorCode::ToolDenied);
+        assert_eq!(refusal.code(), "tool_denied");
+    }
     #[test]
     fn model_payload_cannot_choose_identity_and_call_ids_are_scoped_stably() {
         let auth = AuthenticatedTeamToolRun {
