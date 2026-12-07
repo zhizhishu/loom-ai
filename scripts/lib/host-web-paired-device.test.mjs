@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { launchHost, within } from './host-test-client.mjs'
-import { launchAcceptanceBrowser } from './host-web-browser.mjs'
+import { launchAcceptanceBrowser, signInWithAdministratorToken } from './host-web-browser.mjs'
 import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
@@ -186,10 +186,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
       userAgent: await owner.evaluate('navigator.userAgent'), acceptLanguage: 'zh-CN,zh;q=0.9'
     })
     await owner.send('Page.navigate', { url: service.origin })
-    await owner.wait(`document.querySelector('#administrator-token') !== null`)
-    await owner.click(`document.querySelector('#administrator-token')`)
-    await owner.send('Input.insertText', { text: service.administratorToken })
-    await owner.click(`document.querySelector('.web-login button[type=submit]')`)
+    await signInWithAdministratorToken(owner, service.administratorToken, { timeoutMs: 30_000 })
     await owner.wait(`document.querySelector('.web-login-overlay') === null && document.querySelector('.ln-app') !== null`)
     assert.equal(await owner.evaluate('document.documentElement.lang'), 'zh-CN')
 

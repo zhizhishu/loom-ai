@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import electron from 'electron'
 import { launchHost } from './host-test-client.mjs'
-import { launchAcceptanceBrowser } from './host-web-browser.mjs'
+import { launchAcceptanceBrowser, signInWithAdministratorToken } from './host-web-browser.mjs'
 import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'
 import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs'
 import { startQaGuardedWriteProvider } from './loom-v2-qa-scripted-pi-provider.mjs'
@@ -320,10 +320,7 @@ test('official loom-host + two real guarded Pi writes -> production Web LoomApp 
     await browser.send('Page.bringToFront')
     await browser.send('Emulation.setFocusEmulationEnabled', { enabled: true })
     await browser.send('Page.navigate', { url: origin })
-    await browser.wait(`document.querySelector('#administrator-token') !== null`, 30_000)
-    await browser.click(`document.querySelector('#administrator-token')`)
-    await browser.send('Input.insertText', { text: started.administratorToken })
-    await browser.click(`document.querySelector('.web-login button[type=submit]')`)
+    await signInWithAdministratorToken(browser, started.administratorToken, { timeoutMs: 30_000 })
     // The production client refuses a session whose protocolVersion is not 6 (apps/web/src/client.ts:11,605),
     // so a mounted LoomApp is evidence of an accepted Web Bearer v5 session.
     await browser.wait(`document.querySelector('.web-login-overlay') === null`, 60_000)

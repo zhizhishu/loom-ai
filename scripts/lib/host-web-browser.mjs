@@ -426,3 +426,32 @@ export async function launchAcceptanceBrowser({ executable, args, env = process.
     throw error
   }
 }
+
+/**
+ * Sign in to WebLogin with a Personal Desktop administrator token using real pointer input.
+ * Works both when WebLogin shows the legacy direct token form (`!wired`) and when the token
+ * form lives inside the collapsible `<details>` compatibility disclosure (`wired`).
+ */
+export async function signInWithAdministratorToken(browser, token, { timeoutMs = 30_000 } = {}) {
+  await browser.wait(`document.querySelector('#administrator-token') !== null`, timeoutMs)
+  const collapsed = await browser.evaluate(
+    `document.querySelector('#administrator-token')?.closest('details:not([open])') !== null`
+  )
+  if (collapsed) {
+    await browser.click(
+      `document.querySelector('#administrator-token')?.closest('details')?.querySelector('summary')`
+    )
+    await browser.wait(
+      `(() => { const el = document.querySelector('#administrator-token'); return el !== null && el.getBoundingClientRect().height > 0 })()`,
+      timeoutMs
+    )
+  }
+  await browser.click(`document.querySelector('#administrator-token')`)
+  await browser.send('Input.insertText', { text: token })
+  const submitSelector = `document.querySelector('#administrator-token')?.closest('form')?.querySelector('button[type=submit]')`
+  await browser.wait(
+    `(() => { const btn = ${submitSelector}; return btn !== null && btn.disabled === false })()`,
+    timeoutMs
+  )
+  await browser.click(submitSelector)
+}
