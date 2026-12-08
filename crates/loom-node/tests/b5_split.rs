@@ -431,6 +431,7 @@ fn spawn_server(
 ) -> Result<std::process::Child> {
     Command::new(std::env::current_exe()?)
         .env("LOOM_B5_ROLE", "server")
+        .env("LOOM_DEPLOYMENT_MODE", "personal")
         .env("PATH", bin)
         .args([
             "--data-dir",
