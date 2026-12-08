@@ -142,7 +142,10 @@ impl PendingShares {
         expiry: &str,
         content: Vec<u8>,
     ) -> Result<PreparedSharePage> {
-        ensure!(!agent_run_id.trim().is_empty(), "share request has no Run identity");
+        ensure!(
+            !agent_run_id.trim().is_empty(),
+            "share request has no Run identity"
+        );
         let title = title.trim();
         ensure!(
             !title.is_empty() && title.chars().count() <= SHARE_PAGE_TITLE_MAX_CHARS,
@@ -157,7 +160,8 @@ impl PendingShares {
         hasher.update(&content);
         let sha256 = format!("{:x}", hasher.finalize());
         let request_id = uuid::Uuid::new_v4().to_string();
-        let (dialog_title, dialog_message) = compose_dialog(title, expiry, &sha256, content.len(), &request_id);
+        let (dialog_title, dialog_message) =
+            compose_dialog(title, expiry, &sha256, content.len(), &request_id);
         let byte_size = content.len();
         let mut pending = self.pending.lock().expect("share pending lock");
         pending.retain(|_, entry| entry.created_at.elapsed() < PENDING_TTL);
@@ -209,8 +213,13 @@ impl PendingShares {
                 if entry.created_at.elapsed() >= PENDING_TTL {
                     return;
                 }
-                let (expected_title, expected_message) =
-                    compose_dialog(&entry.title, &entry.expiry, &entry.sha256, entry.byte_size, &entry.request_id);
+                let (expected_title, expected_message) = compose_dialog(
+                    &entry.title,
+                    &entry.expiry,
+                    &entry.sha256,
+                    entry.byte_size,
+                    &entry.request_id,
+                );
                 if dialog_title == expected_title && dialog_message == expected_message {
                     entry.human_confirmed = true;
                 }
@@ -242,7 +251,12 @@ impl PendingShares {
 
     /// Discard one pending request on the user's decline. Returns whether an
     /// entry was removed; a TTL-expired request was already gone.
-    pub fn cancel(&self, agent_run_id: &str, execution_epoch: i64, request_id: &str) -> Result<bool> {
+    pub fn cancel(
+        &self,
+        agent_run_id: &str,
+        execution_epoch: i64,
+        request_id: &str,
+    ) -> Result<bool> {
         let mut pending = self.pending.lock().expect("share pending lock");
         let Some(entry) = pending.get(request_id) else {
             return Ok(false);
@@ -259,7 +273,13 @@ impl PendingShares {
 /// words, no transport jargon. The Pi bridge shows these strings verbatim; the
 /// marker line ties the answer to THIS request, and the confirm path additionally
 /// compares the whole answered dialog against these exact strings.
-fn compose_dialog(title: &str, expiry: &str, sha256: &str, byte_size: usize, request_id: &str) -> (String, String) {
+fn compose_dialog(
+    title: &str,
+    expiry: &str,
+    sha256: &str,
+    byte_size: usize,
+    request_id: &str,
+) -> (String, String) {
     (
         "分享网页 · Share a web page".to_string(),
         format!(
@@ -306,7 +326,9 @@ pub fn mint_page_share(
     // The page file is staged inside the snapshot store's own staging directory:
     // the engine re-hashes and locks the bytes, and this staged handoff is
     // removed once the snapshot exists.
-    let staging = data_dir.join(share_snapshot::SHARE_SNAPSHOTS_DIR).join(".staging");
+    let staging = data_dir
+        .join(share_snapshot::SHARE_SNAPSHOTS_DIR)
+        .join(".staging");
     std::fs::create_dir_all(&staging).context("share page staging directory is unavailable")?;
     let page_path = staging.join(format!("share-page-{}.html", uuid::Uuid::new_v4()));
     std::fs::write(&page_path, &content).context("share page bytes could not be staged")?;
@@ -354,7 +376,13 @@ mod tests {
 
     fn request(entry: &PendingShares, run: &str, epoch: i64) -> PreparedSharePage {
         entry
-            .prepare(run, epoch, "本周总结", "7d", b"<html><body>x</body></html>".to_vec())
+            .prepare(
+                run,
+                epoch,
+                "本周总结",
+                "7d",
+                b"<html><body>x</body></html>".to_vec(),
+            )
             .unwrap()
     }
 
@@ -364,33 +392,74 @@ mod tests {
         let first = request(&pending, "run-1", 3);
         assert_eq!(first.dialog_title, "分享网页 · Share a web page");
         assert!(first.dialog_message.contains("标题 Title：本周总结"));
-        assert!(first.dialog_message.contains("有效期 Valid for：7 天 · 7 days"));
         assert!(
             first
                 .dialog_message
-                .contains(&format!("{SHARE_CONFIRM_MARKER_PREFIX}{}", first.request_id)),
+                .contains("有效期 Valid for：7 天 · 7 days")
+        );
+        assert!(
+            first.dialog_message.contains(&format!(
+                "{SHARE_CONFIRM_MARKER_PREFIX}{}",
+                first.request_id
+            )),
             "the dialog names this exact request"
         );
         // A second request from the same Run supersedes the first.
         let second = request(&pending, "run-1", 3);
-        assert!(pending.take_confirmed("run-1", 3, &first.request_id).is_err());
-        assert!(pending.take_confirmed("run-1", 3, &second.request_id).is_err());
+        assert!(
+            pending
+                .take_confirmed("run-1", 3, &first.request_id)
+                .is_err()
+        );
+        assert!(
+            pending
+                .take_confirmed("run-1", 3, &second.request_id)
+                .is_err()
+        );
         // Until a human confirmed with the EXACT composed strings.
-        pending.record_dialog_confirm(&second.request_id, &second.dialog_title, &second.dialog_message, true);
-        let taken = pending.take_confirmed("run-1", 3, &second.request_id).unwrap();
+        pending.record_dialog_confirm(
+            &second.request_id,
+            &second.dialog_title,
+            &second.dialog_message,
+            true,
+        );
+        let taken = pending
+            .take_confirmed("run-1", 3, &second.request_id)
+            .unwrap();
         assert_eq!(taken.sha256, second.sha256);
         // Consumed: a second confirm is refused.
-        assert!(pending.take_confirmed("run-1", 3, &second.request_id).is_err());
+        assert!(
+            pending
+                .take_confirmed("run-1", 3, &second.request_id)
+                .is_err()
+        );
     }
 
     #[test]
     fn confirm_is_run_and_epoch_bound() {
         let pending = PendingShares::default();
         let prepared = request(&pending, "run-1", 3);
-        pending.record_dialog_confirm(&prepared.request_id, &prepared.dialog_title, &prepared.dialog_message, true);
-        assert!(pending.take_confirmed("run-2", 3, &prepared.request_id).is_err());
-        assert!(pending.take_confirmed("run-1", 4, &prepared.request_id).is_err());
-        assert!(pending.take_confirmed("run-1", 3, &prepared.request_id).is_ok());
+        pending.record_dialog_confirm(
+            &prepared.request_id,
+            &prepared.dialog_title,
+            &prepared.dialog_message,
+            true,
+        );
+        assert!(
+            pending
+                .take_confirmed("run-2", 3, &prepared.request_id)
+                .is_err()
+        );
+        assert!(
+            pending
+                .take_confirmed("run-1", 4, &prepared.request_id)
+                .is_err()
+        );
+        assert!(
+            pending
+                .take_confirmed("run-1", 3, &prepared.request_id)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -398,18 +467,44 @@ mod tests {
         let pending = PendingShares::default();
         let prepared = request(&pending, "run-1", 3);
         // A different dialog that merely embeds the marker never flips the flag.
-        let forged = format!("其他内容 other content\n{SHARE_CONFIRM_MARKER_PREFIX}{}", prepared.request_id);
-        pending.record_dialog_confirm(&prepared.request_id, "分享网页 · Share a web page", &forged, true);
+        let forged = format!(
+            "其他内容 other content\n{SHARE_CONFIRM_MARKER_PREFIX}{}",
+            prepared.request_id
+        );
+        pending.record_dialog_confirm(
+            &prepared.request_id,
+            "分享网页 · Share a web page",
+            &forged,
+            true,
+        );
         let error = pending
             .take_confirmed("run-1", 3, &prepared.request_id)
             .unwrap_err();
         assert!(format!("{error:#}").contains("share.confirmation_missing"));
         // The marker alone, without the exact strings, is not enough.
-        pending.record_dialog_confirm(&prepared.request_id, &prepared.dialog_title, &prepared.dialog_message, false);
-        assert!(pending.take_confirmed("run-1", 3, &prepared.request_id).is_err());
+        pending.record_dialog_confirm(
+            &prepared.request_id,
+            &prepared.dialog_title,
+            &prepared.dialog_message,
+            false,
+        );
+        assert!(
+            pending
+                .take_confirmed("run-1", 3, &prepared.request_id)
+                .is_err()
+        );
         // The exact strings do.
-        pending.record_dialog_confirm(&prepared.request_id, &prepared.dialog_title, &prepared.dialog_message, true);
-        assert!(pending.take_confirmed("run-1", 3, &prepared.request_id).is_ok());
+        pending.record_dialog_confirm(
+            &prepared.request_id,
+            &prepared.dialog_title,
+            &prepared.dialog_message,
+            true,
+        );
+        assert!(
+            pending
+                .take_confirmed("run-1", 3, &prepared.request_id)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -418,12 +513,24 @@ mod tests {
         pending.record_dialog_confirm("unknown-id", "t", "m", true);
         let prepared = request(&pending, "run-1", 3);
         // Without the human answer, confirm is refused with the specific code.
-        let error = pending.take_confirmed("run-1", 3, &prepared.request_id).unwrap_err();
+        let error = pending
+            .take_confirmed("run-1", 3, &prepared.request_id)
+            .unwrap_err();
         assert!(format!("{error:#}").contains("share.confirmation_missing"));
         // An answer after the request is gone is a harmless no-op.
-        pending.record_dialog_confirm(&prepared.request_id, &prepared.dialog_title, &prepared.dialog_message, true);
+        pending.record_dialog_confirm(
+            &prepared.request_id,
+            &prepared.dialog_title,
+            &prepared.dialog_message,
+            true,
+        );
         assert!(pending.cancel("run-1", 3, &prepared.request_id).unwrap());
-        pending.record_dialog_confirm(&prepared.request_id, &prepared.dialog_title, &prepared.dialog_message, true);
+        pending.record_dialog_confirm(
+            &prepared.request_id,
+            &prepared.dialog_title,
+            &prepared.dialog_message,
+            true,
+        );
         assert!(!pending.cancel("run-1", 3, &prepared.request_id).unwrap());
         // Another Run cannot cancel someone else's request.
         let prepared = request(&pending, "run-1", 3);
@@ -433,14 +540,54 @@ mod tests {
     #[test]
     fn prepare_fails_closed_on_bad_inputs() {
         let pending = PendingShares::default();
-        assert!(pending.prepare("run-1", 1, "", "7d", b"<html/>".to_vec()).is_err());
-        assert!(pending.prepare("run-1", 1, &"长".repeat(201), "7d", b"<html/>".to_vec()).is_err());
-        assert!(pending.prepare("run-1", 1, "标题", "forever", b"<html/>".to_vec()).is_err());
-        assert!(pending.prepare("run-1", 1, "标题", "7d", Vec::new()).is_err());
-        assert!(pending.prepare("run-1", 1, "标题", "7d", vec![0u8; SHARE_PAGE_MAX_BYTES + 1]).is_err());
-        assert!(pending.prepare("", 1, "标题", "7d", b"<html/>".to_vec()).is_err());
+        assert!(
+            pending
+                .prepare("run-1", 1, "", "7d", b"<html/>".to_vec())
+                .is_err()
+        );
+        assert!(
+            pending
+                .prepare("run-1", 1, &"长".repeat(201), "7d", b"<html/>".to_vec())
+                .is_err()
+        );
+        assert!(
+            pending
+                .prepare("run-1", 1, "标题", "forever", b"<html/>".to_vec())
+                .is_err()
+        );
+        assert!(
+            pending
+                .prepare("run-1", 1, "标题", "7d", Vec::new())
+                .is_err()
+        );
+        assert!(
+            pending
+                .prepare(
+                    "run-1",
+                    1,
+                    "标题",
+                    "7d",
+                    vec![0u8; SHARE_PAGE_MAX_BYTES + 1]
+                )
+                .is_err()
+        );
+        assert!(
+            pending
+                .prepare("", 1, "标题", "7d", b"<html/>".to_vec())
+                .is_err()
+        );
         // Boundaries accepted.
-        assert!(pending.prepare("run-1", 1, "标题", "never", vec![0x20; SHARE_PAGE_MAX_BYTES]).is_ok());
+        assert!(
+            pending
+                .prepare(
+                    "run-1",
+                    1,
+                    "标题",
+                    "never",
+                    vec![0x20; SHARE_PAGE_MAX_BYTES]
+                )
+                .is_ok()
+        );
     }
 
     #[test]
@@ -460,13 +607,17 @@ mod tests {
         assert_eq!(extracted, prepared.request_id);
         assert_ne!(extracted, "pi-dialog-id");
         assert!(pending_request_id_from_marker("没有标记 no marker").is_none());
-        assert!(pending_request_id_from_marker(&format!(
-            "{SHARE_CONFIRM_MARKER_PREFIX}not-a-uuid"
-        ))
-        .is_none());
+        assert!(
+            pending_request_id_from_marker(&format!("{SHARE_CONFIRM_MARKER_PREFIX}not-a-uuid"))
+                .is_none()
+        );
         // A forged dialog embedding someone else's marker does not become a
         // confirmation: the flag only sets on the exact composed strings.
         pending.record_dialog_confirm("other-id", "t", &prepared.dialog_message, true);
-        assert!(pending.take_confirmed("run-1", 3, &prepared.request_id).is_err());
+        assert!(
+            pending
+                .take_confirmed("run-1", 3, &prepared.request_id)
+                .is_err()
+        );
     }
 }

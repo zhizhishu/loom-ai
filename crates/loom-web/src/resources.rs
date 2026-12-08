@@ -134,7 +134,10 @@ const TENANT_WORKSPACES_DIR: &str = "workspaces";
 /// with this same root and function, so this subtree list is the one boundary for
 /// previews, binary reads and downloads alike.
 pub(super) fn check_tenant_path(root: &std::path::Path, path: &std::path::Path) -> Result<()> {
-    ensure!(root.is_absolute() && path.is_absolute(), "source_not_authorized");
+    ensure!(
+        root.is_absolute() && path.is_absolute(),
+        "source_not_authorized"
+    );
     // Validate the supplied root's ancestors before accepting its canonical
     // Windows spelling (which adds a verbatim drive prefix). Never canonicalize
     // the requested file: doing so would erase link/traversal evidence.
@@ -144,24 +147,45 @@ pub(super) fn check_tenant_path(root: &std::path::Path, path: &std::path::Path) 
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
-            ensure!(metadata.file_attributes() & 0x400 == 0, "source_not_authorized");
+            ensure!(
+                metadata.file_attributes() & 0x400 == 0,
+                "source_not_authorized"
+            );
         }
     }
     let canonical_root = std::fs::canonicalize(root).context("source_not_authorized")?;
-    let relative = path.strip_prefix(root)
+    let relative = path
+        .strip_prefix(root)
         .or_else(|_| path.strip_prefix(&canonical_root))
         .context("source_not_authorized")?;
-    ensure!(relative.components().all(|part| matches!(part, std::path::Component::Normal(_))), "source_not_authorized");
-    ensure!([
-        "core/uploads", "core/camp-attachments", "camp-files", "attachments", TENANT_WORKSPACES_DIR,
-    ].iter().any(|allowed| relative.starts_with(allowed)), "source_not_authorized");
+    ensure!(
+        relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_))),
+        "source_not_authorized"
+    );
+    ensure!(
+        [
+            "core/uploads",
+            "core/camp-attachments",
+            "camp-files",
+            "attachments",
+            TENANT_WORKSPACES_DIR,
+        ]
+        .iter()
+        .any(|allowed| relative.starts_with(allowed)),
+        "source_not_authorized"
+    );
     for ancestor in path.ancestors() {
         let metadata = std::fs::symlink_metadata(ancestor).context("source_not_authorized")?;
         ensure!(!metadata.file_type().is_symlink(), "source_not_authorized");
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
-            ensure!(metadata.file_attributes() & 0x400 == 0, "source_not_authorized");
+            ensure!(
+                metadata.file_attributes() & 0x400 == 0,
+                "source_not_authorized"
+            );
         }
     }
     Ok(())
@@ -262,12 +286,7 @@ fn handle_bound(handle: &Handle, client: &str, owner: bool, user_id: &str) -> bo
         }
 }
 
-fn admits(
-    sessions: &Sessions,
-    scope: &SourceScope,
-    client: &DraftClient,
-    handle: &Handle,
-) -> bool {
+fn admits(sessions: &Sessions, scope: &SourceScope, client: &DraftClient, handle: &Handle) -> bool {
     let (owner, user_id) = match scope {
         SourceScope::Owner => (true, ""),
         SourceScope::Member(member) => (false, member.tenant.user_id.as_str()),
@@ -320,7 +339,9 @@ fn decode_reference_bytes(text: &str) -> Result<String> {
 fn member_reference(raw: &str) -> Result<PathBuf> {
     let decoded = decode_reference_bytes(reference_path_text(raw)?)?;
     ensure!(
-        !decoded.chars().any(|c| c.is_control() || matches!(c, '\\' | ':')),
+        !decoded
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | ':')),
         "source_not_authorized"
     );
     let mut path = PathBuf::new();
@@ -377,7 +398,10 @@ fn member_child_path(member: &MemberScope, parent: &Handle, raw: &str) -> Result
         .parent()
         .context("source_not_authorized")?
         .join(&relative);
-    ensure!(candidate.starts_with(&parent.root), "outside_authorized_root");
+    ensure!(
+        candidate.starts_with(&parent.root),
+        "outside_authorized_root"
+    );
     check_tenant_path(&member.root, &candidate)?;
     Ok(candidate)
 }
@@ -413,16 +437,31 @@ async fn handle_scope(state: &WebState, handle: &Handle) -> Result<SourceScope> 
     Ok(scope)
 }
 
-async fn member_attachment_source(state: &WebState, session: &Session, source: &Value) -> Result<DownloadTarget> {
-    ensure!(source["kind"] == "attachment" && source["threadId"] == source["locator"]["threadId"], "source_not_authorized");
+async fn member_attachment_source(
+    state: &WebState,
+    session: &Session,
+    source: &Value,
+) -> Result<DownloadTarget> {
+    ensure!(
+        source["kind"] == "attachment" && source["threadId"] == source["locator"]["threadId"],
+        "source_not_authorized"
+    );
     // The typed locator is a closed schema: paths and workspace references have
     // no representation here. Core still authorizes its exact owner/editor.
     let _: loom_core::local_attachment_source::LocalAttachmentOwnerLocator =
         serde_json::from_value(source["locator"].clone()).context("source_not_authorized")?;
     let context = uploads::resolve_upload_context(state, session).await?;
-    let root = context.tenant_root.as_ref().context("source_not_authorized")?;
-    let reply = context.request("host.attachment.resolve", source["locator"].clone(),
-        DraftClient::verified_web(&session.client_id)?).await?;
+    let root = context
+        .tenant_root
+        .as_ref()
+        .context("source_not_authorized")?;
+    let reply = context
+        .request(
+            "host.attachment.resolve",
+            source["locator"].clone(),
+            DraftClient::verified_web(&session.client_id)?,
+        )
+        .await?;
     ensure!(reply.error.is_none(), "source_not_authorized");
     let target = reply
         .result
@@ -431,7 +470,14 @@ async fn member_attachment_source(state: &WebState, session: &Session, source: &
     ensure!(target["kind"] == "file", "not_regular_file");
     let path = PathBuf::from(target["path"].as_str().context("source_not_authorized")?);
     check_tenant_path(root, &path)?;
-    Ok(DownloadTarget { path, name: target["displayName"].as_str().context("source_not_authorized")?.to_owned(), tenant_root_guard: Some(root.clone()) })
+    Ok(DownloadTarget {
+        path,
+        name: target["displayName"]
+            .as_str()
+            .context("source_not_authorized")?
+            .to_owned(),
+        tenant_root_guard: Some(root.clone()),
+    })
 }
 
 pub(super) async fn download_source(
@@ -464,7 +510,9 @@ pub(super) async fn download_source(
                         .as_str()
                         .context("source_not_authorized")?,
                 )
-                .filter(|handle| admits(&state.sessions, &scope, &client, handle) && handle.allow_children)
+                .filter(|handle| {
+                    admits(&state.sessions, &scope, &client, handle) && handle.allow_children
+                })
                 .cloned()
                 .context("source_not_authorized")?;
             reauthorize(&scope, state, &client, &parent).await?;
@@ -524,7 +572,11 @@ pub(super) async fn download_source(
             .and_then(|s| s.to_str())
             .context("source_not_authorized")?
             .to_owned();
-        return Ok(DownloadTarget { path, name, tenant_root_guard: None });
+        return Ok(DownloadTarget {
+            path,
+            name,
+            tenant_root_guard: None,
+        });
     }
     let resolved = resolve(&SourceScope::Owner, state, &client, &source).await?;
     Ok(DownloadTarget {
@@ -750,7 +802,14 @@ async fn resolve(
             allow_children: target["allowChildren"] == true,
         });
     }
-    let target = core_value(scope, state, client, "filePreview.resolveSource", source.clone()).await?;
+    let target = core_value(
+        scope,
+        state,
+        client,
+        "filePreview.resolveSource",
+        source.clone(),
+    )
+    .await?;
     ensure!(target["kind"] == "file_target", "source_not_authorized");
     let mut root = tokio::fs::canonicalize(
         target["rootPath"]
@@ -798,7 +857,8 @@ async fn resolve(
 // Hashing preserves a stable cache namespace without accepting path syntax from
 // an authenticated workspace record (including foreign Windows drive paths).
 fn remote_preview_cache_root(directory: &std::path::Path, mission_id: &str) -> PathBuf {
-    directory.join("workspace-preview")
+    directory
+        .join("workspace-preview")
         .join(format!("{:x}", Sha256::digest(mission_id.as_bytes())))
 }
 
@@ -847,8 +907,9 @@ async fn cached_remote_workspace(
     {
         return Ok(None);
     }
-    let relative = crate::nodes::workspace_query_relative("remote", &record.worktree_path, relative)
-        .map_err(|_| anyhow::anyhow!("outside_authorized_root"))?;
+    let relative =
+        crate::nodes::workspace_query_relative("remote", &record.worktree_path, relative)
+            .map_err(|_| anyhow::anyhow!("outside_authorized_root"))?;
     let request_id = new_token()?;
     let reply = state
         .nodes
@@ -885,7 +946,10 @@ async fn cached_remote_workspace(
         .context("node_offline")?;
     let cache_root = remote_preview_cache_root(&directory, &record.mission_id);
     let cache_path = cache_root.join(&relative);
-    ensure!(cache_path.starts_with(&cache_root), "outside_authorized_root");
+    ensure!(
+        cache_path.starts_with(&cache_root),
+        "outside_authorized_root"
+    );
     if let Some(parent) = cache_path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
@@ -977,7 +1041,10 @@ async fn reauthorize(
     // A member path is never canonicalized: Core re-resolved the exact source above,
     // the path must stay inside that source's root, and the tenant fence (which walks
     // every ancestor for a link) plus the no-follow open carry the remaining proof.
-    ensure!(handle.path.starts_with(&source.root), "outside_authorized_root");
+    ensure!(
+        handle.path.starts_with(&source.root),
+        "outside_authorized_root"
+    );
     member_read_fence(state, scope, handle)?;
     Ok(())
 }
@@ -1233,7 +1300,10 @@ async fn file_operation(
         handle.analysis = Some(analysis);
         handle.version = file["contentVersion"].clone();
         let mut handles = state.files.0.lock().expect("file registry poisoned");
-        check_handle_capacity(handles.values().map(|handle| handle.client.as_str()), client.id())?;
+        check_handle_capacity(
+            handles.values().map(|handle| handle.client.as_str()),
+            client.id(),
+        )?;
         handles.insert(id, handle);
         return Ok(json!({"ok":true,"value":{"kind":"file_preview","file":file}}));
     }
@@ -1241,7 +1311,8 @@ async fn file_operation(
         if request["kind"] == "run_evidence" && request["action"] == "review" {
             // Runtime evidence describes Host runs; it stays an Owner capability.
             ensure!(scope.is_owner(), "source_not_authorized");
-            let value = core_value(&scope, state, client, "filePreview.resolveSource", request).await?;
+            let value =
+                core_value(&scope, state, client, "filePreview.resolveSource", request).await?;
             ensure!(value["kind"] == "evidence_review", "source_not_authorized");
             return Ok(json!({"ok":true,"value":value}));
         }
@@ -1348,7 +1419,10 @@ async fn file_operation(
         handle.analysis = Some(analysis);
         handle.version = file["contentVersion"].clone();
         let mut handles = state.files.0.lock().expect("file registry poisoned");
-        check_handle_capacity(handles.values().map(|handle| handle.client.as_str()), client.id())?;
+        check_handle_capacity(
+            handles.values().map(|handle| handle.client.as_str()),
+            client.id(),
+        )?;
         handles.insert(id, handle);
         return Ok(json!({"ok":true,"value":{"kind":"file_preview","file":file}}));
     }
@@ -1654,10 +1728,12 @@ pub async fn attachment(
                 use std::io::Read;
                 let mut bytes = Vec::new();
                 const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
-                file.take((MAX_ATTACHMENT_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+                file.take((MAX_ATTACHMENT_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)?;
                 ensure!(bytes.len() <= MAX_ATTACHMENT_BYTES, "file_too_large");
                 Ok(bytes)
-            }).await?;
+            })
+            .await?;
             (bytes, Value::Null, String::new())
         } else {
             content(&target.path, None).await?
@@ -1868,12 +1944,27 @@ mod tests {
 
     #[test]
     fn member_references_are_admitted_before_any_join_can_normalize_them() {
-        assert_eq!(member_reference("docs/a.md").unwrap(), PathBuf::from("docs/a.md"));
+        assert_eq!(
+            member_reference("docs/a.md").unwrap(),
+            PathBuf::from("docs/a.md")
+        );
         // The one-time decode the Owner's URL join applies, judged as components.
-        assert_eq!(member_reference("a%20b.md").unwrap(), PathBuf::from("a b.md"));
-        assert_eq!(member_reference("100%.md").unwrap(), PathBuf::from("100%.md"));
-        assert_eq!(member_reference("docs/a.md#L3").unwrap(), PathBuf::from("docs/a.md"));
-        assert_eq!(member_reference("docs/a.md:3:2").unwrap(), PathBuf::from("docs/a.md"));
+        assert_eq!(
+            member_reference("a%20b.md").unwrap(),
+            PathBuf::from("a b.md")
+        );
+        assert_eq!(
+            member_reference("100%.md").unwrap(),
+            PathBuf::from("100%.md")
+        );
+        assert_eq!(
+            member_reference("docs/a.md#L3").unwrap(),
+            PathBuf::from("docs/a.md")
+        );
+        assert_eq!(
+            member_reference("docs/a.md:3:2").unwrap(),
+            PathBuf::from("docs/a.md")
+        );
         assert!(member_reference(".").unwrap().as_os_str().is_empty());
         // Every escape shape is refused as text, before a canonicalize could absorb it.
         for raw in [
@@ -1958,8 +2049,17 @@ mod tests {
         let directory = std::env::temp_dir().join("loom-owned-data");
         let namespace = directory.join("workspace-preview");
         let mut seen = std::collections::HashSet::new();
-        for mission_id in ["rvm_example", "../../outside", "/tmp/outside", r"C:\outside",
-            r"..\..\outside", r"\\server\share", "a:b", "", "mission\0id"] {
+        for mission_id in [
+            "rvm_example",
+            "../../outside",
+            "/tmp/outside",
+            r"C:\outside",
+            r"..\..\outside",
+            r"\\server\share",
+            "a:b",
+            "",
+            "mission\0id",
+        ] {
             let root = remote_preview_cache_root(&directory, mission_id);
             assert_eq!(root.parent(), Some(namespace.as_path()));
             let segment = root.file_name().unwrap().to_str().unwrap();
@@ -1989,16 +2089,32 @@ mod tests {
     #[test]
     fn remote_preview_uses_executor_relative_paths_without_truncating_drive_or_stream_names() {
         for root in [r"C:\Users\fixture\worktree", "/srv/fixture/worktree"] {
-            for reference in ["docs/a.md", "docs/a.md#L3", "docs/a.md:3:2", "`docs/a.md:3-5`"] {
+            for reference in [
+                "docs/a.md",
+                "docs/a.md#L3",
+                "docs/a.md:3:2",
+                "`docs/a.md:3-5`",
+            ] {
                 let path = reference_path_text(reference).unwrap();
-                assert_eq!(crate::nodes::workspace_query_relative("remote", root, path),
-                    Ok("docs/a.md".to_owned()));
+                assert_eq!(
+                    crate::nodes::workspace_query_relative("remote", root, path),
+                    Ok("docs/a.md".to_owned())
+                );
             }
-            for reference in [r"C:\secret.md", "C:secret.md", "file:stream", "../secret.md:3",
-                r"..\secret.md#L3", "/etc/passwd", r"\\server\share\a.md"] {
+            for reference in [
+                r"C:\secret.md",
+                "C:secret.md",
+                "file:stream",
+                "../secret.md:3",
+                r"..\secret.md#L3",
+                "/etc/passwd",
+                r"\\server\share\a.md",
+            ] {
                 let path = reference_path_text(reference).unwrap();
-                assert!(crate::nodes::workspace_query_relative("remote", root, path).is_err(),
-                    "{reference:?} must not gain authorization by losing its prefix");
+                assert!(
+                    crate::nodes::workspace_query_relative("remote", root, path).is_err(),
+                    "{reference:?} must not gain authorization by losing its prefix"
+                );
             }
         }
         assert!(reference_path_text("a\0b").is_err());

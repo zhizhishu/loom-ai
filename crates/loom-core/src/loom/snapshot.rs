@@ -57,13 +57,9 @@ CREATE TRIGGER loom_artifact_snapshot_parent_scope
 /// directory is the directory that database sits in. A database with no directory on disk has no
 /// Blob root either, so this is refused rather than defaulted to the process working directory.
 pub(crate) fn data_directory(database: &Database) -> Result<PathBuf> {
-    database
-        .path()
-        .parent()
-        .map(Path::to_path_buf)
-        .context(
-            "LOOM artifact snapshots live under Core's data directory and this database has none",
-        )
+    database.path().parent().map(Path::to_path_buf).context(
+        "LOOM artifact snapshots live under Core's data directory and this database has none",
+    )
 }
 
 /// Read the bytes to archive from an already resolved path.
@@ -192,9 +188,7 @@ pub(crate) fn read_verified_bytes(
     let bytes = ManagedBlobStore::new(data_dir)
         .read_bytes_connection(connection, &blob_id)
         .with_context(|| format!("LOOM artifact snapshot {artifact_id} bytes cannot be read"))?;
-    if bytes.len() as i64 != size_bytes
-        || format!("{:x}", Sha256::digest(&bytes)) != sha256
-    {
+    if bytes.len() as i64 != size_bytes || format!("{:x}", Sha256::digest(&bytes)) != sha256 {
         anyhow::bail!("LOOM artifact snapshot {artifact_id} content does not match its record");
     }
     Ok(Some(bytes))
@@ -266,11 +260,13 @@ mod tests {
             replaced.is_err(),
             "assertion a snapshot cannot be replaced by a second insert"
         );
-        connection.execute_batch(
-            "INSERT INTO managed_blob(id) VALUES('blob-b');
+        connection
+            .execute_batch(
+                "INSERT INTO managed_blob(id) VALUES('blob-b');
              INSERT INTO loom_artifact(artifact_id,plan_id,relative_path,sha256,size_bytes)
-             VALUES('artifact-b','plan-a','b.md',printf('%064d',0),4);"
-        ).unwrap();
+             VALUES('artifact-b','plan-a','b.md',printf('%064d',0),4);",
+            )
+            .unwrap();
         let original: (i64, String, String) = connection.query_row(
             "SELECT rowid,blob_id,created_at FROM loom_artifact_snapshot WHERE artifact_id='artifact-a'",
             [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),

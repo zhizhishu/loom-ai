@@ -3,9 +3,7 @@
 //! forced chunk boundaries (plain + standard Base64) and final flush.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use loom_core::{
-    runtime_custom_api::CredentialRedactor, runtime_failure::StreamSecretMasker,
-};
+use loom_core::{runtime_custom_api::CredentialRedactor, runtime_failure::StreamSecretMasker};
 use serde_json::{Value, json};
 use std::{
     env,

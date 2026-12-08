@@ -247,7 +247,10 @@ fn normalize_scopes(raw: &[String]) -> Result<Vec<ShareScope>, &'static str> {
 }
 
 fn scope_names(scopes: &[ShareScope]) -> Vec<String> {
-    scopes.iter().map(|scope| scope.as_str().to_owned()).collect()
+    scopes
+        .iter()
+        .map(|scope| scope.as_str().to_owned())
+        .collect()
 }
 
 /// One identity's durable state as the grant captured it: the store's own
@@ -1176,8 +1179,7 @@ impl Hub {
                 return Err("node_share_unavailable");
             }
             if !ledger.file.shares.values().any(|row| {
-                row.revoked_at.is_none()
-                    && row.expires_at.is_some_and(|expires| now_ms >= expires)
+                row.revoked_at.is_none() && row.expires_at.is_some_and(|expires| now_ms >= expires)
             }) {
                 // The idle case: no I/O at all, which is what keeps a one-second
                 // sweep free on a Host that granted nothing.
@@ -1239,7 +1241,11 @@ impl Hub {
 
     /// Durably revoke one row the gates have already refused, so a dead or changed
     /// identity can never resume the grant it once had. Idempotent.
-    pub(crate) fn revoke_dead_share(&self, grant_id: &str, now_ms: u64) -> Result<(), &'static str> {
+    pub(crate) fn revoke_dead_share(
+        &self,
+        grant_id: &str,
+        now_ms: u64,
+    ) -> Result<(), &'static str> {
         if !valid_grant_id(grant_id) {
             return Err("node_share_not_found");
         }
@@ -1503,12 +1509,15 @@ pub(crate) async fn sweep_dead_shares(state: &WebState) {
             if !row.active(now) {
                 continue;
             }
-            let died = side_died(state, row.owner_tenant_id.as_deref(), row.owner_identity_stamp)
-                || side_died(
-                    state,
-                    row.grantee_tenant_id.as_deref(),
-                    row.grantee_identity_stamp,
-                );
+            let died = side_died(
+                state,
+                row.owner_tenant_id.as_deref(),
+                row.owner_identity_stamp,
+            ) || side_died(
+                state,
+                row.grantee_tenant_id.as_deref(),
+                row.grantee_identity_stamp,
+            );
             if died {
                 // A durable revoke queues the device itself; a failure keeps the
                 // grant live, and the next tick tries again.
@@ -1756,10 +1765,9 @@ mod tests {
 
     #[test]
     fn the_create_body_refuses_unknown_fields_and_empty_scopes() {
-        let parsed: CreateShareBody = serde_json::from_str(
-            r#"{"granteeTenantId":"member_b","scopes":["computer.view"]}"#,
-        )
-        .expect("a member grantee with one scope");
+        let parsed: CreateShareBody =
+            serde_json::from_str(r#"{"granteeTenantId":"member_b","scopes":["computer.view"]}"#)
+                .expect("a member grantee with one scope");
         assert_eq!(parsed.grantee_tenant_id, "member_b");
         assert_eq!(parsed.expires_at, None);
         // The Owner is spelled with the same literal the rest of the boundary uses.
@@ -1773,11 +1781,9 @@ mod tests {
         }
         assert!(normalize_scopes(&[]).is_err(), "empty scopes are refused");
         assert!(normalize_scopes(&["exec".to_string()]).is_err());
-        assert!(normalize_scopes(&[
-            "computer.view".to_string(),
-            "computer.view".to_string()
-        ])
-        .is_ok());
+        assert!(
+            normalize_scopes(&["computer.view".to_string(), "computer.view".to_string()]).is_ok()
+        );
         assert!(
             normalize_scopes(&[
                 "computer.view".to_string(),

@@ -56,7 +56,10 @@ async fn claude_catalog_probe_is_refused_by_policy_before_any_process() {
     );
     assert_eq!(probe.result.reported_version, None);
     assert!(probe.models.is_empty());
-    let failure = probe.result.failure.expect("policy refusal carries a failure");
+    let failure = probe
+        .result
+        .failure
+        .expect("policy refusal carries a failure");
     assert_eq!(failure.code, "runtime_disabled_by_policy");
     assert_eq!(failure.phase, RuntimeFailurePhase::Spawn);
     assert!(!failure.retryable);

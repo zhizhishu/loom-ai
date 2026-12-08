@@ -41,9 +41,9 @@ use tokio::{
 
 use crate::{
     builtin_tool_runtime::BuiltinToolProcessConfig,
-    runtime_process::{RemoteRuntimeLaunch, RuntimeProcess},
     claude_control::{self, ClaudeControl, ControlReadGuard},
     runtime_mcp::{remove_stale_mcp_configs, write_ephemeral_additive_mcp_config},
+    runtime_process::{RemoteRuntimeLaunch, RuntimeProcess},
 };
 
 const MAX_CAPTURE_BYTES: usize = 2 * 1024 * 1024;
@@ -285,42 +285,43 @@ impl Drop for ClaudeOutputTasks {
 impl ClaudeCodeRunResources {
     async fn finish(&mut self, terminate: bool, deadline: Instant) -> Result<()> {
         if self.child.is_remote() {
-            self.child.confirm_remote_cleanup(deadline.saturating_duration_since(Instant::now())).await?;
+            self.child
+                .confirm_remote_cleanup(deadline.saturating_duration_since(Instant::now()))
+                .await?;
         } else {
-        if terminate && let Err(error) = self.child.force_terminate_tree() {
-            eprintln!("Claude Code tree termination request failed: {error}");
-        }
-        #[cfg(not(windows))]
-        tokio::time::timeout_at(deadline, self.child.wait())
-            .await
-            .context("Claude Code root process reap timed out")?
-            .context("failed to reap Claude Code root process")?;
-
-        #[cfg(any(windows, target_os = "macos"))]
-        {
-            loop {
-                let last_error = match self.child.tree_is_empty() {
-                    Ok(true) => break,
-                    Ok(false) => self
-                        .child
-                        .force_terminate_tree()
-                        .err()
-                        .map(anyhow::Error::from),
-                    Err(error) => Some(anyhow::Error::from(error)),
-                };
-                if Instant::now() >= deadline {
-                    return Err(last_error.unwrap_or_else(|| {
-                        anyhow::anyhow!(
-                            "Claude Code descendants remained active before cleanup deadline"
-                        )
-                    }))
-                    .context("Claude Code process tree cleanup is unconfirmed");
-                }
-                tokio::time::sleep(Duration::from_millis(if cfg!(windows) { 10 } else { 20 }))
-                    .await;
+            if terminate && let Err(error) = self.child.force_terminate_tree() {
+                eprintln!("Claude Code tree termination request failed: {error}");
             }
-        }
+            #[cfg(not(windows))]
+            tokio::time::timeout_at(deadline, self.child.wait())
+                .await
+                .context("Claude Code root process reap timed out")?
+                .context("failed to reap Claude Code root process")?;
 
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                loop {
+                    let last_error = match self.child.tree_is_empty() {
+                        Ok(true) => break,
+                        Ok(false) => self
+                            .child
+                            .force_terminate_tree()
+                            .err()
+                            .map(anyhow::Error::from),
+                        Err(error) => Some(anyhow::Error::from(error)),
+                    };
+                    if Instant::now() >= deadline {
+                        return Err(last_error.unwrap_or_else(|| {
+                            anyhow::anyhow!(
+                                "Claude Code descendants remained active before cleanup deadline"
+                            )
+                        }))
+                        .context("Claude Code process tree cleanup is unconfirmed");
+                    }
+                    tokio::time::sleep(Duration::from_millis(if cfg!(windows) { 10 } else { 20 }))
+                        .await;
+                }
+            }
         }
 
         for (name, file) in [
@@ -382,11 +383,19 @@ impl ClaudeCodeCliRuntimeAdapter {
         self.run_with_transport(request, None).await
     }
 
-    pub(crate) async fn run_remote(&self, request: ClaudeCodeRunRequest, remote: RemoteRuntimeLaunch) -> Result<ClaudeCodeRunResult> {
+    pub(crate) async fn run_remote(
+        &self,
+        request: ClaudeCodeRunRequest,
+        remote: RemoteRuntimeLaunch,
+    ) -> Result<ClaudeCodeRunResult> {
         self.run_with_transport(request, Some(remote)).await
     }
 
-    async fn run_with_transport(&self, mut request: ClaudeCodeRunRequest, remote: Option<RemoteRuntimeLaunch>) -> Result<ClaudeCodeRunResult> {
+    async fn run_with_transport(
+        &self,
+        mut request: ClaudeCodeRunRequest,
+        remote: Option<RemoteRuntimeLaunch>,
+    ) -> Result<ClaudeCodeRunResult> {
         // LOOM 自有决定（Claude 禁用，2026-11-18）：策略门必须在 active 登记与任何
         // tokio::spawn 之前（与 acp.rs 的 AgentExecution 闸门同一个模板），这样被拒的
         // 启动不会留下进程、登记项或启动文件。
@@ -607,7 +616,8 @@ impl ClaudeCodeCliRuntimeAdapter {
             );
             return Err(internal.context(RuntimeFailureError::new(failure)));
         }
-        if remote.is_none() && let Some(root) = request.attachment_access_root.as_deref()
+        if remote.is_none()
+            && let Some(root) = request.attachment_access_root.as_deref()
             && !root.is_dir()
         {
             let internal = anyhow::anyhow!(
@@ -689,188 +699,203 @@ impl ClaudeCodeCliRuntimeAdapter {
                 uuid::Uuid::new_v4().to_string()
             };
         let (child, bootstrap_file, settings_file) = if let Some(remote) = remote {
-            if !matches!(interrupted.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+            if !matches!(
+                interrupted.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            ) {
                 anyhow::bail!("Claude Code process was interrupted before remote spawn");
             }
-            let child = remote_launch::spawn(request, remote, permission_mode, &native_session_id, legacy_read_only).await?;
+            let child = remote_launch::spawn(
+                request,
+                remote,
+                permission_mode,
+                &native_session_id,
+                legacy_read_only,
+            )
+            .await?;
             (child, None, None)
         } else {
-        let fast_override = request
-            .runtime
-            .camp_fast
-            .as_ref()
-            .and_then(|fast| fast.fast_override);
-        if let Some(api) = &request.runtime.custom_api {
-            api.assert_current()?;
-        }
-        // Settings env can replace inherited env. Keep this override in the
-        // existing private file as well as the child environment below.
-        let mut inline_settings = serde_json::json!({
-            "env": {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
-        });
-        if let Some(overlay) = request
-            .runtime
-            .environment
-            .as_ref()
-            .and_then(|environment| environment.overlay.as_ref())
-        {
+            let fast_override = request
+                .runtime
+                .camp_fast
+                .as_ref()
+                .and_then(|fast| fast.fast_override);
+            if let Some(api) = &request.runtime.custom_api {
+                api.assert_current()?;
+            }
+            // Settings env can replace inherited env. Keep this override in the
+            // existing private file as well as the child environment below.
+            let mut inline_settings = serde_json::json!({
+                "env": {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+            });
+            if let Some(overlay) = request
+                .runtime
+                .environment
+                .as_ref()
+                .and_then(|environment| environment.overlay.as_ref())
+            {
+                let env = inline_settings["env"]
+                    .as_object_mut()
+                    .context("Claude inline environment is invalid")?;
+                for (name, value) in overlay {
+                    env.insert(name.clone(), serde_json::json!(value));
+                }
+            }
+
+            loom_core::camp_fast::merge_claude_inline_settings(
+                &mut inline_settings,
+                fast_override,
+            )?;
+            // Native settings can override inherited env. Apply managed policy only
+            // after the member overlay and all other settings have been merged.
             let env = inline_settings["env"]
                 .as_object_mut()
                 .context("Claude inline environment is invalid")?;
-            for (name, value) in overlay {
-                env.insert(name.clone(), serde_json::json!(value));
+            if cfg!(windows) {
+                env.retain(|key, _| {
+                    !key.eq_ignore_ascii_case("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")
+                });
             }
-        }
-
-        loom_core::camp_fast::merge_claude_inline_settings(&mut inline_settings, fast_override)?;
-        // Native settings can override inherited env. Apply managed policy only
-        // after the member overlay and all other settings have been merged.
-        let env = inline_settings["env"]
-            .as_object_mut()
-            .context("Claude inline environment is invalid")?;
-        if cfg!(windows) {
-            env.retain(|key, _| !key.eq_ignore_ascii_case("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"));
-        }
-        env.insert(
-            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".into(),
-            serde_json::json!("1"),
-        );
-        let effort = claude_model_effort(&request.runtime.model.options)?;
-        let mut command = Command::new(executable);
-        loom_core::runtime_discovery::configure_runtime_command(
-            loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
-            &mut command,
-        );
-        if let Some(environment) = &request.runtime.environment {
-            environment.validate_model_selection(
-                loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
-                &if request.runtime.model.source == "runtime_default" {
-                    loom_core::agent_profile::ModelSelection::RuntimeDefault
-                } else {
-                    loom_core::agent_profile::ModelSelection::Explicit {
-                        model_id: request.runtime.model.model_id.clone(),
-                        options: request.runtime.model.options.clone(),
-                        dsh_source: None,
-                    }
-                },
-            )?;
-            environment.validate_claude_routing(request.runtime.reported_version.as_deref())?;
-            environment.apply(&mut command)?;
-        }
-        if let Some(config) = &request.builtin_tools {
-            config.configure_command(&mut command)?;
-        }
-        command
-            .arg("--print")
-            .args(["--input-format", "stream-json"])
-            .args(["--output-format", "stream-json"])
-            .args(["--permission-prompt-tool", "stdio"])
-            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
-            .arg("--verbose")
-            .arg("--include-partial-messages")
-            .arg("--replay-user-messages")
-            .args(["--permission-mode", permission_mode]);
-        if let Some(root) = request.attachment_access_root.as_deref() {
-            command.arg("--add-dir").arg(root);
-        }
-        if let Some(config) = request.builtin_tools.as_ref() {
-            command.arg("--add-dir").arg(config.run_tmp());
-        }
-        if permission_mode == "bypassPermissions" {
-            command.arg("--dangerously-skip-permissions");
-        }
-        let mut disallowed_tools = if legacy_read_only {
-            vec!["Edit", "Write", "NotebookEdit"]
-        } else {
-            Vec::new()
-        };
-        disallowed_tools.push("AskUserQuestion");
-        command.arg(format!("--disallowedTools={}", disallowed_tools.join(",")));
-        if request.runtime.model.source == "explicit"
-            && request.runtime.model.model_id != CLAUDE_CODE_RUNTIME_DEFAULT_MODEL_ID
-        {
-            command.args(["--model", request.runtime.model.model_id.as_str()]);
-        }
-        if let Some(effort) = effort {
-            command.args(["--effort", effort]);
-        }
-        let bootstrap_file = request
-            .session_bootstrap
-            .as_deref()
-            .map(|bootstrap| ClaudeLaunchFile::write(private_runtime_dir, bootstrap.as_bytes()))
-            .transpose()?;
-        let settings_file = if inline_settings
-            .as_object()
-            .is_some_and(|settings| !settings.is_empty())
-        {
-            Some(ClaudeLaunchFile::write(
-                private_runtime_dir,
-                &serde_json::to_vec(&inline_settings)?,
-            )?)
-        } else {
-            None
-        };
-        command.args(launch_session_arguments(
-            request.resumable_native_session_id.as_deref(),
-            &native_session_id,
-            bootstrap_file.as_ref().map(|file| file.0.as_path()),
-            settings_file.as_ref().map(|file| file.0.as_path()),
-        )?);
-        if !request.persist_session {
-            command.arg("--no-session-persistence").arg("--tools=");
-        }
-        let _external_mcp_config = if request.external_mcp_servers.is_empty() {
-            None
-        } else {
-            let config = write_ephemeral_additive_mcp_config(
-                private_runtime_dir,
-                &request.external_mcp_servers,
-            )?;
-            command.arg("--mcp-config").arg(config.path());
-            Some(config)
-        };
-        command.current_dir(execution_root);
-        // Apply the fixed managed policy after all Runtime/Built-in env merges.
-        command.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
-        command.env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
-        if !matches!(
-            interrupted.try_recv(),
-            Err(oneshot::error::TryRecvError::Empty)
-        ) {
-            anyhow::bail!("Claude Code process was interrupted before spawn");
-        }
-        // Frozen context can contain user messages and local paths. The managed
-        // process uses piped stdin so it never appears in argv or diagnostics.
-        let launch_result: Result<RuntimeProcess> = (|| {
-            let spec = ManagedProcessLaunchSpec::capture(
-                &command,
-                ManagedProcessPurpose::RuntimeOneShot,
-                ManagedStdinPolicy::Piped,
-                ManagedWindowsArgvDialect::MicrosoftCrt,
-                format!("agent-run:{}:claude-code-cli", request.agent_run_id),
-            )?;
-            RuntimeProcess::spawn(spec)
-        })();
-        let child = launch_result.map_err(|error| {
-            let raw_detail = error.to_string();
-            let failure = claude_public_failure(
-                request,
-                private_runtime_dir,
-                RuntimeFailureOrigin::Environment,
-                RuntimeFailurePhase::Spawn,
-                "runtime_spawn_failed",
-                "Claude Code 进程无法启动",
-                Some(&raw_detail),
-                true,
+            env.insert(
+                "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".into(),
+                serde_json::json!("1"),
             );
-            error
-                .context(format!(
-                    "failed to start {} in Claude Code print mode",
-                    executable.display()
-                ))
-                .context(RuntimeFailureError::new(failure))
-        })?;
-        (child, bootstrap_file, settings_file)
+            let effort = claude_model_effort(&request.runtime.model.options)?;
+            let mut command = Command::new(executable);
+            loom_core::runtime_discovery::configure_runtime_command(
+                loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
+                &mut command,
+            );
+            if let Some(environment) = &request.runtime.environment {
+                environment.validate_model_selection(
+                    loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
+                    &if request.runtime.model.source == "runtime_default" {
+                        loom_core::agent_profile::ModelSelection::RuntimeDefault
+                    } else {
+                        loom_core::agent_profile::ModelSelection::Explicit {
+                            model_id: request.runtime.model.model_id.clone(),
+                            options: request.runtime.model.options.clone(),
+                            dsh_source: None,
+                        }
+                    },
+                )?;
+                environment.validate_claude_routing(request.runtime.reported_version.as_deref())?;
+                environment.apply(&mut command)?;
+            }
+            if let Some(config) = &request.builtin_tools {
+                config.configure_command(&mut command)?;
+            }
+            command
+                .arg("--print")
+                .args(["--input-format", "stream-json"])
+                .args(["--output-format", "stream-json"])
+                .args(["--permission-prompt-tool", "stdio"])
+                .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
+                .arg("--verbose")
+                .arg("--include-partial-messages")
+                .arg("--replay-user-messages")
+                .args(["--permission-mode", permission_mode]);
+            if let Some(root) = request.attachment_access_root.as_deref() {
+                command.arg("--add-dir").arg(root);
+            }
+            if let Some(config) = request.builtin_tools.as_ref() {
+                command.arg("--add-dir").arg(config.run_tmp());
+            }
+            if permission_mode == "bypassPermissions" {
+                command.arg("--dangerously-skip-permissions");
+            }
+            let mut disallowed_tools = if legacy_read_only {
+                vec!["Edit", "Write", "NotebookEdit"]
+            } else {
+                Vec::new()
+            };
+            disallowed_tools.push("AskUserQuestion");
+            command.arg(format!("--disallowedTools={}", disallowed_tools.join(",")));
+            if request.runtime.model.source == "explicit"
+                && request.runtime.model.model_id != CLAUDE_CODE_RUNTIME_DEFAULT_MODEL_ID
+            {
+                command.args(["--model", request.runtime.model.model_id.as_str()]);
+            }
+            if let Some(effort) = effort {
+                command.args(["--effort", effort]);
+            }
+            let bootstrap_file = request
+                .session_bootstrap
+                .as_deref()
+                .map(|bootstrap| ClaudeLaunchFile::write(private_runtime_dir, bootstrap.as_bytes()))
+                .transpose()?;
+            let settings_file = if inline_settings
+                .as_object()
+                .is_some_and(|settings| !settings.is_empty())
+            {
+                Some(ClaudeLaunchFile::write(
+                    private_runtime_dir,
+                    &serde_json::to_vec(&inline_settings)?,
+                )?)
+            } else {
+                None
+            };
+            command.args(launch_session_arguments(
+                request.resumable_native_session_id.as_deref(),
+                &native_session_id,
+                bootstrap_file.as_ref().map(|file| file.0.as_path()),
+                settings_file.as_ref().map(|file| file.0.as_path()),
+            )?);
+            if !request.persist_session {
+                command.arg("--no-session-persistence").arg("--tools=");
+            }
+            let _external_mcp_config = if request.external_mcp_servers.is_empty() {
+                None
+            } else {
+                let config = write_ephemeral_additive_mcp_config(
+                    private_runtime_dir,
+                    &request.external_mcp_servers,
+                )?;
+                command.arg("--mcp-config").arg(config.path());
+                Some(config)
+            };
+            command.current_dir(execution_root);
+            // Apply the fixed managed policy after all Runtime/Built-in env merges.
+            command.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+            command.env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
+            if !matches!(
+                interrupted.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            ) {
+                anyhow::bail!("Claude Code process was interrupted before spawn");
+            }
+            // Frozen context can contain user messages and local paths. The managed
+            // process uses piped stdin so it never appears in argv or diagnostics.
+            let launch_result: Result<RuntimeProcess> = (|| {
+                let spec = ManagedProcessLaunchSpec::capture(
+                    &command,
+                    ManagedProcessPurpose::RuntimeOneShot,
+                    ManagedStdinPolicy::Piped,
+                    ManagedWindowsArgvDialect::MicrosoftCrt,
+                    format!("agent-run:{}:claude-code-cli", request.agent_run_id),
+                )?;
+                RuntimeProcess::spawn(spec)
+            })();
+            let child = launch_result.map_err(|error| {
+                let raw_detail = error.to_string();
+                let failure = claude_public_failure(
+                    request,
+                    private_runtime_dir,
+                    RuntimeFailureOrigin::Environment,
+                    RuntimeFailurePhase::Spawn,
+                    "runtime_spawn_failed",
+                    "Claude Code 进程无法启动",
+                    Some(&raw_detail),
+                    true,
+                );
+                error
+                    .context(format!(
+                        "failed to start {} in Claude Code print mode",
+                        executable.display()
+                    ))
+                    .context(RuntimeFailureError::new(failure))
+            })?;
+            (child, bootstrap_file, settings_file)
         };
         // No await separates spawn from transferring all three resources into
         // the adapter's registered run. Aborting the caller cannot drop them.
@@ -1484,9 +1509,10 @@ fn validate_claude_terminal_result(
 fn claude_stderr_is_unrecognized_model_only(stderr: &[u8]) -> bool {
     let text = String::from_utf8_lossy(stderr);
     !text.trim().is_empty()
-        && text
-            .lines()
-            .all(|line| line.trim_start().starts_with("[claude-code:unrecognized_model]"))
+        && text.lines().all(|line| {
+            line.trim_start()
+                .starts_with("[claude-code:unrecognized_model]")
+        })
 }
 
 fn explicit_mcp_config_rejection(stderr: &[u8]) -> bool {
@@ -3825,9 +3851,7 @@ mod tests {
     async fn nonzero_exit_with_empty_stderr_preserves_structured_provider_failure() {
         use loom_core::agent_profile::AdapterKind;
         use loom_core::runtime_discovery::{RuntimeSearchEnvironment, with_runtime_configuration};
-        use loom_core::runtime_startup::{
-            RuntimeEnvironmentVariable, RuntimeStartupConfiguration,
-        };
+        use loom_core::runtime_startup::{RuntimeEnvironmentVariable, RuntimeStartupConfiguration};
         use std::os::unix::fs::PermissionsExt;
 
         let parent_background_env = std::env::var_os("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS");

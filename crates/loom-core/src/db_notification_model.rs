@@ -4,7 +4,9 @@ use super::*;
 /// Synthetic old CampTurn producers exercise runtime hydration/ack/retention.
 /// TEMP triggers do not change the durable baseline or participate in admission.
 pub(crate) fn install_historical_fact_fixture(connection: &Connection) {
-    connection.execute_batch(r#"
+    connection
+        .execute_batch(
+            r#"
 CREATE TEMP TRIGGER historical_fixture_notification_camp_turn_terminal_insert
             AFTER INSERT ON camp_turn
             WHEN NEW.status IN ('completed', 'failed', 'cancelled')
@@ -97,5 +99,7 @@ CREATE TEMP TRIGGER historical_fixture_notification_camp_turn_terminal_update
                     recipient_user_id, semantic, source_type, source_id, source_revision
                 ) DO NOTHING;
             END;
-"#).unwrap();
+"#,
+        )
+        .unwrap();
 }

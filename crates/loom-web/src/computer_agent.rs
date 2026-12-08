@@ -51,8 +51,8 @@
 
 use crate::auth::{Session, Sessions};
 use crate::computer::{
-    self, Computer, ControlBody, EventBody, EventKind, FrameBody, InputBody, ReleaseBody, ShareStamp,
-    StopBody, ViewBody, WireButton, WireKey, tenant_local_allowed, tenant_of,
+    self, Computer, ControlBody, EventBody, EventKind, FrameBody, InputBody, ReleaseBody,
+    ShareStamp, StopBody, ViewBody, WireButton, WireKey, tenant_local_allowed, tenant_of,
 };
 use crate::nodes::{NodeShareProof, ShareScope};
 use crate::{WebState, error};
@@ -3346,8 +3346,7 @@ pub(crate) async fn node_revoke(
     match retire(&grant.target, &grant.mcp, &grant).await {
         Ok(()) => {
             state.agents.forget(&grant.digest);
-            Json(json!({"revoked": true, "grantId": grant_id, "nodeId": node_id}))
-                .into_response()
+            Json(json!({"revoked": true, "grantId": grant_id, "nodeId": node_id})).into_response()
         }
         Err(_) => reject("computer_agent_cleanup_unconfirmed"),
     }
@@ -3834,9 +3833,7 @@ fn map_computer(code: &'static str) -> Failure {
         // inside `Computer::input_guarded` (expired control, burnt sequence, no replay),
         // and the grant with its MCP server stays for the next call.
         "computer_input_unknown" => Failure::code("computer_agent_input_unknown"),
-        "computer_input_not_sent" | "node_offline" => {
-            Failure::code("computer_agent_node_offline")
-        }
+        "computer_input_not_sent" | "node_offline" => Failure::code("computer_agent_node_offline"),
         "computer_busy" | "computer_throttled" => Failure::code("computer_agent_endpoint_busy"),
         "session_required" => Failure::code("computer_agent_owner_session_required"),
         "computer_consent_required" => Failure::code("computer_agent_consent_required"),
@@ -4117,7 +4114,13 @@ fn send(
             event,
         };
         computer
-            .input_admitted(&grant.sessions, &grant.session, input, stamp.as_ref(), guard)
+            .input_admitted(
+                &grant.sessions,
+                &grant.session,
+                input,
+                stamp.as_ref(),
+                guard,
+            )
             .map(|_| json!({"seq": seq}))
     };
     match send_once(run, event) {
@@ -5042,11 +5045,28 @@ mod tests {
         let (a_browser, member_a) = member_session("tenant-a");
         let (b_browser, member_b) = member_session("tenant-b");
         let now = wall_clock();
-        let a = grant_registered(&a_browser, &member_a, Some("tenant-a"), Some("node-1"), 0x11);
-        let b = grant_registered(&b_browser, &member_b, Some("tenant-b"), Some("node-1"), 0x22);
+        let a = grant_registered(
+            &a_browser,
+            &member_a,
+            Some("tenant-a"),
+            Some("node-1"),
+            0x11,
+        );
+        let b = grant_registered(
+            &b_browser,
+            &member_b,
+            Some("tenant-b"),
+            Some("node-1"),
+            0x22,
+        );
         let owner_grant = grant_registered(&owner_browser, &owner, None, Some("node-1"), 0x33);
-        let a_other_node =
-            grant_registered(&a_browser, &member_a, Some("tenant-a"), Some("node-2"), 0x44);
+        let a_other_node = grant_registered(
+            &a_browser,
+            &member_a,
+            Some("tenant-a"),
+            Some("node-2"),
+            0x44,
+        );
         for grant in [&a, &b, &owner_grant, &a_other_node] {
             agents.publish(grant.clone());
         }
@@ -5058,9 +5078,18 @@ mod tests {
                 .collect()
         };
         // Each caller sees exactly its own row on its own node.
-        assert_eq!(select(&member_a.client_id, Some("tenant-a"), "node-1"), vec![a.id.clone()]);
-        assert_eq!(select(&member_b.client_id, Some("tenant-b"), "node-1"), vec![b.id.clone()]);
-        assert_eq!(select(&owner.client_id, None, "node-1"), vec![owner_grant.id.clone()]);
+        assert_eq!(
+            select(&member_a.client_id, Some("tenant-a"), "node-1"),
+            vec![a.id.clone()]
+        );
+        assert_eq!(
+            select(&member_b.client_id, Some("tenant-b"), "node-1"),
+            vec![b.id.clone()]
+        );
+        assert_eq!(
+            select(&owner.client_id, None, "node-1"),
+            vec![owner_grant.id.clone()]
+        );
         assert_eq!(
             select(&member_a.client_id, Some("tenant-a"), "node-2"),
             vec![a_other_node.id.clone()]
@@ -5102,7 +5131,10 @@ mod tests {
             agents.mode_for(Some("tenant-b"), None, "assistant-1"),
             AgentControlMode::Ask
         );
-        assert_eq!(agents.mode_for(None, None, "assistant-1"), AgentControlMode::Ask);
+        assert_eq!(
+            agents.mode_for(None, None, "assistant-1"),
+            AgentControlMode::Ask
+        );
         // The legacy Owner entry reads only the Owner's own answer.
         assert_eq!(agents.mode("assistant-1"), AgentControlMode::Ask);
         agents.set_mode("assistant-1", AgentControlMode::Ask);
@@ -5183,7 +5215,10 @@ mod tests {
             );
             for read in ["Json(body)", "Json(mut body)"] {
                 if let Some(at) = body.find(read) {
-                    assert!(scope < at, "{handler} must not read a body before the node scope");
+                    assert!(
+                        scope < at,
+                        "{handler} must not read a body before the node scope"
+                    );
                 }
             }
             assert!(
@@ -5278,7 +5313,10 @@ mod tests {
         use std::net::{IpAddr, Ipv4Addr};
         let root = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
-            .join(format!("loom-node-agent-scope-{}", crate::new_token().unwrap()));
+            .join(format!(
+                "loom-node-agent-scope-{}",
+                crate::new_token().unwrap()
+            ));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let data_dir = root.join("data");
         // The durable ownership side table and the node database both live here, so the
@@ -5330,7 +5368,10 @@ mod tests {
             .expect("the Owner node must pair")
             .node_id;
         // Its own node, for its own tenant only.
-        assert_eq!(node_scope(&hub, Some("tenant-a"), &member_node).await, Ok(()));
+        assert_eq!(
+            node_scope(&hub, Some("tenant-a"), &member_node).await,
+            Ok(())
+        );
         assert_eq!(node_scope(&hub, None, &owner_node).await, Ok(()));
         // The Owner's node is not a Member's, and a Member's node is not the Owner's.
         assert_eq!(
@@ -5348,7 +5389,12 @@ mod tests {
             Err("node_not_found")
         );
         assert_eq!(
-            node_scope(&hub, Some("tenant-a"), "member-00000000000000000000000000000000").await,
+            node_scope(
+                &hub,
+                Some("tenant-a"),
+                "member-00000000000000000000000000000000"
+            )
+            .await,
             Err("node_not_found")
         );
         assert_eq!(
@@ -6832,7 +6878,9 @@ mod tests {
         let mut grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
         // The grant records the bridge that owns its server, so the cleanup below runs on the
         // same fake Core this test configured.
-        Arc::get_mut(&mut grant).expect("the fixture holds the only reference").mcp = fake.clone();
+        Arc::get_mut(&mut grant)
+            .expect("the fixture holds the only reference")
+            .mcp = fake.clone();
         grants.publish(grant.clone());
         let computer = idle_computer();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -6895,7 +6943,9 @@ mod tests {
         let grants = AgentGrants::for_test(fake.clone());
         let (sessions, owner, _token) = browser();
         let mut grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
-        Arc::get_mut(&mut grant).expect("the fixture holds the only reference").mcp = fake.clone();
+        Arc::get_mut(&mut grant)
+            .expect("the fixture holds the only reference")
+            .mcp = fake.clone();
         grants.publish(grant.clone());
         let computer = idle_computer();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -7028,7 +7078,9 @@ mod tests {
         let mut grant = grant_for(&sessions, &owner, wall_clock() + 300_000, false);
         // The sweep cleans up on the bridge this grant recorded, so the fixture hands the
         // grant the fake Core it configures.
-        Arc::get_mut(&mut grant).expect("the fixture holds the only reference").mcp = fake.clone();
+        Arc::get_mut(&mut grant)
+            .expect("the fixture holds the only reference")
+            .mcp = fake.clone();
         grants.reserve(grant.clone()).unwrap();
         // Nothing is expired or explicitly revoked; only the browser session goes away.
         sessions.rotate(&crate::new_token().unwrap()).unwrap();
@@ -7372,7 +7424,7 @@ mod tests {
     /// structural comparison can refuse them.
     #[test]
     #[allow(clippy::to_string_in_format_args)]
-fn a_definition_that_is_not_this_grant_is_refused() {
+    fn a_definition_that_is_not_this_grant_is_refused() {
         let (sessions, owner, _token) = browser();
         let grant = grant_for(&sessions, &owner, wall_clock() + 60_000, false);
         let id = grant.id.clone();

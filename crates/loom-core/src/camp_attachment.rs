@@ -46,9 +46,10 @@ use crate::{
     current_user::{CURRENT_USER_ID, CurrentUserResolver},
     db::Database,
     local_attachment_source::{
-        LocalAttachmentAvailability, LocalAttachmentKind, LocalAttachmentOwnerLocator,
-        LocalAttachmentSourceRef, LocalAttachmentSourceView, parse_source_attachments,
-        serialize_source_attachments, validate_source_attachment_with_policy, AttachmentSourcePolicy,
+        AttachmentSourcePolicy, LocalAttachmentAvailability, LocalAttachmentKind,
+        LocalAttachmentOwnerLocator, LocalAttachmentSourceRef, LocalAttachmentSourceView,
+        parse_source_attachments, serialize_source_attachments,
+        validate_source_attachment_with_policy,
     },
 };
 
@@ -374,10 +375,9 @@ pub fn preview_source_attachment_with_policy(
 ) -> Result<Option<AttachmentPreviewSource>> {
     validate_source_attachment_with_policy(source_ref, policy).map_err(anyhow::Error::new)?;
     if source_ref.kind != LocalAttachmentKind::File
-        || !source_ref
-            .media_type
-            .as_deref()
-            .is_some_and(|media_type| media_type.starts_with("image/") || media_type.starts_with("video/"))
+        || !source_ref.media_type.as_deref().is_some_and(|media_type| {
+            media_type.starts_with("image/") || media_type.starts_with("video/")
+        })
     {
         return Ok(None);
     }
@@ -396,7 +396,10 @@ pub fn preview_source_attachment_with_policy(
 pub fn desktop_target_for_source_attachment(
     source_ref: &LocalAttachmentSourceRef,
 ) -> Result<DesktopAttachmentTarget> {
-    desktop_target_for_source_attachment_with_policy(source_ref, &AttachmentSourcePolicy::UnrestrictedOwner)
+    desktop_target_for_source_attachment_with_policy(
+        source_ref,
+        &AttachmentSourcePolicy::UnrestrictedOwner,
+    )
 }
 
 pub fn desktop_target_for_source_attachment_with_policy(
@@ -1837,7 +1840,10 @@ impl ThreadAttachmentStore {
         else {
             return Ok(None);
         };
-        if (preview_kind != "image" && preview_kind != "video") || byte_size < 0 || byte_size as u64 > MAX_PREVIEW_BYTES {
+        if (preview_kind != "image" && preview_kind != "video")
+            || byte_size < 0
+            || byte_size as u64 > MAX_PREVIEW_BYTES
+        {
             return Ok(None);
         }
         let storage_model = match storage_model.as_str() {
@@ -3654,17 +3660,26 @@ mod agent_source_tests {
             sha256: format!("{:x}", Sha256::digest(bytes)),
         };
         let bound = bind_for_request(
-            &mut database, &data, &client, intent.clone(), source.clone(), false,
-        ).unwrap();
+            &mut database,
+            &data,
+            &client,
+            intent.clone(),
+            source.clone(),
+            false,
+        )
+        .unwrap();
         assert_eq!(bound.result.status, CommandResultStatus::Applied);
         let restored = load_composer_source(&database, &client, camp_id, &upload_id)
-            .unwrap().unwrap();
+            .unwrap()
+            .unwrap();
         assert_eq!(restored, source);
-        let service = CollaborationService::default()
-            .with_source_policy_for_request(false, &database);
+        let service =
+            CollaborationService::default().with_source_policy_for_request(false, &database);
         let envelope = CommandEnvelope {
             command_id: Uuid::new_v4().to_string(),
-            actor: ActorRef::User { user_id: crate::current_user::CURRENT_USER_ID.into() },
+            actor: ActorRef::User {
+                user_id: crate::current_user::CURRENT_USER_ID.into(),
+            },
             camp_id: Some(camp_id.into()),
             expected_versions: Vec::new(),
             execution_epoch: None,
@@ -3674,7 +3689,9 @@ mod agent_source_tests {
                 camp_id: camp_id.into(),
                 content: ComposerDocument {
                     version: 2,
-                    segments: vec![ComposerSegment::Text { text: "tenant message".into() }],
+                    segments: vec![ComposerSegment::Text {
+                        text: "tenant message".into(),
+                    }],
                 },
                 source_attachments: vec![restored],
                 quotes: Vec::new(),
@@ -3682,14 +3699,23 @@ mod agent_source_tests {
                 execution: None,
             },
         };
-        let sent = service.send_user_camp_message(&mut database, &envelope).unwrap();
+        let sent = service
+            .send_user_camp_message(&mut database, &envelope)
+            .unwrap();
         assert_eq!(sent.result.status, CommandResultStatus::Applied);
         let message_id = sent.result.payload["threadMessageId"].as_str().unwrap();
-        let stored: String = database.connection().query_row(
-            "SELECT source_attachments_json FROM camp_message WHERE id=?1 AND camp_id=?2",
-            params![message_id, camp_id], |row| row.get(0),
-        ).unwrap();
-        assert_eq!(parse_source_attachments(&stored).unwrap(), vec![source.clone()]);
+        let stored: String = database
+            .connection()
+            .query_row(
+                "SELECT source_attachments_json FROM camp_message WHERE id=?1 AND camp_id=?2",
+                params![message_id, camp_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            parse_source_attachments(&stored).unwrap(),
+            vec![source.clone()]
+        );
         assert_eq!(fs::read(&path).unwrap(), bytes);
 
         // Both binding and sending reject a real sibling tenant file, not merely a missing path.
@@ -3701,18 +3727,37 @@ mod agent_source_tests {
         forbidden.source_path = outside.to_string_lossy().into_owned();
         let mut forbidden_intent = intent;
         forbidden_intent.command_id = forbidden.id.clone();
-        assert!(bind_for_request(
-            &mut database, &data, &client, forbidden_intent, forbidden.clone(), false,
-        ).is_err());
-        assert!(load_composer_source(&database, &client, camp_id, &forbidden.id).unwrap().is_none());
+        assert!(
+            bind_for_request(
+                &mut database,
+                &data,
+                &client,
+                forbidden_intent,
+                forbidden.clone(),
+                false,
+            )
+            .is_err()
+        );
+        assert!(
+            load_composer_source(&database, &client, camp_id, &forbidden.id)
+                .unwrap()
+                .is_none()
+        );
         let mut forbidden_send = envelope;
         forbidden_send.command_id = Uuid::new_v4().to_string();
         forbidden_send.payload.source_attachments = vec![forbidden];
-        let rejected = service.send_user_camp_message(&mut database, &forbidden_send).unwrap();
+        let rejected = service
+            .send_user_camp_message(&mut database, &forbidden_send)
+            .unwrap();
         assert_eq!(rejected.result.status, CommandResultStatus::Rejected);
-        let count: i64 = database.connection().query_row(
-            "SELECT COUNT(*) FROM camp_message WHERE camp_id=?1", [camp_id], |row| row.get(0),
-        ).unwrap();
+        let count: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message WHERE camp_id=?1",
+                [camp_id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(count, 1);
         drop(database);
         fs::remove_dir_all(root).unwrap();
@@ -3854,10 +3899,8 @@ mod agent_source_tests {
 
     #[test]
     fn desktop_open_risk_classifies_installers_scripts_and_executable_magic() {
-        let fixture = std::env::temp_dir().join(format!(
-            "loom-attachment-open-risk-test-{}",
-            Uuid::new_v4()
-        ));
+        let fixture =
+            std::env::temp_dir().join(format!("loom-attachment-open-risk-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&fixture).unwrap();
         let normal = fixture.join("notes.txt");
         let installer = fixture.join("setup.pkg");
@@ -5240,10 +5283,8 @@ mod slow_tests {
 
     #[test]
     fn attachment_mutations_share_the_exact_draft_revision() {
-        let directory = std::env::temp_dir().join(format!(
-            "loom-draft-attachment-revision-{}",
-            Uuid::new_v4()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("loom-draft-attachment-revision-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
@@ -5368,10 +5409,8 @@ mod slow_tests {
 
     #[test]
     fn directory_attachment_is_one_frozen_hierarchical_snapshot() {
-        let fixture = std::env::temp_dir().join(format!(
-            "loom-directory-attachment-test-{}",
-            Uuid::new_v4()
-        ));
+        let fixture =
+            std::env::temp_dir().join(format!("loom-directory-attachment-test-{}", Uuid::new_v4()));
         let data_directory = fixture.join("data");
         let source = fixture.join("项目资料");
         fs::create_dir_all(source.join("docs/empty")).unwrap();

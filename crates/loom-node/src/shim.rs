@@ -41,14 +41,17 @@ pub(crate) struct Installed {
 pub(crate) const LAUNCHER_NAMES: [&str; 1] = ["loom"];
 
 impl Installed {
-    pub(crate) fn root(&self) -> &Path { &self.root }
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
 }
 
 impl Drop for Installed {
     fn drop(&mut self) {
         if run_directory_is_owned(&self.root)
             && plain_directory(&self.root)
-            && self.root.parent().is_some_and(plain_directory) {
+            && self.root.parent().is_some_and(plain_directory)
+        {
             let _ = fs::remove_dir_all(&self.root);
         }
     }
@@ -70,13 +73,19 @@ pub(crate) fn check_run_identity(run_id: &str, attempt: u32) -> Result<()> {
 
 #[allow(clippy::needless_bool)]
 fn plain_directory(path: &Path) -> bool {
-    let Ok(metadata) = fs::symlink_metadata(path) else { return false; };
-    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if metadata.file_attributes() &
-            windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        if metadata.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+        {
             return false;
         }
     }
@@ -135,7 +144,10 @@ pub(crate) fn install(
     create_run_directory(&root)?;
     let bin_dir = root.join("bin");
     // From this point every error owns and cleans only this newly-created root.
-    let installed = Installed { root: root.clone(), bin_dir: bin_dir.clone() };
+    let installed = Installed {
+        root: root.clone(),
+        bin_dir: bin_dir.clone(),
+    };
     loom_private_storage::prepare_private_directory(&bin_dir)?;
     let credential = root.join("credential");
     let body = serde_json::to_vec(&CredentialFile {
@@ -279,9 +291,17 @@ mod tests {
         let credential_path = installed.root.join("credential");
         // Native private-file admission includes Windows DACLs / Unix mode.
         drop(loom_private_storage::open_private_read_file(&credential_path).unwrap());
-        assert!(install(&root, "run_1", 1, &token,
-            "ws://127.0.0.1:8767/api/v1/nodes/connect").is_err(),
-            "a second materialization must not overwrite an owned root");
+        assert!(
+            install(
+                &root,
+                "run_1",
+                1,
+                &token,
+                "ws://127.0.0.1:8767/api/v1/nodes/connect"
+            )
+            .is_err(),
+            "a second materialization must not overwrite an owned root"
+        );
         let credential: serde_json::Value =
             serde_json::from_slice(&fs::read(&credential_path).unwrap()).unwrap();
         assert_eq!(credential["token"], token);

@@ -81,7 +81,10 @@ pub fn claude_runtime_opt_in_value(raw: Option<&str>) -> bool {
 /// 等于 `0` 的 [`CLAUDE_RUNTIME_ENABLED_ENV`]，才算关闭；两者冲突时关闭优先。
 /// 纯函数形态让双向回归测试不需要改动进程环境（并行测试会互相污染，且
 /// `std::env::set_var` 在并行用例里本身不安全）。
-pub fn claude_runtime_disabled_value(enabled_raw: Option<&str>, disabled_raw: Option<&str>) -> bool {
+pub fn claude_runtime_disabled_value(
+    enabled_raw: Option<&str>,
+    disabled_raw: Option<&str>,
+) -> bool {
     if disabled_raw.map(str::trim) == Some("1") {
         return true;
     }
@@ -976,12 +979,7 @@ mod tests {
                 "qualified",
                 Some(WINDOWS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION),
             ),
-            (
-                HostPlatformKey::LinuxX64,
-                "linux-x64",
-                "preview",
-                None,
-            ),
+            (HostPlatformKey::LinuxX64, "linux-x64", "preview", None),
         ] {
             let claude = serde_json::to_value(
                 registry.platform_admission(AdapterKind::ClaudeCodeCli, platform),
@@ -1032,7 +1030,10 @@ mod tests {
             assert_eq!(admission.platform(), platform);
             match platform {
                 HostPlatformKey::MacosArm64 | HostPlatformKey::MacosX64 => {
-                    assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Qualified);
+                    assert_eq!(
+                        admission.status(),
+                        RuntimePlatformAdmissionStatus::Qualified
+                    );
                     assert_eq!(admission.reason_code(), None);
                     assert_eq!(
                         admission.evidence_revision(),
@@ -1040,7 +1041,10 @@ mod tests {
                     );
                 }
                 HostPlatformKey::WindowsX64 => {
-                    assert_eq!(admission.status(), RuntimePlatformAdmissionStatus::Qualified);
+                    assert_eq!(
+                        admission.status(),
+                        RuntimePlatformAdmissionStatus::Qualified
+                    );
                     assert_eq!(admission.reason_code(), None);
                     assert_eq!(
                         admission.evidence_revision(),
@@ -1085,10 +1089,7 @@ mod tests {
             assert_eq!(admission.platform(), platform);
             let wire = serde_json::to_value(&admission).unwrap();
             assert_eq!(wire["status"], "disabled");
-            assert_eq!(
-                wire["reasonCode"],
-                "runtime_platform.upstream_unsupported"
-            );
+            assert_eq!(wire["reasonCode"], "runtime_platform.upstream_unsupported");
             assert!(wire["evidenceRevision"].is_null());
         }
         drop(guard);

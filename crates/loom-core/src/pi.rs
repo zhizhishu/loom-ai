@@ -42,38 +42,82 @@ pub(crate) fn remote_launch_settings(
     claim: Option<&crate::loom::LiveClaim>,
     requires_claim: bool,
 ) -> Result<loom_protocol::run_bundle::PiRemoteSettingsV1> {
-    use loom_protocol::run_bundle::{self, PiRemoteBindingV1, PiRemoteFileGrantV1, PiRemotePurgeV1, PiRemoteSettingsV1};
-    let bootstrap = bundle.files.iter().find(|file| file.artifact == run_bundle::BundleArtifact::BootstrapPrompt)
+    use loom_protocol::run_bundle::{
+        self, PiRemoteBindingV1, PiRemoteFileGrantV1, PiRemotePurgeV1, PiRemoteSettingsV1,
+    };
+    let bootstrap = bundle
+        .files
+        .iter()
+        .find(|file| file.artifact == run_bundle::BundleArtifact::BootstrapPrompt)
         .context("remote_pi_bootstrap_required")?;
     let bootstrap = String::from_utf8(run_bundle::decode_file(bootstrap)?)?;
     let mode = mode_from_permissions(&runtime.permissions.values)?;
     // Build only path-free intent on A; canonicalization belongs to Node.
     let file_grant = if mode.guarded() {
         let initial = PiFileGrant {
-            schema:file_grant::PI_FILE_GRANT_SCHEMA.to_string(), run_id:bundle.run_id.clone(), bot_id:bundle.agent_id.clone(),
-            execution_epoch, workspace_real:String::new(), allowed_tools:mode.granted_tools().iter().map(|value| value.to_string()).collect(),
-            expires_at_epoch_ms:now_epoch_ms().checked_add(file_grant::PI_FILE_GRANT_TTL_MS).context("remote_pi_expiry_overflow")?,
-            log_path:String::new(), claim_id:String::new(), fence_generation:0, lease_expires_at_epoch_ms:0, requires_claim,
-        }.reissued_for_claim(claim, requires_claim, now_epoch_ms())?;
+            schema: file_grant::PI_FILE_GRANT_SCHEMA.to_string(),
+            run_id: bundle.run_id.clone(),
+            bot_id: bundle.agent_id.clone(),
+            execution_epoch,
+            workspace_real: String::new(),
+            allowed_tools: mode
+                .granted_tools()
+                .iter()
+                .map(|value| value.to_string())
+                .collect(),
+            expires_at_epoch_ms: now_epoch_ms()
+                .checked_add(file_grant::PI_FILE_GRANT_TTL_MS)
+                .context("remote_pi_expiry_overflow")?,
+            log_path: String::new(),
+            claim_id: String::new(),
+            fence_generation: 0,
+            lease_expires_at_epoch_ms: 0,
+            requires_claim,
+        }
+        .reissued_for_claim(claim, requires_claim, now_epoch_ms())?;
         Some(PiRemoteFileGrantV1 {
-            schema:initial.schema, run_id:initial.run_id, bot_id:initial.bot_id, execution_epoch:initial.execution_epoch,
-            allowed_tools:initial.allowed_tools, expires_at_epoch_ms:initial.expires_at_epoch_ms,
-            claim_id:initial.claim_id, fence_generation:initial.fence_generation,
-            lease_expires_at_epoch_ms:initial.lease_expires_at_epoch_ms, requires_claim:initial.requires_claim,
+            schema: initial.schema,
+            run_id: initial.run_id,
+            bot_id: initial.bot_id,
+            execution_epoch: initial.execution_epoch,
+            allowed_tools: initial.allowed_tools,
+            expires_at_epoch_ms: initial.expires_at_epoch_ms,
+            claim_id: initial.claim_id,
+            fence_generation: initial.fence_generation,
+            lease_expires_at_epoch_ms: initial.lease_expires_at_epoch_ms,
+            requires_claim: initial.requires_claim,
         })
-    } else { None };
-    let pi_purge = runtime.pi_purge.as_ref().filter(|selection| selection.mode != loom_core::agent_profile::PiPurgeMode::Off)
-        .map(|selection| PiRemotePurgeV1 { mode:"append".into(), persona:selection.persona.clone(),
-            persona_sha256:format!("{:x}", Sha256::digest(selection.persona.as_bytes())) });
-    Ok(PiRemoteSettingsV1 { schema_version:1, adapter_kind:"pi".into(),
-        binding:PiRemoteBindingV1 {
-            schema_version:3, extension_version:PI_HOST_EXTENSION_VERSION.into(),
-            host_instance_id:uuid::Uuid::new_v4().to_string(), host_binding_generation:1,
-            agent_run_id:bundle.run_id.clone(), execution_epoch,
-            native_binding_id:credential.native_binding_id.clone(), native_binding_generation:credential.native_binding_generation,
-            expected_native_session_id:credential.native_session_id.clone(),
-            bootstrap_payload_digest:format!("{:x}", Sha256::digest(bootstrap.as_bytes())), bootstrap,
-        }, file_grant, pi_purge })
+    } else {
+        None
+    };
+    let pi_purge = runtime
+        .pi_purge
+        .as_ref()
+        .filter(|selection| selection.mode != loom_core::agent_profile::PiPurgeMode::Off)
+        .map(|selection| PiRemotePurgeV1 {
+            mode: "append".into(),
+            persona: selection.persona.clone(),
+            persona_sha256: format!("{:x}", Sha256::digest(selection.persona.as_bytes())),
+        });
+    Ok(PiRemoteSettingsV1 {
+        schema_version: 1,
+        adapter_kind: "pi".into(),
+        binding: PiRemoteBindingV1 {
+            schema_version: 3,
+            extension_version: PI_HOST_EXTENSION_VERSION.into(),
+            host_instance_id: uuid::Uuid::new_v4().to_string(),
+            host_binding_generation: 1,
+            agent_run_id: bundle.run_id.clone(),
+            execution_epoch,
+            native_binding_id: credential.native_binding_id.clone(),
+            native_binding_generation: credential.native_binding_generation,
+            expected_native_session_id: credential.native_session_id.clone(),
+            bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
+            bootstrap,
+        },
+        file_grant,
+        pi_purge,
+    })
 }
 
 /// Whether the tracked active remote grant still matches the live authorization.
@@ -101,14 +145,23 @@ pub(crate) fn remote_grant_moved(
     match baseline {
         Some(grant) => {
             let initial = PiFileGrant {
-                schema:grant.schema.clone(), run_id:grant.run_id.clone(), bot_id:grant.bot_id.clone(),
-                execution_epoch:grant.execution_epoch, workspace_real:String::new(),
-                allowed_tools:grant.allowed_tools.clone(), expires_at_epoch_ms:grant.expires_at_epoch_ms,
-                log_path:String::new(), claim_id:grant.claim_id.clone(), fence_generation:grant.fence_generation,
-                lease_expires_at_epoch_ms:grant.lease_expires_at_epoch_ms, requires_claim:grant.requires_claim,
+                schema: grant.schema.clone(),
+                run_id: grant.run_id.clone(),
+                bot_id: grant.bot_id.clone(),
+                execution_epoch: grant.execution_epoch,
+                workspace_real: String::new(),
+                allowed_tools: grant.allowed_tools.clone(),
+                expires_at_epoch_ms: grant.expires_at_epoch_ms,
+                log_path: String::new(),
+                claim_id: grant.claim_id.clone(),
+                fence_generation: grant.fence_generation,
+                lease_expires_at_epoch_ms: grant.lease_expires_at_epoch_ms,
+                requires_claim: grant.requires_claim,
             };
-            initial.reissued_for_claim(claim, requires_claim, now_ms)
-                .map_or(true, |updated| updated != initial) || initial.is_expired(now_ms)
+            initial
+                .reissued_for_claim(claim, requires_claim, now_ms)
+                .map_or(true, |updated| updated != initial)
+                || initial.is_expired(now_ms)
         }
         None => false,
     }
@@ -136,13 +189,22 @@ pub(crate) fn remote_grant_refresh_document(
     requires_claim: bool,
     now_ms: i64,
 ) -> Result<Option<RemoteGrantRefresh>> {
-    let Some(grant) = baseline else { return Ok(None) };
+    let Some(grant) = baseline else {
+        return Ok(None);
+    };
     let initial = PiFileGrant {
-        schema:grant.schema.clone(), run_id:grant.run_id.clone(), bot_id:grant.bot_id.clone(),
-        execution_epoch:grant.execution_epoch, workspace_real:String::new(),
-        allowed_tools:grant.allowed_tools.clone(), expires_at_epoch_ms:grant.expires_at_epoch_ms,
-        log_path:String::new(), claim_id:grant.claim_id.clone(), fence_generation:grant.fence_generation,
-        lease_expires_at_epoch_ms:grant.lease_expires_at_epoch_ms, requires_claim:grant.requires_claim,
+        schema: grant.schema.clone(),
+        run_id: grant.run_id.clone(),
+        bot_id: grant.bot_id.clone(),
+        execution_epoch: grant.execution_epoch,
+        workspace_real: String::new(),
+        allowed_tools: grant.allowed_tools.clone(),
+        expires_at_epoch_ms: grant.expires_at_epoch_ms,
+        log_path: String::new(),
+        claim_id: grant.claim_id.clone(),
+        fence_generation: grant.fence_generation,
+        lease_expires_at_epoch_ms: grant.lease_expires_at_epoch_ms,
+        requires_claim: grant.requires_claim,
     };
     if initial.is_expired(now_ms) {
         return Ok(None);
@@ -153,9 +215,13 @@ pub(crate) fn remote_grant_refresh_document(
     }
     Ok(Some(RemoteGrantRefresh {
         applied: loom_protocol::run_bundle::PiRemoteFileGrantV1 {
-            schema: grant.schema.clone(), run_id: grant.run_id.clone(), bot_id: grant.bot_id.clone(),
-            execution_epoch: grant.execution_epoch, allowed_tools: grant.allowed_tools.clone(),
-            expires_at_epoch_ms: grant.expires_at_epoch_ms, claim_id: reissued.claim_id.clone(),
+            schema: grant.schema.clone(),
+            run_id: grant.run_id.clone(),
+            bot_id: grant.bot_id.clone(),
+            execution_epoch: grant.execution_epoch,
+            allowed_tools: grant.allowed_tools.clone(),
+            expires_at_epoch_ms: grant.expires_at_epoch_ms,
+            claim_id: reissued.claim_id.clone(),
             fence_generation: reissued.fence_generation,
             lease_expires_at_epoch_ms: reissued.lease_expires_at_epoch_ms,
             requires_claim: reissued.requires_claim,
@@ -185,7 +251,9 @@ pub(crate) fn remote_grant_refresh_document(
 /// A token that Pi would NOT intercept (different name, no space, other slash command) stays legal
 /// business text.
 pub(crate) fn is_reserved_control_prompt(message: &str) -> bool {
-    let Some(text) = message.strip_prefix('/') else { return false };
+    let Some(text) = message.strip_prefix('/') else {
+        return false;
+    };
     text.split(' ').next() == Some(LOOM_GRANT_REISSUE_COMMAND)
 }
 
@@ -230,20 +298,33 @@ pub(crate) static PI_FILE_GUARD_EXTENSION_SOURCE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| {
         let source = include_str!("../../../scripts/loom-v2-runtime-file-guard.ts");
         let marker = "const LOOM_OPERATIONS = Object.freeze([";
-        assert_eq!(source.matches(marker).count(), 1, "shared guard operation marker drift");
+        assert_eq!(
+            source.matches(marker).count(),
+            1,
+            "shared guard operation marker drift"
+        );
         let start = source.find(marker).expect("shared guard operation marker");
-        let end = start + source[start..].find("\n])").expect("shared guard operation end") + 3;
+        let end = start
+            + source[start..]
+                .find("\n])")
+                .expect("shared guard operation end")
+            + 3;
         let mut operations = crate::builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS.to_vec();
         operations.extend(["help", "list_operations"]);
         let literal = serde_json::to_string(&operations).expect("closed operation literal");
-        format!("{}const LOOM_OPERATIONS = Object.freeze({literal}){}", &source[..start], &source[end..])
+        format!(
+            "{}const LOOM_OPERATIONS = Object.freeze({literal}){}",
+            &source[..start],
+            &source[end..]
+        )
     });
 pub(crate) const PI_FILE_GUARD_EXTENSION_NAME: &str = "loom-pi-file-guard.ts";
 /// The managed LOOM workflow bridge is the single canonical source of the one Core business tool the
 /// `workspace_workflow` policy adds. It is embedded here, written next to the managed Host extension,
 /// and imported by it, so production and the Node contract test validate the SAME bytes and the same
 /// closed operation table. Its digest is part of the Host compatibility identity.
-pub(crate) const MANAGED_WORKFLOW_TOOL_EXTENSION: &str = include_str!("pi/managed-workflow-tool.ts");
+pub(crate) const MANAGED_WORKFLOW_TOOL_EXTENSION: &str =
+    include_str!("pi/managed-workflow-tool.ts");
 pub(crate) const MANAGED_WORKFLOW_TOOL_EXTENSION_NAME: &str = "managed-workflow-tool.ts";
 pub(crate) const MANAGED_WORKFLOW_CONTRACT_NAME: &str = "loom-workflow-contract.json";
 /// The managed share bridge (S3): "generate a single-file web page and share it after real user
@@ -265,7 +346,10 @@ pub(crate) fn managed_workflow_contract() -> Value {
                 .iter()
                 .find(|definition| definition["name"].as_str() == Some(*operation))
                 .map(|definition| {
-                    let identity = crate::builtin_tool_transport::builtin_tool_identity_by_operation(operation)
+                    let identity =
+                        crate::builtin_tool_transport::builtin_tool_identity_by_operation(
+                            operation,
+                        )
                         .expect("managed operation must have a CLI identity");
                     let command = crate::builtin_tool_transport::builtin_tool_cli_argv(operation)
                         .expect("managed operation must have fixed CLI words");
@@ -277,8 +361,11 @@ pub(crate) fn managed_workflow_contract() -> Value {
                 })
         })
         .collect();
-    assert_eq!(operations.len(), crate::builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS.len(),
-        "every managed operation must have an authoritative schema");
+    assert_eq!(
+        operations.len(),
+        crate::builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS.len(),
+        "every managed operation must have an authoritative schema"
+    );
     json!({"schemaVersion": 2, "operations": operations})
 }
 /// The managed Pi MCP extension is a generated bundle: `scripts/build-pi-mcp.mjs`
@@ -655,7 +742,10 @@ pub(crate) fn runtime_compatibility_digest_with_mcp(
     });
     if let Some(document) = mcp_document {
         identity["managedMcpExtensionVersion"] = json!(PI_MCP_EXTENSION_VERSION);
-        identity["managedMcpExtensionDigest"] = json!(format!("{:x}", Sha256::digest(MANAGED_MCP_EXTENSION.as_bytes())));
+        identity["managedMcpExtensionDigest"] = json!(format!(
+            "{:x}",
+            Sha256::digest(MANAGED_MCP_EXTENSION.as_bytes())
+        ));
         identity["managedMcpDocumentDigest"] = json!(managed_mcp_document_digest(document)?);
     }
     canonical_json_digest(&identity)
@@ -665,7 +755,10 @@ pub(crate) fn runtime_compatibility_digest_with_mcp(
 ///
 /// An absent `cwd` is omitted from the document instead of serialized as `null`:
 /// the extension only accepts an absent or a string `cwd`.
-pub(crate) fn managed_mcp_server(name: &str, definition: &crate::mcp::McpServerDefinition) -> Result<Value> {
+pub(crate) fn managed_mcp_server(
+    name: &str,
+    definition: &crate::mcp::McpServerDefinition,
+) -> Result<Value> {
     match definition {
         crate::mcp::McpServerDefinition::Stdio {
             command,
@@ -1131,7 +1224,8 @@ mod tests {
     }
 
     #[test]
-    fn terminal_file_tools_emit_bounded_read_and_write_operations() {        for (tool_name, operation_kind) in [("read", "read"), ("write", "write"), ("edit", "write")]
+    fn terminal_file_tools_emit_bounded_read_and_write_operations() {
+        for (tool_name, operation_kind) in [("read", "read"), ("write", "write"), ("edit", "write")]
         {
             let (_, payload) = normalize_event(&json!({
                 "type": "tool_execution_end",
@@ -1301,7 +1395,12 @@ mod remote_grant_refresh_tests {
 
     use loom_protocol::run_bundle::PiRemoteFileGrantV1;
 
-    fn live_claim(run_id: &str, claim_id: &str, fence_generation: i64, lease_ms: i64) -> crate::loom::LiveClaim {
+    fn live_claim(
+        run_id: &str,
+        claim_id: &str,
+        fence_generation: i64,
+        lease_ms: i64,
+    ) -> crate::loom::LiveClaim {
         crate::loom::LiveClaim {
             claim_id: claim_id.to_string(),
             agent_run_id: run_id.to_string(),
@@ -1312,7 +1411,12 @@ mod remote_grant_refresh_tests {
         }
     }
 
-    fn grant(claim_id: &str, fence: i64, lease_ms: i64, requires_claim: bool) -> PiRemoteFileGrantV1 {
+    fn grant(
+        claim_id: &str,
+        fence: i64,
+        lease_ms: i64,
+        requires_claim: bool,
+    ) -> PiRemoteFileGrantV1 {
         PiRemoteFileGrantV1 {
             schema: file_grant::PI_FILE_GRANT_SCHEMA.to_string(),
             run_id: "run-1".into(),
@@ -1332,7 +1436,12 @@ mod remote_grant_refresh_tests {
     #[test]
     fn unchanged_claim_and_requirement_keep_the_warm_host() {
         // The r9 pre-claim grant with no live claim yet: the common first-re dispatch.
-        assert!(!remote_grant_moved(Some(&grant("", 0, 0, true)), None, true, NOW));
+        assert!(!remote_grant_moved(
+            Some(&grant("", 0, 0, true)),
+            None,
+            true,
+            NOW
+        ));
         // The same claim the attempt was frozen under, still live.
         assert!(!remote_grant_moved(
             Some(&grant("claim-1", 3, NOW + 90_000, true)),
@@ -1370,21 +1479,36 @@ mod remote_grant_refresh_tests {
         assert_eq!(patch["expiresAtEpochMs"], json!(1_700_000_400_000_i64));
         assert!(patch.get("workspaceReal").is_none() && patch.get("logPath").is_none());
         // Unchanged, expired or absent grants are never refreshable: replacement only.
-        assert!(remote_grant_refresh_document(Some(&grant("", 0, 0, true)), None, true, NOW).unwrap().is_none());
-        assert!(remote_grant_refresh_document(None, None, true, NOW).unwrap().is_none());
-        assert!(remote_grant_refresh_document(
-            Some(&grant("", 0, 0, true)),
-            Some(&live_claim("run-1", "claim-1", 3, NOW + 90_000)),
-            true,
-            1_700_000_400_000,
-        ).unwrap().is_none());
+        assert!(
+            remote_grant_refresh_document(Some(&grant("", 0, 0, true)), None, true, NOW)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            remote_grant_refresh_document(None, None, true, NOW)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            remote_grant_refresh_document(
+                Some(&grant("", 0, 0, true)),
+                Some(&live_claim("run-1", "claim-1", 3, NOW + 90_000)),
+                true,
+                1_700_000_400_000,
+            )
+            .unwrap()
+            .is_none()
+        );
         // A foreign claim is a wiring fault, not a refresh.
-        assert!(remote_grant_refresh_document(
-            Some(&grant("", 0, 0, true)),
-            Some(&live_claim("run-2", "claim-1", 3, NOW + 90_000)),
-            true,
-            NOW,
-        ).is_err());
+        assert!(
+            remote_grant_refresh_document(
+                Some(&grant("", 0, 0, true)),
+                Some(&live_claim("run-2", "claim-1", 3, NOW + 90_000)),
+                true,
+                NOW,
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1395,7 +1519,10 @@ mod remote_grant_refresh_tests {
         // (which would deliver it later as a user message).
         assert!(source.contains("typeof pi.registerCommand === \"function\""));
         assert!(source.contains("pi.registerCommand(LOOM_GRANT_REISSUE_COMMAND"));
-        assert!(source.find("pi.registerCommand(").unwrap() < source.find("loomRegistration(pi)").unwrap());
+        assert!(
+            source.find("pi.registerCommand(").unwrap()
+                < source.find("loomRegistration(pi)").unwrap()
+        );
         // Fail-closed validation: only the non-path identity keys are echo-checked (B-native
         // workspaceReal/logPath never cross A and are preserved), an explicit path key is refused,
         // and the publish is an atomic rename to the file the guard re-reads.
@@ -1461,17 +1588,26 @@ mod remote_grant_refresh_tests {
         // A host without a grant is the unguarded native policy: no document to refresh, no
         // replacement reason — the no-op preserves unguarded policy semantics.
         assert!(!remote_grant_moved(None, None, true, NOW));
-        assert!(!remote_grant_moved(None, Some(&live_claim("run-1", "claim-1", 1, NOW + 1)), false, NOW));
+        assert!(!remote_grant_moved(
+            None,
+            Some(&live_claim("run-1", "claim-1", 1, NOW + 1)),
+            false,
+            NOW
+        ));
     }
 
     #[test]
     fn reserved_control_prompt_is_refused_on_business_send_paths_only() {
         // Exactly the token Pi's command parser would intercept (first space-delimited token).
-        assert!(super::is_reserved_control_prompt("/loom_grant_reissue {\"claimId\":\"x\"}"));
+        assert!(super::is_reserved_control_prompt(
+            "/loom_grant_reissue {\"claimId\":\"x\"}"
+        ));
         assert!(super::is_reserved_control_prompt("/loom_grant_reissue"));
         // Anything Pi would NOT intercept stays legal business text.
         assert!(!super::is_reserved_control_prompt("/loom_grant_reissueX"));
-        assert!(!super::is_reserved_control_prompt("/loom_grant_reissue\t{}"));
+        assert!(!super::is_reserved_control_prompt(
+            "/loom_grant_reissue\t{}"
+        ));
         assert!(!super::is_reserved_control_prompt("/other_command hello"));
         assert!(!super::is_reserved_control_prompt("plain user text"));
         assert!(!super::is_reserved_control_prompt(""));
@@ -1488,21 +1624,28 @@ mod managed_workflow_source_tests {
         // coverage is checked against Core directly, not a second expanded JSON schema table.
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../scripts/fixtures/pi-workflow/core-input-contract.json"
-        )).unwrap();
+        ))
+        .unwrap();
         let contract = managed_workflow_contract();
         assert_eq!(contract["schemaVersion"], 2);
         let operations = contract["operations"].as_array().unwrap();
         assert_eq!(operations.len(), 47);
         for legacy in fixture["operations"].as_array().unwrap() {
-            let current = operations.iter().find(|entry| entry["operation"] == legacy["operation"])
+            let current = operations
+                .iter()
+                .find(|entry| entry["operation"] == legacy["operation"])
                 .expect("legacy operation remains projected");
             assert_eq!(current["inputSchema"], legacy["inputSchema"]);
         }
         for entry in operations {
             let operation = entry["operation"].as_str().unwrap();
-            let identity = crate::builtin_tool_transport::builtin_tool_identity_by_operation(operation).unwrap();
+            let identity =
+                crate::builtin_tool_transport::builtin_tool_identity_by_operation(operation)
+                    .unwrap();
             let mut command = vec![identity.group];
-            if !identity.action.is_empty() { command.push(identity.action); }
+            if !identity.action.is_empty() {
+                command.push(identity.action);
+            }
             assert_eq!(entry["command"], json!(command));
             assert_eq!(entry["group"], identity.group);
             assert!(!operation.starts_with("share.page."));
@@ -1517,17 +1660,28 @@ mod managed_workflow_source_tests {
             MANAGED_WORKFLOW_TOOL_EXTENSION,
             PI_FILE_GUARD_EXTENSION_SOURCE.as_str(),
         ] {
-            assert!(source.contains("loom_loom"), "a managed source lost the tool name");
+            assert!(
+                source.contains("loom_loom"),
+                "a managed source lost the tool name"
+            );
         }
         for operation in crate::builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS {
-            assert!(PI_FILE_GUARD_EXTENSION_SOURCE.contains(operation),
-                "{operation} is missing from the materialized guard");
-            assert!(operations.iter().any(|entry| entry["operation"] == operation));
+            assert!(
+                PI_FILE_GUARD_EXTENSION_SOURCE.contains(operation),
+                "{operation} is missing from the materialized guard"
+            );
+            assert!(
+                operations
+                    .iter()
+                    .any(|entry| entry["operation"] == operation)
+            );
         }
         let original = include_str!("../../../scripts/loom-v2-runtime-file-guard.ts");
         let suffix = "// P0 step 3: the tools that MUTATE the workspace.";
-        assert_eq!(original.split_once(suffix).unwrap().1,
-            PI_FILE_GUARD_EXTENSION_SOURCE.split_once(suffix).unwrap().1);
+        assert_eq!(
+            original.split_once(suffix).unwrap().1,
+            PI_FILE_GUARD_EXTENSION_SOURCE.split_once(suffix).unwrap().1
+        );
         assert!(PI_FILE_GUARD_EXTENSION_SOURCE.contains("list_operations"));
         assert!(!PI_FILE_GUARD_EXTENSION_SOURCE.contains("share.page.confirm"));
         // The bridge names no shell, no arbitrary command and no input-file argument.
@@ -1572,7 +1726,10 @@ mod managed_workflow_source_tests {
     #[test]
     fn subagent_contract_keeps_identity_and_capabilities_core_owned() {
         let contract = managed_workflow_contract();
-        let schema = &contract["operations"].as_array().unwrap().iter()
+        let schema = &contract["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
             .find(|entry| entry["operation"] == "loom.subagent.run")
             .expect("managed subagent contract")["inputSchema"];
         assert_eq!(schema["additionalProperties"], false);
@@ -1582,7 +1739,10 @@ mod managed_workflow_source_tests {
         for key in ["mode", "task", "focus", "timeoutSeconds", "maxSummaryChars"] {
             assert!(properties.contains_key(key), "missing {key}");
         }
-        assert_eq!(properties["mode"]["enum"], json!(["read_only", "worktree_write"]));
+        assert_eq!(
+            properties["mode"]["enum"],
+            json!(["read_only", "worktree_write"])
+        );
         assert_eq!(properties["mode"]["default"], "read_only");
         assert_eq!(properties["timeoutSeconds"]["maximum"], 120);
         assert_eq!(properties["maxSummaryChars"]["maximum"], 8192);
@@ -1723,9 +1883,8 @@ mod managed_workflow_source_tests {
         crate::platform::atomic_write_private_bytes(&path, &bytes).unwrap();
         #[cfg(not(windows))]
         std::fs::write(&path, &bytes).unwrap();
-        let published = || -> Value {
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
-        };
+        let published =
+            || -> Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
         assert_eq!(published()["requiresClaim"], json!(true));
         assert_eq!(published()["claimId"], json!(""));
 
@@ -1737,15 +1896,10 @@ mod managed_workflow_source_tests {
                 .unwrap()
                 .to_rfc3339(),
         };
-        let reissued = super::host::reissue_guard_grant_file(
-            &config_root,
-            &launched,
-            Some(&claim),
-            true,
-            now,
-        )
-        .unwrap()
-        .expect("a loom.claim must publish a new guard grant");
+        let reissued =
+            super::host::reissue_guard_grant_file(&config_root, &launched, Some(&claim), true, now)
+                .unwrap()
+                .expect("a loom.claim must publish a new guard grant");
         assert_eq!(reissued.fence_generation, 2);
         let document = published();
         assert_eq!(document["claimId"], json!("claim-1"));
@@ -1813,10 +1967,20 @@ mod managed_mcp_document_tests {
     #[test]
     fn file_digest_covers_the_exact_written_bytes_including_the_newline() {
         let file = managed_mcp_document_file(&selection(None)).unwrap();
-        assert_eq!(file.bytes.last(), Some(&b'\n'), "the document must end with a newline");
+        assert_eq!(
+            file.bytes.last(),
+            Some(&b'\n'),
+            "the document must end with a newline"
+        );
         assert_eq!(file.file_digest, sha256_prefixed(&file.bytes));
-        assert_eq!(managed_mcp_document_digest(&file.document).unwrap(), file.file_digest);
-        assert_eq!(managed_mcp_document_bytes(&file.document).unwrap(), file.bytes);
+        assert_eq!(
+            managed_mcp_document_digest(&file.document).unwrap(),
+            file.file_digest
+        );
+        assert_eq!(
+            managed_mcp_document_bytes(&file.document).unwrap(),
+            file.bytes
+        );
         assert_eq!(
             file.file_digest,
             format!("sha256:{:x}", Sha256::digest(&file.bytes))
@@ -1841,7 +2005,10 @@ mod managed_mcp_document_tests {
         assert_eq!(config_digest, file.config_digest);
 
         let server = &file.document["servers"][0];
-        assert!(server.get("cwd").is_none(), "absent cwd must be omitted: {server}");
+        assert!(
+            server.get("cwd").is_none(),
+            "absent cwd must be omitted: {server}"
+        );
 
         let with_cwd = managed_mcp_document_file(&selection(Some("/synthetic/work"))).unwrap();
         assert_eq!(
@@ -1868,11 +2035,15 @@ mod managed_mcp_document_tests {
     /// The shared fixture is the same frozen shape both Core and the Node test read.
     #[test]
     fn shared_fixture_matches_the_generated_document_shape() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../../../scripts/fixtures/pi-mcp/frozen-document.json"))
-                .unwrap();
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../scripts/fixtures/pi-mcp/frozen-document.json"
+        ))
+        .unwrap();
         let generated = managed_mcp_document_file(&selection(None)).unwrap();
-        assert_eq!(fixture["schemaVersion"], generated.document["schemaVersion"]);
+        assert_eq!(
+            fixture["schemaVersion"],
+            generated.document["schemaVersion"]
+        );
         assert_eq!(fixture["servers"], generated.document["servers"]);
         // The fixture must carry no configDigest: Core stamps it, the Node test
         // recomputes the file digest over exactly these bytes.

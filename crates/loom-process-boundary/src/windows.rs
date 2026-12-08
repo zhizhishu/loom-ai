@@ -17,8 +17,8 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, bail};
-use sha2::{Digest,Sha256};
-use std::io::{Read,Seek,SeekFrom};
+use sha2::{Digest, Sha256};
+use std::io::{Read, Seek, SeekFrom};
 use std::os::windows::io::BorrowedHandle;
 use windows_sys::Win32::{
     Foundation::{
@@ -52,8 +52,7 @@ use windows_sys::Win32::{
 };
 
 use super::{
-    ProcessStderr, ProcessStdin, ProcessStdout, ProcessSpec,
-    StdinPolicy, WindowsArgvDialect,
+    ProcessSpec, ProcessStderr, ProcessStdin, ProcessStdout, StdinPolicy, WindowsArgvDialect,
 };
 use loom_private_storage::windows_security::{PrivateObjectKind, PrivateSecurityDescriptor};
 
@@ -72,7 +71,7 @@ pub(super) struct WindowsApplicationIdentity {
     creation_time: i64,
     last_write_time: i64,
     change_time: i64,
-    content_sha256: [u8;32],
+    content_sha256: [u8; 32],
 }
 
 #[derive(Clone)]
@@ -87,33 +86,45 @@ impl NodeScriptIdentity {
         hash.update(interpreter.digest().as_bytes());
         for (path, identity) in &self.members {
             let path = path.to_string_lossy();
-            hash.update((path.len() as u64).to_le_bytes()); hash.update(path.as_bytes());
+            hash.update((path.len() as u64).to_le_bytes());
+            hash.update(path.as_bytes());
             hash.update(identity.digest().as_bytes());
         }
         format!("sha256:{:x}", hash.finalize())
     }
     fn lock(&self) -> Result<Vec<OwnedHandle>> {
-        self.members.iter().map(|(path, expected)| {
-            let lock = open_application_for_launch(&wide_nul(path.as_os_str(), "node script")?)?;
-            if &application_identity_from_handle(raw_handle(&lock))? != expected {
-                bail!("process_boundary.node_script_changed");
-            }
-            Ok(lock)
-        }).collect()
+        self.members
+            .iter()
+            .map(|(path, expected)| {
+                let lock =
+                    open_application_for_launch(&wide_nul(path.as_os_str(), "node script")?)?;
+                if &application_identity_from_handle(raw_handle(&lock))? != expected {
+                    bail!("process_boundary.node_script_changed");
+                }
+                Ok(lock)
+            })
+            .collect()
     }
 }
 
-pub(super) fn capture_node_script(script: &Path, package_json: &Path, shim: &Path) -> Result<NodeScriptIdentity> {
+pub(super) fn capture_node_script(
+    script: &Path,
+    package_json: &Path,
+    shim: &Path,
+) -> Result<NodeScriptIdentity> {
     let mut members = Vec::new();
     for path in [script, package_json, shim] {
-        if !path.is_absolute() { bail!("process_boundary.invalid_node_script"); }
+        if !path.is_absolute() {
+            bail!("process_boundary.invalid_node_script");
+        }
         let canonical = path.canonicalize()?;
         use std::os::windows::fs::MetadataExt;
         let mut current = PathBuf::new();
         for component in path.components() {
             current.push(component);
             if matches!(component, std::path::Component::Normal(_))
-                && std::fs::symlink_metadata(&current)?.file_attributes() & 0x400 != 0 {
+                && std::fs::symlink_metadata(&current)?.file_attributes() & 0x400 != 0
+            {
                 bail!("process_boundary.invalid_node_script");
             }
         }
@@ -122,7 +133,10 @@ pub(super) fn capture_node_script(script: &Path, package_json: &Path, shim: &Pat
             bail!("process_boundary.invalid_node_script");
         }
         let lock = open_application_for_launch(&wide_nul(canonical.as_os_str(), "node script")?)?;
-        members.push((canonical, application_identity_from_handle(raw_handle(&lock))?));
+        members.push((
+            canonical,
+            application_identity_from_handle(raw_handle(&lock))?,
+        ));
     }
     Ok(NodeScriptIdentity { members })
 }
@@ -142,20 +156,34 @@ pub(super) struct WindowsManagedProcess {
 }
 
 impl WindowsApplicationIdentity {
-    pub(super) fn digest(&self)->String {
-        let mut hash=Sha256::new();hash.update(b"loom.native-application.v1\0windows\0");
-        hash.update(self.volume_serial_number.to_le_bytes());hash.update(self.file_id);
-        for value in [self.end_of_file,self.creation_time,self.last_write_time,self.change_time] {hash.update(value.to_le_bytes());}
-        hash.update(self.content_sha256);format!("sha256:{:x}",hash.finalize())
+    pub(super) fn digest(&self) -> String {
+        let mut hash = Sha256::new();
+        hash.update(b"loom.native-application.v1\0windows\0");
+        hash.update(self.volume_serial_number.to_le_bytes());
+        hash.update(self.file_id);
+        for value in [
+            self.end_of_file,
+            self.creation_time,
+            self.last_write_time,
+            self.change_time,
+        ] {
+            hash.update(value.to_le_bytes());
+        }
+        hash.update(self.content_sha256);
+        format!("sha256:{:x}", hash.finalize())
     }
 }
 
 impl WindowsManagedProcess {
     pub(super) fn spawn(spec: &ProcessSpec) -> Result<Self> {
         let application = wide_nul(spec.application().as_os_str(), "application")?;
-        let working_directory = wide_nul(spec.working_directory().as_os_str(), "working directory")?;
+        let working_directory =
+            wide_nul(spec.working_directory().as_os_str(), "working directory")?;
         let mut command_line = serialize_command_line(
-            spec.windows_argv_dialect(), spec.application().as_os_str(), spec.arguments())?;
+            spec.windows_argv_dialect(),
+            spec.application().as_os_str(),
+            spec.arguments(),
+        )?;
         let environment = serialize_environment(spec.environment())?;
 
         // Holding a non-delete/non-write-share handle closes the path replacement
@@ -361,8 +389,6 @@ impl WindowsManagedProcess {
             }
         }
     }
-
-
 }
 
 fn create_kill_on_close_job(name: &str) -> Result<OwnedHandle> {
@@ -471,10 +497,14 @@ fn open_application_for_launch(application: &[u16]) -> Result<OwnedHandle> {
 }
 
 pub(super) fn capture_application_identity(path: &Path) -> Result<WindowsApplicationIdentity> {
-    if !path.is_absolute() || !path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("exe")) {
+    if !path.is_absolute()
+        || !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
         bail!("process_boundary.invalid_application");
     }
-    let handle=open_application_for_launch(&wide_nul(path.as_os_str(),"application")?)?;
+    let handle = open_application_for_launch(&wide_nul(path.as_os_str(), "application")?)?;
     application_identity_from_handle(raw_handle(&handle))
 }
 
@@ -488,16 +518,30 @@ fn application_identity_from_handle(handle: HANDLE) -> Result<WindowsApplication
     }
     let mut basic = FILE_BASIC_INFO::default();
     read_file_information(handle, FileBasicInfo, &mut basic)?;
-    if standard.EndOfFile>1024*1024*1024 {bail!("process_boundary.invalid_application: executable too large");}
+    if standard.EndOfFile > 1024 * 1024 * 1024 {
+        bail!("process_boundary.invalid_application: executable too large");
+    }
     // Duplicate this exact, non-write/non-delete-share admission handle. The
     // path is never reopened to compute the installation identity.
-    let duplicate=unsafe{BorrowedHandle::borrow_raw(handle)}.try_clone_to_owned()?;
-    let mut file=File::from(duplicate);file.seek(SeekFrom::Start(0))?;
-    let mut hash=Sha256::new();let mut buffer=[0_u8;65536];
-    loop {let n=file.read(&mut buffer)?;if n==0{break;}hash.update(&buffer[..n]);}
-    let content_sha256:[u8;32]=hash.finalize().into();
-    let mut after=FILE_BASIC_INFO::default();read_file_information(handle,FileBasicInfo,&mut after)?;
-    if after.CreationTime!=basic.CreationTime || after.LastWriteTime!=basic.LastWriteTime || after.ChangeTime!=basic.ChangeTime {
+    let duplicate = unsafe { BorrowedHandle::borrow_raw(handle) }.try_clone_to_owned()?;
+    let mut file = File::from(duplicate);
+    file.seek(SeekFrom::Start(0))?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0_u8; 65536];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    let content_sha256: [u8; 32] = hash.finalize().into();
+    let mut after = FILE_BASIC_INFO::default();
+    read_file_information(handle, FileBasicInfo, &mut after)?;
+    if after.CreationTime != basic.CreationTime
+        || after.LastWriteTime != basic.LastWriteTime
+        || after.ChangeTime != basic.ChangeTime
+    {
         bail!("process_boundary.application_changed");
     }
     Ok(WindowsApplicationIdentity {
@@ -767,7 +811,6 @@ fn compare_windows_names(left: &[u16], right: &[u16]) -> Ordering {
     }
 }
 
-
 fn wide_nul(value: &OsStr, label: &str) -> Result<Vec<u16>> {
     let mut value = value.encode_wide().collect::<Vec<_>>();
     if value.contains(&0) {
@@ -829,7 +872,6 @@ impl TestProcess {
     }
 }
 
-
 fn tokio_file(handle: OwnedHandle) -> tokio::fs::File {
     let file: File = handle.into();
     tokio::fs::File::from_std(file)
@@ -876,12 +918,9 @@ mod tests {
     fn command_line_limit_fails_before_create_process() {
         let application = OsString::from("C:\\LOOM\\loom.exe");
         let argument = OsString::from("x".repeat(WINDOWS_COMMAND_LINE_LIMIT));
-        let error = serialize_command_line(
-            WindowsArgvDialect::MicrosoftCrt,
-            &application,
-            &[argument],
-        )
-        .unwrap_err();
+        let error =
+            serialize_command_line(WindowsArgvDialect::MicrosoftCrt, &application, &[argument])
+                .unwrap_err();
         assert!(
             error
                 .to_string()
@@ -909,9 +948,17 @@ mod tests {
     }
 }
 
-pub(super) fn validate_launch_input(application: &Path, args: &[OsString], env: &std::collections::BTreeMap<OsString, OsString>) -> Result<()> {
+pub(super) fn validate_launch_input(
+    application: &Path,
+    args: &[OsString],
+    env: &std::collections::BTreeMap<OsString, OsString>,
+) -> Result<()> {
     wide_nul(application.as_os_str(), "application")?;
-    serialize_command_line(WindowsArgvDialect::MicrosoftCrt, application.as_os_str(), args)?;
+    serialize_command_line(
+        WindowsArgvDialect::MicrosoftCrt,
+        application.as_os_str(),
+        args,
+    )?;
     serialize_environment(env)?;
     Ok(())
 }

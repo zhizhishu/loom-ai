@@ -94,7 +94,13 @@ fn share_token_shape(token: &str) -> bool {
 /// Core-side (the S3 tool) are found without a Web-side registry.
 fn find_live_share(state: &WebState, token: &str) -> Option<LiveShare> {
     let mut subjects: Vec<Option<String>> = vec![None];
-    subjects.extend(state.identities.list_users().into_iter().map(|user| Some(user.id)));
+    subjects.extend(
+        state
+            .identities
+            .list_users()
+            .into_iter()
+            .map(|user| Some(user.id)),
+    );
     for subject in subjects {
         let Ok(Some(connection)) = state.tenants.open_share_database(subject.as_deref()) else {
             continue;
@@ -108,7 +114,7 @@ fn find_live_share(state: &WebState, token: &str) -> Option<LiveShare> {
                     subject,
                     object,
                     data_dir,
-                })
+                });
             }
             _ => continue,
         }
@@ -211,26 +217,37 @@ async fn run_share_operation(
     let editor = DraftClient::verified_web(&session.client_id)
         .map_err(|_| error(StatusCode::UNAUTHORIZED, "session_required"))?;
     let reply = match role {
-        UserRole::Owner => state
-            .core
-            .request_for_editor_as_owner(method, params, editor, session.is_cloud_owner())
-            .await,
+        UserRole::Owner => {
+            state
+                .core
+                .request_for_editor_as_owner(method, params, editor, session.is_cloud_owner())
+                .await
+        }
         _ => {
-            let tenant = state.tenants.get_or_open(&session.cloud_user_id).await.map_err(
-                |failure| {
+            let tenant = state
+                .tenants
+                .get_or_open(&session.cloud_user_id)
+                .await
+                .map_err(|failure| {
                     eprintln!("loom-web: share tenant unavailable: {failure:#}");
                     error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable")
-                },
-            )?;
-            tenant.core.request_for_editor_as_owner(method, params, editor, false).await
+                })?;
+            tenant
+                .core
+                .request_for_editor_as_owner(method, params, editor, false)
+                .await
         }
     };
     match reply {
         Ok(reply) => {
             if let Some(failure) = reply.error {
-                let code = failure["code"].as_str().unwrap_or("share_object_not_allowed");
+                let code = failure["code"]
+                    .as_str()
+                    .unwrap_or("share_object_not_allowed");
                 let status = match code {
-                    "share_invalid_expiry" | "share_invalid_source" | "invalid_expiry"
+                    "share_invalid_expiry"
+                    | "share_invalid_source"
+                    | "invalid_expiry"
                     | "invalid_source" => StatusCode::BAD_REQUEST,
                     "resource_not_found" => StatusCode::NOT_FOUND,
                     _ => StatusCode::FORBIDDEN,
@@ -238,12 +255,18 @@ async fn run_share_operation(
                 return Err(error(status, "share_object_not_allowed"));
             }
             reply.result.ok_or_else(|| {
-                error(StatusCode::INTERNAL_SERVER_ERROR, "share_object_not_allowed")
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "share_object_not_allowed",
+                )
             })
         }
         Err(failure) => {
             eprintln!("loom-web: share operation failed: {failure:#}");
-            Err(error(StatusCode::SERVICE_UNAVAILABLE, "share_object_not_allowed"))
+            Err(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "share_object_not_allowed",
+            ))
         }
     }
 }
@@ -253,17 +276,19 @@ fn audit_share_event(state: &WebState, session: &Session, action: &str, detail: 
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_millis() as u64)
         .unwrap_or_default();
-    state.identities.record_audit(crate::identity_store::AuditEvent {
-        id: super::new_token().unwrap_or_default(),
-        ts,
-        user_id: Some(session.cloud_user_id.clone()),
-        actor_user_id: Some(session.cloud_user_id.clone()),
-        action: action.to_string(),
-        method: None,
-        ip: None,
-        user_agent: None,
-        detail,
-    });
+    state
+        .identities
+        .record_audit(crate::identity_store::AuditEvent {
+            id: super::new_token().unwrap_or_default(),
+            ts,
+            user_id: Some(session.cloud_user_id.clone()),
+            actor_user_id: Some(session.cloud_user_id.clone()),
+            action: action.to_string(),
+            method: None,
+            ip: None,
+            user_agent: None,
+            detail,
+        });
 }
 
 /// `POST /api/v1/shares`: one share of an authorized source, latest-version
@@ -275,7 +300,13 @@ pub(crate) async fn create_share(
     Extension(session): Extension<Arc<Session>>,
     Json(body): Json<CreateShareBody>,
 ) -> Response {
-    share_create(State(state), Extension(session), Json(body), "shares.create").await
+    share_create(
+        State(state),
+        Extension(session),
+        Json(body),
+        "shares.create",
+    )
+    .await
 }
 
 /// `POST /api/v1/shares/copy`: the frozen-copy variant — an immutable attachment
@@ -319,13 +350,21 @@ async fn share_create(
         audit_share_event(
             &state,
             &session,
-            if method == "shares.copy" { "share.copy" } else { "share.create" },
+            if method == "shares.copy" {
+                "share.copy"
+            } else {
+                "share.create"
+            },
             json!({"shareId": share_id, "expiresInDays": body.expires_in_days}),
         );
     }
     // The reply already carries the full row (read back from the owner's list
     // by the arm), so `readShareCreation` gets its `ShareRow` directly.
-    let share = if share_id.is_some() { result.get("share").cloned() } else { None };
+    let share = if share_id.is_some() {
+        result.get("share").cloned()
+    } else {
+        None
+    };
     Json(json!({"share": share, "url": url})).into_response()
 }
 
@@ -363,7 +402,12 @@ pub(crate) async fn revoke_share(
     };
     let revoked = result["revoked"].as_i64().unwrap_or(0);
     if revoked > 0 {
-        audit_share_event(&state, &session, "share.revoke", json!({"shareId": share_id}));
+        audit_share_event(
+            &state,
+            &session,
+            "share.revoke",
+            json!({"shareId": share_id}),
+        );
         Json(json!({"ok": true})).into_response()
     } else {
         error(StatusCode::NOT_FOUND, "resource_not_found")
@@ -426,7 +470,10 @@ pub(crate) async fn public_metadata(
 /// have no entry list.
 fn public_entries(live: &LiveShare, token: &str) -> Value {
     match &live.object.content {
-        ShareContent::Snapshot { snapshot_id, manifest_sha256 } => {
+        ShareContent::Snapshot {
+            snapshot_id,
+            manifest_sha256,
+        } => {
             let Ok(manifest) = share_snapshot::read_share_snapshot_manifest(
                 &live.data_dir,
                 snapshot_id,
@@ -434,18 +481,24 @@ fn public_entries(live: &LiveShare, token: &str) -> Value {
             ) else {
                 return Value::Null;
             };
-            json!(manifest
-                .entries
-                .iter()
-                .map(|entry| json!({
-                    "name": entry.path,
-                    "size": entry.byte_size,
-                    "directory": false,
-                    "href": format!("/s/{token}/file/{}", entry.path),
-                }))
-                .collect::<Vec<_>>())
+            json!(
+                manifest
+                    .entries
+                    .iter()
+                    .map(|entry| json!({
+                        "name": entry.path,
+                        "size": entry.byte_size,
+                        "directory": false,
+                        "href": format!("/s/{token}/file/{}", entry.path),
+                    }))
+                    .collect::<Vec<_>>()
+            )
         }
-        ShareContent::AttachmentFile { attachment_id, storage_path, .. } => {
+        ShareContent::AttachmentFile {
+            attachment_id,
+            storage_path,
+            ..
+        } => {
             let name = storage_path
                 .rsplit(['/', '\\'])
                 .next()
@@ -527,7 +580,10 @@ pub(crate) async fn public_file(
         Err(response) => return response,
     };
     let bytes = match &live.object.content {
-        ShareContent::Snapshot { snapshot_id, manifest_sha256 } => {
+        ShareContent::Snapshot {
+            snapshot_id,
+            manifest_sha256,
+        } => {
             let Ok(manifest) = share_snapshot::read_share_snapshot_manifest(
                 &live.data_dir,
                 snapshot_id,
@@ -547,7 +603,8 @@ pub(crate) async fn public_file(
                 return share_unavailable();
             }
             std::fs::read(&verified.path).ok().filter(|bytes| {
-                bytes.len() as u64 == entry.byte_size && (bytes.len() as u64) <= PUBLIC_BODY_MAX_BYTES
+                bytes.len() as u64 == entry.byte_size
+                    && (bytes.len() as u64) <= PUBLIC_BODY_MAX_BYTES
             })
         }
         ShareContent::AttachmentFile { attachment_id, .. } => state
@@ -588,18 +645,22 @@ fn read_share_bytes(state: &WebState, live: &LiveShare) -> Result<Option<Vec<u8>
     let subject = live.subject.as_deref();
     match &live.object.content {
         ShareContent::Blob { sha256 } => Ok(Some(state.tenants.read_share_blob(subject, sha256)?)),
-        ShareContent::AttachmentFile { attachment_id, .. } => {
-            state.tenants.read_share_attachment_bytes(subject, attachment_id)
-        }
-        ShareContent::Snapshot { snapshot_id, manifest_sha256 } => {
+        ShareContent::AttachmentFile { attachment_id, .. } => state
+            .tenants
+            .read_share_attachment_bytes(subject, attachment_id),
+        ShareContent::Snapshot {
+            snapshot_id,
+            manifest_sha256,
+        } => {
             let manifest = share_snapshot::read_share_snapshot_manifest(
                 &live.data_dir,
                 snapshot_id,
                 manifest_sha256,
             )?;
-            let entry = manifest.entries.first().ok_or_else(|| {
-                anyhow::anyhow!("snapshot has no entries")
-            })?;
+            let entry = manifest
+                .entries
+                .first()
+                .ok_or_else(|| anyhow::anyhow!("snapshot has no entries"))?;
             let verified =
                 share_snapshot::open_snapshot_entry(&live.data_dir, snapshot_id, &entry.path)?;
             if verified.sha256 != entry.sha256 || verified.byte_size != entry.byte_size {
@@ -639,7 +700,10 @@ mod tests {
     fn owner_row_claims_are_the_tree_minted_set_only() {
         let claimed = vec!["owner-github-42".to_string()];
         // The fixed alias set: the Core user id, the personal literal, the claim.
-        assert!(owner_row_permitted(loom_core::current_user::CURRENT_USER_ID, &claimed));
+        assert!(owner_row_permitted(
+            loom_core::current_user::CURRENT_USER_ID,
+            &claimed
+        ));
         assert!(owner_row_permitted(auth::CLOUD_OWNER_ID, &claimed));
         assert!(owner_row_permitted("owner-github-42", &claimed));
         // A member id, a foreign id and an empty id never pass.

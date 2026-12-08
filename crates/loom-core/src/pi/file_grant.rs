@@ -96,8 +96,13 @@ pub(crate) const PI_FILE_GRANT_READ_WRITE_TOOLS: [&str; 3] = ["read", "write", "
 /// The exact tool set of the workflow policy: the same three native file tools plus the two managed
 /// Core business tools, in a fixed order. Nothing else is representable — the caller can never
 /// widen it.
-pub(crate) const PI_FILE_GRANT_WORKFLOW_TOOLS: [&str; 5] =
-    ["read", "write", "edit", PI_LOOM_TOOL_NAME, PI_SHARE_PAGE_TOOL_NAME];
+pub(crate) const PI_FILE_GRANT_WORKFLOW_TOOLS: [&str; 5] = [
+    "read",
+    "write",
+    "edit",
+    PI_LOOM_TOOL_NAME,
+    PI_SHARE_PAGE_TOOL_NAME,
+];
 /// `native` gets no grant at all, so it never has a tool list.
 pub(crate) const PI_FILE_GRANT_NO_TOOLS: [&str; 0] = [];
 /// A grant is scoped to one Run; twelve hours is far beyond any accepted Run and still bounded.
@@ -238,8 +243,12 @@ impl PiFileGrant {
         if execution_epoch < 1 {
             bail!("Pi file grant requires a positive execution epoch");
         }
-        let workspace_real = dunce::canonicalize(workspace)
-            .with_context(|| format!("Pi file grant workspace is unresolvable: {}", workspace.display()))?;
+        let workspace_real = dunce::canonicalize(workspace).with_context(|| {
+            format!(
+                "Pi file grant workspace is unresolvable: {}",
+                workspace.display()
+            )
+        })?;
         if !workspace_real.is_absolute() {
             bail!("Pi file grant workspace must be absolute");
         }
@@ -290,7 +299,8 @@ impl PiFileGrant {
         let fields = grant_claim_fields(claim, &self.run_id, now_ms)?;
         let mut reissued = self.clone();
         reissued.requires_claim = self.requires_claim || requires_claim || fields.is_some();
-        reissued.claim_id = fields.map_or_else(String::new, |(claim_id, _, _)| claim_id.to_string());
+        reissued.claim_id =
+            fields.map_or_else(String::new, |(claim_id, _, _)| claim_id.to_string());
         reissued.fence_generation = fields.map_or(0, |(_, fence_generation, _)| fence_generation);
         reissued.lease_expires_at_epoch_ms = fields.map_or(0, |(_, _, lease)| lease);
         Ok(reissued)
@@ -343,8 +353,8 @@ impl PiFileGrant {
             bytes.len() <= 64 * 1024,
             "Pi file grant document exceeds its size bound"
         );
-        let live: Self = serde_json::from_slice(bytes)
-            .context("Pi file grant document is unparsable")?;
+        let live: Self =
+            serde_json::from_slice(bytes).context("Pi file grant document is unparsable")?;
         anyhow::ensure!(
             self.same_identity(&live),
             "Pi file grant document identity changed"
@@ -365,7 +375,10 @@ impl PiFileGrant {
         log_path: &Path,
     ) -> Result<Self> {
         let trimmed = child_call_id.trim();
-        anyhow::ensure!(!trimmed.is_empty(), "Pi subagent requires a non-empty child call id");
+        anyhow::ensure!(
+            !trimmed.is_empty(),
+            "Pi subagent requires a non-empty child call id"
+        );
         anyhow::ensure!(
             trimmed == child_call_id && child_call_id.len() <= 128,
             "Pi subagent child call id is not a bounded identity"
@@ -386,7 +399,10 @@ impl PiFileGrant {
             expires_at_epoch_ms > 0 && expires_at_epoch_ms <= self.expires_at_epoch_ms,
             "Pi subagent expiry may only narrow the parent grant"
         );
-        anyhow::ensure!(log_path.is_absolute(), "Pi subagent guard log must be absolute");
+        anyhow::ensure!(
+            log_path.is_absolute(),
+            "Pi subagent guard log must be absolute"
+        );
         Ok(Self {
             schema: self.schema.clone(),
             run_id: child_call_id.to_string(),
@@ -477,14 +493,19 @@ impl PiFileGrant {
         // The root the shared guard binds this child to, canonicalized HERE and immediately before the
         // grant is written: a symlink, junction or `..` in the caller's path can never re-point the
         // guard at another directory.
-        let parent_real = dunce::canonicalize(Path::new(&self.workspace_real)).with_context(|| {
+        let parent_real =
+            dunce::canonicalize(Path::new(&self.workspace_real)).with_context(|| {
+                format!(
+                    "Pi worktree child parent workspace is unresolvable: {}",
+                    self.workspace_real
+                )
+            })?;
+        let worktree_real = dunce::canonicalize(worktree).with_context(|| {
             format!(
-                "Pi worktree child parent workspace is unresolvable: {}",
-                self.workspace_real
+                "Pi worktree child root is unresolvable: {}",
+                worktree.display()
             )
         })?;
-        let worktree_real = dunce::canonicalize(worktree)
-            .with_context(|| format!("Pi worktree child root is unresolvable: {}", worktree.display()))?;
         anyhow::ensure!(
             worktree_real.is_absolute(),
             "Pi worktree child root must be absolute"
@@ -616,14 +637,20 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_workspace(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("loom-pi-file-grant-{name}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("loom-pi-file-grant-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         root
     }
 
     /// The claim `loom::live_claim_for_run` would report, built directly here because these tests own
     /// the grant document, not the claim storage.
-    fn live_claim(run_id: &str, claim_id: &str, fence_generation: i64, lease_expires_at_epoch_ms: i64) -> LiveClaim {
+    fn live_claim(
+        run_id: &str,
+        claim_id: &str,
+        fence_generation: i64,
+        lease_expires_at_epoch_ms: i64,
+    ) -> LiveClaim {
         LiveClaim {
             claim_id: claim_id.to_string(),
             agent_run_id: run_id.to_string(),
@@ -689,32 +716,54 @@ mod tests {
         assert_eq!(child.log_path, log.to_string_lossy().into_owned());
         assert_eq!(child.claim_id, parent.claim_id);
         assert_eq!(child.fence_generation, parent.fence_generation);
-        assert_eq!(child.lease_expires_at_epoch_ms, parent.lease_expires_at_epoch_ms);
+        assert_eq!(
+            child.lease_expires_at_epoch_ms,
+            parent.lease_expires_at_epoch_ms
+        );
         assert_eq!(child.requires_claim, parent.requires_claim);
-        assert_eq!(child.expires_at_epoch_ms, parent.expires_at_epoch_ms - 60_000);
+        assert_eq!(
+            child.expires_at_epoch_ms,
+            parent.expires_at_epoch_ms - 60_000
+        );
         // The child document is the same 12-key shape the shared guard validates.
         let document = child.to_document().unwrap();
         assert_eq!(document.as_object().unwrap().len(), 12);
         assert_eq!(document["allowedTools"], json!(["read"]));
         // Widening or re-pointing the grant is refused, not clamped.
-        assert!(parent
-            .read_only_child("call-1", parent.expires_at_epoch_ms + 1, &log)
-            .is_err());
-        assert!(parent
-            .read_only_child("call-1", parent.expires_at_epoch_ms, Path::new("relative.jsonl"))
-            .is_err());
-        assert!(parent
-            .read_only_child("", parent.expires_at_epoch_ms - 1, &log)
-            .is_err());
-        assert!(parent
-            .read_only_child("   ", parent.expires_at_epoch_ms - 1, &log)
-            .is_err());
-        assert!(parent
-            .read_only_child("run-1", parent.expires_at_epoch_ms - 1, &log)
-            .is_err());
-        assert!(parent
-            .read_only_child(&"a".repeat(129), parent.expires_at_epoch_ms - 1, &log)
-            .is_err());
+        assert!(
+            parent
+                .read_only_child("call-1", parent.expires_at_epoch_ms + 1, &log)
+                .is_err()
+        );
+        assert!(
+            parent
+                .read_only_child(
+                    "call-1",
+                    parent.expires_at_epoch_ms,
+                    Path::new("relative.jsonl")
+                )
+                .is_err()
+        );
+        assert!(
+            parent
+                .read_only_child("", parent.expires_at_epoch_ms - 1, &log)
+                .is_err()
+        );
+        assert!(
+            parent
+                .read_only_child("   ", parent.expires_at_epoch_ms - 1, &log)
+                .is_err()
+        );
+        assert!(
+            parent
+                .read_only_child("run-1", parent.expires_at_epoch_ms - 1, &log)
+                .is_err()
+        );
+        assert!(
+            parent
+                .read_only_child(&"a".repeat(129), parent.expires_at_epoch_ms - 1, &log)
+                .is_err()
+        );
         std::fs::remove_dir_all(workspace).ok();
     }
 
@@ -737,9 +786,15 @@ mod tests {
         .unwrap()
         .unwrap();
         parent.allowed_tools = vec!["write".to_string()];
-        assert!(parent
-            .read_only_child("call-1", parent.expires_at_epoch_ms - 1, &workspace.join("child.jsonl"))
-            .is_err());
+        assert!(
+            parent
+                .read_only_child(
+                    "call-1",
+                    parent.expires_at_epoch_ms - 1,
+                    &workspace.join("child.jsonl")
+                )
+                .is_err()
+        );
         std::fs::remove_dir_all(workspace).ok();
     }
 
@@ -766,7 +821,9 @@ mod tests {
         assert_eq!(launched.live_document(&bytes).unwrap(), launched);
         // A moved claim is still the same grant identity.
         let claim = live_claim("run-1", "claim-1", 2, now + 90_000);
-        let reissued = launched.reissued_for_claim(Some(&claim), true, now).unwrap();
+        let reissued = launched
+            .reissued_for_claim(Some(&claim), true, now)
+            .unwrap();
         let moved = serde_json::to_vec(&reissued.to_document().unwrap()).unwrap();
         assert_eq!(launched.live_document(&moved).unwrap(), reissued);
         // A different Run/workspace/tool set/expiry/log is not this Host's document.
@@ -780,21 +837,37 @@ mod tests {
         assert!(launched.live_document(&bytes).is_err());
         assert!(launched.live_document(b"").is_err());
         assert!(launched.live_document(b"not json").is_err());
-        assert!(launched
-            .live_document(&vec![b' '; 64 * 1024 + 1])
-            .is_err());
+        assert!(launched.live_document(&vec![b' '; 64 * 1024 + 1]).is_err());
         std::fs::remove_dir_all(workspace).ok();
     }
 
     #[test]
     fn guarded_modes_are_explicit() {
         for (value, expected) in [
-            (json!("workspace_read_only"), PiFileAccessMode::WorkspaceReadOnly),
-            (json!({ "mode": "workspace_read_only" }), PiFileAccessMode::WorkspaceReadOnly),
-            (json!("workspace_read_write"), PiFileAccessMode::WorkspaceReadWrite),
-            (json!({ "mode": "workspace_read_write" }), PiFileAccessMode::WorkspaceReadWrite),
-            (json!("workspace_workflow"), PiFileAccessMode::WorkspaceWorkflow),
-            (json!({ "mode": "workspace_workflow" }), PiFileAccessMode::WorkspaceWorkflow),
+            (
+                json!("workspace_read_only"),
+                PiFileAccessMode::WorkspaceReadOnly,
+            ),
+            (
+                json!({ "mode": "workspace_read_only" }),
+                PiFileAccessMode::WorkspaceReadOnly,
+            ),
+            (
+                json!("workspace_read_write"),
+                PiFileAccessMode::WorkspaceReadWrite,
+            ),
+            (
+                json!({ "mode": "workspace_read_write" }),
+                PiFileAccessMode::WorkspaceReadWrite,
+            ),
+            (
+                json!("workspace_workflow"),
+                PiFileAccessMode::WorkspaceWorkflow,
+            ),
+            (
+                json!({ "mode": "workspace_workflow" }),
+                PiFileAccessMode::WorkspaceWorkflow,
+            ),
         ] {
             assert_eq!(
                 mode_from_permissions(&json!({ "loom_file_access": value })).unwrap(),
@@ -808,14 +881,23 @@ mod tests {
         assert!(!PiFileAccessMode::Native.guarded());
         assert!(PiFileAccessMode::Native.granted_tools().is_empty());
         // The legacy tool sets are untouched by the workflow mode.
-        assert_eq!(PiFileAccessMode::WorkspaceReadOnly.granted_tools(), ["read"]);
+        assert_eq!(
+            PiFileAccessMode::WorkspaceReadOnly.granted_tools(),
+            ["read"]
+        );
         assert_eq!(
             PiFileAccessMode::WorkspaceReadWrite.granted_tools(),
             ["read", "write", "edit"]
         );
         assert_eq!(
             PiFileAccessMode::WorkspaceWorkflow.granted_tools(),
-            ["read", "write", "edit", PI_LOOM_TOOL_NAME, PI_SHARE_PAGE_TOOL_NAME]
+            [
+                "read",
+                "write",
+                "edit",
+                PI_LOOM_TOOL_NAME,
+                PI_SHARE_PAGE_TOOL_NAME
+            ]
         );
     }
 
@@ -880,7 +962,10 @@ mod tests {
         // One table over both guarded modes: the document shape, identity binding and expiry are shared,
         // and only the frozen tool list differs.
         for (mode, expected_tools) in [
-            (PiFileAccessMode::WorkspaceReadOnly, vec!["read".to_string()]),
+            (
+                PiFileAccessMode::WorkspaceReadOnly,
+                vec!["read".to_string()],
+            ),
             (
                 PiFileAccessMode::WorkspaceReadWrite,
                 vec!["read".to_string(), "write".to_string(), "edit".to_string()],
@@ -930,9 +1015,19 @@ mod tests {
             // Only the workflow policy carries the managed Core business tool, and only alongside the
             // three native file tools — never on its own.
             if mode == PiFileAccessMode::WorkspaceWorkflow {
-                assert!(grant.allowed_tools.iter().any(|tool| tool == PI_LOOM_TOOL_NAME));
+                assert!(
+                    grant
+                        .allowed_tools
+                        .iter()
+                        .any(|tool| tool == PI_LOOM_TOOL_NAME)
+                );
             } else {
-                assert!(!grant.allowed_tools.iter().any(|tool| tool == PI_LOOM_TOOL_NAME));
+                assert!(
+                    !grant
+                        .allowed_tools
+                        .iter()
+                        .any(|tool| tool == PI_LOOM_TOOL_NAME)
+                );
             }
             // The document keys are exactly what the shared guard validates: eight identity/policy
             // keys plus the three claim fields and the one requirement flag, never more and never
@@ -952,7 +1047,10 @@ mod tests {
                 "leaseExpiresAtEpochMs",
                 "requiresClaim",
             ] {
-                assert!(document.get(key).is_some(), "grant document is missing {key}");
+                assert!(
+                    document.get(key).is_some(),
+                    "grant document is missing {key}"
+                );
             }
             assert_eq!(
                 document.as_object().unwrap().len(),
@@ -999,7 +1097,8 @@ mod tests {
 
     #[test]
     fn missing_workspace_is_rejected() {
-        let missing = std::env::temp_dir().join(format!("loom-pi-file-grant-missing-{}", std::process::id()));
+        let missing =
+            std::env::temp_dir().join(format!("loom-pi-file-grant-missing-{}", std::process::id()));
         let error = PiFileGrant::for_run(
             PiFileAccessMode::WorkspaceReadOnly,
             "run-1",
@@ -1282,7 +1381,9 @@ mod tests {
         .unwrap();
 
         let claim = live_claim("run-1", "claim-1", 3, now + 90_000);
-        let reissued = launched.reissued_for_claim(Some(&claim), true, now).unwrap();
+        let reissued = launched
+            .reissued_for_claim(Some(&claim), true, now)
+            .unwrap();
         assert_eq!(reissued.claim(), Some(("claim-1", 3, now + 90_000)));
         assert!(reissued.requires_claim);
         // The identity the guard validates is byte-identical: a re-issue can never re-point it.
@@ -1301,7 +1402,9 @@ mod tests {
 
         // A takeover hands the same Run a NEW fence: the re-issued document carries it, not the old one.
         let takeover = live_claim("run-1", "claim-2", 4, now + 120_000);
-        let advanced = reissued.reissued_for_claim(Some(&takeover), true, now).unwrap();
+        let advanced = reissued
+            .reissued_for_claim(Some(&takeover), true, now)
+            .unwrap();
         assert_eq!(advanced.claim(), Some(("claim-2", 4, now + 120_000)));
         assert_ne!(advanced.claim_id, reissued.claim_id);
 
@@ -1349,14 +1452,19 @@ mod tests {
     }
 
     fn worktree_fixture(name: &str) -> WorktreeFixture {
-        let base = std::env::temp_dir().join(format!("loom-pi-worktree-{name}-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("loom-pi-worktree-{name}-{}", std::process::id()));
         let parent = base.join("repo");
         let worktree = base.join("repo-mission-002");
         std::fs::create_dir_all(&parent).unwrap();
         std::fs::create_dir_all(&worktree).unwrap();
         std::fs::write(parent.join("notes.md"), "parent\n").unwrap();
         std::fs::write(worktree.join("notes.md"), "child\n").unwrap();
-        WorktreeFixture { base, parent, worktree }
+        WorktreeFixture {
+            base,
+            parent,
+            worktree,
+        }
     }
 
     /// The parent grant a write-child dispatch starts from: some policy, bound to a live claim.
@@ -1428,7 +1536,13 @@ mod tests {
         );
         assert_eq!(
             parent.allowed_tools,
-            ["read", "write", "edit", PI_LOOM_TOOL_NAME, PI_SHARE_PAGE_TOOL_NAME]
+            [
+                "read",
+                "write",
+                "edit",
+                PI_LOOM_TOOL_NAME,
+                PI_SHARE_PAGE_TOOL_NAME
+            ]
         );
         // A sibling whose NAME merely shares the child root's prefix is independent too: containment is
         // compared component-wise, never as a string prefix (the guard's `inside()` rule).
@@ -1473,7 +1587,12 @@ mod tests {
         }
         // A missing root, and a regular file, are not worktrees either.
         let error = parent
-            .worktree_write_child("call-write-1", deadline, &log, &fixture.parent.join("missing"))
+            .worktree_write_child(
+                "call-write-1",
+                deadline,
+                &log,
+                &fixture.parent.join("missing"),
+            )
             .unwrap_err()
             .to_string();
         assert!(error.contains("unresolvable"), "{error}");

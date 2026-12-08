@@ -2,6 +2,12 @@
 //! Mission; every query is scoped by `missionId`. The write paths are [`plan_import`],
 //! [`task_release`], [`claim_acquire`] and [`candidate_record`], each one Mission, one
 //! transaction.
+/// The persistent automation authority of one Plan: the approved policy, the assistant stage
+/// verdicts, and the dispatch/budget ledger. Split out of this module because nothing in it may
+/// set the Owner's own `ACCEPTED` verdict — that stays in [`review_record`].
+pub mod control;
+#[cfg(all(test, feature = "extended-tests"))]
+mod control_tests;
 pub(crate) mod pptx_preview;
 pub(crate) mod remote_artifact;
 /// The bytes of a registered local artifact, archived so a later verification re-reads what was
@@ -10,12 +16,6 @@ pub(crate) mod snapshot;
 /// The pure watchdog decision table ported from Mikka `lib/factory/watchdog.ts`: what a sweep
 /// should do for one observed Task, judged against an explicit `now` and no I/O of its own.
 pub(crate) mod watchdog;
-/// The persistent automation authority of one Plan: the approved policy, the assistant stage
-/// verdicts, and the dispatch/budget ledger. Split out of this module because nothing in it may
-/// set the Owner's own `ACCEPTED` verdict — that stays in [`review_record`].
-pub mod control;
-#[cfg(all(test, feature = "extended-tests"))]
-mod control_tests;
 
 use std::collections::{HashMap, HashSet};
 
@@ -742,7 +742,9 @@ pub fn plan_import(
             if criteria.is_empty() {
                 return Err(LoomPlanImportError::rejection(
                     LOOM_INVALID_INPUT,
-                    format!("LOOM task {task_id} acceptanceCriteria must not be empty when present"),
+                    format!(
+                        "LOOM task {task_id} acceptanceCriteria must not be empty when present"
+                    ),
                 ));
             }
             let mut task_criterion_ids: HashSet<&str> = HashSet::new();
@@ -752,16 +754,23 @@ pub fn plan_import(
                 if criterion_id.is_empty() {
                     return Err(LoomPlanImportError::rejection(
                         LOOM_INVALID_INPUT,
-                        format!("every acceptance criterion on LOOM task {task_id} requires a criterionId"),
+                        format!(
+                            "every acceptance criterion on LOOM task {task_id} requires a criterionId"
+                        ),
                     ));
                 }
                 if !task_criterion_ids.insert(criterion_id) {
                     return Err(LoomPlanImportError::rejection(
                         LOOM_CRITERION_DUPLICATE,
-                        format!("criterionId {criterion_id} is submitted more than once on task {task_id}"),
+                        format!(
+                            "criterionId {criterion_id} is submitted more than once on task {task_id}"
+                        ),
                     ));
                 }
-                rows.push(ImportedCriterion { criterion_id, text: criterion.text.trim() });
+                rows.push(ImportedCriterion {
+                    criterion_id,
+                    text: criterion.text.trim(),
+                });
             }
             serde_json::to_string(&rows)?
         } else {
@@ -947,7 +956,11 @@ fn seed_default_control_policy(
     task_rows: &[ImportedTask<'_>],
     now: &str,
 ) -> Result<()> {
-    if task_rows.is_empty() || task_rows.iter().any(|task| task.assignee_agent_id.is_none()) {
+    if task_rows.is_empty()
+        || task_rows
+            .iter()
+            .any(|task| task.assignee_agent_id.is_none())
+    {
         // Automatic execution is only meaningful when every Task names its producer. A partially
         // assigned Plan keeps the historical manual flow instead of silently dropping the unassigned
         // remainder from the standing grant.
@@ -1456,24 +1469,24 @@ pub(crate) fn loom_binding_for_run(
     let claim = live_claim_for_run(connection, agent_run_id, now)?;
     // 老库（还没有控制平面表）里不可能有 dispatch：读不到表就是「没有绑定」，不是偷偷放行也不
     // 是报错——与 `runtime::preclaim_loom_dispatch_tasks` 的表可用性判定同一个口径。
-    let dispatched = if crate::remote_execution::authority_table_available(
-        connection,
-        "loom_control_dispatch",
-    )? && crate::remote_execution::authority_table_available(
-        connection,
-        "camp_message_delivery",
-    )? {
-        connection.query_row(
-            "SELECT EXISTS(
+    let dispatched =
+        if crate::remote_execution::authority_table_available(connection, "loom_control_dispatch")?
+            && crate::remote_execution::authority_table_available(
+                connection,
+                "camp_message_delivery",
+            )?
+        {
+            connection.query_row(
+                "SELECT EXISTS(
                  SELECT 1 FROM camp_message_delivery AS delivery
                  JOIN loom_control_dispatch AS dispatch ON dispatch.delivery_id = delivery.id
                  WHERE delivery.claimed_agent_run_id = ?1)",
-            [agent_run_id],
-            |row| row.get::<_, bool>(0),
-        )?
-    } else {
-        false
-    };
+                [agent_run_id],
+                |row| row.get::<_, bool>(0),
+            )?
+        } else {
+            false
+        };
     Ok(RunLoomBinding {
         // 已持有 claim 的 Run 无论如何都是绑定的：不让「账本里查不到 dispatch」变成关掉门禁的理由。
         requires_claim: dispatched || claim.is_some(),
@@ -2170,7 +2183,10 @@ fn claim_heartbeat_in(
     if claim.released_at.is_some() {
         return Err(LoomCommandError::rejection(
             LOOM_CLAIM_ABSENT,
-            format!("claim {claim_id} on task {} is already released", claim.task_id),
+            format!(
+                "claim {claim_id} on task {} is already released",
+                claim.task_id
+            ),
         ));
     }
     if lease_expired(&claim.lease_expires_at, now) {
@@ -2212,9 +2228,8 @@ fn claim_heartbeat_in(
                 format!("claim {claim_id} carries an unreadable lease {previous_lease_expires_at}"),
             )
         })?;
-    let lease_expires_at = (previous_expires
-        + chrono::Duration::seconds(DEFAULT_CLAIM_LEASE_SECONDS))
-        .to_rfc3339();
+    let lease_expires_at =
+        (previous_expires + chrono::Duration::seconds(DEFAULT_CLAIM_LEASE_SECONDS)).to_rfc3339();
 
     // Every guard is repeated here, so the write itself is what decides: a claim released, taken
     // over or re-fenced after the read above matches no row and is refused instead of renewed.
@@ -2844,7 +2859,10 @@ pub fn candidate_record(
             |row| row.get(0),
         )
         .optional()?;
-    match (newest_candidate.as_deref(), previous_candidate_id.as_deref()) {
+    match (
+        newest_candidate.as_deref(),
+        previous_candidate_id.as_deref(),
+    ) {
         (None, None) => {}
         (Some(newest), Some(previous)) if previous == newest => {}
         (Some(newest), Some(previous)) => {
@@ -3255,12 +3273,15 @@ pub fn artifact_register(
     let resolved = resolve_artifact_path(&workspace, &relative_path)?;
     #[cfg(test)]
     artifact_swap_hook::run();
-    let (bytes, sha256, size_bytes) = snapshot::read_artifact_bytes(&resolved).map_err(|error| {
-        LoomCommandError::rejection(
-            LOOM_ARTIFACT_PATH_REJECTED,
-            format!("artifact {relative_path} cannot be read without following links: {error:#}"),
-        )
-    })?;
+    let (bytes, sha256, size_bytes) =
+        snapshot::read_artifact_bytes(&resolved).map_err(|error| {
+            LoomCommandError::rejection(
+                LOOM_ARTIFACT_PATH_REJECTED,
+                format!(
+                    "artifact {relative_path} cannot be read without following links: {error:#}"
+                ),
+            )
+        })?;
 
     // The bytes are frozen in the Managed Blob store before the artifact row exists. The candidate
     // marker makes that safe without a second transaction: a crash, or any refusal below, leaves a
@@ -3315,16 +3336,15 @@ pub fn artifact_register(
             format!("artifact {relative_path} cannot be read without following links: {error:#}"),
         )
     })?;
-    let (_, sha256_now, size_bytes_now) = snapshot::read_artifact_bytes(&resolved_now).map_err(
-        |error| {
+    let (_, sha256_now, size_bytes_now) =
+        snapshot::read_artifact_bytes(&resolved_now).map_err(|error| {
             LoomCommandError::rejection(
                 LOOM_ARTIFACT_PATH_REJECTED,
                 format!(
                     "artifact {relative_path} cannot be read without following links: {error:#}"
                 ),
             )
-        },
-    )?;
+        })?;
     if sha256_now != sha256 || size_bytes_now != size_bytes {
         return Err(LoomCommandError::rejection(
             LOOM_ARTIFACT_CONTENT_CHANGED,
@@ -3342,14 +3362,27 @@ pub fn artifact_register(
             "SELECT artifact_id FROM loom_artifact
              WHERE plan_id=?1 AND origin_key='local' AND relative_path=?2
                AND task_id IS ?3 AND agent_run_id IS ?4 AND creator_id=?5 AND sha256=?6",
-            params![&plan_id, &relative_path, &task_id, &agent_run_id, &creator_id, &sha256],
+            params![
+                &plan_id,
+                &relative_path,
+                &task_id,
+                &agent_run_id,
+                &creator_id,
+                &sha256
+            ],
             |row| row.get(0),
         )
         .optional()?;
     if let Some(artifact_id) = existing {
         // Same bytes: replay the row. An artifact registered before archiving existed gets its
         // snapshot here, and only because the file still has the digest that row recorded.
-        snapshot::record(&transaction, &artifact_id, &candidate.id, &sha256, size_bytes)?;
+        snapshot::record(
+            &transaction,
+            &artifact_id,
+            &candidate.id,
+            &sha256,
+            size_bytes,
+        )?;
         attach_gc_candidate(&transaction, &candidate.id)?;
         let artifact = read_stored_artifact(&transaction, &artifact_id)?;
         transaction.commit()?;
@@ -3649,8 +3682,7 @@ fn ensure_evidence_bytes_match(
                         LOOM_EVIDENCE_UNREADABLE,
                         format!("evidence {evidence_id} archived bytes cannot be read: {error:#}"),
                     )
-                })?
-            {
+                })? {
                 Some(bytes) => format!("{:x}", sha2::Sha256::digest(&bytes)),
                 None => {
                     // Artifacts registered before archiving existed keep their historical read.
@@ -3923,7 +3955,9 @@ pub fn artifact_preview(
             if bytes.len() as i64 != preview.size_bytes {
                 return Err(LoomCommandError::rejection(
                     LOOM_EVIDENCE_UNREADABLE,
-                    format!("evidence {artifact_id} archived bytes do not match the registered size"),
+                    format!(
+                        "evidence {artifact_id} archived bytes do not match the registered size"
+                    ),
                 ));
             }
             // The page path keeps the archived source downloadable beside the slide images.
@@ -3937,7 +3971,9 @@ pub fn artifact_preview(
             if bytes.len() as i64 != preview.size_bytes {
                 return Err(LoomCommandError::rejection(
                     LOOM_EVIDENCE_UNREADABLE,
-                    format!("evidence {artifact_id} archived bytes do not match the registered size"),
+                    format!(
+                        "evidence {artifact_id} archived bytes do not match the registered size"
+                    ),
                 ));
             }
             preview.original_bytes_base64 = Some(STANDARD.encode(&bytes));
@@ -3972,8 +4008,7 @@ pub fn artifact_preview(
             None => match String::from_utf8(bytes) {
                 Ok(text) if !text.contains('\0') => preview.text = Some(text),
                 _ => {
-                    preview.unavailable_reason =
-                        Some(LoomArtifactPreviewUnavailableReason::Binary)
+                    preview.unavailable_reason = Some(LoomArtifactPreviewUnavailableReason::Binary)
                 }
             },
         },
@@ -4597,7 +4632,9 @@ pub fn review_record(
     };
     transaction.commit()?;
     if let Err(error) = acceptance_report_sync(database, &mission_id, &task_id, &candidate_id) {
-        eprintln!("LOOM acceptance report generation remains pending for {candidate_id}: {error:#}");
+        eprintln!(
+            "LOOM acceptance report generation remains pending for {candidate_id}: {error:#}"
+        );
     }
 
     Ok(LoomReviewRecordResult {
@@ -5062,7 +5099,8 @@ pub fn verification_record_with_archives_and_receipt(
     input: LoomVerificationRecordInput,
 ) -> (Result<LoomVerificationRecordResult>, bool) {
     let mut mismatch_receipt = false;
-    let result = verification_record_internal(database, Some(data_dir), input, &mut mismatch_receipt);
+    let result =
+        verification_record_internal(database, Some(data_dir), input, &mut mismatch_receipt);
     (result, mismatch_receipt)
 }
 
@@ -5336,7 +5374,9 @@ fn verification_record_internal(
     };
     transaction.commit()?;
     if let Err(error) = acceptance_report_sync(database, &mission_id, &task_id, &candidate_id) {
-        eprintln!("LOOM acceptance report generation remains pending for {candidate_id}: {error:#}");
+        eprintln!(
+            "LOOM acceptance report generation remains pending for {candidate_id}: {error:#}"
+        );
     }
 
     Ok(LoomVerificationRecordResult {
@@ -5726,7 +5766,10 @@ mod tests {
         let worker = tasks.iter().find(|task| task.task_id == "task_a").unwrap();
         let final_task = tasks.iter().find(|task| task.task_id == "task_b").unwrap();
         assert_eq!(worker.acceptance_criteria.criteria.len(), 1);
-        assert_eq!(worker.acceptance_criteria.criteria[0].criterion_id, "worker-file");
+        assert_eq!(
+            worker.acceptance_criteria.criteria[0].criterion_id,
+            "worker-file"
+        );
         assert_eq!(final_task.acceptance_criteria.criteria.len(), 2);
     }
 
@@ -6365,14 +6408,28 @@ mod tests {
 
         plan_import(&mut database, input).unwrap();
 
-        let (enabled, task_count, reviewer, max_dispatches, max_reworks): (i64, i64, String, i64, i64) = database
+        let (enabled, task_count, reviewer, max_dispatches, max_reworks): (
+            i64,
+            i64,
+            String,
+            i64,
+            i64,
+        ) = database
             .connection()
             .query_row(
                 "SELECT enabled, json_array_length(task_ids_json), reviewers_json,
                         max_dispatches, max_reworks_per_task
                  FROM loom_control_policy",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .unwrap();
         assert_eq!(enabled, 1);
@@ -6490,9 +6547,11 @@ mod tests {
     fn mission_camp(database: &OwnedTestDatabase, mission_id: &str) -> String {
         database
             .connection()
-            .query_row("SELECT camp_id FROM mission WHERE id=?1", [mission_id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT camp_id FROM mission WHERE id=?1",
+                [mission_id],
+                |row| row.get(0),
+            )
             .unwrap()
     }
 
@@ -6513,7 +6572,10 @@ mod tests {
         {
             return conversation_id;
         }
-        let conversation_id = format!("conversation-continuation-{}", uuid::Uuid::new_v4().simple());
+        let conversation_id = format!(
+            "conversation-continuation-{}",
+            uuid::Uuid::new_v4().simple()
+        );
         let now = chrono::Utc::now().to_rfc3339();
         database
             .connection()
@@ -6572,7 +6634,15 @@ mod tests {
                     invocation_kind,anchor_message_id,current_public_tail_sequence
                  ) VALUES(?1,?2,?3,0,0,?1,'initial','continuation claim lineage',
                     'required','{}',?4,?1,1,1,?5,?5,?6,'batch',?7,0)",
-                params![run_id, camp_id, conversation_id, status, &now, ended_at, &anchor_message_id],
+                params![
+                    run_id,
+                    camp_id,
+                    conversation_id,
+                    status,
+                    &now,
+                    ended_at,
+                    &anchor_message_id
+                ],
             )
             .unwrap();
     }
@@ -7552,7 +7622,12 @@ mod tests {
         let other_lease = claim_lease(&database, &other.claim_id);
         let error = claim_heartbeat(
             &mut database,
-            heartbeat_input(&mission_id, "run_other", &other.claim_id, other.fence_generation),
+            heartbeat_input(
+                &mission_id,
+                "run_other",
+                &other.claim_id,
+                other.fence_generation,
+            ),
         )
         .unwrap_err();
         assert_eq!(
@@ -9888,8 +9963,8 @@ mod tests {
             "run_one",
             "command_one",
         );
-        let workspace = std::env::temp_dir()
-            .join(format!("loom-loom-pi-grant-claim-{}", std::process::id()));
+        let workspace =
+            std::env::temp_dir().join(format!("loom-loom-pi-grant-claim-{}", std::process::id()));
         std::fs::create_dir_all(&workspace).unwrap();
         let build = |claim: Option<&LiveClaim>| {
             PiFileGrant::for_run(
@@ -10017,8 +10092,8 @@ mod tests {
 
         let mut database = fixture();
         let mission_id = create_mission(&mut database, "LOOM pi grant reissue");
-        let workspace = std::env::temp_dir()
-            .join(format!("loom-loom-pi-grant-reissue-{}", std::process::id()));
+        let workspace =
+            std::env::temp_dir().join(format!("loom-loom-pi-grant-reissue-{}", std::process::id()));
         std::fs::create_dir_all(&workspace).unwrap();
         let log = workspace.join("guard.jsonl");
         let now = now_epoch_ms();
@@ -10645,10 +10720,16 @@ mod tests {
             preview_error: None,
             unavailable_reason: None,
         };
-        assert_eq!(preview(&database, &mission_id, &first.artifact_id).unwrap(), expected);
+        assert_eq!(
+            preview(&database, &mission_id, &first.artifact_id).unwrap(),
+            expected
+        );
         let other_mission = create_mission(&mut database, "LOOM preview other mission");
         let other_plan = LoomPlanImportInput {
-            tasks: vec![task("other_task_a", "Task A"), task("other_task_b", "Task B")],
+            tasks: vec![
+                task("other_task_a", "Task A"),
+                task("other_task_b", "Task B"),
+            ],
             dependencies: vec![edge("other_task_a", "other_task_b")],
             ..plan_input(&other_mission)
         };
@@ -10683,8 +10764,16 @@ mod tests {
         );
         assert_eq!(before.2, first.size_bytes);
 
-        write_workspace_file(&database, &mission_id, "report.md", "rewritten after register");
-        assert_eq!(preview(&database, &mission_id, &first.artifact_id).unwrap(), expected);
+        write_workspace_file(
+            &database,
+            &mission_id,
+            "report.md",
+            "rewritten after register",
+        );
+        assert_eq!(
+            preview(&database, &mission_id, &first.artifact_id).unwrap(),
+            expected
+        );
         assert_eq!(
             archived(&database, &first.artifact_id),
             before,
@@ -10759,8 +10848,12 @@ mod tests {
 
         // Legacy rows have no archive: even a readable workspace file must not become a preview.
         seed_evidence(&mut database, &mission_id);
-        let legacy = preview(&database, &mission_id, &evidence_id("evidence_one", &mission_id))
-            .unwrap();
+        let legacy = preview(
+            &database,
+            &mission_id,
+            &evidence_id("evidence_one", &mission_id),
+        )
+        .unwrap();
         assert_eq!(legacy.text, None);
         assert_eq!(
             legacy.unavailable_reason,
@@ -10786,7 +10879,9 @@ mod tests {
         write_workspace_file(&database, &mission_id, "boundary.txt", &boundary_text);
         let boundary = register(&mut database, &mission_id, "boundary.txt");
         assert_eq!(
-            preview(&database, &mission_id, &boundary.artifact_id).unwrap().text,
+            preview(&database, &mission_id, &boundary.artifact_id)
+                .unwrap()
+                .text,
             Some(boundary_text)
         );
         write_workspace_file(
@@ -10797,8 +10892,12 @@ mod tests {
         );
         let large = register(&mut database, &mission_id, "too-large.txt");
         let blob_path = |sha256: &str| {
-            database.directory().join("managed-blobs").join("sha256")
-                .join(&sha256[..2]).join(sha256)
+            database
+                .directory()
+                .join("managed-blobs")
+                .join("sha256")
+                .join(&sha256[..2])
+                .join(sha256)
         };
         // Removing the bytes proves the metadata refusal does not attempt a storage read.
         std::fs::remove_file(blob_path(&large.sha256)).unwrap();
@@ -10864,14 +10963,22 @@ mod tests {
             ("anim.gif", b"GIF89a".to_vec(), "image/gif"),
             ("report.PDF", b"%PDF-1.7\n".to_vec(), "application/pdf"),
             // Valid UTF-8 bytes in a media file still take the media branch, never the text one.
-            ("note.png", b"plain text that happens to be utf8".to_vec(), "image/png"),
+            (
+                "note.png",
+                b"plain text that happens to be utf8".to_vec(),
+                "image/png",
+            ),
             ("recording.mp4", b"video mp4".to_vec(), "video/mp4"),
             ("recording.mov", b"video mov".to_vec(), "video/quicktime"),
             ("recording.webm", b"video webm".to_vec(), "video/webm"),
             ("recording.mkv", b"video mkv".to_vec(), "video/x-matroska"),
             // XLSX stays exactly as it was: archived bytes in `bytesBase64`, no Office rendering
             // and no original-bytes field to duplicate them.
-            ("table.xlsx", b"PK\x03\x04xlsx".to_vec(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            (
+                "table.xlsx",
+                b"PK\x03\x04xlsx".to_vec(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
         ] {
             std::fs::write(workspace.join(path), &bytes).unwrap();
             let artifact = register(&mut database, &mission_id, path);
@@ -10879,11 +10986,18 @@ mod tests {
             assert_eq!(result.media_type.as_deref(), Some(media_type), "{path}");
             assert_eq!(result.text, None, "{path} must not be served as text");
             assert_eq!(result.unavailable_reason, None, "{path}");
-            assert_eq!(result.original_bytes_base64, None, "{path} carries no rendered Office original");
+            assert_eq!(
+                result.original_bytes_base64, None,
+                "{path} carries no rendered Office original"
+            );
             assert_eq!(result.preview_error, None, "{path} needs no conversion");
             assert_eq!(
                 result.bytes_base64.as_deref(),
-                Some(base64::engine::general_purpose::STANDARD.encode(&bytes).as_str()),
+                Some(
+                    base64::engine::general_purpose::STANDARD
+                        .encode(&bytes)
+                        .as_str()
+                ),
                 "{path} must carry the archived bytes"
             );
             assert_eq!(
@@ -10908,8 +11022,12 @@ mod tests {
         std::fs::write(workspace.join("huge.png"), &oversized).unwrap();
         let huge = register(&mut database, &mission_id, "huge.png");
         std::fs::remove_file(
-            database.directory().join("managed-blobs").join("sha256")
-                .join(&huge.sha256[..2]).join(&huge.sha256),
+            database
+                .directory()
+                .join("managed-blobs")
+                .join("sha256")
+                .join(&huge.sha256[..2])
+                .join(&huge.sha256),
         )
         .unwrap();
         let too_large = preview(&database, &huge.artifact_id);
@@ -10975,13 +11093,26 @@ mod tests {
             );
         }
         // A directory that merely looks like a document, a longer suffix and a bare word are not.
-        for path in ["report.docx/notes.md", "report.docx.bak", "docx", "", "report.pdf"] {
+        for path in [
+            "report.docx/notes.md",
+            "report.docx.bak",
+            "docx",
+            "",
+            "report.pdf",
+        ] {
             assert_eq!(artifact_preview_office(path), None, "{path}");
         }
-        let docx_media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-        assert_eq!(artifact_preview_media_type("report.docx"), Some(docx_media_type));
+        let docx_media_type =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        assert_eq!(
+            artifact_preview_media_type("report.docx"),
+            Some(docx_media_type)
+        );
         // Existing media recognition is unchanged, and SVG/HTML stay out of the whitelist.
-        assert_eq!(artifact_preview_media_type("report.pdf"), Some("application/pdf"));
+        assert_eq!(
+            artifact_preview_media_type("report.pdf"),
+            Some("application/pdf")
+        );
         assert_eq!(
             artifact_preview_media_type("table.xlsx"),
             Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -11012,7 +11143,8 @@ mod tests {
             )
             .unwrap()
         };
-        let docx_media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let docx_media_type =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
         let workspace = mission_workspace(database.connection(), &mission_id).unwrap();
         // Not a ZIP at all: the package parse refuses this before any converter lookup, so the
         // result is the same on a machine that happens to have LibreOffice installed.
@@ -11029,7 +11161,10 @@ mod tests {
             result.bytes_base64, None,
             "assertion the archived zip is never served as PDF bytes"
         );
-        assert_eq!(result.text, None, "assertion a DOCX hit never falls back to text");
+        assert_eq!(
+            result.text, None,
+            "assertion a DOCX hit never falls back to text"
+        );
         assert_eq!(result.unavailable_reason, None);
         assert_eq!(
             result.preview_error.as_deref(),
@@ -11037,7 +11172,11 @@ mod tests {
         );
         assert_eq!(
             result.original_bytes_base64.as_deref(),
-            Some(base64::engine::general_purpose::STANDARD.encode(&original).as_str()),
+            Some(
+                base64::engine::general_purpose::STANDARD
+                    .encode(&original)
+                    .as_str()
+            ),
             "assertion the verified original stays downloadable beside the failure"
         );
 
@@ -11046,8 +11185,12 @@ mod tests {
         std::fs::write(workspace.join("huge.docx"), &oversized).unwrap();
         let huge = register(&mut database, &mission_id, "huge.docx");
         std::fs::remove_file(
-            database.directory().join("managed-blobs").join("sha256")
-                .join(&huge.sha256[..2]).join(&huge.sha256),
+            database
+                .directory()
+                .join("managed-blobs")
+                .join("sha256")
+                .join(&huge.sha256[..2])
+                .join(&huge.sha256),
         )
         .unwrap();
         let too_large = preview(&database, &huge.artifact_id);
@@ -11114,7 +11257,9 @@ mod tests {
         .unwrap();
         // Whether LibreOffice is installed decides which failure status this is; both carry no
         // slides, so the assertion never depends on the machine's PATH or starts a process.
-        let pptx = result.pptx_preview.expect("the PPTX page path still answers");
+        let pptx = result
+            .pptx_preview
+            .expect("the PPTX page path still answers");
         assert!(
             pptx.status == "missing_dependency" || pptx.status == "conversion_failed",
             "{}",
@@ -11126,7 +11271,11 @@ mod tests {
         assert_eq!(result.preview_error, None);
         assert_eq!(
             result.original_bytes_base64.as_deref(),
-            Some(base64::engine::general_purpose::STANDARD.encode(&original).as_str())
+            Some(
+                base64::engine::general_purpose::STANDARD
+                    .encode(&original)
+                    .as_str()
+            )
         );
     }
 
@@ -11259,12 +11408,10 @@ mod tests {
             claim_input(&mission_id, "task_a", "run-first", "command_one"),
         )
         .unwrap();
-        let produced = artifact_register(
-            &mut database, "agent_1", producer_input("run-first"),
-        ).unwrap();
-        let replay = artifact_register(
-            &mut database, "agent_1", producer_input("run-first"),
-        ).unwrap();
+        let produced =
+            artifact_register(&mut database, "agent_1", producer_input("run-first")).unwrap();
+        let replay =
+            artifact_register(&mut database, "agent_1", producer_input("run-first")).unwrap();
         assert!(replay.replayed);
         assert_eq!(replay.artifact.artifact_id, produced.artifact.artifact_id);
         // The rework is a new Run under a new claim: the first lease lapsed and the second Run took
@@ -11280,13 +11427,15 @@ mod tests {
             claim.fence_generation + 1,
             "assertion the rework advances the fence generation"
         );
-        let next_run = artifact_register(
-            &mut database, "agent_1", producer_input("run-rework"),
-        ).unwrap();
+        let next_run =
+            artifact_register(&mut database, "agent_1", producer_input("run-rework")).unwrap();
         assert!(!next_run.replayed);
         assert_ne!(next_run.artifact.artifact_id, produced.artifact.artifact_id);
         assert_eq!(next_run.artifact.sha256, produced.artifact.sha256);
-        assert_eq!(next_run.artifact.agent_run_id.as_deref(), Some("run-rework"));
+        assert_eq!(
+            next_run.artifact.agent_run_id.as_deref(),
+            Some("run-rework")
+        );
         assert_eq!(next_run.artifact.task_id.as_deref(), Some("task_a"));
         assert_eq!(next_run.artifact.creator_id, "agent_1");
     }
@@ -12293,10 +12442,7 @@ mod tests {
             "assertion a_released_task_holds_no_claim"
         );
         assert_eq!(
-            count(
-                &database,
-                "SELECT COUNT(*) FROM loom_control_dispatch"
-            ),
+            count(&database, "SELECT COUNT(*) FROM loom_control_dispatch"),
             0,
             "assertion a_plan_without_a_claim_dispatches_nothing"
         );
@@ -12321,10 +12467,7 @@ mod tests {
             "assertion the_claim_path_writes_loom_claim"
         );
         assert_eq!(
-            count(
-                &database,
-                "SELECT COUNT(*) FROM loom_control_dispatch"
-            ),
+            count(&database, "SELECT COUNT(*) FROM loom_control_dispatch"),
             0,
             "assertion a_claim_alone_writes_no_dispatch"
         );

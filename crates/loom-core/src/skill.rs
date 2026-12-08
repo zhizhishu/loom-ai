@@ -1042,7 +1042,9 @@ impl SkillLibraryService {
             }
             let learned: (Option<String>, bool, String) = database.connection().query_row(
                 "SELECT learned_by_agent_id, learned_locked, learned_state FROM skill WHERE id=?1",
-                [&existing.id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+                [&existing.id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
             if learned.1 || learned.0.as_deref() != Some(input.agent_id.as_str()) {
                 anyhow::bail!("Skill is locked or belongs to another assistant");
             }
@@ -1057,7 +1059,10 @@ impl SkillLibraryService {
             input.instructions.trim()
         );
         fs::write(source_root.join("SKILL.md"), markdown.as_bytes())?;
-        let verified_path = self.root.join(".learning").join(format!("verify-{}", Uuid::new_v4()));
+        let verified_path = self
+            .root
+            .join(".learning")
+            .join(format!("verify-{}", Uuid::new_v4()));
         let candidate = match stage_candidate(&source_root, &input.name, &verified_path) {
             Ok(candidate) => candidate,
             Err(error) => {
@@ -1071,7 +1076,8 @@ impl SkillLibraryService {
                 let _ = remove_directory_if_present(&verified_path);
                 let state: String = database.connection().query_row(
                     "SELECT learned_state FROM skill WHERE id=?1",
-                    [&existing.id], |row| row.get(0),
+                    [&existing.id],
+                    |row| row.get(0),
                 )?;
                 return Ok(json!({
                     "skillId": existing.id,
@@ -1082,7 +1088,10 @@ impl SkillLibraryService {
             }
         }
 
-        let skill_id = existing.as_ref().map(|skill| skill.id.clone()).unwrap_or_else(|| Uuid::new_v4().to_string());
+        let skill_id = existing
+            .as_ref()
+            .map(|skill| skill.id.clone())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         let revision_id = Uuid::new_v4().to_string();
         let library_root = crate::member_capability::admit_skill_library_root(self.root())?
             .to_string_lossy()
@@ -1118,33 +1127,61 @@ impl SkillLibraryService {
         let transaction = database.connection_mut().transaction()?;
         let is_update = existing.is_some();
         if let Some(existing) = &existing {
-            insert_revision(&transaction,&revision_id,&existing.id,&revision_candidate,
-                SkillRevisionSourceType::LocalFolder,&source_metadata,&now)?;
+            insert_revision(
+                &transaction,
+                &revision_id,
+                &existing.id,
+                &revision_candidate,
+                SkillRevisionSourceType::LocalFolder,
+                &source_metadata,
+                &now,
+            )?;
             let changed = transaction.execute(
                 "UPDATE skill SET current_revision_id=?1, version=version+1, updated_at=?2,
                  learned_state='stale' WHERE id=?3 AND version=?4",
-                params![revision_id,now,existing.id,existing.version])?;
-            if changed != 1 { anyhow::bail!("Skill changed while recording the suggestion"); }
+                params![revision_id, now, existing.id, existing.version],
+            )?;
+            if changed != 1 {
+                anyhow::bail!("Skill changed while recording the suggestion");
+            }
             transaction.execute(
                 "UPDATE skill_group_assignment SET revision_id=?1, updated_at=?2 WHERE skill_id=?3",
-                params![revision_id,now,existing.id])?;
+                params![revision_id, now, existing.id],
+            )?;
         } else {
             transaction.execute(
                 "INSERT INTO skill(id,name,origin,enabled,lifecycle_status,current_revision_id,version,created_at,updated_at,learned_by_agent_id,learned_state)
                  VALUES(?1,?2,'imported',1,'active',NULL,1,?3,?3,?4,'stale')",
                 params![skill_id,input.name,now,input.agent_id])?;
-            insert_revision(&transaction,&revision_id,&skill_id,&revision_candidate,
-                SkillRevisionSourceType::LocalFolder,&source_metadata,&now)?;
-            transaction.execute("UPDATE skill SET current_revision_id=?1 WHERE id=?2",params![revision_id,skill_id])?;
-            insert_default_group_assignments(&transaction,&skill_id,&revision_id,&now)?;
+            insert_revision(
+                &transaction,
+                &revision_id,
+                &skill_id,
+                &revision_candidate,
+                SkillRevisionSourceType::LocalFolder,
+                &source_metadata,
+                &now,
+            )?;
+            transaction.execute(
+                "UPDATE skill SET current_revision_id=?1 WHERE id=?2",
+                params![revision_id, skill_id],
+            )?;
+            insert_default_group_assignments(&transaction, &skill_id, &revision_id, &now)?;
             transaction.execute(
                 "INSERT INTO member_skill_source(skill_id,library_root,registered_at,owner_agent_id,visibility_scope)
                  VALUES(?1,?2,?3,?4,'private')",
                 params![skill_id,library_root,now,input.agent_id])?;
         }
-        append_skill_event(&transaction,"skill.learned_suggested",&skill_id,
-            &ActorRef::Agent { agent_id: input.agent_id.clone(), source_agent_run_id: input.agent_run_id.clone() },
-            json!({"skillId":skill_id,"revisionId":revision_id,"state":"stale"}))?;
+        append_skill_event(
+            &transaction,
+            "skill.learned_suggested",
+            &skill_id,
+            &ActorRef::Agent {
+                agent_id: input.agent_id.clone(),
+                source_agent_run_id: input.agent_run_id.clone(),
+            },
+            json!({"skillId":skill_id,"revisionId":revision_id,"state":"stale"}),
+        )?;
         transaction.commit()?;
         Ok(json!({
             "skillId": skill_id,
@@ -1661,7 +1698,9 @@ impl SkillLibraryService {
     }
 
     pub fn set_metadata(
-        &self, database: &mut Database, envelope: &CommandEnvelope<SetSkillMetadataCommand>,
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<SetSkillMetadataCommand>,
     ) -> Result<CommandExecution> {
         self.gateway.execute(database, envelope, |tx| {
             let Some(current) = self.get_with_connection(tx, &envelope.payload.skill_id)? else {
@@ -2667,9 +2706,17 @@ fn skill_view_from_row(row: &Row<'_>) -> rusqlite::Result<SkillView> {
         enabled: row.get(3)?,
         lifecycle_status: row.get(4)?,
         visibility_scope: row.get(20)?,
-        learned: row.get::<_, Option<String>>(21)?.map(|agent_id| -> rusqlite::Result<LearnedSkillView> {
-            Ok(LearnedSkillView { agent_id, state: row.get(22)?, pinned: row.get(23)?, locked: row.get(24)? })
-        }).transpose()?,
+        learned: row
+            .get::<_, Option<String>>(21)?
+            .map(|agent_id| -> rusqlite::Result<LearnedSkillView> {
+                Ok(LearnedSkillView {
+                    agent_id,
+                    state: row.get(22)?,
+                    pinned: row.get(23)?,
+                    locked: row.get(24)?,
+                })
+            })
+            .transpose()?,
         version: row.get(5)?,
         created_at: row.get(6)?,
         updated_at: row.get(7)?,
@@ -4475,22 +4522,86 @@ mod slow_tests {
         library.install_bundled_skills(&mut db).unwrap();
         let skill = library.list(&db).unwrap().remove(0);
         db.connection().execute("INSERT INTO member_skill_source(skill_id,library_root,registered_at,owner_agent_id) VALUES(?1,'root','now','owner')", [&skill.id]).unwrap();
-        let command = |id: &str, version, scope: &str| user_envelope(id, SetSkillMetadataCommand {
-            skill_id: skill.id.clone(), expected_version:version,
-            patch: SkillMetadataPatch { visibility_scope:Some(scope.to_string()),learned_state:None,pinned:None,locked:None }
-        });
-        let first=command("meta-global",skill.version,"global");
-        assert_eq!(library.set_metadata(&mut db,&first).unwrap().result.status,CommandResultStatus::Applied);
-        assert!(library.set_metadata(&mut db,&first).unwrap().replayed);
-        assert_eq!(library.set_metadata(&mut db,&command("meta-conflict",skill.version,"private")).unwrap().result.status,CommandResultStatus::Rejected);
-        assert_eq!(library.set_metadata(&mut db,&command("meta-invalid",skill.version+1,"invalid")).unwrap().result.status,CommandResultStatus::Rejected);
+        let command = |id: &str, version, scope: &str| {
+            user_envelope(
+                id,
+                SetSkillMetadataCommand {
+                    skill_id: skill.id.clone(),
+                    expected_version: version,
+                    patch: SkillMetadataPatch {
+                        visibility_scope: Some(scope.to_string()),
+                        learned_state: None,
+                        pinned: None,
+                        locked: None,
+                    },
+                },
+            )
+        };
+        let first = command("meta-global", skill.version, "global");
+        assert_eq!(
+            library.set_metadata(&mut db, &first).unwrap().result.status,
+            CommandResultStatus::Applied
+        );
+        assert!(library.set_metadata(&mut db, &first).unwrap().replayed);
+        assert_eq!(
+            library
+                .set_metadata(&mut db, &command("meta-conflict", skill.version, "private"))
+                .unwrap()
+                .result
+                .status,
+            CommandResultStatus::Rejected
+        );
+        assert_eq!(
+            library
+                .set_metadata(
+                    &mut db,
+                    &command("meta-invalid", skill.version + 1, "invalid")
+                )
+                .unwrap()
+                .result
+                .status,
+            CommandResultStatus::Rejected
+        );
         db.connection().execute("INSERT INTO member_capability_choice VALUES('other','skill',?1,1,'explicit','now')",[format!("library:{}",skill.id)]).unwrap();
-        assert_eq!(library.set_metadata(&mut db,&command("meta-private",skill.version+1,"private")).unwrap().result.status,CommandResultStatus::Applied);
-        let selected:bool=db.connection().query_row("SELECT selected FROM member_capability_choice WHERE agent_id='other'",[],|r|r.get(0)).unwrap();
+        assert_eq!(
+            library
+                .set_metadata(
+                    &mut db,
+                    &command("meta-private", skill.version + 1, "private")
+                )
+                .unwrap()
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        let selected: bool = db
+            .connection()
+            .query_row(
+                "SELECT selected FROM member_capability_choice WHERE agent_id='other'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert!(!selected);
-        db.connection().execute("UPDATE member_skill_source SET owner_agent_id=NULL WHERE skill_id=?1",[&skill.id]).unwrap();
-        assert_eq!(library.set_metadata(&mut db,&command("meta-unowned",skill.version+2,"global")).unwrap().result.status,CommandResultStatus::Rejected);
-        drop(db);remove_directory_if_present(&root).unwrap();
+        db.connection()
+            .execute(
+                "UPDATE member_skill_source SET owner_agent_id=NULL WHERE skill_id=?1",
+                [&skill.id],
+            )
+            .unwrap();
+        assert_eq!(
+            library
+                .set_metadata(
+                    &mut db,
+                    &command("meta-unowned", skill.version + 2, "global")
+                )
+                .unwrap()
+                .result
+                .status,
+            CommandResultStatus::Rejected
+        );
+        drop(db);
+        remove_directory_if_present(&root).unwrap();
     }
 
     #[test]
@@ -4499,30 +4610,73 @@ mod slow_tests {
         let mut db = Database::open(&root.join("db")).unwrap();
         let library = SkillLibraryService::new(root.join("skills")).unwrap();
         let input = |agent: &str| LearnedSkillSuggestionInput {
-            camp_id: "camp".into(), agent_id: agent.into(), agent_run_id: "run".into(),
-            name: "triage-release".into(), description: "Triage a release".into(),
+            camp_id: "camp".into(),
+            agent_id: agent.into(),
+            agent_run_id: "run".into(),
+            name: "triage-release".into(),
+            description: "Triage a release".into(),
             instructions: "1. Inspect evidence.\n2. Ship only after gates pass.".into(),
             rationale: "The user confirmed this repeatable release workflow.".into(),
         };
         let first = library.suggest_learned(&mut db, input("bot-a")).unwrap();
         assert_eq!(first["state"], "stale");
-        let skill = library.list(&db).unwrap().into_iter().find(|s| s.name=="triage-release").unwrap();
+        let skill = library
+            .list(&db)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.name == "triage-release")
+            .unwrap();
         assert!(skill.enabled);
         assert_eq!(skill.visibility_scope, "private");
-        assert_eq!(skill.learned.unwrap(), LearnedSkillView{agent_id:"bot-a".into(),state:"stale".into(),pinned:false,locked:false});
-        let stored_root: String = db.connection().query_row(
-            "SELECT library_root FROM member_skill_source WHERE skill_id=?1",
-            [&skill.id], |row| row.get(0),
-        ).unwrap();
-        assert_eq!(stored_root, std::fs::canonicalize(library.root()).unwrap().to_string_lossy());
-        assert!(crate::member_capability::require_selectable_skill_source(db.connection(), &library, &skill.id).is_err());
-        db.connection().execute("UPDATE skill SET learned_state='active' WHERE id=?1", [&skill.id]).unwrap();
-        crate::member_capability::require_selectable_skill_source(db.connection(), &library, &skill.id).unwrap();
+        assert_eq!(
+            skill.learned.unwrap(),
+            LearnedSkillView {
+                agent_id: "bot-a".into(),
+                state: "stale".into(),
+                pinned: false,
+                locked: false
+            }
+        );
+        let stored_root: String = db
+            .connection()
+            .query_row(
+                "SELECT library_root FROM member_skill_source WHERE skill_id=?1",
+                [&skill.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            stored_root,
+            std::fs::canonicalize(library.root())
+                .unwrap()
+                .to_string_lossy()
+        );
+        assert!(
+            crate::member_capability::require_selectable_skill_source(
+                db.connection(),
+                &library,
+                &skill.id
+            )
+            .is_err()
+        );
+        db.connection()
+            .execute(
+                "UPDATE skill SET learned_state='active' WHERE id=?1",
+                [&skill.id],
+            )
+            .unwrap();
+        crate::member_capability::require_selectable_skill_source(
+            db.connection(),
+            &library,
+            &skill.id,
+        )
+        .unwrap();
         let again = library.suggest_learned(&mut db, input("bot-a")).unwrap();
         assert_eq!(again["unchanged"], true);
         assert_eq!(again["state"], "active");
         assert!(library.suggest_learned(&mut db, input("bot-b")).is_err());
-        drop(db); remove_directory_if_present(&root).unwrap();
+        drop(db);
+        remove_directory_if_present(&root).unwrap();
     }
 
     fn user_envelope<P>(command_id: &str, payload: P) -> CommandEnvelope<P> {

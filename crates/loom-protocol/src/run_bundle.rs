@@ -288,70 +288,135 @@ pub fn attach_pi_remote_settings(
     bundle: &mut RunBundleV1,
     settings: &PiRemoteSettingsV1,
 ) -> Result<(), BundleReject> {
-    validate(bundle, &BundleExpectation {
-        run_id: &bundle.run_id, attempt: bundle.attempt, adapter_kind: ADAPTER_PI,
-    })?;
+    validate(
+        bundle,
+        &BundleExpectation {
+            run_id: &bundle.run_id,
+            attempt: bundle.attempt,
+            adapter_kind: ADAPTER_PI,
+        },
+    )?;
     let mut candidate = bundle.clone();
     let bytes = serde_json::to_vec(settings).map_err(|_| BundleReject::Content)?;
     let file = BundleFile {
         artifact: BundleArtifact::RuntimeSettings,
-        label: LABEL_SETTINGS.into(), path: "settings.json".into(),
-        bytes: bytes.len(), content: STANDARD.encode(bytes),
+        label: LABEL_SETTINGS.into(),
+        path: "settings.json".into(),
+        bytes: bytes.len(),
+        content: STANDARD.encode(bytes),
     };
-    if candidate.files.iter().any(|file| file.artifact == BundleArtifact::RuntimeSettings) {
+    if candidate
+        .files
+        .iter()
+        .any(|file| file.artifact == BundleArtifact::RuntimeSettings)
+    {
         return Err(BundleReject::Duplicate);
     }
     candidate.files.push(file);
-    candidate.files.sort_by(|left, right| left.artifact.rank().cmp(&right.artifact.rank())
-        .then(left.label.cmp(&right.label)));
+    candidate.files.sort_by(|left, right| {
+        left.artifact
+            .rank()
+            .cmp(&right.artifact.rank())
+            .then(left.label.cmp(&right.label))
+    });
     candidate.digest = bundle_digest(&candidate)?;
-    validate(&candidate, &BundleExpectation {
-        run_id: &candidate.run_id, attempt: candidate.attempt, adapter_kind: ADAPTER_PI,
-    })?;
+    validate(
+        &candidate,
+        &BundleExpectation {
+            run_id: &candidate.run_id,
+            attempt: candidate.attempt,
+            adapter_kind: ADAPTER_PI,
+        },
+    )?;
     *bundle = candidate;
     Ok(())
 }
 
-pub fn pi_remote_settings(bundle: &RunBundleV1) -> Result<Option<PiRemoteSettingsV1>, BundleReject> {
-    if bundle.adapter_kind != ADAPTER_PI { return Err(BundleReject::Adapter); }
-    let Some(file) = bundle.files.iter().find(|file| file.artifact == BundleArtifact::RuntimeSettings)
-    else { return Ok(None); };
-    let settings: PiRemoteSettingsV1 = serde_json::from_slice(&decode_file(file)?)
-        .map_err(|_| BundleReject::Content)?;
+pub fn pi_remote_settings(
+    bundle: &RunBundleV1,
+) -> Result<Option<PiRemoteSettingsV1>, BundleReject> {
+    if bundle.adapter_kind != ADAPTER_PI {
+        return Err(BundleReject::Adapter);
+    }
+    let Some(file) = bundle
+        .files
+        .iter()
+        .find(|file| file.artifact == BundleArtifact::RuntimeSettings)
+    else {
+        return Ok(None);
+    };
+    let settings: PiRemoteSettingsV1 =
+        serde_json::from_slice(&decode_file(file)?).map_err(|_| BundleReject::Content)?;
     let binding = &settings.binding;
-    if settings.schema_version != 1 || settings.adapter_kind != ADAPTER_PI
-        || binding.schema_version != 3 || binding.extension_version != "loom-pi-host-v13"
-        || binding.host_binding_generation != 1 || binding.execution_epoch < 1
+    if settings.schema_version != 1
+        || settings.adapter_kind != ADAPTER_PI
+        || binding.schema_version != 3
+        || binding.extension_version != "loom-pi-host-v13"
+        || binding.host_binding_generation != 1
+        || binding.execution_epoch < 1
         || binding.execution_epoch > (1_i64 << 53) - 1
         || !(1..=(1_i64 << 53) - 1).contains(&binding.native_binding_generation)
         || binding.agent_run_id != bundle.run_id
         || !plain_text(&binding.host_instance_id, 128)
         || !plain_text(&binding.native_binding_id, 128)
-        || binding.expected_native_session_id.as_deref().is_some_and(|id| !identifier(id, 128))
-    { return Err(BundleReject::Content); }
-    let bootstrap = bundle.files.iter().find(|file| file.artifact == BundleArtifact::BootstrapPrompt)
+        || binding
+            .expected_native_session_id
+            .as_deref()
+            .is_some_and(|id| !identifier(id, 128))
+    {
+        return Err(BundleReject::Content);
+    }
+    let bootstrap = bundle
+        .files
+        .iter()
+        .find(|file| file.artifact == BundleArtifact::BootstrapPrompt)
         .ok_or(BundleReject::MissingBootstrap)?;
     if binding.bootstrap.as_bytes() != decode_file(bootstrap)?
-        || binding.bootstrap_payload_digest != format!("{:x}", Sha256::digest(binding.bootstrap.as_bytes()))
-    { return Err(BundleReject::Digest); }
+        || binding.bootstrap_payload_digest
+            != format!("{:x}", Sha256::digest(binding.bootstrap.as_bytes()))
+    {
+        return Err(BundleReject::Digest);
+    }
     if let Some(grant) = &settings.file_grant {
-        let tools = grant.allowed_tools.iter().map(String::as_str).collect::<Vec<_>>();
-        if grant.schema != "loom.runtime.file-guard.v1" || grant.run_id != bundle.run_id
-            || grant.bot_id != bundle.agent_id || grant.execution_epoch != binding.execution_epoch
-            || !matches!(tools.as_slice(), ["read"] | ["read", "write", "edit"] | ["read", "write", "edit", "loom_loom"] | ["read", "write", "edit", "loom_loom", "loom_share_page"])
+        let tools = grant
+            .allowed_tools
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        if grant.schema != "loom.runtime.file-guard.v1"
+            || grant.run_id != bundle.run_id
+            || grant.bot_id != bundle.agent_id
+            || grant.execution_epoch != binding.execution_epoch
+            || !matches!(
+                tools.as_slice(),
+                ["read"]
+                    | ["read", "write", "edit"]
+                    | ["read", "write", "edit", "loom_loom"]
+                    | ["read", "write", "edit", "loom_loom", "loom_share_page"]
+            )
             || !(1..=(1_i64 << 53) - 1).contains(&grant.expires_at_epoch_ms)
             || !(0..=(1_i64 << 53) - 1).contains(&grant.fence_generation)
             || !(0..=(1_i64 << 53) - 1).contains(&grant.lease_expires_at_epoch_ms)
-            || (grant.claim_id.is_empty() && (grant.fence_generation != 0 || grant.lease_expires_at_epoch_ms != 0))
-            || (!grant.claim_id.is_empty() && (!grant.requires_claim || grant.fence_generation == 0 || grant.lease_expires_at_epoch_ms == 0))
-        { return Err(BundleReject::Content); }
+            || (grant.claim_id.is_empty()
+                && (grant.fence_generation != 0 || grant.lease_expires_at_epoch_ms != 0))
+            || (!grant.claim_id.is_empty()
+                && (!grant.requires_claim
+                    || grant.fence_generation == 0
+                    || grant.lease_expires_at_epoch_ms == 0))
+        {
+            return Err(BundleReject::Content);
+        }
     }
     if let Some(purge) = &settings.pi_purge
-        && (purge.mode != "append" || purge.persona.trim().is_empty()
-            || purge.persona.len() > 16 * 1024 || purge.persona.contains('\0')
+        && (purge.mode != "append"
+            || purge.persona.trim().is_empty()
+            || purge.persona.len() > 16 * 1024
+            || purge.persona.contains('\0')
             || purge.persona_sha256 != format!("{:x}", Sha256::digest(purge.persona.as_bytes()))
             || settings.file_grant.is_none())
-    { return Err(BundleReject::Content); }
+    {
+        return Err(BundleReject::Content);
+    }
     Ok(Some(settings))
 }
 
@@ -389,47 +454,106 @@ pub struct DshRemoteSettingsV1 {
     pub local_hook: Option<serde_json::Value>,
 }
 
-pub fn attach_dsh_remote_settings(bundle: &mut RunBundleV1, settings: &DshRemoteSettingsV1) -> Result<(), BundleReject> {
-    validate(bundle, &BundleExpectation {
-        run_id: &bundle.run_id, attempt: bundle.attempt, adapter_kind: ADAPTER_DEEPSEEK_HARNESS,
-    })?;
-    if bundle.files.iter().any(|file| file.artifact == BundleArtifact::RuntimeSettings) {
+pub fn attach_dsh_remote_settings(
+    bundle: &mut RunBundleV1,
+    settings: &DshRemoteSettingsV1,
+) -> Result<(), BundleReject> {
+    validate(
+        bundle,
+        &BundleExpectation {
+            run_id: &bundle.run_id,
+            attempt: bundle.attempt,
+            adapter_kind: ADAPTER_DEEPSEEK_HARNESS,
+        },
+    )?;
+    if bundle
+        .files
+        .iter()
+        .any(|file| file.artifact == BundleArtifact::RuntimeSettings)
+    {
         return Err(BundleReject::Duplicate);
     }
     let mut candidate = bundle.clone();
     let bytes = serde_json::to_vec(settings).map_err(|_| BundleReject::Content)?;
-    candidate.files.push(BundleFile { artifact:BundleArtifact::RuntimeSettings,
-        label:LABEL_SETTINGS.into(), path:"settings.json".into(), bytes:bytes.len(), content:STANDARD.encode(bytes) });
-    candidate.files.sort_by_key(|file| (file.artifact.rank(), file.label.clone()));
+    candidate.files.push(BundleFile {
+        artifact: BundleArtifact::RuntimeSettings,
+        label: LABEL_SETTINGS.into(),
+        path: "settings.json".into(),
+        bytes: bytes.len(),
+        content: STANDARD.encode(bytes),
+    });
+    candidate
+        .files
+        .sort_by_key(|file| (file.artifact.rank(), file.label.clone()));
     candidate.digest = bundle_digest(&candidate)?;
-    validate(&candidate, &BundleExpectation {
-        run_id: &candidate.run_id, attempt:candidate.attempt, adapter_kind:ADAPTER_DEEPSEEK_HARNESS,
-    })?;
+    validate(
+        &candidate,
+        &BundleExpectation {
+            run_id: &candidate.run_id,
+            attempt: candidate.attempt,
+            adapter_kind: ADAPTER_DEEPSEEK_HARNESS,
+        },
+    )?;
     *bundle = candidate;
     Ok(())
 }
 
-pub fn dsh_remote_settings(bundle: &RunBundleV1) -> Result<Option<DshRemoteSettingsV1>, BundleReject> {
-    if bundle.adapter_kind != ADAPTER_DEEPSEEK_HARNESS { return Err(BundleReject::Adapter); }
-    let Some(file) = bundle.files.iter().find(|file| file.artifact == BundleArtifact::RuntimeSettings)
-    else { return Ok(None); };
-    let settings: DshRemoteSettingsV1 = serde_json::from_slice(&decode_file(file)?).map_err(|_| BundleReject::Content)?;
+pub fn dsh_remote_settings(
+    bundle: &RunBundleV1,
+) -> Result<Option<DshRemoteSettingsV1>, BundleReject> {
+    if bundle.adapter_kind != ADAPTER_DEEPSEEK_HARNESS {
+        return Err(BundleReject::Adapter);
+    }
+    let Some(file) = bundle
+        .files
+        .iter()
+        .find(|file| file.artifact == BundleArtifact::RuntimeSettings)
+    else {
+        return Ok(None);
+    };
+    let settings: DshRemoteSettingsV1 =
+        serde_json::from_slice(&decode_file(file)?).map_err(|_| BundleReject::Content)?;
     let max = (1_i64 << 53) - 1;
-    if settings.schema_version != 1 || settings.adapter_kind != ADAPTER_DEEPSEEK_HARNESS
-        || settings.agent_run_id != bundle.run_id || !(1..=max).contains(&settings.execution_epoch)
+    if settings.schema_version != 1
+        || settings.adapter_kind != ADAPTER_DEEPSEEK_HARNESS
+        || settings.agent_run_id != bundle.run_id
+        || !(1..=max).contains(&settings.execution_epoch)
         || !(1..=max).contains(&settings.native_binding_generation)
         || !plain_text(&settings.native_binding_id, 128)
-        || settings.expected_native_session_id.as_deref().is_some_and(|id| !identifier(id, 128))
+        || settings
+            .expected_native_session_id
+            .as_deref()
+            .is_some_and(|id| !identifier(id, 128))
         || settings.local_hook.is_some()
-        || !matches!(settings.permissions.sandbox_mode.as_str(), "read-only" | "workspace-write" | "danger-full-access")
-        || !matches!(settings.permissions.approval_policy.as_str(), "ask" | "never")
-        || !matches!(settings.model.source.as_str(), "runtime_default" | "explicit")
-        || !plain_text(&settings.model.model_id, 512) || !settings.model.options.is_object()
-        || settings.model.dsh_source.as_deref().is_some_and(|source| !matches!(source, "native" | "web"))
-    { return Err(BundleReject::Content); }
-    let bootstrap = bundle.files.iter().find(|file| file.artifact == BundleArtifact::BootstrapPrompt)
+        || !matches!(
+            settings.permissions.sandbox_mode.as_str(),
+            "read-only" | "workspace-write" | "danger-full-access"
+        )
+        || !matches!(
+            settings.permissions.approval_policy.as_str(),
+            "ask" | "never"
+        )
+        || !matches!(
+            settings.model.source.as_str(),
+            "runtime_default" | "explicit"
+        )
+        || !plain_text(&settings.model.model_id, 512)
+        || !settings.model.options.is_object()
+        || settings
+            .model
+            .dsh_source
+            .as_deref()
+            .is_some_and(|source| !matches!(source, "native" | "web"))
+    {
+        return Err(BundleReject::Content);
+    }
+    let bootstrap = bundle
+        .files
+        .iter()
+        .find(|file| file.artifact == BundleArtifact::BootstrapPrompt)
         .ok_or(BundleReject::MissingBootstrap)?;
-    if settings.bootstrap_payload_digest != format!("{:x}", Sha256::digest(decode_file(bootstrap)?)) {
+    if settings.bootstrap_payload_digest != format!("{:x}", Sha256::digest(decode_file(bootstrap)?))
+    {
         return Err(BundleReject::Digest);
     }
     Ok(Some(settings))
@@ -547,7 +671,9 @@ fn validate_native_mcp(document: &serde_json::Value, adapter: &str) -> Result<()
     let mut names = BTreeSet::new();
     for server in servers {
         let object = server.as_object().ok_or(BundleReject::Content)?;
-        let name = object.get("name").and_then(Value::as_str)
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
             .ok_or(BundleReject::Content)?;
         if name.trim().is_empty() || name.chars().any(char::is_control) || !names.insert(name) {
             return Err(BundleReject::Content);
@@ -574,9 +700,12 @@ fn validate_native_mcp(document: &serde_json::Value, adapter: &str) -> Result<()
         if object.len() != keys.len() || object.keys().any(|key| !keys.contains(&key.as_str())) {
             return Err(BundleReject::Content);
         }
-        let target = object.get(if http { "url" } else { "command" })
-            .and_then(Value::as_str).ok_or(BundleReject::Content)?;
-        if target.trim().is_empty() || target.chars().any(char::is_control) || target.contains("${") {
+        let target = object
+            .get(if http { "url" } else { "command" })
+            .and_then(Value::as_str)
+            .ok_or(BundleReject::Content)?;
+        if target.trim().is_empty() || target.chars().any(char::is_control) || target.contains("${")
+        {
             return Err(BundleReject::Content);
         }
         if http {
@@ -587,28 +716,48 @@ fn validate_native_mcp(document: &serde_json::Value, adapter: &str) -> Result<()
             if target.contains(['/', '\\', ':']) {
                 return Err(BundleReject::Content);
             }
-            for arg in object.get("args").and_then(Value::as_array).ok_or(BundleReject::Content)? {
+            for arg in object
+                .get("args")
+                .and_then(Value::as_array)
+                .ok_or(BundleReject::Content)?
+            {
                 let arg = arg.as_str().ok_or(BundleReject::Content)?;
                 if arg.chars().any(char::is_control) || arg.contains("${") {
                     return Err(BundleReject::Content);
                 }
             }
         }
-        let values = object.get(if http { "headers" } else { "env" }).ok_or(BundleReject::Content)?;
+        let values = object
+            .get(if http { "headers" } else { "env" })
+            .ok_or(BundleReject::Content)?;
         if pi {
-            if values.as_object().ok_or(BundleReject::Content)?.values()
-                .any(|value| value.as_str() != Some("")) {
+            if values
+                .as_object()
+                .ok_or(BundleReject::Content)?
+                .values()
+                .any(|value| value.as_str() != Some(""))
+            {
                 return Err(BundleReject::Content);
             }
         } else {
             let mut entries = BTreeSet::new();
             for entry in values.as_array().ok_or(BundleReject::Content)? {
                 let entry = entry.as_object().ok_or(BundleReject::Content)?;
-                let name = entry.get("name").and_then(Value::as_str).ok_or(BundleReject::Content)?;
-                let identity = if http { name.to_ascii_lowercase() } else { name.to_string() };
-                if entry.len() != 2 || name.is_empty() || name.chars().any(char::is_control)
+                let name = entry
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or(BundleReject::Content)?;
+                let identity = if http {
+                    name.to_ascii_lowercase()
+                } else {
+                    name.to_string()
+                };
+                if entry.len() != 2
+                    || name.is_empty()
+                    || name.chars().any(char::is_control)
                     || !entries.insert(identity)
-                    || entry.get("value").and_then(Value::as_str) != Some("") {
+                    || entry.get("value").and_then(Value::as_str) != Some("")
+                {
                     return Err(BundleReject::Content);
                 }
             }
@@ -639,12 +788,16 @@ fn server_reference_variables(
         }
         if let Some(env_vars) = value.get("env_vars") {
             for entry in env_vars.as_array().ok_or(BundleReject::Content)? {
-                variables.insert(reference_name(entry.as_str().ok_or(BundleReject::Content)?)?);
+                variables.insert(reference_name(
+                    entry.as_str().ok_or(BundleReject::Content)?,
+                )?);
             }
         }
         if let Some(headers) = value.get("env_http_headers") {
             for entry in headers.as_object().ok_or(BundleReject::Content)?.values() {
-                variables.insert(reference_name(entry.as_str().ok_or(BundleReject::Content)?)?);
+                variables.insert(reference_name(
+                    entry.as_str().ok_or(BundleReject::Content)?,
+                )?);
             }
         }
     } else {
@@ -966,8 +1119,12 @@ pub fn validate(bundle: &RunBundleV1, expect: &BundleExpectation<'_>) -> Result<
         return Err(BundleReject::SkillRoot);
     }
 
-    if received == ADAPTER_PI { let _ = pi_remote_settings(bundle)?; }
-    if received == ADAPTER_DEEPSEEK_HARNESS { let _ = dsh_remote_settings(bundle)?; }
+    if received == ADAPTER_PI {
+        let _ = pi_remote_settings(bundle)?;
+    }
+    if received == ADAPTER_DEEPSEEK_HARNESS {
+        let _ = dsh_remote_settings(bundle)?;
+    }
 
     // The version describes exactly one property: whether the frozen MCP
     // document refers to credentials by name. A v1 bundle carrying a reference
@@ -1070,9 +1227,12 @@ pub fn relocate_skill_roots(
         } else {
             ("", payload)
         };
-        let mut value: serde_json::Value = serde_json::from_str(json_text).map_err(|_| "bundle_skill_index")?;
+        let mut value: serde_json::Value =
+            serde_json::from_str(json_text).map_err(|_| "bundle_skill_index")?;
         let object = value.as_object_mut().ok_or("bundle_skill_index")?;
-        if object.len() != 2 || object.get("root").and_then(serde_json::Value::as_str) != Some(source) {
+        if object.len() != 2
+            || object.get("root").and_then(serde_json::Value::as_str) != Some(source)
+        {
             return Err("bundle_skill_index");
         }
         let entries = object
@@ -1118,7 +1278,6 @@ pub fn relocate_skill_roots(
     }
     Ok(result)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1193,7 +1352,11 @@ mod tests {
                     LABEL_BOOTSTRAP,
                     b"bootstrap\n\nrule",
                 ),
-                file(BundleArtifact::SkillFile, "campfire/SKILL.md", b"# campfire\n"),
+                file(
+                    BundleArtifact::SkillFile,
+                    "campfire/SKILL.md",
+                    b"# campfire\n",
+                ),
             ];
             let valid = bundle(files.clone(), adapter, Some("/source/skills"));
             validate(&valid, &expect("run_ab12", adapter)).unwrap();
@@ -1236,7 +1399,10 @@ mod tests {
                 forbidden.files.push(file(artifact, label, content));
                 forbidden.digest = bundle_digest(&forbidden).unwrap();
                 let reject = BundleReject::Content;
-                assert_eq!(validate(&forbidden, &expect("run_ab12", adapter)), Err(reject));
+                assert_eq!(
+                    validate(&forbidden, &expect("run_ab12", adapter)),
+                    Err(reject)
+                );
                 if artifact == BundleArtifact::McpConfig {
                     assert_eq!(mcp_environment_references(&forbidden), Err(reject));
                 }
@@ -1248,43 +1414,84 @@ mod tests {
 
     #[test]
     fn pi_settings_attach_is_atomic_and_binds_bootstrap_and_run() {
-        let mut packet = bundle(vec![file(BundleArtifact::BootstrapPrompt, LABEL_BOOTSTRAP, b"bootstrap")], ADAPTER_PI, None);
+        let mut packet = bundle(
+            vec![file(
+                BundleArtifact::BootstrapPrompt,
+                LABEL_BOOTSTRAP,
+                b"bootstrap",
+            )],
+            ADAPTER_PI,
+            None,
+        );
         let settings = PiRemoteSettingsV1 {
-            schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+            schema_version: 1,
+            adapter_kind: ADAPTER_PI.into(),
             binding: PiRemoteBindingV1 {
-                schema_version: 3, extension_version: "loom-pi-host-v13".into(),
-                host_instance_id: "host_fixture".into(), host_binding_generation: 1,
-                agent_run_id: packet.run_id.clone(), execution_epoch: 7,
-                native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
-                expected_native_session_id: None, bootstrap: "bootstrap".into(),
+                schema_version: 3,
+                extension_version: "loom-pi-host-v13".into(),
+                host_instance_id: "host_fixture".into(),
+                host_binding_generation: 1,
+                agent_run_id: packet.run_id.clone(),
+                execution_epoch: 7,
+                native_binding_id: "binding_fixture".into(),
+                native_binding_generation: 1,
+                expected_native_session_id: None,
+                bootstrap: "bootstrap".into(),
                 bootstrap_payload_digest: format!("{:x}", Sha256::digest(b"bootstrap")),
-            }, file_grant: None, pi_purge: None,
+            },
+            file_grant: None,
+            pi_purge: None,
         };
         attach_pi_remote_settings(&mut packet, &settings).unwrap();
         assert_eq!(pi_remote_settings(&packet).unwrap(), Some(settings.clone()));
         let old = packet.clone();
-        assert_eq!(attach_pi_remote_settings(&mut packet, &settings), Err(BundleReject::Duplicate));
+        assert_eq!(
+            attach_pi_remote_settings(&mut packet, &settings),
+            Err(BundleReject::Duplicate)
+        );
         assert_eq!(packet, old);
         let max_safe = (1_i64 << 53) - 1;
         let mut safe = settings.clone();
         safe.binding.execution_epoch = max_safe;
         safe.binding.native_binding_generation = max_safe;
         safe.file_grant = Some(PiRemoteFileGrantV1 {
-            schema:"loom.runtime.file-guard.v1".into(), run_id:packet.run_id.clone(),
-            bot_id:packet.agent_id.clone(), execution_epoch:max_safe,
-            allowed_tools:vec!["read".into()], expires_at_epoch_ms:max_safe,
-            claim_id:"claim_fixture".into(), fence_generation:max_safe,
-            lease_expires_at_epoch_ms:max_safe, requires_claim:true,
+            schema: "loom.runtime.file-guard.v1".into(),
+            run_id: packet.run_id.clone(),
+            bot_id: packet.agent_id.clone(),
+            execution_epoch: max_safe,
+            allowed_tools: vec!["read".into()],
+            expires_at_epoch_ms: max_safe,
+            claim_id: "claim_fixture".into(),
+            fence_generation: max_safe,
+            lease_expires_at_epoch_ms: max_safe,
+            requires_claim: true,
         });
-        let base = bundle(vec![file(BundleArtifact::BootstrapPrompt, LABEL_BOOTSTRAP, b"bootstrap")], ADAPTER_PI, None);
+        let base = bundle(
+            vec![file(
+                BundleArtifact::BootstrapPrompt,
+                LABEL_BOOTSTRAP,
+                b"bootstrap",
+            )],
+            ADAPTER_PI,
+            None,
+        );
         attach_pi_remote_settings(&mut base.clone(), &safe).unwrap();
-        for field in ["hostBindingGeneration", "executionEpoch", "nativeBindingGeneration"] {
+        for field in [
+            "hostBindingGeneration",
+            "executionEpoch",
+            "nativeBindingGeneration",
+        ] {
             let mut invalid = serde_json::to_value(&safe).unwrap();
             invalid["binding"][field] = serde_json::json!(max_safe + 1);
             let invalid: PiRemoteSettingsV1 = serde_json::from_value(invalid).unwrap();
             assert!(attach_pi_remote_settings(&mut base.clone(), &invalid).is_err());
         }
-        for field in ["executionEpoch", "expiresAtEpochMs", "fenceGeneration", "leaseExpiresAtEpochMs"] {
+        for field in [
+            "executionEpoch",
+            "expiresAtEpochMs",
+            "fenceGeneration",
+            "leaseExpiresAtEpochMs",
+        ] {
             let mut invalid = serde_json::to_value(&safe).unwrap();
             invalid["fileGrant"][field] = serde_json::json!(max_safe + 1);
             let invalid: PiRemoteSettingsV1 = serde_json::from_value(invalid).unwrap();
@@ -1292,7 +1499,11 @@ mod tests {
         }
         for corrupt in ["run", "epoch", "bootstrap", "path"] {
             let mut invalid = old.clone();
-            let settings_file = invalid.files.iter_mut().find(|file| file.artifact == BundleArtifact::RuntimeSettings).unwrap();
+            let settings_file = invalid
+                .files
+                .iter_mut()
+                .find(|file| file.artifact == BundleArtifact::RuntimeSettings)
+                .unwrap();
             let mut value = serde_json::to_value(&settings).unwrap();
             match corrupt {
                 "run" => value["binding"]["agentRunId"] = serde_json::json!("other_run"),
@@ -1301,7 +1512,8 @@ mod tests {
                 _ => value["binding"]["path"] = serde_json::json!("/a/private"),
             }
             let bytes = serde_json::to_vec(&value).unwrap();
-            settings_file.bytes = bytes.len(); settings_file.content = STANDARD.encode(bytes);
+            settings_file.bytes = bytes.len();
+            settings_file.content = STANDARD.encode(bytes);
             invalid.digest = bundle_digest(&invalid).unwrap();
             assert!(validate(&invalid, &expect("run_ab12", ADAPTER_PI)).is_err());
         }
@@ -1309,17 +1521,42 @@ mod tests {
 
     #[test]
     fn dsh_settings_attach_binds_identity_permissions_model_and_bootstrap() {
-        let base = bundle(vec![file(BundleArtifact::BootstrapPrompt, LABEL_BOOTSTRAP, b"bootstrap")], ADAPTER_DEEPSEEK_HARNESS, None);
+        let base = bundle(
+            vec![file(
+                BundleArtifact::BootstrapPrompt,
+                LABEL_BOOTSTRAP,
+                b"bootstrap",
+            )],
+            ADAPTER_DEEPSEEK_HARNESS,
+            None,
+        );
         let settings = DshRemoteSettingsV1 {
-            schema_version:1, adapter_kind:ADAPTER_DEEPSEEK_HARNESS.into(), agent_run_id:base.run_id.clone(),
-            execution_epoch:7, native_binding_id:"binding_fixture".into(), native_binding_generation:1,
-            expected_native_session_id:None, bootstrap_payload_digest:format!("{:x}", Sha256::digest(b"bootstrap")),
-            permissions:DshRemotePermissionsV1 { sandbox_mode:"workspace-write".into(), approval_policy:"ask".into() },
-            model:DshRemoteModelV1 { source:"runtime_default".into(), model_id:"deepseek-harness://runtime-default".into(),
-                options:serde_json::json!({}), dsh_source:None }, local_hook:None,
+            schema_version: 1,
+            adapter_kind: ADAPTER_DEEPSEEK_HARNESS.into(),
+            agent_run_id: base.run_id.clone(),
+            execution_epoch: 7,
+            native_binding_id: "binding_fixture".into(),
+            native_binding_generation: 1,
+            expected_native_session_id: None,
+            bootstrap_payload_digest: format!("{:x}", Sha256::digest(b"bootstrap")),
+            permissions: DshRemotePermissionsV1 {
+                sandbox_mode: "workspace-write".into(),
+                approval_policy: "ask".into(),
+            },
+            model: DshRemoteModelV1 {
+                source: "runtime_default".into(),
+                model_id: "deepseek-harness://runtime-default".into(),
+                options: serde_json::json!({}),
+                dsh_source: None,
+            },
+            local_hook: None,
         };
-        let mut packet = base.clone(); attach_dsh_remote_settings(&mut packet, &settings).unwrap();
-        assert_eq!(dsh_remote_settings(&packet).unwrap(), Some(settings.clone()));
+        let mut packet = base.clone();
+        attach_dsh_remote_settings(&mut packet, &settings).unwrap();
+        assert_eq!(
+            dsh_remote_settings(&packet).unwrap(),
+            Some(settings.clone())
+        );
         for field in ["epoch", "binding", "digest", "permission", "hook", "model"] {
             let mut invalid = settings.clone();
             match field {
@@ -1348,7 +1585,10 @@ mod tests {
             let document = |servers: Vec<Value>| {
                 if adapter == ADAPTER_PI {
                     let body = json!({"schemaVersion":1,"servers":servers});
-                    let digest = format!("sha256:{:x}", Sha256::digest(serde_json::to_vec(&body).unwrap()));
+                    let digest = format!(
+                        "sha256:{:x}",
+                        Sha256::digest(serde_json::to_vec(&body).unwrap())
+                    );
                     json!({"schemaVersion":1,"configDigest":digest,"servers":body["servers"]})
                 } else {
                     Value::Array(servers)
@@ -1356,10 +1596,22 @@ mod tests {
             };
             let valid = document(vec![server.clone()]);
             validate_native_mcp(&valid, adapter).unwrap();
-            let mut packet = bundle(vec![
-                file(BundleArtifact::BootstrapPrompt, LABEL_BOOTSTRAP, b"bootstrap"),
-                file(BundleArtifact::McpConfig, LABEL_MCP, &serde_json::to_vec(&valid).unwrap()),
-            ], adapter, None);
+            let mut packet = bundle(
+                vec![
+                    file(
+                        BundleArtifact::BootstrapPrompt,
+                        LABEL_BOOTSTRAP,
+                        b"bootstrap",
+                    ),
+                    file(
+                        BundleArtifact::McpConfig,
+                        LABEL_MCP,
+                        &serde_json::to_vec(&valid).unwrap(),
+                    ),
+                ],
+                adapter,
+                None,
+            );
             validate(&packet, &expect("run_ab12", adapter)).unwrap();
             for value in ["${DOCS_TOKEN}", "literal-secret"] {
                 let mut selected = server.clone();
@@ -1369,18 +1621,34 @@ mod tests {
                     json!([{"name":"TOKEN","value":value}])
                 };
                 let invalid = document(vec![selected]);
-                packet.files[1] = file(BundleArtifact::McpConfig, LABEL_MCP, &serde_json::to_vec(&invalid).unwrap());
+                packet.files[1] = file(
+                    BundleArtifact::McpConfig,
+                    LABEL_MCP,
+                    &serde_json::to_vec(&invalid).unwrap(),
+                );
                 packet.digest = bundle_digest(&packet).unwrap();
-                assert_eq!(validate(&packet, &expect("run_ab12", adapter)), Err(BundleReject::Content));
+                assert_eq!(
+                    validate(&packet, &expect("run_ab12", adapter)),
+                    Err(BundleReject::Content)
+                );
             }
             let mut absolute = server.clone();
             absolute["command"] = json!("C:/a/private/docs.exe");
-            assert_eq!(validate_native_mcp(&document(vec![absolute]), adapter), Err(BundleReject::Content));
-            assert_eq!(validate_native_mcp(&document(vec![server.clone(), server]), adapter), Err(BundleReject::Content));
+            assert_eq!(
+                validate_native_mcp(&document(vec![absolute]), adapter),
+                Err(BundleReject::Content)
+            );
+            assert_eq!(
+                validate_native_mcp(&document(vec![server.clone(), server]), adapter),
+                Err(BundleReject::Content)
+            );
             if adapter == ADAPTER_PI {
                 let mut drift = valid;
                 drift["configDigest"] = json!(format!("sha256:{}", "0".repeat(64)));
-                assert_eq!(validate_native_mcp(&drift, adapter), Err(BundleReject::Digest));
+                assert_eq!(
+                    validate_native_mcp(&drift, adapter),
+                    Err(BundleReject::Digest)
+                );
             }
         }
     }
@@ -2019,7 +2287,10 @@ mod tests {
                 .iter()
                 .map(|reference| (reference.server_name.as_str(), reference.variable.as_str()))
                 .collect::<Vec<_>>(),
-            vec![("remote", "FIXTURE_TOKEN"), ("stdio_probe", "FIXTURE_TOKEN")]
+            vec![
+                ("remote", "FIXTURE_TOKEN"),
+                ("stdio_probe", "FIXTURE_TOKEN")
+            ]
         );
 
         // The same raw `env` is refused under v2, where a value may not ride on
@@ -2043,11 +2314,10 @@ mod tests {
                     "headers": {"Authorization": value}}}
             });
             assert_eq!(
-                code(mcp_environment_references(&mcp_bundle(
-                    &mixed,
-                    ADAPTER_CLAUDE_CODE
-                ))
-                .map(|_| ())),
+                code(
+                    mcp_environment_references(&mcp_bundle(&mixed, ADAPTER_CLAUDE_CODE))
+                        .map(|_| ())
+                ),
                 "bundle_content"
             );
         }
@@ -2055,10 +2325,35 @@ mod tests {
 
     #[test]
     fn reserved_and_malformed_reference_names_are_refused() {
-        for name in ["PATH", "HOME", "USERPROFILE", "SystemRoot", "NODE_OPTIONS", "PYTHONPATH", "PYTHONHOME", "LOOM_MCP_TOKEN", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "DSH_TOKEN", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "api_key", "1KEY", "KEY-NAME", "", &"K".repeat(65)] {
+        for name in [
+            "PATH",
+            "HOME",
+            "USERPROFILE",
+            "SystemRoot",
+            "NODE_OPTIONS",
+            "PYTHONPATH",
+            "PYTHONHOME",
+            "LOOM_MCP_TOKEN",
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "DSH_TOKEN",
+            "LD_PRELOAD",
+            "DYLD_INSERT_LIBRARIES",
+            "api_key",
+            "1KEY",
+            "KEY-NAME",
+            "",
+            &"K".repeat(65),
+        ] {
             assert!(!valid_mcp_reference_name(name), "{name} accepted");
         }
-        for name in ["API_KEY", "GITHUB_TOKEN", "A", "DOCS_ACCESS_TOKEN_2", &"K".repeat(64)] {
+        for name in [
+            "API_KEY",
+            "GITHUB_TOKEN",
+            "A",
+            "DOCS_ACCESS_TOKEN_2",
+            &"K".repeat(64),
+        ] {
             assert!(valid_mcp_reference_name(name), "{name} refused");
         }
         let literal = serde_json::json!({
@@ -2066,7 +2361,9 @@ mod tests {
                 "headers": {"Authorization": "${PATH}"}}}
         });
         assert_eq!(
-            code(mcp_environment_references(&mcp_bundle(&literal, ADAPTER_CLAUDE_CODE)).map(|_| ())),
+            code(
+                mcp_environment_references(&mcp_bundle(&literal, ADAPTER_CLAUDE_CODE)).map(|_| ())
+            ),
             "bundle_content"
         );
     }

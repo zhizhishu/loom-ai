@@ -11,7 +11,7 @@ use crate::{
     runtime_process::{RuntimeExitStatus, RuntimeProcess},
     workspace_rpc::{RequestState, RequestStatus, WorkspaceRpcStore},
 };
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use loom_protocol::workspace_rpc::{
     CancelCause, MAX_CHUNK_BYTES, MAX_OUTPUT_BYTES, RPC_VERSION, RpcErrorCode, RpcOutputStream,
     WorkspaceCancel, WorkspaceDispatch, WorkspaceEvent, WorkspaceEventBody,
@@ -81,8 +81,15 @@ const REVALIDATE_EVERY: Duration = Duration::from_millis(500);
 /// The only variables a Core-local workspace command may see. Everything else
 /// Core inherited — provider credentials, tokens, unrelated user configuration —
 /// is removed before the child is created.
-const ALLOWED_ENVIRONMENT: [&str; 7] =
-    ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "HOME", "LANG"];
+const ALLOWED_ENVIRONMENT: [&str; 7] = [
+    "PATH",
+    "SystemRoot",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "LANG",
+];
 
 /// One process-wide table of live local children, keyed by owning node *and*
 /// immutable request id so two Core databases in one process can never collide on
@@ -779,8 +786,9 @@ fn local_launch_guard(
     authorization: &WorkspaceExecutionAuthorization,
     working_directory: &Path,
 ) -> Result<(), LaunchRefusal> {
-    let stored = WorkspaceRpcStore::trusted_status(database.connection(), &dispatch.request.request_id)
-        .map_err(LaunchRefusal::Refused)?;
+    let stored =
+        WorkspaceRpcStore::trusted_status(database.connection(), &dispatch.request.request_id)
+            .map_err(LaunchRefusal::Refused)?;
     match stored.state {
         // `Accepted` is already journaled here (`last_seq == 1`), and appending it
         // is what transitions the request to `Running`. A `Dispatched` row means
@@ -999,7 +1007,14 @@ async fn execute_local_command(
     };
     if let Some(terminal) = refusal {
         finish_local(
-            &database, &node, generation, &dispatch, &mut seq, output_bytes, rejected, terminal,
+            &database,
+            &node,
+            generation,
+            &dispatch,
+            &mut seq,
+            output_bytes,
+            rejected,
+            terminal,
         )
         .await;
         take_live(&node, &request_id);
@@ -1174,7 +1189,14 @@ async fn execute_local_command(
         }
     };
     finish_local(
-        &database, &node, generation, &dispatch, &mut seq, output_bytes, rejected, terminal,
+        &database,
+        &node,
+        generation,
+        &dispatch,
+        &mut seq,
+        output_bytes,
+        rejected,
+        terminal,
     )
     .await;
     take_live(&node, &request_id);
@@ -1226,11 +1248,11 @@ mod tests {
     use super::*;
     use crate::{
         action::{ActionSafetyService, ResolveActionApprovalCommand},
-        command::{ActorRef, CommandEnvelope, CommandResultStatus},
         collaboration::{
             AddThreadMemberCommand, CollaborationService, CreateThreadCommand, ExecutionRequest,
             TestThreadMessageAddress, TestThreadMessageCommand,
         },
+        command::{ActorRef, CommandEnvelope, CommandResultStatus},
         team_tool::AuthenticatedTeamToolRun,
         workspace_rpc::TrustedPrincipal,
     };
@@ -1387,7 +1409,10 @@ mod tests {
             RpcErrorCode::PolicyMismatch
         );
         connection
-            .execute("DELETE FROM mission_workspace WHERE id='workspace-local-two'", [])
+            .execute(
+                "DELETE FROM mission_workspace WHERE id='workspace-local-two'",
+                [],
+            )
             .unwrap();
         // The Run's live epoch and the conversation's camp still fence the row.
         connection
@@ -1544,7 +1569,10 @@ mod tests {
         let database = Arc::new(Mutex::new(database));
         let transport = LocalWorkspaceRpcTransport::new(database.clone(), "host", false);
         assert_eq!(
-            transport.connection_generation("host".into()).await.unwrap(),
+            transport
+                .connection_generation("host".into())
+                .await
+                .unwrap(),
             Some(LOCAL_NODE_GENERATION)
         );
         assert_eq!(
@@ -1569,7 +1597,12 @@ mod tests {
             RpcErrorCode::WrongNode
         );
         // No journal row exists, so nothing is delivered and nothing stays live.
-        assert!(personal.submit(dispatch, LOCAL_NODE_GENERATION).await.is_err());
+        assert!(
+            personal
+                .submit(dispatch, LOCAL_NODE_GENERATION)
+                .await
+                .is_err()
+        );
         assert!(!has_live("host", "wrpc_local"));
         std::fs::remove_dir_all(&directory).ok();
     }
@@ -1708,7 +1741,10 @@ mod tests {
             .connection()
             .execute(
                 "UPDATE agent_profile SET slug=?2 WHERE id='agent_2'",
-                params!["agent_2", crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG],
+                params![
+                    "agent_2",
+                    crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG
+                ],
             )
             .unwrap();
         database
@@ -1744,7 +1780,10 @@ mod tests {
         };
         let request = WorkspaceRequest {
             version: RPC_VERSION,
-            request_id: format!("wrpc_{:x}", sha2::Sha256::digest(uuid::Uuid::new_v4().to_string())),
+            request_id: format!(
+                "wrpc_{:x}",
+                sha2::Sha256::digest(uuid::Uuid::new_v4().to_string())
+            ),
             workspace_id: "workspace-local".into(),
             timeout_ms: 30_000,
             operation: WorkspaceOperation::Run {
@@ -1824,11 +1863,8 @@ mod tests {
             dispatch,
             authorization: _,
         } = prepare_approved_local(label, command).await;
-        let transport = LocalWorkspaceRpcTransport::new(
-            approved.database.clone(),
-            approved.node.clone(),
-            true,
-        );
+        let transport =
+            LocalWorkspaceRpcTransport::new(approved.database.clone(), approved.node.clone(), true);
         transport
             .submit(dispatch, LOCAL_NODE_GENERATION)
             .await
@@ -1872,7 +1908,10 @@ mod tests {
     }
 
     /// Decode every journaled chunk of exactly one stream, in sequence order.
-    fn decoded_stream(page: &crate::workspace_rpc::ReplayResponse, stream: RpcOutputStream) -> String {
+    fn decoded_stream(
+        page: &crate::workspace_rpc::ReplayResponse,
+        stream: RpcOutputStream,
+    ) -> String {
         let mut text = String::new();
         for event in &page.events {
             if let WorkspaceEventBody::Output {
@@ -1982,7 +2021,8 @@ mod tests {
         for _ in 0..3 {
             let stored = {
                 let database = approved.database.lock().await;
-                WorkspaceRpcStore::trusted_status(database.connection(), &approved.request_id).unwrap()
+                WorkspaceRpcStore::trusted_status(database.connection(), &approved.request_id)
+                    .unwrap()
             };
             mark_orphaned_local_request(
                 &approved.database,
@@ -2057,13 +2097,20 @@ mod tests {
         } = prepare_approved_local("guard", "printf hello").await;
         let captured = {
             let database = approved.database.lock().await;
-            let root = local_workspace_root(database.connection(), &dispatch, &approved.node).unwrap();
+            let root =
+                local_workspace_root(database.connection(), &dispatch, &approved.node).unwrap();
             contained_working_directory(&root, &dispatch).unwrap()
         };
         {
             let database = approved.database.lock().await;
-            let stored = WorkspaceRpcStore::trusted_status(database.connection(), &approved.request_id).unwrap();
-            assert_eq!(stored.state, RequestState::Queued, "admission alone queues the request");
+            let stored =
+                WorkspaceRpcStore::trusted_status(database.connection(), &approved.request_id)
+                    .unwrap();
+            assert_eq!(
+                stored.state,
+                RequestState::Queued,
+                "admission alone queues the request"
+            );
         }
         // Journal the delivery decision exactly as the transport does, with the
         // same production callback; the fixture itself stays untouched so the
@@ -2086,7 +2133,9 @@ mod tests {
         }
         {
             let database = approved.database.lock().await;
-            let stored = WorkspaceRpcStore::trusted_status(database.connection(), &approved.request_id).unwrap();
+            let stored =
+                WorkspaceRpcStore::trusted_status(database.connection(), &approved.request_id)
+                    .unwrap();
             assert_eq!(stored.state, RequestState::Dispatched);
             assert_eq!(stored.last_seq, 0);
             assert!(matches!(
@@ -2124,7 +2173,9 @@ mod tests {
         }
         {
             let database = approved.database.lock().await;
-            let stored = WorkspaceRpcStore::trusted_status(database.connection(), &approved.request_id).unwrap();
+            let stored =
+                WorkspaceRpcStore::trusted_status(database.connection(), &approved.request_id)
+                    .unwrap();
             assert_eq!(stored.state, RequestState::Running, "accepted is Running");
             assert_eq!(stored.last_seq, 1, "exactly the accepted event");
             assert!(
@@ -2145,13 +2196,7 @@ mod tests {
             std::fs::create_dir_all(&moved).unwrap();
             let database = approved.database.lock().await;
             assert!(matches!(
-                local_launch_guard(
-                    &database,
-                    &dispatch,
-                    &approved.node,
-                    &authorization,
-                    &moved
-                ),
+                local_launch_guard(&database, &dispatch, &approved.node, &authorization, &moved),
                 Err(LaunchRefusal::Refused(RpcErrorCode::PolicyMismatch))
             ));
         }
@@ -2180,17 +2225,10 @@ mod tests {
                 other => panic!("a delivered local request must forward its cancel: {other:?}"),
             }
         };
-        let transport = LocalWorkspaceRpcTransport::new(
-            approved.database.clone(),
-            approved.node.clone(),
-            true,
-        );
+        let transport =
+            LocalWorkspaceRpcTransport::new(approved.database.clone(), approved.node.clone(), true);
         transport
-            .cancel(
-                approved.node.clone(),
-                LOCAL_NODE_GENERATION,
-                cancel,
-            )
+            .cancel(approved.node.clone(), LOCAL_NODE_GENERATION, cancel)
             .await
             .unwrap();
         let mut cancelled = false;
@@ -2207,7 +2245,10 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(cancelled, "a cancelled local command must reach the journal");
+        assert!(
+            cancelled,
+            "a cancelled local command must reach the journal"
+        );
         assert!(
             live_entry_released(&approved.node, &approved.request_id).await,
             "a cancelled local command must release its live entry"

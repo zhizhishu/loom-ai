@@ -58,10 +58,7 @@ pub async fn probe(
         .current_dir(&root.0)
         .env("TMPDIR", &root.0)
         .env_remove("LOOM_ZCODE_CLI_CONTEXT_DIR")
-        .env(
-            "LOOM_ZCODE_OWNER_REPORT",
-            root.0.join("owner-cleanup.json"),
-        );
+        .env("LOOM_ZCODE_OWNER_REPORT", root.0.join("owner-cleanup.json"));
     let spec = ManagedProcessLaunchSpec::capture(
         &command,
         ManagedProcessPurpose::RuntimeProbe,
@@ -2048,8 +2045,7 @@ mod tests {
     // cannot cover because they never read native ZCode artifact paths.
     #[tokio::test]
     async fn artifact_output_is_bounded_and_bound_to_the_native_session_and_tool() {
-        let root =
-            std::env::temp_dir().join(format!("loom-zcode-output-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-zcode-output-{}", uuid::Uuid::new_v4()));
         tokio::fs::create_dir_all(root.join("session"))
             .await
             .unwrap();

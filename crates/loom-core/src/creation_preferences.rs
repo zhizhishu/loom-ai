@@ -134,7 +134,10 @@ pub(crate) fn valid_owner_permission(key: &str, value: &str) -> bool {
 /// A missing preference asks; malformed persisted authority fails closed.
 pub(crate) fn workspace_run_permission(connection: &Connection) -> Result<&'static str> {
     let saved = read(connection)?;
-    match saved.as_ref().and_then(|snapshot| snapshot.owner_permissions.get("workspace_run")) {
+    match saved
+        .as_ref()
+        .and_then(|snapshot| snapshot.owner_permissions.get("workspace_run"))
+    {
         None => Ok("ask"),
         Some(mode) if mode == "ask" => Ok("ask"),
         Some(mode) if mode == "deny" => Ok("deny"),
@@ -367,7 +370,9 @@ mod workspace_run_tests {
         for mode in ["ask", "deny"] {
             assert!(valid_owner_permission("workspace_run", mode));
             let mut snapshot = Snapshot::default();
-            snapshot.owner_permissions.insert("workspace_run".into(), mode.into());
+            snapshot
+                .owner_permissions
+                .insert("workspace_run".into(), mode.into());
             snapshot.validate().unwrap();
             write(&connection, &snapshot).unwrap();
             assert_eq!(workspace_run_permission(&connection).unwrap(), mode);
@@ -375,12 +380,16 @@ mod workspace_run_tests {
         for mode in ["allow", "full", "", "scoped"] {
             assert!(!valid_owner_permission("workspace_run", mode));
             let mut snapshot = Snapshot::default();
-            snapshot.owner_permissions.insert("workspace_run".into(), mode.into());
+            snapshot
+                .owner_permissions
+                .insert("workspace_run".into(), mode.into());
             assert!(snapshot.validate().is_err());
             write(&connection, &snapshot).unwrap();
             assert!(workspace_run_permission(&connection).is_err());
         }
-        connection.execute("UPDATE creation_preferences SET state_json='{bad'", []).unwrap();
+        connection
+            .execute("UPDATE creation_preferences SET state_json='{bad'", [])
+            .unwrap();
         assert!(workspace_run_permission(&connection).is_err());
     }
 }

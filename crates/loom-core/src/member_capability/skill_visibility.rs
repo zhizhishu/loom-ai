@@ -13,18 +13,28 @@ mod tests {
         for scope in ["private", "assigned", "global"] {
             assert!(is_visible_to_agent(None, scope, "other"));
             assert!(is_visible_to_agent(Some("owner"), scope, "owner"));
-            assert_eq!(is_visible_to_agent(Some("owner"), scope, "other"), scope == "global");
+            assert_eq!(
+                is_visible_to_agent(Some("owner"), scope, "other"),
+                scope == "global"
+            );
         }
         assert!(!is_visible_to_agent(Some("owner"), "invalid", "other"));
     }
     #[test]
     fn private_skill_visibility_excludes_other_agents() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE member_skill_source(owner_agent_id TEXT, visibility_scope TEXT);
-            INSERT INTO member_skill_source VALUES('A','private');").unwrap();
-        let (owner, scope): (String, String) = db.query_row(
-            "SELECT owner_agent_id,visibility_scope FROM member_skill_source", [],
-            |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        db.execute_batch(
+            "CREATE TABLE member_skill_source(owner_agent_id TEXT, visibility_scope TEXT);
+            INSERT INTO member_skill_source VALUES('A','private');",
+        )
+        .unwrap();
+        let (owner, scope): (String, String) = db
+            .query_row(
+                "SELECT owner_agent_id,visibility_scope FROM member_skill_source",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
         assert!(is_visible_to_agent(Some(&owner), &scope, "A"));
         assert!(!is_visible_to_agent(Some(&owner), &scope, "B"));
     }

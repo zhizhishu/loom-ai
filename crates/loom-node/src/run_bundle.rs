@@ -64,8 +64,12 @@ pub(crate) fn admit(
 }
 
 fn admit_internal(
-    bundle: &RunBundleV1, run_id: &str, attempt: u32, adapter_kind: &str,
-    args: &[String], hook_grant: Option<&loom_protocol::command_hooks::CodexHookGrantV1>,
+    bundle: &RunBundleV1,
+    run_id: &str,
+    attempt: u32,
+    adapter_kind: &str,
+    args: &[String],
+    hook_grant: Option<&loom_protocol::command_hooks::CodexHookGrantV1>,
 ) -> Result<(), &'static str> {
     validate(
         bundle,
@@ -92,7 +96,9 @@ fn admit_internal(
         // Legacy Start never carries a grant. Only v2 typed pipe admission can
         // materialize reviewed definitions; the A native driver still must obtain
         // standard thread-local native trust for the exact metadata hash.
-        hook_grant.ok_or("bundle_hooks_trust_required")?.validate(bundle)?;
+        hook_grant
+            .ok_or("bundle_hooks_trust_required")?
+            .validate(bundle)?;
     } else if hook_grant.is_some() {
         return Err("bundle_hook_grant_unexpected");
     }
@@ -173,9 +179,14 @@ fn materialize_internal(
 ) -> Result<PreparedRunBundle, &'static str> {
     admit_internal(bundle, run_id, attempt, adapter_kind, base_args, hook_grant)?;
     let codex_hooks = if hook_grant.is_some() {
-        Some(loom_protocol::command_hooks::settings(bundle)?
-            .ok_or("bundle_hook_settings_required")?.1)
-    } else { None };
+        Some(
+            loom_protocol::command_hooks::settings(bundle)?
+                .ok_or("bundle_hook_settings_required")?
+                .1,
+        )
+    } else {
+        None
+    };
     let parent = data_dir
         .canonicalize()
         .map_err(|_| "bundle_private_storage")?;
@@ -258,9 +269,14 @@ fn materialize_internal(
         if let Some(settings) = codex_hooks {
             // Keys were checked by command_hooks::parse before any filesystem write.
             // No hooks.state, profile, feature or managed-policy switch is introduced.
-            for (event, groups) in settings["hooks"].as_object().ok_or("bundle_hook_events_object")? {
-                native.extend(["-c".to_string(),
-                    format!("hooks.{event}={}", toml_expression(groups)?)]);
+            for (event, groups) in settings["hooks"]
+                .as_object()
+                .ok_or("bundle_hook_events_object")?
+            {
+                native.extend([
+                    "-c".to_string(),
+                    format!("hooks.{event}={}", toml_expression(groups)?),
+                ]);
             }
         }
     }
@@ -308,10 +324,18 @@ pub(crate) fn materialize_pipe_with_dsh(
         return materialize_pi(data_dir, launch, bundle);
     }
     if runtime == loom_protocol::run_bundle::ADAPTER_DEEPSEEK_HARNESS {
-        if loom_protocol::run_bundle::dsh_remote_settings(bundle).map_err(|error| error.code())?.is_none() {
+        if loom_protocol::run_bundle::dsh_remote_settings(bundle)
+            .map_err(|error| error.code())?
+            .is_none()
+        {
             return Err("bundle_runtime_unsupported");
         }
-        return materialize_dsh(data_dir, launch, bundle, dsh_modules.ok_or("dsh_native_modules_required")?);
+        return materialize_dsh(
+            data_dir,
+            launch,
+            bundle,
+            dsh_modules.ok_or("dsh_native_modules_required")?,
+        );
     }
     let mut base = Vec::new();
     let mut controlled = Vec::new();
@@ -413,31 +437,56 @@ fn materialize_pi(
     use sha2::{Digest, Sha256};
     use std::io::{BufRead, BufReader, Read};
     let mut settings = loom_protocol::run_bundle::pi_remote_settings(bundle)
-        .map_err(|error| error.code())?.ok_or("bundle_runtime_unsupported")?;
+        .map_err(|error| error.code())?
+        .ok_or("bundle_runtime_unsupported")?;
     if u64::try_from(settings.binding.execution_epoch).ok() != Some(launch.owner.execution_epoch)
-        || !launch.args.is_empty() || !launch.environment.is_empty() || launch.codex_hook_grant.is_some()
-    { return Err("pi_launch_settings_scope"); }
+        || !launch.args.is_empty()
+        || !launch.environment.is_empty()
+        || launch.codex_hook_grant.is_some()
+    {
+        return Err("pi_launch_settings_scope");
+    }
     // Pi Purge materializes below, after this private run root exists. The
     // initial grant materializes with its frozen claim triple for B's native
     // reissue channel (loom_grant_reissue) and is never rewritten here; the
     // guarded workflow tool materializes with its exact adjacent Core contract.
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| "pi_clock")?.as_millis();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "pi_clock")?
+        .as_millis();
     if let Some(grant) = &settings.file_grant {
-        if grant.expires_at_epoch_ms as u128 <= now { return Err("pi_file_grant_expired"); }
-        if bundle.files.iter().any(|file| file.artifact == BundleArtifact::McpConfig) {
+        if grant.expires_at_epoch_ms as u128 <= now {
+            return Err("pi_file_grant_expired");
+        }
+        if bundle
+            .files
+            .iter()
+            .any(|file| file.artifact == BundleArtifact::McpConfig)
+        {
             return Err("pi_guarded_mcp_remote_unsupported");
         }
     }
-    let parent = data_dir.canonicalize().map_err(|_| "bundle_private_storage")?;
-    let cwd = Path::new(&launch.cwd).canonicalize().map_err(|_| "pi_workspace")?;
+    let parent = data_dir
+        .canonicalize()
+        .map_err(|_| "bundle_private_storage")?;
+    let cwd = Path::new(&launch.cwd)
+        .canonicalize()
+        .map_err(|_| "pi_workspace")?;
     let session_parent = parent.join("pi-sessions");
     private_parents(&parent, &session_parent).map_err(|_| "pi_session_storage")?;
-    if session_parent.canonicalize().map_err(|_| "pi_session_storage")? != session_parent {
+    if session_parent
+        .canonicalize()
+        .map_err(|_| "pi_session_storage")?
+        != session_parent
+    {
         return Err("pi_session_storage");
     }
-    let scope = serde_json::to_vec(&(&launch.session.member_id,
-        &launch.session.logical_session_id, &launch.session.workspace_id)).map_err(|_| "pi_session_scope")?;
+    let scope = serde_json::to_vec(&(
+        &launch.session.member_id,
+        &launch.session.logical_session_id,
+        &launch.session.workspace_id,
+    ))
+    .map_err(|_| "pi_session_scope")?;
     let sessions = session_parent.join(format!("{:x}", Sha256::digest(scope)));
     private_parents(&parent, &sessions).map_err(|_| "pi_session_storage")?;
     if sessions.canonicalize().map_err(|_| "pi_session_storage")? != sessions {
@@ -448,41 +497,76 @@ fn materialize_pi(
         let mut scanned = 0;
         for entry in fs::read_dir(&sessions).map_err(|_| "pi_session_storage")? {
             scanned += 1;
-            if scanned > 4096 { return Err("pi_session_scan_limit"); }
+            if scanned > 4096 {
+                return Err("pi_session_scan_limit");
+            }
             let entry = entry.map_err(|_| "pi_session_storage")?;
             let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") { continue; }
-            let file = loom_private_storage::open_private_read_file(&path).map_err(|_| "pi_session_file")?;
+            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let file = loom_private_storage::open_private_read_file(&path)
+                .map_err(|_| "pi_session_file")?;
             let mut reader = BufReader::new(file).take(64 * 1024);
             let mut line = String::new();
-            reader.read_line(&mut line).map_err(|_| "pi_session_header")?;
+            reader
+                .read_line(&mut line)
+                .map_err(|_| "pi_session_header")?;
             // Fresh unflushed files may be empty. Never search later records or
             // accept a truncated header as proof of exact native continuation.
-            if line.is_empty() { continue; }
-            if !line.ends_with('\n') { return Err("pi_session_header"); }
+            if line.is_empty() {
+                continue;
+            }
+            if !line.ends_with('\n') {
+                return Err("pi_session_header");
+            }
             let header: Value = serde_json::from_str(&line).map_err(|_| "pi_session_header")?;
-            if header["type"] != "session" { return Err("pi_session_header"); }
+            if header["type"] != "session" {
+                return Err("pi_session_header");
+            }
             if header["id"].as_str() == Some(expected) {
                 let root = header["cwd"].as_str().ok_or("pi_session_header")?;
                 if !Path::new(root).is_absolute()
-                    || Path::new(root).canonicalize().map_err(|_| "pi_session_workspace")? != cwd
+                    || Path::new(root)
+                        .canonicalize()
+                        .map_err(|_| "pi_session_workspace")?
+                        != cwd
                     || resume.is_some()
-                { return Err("pi_session_workspace"); }
+                {
+                    return Err("pi_session_workspace");
+                }
                 resume = Some(path.clone());
             }
         }
-        if resume.is_none() { return Err("pi_exact_session_unavailable"); }
+        if resume.is_none() {
+            return Err("pi_exact_session_unavailable");
+        }
     }
-    let root = create_private_directory(&parent.join(format!("bundle-{}-{}-{}",
-        bundle.run_id, bundle.attempt, uuid::Uuid::new_v4().simple())))?;
-    let mut prepared = PreparedRunBundle { root, args: Vec::new(), environment: Vec::new() };
+    let root = create_private_directory(&parent.join(format!(
+        "bundle-{}-{}-{}",
+        bundle.run_id,
+        bundle.attempt,
+        uuid::Uuid::new_v4().simple()
+    )))?;
+    let mut prepared = PreparedRunBundle {
+        root,
+        args: Vec::new(),
+        environment: Vec::new(),
+    };
     for file in &bundle.files {
         let mut bytes = decode_file(file).map_err(|error| error.code())?;
         if file.artifact == BundleArtifact::BootstrapPrompt {
             let text = std::str::from_utf8(&bytes).map_err(|_| "bundle_content")?;
-            settings.binding.bootstrap = relocate_skill_roots(text, bundle.source_skill_root.as_deref(),
-                &prepared.skill_root()?, bundle)?;
-            settings.binding.bootstrap_payload_digest = format!("{:x}", Sha256::digest(settings.binding.bootstrap.as_bytes()));
+            settings.binding.bootstrap = relocate_skill_roots(
+                text,
+                bundle.source_skill_root.as_deref(),
+                &prepared.skill_root()?,
+                bundle,
+            )?;
+            settings.binding.bootstrap_payload_digest = format!(
+                "{:x}",
+                Sha256::digest(settings.binding.bootstrap.as_bytes())
+            );
             bytes = settings.binding.bootstrap.as_bytes().to_vec();
         }
         let path = prepared.root.join(&file.path);
@@ -490,18 +574,49 @@ fn materialize_pi(
         write_pi_file(&path, &bytes)?;
     }
     for (name, source) in [
-        ("loom-pi-host.ts", include_str!("../../loom-core/src/pi/managed-host.ts")),
-        ("managed-workflow-tool.ts", include_str!("../../loom-core/src/pi/managed-workflow-tool.ts")),
-        ("managed-share-tool.ts", include_str!("../../loom-core/src/pi/managed-share-tool.ts")),
-        ("ask-user-question.mjs", include_str!("../../loom-core/src/pi/adapted/ask-user-question.mjs")),
-    ] { write_pi_file(&prepared.root.join(name), source.as_bytes())?; }
+        (
+            "loom-pi-host.ts",
+            include_str!("../../loom-core/src/pi/managed-host.ts"),
+        ),
+        (
+            "managed-workflow-tool.ts",
+            include_str!("../../loom-core/src/pi/managed-workflow-tool.ts"),
+        ),
+        (
+            "managed-share-tool.ts",
+            include_str!("../../loom-core/src/pi/managed-share-tool.ts"),
+        ),
+        (
+            "ask-user-question.mjs",
+            include_str!("../../loom-core/src/pi/adapted/ask-user-question.mjs"),
+        ),
+    ] {
+        write_pi_file(&prepared.root.join(name), source.as_bytes())?;
+    }
     let binding_path = prepared.root.join("binding.json");
-    write_pi_file(&binding_path, &serde_json::to_vec(&settings.binding).map_err(|_| "pi_binding")?)?;
-    prepared.environment.push(("LOOM_PI_HOST_BINDING_FILE".into(), native_path(&binding_path)?));
-    prepared.environment.push(("PI_TELEMETRY".into(), "0".into()));
-    prepared.environment.push(("LOOM_PI_REMOTE_HOST".into(), "1".into()));
-    prepared.args.extend(["--mode".into(), "rpc".into(), "--no-themes".into(),
-        "--approve".into(), "--no-extensions".into(), "--session-dir".into(), native_path(&sessions)?]);
+    write_pi_file(
+        &binding_path,
+        &serde_json::to_vec(&settings.binding).map_err(|_| "pi_binding")?,
+    )?;
+    prepared.environment.push((
+        "LOOM_PI_HOST_BINDING_FILE".into(),
+        native_path(&binding_path)?,
+    ));
+    prepared
+        .environment
+        .push(("PI_TELEMETRY".into(), "0".into()));
+    prepared
+        .environment
+        .push(("LOOM_PI_REMOTE_HOST".into(), "1".into()));
+    prepared.args.extend([
+        "--mode".into(),
+        "rpc".into(),
+        "--no-themes".into(),
+        "--approve".into(),
+        "--no-extensions".into(),
+        "--session-dir".into(),
+        native_path(&sessions)?,
+    ]);
     let session_file = match resume {
         Some(path) => path,
         None => {
@@ -512,41 +627,77 @@ fn materialize_pi(
             path
         }
     };
-    prepared.args.extend(["--session".into(), native_path(&session_file)?]);
+    prepared
+        .args
+        .extend(["--session".into(), native_path(&session_file)?]);
     if let Some(ref grant) = settings.file_grant {
         let mut document = serde_json::to_value(grant).map_err(|_| "pi_file_grant")?;
         document["workspaceReal"] = Value::String(native_path(&cwd)?);
         document["logPath"] = Value::String(native_path(&prepared.root.join("guard.jsonl"))?);
         let grant_path = prepared.root.join("file-grant.json");
-        write_pi_file(&grant_path, &serde_json::to_vec(&document).map_err(|_| "pi_file_grant")?)?;
-        write_pi_file(&prepared.root.join("loom-pi-file-guard.ts"), include_str!("../../../scripts/loom-v2-runtime-file-guard.ts").as_bytes())?;
-        write_pi_file(&prepared.root.join("question-guard.mjs"), include_str!("../../loom-core/src/pi/question-guard.mjs").as_bytes())?;
+        write_pi_file(
+            &grant_path,
+            &serde_json::to_vec(&document).map_err(|_| "pi_file_grant")?,
+        )?;
+        write_pi_file(
+            &prepared.root.join("loom-pi-file-guard.ts"),
+            include_str!("../../../scripts/loom-v2-runtime-file-guard.ts").as_bytes(),
+        )?;
+        write_pi_file(
+            &prepared.root.join("question-guard.mjs"),
+            include_str!("../../loom-core/src/pi/question-guard.mjs").as_bytes(),
+        )?;
         // The managed workflow tool registers only when the frozen grant carries
         // loom_loom, and then reads exactly this adjacent contract (public Core
         // input schemas, no credentials).
         if grant.allowed_tools.iter().any(|tool| tool == "loom_loom") {
-            write_pi_file(&prepared.root.join("loom-workflow-contract.json"),
-                LOOM_WORKFLOW_CONTRACT_BYTES.as_bytes())?;
+            write_pi_file(
+                &prepared.root.join("loom-workflow-contract.json"),
+                LOOM_WORKFLOW_CONTRACT_BYTES.as_bytes(),
+            )?;
         }
-        prepared.args.extend(["--tools".into(), format!("{},ask_user_question", grant.allowed_tools.join(",")),
-            "--extension".into(), native_path(&prepared.root.join("question-guard.mjs"))?]);
-        prepared.environment.push(("LOOM_PI_FILE_GRANT_FILE".into(), native_path(&grant_path)?));
+        prepared.args.extend([
+            "--tools".into(),
+            format!("{},ask_user_question", grant.allowed_tools.join(",")),
+            "--extension".into(),
+            native_path(&prepared.root.join("question-guard.mjs"))?,
+        ]);
+        prepared
+            .environment
+            .push(("LOOM_PI_FILE_GRANT_FILE".into(), native_path(&grant_path)?));
     }
     let mut entry = "loom-pi-host.ts";
-    if let Some(mcp) = bundle.files.iter().find(|file| file.artifact == BundleArtifact::McpConfig) {
-        write_pi_file(&prepared.root.join("managed-mcp.bundle.mjs"), include_str!("../../loom-core/src/pi/managed-mcp.bundle.mjs").as_bytes())?;
+    if let Some(mcp) = bundle
+        .files
+        .iter()
+        .find(|file| file.artifact == BundleArtifact::McpConfig)
+    {
+        write_pi_file(
+            &prepared.root.join("managed-mcp.bundle.mjs"),
+            include_str!("../../loom-core/src/pi/managed-mcp.bundle.mjs").as_bytes(),
+        )?;
         write_pi_file(&prepared.root.join("index.mjs"), b"import host from './loom-pi-host.ts';\nimport mcp from './managed-mcp.bundle.mjs';\nexport default async function(pi) { host(pi); await mcp(pi); }\n")?;
         let bytes = decode_file(mcp).map_err(|error| error.code())?;
         prepared.environment.extend([
             ("LOOM_PI_MCP_ROOT".into(), native_path(&prepared.root)?),
-            ("LOOM_PI_MCP_FILE".into(), native_path(&prepared.root.join("mcp.json"))?),
-            ("LOOM_PI_MCP_DIGEST".into(), format!("sha256:{:x}", Sha256::digest(bytes))),
+            (
+                "LOOM_PI_MCP_FILE".into(),
+                native_path(&prepared.root.join("mcp.json"))?,
+            ),
+            (
+                "LOOM_PI_MCP_DIGEST".into(),
+                format!("sha256:{:x}", Sha256::digest(bytes)),
+            ),
             ("LOOM_PI_MCP_WORKSPACE".into(), native_path(&cwd)?),
         ]);
         entry = "index.mjs";
     }
-    prepared.args.extend(["--extension".into(), native_path(&prepared.root.join(entry))?,
-        "--extension".into(), native_path(&prepared.root.join("ask-user-question.mjs"))?]);
+    prepared.args.extend([
+        "--extension".into(),
+        native_path(&prepared.root.join(entry))?,
+        "--extension".into(),
+        native_path(&prepared.root.join("ask-user-question.mjs"))?,
+    ]);
     // Pi Purge: only a frozen, protocol-validated selection materializes, and
     // the pinned upstream comes from B's own packaged runtime — never from A
     // and never from the workspace. Persona/adapter/binding files live inside
@@ -563,11 +714,22 @@ fn materialize_pi(
             settings.binding.execution_epoch,
             settings.file_grant.is_some(),
         )?;
-        prepared.environment.push(("LOOM_PI_PURGE_BINDING_FILE".into(), native_path(&staging.binding_path)?));
-        prepared.args.extend(["--extension".into(), native_path(&staging.adapter_path)?]);
+        prepared.environment.push((
+            "LOOM_PI_PURGE_BINDING_FILE".into(),
+            native_path(&staging.binding_path)?,
+        ));
+        prepared
+            .args
+            .extend(["--extension".into(), native_path(&staging.adapter_path)?]);
     }
     #[cfg(windows)]
-    if prepared.args.iter().map(|arg| arg.encode_utf16().count() + 3).sum::<usize>() > 28_000 {
+    if prepared
+        .args
+        .iter()
+        .map(|arg| arg.encode_utf16().count() + 3)
+        .sum::<usize>()
+        > 28_000
+    {
         return Err("bundle_native_args_too_large");
     }
     Ok(prepared)
@@ -604,8 +766,13 @@ fn purge_upstream_path(
 
 fn packaged_purge_upstream() -> Result<std::path::PathBuf, &'static str> {
     let executable = std::env::current_exe().map_err(|_| "pi_purge_pinned_source_unavailable")?;
-    let directory = executable.parent().ok_or("pi_purge_pinned_source_unavailable")?;
-    purge_upstream_path(std::env::var_os(LOOM_PI_PURGE_UPSTREAM_FILE_ENV), Some(directory))
+    let directory = executable
+        .parent()
+        .ok_or("pi_purge_pinned_source_unavailable")?;
+    purge_upstream_path(
+        std::env::var_os(LOOM_PI_PURGE_UPSTREAM_FILE_ENV),
+        Some(directory),
+    )
 }
 
 /// The pinned upstream digest. This must always equal the `PIN.sha256` inside
@@ -613,7 +780,8 @@ fn packaged_purge_upstream() -> Result<std::path::PathBuf, &'static str> {
 /// pins that equality so neither side can drift alone.
 const PI_PURGE_UPSTREAM_SHA256: &str =
     "983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d";
-const PI_PURGE_EXTENSION_SOURCE: &str = include_str!("../../../scripts/loom-v2-pi-purge-extension.ts");
+const PI_PURGE_EXTENSION_SOURCE: &str =
+    include_str!("../../../scripts/loom-v2-pi-purge-extension.ts");
 const PI_PURGE_UPSTREAM_MAX_BYTES: u64 = 256 * 1024;
 
 /// The exact Core public input schemas the managed workflow tool reads from the
@@ -638,7 +806,10 @@ struct PiPurgeStaging {
 /// `expected_upstream_sha256` are injected so tests stage a deterministic
 /// fixture instead of needing an installed package; the production caller
 /// passes the packaged path and the pinned digest above.
-#[expect(clippy::too_many_arguments, reason = "explicit run identity and injected upstream fixture inputs")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit run identity and injected upstream fixture inputs"
+)]
 fn stage_pi_purge(
     run_root: &Path,
     upstream_path: &Path,
@@ -658,8 +829,8 @@ fn stage_pi_purge(
     }
     // Same file facts the local Host and the shipped adapter both enforce: a
     // regular, non-symlink, bounded file whose exact bytes hash to the pin.
-    let metadata = fs::symlink_metadata(upstream_path)
-        .map_err(|_| "pi_purge_pinned_source_unavailable")?;
+    let metadata =
+        fs::symlink_metadata(upstream_path).map_err(|_| "pi_purge_pinned_source_unavailable")?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err("pi_purge_pinned_source_not_regular");
     }
@@ -689,10 +860,15 @@ fn stage_pi_purge(
         "personaPath": native_path(&persona_path)?,
         "personaSha256": format!("{:x}", Sha256::digest(purge.persona.as_bytes())),
         "receiptPath": native_path(&receipt_path)?,
-    })).map_err(|_| "pi_purge_binding")?;
+    }))
+    .map_err(|_| "pi_purge_binding")?;
     binding.push(b'\n');
     write_pi_file(&binding_path, &binding)?;
-    Ok(PiPurgeStaging { adapter_path, binding_path, receipt_path })
+    Ok(PiPurgeStaging {
+        adapter_path,
+        binding_path,
+        receipt_path,
+    })
 }
 
 fn materialize_dsh(
@@ -704,27 +880,53 @@ fn materialize_dsh(
     use serde_json::json;
     use sha2::{Digest, Sha256};
     let settings = loom_protocol::run_bundle::dsh_remote_settings(bundle)
-        .map_err(|error| error.code())?.ok_or("bundle_runtime_unsupported")?;
+        .map_err(|error| error.code())?
+        .ok_or("bundle_runtime_unsupported")?;
     if u64::try_from(settings.execution_epoch).ok() != Some(launch.owner.execution_epoch)
-        || !launch.args.is_empty() || !launch.environment.is_empty() || launch.codex_hook_grant.is_some() {
+        || !launch.args.is_empty()
+        || !launch.environment.is_empty()
+        || launch.codex_hook_grant.is_some()
+    {
         return Err("dsh_launch_settings_scope");
     }
-    if bundle.files.iter().any(|file| file.artifact == BundleArtifact::McpConfig) {
+    if bundle
+        .files
+        .iter()
+        .any(|file| file.artifact == BundleArtifact::McpConfig)
+    {
         return Err("dsh_remote_mcp_unsupported");
     }
     modules.validate()?;
-    let parent = data_dir.canonicalize().map_err(|_| "bundle_private_storage")?;
-    let cwd = Path::new(&launch.cwd).canonicalize().map_err(|_| "dsh_workspace")?;
-    let root = create_private_directory(&parent.join(format!("bundle-{}-{}-{}",
-        bundle.run_id, bundle.attempt, uuid::Uuid::new_v4().simple())))?;
-    let mut prepared = PreparedRunBundle { root, args:Vec::new(), environment:Vec::new() };
+    let parent = data_dir
+        .canonicalize()
+        .map_err(|_| "bundle_private_storage")?;
+    let cwd = Path::new(&launch.cwd)
+        .canonicalize()
+        .map_err(|_| "dsh_workspace")?;
+    let root = create_private_directory(&parent.join(format!(
+        "bundle-{}-{}-{}",
+        bundle.run_id,
+        bundle.attempt,
+        uuid::Uuid::new_v4().simple()
+    )))?;
+    let mut prepared = PreparedRunBundle {
+        root,
+        args: Vec::new(),
+        environment: Vec::new(),
+    };
     let mut bootstrap = None;
     for file in &bundle.files {
         let mut bytes = decode_file(file).map_err(|error| error.code())?;
         if file.artifact == BundleArtifact::BootstrapPrompt {
             let text = std::str::from_utf8(&bytes).map_err(|_| "bundle_content")?;
-            let relocated = relocate_skill_roots(text, bundle.source_skill_root.as_deref(), &prepared.skill_root()?, bundle)?;
-            bytes = relocated.as_bytes().to_vec(); bootstrap = Some(relocated);
+            let relocated = relocate_skill_roots(
+                text,
+                bundle.source_skill_root.as_deref(),
+                &prepared.skill_root()?,
+                bundle,
+            )?;
+            bytes = relocated.as_bytes().to_vec();
+            bootstrap = Some(relocated);
         }
         let path = prepared.root.join(&file.path);
         private_parents(&prepared.root, path.parent().ok_or("bundle_path")?)?;
@@ -735,10 +937,21 @@ fn materialize_dsh(
     let binding_root = create_private_directory(&prepared.root.join("bindings"))?;
     let observation_root = create_private_directory(&prepared.root.join("observations"))?;
     for (name, source) in [
-        ("bootstrap.mjs", include_str!("../../loom-core/src/dsh/bootstrap.mjs")),
-        ("models.mjs", include_str!("../../loom-core/src/dsh/models.mjs")),
-        ("remote-acp.mjs", include_str!("../../loom-core/src/dsh/remote-acp.mjs")),
-    ] { write_pi_file(&prepared.root.join(name), source.as_bytes())?; }
+        (
+            "bootstrap.mjs",
+            include_str!("../../loom-core/src/dsh/bootstrap.mjs"),
+        ),
+        (
+            "models.mjs",
+            include_str!("../../loom-core/src/dsh/models.mjs"),
+        ),
+        (
+            "remote-acp.mjs",
+            include_str!("../../loom-core/src/dsh/remote-acp.mjs"),
+        ),
+    ] {
+        write_pi_file(&prepared.root.join(name), source.as_bytes())?;
+    }
     // Reuse the existing Host's native patch entries and model-preparation
     // plugin. Disable native ACP without replacing its config; the inserted
     // wrapper reads that entry on B. Never await Loader inside apply().
@@ -767,10 +980,24 @@ fn materialize_dsh(
         {"id":"skill-filesystem","config":{"customSkillDirs":[prepared.skill_root()?],"includeDefaultRoots":false,"watch":false}}
     ]);
     let patch_path = prepared.root.join("loom.patch.json");
-    write_pi_file(&patch_path, &serde_json::to_vec(&patch).map_err(|_| "dsh_patch")?)?;
-    prepared.args = vec!["--profile".into(), "acp".into(), "--patch".into(), native_path(&patch_path)?];
+    write_pi_file(
+        &patch_path,
+        &serde_json::to_vec(&patch).map_err(|_| "dsh_patch")?,
+    )?;
+    prepared.args = vec![
+        "--profile".into(),
+        "acp".into(),
+        "--patch".into(),
+        native_path(&patch_path)?,
+    ];
     #[cfg(windows)]
-    if prepared.args.iter().map(|arg| arg.encode_utf16().count() + 3).sum::<usize>() > 28_000 {
+    if prepared
+        .args
+        .iter()
+        .map(|arg| arg.encode_utf16().count() + 3)
+        .sum::<usize>()
+        > 28_000
+    {
         return Err("bundle_native_args_too_large");
     }
     modules.validate()?;
@@ -778,8 +1005,10 @@ fn materialize_dsh(
 }
 
 fn write_pi_file(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
-    let mut file = loom_private_storage::create_private_new_file(path).map_err(|_| "bundle_private_storage")?;
-    file.write_all(bytes).map_err(|_| "bundle_private_storage")?;
+    let mut file = loom_private_storage::create_private_new_file(path)
+        .map_err(|_| "bundle_private_storage")?;
+    file.write_all(bytes)
+        .map_err(|_| "bundle_private_storage")?;
     file.sync_all().map_err(|_| "bundle_private_storage")
 }
 
@@ -1015,8 +1244,8 @@ mod tests {
             },
             run_bundle::{ADAPTER_DEEPSEEK_HARNESS, ADAPTER_PI},
         };
-        let parent = std::env::temp_dir()
-            .join(format!("loom-unsupported-bundle-{}", uuid::Uuid::new_v4()));
+        let parent =
+            std::env::temp_dir().join(format!("loom-unsupported-bundle-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&parent).unwrap();
         let missing = parent.join("missing-storage");
         for adapter in [ADAPTER_PI, ADAPTER_DEEPSEEK_HARNESS] {
@@ -1095,48 +1324,90 @@ mod tests {
     fn pi_materializer_owns_binding_paths_sessions_and_refuses_incomplete_features() {
         use loom_protocol::{process_pipe::*, run_bundle::*};
         use sha2::{Digest, Sha256};
-        let parent = std::env::temp_dir().join(format!("loom-pi-materials-{}", uuid::Uuid::new_v4()));
+        let parent =
+            std::env::temp_dir().join(format!("loom-pi-materials-{}", uuid::Uuid::new_v4()));
         loom_private_storage::prepare_private_directory(&parent).unwrap();
         let workspace = parent.join("workspace");
         fs::create_dir(&workspace).unwrap();
         let mut bundle = fixture(ADAPTER_PI);
         let bootstrap = String::from_utf8(decode_file(&bundle.files[0]).unwrap()).unwrap();
         let settings = PiRemoteSettingsV1 {
-            schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+            schema_version: 1,
+            adapter_kind: ADAPTER_PI.into(),
             binding: PiRemoteBindingV1 {
-                schema_version: 3, extension_version: "loom-pi-host-v13".into(),
-                host_instance_id: "host_fixture".into(), host_binding_generation: 1,
-                agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
-                native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
+                schema_version: 3,
+                extension_version: "loom-pi-host-v13".into(),
+                host_instance_id: "host_fixture".into(),
+                host_binding_generation: 1,
+                agent_run_id: bundle.run_id.clone(),
+                execution_epoch: 7,
+                native_binding_id: "binding_fixture".into(),
+                native_binding_generation: 1,
                 expected_native_session_id: None,
-                bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())), bootstrap,
-            }, file_grant: None, pi_purge: None,
+                bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
+                bootstrap,
+            },
+            file_grant: None,
+            pi_purge: None,
         };
         attach_pi_remote_settings(&mut bundle, &settings).unwrap();
         let mut launch = ProcessOpenV1 {
             version: PROCESS_PIPE_VERSION,
-            key: RemoteProcessKey { node_id:"node_fixture".into(), process_id:"process_fixture".into(), process_epoch:1 },
-            session: ProcessSessionOwner { member_id:bundle.agent_id.clone(), logical_session_id:"conversation_fixture".into(),
-                workspace_id:"workspace_fixture".into(), controller_id:"controller_fixture".into() },
-            owner: AgentRunOwner { agent_run_id:bundle.run_id.clone(), execution_epoch:7 },
-            builtin_tasks_enabled:false, adapter_kind:ADAPTER_PI.into(), catalog_generation:1,
-            program_identity:format!("sha256:{}", "1".repeat(64)), program:"pi".into(),
-            cwd:workspace.to_string_lossy().into_owned(), args:Vec::new(), environment:Vec::new(),
-            bundle:Some(bundle.clone()), codex_hook_grant:None, pty:None,
+            key: RemoteProcessKey {
+                node_id: "node_fixture".into(),
+                process_id: "process_fixture".into(),
+                process_epoch: 1,
+            },
+            session: ProcessSessionOwner {
+                member_id: bundle.agent_id.clone(),
+                logical_session_id: "conversation_fixture".into(),
+                workspace_id: "workspace_fixture".into(),
+                controller_id: "controller_fixture".into(),
+            },
+            owner: AgentRunOwner {
+                agent_run_id: bundle.run_id.clone(),
+                execution_epoch: 7,
+            },
+            builtin_tasks_enabled: false,
+            adapter_kind: ADAPTER_PI.into(),
+            catalog_generation: 1,
+            program_identity: format!("sha256:{}", "1".repeat(64)),
+            program: "pi".into(),
+            cwd: workspace.to_string_lossy().into_owned(),
+            args: Vec::new(),
+            environment: Vec::new(),
+            bundle: Some(bundle.clone()),
+            codex_hook_grant: None,
+            pty: None,
         };
         let prepared = materialize_pipe(&parent, &launch).unwrap();
         assert!(!prepared.args().iter().any(|arg| arg == "-c"));
         assert_eq!(prepared.args()[0], "--mode");
         assert_eq!(prepared.args()[1], "rpc");
-        let session_index = prepared.args().iter().position(|arg| arg == "--session-dir").unwrap();
+        let session_index = prepared
+            .args()
+            .iter()
+            .position(|arg| arg == "--session-dir")
+            .unwrap();
         let sessions = PathBuf::from(&prepared.args()[session_index + 1]);
-        let binding: Value = serde_json::from_slice(&fs::read(prepared.root().join("binding.json")).unwrap()).unwrap();
-        assert_eq!(binding["bootstrapPayloadDigest"].as_str(), Some(settings.binding.bootstrap_payload_digest.as_str()));
-        assert!(prepared.environment().iter().any(|(key, path)| key == "LOOM_PI_HOST_BINDING_FILE"
-            && Path::new(path).starts_with(prepared.root())));
+        let binding: Value =
+            serde_json::from_slice(&fs::read(prepared.root().join("binding.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            binding["bootstrapPayloadDigest"].as_str(),
+            Some(settings.binding.bootstrap_payload_digest.as_str())
+        );
+        assert!(
+            prepared
+                .environment()
+                .iter()
+                .any(|(key, path)| key == "LOOM_PI_HOST_BINDING_FILE"
+                    && Path::new(path).starts_with(prepared.root()))
+        );
         let root = prepared.root().to_path_buf();
         drop(prepared);
-        assert!(!root.exists()); assert!(sessions.exists());
+        assert!(!root.exists());
+        assert!(sessions.exists());
         #[cfg(unix)]
         {
             use std::os::unix::fs::{PermissionsExt, symlink};
@@ -1146,8 +1417,14 @@ mod tests {
             let saved = sessions.with_extension("saved");
             fs::rename(&sessions, &saved).unwrap();
             symlink(&outside, &sessions).unwrap();
-            assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_session_storage"));
-            assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o755);
+            assert_eq!(
+                materialize_pipe(&parent, &launch).err(),
+                Some("pi_session_storage")
+            );
+            assert_eq!(
+                fs::metadata(&outside).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
             assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
             fs::remove_file(&sessions).unwrap();
             fs::rename(&saved, &sessions).unwrap();
@@ -1155,8 +1432,14 @@ mod tests {
             let saved_parent = parent.join("pi-sessions-saved");
             fs::rename(&session_parent, &saved_parent).unwrap();
             symlink(&outside, &session_parent).unwrap();
-            assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_session_storage"));
-            assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o755);
+            assert_eq!(
+                materialize_pipe(&parent, &launch).err(),
+                Some("pi_session_storage")
+            );
+            assert_eq!(
+                fs::metadata(&outside).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
             assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
             fs::remove_file(&session_parent).unwrap();
             fs::rename(&saved_parent, &session_parent).unwrap();
@@ -1166,46 +1449,84 @@ mod tests {
         let mut resume_bundle = fixture(ADAPTER_PI);
         attach_pi_remote_settings(&mut resume_bundle, &resume_settings).unwrap();
         launch.bundle = Some(resume_bundle);
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_exact_session_unavailable"));
+        assert_eq!(
+            materialize_pipe(&parent, &launch).err(),
+            Some("pi_exact_session_unavailable")
+        );
         let session_file = sessions.join("native.jsonl");
-        let header = format!("{}\n", serde_json::json!({
-            "type":"session","id":"native_session","cwd":workspace.to_string_lossy(),
-        }));
-        for invalid in [header.trim_end().to_string(), format!("not-json\n{header}"),
-            format!("{{\"type\":\"message\"}}\n{header}")]
-        {
-            loom_private_storage::atomic_write_private_bytes(&session_file, invalid.as_bytes()).unwrap();
-            assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_session_header"));
+        let header = format!(
+            "{}\n",
+            serde_json::json!({
+                "type":"session","id":"native_session","cwd":workspace.to_string_lossy(),
+            })
+        );
+        for invalid in [
+            header.trim_end().to_string(),
+            format!("not-json\n{header}"),
+            format!("{{\"type\":\"message\"}}\n{header}"),
+        ] {
+            loom_private_storage::atomic_write_private_bytes(&session_file, invalid.as_bytes())
+                .unwrap();
+            assert_eq!(
+                materialize_pipe(&parent, &launch).err(),
+                Some("pi_session_header")
+            );
         }
         loom_private_storage::atomic_write_private_bytes(&session_file, header.as_bytes()).unwrap();
         let resumed = materialize_pipe(&parent, &launch).unwrap();
         assert!(resumed.args().iter().any(|arg| arg == "--session"));
         drop(resumed);
         launch.owner.execution_epoch = 8;
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_launch_settings_scope"));
+        assert_eq!(
+            materialize_pipe(&parent, &launch).err(),
+            Some("pi_launch_settings_scope")
+        );
         launch.owner.execution_epoch = 7;
-        launch.args.push(ProcessArgument::Literal { value:"--extension=/a/private.ts".into() });
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_launch_settings_scope"));
+        launch.args.push(ProcessArgument::Literal {
+            value: "--extension=/a/private.ts".into(),
+        });
+        assert_eq!(
+            materialize_pipe(&parent, &launch).err(),
+            Some("pi_launch_settings_scope")
+        );
         launch.args.clear();
         let mut purge = settings;
         purge.file_grant = Some(PiRemoteFileGrantV1 {
-            schema:"loom.runtime.file-guard.v1".into(), run_id:bundle.run_id.clone(), bot_id:bundle.agent_id.clone(),
-            execution_epoch:7, allowed_tools:vec!["read".into()], expires_at_epoch_ms:(1_i64 << 53) - 1,
-            claim_id:String::new(), fence_generation:0, lease_expires_at_epoch_ms:0, requires_claim:false,
+            schema: "loom.runtime.file-guard.v1".into(),
+            run_id: bundle.run_id.clone(),
+            bot_id: bundle.agent_id.clone(),
+            execution_epoch: 7,
+            allowed_tools: vec!["read".into()],
+            expires_at_epoch_ms: (1_i64 << 53) - 1,
+            claim_id: String::new(),
+            fence_generation: 0,
+            lease_expires_at_epoch_ms: 0,
+            requires_claim: false,
         });
         let mut guarded = fixture(ADAPTER_PI);
-        attach_pi_remote_settings(&mut guarded, &purge).unwrap(); launch.bundle = Some(guarded);
+        attach_pi_remote_settings(&mut guarded, &purge).unwrap();
+        launch.bundle = Some(guarded);
         let prepared = materialize_pipe(&parent, &launch).unwrap();
-        let grant: Value = serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap()).unwrap();
-        assert!(grant["workspaceReal"].as_str().is_some_and(|path| Path::new(path).is_absolute()));
-        assert!(Path::new(grant["logPath"].as_str().unwrap()).starts_with(prepared.root())); drop(prepared);
+        let grant: Value =
+            serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap())
+                .unwrap();
+        assert!(
+            grant["workspaceReal"]
+                .as_str()
+                .is_some_and(|path| Path::new(path).is_absolute())
+        );
+        assert!(Path::new(grant["logPath"].as_str().unwrap()).starts_with(prepared.root()));
+        drop(prepared);
         purge.file_grant.as_mut().unwrap().requires_claim = true;
         let mut dynamic = fixture(ADAPTER_PI);
-        attach_pi_remote_settings(&mut dynamic, &purge).unwrap(); launch.bundle = Some(dynamic);
+        attach_pi_remote_settings(&mut dynamic, &purge).unwrap();
+        launch.bundle = Some(dynamic);
         // Pre-claim required grant materializes: the frozen triple rides into
         // the guard document for B's native reissue channel (worker2 contract).
         let prepared = materialize_pipe(&parent, &launch).unwrap();
-        let grant: Value = serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap()).unwrap();
+        let grant: Value =
+            serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap())
+                .unwrap();
         assert_eq!(grant["requiresClaim"], true);
         assert_eq!(grant["claimId"], "");
         assert_eq!(grant["fenceGeneration"], 0);
@@ -1213,37 +1534,61 @@ mod tests {
         drop(prepared);
         purge.file_grant.as_mut().unwrap().requires_claim = false;
         purge.pi_purge = Some(PiRemotePurgeV1 {
-            mode:"append".into(), persona:"persona".into(),
-            persona_sha256:format!("{:x}", Sha256::digest(b"persona")),
+            mode: "append".into(),
+            persona: "persona".into(),
+            persona_sha256: format!("{:x}", Sha256::digest(b"persona")),
         });
         let mut purged = fixture(ADAPTER_PI);
-        attach_pi_remote_settings(&mut purged, &purge).unwrap(); launch.bundle = Some(purged);
+        attach_pi_remote_settings(&mut purged, &purge).unwrap();
+        launch.bundle = Some(purged);
         // The pinned upstream resolves only from B's own packaged runtime next to
         // this binary. A plain test checkout stages none, so the Run refuses
         // instead of guessing a source; the staging itself is owned by the
         // deterministic seam test below.
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_purge_pinned_source_unavailable"));
+        assert_eq!(
+            materialize_pipe(&parent, &launch).err(),
+            Some("pi_purge_pinned_source_unavailable")
+        );
         let mut indexed = fixture(ADAPTER_PI);
         let text = "[LOOM_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier LOOM Additional Skills.\n{\"root\":\"/a/skills\",\"skills\":[{\"name\":\"fixture\",\"desc\":\"fixture\"}]}\n[/LOOM_ADDITIONAL_SKILLS]";
         indexed.source_skill_root = Some("/a/skills".into());
-        indexed.files[0].bytes = text.len(); indexed.files[0].content = STANDARD.encode(text);
-        indexed.files.push(BundleFile { artifact:BundleArtifact::SkillFile,
-            label:"fixture/SKILL.md".into(), path:"skills/fixture/SKILL.md".into(),
-            bytes:7, content:STANDARD.encode(b"fixture") });
+        indexed.files[0].bytes = text.len();
+        indexed.files[0].content = STANDARD.encode(text);
+        indexed.files.push(BundleFile {
+            artifact: BundleArtifact::SkillFile,
+            label: "fixture/SKILL.md".into(),
+            path: "skills/fixture/SKILL.md".into(),
+            bytes: 7,
+            content: STANDARD.encode(b"fixture"),
+        });
         indexed.digest = bundle_digest(&indexed).unwrap();
         let mut relocated = purge;
-        relocated.file_grant = None; relocated.pi_purge = None;
+        relocated.file_grant = None;
+        relocated.pi_purge = None;
         relocated.binding.expected_native_session_id = None;
         relocated.binding.bootstrap = text.into();
-        relocated.binding.bootstrap_payload_digest = format!("{:x}", Sha256::digest(text.as_bytes()));
-        attach_pi_remote_settings(&mut indexed, &relocated).unwrap(); launch.bundle = Some(indexed);
+        relocated.binding.bootstrap_payload_digest =
+            format!("{:x}", Sha256::digest(text.as_bytes()));
+        attach_pi_remote_settings(&mut indexed, &relocated).unwrap();
+        launch.bundle = Some(indexed);
         let prepared = materialize_pipe(&parent, &launch).unwrap();
-        let binding: Value = serde_json::from_slice(&fs::read(prepared.root().join("binding.json")).unwrap()).unwrap();
+        let binding: Value =
+            serde_json::from_slice(&fs::read(prepared.root().join("binding.json")).unwrap())
+                .unwrap();
         let body = binding["bootstrap"].as_str().unwrap();
         assert!(!body.contains("/a/skills"));
-        assert_eq!(binding["bootstrapPayloadDigest"].as_str(), Some(format!("{:x}", Sha256::digest(body.as_bytes())).as_str()));
+        assert_eq!(
+            binding["bootstrapPayloadDigest"].as_str(),
+            Some(format!("{:x}", Sha256::digest(body.as_bytes())).as_str())
+        );
         drop(prepared);
-        assert!(!fs::read_dir(&parent).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with("bundle-")));
+        assert!(!fs::read_dir(&parent).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("bundle-")
+        }));
         fs::remove_dir_all(parent).unwrap();
     }
 
@@ -1251,75 +1596,169 @@ mod tests {
     fn dsh_materializer_consumes_settings_and_verified_modules_without_codex_fallback() {
         use loom_protocol::{process_pipe::*, run_bundle::*};
         use sha2::{Digest, Sha256};
-        let parent = std::env::temp_dir().join(format!("loom-dsh-materials-{}", uuid::Uuid::new_v4()));
+        let parent =
+            std::env::temp_dir().join(format!("loom-dsh-materials-{}", uuid::Uuid::new_v4()));
         loom_private_storage::prepare_private_directory(&parent).unwrap();
-        let workspace = parent.join("workspace"); fs::create_dir(&workspace).unwrap();
+        let workspace = parent.join("workspace");
+        fs::create_dir(&workspace).unwrap();
         let mut bundle = fixture(ADAPTER_DEEPSEEK_HARNESS);
         let bootstrap = decode_file(&bundle.files[0]).unwrap();
         let settings = DshRemoteSettingsV1 {
-            schema_version:1, adapter_kind:ADAPTER_DEEPSEEK_HARNESS.into(), agent_run_id:bundle.run_id.clone(), execution_epoch:7,
-            native_binding_id:"binding_fixture".into(), native_binding_generation:1, expected_native_session_id:None,
-            bootstrap_payload_digest:format!("{:x}", Sha256::digest(&bootstrap)),
-            permissions:DshRemotePermissionsV1 { sandbox_mode:"workspace-write".into(), approval_policy:"ask".into() },
-            model:DshRemoteModelV1 { source:"runtime_default".into(), model_id:"deepseek-harness://runtime-default".into(),
-                options:serde_json::json!({}), dsh_source:None }, local_hook:None,
+            schema_version: 1,
+            adapter_kind: ADAPTER_DEEPSEEK_HARNESS.into(),
+            agent_run_id: bundle.run_id.clone(),
+            execution_epoch: 7,
+            native_binding_id: "binding_fixture".into(),
+            native_binding_generation: 1,
+            expected_native_session_id: None,
+            bootstrap_payload_digest: format!("{:x}", Sha256::digest(&bootstrap)),
+            permissions: DshRemotePermissionsV1 {
+                sandbox_mode: "workspace-write".into(),
+                approval_policy: "ask".into(),
+            },
+            model: DshRemoteModelV1 {
+                source: "runtime_default".into(),
+                model_id: "deepseek-harness://runtime-default".into(),
+                options: serde_json::json!({}),
+                dsh_source: None,
+            },
+            local_hook: None,
         };
         attach_dsh_remote_settings(&mut bundle, &settings).unwrap();
         let mut launch = ProcessOpenV1 {
-            version:PROCESS_PIPE_VERSION, key:RemoteProcessKey { node_id:"node_fixture".into(), process_id:"process_fixture".into(), process_epoch:1 },
-            session:ProcessSessionOwner { member_id:bundle.agent_id.clone(), logical_session_id:"conversation_fixture".into(),
-                workspace_id:"workspace_fixture".into(), controller_id:"controller_fixture".into() },
-            owner:AgentRunOwner { agent_run_id:bundle.run_id.clone(), execution_epoch:7 }, builtin_tasks_enabled:false,
-            adapter_kind:ADAPTER_DEEPSEEK_HARNESS.into(), catalog_generation:1, program_identity:format!("sha256:{}", "1".repeat(64)),
-            program:"dsh".into(), cwd:workspace.to_string_lossy().into_owned(), args:Vec::new(), environment:Vec::new(),
-            bundle:Some(bundle), codex_hook_grant:None, pty:None,
+            version: PROCESS_PIPE_VERSION,
+            key: RemoteProcessKey {
+                node_id: "node_fixture".into(),
+                process_id: "process_fixture".into(),
+                process_epoch: 1,
+            },
+            session: ProcessSessionOwner {
+                member_id: bundle.agent_id.clone(),
+                logical_session_id: "conversation_fixture".into(),
+                workspace_id: "workspace_fixture".into(),
+                controller_id: "controller_fixture".into(),
+            },
+            owner: AgentRunOwner {
+                agent_run_id: bundle.run_id.clone(),
+                execution_epoch: 7,
+            },
+            builtin_tasks_enabled: false,
+            adapter_kind: ADAPTER_DEEPSEEK_HARNESS.into(),
+            catalog_generation: 1,
+            program_identity: format!("sha256:{}", "1".repeat(64)),
+            program: "dsh".into(),
+            cwd: workspace.to_string_lossy().into_owned(),
+            args: Vec::new(),
+            environment: Vec::new(),
+            bundle: Some(bundle),
+            codex_hook_grant: None,
+            pty: None,
         };
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("dsh_native_modules_required"));
+        assert_eq!(
+            materialize_pipe(&parent, &launch).err(),
+            Some("dsh_native_modules_required")
+        );
         let module_root = parent.canonicalize().unwrap();
-        for (name, entry) in [("@deepseek-ai/dsh-acp", "lib/index.js"), ("@agentclientprotocol/sdk", "dist/esm/acp.js")] {
+        for (name, entry) in [
+            ("@deepseek-ai/dsh-acp", "lib/index.js"),
+            ("@agentclientprotocol/sdk", "dist/esm/acp.js"),
+        ] {
             let package = module_root.join("node_modules").join(name);
-            let file = package.join(entry); fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let file = package.join(entry);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, b"// official module fixture").unwrap();
-            fs::write(package.join("package.json"), serde_json::json!({"name":name}).to_string()).unwrap();
+            fs::write(
+                package.join("package.json"),
+                serde_json::json!({"name":name}).to_string(),
+            )
+            .unwrap();
         }
         let modules = crate::installation_catalog::DshNativeModules {
-            official:module_root.join("node_modules/@deepseek-ai/dsh-acp/lib/index.js"),
-            sdk:module_root.join("node_modules/@agentclientprotocol/sdk/dist/esm/acp.js"), root:module_root,
+            official: module_root.join("node_modules/@deepseek-ai/dsh-acp/lib/index.js"),
+            sdk: module_root.join("node_modules/@agentclientprotocol/sdk/dist/esm/acp.js"),
+            root: module_root,
         };
         let prepared = materialize_pipe_with_dsh(&parent, &launch, Some(&modules)).unwrap();
-        assert_eq!(prepared.args()[0], "--profile"); assert_eq!(prepared.args()[1], "acp");
+        assert_eq!(prepared.args()[0], "--profile");
+        assert_eq!(prepared.args()[1], "acp");
         assert!(!prepared.args().iter().any(|arg| arg == "-c"));
-        let patch:Value = serde_json::from_slice(&fs::read(prepared.root().join("loom.patch.json")).unwrap()).unwrap();
+        let patch: Value =
+            serde_json::from_slice(&fs::read(prepared.root().join("loom.patch.json")).unwrap())
+                .unwrap();
         let rows = patch.as_array().unwrap();
         let native = rows.iter().find(|row| row["id"] == "acp").unwrap();
         assert_eq!(native, &serde_json::json!({"id":"acp","disabled":true}));
-        let active = rows.iter().filter_map(|row| row["insert"].as_array())
-            .flatten().filter(|row| row["id"] == "loom-remote-acp").collect::<Vec<_>>();
+        let active = rows
+            .iter()
+            .filter_map(|row| row["insert"].as_array())
+            .flatten()
+            .filter(|row| row["id"] == "loom-remote-acp")
+            .collect::<Vec<_>>();
         assert_eq!(active.len(), 1);
         let acp = active[0];
         assert_eq!(acp["config"]["nativeConfigEntryId"], "acp");
         assert!(acp["config"].get("nativeConfig").is_none());
-        assert_eq!(acp["inject"], serde_json::json!(["acpAppStartup","loomDshReady"]));
-        assert_eq!(acp["config"]["bootstrapPayloadDigest"].as_str(), Some(settings.bootstrap_payload_digest.as_str()));
+        assert_eq!(
+            acp["inject"],
+            serde_json::json!(["acpAppStartup", "loomDshReady"])
+        );
+        assert_eq!(
+            acp["config"]["bootstrapPayloadDigest"].as_str(),
+            Some(settings.bootstrap_payload_digest.as_str())
+        );
         assert_eq!(acp["config"]["localHook"], Value::Null);
-        assert!(Path::new(acp["config"]["bindingRoot"].as_str().unwrap()).starts_with(prepared.root()));
-        assert!(fs::read_to_string(prepared.root().join("remote-acp.mjs")).unwrap().contains("createRemoteAcpStream"));
-        let root = prepared.root().to_path_buf(); drop(prepared); assert!(!root.exists());
+        assert!(
+            Path::new(acp["config"]["bindingRoot"].as_str().unwrap()).starts_with(prepared.root())
+        );
+        assert!(
+            fs::read_to_string(prepared.root().join("remote-acp.mjs"))
+                .unwrap()
+                .contains("createRemoteAcpStream")
+        );
+        let root = prepared.root().to_path_buf();
+        drop(prepared);
+        assert!(!root.exists());
         let mut selected = launch.bundle.clone().unwrap();
         let bytes = br#"[{"name":"docs","command":"docs-mcp","args":[],"env":[]}]"#;
-        selected.files.push(BundleFile { artifact:BundleArtifact::McpConfig, label:LABEL_MCP.into(),
-            path:"mcp.json".into(), bytes:bytes.len(), content:STANDARD.encode(bytes) });
-        selected.files.sort_by_key(|file| (file.artifact.rank(), file.label.clone()));
+        selected.files.push(BundleFile {
+            artifact: BundleArtifact::McpConfig,
+            label: LABEL_MCP.into(),
+            path: "mcp.json".into(),
+            bytes: bytes.len(),
+            content: STANDARD.encode(bytes),
+        });
+        selected
+            .files
+            .sort_by_key(|file| (file.artifact.rank(), file.label.clone()));
         selected.digest = bundle_digest(&selected).unwrap();
         let original = launch.bundle.replace(selected);
-        assert_eq!(materialize_pipe_with_dsh(&parent, &launch, Some(&modules)).err(), Some("dsh_remote_mcp_unsupported"));
+        assert_eq!(
+            materialize_pipe_with_dsh(&parent, &launch, Some(&modules)).err(),
+            Some("dsh_remote_mcp_unsupported")
+        );
         launch.bundle = original;
         launch.owner.execution_epoch = 8;
-        assert_eq!(materialize_pipe_with_dsh(&parent, &launch, Some(&modules)).err(), Some("dsh_launch_settings_scope"));
+        assert_eq!(
+            materialize_pipe_with_dsh(&parent, &launch, Some(&modules)).err(),
+            Some("dsh_launch_settings_scope")
+        );
         launch.owner.execution_epoch = 7;
-        fs::write(parent.join("node_modules/@deepseek-ai/dsh-acp/package.json"), b"{\"name\":\"unofficial\"}").unwrap();
-        assert_eq!(materialize_pipe_with_dsh(&parent, &launch, Some(&modules)).err(), Some("dsh_native_module_package"));
-        assert!(!fs::read_dir(&parent).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with("bundle-")));
+        fs::write(
+            parent.join("node_modules/@deepseek-ai/dsh-acp/package.json"),
+            b"{\"name\":\"unofficial\"}",
+        )
+        .unwrap();
+        assert_eq!(
+            materialize_pipe_with_dsh(&parent, &launch, Some(&modules)).err(),
+            Some("dsh_native_module_package")
+        );
+        assert!(!fs::read_dir(&parent).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("bundle-")
+        }));
         fs::remove_dir_all(parent).unwrap();
     }
 
@@ -1546,10 +1985,10 @@ mod tests {
                 "app-server",
             ]
             .into_iter()
-                .map(|value| ProcessArgument::Literal {
-                    value: value.into(),
-                })
-                .collect(),
+            .map(|value| ProcessArgument::Literal {
+                value: value.into(),
+            })
+            .collect(),
             environment: Vec::new(),
             bundle: Some(selected.clone()),
             pty: None,
@@ -1598,42 +2037,84 @@ mod tests {
         reviewed.validate().unwrap();
         let original_args = reviewed.args.clone();
         let prepared = materialize_pipe(&parent, &reviewed).unwrap();
-        let flags = prepared.args().windows(2).filter(|pair| pair[0] == "-c")
-            .map(|pair| pair[1].as_str()).collect::<Vec<_>>();
-        assert_eq!(flags.iter().filter(|flag| flag.starts_with("hooks.Stop=")).count(),1);
+        let flags = prepared
+            .args()
+            .windows(2)
+            .filter(|pair| pair[0] == "-c")
+            .map(|pair| pair[1].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            flags
+                .iter()
+                .filter(|flag| flag.starts_with("hooks.Stop="))
+                .count(),
+            1
+        );
         assert!(!flags.iter().any(|flag| flag.starts_with("hooks.state")
-            || flag.starts_with("features.hooks") || flag.starts_with("profile")
+            || flag.starts_with("features.hooks")
+            || flag.starts_with("profile")
             || flag.contains("bypass-hook-trust")));
-        assert_eq!(fs::read(prepared.root().join("settings.json")).unwrap(), settings);
+        assert_eq!(
+            fs::read(prepared.root().join("settings.json")).unwrap(),
+            settings
+        );
         drop(prepared);
         let before = fs::read_dir(&parent).unwrap().count();
         let mut mismatch = reviewed.clone();
-        mismatch.codex_hook_grant.as_mut().unwrap().settings_digest = format!("sha256:{}","0".repeat(64));
-        assert_eq!(materialize_pipe(&parent,&mismatch).err(),Some("bundle_hook_grant_settings"));
+        mismatch.codex_hook_grant.as_mut().unwrap().settings_digest =
+            format!("sha256:{}", "0".repeat(64));
+        assert_eq!(
+            materialize_pipe(&parent, &mismatch).err(),
+            Some("bundle_hook_grant_settings")
+        );
         let mut missing = reviewed.clone();
         missing.codex_hook_grant = None;
-        assert_eq!(materialize_pipe(&parent,&missing).err(),Some("pipe_hook_grant_version"));
+        assert_eq!(
+            materialize_pipe(&parent, &missing).err(),
+            Some("pipe_hook_grant_version")
+        );
         for value in ["hooks.state={}", "features.hooks=true"] {
             reviewed.args = vec![
-                ProcessArgument::Literal{value:"-c".into()}, ProcessArgument::Literal{value:value.into()},
-                ProcessArgument::Literal{value:"app-server".into()},
+                ProcessArgument::Literal { value: "-c".into() },
+                ProcessArgument::Literal {
+                    value: value.into(),
+                },
+                ProcessArgument::Literal {
+                    value: "app-server".into(),
+                },
             ];
-            assert_eq!(materialize_pipe(&parent,&reviewed).err(),Some("pipe_native_config"));
+            assert_eq!(
+                materialize_pipe(&parent, &reviewed).err(),
+                Some("pipe_native_config")
+            );
         }
         reviewed.args = vec![
-            ProcessArgument::Literal{value:"--dangerously-bypass-hook-trust".into()},
-            ProcessArgument::Literal{value:"app-server".into()},
+            ProcessArgument::Literal {
+                value: "--dangerously-bypass-hook-trust".into(),
+            },
+            ProcessArgument::Literal {
+                value: "app-server".into(),
+            },
         ];
-        assert_eq!(materialize_pipe(&parent,&reviewed).err(),Some("bundle_native_arg_conflict"));
+        assert_eq!(
+            materialize_pipe(&parent, &reviewed).err(),
+            Some("bundle_native_arg_conflict")
+        );
         reviewed.args = original_args;
         let forbidden=br#"{"hooks":{"state":{"arbitrary":{"trusted_hash":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}"#;
-        let changed_bundle=reviewed.bundle.as_mut().unwrap();
-        let file=changed_bundle.files.iter_mut().find(|file| file.artifact==BundleArtifact::RuntimeSettings).unwrap();
-        file.content=STANDARD.encode(forbidden);file.bytes=forbidden.len();
-        changed_bundle.digest=bundle_digest(changed_bundle).unwrap();
-        reviewed.codex_hook_grant.as_mut().unwrap().settings_digest=loom_protocol::command_hooks::digest(forbidden);
-        assert!(materialize_pipe(&parent,&reviewed).is_err());
-        assert_eq!(fs::read_dir(&parent).unwrap().count(),before);
+        let changed_bundle = reviewed.bundle.as_mut().unwrap();
+        let file = changed_bundle
+            .files
+            .iter_mut()
+            .find(|file| file.artifact == BundleArtifact::RuntimeSettings)
+            .unwrap();
+        file.content = STANDARD.encode(forbidden);
+        file.bytes = forbidden.len();
+        changed_bundle.digest = bundle_digest(changed_bundle).unwrap();
+        reviewed.codex_hook_grant.as_mut().unwrap().settings_digest =
+            loom_protocol::command_hooks::digest(forbidden);
+        assert!(materialize_pipe(&parent, &reviewed).is_err());
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), before);
         launch.args = ["-c", "mcp_servers={}", "app-server"]
             .into_iter()
             .map(|value| ProcessArgument::Literal {
@@ -1664,7 +2145,8 @@ mod tests {
         use loom_protocol::run_bundle::PiRemotePurgeV1;
         use sha2::{Digest, Sha256};
 
-        let root = std::env::temp_dir().join(format!("loom-pi-purge-stage-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("loom-pi-purge-stage-{}", uuid::Uuid::new_v4()));
         let run_root = root.join("bundle-run");
         let install = root.join("install");
         fs::create_dir_all(&run_root).unwrap();
@@ -1681,10 +2163,18 @@ mod tests {
         };
 
         let staging = super::stage_pi_purge(
-            &run_root, &upstream, &upstream_digest, &purge,
-            "run_purge_fixture", "member_fixture", 7, true,
-        ).unwrap();
-        let binding: Value = serde_json::from_slice(&fs::read(&staging.binding_path).unwrap()).unwrap();
+            &run_root,
+            &upstream,
+            &upstream_digest,
+            &purge,
+            "run_purge_fixture",
+            "member_fixture",
+            7,
+            true,
+        )
+        .unwrap();
+        let binding: Value =
+            serde_json::from_slice(&fs::read(&staging.binding_path).unwrap()).unwrap();
         assert_eq!(binding["schema"], "loom.pi-purge.run.v1");
         assert_eq!(binding["runId"], "run_purge_fixture");
         assert_eq!(binding["botId"], "member_fixture");
@@ -1701,9 +2191,15 @@ mod tests {
             super::native_path(&upstream).unwrap().as_str()
         );
         for key in ["personaPath", "receiptPath"] {
-            assert!(Path::new(binding[key].as_str().unwrap()).starts_with(&run_root), "{key}");
+            assert!(
+                Path::new(binding[key].as_str().unwrap()).starts_with(&run_root),
+                "{key}"
+            );
         }
-        assert_eq!(fs::read(run_root.join("pi-purge-persona.md")).unwrap(), persona.as_bytes());
+        assert_eq!(
+            fs::read(run_root.join("pi-purge-persona.md")).unwrap(),
+            persona.as_bytes()
+        );
         assert_eq!(
             fs::read(run_root.join("loom-pi-purge-extension.ts")).unwrap(),
             super::PI_PURGE_EXTENSION_SOURCE.as_bytes()
@@ -1718,12 +2214,16 @@ mod tests {
         use loom_protocol::run_bundle::PiRemotePurgeV1;
         use sha2::{Digest, Sha256};
 
-        let root = std::env::temp_dir().join(format!("loom-pi-purge-refuse-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("loom-pi-purge-refuse-{}", uuid::Uuid::new_v4()));
         let run_root = root.join("bundle-run");
         fs::create_dir_all(&run_root).unwrap();
         let upstream = root.join("pi-purge.ts");
         fs::write(&upstream, b"// pinned upstream fixture bytes\n").unwrap();
-        let digest = format!("{:x}", Sha256::digest(b"// pinned upstream fixture bytes\n"));
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(b"// pinned upstream fixture bytes\n")
+        );
         let purge = PiRemotePurgeV1 {
             mode: "append".into(),
             persona: "persona".into(),
@@ -1731,23 +2231,48 @@ mod tests {
         };
         let stage = |upstream: &Path, digest: &str, grant: bool, mode: &str| {
             super::stage_pi_purge(
-                &run_root, upstream, digest,
-                &PiRemotePurgeV1 { mode: mode.into(), persona: purge.persona.clone(),
-                    persona_sha256: purge.persona_sha256.clone() },
-                "run_purge_fixture", "member_fixture", 7, grant,
+                &run_root,
+                upstream,
+                digest,
+                &PiRemotePurgeV1 {
+                    mode: mode.into(),
+                    persona: purge.persona.clone(),
+                    persona_sha256: purge.persona_sha256.clone(),
+                },
+                "run_purge_fixture",
+                "member_fixture",
+                7,
+                grant,
             )
         };
-        assert!(matches!(stage(&upstream, &digest, false, "append"), Err("pi_purge_requires_file_grant")));
-        assert!(matches!(stage(&upstream, &digest, true, "off"), Err("pi_purge_mode_remote_unsupported")));
-        assert!(matches!(stage(&upstream, &digest, true, "replace"), Err("pi_purge_mode_remote_unsupported")));
+        assert!(matches!(
+            stage(&upstream, &digest, false, "append"),
+            Err("pi_purge_requires_file_grant")
+        ));
+        assert!(matches!(
+            stage(&upstream, &digest, true, "off"),
+            Err("pi_purge_mode_remote_unsupported")
+        ));
+        assert!(matches!(
+            stage(&upstream, &digest, true, "replace"),
+            Err("pi_purge_mode_remote_unsupported")
+        ));
         assert!(stage(&upstream, &digest, true, "append").is_ok());
         assert!(matches!(
             stage(&root.join("missing.ts"), &digest, true, "append"),
             Err("pi_purge_pinned_source_unavailable")
         ));
-        assert!(matches!(stage(&upstream, "not-a-digest", true, "append"), Err("pi_purge_upstream_digest_mismatch")));
         assert!(matches!(
-            stage(&upstream, &format!("{:x}", Sha256::digest(b"other bytes")), true, "append"),
+            stage(&upstream, "not-a-digest", true, "append"),
+            Err("pi_purge_upstream_digest_mismatch")
+        ));
+        assert!(matches!(
+            stage(
+                &upstream,
+                &format!("{:x}", Sha256::digest(b"other bytes")),
+                true,
+                "append"
+            ),
             Err("pi_purge_upstream_digest_mismatch")
         ));
         #[cfg(unix)]
@@ -1758,21 +2283,28 @@ mod tests {
             fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
             let link = root.join("linked.ts");
             std::os::unix::fs::symlink(&outside, &link).unwrap();
-            assert!(matches!(stage(&link, &digest, true, "append"), Err("pi_purge_pinned_source_not_regular")));
+            assert!(matches!(
+                stage(&link, &digest, true, "append"),
+                Err("pi_purge_pinned_source_not_regular")
+            ));
             fs::remove_file(&link).unwrap();
             fs::remove_file(&outside).unwrap();
         }
         // Nothing but the two fixture inputs was consumed: the run root gained
         // exactly the three staged files from the one successful call above.
-        let mut staged: Vec<String> = fs::read_dir(&run_root).unwrap()
+        let mut staged: Vec<String> = fs::read_dir(&run_root)
+            .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         staged.sort();
-        assert_eq!(staged, [
-            "loom-pi-purge-extension.ts".to_string(),
-            "pi-purge-persona.md".to_string(),
-            "pi-purge-run.json".to_string(),
-        ]);
+        assert_eq!(
+            staged,
+            [
+                "loom-pi-purge-extension.ts".to_string(),
+                "pi-purge-persona.md".to_string(),
+                "pi-purge-run.json".to_string(),
+            ]
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1782,9 +2314,14 @@ mod tests {
     fn shipped_purge_adapter_pin_matches_the_staged_upstream_digest() {
         let source = super::PI_PURGE_EXTENSION_SOURCE;
         let marker = "sha256: \"";
-        let position = source.find(marker).expect("shipped adapter pins its upstream");
+        let position = source
+            .find(marker)
+            .expect("shipped adapter pins its upstream");
         let pin = &source[position + marker.len()..position + marker.len() + 64];
-        assert!(pin.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        assert!(
+            pin.bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        );
         assert_eq!(super::PI_PURGE_UPSTREAM_SHA256, pin);
     }
 
@@ -1796,56 +2333,97 @@ mod tests {
     fn workflow_grant_writes_the_exact_core_contract_sidecar_next_to_binding() {
         use loom_protocol::{process_pipe::*, run_bundle::*};
         use sha2::{Digest, Sha256};
-        let parent = std::env::temp_dir().join(format!("loom-pi-workflow-{}", uuid::Uuid::new_v4()));
+        let parent =
+            std::env::temp_dir().join(format!("loom-pi-workflow-{}", uuid::Uuid::new_v4()));
         loom_private_storage::prepare_private_directory(&parent).unwrap();
         let workspace = parent.join("workspace");
         fs::create_dir(&workspace).unwrap();
         let grant = |tools: &[&str]| PiRemoteFileGrantV1 {
-            schema: "loom.runtime.file-guard.v1".into(), run_id: "run_bundle_fixture".into(),
-            bot_id: "member_fixture".into(), execution_epoch: 7,
+            schema: "loom.runtime.file-guard.v1".into(),
+            run_id: "run_bundle_fixture".into(),
+            bot_id: "member_fixture".into(),
+            execution_epoch: 7,
             allowed_tools: tools.iter().map(|tool| (*tool).to_string()).collect(),
             expires_at_epoch_ms: (1_i64 << 53) - 1,
-            claim_id: String::new(), fence_generation: 0,
-            lease_expires_at_epoch_ms: 0, requires_claim: false,
+            claim_id: String::new(),
+            fence_generation: 0,
+            lease_expires_at_epoch_ms: 0,
+            requires_claim: false,
         };
         let make_launch = |tools: &[&str]| {
             let mut bundle = fixture(ADAPTER_PI);
             let bootstrap = String::from_utf8(decode_file(&bundle.files[0]).unwrap()).unwrap();
             let settings = PiRemoteSettingsV1 {
-                schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+                schema_version: 1,
+                adapter_kind: ADAPTER_PI.into(),
                 binding: PiRemoteBindingV1 {
-                    schema_version: 3, extension_version: "loom-pi-host-v13".into(),
-                    host_instance_id: "host_fixture".into(), host_binding_generation: 1,
-                    agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
-                    native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
-                    expected_native_session_id: None, bootstrap: bootstrap.clone(),
+                    schema_version: 3,
+                    extension_version: "loom-pi-host-v13".into(),
+                    host_instance_id: "host_fixture".into(),
+                    host_binding_generation: 1,
+                    agent_run_id: bundle.run_id.clone(),
+                    execution_epoch: 7,
+                    native_binding_id: "binding_fixture".into(),
+                    native_binding_generation: 1,
+                    expected_native_session_id: None,
+                    bootstrap: bootstrap.clone(),
                     bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
                 },
-                file_grant: Some(grant(tools)), pi_purge: None,
+                file_grant: Some(grant(tools)),
+                pi_purge: None,
             };
             attach_pi_remote_settings(&mut bundle, &settings).unwrap();
             ProcessOpenV1 {
                 version: PROCESS_PIPE_VERSION,
-                key: RemoteProcessKey { node_id: "node_fixture".into(), process_id: "process_fixture".into(), process_epoch: 1 },
-                session: ProcessSessionOwner { member_id: bundle.agent_id.clone(), logical_session_id: "conversation_fixture".into(),
-                    workspace_id: "workspace_fixture".into(), controller_id: "controller_fixture".into() },
-                owner: AgentRunOwner { agent_run_id: bundle.run_id.clone(), execution_epoch: 7 },
-                builtin_tasks_enabled: false, adapter_kind: ADAPTER_PI.into(), catalog_generation: 1,
-                program_identity: format!("sha256:{}", "1".repeat(64)), program: "pi".into(),
-                cwd: workspace.to_string_lossy().into_owned(), args: Vec::new(), environment: Vec::new(),
-                bundle: Some(bundle), codex_hook_grant: None, pty: None,
+                key: RemoteProcessKey {
+                    node_id: "node_fixture".into(),
+                    process_id: "process_fixture".into(),
+                    process_epoch: 1,
+                },
+                session: ProcessSessionOwner {
+                    member_id: bundle.agent_id.clone(),
+                    logical_session_id: "conversation_fixture".into(),
+                    workspace_id: "workspace_fixture".into(),
+                    controller_id: "controller_fixture".into(),
+                },
+                owner: AgentRunOwner {
+                    agent_run_id: bundle.run_id.clone(),
+                    execution_epoch: 7,
+                },
+                builtin_tasks_enabled: false,
+                adapter_kind: ADAPTER_PI.into(),
+                catalog_generation: 1,
+                program_identity: format!("sha256:{}", "1".repeat(64)),
+                program: "pi".into(),
+                cwd: workspace.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                environment: Vec::new(),
+                bundle: Some(bundle),
+                codex_hook_grant: None,
+                pty: None,
             }
         };
-        let prepared = materialize_pipe(&parent, &make_launch(&["read", "write", "edit", "loom_loom"])).unwrap();
+        let prepared = materialize_pipe(
+            &parent,
+            &make_launch(&["read", "write", "edit", "loom_loom"]),
+        )
+        .unwrap();
         let contract_path = prepared.root().join("loom-workflow-contract.json");
         assert_eq!(
             fs::read(&contract_path).unwrap(),
             super::LOOM_WORKFLOW_CONTRACT_BYTES.as_bytes()
         );
         assert!(prepared.root().join("binding.json").exists());
-        assert_eq!(contract_path.parent(), prepared.root().join("binding.json").parent());
+        assert_eq!(
+            contract_path.parent(),
+            prepared.root().join("binding.json").parent()
+        );
         let contract: Value = serde_json::from_slice(&fs::read(&contract_path).unwrap()).unwrap();
-        assert!(contract["operations"].as_array().is_some_and(|operations| !operations.is_empty()));
+        assert!(
+            contract["operations"]
+                .as_array()
+                .is_some_and(|operations| !operations.is_empty())
+        );
         drop(prepared);
 
         // Without loom_loom the sidecar is never written.
@@ -1867,14 +2445,16 @@ mod tests {
         let installed = super::purge_upstream_path(None, Some(Path::new("/install"))).unwrap();
         assert_eq!(
             installed,
-            Path::new("/install").join("runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts")
+            Path::new("/install")
+                .join("runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts")
         );
         assert!(matches!(
             super::purge_upstream_path(None, None),
             Err("pi_purge_pinned_source_unavailable")
         ));
         assert_eq!(
-            super::purge_upstream_path(Some(OsString::from("/operator/pi-purge.ts")), None).unwrap(),
+            super::purge_upstream_path(Some(OsString::from("/operator/pi-purge.ts")), None)
+                .unwrap(),
             Path::new("/operator/pi-purge.ts")
         );
         // An empty value is unset, not a path.
@@ -1899,48 +2479,86 @@ mod tests {
         let workspace = parent.join("workspace");
         fs::create_dir(&workspace).unwrap();
         let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-        let grant = |requires_claim: bool, claim_id: &str, fence: i64, lease_ms: i64, expires: i64| {
-            PiRemoteFileGrantV1 {
-                schema: "loom.runtime.file-guard.v1".into(), run_id: "run_bundle_fixture".into(),
-                bot_id: "member_fixture".into(), execution_epoch: 7,
-                allowed_tools: vec!["read".into(), "write".into(), "edit".into()],
-                expires_at_epoch_ms: expires,
-                claim_id: claim_id.into(), fence_generation: fence,
-                lease_expires_at_epoch_ms: lease_ms, requires_claim,
-            }
-        };
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let grant =
+            |requires_claim: bool, claim_id: &str, fence: i64, lease_ms: i64, expires: i64| {
+                PiRemoteFileGrantV1 {
+                    schema: "loom.runtime.file-guard.v1".into(),
+                    run_id: "run_bundle_fixture".into(),
+                    bot_id: "member_fixture".into(),
+                    execution_epoch: 7,
+                    allowed_tools: vec!["read".into(), "write".into(), "edit".into()],
+                    expires_at_epoch_ms: expires,
+                    claim_id: claim_id.into(),
+                    fence_generation: fence,
+                    lease_expires_at_epoch_ms: lease_ms,
+                    requires_claim,
+                }
+            };
         let make_launch = |grant: PiRemoteFileGrantV1| {
             let mut bundle = fixture(ADAPTER_PI);
             let bootstrap = String::from_utf8(decode_file(&bundle.files[0]).unwrap()).unwrap();
             let settings = PiRemoteSettingsV1 {
-                schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+                schema_version: 1,
+                adapter_kind: ADAPTER_PI.into(),
                 binding: PiRemoteBindingV1 {
-                    schema_version: 3, extension_version: "loom-pi-host-v13".into(),
-                    host_instance_id: "host_fixture".into(), host_binding_generation: 1,
-                    agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
-                    native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
-                    expected_native_session_id: None, bootstrap: bootstrap.clone(),
+                    schema_version: 3,
+                    extension_version: "loom-pi-host-v13".into(),
+                    host_instance_id: "host_fixture".into(),
+                    host_binding_generation: 1,
+                    agent_run_id: bundle.run_id.clone(),
+                    execution_epoch: 7,
+                    native_binding_id: "binding_fixture".into(),
+                    native_binding_generation: 1,
+                    expected_native_session_id: None,
+                    bootstrap: bootstrap.clone(),
                     bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
                 },
-                file_grant: Some(grant), pi_purge: None,
+                file_grant: Some(grant),
+                pi_purge: None,
             };
             attach_pi_remote_settings(&mut bundle, &settings).unwrap();
             ProcessOpenV1 {
                 version: PROCESS_PIPE_VERSION,
-                key: RemoteProcessKey { node_id: "node_fixture".into(), process_id: "process_fixture".into(), process_epoch: 1 },
-                session: ProcessSessionOwner { member_id: bundle.agent_id.clone(), logical_session_id: "conversation_fixture".into(),
-                    workspace_id: "workspace_fixture".into(), controller_id: "controller_fixture".into() },
-                owner: AgentRunOwner { agent_run_id: bundle.run_id.clone(), execution_epoch: 7 },
-                builtin_tasks_enabled: false, adapter_kind: ADAPTER_PI.into(), catalog_generation: 1,
-                program_identity: format!("sha256:{}", "1".repeat(64)), program: "pi".into(),
-                cwd: workspace.to_string_lossy().into_owned(), args: Vec::new(), environment: Vec::new(),
-                bundle: Some(bundle), codex_hook_grant: None, pty: None,
+                key: RemoteProcessKey {
+                    node_id: "node_fixture".into(),
+                    process_id: "process_fixture".into(),
+                    process_epoch: 1,
+                },
+                session: ProcessSessionOwner {
+                    member_id: bundle.agent_id.clone(),
+                    logical_session_id: "conversation_fixture".into(),
+                    workspace_id: "workspace_fixture".into(),
+                    controller_id: "controller_fixture".into(),
+                },
+                owner: AgentRunOwner {
+                    agent_run_id: bundle.run_id.clone(),
+                    execution_epoch: 7,
+                },
+                builtin_tasks_enabled: false,
+                adapter_kind: ADAPTER_PI.into(),
+                catalog_generation: 1,
+                program_identity: format!("sha256:{}", "1".repeat(64)),
+                program: "pi".into(),
+                cwd: workspace.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                environment: Vec::new(),
+                bundle: Some(bundle),
+                codex_hook_grant: None,
+                pty: None,
             }
         };
         // Initial pre-claim grant: required, empty triple.
-        let prepared = materialize_pipe(&parent, &make_launch(grant(true, "", 0, 0, now_ms + 60_000))).unwrap();
-        let document: Value = serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap()).unwrap();
+        let prepared = materialize_pipe(
+            &parent,
+            &make_launch(grant(true, "", 0, 0, now_ms + 60_000)),
+        )
+        .unwrap();
+        let document: Value =
+            serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap())
+                .unwrap();
         assert_eq!(document["schema"], "loom.runtime.file-guard.v1");
         assert_eq!(document["runId"], "run_bundle_fixture");
         assert_eq!(document["botId"], "member_fixture");
@@ -1951,81 +2569,150 @@ mod tests {
         assert_eq!(document["leaseExpiresAtEpochMs"], 0);
         assert!(Path::new(document["workspaceReal"].as_str().unwrap()).is_absolute());
         assert!(Path::new(document["logPath"].as_str().unwrap()).starts_with(prepared.root()));
-        assert!(prepared.args().windows(2)
-            .any(|pair| pair[0] == "--tools" && pair[1] == "read,write,edit,ask_user_question"));
+        assert!(
+            prepared
+                .args()
+                .windows(2)
+                .any(|pair| pair[0] == "--tools" && pair[1] == "read,write,edit,ask_user_question")
+        );
         drop(prepared);
 
         // Live coherent claim triple admitted with the exact frozen fields.
-        let prepared = materialize_pipe(&parent, &make_launch(grant(true, "claim_fixture", 3, now_ms + 90_000, now_ms + 60_000))).unwrap();
-        let document: Value = serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap()).unwrap();
+        let prepared = materialize_pipe(
+            &parent,
+            &make_launch(grant(
+                true,
+                "claim_fixture",
+                3,
+                now_ms + 90_000,
+                now_ms + 60_000,
+            )),
+        )
+        .unwrap();
+        let document: Value =
+            serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap())
+                .unwrap();
         assert_eq!(document["requiresClaim"], true);
         assert_eq!(document["claimId"], "claim_fixture");
         assert_eq!(document["fenceGeneration"], 3);
-        assert_eq!(document["leaseExpiresAtEpochMs"], serde_json::json!(now_ms + 90_000));
+        assert_eq!(
+            document["leaseExpiresAtEpochMs"],
+            serde_json::json!(now_ms + 90_000)
+        );
         drop(prepared);
 
         // An expired grant is refused before any filesystem work.
         let launch = make_launch(grant(false, "", 0, 0, now_ms - 1));
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_file_grant_expired"));
+        assert_eq!(
+            materialize_pipe(&parent, &launch).err(),
+            Some("pi_file_grant_expired")
+        );
 
         // Typed protocol still refuses an incoherent triple (claim without the requirement),
         // both at attach time and if a raw wire bundle reaches materialize_pipe directly.
         let mut bad_bundle = fixture(ADAPTER_PI);
         let bad_bootstrap = String::from_utf8(decode_file(&bad_bundle.files[0]).unwrap()).unwrap();
         let bad_settings = PiRemoteSettingsV1 {
-            schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+            schema_version: 1,
+            adapter_kind: ADAPTER_PI.into(),
             binding: PiRemoteBindingV1 {
-                schema_version: 3, extension_version: "loom-pi-host-v13".into(),
-                host_instance_id: "host_fixture".into(), host_binding_generation: 1,
-                agent_run_id: bad_bundle.run_id.clone(), execution_epoch: 7,
-                native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
-                expected_native_session_id: None, bootstrap: bad_bootstrap.clone(),
+                schema_version: 3,
+                extension_version: "loom-pi-host-v13".into(),
+                host_instance_id: "host_fixture".into(),
+                host_binding_generation: 1,
+                agent_run_id: bad_bundle.run_id.clone(),
+                execution_epoch: 7,
+                native_binding_id: "binding_fixture".into(),
+                native_binding_generation: 1,
+                expected_native_session_id: None,
+                bootstrap: bad_bootstrap.clone(),
                 bootstrap_payload_digest: format!("{:x}", Sha256::digest(bad_bootstrap.as_bytes())),
             },
-            file_grant: Some(grant(false, "claim_fixture", 3, now_ms + 90_000, now_ms + 60_000)),
+            file_grant: Some(grant(
+                false,
+                "claim_fixture",
+                3,
+                now_ms + 90_000,
+                now_ms + 60_000,
+            )),
             pi_purge: None,
         };
-        assert_eq!(attach_pi_remote_settings(&mut bad_bundle, &bad_settings), Err(BundleReject::Content));
+        assert_eq!(
+            attach_pi_remote_settings(&mut bad_bundle, &bad_settings),
+            Err(BundleReject::Content)
+        );
         let bad_bytes = serde_json::to_vec(&bad_settings).unwrap();
         bad_bundle.files.push(BundleFile {
-            artifact: BundleArtifact::RuntimeSettings, label: LABEL_SETTINGS.into(), path: "settings.json".into(),
-            bytes: bad_bytes.len(), content: STANDARD.encode(&bad_bytes),
+            artifact: BundleArtifact::RuntimeSettings,
+            label: LABEL_SETTINGS.into(),
+            path: "settings.json".into(),
+            bytes: bad_bytes.len(),
+            content: STANDARD.encode(&bad_bytes),
         });
-        bad_bundle.files.sort_by(|l, r| l.artifact.rank().cmp(&r.artifact.rank()).then(l.label.cmp(&r.label)));
+        bad_bundle.files.sort_by(|l, r| {
+            l.artifact
+                .rank()
+                .cmp(&r.artifact.rank())
+                .then(l.label.cmp(&r.label))
+        });
         bad_bundle.digest = bundle_digest(&bad_bundle).unwrap();
         let mut bad_launch = make_launch(grant(false, "", 0, 0, now_ms + 60_000));
         bad_launch.bundle = Some(bad_bundle);
-        assert_eq!(materialize_pipe(&parent, &bad_launch).err(), Some("pipe_bundle_invalid"));
+        assert_eq!(
+            materialize_pipe(&parent, &bad_launch).err(),
+            Some("pipe_bundle_invalid")
+        );
 
         // A guarded Run carrying an MCP document stays explicitly refused.
         let mut bundle = fixture(ADAPTER_PI);
         let body = serde_json::json!({"schemaVersion":1,"servers":[]});
-        let digest = format!("sha256:{:x}", Sha256::digest(serde_json::to_vec(&body).unwrap()));
+        let digest = format!(
+            "sha256:{:x}",
+            Sha256::digest(serde_json::to_vec(&body).unwrap())
+        );
         let mcp = serde_json::json!({"schemaVersion":1,"configDigest":digest,"servers":[]});
         let bytes = serde_json::to_vec(&mcp).unwrap();
         bundle.files.push(BundleFile {
-            artifact: BundleArtifact::McpConfig, label: LABEL_MCP.into(), path: "mcp.json".into(),
-            bytes: bytes.len(), content: STANDARD.encode(&bytes),
+            artifact: BundleArtifact::McpConfig,
+            label: LABEL_MCP.into(),
+            path: "mcp.json".into(),
+            bytes: bytes.len(),
+            content: STANDARD.encode(&bytes),
         });
-        bundle.files.sort_by(|l, r| l.artifact.rank().cmp(&r.artifact.rank()).then(l.label.cmp(&r.label)));
+        bundle.files.sort_by(|l, r| {
+            l.artifact
+                .rank()
+                .cmp(&r.artifact.rank())
+                .then(l.label.cmp(&r.label))
+        });
         bundle.digest = bundle_digest(&bundle).unwrap();
         let bootstrap = String::from_utf8(decode_file(&bundle.files[0]).unwrap()).unwrap();
         let settings = PiRemoteSettingsV1 {
-            schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+            schema_version: 1,
+            adapter_kind: ADAPTER_PI.into(),
             binding: PiRemoteBindingV1 {
-                schema_version: 3, extension_version: "loom-pi-host-v13".into(),
-                host_instance_id: "host_fixture".into(), host_binding_generation: 1,
-                agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
-                native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
-                expected_native_session_id: None, bootstrap: bootstrap.clone(),
+                schema_version: 3,
+                extension_version: "loom-pi-host-v13".into(),
+                host_instance_id: "host_fixture".into(),
+                host_binding_generation: 1,
+                agent_run_id: bundle.run_id.clone(),
+                execution_epoch: 7,
+                native_binding_id: "binding_fixture".into(),
+                native_binding_generation: 1,
+                expected_native_session_id: None,
+                bootstrap: bootstrap.clone(),
                 bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
             },
-            file_grant: Some(grant(false, "", 0, 0, now_ms + 60_000)), pi_purge: None,
+            file_grant: Some(grant(false, "", 0, 0, now_ms + 60_000)),
+            pi_purge: None,
         };
         attach_pi_remote_settings(&mut bundle, &settings).unwrap();
         let mut launch = make_launch(grant(false, "", 0, 0, now_ms + 60_000));
         launch.bundle = Some(bundle);
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_guarded_mcp_remote_unsupported"));
+        assert_eq!(
+            materialize_pipe(&parent, &launch).err(),
+            Some("pi_guarded_mcp_remote_unsupported")
+        );
         fs::remove_dir_all(parent).unwrap();
     }
 }

@@ -1,8 +1,8 @@
 //! Native LOOM CLI calls from Node-local IPC over the authenticated Node channel.
 //! No Core process/lease credentials are serialized in these messages.
+use crate::process_pipe::{AgentRunOwner, MAX_SAFE_COUNTER, RemoteProcessKey, digest, valid_id};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use crate::process_pipe::{AgentRunOwner, RemoteProcessKey, MAX_SAFE_COUNTER, digest, valid_id};
 
 pub const BUILTIN_PIPE_VERSION: u32 = 1;
 pub const MAX_BUILTIN_FRAME: usize = 1024 * 1024;
@@ -26,35 +26,54 @@ pub struct BuiltinCallV1 {
 }
 impl BuiltinCallV1 {
     pub fn validate(&self) -> BuiltinResult<()> {
-        if self.version != BUILTIN_PIPE_VERSION { return Err("builtin_pipe_version"); }
+        if self.version != BUILTIN_PIPE_VERSION {
+            return Err("builtin_pipe_version");
+        }
         self.key.validate()?;
         self.owner.validate()?;
         if self.binding_seq > MAX_SAFE_COUNTER || !valid_id(&self.request_id) {
             return Err("builtin_pipe_identity");
         }
-        if self.operation.is_empty() || self.operation.len() > 128
-            || !self.operation.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-') {
+        if self.operation.is_empty()
+            || self.operation.len() > 128
+            || !self
+                .operation
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+        {
             return Err("builtin_pipe_operation");
         }
-        if self.send_input_file_path.as_ref().is_some_and(|p|
-            p.is_empty() || p.len() > 4096 || p.contains(['\0', '\r', '\n'])) {
+        if self
+            .send_input_file_path
+            .as_ref()
+            .is_some_and(|p| p.is_empty() || p.len() > 4096 || p.contains(['\0', '\r', '\n']))
+        {
             return Err("builtin_pipe_source_path");
         }
-        if serde_json::to_vec(self).map_err(|_| "builtin_pipe_encoding")?.len() > MAX_BUILTIN_FRAME {
+        if serde_json::to_vec(self)
+            .map_err(|_| "builtin_pipe_encoding")?
+            .len()
+            > MAX_BUILTIN_FRAME
+        {
             return Err("builtin_pipe_frame_limit");
         }
         Ok(())
     }
     pub fn digest(&self) -> BuiltinResult<String> {
         self.validate()?;
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| "builtin_pipe_encoding")?))
+        Ok(digest(
+            &serde_json::to_vec(self).map_err(|_| "builtin_pipe_encoding")?,
+        ))
     }
 }
 impl std::fmt::Debug for BuiltinCallV1 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BuiltinCallV1").field("key", &self.key)
-            .field("binding_seq", &self.binding_seq).field("request_id", &self.request_id)
-            .field("operation", &self.operation).finish_non_exhaustive()
+        f.debug_struct("BuiltinCallV1")
+            .field("key", &self.key)
+            .field("binding_seq", &self.binding_seq)
+            .field("request_id", &self.request_id)
+            .field("operation", &self.operation)
+            .finish_non_exhaustive()
     }
 }
 
@@ -72,11 +91,18 @@ pub struct BuiltinReplyV1 {
 }
 impl BuiltinReplyV1 {
     pub fn validate(&self) -> BuiltinResult<()> {
-        if self.version != BUILTIN_PIPE_VERSION { return Err("builtin_pipe_version"); }
+        if self.version != BUILTIN_PIPE_VERSION {
+            return Err("builtin_pipe_version");
+        }
         self.key.validate()?;
-        if self.binding_seq > MAX_SAFE_COUNTER || !valid_id(&self.request_id)
+        if self.binding_seq > MAX_SAFE_COUNTER
+            || !valid_id(&self.request_id)
             || self.request_digest.len() != 64
-            || !self.request_digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            || !self
+                .request_digest
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
             return Err("builtin_pipe_identity");
         }
         if let Some(response) = &self.response
@@ -88,7 +114,11 @@ impl BuiltinReplyV1 {
         {
             return Err("builtin_pipe_response");
         }
-        if serde_json::to_vec(self).map_err(|_| "builtin_pipe_encoding")?.len() > MAX_BUILTIN_FRAME {
+        if serde_json::to_vec(self)
+            .map_err(|_| "builtin_pipe_encoding")?
+            .len()
+            > MAX_BUILTIN_FRAME
+        {
             return Err("builtin_pipe_frame_limit");
         }
         Ok(())
@@ -96,9 +126,12 @@ impl BuiltinReplyV1 {
 }
 impl std::fmt::Debug for BuiltinReplyV1 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BuiltinReplyV1").field("key", &self.key)
-            .field("binding_seq", &self.binding_seq).field("request_id", &self.request_id)
-            .field("has_response", &self.response.is_some()).finish_non_exhaustive()
+        f.debug_struct("BuiltinReplyV1")
+            .field("key", &self.key)
+            .field("binding_seq", &self.binding_seq)
+            .field("request_id", &self.request_id)
+            .field("has_response", &self.response.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -106,11 +139,23 @@ impl std::fmt::Debug for BuiltinReplyV1 {
 mod tests {
     use super::*;
     fn call() -> BuiltinCallV1 {
-        BuiltinCallV1 { version: 1,
-            key: RemoteProcessKey { node_id: "node".into(), process_id: "process".into(), process_epoch: 1 },
-            owner: AgentRunOwner { agent_run_id: "run".into(), execution_epoch: 2 },
-            binding_seq: 0, request_id: "request".into(), operation: "camp.context".into(),
-            input: serde_json::json!({"body":"private-prompt"}), send_input_file_path: None }
+        BuiltinCallV1 {
+            version: 1,
+            key: RemoteProcessKey {
+                node_id: "node".into(),
+                process_id: "process".into(),
+                process_epoch: 1,
+            },
+            owner: AgentRunOwner {
+                agent_run_id: "run".into(),
+                execution_epoch: 2,
+            },
+            binding_seq: 0,
+            request_id: "request".into(),
+            operation: "camp.context".into(),
+            input: serde_json::json!({"body":"private-prompt"}),
+            send_input_file_path: None,
+        }
     }
     #[test]
     fn typed_call_binds_owner_and_payload_without_debug_leak() {
@@ -130,17 +175,24 @@ mod tests {
         for rejected in ["", " ", "a/b", "a\nb", "中文", "$", too_long.as_str()] {
             let mut bad = call();
             bad.operation = rejected.to_owned();
-            assert_eq!(bad.validate(), Err("builtin_pipe_operation"), "{rejected:?}");
+            assert_eq!(
+                bad.validate(),
+                Err("builtin_pipe_operation"),
+                "{rejected:?}"
+            );
         }
         // Syntactically valid but unknown stays lexically admitted only.
         let mut unknown = call();
         unknown.operation = "foo.bar".into();
         assert_eq!(unknown.validate(), Ok(()));
-        let mut next = first.clone(); next.binding_seq = 1;
+        let mut next = first.clone();
+        next.binding_seq = 1;
         assert_ne!(first.digest().unwrap(), next.digest().unwrap());
-        next = first.clone(); next.owner.execution_epoch = 3;
+        next = first.clone();
+        next.owner.execution_epoch = 3;
         assert_ne!(first.digest().unwrap(), next.digest().unwrap());
-        next = first.clone(); next.input = serde_json::json!({"body":"different"});
+        next = first.clone();
+        next.input = serde_json::json!({"body":"different"});
         assert_ne!(first.digest().unwrap(), next.digest().unwrap());
         let mut json = serde_json::to_value(first).unwrap();
         json["processToken"] = Value::String("forbidden".into());
@@ -149,10 +201,18 @@ mod tests {
     #[test]
     fn reply_and_limits_are_closed_without_inventing_a_success() {
         let request = call();
-        let mut reply = BuiltinReplyV1 { version: 1, key: request.key.clone(), binding_seq: 0,
-            request_id: request.request_id.clone(), request_digest: request.digest().unwrap(), response: None };
+        let mut reply = BuiltinReplyV1 {
+            version: 1,
+            key: request.key.clone(),
+            binding_seq: 0,
+            request_id: request.request_id.clone(),
+            request_digest: request.digest().unwrap(),
+            response: None,
+        };
         reply.validate().unwrap();
-        reply.response = Some(serde_json::json!({"kind":"error","error":{"code":"scope","message":"private-value"}}));
+        reply.response = Some(
+            serde_json::json!({"kind":"error","error":{"code":"scope","message":"private-value"}}),
+        );
         reply.validate().unwrap();
         assert!(!format!("{reply:?}").contains("private-value"));
         reply.response = Some(serde_json::json!({"kind":"success"}));

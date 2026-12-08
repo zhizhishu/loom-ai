@@ -26,8 +26,8 @@ use std::{
     task::{Context, Poll},
 };
 
-use loom_protocol::process_pipe::{MAX_INPUT_BYTES, PipeStream};
 use loom_core::remote_process::RemoteProcessError;
+use loom_protocol::process_pipe::{MAX_INPUT_BYTES, PipeStream};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::LivePipe;

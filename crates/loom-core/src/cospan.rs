@@ -319,7 +319,9 @@ fn run_command_for(c: &mut Command, timeout: Duration, mode: OutputMode) -> Resu
         let mut clipped = false;
         let mut buf = [0; 8192];
         let code = loop {
-            if Instant::now() >= deadline { return Err(CommandTimedOut.into()); }
+            if Instant::now() >= deadline {
+                return Err(CommandTimedOut.into());
+            }
             if let Some(stdout) = &mut pipe {
                 match read_pipe(stdout, &mut buf) {
                     Ok(0) => pipe = None,
@@ -484,29 +486,47 @@ fn dsh_headless_patch(workspace: &Path, writable_roots: &[&Path]) -> Value {
 }
 
 fn valid_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl ToolProjection {
     pub fn sha256(&self) -> Result<String> {
         let preimage = match self {
             Self::None => "cospan-tool-projection:v2\nmode=none\n".to_owned(),
-            Self::VerifiedManifest { manifest_sha256, permission_profile_sha256, .. } => {
-                ensure!(valid_sha256(manifest_sha256) && valid_sha256(permission_profile_sha256),
-                    "invalid frozen projection digest");
-                format!("cospan-tool-projection:v2\nmode=verified_manifest\nmanifest_sha256={manifest_sha256}\npermission_profile_sha256={permission_profile_sha256}\n")
+            Self::VerifiedManifest {
+                manifest_sha256,
+                permission_profile_sha256,
+                ..
+            } => {
+                ensure!(
+                    valid_sha256(manifest_sha256) && valid_sha256(permission_profile_sha256),
+                    "invalid frozen projection digest"
+                );
+                format!(
+                    "cospan-tool-projection:v2\nmode=verified_manifest\nmanifest_sha256={manifest_sha256}\npermission_profile_sha256={permission_profile_sha256}\n"
+                )
             }
         };
         Ok(sha256_hex(preimage.as_bytes()))
     }
     fn verify(&self, workspace: &Path) -> Result<()> {
         self.sha256()?;
-        if let Self::VerifiedManifest { manifest_path, manifest_sha256, .. } = self {
+        if let Self::VerifiedManifest {
+            manifest_path,
+            manifest_sha256,
+            ..
+        } = self
+        {
             let path = pinned_file(manifest_path, workspace)?;
             ensure!(path == *manifest_path, "noncanonical projection manifest");
             let mut digest = Sha256::new();
             io::copy(&mut fs::File::open(path)?, &mut digest)?;
-            ensure!(format!("{:x}", digest.finalize()) == *manifest_sha256,
-                "frozen tool projection has changed");
+            ensure!(
+                format!("{:x}", digest.finalize()) == *manifest_sha256,
+                "frozen tool projection has changed"
+            );
         }
         Ok(())
     }
@@ -564,7 +584,12 @@ struct ManagedTerminalReceipt {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum ManagedStage { Prepared, Spawned, InputAccepted, Terminal }
+enum ManagedStage {
+    Prepared,
+    Spawned,
+    InputAccepted,
+    Terminal,
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ManagedLifecycleReceipt {
@@ -593,9 +618,14 @@ pub struct ManagedTerminal {
 }
 impl ManagedTerminal {
     pub fn ensure_success(&self) -> Result<()> {
-        ensure!(self.exit_code == Some(0) && self.signal.is_none()
-            && self.streams_drained && !self.truncated && self.error_code.is_none(),
-            "managed process did not produce a successful complete terminal");
+        ensure!(
+            self.exit_code == Some(0)
+                && self.signal.is_none()
+                && self.streams_drained
+                && !self.truncated
+                && self.error_code.is_none(),
+            "managed process did not produce a successful complete terminal"
+        );
         Ok(())
     }
 }
@@ -627,16 +657,24 @@ pub(crate) struct ManagedLaunchUncertain {
     before: GitSnapshot,
 }
 impl ManagedLaunchUncertain {
-    pub(crate) fn launch_id(&self) -> &str { &self.receipt.launch_id }
+    pub(crate) fn launch_id(&self) -> &str {
+        &self.receipt.launch_id
+    }
 }
 impl std::fmt::Debug for ManagedLaunchUncertain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ManagedLaunchUncertain").field("launch_id", &self.launch_id()).finish()
+        f.debug_struct("ManagedLaunchUncertain")
+            .field("launch_id", &self.launch_id())
+            .finish()
     }
 }
 impl std::fmt::Display for ManagedLaunchUncertain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "managed launch {} requires recovery; spawn is unconfirmed", self.launch_id())
+        write!(
+            f,
+            "managed launch {} requires recovery; spawn is unconfirmed",
+            self.launch_id()
+        )
     }
 }
 impl std::error::Error for ManagedLaunchUncertain {}
@@ -1391,17 +1429,49 @@ impl CospanClient {
         c.check_workspace()?;
         Ok(c)
     }
-    pub(crate) fn set_projection_environment(&mut self, input: &ManagedProjectionInput) -> Result<()> {
+    pub(crate) fn set_projection_environment(
+        &mut self,
+        input: &ManagedProjectionInput,
+    ) -> Result<()> {
         // `environment.values` is the full ambient host process environment (PATH, HOME, TMPDIR,
         // LOOM_*...) captured by `member_environment::launch_with_host`; only
         // `environment.overlay` carries the member's explicit launch overrides.
-        if let Some(overlay) = input.runtime.environment.as_ref().and_then(|env| env.overlay.as_ref()) {
+        if let Some(overlay) = input
+            .runtime
+            .environment
+            .as_ref()
+            .and_then(|env| env.overlay.as_ref())
+        {
             for (key, value) in overlay {
                 let name = key.to_ascii_uppercase();
-                ensure!(!["NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_", "COSPAN_", "LOOM_"].iter().any(|prefix| name.starts_with(prefix))
-                    && !matches!(name.as_str(), "PATH" | "HOME" | "TMPDIR" | "TMP" | "TEMP" | "GLIBC_TUNABLES" | "GCONV_PATH" | "ICU_DATA" | "SSLKEYLOGFILE" | "TZDIR" | "LOCPATH" | "GETCONF_DIR" | "HOSTALIASES" | "RESOLV_HOST_CONF" | "NLSPATH")
-                    && !key.contains(['=', '\0']) && !value.contains('\0'),
-                    "unsupported managed launch environment override");
+                ensure!(
+                    ![
+                        "NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_", "COSPAN_", "LOOM_"
+                    ]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+                        && !matches!(
+                            name.as_str(),
+                            "PATH"
+                                | "HOME"
+                                | "TMPDIR"
+                                | "TMP"
+                                | "TEMP"
+                                | "GLIBC_TUNABLES"
+                                | "GCONV_PATH"
+                                | "ICU_DATA"
+                                | "SSLKEYLOGFILE"
+                                | "TZDIR"
+                                | "LOCPATH"
+                                | "GETCONF_DIR"
+                                | "HOSTALIASES"
+                                | "RESOLV_HOST_CONF"
+                                | "NLSPATH"
+                        )
+                        && !key.contains(['=', '\0'])
+                        && !value.contains('\0'),
+                    "unsupported managed launch environment override"
+                );
                 self.launch_environment.insert(key.clone(), value.clone());
             }
         }
@@ -1421,45 +1491,76 @@ impl CospanClient {
             CospanTarget::Dsh => AdapterKind::DeepseekHarness,
             _ => anyhow::bail!("unsupported projected managed target"),
         };
-        ensure!(cfg!(target_os = "linux") && runtime.adapter_kind == expected_kind
-            && runtime.permissions.adapter_kind == expected_kind
-            && runtime.permissions.schema_version == 1
-            && !contract.readonly && contract.native_session_id.is_none()
-            && matches!(contract.tool_projection, ToolProjection::None)
-            && runtime.custom_api.as_ref().is_none_or(|api|
-                api.configuration.kind() == runtime.adapter_kind
-                    && matches!(api.configuration.mode(),
-                        Some(crate::runtime_custom_api::ConnectionMode::OfficialLogin
-                            | crate::runtime_custom_api::ConnectionMode::CustomApi)))
-            && runtime.pi_purge.is_none()
-            && runtime.camp_fast.as_ref().is_none_or(|fast| fast.fast_override.is_none())
-            && runtime.model.options.as_object().is_some_and(|options| options.is_empty()),
-            "unsupported managed runtime configuration");
+        ensure!(
+            cfg!(target_os = "linux")
+                && runtime.adapter_kind == expected_kind
+                && runtime.permissions.adapter_kind == expected_kind
+                && runtime.permissions.schema_version == 1
+                && !contract.readonly
+                && contract.native_session_id.is_none()
+                && matches!(contract.tool_projection, ToolProjection::None)
+                && runtime
+                    .custom_api
+                    .as_ref()
+                    .is_none_or(|api| api.configuration.kind() == runtime.adapter_kind
+                        && matches!(
+                            api.configuration.mode(),
+                            Some(
+                                crate::runtime_custom_api::ConnectionMode::OfficialLogin
+                                    | crate::runtime_custom_api::ConnectionMode::CustomApi
+                            )
+                        ))
+                && runtime.pi_purge.is_none()
+                && runtime
+                    .camp_fast
+                    .as_ref()
+                    .is_none_or(|fast| fast.fast_override.is_none())
+                && runtime
+                    .model
+                    .options
+                    .as_object()
+                    .is_some_and(|options| options.is_empty()),
+            "unsupported managed runtime configuration"
+        );
         // A frozen native connection is evidence only while it is still the live one.
         let mut native_connection_identity = None;
         if let Some(api) = &runtime.custom_api {
             api.assert_current()?;
-            if api.configuration.mode() == Some(crate::runtime_custom_api::ConnectionMode::CustomApi) {
+            if api.configuration.mode()
+                == Some(crate::runtime_custom_api::ConnectionMode::CustomApi)
+            {
                 // `assert_current` treats an unreadable native file as unknown. A CustomApi
                 // freeze must prove the exact connection it launches, so read it explicitly.
                 let current = crate::runtime_custom_api::native::read(&api.context, None)
                     .context("frozen CustomApi native configuration is unreadable")?;
-                ensure!(current.connection_revision == api.native_revision,
-                    "frozen CustomApi native configuration has changed");
-                ensure!(current.configuration.kind() == runtime.adapter_kind
-                    && current.configuration.mode() == Some(crate::runtime_custom_api::ConnectionMode::CustomApi),
-                    "frozen CustomApi mode is no longer selected");
+                ensure!(
+                    current.connection_revision == api.native_revision,
+                    "frozen CustomApi native configuration has changed"
+                );
+                ensure!(
+                    current.configuration.kind() == runtime.adapter_kind
+                        && current.configuration.mode()
+                            == Some(crate::runtime_custom_api::ConnectionMode::CustomApi),
+                    "frozen CustomApi mode is no longer selected"
+                );
                 // The launch environment may only confirm the frozen connection: it can never
                 // re-point the native home or substitute another credential.
                 let frozen_key = api.key()?;
                 if let Some(overlay_home) = self.launch_environment.get("CODEX_HOME") {
-                    ensure!(Path::new(overlay_home).canonicalize()? == api.context.directory.canonicalize()?,
-                        "managed launch CODEX_HOME does not match the frozen native connection");
+                    ensure!(
+                        Path::new(overlay_home).canonicalize()?
+                            == api.context.directory.canonicalize()?,
+                        "managed launch CODEX_HOME does not match the frozen native connection"
+                    );
                 }
-                if let crate::runtime_custom_api::native::CredentialSource::Environment { name } = &api.credential_source {
+                if let crate::runtime_custom_api::native::CredentialSource::Environment { name } =
+                    &api.credential_source
+                {
                     if let Some(overlay_key) = self.launch_environment.get(name) {
-                        ensure!(Some(overlay_key.as_str()) == frozen_key.as_deref(),
-                            "managed launch credential override does not match the frozen native connection");
+                        ensure!(
+                            Some(overlay_key.as_str()) == frozen_key.as_deref(),
+                            "managed launch credential override does not match the frozen native connection"
+                        );
                     }
                 }
                 // Only the normalized digest enters the manifest, never the credential.
@@ -1468,128 +1569,253 @@ impl CospanClient {
                     Some(digest) => digest.to_owned(),
                     None => identity,
                 };
-                ensure!(valid_sha256(&identity),
-                    "frozen native connection identity is not a sha256 digest");
+                ensure!(
+                    valid_sha256(&identity),
+                    "frozen native connection identity is not a sha256 digest"
+                );
                 native_connection_identity = Some(identity);
             }
         }
-        ensure!(runtime.permissions.values == json!({"sandbox_mode":"workspace-write","approval_policy":"never"}),
-            "managed projection requires exact workspace-write/never permissions");
-        ensure!(Path::new(&runtime.executable_path) == contract.executable_path
-            && runtime.executable_fingerprint == format!("sha256:{}", contract.executable_sha256)
-            && valid_sha256(&contract.executable_sha256), "frozen runtime executable mismatch");
+        ensure!(
+            runtime.permissions.values
+                == json!({"sandbox_mode":"workspace-write","approval_policy":"never"}),
+            "managed projection requires exact workspace-write/never permissions"
+        );
+        ensure!(
+            Path::new(&runtime.executable_path) == contract.executable_path
+                && runtime.executable_fingerprint
+                    == format!("sha256:{}", contract.executable_sha256)
+                && valid_sha256(&contract.executable_sha256),
+            "frozen runtime executable mismatch"
+        );
         for directory in &self.tool_dirs {
-            ensure!(directory.canonicalize()? == *directory && directory.is_dir()
-                && !directory.starts_with(&self.workspace), "trusted tool directory changed");
+            ensure!(
+                directory.canonicalize()? == *directory
+                    && directory.is_dir()
+                    && !directory.starts_with(&self.workspace),
+                "trusted tool directory changed"
+            );
         }
         let executable = pinned_file(&contract.executable_path, &self.workspace)?;
-        ensure!(executable == contract.executable_path, "noncanonical frozen executable");
+        ensure!(
+            executable == contract.executable_path,
+            "noncanonical frozen executable"
+        );
         let mut executable_digest = Sha256::new();
         io::copy(&mut fs::File::open(executable)?, &mut executable_digest)?;
-        ensure!(format!("{:x}", executable_digest.finalize()) == contract.executable_sha256,
-            "frozen executable has changed");
-        ensure!((runtime.model.source == "runtime_default" && model.is_none())
-            || (self.target == CospanTarget::Codex && runtime.model.source == "explicit"
-                && model == Some(runtime.model.model_id.as_str()) && runtime.model.dsh_source.is_none()),
-            "unsupported managed model selection");
+        ensure!(
+            format!("{:x}", executable_digest.finalize()) == contract.executable_sha256,
+            "frozen executable has changed"
+        );
+        ensure!(
+            (runtime.model.source == "runtime_default" && model.is_none())
+                || (self.target == CospanTarget::Codex
+                    && runtime.model.source == "explicit"
+                    && model == Some(runtime.model.model_id.as_str())
+                    && runtime.model.dsh_source.is_none()),
+            "unsupported managed model selection"
+        );
         if self.target == CospanTarget::Dsh {
             let bundle = crate::embedded_dsh::verify_embedded_dsh(
-                contract.executable_path.parent().context("missing embedded DSH root")?,
+                contract
+                    .executable_path
+                    .parent()
+                    .context("missing embedded DSH root")?,
             )?;
-            ensure!(bundle.launcher == contract.executable_path
-                && crate::dsh::supported_version(runtime.reported_version.as_deref()),
-                "managed DSH requires pinned verified embedded bundle");
-            ensure!(runtime.model.source == "runtime_default" && model.is_none()
-                && runtime.model.dsh_source.is_none(), "managed DSH model overrides unsupported");
+            ensure!(
+                bundle.launcher == contract.executable_path
+                    && crate::dsh::supported_version(runtime.reported_version.as_deref()),
+                "managed DSH requires pinned verified embedded bundle"
+            );
+            ensure!(
+                runtime.model.source == "runtime_default"
+                    && model.is_none()
+                    && runtime.model.dsh_source.is_none(),
+                "managed DSH model overrides unsupported"
+            );
         }
-        ensure!(canonical_json_digest(&serde_json::to_value(&input.skills.snapshot)?)? == input.skills.digest,
-            "frozen skill exposure digest mismatch");
+        ensure!(
+            canonical_json_digest(&serde_json::to_value(&input.skills.snapshot)?)?
+                == input.skills.digest,
+            "frozen skill exposure digest mismatch"
+        );
         for skill in &input.skills.snapshot.skills {
-            ensure!(!matches!(skill.status.as_str(), "error" | "stale"), "invalid frozen skill exposure");
+            ensure!(
+                !matches!(skill.status.as_str(), "error" | "stale"),
+                "invalid frozen skill exposure"
+            );
             if skill.status == "ready" {
-                let entry = Path::new(skill.entry_path.as_deref().context("missing projected skill path")?);
-                ensure!(entry.is_absolute() && entry.is_dir() && entry.join("SKILL.md").is_file(),
-                    "missing projected skill directory");
+                let entry = Path::new(
+                    skill
+                        .entry_path
+                        .as_deref()
+                        .context("missing projected skill path")?,
+                );
+                ensure!(
+                    entry.is_absolute() && entry.is_dir() && entry.join("SKILL.md").is_file(),
+                    "missing projected skill directory"
+                );
                 if self.target == CospanTarget::Codex {
-                    ensure!(entry.starts_with(self.workspace.join(".codex/skills"))
-                        || entry.starts_with(self.workspace.join(".agents/skills")),
-                        "Codex skill not delivered to native workspace roots");
+                    ensure!(
+                        entry.starts_with(self.workspace.join(".codex/skills"))
+                            || entry.starts_with(self.workspace.join(".agents/skills")),
+                        "Codex skill not delivered to native workspace roots"
+                    );
                 }
             }
         }
         let mcp_path = pinned_file(&input.mcp.canonical_path, &self.workspace)?;
-        ensure!(mcp_path == input.mcp.canonical_path, "noncanonical MCP projection");
+        ensure!(
+            mcp_path == input.mcp.canonical_path,
+            "noncanonical MCP projection"
+        );
         let mcp_bytes = fs::read(mcp_path)?;
         let mcp_sha = sha256_hex(&mcp_bytes);
-        ensure!(input.mcp.projection_digest == format!("sha256:{mcp_sha}"), "frozen MCP projection changed");
+        ensure!(
+            input.mcp.projection_digest == format!("sha256:{mcp_sha}"),
+            "frozen MCP projection changed"
+        );
         let mcp_file: Value = serde_json::from_slice(&mcp_bytes)?;
-        ensure!(mcp_file["agentRunId"] == self.run
-            && mcp_file["adapterKind"] == serde_json::to_value(expected_kind)?
-            && mcp_file["exposure"] == serde_json::to_value(&input.mcp.snapshot)?,
-            "frozen MCP source mismatch");
-        let ready_names: BTreeSet<_> = input.mcp.snapshot.servers.iter()
+        ensure!(
+            mcp_file["agentRunId"] == self.run
+                && mcp_file["adapterKind"] == serde_json::to_value(expected_kind)?
+                && mcp_file["exposure"] == serde_json::to_value(&input.mcp.snapshot)?,
+            "frozen MCP source mismatch"
+        );
+        let ready_names: BTreeSet<_> = input
+            .mcp
+            .snapshot
+            .servers
+            .iter()
             .filter(|entry| entry.status == crate::mcp_projection::McpExposureStatus::Ready)
-            .map(|entry| if entry.runtime_name.is_empty() { entry.name.as_str() } else { entry.runtime_name.as_str() })
+            .map(|entry| {
+                if entry.runtime_name.is_empty() {
+                    entry.name.as_str()
+                } else {
+                    entry.runtime_name.as_str()
+                }
+            })
             .collect();
         // Headless loader settlement does not make optional MCP fiber failures fatal.
         // Refuse selected servers before creating any launch artifacts or dispatching.
-        ensure!(self.target != CospanTarget::Dsh
-            || (input.mcp.servers.is_empty() && ready_names.is_empty()),
-            "managed DSH selected MCP readiness unavailable");
-        let source_servers: BTreeMap<String, crate::mcp::McpServerDefinition> = serde_json::from_value(mcp_file["servers"].clone())?;
-        let source_servers: BTreeMap<_, _> = source_servers.into_iter()
-            .filter(|(name, _)| ready_names.contains(name.as_str())).collect();
-        ensure!(source_servers == input.mcp.servers, "frozen ready MCP server selection mismatch");
+        ensure!(
+            self.target != CospanTarget::Dsh
+                || (input.mcp.servers.is_empty() && ready_names.is_empty()),
+            "managed DSH selected MCP readiness unavailable"
+        );
+        let source_servers: BTreeMap<String, crate::mcp::McpServerDefinition> =
+            serde_json::from_value(mcp_file["servers"].clone())?;
+        let source_servers: BTreeMap<_, _> = source_servers
+            .into_iter()
+            .filter(|(name, _)| ready_names.contains(name.as_str()))
+            .collect();
+        ensure!(
+            source_servers == input.mcp.servers,
+            "frozen ready MCP server selection mismatch"
+        );
         for server in input.mcp.servers.values() {
             if let crate::mcp::McpServerDefinition::Stdio { command, cwd, .. } = server {
                 let command = Path::new(command);
-                ensure!(command.is_absolute() && command.canonicalize()? == command && command.is_file(),
-                    "managed MCP requires a canonical absolute executable");
+                ensure!(
+                    command.is_absolute()
+                        && command.canonicalize()? == command
+                        && command.is_file(),
+                    "managed MCP requires a canonical absolute executable"
+                );
                 if let Some(cwd) = cwd {
                     let cwd = Path::new(cwd);
-                    ensure!(cwd.is_absolute() && cwd.canonicalize()? == cwd && cwd.is_dir(), "invalid managed MCP cwd");
+                    ensure!(
+                        cwd.is_absolute() && cwd.canonicalize()? == cwd && cwd.is_dir(),
+                        "invalid managed MCP cwd"
+                    );
                 }
             }
         }
-        let builtin = contract.builtin_tool.as_ref().context("managed projection requires bound builtin tools")?;
-        let attachment = contract.attachment_output_root.as_ref().context("managed projection requires attachment root")?;
-        for (path, directory) in [(&builtin.cli_executable, false), (&builtin.context_path, false), (&builtin.run_tmp, true), (attachment, true)] {
-            ensure!(path.is_absolute() && path.canonicalize()? == *path
-                && !path.starts_with(&self.workspace) && !self.workspace.starts_with(path)
-                && if directory { path.is_dir() } else { path.is_file() }, "invalid managed access path");
+        let builtin = contract
+            .builtin_tool
+            .as_ref()
+            .context("managed projection requires bound builtin tools")?;
+        let attachment = contract
+            .attachment_output_root
+            .as_ref()
+            .context("managed projection requires attachment root")?;
+        for (path, directory) in [
+            (&builtin.cli_executable, false),
+            (&builtin.context_path, false),
+            (&builtin.run_tmp, true),
+            (attachment, true),
+        ] {
+            ensure!(
+                path.is_absolute()
+                    && path.canonicalize()? == *path
+                    && !path.starts_with(&self.workspace)
+                    && !self.workspace.starts_with(path)
+                    && if directory {
+                        path.is_dir()
+                    } else {
+                        path.is_file()
+                    },
+                "invalid managed access path"
+            );
         }
-        let process_dir = builtin.context_path.parent().context("missing builtin context parent")?;
-        ensure!(process_dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("builtin-tools"))
-            && process_dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| Uuid::parse_str(name).is_ok())
-            && builtin.context_path.file_name() == Some(std::ffi::OsStr::new("context.json"))
-            && builtin.run_tmp == process_dir.join("run-tmp"), "invalid builtin process binding");
+        let process_dir = builtin
+            .context_path
+            .parent()
+            .context("missing builtin context parent")?;
+        ensure!(
+            process_dir.parent().and_then(Path::file_name)
+                == Some(std::ffi::OsStr::new("builtin-tools"))
+                && process_dir
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| Uuid::parse_str(name).is_ok())
+                && builtin.context_path.file_name() == Some(std::ffi::OsStr::new("context.json"))
+                && builtin.run_tmp == process_dir.join("run-tmp"),
+            "invalid builtin process binding"
+        );
         let dir = prepare_private_directory(&self.home.join("launches"))?;
         let dir = prepare_private_directory(&dir.join(launch))?;
         let write = |name: &str, value: &Value| -> Result<(PathBuf, String)> {
             let mut bytes = Vec::new();
             write_canonical_json(&mut bytes, value)?;
-            ensure!(bytes.len() <= OUTPUT_LIMIT, "managed projection artifact too large");
+            ensure!(
+                bytes.len() <= OUTPUT_LIMIT,
+                "managed projection artifact too large"
+            );
             let path = dir.join(name);
             let mut file = create_private_new_file(&path)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
             Ok((path, sha256_hex(&bytes)))
         };
-        let (permission_path, permission_sha) = write("permission-profile.json", &serde_json::to_value(&runtime.permissions)?)?;
+        let (permission_path, permission_sha) = write(
+            "permission-profile.json",
+            &serde_json::to_value(&runtime.permissions)?,
+        )?;
         let mut args: Vec<String>;
         let mut native_patch = None;
         if self.target == CospanTarget::Codex {
-            ensure!(input.dsh_skill_roots.is_none(), "unexpected DSH skill roots");
+            ensure!(
+                input.dsh_skill_roots.is_none(),
+                "unexpected DSH skill roots"
+            );
             args = vec![
-                "-c".into(), "allow_login_shell=false".into(),
-                "-c".into(), "features.shell_snapshot=false".into(),
-                "-c".into(), "features.memories=false".into(),
-                "-c".into(), "memories.generate_memories=false".into(),
-                "-c".into(), "memories.use_memories=false".into(),
-                "-c".into(), "approval_policy=\"never\"".into(),
+                "-c".into(),
+                "allow_login_shell=false".into(),
+                "-c".into(),
+                "features.shell_snapshot=false".into(),
+                "-c".into(),
+                "features.memories=false".into(),
+                "-c".into(),
+                "memories.generate_memories=false".into(),
+                "-c".into(),
+                "memories.use_memories=false".into(),
+                "-c".into(),
+                "approval_policy=\"never\"".into(),
             ];
             let mut config = crate::codex::codex_mcp_session_config(&input.mcp.servers)?;
-            config["sandbox_workspace_write"] = json!({"writable_roots":[attachment, &builtin.run_tmp]});
+            config["sandbox_workspace_write"] =
+                json!({"writable_roots":[attachment, &builtin.run_tmp]});
             for (key, value) in config.as_object().context("invalid native Codex config")? {
                 let value: toml::Value = serde_json::from_value(value.clone())?;
                 args.extend(["-c".into(), format!("{key}={value}")]);
@@ -1597,13 +1823,23 @@ impl CospanClient {
             args.extend(["app-server".into(), "--listen".into(), "stdio://".into()]);
         } else {
             let mut patch = dsh_headless_patch(&self.workspace, &[attachment, &builtin.run_tmp]);
-            let roots = input.dsh_skill_roots.as_deref().context("missing frozen DSH skill roots")?;
+            let roots = input
+                .dsh_skill_roots
+                .as_deref()
+                .context("missing frozen DSH skill roots")?;
             crate::dsh::FrozenSkillRoots::decode(roots)?;
             let roots_value: Value = serde_json::from_str(roots)?;
-            for root in roots_value["customSkillDirs"].as_array().context("invalid frozen DSH roots")? {
+            for root in roots_value["customSkillDirs"]
+                .as_array()
+                .context("invalid frozen DSH roots")?
+            {
                 let root = Path::new(root.as_str().context("invalid DSH root")?);
-                ensure!(root.canonicalize()? == root && root.is_dir()
-                    && !root.starts_with(&self.workspace), "invalid frozen DSH skill directory");
+                ensure!(
+                    root.canonicalize()? == root
+                        && root.is_dir()
+                        && !root.starts_with(&self.workspace),
+                    "invalid frozen DSH skill directory"
+                );
             }
             // Reuse the native skill-root patcher without the ACP startup/bootstrap rows.
             let patch_path = dir.join("loom.patch.json");
@@ -1612,7 +1848,13 @@ impl CospanClient {
             patch = serde_json::from_slice(&fs::read(&patch_path)?)?;
             let (path, digest) = write("native-patch.json", &patch)?;
             native_patch = Some((path.clone(), digest));
-            args = vec!["--profile".into(), "headless".into(), "--patch".into(), path.to_str().context("non-UTF8 native patch path")?.into(), "--json".into()];
+            args = vec![
+                "--profile".into(),
+                "headless".into(),
+                "--patch".into(),
+                path.to_str().context("non-UTF8 native patch path")?.into(),
+                "--json".into(),
+            ];
             args.push("-".into());
         }
         let (config_path, config_sha) = write("native-config.json", &json!({"args":args}))?;
@@ -1630,7 +1872,11 @@ impl CospanClient {
             manifest["nativeConnectionIdentity"] = json!(identity);
         }
         let (manifest_path, manifest_sha256) = write("tool-manifest.json", &manifest)?;
-        Ok(ToolProjection::VerifiedManifest { manifest_path, manifest_sha256, permission_profile_sha256: permission_sha })
+        Ok(ToolProjection::VerifiedManifest {
+            manifest_path,
+            manifest_sha256,
+            permission_profile_sha256: permission_sha,
+        })
     }
     fn verify_workspace_identity(&self) -> Result<()> {
         ensure!(
@@ -1831,8 +2077,11 @@ impl CospanClient {
         let launch_id = Uuid::new_v4().to_string();
         let mut frozen_contract = managed.cloned();
         if let Some(input) = projection {
-            let contract = frozen_contract.as_mut().context("projection requires managed contract")?;
-            contract.tool_projection = self.freeze_projection(&launch_id, model, contract, input)?;
+            let contract = frozen_contract
+                .as_mut()
+                .context("projection requires managed contract")?;
+            contract.tool_projection =
+                self.freeze_projection(&launch_id, model, contract, input)?;
         }
         let managed = frozen_contract.as_ref();
         // The dispatcher reads the spec synchronously; the worker re-verifies its copy.
@@ -1867,9 +2116,13 @@ impl CospanClient {
                 "frozen executable has changed"
             );
             contract.tool_projection.verify(&self.workspace)?;
-            ensure!(matches!(contract.tool_projection, ToolProjection::VerifiedManifest { .. })
-                || (contract.builtin_tool.is_none() && contract.attachment_output_root.is_none()),
-                "managed tool access requires a verified projection manifest");
+            ensure!(
+                matches!(
+                    contract.tool_projection,
+                    ToolProjection::VerifiedManifest { .. }
+                ) || (contract.builtin_tool.is_none() && contract.attachment_output_root.is_none()),
+                "managed tool access requires a verified projection manifest"
+            );
             let mut spec = json!({"contractVersion":MANAGED_CONTRACT_VERSION,"launchId":launch_id,"toolProjection":contract.tool_projection,"runId":self.run,"executionEpoch":self.epoch,"promptSha256":contract.input_digest,"workspace":self.workspace,"model":model,"target":self.target.name(),"executablePath":exe,"executableSha256":contract.executable_sha256});
             if let Some(paths) = &contract.builtin_tool {
                 spec["builtinTools"] = serde_json::to_value(paths)?;
@@ -1927,13 +2180,18 @@ impl CospanClient {
                 contract_version: MANAGED_CONTRACT_VERSION.into(),
                 stage: ManagedStage::Prepared,
                 binding: ManagedBinding {
-                    run_id: self.run.clone(), execution_epoch: self.epoch,
-                    launch_id: launch_id.clone(), job_id: None,
-                    native_session_id: contract.native_session_id.clone(), native_turn_id: None,
+                    run_id: self.run.clone(),
+                    execution_epoch: self.epoch,
+                    launch_id: launch_id.clone(),
+                    job_id: None,
+                    native_session_id: contract.native_session_id.clone(),
+                    native_turn_id: None,
                     executable_sha256: contract.executable_sha256.clone(),
                     tool_projection_sha256: contract.tool_projection.sha256()?,
                 },
-                acceptance: Default::default(), terminal: None, cleanup: Default::default(),
+                acceptance: Default::default(),
+                terminal: None,
+                cleanup: Default::default(),
             });
             self.ledger.write(&receipt)?;
             fs::remove_file(old_path)?;
@@ -1943,54 +2201,73 @@ impl CospanClient {
             let v: Value = serde_json::from_slice(&out.bytes)?;
             let id = v["job_id"].as_str().context("missing job id")?;
             validate_job_id(id)?;
-            ensure!(v["target"] == self.target.name() && v["permissions"] == "restricted"
-                && v["readonly"] == readonly, "unexpected job receipt");
+            ensure!(
+                v["target"] == self.target.name()
+                    && v["permissions"] == "restricted"
+                    && v["readonly"] == readonly,
+                "unexpected job receipt"
+            );
             if let Some(h) = prior {
-                ensure!(v["continued_from"] == h.id.as_str(), "unrelated continuation");
+                ensure!(
+                    v["continued_from"] == h.id.as_str(),
+                    "unrelated continuation"
+                );
             }
             Ok(id.to_owned())
         });
         // Every error after invoke, including malformed/binding-invalid recovery
         // receipts and ledger activation failures, retains the original launch authority.
         let activated = (|| -> Result<String> {
-        let id = match reply {
-            Ok(id) => id,
-            Err(error) if managed.is_some() => {
-                // A lost CLI reply is not proof of zero spawn. Keep the prepared ledger
-                // even if recovery times out, with a deterministic recovery point.
-                let deadline = Instant::now() + Duration::from_secs(5);
-                loop {
-                    if let Ok(worker) = self.read_managed_receipt(&receipt.launch_id) {
-                        if let Some(contract) = managed {
-                            Self::check_binding(&worker, &self.run, self.epoch,
-                                &receipt.launch_id, None, contract)?;
+            let id = match reply {
+                Ok(id) => id,
+                Err(error) if managed.is_some() => {
+                    // A lost CLI reply is not proof of zero spawn. Keep the prepared ledger
+                    // even if recovery times out, with a deterministic recovery point.
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    loop {
+                        if let Ok(worker) = self.read_managed_receipt(&receipt.launch_id) {
+                            if let Some(contract) = managed {
+                                Self::check_binding(
+                                    &worker,
+                                    &self.run,
+                                    self.epoch,
+                                    &receipt.launch_id,
+                                    None,
+                                    contract,
+                                )?;
+                            }
+                            if let Some(id) = worker.binding.job_id.as_deref() {
+                                validate_job_id(id)?;
+                                receipt.managed = Some(worker.clone());
+                                self.ledger.write(&receipt)?;
+                                break id.to_owned();
+                            }
                         }
-                        if let Some(id) = worker.binding.job_id.as_deref() {
-                            validate_job_id(id)?;
-                            receipt.managed = Some(worker.clone());
-                            self.ledger.write(&receipt)?;
-                            break id.to_owned();
+                        if Instant::now() >= deadline {
+                            return Err(error).context(format!(
+                                "managed launch {} remains tracked at {}",
+                                receipt.launch_id,
+                                self.managed_receipt_path(&receipt.launch_id).display()
+                            ));
                         }
+                        thread::sleep(Duration::from_millis(25));
                     }
-                    if Instant::now() >= deadline {
-                        return Err(error).context(format!("managed launch {} remains tracked at {}",
-                            receipt.launch_id, self.managed_receipt_path(&receipt.launch_id).display()));
-                    }
-                    thread::sleep(Duration::from_millis(25));
                 }
-            }
-            Err(error) => return Err(error),
-        };
-        self.ledger.activate(&mut receipt, &id)?;
-        Ok(id)
+                Err(error) => return Err(error),
+            };
+            self.ledger.activate(&mut receipt, &id)?;
+            Ok(id)
         })();
         let id = match activated {
             Ok(id) => id,
             Err(error) => {
                 if let Some(contract) = managed {
                     return Err(anyhow::Error::new(ManagedLaunchUncertain {
-                        receipt, contract: contract.clone(), before,
-                    }).context(error));
+                        receipt,
+                        contract: contract.clone(),
+                        before,
+                    })
+                    .context(error));
                 }
                 return Err(error);
             }
@@ -2011,16 +2288,29 @@ impl CospanClient {
         })
     }
     /// Preserve authority if the lifecycle owner cannot be started after dispatch.
-    pub(crate) fn managed_recovery_token(&self, handle: &CospanJobHandle) -> Option<ManagedLaunchUncertain> {
+    pub(crate) fn managed_recovery_token(
+        &self,
+        handle: &CospanJobHandle,
+    ) -> Option<ManagedLaunchUncertain> {
         let contract = handle.managed.as_ref()?.clone();
         Some(ManagedLaunchUncertain {
             receipt: CospanReceipt {
-                schema: COSPAN_RECEIPT_LEDGER_SCHEMA.into(), launch_id: handle.launch_id.clone(),
-                owner: self.owner.to_string(), agent_run_id: self.run.clone(), execution_epoch: self.epoch,
-                target: self.target.name().into(), readonly: handle.readonly, continuation_of: None,
-                state: CospanReceiptState::Active, job_id: Some(handle.id.clone()), cancel: None,
-                managed_receipt_path: Some(self.managed_receipt_path(&handle.launch_id)), managed: None,
-            }, contract, before: handle.before.clone(),
+                schema: COSPAN_RECEIPT_LEDGER_SCHEMA.into(),
+                launch_id: handle.launch_id.clone(),
+                owner: self.owner.to_string(),
+                agent_run_id: self.run.clone(),
+                execution_epoch: self.epoch,
+                target: self.target.name().into(),
+                readonly: handle.readonly,
+                continuation_of: None,
+                state: CospanReceiptState::Active,
+                job_id: Some(handle.id.clone()),
+                cancel: None,
+                managed_receipt_path: Some(self.managed_receipt_path(&handle.launch_id)),
+                managed: None,
+            },
+            contract,
+            before: handle.before.clone(),
         })
     }
     /// Retry only this in-process launch's deterministic receipt. Missing or invalid
@@ -2030,18 +2320,34 @@ impl CospanClient {
         pending: &mut ManagedLaunchUncertain,
     ) -> Result<CospanJobHandle> {
         let worker = self.read_managed_receipt(pending.launch_id())?;
-        Self::check_binding(&worker, &self.run, self.epoch, pending.launch_id(),
-            pending.receipt.job_id.as_deref(), &pending.contract)?;
-        let id = worker.binding.job_id.as_deref().context("managed launch still has no job id")?;
+        Self::check_binding(
+            &worker,
+            &self.run,
+            self.epoch,
+            pending.launch_id(),
+            pending.receipt.job_id.as_deref(),
+            &pending.contract,
+        )?;
+        let id = worker
+            .binding
+            .job_id
+            .as_deref()
+            .context("managed launch still has no job id")?;
         validate_job_id(id)?;
         pending.receipt.managed = Some(worker.clone());
         self.ledger.activate(&mut pending.receipt, id)?;
         self.coordinator.register(pending.launch_id(), id);
         Ok(CospanJobHandle {
-            owner: self.owner, workspace: self.workspace.clone(), run: self.run.clone(),
-            epoch: self.epoch, target: self.target, id: id.to_owned(),
-            readonly: pending.contract.readonly, managed: Some(pending.contract.clone()),
-            launch_id: pending.launch_id().to_owned(), terminal_collected: Mutex::new(false),
+            owner: self.owner,
+            workspace: self.workspace.clone(),
+            run: self.run.clone(),
+            epoch: self.epoch,
+            target: self.target,
+            id: id.to_owned(),
+            readonly: pending.contract.readonly,
+            managed: Some(pending.contract.clone()),
+            launch_id: pending.launch_id().to_owned(),
+            terminal_collected: Mutex::new(false),
             // Keep the snapshot in the recovery token if owner-thread creation fails.
             before: pending.before.clone(),
         })
@@ -2080,13 +2386,26 @@ impl CospanClient {
         contract: &ManagedRunContract,
         projection: &ManagedProjectionInput,
     ) -> Result<CospanJobHandle> {
-        self.start(None, prompt, model, timeout, contract.readonly, Some(contract), Some(projection))
+        self.start(
+            None,
+            prompt,
+            model,
+            timeout,
+            contract.readonly,
+            Some(contract),
+            Some(projection),
+        )
     }
     pub(crate) fn projected_started(handle: &CospanJobHandle) -> Result<ManagedRunStarted> {
         Ok(ManagedRunStarted {
             job_id: handle.id.clone(),
             launch_id: handle.launch_id.clone(),
-            tool_projection: handle.managed.as_ref().context("not a managed launch")?.tool_projection.clone(),
+            tool_projection: handle
+                .managed
+                .as_ref()
+                .context("not a managed launch")?
+                .tool_projection
+                .clone(),
         })
     }
     pub fn continue_job(
@@ -2103,44 +2422,73 @@ impl CospanClient {
         self.start(Some(h), prompt, model, timeout, h.readonly, None, None)
     }
     fn managed_receipt_path(&self, launch: &str) -> PathBuf {
-        self.home.join("launches").join(launch).join("managed-receipt.json")
+        self.home
+            .join("launches")
+            .join(launch)
+            .join("managed-receipt.json")
     }
     fn read_managed_receipt(&self, launch: &str) -> Result<ManagedLifecycleReceipt> {
         validate_launch_id(launch)?;
         let path = self.managed_receipt_path(launch);
         let bytes = self.read_managed_file(&path, 64 * 1024)?;
         let receipt: ManagedLifecycleReceipt = serde_json::from_slice(&bytes)?;
-        ensure!(receipt.contract_version == MANAGED_CONTRACT_VERSION,
-            "legacy receipts grant no v2 authority");
-        ensure!(receipt.cleanup.status != CleanupStatus::Proven
-            || receipt.cleanup.remaining_descendants.is_none_or(|count| count == 0),
-            "cleanup proof reports surviving descendants");
+        ensure!(
+            receipt.contract_version == MANAGED_CONTRACT_VERSION,
+            "legacy receipts grant no v2 authority"
+        );
+        ensure!(
+            receipt.cleanup.status != CleanupStatus::Proven
+                || receipt
+                    .cleanup
+                    .remaining_descendants
+                    .is_none_or(|count| count == 0),
+            "cleanup proof reports surviving descendants"
+        );
         Ok(receipt)
     }
     fn read_managed_file(&self, path: &Path, max: u64) -> Result<Vec<u8>> {
-        ensure!(path.starts_with(&self.home), "managed file outside private home");
+        ensure!(
+            path.starts_with(&self.home),
+            "managed file outside private home"
+        );
         let metadata = path.symlink_metadata()?;
-        ensure!(metadata.is_file() && !metadata.file_type().is_symlink()
-            && metadata.len() <= max && path.canonicalize()? == path,
-            "unsafe managed file");
+        ensure!(
+            metadata.is_file()
+                && !metadata.file_type().is_symlink()
+                && metadata.len() <= max
+                && path.canonicalize()? == path,
+            "unsafe managed file"
+        );
         let mut bytes = Vec::new();
-        fs::File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+        fs::File::open(path)?
+            .take(max + 1)
+            .read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 <= max, "managed file grew beyond limit");
         Ok(bytes)
     }
     fn check_binding(
-        receipt: &ManagedLifecycleReceipt, run: &str, epoch: u64, launch: &str,
-        job: Option<&str>, spec: &ManagedRunContract,
+        receipt: &ManagedLifecycleReceipt,
+        run: &str,
+        epoch: u64,
+        launch: &str,
+        job: Option<&str>,
+        spec: &ManagedRunContract,
     ) -> Result<()> {
         let b = &receipt.binding;
-        ensure!(receipt.contract_version == MANAGED_CONTRACT_VERSION
-            && b.run_id == run && b.execution_epoch == epoch && b.launch_id == launch
-            && job.is_none_or(|job| b.job_id.as_deref() == Some(job))
-            && b.executable_sha256 == spec.executable_sha256
-            && b.tool_projection_sha256 == spec.tool_projection.sha256()?
-            && spec.native_session_id.as_ref().is_none_or(|session|
-                b.native_session_id.as_ref() == Some(session)),
-            "managed receipt binding mismatch (legacy receipts grant no v2 authority)");
+        ensure!(
+            receipt.contract_version == MANAGED_CONTRACT_VERSION
+                && b.run_id == run
+                && b.execution_epoch == epoch
+                && b.launch_id == launch
+                && job.is_none_or(|job| b.job_id.as_deref() == Some(job))
+                && b.executable_sha256 == spec.executable_sha256
+                && b.tool_projection_sha256 == spec.tool_projection.sha256()?
+                && spec
+                    .native_session_id
+                    .as_ref()
+                    .is_none_or(|session| b.native_session_id.as_ref() == Some(session)),
+            "managed receipt binding mismatch (legacy receipts grant no v2 authority)"
+        );
         Ok(())
     }
     fn managed_status(&self, h: &CospanJobHandle) -> Result<Value> {
@@ -2149,7 +2497,8 @@ impl CospanClient {
         let receipt = self.read_managed_receipt(&h.launch_id)?;
         Self::check_binding(&receipt, &h.run, h.epoch, &h.launch_id, Some(&h.id), spec)?;
         // Persist the exact cleanup proof before any caller can release a fence.
-        let mut ledger = prove_owned_job(&self.ledger, &self.recovery_scope(), &h.launch_id, &h.id)?;
+        let mut ledger =
+            prove_owned_job(&self.ledger, &self.recovery_scope(), &h.launch_id, &h.id)?;
         ledger.managed = Some(receipt.clone());
         self.ledger.write(&ledger)?;
         Ok(serde_json::to_value(receipt)?)
@@ -2162,15 +2511,28 @@ impl CospanClient {
         let receipt: ManagedLifecycleReceipt = serde_json::from_value(status.clone())?;
         Self::check_binding(&receipt, &h.run, h.epoch, &h.launch_id, Some(&h.id), spec)?;
         let accept = &receipt.acceptance;
-        if !accept.proven { return Ok(None); }
-        let session = accept.native_session_id.as_deref().context("missing native session")?;
-        let turn = accept.native_turn_id.as_deref().context("missing native turn")?;
-        ensure!(matches!(receipt.stage, ManagedStage::InputAccepted | ManagedStage::Terminal)
-            && receipt.binding.native_session_id.as_deref() == Some(session)
-            && receipt.binding.native_turn_id.as_deref() == Some(turn)
-            && accept.input_sha256.as_deref() == Some(spec.input_digest.as_str())
-            && native_identity(session) && native_identity(turn),
-            "managed native receipt identity mismatch");
+        if !accept.proven {
+            return Ok(None);
+        }
+        let session = accept
+            .native_session_id
+            .as_deref()
+            .context("missing native session")?;
+        let turn = accept
+            .native_turn_id
+            .as_deref()
+            .context("missing native turn")?;
+        ensure!(
+            matches!(
+                receipt.stage,
+                ManagedStage::InputAccepted | ManagedStage::Terminal
+            ) && receipt.binding.native_session_id.as_deref() == Some(session)
+                && receipt.binding.native_turn_id.as_deref() == Some(turn)
+                && accept.input_sha256.as_deref() == Some(spec.input_digest.as_str())
+                && native_identity(session)
+                && native_identity(turn),
+            "managed native receipt identity mismatch"
+        );
         Ok(Some(ManagedNativeAcceptance {
             native_session_id: session.into(),
             native_turn_id: turn.into(),
@@ -2187,30 +2549,57 @@ impl CospanClient {
         h: &CospanJobHandle,
         accepted: &ManagedNativeAcceptance,
     ) -> Result<ManagedTerminal> {
-        let mut collected = h.terminal_collected.lock().unwrap_or_else(|e| e.into_inner());
+        let mut collected = h
+            .terminal_collected
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         ensure!(!*collected, "managed terminal already collected");
         let status = self.managed_status(h)?;
-        ensure!(Self::checked_acceptance(h, &status)?.as_ref() == Some(accepted),
-            "no matching accepted terminal turn");
+        ensure!(
+            Self::checked_acceptance(h, &status)?.as_ref() == Some(accepted),
+            "no matching accepted terminal turn"
+        );
         let receipt: ManagedLifecycleReceipt = serde_json::from_value(status)?;
-        ensure!(receipt.stage == ManagedStage::Terminal, "managed job is not terminal");
+        ensure!(
+            receipt.stage == ManagedStage::Terminal,
+            "managed job is not terminal"
+        );
         let terminal = receipt.terminal.context("missing managed terminal")?;
-        ensure!(terminal.final_byte_length <= OUTPUT_LIMIT as u64
-            && valid_sha256(&terminal.final_sha256), "invalid final metadata");
-        let path = self.home.join("launches").join(&h.launch_id).join("managed-final.bin");
-        ensure!(terminal.final_bytes_path.as_ref().is_none_or(|p| *p == path),
-            "unexpected managed final path");
+        ensure!(
+            terminal.final_byte_length <= OUTPUT_LIMIT as u64
+                && valid_sha256(&terminal.final_sha256),
+            "invalid final metadata"
+        );
+        let path = self
+            .home
+            .join("launches")
+            .join(&h.launch_id)
+            .join("managed-final.bin");
+        ensure!(
+            terminal
+                .final_bytes_path
+                .as_ref()
+                .is_none_or(|p| *p == path),
+            "unexpected managed final path"
+        );
         let bytes = self.read_managed_file(&path, OUTPUT_LIMIT as u64)?;
-        ensure!(bytes.len() as u64 == terminal.final_byte_length
-            && sha256_hex(&bytes) == terminal.final_sha256,
-            "managed final body identity mismatch");
+        ensure!(
+            bytes.len() as u64 == terminal.final_byte_length
+                && sha256_hex(&bytes) == terminal.final_sha256,
+            "managed final body identity mismatch"
+        );
         *collected = true;
         Ok(ManagedTerminal {
-            final_bytes: bytes, exit_code: terminal.exit_code, signal: terminal.signal,
-            streams_drained: terminal.streams_drained, cleanup: receipt.cleanup.status,
-            cleanup_receipt: receipt.cleanup, acceptance: accepted.clone(),
+            final_bytes: bytes,
+            exit_code: terminal.exit_code,
+            signal: terminal.signal,
+            streams_drained: terminal.streams_drained,
+            cleanup: receipt.cleanup.status,
+            cleanup_receipt: receipt.cleanup,
+            acceptance: accepted.clone(),
             final_sha256: terminal.final_sha256,
-            truncated: terminal.truncated, error_code: terminal.error_code,
+            truncated: terminal.truncated,
+            error_code: terminal.error_code,
         })
     }
     pub(crate) fn managed_is_terminal(&self, h: &CospanJobHandle) -> Result<bool> {
@@ -2227,10 +2616,17 @@ impl CospanClient {
     pub(crate) fn observe_poll(&self, h: &CospanJobHandle) -> Result<Option<String>> {
         self.verify(h)?;
         self.verify_workspace_identity()?;
-        match run_command_for(self.cli_command().args(opts(["observe", &h.id])),
-            Duration::from_millis(500), OutputMode::Capture) {
+        match run_command_for(
+            self.cli_command().args(opts(["observe", &h.id])),
+            Duration::from_millis(500),
+            OutputMode::Capture,
+        ) {
             Ok(output) => {
-                ensure!([0, 2, 3, 4, 5].contains(&output.code), "cospan observe exited {}", output.code);
+                ensure!(
+                    [0, 2, 3, 4, 5].contains(&output.code),
+                    "cospan observe exited {}",
+                    output.code
+                );
                 Ok(Some(bounded_json(&output.bytes, &self.redactor)?))
             }
             Err(error) if error.is::<CommandTimedOut>() => Ok(None),
@@ -2592,7 +2988,10 @@ impl CospanClient {
     }
     pub fn result(&self, h: &CospanJobHandle) -> Result<CospanJobEvidence> {
         self.verify(h)?;
-        ensure!(h.managed.is_none(), "managed jobs require managed_final(), not legacy result()");
+        ensure!(
+            h.managed.is_none(),
+            "managed jobs require managed_final(), not legacy result()"
+        );
         let output = self.call(
             opts(["status", &h.id]),
             &[0, 3, 4, 5],
@@ -2678,13 +3077,21 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn projected_native_configs_bind_actual_codex_and_dsh_inputs() -> Result<()> {
-        use crate::{agent_profile::{AdapterPermissionConfig, FrozenAgentRuntimeConfig, ResolvedModelSelection},
-            mcp::{McpServerDefinition}, mcp_projection::{McpExposureSnapshot, PreparedMcpProjection},
-            skill_projection::{PreparedSkillExposure, SkillExposureSnapshot}};
+        use crate::{
+            agent_profile::{
+                AdapterPermissionConfig, FrozenAgentRuntimeConfig, ResolvedModelSelection,
+            },
+            mcp::McpServerDefinition,
+            mcp_projection::{McpExposureSnapshot, PreparedMcpProjection},
+            skill_projection::{PreparedSkillExposure, SkillExposureSnapshot},
+        };
         let root = test_root("native-projection")?;
         let workspace = root.0.join("repo");
         fs::create_dir(&workspace)?;
-        let builtin_dir = root.0.join("builtin-tools").join(Uuid::new_v4().to_string());
+        let builtin_dir = root
+            .0
+            .join("builtin-tools")
+            .join(Uuid::new_v4().to_string());
         fs::create_dir_all(builtin_dir.join("run-tmp"))?;
         let cli = root.0.join("loom");
         fs::write(&cli, b"cli")?;
@@ -2694,81 +3101,157 @@ mod tests {
         let codex = root.0.join("codex");
         fs::write(&codex, b"codex")?;
         let dsh = crate::embedded_dsh::write_verified_test_bundle(&root.0.join("dsh-bundle"));
-        for (target, kind, executable) in [(CospanTarget::Codex, AdapterKind::CodexCli, codex),
-            (CospanTarget::Dsh, AdapterKind::DeepseekHarness, dsh)] {
+        for (target, kind, executable) in [
+            (CospanTarget::Codex, AdapterKind::CodexCli, codex),
+            (CospanTarget::Dsh, AdapterKind::DeepseekHarness, dsh),
+        ] {
             let home = prepare_private_directory(&root.0.join(format!("{}-home", target.name())))?;
             let owner = Uuid::new_v4();
             let client = CospanClient {
-                node: root.0.join("node"), entry: root.0.join("entry"), git: root.0.join("git"),
-                path: OsString::new(), tool_dirs: vec![root.0.clone()], launch_environment: BTreeMap::new(),
-                workspace: workspace.clone(), home, config: root.0.join("config"), owner,
-                run: "run-a".into(), epoch: 1, target, redactor: CredentialRedactor::from_values(vec![]),
-                ledger: CospanReceiptLedger::new(&root.0, owner)?, coordinator: CospanCancelCoordinator::new("run-a", 1),
+                node: root.0.join("node"),
+                entry: root.0.join("entry"),
+                git: root.0.join("git"),
+                path: OsString::new(),
+                tool_dirs: vec![root.0.clone()],
+                launch_environment: BTreeMap::new(),
+                workspace: workspace.clone(),
+                home,
+                config: root.0.join("config"),
+                owner,
+                run: "run-a".into(),
+                epoch: 1,
+                target,
+                redactor: CredentialRedactor::from_values(vec![]),
+                ledger: CospanReceiptLedger::new(&root.0, owner)?,
+                coordinator: CospanCancelCoordinator::new("run-a", 1),
             };
             let executable_sha256 = sha256_hex(&fs::read(&executable)?);
             let contract = ManagedRunContract {
-                executable_path: executable.clone(), executable_sha256: executable_sha256.clone(),
-                input_digest: sha256_hex(b"hello"), tool_projection: ToolProjection::None, readonly: false,
-                native_session_id: None, builtin_tool: Some(ManagedBuiltinToolPaths {
-                    cli_executable: cli.clone(), context_path: builtin_dir.join("context.json"), run_tmp: builtin_dir.join("run-tmp"),
-                }), attachment_output_root: Some(attachment.clone()),
+                executable_path: executable.clone(),
+                executable_sha256: executable_sha256.clone(),
+                input_digest: sha256_hex(b"hello"),
+                tool_projection: ToolProjection::None,
+                readonly: false,
+                native_session_id: None,
+                builtin_tool: Some(ManagedBuiltinToolPaths {
+                    cli_executable: cli.clone(),
+                    context_path: builtin_dir.join("context.json"),
+                    run_tmp: builtin_dir.join("run-tmp"),
+                }),
+                attachment_output_root: Some(attachment.clone()),
             };
             let skill_entry = workspace.join(".codex/skills/selected");
             fs::create_dir_all(&skill_entry)?;
             fs::write(skill_entry.join("SKILL.md"), b"selected skill")?;
             let mut snapshot = SkillExposureSnapshot::default();
             if target == CospanTarget::Codex {
-                snapshot.skills.push(crate::skill_projection::SkillExposureEntry {
-                    skill_id: "selected".into(), name: "selected".into(), revision_id: "revision".into(),
-                    content_digest: sha256_hex(b"selected skill"), group_key: "codex".into(),
-                    delivered_via_group_key: Some("codex".into()), status: "ready".into(),
-                    entry_path: Some(skill_entry.to_str().unwrap().into()), reason_code: None, conflict_statuses: vec![],
-                });
+                snapshot
+                    .skills
+                    .push(crate::skill_projection::SkillExposureEntry {
+                        skill_id: "selected".into(),
+                        name: "selected".into(),
+                        revision_id: "revision".into(),
+                        content_digest: sha256_hex(b"selected skill"),
+                        group_key: "codex".into(),
+                        delivered_via_group_key: Some("codex".into()),
+                        status: "ready".into(),
+                        entry_path: Some(skill_entry.to_str().unwrap().into()),
+                        reason_code: None,
+                        conflict_statuses: vec![],
+                    });
             }
             let skills = PreparedSkillExposure {
-                digest: crate::command::canonical_json_digest(&serde_json::to_value(&snapshot)?)?, snapshot,
+                digest: crate::command::canonical_json_digest(&serde_json::to_value(&snapshot)?)?,
+                snapshot,
             };
-            let servers = BTreeMap::from([("docs".into(), McpServerDefinition::Stdio {
-                command: cli.to_str().unwrap().into(), args: vec!["serve".into()], cwd: None,
-                env: BTreeMap::from([("TOKEN".into(), "private-value".into())]),
-            })]);
+            let servers = BTreeMap::from([(
+                "docs".into(),
+                McpServerDefinition::Stdio {
+                    command: cli.to_str().unwrap().into(),
+                    args: vec!["serve".into()],
+                    cwd: None,
+                    env: BTreeMap::from([("TOKEN".into(), "private-value".into())]),
+                },
+            )]);
             let mut mcp_snapshot = McpExposureSnapshot::default();
-            mcp_snapshot.servers.push(crate::mcp_projection::McpExposureEntry {
-                server_id: "docs-id".into(), name: "docs".into(), runtime_name: "docs".into(),
-                transport: "stdio".into(), config_digest: "test".into(),
-                status: crate::mcp_projection::McpExposureStatus::Ready, reason: None,
-            });
+            mcp_snapshot
+                .servers
+                .push(crate::mcp_projection::McpExposureEntry {
+                    server_id: "docs-id".into(),
+                    name: "docs".into(),
+                    runtime_name: "docs".into(),
+                    transport: "stdio".into(),
+                    config_digest: "test".into(),
+                    status: crate::mcp_projection::McpExposureStatus::Ready,
+                    reason: None,
+                });
             let mcp_path = root.0.join(format!("{}-mcp.json", target.name()));
             let mcp_bytes = serde_json::to_vec(&json!({"schemaVersion":1,"agentRunId":"run-a",
                 "adapterKind":kind,"exposure":mcp_snapshot,"servers":servers}))?;
             fs::write(&mcp_path, &mcp_bytes)?;
             let mut input = ManagedProjectionInput {
                 runtime: FrozenAgentRuntimeConfig {
-                    environment: None, custom_api: None, camp_fast: None, adapter_kind: kind,
-                    installation_id: "installed".into(), installation_generation: 1, search_environment_generation: 1,
-                    executable_path: executable.to_str().unwrap().into(), auth_scope: "local".into(),
+                    environment: None,
+                    custom_api: None,
+                    camp_fast: None,
+                    adapter_kind: kind,
+                    installation_id: "installed".into(),
+                    installation_generation: 1,
+                    search_environment_generation: 1,
+                    executable_path: executable.to_str().unwrap().into(),
+                    auth_scope: "local".into(),
                     reported_version: Some(crate::embedded_dsh::EMBEDDED_DSH_VERSION.into()),
-                    executable_fingerprint: format!("sha256:{executable_sha256}"), capabilities: vec![],
-                    protocol_version: "test".into(), model: ResolvedModelSelection { source: "runtime_default".into(),
-                        model_id: "default".into(), options: json!({}), dsh_source: None },
-                    permissions: AdapterPermissionConfig { adapter_kind: kind, schema_version: 1,
-                        values: json!({"sandbox_mode":"workspace-write","approval_policy":"never"}) },
-                    pi_purge: None, native_session_compatibility_key: None, binding_compatibility_digest: None,
-                    host_config_digest: None, config_digest: "test".into(),
-                }, skills, mcp: PreparedMcpProjection { snapshot: mcp_snapshot,
-                    projection_digest: format!("sha256:{}", sha256_hex(&mcp_bytes)), canonical_path: mcp_path,
-                    servers }, dsh_skill_roots: (target == CospanTarget::Dsh).then(||
-                        json!({"schemaVersion":1,"customSkillDirs":[]}).to_string()),
+                    executable_fingerprint: format!("sha256:{executable_sha256}"),
+                    capabilities: vec![],
+                    protocol_version: "test".into(),
+                    model: ResolvedModelSelection {
+                        source: "runtime_default".into(),
+                        model_id: "default".into(),
+                        options: json!({}),
+                        dsh_source: None,
+                    },
+                    permissions: AdapterPermissionConfig {
+                        adapter_kind: kind,
+                        schema_version: 1,
+                        values: json!({"sandbox_mode":"workspace-write","approval_policy":"never"}),
+                    },
+                    pi_purge: None,
+                    native_session_compatibility_key: None,
+                    binding_compatibility_digest: None,
+                    host_config_digest: None,
+                    config_digest: "test".into(),
+                },
+                skills,
+                mcp: PreparedMcpProjection {
+                    snapshot: mcp_snapshot,
+                    projection_digest: format!("sha256:{}", sha256_hex(&mcp_bytes)),
+                    canonical_path: mcp_path,
+                    servers,
+                },
+                dsh_skill_roots: (target == CospanTarget::Dsh)
+                    .then(|| json!({"schemaVersion":1,"customSkillDirs":[]}).to_string()),
             };
             let launch = Uuid::new_v4().to_string();
             if target == CospanTarget::Dsh {
-                assert_eq!(client.freeze_projection(&launch, None, &contract, &input).err().unwrap().to_string(),
-                    "managed DSH selected MCP readiness unavailable");
+                assert_eq!(
+                    client
+                        .freeze_projection(&launch, None, &contract, &input)
+                        .err()
+                        .unwrap()
+                        .to_string(),
+                    "managed DSH selected MCP readiness unavailable"
+                );
                 assert!(!client.home.join("launches").exists());
                 input.mcp.servers.clear();
                 // A ready selected snapshot cannot be disguised as an empty server map.
-                assert_eq!(client.freeze_projection(&launch, None, &contract, &input).err().unwrap().to_string(),
-                    "managed DSH selected MCP readiness unavailable");
+                assert_eq!(
+                    client
+                        .freeze_projection(&launch, None, &contract, &input)
+                        .err()
+                        .unwrap()
+                        .to_string(),
+                    "managed DSH selected MCP readiness unavailable"
+                );
                 assert!(!client.home.join("launches").exists());
                 input.mcp.snapshot.servers.clear();
                 let bytes = serde_json::to_vec(&json!({"schemaVersion":1,"agentRunId":"run-a",
@@ -2778,45 +3261,119 @@ mod tests {
             }
             let projection = client.freeze_projection(&launch, None, &contract, &input)?;
             projection.verify(&workspace)?;
-            let ToolProjection::VerifiedManifest { manifest_path, permission_profile_sha256, .. } = projection else { panic!("missing manifest") };
+            let ToolProjection::VerifiedManifest {
+                manifest_path,
+                permission_profile_sha256,
+                ..
+            } = projection
+            else {
+                panic!("missing manifest")
+            };
             let manifest: Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
             assert_eq!(manifest["schema"], "cospan-native-projection:v1");
             assert_eq!(manifest["launchId"], launch);
-            assert_eq!(manifest["permissionProfileSha256"], permission_profile_sha256);
+            assert_eq!(
+                manifest["permissionProfileSha256"],
+                permission_profile_sha256
+            );
             assert_eq!(manifest["skillExposureSha256"], input.skills.digest);
             assert!(manifest_path.starts_with(client.home.join("launches").join(&launch)));
-            let config: Value = serde_json::from_slice(&fs::read(manifest["nativeConfigPath"].as_str().unwrap())?)?;
+            let config: Value =
+                serde_json::from_slice(&fs::read(manifest["nativeConfigPath"].as_str().unwrap())?)?;
             let args = config["args"].as_array().unwrap();
             if target == CospanTarget::Codex {
                 assert_eq!(args.len(), 19);
-                assert_eq!(&args[..12], json!([
-                    "-c", "allow_login_shell=false",
-                    "-c", "features.shell_snapshot=false",
-                    "-c", "features.memories=false",
-                    "-c", "memories.generate_memories=false",
-                    "-c", "memories.use_memories=false",
-                    "-c", "approval_policy=\"never\"",
-                ]).as_array().unwrap().as_slice());
-                assert_eq!(&args[16..], json!(["app-server", "--listen", "stdio://"]).as_array().unwrap().as_slice());
+                assert_eq!(
+                    &args[..12],
+                    json!([
+                        "-c",
+                        "allow_login_shell=false",
+                        "-c",
+                        "features.shell_snapshot=false",
+                        "-c",
+                        "features.memories=false",
+                        "-c",
+                        "memories.generate_memories=false",
+                        "-c",
+                        "memories.use_memories=false",
+                        "-c",
+                        "approval_policy=\"never\"",
+                    ])
+                    .as_array()
+                    .unwrap()
+                    .as_slice()
+                );
+                assert_eq!(
+                    &args[16..],
+                    json!(["app-server", "--listen", "stdio://"])
+                        .as_array()
+                        .unwrap()
+                        .as_slice()
+                );
                 assert!(args[..16].chunks_exact(2).all(|pair| pair[0] == "-c"));
-                assert!(!args.iter().any(|arg| matches!(arg.as_str(), Some("exec" | "--model" | "-"))));
-                let mcp = args.iter().filter_map(Value::as_str).find(|arg| arg.starts_with("mcp_servers=")).unwrap();
+                assert!(
+                    !args
+                        .iter()
+                        .any(|arg| matches!(arg.as_str(), Some("exec" | "--model" | "-")))
+                );
+                let mcp = args
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .find(|arg| arg.starts_with("mcp_servers="))
+                    .unwrap();
                 let parsed: toml::Value = toml::from_str(mcp)?;
-                assert_eq!(parsed["mcp_servers"]["docs"]["command"].as_str(), cli.to_str());
-                assert_eq!(serde_json::to_value(&parsed["mcp_servers"]["docs"]["args"])?, json!(["serve"]));
-                assert_eq!(parsed["mcp_servers"]["docs"]["env"]["TOKEN"].as_str(), Some("private-value"));
-                let sandbox = args.iter().filter_map(Value::as_str).find(|arg| arg.starts_with("sandbox_workspace_write=")).unwrap();
+                assert_eq!(
+                    parsed["mcp_servers"]["docs"]["command"].as_str(),
+                    cli.to_str()
+                );
+                assert_eq!(
+                    serde_json::to_value(&parsed["mcp_servers"]["docs"]["args"])?,
+                    json!(["serve"])
+                );
+                assert_eq!(
+                    parsed["mcp_servers"]["docs"]["env"]["TOKEN"].as_str(),
+                    Some("private-value")
+                );
+                let sandbox = args
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .find(|arg| arg.starts_with("sandbox_workspace_write="))
+                    .unwrap();
                 let sandbox: toml::Value = toml::from_str(sandbox)?;
-                assert_eq!(serde_json::to_value(&sandbox["sandbox_workspace_write"]["writable_roots"])?,
-                    json!([attachment, builtin_dir.join("run-tmp")]));
+                assert_eq!(
+                    serde_json::to_value(&sandbox["sandbox_workspace_write"]["writable_roots"])?,
+                    json!([attachment, builtin_dir.join("run-tmp")])
+                );
                 input.runtime.model.source = "explicit".into();
                 input.runtime.model.model_id = "model-1".into();
-                assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
-                assert!(client.freeze_projection(&Uuid::new_v4().to_string(), Some("other-model"), &contract, &input).is_err());
-                let explicit = client.freeze_projection(&Uuid::new_v4().to_string(), Some("model-1"), &contract, &input)?;
-                let ToolProjection::VerifiedManifest { manifest_path, .. } = explicit else { panic!("missing explicit manifest") };
+                assert!(
+                    client
+                        .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                        .is_err()
+                );
+                assert!(
+                    client
+                        .freeze_projection(
+                            &Uuid::new_v4().to_string(),
+                            Some("other-model"),
+                            &contract,
+                            &input
+                        )
+                        .is_err()
+                );
+                let explicit = client.freeze_projection(
+                    &Uuid::new_v4().to_string(),
+                    Some("model-1"),
+                    &contract,
+                    &input,
+                )?;
+                let ToolProjection::VerifiedManifest { manifest_path, .. } = explicit else {
+                    panic!("missing explicit manifest")
+                };
                 let explicit: Value = serde_json::from_slice(&fs::read(manifest_path)?)?;
-                let explicit: Value = serde_json::from_slice(&fs::read(explicit["nativeConfigPath"].as_str().unwrap())?)?;
+                let explicit: Value = serde_json::from_slice(&fs::read(
+                    explicit["nativeConfigPath"].as_str().unwrap(),
+                )?)?;
                 assert_eq!(explicit["args"], config["args"]);
                 input.runtime.model.source = "runtime_default".into();
             } else {
@@ -2826,46 +3383,104 @@ mod tests {
                 let patch: Value = serde_json::from_slice(&patch_bytes)?;
                 assert_eq!(patch[2]["id"], "permission");
                 assert_eq!(patch[2]["config"]["defaultPreset"], "workspace-write-never");
-                assert_eq!(patch[2]["config"]["presets"]["workspace-write-never"]["sandbox"], "workspace-write");
-                assert_eq!(patch[2]["config"]["presets"]["workspace-write-never"]["approval"], "never");
+                assert_eq!(
+                    patch[2]["config"]["presets"]["workspace-write-never"]["sandbox"],
+                    "workspace-write"
+                );
+                assert_eq!(
+                    patch[2]["config"]["presets"]["workspace-write-never"]["approval"],
+                    "never"
+                );
                 assert!(patch[2].get("disabled").is_none());
-                assert_eq!(patch[0]["config"]["additionalWritableRoots"], json!([attachment, builtin_dir.join("run-tmp")]));
-                assert!(patch.as_array().unwrap().iter().all(|entry| entry.get("insert").is_none()));
+                assert_eq!(
+                    patch[0]["config"]["additionalWritableRoots"],
+                    json!([attachment, builtin_dir.join("run-tmp")])
+                );
+                assert!(
+                    patch
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|entry| entry.get("insert").is_none())
+                );
                 assert!(!String::from_utf8(patch_bytes)?.contains("acpAppStartup"));
-                assert!(client.freeze_projection(&Uuid::new_v4().to_string(), Some("unsupported-model"), &contract, &input).is_err());
+                assert!(
+                    client
+                        .freeze_projection(
+                            &Uuid::new_v4().to_string(),
+                            Some("unsupported-model"),
+                            &contract,
+                            &input
+                        )
+                        .is_err()
+                );
             }
             let mut bad_contract = contract.clone();
             bad_contract.readonly = true;
-            assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &bad_contract, &input).is_err());
+            assert!(
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &bad_contract, &input)
+                    .is_err()
+            );
             bad_contract = contract.clone();
             bad_contract.native_session_id = Some("session-1".into());
-            assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &bad_contract, &input).is_err());
+            assert!(
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &bad_contract, &input)
+                    .is_err()
+            );
             input.runtime.permissions.values["approval_policy"] = json!("ask");
-            assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+            assert!(
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                    .is_err()
+            );
             input.runtime.permissions.values["approval_policy"] = json!("never");
             input.runtime.model.options = json!({"reasoning_effort":"high"});
-            assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+            assert!(
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                    .is_err()
+            );
             input.runtime.model.options = json!({});
             if target == CospanTarget::Dsh {
                 let skill_root = root.0.join("dsh-skills");
                 fs::create_dir(&skill_root)?;
-                input.dsh_skill_roots = Some(json!({"schemaVersion":1,"customSkillDirs":[skill_root],
-                    "identityDigest":"a".repeat(64)}).to_string());
-                client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?.verify(&workspace)?;
+                input.dsh_skill_roots = Some(
+                    json!({"schemaVersion":1,"customSkillDirs":[skill_root],
+                    "identityDigest":"a".repeat(64)})
+                    .to_string(),
+                );
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?
+                    .verify(&workspace)?;
             }
             if target == CospanTarget::Codex {
                 input.mcp.servers.clear();
-                assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+                assert!(
+                    client
+                        .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                        .is_err()
+                );
             }
             input.mcp.snapshot.servers.clear();
             let empty_bytes = serde_json::to_vec(&json!({"schemaVersion":1,"agentRunId":"run-a",
                 "adapterKind":kind,"exposure":input.mcp.snapshot,"servers":{}}))?;
             fs::write(&input.mcp.canonical_path, &empty_bytes)?;
             input.mcp.projection_digest = format!("sha256:{}", sha256_hex(&empty_bytes));
-            client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?.verify(&workspace)?;
+            client
+                .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?
+                .verify(&workspace)?;
             fs::write(&manifest_path, b"changed")?;
-            assert!(ToolProjection::VerifiedManifest { manifest_path,
-                manifest_sha256: sha256_hex(b"not changed"), permission_profile_sha256 }.verify(&workspace).is_err());
+            assert!(
+                ToolProjection::VerifiedManifest {
+                    manifest_path,
+                    manifest_sha256: sha256_hex(b"not changed"),
+                    permission_profile_sha256
+                }
+                .verify(&workspace)
+                .is_err()
+            );
         }
         Ok(())
     }
@@ -2876,10 +3491,13 @@ mod tests {
     #[test]
     fn custom_api_projection_freezes_only_the_proven_native_connection() -> Result<()> {
         use crate::{
-            agent_profile::{AdapterPermissionConfig, FrozenAgentRuntimeConfig, ResolvedModelSelection},
+            agent_profile::{
+                AdapterPermissionConfig, FrozenAgentRuntimeConfig, ResolvedModelSelection,
+            },
             mcp_projection::{McpExposureSnapshot, PreparedMcpProjection},
             runtime_custom_api::{
-                native::{self, CredentialSource, NativeContext}, ConnectionMode,
+                ConnectionMode,
+                native::{self, CredentialSource, NativeContext},
             },
             skill_projection::{PreparedSkillExposure, SkillExposureSnapshot},
         };
@@ -2887,12 +3505,17 @@ mod tests {
             error.map(|error| error.to_string()).unwrap_or_default()
         }
         fn launch_count(home: &Path) -> usize {
-            fs::read_dir(home.join("launches")).map(|entries| entries.count()).unwrap_or(0)
+            fs::read_dir(home.join("launches"))
+                .map(|entries| entries.count())
+                .unwrap_or(0)
         }
         let root = test_root("custom-api-projection")?;
         let workspace = root.0.join("repo");
         fs::create_dir(&workspace)?;
-        let builtin_dir = root.0.join("builtin-tools").join(Uuid::new_v4().to_string());
+        let builtin_dir = root
+            .0
+            .join("builtin-tools")
+            .join(Uuid::new_v4().to_string());
         fs::create_dir_all(builtin_dir.join("run-tmp"))?;
         let cli = root.0.join("loom");
         fs::write(&cli, b"cli")?;
@@ -2903,12 +3526,18 @@ mod tests {
         fs::write(&codex, b"codex")?;
         let executable_sha256 = sha256_hex(&fs::read(&codex)?);
         let contract = ManagedRunContract {
-            executable_path: codex.clone(), executable_sha256: executable_sha256.clone(),
-            input_digest: sha256_hex(b"hello"), tool_projection: ToolProjection::None, readonly: false,
-            native_session_id: None, builtin_tool: Some(ManagedBuiltinToolPaths {
-                cli_executable: cli, context_path: builtin_dir.join("context.json"),
+            executable_path: codex.clone(),
+            executable_sha256: executable_sha256.clone(),
+            input_digest: sha256_hex(b"hello"),
+            tool_projection: ToolProjection::None,
+            readonly: false,
+            native_session_id: None,
+            builtin_tool: Some(ManagedBuiltinToolPaths {
+                cli_executable: cli,
+                context_path: builtin_dir.join("context.json"),
                 run_tmp: builtin_dir.join("run-tmp"),
-            }), attachment_output_root: Some(attachment),
+            }),
+            attachment_output_root: Some(attachment),
         };
         let mcp_snapshot = McpExposureSnapshot::default();
         let mcp_path = root.0.join("mcp.json");
@@ -2918,96 +3547,206 @@ mod tests {
         let skills = SkillExposureSnapshot::default();
         let mut input = ManagedProjectionInput {
             runtime: FrozenAgentRuntimeConfig {
-                environment: None, custom_api: None, camp_fast: None, adapter_kind: AdapterKind::CodexCli,
-                installation_id: "installed".into(), installation_generation: 1, search_environment_generation: 1,
-                executable_path: codex.to_str().unwrap().into(), auth_scope: "local".into(),
+                environment: None,
+                custom_api: None,
+                camp_fast: None,
+                adapter_kind: AdapterKind::CodexCli,
+                installation_id: "installed".into(),
+                installation_generation: 1,
+                search_environment_generation: 1,
+                executable_path: codex.to_str().unwrap().into(),
+                auth_scope: "local".into(),
                 reported_version: None,
-                executable_fingerprint: format!("sha256:{executable_sha256}"), capabilities: vec![],
-                protocol_version: "test".into(), model: ResolvedModelSelection { source: "runtime_default".into(),
-                    model_id: "default".into(), options: json!({}), dsh_source: None },
-                permissions: AdapterPermissionConfig { adapter_kind: AdapterKind::CodexCli, schema_version: 1,
-                    values: json!({"sandbox_mode":"workspace-write","approval_policy":"never"}) },
-                pi_purge: None, native_session_compatibility_key: None, binding_compatibility_digest: None,
-                host_config_digest: None, config_digest: "test".into(),
+                executable_fingerprint: format!("sha256:{executable_sha256}"),
+                capabilities: vec![],
+                protocol_version: "test".into(),
+                model: ResolvedModelSelection {
+                    source: "runtime_default".into(),
+                    model_id: "default".into(),
+                    options: json!({}),
+                    dsh_source: None,
+                },
+                permissions: AdapterPermissionConfig {
+                    adapter_kind: AdapterKind::CodexCli,
+                    schema_version: 1,
+                    values: json!({"sandbox_mode":"workspace-write","approval_policy":"never"}),
+                },
+                pi_purge: None,
+                native_session_compatibility_key: None,
+                binding_compatibility_digest: None,
+                host_config_digest: None,
+                config_digest: "test".into(),
             },
-            skills: PreparedSkillExposure { digest: crate::command::canonical_json_digest(
-                &serde_json::to_value(&skills)?)?, snapshot: skills },
-            mcp: PreparedMcpProjection { snapshot: mcp_snapshot,
-                projection_digest: format!("sha256:{}", sha256_hex(&mcp_bytes)), canonical_path: mcp_path,
-                servers: BTreeMap::new() },
+            skills: PreparedSkillExposure {
+                digest: crate::command::canonical_json_digest(&serde_json::to_value(&skills)?)?,
+                snapshot: skills,
+            },
+            mcp: PreparedMcpProjection {
+                snapshot: mcp_snapshot,
+                projection_digest: format!("sha256:{}", sha256_hex(&mcp_bytes)),
+                canonical_path: mcp_path,
+                servers: BTreeMap::new(),
+            },
             dsh_skill_roots: None,
         };
         // A real native home whose Codex configuration selects a custom provider by env_key.
         let codex_home = prepare_private_directory(&root.0.join("codex-home"))?;
         let config_path = codex_home.join("config.toml");
         let write_native = |base_url: &str| -> Result<()> {
-            fs::write(&config_path, format!("model_provider = \"octopus\"\nmodel = \"oct-model\"\n\n\
+            fs::write(
+                &config_path,
+                format!(
+                    "model_provider = \"octopus\"\nmodel = \"oct-model\"\n\n\
                 [model_providers.octopus]\nname = \"octopus\"\nbase_url = \"{base_url}\"\n\
-                env_key = \"OCT_API_KEY\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n"))?;
+                env_key = \"OCT_API_KEY\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n"
+                ),
+            )?;
             Ok(())
         };
         write_native("https://octopus.example/v1")?;
         let api_key = "sk-fixture-native-key";
-        let context = NativeContext { kind: AdapterKind::CodexCli, directory: codex_home.clone(),
-            artifact_root: root.0.join("codex-artifacts"), launcher: None, codex_source: None,
+        let context = NativeContext {
+            kind: AdapterKind::CodexCli,
+            directory: codex_home.clone(),
+            artifact_root: root.0.join("codex-artifacts"),
+            launcher: None,
+            codex_source: None,
             environment: BTreeMap::from([
-                ("CODEX_HOME".to_string(), codex_home.to_string_lossy().into_owned()),
+                (
+                    "CODEX_HOME".to_string(),
+                    codex_home.to_string_lossy().into_owned(),
+                ),
                 ("OCT_API_KEY".to_string(), api_key.to_string()),
                 ("HOME".to_string(), root.0.to_string_lossy().into_owned()),
-            ]) };
+            ]),
+        };
         let api = native::read(&context, None)?.snapshot(&context, false);
         assert_eq!(api.configuration.mode(), Some(ConnectionMode::CustomApi));
-        assert_eq!(api.credential_source, CredentialSource::Environment { name: "OCT_API_KEY".into() });
+        assert_eq!(
+            api.credential_source,
+            CredentialSource::Environment {
+                name: "OCT_API_KEY".into()
+            }
+        );
         input.runtime.custom_api = Some(api.clone());
         let owner = Uuid::new_v4();
         let mut client = CospanClient {
-            node: root.0.join("node"), entry: root.0.join("entry"), git: root.0.join("git"),
-            path: OsString::new(), tool_dirs: vec![root.0.clone()], launch_environment: BTreeMap::new(),
-            workspace: workspace.clone(), home: prepare_private_directory(&root.0.join("home"))?,
-            config: root.0.join("config"), owner, run: "run-a".into(), epoch: 1, target: CospanTarget::Codex,
+            node: root.0.join("node"),
+            entry: root.0.join("entry"),
+            git: root.0.join("git"),
+            path: OsString::new(),
+            tool_dirs: vec![root.0.clone()],
+            launch_environment: BTreeMap::new(),
+            workspace: workspace.clone(),
+            home: prepare_private_directory(&root.0.join("home"))?,
+            config: root.0.join("config"),
+            owner,
+            run: "run-a".into(),
+            epoch: 1,
+            target: CospanTarget::Codex,
             redactor: CredentialRedactor::from_values(vec![]),
-            ledger: CospanReceiptLedger::new(&root.0, owner)?, coordinator: CospanCancelCoordinator::new("run-a", 1),
+            ledger: CospanReceiptLedger::new(&root.0, owner)?,
+            coordinator: CospanCancelCoordinator::new("run-a", 1),
         };
         // Missing, unreadable and drifted native configuration refuse before any projection.
         fs::remove_file(&config_path)?;
-        assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+        assert!(
+            client
+                .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                .is_err()
+        );
         fs::create_dir(&config_path)?;
-        assert!(refusal(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).err())
-            .starts_with("frozen CustomApi native configuration is unreadable"));
+        assert!(
+            refusal(
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                    .err()
+            )
+            .starts_with("frozen CustomApi native configuration is unreadable")
+        );
         fs::remove_dir(&config_path)?;
         write_native("https://rotated.example/v1")?;
-        assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
-        assert_eq!(launch_count(&client.home), 0, "a refused freeze writes no launch artifacts");
+        assert!(
+            client
+                .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                .is_err()
+        );
+        assert_eq!(
+            launch_count(&client.home),
+            0,
+            "a refused freeze writes no launch artifacts"
+        );
         write_native("https://octopus.example/v1")?;
         // The proven connection freezes as a bare digest and never leaks the credential.
-        let projection = client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?;
+        let projection =
+            client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?;
         projection.verify(&workspace)?;
-        let ToolProjection::VerifiedManifest { manifest_path, .. } = projection else { panic!("missing manifest") };
+        let ToolProjection::VerifiedManifest { manifest_path, .. } = projection else {
+            panic!("missing manifest")
+        };
         let manifest_bytes = fs::read(&manifest_path)?;
         let manifest: Value = serde_json::from_slice(&manifest_bytes)?;
         let identity = api.identity()?;
         assert!(valid_sha256(&identity));
         assert_eq!(manifest["nativeConnectionIdentity"], json!(identity));
-        assert!(!String::from_utf8(manifest_bytes)?.contains(api_key), "the manifest never carries the key");
+        assert!(
+            !String::from_utf8(manifest_bytes)?.contains(api_key),
+            "the manifest never carries the key"
+        );
         let frozen_launches = launch_count(&client.home);
         // A rotated credential is not re-proven, so the freeze keeps refusing.
         let mut rotated = api.clone();
-        rotated.context.environment.insert("OCT_API_KEY".into(), "sk-rotated-native".into());
+        rotated
+            .context
+            .environment
+            .insert("OCT_API_KEY".into(), "sk-rotated-native".into());
         input.runtime.custom_api = Some(rotated);
-        assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+        assert!(
+            client
+                .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                .is_err()
+        );
         input.runtime.custom_api = Some(api.clone());
         // A launch environment may confirm the frozen connection, never re-point it.
         let outside_home = prepare_private_directory(&root.0.join("outside-codex-home"))?;
-        client.launch_environment.insert("CODEX_HOME".into(), outside_home.to_string_lossy().into_owned());
-        assert_eq!(refusal(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).err()),
-            "managed launch CODEX_HOME does not match the frozen native connection");
-        client.launch_environment.insert("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned());
-        client.launch_environment.insert("OCT_API_KEY".into(), "sk-rotated-overlay".into());
-        assert_eq!(refusal(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).err()),
-            "managed launch credential override does not match the frozen native connection");
-        assert_eq!(launch_count(&client.home), frozen_launches, "refusals added no launch artifacts");
-        client.launch_environment.insert("OCT_API_KEY".into(), api_key.into());
-        client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?.verify(&workspace)?;
+        client.launch_environment.insert(
+            "CODEX_HOME".into(),
+            outside_home.to_string_lossy().into_owned(),
+        );
+        assert_eq!(
+            refusal(
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                    .err()
+            ),
+            "managed launch CODEX_HOME does not match the frozen native connection"
+        );
+        client.launch_environment.insert(
+            "CODEX_HOME".into(),
+            codex_home.to_string_lossy().into_owned(),
+        );
+        client
+            .launch_environment
+            .insert("OCT_API_KEY".into(), "sk-rotated-overlay".into());
+        assert_eq!(
+            refusal(
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                    .err()
+            ),
+            "managed launch credential override does not match the frozen native connection"
+        );
+        assert_eq!(
+            launch_count(&client.home),
+            frozen_launches,
+            "refusals added no launch artifacts"
+        );
+        client
+            .launch_environment
+            .insert("OCT_API_KEY".into(), api_key.into());
+        client
+            .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?
+            .verify(&workspace)?;
         client.launch_environment.clear();
         // An unknown mode is not a frozen native connection at all.
         let mut unknown = api.clone();
@@ -3016,8 +3755,14 @@ mod tests {
             other => panic!("fixture native configuration is {:?}", other.kind()),
         }
         input.runtime.custom_api = Some(unknown);
-        assert_eq!(refusal(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).err()),
-            "unsupported managed runtime configuration");
+        assert_eq!(
+            refusal(
+                client
+                    .freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)
+                    .err()
+            ),
+            "unsupported managed runtime configuration"
+        );
         Ok(())
     }
 
@@ -3125,7 +3870,11 @@ mod tests {
         assert!(CospanClient::checked_acceptance(&handle, &json!({"job_id":"codex-1"})).is_err());
         let mut pending = status.clone();
         pending["acceptance"]["proven"] = json!(false);
-        assert!(CospanClient::checked_acceptance(&handle, &pending).unwrap().is_none());
+        assert!(
+            CospanClient::checked_acceptance(&handle, &pending)
+                .unwrap()
+                .is_none()
+        );
         for (section, key, value) in [
             ("binding", "jobId", json!("codex-2")),
             ("binding", "runId", json!("other")),
@@ -3141,10 +3890,16 @@ mod tests {
         ] {
             let mut bad = status.clone();
             bad[section][key] = value;
-            assert!(CospanClient::checked_acceptance(&handle, &bad).is_err(), "{section}.{key}");
+            assert!(
+                CospanClient::checked_acceptance(&handle, &bad).is_err(),
+                "{section}.{key}"
+            );
         }
         let mut missing_version = status.clone();
-        missing_version.as_object_mut().unwrap().remove("contractVersion");
+        missing_version
+            .as_object_mut()
+            .unwrap()
+            .remove("contractVersion");
         assert!(CospanClient::checked_acceptance(&handle, &missing_version).is_err());
         let mut legacy = status;
         legacy["contractVersion"] = json!("cospan-managed-detached:v1");
@@ -3153,34 +3908,63 @@ mod tests {
 
     #[test]
     fn tool_projection_v2_frozen_vectors_and_missing_manifest() {
-        assert_eq!(ToolProjection::None.sha256().unwrap(),
-            "ccdb153ae09b5eb55ab35fc90fb1a63cb2257da8039ae472e6c484c7d89ce28e");
+        assert_eq!(
+            ToolProjection::None.sha256().unwrap(),
+            "ccdb153ae09b5eb55ab35fc90fb1a63cb2257da8039ae472e6c484c7d89ce28e"
+        );
         let projection = ToolProjection::VerifiedManifest {
-            manifest_path: PathBuf::from("missing-manifest"), manifest_sha256: "a".repeat(64),
+            manifest_path: PathBuf::from("missing-manifest"),
+            manifest_sha256: "a".repeat(64),
             permission_profile_sha256: "b".repeat(64),
         };
-        assert_eq!(projection.sha256().unwrap(),
-            "4f3d711a48d0ba16f4c274dd755cdcef5683335817096d78a5d8c9b46a77400b");
+        assert_eq!(
+            projection.sha256().unwrap(),
+            "4f3d711a48d0ba16f4c274dd755cdcef5683335817096d78a5d8c9b46a77400b"
+        );
         assert!(projection.verify(Path::new("workspace")).is_err());
-        assert!(serde_json::from_value::<ToolProjection>(json!({"mode":"verified_manifest"})).is_err());
+        assert!(
+            serde_json::from_value::<ToolProjection>(json!({"mode":"verified_manifest"})).is_err()
+        );
     }
 
     #[test]
     fn managed_terminal_never_promotes_incomplete_or_failed_output() {
-        let success = || ManagedTerminal { final_bytes: b"full response".to_vec(), exit_code: Some(0),
-            signal: None, streams_drained: true, cleanup: CleanupStatus::Unproven,
-            cleanup_receipt: ManagedCleanup { status: CleanupStatus::Unproven, ..Default::default() },
-            acceptance: ManagedNativeAcceptance { native_session_id: "session".into(), native_turn_id: "turn".into() },
-            final_sha256: sha256_hex(b"full response"), truncated: false, error_code: None };
+        let success = || ManagedTerminal {
+            final_bytes: b"full response".to_vec(),
+            exit_code: Some(0),
+            signal: None,
+            streams_drained: true,
+            cleanup: CleanupStatus::Unproven,
+            cleanup_receipt: ManagedCleanup {
+                status: CleanupStatus::Unproven,
+                ..Default::default()
+            },
+            acceptance: ManagedNativeAcceptance {
+                native_session_id: "session".into(),
+                native_turn_id: "turn".into(),
+            },
+            final_sha256: sha256_hex(b"full response"),
+            truncated: false,
+            error_code: None,
+        };
         success().ensure_success().unwrap();
-        let mut cases = vec![success(), success(), success(), success(), success(), success()];
+        let mut cases = vec![
+            success(),
+            success(),
+            success(),
+            success(),
+            success(),
+            success(),
+        ];
         cases[0].exit_code = Some(1);
         cases[1].exit_code = None;
         cases[2].signal = Some("SIGTERM".into());
         cases[3].streams_drained = false;
         cases[4].truncated = true;
         cases[5].error_code = Some("UNATTESTED_FINAL".into());
-        for terminal in cases { assert!(terminal.ensure_success().is_err()); }
+        for terminal in cases {
+            assert!(terminal.ensure_success().is_err());
+        }
     }
 
     struct TestRoot(PathBuf);
@@ -3645,35 +4429,65 @@ mod tests {
             settlement_failed: false,
             cleanup: CleanupStatus::Proven,
         };
-        let sequence = crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
-            &mut database, &blob_store, &detached,
-        )?.context("detached cancellation evidence must survive its own cancel fence")?;
-        assert_eq!(crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
-            &mut database, &blob_store, &detached,
-        )?, Some(sequence), "retrying the same producer identity must be idempotent");
+        let sequence =
+            crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
+                &mut database,
+                &blob_store,
+                &detached,
+            )?
+            .context("detached cancellation evidence must survive its own cancel fence")?;
+        assert_eq!(
+            crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
+                &mut database,
+                &blob_store,
+                &detached,
+            )?,
+            Some(sequence),
+            "retrying the same producer identity must be idempotent"
+        );
         let evidence_id: String = database.connection().query_row(
             "SELECT id FROM agent_run_execution_evidence WHERE agent_run_id = 'cospan-run-1' AND sequence = ?1",
             [sequence],
             |row| row.get(0),
         )?;
         let payload = ExecutionEvidenceService.read_full_payload(
-            &database, &blob_store, "cospan-camp", &evidence_id,
+            &database,
+            &blob_store,
+            "cospan-camp",
+            &evidence_id,
         )?;
         assert_eq!(payload["kind"], "cospan_cancel");
         assert_eq!(payload["sourceAuthority"], "core");
         let output: Value = serde_json::from_str(
-            payload["output"].as_str().context("cancel output must be JSON text")?,
+            payload["output"]
+                .as_str()
+                .context("cancel output must be JSON text")?,
         )?;
         assert_eq!(output["binding"]["launchId"], receipt.launch_id);
         assert_eq!(output["cancelAccepted"], true);
         detached.epoch = 2;
-        assert!(crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
-            &mut database, &blob_store, &detached,
-        )?.is_none(), "a stale epoch still grants no evidence authority");
-        assert!(ExecutionEvidenceService.record_runtime_event(
-            &mut database, &blob_store, &receipt.agent_run_id, 1,
-            "runtime.action", &runtime_action_payload(&receipt, &outcome, "cancel"),
-        )?.is_none(), "ordinary late Runtime ingress must stay closed");
+        assert!(
+            crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
+                &mut database,
+                &blob_store,
+                &detached,
+            )?
+            .is_none(),
+            "a stale epoch still grants no evidence authority"
+        );
+        assert!(
+            ExecutionEvidenceService
+                .record_runtime_event(
+                    &mut database,
+                    &blob_store,
+                    &receipt.agent_run_id,
+                    1,
+                    "runtime.action",
+                    &runtime_action_payload(&receipt, &outcome, "cancel"),
+                )?
+                .is_none(),
+            "ordinary late Runtime ingress must stay closed"
+        );
         drop(database);
         fs::remove_dir_all(&directory)?;
         Ok(())

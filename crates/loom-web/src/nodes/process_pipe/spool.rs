@@ -245,10 +245,18 @@ impl Journal {
 
     /// Digest evidence for a known sequence, from pending, receipts or terminal.
     fn known_digest(&self, event_seq: u64) -> Option<&str> {
-        if let Some(entry) = self.pending.iter().find(|entry| entry.event_seq == event_seq) {
+        if let Some(entry) = self
+            .pending
+            .iter()
+            .find(|entry| entry.event_seq == event_seq)
+        {
             return Some(&entry.digest);
         }
-        if let Some(receipt) = self.receipts.iter().find(|receipt| receipt.event_seq == event_seq) {
+        if let Some(receipt) = self
+            .receipts
+            .iter()
+            .find(|receipt| receipt.event_seq == event_seq)
+        {
             return Some(&receipt.digest);
         }
         self.terminal
@@ -554,7 +562,6 @@ impl OrphanJournal {
     pub fn earliest_pending(&self) -> Option<&ProcessOutputEvent> {
         self.journal.pending.first().map(|entry| &entry.event)
     }
-
 }
 
 impl fmt::Debug for OrphanJournal {
@@ -625,9 +632,8 @@ fn snapshot_of(journal: &Journal) -> SpoolSnapshot {
 
 fn stream_of(event: &ProcessOutputEvent) -> Option<PipeStream> {
     match &event.body {
-        ProcessOutputBody::Output { stream, .. } | ProcessOutputBody::OutputFault { stream, .. } => {
-            Some(*stream)
-        }
+        ProcessOutputBody::Output { stream, .. }
+        | ProcessOutputBody::OutputFault { stream, .. } => Some(*stream),
         ProcessOutputBody::Exited { .. } => None,
     }
 }
@@ -732,8 +738,7 @@ fn persist_private_journal(path: &Path, journal: &Journal) -> Result<(), SpoolEr
     if bytes.len() > MAX_JOURNAL_BYTES {
         return Err(SpoolError::JournalTooLarge);
     }
-    loom_private_storage::atomic_write_private_bytes(path, &bytes)
-        .map_err(|_| SpoolError::Persist)
+    loom_private_storage::atomic_write_private_bytes(path, &bytes).map_err(|_| SpoolError::Persist)
 }
 
 fn read_journal(path: &Path) -> Result<Journal, SpoolError> {
@@ -793,7 +798,11 @@ fn validate_journal(journal: &Journal) -> Result<(), SpoolError> {
         }
         previous = entry.event_seq;
     }
-    if journal.pending_bytes().map_err(|_| SpoolError::JournalCorrupt)? > MAX_PENDING_BYTES {
+    if journal
+        .pending_bytes()
+        .map_err(|_| SpoolError::JournalCorrupt)?
+        > MAX_PENDING_BYTES
+    {
         return Err(SpoolError::JournalCorrupt);
     }
     let mut previous = 0u64;
@@ -834,7 +843,8 @@ fn validate_journal(journal: &Journal) -> Result<(), SpoolError> {
                 signal: terminal.signal,
             },
         };
-        if event_digest(&reconstructed).map_err(|_| SpoolError::JournalCorrupt)? != terminal.digest {
+        if event_digest(&reconstructed).map_err(|_| SpoolError::JournalCorrupt)? != terminal.digest
+        {
             return Err(SpoolError::JournalCorrupt);
         }
     }
@@ -962,7 +972,8 @@ mod tests {
             Spool::create(&root, identity()).unwrap_err(),
             SpoolError::JournalExists
         );
-        let relaunched = JournalIdentity::new(key(), "controller-2".into(), "b".repeat(64)).unwrap();
+        let relaunched =
+            JournalIdentity::new(key(), "controller-2".into(), "b".repeat(64)).unwrap();
         assert_eq!(
             Spool::create(&root, relaunched.clone()).unwrap_err(),
             SpoolError::JournalExists
@@ -1037,7 +1048,9 @@ mod tests {
             SpoolError::SequenceConflict
         );
         assert_eq!(
-            spool.record(output(3, PipeStream::Stdout, "three")).unwrap_err(),
+            spool
+                .record(output(3, PipeStream::Stdout, "three"))
+                .unwrap_err(),
             SpoolError::SequenceGap
         );
         assert_eq!(spool.highest_received_seq(), 1);
@@ -1047,12 +1060,18 @@ mod tests {
         // Retire sequence 1 out of the bounded receipt window. The loop is what
         // proves the window: one record plus one consume per retained position.
         for event_seq in 2..=129u64 {
-            spool.record(output(event_seq, PipeStream::Stdout, "x")).unwrap();
-            spool.consume_stream_event(event_seq, PipeStream::Stdout).unwrap();
+            spool
+                .record(output(event_seq, PipeStream::Stdout, "x"))
+                .unwrap();
+            spool
+                .consume_stream_event(event_seq, PipeStream::Stdout)
+                .unwrap();
         }
         assert_eq!(spool.snapshot().receipts, MAX_RECEIPTS);
         assert_eq!(
-            spool.record(output(1, PipeStream::Stdout, "one")).unwrap_err(),
+            spool
+                .record(output(1, PipeStream::Stdout, "one"))
+                .unwrap_err(),
             SpoolError::SequenceRetired
         );
         fs::remove_dir_all(root).unwrap();
@@ -1093,25 +1112,41 @@ mod tests {
     fn interleaved_streams_reclaim_independently_and_receipts_bind_replay() {
         let root = private_root("interleaved");
         let mut spool = Spool::create(&root, identity()).unwrap();
-        spool.record(output(1, PipeStream::Stdout, "out-1")).unwrap();
-        spool.record(output(2, PipeStream::Stderr, "err-2")).unwrap();
-        spool.record(output(3, PipeStream::Stdout, "out-3")).unwrap();
+        spool
+            .record(output(1, PipeStream::Stdout, "out-1"))
+            .unwrap();
+        spool
+            .record(output(2, PipeStream::Stderr, "err-2"))
+            .unwrap();
+        spool
+            .record(output(3, PipeStream::Stdout, "out-3"))
+            .unwrap();
         assert_eq!(
-            spool.pending_for_stream(PipeStream::Stdout).unwrap().event_seq,
+            spool
+                .pending_for_stream(PipeStream::Stdout)
+                .unwrap()
+                .event_seq,
             1
         );
         assert_eq!(
-            spool.pending_for_stream(PipeStream::Stderr).unwrap().event_seq,
+            spool
+                .pending_for_stream(PipeStream::Stderr)
+                .unwrap()
+                .event_seq,
             2
         );
 
         spool.consume_stream_event(2, PipeStream::Stderr).unwrap();
         assert_eq!(
-            spool.consume_stream_event(3, PipeStream::Stdout).unwrap_err(),
+            spool
+                .consume_stream_event(3, PipeStream::Stdout)
+                .unwrap_err(),
             SpoolError::ConsumeOrder
         );
         assert_eq!(
-            spool.consume_stream_event(1, PipeStream::Stderr).unwrap_err(),
+            spool
+                .consume_stream_event(1, PipeStream::Stderr)
+                .unwrap_err(),
             SpoolError::ConsumeOrder
         );
         spool.consume_stream_event(1, PipeStream::Stdout).unwrap();
@@ -1145,11 +1180,16 @@ mod tests {
     fn fault_and_exit_order_stream_delivery_and_end() {
         let root = private_root("fault-exit");
         let mut spool = Spool::create(&root, identity()).unwrap();
-        spool.record(output(1, PipeStream::Stdout, "before")).unwrap();
+        spool
+            .record(output(1, PipeStream::Stdout, "before"))
+            .unwrap();
         spool.record(fault(2, PipeStream::Stdout)).unwrap();
         assert!(!spool.stream_finished(PipeStream::Stdout));
         assert_eq!(
-            spool.pending_for_stream(PipeStream::Stdout).unwrap().event_seq,
+            spool
+                .pending_for_stream(PipeStream::Stdout)
+                .unwrap()
+                .event_seq,
             1
         );
         spool.consume_stream_event(1, PipeStream::Stdout).unwrap();
@@ -1164,7 +1204,9 @@ mod tests {
         assert!(spool.stream_finished(PipeStream::Stderr));
         assert!(!spool.stream_finished(PipeStream::Stdout));
         assert_eq!(
-            spool.record(output(4, PipeStream::Stdout, "late")).unwrap_err(),
+            spool
+                .record(output(4, PipeStream::Stdout, "late"))
+                .unwrap_err(),
             SpoolError::TerminalRecorded
         );
         assert_eq!(
@@ -1185,12 +1227,18 @@ mod tests {
         let root = private_root("caps");
         let mut spool = Spool::create(&root, identity()).unwrap();
         for event_seq in 1..=MAX_PENDING_EVENTS as u64 {
-            spool.record(output(event_seq, PipeStream::Stdout, "x")).unwrap();
+            spool
+                .record(output(event_seq, PipeStream::Stdout, "x"))
+                .unwrap();
         }
         let before = fs::read(spool.journal_path()).unwrap();
         assert_eq!(
             spool
-                .record(output(MAX_PENDING_EVENTS as u64 + 1, PipeStream::Stdout, "x"))
+                .record(output(
+                    MAX_PENDING_EVENTS as u64 + 1,
+                    PipeStream::Stdout,
+                    "x"
+                ))
                 .unwrap_err(),
             SpoolError::PendingFull
         );
@@ -1212,25 +1260,34 @@ mod tests {
 
         spool.use_persistence(|_, _| Err(SpoolError::Persist));
         assert_eq!(
-            spool.record(output(2, PipeStream::Stdout, "two")).unwrap_err(),
+            spool
+                .record(output(2, PipeStream::Stdout, "two"))
+                .unwrap_err(),
             SpoolError::Persist
         );
         assert_eq!(spool.highest_received_seq(), 1);
         assert_eq!(
-            spool.pending_for_stream(PipeStream::Stdout).unwrap().event_seq,
+            spool
+                .pending_for_stream(PipeStream::Stdout)
+                .unwrap()
+                .event_seq,
             1
         );
         assert_eq!(fs::read(spool.journal_path()).unwrap(), before);
 
         assert_eq!(
-            spool.consume_stream_event(1, PipeStream::Stdout).unwrap_err(),
+            spool
+                .consume_stream_event(1, PipeStream::Stdout)
+                .unwrap_err(),
             SpoolError::Persist
         );
         assert_eq!(spool.snapshot().pending_events, 1);
         assert_eq!(spool.snapshot().receipts, 0);
         assert_eq!(fs::read(spool.journal_path()).unwrap(), before);
         assert_eq!(
-            inspect_existing(&root, &identity()).unwrap().pending_count(),
+            inspect_existing(&root, &identity())
+                .unwrap()
+                .pending_count(),
             1
         );
 
@@ -1251,7 +1308,9 @@ mod tests {
     fn debug_output_and_errors_never_carry_output_bytes() {
         let root = private_root("debug");
         let mut spool = Spool::create(&root, identity()).unwrap();
-        spool.record(output(1, PipeStream::Stdout, PAYLOAD)).unwrap();
+        spool
+            .record(output(1, PipeStream::Stdout, PAYLOAD))
+            .unwrap();
         assert!(!format!("{spool:?}").contains(PAYLOAD));
         assert!(!format!("{:?}", spool.snapshot()).contains(PAYLOAD));
         let retained = inspect_existing(&root, &identity()).unwrap();
@@ -1334,9 +1393,15 @@ mod tests {
     fn abandoned_output_marker_is_durable_reloadable_and_irreversible() {
         let root = private_root("abandoned");
         let mut spool = Spool::create(&root, identity()).unwrap();
-        spool.record(output(1, PipeStream::Stdout, PAYLOAD)).unwrap();
+        spool
+            .record(output(1, PipeStream::Stdout, PAYLOAD))
+            .unwrap();
         assert!(!spool.snapshot().output_abandoned);
-        assert!(!inspect_existing(&root, &identity()).unwrap().output_abandoned());
+        assert!(
+            !inspect_existing(&root, &identity())
+                .unwrap()
+                .output_abandoned()
+        );
 
         // A journal written before this field existed decodes as `false`.
         let path = spool.journal_path().to_path_buf();
@@ -1358,7 +1423,11 @@ mod tests {
         assert_ne!(fs::read(&path).unwrap(), before);
         assert_eq!(spool.snapshot().pending_events, 1);
         assert!(spool.journal_path().exists());
-        assert!(inspect_existing(&root, &identity()).unwrap().output_abandoned());
+        assert!(
+            inspect_existing(&root, &identity())
+                .unwrap()
+                .output_abandoned()
+        );
 
         // Marking again rewrites nothing, and later progress never clears it.
         let marked = fs::read(&path).unwrap();

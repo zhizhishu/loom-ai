@@ -793,11 +793,15 @@ fn remote_session_resume_disposition(
             == Some(execution.runtime.installation_id.as_str())
         && execution.native_installation_generation
             == Some(execution.runtime.installation_generation)
-        && execution.native_binding_compatibility_digest.as_deref()
+        && execution
+            .native_binding_compatibility_digest
+            .as_deref()
             .is_some_and(|value| !value.trim().is_empty())
         && execution.native_binding_compatibility_digest
             == execution.runtime.binding_compatibility_digest
-        && execution.native_session_compatibility_key.as_deref()
+        && execution
+            .native_session_compatibility_key
+            .as_deref()
             .is_some_and(|value| !value.trim().is_empty())
         && execution.native_session_compatibility_key
             == execution.runtime.native_session_compatibility_key;
@@ -6785,8 +6789,15 @@ fn preclaim_loom_dispatch_tasks(
             targets.push(row?);
         }
     }
-    for (plan_id, task_id, recipient_agent_id, mission_id, mission_camp_id, assignee, task_row_id) in
-        targets
+    for (
+        plan_id,
+        task_id,
+        recipient_agent_id,
+        mission_id,
+        mission_camp_id,
+        assignee,
+        task_row_id,
+    ) in targets
     {
         // A dispatch whose Plan, Mission or Task cannot be resolved is a broken authority row, not
         // an empty lane: it stops this Run instead of being filtered away as "no work to claim".
@@ -6826,10 +6837,7 @@ fn preclaim_loom_dispatch_tasks(
             assignee == run_agent_id,
             "LOOM task {task_id} is assigned to {assignee}, not to this Run's agent"
         );
-        let command_id = format!(
-            "core-loom-claim:{}:{}:{}",
-            run.id, execution_epoch, task_id
-        );
+        let command_id = format!("core-loom-claim:{}:{}:{}", run.id, execution_epoch, task_id);
         crate::loom::claim_acquire_in(
             transaction,
             crate::loom::LoomClaimAcquireInput {
@@ -7983,8 +7991,10 @@ mod tests {
             let mut execution = remote(empty, 3);
             execution.native_binding_compatibility_digest = Some(empty.to_string());
             execution.runtime.binding_compatibility_digest = Some(empty.to_string());
-            assert_eq!(remote_session_resume_disposition(&execution, true, true),
-                NativeSessionResumeDisposition::New);
+            assert_eq!(
+                remote_session_resume_disposition(&execution, true, true),
+                NativeSessionResumeDisposition::New
+            );
         }
 
         // The adapter-kind rule still applies inside one remote installation.
@@ -11907,11 +11917,9 @@ mod tests {
         // without one is invisible to them and would prove nothing about the host filter.
         let number: i64 = database
             .connection()
-            .query_row(
-                "SELECT COALESCE(MAX(number),0)+1 FROM mission",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("SELECT COALESCE(MAX(number),0)+1 FROM mission", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         database
             .connection()
@@ -11947,7 +11955,10 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert!(visible, "the workspace row must be visible through its Mission");
+        assert!(
+            visible,
+            "the workspace row must be visible through its Mission"
+        );
         let workspace = json!({"executionRoot":project_path});
         {
             let transaction = database.connection_mut().transaction().unwrap();

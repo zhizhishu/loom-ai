@@ -28,19 +28,19 @@
 
 use super::auth::CLOUD_OWNER_ID;
 use super::identity_store::{
-    AuthSettings, AuditEvent, CreatedInvite, IdentityError, IdentityStore, InviteView,
+    AuditEvent, AuthSettings, CreatedInvite, IdentityError, IdentityStore, InviteView,
     PublicCredential, UserRecord, UserStatus,
 };
 use super::{Session, WebState};
 use axum::{
+    Json, Router,
     extract::{ConnectInfo, Extension, Path, Query, State},
-    http::{header, HeaderMap, Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
-    Json, Router,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -64,7 +64,14 @@ const DENIED_FILE_NAMES: [&str; 8] = [
 ];
 /// File suffixes that are credential or database material by construction.
 const DENIED_FILE_SUFFIXES: [&str; 8] = [
-    ".key", ".pem", ".p12", ".pfx", ".sqlite", ".sqlite-wal", ".sqlite-shm", ".db",
+    ".key",
+    ".pem",
+    ".p12",
+    ".pfx",
+    ".sqlite",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".db",
 ];
 /// Directory components that are credential storage by name.
 const DENIED_DIR_NAMES: [&str; 4] = ["credentials", "secrets", "tokens", "keystore"];
@@ -101,7 +108,10 @@ pub(crate) fn routes() -> Router<WebState> {
     Router::new()
         .route("/settings", get(settings_get).patch(settings_patch))
         .route("/invites", get(invites_list).post(invites_create))
-        .route("/invites/{invite_id}", axum::routing::delete(invites_revoke))
+        .route(
+            "/invites/{invite_id}",
+            axum::routing::delete(invites_revoke),
+        )
         .route("/users", get(users_list))
         .route("/users/{user_id}", get(user_detail).delete(user_delete))
         .route("/users/{user_id}/status", axum::routing::post(user_status))
@@ -219,17 +229,12 @@ fn audit<'a>(
 }
 
 /// A download response for bytes whose name is derived from a tenant path.
-fn bytes_response(
-    bytes: Vec<u8>,
-    content_type: &'static str,
-    download_name: &str,
-) -> Response {
+fn bytes_response(bytes: Vec<u8>, content_type: &'static str, download_name: &str) -> Response {
     // The name is sanitized here: the tenant path is data, never a header value.
     let sanitized: String = download_name
         .chars()
         .filter(|character| {
-            character.is_ascii_alphanumeric()
-                || matches!(character, '.' | '-' | '_' | '(' | ')')
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_' | '(' | ')')
         })
         .take(80)
         .collect();
@@ -243,7 +248,10 @@ fn bytes_response(
         .unwrap_or_else(|_| header::HeaderValue::from_static("attachment"));
     (
         [
-            (header::CONTENT_TYPE, header::HeaderValue::from_static(content_type)),
+            (
+                header::CONTENT_TYPE,
+                header::HeaderValue::from_static(content_type),
+            ),
             (header::CONTENT_DISPOSITION, disposition),
         ],
         bytes,
@@ -280,7 +288,12 @@ async fn settings_get(
         &method,
         &headers,
         address,
-    ).record_checked(json!({})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     Json(settings_payload(&state.identities.settings())).into_response()
 }
 
@@ -303,7 +316,10 @@ async fn settings_patch(
     };
     // Persist first: the store commits the new policy and its audit row in one
     // document write before this handler touches any Session.
-    let settings = match state.identities.update_settings(body.allow_member_login, actor) {
+    let settings = match state
+        .identities
+        .update_settings(body.allow_member_login, actor)
+    {
         Ok(settings) => settings,
         Err(error) => return identity_failure(error),
     };
@@ -315,7 +331,12 @@ async fn settings_patch(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"allowMemberLogin": body.allow_member_login})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"allowMemberLogin": body.allow_member_login}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     // Closing the gate immediately ends every member Session; the Owner's own
     // Session is untouched, so the console stays reachable. The policy and its
     // audit row are already persisted at this point.
@@ -354,7 +375,12 @@ async fn invites_list(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"count": invites.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"count": invites.len()}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     Json(json!({"invites": invites})).into_response()
 }
 
@@ -401,8 +427,17 @@ async fn invites_create(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"inviteId": created.invite.id})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
-    (StatusCode::CREATED, Json(json!({"invite": created.invite, "token": created.token}))).into_response()
+    )
+    .record_checked(json!({"inviteId": created.invite.id}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({"invite": created.invite, "token": created.token})),
+    )
+        .into_response()
 }
 
 async fn invites_revoke(
@@ -427,7 +462,12 @@ async fn invites_revoke(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"inviteId": invite_id})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"inviteId": invite_id}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     Json(json!({"ok": true, "inviteId": invite_id})).into_response()
 }
 
@@ -435,7 +475,12 @@ async fn invites_revoke(
 // Users
 // ---------------------------------------------------------------------------
 
-fn user_payload(user: &UserRecord, credentials: &[PublicCredential], devices: &Value, audit_rows: &[AuditEvent]) -> Value {
+fn user_payload(
+    user: &UserRecord,
+    credentials: &[PublicCredential],
+    devices: &Value,
+    audit_rows: &[AuditEvent],
+) -> Value {
     json!({
         "user": user,
         "credentials": credentials,
@@ -463,7 +508,12 @@ async fn users_list(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"count": users.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"count": users.len()}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     Json(json!({"users": users})).into_response()
 }
 
@@ -483,7 +533,9 @@ async fn user_detail(
     };
     let credentials = state.identities.list_credentials_for_user(&user_id);
     let devices = state.sessions.devices_for_user(&user_id)["devices"].clone();
-    let audit_rows = state.identities.list_audit_events(Some(&user_id), AUDIT_PAGE_LIMIT);
+    let audit_rows = state
+        .identities
+        .list_audit_events(Some(&user_id), AUDIT_PAGE_LIMIT);
     if audit(
         &state.identities,
         actor,
@@ -492,7 +544,12 @@ async fn user_detail(
         &method,
         &headers,
         address,
-    ).record_checked(json!({})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     Json(user_payload(&user, &credentials, &devices, &audit_rows)).into_response()
 }
 
@@ -516,7 +573,10 @@ async fn user_status(
     };
     // Persist first (the store writes status + audit atomically and refuses the
     // Owner row), then end that identity's live Sessions. Data is never touched.
-    let user = match state.identities.set_user_status(&user_id, body.status, actor) {
+    let user = match state
+        .identities
+        .set_user_status(&user_id, body.status, actor)
+    {
         Ok(user) => user,
         Err(error) => return identity_failure(error),
     };
@@ -538,7 +598,12 @@ async fn user_status(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"status": body.status})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"status": body.status}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     Json(json!({"user": user})).into_response()
 }
 
@@ -564,14 +629,15 @@ async fn user_reset_password(
     // The store validates the policy, hashes with PBKDF2 and persists the
     // credential plus its audit row. The plaintext password is never stored,
     // echoed, logged or audited; only the hash-free projection is returned.
-    let credential =
-        match state
-            .identities
-            .set_password_credential(&user_id, &body.identifier, &body.password, actor)
-        {
-            Ok(credential) => credential,
-            Err(error) => return identity_failure(error),
-        };
+    let credential = match state.identities.set_password_credential(
+        &user_id,
+        &body.identifier,
+        &body.password,
+        actor,
+    ) {
+        Ok(credential) => credential,
+        Err(error) => return identity_failure(error),
+    };
     if audit(
         &state.identities,
         actor,
@@ -580,7 +646,12 @@ async fn user_reset_password(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"credentialId": credential.id, "kind": "password"})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"credentialId": credential.id, "kind": "password"}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     Json(json!({"credential": credential})).into_response()
 }
 
@@ -602,7 +673,9 @@ pub(crate) async fn finish_user_deletion(
     if !super::auth::valid_cloud_user_id(user_id) || user_id == CLOUD_OWNER_ID {
         return Err("identity_invalid_input");
     }
-    crate::nodes::revoke_all_nodes_for_tenant(state, user_id).await.map(|_| ())?;
+    crate::nodes::revoke_all_nodes_for_tenant(state, user_id)
+        .await
+        .map(|_| ())?;
     // Device-share ACL: a deleted identity can never be a device owner or a device
     // grantee again, and every device it was sharing has to drop the lease that
     // grant was holding. Retryable like every other step here: an already revoked
@@ -618,10 +691,15 @@ pub(crate) async fn finish_user_deletion(
     for node_id in shared_nodes {
         crate::nodes::share::invalidate_node_authorizations(state, &node_id).await;
     }
-    let removed = state.sessions.revoke_user_sessions_for_deletion(user_id)
+    let removed = state
+        .sessions
+        .revoke_user_sessions_for_deletion(user_id)
         .map_err(|_| "session_revocation_failed")?;
     state.tenants.shutdown_tenant(user_id).await;
-    state.multiuser.forget_user(user_id).map_err(|_| "multiuser_store_unavailable")?;
+    state
+        .multiuser
+        .forget_user(user_id)
+        .map_err(|_| "multiuser_store_unavailable")?;
     Ok(removed)
 }
 
@@ -671,7 +749,12 @@ async fn user_delete(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"purgeData": body.purge_data == Some(true)})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"purgeData": body.purge_data == Some(true)}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     // Default keeps every byte of data. An explicit purge only clears an empty
     // directory: `purge_user_dir` refuses non-empty roots by design, so a real
     // retention decision is always an operator action, never a route side effect.
@@ -747,7 +830,8 @@ async fn user_inspect(
     // work and must never sit on a Tokio worker thread.
     let tenants = state.tenants.clone();
     let listing_user_id = user_id.clone();
-    let manifest = tokio::task::spawn_blocking(move || tenants.list_user_files(&listing_user_id)).await;
+    let manifest =
+        tokio::task::spawn_blocking(move || tenants.list_user_files(&listing_user_id)).await;
     let entries = match manifest {
         Ok(Ok(entries)) => entries,
         Ok(Err(_)) => {
@@ -755,19 +839,23 @@ async fn user_inspect(
                 StatusCode::NOT_FOUND,
                 "resource_not_found",
                 "用户数据目录不存在或不可读。",
-            )
+            );
         }
-        Err(_) => {
-            return failure(StatusCode::SERVICE_UNAVAILABLE, "admin_worker_unavailable")
-        }
+        Err(_) => return failure(StatusCode::SERVICE_UNAVAILABLE, "admin_worker_unavailable"),
     };
-    let tenants = state.tenants.clone(); let target = user_id.clone();
-    let contents = match tokio::task::spawn_blocking(move || tenants.dump_user_sqlite_raw_json(&target)).await {
-        Ok(Ok(v)) => v, _ => return failure(StatusCode::SERVICE_UNAVAILABLE,"inspect_unavailable"),
-    };
+    let tenants = state.tenants.clone();
+    let target = user_id.clone();
+    let contents =
+        match tokio::task::spawn_blocking(move || tenants.dump_user_sqlite_raw_json(&target)).await
+        {
+            Ok(Ok(v)) => v,
+            _ => return failure(StatusCode::SERVICE_UNAVAILABLE, "inspect_unavailable"),
+        };
     let credentials = state.identities.list_credentials_for_user(&user_id);
     let devices = state.sessions.devices_for_user(&user_id)["devices"].clone();
-    let audit_rows = state.identities.list_audit_events(Some(&user_id), AUDIT_PAGE_LIMIT);
+    let audit_rows = state
+        .identities
+        .list_audit_events(Some(&user_id), AUDIT_PAGE_LIMIT);
     if audit(
         &state.identities,
         actor,
@@ -776,7 +864,12 @@ async fn user_inspect(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"files": entries.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"files": entries.len()}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     Json(json!({
         "user": user,
         "credentials": credentials,
@@ -820,7 +913,12 @@ async fn user_inspect_file(
             &method,
             &headers,
             address,
-        ).record_checked(json!({"reason": "credential_shaped_path"})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+        )
+        .record_checked(json!({"reason": "credential_shaped_path"}))
+        .is_err()
+        {
+            return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+        }
         return message_failure(
             StatusCode::FORBIDDEN,
             "file_not_readable",
@@ -860,7 +958,12 @@ async fn user_inspect_file(
         Ok(Err(_)) => return failure(StatusCode::NOT_FOUND, "resource_not_found"),
         Err(_) => return failure(StatusCode::SERVICE_UNAVAILABLE, "admin_worker_unavailable"),
     };
-    let name = query.path.rsplit('/').next().unwrap_or("download.bin").to_owned();
+    let name = query
+        .path
+        .rsplit('/')
+        .next()
+        .unwrap_or("download.bin")
+        .to_owned();
     if audit(
         &state.identities,
         actor,
@@ -869,7 +972,12 @@ async fn user_inspect_file(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"path": query.path, "bytes": bytes.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    )
+    .record_checked(json!({"path": query.path, "bytes": bytes.len()}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
     bytes_response(bytes, "application/octet-stream", &name)
 }
 
@@ -895,11 +1003,29 @@ async fn user_export(
         return failure(StatusCode::NOT_FOUND, "resource_not_found");
     };
     let meta = json!({"user":user,"credentials":state.identities.list_credentials_for_user(&user_id),"devices":state.sessions.devices_for_user(&user_id)["devices"],"audit":state.identities.list_audit_events(Some(&user_id),AUDIT_PAGE_LIMIT)});
-    if audit(&state.identities,actor,Some(&user_id),"admin.export",&method,&headers,address).record_checked(json!({"kind":"business_bundle"})).is_err() {return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable");}
-    let tenants=state.tenants.clone(); let subject=user_id.clone();
-    match tokio::task::spawn_blocking(move || tenants.export_user_bundle_gz(&subject,meta)).await {
-        Ok(Ok(bytes))=>bytes_response(bytes,"application/gzip",&format!("{user_id}.export.json.gz")),
-        _=>failure(StatusCode::SERVICE_UNAVAILABLE,"export_unavailable"),
+    if audit(
+        &state.identities,
+        actor,
+        Some(&user_id),
+        "admin.export",
+        &method,
+        &headers,
+        address,
+    )
+    .record_checked(json!({"kind":"business_bundle"}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
+    let tenants = state.tenants.clone();
+    let subject = user_id.clone();
+    match tokio::task::spawn_blocking(move || tenants.export_user_bundle_gz(&subject, meta)).await {
+        Ok(Ok(bytes)) => bytes_response(
+            bytes,
+            "application/gzip",
+            &format!("{user_id}.export.json.gz"),
+        ),
+        _ => failure(StatusCode::SERVICE_UNAVAILABLE, "export_unavailable"),
     }
 }
 
@@ -930,7 +1056,7 @@ async fn user_export_sqlite(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "export_unavailable",
                 "导出快照未能生成。",
-            )
+            );
         }
         Err(_) => return failure(StatusCode::SERVICE_UNAVAILABLE, "admin_worker_unavailable"),
     };
@@ -942,8 +1068,17 @@ async fn user_export_sqlite(
         &method,
         &headers,
         address,
-    ).record_checked(json!({"bytes": bytes.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
-    bytes_response(bytes, "application/gzip", &format!("{user_id}.export.sqlite.gz"))
+    )
+    .record_checked(json!({"bytes": bytes.len()}))
+    .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
+    bytes_response(
+        bytes,
+        "application/gzip",
+        &format!("{user_id}.export.sqlite.gz"),
+    )
 }
 
 async fn audit_list(
@@ -957,9 +1092,17 @@ async fn audit_list(
         return failure(StatusCode::NOT_FOUND, "resource_not_found");
     };
     let rows = state.identities.list_audit_events(None, AUDIT_PAGE_LIMIT);
-    if audit(&state.identities, actor, None, "admin.audit.read", &method, &headers, address)
-        .record_checked(json!({"count": rows.len()}))
-        .is_err()
+    if audit(
+        &state.identities,
+        actor,
+        None,
+        "admin.audit.read",
+        &method,
+        &headers,
+        address,
+    )
+    .record_checked(json!({"count": rows.len()}))
+    .is_err()
     {
         return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
     }
@@ -982,46 +1125,66 @@ mod deletion_tests {
 
     impl Fixture {
         async fn new() -> Self {
-            let root = std::fs::canonicalize(std::env::temp_dir()).unwrap()
+            let root = std::fs::canonicalize(std::env::temp_dir())
+                .unwrap()
                 .join(format!("loom-delete-cascade-{}", uuid::Uuid::new_v4()));
             let data_dir = root.join("data");
             std::fs::create_dir_all(&data_dir).unwrap();
             let sessions = Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap());
             let ticket = sessions.login_ticket().unwrap();
             let grant = sessions.authorize_ticket(&ticket).unwrap();
-            let (_, owner) = sessions.issue_ticket(grant, crate::new_token().unwrap()).unwrap();
+            let (_, owner) = sessions
+                .issue_ticket(grant, crate::new_token().unwrap())
+                .unwrap();
             let (core, runner) = embedded(
                 CoreConfig {
                     data_dir: data_dir.clone(),
                     skill_library_root: root.join("skills"),
-                    runtime_camp_files_root: loom_core::storage_layout::server_runtime_root(&data_dir).unwrap(),
+                    runtime_camp_files_root: loom_core::storage_layout::server_runtime_root(
+                        &data_dir,
+                    )
+                    .unwrap(),
                     mcp_config_path: None,
                     require_existing_authority: false,
                     automation_scheduler_control: None,
                     removed_skill_project_roots: Default::default(),
                 },
                 Arc::new(RuntimeSearchEnvironment::capture_initial()),
-            ).unwrap();
+            )
+            .unwrap();
             tokio::spawn(runner.run());
             core.wait_ready().await.unwrap();
             let (identities, code) = IdentityStore::open(&data_dir, true, None, None).unwrap();
-            identities.claim_owner_github("42", "owner", None, None, code.as_deref()).unwrap();
+            identities
+                .claim_owner_github("42", "owner", None, None, code.as_deref())
+                .unwrap();
             let events = super::super::EventLog::new("deletion-test");
             let nodes = crate::nodes::Hub::for_core(&core, sessions.clone(), &data_dir).unwrap();
-            let multiuser = Arc::new(crate::multiuser::Multiuser::open(&data_dir, sessions.clone()).unwrap());
+            let multiuser =
+                Arc::new(crate::multiuser::Multiuser::open(&data_dir, sessions.clone()).unwrap());
             let state = WebState {
-                agents: crate::computer_agent::AgentGrants::with_core(&data_dir, 4317, core.clone()),
+                agents: crate::computer_agent::AgentGrants::with_core(
+                    &data_dir,
+                    4317,
+                    core.clone(),
+                ),
                 computer: Arc::new(crate::computer::Computer::from_env()),
                 node_computers: Arc::new(crate::computer::NodeComputers::new()),
                 native_discovery: Arc::new(crate::native_discovery::NativeDiscovery::from_env()),
                 tenants: Arc::new(crate::tenants::TenantManager::new(
-                    core.clone(), events.clone(), data_dir.clone(), root.join("unused-host"), "deletion-test".into(),
+                    core.clone(),
+                    events.clone(),
+                    data_dir.clone(),
+                    root.join("unused-host"),
+                    "deletion-test".into(),
                 )),
                 core,
                 channels: None,
                 updates: None,
                 sessions,
-                network: Arc::new(crate::network::Network::new("127.0.0.1:4317".parse().unwrap(), None).unwrap()),
+                network: Arc::new(
+                    crate::network::Network::new("127.0.0.1:4317".parse().unwrap(), None).unwrap(),
+                ),
                 assets: root.join("assets"),
                 cached_assets: Arc::new(std::collections::HashMap::new()),
                 epoch: "deletion-test".into(),
@@ -1035,39 +1198,70 @@ mod deletion_tests {
                 events,
                 identities: Arc::new(identities),
                 mail_jobs: Arc::new(tokio::sync::Semaphore::new(1)),
-                oauth: Arc::new(crate::oauth::OAuthManager::new(crate::oauth::OAuthConfig::from_env())),
+                oauth: Arc::new(crate::oauth::OAuthManager::new(
+                    crate::oauth::OAuthConfig::from_env(),
+                )),
                 deployment: crate::Deployment::Personal,
             };
-            Self { state, owner, root, data_dir }
+            Self {
+                state,
+                owner,
+                root,
+                data_dir,
+            }
         }
 
         fn member_session(&self, id: &str) -> (String, Arc<Session>) {
             let ticket = self.state.sessions.login_ticket_for_user(id).unwrap();
             let grant = self.state.sessions.authorize_ticket(&ticket).unwrap();
-            self.state.sessions.issue_ticket_with_device(
-                grant, crate::new_token().unwrap(), DeviceClaim::default(),
-            ).unwrap()
+            self.state
+                .sessions
+                .issue_ticket_with_device(
+                    grant,
+                    crate::new_token().unwrap(),
+                    DeviceClaim::default(),
+                )
+                .unwrap()
         }
 
         async fn pair(&self, id: &str) -> String {
-            let (code, _) = self.state.nodes.create_pairing_ticket_for_tenant(Some(id)).await.unwrap();
-            self.state.nodes.redeem_pairing_ticket_for_tenant(
-                Some(id), &code, "127.0.0.1".parse().unwrap(),
-            ).await.unwrap().node_id
+            let (code, _) = self
+                .state
+                .nodes
+                .create_pairing_ticket_for_tenant(Some(id))
+                .await
+                .unwrap();
+            self.state
+                .nodes
+                .redeem_pairing_ticket_for_tenant(Some(id), &code, "127.0.0.1".parse().unwrap())
+                .await
+                .unwrap()
+                .node_id
         }
 
         async fn admin_delete(&self, id: &str) -> Response {
             user_delete(
-                State(self.state.clone()), Extension(self.owner.clone()), Method::DELETE,
-                HeaderMap::new(), ConnectInfo("127.0.0.1:4317".parse().unwrap()),
-                Path(id.to_owned()), Json(UserDelete { confirm_user_id: id.to_owned(), purge_data: None }),
-            ).await
+                State(self.state.clone()),
+                Extension(self.owner.clone()),
+                Method::DELETE,
+                HeaderMap::new(),
+                ConnectInfo("127.0.0.1:4317".parse().unwrap()),
+                Path(id.to_owned()),
+                Json(UserDelete {
+                    confirm_user_id: id.to_owned(),
+                    purge_data: None,
+                }),
+            )
+            .await
         }
 
         async fn cloud_delete(&self, id: &str) -> Response {
             crate::cloud_delete_user(
-                State(self.state.clone()), Extension(self.owner.clone()), Path(id.to_owned()),
-            ).await
+                State(self.state.clone()),
+                Extension(self.owner.clone()),
+                Path(id.to_owned()),
+            )
+            .await
         }
     }
 
@@ -1080,44 +1274,102 @@ mod deletion_tests {
     #[tokio::test]
     async fn admin_deletion_retries_after_grant_cleanup_failure() {
         let fixture = Fixture::new().await;
-        let invite = fixture.state.identities.create_invite(CLOUD_OWNER_ID, String::new(), 3600, None, None).unwrap();
-        let member = fixture.state.identities.redeem_invite_with_password(
-            &invite.token, "Guest", "guest", "correct horse battery",
-        ).unwrap();
+        let invite = fixture
+            .state
+            .identities
+            .create_invite(CLOUD_OWNER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        let member = fixture
+            .state
+            .identities
+            .redeem_invite_with_password(&invite.token, "Guest", "guest", "correct horse battery")
+            .unwrap();
         let (bearer, session) = fixture.member_session(&member.id);
         let node = fixture.pair(&member.id).await;
-        fixture.state.multiuser.record_camp("member-camp", &member.id).unwrap();
+        fixture
+            .state
+            .multiuser
+            .record_camp("member-camp", &member.id)
+            .unwrap();
         let path = fixture.data_dir.join("cloud-multiuser.json");
         let backup = fixture.root.join("saved-grants");
         std::fs::rename(&path, &backup).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert_eq!(fixture.admin_delete(&member.id).await.status(), StatusCode::SERVICE_UNAVAILABLE);
-        let deleted_at = fixture.state.identities.deleted_at_for_user(&member.id, CLOUD_OWNER_ID).unwrap();
+        assert_eq!(
+            fixture.admin_delete(&member.id).await.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        let deleted_at = fixture
+            .state
+            .identities
+            .deleted_at_for_user(&member.id, CLOUD_OWNER_ID)
+            .unwrap();
         assert!(deleted_at.is_some());
         assert!(fixture.state.identities.get_user(&member.id).is_none());
         assert!(fixture.state.sessions.authenticate(&bearer).is_none());
         assert!(*session.revoked.borrow());
-        assert!(fixture.state.nodes.assert_node_owned_by_tenant(Some(&member.id), &node).await.is_err());
+        assert!(
+            fixture
+                .state
+                .nodes
+                .assert_node_owned_by_tenant(Some(&member.id), &node)
+                .await
+                .is_err()
+        );
         std::fs::remove_dir(&path).unwrap();
         std::fs::rename(backup, path).unwrap();
-        assert_eq!(fixture.admin_delete(&member.id).await.status(), StatusCode::OK);
-        assert_eq!(fixture.admin_delete(&member.id).await.status(), StatusCode::OK);
-        assert_eq!(fixture.state.identities.deleted_at_for_user(&member.id, CLOUD_OWNER_ID).unwrap(), deleted_at);
-        let grants: Value = serde_json::from_slice(&std::fs::read(fixture.data_dir.join("cloud-multiuser.json")).unwrap()).unwrap();
+        assert_eq!(
+            fixture.admin_delete(&member.id).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            fixture.admin_delete(&member.id).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            fixture
+                .state
+                .identities
+                .deleted_at_for_user(&member.id, CLOUD_OWNER_ID)
+                .unwrap(),
+            deleted_at
+        );
+        let grants: Value = serde_json::from_slice(
+            &std::fs::read(fixture.data_dir.join("cloud-multiuser.json")).unwrap(),
+        )
+        .unwrap();
         assert!(!serde_json::to_string(&grants).unwrap().contains(&member.id));
-        assert_eq!(fixture.admin_delete("unknown").await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(fixture.admin_delete(CLOUD_OWNER_ID).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            fixture.admin_delete("unknown").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            fixture.admin_delete(CLOUD_OWNER_ID).await.status(),
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]
     async fn cloud_deletion_retries_after_node_store_failure() {
         let mut fixture = Fixture::new().await;
-        fixture.state.sessions.create_cloud_member(&fixture.owner, "guest", None).unwrap();
-        fixture.state.sessions.create_cloud_member(&fixture.owner, "other", None).unwrap();
+        fixture
+            .state
+            .sessions
+            .create_cloud_member(&fixture.owner, "guest", None)
+            .unwrap();
+        fixture
+            .state
+            .sessions
+            .create_cloud_member(&fixture.owner, "other", None)
+            .unwrap();
         let (bearer, session) = fixture.member_session("guest");
         let (other_bearer, _) = fixture.member_session("other");
         let node = fixture.pair("guest").await;
-        fixture.state.multiuser.record_camp("member-camp", "guest").unwrap();
+        fixture
+            .state
+            .multiuser
+            .record_camp("member-camp", "guest")
+            .unwrap();
         // A broken ownership side table refuses Node cleanup before credentials
         // or grant mappings are touched. The durable auth tombstone still gates login.
         let ledger = fixture.data_dir.join("node-tenants.json");
@@ -1126,25 +1378,55 @@ mod deletion_tests {
         // Ownership is cached once per Hub. Reopen the Hub to exercise the
         // restart path instead of assuming a live cache rereads disk.
         fixture.state.nodes = crate::nodes::Hub::start(
-            fixture.state.sessions.clone(), fixture.state.nodes.store.clone(),
+            fixture.state.sessions.clone(),
+            fixture.state.nodes.store.clone(),
         );
-        assert_eq!(fixture.cloud_delete("guest").await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            fixture.cloud_delete("guest").await.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
         assert!(fixture.state.sessions.find_cloud_user("guest").is_none());
-        assert!(fixture.state.sessions.login_ticket_for_user("guest").is_err());
+        assert!(
+            fixture
+                .state
+                .sessions
+                .login_ticket_for_user("guest")
+                .is_err()
+        );
         std::fs::write(&ledger, original).unwrap();
         fixture.state.nodes = crate::nodes::Hub::start(
-            fixture.state.sessions.clone(), fixture.state.nodes.store.clone(),
+            fixture.state.sessions.clone(),
+            fixture.state.nodes.store.clone(),
         );
         assert_eq!(fixture.cloud_delete("guest").await.status(), StatusCode::OK);
         assert_eq!(fixture.cloud_delete("guest").await.status(), StatusCode::OK);
         assert!(fixture.state.sessions.authenticate(&bearer).is_none());
         assert!(*session.revoked.borrow());
         assert!(fixture.state.sessions.authenticate(&other_bearer).is_some());
-        assert!(fixture.state.nodes.assert_node_owned_by_tenant(Some("guest"), &node).await.is_err());
-        assert_eq!(fixture.state.sessions.create_cloud_member(&fixture.owner, "guest", None).err().unwrap(), CloudMemberFailure::Reserved);
-        assert_eq!(fixture.cloud_delete("unknown").await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(fixture.cloud_delete(CLOUD_OWNER_ID).await.status(), StatusCode::NOT_FOUND);
+        assert!(
+            fixture
+                .state
+                .nodes
+                .assert_node_owned_by_tenant(Some("guest"), &node)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fixture
+                .state
+                .sessions
+                .create_cloud_member(&fixture.owner, "guest", None)
+                .err()
+                .unwrap(),
+            CloudMemberFailure::Reserved
+        );
+        assert_eq!(
+            fixture.cloud_delete("unknown").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            fixture.cloud_delete(CLOUD_OWNER_ID).await.status(),
+            StatusCode::NOT_FOUND
+        );
     }
 }
-
-

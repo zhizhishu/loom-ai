@@ -293,10 +293,8 @@ mod tests {
     /// A missing interpreter is reported as *not tested*, never as a pass.
     fn script(body: &str) -> Option<(HelperLaunch, PathBuf)> {
         let python = which("python3").or_else(|| which("python"))?;
-        let root = std::env::temp_dir().join(format!(
-            "loom-computer-helper-{}",
-            crate::new_token().ok()?
-        ));
+        let root =
+            std::env::temp_dir().join(format!("loom-computer-helper-{}", crate::new_token().ok()?));
         std::fs::create_dir_all(&root).ok()?;
         let script = root.join("helper.py");
         std::fs::write(&script, body).ok()?;

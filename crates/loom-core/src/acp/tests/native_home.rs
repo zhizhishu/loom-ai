@@ -52,8 +52,7 @@ async fn kimi_stopped_host_inherits_native_home_and_exactly_resumes() {
         std::fs::remove_dir_all(fixture).unwrap();
         return;
     }
-    let root =
-        std::env::temp_dir().join(format!("loom-kimi-cold-resume-{}", uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir().join(format!("loom-kimi-cold-resume-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let executable = root.join("kimi");
     let protocol_log = root.join("protocol.jsonl");

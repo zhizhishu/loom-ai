@@ -23,8 +23,10 @@ pub struct RemoteProcessKey {
 }
 impl RemoteProcessKey {
     pub fn validate(&self) -> PipeResult<()> {
-        if !valid_id(&self.node_id) || !valid_id(&self.process_id)
-            || !(1..=MAX_SAFE_COUNTER).contains(&self.process_epoch) {
+        if !valid_id(&self.node_id)
+            || !valid_id(&self.process_id)
+            || !(1..=MAX_SAFE_COUNTER).contains(&self.process_epoch)
+        {
             return Err("pipe_process_identity");
         }
         Ok(())
@@ -40,8 +42,8 @@ pub struct AgentRunOwner {
 }
 impl AgentRunOwner {
     pub fn validate(&self) -> PipeResult<()> {
-        if !valid_id(&self.agent_run_id)
-            || !(1..=MAX_SAFE_COUNTER).contains(&self.execution_epoch) {
+        if !valid_id(&self.agent_run_id) || !(1..=MAX_SAFE_COUNTER).contains(&self.execution_epoch)
+        {
             return Err("pipe_run_identity");
         }
         Ok(())
@@ -60,8 +62,15 @@ pub struct ProcessSessionOwner {
 }
 impl ProcessSessionOwner {
     pub fn validate(&self) -> PipeResult<()> {
-        if [&self.member_id, &self.logical_session_id, &self.workspace_id, &self.controller_id]
-            .into_iter().any(|s| !valid_id(s)) {
+        if [
+            &self.member_id,
+            &self.logical_session_id,
+            &self.workspace_id,
+            &self.controller_id,
+        ]
+        .into_iter()
+        .any(|s| !valid_id(s))
+        {
             return Err("pipe_session_identity");
         }
         Ok(())
@@ -86,7 +95,9 @@ pub struct PtySize {
 }
 impl PtySize {
     pub fn validate(&self) -> PipeResult<()> {
-        if self.cols == 0 || self.rows == 0 { return Err("pipe_pty_size"); }
+        if self.cols == 0 || self.rows == 0 {
+            return Err("pipe_pty_size");
+        }
         Ok(())
     }
 }
@@ -122,8 +133,10 @@ pub struct ProcessOpenV1 {
 }
 impl std::fmt::Debug for ProcessOpenV1 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProcessOpenV1").field("key", &self.key)
-            .field("argument_count", &self.args.len()).finish_non_exhaustive()
+        f.debug_struct("ProcessOpenV1")
+            .field("key", &self.key)
+            .field("argument_count", &self.args.len())
+            .finish_non_exhaustive()
     }
 }
 impl ProcessOpenV1 {
@@ -132,23 +145,37 @@ impl ProcessOpenV1 {
         self.session.validate()?;
         self.owner.validate()?;
         if self.version != PROCESS_PIPE_VERSION
-            && self.version != crate::command_hooks::CODEX_HOOK_PIPE_VERSION {
+            && self.version != crate::command_hooks::CODEX_HOOK_PIPE_VERSION
+        {
             return Err("pipe_version");
         }
-        if !valid_id(&self.adapter_kind) || self.catalog_generation == 0
-            || !bounded_text(&self.program_identity, 256) || !bounded_text(&self.program, 32768)
-            || !bounded_text(&self.cwd, 32768) { return Err("pipe_launch_path"); }
-        if self.args.len() > 512 { return Err("pipe_arguments"); }
+        if !valid_id(&self.adapter_kind)
+            || self.catalog_generation == 0
+            || !bounded_text(&self.program_identity, 256)
+            || !bounded_text(&self.program, 32768)
+            || !bounded_text(&self.cwd, 32768)
+        {
+            return Err("pipe_launch_path");
+        }
+        if self.args.len() > 512 {
+            return Err("pipe_arguments");
+        }
         let mut bytes = 0usize;
         for arg in &self.args {
             let value = match arg {
                 ProcessArgument::Literal { value } => {
-                    if value.contains('\0') { return Err("pipe_arguments"); }
+                    if value.contains('\0') {
+                        return Err("pipe_arguments");
+                    }
                     value
                 }
                 ProcessArgument::MaterializedFile { path } => {
                     if crate::run_bundle::safe_bundle_relative(path).is_err()
-                        || !self.bundle.as_ref().is_some_and(|b| b.files.iter().any(|f| &f.path == path)) {
+                        || !self
+                            .bundle
+                            .as_ref()
+                            .is_some_and(|b| b.files.iter().any(|f| &f.path == path))
+                    {
                         return Err("pipe_material_reference");
                     }
                     path
@@ -156,14 +183,19 @@ impl ProcessOpenV1 {
             };
             bytes = bytes.checked_add(value.len()).ok_or("pipe_arguments")?;
         }
-        if bytes > 256 * 1024 { return Err("pipe_arguments"); }
+        if bytes > 256 * 1024 {
+            return Err("pipe_arguments");
+        }
         let mut seen = std::collections::BTreeSet::new();
-        if self.environment.len() > 16 { return Err("pipe_environment"); }
+        if self.environment.len() > 16 {
+            return Err("pipe_environment");
+        }
         for (name, value) in &self.environment {
             let allowed = match name.as_str() {
-                "NO_COLOR" | "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"
-                | "CLAUDE_CODE_DISABLE_AUTO_MEMORY" | "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" =>
-                    matches!(value.as_str(), "0" | "1"),
+                "NO_COLOR"
+                | "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"
+                | "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+                | "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" => matches!(value.as_str(), "0" | "1"),
                 "PYTHONIOENCODING" => matches!(value.as_str(), "utf-8" | "utf-8:strict"),
                 _ => false,
             };
@@ -171,20 +203,29 @@ impl ProcessOpenV1 {
                 return Err("pipe_environment");
             }
         }
-        if let Some(pty) = &self.pty { pty.validate()?; }
+        if let Some(pty) = &self.pty {
+            pty.validate()?;
+        }
         if let Some(bundle) = &self.bundle {
-            if bundle.agent_id != self.session.member_id { return Err("pipe_bundle_owner"); }
-            crate::run_bundle::validate(bundle, &crate::run_bundle::BundleExpectation {
-                run_id: &self.owner.agent_run_id, attempt: bundle.attempt,
-                adapter_kind: &self.adapter_kind,
-            }).map_err(|_| "pipe_bundle_invalid")?;
+            if bundle.agent_id != self.session.member_id {
+                return Err("pipe_bundle_owner");
+            }
+            crate::run_bundle::validate(
+                bundle,
+                &crate::run_bundle::BundleExpectation {
+                    run_id: &self.owner.agent_run_id,
+                    attempt: bundle.attempt,
+                    adapter_kind: &self.adapter_kind,
+                },
+            )
+            .map_err(|_| "pipe_bundle_invalid")?;
         }
         match (&self.codex_hook_grant, self.version) {
-            (None, PROCESS_PIPE_VERSION) => {},
+            (None, PROCESS_PIPE_VERSION) => {}
             (Some(grant), crate::command_hooks::CODEX_HOOK_PIPE_VERSION) => {
                 let bundle = self.bundle.as_ref().ok_or("pipe_hook_bundle_required")?;
                 grant.validate(bundle)?;
-            },
+            }
             _ => return Err("pipe_hook_grant_version"),
         }
         if serde_json::to_vec(self).map_err(|_| "pipe_encoding")?.len() > 2 * 1024 * 1024 {
@@ -194,7 +235,9 @@ impl ProcessOpenV1 {
     }
     pub fn digest(&self) -> PipeResult<String> {
         self.validate()?;
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| "pipe_encoding")?))
+        Ok(digest(
+            &serde_json::to_vec(self).map_err(|_| "pipe_encoding")?,
+        ))
     }
 }
 
@@ -202,8 +245,12 @@ impl ProcessOpenV1 {
 /// be reused with a higher sequence. Retired receipts never authorize re-writes.
 pub fn input_request_id(key: &RemoteProcessKey, input_seq: u64) -> PipeResult<String> {
     key.validate()?;
-    if !(1..=MAX_SAFE_COUNTER).contains(&input_seq) { return Err("pipe_input_identity"); }
-    Ok(digest(&serde_json::to_vec(&(key, input_seq)).map_err(|_| "pipe_encoding")?))
+    if !(1..=MAX_SAFE_COUNTER).contains(&input_seq) {
+        return Err("pipe_input_identity");
+    }
+    Ok(digest(
+        &serde_json::to_vec(&(key, input_seq)).map_err(|_| "pipe_encoding")?,
+    ))
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,34 +268,58 @@ pub struct ProcessInputV1 {
 }
 impl std::fmt::Debug for ProcessInputV1 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProcessInputV1").field("key", &self.key)
-            .field("input_seq", &self.input_seq).field("encoded_bytes", &self.data.len())
-            .field("close", &self.close).finish_non_exhaustive()
+        f.debug_struct("ProcessInputV1")
+            .field("key", &self.key)
+            .field("input_seq", &self.input_seq)
+            .field("encoded_bytes", &self.data.len())
+            .field("close", &self.close)
+            .finish_non_exhaustive()
     }
 }
 impl ProcessInputV1 {
-    pub fn new(key: RemoteProcessKey, owner: AgentRunOwner, controller_id: String,
-        input_seq: u64, bytes: &[u8], close: bool) -> PipeResult<Self> {
+    pub fn new(
+        key: RemoteProcessKey,
+        owner: AgentRunOwner,
+        controller_id: String,
+        input_seq: u64,
+        bytes: &[u8],
+        close: bool,
+    ) -> PipeResult<Self> {
         let request_id = input_request_id(&key, input_seq)?;
-        let value = Self { key, owner, controller_id, request_id, input_seq,
-            data: STANDARD.encode(bytes), sha256: digest(bytes), close };
+        let value = Self {
+            key,
+            owner,
+            controller_id,
+            request_id,
+            input_seq,
+            data: STANDARD.encode(bytes),
+            sha256: digest(bytes),
+            close,
+        };
         value.decode()?;
         Ok(value)
     }
     pub fn decode(&self) -> PipeResult<Vec<u8>> {
         self.owner.validate()?;
         if !valid_id(&self.controller_id)
-            || self.request_id != input_request_id(&self.key, self.input_seq)? {
+            || self.request_id != input_request_id(&self.key, self.input_seq)?
+        {
             return Err("pipe_input_identity");
         }
         let bytes = decode_bounded(&self.data, MAX_INPUT_BYTES)?;
-        if bytes.is_empty() && !self.close { return Err("pipe_empty_input"); }
-        if digest(&bytes) != self.sha256 { return Err("pipe_input_digest"); }
+        if bytes.is_empty() && !self.close {
+            return Err("pipe_empty_input");
+        }
+        if digest(&bytes) != self.sha256 {
+            return Err("pipe_input_digest");
+        }
         Ok(bytes)
     }
     pub fn envelope_digest(&self) -> PipeResult<String> {
         self.decode()?;
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| "pipe_encoding")?))
+        Ok(digest(
+            &serde_json::to_vec(self).map_err(|_| "pipe_encoding")?,
+        ))
     }
 }
 
@@ -267,19 +338,29 @@ pub struct BindProcessOwner {
 impl BindProcessOwner {
     pub fn validate(&self) -> PipeResult<()> {
         self.key.validate()?;
-        if !valid_id(&self.controller_id) || !valid_id(&self.request_id)
+        if !valid_id(&self.controller_id)
+            || !valid_id(&self.request_id)
             || !(1..=MAX_SAFE_COUNTER).contains(&self.binding_seq)
-            || self.after_input_seq > MAX_SAFE_COUNTER {
+            || self.after_input_seq > MAX_SAFE_COUNTER
+        {
             return Err("pipe_owner_identity");
         }
-        if let Some(owner) = &self.previous_owner { owner.validate()?; }
-        if let Some(owner) = &self.next_owner { owner.validate()?; }
-        if self.next_owner.is_none() && self.builtin_tasks_enabled { return Err("pipe_unbound_tasks"); }
+        if let Some(owner) = &self.previous_owner {
+            owner.validate()?;
+        }
+        if let Some(owner) = &self.next_owner {
+            owner.validate()?;
+        }
+        if self.next_owner.is_none() && self.builtin_tasks_enabled {
+            return Err("pipe_unbound_tasks");
+        }
         Ok(())
     }
     pub fn digest(&self) -> PipeResult<String> {
         self.validate()?;
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| "pipe_encoding")?))
+        Ok(digest(
+            &serde_json::to_vec(self).map_err(|_| "pipe_encoding")?,
+        ))
     }
 }
 
@@ -298,9 +379,11 @@ pub struct ProcessResize {
 }
 impl std::fmt::Debug for ProcessResize {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProcessResize").field("key", &self.key)
+        f.debug_struct("ProcessResize")
+            .field("key", &self.key)
             .field("request_id", &self.request_id)
-            .field("cols", &self.cols).field("rows", &self.rows)
+            .field("cols", &self.cols)
+            .field("rows", &self.rows)
             .finish_non_exhaustive()
     }
 }
@@ -311,7 +394,9 @@ impl ProcessResize {
         if !valid_id(&self.controller_id) || !valid_id(&self.request_id) {
             return Err("pipe_resize_identity");
         }
-        if self.cols == 0 || self.rows == 0 { return Err("pipe_pty_size"); }
+        if self.cols == 0 || self.rows == 0 {
+            return Err("pipe_pty_size");
+        }
         Ok(())
     }
 }
@@ -321,17 +406,47 @@ impl ProcessResize {
 // cross-crate constructors without changing the JSON wire format.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "operation", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "operation",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ProcessPipeCommand {
-    Open { launch: ProcessOpenV1 },
-    Input { input: ProcessInputV1 },
-    BindOwner { binding: BindProcessOwner },
-    Resize { resize: ProcessResize },
-    Terminate { key: RemoteProcessKey, request_id: String, budget_ms: u32 },
-    Release { key: RemoteProcessKey, controller_id: String, request_id: String,
-        acked_event_seq: u64, abandon_output: bool },
-    Resume { key: RemoteProcessKey, controller_id: String, after_event_seq: u64 },
-    Ack { key: RemoteProcessKey, controller_id: String, event_seq: u64 },
+    Open {
+        launch: ProcessOpenV1,
+    },
+    Input {
+        input: ProcessInputV1,
+    },
+    BindOwner {
+        binding: BindProcessOwner,
+    },
+    Resize {
+        resize: ProcessResize,
+    },
+    Terminate {
+        key: RemoteProcessKey,
+        request_id: String,
+        budget_ms: u32,
+    },
+    Release {
+        key: RemoteProcessKey,
+        controller_id: String,
+        request_id: String,
+        acked_event_seq: u64,
+        abandon_output: bool,
+    },
+    Resume {
+        key: RemoteProcessKey,
+        controller_id: String,
+        after_event_seq: u64,
+    },
+    Ack {
+        key: RemoteProcessKey,
+        controller_id: String,
+        event_seq: u64,
+    },
 }
 impl std::fmt::Debug for ProcessPipeCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -345,8 +460,10 @@ impl std::fmt::Debug for ProcessPipeCommand {
             Self::Resume { key, .. } => ("resume", key),
             Self::Ack { key, .. } => ("ack", key),
         };
-        f.debug_struct("ProcessPipeCommand").field("operation", &operation)
-            .field("key", key).finish_non_exhaustive()
+        f.debug_struct("ProcessPipeCommand")
+            .field("operation", &operation)
+            .field("key", key)
+            .finish_non_exhaustive()
     }
 }
 impl ProcessPipeCommand {
@@ -356,22 +473,43 @@ impl ProcessPipeCommand {
             Self::Input { input } => input.decode().map(|_| ()),
             Self::BindOwner { binding } => binding.validate(),
             Self::Resize { resize } => resize.validate(),
-            Self::Terminate { key, request_id, budget_ms } => {
+            Self::Terminate {
+                key,
+                request_id,
+                budget_ms,
+            } => {
                 key.validate()?;
                 if !valid_id(request_id) || !(1..=5000).contains(budget_ms) {
                     return Err("pipe_termination_request");
                 }
                 Ok(())
             }
-            Self::Release { key, controller_id, request_id, acked_event_seq, .. } => {
+            Self::Release {
+                key,
+                controller_id,
+                request_id,
+                acked_event_seq,
+                ..
+            } => {
                 key.validate()?;
-                if !valid_id(controller_id) || !valid_id(request_id) || *acked_event_seq > MAX_SAFE_COUNTER {
+                if !valid_id(controller_id)
+                    || !valid_id(request_id)
+                    || *acked_event_seq > MAX_SAFE_COUNTER
+                {
                     return Err("pipe_release_identity");
                 }
                 Ok(())
             }
-            Self::Resume { key, controller_id, after_event_seq }
-            | Self::Ack { key, controller_id, event_seq: after_event_seq } => {
+            Self::Resume {
+                key,
+                controller_id,
+                after_event_seq,
+            }
+            | Self::Ack {
+                key,
+                controller_id,
+                event_seq: after_event_seq,
+            } => {
                 key.validate()?;
                 if !valid_id(controller_id) || *after_event_seq > MAX_SAFE_COUNTER {
                     return Err("pipe_event_sequence");
@@ -384,17 +522,34 @@ impl ProcessPipeCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum PipeStream { Stdout, Stderr }
+pub enum PipeStream {
+    Stdout,
+    Stderr,
+}
 
 /// Only output and stream termination share this bounded ACK/replay sequence.
 /// Control replies below cannot be blocked by a full output window.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "event", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "event",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ProcessOutputBody {
-    Output { stream: PipeStream, data: String },
-    OutputFault { stream: PipeStream, code: String },
+    Output {
+        stream: PipeStream,
+        data: String,
+    },
+    OutputFault {
+        stream: PipeStream,
+        code: String,
+    },
     /// Sent after both stream pumps finish, but says nothing about descendants.
-    Exited { exit_code: Option<i32>, signal: Option<i32> },
+    Exited {
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+    },
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -405,20 +560,28 @@ pub struct ProcessOutputEvent {
 }
 impl std::fmt::Debug for ProcessOutputEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProcessOutputEvent").field("key", &self.key)
-            .field("event_seq", &self.event_seq).finish_non_exhaustive()
+        f.debug_struct("ProcessOutputEvent")
+            .field("key", &self.key)
+            .field("event_seq", &self.event_seq)
+            .finish_non_exhaustive()
     }
 }
 impl ProcessOutputEvent {
     pub fn validate(&self) -> PipeResult<()> {
         self.key.validate()?;
-        if !(1..=MAX_SAFE_COUNTER).contains(&self.event_seq) { return Err("pipe_event_sequence"); }
+        if !(1..=MAX_SAFE_COUNTER).contains(&self.event_seq) {
+            return Err("pipe_event_sequence");
+        }
         match &self.body {
             ProcessOutputBody::Output { data, .. } => {
-                if decode_bounded(data, MAX_OUTPUT_CHUNK)?.is_empty() { return Err("pipe_empty_output"); }
+                if decode_bounded(data, MAX_OUTPUT_CHUNK)?.is_empty() {
+                    return Err("pipe_empty_output");
+                }
             }
             ProcessOutputBody::OutputFault { code, .. } => {
-                if !valid_id(code) { return Err("pipe_diagnostic"); }
+                if !valid_id(code) {
+                    return Err("pipe_diagnostic");
+                }
             }
             ProcessOutputBody::Exited { .. } => {}
         }
@@ -437,22 +600,37 @@ pub struct BundleMaterializationV1 {
 }
 impl std::fmt::Debug for BundleMaterializationV1 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BundleMaterializationV1").field("bundle_id",&self.bundle_id)
+        f.debug_struct("BundleMaterializationV1")
+            .field("bundle_id", &self.bundle_id)
             .finish_non_exhaustive()
     }
 }
 impl BundleMaterializationV1 {
     pub fn validate(&self) -> PipeResult<()> {
-        if !bounded_text(&self.bundle_id,crate::run_bundle::MAX_BUNDLE_BUNDLE_ID_BYTES)
-            || !self.bundle_digest.strip_prefix("sha256:").is_some_and(valid_digest)
-            || !bounded_text(&self.skill_root,32768) {
+        if !bounded_text(
+            &self.bundle_id,
+            crate::run_bundle::MAX_BUNDLE_BUNDLE_ID_BYTES,
+        ) || !self
+            .bundle_digest
+            .strip_prefix("sha256:")
+            .is_some_and(valid_digest)
+            || !bounded_text(&self.skill_root, 32768)
+        {
             return Err("pipe_materialization_receipt");
         }
-        let bytes=self.skill_root.as_bytes();
-        let absolute=self.skill_root.starts_with('/') || self.skill_root.starts_with(r"\\")
-            || (bytes.len()>=3 && bytes[0].is_ascii_alphabetic() && bytes[1]==b':'
-                && matches!(bytes[2],b'/'|b'\\'));
-        if !absolute || self.skill_root.split(['/', '\\']).any(|part| part=="." || part=="..") {
+        let bytes = self.skill_root.as_bytes();
+        let absolute = self.skill_root.starts_with('/')
+            || self.skill_root.starts_with(r"\\")
+            || (bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'/' | b'\\'));
+        if !absolute
+            || self
+                .skill_root
+                .split(['/', '\\'])
+                .any(|part| part == "." || part == "..")
+        {
             return Err("pipe_materialization_receipt");
         }
         Ok(())
@@ -460,7 +638,12 @@ impl BundleMaterializationV1 {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reply", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "reply",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ProcessControlBody {
     Opened {
         launch_digest: String,
@@ -468,16 +651,51 @@ pub enum ProcessControlBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         materialization: Option<BundleMaterializationV1>,
     },
-    InputWritten { input_seq: u64, request_id: String, envelope_digest: String },
-    InputUnknown { input_seq: u64, request_id: String, code: String },
-    OwnerBound { request_id: String, binding_seq: u64, owner: Option<AgentRunOwner>,
-        builtin_tasks_enabled: bool, input_seq: u64 },
-    Terminated { request_id: String, leader_exited: bool, tree_stopped: bool },
-    Released { request_id: String, final_event_seq: u64, acked_event_seq: u64, output_abandoned: bool },
-    State { owner: Option<AgentRunOwner>, builtin_tasks_enabled: bool, input_seq: u64, prepared_input_seq: u64, binding_seq: u64,
-        output_seq: u64, acked_output_seq: u64, leader_exited: bool, tree_stopped: bool,
-        input_unknown: bool, stopping: bool },
-    Refused { request_id: Option<String>, code: String },
+    InputWritten {
+        input_seq: u64,
+        request_id: String,
+        envelope_digest: String,
+    },
+    InputUnknown {
+        input_seq: u64,
+        request_id: String,
+        code: String,
+    },
+    OwnerBound {
+        request_id: String,
+        binding_seq: u64,
+        owner: Option<AgentRunOwner>,
+        builtin_tasks_enabled: bool,
+        input_seq: u64,
+    },
+    Terminated {
+        request_id: String,
+        leader_exited: bool,
+        tree_stopped: bool,
+    },
+    Released {
+        request_id: String,
+        final_event_seq: u64,
+        acked_event_seq: u64,
+        output_abandoned: bool,
+    },
+    State {
+        owner: Option<AgentRunOwner>,
+        builtin_tasks_enabled: bool,
+        input_seq: u64,
+        prepared_input_seq: u64,
+        binding_seq: u64,
+        output_seq: u64,
+        acked_output_seq: u64,
+        leader_exited: bool,
+        tree_stopped: bool,
+        input_unknown: bool,
+        stopping: bool,
+    },
+    Refused {
+        request_id: Option<String>,
+        code: String,
+    },
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -487,48 +705,120 @@ pub struct ProcessControlReply {
 }
 impl std::fmt::Debug for ProcessControlReply {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProcessControlReply").field("key", &self.key).finish_non_exhaustive()
+        f.debug_struct("ProcessControlReply")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
     }
 }
 impl ProcessControlReply {
     pub fn validate(&self) -> PipeResult<()> {
         self.key.validate()?;
         match &self.body {
-            ProcessControlBody::Opened { launch_digest, node_pid, materialization } => {
-                if !valid_digest(launch_digest) || *node_pid == 0 { return Err("pipe_open_receipt"); }
-                if let Some(materialization)=materialization { materialization.validate()?; }
+            ProcessControlBody::Opened {
+                launch_digest,
+                node_pid,
+                materialization,
+            } => {
+                if !valid_digest(launch_digest) || *node_pid == 0 {
+                    return Err("pipe_open_receipt");
+                }
+                if let Some(materialization) = materialization {
+                    materialization.validate()?;
+                }
             }
-            ProcessControlBody::InputWritten { input_seq, request_id, envelope_digest } => {
+            ProcessControlBody::InputWritten {
+                input_seq,
+                request_id,
+                envelope_digest,
+            } => {
                 if *request_id != input_request_id(&self.key, *input_seq)?
-                    || !valid_digest(envelope_digest) { return Err("pipe_input_receipt"); }
+                    || !valid_digest(envelope_digest)
+                {
+                    return Err("pipe_input_receipt");
+                }
             }
-            ProcessControlBody::InputUnknown { input_seq, request_id, code } => {
-                if *request_id != input_request_id(&self.key, *input_seq)?
-                    || !valid_id(code) { return Err("pipe_input_receipt"); }
+            ProcessControlBody::InputUnknown {
+                input_seq,
+                request_id,
+                code,
+            } => {
+                if *request_id != input_request_id(&self.key, *input_seq)? || !valid_id(code) {
+                    return Err("pipe_input_receipt");
+                }
             }
-            ProcessControlBody::OwnerBound { request_id, binding_seq, owner, builtin_tasks_enabled, input_seq } => {
-                if !valid_id(request_id) || !(1..=MAX_SAFE_COUNTER).contains(binding_seq)
-                    || *input_seq > MAX_SAFE_COUNTER { return Err("pipe_owner_receipt"); }
-                if let Some(owner) = owner { owner.validate()?; }
-                if owner.is_none() && *builtin_tasks_enabled { return Err("pipe_unbound_tasks"); }
+            ProcessControlBody::OwnerBound {
+                request_id,
+                binding_seq,
+                owner,
+                builtin_tasks_enabled,
+                input_seq,
+            } => {
+                if !valid_id(request_id)
+                    || !(1..=MAX_SAFE_COUNTER).contains(binding_seq)
+                    || *input_seq > MAX_SAFE_COUNTER
+                {
+                    return Err("pipe_owner_receipt");
+                }
+                if let Some(owner) = owner {
+                    owner.validate()?;
+                }
+                if owner.is_none() && *builtin_tasks_enabled {
+                    return Err("pipe_unbound_tasks");
+                }
             }
-            ProcessControlBody::Terminated { request_id, leader_exited, tree_stopped } => {
+            ProcessControlBody::Terminated {
+                request_id,
+                leader_exited,
+                tree_stopped,
+            } => {
                 if !valid_id(request_id) || (*tree_stopped && !*leader_exited) {
                     return Err("pipe_termination_receipt");
                 }
             }
-            ProcessControlBody::Released { request_id, final_event_seq, acked_event_seq, .. } => {
-                if !valid_id(request_id) || *final_event_seq > MAX_SAFE_COUNTER || acked_event_seq > final_event_seq {
+            ProcessControlBody::Released {
+                request_id,
+                final_event_seq,
+                acked_event_seq,
+                ..
+            } => {
+                if !valid_id(request_id)
+                    || *final_event_seq > MAX_SAFE_COUNTER
+                    || acked_event_seq > final_event_seq
+                {
                     return Err("pipe_release_receipt");
                 }
             }
-            ProcessControlBody::State { owner, builtin_tasks_enabled, input_seq, prepared_input_seq, binding_seq, output_seq,
-                acked_output_seq, leader_exited, tree_stopped, .. } => {
-                if let Some(owner) = owner { owner.validate()?; }
-                if owner.is_none() && *builtin_tasks_enabled { return Err("pipe_unbound_tasks"); }
-                if [input_seq, prepared_input_seq, binding_seq, output_seq, acked_output_seq].into_iter().any(|n| *n > MAX_SAFE_COUNTER)
+            ProcessControlBody::State {
+                owner,
+                builtin_tasks_enabled,
+                input_seq,
+                prepared_input_seq,
+                binding_seq,
+                output_seq,
+                acked_output_seq,
+                leader_exited,
+                tree_stopped,
+                ..
+            } => {
+                if let Some(owner) = owner {
+                    owner.validate()?;
+                }
+                if owner.is_none() && *builtin_tasks_enabled {
+                    return Err("pipe_unbound_tasks");
+                }
+                if [
+                    input_seq,
+                    prepared_input_seq,
+                    binding_seq,
+                    output_seq,
+                    acked_output_seq,
+                ]
+                .into_iter()
+                .any(|n| *n > MAX_SAFE_COUNTER)
                     || input_seq > prepared_input_seq
-                    || acked_output_seq > output_seq || (*tree_stopped && !*leader_exited) {
+                    || acked_output_seq > output_seq
+                    || (*tree_stopped && !*leader_exited)
+                {
                     return Err("pipe_state_receipt");
                 }
             }
@@ -543,22 +833,37 @@ impl ProcessControlReply {
 }
 
 pub fn valid_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128
-        && value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b':'))
-        && value != "." && value != ".."
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b':'))
+        && value != "."
+        && value != ".."
 }
 fn bounded_text(value: &str, limit: usize) -> bool {
     !value.is_empty() && value.len() <= limit && !value.contains(['\0', '\r', '\n'])
 }
 fn valid_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-pub fn digest(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+pub fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
 pub fn decode_bounded(value: &str, maximum: usize) -> PipeResult<Vec<u8>> {
-    if value.len() > maximum.div_ceil(3) * 4 { return Err("pipe_payload_limit"); }
+    if value.len() > maximum.div_ceil(3) * 4 {
+        return Err("pipe_payload_limit");
+    }
     let bytes = STANDARD.decode(value).map_err(|_| "pipe_base64")?;
-    if bytes.len() > maximum { return Err("pipe_payload_limit"); }
-    if STANDARD.encode(&bytes) != value { return Err("pipe_base64_canonical"); }
+    if bytes.len() > maximum {
+        return Err("pipe_payload_limit");
+    }
+    if STANDARD.encode(&bytes) != value {
+        return Err("pipe_base64_canonical");
+    }
     Ok(bytes)
 }
 
@@ -566,9 +871,22 @@ pub fn decode_bounded(value: &str, maximum: usize) -> PipeResult<Vec<u8>> {
 mod tests {
     use super::*;
     fn input() -> ProcessInputV1 {
-        ProcessInputV1::new(RemoteProcessKey { node_id: "node-1".into(), process_id: "process-1".into(), process_epoch: 3 },
-            AgentRunOwner { agent_run_id: "run-1".into(), execution_epoch: 7 },
-            "controller-1".into(), 1, b"{\"type\":\"user\"}\n", false).unwrap()
+        ProcessInputV1::new(
+            RemoteProcessKey {
+                node_id: "node-1".into(),
+                process_id: "process-1".into(),
+                process_epoch: 3,
+            },
+            AgentRunOwner {
+                agent_run_id: "run-1".into(),
+                execution_epoch: 7,
+            },
+            "controller-1".into(),
+            1,
+            b"{\"type\":\"user\"}\n",
+            false,
+        )
+        .unwrap()
     }
     #[test]
     fn closed_input_wire_preserves_bytes_and_rejects_invalid_envelopes() {
@@ -602,11 +920,11 @@ mod tests {
         );
         let open: ProcessOpenV1 = serde_json::from_str(legacy).unwrap();
         open.validate().unwrap();
-        assert_eq!(serde_json::to_vec(&open).unwrap(),legacy.as_bytes());
-        assert_eq!(open.digest().unwrap(),digest(legacy.as_bytes()));
+        assert_eq!(serde_json::to_vec(&open).unwrap(), legacy.as_bytes());
+        assert_eq!(open.digest().unwrap(), digest(legacy.as_bytes()));
         let mut ambiguous = open.clone();
         ambiguous.version = crate::command_hooks::CODEX_HOOK_PIPE_VERSION;
-        assert_eq!(ambiguous.validate(),Err("pipe_hook_grant_version"));
+        assert_eq!(ambiguous.validate(), Err("pipe_hook_grant_version"));
     }
     #[test]
     fn replay_digest_binds_run_owner_sequence_and_close_without_native_acceptance() {
@@ -616,14 +934,22 @@ mod tests {
             let mut changed = original.clone();
             match variant {
                 0 => changed.owner.execution_epoch += 1,
-                1 => { changed.input_seq += 1; changed.request_id = input_request_id(&changed.key, changed.input_seq).unwrap(); }
+                1 => {
+                    changed.input_seq += 1;
+                    changed.request_id = input_request_id(&changed.key, changed.input_seq).unwrap();
+                }
                 _ => changed.close = true,
             }
             assert_ne!(changed.envelope_digest().unwrap(), expected);
         }
-        let reply = ProcessControlReply { key: original.key,
-            body: ProcessControlBody::InputWritten { input_seq: 1,
-                request_id: original.request_id, envelope_digest: expected } };
+        let reply = ProcessControlReply {
+            key: original.key,
+            body: ProcessControlBody::InputWritten {
+                input_seq: 1,
+                request_id: original.request_id,
+                envelope_digest: expected,
+            },
+        };
         reply.validate().unwrap();
         let json = serde_json::to_string(&reply).unwrap();
         assert!(json.contains("inputWritten"));
@@ -632,12 +958,28 @@ mod tests {
     #[test]
     fn cleanup_ack_cannot_come_from_an_exit_or_an_impossible_tree_receipt() {
         let key = input().key;
-        let output = ProcessOutputEvent { key: key.clone(), event_seq: 1,
-            body: ProcessOutputBody::Exited { exit_code: Some(0), signal: None } };
+        let output = ProcessOutputEvent {
+            key: key.clone(),
+            event_seq: 1,
+            body: ProcessOutputBody::Exited {
+                exit_code: Some(0),
+                signal: None,
+            },
+        };
         output.validate().unwrap();
-        assert!(!serde_json::to_string(&output).unwrap().contains("treeStopped"));
-        let invalid = ProcessControlReply { key, body: ProcessControlBody::Terminated {
-            request_id: "stop-1".into(), leader_exited: false, tree_stopped: true } };
+        assert!(
+            !serde_json::to_string(&output)
+                .unwrap()
+                .contains("treeStopped")
+        );
+        let invalid = ProcessControlReply {
+            key,
+            body: ProcessControlBody::Terminated {
+                request_id: "stop-1".into(),
+                leader_exited: false,
+                tree_stopped: true,
+            },
+        };
         assert_eq!(invalid.validate(), Err("pipe_termination_receipt"));
     }
     #[test]
@@ -658,7 +1000,10 @@ mod tests {
 
         // A PTY launch carries the shape on the wire and roundtrips exactly.
         let mut sized = plain.clone();
-        sized.pty = Some(PtySize { cols: 120, rows: 40 });
+        sized.pty = Some(PtySize {
+            cols: 120,
+            rows: 40,
+        });
         sized.validate().unwrap();
         let json = serde_json::to_string(&sized).unwrap();
         assert!(json.contains(r#""pty":{"cols":120,"rows":40}"#));
@@ -669,8 +1014,14 @@ mod tests {
 
         // Bounds: zero dimensions are refused, and the wire refuses a width
         // beyond u16 instead of wrapping it.
-        assert_eq!(PtySize { cols: 0, rows: 40 }.validate(), Err("pipe_pty_size"));
-        assert_eq!(PtySize { cols: 120, rows: 0 }.validate(), Err("pipe_pty_size"));
+        assert_eq!(
+            PtySize { cols: 0, rows: 40 }.validate(),
+            Err("pipe_pty_size")
+        );
+        assert_eq!(
+            PtySize { cols: 120, rows: 0 }.validate(),
+            Err("pipe_pty_size")
+        );
         let mut zero = plain.clone();
         zero.pty = Some(PtySize { cols: 1, rows: 0 });
         assert_eq!(zero.validate(), Err("pipe_pty_size"));
@@ -686,17 +1037,27 @@ mod tests {
         let key = input().key;
         let resize = ProcessResize {
             key: key.clone(),
-            owner: AgentRunOwner { agent_run_id: "run-1".into(), execution_epoch: 7 },
-            controller_id: "controller-1".into(), request_id: "resize.1".into(),
-            cols: 80, rows: 24,
+            owner: AgentRunOwner {
+                agent_run_id: "run-1".into(),
+                execution_epoch: 7,
+            },
+            controller_id: "controller-1".into(),
+            request_id: "resize.1".into(),
+            cols: 80,
+            rows: 24,
         };
         resize.validate().unwrap();
-        let command = ProcessPipeCommand::Resize { resize: resize.clone() };
+        let command = ProcessPipeCommand::Resize {
+            resize: resize.clone(),
+        };
         command.validate().unwrap();
         let json = serde_json::to_string(&command).unwrap();
         assert!(json.contains(r#""operation":"resize""#));
         assert!(json.contains(r#""cols":80"#) && json.contains(r#""rows":24"#));
-        assert_eq!(serde_json::from_str::<ProcessPipeCommand>(&json).unwrap(), command);
+        assert_eq!(
+            serde_json::from_str::<ProcessPipeCommand>(&json).unwrap(),
+            command
+        );
         assert!(!format!("{command:?}").contains("controller-1"));
 
         // Identity and bounds refusals keep the frame closed end to end.
@@ -717,7 +1078,10 @@ mod tests {
         assert_eq!(bad.validate(), Err("pipe_pty_size"));
         bad = resize.clone();
         bad.rows = 0;
-        assert_eq!(ProcessPipeCommand::Resize { resize: bad }.validate(), Err("pipe_pty_size"));
+        assert_eq!(
+            ProcessPipeCommand::Resize { resize: bad }.validate(),
+            Err("pipe_pty_size")
+        );
         // Overflow: u16 cannot represent a huge width, so the wire refuses it.
         let mut value = serde_json::to_value(&resize).unwrap();
         value["cols"] = serde_json::json!(70_000);
@@ -725,8 +1089,13 @@ mod tests {
 
         // No new control receipt kind: a resize is answered with the existing
         // State snapshot or a Refused echoing this exact request id.
-        let refused = ProcessControlReply { key, body: ProcessControlBody::Refused {
-            request_id: Some("resize.1".into()), code: "pipe_pty_size".into() } };
+        let refused = ProcessControlReply {
+            key,
+            body: ProcessControlBody::Refused {
+                request_id: Some("resize.1".into()),
+                code: "pipe_pty_size".into(),
+            },
+        };
         refused.validate().unwrap();
     }
 }

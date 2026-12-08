@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    agent_profile::FrozenAgentRuntimeConfig,
-    db::Database,
-};
+use crate::{agent_profile::FrozenAgentRuntimeConfig, db::Database};
 
 fn database() -> (Database, PathBuf) {
     let root =
@@ -431,10 +428,7 @@ async fn parallel_child_processes_inherit_their_cli_environment_without_changing
         json: json!({"TIMEOUT_MS":"60000", "FEATURE_ENABLED":"true", "RETRY_COUNT":"3", "EMPTY":"common", "PADDED":"00123"}).to_string(),
     }).unwrap().commit(database.connection()).unwrap();
     let mut plans = Vec::new();
-    for (member, key) in [
-        ("agent_1", "fixture-key-a"),
-        ("agent_2", "fixture-key-b"),
-    ] {
+    for (member, key) in [("agent_1", "fixture-key-a"), ("agent_2", "fixture-key-b")] {
         let mut values = json!({"ANTHROPIC_API_KEY":key,"LITERAL":literal,"PATH":"/member/path/that/does/not/select/the/cli", "FEATURE_ENABLED":"false", "RETRY_COUNT":"0", "EMPTY":"", "LITERAL_MARKER":"<saved>"});
         if member == "agent_1" {
             values["MEMBER_A_ONLY"] = json!("private-a");
@@ -460,8 +454,7 @@ async fn parallel_child_processes_inherit_their_cli_environment_without_changing
         plans.push(current_for_launch(database.connection(), member, AdapterKind::Pi).unwrap());
     }
     crate::runtime_discovery::with_launch_environment(Some(plans[0].clone()), async {
-        let other =
-            current_for_launch(database.connection(), "agent_2", AdapterKind::Pi).unwrap();
+        let other = current_for_launch(database.connection(), "agent_2", AdapterKind::Pi).unwrap();
         assert!(
             !other.values.as_ref().unwrap().contains_key("MEMBER_A_ONLY"),
             "new launches cannot inherit another CLI's task-local environment"
@@ -576,9 +569,17 @@ fn legacy_archive_is_inert_read_only_and_acknowledgment_survives_path_edits() {
     let (database, root) = database();
     // Model an inert archive directly; startup never upgrades an older schema.
     let values: Environment = [
-        ("ANTHROPIC_API_KEY".to_string(), "fixture-old-key".to_string()),
-        ("HTTP_PROXY".to_string(), "http://legacy.example".to_string()),
-    ].into_iter().collect();
+        (
+            "ANTHROPIC_API_KEY".to_string(),
+            "fixture-old-key".to_string(),
+        ),
+        (
+            "HTTP_PROXY".to_string(),
+            "http://legacy.example".to_string(),
+        ),
+    ]
+    .into_iter()
+    .collect();
     let encrypted = encrypt(database.connection(), "legacy:claude-code-cli", &values).unwrap();
     database.connection().execute(
         "INSERT INTO runtime_environment_legacy(runtime_kind,identity,ciphertext,variable_count)

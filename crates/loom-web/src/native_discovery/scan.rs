@@ -44,12 +44,7 @@ pub(crate) const ALIAS_CLAUDE: &str = "claude-code";
 /// The only `mcp.json` import clause this build understands.
 const PI_IMPORT_CLAUSE: &str = "claude-code";
 
-pub(crate) const RUNTIMES: [&str; 4] = [
-    "claude-code-cli",
-    "codex-cli",
-    "deepseek-harness",
-    "pi",
-];
+pub(crate) const RUNTIMES: [&str; 4] = ["claude-code-cli", "codex-cli", "deepseek-harness", "pi"];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
@@ -177,28 +172,100 @@ const fn file(
 fn files(dsh_claude_live: bool) -> Vec<FileSpec> {
     let mut specs = vec![
         // Claude Code: the source tree.
-        file("claude-code-cli", ".claude/settings.json", Format::Json, Role::Config, None),
-        file("claude-code-cli", ".claude.json", Format::Json, Role::Config, None),
-        file("claude-code-cli", ".claude/CLAUDE.md", Format::Markdown, Role::Rule, None),
+        file(
+            "claude-code-cli",
+            ".claude/settings.json",
+            Format::Json,
+            Role::Config,
+            None,
+        ),
+        file(
+            "claude-code-cli",
+            ".claude.json",
+            Format::Json,
+            Role::Config,
+            None,
+        ),
+        file(
+            "claude-code-cli",
+            ".claude/CLAUDE.md",
+            Format::Markdown,
+            Role::Rule,
+            None,
+        ),
         // Codex: own config, generated hooks and rules, junctioned skills.
-        file("codex-cli", ".codex/config.toml", Format::Toml, Role::Config, None),
-        file("codex-cli", ".codex/hooks.json", Format::Json, Role::Config, None),
-        file("codex-cli", ".codex/AGENTS.md", Format::Markdown, Role::Rule, None),
+        file(
+            "codex-cli",
+            ".codex/config.toml",
+            Format::Toml,
+            Role::Config,
+            None,
+        ),
+        file(
+            "codex-cli",
+            ".codex/hooks.json",
+            Format::Json,
+            Role::Config,
+            None,
+        ),
+        file(
+            "codex-cli",
+            ".codex/AGENTS.md",
+            Format::Markdown,
+            Role::Rule,
+            None,
+        ),
         // Pi: no copy of anything except its own settings and generated rules.
-        file("pi", ".pi/agent/settings.json", Format::Json, Role::Config, None),
+        file(
+            "pi",
+            ".pi/agent/settings.json",
+            Format::Json,
+            Role::Config,
+            None,
+        ),
         file("pi", ".pi/agent/mcp.json", Format::Json, Role::Config, None),
-        file("pi", ".pi/agent/AGENTS.md", Format::Markdown, Role::Rule, None),
+        file(
+            "pi",
+            ".pi/agent/AGENTS.md",
+            Format::Markdown,
+            Role::Rule,
+            None,
+        ),
         // DSH: its own settings document only.
-        file("deepseek-harness", ".dsh/settings.yaml", Format::Yaml, Role::Config, None),
+        file(
+            "deepseek-harness",
+            ".dsh/settings.yaml",
+            Format::Yaml,
+            Role::Config,
+            None,
+        ),
     ];
     if dsh_claude_live {
         // `dsh-claude` in live mode reads the source: hooks from
         // `~/.claude/settings.json`, MCP from `~/.claude.json`, rules from
         // `~/.claude/CLAUDE.md`. Attribution stays with Claude Code; no DSH
         // directory is invented.
-        specs.push(file("deepseek-harness", ".claude/settings.json", Format::Json, Role::Config, Some(ALIAS_CLAUDE)));
-        specs.push(file("deepseek-harness", ".claude.json", Format::Json, Role::Config, Some(ALIAS_CLAUDE)));
-        specs.push(file("deepseek-harness", ".claude/CLAUDE.md", Format::Markdown, Role::Rule, Some(ALIAS_CLAUDE)));
+        specs.push(file(
+            "deepseek-harness",
+            ".claude/settings.json",
+            Format::Json,
+            Role::Config,
+            Some(ALIAS_CLAUDE),
+        ));
+        specs.push(file(
+            "deepseek-harness",
+            ".claude.json",
+            Format::Json,
+            Role::Config,
+            Some(ALIAS_CLAUDE),
+        ));
+        specs.push(file(
+            "deepseek-harness",
+            ".claude/CLAUDE.md",
+            Format::Markdown,
+            Role::Rule,
+            Some(ALIAS_CLAUDE),
+        ));
     }
     specs
 }
@@ -228,7 +295,10 @@ fn declared_root(home: &Path, declared: &str) -> Option<PathBuf> {
     if declared.is_empty() || declared.len() > 4096 || declared.contains('\0') {
         return None;
     }
-    let path = match declared.strip_prefix("~/").or_else(|| declared.strip_prefix("~\\")) {
+    let path = match declared
+        .strip_prefix("~/")
+        .or_else(|| declared.strip_prefix("~\\"))
+    {
         Some(rest) => home.join(rest),
         None => PathBuf::from(declared),
     };
@@ -277,7 +347,14 @@ pub(crate) fn scan(input: &ScanInput) -> ScanOutcome {
     let roots = declared_roots(input, &mut errors, &mut sources);
     let admitted = admitted_roots(&roots);
     for root in &roots {
-        scan_skills(root, &admitted, &mut budget, &mut items, &mut errors, &mut sources);
+        scan_skills(
+            root,
+            &admitted,
+            &mut budget,
+            &mut items,
+            &mut errors,
+            &mut sources,
+        );
     }
     for spec in files(input.dsh_claude_live) {
         scan_file(
@@ -291,7 +368,13 @@ pub(crate) fn scan(input: &ScanInput) -> ScanOutcome {
     }
     // Pi `mcp.json` `imports: ["claude-code"]` reads the source MCP file.
     if pi_imports_claude(&input.home, &mut budget, &mut errors) {
-        let alias = file("pi", ".claude.json", Format::Json, Role::Config, Some(ALIAS_CLAUDE));
+        let alias = file(
+            "pi",
+            ".claude.json",
+            Format::Json,
+            Role::Config,
+            Some(ALIAS_CLAUDE),
+        );
         scan_file(
             &input.home,
             &alias,
@@ -467,13 +550,7 @@ fn declared_roots(
 /// A declared Pi root that was refused never became a scan root, so its row is
 /// built here. The path is the stable placeholder, never the declared text.
 fn refused_declared_source(reason: &str) -> SourceView {
-    let mut source = SourceView::new(
-        "pi",
-        "user",
-        KIND_SKILL,
-        "<declared>".to_owned(),
-        "refused",
-    );
+    let mut source = SourceView::new("pi", "user", KIND_SKILL, "<declared>".to_owned(), "refused");
     source.reason_code = Some(reason.to_owned());
     source.declared = Some(true);
     source
@@ -702,7 +779,12 @@ fn skill_item(
             (!truncated).then_some(trimmed)
         })
         .unwrap_or(directory_name);
-    let identity = format!("{}|{}|{}", root.runtime, root.scope, display_path(entry_root));
+    let identity = format!(
+        "{}|{}|{}",
+        root.runtime,
+        root.scope,
+        display_path(entry_root)
+    );
     items.push(CatalogItem {
         kind: KIND_SKILL.to_owned(),
         runtime: root.runtime.to_owned(),
@@ -885,7 +967,10 @@ fn scan_mcp(
     let mut ambiguous: HashSet<String> = HashSet::new();
     if groups.len() > 1 {
         for (name, _) in &groups[0].1 {
-            if groups[1..].iter().any(|(_, servers)| servers.contains_key(name)) {
+            if groups[1..]
+                .iter()
+                .any(|(_, servers)| servers.contains_key(name))
+            {
                 ambiguous.insert(name.clone());
             }
         }

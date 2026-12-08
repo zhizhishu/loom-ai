@@ -212,11 +212,12 @@ impl Hub {
     ) {
         let mut inner = self.inner.lock().await;
         let request_id = reply.request_id.clone();
-        let Some((matches, valid)) = inner
-            .computer_waits
-            .get(&request_id)
-            .map(|wait| (wait.matches(node_id, generation), reply.validate_for(&wait.request).is_ok()))
-        else {
+        let Some((matches, valid)) = inner.computer_waits.get(&request_id).map(|wait| {
+            (
+                wait.matches(node_id, generation),
+                reply.validate_for(&wait.request).is_ok(),
+            )
+        }) else {
             return;
         };
         if !matches {
@@ -260,13 +261,15 @@ impl Hub {
     ) {
         let mut inner = self.inner.lock().await;
         let request_id = chunk.request_id.clone();
-        let Some((matches, header, expected_seq)) = inner.computer_waits.get(&request_id).map(|wait| {
-            (
-                wait.matches(node_id, generation),
-                wait.header,
-                wait.next_seq,
-            )
-        }) else {
+        let Some((matches, header, expected_seq)) =
+            inner.computer_waits.get(&request_id).map(|wait| {
+                (
+                    wait.matches(node_id, generation),
+                    wait.header,
+                    wait.next_seq,
+                )
+            })
+        else {
             return;
         };
         if !matches {

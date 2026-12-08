@@ -204,27 +204,49 @@ impl ProcessTree {
     }
 }
 
-pub(super) fn process_start_identity(pid:i32)->Option<u64> { identity(pid).ok().map(|i|i.started) }
+pub(super) fn process_start_identity(pid: i32) -> Option<u64> {
+    identity(pid).ok().map(|i| i.started)
+}
 impl ProcessTree {
-    pub(super) fn owns_live_pid(&self,pid:u32)->io::Result<bool> {
-        self.processes.get(&(pid as i32)).map(|p|p.exited().map(|v|!v)).unwrap_or(Ok(false))
+    pub(super) fn owns_live_pid(&self, pid: u32) -> io::Result<bool> {
+        self.processes
+            .get(&(pid as i32))
+            .map(|p| p.exited().map(|v| !v))
+            .unwrap_or(Ok(false))
     }
 }
 /// Live execution members; zombies cannot run and are reaped by their parent.
 /// Kept separate from captured pidfds so an orphan still in the original group
 /// prevents a leader-only exit from being reported as tree completion.
-pub(super) fn group_has_live_members(group:i32)->io::Result<bool> {
-    if group<=1 { return Err(io::Error::other("invalid owned process group")); }
-    let uid=unsafe {libc::geteuid()};
+pub(super) fn group_has_live_members(group: i32) -> io::Result<bool> {
+    if group <= 1 {
+        return Err(io::Error::other("invalid owned process group"));
+    }
+    let uid = unsafe { libc::geteuid() };
     for entry in fs::read_dir("/proc")? {
-        let entry=entry?;
-        if !entry.file_name().to_str().is_some_and(|s|s.bytes().all(|b|b.is_ascii_digit())) { continue; }
-        if !entry.metadata().is_ok_and(|m|m.uid()==uid) { continue; }
-        let Ok(stat)=fs::read_to_string(entry.path().join("stat")) else {continue;};
-        let Some((_,tail))=stat.rsplit_once(')') else {return Err(io::Error::other("invalid proc stat"));};
-        let f:Vec<_>=tail.split_whitespace().collect();
-        if f.get(2).and_then(|p|p.parse::<i32>().ok())==Some(group) &&
-            f.first().is_some_and(|state|!matches!(*state,"Z"|"X")) { return Ok(true); }
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        {
+            continue;
+        }
+        if !entry.metadata().is_ok_and(|m| m.uid() == uid) {
+            continue;
+        }
+        let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some((_, tail)) = stat.rsplit_once(')') else {
+            return Err(io::Error::other("invalid proc stat"));
+        };
+        let f: Vec<_> = tail.split_whitespace().collect();
+        if f.get(2).and_then(|p| p.parse::<i32>().ok()) == Some(group)
+            && f.first().is_some_and(|state| !matches!(*state, "Z" | "X"))
+        {
+            return Ok(true);
+        }
     }
     Ok(false)
 }

@@ -687,8 +687,7 @@ mod tests {
 
     #[test]
     fn accepted_receipt_and_operation_survive_the_camp_aggregate() {
-        let directory =
-            std::env::temp_dir().join(format!("loom-camp-deletion-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-camp-deletion-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
         let camp_id = crate::camp_id::ThreadId::new().to_string();
         insert_test_camp(&database, &camp_id);

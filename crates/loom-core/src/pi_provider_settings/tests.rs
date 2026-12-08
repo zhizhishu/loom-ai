@@ -345,7 +345,11 @@ fn a_non_chat_protocol_leaves_the_dsh_patch_and_its_credential_untouched() {
         assert_eq!(models["providers"][PROVIDER_ID]["api"], api, "{api}");
 
         // The DSH relay is fixed to openai-completions, so its file is byte-identical.
-        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), original, "{api}");
+        assert_eq!(
+            std::fs::read_to_string(&patch_path).unwrap(),
+            original,
+            "{api}"
+        );
         // DSH's shared environment keeps its own value, revision and no Pi key.
         let dsh = common::current(database.connection(), AdapterKind::DeepseekHarness).unwrap();
         assert_eq!(dsh["DSH_KEEP"], "keep", "{api}");
@@ -436,10 +440,8 @@ fn saving_clears_a_stale_model_level_api_override() {
     )
     .unwrap();
     assert_eq!(saved["api"], "openai-responses");
-    let models: Value = serde_json::from_str(
-        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
-    )
-    .unwrap();
+    let models: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join(MODELS_FILE)).unwrap()).unwrap();
     let section = &models["providers"][PROVIDER_ID];
     assert_eq!(section["api"], "openai-responses");
     assert!(
@@ -478,10 +480,8 @@ fn a_stored_protocol_outside_the_list_is_kept_only_when_it_is_echoed_back() {
     )
     .unwrap();
     assert_eq!(saved["api"], "google-vertex");
-    let models: Value = serde_json::from_str(
-        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
-    )
-    .unwrap();
+    let models: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join(MODELS_FILE)).unwrap()).unwrap();
     assert_eq!(models["providers"][PROVIDER_ID]["api"], "google-vertex");
     // It is not a chat protocol, so DSH stays untouched.
     assert!(!dsh_patch_file(&data).unwrap().exists());
@@ -574,10 +574,8 @@ fn an_omitted_protocol_keeps_a_stored_anthropic_protocol() {
     )
     .unwrap();
     assert_eq!(saved["api"], "anthropic-messages");
-    let models: Value = serde_json::from_str(
-        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
-    )
-    .unwrap();
+    let models: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join(MODELS_FILE)).unwrap()).unwrap();
     let section = &models["providers"][PROVIDER_ID];
     assert_eq!(section["api"], "anthropic-messages");
     assert_eq!(section["name"], "MINE");
@@ -607,10 +605,8 @@ fn an_omitted_protocol_keeps_the_protocol_the_selected_model_uses() {
     )
     .unwrap();
     assert_eq!(saved["api"], "anthropic-messages");
-    let models: Value = serde_json::from_str(
-        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
-    )
-    .unwrap();
+    let models: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join(MODELS_FILE)).unwrap()).unwrap();
     let section = &models["providers"][PROVIDER_ID];
     assert_eq!(section["api"], "anthropic-messages");
     assert!(section["models"][0].get("api").is_none());
@@ -633,10 +629,8 @@ fn an_omitted_protocol_keeps_an_unknown_stored_protocol() {
     )
     .unwrap();
     assert_eq!(saved["api"], "google-vertex");
-    let models: Value = serde_json::from_str(
-        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
-    )
-    .unwrap();
+    let models: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join(MODELS_FILE)).unwrap()).unwrap();
     assert_eq!(models["providers"][PROVIDER_ID]["api"], "google-vertex");
     assert_eq!(
         get(database.connection(), &data).unwrap()["api"],
@@ -677,10 +671,8 @@ fn an_explicit_unknown_protocol_is_refused_unless_it_is_the_effective_one() {
             .is_empty()
     );
     assert!(!dsh_patch_file(&data).unwrap().exists());
-    let models: Value = serde_json::from_str(
-        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
-    )
-    .unwrap();
+    let models: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join(MODELS_FILE)).unwrap()).unwrap();
     assert_eq!(models["providers"][PROVIDER_ID]["api"], "google-vertex");
     // The value in force is still admitted unchanged when it is passed explicitly.
     let kept = save(

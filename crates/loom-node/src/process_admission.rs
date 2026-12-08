@@ -5,8 +5,8 @@ use crate::{
     run_bundle::{self, PreparedRunBundle},
     workspace_authority::WorkspaceAuthority,
 };
-use loom_protocol::process_pipe::ProcessOpenV1;
 use loom_process_boundary::ProcessSpec;
+use loom_protocol::process_pipe::ProcessOpenV1;
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
 pub(crate) fn prepare(
@@ -30,14 +30,22 @@ pub(crate) fn prepare(
         &launch.program_identity,
         launch.catalog_generation,
     )?;
-    let dsh_modules = if launch.adapter_kind == loom_protocol::run_bundle::ADAPTER_DEEPSEEK_HARNESS {
+    let dsh_modules = if launch.adapter_kind == loom_protocol::run_bundle::ADAPTER_DEEPSEEK_HARNESS
+    {
         Some(program.dsh_modules()?)
-    } else { None };
+    } else {
+        None
+    };
     let materials = run_bundle::materialize_pipe_with_dsh(data_dir, launch, dsh_modules.as_ref())?;
     let mut environment = local_environment(launch, materials.root())?;
     // Only Node's closed materializer can supply these private native paths.
     // They are never ProcessOpen environment overrides from A.
-    environment.extend(materials.environment().iter().map(|(name, value)| (name.into(), value.into())));
+    environment.extend(
+        materials
+            .environment()
+            .iter()
+            .map(|(name, value)| (name.into(), value.into())),
+    );
     if builtin_environment.len() != 3
         || builtin_environment.keys().any(|key| {
             !["LOOM_AGENT_CLI", "LOOM_CLI_CONTEXT", "LOOM_RUN_TMP"]
@@ -124,9 +132,7 @@ pub(crate) fn local_environment_for_adapter(
     adapter_kind: &str,
     material_root: &Path,
 ) -> Result<BTreeMap<OsString, OsString>, &'static str> {
-    local_environment_for_adapter_with(adapter_kind, material_root, &|name| {
-        std::env::var_os(name)
-    })
+    local_environment_for_adapter_with(adapter_kind, material_root, &|name| std::env::var_os(name))
 }
 
 /// Injected-lookup variant so tests can prove the credential mapping without
@@ -222,9 +228,11 @@ fn provider_environment_names(adapter_kind: &str) -> &'static [&'static str] {
     match adapter_kind {
         "pi" | "deepseek-harness" => &["OCT_API_KEY"],
         "codex-cli" => &["OPENAI_API_KEY", "CODEX_API_KEY"],
-        "claude-code" | "claude-code-cli" => {
-            &["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]
-        }
+        "claude-code" | "claude-code-cli" => &[
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
+        ],
         _ => &[],
     }
 }
@@ -258,9 +266,7 @@ mod provider_environment_tests {
     use super::*;
     use std::ffi::OsStr;
 
-    fn lookup_of<'a>(
-        values: &'a [(&'a str, &'a str)],
-    ) -> impl Fn(&str) -> Option<OsString> + 'a {
+    fn lookup_of<'a>(values: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
         move |name| {
             values
                 .iter()
@@ -314,7 +320,10 @@ mod provider_environment_tests {
 
         let pi = environment_for("pi", &values);
         assert_eq!(mapped(&pi, all), ["OCT_API_KEY"]);
-        assert_eq!(pi.get(OsStr::new("PATH")), Some(&OsString::from("/fixture/bin")));
+        assert_eq!(
+            pi.get(OsStr::new("PATH")),
+            Some(&OsString::from("/fixture/bin"))
+        );
 
         let dsh = environment_for("deepseek-harness", &values);
         assert_eq!(mapped(&dsh, all), ["OCT_API_KEY"]);
@@ -330,7 +339,11 @@ mod provider_environment_tests {
             let claude = environment_for(spelling, &claude_values);
             assert_eq!(
                 mapped(&claude, all),
-                ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"],
+                [
+                    "ANTHROPIC_AUTH_TOKEN",
+                    "ANTHROPIC_API_KEY",
+                    "ANTHROPIC_BASE_URL"
+                ],
                 "{spelling}"
             );
             assert!(!claude.contains_key(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")));
@@ -379,10 +392,7 @@ mod provider_environment_tests {
     // Deterministic: no global environment mutation.
     #[test]
     fn claude_launch_is_enabled_by_default_and_honors_explicit_local_disable() {
-        let root = std::env::temp_dir().join(format!(
-            "loom-claude-gate-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root = std::env::temp_dir().join(format!("loom-claude-gate-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let run = |values: &[(&str, &str)]| {
             local_environment_for_adapter_with("claude-code-cli", &root, &lookup_of(values))
@@ -419,7 +429,10 @@ mod provider_environment_tests {
             &[("LOOM_CLAUDE_RUNTIME_ENABLED", " 0 ")][..],
             &[("LOOM_CLAUDE_RUNTIME_DISABLED", "1")][..],
             &[("LOOM_CLAUDE_RUNTIME_DISABLED", " 1 ")][..],
-            &[("LOOM_CLAUDE_RUNTIME_ENABLED", "1"), ("LOOM_CLAUDE_RUNTIME_DISABLED", "1")][..],
+            &[
+                ("LOOM_CLAUDE_RUNTIME_ENABLED", "1"),
+                ("LOOM_CLAUDE_RUNTIME_DISABLED", "1"),
+            ][..],
         ] {
             assert!(
                 matches!(run(values), Err("pipe_claude_runtime_disabled")),

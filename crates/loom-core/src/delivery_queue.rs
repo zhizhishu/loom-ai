@@ -433,9 +433,7 @@ struct DeliveryWakeTicket {
 /// `LoomRecoveryReceipt::defers`.
 fn delivery_wake_due(now_ms: i64, next_wake_at: Option<&str>, lease_until: Option<&str>) -> bool {
     let has_come = |value: Option<&str>| {
-        value.is_none_or(|value| {
-            parse_delivery_timestamp(value).is_none_or(|at| at <= now_ms)
-        })
+        value.is_none_or(|value| parse_delivery_timestamp(value).is_none_or(|at| at <= now_ms))
     };
     has_come(next_wake_at) && has_come(lease_until)
 }
@@ -470,9 +468,11 @@ fn delivery_recovery_due_rows(
     let now = delivery_recovery_now_ms();
     let mut rows = BTreeMap::new();
     let exists = |sql: String| -> Result<bool> {
-        Ok(connection.query_row(&format!("SELECT EXISTS({sql})"), [], |row| {
-            row.get::<_, i64>(0)
-        })? == 1)
+        Ok(
+            connection.query_row(&format!("SELECT EXISTS({sql})"), [], |row| {
+                row.get::<_, i64>(0)
+            })? == 1,
+        )
     };
     // A waiting lane nobody holds is due now; a lane a live Run holds is re-checked at the minute
     // cadence, because only that Run's own settlement can free it.
@@ -555,7 +555,10 @@ pub fn next_delivery_recovery_due(database: &Database) -> Result<Option<i64>> {
 /// upstream: Mikka d59c85cb lib/run-recovery-due.ts:runRecoveryDueSweeps
 pub fn delivery_recovery_due_sweeps(
     database: &Database,
-) -> Result<(Option<i64>, std::collections::BTreeSet<DeliveryRecoverySweep>)> {
+) -> Result<(
+    Option<i64>,
+    std::collections::BTreeSet<DeliveryRecoverySweep>,
+)> {
     let now = delivery_recovery_now_ms();
     let rows = delivery_recovery_due_rows(database)?;
     let next = rows.values().copied().min();
@@ -660,14 +663,17 @@ pub fn reconcile_pending_delivery_wakes(
             "#
         ))?;
         statement
-            .query_map(params![MAX_WAKE_ATTEMPTS, MAX_DELIVERY_WAKE_TICKETS], |row| {
-                Ok(DeliveryWakeTicket {
-                    id: row.get(0)?,
-                    next_wake_at: row.get(1)?,
-                    lease_until: row.get(2)?,
-                    lane: row.get(3)?,
-                })
-            })?
+            .query_map(
+                params![MAX_WAKE_ATTEMPTS, MAX_DELIVERY_WAKE_TICKETS],
+                |row| {
+                    Ok(DeliveryWakeTicket {
+                        id: row.get(0)?,
+                        next_wake_at: row.get(1)?,
+                        lease_until: row.get(2)?,
+                        lane: row.get(3)?,
+                    })
+                },
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     for ticket in tickets {
@@ -2223,9 +2229,7 @@ mod tests {
                 panic!("active input must materialize")
             };
             assert_eq!(
-                active
-                    .rendered_payload
-                    .contains("[LOOM_ADDITIONAL_SKILLS]"),
+                active.rendered_payload.contains("[LOOM_ADDITIONAL_SKILLS]"),
                 included
             );
             assert_eq!(
@@ -7017,16 +7021,27 @@ mod tests {
         ] {
             let mut fixture = Fixture::new();
             let defaults = crate::agent_profile::member_runtime_defaults(adapter);
-            fixture.database.connection().execute(
-                "UPDATE adapter_installation SET adapter_kind=?1
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE adapter_installation SET adapter_kind=?1
                  WHERE id='adapter-test-codex'",
-                [adapter.as_str()],
-            ).unwrap();
-            fixture.database.connection().execute(
-                "UPDATE agent_profile SET selected_runtime_adapter_kind=?1,
+                    [adapter.as_str()],
+                )
+                .unwrap();
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE agent_profile SET selected_runtime_adapter_kind=?1,
                  default_permission_config_json=?2 WHERE id='agent_1'",
-                params![adapter.as_str(), serde_json::to_string(&defaults.permissions).unwrap()],
-            ).unwrap();
+                    params![
+                        adapter.as_str(),
+                        serde_json::to_string(&defaults.permissions).unwrap()
+                    ],
+                )
+                .unwrap();
             fixture.database.connection().execute_batch(
                 r#"INSERT INTO member_capability_item(
                     item_id,kind,name,note,source_label,scope,body,created_at)
@@ -7039,21 +7054,41 @@ mod tests {
             ).unwrap();
             fixture.enqueue("retained-hook", "ordinary adapter Run");
             let run_id = claim_waiting_delivery_batches(&mut fixture.database, 1)
-                .unwrap().pop().unwrap();
-            let (status, frozen_adapter, failure): (String, String, Option<String>) =
-                fixture.database.connection().query_row(
+                .unwrap()
+                .pop()
+                .unwrap();
+            let (status, frozen_adapter, failure): (String, String, Option<String>) = fixture
+                .database
+                .connection()
+                .query_row(
                     "SELECT status,runtime_adapter_kind,last_error_code FROM agent_run WHERE id=?1",
-                    [&run_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
-                ).unwrap();
-            assert_eq!((status.as_str(), frozen_adapter.as_str(), failure),
-                ("queued", adapter.as_str(), None), "retained Hook blocked {adapter:?}");
-            assert!(crate::local_hook::load(fixture.database.connection(), &run_id)
-                .unwrap().is_none());
-            assert!(fixture.database.connection().query_row(
-                "SELECT selected FROM member_capability_choice
+                    [&run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                (status.as_str(), frozen_adapter.as_str(), failure),
+                ("queued", adapter.as_str(), None),
+                "retained Hook blocked {adapter:?}"
+            );
+            assert!(
+                crate::local_hook::load(fixture.database.connection(), &run_id)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                fixture
+                    .database
+                    .connection()
+                    .query_row(
+                        "SELECT selected FROM member_capability_choice
                  WHERE agent_id='agent_1' AND kind='hook' AND item_key='retained-local-hook'",
-                [], |row| row.get::<_, bool>(0),
-            ).unwrap(), "admission must not erase the user's saved choice");
+                        [],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .unwrap(),
+                "admission must not erase the user's saved choice"
+            );
         }
         let mut fixture = Fixture::new();
         fixture
@@ -7626,7 +7661,9 @@ mod tests {
         run_remote_loom_claim_contract_on(fixture, &run, node);
         #[cfg(not(windows))]
         assert!(
-            !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(ROOT).exists(),
+            !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(ROOT)
+                .exists(),
             "a foreign workspace must not be created under the Host checkout"
         );
 
@@ -9647,8 +9684,8 @@ mod tests {
         // A second message written while that Run owns the conversation waits behind it.
         fixture.enqueue("held-message-2", "第二封");
         let now = chrono::Utc::now().timestamp_millis();
-        let claims = delivery_recovery_due_rows(&fixture.database).unwrap()
-            [&DeliveryRecoverySweep::Claims];
+        let claims =
+            delivery_recovery_due_rows(&fixture.database).unwrap()[&DeliveryRecoverySweep::Claims];
         assert!(
             (now + 59_000..=now + 61_000).contains(&claims),
             "a lane a live Run holds re-checks at the minute cadence, got {claims} against {now}"
@@ -9663,8 +9700,8 @@ mod tests {
                 [&runs[0]],
             )
             .unwrap();
-        let claims = delivery_recovery_due_rows(&fixture.database).unwrap()
-            [&DeliveryRecoverySweep::Claims];
+        let claims =
+            delivery_recovery_due_rows(&fixture.database).unwrap()[&DeliveryRecoverySweep::Claims];
         assert!(
             claims <= chrono::Utc::now().timestamp_millis() + 5,
             "a freed lane is due immediately, got {claims}"
@@ -9691,8 +9728,8 @@ mod tests {
                 params![runs[0], expires_at],
             )
             .unwrap();
-        let leases = delivery_recovery_due_rows(&fixture.database).unwrap()
-            [&DeliveryRecoverySweep::Leases];
+        let leases =
+            delivery_recovery_due_rows(&fixture.database).unwrap()[&DeliveryRecoverySweep::Leases];
         assert_eq!(
             leases,
             parse_delivery_timestamp(expires_at).unwrap() + 1,
@@ -9703,7 +9740,7 @@ mod tests {
     /// upstream: Mikka 250d2451 lib/coordinator/wake-recovery.ts:COORDINATOR_WAKE_DUE_SQL
     #[test]
     fn the_reconciliation_sweep_spends_a_persisted_attempt_and_skips_the_ticket_until_its_wake_is_due()
-    {
+     {
         let mut fixture = Fixture::new();
         fixture.enqueue("sweep-ready", "甲");
         let budget = chrono::Utc::now().timestamp_millis() + DELIVERY_WAKE_SWEEP_BUDGET_MS;
@@ -9719,7 +9756,13 @@ mod tests {
         fixture.enqueue("sweep-blocked", "乙");
         let counts = reconcile_pending_delivery_wakes(&fixture.database, budget).unwrap();
         assert_eq!(
-            (counts.due, counts.started, counts.deferred, counts.exhausted, counts.failed),
+            (
+                counts.due,
+                counts.started,
+                counts.deferred,
+                counts.exhausted,
+                counts.failed
+            ),
             (1, 0, 1, 0, 0),
             "a lane a live Run holds is deferred, not started twice"
         );
@@ -9812,11 +9855,13 @@ mod tests {
         let runs = claim_waiting_delivery_batches(&mut fixture.database, 1).unwrap();
         assert_eq!(runs.len(), 1);
         let (attempts, _, lease) = fixture.delivery_wake("claim-lease");
-        assert_eq!(attempts, 1, "the started wake is spent on the row it started");
-        let lease = parse_delivery_timestamp(
-            &lease.expect("a claim holds the wake lease on the row"),
-        )
-        .expect("the stored lease is readable");
+        assert_eq!(
+            attempts, 1,
+            "the started wake is spent on the row it started"
+        );
+        let lease =
+            parse_delivery_timestamp(&lease.expect("a claim holds the wake lease on the row"))
+                .expect("the stored lease is readable");
         assert!(
             lease > chrono::Utc::now().timestamp_millis(),
             "the claim lease outlives the claim itself"
@@ -9828,13 +9873,8 @@ mod tests {
     #[test]
     fn a_recovery_pass_repairs_the_commit_to_start_gap_and_an_idle_pass_starts_nothing() {
         let mut fixture = Fixture::new();
-        let idle = run_delivery_recovery_pass(
-            &mut fixture.database,
-            16,
-            &Default::default(),
-            None,
-        )
-        .unwrap();
+        let idle = run_delivery_recovery_pass(&mut fixture.database, 16, &Default::default(), None)
+            .unwrap();
         assert!(
             idle.due.is_empty()
                 && idle.claimed_agent_run_ids.is_empty()
@@ -9843,13 +9883,8 @@ mod tests {
         );
 
         fixture.enqueue("gap-message", "提交后没醒过来");
-        let pass = run_delivery_recovery_pass(
-            &mut fixture.database,
-            16,
-            &Default::default(),
-            None,
-        )
-        .unwrap();
+        let pass = run_delivery_recovery_pass(&mut fixture.database, 16, &Default::default(), None)
+            .unwrap();
         assert!(pass.due.contains(&DeliveryRecoverySweep::Claims));
         assert_eq!(
             pass.claimed_agent_run_ids.len(),

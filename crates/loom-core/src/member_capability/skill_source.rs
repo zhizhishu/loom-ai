@@ -150,9 +150,7 @@ pub(crate) fn register(
     library
         .verify_revision_content(&skill.current_revision)
         .map_err(|_| unreadable(&skill.id))?;
-    let root = root
-        .to_str()
-        .ok_or_else(|| unreadable(&skill.id))?;
+    let root = root.to_str().ok_or_else(|| unreadable(&skill.id))?;
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     database.connection().execute(
         "INSERT INTO member_skill_source(skill_id,library_root,registered_at) VALUES(?1,?2,?3)
@@ -200,7 +198,11 @@ pub(crate) fn require_selectable(
             json!({ "skillId": skill_id }),
         ));
     }
-    if skill.learned.as_ref().is_some_and(|learned| learned.state != "active") {
+    if skill
+        .learned
+        .as_ref()
+        .is_some_and(|learned| learned.state != "active")
+    {
         return Err(MemberCapabilityError::with_details(
             "capability.skill_source_unavailable",
             "这个习得技能还在待复审或已归档，请处理后再勾选。",
@@ -303,7 +305,10 @@ fn selected_source(connection: &Connection, key: &str, skill_id: &str) -> Result
 
 /// Re-reads one already admitted source after its content was read. A changed
 /// revision, digest or Library root is a different source, never a mixed snapshot.
-pub(crate) fn verify_selected_source(connection: &Connection, source: &SelectedSource) -> Result<()> {
+pub(crate) fn verify_selected_source(
+    connection: &Connection,
+    source: &SelectedSource,
+) -> Result<()> {
     let skill_id = source.id.strip_prefix(ID_PREFIX).unwrap_or_default();
     if skill_id.is_empty() {
         return Err(unreadable(skill_id));
@@ -364,16 +369,20 @@ pub(crate) fn admit_library_root(root: &Path) -> Result<PathBuf> {
         ));
     }
     #[cfg(windows)]
-    let admitted = crate::platform::private_storage::admit_private_directory(root).map_err(|_| {
-        MemberCapabilityError::new(
-            "capability.skill_source_unavailable",
-            "技能库根没有通过私有目录准入。",
-        )
-    })?;
+    let admitted =
+        crate::platform::private_storage::admit_private_directory(root).map_err(|_| {
+            MemberCapabilityError::new(
+                "capability.skill_source_unavailable",
+                "技能库根没有通过私有目录准入。",
+            )
+        })?;
     #[cfg(not(windows))]
     let admitted = root.canonicalize().map_err(|_| {
         MemberCapabilityError::new("capability.skill_source_unavailable", "技能库目录不可用。")
     })?;
-    ensure!(admitted.is_absolute(), "Skill Library root must be absolute");
+    ensure!(
+        admitted.is_absolute(),
+        "Skill Library root must be absolute"
+    );
     Ok(admitted)
 }

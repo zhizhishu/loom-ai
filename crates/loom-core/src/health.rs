@@ -351,8 +351,7 @@ pub fn catalog_refresh_evidence_current(
         && snapshot.authentication_status == "authenticated"
         && snapshot.stale_at.is_none()
         && snapshot.last_successful_probe_at.is_some()
-        && loom_core::agent_runtime_adapter::validate_machine_ready_snapshot(kind, snapshot)
-            .is_ok()
+        && loom_core::agent_runtime_adapter::validate_machine_ready_snapshot(kind, snapshot).is_ok()
         && (kind != AdapterKind::ZcodeApp
             || loom_core::zcode::supported_version(snapshot.reported_version.as_deref()))
         && required
@@ -1153,10 +1152,7 @@ async fn antigravity_probe_at(
             AgentRuntimeProbeStatus::MissingCapabilities,
             capabilities,
             missing,
-            Some(
-                "Antigravity App's companion CLI is missing flags required by LOOM."
-                    .to_string(),
-            ),
+            Some("Antigravity App's companion CLI is missing flags required by LOOM.".to_string()),
             probed_at,
         );
         result.failure = Some(failure);
@@ -3730,9 +3726,7 @@ fn command_candidate_names(command: &str) -> Vec<OsString> {
 
 #[cfg(test)]
 pub fn find_codex() -> Option<PathBuf> {
-    for environment_key in [
-        "LOOM_CODEX_BIN",
-    ] {
+    for environment_key in ["LOOM_CODEX_BIN"] {
         if let Some(path) = env::var_os(environment_key).map(PathBuf::from)
             && path.is_file()
         {
@@ -3766,52 +3760,15 @@ pub fn find_adapter(kind: AdapterKind) -> Option<PathBuf> {
         return find_codex();
     }
     let (environment_keys, executable_name) = match kind {
-        AdapterKind::OpencodeCli => (
-            &[
-                "LOOM_OPENCODE_BIN",
-            ][..],
-            "opencode",
-        ),
+        AdapterKind::OpencodeCli => (&["LOOM_OPENCODE_BIN"][..], "opencode"),
         AdapterKind::Pi => (&["LOOM_PI_BIN"][..], "pi"),
-        AdapterKind::CopilotCli => (
-            &[
-                "LOOM_COPILOT_BIN",
-            ][..],
-            "copilot",
-        ),
-        AdapterKind::ClaudeCodeCli => (
-            &[
-                "LOOM_CLAUDE_CODE_BIN",
-            ][..],
-            "claude",
-        ),
-        AdapterKind::KiroCli => (
-            &["LOOM_KIRO_BIN"][..],
-            "kiro-cli",
-        ),
-        AdapterKind::QoderCli => (
-            &[
-                "LOOM_QODER_BIN",
-            ][..],
-            "qodercli",
-        ),
-        AdapterKind::CodebuddyCli => (
-            &[
-                "LOOM_CODEBUDDY_BIN",
-            ][..],
-            "codebuddy",
-        ),
-        AdapterKind::QwenCode => (
-            &["LOOM_QWEN_BIN"][..],
-            "qwen",
-        ),
-        AdapterKind::TraeCnCli => (
-            &[
-                "LOOM_TRAE_CN_BIN",
-                "LOOM_TRAE_BIN",
-            ][..],
-            "traecli",
-        ),
+        AdapterKind::CopilotCli => (&["LOOM_COPILOT_BIN"][..], "copilot"),
+        AdapterKind::ClaudeCodeCli => (&["LOOM_CLAUDE_CODE_BIN"][..], "claude"),
+        AdapterKind::KiroCli => (&["LOOM_KIRO_BIN"][..], "kiro-cli"),
+        AdapterKind::QoderCli => (&["LOOM_QODER_BIN"][..], "qodercli"),
+        AdapterKind::CodebuddyCli => (&["LOOM_CODEBUDDY_BIN"][..], "codebuddy"),
+        AdapterKind::QwenCode => (&["LOOM_QWEN_BIN"][..], "qwen"),
+        AdapterKind::TraeCnCli => (&["LOOM_TRAE_CN_BIN", "LOOM_TRAE_BIN"][..], "traecli"),
         AdapterKind::CursorAgent => (&["LOOM_CURSOR_BIN"][..], "cursor-agent"),
         AdapterKind::KimiCodeCli => (&["LOOM_KIMI_BIN"][..], "kimi"),
         AdapterKind::MinimaxCodeCli => (&["LOOM_MINIMAX_CODE_BIN"][..], "mcode"),
@@ -3825,13 +3782,7 @@ pub fn find_adapter(kind: AdapterKind) -> Option<PathBuf> {
                 .into_iter()
                 .find(|p| loom_core::zcode::runtime_script(p).is_ok());
         }
-        AdapterKind::AntigravityApp => (
-            &[
-                "LOOM_ANTIGRAVITY_BIN",
-                "LOOM_AGY_BIN",
-            ][..],
-            "agy",
-        ),
+        AdapterKind::AntigravityApp => (&["LOOM_ANTIGRAVITY_BIN", "LOOM_AGY_BIN"][..], "agy"),
         AdapterKind::CodexCli => unreachable!(),
     };
     for environment_key in environment_keys {
@@ -4493,11 +4444,17 @@ while IFS= read -r ignored; do :; done
                 let diagnostic = probe.result.detail.unwrap();
                 assert!(diagnostic.contains(detail), "{diagnostic}");
                 assert!(diagnostic.contains("fixture diagnostic"), "{diagnostic}");
-                let public = probe.result.failure.expect("failed ACP attempt keeps its public cause");
+                let public = probe
+                    .result
+                    .failure
+                    .expect("failed ACP attempt keeps its public cause");
                 assert_eq!(public.runtime_kind, kind);
                 let public_detail = public.detail.expect("bounded public diagnostic");
                 assert!(public_detail.contains(detail), "{public_detail}");
-                assert!(public_detail.contains("fixture diagnostic"), "{public_detail}");
+                assert!(
+                    public_detail.contains("fixture diagnostic"),
+                    "{public_detail}"
+                );
                 assert!(!public_detail.contains(runtime.to_str().unwrap()));
             }
         }
@@ -4734,10 +4691,8 @@ while IFS= read -r ignored; do :; done
 
     #[tokio::test]
     async fn trae_availability_and_dispatch_share_one_machine_ready_contract() {
-        let directory = env::temp_dir().join(format!(
-            "loom-trae-ready-contract-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let directory =
+            env::temp_dir().join(format!("loom-trae-ready-contract-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let protocol_log = directory.join("protocol.jsonl");
         let runtime = directory.join("traecli");

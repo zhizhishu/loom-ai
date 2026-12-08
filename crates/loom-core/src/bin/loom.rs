@@ -19,7 +19,7 @@ use loom_core::builtin_tool_transport::{
     BuiltinToolIpcRequestBody, BuiltinToolIpcResponse, COMPACTION_HOOK_IPC_PROTOCOL_VERSION,
     COMPACTION_OBSERVATION_IPC_KIND, COMPACTION_OBSERVATION_OUTBOX_SCHEMA_VERSION,
     CompactionHookIpcRequest, CompactionHookIpcResponse, CompactionObservationOutboxRecord,
-    LocalIpcEndpoint, LOOM_BUILTIN_REQUEST_ID_ENV, LOOM_CLI_CONTEXT_ENV, LOOM_RUN_TMP_ENV,
+    LOOM_BUILTIN_REQUEST_ID_ENV, LOOM_CLI_CONTEXT_ENV, LOOM_RUN_TMP_ENV, LocalIpcEndpoint,
     accepts_managed_request_id, builtin_tool_description, builtin_tool_identity_by_command,
 };
 use loom_core::camp_message_send_teaching::{
@@ -691,9 +691,9 @@ fn parse_and_validate_operation_input_with_source(
         .map_err(|_| CliInputFailure::generic())?;
     let input = loom_core::member_studio::normalize_identity_tool_input(&description.name, input)
         .map_err(|_| CliInputFailure {
-            message: loom_core::agent_profile::PROFESSIONAL_RESPONSIBILITIES_TOO_LONG.to_owned(),
-            details: None,
-        })?;
+        message: loom_core::agent_profile::PROFESSIONAL_RESPONSIBILITIES_TOO_LONG.to_owned(),
+        details: None,
+    })?;
     if validate_cli_input_schema(description, &input).is_err() {
         return Err(explain_input_validation_failure(description, &input));
     }
@@ -703,10 +703,7 @@ fn parse_and_validate_operation_input_with_source(
 fn validate_cli_input_schema(description: &BuiltinToolDescription, input: &Value) -> Result<()> {
     if description.name == "thread.message.send" {
         // Legacy taskId is accepted without adding it back to public discovery.
-        return loom_core::team_tool_catalog::validate_builtin_tool_input(
-            &description.name,
-            input,
-        );
+        return loom_core::team_tool_catalog::validate_builtin_tool_input(&description.name, input);
     }
     validate_schema(input, &description.input_schema)
 }
@@ -2200,9 +2197,10 @@ fn write_indented_help(output: &mut String, help: &str) {
 
 #[allow(clippy::collapsible_if)]
 fn invocation_request_id(operation: &str, input: &Value) -> Result<String> {
-    if let Some(request_id) =
-        managed_workflow_request_id(operation, env::var(LOOM_BUILTIN_REQUEST_ID_ENV).ok().as_deref())?
-    {
+    if let Some(request_id) = managed_workflow_request_id(
+        operation,
+        env::var(LOOM_BUILTIN_REQUEST_ID_ENV).ok().as_deref(),
+    )? {
         return Ok(request_id);
     }
     if operation == "member.update" {
@@ -2213,7 +2211,10 @@ fn invocation_request_id(operation: &str, input: &Value) -> Result<String> {
     }
     if matches!(
         operation,
-        "loom.workspace.list" | "loom.workspace.read" | "loom.workspace.write" | "loom.workspace.run"
+        "loom.workspace.list"
+            | "loom.workspace.read"
+            | "loom.workspace.write"
+            | "loom.workspace.run"
     ) {
         if let Some(value) = input.get("requestId") {
             return Ok(Uuid::parse_str(
@@ -2290,9 +2291,9 @@ fn operation_help_examples(operation: &str) -> &'static [&'static str] {
         "loom.plan" => &["loom loom plan --input-file plan.json"],
         "loom.release" => &["loom loom release --task-id report-draft"],
         "loom.claim" => &["loom loom claim --task-id report-draft"],
-        "loom.claim_heartbeat" => &[
-            "loom loom claim-heartbeat --claim-id claim_abc --fence-generation 1",
-        ],
+        "loom.claim_heartbeat" => {
+            &["loom loom claim-heartbeat --claim-id claim_abc --fence-generation 1"]
+        }
         "loom.evidence" => {
             &["loom loom evidence --relative-path out/report.md --task-id report-draft"]
         }
@@ -2699,7 +2700,9 @@ mod tests {
 
     #[test]
     fn exact_help_surface_covers_the_current_catalog_and_no_family_aliases() {
-        assert!(root_help_text(true, true).contains("loom workspace list|read|write|run|poll|cancel"));
+        assert!(
+            root_help_text(true, true).contains("loom workspace list|read|write|run|poll|cancel")
+        );
         let exact_paths: &[&[&str]] = &[
             &["send", "--help"],
             &["member", "list", "--help"],
@@ -3256,10 +3259,7 @@ mod tests {
         assert_eq!(
             parse_operation_input(
                 &description,
-                &[
-                    "--file".to_string(),
-                    "$LOOM_RUN_TMP/report.pdf".to_string(),
-                ]
+                &["--file".to_string(), "$LOOM_RUN_TMP/report.pdf".to_string(),]
             )
             .unwrap(),
             json!({"files": ["$LOOM_RUN_TMP/report.pdf"]})
@@ -3674,7 +3674,10 @@ mod managed_workflow_request_id_tests {
             "bash",
             "",
         ] {
-            assert_eq!(managed_workflow_request_id(operation, Some(ID)).unwrap(), None);
+            assert_eq!(
+                managed_workflow_request_id(operation, Some(ID)).unwrap(),
+                None
+            );
         }
         let business = json!({
             "missionId": "fixture-mission", "missionTitle": "fixture title",
@@ -3683,9 +3686,15 @@ mod managed_workflow_request_id_tests {
             "dependencies": [], "claims": [], "evaluatedAt": "2026-11-18T00:00:00Z"
         });
         let envelope = loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::success(
-            "loom.status", ID, business.clone(),
-        ).unwrap();
-        assert_eq!(project_cli_envelope(envelope.clone(), false).unwrap(), business);
+            "loom.status",
+            ID,
+            business.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            project_cli_envelope(envelope.clone(), false).unwrap(),
+            business
+        );
         let receipt = project_cli_envelope(envelope, true).unwrap();
         assert_eq!(receipt["requestId"], ID);
         assert_eq!(receipt["operation"], "loom.status");
@@ -3693,19 +3702,28 @@ mod managed_workflow_request_id_tests {
         assert_eq!(receipt["ok"], true);
         assert_eq!(receipt["result"], business);
         let malformed = loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::success(
-            "loom.status", ID, json!({}),
-        ).unwrap();
+            "loom.status",
+            ID,
+            json!({}),
+        )
+        .unwrap();
         assert!(project_cli_envelope(malformed, true).is_err());
         let rejection = loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::rejected(
-            "loom.status", ID, loom_core::builtin_tool_transport::BuiltinToolError {
+            "loom.status",
+            ID,
+            loom_core::builtin_tool_transport::BuiltinToolError {
                 code: "builtin_tool.outcome_indeterminate".to_string(),
                 message: "private-fixture-diagnostic".to_string(),
                 recovery: loom_core::builtin_tool_transport::BuiltinToolRecovery::ConfirmOutcome,
                 details: Some(json!({"requestId": "private-fixture-identity"})),
             },
-        ).unwrap();
+        )
+        .unwrap();
         let rejected = project_cli_envelope(rejection, true).unwrap();
-        assert_eq!(rejected["error"]["code"], "builtin_tool.outcome_indeterminate");
+        assert_eq!(
+            rejected["error"]["code"],
+            "builtin_tool.outcome_indeterminate"
+        );
         assert!(!rejected.to_string().contains("private-fixture"));
     }
 
@@ -3739,8 +3757,14 @@ mod managed_workflow_request_id_tests {
 
     #[test]
     fn managed_workflow_request_id_rejects_malformed_values_instead_of_falling_back() {
-        assert_eq!(managed_workflow_request_id("loom.claim", None).unwrap(), None);
-        assert_eq!(managed_workflow_request_id("loom.claim", Some("  ")).unwrap(), None);
+        assert_eq!(
+            managed_workflow_request_id("loom.claim", None).unwrap(),
+            None
+        );
+        assert_eq!(
+            managed_workflow_request_id("loom.claim", Some("  ")).unwrap(),
+            None
+        );
         for value in [
             "not-a-uuid",
             "6e71a1b4-6b19-4f86-8c18-988552586a3",

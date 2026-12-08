@@ -791,7 +791,10 @@ pub(crate) fn mcp_projection_transport_supported(
     Ok(())
 }
 
-pub(crate) fn runtime_version_supports_mcp(kind: AdapterKind, reported_version: Option<&str>) -> bool {
+pub(crate) fn runtime_version_supports_mcp(
+    kind: AdapterKind,
+    reported_version: Option<&str>,
+) -> bool {
     let minimum = match kind {
         AdapterKind::ClaudeCodeCli => [1, 0, 44],
         AdapterKind::CopilotCli => [0, 0, 370],

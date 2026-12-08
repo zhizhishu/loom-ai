@@ -784,8 +784,12 @@ fn catalog_pieces_scoped(
     // Registered imported Skills are extra catalog rows; the toolbox list above is unchanged.
     for registered in skill_source::list(database)? {
         if !skill_visibility::is_visible_to_agent(
-            registered.stamp.owner_agent_id.as_deref(), &registered.stamp.visibility_scope, &profile.agent_id
-        ) { continue; }
+            registered.stamp.owner_agent_id.as_deref(),
+            &registered.stamp.visibility_scope,
+            &profile.agent_id,
+        ) {
+            continue;
+        }
         let id = skill_source::item_id(&registered.skill_id);
         let stored = choices.get(&("skill".to_string(), id.clone())).cloned();
         pieces.push(CatalogPiece {
@@ -1432,7 +1436,8 @@ mod tests {
     use super::*;
     use crate::context::{self, render_session_bootstrap};
     use crate::skill::{
-        CommitSkillImportCommand, SetSkillEnabledCommand, SetSkillMetadataCommand, SkillMetadataPatch,
+        CommitSkillImportCommand, SetSkillEnabledCommand, SetSkillMetadataCommand,
+        SkillMetadataPatch,
     };
     use std::path::{Path, PathBuf};
 
@@ -1447,8 +1452,8 @@ mod tests {
         path
     }
     use crate::mcp::{
-        CreateMcpServerParams, MCP_SCHEMA_VERSION, McpConfigFile, McpConfigStore, McpRiskLevel,
-        McpLoomMetadata, McpServerDefinition, McpServerMetadata, McpServerSource,
+        CreateMcpServerParams, MCP_SCHEMA_VERSION, McpConfigFile, McpConfigStore, McpLoomMetadata,
+        McpRiskLevel, McpServerDefinition, McpServerMetadata, McpServerSource,
     };
     use std::fs;
 
@@ -2832,13 +2837,19 @@ mod tests {
             .unwrap();
         let permissions = json!({"adapterKind":"deepseek-harness","schemaVersion":1,
             "values":{"sandbox_mode":"workspace-write","approval_policy":"ask"}});
-        database.connection().execute(
-            "INSERT INTO adapter_installation(id,adapter_kind,executable_path,command_name,
+        database
+            .connection()
+            .execute(
+                "INSERT INTO adapter_installation(id,adapter_kind,executable_path,command_name,
              installation_class,source,auth_scope,enabled,version,created_at,updated_at)
              VALUES('local-hook-fixture-dsh','deepseek-harness',?1,'dsh','managed_default','custom',
              'test-user',1,1,'fixture','fixture')",
-            [std::env::current_exe().unwrap().to_string_lossy().to_string()],
-        ).unwrap();
+                [std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string()],
+            )
+            .unwrap();
         database.connection().execute(
             "UPDATE agent_profile SET selected_runtime_adapter_kind='deepseek-harness',
              default_runtime_installation_id='local-hook-fixture-dsh',default_model_selection_json=?1,

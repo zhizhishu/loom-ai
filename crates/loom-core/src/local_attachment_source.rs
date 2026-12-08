@@ -1,9 +1,14 @@
-use std::{error::Error, fmt, fs, io::Read, path::{Component, Path, PathBuf}};
+use std::{
+    error::Error,
+    fmt, fs,
+    io::Read,
+    path::{Component, Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
-use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -25,7 +30,10 @@ impl AttachmentSourcePolicy {
         if is_owner {
             Self::UnrestrictedOwner
         } else {
-            let mut roots = vec![data_dir.join("uploads"), runtime_camp_files_root.to_path_buf()];
+            let mut roots = vec![
+                data_dir.join("uploads"),
+                runtime_camp_files_root.to_path_buf(),
+            ];
             // `storage_layout::camp_attachment_output_root` stores long-text pastes
             // in `<instance_or_tenant_root>/attachments/<camp_id>`. Admit it only
             // when that parent belongs to the same tenant or data_dir layout.
@@ -45,20 +53,30 @@ impl AttachmentSourcePolicy {
 
     /// Resolve only trusted roots, never canonicalize an untrusted target.
     pub fn validate_path(&self, path: &Path) -> Result<()> {
-        let Self::ConfinedRoots(roots) = self else { return Ok(()) };
+        let Self::ConfinedRoots(roots) = self else {
+            return Ok(());
+        };
         anyhow::ensure!(path.is_absolute(), "attachment source must be absolute");
         anyhow::ensure!(
-            !path.components().any(|part| matches!(part, Component::ParentDir)),
+            !path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir)),
             "attachment source traversal is forbidden"
         );
         for root in roots {
             // A missing uploads root grants no access, including to external paths.
-            let Ok(resolved_root) = fs::canonicalize(root) else { continue };
-            let relative = path.strip_prefix(root).or_else(|_| path.strip_prefix(&resolved_root));
+            let Ok(resolved_root) = fs::canonicalize(root) else {
+                continue;
+            };
+            let relative = path
+                .strip_prefix(root)
+                .or_else(|_| path.strip_prefix(&resolved_root));
             let Ok(relative) = relative else { continue };
             let mut checked = resolved_root.clone();
             for part in std::iter::once(None).chain(relative.components().map(Some)) {
-                if let Some(part) = part { checked.push(part.as_os_str()); }
+                if let Some(part) = part {
+                    checked.push(part.as_os_str());
+                }
                 let metadata = fs::symlink_metadata(&checked)?;
                 #[cfg(windows)]
                 let is_link = {
@@ -67,18 +85,27 @@ impl AttachmentSourcePolicy {
                 };
                 #[cfg(not(windows))]
                 let is_link = metadata.file_type().is_symlink();
-                anyhow::ensure!(!is_link, "attachment source contains a symlink or reparse point");
+                anyhow::ensure!(
+                    !is_link,
+                    "attachment source contains a symlink or reparse point"
+                );
             }
             // Native handle-relative traversal also fences replacement races at parents.
             let file = crate::local_attachment_snapshot::open_resolved_file_without_following(
                 &resolved_root.join(relative),
             )?;
             let metadata = file.metadata()?;
-            anyhow::ensure!(metadata.is_file(), "attachment source is not a regular file");
+            anyhow::ensure!(
+                metadata.is_file(),
+                "attachment source is not a regular file"
+            );
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
-                anyhow::ensure!(metadata.nlink() == 1, "hard-linked attachment source is forbidden");
+                anyhow::ensure!(
+                    metadata.nlink() == 1,
+                    "hard-linked attachment source is forbidden"
+                );
             }
             #[cfg(windows)]
             {
@@ -636,10 +663,12 @@ pub fn validate_source_attachment_with_policy(
 ) -> std::result::Result<(), LocalAttachmentFailure> {
     let path = Path::new(&source_ref.source_path);
     if matches!(policy, AttachmentSourcePolicy::ConfinedRoots(_)) {
-        policy.validate_path(path).map_err(|error| LocalAttachmentFailure::io(
-            &source_ref.id,
-            std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.to_string()),
-        ))?;
+        policy.validate_path(path).map_err(|error| {
+            LocalAttachmentFailure::io(
+                &source_ref.id,
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.to_string()),
+            )
+        })?;
         return if source_ref.kind == LocalAttachmentKind::File {
             Ok(())
         } else {
@@ -935,7 +964,11 @@ pub fn resolve_source_attachments_for_run_with_extract_root(
     for source_ref in source_refs {
         validate_source_attachment(source_ref).map_err(anyhow::Error::new)?;
         resolved.push(source_ref.source_path.clone());
-        if let Some(text) = source_ref.extracted_text.as_deref().filter(|text| !text.trim().is_empty()) {
+        if let Some(text) = source_ref
+            .extracted_text
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+        {
             let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
             let root = workspace_root
                 .map(|root| root.join(".loom-attachment-text"))
@@ -945,7 +978,11 @@ pub fn resolve_source_attachments_for_run_with_extract_root(
             if !path.exists() {
                 fs::write(&path, text).context("office_attachment_extract_write_failed")?;
             }
-            resolved.push(path.to_str().context("office attachment extract path must be valid UTF-8")?.to_string());
+            resolved.push(
+                path.to_str()
+                    .context("office attachment extract path must be valid UTF-8")?
+                    .to_string(),
+            );
         }
     }
     Ok(resolved)
@@ -1082,7 +1119,8 @@ mod tests {
         let pasted = root.join("users/alice/attachments/camp-1/paste.txt");
         fs::create_dir_all(pasted.parent().unwrap()).unwrap();
         fs::write(&pasted, b"pasted").unwrap();
-        let refs = [upload, artifact, pasted].map(|path| observe_source_attachment(&path, "file", None).unwrap());
+        let refs = [upload, artifact, pasted]
+            .map(|path| observe_source_attachment(&path, "file", None).unwrap());
         let policy = AttachmentSourcePolicy::for_request(false, &data, &camp_files);
         validate_source_attachments_with_policy(&refs, &policy).unwrap();
         fs::remove_dir_all(root).unwrap();
@@ -1097,7 +1135,8 @@ mod tests {
         let seed = uploads.join("source");
         fs::write(&seed, b"safe").unwrap();
         let reference = observe_source_attachment(&seed, "file", None).unwrap();
-        let policy = AttachmentSourcePolicy::for_request(false, &data, &root.join("users/alice/camp-files"));
+        let policy =
+            AttachmentSourcePolicy::for_request(false, &data, &root.join("users/alice/camp-files"));
         for path in [
             PathBuf::from("/etc/passwd"),
             root.join("users/bob/core/uploads/source"),
@@ -1110,7 +1149,11 @@ mod tests {
         ] {
             let mut source = reference.clone();
             source.source_path = path.to_string_lossy().into_owned();
-            assert!(validate_source_attachment_with_policy(&source, &policy).is_err(), "{}", path.display());
+            assert!(
+                validate_source_attachment_with_policy(&source, &policy).is_err(),
+                "{}",
+                path.display()
+            );
         }
         let missing_root = AttachmentSourcePolicy::ConfinedRoots(vec![data.join("not-created")]);
         assert!(validate_source_attachment_with_policy(&reference, &missing_root).is_err());
@@ -1137,7 +1180,10 @@ mod tests {
         for leaf in ["leaf", "parent/secret", "hardlink", "socket"] {
             let mut source = reference.clone();
             source.source_path = uploads.join(leaf).to_string_lossy().into_owned();
-            assert!(validate_source_attachment_with_policy(&source, &policy).is_err(), "{leaf}");
+            assert!(
+                validate_source_attachment_with_policy(&source, &policy).is_err(),
+                "{leaf}"
+            );
         }
         drop(socket);
         fs::remove_dir_all(root).unwrap();
@@ -1154,7 +1200,8 @@ mod tests {
             observe_source_attachment(&root, "directory", None).unwrap(),
         ];
         validate_source_attachments(&refs).unwrap();
-        validate_source_attachments_with_policy(&refs, &AttachmentSourcePolicy::UnrestrictedOwner).unwrap();
+        validate_source_attachments_with_policy(&refs, &AttachmentSourcePolicy::UnrestrictedOwner)
+            .unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1171,7 +1218,11 @@ mod tests {
         for leaf in ["symlink", "hardlink"] {
             let source = observe_source_attachment(&root.join(leaf), "file", None).unwrap();
             validate_source_attachment(&source).unwrap();
-            validate_source_attachment_with_policy(&source, &AttachmentSourcePolicy::UnrestrictedOwner).unwrap();
+            validate_source_attachment_with_policy(
+                &source,
+                &AttachmentSourcePolicy::UnrestrictedOwner,
+            )
+            .unwrap();
         }
         fs::remove_dir_all(root).unwrap();
     }
@@ -1226,23 +1277,26 @@ mod tests {
 
     #[test]
     fn resolver_writes_extracted_office_text_inside_the_run_workspace() {
-        let root = std::env::temp_dir().join(format!("loom-office-extract-root-{}", Uuid::new_v4()));
-        let source_root = std::env::temp_dir().join(format!("loom-office-source-{}", Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("loom-office-extract-root-{}", Uuid::new_v4()));
+        let source_root =
+            std::env::temp_dir().join(format!("loom-office-source-{}", Uuid::new_v4()));
         fs::create_dir_all(&source_root).unwrap();
         let source = source_root.join("sample.docx");
         fs::write(&source, b"ooxml bytes").unwrap();
         let mut source_ref = observe_source_attachment(&source, "sample.docx", None).unwrap();
         source_ref.extracted_text = Some("DOCX_MARKER_4677".to_string());
 
-        let resolved = resolve_source_attachments_for_run_with_extract_root(
-            &[source_ref],
-            Some(&root),
-        )
-        .unwrap();
+        let resolved =
+            resolve_source_attachments_for_run_with_extract_root(&[source_ref], Some(&root))
+                .unwrap();
         assert_eq!(resolved.len(), 2);
         assert_eq!(resolved[0], source.to_string_lossy());
         let extracted = Path::new(&resolved[1]);
-        assert_eq!(extracted.parent(), Some(root.join(".loom-attachment-text").as_path()));
+        assert_eq!(
+            extracted.parent(),
+            Some(root.join(".loom-attachment-text").as_path())
+        );
         assert_eq!(fs::read_to_string(extracted).unwrap(), "DOCX_MARKER_4677");
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(source_root).unwrap();

@@ -25,7 +25,11 @@ use loom_core::{
 };
 
 #[derive(Parser)]
-#[command(name = "loom-host", version, about = "Run the shared LOOM Host without Electron")]
+#[command(
+    name = "loom-host",
+    version,
+    about = "Run the shared LOOM Host without Electron"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -38,7 +42,10 @@ enum Command {
     /// Private parent-pipe adapter for one isolated member Core.
     TenantCore(TenantCoreArgs),
     /// Offline recovery on a stopped Host; never expose this over HTTP.
-    AuthResetOwner { #[arg(long)] data_dir: PathBuf },
+    AuthResetOwner {
+        #[arg(long)]
+        data_dir: PathBuf,
+    },
     /// Generate a management token for an operator. Treat stdout as a secret.
     Token,
     /// Prepare only the explicitly selected private directory and print path arguments.
@@ -130,8 +137,8 @@ async fn tenant_frame(output: &TenantOutput, value: serde_json::Value) -> Result
 /// An owned pipe, not the legacy desktop stdio protocol. No request can select
 /// Desktop identity or elevate itself to the Host owner.
 fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     use serde_json::json;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     // Fail closed before any child work: the member workspace root is admitted once,
     // from the Host's own argument, never from a request body.
     let workspace_root = loom_web::admit_tenant_workspace_root(&args.workspace_root)?;
@@ -147,7 +154,9 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
     };
     let (core, runner) = embedded(config, environment)?;
     let runner = runner.with_confined_attachment_sources(true);
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
     let result = runtime.block_on(async {
         let output = Arc::new(tokio::sync::Mutex::new(tokio::io::BufWriter::new(tokio::io::stdout())));
         let mut events = core.subscribe();
@@ -289,7 +298,10 @@ pub fn run_host() -> Result<()> {
         match Cli::parse().command {
             Command::TenantCore(args) => return run_tenant_core(args),
             Command::AuthResetOwner { data_dir } => {
-                anyhow::ensure!(data_dir.is_absolute() && data_dir.is_dir(), "an existing absolute data directory is required");
+                anyhow::ensure!(
+                    data_dir.is_absolute() && data_dir.is_dir(),
+                    "an existing absolute data directory is required"
+                );
                 let _lease = loom_core::core_data_dir_lock::CoreDataDirLease::acquire(&data_dir)?;
                 let credentials = loom_web::WebSessions::open(&data_dir, None)?;
                 credentials.close()?;

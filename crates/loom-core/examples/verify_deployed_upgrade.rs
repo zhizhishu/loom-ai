@@ -24,7 +24,9 @@ fn main() -> anyhow::Result<()> {
     let temporary = std::env::temp_dir().canonicalize()?;
     anyhow::ensure!(
         root.starts_with(&temporary)
-            && root.file_name().and_then(|v| v.to_str())
+            && root
+                .file_name()
+                .and_then(|v| v.to_str())
                 .is_some_and(|v| v.starts_with("loom-joined-upgrade-")),
         "only explicitly named copies under the OS temporary directory are accepted"
     );
@@ -34,17 +36,26 @@ fn main() -> anyhow::Result<()> {
     let lease = CoreDataDirLease::acquire(&root)?;
     let entries_before = directory_entries(&root)?;
     anyhow::ensure!(
-        matches!(DatabaseAdmission::assess(&lease)?, AdmissionAssessment::Blocked(_)),
+        matches!(
+            DatabaseAdmission::assess(&lease)?,
+            AdmissionAssessment::Blocked(_)
+        ),
         "historical stores must be refused, never upgraded"
     );
-    anyhow::ensure!(before == Sha256::digest(std::fs::read(&path)?), "refusal changed the database");
+    anyhow::ensure!(
+        before == Sha256::digest(std::fs::read(&path)?),
+        "refusal changed the database"
+    );
     anyhow::ensure!(
         entries_before == directory_entries(&root)?,
         "refusal created or removed files next to the database"
     );
-    println!("{}", serde_json::json!({
-        "legacyRefused": true, "databaseUnchanged": true,
-        "scope": "read-only admission of an isolated historical copy; no migration or startup"
-    }));
+    println!(
+        "{}",
+        serde_json::json!({
+            "legacyRefused": true, "databaseUnchanged": true,
+            "scope": "read-only admission of an isolated historical copy; no migration or startup"
+        })
+    );
     Ok(())
 }

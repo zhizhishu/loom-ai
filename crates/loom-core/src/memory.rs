@@ -694,19 +694,36 @@ impl MemoryService {
                     envelope.payload.directed_actor_agent_id.clone(),
                 )?,
                 MemoryScopeKind::Companion => MemoryScope::companion(
-                    envelope.payload.companion_agent_id.clone().context("legacy companion")?,
+                    envelope
+                        .payload
+                        .companion_agent_id
+                        .clone()
+                        .context("legacy companion")?,
                 ),
             };
             let candidate = Candidate {
-                scope, kind: candidate.kind, body_bytes: candidate.body.len() as i64,
-                body: candidate.body, retrieval_keys: candidate.retrieval_keys,
+                scope,
+                kind: candidate.kind,
+                body_bytes: candidate.body.len() as i64,
+                body: candidate.body,
+                retrieval_keys: candidate.retrieval_keys,
                 review_after: candidate.review_after,
             };
-            let (id, revision) = insert_memory(tx, &candidate, MemoryCreationOrigin::User,
-                &actor, None, &Utc::now().to_rfc3339())?;
-            Ok(CommandHandlerResult::applied("legacy_fixture", json!({
-                "memoryId": id, "revisionId": revision, "version": 1
-            }), None))
+            let (id, revision) = insert_memory(
+                tx,
+                &candidate,
+                MemoryCreationOrigin::User,
+                &actor,
+                None,
+                &Utc::now().to_rfc3339(),
+            )?;
+            Ok(CommandHandlerResult::applied(
+                "legacy_fixture",
+                json!({
+                    "memoryId": id, "revisionId": revision, "version": 1
+                }),
+                None,
+            ))
         })
     }
 
@@ -721,13 +738,16 @@ impl MemoryService {
             let input = &envelope.payload;
             let candidate = if let Some(target) = &input.target {
                 HearthReviewCandidate::Revise {
-                    memory_id: &target.memory_id, base_revision_id: &target.revision_id,
-                    body: &input.body, retrieval_keys: &input.retrieval_keys,
+                    memory_id: &target.memory_id,
+                    base_revision_id: &target.revision_id,
+                    body: &input.body,
+                    retrieval_keys: &input.retrieval_keys,
                 }
             } else {
                 HearthReviewCandidate::Add {
                     kind: input.kind.context("legacy kind")?,
-                    body: &input.body, retrieval_keys: &input.retrieval_keys,
+                    body: &input.body,
+                    retrieval_keys: &input.retrieval_keys,
                 }
             };
             save_hearth_review_item(tx, envelope, &actor, candidate)
@@ -943,7 +963,10 @@ impl MemoryService {
                 return Ok(version_conflict(&record));
             }
             if !matches!(record.lifecycle.as_str(), "active" | "retired") {
-                return Ok(rejected("memory.lifecycle_conflict", "Only active or retired Memory can be assigned"));
+                return Ok(rejected(
+                    "memory.lifecycle_conflict",
+                    "Only active or retired Memory can be assigned",
+                ));
             }
             let unassigned = record.scope.as_ref().is_some_and(|scope| {
                 scope.kind == MemoryScopeKind::Hearth
@@ -951,7 +974,10 @@ impl MemoryService {
                         && scope.relationship_direction == Some(RelationshipDirection::Mutual))
             });
             if !unassigned {
-                return Ok(rejected("memory.scope_forbidden", "Only unassigned Memory can be assigned"));
+                return Ok(rejected(
+                    "memory.scope_forbidden",
+                    "Only unassigned Memory can be assigned",
+                ));
             }
             require_agent_profile(transaction, &envelope.payload.companion_agent_id)?;
             let scope = MemoryScope::companion(envelope.payload.companion_agent_id.clone());
@@ -959,8 +985,12 @@ impl MemoryService {
                 ensure_capacity(
                     transaction,
                     &scope,
-                    record.current_body_utf8_bytes.context("Memory has no body byte count")?,
-                    record.creation_origin.context("Memory has no creation origin")?,
+                    record
+                        .current_body_utf8_bytes
+                        .context("Memory has no body byte count")?,
+                    record
+                        .creation_origin
+                        .context("Memory has no creation origin")?,
                     Some(&BTreeSet::from([record.id.clone()])),
                 )?;
             }
@@ -977,7 +1007,12 @@ impl MemoryService {
                     version = version + 1, updated_at = ?3
                 WHERE id = ?1 AND version = ?4
                 "#,
-                params![record.id, envelope.payload.companion_agent_id, now, record.version],
+                params![
+                    record.id,
+                    envelope.payload.companion_agent_id,
+                    now,
+                    record.version
+                ],
             )?;
             anyhow::ensure!(changed == 1, "Memory assignment CAS failed");
             refresh_memory_fts(transaction, &record.id)?;
@@ -986,11 +1021,20 @@ impl MemoryService {
                 "revisionId": record.current_revision_id,
                 "version": record.version + 1,
             });
-            append_memory_event(transaction, "memory.assigned", &record.id, envelope, payload.clone())?;
+            append_memory_event(
+                transaction,
+                "memory.assigned",
+                &record.id,
+                envelope,
+                payload.clone(),
+            )?;
             Ok(CommandHandlerResult::applied(
                 "memory_assigned",
                 payload,
-                Some(EntityReference { entity_type: "memory".to_string(), entity_id: record.id }),
+                Some(EntityReference {
+                    entity_type: "memory".to_string(),
+                    entity_id: record.id,
+                }),
             ))
         })
     }
@@ -1400,107 +1444,294 @@ mod slow_tests {
         let directory = std::env::temp_dir().join(format!("loom-memory-assign-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         // This owner must exercise committed WAL pages, unlike ordinary fast fixtures.
-        database.connection().execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;").unwrap();
+        database
+            .connection()
+            .execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+            .unwrap();
         configure_test_runtime(&database, &["agent_1", "agent_2"]);
         let service = MemoryService::default();
-        let legacy = |index| CreateMemoryCommand { scope: MemoryScopeKind::Hearth,
-            companion_agent_id: None, ..companion_candidate(index) };
-        let first = service.seed_legacy(&mut database, &user_envelope("legacy-active", legacy(1))).unwrap();
-        let id = first.result.payload["memoryId"].as_str().unwrap().to_string();
+        let legacy = |index| CreateMemoryCommand {
+            scope: MemoryScopeKind::Hearth,
+            companion_agent_id: None,
+            ..companion_candidate(index)
+        };
+        let first = service
+            .seed_legacy(&mut database, &user_envelope("legacy-active", legacy(1)))
+            .unwrap();
+        let id = first.result.payload["memoryId"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let before = serde_json::to_value(service.get(&database, &id).unwrap().unwrap()).unwrap();
-        let command = user_envelope("assign-active", AssignMemoryCommand {
-            memory_id: id.clone(), expected_version: 1, companion_agent_id: "agent_1".to_string(),
-        });
+        let command = user_envelope(
+            "assign-active",
+            AssignMemoryCommand {
+                memory_id: id.clone(),
+                expected_version: 1,
+                companion_agent_id: "agent_1".to_string(),
+            },
+        );
         let count = service.list(&database).unwrap().memories.len();
         let applied = service.assign(&mut database, &command).unwrap();
         assert_eq!(applied.result.status, CommandResultStatus::Applied);
-        assert_eq!(applied.result.payload["revisionId"], before["currentRevisionId"]);
+        assert_eq!(
+            applied.result.payload["revisionId"],
+            before["currentRevisionId"]
+        );
         assert_eq!(applied.result.payload["version"], 2);
         let after = serde_json::to_value(service.get(&database, &id).unwrap().unwrap()).unwrap();
-        for field in ["id", "currentRevisionId", "revisions", "creationOrigin", "lifecycle", "currentSourceCampId", "createdAt"] {
+        for field in [
+            "id",
+            "currentRevisionId",
+            "revisions",
+            "creationOrigin",
+            "lifecycle",
+            "currentSourceCampId",
+            "createdAt",
+        ] {
             assert_eq!(before[field], after[field], "{field}");
         }
         assert_eq!(service.list(&database).unwrap().memories.len(), count);
         let backups = directory.join("memory-assignment-backups");
-        let paths = std::fs::read_dir(&backups).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
+        let paths = std::fs::read_dir(&backups)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
         assert_eq!(paths.len(), 1);
         let backup = Connection::open(&paths[0]).unwrap();
-        assert_eq!(backup.query_row("SELECT scope_kind FROM memory WHERE id=?1", [&id], |r| r.get::<_, String>(0)).unwrap(), "hearth");
-        assert_eq!(backup.query_row("SELECT count(*) FROM memory", [], |r| r.get::<_, i64>(0)).unwrap(), count as i64);
+        assert_eq!(
+            backup
+                .query_row("SELECT scope_kind FROM memory WHERE id=?1", [&id], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap(),
+            "hearth"
+        );
+        assert_eq!(
+            backup
+                .query_row("SELECT count(*) FROM memory", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            count as i64
+        );
         drop(backup);
         assert!(service.assign(&mut database, &command).unwrap().replayed);
         assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1);
         let mut denied = command.clone();
         denied.command_id = "assign-agent-denied".into();
-        denied.actor = ActorRef::Agent { agent_id: "agent_1".into(), source_agent_run_id: "run".into() };
+        denied.actor = ActorRef::Agent {
+            agent_id: "agent_1".into(),
+            source_agent_run_id: "run".into(),
+        };
         denied.execution_epoch = Some(1);
-        assert_eq!(service.assign(&mut database, &denied).unwrap().result.code, "memory.capability_denied");
-        let second = service.seed_legacy(&mut database, &user_envelope("legacy-retired", legacy(2))).unwrap();
-        let retired_id = second.result.payload["memoryId"].as_str().unwrap().to_string();
-        service.retire(&mut database, &user_envelope("retire-legacy", RetireMemoryCommand { memory_id: retired_id.clone(), expected_version: 1 })).unwrap();
+        assert_eq!(
+            service.assign(&mut database, &denied).unwrap().result.code,
+            "memory.capability_denied"
+        );
+        let second = service
+            .seed_legacy(&mut database, &user_envelope("legacy-retired", legacy(2)))
+            .unwrap();
+        let retired_id = second.result.payload["memoryId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        service
+            .retire(
+                &mut database,
+                &user_envelope(
+                    "retire-legacy",
+                    RetireMemoryCommand {
+                        memory_id: retired_id.clone(),
+                        expected_version: 1,
+                    },
+                ),
+            )
+            .unwrap();
         database.connection().execute(
             "UPDATE memory SET scope_kind='relationship',relationship_agent_low_id='agent_1',relationship_agent_high_id='agent_2',relationship_direction='mutual' WHERE id=?1",
             [&retired_id],
         ).unwrap();
-        let retired = user_envelope("assign-retired", AssignMemoryCommand { memory_id: retired_id.clone(), expected_version: 2, companion_agent_id: "agent_2".into() });
-        let mut stale = retired.clone(); stale.command_id = "assign-stale".into(); stale.payload.expected_version = 1;
-        assert_eq!(service.assign(&mut database, &stale).unwrap().result.status, CommandResultStatus::Rejected);
-        let before_failure = serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap();
+        let retired = user_envelope(
+            "assign-retired",
+            AssignMemoryCommand {
+                memory_id: retired_id.clone(),
+                expected_version: 2,
+                companion_agent_id: "agent_2".into(),
+            },
+        );
+        let mut stale = retired.clone();
+        stale.command_id = "assign-stale".into();
+        stale.payload.expected_version = 1;
+        assert_eq!(
+            service.assign(&mut database, &stale).unwrap().result.status,
+            CommandResultStatus::Rejected
+        );
+        let before_failure =
+            serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap();
         let total_before_failure = service.list(&database).unwrap().memories.len();
         // A filesystem obstruction must not consume the assignment or change any row.
         std::fs::rename(&backups, directory.join("saved-backups")).unwrap();
         std::fs::write(&backups, b"blocked").unwrap();
         assert!(service.assign(&mut database, &retired).is_err());
-        assert_eq!(serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap(), before_failure);
-        assert_eq!(service.list(&database).unwrap().memories.len(), total_before_failure);
+        assert_eq!(
+            serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap(),
+            before_failure
+        );
+        assert_eq!(
+            service.list(&database).unwrap().memories.len(),
+            total_before_failure
+        );
         std::fs::remove_file(&backups).unwrap();
         std::fs::rename(directory.join("saved-backups"), &backups).unwrap();
         database.connection().execute_batch("CREATE TEMP TRIGGER fail_assign BEFORE UPDATE OF scope_kind ON memory BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
         assert!(service.assign(&mut database, &retired).is_err());
-        assert_eq!(serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap(), before_failure);
-        assert_eq!(service.list(&database).unwrap().memories.len(), total_before_failure);
-        database.connection().execute_batch("DROP TRIGGER fail_assign").unwrap();
-        assert_eq!(service.assign(&mut database, &retired).unwrap().result.status, CommandResultStatus::Applied);
+        assert_eq!(
+            serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap(),
+            before_failure
+        );
+        assert_eq!(
+            service.list(&database).unwrap().memories.len(),
+            total_before_failure
+        );
+        database
+            .connection()
+            .execute_batch("DROP TRIGGER fail_assign")
+            .unwrap();
+        assert_eq!(
+            service
+                .assign(&mut database, &retired)
+                .unwrap()
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
         let assigned = service.get(&database, &retired_id).unwrap().unwrap();
-        assert_eq!(assigned.lifecycle, "retired"); assert_eq!(assigned.revisions.len(), 1);
-        service.forget(&mut database, &user_envelope("forget-assigned", ForgetMemoryCommand { memory_id: retired_id.clone(), expected_version: 3 })).unwrap();
-        let mut forgotten = retired; forgotten.command_id = "assign-forgotten".into(); forgotten.payload.expected_version = 4;
-        assert_eq!(service.assign(&mut database, &forgotten).unwrap().result.code, "memory.lifecycle_conflict");
-        for candidate in [legacy(3), CreateMemoryCommand {
-            scope: MemoryScopeKind::Relationship, companion_agent_id: None,
-            relationship_agent_ids: vec!["agent_1".into(), "agent_2".into()],
-            direction: Some(RelationshipDirection::Mutual), ..companion_candidate(4)
-        }] {
-            let rejected = service.create(&mut database, &user_envelope(Uuid::new_v4().to_string(), candidate.clone())).unwrap();
+        assert_eq!(assigned.lifecycle, "retired");
+        assert_eq!(assigned.revisions.len(), 1);
+        service
+            .forget(
+                &mut database,
+                &user_envelope(
+                    "forget-assigned",
+                    ForgetMemoryCommand {
+                        memory_id: retired_id.clone(),
+                        expected_version: 3,
+                    },
+                ),
+            )
+            .unwrap();
+        let mut forgotten = retired;
+        forgotten.command_id = "assign-forgotten".into();
+        forgotten.payload.expected_version = 4;
+        assert_eq!(
+            service
+                .assign(&mut database, &forgotten)
+                .unwrap()
+                .result
+                .code,
+            "memory.lifecycle_conflict"
+        );
+        for candidate in [
+            legacy(3),
+            CreateMemoryCommand {
+                scope: MemoryScopeKind::Relationship,
+                companion_agent_id: None,
+                relationship_agent_ids: vec!["agent_1".into(), "agent_2".into()],
+                direction: Some(RelationshipDirection::Mutual),
+                ..companion_candidate(4)
+            },
+        ] {
+            let rejected = service
+                .create(
+                    &mut database,
+                    &user_envelope(Uuid::new_v4().to_string(), candidate.clone()),
+                )
+                .unwrap();
             assert_eq!(rejected.result.code, "memory.scope_forbidden");
-            let rejected = service.supersede(&mut database, &user_envelope(Uuid::new_v4().to_string(), SupersedeMemoriesCommand {
-                predecessors: vec![MemoryVersionRef { memory_id: id.clone(), expected_version: 2 }],
-                successor: SupersessionSuccessor::Create { candidate },
-            })).unwrap();
+            let rejected = service
+                .supersede(
+                    &mut database,
+                    &user_envelope(
+                        Uuid::new_v4().to_string(),
+                        SupersedeMemoriesCommand {
+                            predecessors: vec![MemoryVersionRef {
+                                memory_id: id.clone(),
+                                expected_version: 2,
+                            }],
+                            successor: SupersessionSuccessor::Create { candidate },
+                        },
+                    ),
+                )
+                .unwrap();
             assert_eq!(rejected.result.code, "memory.scope_forbidden");
         }
         assert_eq!(service.list(&database).unwrap().memories.len(), count + 1);
-        let capacity_source = service.seed_legacy(&mut database, &user_envelope("legacy-over-capacity", legacy(5))).unwrap();
-        let capacity_id = capacity_source.result.payload["memoryId"].as_str().unwrap().to_string();
+        let capacity_source = service
+            .seed_legacy(
+                &mut database,
+                &user_envelope("legacy-over-capacity", legacy(5)),
+            )
+            .unwrap();
+        let capacity_id = capacity_source.result.payload["memoryId"]
+            .as_str()
+            .unwrap()
+            .to_string();
         for index in 0..8 {
             let mut candidate = sized_companion_candidate(index, MEMORY_BODY_MAX_BYTES);
             candidate.companion_agent_id = Some("agent_2".into());
-            assert_eq!(service.create(&mut database, &user_envelope(format!("fill-assignment-{index}"), candidate)).unwrap().result.status, CommandResultStatus::Applied);
+            assert_eq!(
+                service
+                    .create(
+                        &mut database,
+                        &user_envelope(format!("fill-assignment-{index}"), candidate)
+                    )
+                    .unwrap()
+                    .result
+                    .status,
+                CommandResultStatus::Applied
+            );
         }
-        let masquerade = service.supersede(&mut database, &user_envelope("not-assignment", SupersedeMemoriesCommand {
-            predecessors: vec![MemoryVersionRef { memory_id: capacity_id.clone(), expected_version: 1 }],
-            successor: SupersessionSuccessor::Create { candidate: companion_candidate(50) },
-        })).unwrap();
+        let masquerade = service
+            .supersede(
+                &mut database,
+                &user_envelope(
+                    "not-assignment",
+                    SupersedeMemoriesCommand {
+                        predecessors: vec![MemoryVersionRef {
+                            memory_id: capacity_id.clone(),
+                            expected_version: 1,
+                        }],
+                        successor: SupersessionSuccessor::Create {
+                            candidate: companion_candidate(50),
+                        },
+                    },
+                ),
+            )
+            .unwrap();
         assert_eq!(masquerade.result.code, "memory.assignment_required");
-        let before_capacity = serde_json::to_value(service.get(&database, &capacity_id).unwrap()).unwrap();
+        let before_capacity =
+            serde_json::to_value(service.get(&database, &capacity_id).unwrap()).unwrap();
         let backup_count = std::fs::read_dir(&backups).unwrap().count();
-        let over = service.assign(&mut database, &user_envelope("assign-over-capacity", AssignMemoryCommand {
-            memory_id: capacity_id.clone(), expected_version: 1, companion_agent_id: "agent_2".into(),
-        })).unwrap();
+        let over = service
+            .assign(
+                &mut database,
+                &user_envelope(
+                    "assign-over-capacity",
+                    AssignMemoryCommand {
+                        memory_id: capacity_id.clone(),
+                        expected_version: 1,
+                        companion_agent_id: "agent_2".into(),
+                    },
+                ),
+            )
+            .unwrap();
         assert_eq!(over.result.code, "memory.capacity_exceeded");
-        assert_eq!(serde_json::to_value(service.get(&database, &capacity_id).unwrap()).unwrap(), before_capacity);
+        assert_eq!(
+            serde_json::to_value(service.get(&database, &capacity_id).unwrap()).unwrap(),
+            before_capacity
+        );
         assert_eq!(std::fs::read_dir(&backups).unwrap().count(), backup_count);
-        drop(database); std::fs::remove_dir_all(directory).unwrap();
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -1515,7 +1746,10 @@ mod slow_tests {
             let created = service
                 .create(
                     &mut database,
-                    &user_envelope(format!("memory-capacity-{index}"), companion_candidate(index)),
+                    &user_envelope(
+                        format!("memory-capacity-{index}"),
+                        companion_candidate(index),
+                    ),
                 )
                 .unwrap();
             memory_ids.push(
@@ -1626,7 +1860,10 @@ mod slow_tests {
             .unwrap();
         assert_eq!(capacity.active_count, 8);
         assert_eq!(capacity.active_body_bytes, COMPANION_ACTIVE_BODY_MAX_BYTES);
-        assert_eq!(capacity.max_body_bytes, Some(COMPANION_ACTIVE_BODY_MAX_BYTES));
+        assert_eq!(
+            capacity.max_body_bytes,
+            Some(COMPANION_ACTIVE_BODY_MAX_BYTES)
+        );
 
         let overflow_envelope =
             user_envelope("body-capacity-overflow", sized_companion_candidate(90, 2));
@@ -1966,10 +2203,13 @@ mod slow_tests {
         let predecessor = service
             .create(
                 &mut database,
-                &user_envelope("supersession-predecessor", CreateMemoryCommand {
-                    companion_agent_id: Some("agent_2".to_string()),
-                    ..companion_candidate(1)
-                }),
+                &user_envelope(
+                    "supersession-predecessor",
+                    CreateMemoryCommand {
+                        companion_agent_id: Some("agent_2".to_string()),
+                        ..companion_candidate(1)
+                    },
+                ),
             )
             .unwrap();
         let predecessor_id = predecessor.result.payload["memoryId"]
@@ -2091,10 +2331,13 @@ mod slow_tests {
         let predecessor = service
             .create(
                 &mut database,
-                &user_envelope("capacity-predecessor", CreateMemoryCommand {
-                    companion_agent_id: Some("agent_2".to_string()),
-                    ..companion_candidate(1)
-                }),
+                &user_envelope(
+                    "capacity-predecessor",
+                    CreateMemoryCommand {
+                        companion_agent_id: Some("agent_2".to_string()),
+                        ..companion_candidate(1)
+                    },
+                ),
             )
             .unwrap();
         let predecessor_id = predecessor.result.payload["memoryId"]
@@ -2202,8 +2445,7 @@ mod slow_tests {
 
     #[test]
     fn forget_clears_body_keys_and_search_index() {
-        let directory =
-            std::env::temp_dir().join(format!("loom-memory-forget-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-memory-forget-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         configure_test_runtime(&database, &["agent_1"]);
         let created = MemoryService::default()
@@ -2382,7 +2624,10 @@ fn candidate_from_create(
     if command.scope == MemoryScopeKind::Hearth
         || command.direction == Some(RelationshipDirection::Mutual)
     {
-        return Err(rule_violation("memory.scope_forbidden", "Shared Memory writes are disabled; select an assistant"));
+        return Err(rule_violation(
+            "memory.scope_forbidden",
+            "Shared Memory writes are disabled; select an assistant",
+        ));
     }
     let scope = match command.scope {
         MemoryScopeKind::Hearth => {
@@ -2483,7 +2728,9 @@ fn validate_candidate(transaction: &Transaction<'_>, candidate: &Candidate) -> R
 
 fn backup_before_assignment(source: &std::path::Path) -> Result<()> {
     use crate::platform::private_storage::{create_private_new_file, prepare_private_directory};
-    let directory = source.parent().context("Core data directory is unavailable")?
+    let directory = source
+        .parent()
+        .context("Core data directory is unavailable")?
         .join("memory-assignment-backups");
     prepare_private_directory(&directory)?;
     let destination = directory.join(format!("{}.sqlite3", Uuid::new_v4()));
@@ -2501,15 +2748,26 @@ fn backup_before_assignment(source: &std::path::Path) -> Result<()> {
                 | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
                 | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        let backup = rusqlite::backup::Backup::new(&source_connection, &mut destination_connection)?;
+        let backup =
+            rusqlite::backup::Backup::new(&source_connection, &mut destination_connection)?;
         // The application already owns the writer; fail rather than retrying an
         // incomplete snapshot or copying the live main/WAL files separately.
-        anyhow::ensure!(matches!(backup.step(-1)?, rusqlite::backup::StepResult::Done),
-            "Memory assignment snapshot is incomplete");
+        anyhow::ensure!(
+            matches!(backup.step(-1)?, rusqlite::backup::StepResult::Done),
+            "Memory assignment snapshot is incomplete"
+        );
         drop(backup);
-        let integrity: String = destination_connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-        anyhow::ensure!(integrity == "ok", "Memory assignment snapshot failed integrity check");
-        std::fs::OpenOptions::new().read(true).write(true).open(&destination)?.sync_all()?;
+        let integrity: String =
+            destination_connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        anyhow::ensure!(
+            integrity == "ok",
+            "Memory assignment snapshot failed integrity check"
+        );
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&destination)?
+            .sync_all()?;
         Ok(())
     })();
     if result.is_err() {
@@ -3369,7 +3627,10 @@ fn agent_add_scope(
                     "Hearth add has no Relationship fields",
                 ));
             }
-            Err(rule_violation("memory.scope_forbidden", "Shared Memory writes are disabled; use Companion"))
+            Err(rule_violation(
+                "memory.scope_forbidden",
+                "Shared Memory writes are disabled; use Companion",
+            ))
         }
         MemoryScopeKind::Companion => {
             if input.counterparty_agent_id.is_some() || input.direction.is_some() {
@@ -4259,14 +4520,17 @@ impl MemoryService {
                     record_scope.kind == MemoryScopeKind::Relationship
                         && record_scope.contains_agent(agent)
                         && record_scope.counterparty(agent) == Some(counterparty)
-                        && record_scope.relationship_direction == Some(RelationshipDirection::Directed)
+                        && record_scope.relationship_direction
+                            == Some(RelationshipDirection::Directed)
                         && record_scope.directed_actor_agent_id.as_deref() == Some(agent)
                         && is_current_camp_member(database.connection(), camp_id, counterparty)?
                 }
             };
             if !matches
                 || !memory_source_matches_workspace(
-                    database.connection(), camp_id, record.current_source_camp_id.as_deref(),
+                    database.connection(),
+                    camp_id,
+                    record.current_source_camp_id.as_deref(),
                 )?
             {
                 continue;
@@ -4429,7 +4693,10 @@ impl MemoryService {
         }
         self.execute(database, &normalized, |_transaction| {
             require_user(&normalized.actor)?;
-            Ok(rejected("memory.scope_forbidden", "Shared Memory publication is disabled"))
+            Ok(rejected(
+                "memory.scope_forbidden",
+                "Shared Memory publication is disabled",
+            ))
         })
     }
 
@@ -4573,11 +4840,17 @@ impl MemoryService {
                 }
                 SupersessionSuccessor::Create { candidate } => {
                     let candidate = candidate_from_create(transaction, candidate)?;
-                    if predecessors.iter().any(|record| record.scope.as_ref().is_some_and(|scope| {
-                        scope.kind == MemoryScopeKind::Hearth
-                            || scope.relationship_direction == Some(RelationshipDirection::Mutual)
-                    })) {
-                        return Ok(rejected("memory.assignment_required", "Use memory.assign to preserve unassigned Memory history"));
+                    if predecessors.iter().any(|record| {
+                        record.scope.as_ref().is_some_and(|scope| {
+                            scope.kind == MemoryScopeKind::Hearth
+                                || scope.relationship_direction
+                                    == Some(RelationshipDirection::Mutual)
+                        })
+                    }) {
+                        return Ok(rejected(
+                            "memory.assignment_required",
+                            "Use memory.assign to preserve unassigned Memory history",
+                        ));
                     }
                     validate_candidate(transaction, &candidate)?;
                     PreparedSuccessor::Create(candidate)
@@ -4789,8 +5062,7 @@ impl MemoryService {
                     if record.lifecycle != "active" {
                         return Ok(rejected("memory.unavailable", "Memory is unavailable"));
                     }
-                    if !memory_mutable_by_agent(transaction, &record, agent_id, camp_id)?
-                    {
+                    if !memory_mutable_by_agent(transaction, &record, agent_id, camp_id)? {
                         return Ok(rejected("memory.unavailable", "Memory is unavailable"));
                     }
                     if !agent_revise_target_matches(&record, &normalized.payload, agent_id) {

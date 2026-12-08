@@ -178,8 +178,7 @@ pub struct MissionRecord {
     /// Agent, and only for Agents whose active Run has one of the four provable
     /// causes. Omitted when it would be empty.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub active_run_waits:
-        std::collections::BTreeMap<String, crate::thread_runs::WaitReason>,
+    pub active_run_waits: std::collections::BTreeMap<String, crate::thread_runs::WaitReason>,
     pub start_available: bool,
     pub has_unread: bool,
     pub workspace_ever_created: bool,
@@ -1584,7 +1583,9 @@ mod tests {
             "运行时投递待确认（待投递 1 项）。"
         );
         assert!(
-            encoded["activeRunWaits"]["agent_1"].get("recovery").is_none(),
+            encoded["activeRunWaits"]["agent_1"]
+                .get("recovery")
+                .is_none(),
             "an absent recovery stays absent instead of a guessed action"
         );
         // A settled delivery publishes nothing: the cause needs live facts.
@@ -1601,7 +1602,10 @@ mod tests {
             )
             .unwrap();
         let settled = service.get(&db, &id).unwrap().unwrap();
-        assert_eq!(settled.active_run_waits["agent_1"].kind, crate::thread_runs::WaitReasonKind::Gateway);
+        assert_eq!(
+            settled.active_run_waits["agent_1"].kind,
+            crate::thread_runs::WaitReasonKind::Gateway
+        );
         db.connection()
             .execute(
                 "UPDATE agent_run SET status='succeeded', wait_reason=NULL,

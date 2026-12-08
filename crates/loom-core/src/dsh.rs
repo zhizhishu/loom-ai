@@ -27,51 +27,106 @@ pub(crate) fn attach_remote_settings(
     epoch: i64,
 ) -> Result<()> {
     use loom_protocol::run_bundle::{self, BundleArtifact};
-    anyhow::ensure!(runtime.adapter_kind == AdapterKind::DeepseekHarness, "remote_dsh_adapter");
-    let bootstrap = bundle.files.iter().find(|file| file.artifact == BundleArtifact::BootstrapPrompt)
+    anyhow::ensure!(
+        runtime.adapter_kind == AdapterKind::DeepseekHarness,
+        "remote_dsh_adapter"
+    );
+    let bootstrap = bundle
+        .files
+        .iter()
+        .find(|file| file.artifact == BundleArtifact::BootstrapPrompt)
         .context("remote_dsh_bootstrap_missing")?;
     let settings = DshRemoteSettingsV1 {
-        schema_version:1, adapter_kind:"deepseek-harness".into(), agent_run_id:bundle.run_id.clone(), execution_epoch:epoch,
-        native_binding_id:credential.native_binding_id.clone(), native_binding_generation:credential.native_binding_generation,
-        expected_native_session_id:credential.native_session_id.clone(),
-        bootstrap_payload_digest:format!("{:x}", Sha256::digest(run_bundle::decode_file(bootstrap)?)),
-        permissions:serde_json::from_value(runtime.permissions.values.clone())?,
-        model:serde_json::from_value(json!({"source":runtime.model.source,"modelId":runtime.model.model_id,"options":runtime.model.options,"dshSource":runtime.model.dsh_source}))?,
-        local_hook:None,
+        schema_version: 1,
+        adapter_kind: "deepseek-harness".into(),
+        agent_run_id: bundle.run_id.clone(),
+        execution_epoch: epoch,
+        native_binding_id: credential.native_binding_id.clone(),
+        native_binding_generation: credential.native_binding_generation,
+        expected_native_session_id: credential.native_session_id.clone(),
+        bootstrap_payload_digest: format!(
+            "{:x}",
+            Sha256::digest(run_bundle::decode_file(bootstrap)?)
+        ),
+        permissions: serde_json::from_value(runtime.permissions.values.clone())?,
+        model: serde_json::from_value(
+            json!({"source":runtime.model.source,"modelId":runtime.model.model_id,"options":runtime.model.options,"dshSource":runtime.model.dsh_source}),
+        )?,
+        local_hook: None,
     };
     loom_protocol::run_bundle::attach_dsh_remote_settings(bundle, &settings)?;
     Ok(())
 }
 
-pub(crate) fn remote_settings(bundle: &loom_protocol::run_bundle::RunBundleV1) -> Result<DshRemoteSettingsV1> {
+pub(crate) fn remote_settings(
+    bundle: &loom_protocol::run_bundle::RunBundleV1,
+) -> Result<DshRemoteSettingsV1> {
     loom_protocol::run_bundle::dsh_remote_settings(bundle)?.context("remote_dsh_settings_missing")
 }
 
-pub(crate) fn validate_remote_receipt(receipt: &Value, settings: &DshRemoteSettingsV1) -> Result<()> {
-    anyhow::ensure!(receipt["schemaVersion"] == 1 && receipt["agentRunId"] == settings.agent_run_id
-        && receipt["executionEpoch"] == settings.execution_epoch && receipt["nativeBindingId"] == settings.native_binding_id
-        && receipt["nativeBindingGeneration"] == settings.native_binding_generation
-        && receipt["bootstrapPayloadDigest"] == settings.bootstrap_payload_digest, "remote_dsh_receipt_mismatch");
+pub(crate) fn validate_remote_receipt(
+    receipt: &Value,
+    settings: &DshRemoteSettingsV1,
+) -> Result<()> {
+    anyhow::ensure!(
+        receipt["schemaVersion"] == 1
+            && receipt["agentRunId"] == settings.agent_run_id
+            && receipt["executionEpoch"] == settings.execution_epoch
+            && receipt["nativeBindingId"] == settings.native_binding_id
+            && receipt["nativeBindingGeneration"] == settings.native_binding_generation
+            && receipt["bootstrapPayloadDigest"] == settings.bootstrap_payload_digest,
+        "remote_dsh_receipt_mismatch"
+    );
     Ok(())
 }
 
-pub(crate) fn enrich_remote_message(settings: &DshRemoteSettingsV1, message: &mut Value) -> Result<()> {
-    if message["method"] != "session/update" { return Ok(()); }
-    let params = message.get_mut("params").context("remote_dsh_params_missing")?;
-    let session = params["sessionId"].as_str().context("remote_dsh_session_missing")?.to_string();
+pub(crate) fn enrich_remote_message(
+    settings: &DshRemoteSettingsV1,
+    message: &mut Value,
+) -> Result<()> {
+    if message["method"] != "session/update" {
+        return Ok(());
+    }
+    let params = message
+        .get_mut("params")
+        .context("remote_dsh_params_missing")?;
+    let session = params["sessionId"]
+        .as_str()
+        .context("remote_dsh_session_missing")?
+        .to_string();
     let update = &mut params["update"];
-    if !matches!(update["sessionUpdate"].as_str(), Some("tool_call"|"tool_call_update"|"usage_update")) { return Ok(()); }
+    if !matches!(
+        update["sessionUpdate"].as_str(),
+        Some("tool_call" | "tool_call_update" | "usage_update")
+    ) {
+        return Ok(());
+    }
     validate_remote_receipt(&update["_meta"]["loomDsh"], settings)?;
-    anyhow::ensure!(update["_meta"]["loomDsh"]["sessionId"] == session, "remote_dsh_update_session_mismatch");
+    anyhow::ensure!(
+        update["_meta"]["loomDsh"]["sessionId"] == session,
+        "remote_dsh_update_session_mismatch"
+    );
     if update["sessionUpdate"] == "tool_call" {
-        if let Some(kind) = tool_kind(update["title"].as_str().unwrap_or_default()) { update["kind"] = json!(kind); }
-    } else if update["sessionUpdate"] == "tool_call_update" && matches!(update["status"].as_str(),Some("completed"|"failed")) {
+        if let Some(kind) = tool_kind(update["title"].as_str().unwrap_or_default()) {
+            update["kind"] = json!(kind);
+        }
+    } else if update["sessionUpdate"] == "tool_call_update"
+        && matches!(update["status"].as_str(), Some("completed" | "failed"))
+    {
         let observation = update["_meta"]["loomDshObservation"].clone();
         apply_tool_observation(&session, update, &observation)?;
     } else if update["sessionUpdate"] == "usage_update" {
-        let rows = update["_meta"]["dshUsage"].as_array().context("remote_dsh_usage_missing")?;
-        anyhow::ensure!(rows.len() <= 1024 && rows.iter().all(|row| row["schemaVersion"] == 1
-            && row["sessionId"] == session && row["seq"].is_u64() && row["turn"].is_u64()), "remote_dsh_usage_invalid");
+        let rows = update["_meta"]["dshUsage"]
+            .as_array()
+            .context("remote_dsh_usage_missing")?;
+        anyhow::ensure!(
+            rows.len() <= 1024
+                && rows.iter().all(|row| row["schemaVersion"] == 1
+                    && row["sessionId"] == session
+                    && row["seq"].is_u64()
+                    && row["turn"].is_u64()),
+            "remote_dsh_usage_invalid"
+        );
     }
     Ok(())
 }
@@ -674,7 +729,9 @@ impl DshStdioRelay {
             "dsh_launcher_identity_mismatch"
         );
         anyhow::ensure!(
-            bundle.entry.ends_with(crate::embedded_dsh::EMBEDDED_DSH_ENTRY),
+            bundle
+                .entry
+                .ends_with(crate::embedded_dsh::EMBEDDED_DSH_ENTRY),
             "dsh_entry_identity_mismatch"
         );
         let manifest_sha256 = staged_sha256(
@@ -791,7 +848,10 @@ pub(crate) fn host_patch_identity(root: &Path) -> Result<(PathBuf, String)> {
         );
     }
     let bytes = fs::read(&path)?;
-    Ok((path.canonicalize()?, format!("{:x}", Sha256::digest(&bytes))))
+    Ok((
+        path.canonicalize()?,
+        format!("{:x}", Sha256::digest(&bytes)),
+    ))
 }
 
 /// Writes the patch this Run's native provider must load. Callers that need the
@@ -948,9 +1008,16 @@ pub fn enrich_message(root: &Path, message: &mut Value) -> Result<()> {
 }
 
 fn apply_tool_observation(session_id: &str, update: &mut Value, observation: &Value) -> Result<()> {
-    anyhow::ensure!(observation["schemaVersion"] == 1 && observation["sessionId"] == session_id
-        && observation["callId"] == update["toolCallId"] && observation["isError"].is_boolean(), "dsh_tool_observation_mismatch");
-    let tool = observation["tool"].as_str().context("dsh_tool_name_missing")?;
+    anyhow::ensure!(
+        observation["schemaVersion"] == 1
+            && observation["sessionId"] == session_id
+            && observation["callId"] == update["toolCallId"]
+            && observation["isError"].is_boolean(),
+        "dsh_tool_observation_mismatch"
+    );
+    let tool = observation["tool"]
+        .as_str()
+        .context("dsh_tool_name_missing")?;
     if let Some(kind) = tool_kind(tool) {
         update["kind"] = json!(kind);
     }
@@ -1372,11 +1439,11 @@ mod tests {
             "sessionUpdate":"tool_call_update","toolCallId":"call","status":"completed","_meta":{
                 "loomDsh":receipt,"loomDshObservation":{"schemaVersion":1,"sessionId":"session","callId":"call",
                     "tool":"bash","isError":false,"exitCode":7,"signal":null,"timedOut":false,"aborted":false}}}}});
-        enrich_remote_message(&settings,&mut message).unwrap();
-        assert_eq!(message["params"]["update"]["status"],"failed");
-        assert_eq!(message["params"]["update"]["rawOutput"]["exitCode"],7);
+        enrich_remote_message(&settings, &mut message).unwrap();
+        assert_eq!(message["params"]["update"]["status"], "failed");
+        assert_eq!(message["params"]["update"]["rawOutput"]["exitCode"], 7);
         message["params"]["update"]["_meta"]["loomDsh"]["executionEpoch"] = json!(2);
-        assert!(enrich_remote_message(&settings,&mut message).is_err());
+        assert!(enrich_remote_message(&settings, &mut message).is_err());
     }
 
     #[tokio::test]
@@ -1911,10 +1978,8 @@ mod tests {
 
     #[test]
     fn cospan_dsh_relay_rejects_unverified_path_launcher() {
-        let root = std::env::temp_dir().join(format!(
-            "loom-cospan-dsh-launcher-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("loom-cospan-dsh-launcher-{}", uuid::Uuid::new_v4()));
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         let config = cospan_distribution(&root);
@@ -1936,13 +2001,19 @@ mod tests {
         let error = DshStdioRelay::admit(&config, &other, &workspace)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("cospan_dsh_native_stdio_unavailable"), "{error}");
+        assert!(
+            error.contains("cospan_dsh_native_stdio_unavailable"),
+            "{error}"
+        );
         // The platform gate is explicit: never a silent fallback to native DSH.
         if !cfg!(target_os = "linux") {
             let error = DshStdioRelay::prepare(&config, &runtime, &workspace)
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("cospan_dsh_native_stdio_unavailable"), "{error}");
+            assert!(
+                error.contains("cospan_dsh_native_stdio_unavailable"),
+                "{error}"
+            );
         }
         // Positive control: only the verified bundle closure is admitted, and
         // every frozen digest is read from the bundle rather than from a path.
@@ -1964,7 +2035,11 @@ mod tests {
                 (&relay.entry_sha256, crate::embedded_dsh::EMBEDDED_DSH_ENTRY),
             ] {
                 let bytes = fs::read(bundle_root.join(portable)).unwrap();
-                assert_eq!(*frozen, format!("{:x}", Sha256::digest(&bytes)), "{portable}");
+                assert_eq!(
+                    *frozen,
+                    format!("{:x}", Sha256::digest(&bytes)),
+                    "{portable}"
+                );
             }
             let node = fs::read(bundle_root.join("node").join("node")).unwrap();
             assert_eq!(relay.node_sha256, format!("{:x}", Sha256::digest(&node)));
@@ -2190,10 +2265,8 @@ mod tests {
         // default whenever a Hook is selected; the pinned private envelope is
         // the second half of the same switch. Both are committed together and
         // every legacy admission check stays in force.
-        let root = std::env::temp_dir().join(format!(
-            "loom-dsh-hook-switch-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("loom-dsh-hook-switch-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         configure_host(
             &mut Command::new("dsh"),
@@ -2208,14 +2281,20 @@ mod tests {
         let patch: Value = serde_json::from_slice(&bytes).unwrap();
         // A Run that selected no Hook carries neither half.
         assert!(host_bootstrap_config(&patch).get("localHook").is_none());
-        assert!(host_bootstrap_config(&patch).get("localHookExecutor").is_none());
+        assert!(
+            host_bootstrap_config(&patch)
+                .get("localHookExecutor")
+                .is_none()
+        );
         // A malformed frozen launch never reaches the patch.
         let before = bytes;
         for (schema_version, execution_epoch) in [(2, 1), (1, -1)] {
             let mut invalid = local_hook_launch(&root);
             invalid.schema_version = schema_version;
             invalid.execution_epoch = execution_epoch;
-            let error = configure_local_hooks(&root, &invalid).unwrap_err().to_string();
+            let error = configure_local_hooks(&root, &invalid)
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("local_hook_launch_invalid"), "{error}");
             assert_eq!(fs::read(root.join(HOST_PATCH_FILE)).unwrap(), before);
         }
@@ -2224,7 +2303,10 @@ mod tests {
                 let bytes = fs::read(root.join(HOST_PATCH_FILE)).unwrap();
                 let patch: Value = serde_json::from_slice(&bytes).unwrap();
                 let config = host_bootstrap_config(&patch);
-                assert_eq!(config["localHook"]["snapshotDigest"], launch.snapshot_digest);
+                assert_eq!(
+                    config["localHook"]["snapshotDigest"],
+                    launch.snapshot_digest
+                );
                 assert_eq!(config["localHook"]["agentRunId"], launch.agent_run_id);
                 assert_eq!(config["localHook"]["sandboxMode"], launch.sandbox_mode);
                 // The native adapter is staged beside the patch that loads it.
@@ -2233,7 +2315,10 @@ mod tests {
                 let executor = &config["localHookExecutor"];
                 assert_eq!(executor["schemaVersion"], 1);
                 for key in ["node", "root", "launchPath"] {
-                    assert!(Path::new(executor[key].as_str().unwrap()).is_absolute(), "{key}");
+                    assert!(
+                        Path::new(executor[key].as_str().unwrap()).is_absolute(),
+                        "{key}"
+                    );
                 }
                 for key in ["manifestDigest", "launchDigest"] {
                     let digest = executor[key].as_str().unwrap();
@@ -2261,7 +2346,9 @@ mod tests {
                 assert_eq!(host_bootstrap_config(&patch).get("localHook"), None);
                 if cfg!(not(windows)) {
                     assert!(
-                        error.to_string().contains("local_hook_executor_platform_unsupported"),
+                        error
+                            .to_string()
+                            .contains("local_hook_executor_platform_unsupported"),
                         "{error}"
                     );
                 }
@@ -2269,7 +2356,9 @@ mod tests {
         }
         // Only the Host's own bootstrap insert can receive the switch.
         fs::write(root.join(HOST_PATCH_FILE), b"[]").unwrap();
-        let error = configure_local_hooks(&root, &launch).unwrap_err().to_string();
+        let error = configure_local_hooks(&root, &launch)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("local_hook_bootstrap_missing"), "{error}");
         // A second switch for the same Host is an error, not last-wins.
         let duplicate = json!([{"insert":[{"id":"loom-bootstrap","name":"bootstrap.mjs",
@@ -2279,17 +2368,20 @@ mod tests {
             serde_json::to_vec(&duplicate).unwrap(),
         )
         .unwrap();
-        let error = configure_local_hooks(&root, &launch).unwrap_err().to_string();
-        assert!(error.contains("local_hook_duplicate_configuration"), "{error}");
+        let error = configure_local_hooks(&root, &launch)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("local_hook_duplicate_configuration"),
+            "{error}"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
     async fn local_hook_preparation_admits_only_the_pinned_chain_and_its_exact_facts() {
-        let root = std::env::temp_dir().join(format!(
-            "loom-dsh-hook-ready-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("loom-dsh-hook-ready-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("observations")).unwrap();
         // A Run that selected no Hook owns no marker and never waits.
         assert!(await_local_hook_preparation(&root).await.is_ok());
@@ -2322,9 +2414,8 @@ mod tests {
             "chain":LOCAL_HOOK_CHAIN,
             "manifestDigest":executor["manifestDigest"].clone()});
         let ready_path = root.join("observations/local-hook-ready.json");
-        let write = |ready: &Value| {
-            fs::write(&ready_path, serde_json::to_vec(ready).unwrap()).unwrap()
-        };
+        let write =
+            |ready: &Value| fs::write(&ready_path, serde_json::to_vec(ready).unwrap()).unwrap();
         // Every field is a fence: another Run, epoch, frozen snapshot, policy,
         // chain or executor bundle is a refusal, never a ready Host.
         for (field, value) in [
@@ -2340,8 +2431,14 @@ mod tests {
             let mut changed = ready.clone();
             changed[field] = value;
             write(&changed);
-            let error = await_local_hook_preparation(&root).await.unwrap_err().to_string();
-            assert!(error.contains("local_hook_preparation_mismatch"), "{field}: {error}");
+            let error = await_local_hook_preparation(&root)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("local_hook_preparation_mismatch"),
+                "{field}: {error}"
+            );
         }
         write(&ready);
         await_local_hook_preparation(&root).await.unwrap();
@@ -2350,8 +2447,14 @@ mod tests {
         assert!(await_local_hook_preparation(&root).await.is_err());
         fs::remove_file(root.join("observations/local-hook-ready.json")).unwrap();
         fs::create_dir(root.join("observations/local-hook-ready.json")).unwrap();
-        let error = await_local_hook_preparation(&root).await.unwrap_err().to_string();
-        assert!(error.contains("local_hook_preparation_unreadable"), "{error}");
+        let error = await_local_hook_preparation(&root)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("local_hook_preparation_unreadable"),
+            "{error}"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2361,13 +2464,14 @@ mod tests {
         // receipt per native hook/invoked and hook/result event. Core consumes
         // each receipt once, orders it by the native sequence, and never reads
         // another Session's receipts or the sibling tool-observation channel.
-        let root = std::env::temp_dir().join(format!(
-            "loom-dsh-hook-receipts-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("loom-dsh-hook-receipts-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("observations")).unwrap();
         let prefix = format!("{:x}.hook-", Sha256::digest(b"session-a"));
-        let receipt = |seq: i64| root.join("observations").join(format!("{prefix}{seq}.json"));
+        let receipt = |seq: i64| {
+            root.join("observations")
+                .join(format!("{prefix}{seq}.json"))
+        };
         let write = |seq: i64, kind: &str, session: &str| {
             fs::write(
                 receipt(seq),
@@ -2398,7 +2502,9 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(
-            rows.iter().map(|row| row["seq"].as_i64()).collect::<Vec<_>>(),
+            rows.iter()
+                .map(|row| row["seq"].as_i64())
+                .collect::<Vec<_>>(),
             [Some(1), Some(2)]
         );
         assert_eq!(rows[0]["kind"], "invoked");
@@ -2412,7 +2518,11 @@ mod tests {
             assert_eq!(row["sessionId"], "session-a");
         }
         // The reviewed command and its stderr text never travel in a receipt.
-        assert!(!serde_json::to_string(&enriched).unwrap().contains("reviewed command"));
+        assert!(
+            !serde_json::to_string(&enriched)
+                .unwrap()
+                .contains("reviewed command")
+        );
         assert!(!receipt(1).exists());
         assert!(!receipt(2).exists());
         assert!(tool.exists(), "tool observations are a separate channel");
@@ -2429,7 +2539,9 @@ mod tests {
         assert!(receipt(3).exists());
         // A receipt bound to another Session is a refusal and stays unread.
         write(4, "result", "session-b");
-        let error = enrich_message(&root, &mut message()).unwrap_err().to_string();
+        let error = enrich_message(&root, &mut message())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("local_hook_observation_mismatch"), "{error}");
         assert!(receipt(4).exists());
         fs::remove_file(receipt(3)).unwrap();
@@ -2438,7 +2550,9 @@ mod tests {
         let mut oversized = local_hook_observation(5, "result", "session-a");
         oversized.handler_id = "h".repeat(20_000);
         fs::write(receipt(5), serde_json::to_vec(&oversized).unwrap()).unwrap();
-        let error = enrich_message(&root, &mut message()).unwrap_err().to_string();
+        let error = enrich_message(&root, &mut message())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("local_hook_observation_budget"), "{error}");
         assert!(receipt(5).exists());
         fs::remove_file(receipt(5)).unwrap();
@@ -2458,7 +2572,9 @@ mod tests {
         for seq in 1_000..1_257 {
             write(seq, "invoked", "session-a");
         }
-        let error = enrich_message(&root, &mut message()).unwrap_err().to_string();
+        let error = enrich_message(&root, &mut message())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("local_hook_observation_budget"), "{error}");
         fs::remove_dir_all(root).unwrap();
     }

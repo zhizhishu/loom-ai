@@ -97,7 +97,10 @@ impl WindowsManagedProcess {
         // held through CreateProcessW. Long or verbatim-dependent paths retain
         // their original representation; argv, environment and Job policy do not
         // change.
-        let application = wide_nul(compatible_native_image_path(spec.application()).as_os_str(), "application")?;
+        let application = wide_nul(
+            compatible_native_image_path(spec.application()).as_os_str(),
+            "application",
+        )?;
         let working_directory = match spec.windows_entrypoint() {
             WindowsRuntimeEntrypoint::CommandShim { .. } => {
                 command_shim_working_directory(spec.working_directory())?
@@ -920,16 +923,28 @@ mod tests {
     #[test]
     fn native_image_spelling_preserves_long_and_verbatim_dependent_paths() {
         for (input, expected) in [
-            (r"\\?\C:\Program Files\Git\bin\git.exe", r"C:\Program Files\Git\bin\git.exe"),
+            (
+                r"\\?\C:\Program Files\Git\bin\git.exe",
+                r"C:\Program Files\Git\bin\git.exe",
+            ),
             (r"C:\tools\worker.exe", r"C:\tools\worker.exe"),
             // The existing borrowed-path helper only shortens a safe DOS
             // spelling; UNC stays verbatim rather than being reinterpreted.
-            (r"\\?\UNC\server\share\worker.exe", r"\\?\UNC\server\share\worker.exe"),
+            (
+                r"\\?\UNC\server\share\worker.exe",
+                r"\\?\UNC\server\share\worker.exe",
+            ),
         ] {
-            assert_eq!(compatible_native_image_path(Path::new(input)), Path::new(expected));
+            assert_eq!(
+                compatible_native_image_path(Path::new(input)),
+                Path::new(expected)
+            );
         }
         let long = format!(r"\\?\C:\{}\worker.exe", "directory\\".repeat(35));
-        assert_eq!(compatible_native_image_path(Path::new(&long)), Path::new(&long));
+        assert_eq!(
+            compatible_native_image_path(Path::new(&long)),
+            Path::new(&long)
+        );
         let special = Path::new(r"\\?\C:\a trailing dot.\worker.exe");
         assert_eq!(compatible_native_image_path(special), special);
         for length in [256, 257, 259, 260] {
@@ -938,8 +953,15 @@ mod tests {
             let captured = format!(r"\\?\{ordinary}");
             // dunce also budgets the original four-character verbatim prefix.
             // Keep its conservative limit instead of stripping it ourselves.
-            let expected = if length + 4 <= 260 { &ordinary } else { &captured };
-            assert_eq!(compatible_native_image_path(Path::new(&captured)), Path::new(expected));
+            let expected = if length + 4 <= 260 {
+                &ordinary
+            } else {
+                &captured
+            };
+            assert_eq!(
+                compatible_native_image_path(Path::new(&captured)),
+                Path::new(expected)
+            );
         }
     }
 

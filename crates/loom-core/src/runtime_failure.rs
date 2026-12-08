@@ -221,7 +221,10 @@ pub fn public_codex_terminal_failure(
         let (code, summary) = match (info.as_str(), status) {
             (Some("usageLimitExceeded"), _) => ("runtime_quota_exceeded", "运行时额度不足"),
             (_, Some(402)) => ("runtime_quota_exceeded", "账户额度不足，请检查账单或余额。"),
-            (_, Some(403)) => ("runtime_permission_denied", "账号没有访问权限，请检查模型权限。"),
+            (_, Some(403)) => (
+                "runtime_permission_denied",
+                "账号没有访问权限，请检查模型权限。",
+            ),
             (_, Some(429)) => ("runtime_rate_limited", "请求过于频繁"),
             (_, Some(408 | 504)) => ("runtime_timeout", "等待响应超时，请稍后重试。"),
             (_, Some(500..=599)) => ("runtime_provider_error", "上游服务暂时异常，请稍后重试。"),
@@ -272,22 +275,70 @@ fn classify_high_value_runtime_error(
     // provider status/code evidence precedes generic prose. Keep the existing wire shape.
     let status = runtime_http_status(lower);
     let classified = match status {
-        Some(401) => Some(("runtime_authentication_required", "账号认证未通过，请重新登录或更新访问凭据后重试。", true)),
-        Some(403) => Some(("runtime_permission_denied", "账号没有访问权限，请确认模型权限或更换账号。", false)),
-        Some(402) => Some(("runtime_quota_exceeded", "账户额度不足，请检查订阅、账单或 Provider 余额。", false)),
-        Some(429) => Some(("runtime_rate_limited", "请求过于频繁，请稍等一会儿再重试。", true)),
-        Some(408 | 504) => Some(("runtime_timeout", "等待响应超时，请检查网络后重试，或缩短输入。", true)),
-        Some(500..=599) => Some(("runtime_provider_error", "上游服务暂时异常，请稍后重试或更换模型。", true)),
+        Some(401) => Some((
+            "runtime_authentication_required",
+            "账号认证未通过，请重新登录或更新访问凭据后重试。",
+            true,
+        )),
+        Some(403) => Some((
+            "runtime_permission_denied",
+            "账号没有访问权限，请确认模型权限或更换账号。",
+            false,
+        )),
+        Some(402) => Some((
+            "runtime_quota_exceeded",
+            "账户额度不足，请检查订阅、账单或 Provider 余额。",
+            false,
+        )),
+        Some(429) => Some((
+            "runtime_rate_limited",
+            "请求过于频繁，请稍等一会儿再重试。",
+            true,
+        )),
+        Some(408 | 504) => Some((
+            "runtime_timeout",
+            "等待响应超时，请检查网络后重试，或缩短输入。",
+            true,
+        )),
+        Some(500..=599) => Some((
+            "runtime_provider_error",
+            "上游服务暂时异常，请稍后重试或更换模型。",
+            true,
+        )),
         _ => None,
     };
     if let Some((code, summary, retryable)) = classified {
-        return (RuntimeFailureOrigin::Runtime,
-            if status == Some(401) { RuntimeFailurePhase::Authentication } else { default_phase },
-            code.into(), summary.into(), retryable);
+        return (
+            RuntimeFailureOrigin::Runtime,
+            if status == Some(401) {
+                RuntimeFailurePhase::Authentication
+            } else {
+                default_phase
+            },
+            code.into(),
+            summary.into(),
+            retryable,
+        );
     }
-    if contains_any(lower, &["request timed out", "request timeout", "timeout_error", "etimedout", "esockettimedout", "connect timeout", "connection timed out"]) {
-        return (RuntimeFailureOrigin::Runtime, default_phase, "runtime_timeout".into(),
-            "等待响应超时，请检查网络后重试，或缩短输入。".into(), true);
+    if contains_any(
+        lower,
+        &[
+            "request timed out",
+            "request timeout",
+            "timeout_error",
+            "etimedout",
+            "esockettimedout",
+            "connect timeout",
+            "connection timed out",
+        ],
+    ) {
+        return (
+            RuntimeFailureOrigin::Runtime,
+            default_phase,
+            "runtime_timeout".into(),
+            "等待响应超时，请检查网络后重试，或缩短输入。".into(),
+            true,
+        );
     }
     if runtime_kind == AdapterKind::DeepseekHarness
         && contains_any(
@@ -439,13 +490,28 @@ fn classify_high_value_runtime_error(
 }
 
 fn runtime_http_status(text: &str) -> Option<u16> {
-    for marker in ["http status code", "http status", "status code", "http", "status", "api error"] {
+    for marker in [
+        "http status code",
+        "http status",
+        "status code",
+        "http",
+        "status",
+        "api error",
+    ] {
         for (offset, matched) in text.match_indices(marker) {
-            let rest = text[offset + matched.len()..].trim_start_matches(|c: char| c.is_ascii_whitespace() || matches!(c, ':' | '=' | '"' | '\''));
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).take(4).collect();
+            let rest = text[offset + matched.len()..].trim_start_matches(|c: char| {
+                c.is_ascii_whitespace() || matches!(c, ':' | '=' | '"' | '\'')
+            });
+            let digits: String = rest
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .take(4)
+                .collect();
             if digits.len() == 3 {
                 if let Ok(status) = digits.parse::<u16>() {
-                    if (400..=599).contains(&status) { return Some(status); }
+                    if (400..=599).contains(&status) {
+                        return Some(status);
+                    }
                 }
             }
         }
@@ -653,10 +719,28 @@ mod tests {
 
     #[test]
     fn statuses_preserve_diagnostics_and_mask_credentials() {
-        for (status, code) in [(401, "runtime_authentication_required"), (403, "runtime_permission_denied"), (402, "runtime_quota_exceeded"), (429, "runtime_rate_limited"), (504, "runtime_timeout"), (502, "runtime_provider_error")] {
+        for (status, code) in [
+            (401, "runtime_authentication_required"),
+            (403, "runtime_permission_denied"),
+            (402, "runtime_quota_exceeded"),
+            (429, "runtime_rate_limited"),
+            (504, "runtime_timeout"),
+            (502, "runtime_provider_error"),
+        ] {
             let sample_key = concat!("sk-", "octopus-", "1234567890123456");
-            let raw = format!("HTTP {status} model=claude-test code=upstream_error BASE_URL=https://example.com/v1 at src/main.rs:42 {sample_key}");
-            let failure = public_runtime_failure_from_output(AdapterKind::ClaudeCodeCli, RuntimeFailureOrigin::Runtime, RuntimeFailurePhase::Execution, "runtime_turn_failed", "运行失败", Some(&raw), &[], false);
+            let raw = format!(
+                "HTTP {status} model=claude-test code=upstream_error BASE_URL=https://example.com/v1 at src/main.rs:42 {sample_key}"
+            );
+            let failure = public_runtime_failure_from_output(
+                AdapterKind::ClaudeCodeCli,
+                RuntimeFailureOrigin::Runtime,
+                RuntimeFailurePhase::Execution,
+                "runtime_turn_failed",
+                "运行失败",
+                Some(&raw),
+                &[],
+                false,
+            );
             assert_eq!(failure.code, code);
             let detail = failure.detail.unwrap();
             assert!(detail.contains(&format!("HTTP {status}")));

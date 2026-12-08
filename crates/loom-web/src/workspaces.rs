@@ -21,14 +21,13 @@
 //! its own `tenant-core` process before Core sees the request.
 
 use crate::{WebState, error};
+use anyhow::{Context, Result, ensure};
 use axum::{
-    Extension,
-    Json,
+    Extension, Json,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -135,9 +134,10 @@ async fn browse_member(root: PathBuf, body: Browse) -> Response {
         // a way out of it.
         let anchor = WorkspaceAnchor::open(&root, &target)
             .map_err(|_| std::io::Error::other("workspace anchor is unavailable"))?;
-        let (directories, next_offset) = tokio::task::spawn_blocking(move || {
-            read_anchored_directories(&anchor, body.offset)
-        }).await.map_err(std::io::Error::other)??;
+        let (directories, next_offset) =
+            tokio::task::spawn_blocking(move || read_anchored_directories(&anchor, body.offset))
+                .await
+                .map_err(std::io::Error::other)??;
         let parent = if target == canonical_root {
             Value::Null
         } else {
@@ -155,7 +155,8 @@ async fn browse_member(root: PathBuf, body: Browse) -> Response {
             "directories": directories,
             "nextOffset": next_offset,
         }))
-    }).await;
+    })
+    .await;
     match result {
         Ok(Ok(listing)) => Json(listing).into_response(),
         Ok(Err(_)) => error(StatusCode::BAD_REQUEST, "workspace_unavailable"),
@@ -189,7 +190,8 @@ pub(crate) fn read_anchored_directories(
                 "projectPath": anchor.logical_child(&name),
             }));
         }
-        if directories.len() == WORKSPACE_PAGE_DIRECTORIES || index - offset == WORKSPACE_PAGE_SCAN {
+        if directories.len() == WORKSPACE_PAGE_DIRECTORIES || index - offset == WORKSPACE_PAGE_SCAN
+        {
             next_offset = Some(index);
             break;
         }
@@ -223,9 +225,12 @@ async fn read_directories(
             && metadata.is_dir()
             && admit(&metadata)
         {
-            directories.push(json!({"name":entry.file_name().to_string_lossy(), "projectPath":entry.path()}));
+            directories.push(
+                json!({"name":entry.file_name().to_string_lossy(), "projectPath":entry.path()}),
+            );
         }
-        if directories.len() == WORKSPACE_PAGE_DIRECTORIES || index - offset == WORKSPACE_PAGE_SCAN {
+        if directories.len() == WORKSPACE_PAGE_DIRECTORIES || index - offset == WORKSPACE_PAGE_SCAN
+        {
             next_offset = Some(index);
             break;
         }
@@ -246,7 +251,11 @@ async fn read_directories(
 /// frame. The method set is closed — a method not named here carries no workspace
 /// path, and the admission gate upstream already decided whether it may run at
 /// all. A named method with a malformed shape is refused, never guessed at.
-pub fn validate_member_workspace_params(root: &Path, method: &str, params: &mut Value) -> Result<()> {
+pub fn validate_member_workspace_params(
+    root: &Path,
+    method: &str,
+    params: &mut Value,
+) -> Result<()> {
     match method {
         "workspaces.inspect" | "workspaces.validate" => {
             let path = single_workspace_path(params)?;
@@ -358,7 +367,10 @@ fn existing_workspace_directory(root: &Path, requested: &Path) -> Result<PathBuf
     // Core compares a Web binding to its own canonical spelling, including
     // Windows' verbatim volume prefix. Validation above preserved link evidence.
     let canonical = std::fs::canonicalize(&resolved).context("workspace is unavailable")?;
-    ensure!(canonical.starts_with(tenants::admit_tenant_workspace_root(root)?), "outside tenant workspace");
+    ensure!(
+        canonical.starts_with(tenants::admit_tenant_workspace_root(root)?),
+        "outside tenant workspace"
+    );
     tenants::resolve_tenant_workspace_path(root, &canonical)?;
     Ok(canonical)
 }
@@ -544,7 +556,10 @@ impl WorkspaceAnchor {
 }
 
 /// Mutations shared by the HTTP handlers and the isolation regression tests.
-pub(crate) fn create_anchored_directory(anchor: &WorkspaceAnchor, leaf: &std::ffi::OsStr) -> std::io::Result<()> {
+pub(crate) fn create_anchored_directory(
+    anchor: &WorkspaceAnchor,
+    leaf: &std::ffi::OsStr,
+) -> std::io::Result<()> {
     validate_leaf(leaf)?;
     std::fs::create_dir(anchor.io_child(leaf))?;
     match std::fs::symlink_metadata(anchor.io_child(leaf)) {
@@ -560,7 +575,8 @@ pub(crate) fn write_anchored_file(
     create: bool,
 ) -> std::io::Result<()> {
     validate_leaf(leaf)?;
-    let temporary = std::ffi::OsString::from(format!(".loom-write-{}.tmp", uuid::Uuid::new_v4().simple()));
+    let temporary =
+        std::ffi::OsString::from(format!(".loom-write-{}.tmp", uuid::Uuid::new_v4().simple()));
     let write_to = anchor.io_child(if create { leaf } else { &temporary });
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -592,7 +608,9 @@ fn validate_leaf(leaf: &std::ffi::OsStr) -> std::io::Result<()> {
     if matches!(parts.next(), Some(std::path::Component::Normal(_))) && parts.next().is_none() {
         Ok(())
     } else {
-        Err(std::io::Error::other("workspace entry must be one path component"))
+        Err(std::io::Error::other(
+            "workspace entry must be one path component",
+        ))
     }
 }
 
@@ -761,7 +779,8 @@ pub async fn read_file(
         Err(_) => return error(StatusCode::BAD_REQUEST, "workspace_unavailable"),
     };
     let mut bytes = Vec::new();
-    if file.take(MEMBER_FILE_LIMIT_BYTES + 1)
+    if file
+        .take(MEMBER_FILE_LIMIT_BYTES + 1)
         .read_to_end(&mut bytes)
         .is_err()
     {
@@ -1027,7 +1046,11 @@ fn rfc3339_utc_now() -> String {
 
 fn civil_date(days_since_epoch: i64) -> (i64, u32, u32) {
     let shifted = days_since_epoch + 719_468;
-    let era = if shifted >= 0 { shifted } else { shifted - 146_096 } / 146_097;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
     let day_of_era = shifted - era * 146_097;
     let year_of_era =
         (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
@@ -1035,7 +1058,11 @@ fn civil_date(days_since_epoch: i64) -> (i64, u32, u32) {
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_prime = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = if month_prime < 10 { month_prime + 3 } else { month_prime - 9 };
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    };
     (year + i64::from(month <= 2), month as u32, day as u32)
 }
 

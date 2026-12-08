@@ -33,7 +33,10 @@
 
 mod source;
 pub(crate) use source::collect_skill_files;
-pub(crate) use source::{BundleSourceError, FreezeMemberBundleParams, FrozenBundleSource, BundleSourceDatabaseStamp, freeze_member_bundle, capture_in_existing_transaction};
+pub(crate) use source::{
+    BundleSourceDatabaseStamp, BundleSourceError, FreezeMemberBundleParams, FrozenBundleSource,
+    capture_in_existing_transaction, freeze_member_bundle,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,9 +56,8 @@ use crate::{
 use loom_protocol::run_bundle::{
     ADAPTER_CLAUDE_CODE, ADAPTER_CODEX_CLI, ADAPTER_DEEPSEEK_HARNESS, ADAPTER_PI, BundleArtifact,
     BundleExpectation, BundleFile, BundleReject, LABEL_BOOTSTRAP, LABEL_MCP, LABEL_SETTINGS,
-    RUN_BUNDLE_REFERENCE_VERSION,
-    RUN_BUNDLE_VERSION, RunBundleV1, bundle_digest, bundle_id_for, canonical_path,
-    mcp_environment_references, validate, valid_mcp_reference_name,
+    RUN_BUNDLE_REFERENCE_VERSION, RUN_BUNDLE_VERSION, RunBundleV1, bundle_digest, bundle_id_for,
+    canonical_path, mcp_environment_references, valid_mcp_reference_name, validate,
 };
 
 /// The `********` mask some documents carry. A masked value is not a value.
@@ -76,7 +78,7 @@ const HOOK_GROUP_KEYS: [&str; 2] = ["matcher", "hooks"];
 
 /// One file of a selected skill, already read from the managed Skill source.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all="camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SkillFileSource {
     pub name: String,
     /// Path inside `skills/<name>/`, mirroring the managed directory.
@@ -258,7 +260,9 @@ pub(crate) fn build_remote_run_bundle(request: &RunBundleBuildRequest<'_>) -> Re
             return Err(RemoteRunBundleError::unsupported_runtime(adapter_kind));
         }
         if selected_mcp_has_references(request.mcp_servers) {
-            return Err(RemoteRunBundleError::invalid("native_mcp_references_unsupported"));
+            return Err(RemoteRunBundleError::invalid(
+                "native_mcp_references_unsupported",
+            ));
         }
         for (server, definition) in request.mcp_servers {
             if let McpServerDefinition::Stdio { command, cwd, .. } = definition {
@@ -311,7 +315,9 @@ pub(crate) fn build_remote_run_bundle(request: &RunBundleBuildRequest<'_>) -> Re
             AdapterKind::CodexCli => codex_remote_mcp_session_config(request.mcp_servers)?,
             AdapterKind::Pi => crate::pi::managed_mcp_document(request.mcp_servers)?,
             AdapterKind::DeepseekHarness => Value::Array(
-                request.mcp_servers.iter()
+                request
+                    .mcp_servers
+                    .iter()
                     .map(|(name, definition)| external_acp_server(name, definition))
                     .collect(),
             ),
@@ -644,7 +650,10 @@ fn validate_environment_values<'a>(
         if value.is_empty() {
             continue;
         }
-        let Some(name) = value.strip_prefix("${").and_then(|rest| rest.strip_suffix('}')) else {
+        let Some(name) = value
+            .strip_prefix("${")
+            .and_then(|rest| rest.strip_suffix('}'))
+        else {
             return Err(mcp_secret(server, field));
         };
         if !valid_mcp_reference_name(name) {
@@ -657,9 +666,7 @@ fn validate_environment_values<'a>(
 /// True when any selected server refers to a credential by name instead of
 /// carrying a value. The capture needs this before it may call the projector,
 /// because a projector resolves A's own environment.
-pub(crate) fn selected_mcp_has_references(
-    servers: &BTreeMap<String, McpServerDefinition>,
-) -> bool {
+pub(crate) fn selected_mcp_has_references(servers: &BTreeMap<String, McpServerDefinition>) -> bool {
     servers.values().any(|definition| match definition {
         McpServerDefinition::Stdio { env, .. } => env.values().any(|value| !value.is_empty()),
         McpServerDefinition::StreamableHttp { headers, .. } => {
@@ -677,7 +684,7 @@ pub(crate) fn codex_supports_mcp_references(reported_version: Option<&str>) -> b
 }
 
 fn validate_args(server: &str, args: &[String]) -> Result<()> {
-for arg in args {
+    for arg in args {
         if arg.chars().any(char::is_control) || contains_placeholders(arg) || is_secret_mask(arg) {
             return Err(mcp_secret(server, "args"));
         }
@@ -1192,10 +1199,7 @@ mod tests {
         }
         let remote = McpServerDefinition::StreamableHttp {
             url: "https://example.test/mcp".to_string(),
-            headers: BTreeMap::from([(
-                "Authorization".to_string(),
-                "${DOCS_TOKEN}".to_string(),
-            )]),
+            headers: BTreeMap::from([("Authorization".to_string(), "${DOCS_TOKEN}".to_string())]),
         };
         let servers = BTreeMap::from([
             ("docs".to_string(), referencing),
@@ -1222,11 +1226,19 @@ mod tests {
         );
         // The value never reaches the document, in any form.
         assert!(document.pointer("/mcp_servers/docs/env").is_none());
-        assert!(document.pointer("/mcp_servers/remote/http_headers").is_none());
+        assert!(
+            document
+                .pointer("/mcp_servers/remote/http_headers")
+                .is_none()
+        );
         assert!(!String::from_utf8_lossy(&bytes).contains("${"));
         let references = mcp_environment_references(&bundle).expect("references");
         assert_eq!(references.len(), 2);
-        assert!(references.iter().all(|reference| reference.variable == "DOCS_TOKEN"));
+        assert!(
+            references
+                .iter()
+                .all(|reference| reference.variable == "DOCS_TOKEN")
+        );
     }
 
     #[test]
@@ -1968,23 +1980,33 @@ mod tests {
     fn pi_and_dsh_mcp_use_existing_native_serializers_without_credentials() {
         let servers = BTreeMap::from([
             ("docs".into(), stdio("docs-mcp")),
-            ("web".into(), McpServerDefinition::StreamableHttp {
-                url: "https://example.test/mcp".into(), headers: BTreeMap::new(),
-            }),
+            (
+                "web".into(),
+                McpServerDefinition::StreamableHttp {
+                    url: "https://example.test/mcp".into(),
+                    headers: BTreeMap::new(),
+                },
+            ),
         ]);
         for adapter in [AdapterKind::Pi, AdapterKind::DeepseekHarness] {
             let request = Fixture {
-                mcp_servers: &servers, ..empty_fixture(adapter, BOOTSTRAP)
-            }.request();
+                mcp_servers: &servers,
+                ..empty_fixture(adapter, BOOTSTRAP)
+            }
+            .request();
             let bundle = build_remote_run_bundle(&request).unwrap();
             let bytes = decoded(&bundle, BundleArtifact::McpConfig);
             let expected = if adapter == AdapterKind::Pi {
                 let document = crate::pi::managed_mcp_document(&servers).unwrap();
                 crate::pi::managed_mcp_document_bytes(&document).unwrap()
             } else {
-                serde_json::to_vec(&servers.iter()
-                    .map(|(name, definition)| external_acp_server(name, definition))
-                    .collect::<Vec<_>>()).unwrap()
+                serde_json::to_vec(
+                    &servers
+                        .iter()
+                        .map(|(name, definition)| external_acp_server(name, definition))
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap()
             };
             assert_eq!(bytes, expected);
             assert_eq!(bundle.version, RUN_BUNDLE_VERSION);
@@ -1994,32 +2016,50 @@ mod tests {
                 for http in [false, true] {
                     let mut credentialed = servers.clone();
                     if http {
-                        if let McpServerDefinition::StreamableHttp { headers, .. } = credentialed.get_mut("web").unwrap() {
+                        if let McpServerDefinition::StreamableHttp { headers, .. } =
+                            credentialed.get_mut("web").unwrap()
+                        {
                             headers.insert("Authorization".into(), value.into());
                         }
-                    } else if let McpServerDefinition::Stdio { env, .. } = credentialed.get_mut("docs").unwrap() {
+                    } else if let McpServerDefinition::Stdio { env, .. } =
+                        credentialed.get_mut("docs").unwrap()
+                    {
                         env.insert("DOCS_TOKEN".into(), value.into());
                     }
-                    let error = build_remote_run_bundle(&Fixture {
-                        mcp_servers: &credentialed, ..empty_fixture(adapter, BOOTSTRAP)
-                    }.request()).unwrap_err();
-                    assert_eq!(error.downcast_ref::<RemoteRunBundleError>().unwrap().code(), "bundle_invalid");
+                    let error = build_remote_run_bundle(
+                        &Fixture {
+                            mcp_servers: &credentialed,
+                            ..empty_fixture(adapter, BOOTSTRAP)
+                        }
+                        .request(),
+                    )
+                    .unwrap_err();
+                    assert_eq!(
+                        error.downcast_ref::<RemoteRunBundleError>().unwrap().code(),
+                        "bundle_invalid"
+                    );
                     assert!(!error.to_string().contains(value));
                 }
             }
             let absolute = BTreeMap::from([("docs".into(), stdio("/a/private/docs-mcp"))]);
-            assert!(build_remote_run_bundle(&Fixture {
-                mcp_servers: &absolute, ..empty_fixture(adapter, BOOTSTRAP)
-            }.request()).is_err());
+            assert!(
+                build_remote_run_bundle(
+                    &Fixture {
+                        mcp_servers: &absolute,
+                        ..empty_fixture(adapter, BOOTSTRAP)
+                    }
+                    .request()
+                )
+                .is_err()
+            );
         }
     }
 
     #[test]
     fn an_unsupported_runtime_is_a_typed_refusal() {
-        let error = build_remote_run_bundle(
-            &empty_fixture(AdapterKind::OpencodeCli, BOOTSTRAP).request(),
-        )
-        .expect_err("runtime without a bundle contract was accepted");
+        let error =
+            build_remote_run_bundle(&empty_fixture(AdapterKind::OpencodeCli, BOOTSTRAP).request())
+                .expect_err("runtime without a bundle contract was accepted");
         assert_eq!(
             error
                 .downcast_ref::<RemoteRunBundleError>()

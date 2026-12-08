@@ -3838,8 +3838,7 @@ mod tests {
 
     #[tokio::test]
     async fn scoped_cleanup_receipt_survives_restart_until_durable_ack() {
-        let root =
-            std::env::temp_dir().join(format!("loom-stop-receipt-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-stop-receipt-{}", uuid::Uuid::new_v4()));
         crate::platform::prepare_private_directory(&root).unwrap();
         let store = RuntimeOwnerRecordStore::new(&root).unwrap();
         let key = RunLeaseKey {

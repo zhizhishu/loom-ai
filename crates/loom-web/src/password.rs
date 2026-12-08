@@ -149,8 +149,9 @@ pub fn normalize_identifier(identifier: &str) -> anyhow::Result<String> {
         "identifier is too long"
     );
     ensure!(
-        lowered.chars().all(|c| c.is_ascii_alphanumeric()
-            || matches!(c, '.' | '_' | '-' | '+' | '@')),
+        lowered
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | '@')),
         "identifier contains unsupported characters"
     );
     ensure!(
@@ -177,16 +178,11 @@ pub fn normalize_identifier(identifier: &str) -> anyhow::Result<String> {
         ensure!(
             domain
                 .split('.')
-                .all(|label| !label.is_empty()
-                    && !label.starts_with('-')
-                    && !label.ends_with('-')),
+                .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-')),
             "email domain is invalid"
         );
     } else {
-        ensure!(
-            lowered.len() <= MAX_USERNAME_BYTES,
-            "username is too long"
-        );
+        ensure!(lowered.len() <= MAX_USERNAME_BYTES, "username is too long");
     }
     Ok(lowered)
 }

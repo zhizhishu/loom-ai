@@ -64,8 +64,11 @@ impl NodeComputers {
         if let Some(computer) = self.current(node_id, generation)? {
             return Ok(computer);
         }
-        let provider: Arc<dyn Provider> =
-            Arc::new(NodeProvider::new(hub.clone(), node_id.to_owned(), generation));
+        let provider: Arc<dyn Provider> = Arc::new(NodeProvider::new(
+            hub.clone(),
+            node_id.to_owned(),
+            generation,
+        ));
         self.install(node_id, generation, provider)
     }
 
@@ -357,7 +360,8 @@ fn wire_input(command: &InputCommand) -> ComputerInputV1 {
     }
 }
 
-fn wire_key(key: KeyName) -> ComputerKeyV1 {    match key {
+fn wire_key(key: KeyName) -> ComputerKeyV1 {
+    match key {
         KeyName::Enter => ComputerKeyV1::Enter,
         KeyName::Tab => ComputerKeyV1::Tab,
         KeyName::Escape => ComputerKeyV1::Escape,
@@ -1060,7 +1064,10 @@ mod tests {
         assert_eq!(failure(ComputerCodeV1::Busy), Failure::Failed);
         assert_eq!(failure(ComputerCodeV1::Cancelled), Failure::Failed);
         assert_eq!(failure(ComputerCodeV1::Timeout), Failure::Timeout);
-        assert_eq!(failure(ComputerCodeV1::SessionLocked), Failure::SessionLocked);
+        assert_eq!(
+            failure(ComputerCodeV1::SessionLocked),
+            Failure::SessionLocked
+        );
         assert_eq!(
             failure(ComputerCodeV1::BackendUnavailable),
             Failure::BackendUnavailable

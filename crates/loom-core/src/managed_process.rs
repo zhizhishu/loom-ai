@@ -1700,10 +1700,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_command_shim_change_invalidates_captured_launch() {
-        let directory = std::env::temp_dir().join(format!(
-            "loom-command-shim-change-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("loom-command-shim-change-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let script = directory.join("runtime.cmd");
         std::fs::write(&script, "@echo first\r\n").unwrap();

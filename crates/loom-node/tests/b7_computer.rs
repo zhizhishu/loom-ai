@@ -34,13 +34,28 @@ type Check = fn() -> Result<(), String>;
 fn main() -> ExitCode {
     let checks: &[(&str, Check)] = &[
         ("schema_is_closed", schema_is_closed),
-        ("no_program_path_or_environment", no_program_path_or_environment),
+        (
+            "no_program_path_or_environment",
+            no_program_path_or_environment,
+        ),
         ("chunk_bounds_fit_the_channel", chunk_bounds_fit_the_channel),
         ("header_claims_are_bounded", header_claims_are_bounded),
-        ("chunk_order_and_size_are_enforced", chunk_order_and_size_are_enforced),
-        ("linux_text_is_refused_before_injection", linux_text_is_refused_before_injection),
-        ("release_has_its_own_unconfirmed_code", release_has_its_own_unconfirmed_code),
-        ("request_identity_is_a_plain_bounded_id", request_identity_is_a_plain_bounded_id),
+        (
+            "chunk_order_and_size_are_enforced",
+            chunk_order_and_size_are_enforced,
+        ),
+        (
+            "linux_text_is_refused_before_injection",
+            linux_text_is_refused_before_injection,
+        ),
+        (
+            "release_has_its_own_unconfirmed_code",
+            release_has_its_own_unconfirmed_code,
+        ),
+        (
+            "request_identity_is_a_plain_bounded_id",
+            request_identity_is_a_plain_bounded_id,
+        ),
     ];
     let mut failures = Vec::new();
     for (name, check) in checks {
@@ -113,7 +128,9 @@ fn no_program_path_or_environment() -> Result<(), String> {
         r#"{"kind":"info","command":"id"}"#,
     ] {
         if serde_json::from_str::<ComputerOpV1>(smuggled).is_ok() {
-            return Err(format!("an operation carried a forbidden field: {smuggled}"));
+            return Err(format!(
+                "an operation carried a forbidden field: {smuggled}"
+            ));
         }
     }
     for smuggled in [
@@ -157,8 +174,7 @@ fn chunk_bounds_fit_the_channel() -> Result<(), String> {
 
 fn base64_of(raw: usize) -> String {
     // Standard padded base64 of `raw` zero bytes, built without a dependency.
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut encoded = String::with_capacity(raw.div_ceil(3) * 4);
     for _ in 0..(raw / 3) {
         encoded.push(ALPHABET[0] as char);

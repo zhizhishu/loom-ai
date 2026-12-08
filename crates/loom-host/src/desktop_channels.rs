@@ -830,9 +830,9 @@ mod tests {
     fn tenant_directories_are_prefixed_hex_leaves_and_never_reserved_names() {
         let root = absolute_root();
         let reserved = [
-            "con", "prn", "aux", "nul", "clock$", "com1", "com2", "com3", "com4", "com5",
-            "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5",
-            "lpt6", "lpt7", "lpt8", "lpt9",
+            "con", "prn", "aux", "nul", "clock$", "com1", "com2", "com3", "com4", "com5", "com6",
+            "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8",
+            "lpt9",
         ];
         for tenant in [
             "member_a", "A", "a", "CON", "con", "Prn", "NUL", "COM1", "lpt9", "0", "x",

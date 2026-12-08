@@ -22,19 +22,19 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
-use loom_protocol::run_bundle::{
-    BundleExpectation, RunBundleV1, bundle_digest, bundle_id_for, validate as validate_bundle,
-};
-use loom_protocol::computer::COMPUTER_VERSION;
-use loom_protocol::{
-    CONNECT_PATH, CliReport, ClientMessage, OutputStream, RunReport, ServerMessage,
-};
 use loom_core::execution_node::launch_digest;
 use loom_core::execution_node::{
     CliRecord, DispatchRecord, NextAttempt, NodeStore, OutputWrite, RevokeResult, TaskHost,
     WorkspaceRecord,
 };
 use loom_core::platform::{atomic_write_private_bytes, open_private_read_file};
+use loom_protocol::computer::COMPUTER_VERSION;
+use loom_protocol::run_bundle::{
+    BundleExpectation, RunBundleV1, bundle_digest, bundle_id_for, validate as validate_bundle,
+};
+use loom_protocol::{
+    CONNECT_PATH, CliReport, ClientMessage, OutputStream, RunReport, ServerMessage,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -522,7 +522,10 @@ fn read_tenant_ledger(path: &FsPath) -> Result<Option<TenantLedgerFile>, ()> {
     }
     let bindings = document.get("nodes").and_then(Value::as_object).ok_or(())?;
     if bindings.values().any(|binding| {
-        !matches!(binding.get("ownerTenantId"), Some(Value::Null | Value::String(_)))
+        !matches!(
+            binding.get("ownerTenantId"),
+            Some(Value::Null | Value::String(_))
+        )
     }) {
         return Err(());
     }
@@ -708,10 +711,7 @@ impl Hub {
     /// Reading is deferred because a Hub can exist before its data directory is
     /// installed; the first decision that needs ownership is always after that.
     fn tenants(&self) -> Result<std::sync::MutexGuard<'_, TenantLedger>, &'static str> {
-        let mut ledger = self
-            .tenants
-            .lock()
-            .map_err(|_| "node_tenant_unavailable")?;
+        let mut ledger = self.tenants.lock().map_err(|_| "node_tenant_unavailable")?;
         if !ledger.loaded
             && let Some(path) = self.tenant_ledger_path()
         {
@@ -725,10 +725,7 @@ impl Hub {
     /// way a test can prove an ownership binding outlives the Hub that wrote it.
     #[cfg(test)]
     fn use_tenant_ledger_file(&self, path: PathBuf) -> Result<(), &'static str> {
-        let mut ledger = self
-            .tenants
-            .lock()
-            .map_err(|_| "node_tenant_unavailable")?;
+        let mut ledger = self.tenants.lock().map_err(|_| "node_tenant_unavailable")?;
         ledger.load(path);
         Ok(())
     }
@@ -761,7 +758,9 @@ impl Hub {
             .ok_or("node_tenant_denied")?;
         let binding = file.nodes.get(node_id).ok_or("node_tenant_denied")?;
         match binding.owner_tenant_id.as_deref() {
-            Some(tenant) => member_tenant(tenant).map(Some).map_err(|_| "node_tenant_denied"),
+            Some(tenant) => member_tenant(tenant)
+                .map(Some)
+                .map_err(|_| "node_tenant_denied"),
             None if !is_member_node_id(node_id) => Ok(None),
             None => Err("node_tenant_denied"),
         }
@@ -1124,10 +1123,18 @@ impl Hub {
         release.await;
     }
 
-    async fn reconcile(&self, node_id: &str, generation: u64, reports: &[RunReport]) -> Vec<ServerMessage> {
+    async fn reconcile(
+        &self,
+        node_id: &str,
+        generation: u64,
+        reports: &[RunReport],
+    ) -> Vec<ServerMessage> {
         let mut inner = self.inner.lock().await;
-        if !inner.nodes.get(node_id).is_some_and(|node|
-            node.generation == generation && node.outbound.is_some()) {
+        if !inner
+            .nodes
+            .get(node_id)
+            .is_some_and(|node| node.generation == generation && node.outbound.is_some())
+        {
             return Vec::new();
         }
         let running = match self.store.running_for_node(node_id) {
@@ -1136,20 +1143,28 @@ impl Hub {
         };
         let mut messages = Vec::new();
         for dispatch in running {
-            let matching_report = reports.iter().find(|report|
-                report.run_id == dispatch.run_id && report.attempt == dispatch.attempt);
-            let run = inner.runs.entry(dispatch.run_id.clone()).or_insert(Run {
-                node_id: node_id.to_owned(), attempt: dispatch.attempt, done: None,
+            let matching_report = reports.iter().find(|report| {
+                report.run_id == dispatch.run_id && report.attempt == dispatch.attempt
             });
-            if run.node_id != node_id || run.attempt != dispatch.attempt { continue; }
-            if matching_report.is_none() && let Some(done) = run.done.take() {
+            let run = inner.runs.entry(dispatch.run_id.clone()).or_insert(Run {
+                node_id: node_id.to_owned(),
+                attempt: dispatch.attempt,
+                done: None,
+            });
+            if run.node_id != node_id || run.attempt != dispatch.attempt {
+                continue;
+            }
+            if matching_report.is_none()
+                && let Some(done) = run.done.take()
+            {
                 let _ = done.send(Err("legacy_outcome_unknown"));
             }
             // Resume is a query/replay operation, never another spawn. A new Node
             // reports unknown if no live owner exists. The A record remains
             // non-retryable without a positive no-process rejection.
             messages.push(ServerMessage::Resume {
-                run_id: dispatch.run_id, attempt: dispatch.attempt,
+                run_id: dispatch.run_id,
+                attempt: dispatch.attempt,
                 acked_seq: dispatch.acked_seq,
             });
         }
@@ -1160,15 +1175,26 @@ impl Hub {
             if report.process_alive || report.sent_seq == 0 || !seen.insert(&report.run_id) {
                 continue;
             }
-            if inner.runs.get(&report.run_id).is_some_and(|run|
-                run.node_id != node_id || run.attempt != report.attempt) { continue; }
+            if inner
+                .runs
+                .get(&report.run_id)
+                .is_some_and(|run| run.node_id != node_id || run.attempt != report.attempt)
+            {
+                continue;
+            }
             let Ok(Some(dispatch)) = self.store.current_attempt(&report.run_id, report.attempt)
-                else { continue; };
-            if dispatch.node_id == node_id && dispatch.status == "exited"
-                && dispatch.acked_seq == report.sent_seq {
+            else {
+                continue;
+            };
+            if dispatch.node_id == node_id
+                && dispatch.status == "exited"
+                && dispatch.acked_seq == report.sent_seq
+            {
                 self.complete_waiter_locked(&mut inner, &report.run_id, node_id, report.attempt);
-                messages.push(ServerMessage::Ack { run_id: report.run_id.clone(),
-                    seq: dispatch.acked_seq });
+                messages.push(ServerMessage::Ack {
+                    run_id: report.run_id.clone(),
+                    seq: dispatch.acked_seq,
+                });
             }
         }
         messages
@@ -1690,7 +1716,8 @@ impl Hub {
         );
         drop(inner);
         if !outbound.send_text(start).await {
-            self.abandon_unsent(&node_id, generation, run_id, attempt).await;
+            self.abandon_unsent(&node_id, generation, run_id, attempt)
+                .await;
             return Err("node_disconnected");
         }
         Ok((run_id.to_owned(), rx))
@@ -1889,60 +1916,100 @@ impl Hub {
         // Sender::send returned Err with the unqueued Start value. Bind this
         // positive unsent result to its original socket and exact dispatch.
         let mut inner = self.inner.lock().await;
-        if !inner.nodes.get(node_id).is_some_and(|node| node.generation == generation)
-            || !inner.runs.get(run_id).is_some_and(|run|
-                run.node_id == node_id && run.attempt == attempt) { return; }
-        if self.store.interrupt_unspawned(run_id, attempt).unwrap_or(false) {
+        if !inner
+            .nodes
+            .get(node_id)
+            .is_some_and(|node| node.generation == generation)
+            || !inner
+                .runs
+                .get(run_id)
+                .is_some_and(|run| run.node_id == node_id && run.attempt == attempt)
+        {
+            return;
+        }
+        if self
+            .store
+            .interrupt_unspawned(run_id, attempt)
+            .unwrap_or(false)
+        {
             inner.runs.remove(run_id);
         }
     }
 
     async fn apply_output(
-        &self, node_id: &str, generation: u64, run_id: &str,
-        stream: OutputStream, seq: u64, data: &str,
+        &self,
+        node_id: &str,
+        generation: u64,
+        run_id: &str,
+        stream: OutputStream,
+        seq: u64,
+        data: &str,
     ) {
         let (attempt, outbound, wrote) = {
             // The socket generation, dispatch owner and DB write share this
             // lock. A reconnect cannot slip between admission and persistence.
             let inner = self.inner.lock().await;
-            let Some(node) = inner.nodes.get(node_id).filter(|node|
-                node.generation == generation && node.outbound.is_some()) else { return; };
-            let Some(run) = inner.runs.get(run_id).filter(|run|
-                run.node_id == node_id) else { return; };
+            let Some(node) = inner
+                .nodes
+                .get(node_id)
+                .filter(|node| node.generation == generation && node.outbound.is_some())
+            else {
+                return;
+            };
+            let Some(run) = inner.runs.get(run_id).filter(|run| run.node_id == node_id) else {
+                return;
+            };
             let attempt = run.attempt;
             let outbound = node.outbound.clone();
             let stream_name = match stream {
-                OutputStream::Stdout => "stdout", OutputStream::Stderr => "stderr",
+                OutputStream::Stdout => "stdout",
+                OutputStream::Stderr => "stderr",
             };
             let wrote = match STANDARD.decode(data) {
-                Ok(bytes) => self.store.append_output(run_id, attempt, seq,
-                    stream_name, &bytes, MAX_OUTPUT).map_err(|_| "node_store_unavailable"),
+                Ok(bytes) => self
+                    .store
+                    .append_output(run_id, attempt, seq, stream_name, &bytes, MAX_OUTPUT)
+                    .map_err(|_| "node_store_unavailable"),
                 Err(_) => Err("invalid_output"),
             };
             (attempt, outbound, wrote)
         };
         match wrote {
             Ok(OutputWrite::Stored | OutputWrite::Duplicate) => {
-                if let Some(outbound) = outbound { outbound.try_ack(run_id, seq); }
+                if let Some(outbound) = outbound {
+                    outbound.try_ack(run_id, seq);
+                }
             }
-            Ok(OutputWrite::Gap) =>
-                self.fail_run(node_id, generation, run_id, attempt, "sequence_gap").await,
-            Ok(OutputWrite::TooLarge) =>
-                self.fail_run(node_id, generation, run_id, attempt, "output_too_large").await,
-            Ok(OutputWrite::Missing) => {},
-            Err(code) =>
-                self.fail_run(node_id, generation, run_id, attempt, code).await,
+            Ok(OutputWrite::Gap) => {
+                self.fail_run(node_id, generation, run_id, attempt, "sequence_gap")
+                    .await
+            }
+            Ok(OutputWrite::TooLarge) => {
+                self.fail_run(node_id, generation, run_id, attempt, "output_too_large")
+                    .await
+            }
+            Ok(OutputWrite::Missing) => {}
+            Err(code) => {
+                self.fail_run(node_id, generation, run_id, attempt, code)
+                    .await
+            }
         }
     }
 
     async fn apply_exit(&self, node_id: &str, generation: u64, run_id: &str, seq: u64, code: i32) {
         let (attempt, outbound, wrote) = {
             let mut inner = self.inner.lock().await;
-            let Some(node) = inner.nodes.get(node_id).filter(|node|
-                node.generation == generation && node.outbound.is_some()) else { return; };
+            let Some(node) = inner
+                .nodes
+                .get(node_id)
+                .filter(|node| node.generation == generation && node.outbound.is_some())
+            else {
+                return;
+            };
             let outbound = node.outbound.clone();
-            let Some(run) = inner.runs.get(run_id).filter(|run|
-                run.node_id == node_id) else { return; };
+            let Some(run) = inner.runs.get(run_id).filter(|run| run.node_id == node_id) else {
+                return;
+            };
             let attempt = run.attempt;
             let wrote = self.store.finish(run_id, attempt, seq, code);
             if matches!(&wrote, Ok(OutputWrite::Stored)) {
@@ -1954,22 +2021,41 @@ impl Hub {
         };
         match wrote {
             Ok(OutputWrite::Stored | OutputWrite::Duplicate) => {
-                if let Some(outbound) = outbound { outbound.try_ack(run_id, seq); }
+                if let Some(outbound) = outbound {
+                    outbound.try_ack(run_id, seq);
+                }
             }
-            Ok(OutputWrite::Gap) =>
-                self.fail_run(node_id, generation, run_id, attempt, "sequence_gap").await,
-            Ok(OutputWrite::Missing | OutputWrite::TooLarge) | Err(_) => {},
+            Ok(OutputWrite::Gap) => {
+                self.fail_run(node_id, generation, run_id, attempt, "sequence_gap")
+                    .await
+            }
+            Ok(OutputWrite::Missing | OutputWrite::TooLarge) | Err(_) => {}
         }
     }
 
     fn complete_waiter_locked(&self, inner: &mut Inner, run_id: &str, node_id: &str, attempt: u32) {
-        if !inner.runs.get(run_id).is_some_and(|run|
-            run.node_id == node_id && run.attempt == attempt) { return; }
-        let outcome = self.store.output_for_attempt(run_id, attempt, 1).ok().flatten();
-        let done = inner.runs.remove(run_id).and_then(|mut run| run.done.take());
-        let Some(done) = done else { return; };
-        let Some((dispatch, frames)) = outcome.filter(|(dispatch, _)|
-            dispatch.node_id == node_id && dispatch.status == "exited") else {
+        if !inner
+            .runs
+            .get(run_id)
+            .is_some_and(|run| run.node_id == node_id && run.attempt == attempt)
+        {
+            return;
+        }
+        let outcome = self
+            .store
+            .output_for_attempt(run_id, attempt, 1)
+            .ok()
+            .flatten();
+        let done = inner
+            .runs
+            .remove(run_id)
+            .and_then(|mut run| run.done.take());
+        let Some(done) = done else {
+            return;
+        };
+        let Some((dispatch, frames)) = outcome
+            .filter(|(dispatch, _)| dispatch.node_id == node_id && dispatch.status == "exited")
+        else {
             let _ = done.send(Err("node_run_not_found"));
             return;
         };
@@ -1983,19 +2069,31 @@ impl Hub {
             }
         }
         let _ = done.send(Ok(RunOutcome {
-            exit_code: dispatch.exit_code.unwrap_or(1), stdout, stderr,
+            exit_code: dispatch.exit_code.unwrap_or(1),
+            stdout,
+            stderr,
         }));
     }
 
     async fn fail_run(
-        &self, node_id: &str, generation: u64, run_id: &str,
-        attempt: u32, code: &'static str,
+        &self,
+        node_id: &str,
+        generation: u64,
+        run_id: &str,
+        attempt: u32,
+        code: &'static str,
     ) {
         let mut inner = self.inner.lock().await;
-        if !inner.nodes.get(node_id).is_some_and(|node|
-            node.generation == generation && node.outbound.is_some()) { return; }
+        if !inner
+            .nodes
+            .get(node_id)
+            .is_some_and(|node| node.generation == generation && node.outbound.is_some())
+        {
+            return;
+        }
         if let Some(run) = inner.runs.get_mut(run_id)
-            && run.node_id == node_id && run.attempt == attempt
+            && run.node_id == node_id
+            && run.attempt == attempt
             && let Some(done) = run.done.take()
         {
             let _ = done.send(Err(code));
@@ -2005,28 +2103,48 @@ impl Hub {
     }
 
     async fn note_rejection(
-        &self, node_id: &str, generation: u64, run_id: &str,
-        attempt: u32, code: &'static str,
+        &self,
+        node_id: &str,
+        generation: u64,
+        run_id: &str,
+        attempt: u32,
+        code: &'static str,
     ) {
         let mut inner = self.inner.lock().await;
-        if !inner.nodes.get(node_id).is_some_and(|node|
-            node.generation == generation && node.outbound.is_some())
-            || !inner.runs.get(run_id).is_some_and(|run|
-                run.node_id == node_id && run.attempt == attempt) { return; }
+        if !inner
+            .nodes
+            .get(node_id)
+            .is_some_and(|node| node.generation == generation && node.outbound.is_some())
+            || !inner
+                .runs
+                .get(run_id)
+                .is_some_and(|run| run.node_id == node_id && run.attempt == attempt)
+        {
+            return;
+        }
         if rejection_proves_no_process(code) {
             // Contradictory output/cursor leaves the live owner and waiter intact.
-            if self.store.interrupt_unspawned(run_id, attempt).unwrap_or(false)
+            if self
+                .store
+                .interrupt_unspawned(run_id, attempt)
+                .unwrap_or(false)
                 && let Some(mut run) = inner.runs.remove(run_id)
-                && let Some(done) = run.done.take() {
+                && let Some(done) = run.done.take()
+            {
                 let _ = done.send(Err(code));
             }
             return;
         }
         // A conflicting duplicate Start cannot steal the original caller.
-        if matches!(code, "legacy_start_conflict" | "legacy_start_pending" |
-            "legacy_attempt_conflict") { return; }
+        if matches!(
+            code,
+            "legacy_start_conflict" | "legacy_start_pending" | "legacy_attempt_conflict"
+        ) {
+            return;
+        }
         if let Some(run) = inner.runs.get_mut(run_id)
-            && let Some(done) = run.done.take() {
+            && let Some(done) = run.done.take()
+        {
             let _ = done.send(Err(code));
         }
         // Generic old-peer errors and unknown outcomes never permit another spawn.
@@ -2360,7 +2478,10 @@ impl Hub {
         } else {
             Some(member_tenant(user_id)?)
         };
-        let nodes = self.store.list_nodes().map_err(|_| "node_store_unavailable")?;
+        let nodes = self
+            .store
+            .list_nodes()
+            .map_err(|_| "node_store_unavailable")?;
         if nodes.iter().all(|node| node.role == "local") {
             return Ok(Vec::new());
         }
@@ -2372,24 +2493,29 @@ impl Hub {
         let file = read_tenant_ledger(path)
             .map_err(|_| "node_tenant_unavailable")?
             .ok_or("node_tenant_unavailable")?;
-        Ok(nodes.into_iter().filter_map(|node| {
-            if node.role == "local" {
-                return None;
-            }
-            let binding = file.nodes.get(&node.node_id);
-            let owned = match tenant.as_deref() {
-                Some(tenant) => binding.is_some_and(|binding| {
-                    binding.owner_tenant_id.as_deref() == Some(tenant)
-                }),
-                None => !is_member_node_id(&node.node_id)
-                    && binding.is_none_or(|binding| binding.owner_tenant_id.is_none()),
-            };
-            owned.then_some(node.node_id)
-        }).collect())
+        Ok(nodes
+            .into_iter()
+            .filter_map(|node| {
+                if node.role == "local" {
+                    return None;
+                }
+                let binding = file.nodes.get(&node.node_id);
+                let owned = match tenant.as_deref() {
+                    Some(tenant) => binding
+                        .is_some_and(|binding| binding.owner_tenant_id.as_deref() == Some(tenant)),
+                    None => {
+                        !is_member_node_id(&node.node_id)
+                            && binding.is_none_or(|binding| binding.owner_tenant_id.is_none())
+                    }
+                };
+                owned.then_some(node.node_id)
+            })
+            .collect())
     }
 
     async fn handle(self: Arc<Self>, socket: WebSocket, peer: IpAddr) {
-        self.handle_with_liveness(socket, peer, SOCKET_LIVENESS_TIMEOUT).await;
+        self.handle_with_liveness(socket, peer, SOCKET_LIVENESS_TIMEOUT)
+            .await;
     }
 
     // The production bound is fixed; tests pass a short per-socket timeout,
@@ -2617,9 +2743,11 @@ impl Hub {
                                                 .store
                                                 .adopt_reported_hostname(&node_id, &hostname);
                                             attached = Some((node_id.clone(), generation));
-                                            let resumes = self.reconcile(&node_id, generation, &runs).await;
+                                            let resumes =
+                                                self.reconcile(&node_id, generation, &runs).await;
                                             welcomed = true;
-                                            live_deadline = tokio::time::Instant::now() + liveness_timeout;
+                                            live_deadline =
+                                                tokio::time::Instant::now() + liveness_timeout;
                                             if !outbound
                                                 .send_text(
                                                     ServerMessage::Welcome {
@@ -2719,12 +2847,14 @@ impl Hub {
                             // connection generation; a reply from a replaced
                             // socket is discarded, never delivered.
                             if let Some((node_id, generation)) = &attached {
-                                self.handle_computer_reply(node_id, *generation, reply).await;
+                                self.handle_computer_reply(node_id, *generation, reply)
+                                    .await;
                             }
                         }
                         ClientMessage::ComputerFrameChunk { chunk } => {
                             if let Some((node_id, generation)) = &attached {
-                                self.handle_computer_chunk(node_id, *generation, chunk).await;
+                                self.handle_computer_chunk(node_id, *generation, chunk)
+                                    .await;
                             }
                         }
                         ClientMessage::BuiltinCall { call } => {
@@ -2956,7 +3086,9 @@ fn base32_code(bytes: &[u8]) -> String {
         bits += 8;
         while bits >= 5 {
             bits -= 5;
-            code.push(char::from(PAIRING_ALPHABET[((buffer >> bits) & 0x1f) as usize]));
+            code.push(char::from(
+                PAIRING_ALPHABET[((buffer >> bits) & 0x1f) as usize],
+            ));
         }
         buffer &= (1 << bits) - 1;
     }
@@ -2986,7 +3118,10 @@ fn pairing_ttl() -> Duration {
 /// stretch it past the production TTL.
 #[cfg(debug_assertions)]
 fn test_pairing_ttl(raw: Option<&str>) -> Option<Duration> {
-    raw?.trim().parse::<u64>().ok().map(|seconds| Duration::from_secs(seconds.clamp(1, 600)))
+    raw?.trim()
+        .parse::<u64>()
+        .ok()
+        .map(|seconds| Duration::from_secs(seconds.clamp(1, 600)))
 }
 
 /// A remote node channel is admitted on loopback, or through the configured
@@ -3011,7 +3146,9 @@ pub(crate) fn node_channel_transport(
     if listen.ip().is_loopback() {
         return Ok(());
     }
-    let public_origin = public_origin.map(str::trim).filter(|value| !value.is_empty());
+    let public_origin = public_origin
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let Some(public_origin) = public_origin else {
         return Err("node_channel_requires_https");
     };
@@ -3042,7 +3179,10 @@ fn loopback_peer(peer: IpAddr) -> bool {
     match peer {
         IpAddr::V4(ip) => ip.is_loopback(),
         IpAddr::V6(ip) => {
-            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback())
+            ip.is_loopback()
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|mapped| mapped.is_loopback())
         }
     }
 }
@@ -3191,7 +3331,11 @@ pub(crate) async fn list(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
 ) -> Response {
-    match state.nodes.list_nodes_for_tenant(tenant_scope(&session)).await {
+    match state
+        .nodes
+        .list_nodes_for_tenant(tenant_scope(&session))
+        .await
+    {
         Ok(body) => Json(body).into_response(),
         Err(code) => error(StatusCode::SERVICE_UNAVAILABLE, code),
     }
@@ -3238,15 +3382,23 @@ pub(crate) async fn revoke_all_nodes_for_tenant(
     };
     // Redemption uses this same lock: a previously minted pairing ticket cannot
     // create a late node after the durable-node snapshot is taken.
-    state.nodes.inner.lock().await.pairings.retain(|_, ticket| {
-        ticket.owner_tenant_id.as_deref() != tenant
-    });
+    state
+        .nodes
+        .inner
+        .lock()
+        .await
+        .pairings
+        .retain(|_, ticket| ticket.owner_tenant_id.as_deref() != tenant);
     let nodes = state.nodes.nodes_for_tenant_revocation(user_id)?;
     let mut failure = None;
     for node_id in &nodes {
         // Capture any live device before revocation makes it inaccessible, and
         // also retire offline cached computer leases immediately.
-        let device = state.node_computers.for_node(&state.nodes, node_id).await.ok();
+        let device = state
+            .node_computers
+            .for_node(&state.nodes, node_id)
+            .await
+            .ok();
         let result = state.nodes.revoke_node_for_tenant(tenant, node_id).await;
         if let Some(device) = device {
             device.retire();
@@ -3311,16 +3463,14 @@ pub(crate) async fn exec(
     }
     let tenant = tenant_scope(&session);
     if let Some(mission_id) = body.mission_id.as_deref() {
-        let thread_id = match mission_thread(
-            &state, tenant, Some(&session.client_id), mission_id,
-        ).await {
-            Ok(thread_id) => thread_id,
-            Err((status, code)) => return error(status, code),
-        };
+        let thread_id =
+            match mission_thread(&state, tenant, Some(&session.client_id), mission_id).await {
+                Ok(thread_id) => thread_id,
+                Err((status, code)) => return error(status, code),
+            };
         if let Some(member_id) = body.member_id.as_deref()
-            && let Err((status, code)) = mission_member(
-                &state, tenant, &session.client_id, &thread_id, member_id,
-            ).await
+            && let Err((status, code)) =
+                mission_member(&state, tenant, &session.client_id, &thread_id, member_id).await
         {
             return error(status, code);
         }
@@ -3554,26 +3704,40 @@ async fn mission_member(
     let reply = if let Some(tenant_id) = tenant_id {
         let editor = loom_core::draft_client::DraftClient::verified_web(client_id)
             .map_err(|_| (StatusCode::UNAUTHORIZED, "session_required"))?;
-        let tenant = state.tenants.get_or_open(tenant_id).await
+        let tenant = state
+            .tenants
+            .get_or_open(tenant_id)
+            .await
             .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"))?;
-        tokio::time::timeout(Duration::from_secs(30), tenant.core.request_for_editor_as_owner(
-            "camps.snapshot", params, editor, false,
-        )).await
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            tenant
+                .core
+                .request_for_editor_as_owner("camps.snapshot", params, editor, false),
+        )
+        .await
     } else {
-        tokio::time::timeout(Duration::from_secs(30), state.core.request(
-            "camps.snapshot", params,
-        )).await
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            state.core.request("camps.snapshot", params),
+        )
+        .await
     };
     let reply = match reply {
         Ok(Ok(reply)) if reply.error.is_none() => reply,
         _ => return Err((StatusCode::FORBIDDEN, "node_member_mission_denied")),
     };
-    let bound = reply.result.as_ref().and_then(|result| result["members"].as_array())
-        .is_some_and(|members| members.iter().any(|member| {
-            member["agentId"].as_str() == Some(member_id)
-                && member["membershipStatus"].as_str() == Some("active")
-                && member["leaveRequestedAt"].is_null()
-        }));
+    let bound = reply
+        .result
+        .as_ref()
+        .and_then(|result| result["members"].as_array())
+        .is_some_and(|members| {
+            members.iter().any(|member| {
+                member["agentId"].as_str() == Some(member_id)
+                    && member["membershipStatus"].as_str() == Some("active")
+                    && member["leaveRequestedAt"].is_null()
+            })
+        });
     if !bound {
         return Err((StatusCode::FORBIDDEN, "node_member_mission_denied"));
     }
@@ -3587,8 +3751,7 @@ async fn mission_thread(
     mission_id: &str,
 ) -> Result<String, (StatusCode, &'static str)> {
     let reply = if let Some(tenant_id) = tenant_id {
-        let client_id =
-            editor_client_id.ok_or((StatusCode::UNAUTHORIZED, "session_required"))?;
+        let client_id = editor_client_id.ok_or((StatusCode::UNAUTHORIZED, "session_required"))?;
         let editor = loom_core::draft_client::DraftClient::verified_web(client_id)
             .map_err(|_| (StatusCode::UNAUTHORIZED, "session_required"))?;
         let tenant = state
@@ -3613,7 +3776,9 @@ async fn mission_thread(
     } else {
         match tokio::time::timeout(
             Duration::from_secs(30),
-            state.core.request("missions.get", json!({ "missionId": mission_id })),
+            state
+                .core
+                .request("missions.get", json!({ "missionId": mission_id })),
         )
         .await
         {
@@ -3668,7 +3833,8 @@ pub(crate) async fn prepare_remote_workspace_for_tenant(
 ) -> Response {
     let prepared = async {
         let request = prepare_remote_params(params)?;
-        let camp_id = mission_thread(state, tenant_id, editor_client_id, &request.mission_id).await?;
+        let camp_id =
+            mission_thread(state, tenant_id, editor_client_id, &request.mission_id).await?;
         prepare_workspace_record(
             state,
             tenant_id,
@@ -3838,12 +4004,20 @@ pub(crate) struct WorkspaceFilesQuery {
 // drive path is not an absolute Linux Path. Only the execution node can
 // resolve its root and enforce the canonical/symlink jail. The Host still
 // rejects every non-portable or parent-relative request before dispatch.
-pub(crate) fn workspace_query_relative(role: &str, root: &str, raw: &str) -> Result<String, &'static str> {
+pub(crate) fn workspace_query_relative(
+    role: &str,
+    root: &str,
+    raw: &str,
+) -> Result<String, &'static str> {
     if role == "local" {
         return loom_protocol::workspace_relative(root, raw);
     }
-    if role != "remote" || raw.len() > 4096 || raw.contains('\0') || raw.contains(':')
-        || raw.starts_with('/') || raw.starts_with('\\')
+    if role != "remote"
+        || raw.len() > 4096
+        || raw.contains('\0')
+        || raw.contains(':')
+        || raw.starts_with('/')
+        || raw.starts_with('\\')
     {
         return Err("path_rejected");
     }
@@ -3853,7 +4027,9 @@ pub(crate) fn workspace_query_relative(role: &str, root: &str, raw: &str) -> Res
         if part == ".." || (part != "." && (part.ends_with('.') || part.ends_with(' '))) {
             return Err("path_rejected");
         }
-        if !part.is_empty() && part != "." { parts.push(part); }
+        if !part.is_empty() && part != "." {
+            parts.push(part);
+        }
     }
     Ok(parts.join("/"))
 }
@@ -3898,7 +4074,11 @@ pub(crate) async fn workspace_files(
     {
         return workspace_error(StatusCode::NOT_FOUND, "workspace_not_found");
     }
-    let relative = match workspace_query_relative(&record.owner_role, &record.worktree_path, &query.relative) {
+    let relative = match workspace_query_relative(
+        &record.owner_role,
+        &record.worktree_path,
+        &query.relative,
+    ) {
         Ok(relative) => relative,
         Err(code) => return workspace_error(StatusCode::BAD_REQUEST, code),
     };
@@ -4424,8 +4604,10 @@ pub(crate) async fn shim(
         Err(code) => return error(StatusCode::FORBIDDEN, code),
     };
     if let Some(user_id) = owner_tenant.as_deref()
-        && !matches!(state.identities.is_user_active_for_session(user_id),
-            Ok(crate::identity_store::UserRole::Member))
+        && !matches!(
+            state.identities.is_user_active_for_session(user_id),
+            Ok(crate::identity_store::UserRole::Member)
+        )
     {
         return error(StatusCode::FORBIDDEN, "shim_tenant_denied");
     }
@@ -4456,7 +4638,8 @@ pub(crate) async fn shim(
         .into_response();
     };
     let stdout = match owner_tenant.as_deref() {
-        Some(user_id) => state.tenants
+        Some(user_id) => state
+            .tenants
             .read_loom_status_for_shim(&state.identities, user_id, &mission_id)
             .await
             .map_err(|_| "shim_tenant_denied"),
@@ -4464,8 +4647,13 @@ pub(crate) async fn shim(
     };
     // Re-check after awaited tenant I/O: a concurrent revoke, deletion or ledger
     // loss must not publish the status read under an authority that has ended.
-    if !state.nodes.store.run_grant(&digest_hex_kind(RUN_KIND, token))
-        .ok().flatten().is_some_and(|current| current.usable && current.node_id == grant.node_id)
+    if !state
+        .nodes
+        .store
+        .run_grant(&digest_hex_kind(RUN_KIND, token))
+        .ok()
+        .flatten()
+        .is_some_and(|current| current.usable && current.node_id == grant.node_id)
     {
         return error(StatusCode::UNAUTHORIZED, "shim_token_invalid");
     }
@@ -4538,48 +4726,106 @@ mod tests {
     #[test]
     fn remote_file_query_preserves_foreign_root_but_rejects_escape_before_dispatch() {
         for root in [r"C:\Users\fixture\worktree", "/srv/fixture/worktree"] {
-            assert_eq!(workspace_query_relative("remote", root, ""), Ok(String::new()));
-            assert_eq!(workspace_query_relative("remote", root, "probe.txt"), Ok("probe.txt".into()));
-            assert_eq!(workspace_query_relative("remote", root, r"folder\proof.md"), Ok("folder/proof.md".into()));
-            for raw in ["../secret", r"..\secret", "a/../../secret", "/etc/passwd",
-                r"C:\secret", r"C:secret", r"\\server\share", r"\secret", "file:stream",
-                "a/.. /secret", "a/.../secret", "a\0b"] {
-                assert_eq!(workspace_query_relative("remote", root, raw), Err("path_rejected"), "{raw:?}");
+            assert_eq!(
+                workspace_query_relative("remote", root, ""),
+                Ok(String::new())
+            );
+            assert_eq!(
+                workspace_query_relative("remote", root, "probe.txt"),
+                Ok("probe.txt".into())
+            );
+            assert_eq!(
+                workspace_query_relative("remote", root, r"folder\proof.md"),
+                Ok("folder/proof.md".into())
+            );
+            for raw in [
+                "../secret",
+                r"..\secret",
+                "a/../../secret",
+                "/etc/passwd",
+                r"C:\secret",
+                r"C:secret",
+                r"\\server\share",
+                r"\secret",
+                "file:stream",
+                "a/.. /secret",
+                "a/.../secret",
+                "a\0b",
+            ] {
+                assert_eq!(
+                    workspace_query_relative("remote", root, raw),
+                    Err("path_rejected"),
+                    "{raw:?}"
+                );
             }
         }
         let root = std::env::temp_dir().join("loom-query-local");
         let root = root.to_str().unwrap();
-        assert_eq!(workspace_query_relative("local", root, "probe.txt"),
-            loom_protocol::workspace_relative(root, "probe.txt"));
-        assert_eq!(workspace_query_relative("remote", "opaque", &"a".repeat(4097)), Err("path_rejected"));
-        assert_eq!(workspace_query_relative("unknown", "opaque", "probe.txt"), Err("path_rejected"));
+        assert_eq!(
+            workspace_query_relative("local", root, "probe.txt"),
+            loom_protocol::workspace_relative(root, "probe.txt")
+        );
+        assert_eq!(
+            workspace_query_relative("remote", "opaque", &"a".repeat(4097)),
+            Err("path_rejected")
+        );
+        assert_eq!(
+            workspace_query_relative("unknown", "opaque", "probe.txt"),
+            Err("path_rejected")
+        );
     }
 
     #[tokio::test]
     async fn closing_one_outbound_lane_never_discards_the_other_lanes_receipt() {
         let (urgent_tx, mut urgent_rx) = mpsc::channel(2);
         let (regular_tx, mut regular_rx) = mpsc::channel(2);
-        urgent_tx.send(Outbound::Text("urgent_receipt".into())).await.unwrap();
-        regular_tx.send(Outbound::Text("administrator_rejected".into())).await.unwrap();
+        urgent_tx
+            .send(Outbound::Text("urgent_receipt".into()))
+            .await
+            .unwrap();
+        regular_tx
+            .send(Outbound::Text("administrator_rejected".into()))
+            .await
+            .unwrap();
         drop(urgent_tx);
         drop(regular_tx);
-        assert!(matches!(receive_outbound(&mut urgent_rx, &mut regular_rx).await,
-            Some(Outbound::Text(text)) if text == "urgent_receipt"));
-        assert!(matches!(receive_outbound(&mut urgent_rx, &mut regular_rx).await,
-            Some(Outbound::Text(text)) if text == "administrator_rejected"));
-        assert!(receive_outbound(&mut urgent_rx, &mut regular_rx).await.is_none());
+        assert!(
+            matches!(receive_outbound(&mut urgent_rx, &mut regular_rx).await,
+            Some(Outbound::Text(text)) if text == "urgent_receipt")
+        );
+        assert!(
+            matches!(receive_outbound(&mut urgent_rx, &mut regular_rx).await,
+            Some(Outbound::Text(text)) if text == "administrator_rejected")
+        );
+        assert!(
+            receive_outbound(&mut urgent_rx, &mut regular_rx)
+                .await
+                .is_none()
+        );
 
         let (urgent_tx, mut urgent_rx) = mpsc::channel(1);
         let (regular_tx, mut regular_rx) = mpsc::channel(1);
         drop(regular_tx);
         // A closed regular lane must not end a still-live urgent lane.
-        assert!(tokio::time::timeout(Duration::from_millis(10),
-            receive_outbound(&mut urgent_rx, &mut regular_rx)).await.is_err());
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(10),
+                receive_outbound(&mut urgent_rx, &mut regular_rx)
+            )
+            .await
+            .is_err()
+        );
         urgent_tx.send(Outbound::Pong(vec![7])).await.unwrap();
-        assert!(matches!(receive_outbound(&mut urgent_rx, &mut regular_rx).await,
-            Some(Outbound::Pong(bytes)) if bytes == vec![7]));
+        assert!(
+            matches!(receive_outbound(&mut urgent_rx, &mut regular_rx).await,
+            Some(Outbound::Pong(bytes)) if bytes == vec![7])
+        );
         drop(urgent_tx);
-        assert!(receive_outbound(&mut urgent_rx, &mut regular_rx).await.is_none());
+        assert!(
+            receive_outbound(&mut urgent_rx, &mut regular_rx)
+                .await
+                .is_none()
+        );
     }
 
     /// One private directory for every test Hub's ownership side table. A Hub under
@@ -4730,7 +4976,15 @@ mod tests {
         let hub = test_hub();
         let started = Instant::now();
         let pending = hub
-            .try_dispatch(None, "codex-cli", "/work", &[], None, &RunScope::default(), None)
+            .try_dispatch(
+                None,
+                "codex-cli",
+                "/work",
+                &[],
+                None,
+                &RunScope::default(),
+                None,
+            )
             .await
             .unwrap();
         assert!(pending.is_none());
@@ -4944,8 +5198,16 @@ mod tests {
         };
         let args = vec!["exec".to_string(), "fixture task".to_string()];
         assert!(matches!(
-            hub.try_dispatch(None, "codex-cli", "/work", &args, None, &scope, Some(&node_id))
-                .await,
+            hub.try_dispatch(
+                None,
+                "codex-cli",
+                "/work",
+                &args,
+                None,
+                &scope,
+                Some(&node_id)
+            )
+            .await,
             Err("bundle_version_unsupported")
         ));
         assert!(frames.try_recv().is_err());
@@ -4953,7 +5215,15 @@ mod tests {
         hub.set_run_bundle_versions(&node_id, generation, vec![RUN_BUNDLE_VERSION])
             .await;
         let (run_id, _result) = hub
-            .try_dispatch(None, "codex-cli", "/work", &args, None, &scope, Some(&node_id))
+            .try_dispatch(
+                None,
+                "codex-cli",
+                "/work",
+                &args,
+                None,
+                &scope,
+                Some(&node_id),
+            )
             .await
             .unwrap()
             .unwrap();
@@ -4975,7 +5245,8 @@ mod tests {
             persisted.manifest["dispatchScope"]["missionId"],
             "mission_fixture"
         );
-        hub.note_rejection(&node_id, generation, &run_id, 1, "legacy_no_process").await;
+        hub.note_rejection(&node_id, generation, &run_id, 1, "legacy_no_process")
+            .await;
 
         // A new catalog value held by the caller never replaces the stored one.
         scope
@@ -5012,7 +5283,14 @@ mod tests {
             Err("bundle_scope_mismatch")
         ));
         let (_run, _result) = hub
-            .try_redispatch(None, &run_id, "codex-cli", "/work", &args, &RunScope::default())
+            .try_redispatch(
+                None,
+                &run_id,
+                "codex-cli",
+                "/work",
+                &args,
+                &RunScope::default(),
+            )
             .await
             .unwrap();
         let retry = match frames.recv().await.unwrap() {
@@ -5041,7 +5319,8 @@ mod tests {
                 Some("mission_fixture".into())
             )
         );
-        hub.note_rejection(&node_id, generation, &run_id, 2, "legacy_no_process").await;
+        hub.note_rejection(&node_id, generation, &run_id, 2, "legacy_no_process")
+            .await;
     }
 
     // No process or network is started. Exercise the real timeout/store/owner
@@ -5049,43 +5328,84 @@ mod tests {
     #[tokio::test]
     async fn legacy_waiter_loss_and_unmatched_rejection_preserve_the_attempt() {
         let hub = test_hub();
-        let (node_id, mut frames) = attach_reports(&hub,
-            vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
+        let (node_id, mut frames) =
+            attach_reports(&hub, vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
         let generation = hub.inner.lock().await.nodes[&node_id].generation;
-        let (run_id, rx) = hub.try_dispatch(None, "codex-cli", "/work", &[],
-            None, &RunScope::default(), Some(&node_id)).await.unwrap().unwrap();
+        let (run_id, rx) = hub
+            .try_dispatch(
+                None,
+                "codex-cli",
+                "/work",
+                &[],
+                None,
+                &RunScope::default(),
+                Some(&node_id),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         frames.recv().await.unwrap();
-        assert!(matches!(hub.await_legacy_dispatch(run_id.clone(), rx,
-            Duration::from_millis(1)).await, Err("node_run_timeout")));
+        assert!(matches!(
+            hub.await_legacy_dispatch(run_id.clone(), rx, Duration::from_millis(1))
+                .await,
+            Err("node_run_timeout")
+        ));
         assert!(hub.inner.lock().await.runs.contains_key(&run_id));
-        assert!(matches!(hub.store.open_next_attempt(&run_id).unwrap(),
-            NextAttempt::StillRunning { attempt: 1 }));
+        assert!(matches!(
+            hub.store.open_next_attempt(&run_id).unwrap(),
+            NextAttempt::StillRunning { attempt: 1 }
+        ));
 
         let (foreign, _frames) = attach_reports(&hub, Vec::new()).await;
         let foreign_generation = hub.inner.lock().await.nodes[&foreign].generation;
-        hub.note_rejection(&foreign, foreign_generation, &run_id, 1,
-            "legacy_no_process").await;
-        hub.note_rejection(&node_id, generation, &run_id, 2,
-            "legacy_no_process").await;
-        hub.note_rejection(&node_id, generation.saturating_sub(1), &run_id, 1,
-            "legacy_no_process").await;
-        hub.note_rejection(&node_id, generation, &run_id, 1,
-            "legacy_start_conflict").await;
-        hub.note_rejection(&node_id, generation, &run_id, 1,
-            "legacy_outcome_unknown").await;
-        assert!(matches!(hub.store.open_next_attempt(&run_id).unwrap(),
-            NextAttempt::StillRunning { attempt: 1 }));
+        hub.note_rejection(
+            &foreign,
+            foreign_generation,
+            &run_id,
+            1,
+            "legacy_no_process",
+        )
+        .await;
+        hub.note_rejection(&node_id, generation, &run_id, 2, "legacy_no_process")
+            .await;
+        hub.note_rejection(
+            &node_id,
+            generation.saturating_sub(1),
+            &run_id,
+            1,
+            "legacy_no_process",
+        )
+        .await;
+        hub.note_rejection(&node_id, generation, &run_id, 1, "legacy_start_conflict")
+            .await;
+        hub.note_rejection(&node_id, generation, &run_id, 1, "legacy_outcome_unknown")
+            .await;
+        assert!(matches!(
+            hub.store.open_next_attempt(&run_id).unwrap(),
+            NextAttempt::StillRunning { attempt: 1 }
+        ));
 
         // Only an exact, positive no-spawn receipt opens the explicit next try.
-        hub.note_rejection(&node_id, generation, &run_id, 1,
-            "legacy_no_process").await;
-        let (_id, _rx) = hub.try_redispatch(None, &run_id, "codex-cli", "/work", &[],
-            &RunScope::default()).await.unwrap();
+        hub.note_rejection(&node_id, generation, &run_id, 1, "legacy_no_process")
+            .await;
+        let (_id, _rx) = hub
+            .try_redispatch(
+                None,
+                &run_id,
+                "codex-cli",
+                "/work",
+                &[],
+                &RunScope::default(),
+            )
+            .await
+            .unwrap();
         frames.recv().await.unwrap();
-        hub.note_rejection(&node_id, generation, &run_id, 1,
-            "legacy_no_process").await;
-        assert!(matches!(hub.store.open_next_attempt(&run_id).unwrap(),
-            NextAttempt::StillRunning { attempt: 2 }));
+        hub.note_rejection(&node_id, generation, &run_id, 1, "legacy_no_process")
+            .await;
+        assert!(matches!(
+            hub.store.open_next_attempt(&run_id).unwrap(),
+            NextAttempt::StillRunning { attempt: 2 }
+        ));
         {
             let mut inner = hub.inner.lock().await;
             fail_node_waiters(&mut inner, &node_id);
@@ -5094,29 +5414,63 @@ mod tests {
         let resumes = hub.reconcile(&node_id, generation, &[]).await;
         assert!(resumes.iter().any(|message| matches!(message,
             ServerMessage::Resume { run_id: id, attempt: 2, .. } if id == &run_id)));
-        assert!(matches!(hub.store.open_next_attempt(&run_id).unwrap(),
-            NextAttempt::StillRunning { attempt: 2 }));
+        assert!(matches!(
+            hub.store.open_next_attempt(&run_id).unwrap(),
+            NextAttempt::StillRunning { attempt: 2 }
+        ));
     }
 
     #[tokio::test]
     async fn legacy_no_process_receipt_cannot_override_output_or_a_conflicting_duplicate() {
         let hub = test_hub();
-        let (node_id, mut frames) = attach_reports(&hub,
-            vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
+        let (node_id, mut frames) =
+            attach_reports(&hub, vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
         let generation = hub.inner.lock().await.nodes[&node_id].generation;
-        let (run_id, mut rx) = hub.try_dispatch(None, "codex-cli", "/work", &[], None,
-            &RunScope::default(), Some(&node_id)).await.unwrap().unwrap();
+        let (run_id, mut rx) = hub
+            .try_dispatch(
+                None,
+                "codex-cli",
+                "/work",
+                &[],
+                None,
+                &RunScope::default(),
+                Some(&node_id),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         frames.recv().await.unwrap();
-        for code in ["legacy_start_conflict", "legacy_start_pending", "legacy_attempt_conflict"] {
-            hub.note_rejection(&node_id, generation, &run_id, 1, code).await;
-            assert!(matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        for code in [
+            "legacy_start_conflict",
+            "legacy_start_pending",
+            "legacy_attempt_conflict",
+        ] {
+            hub.note_rejection(&node_id, generation, &run_id, 1, code)
+                .await;
+            assert!(matches!(
+                rx.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            ));
         }
-        hub.apply_output(&node_id, generation, &run_id, OutputStream::Stdout, 1,
-            &STANDARD.encode(b"owned")).await;
-        hub.note_rejection(&node_id, generation, &run_id, 1, "legacy_no_process").await;
-        assert!(matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
-        assert!(matches!(hub.store.open_next_attempt(&run_id).unwrap(),
-            NextAttempt::StillRunning { attempt: 1 }));
+        hub.apply_output(
+            &node_id,
+            generation,
+            &run_id,
+            OutputStream::Stdout,
+            1,
+            &STANDARD.encode(b"owned"),
+        )
+        .await;
+        hub.note_rejection(&node_id, generation, &run_id, 1, "legacy_no_process")
+            .await;
+        assert!(matches!(
+            rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            hub.store.open_next_attempt(&run_id).unwrap(),
+            NextAttempt::StillRunning { attempt: 1 }
+        ));
         hub.apply_exit(&node_id, generation, &run_id, 2, 0).await;
         let outcome = rx.await.unwrap().unwrap();
         assert_eq!(outcome.stdout, b"owned");
@@ -5127,23 +5481,51 @@ mod tests {
     #[tokio::test]
     async fn legacy_generic_rejection_and_unmatched_unsent_result_never_open_retry() {
         let hub = test_hub();
-        let (node_id, mut frames) = attach_reports(&hub,
-            vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
+        let (node_id, mut frames) =
+            attach_reports(&hub, vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
         let generation = hub.inner.lock().await.nodes[&node_id].generation;
-        let (run_id, _rx) = hub.try_dispatch(None, "codex-cli", "/work", &[], None,
-            &RunScope::default(), Some(&node_id)).await.unwrap().unwrap();
+        let (run_id, _rx) = hub
+            .try_dispatch(
+                None,
+                "codex-cli",
+                "/work",
+                &[],
+                None,
+                &RunScope::default(),
+                Some(&node_id),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         frames.recv().await.unwrap();
-        for code in ["bundle_digest", "program_not_allowed", "legacy_prepare_failed"] {
-            hub.note_rejection(&node_id, generation, &run_id, 1, code).await;
+        for code in [
+            "bundle_digest",
+            "program_not_allowed",
+            "legacy_prepare_failed",
+        ] {
+            hub.note_rejection(&node_id, generation, &run_id, 1, code)
+                .await;
         }
-        hub.abandon_unsent(&node_id, generation + 1, &run_id, 1).await;
+        hub.abandon_unsent(&node_id, generation + 1, &run_id, 1)
+            .await;
         hub.abandon_unsent(&node_id, generation, &run_id, 2).await;
-        assert!(matches!(hub.store.open_next_attempt(&run_id).unwrap(),
-            NextAttempt::StillRunning { attempt: 1 }));
+        assert!(matches!(
+            hub.store.open_next_attempt(&run_id).unwrap(),
+            NextAttempt::StillRunning { attempt: 1 }
+        ));
         // Exercise Sender::send's actual closed-channel, unqueued-value path.
         drop(frames);
-        let failed = hub.try_dispatch(None, "codex-cli", "/work", &[], None,
-            &RunScope::default(), Some(&node_id)).await;
+        let failed = hub
+            .try_dispatch(
+                None,
+                "codex-cli",
+                "/work",
+                &[],
+                None,
+                &RunScope::default(),
+                Some(&node_id),
+            )
+            .await;
         assert!(matches!(failed, Err("node_disconnected")));
         assert_eq!(hub.store.running_for_node(&node_id).unwrap().len(), 1);
     }
@@ -5151,35 +5533,80 @@ mod tests {
     #[tokio::test]
     async fn legacy_terminal_ack_is_replayed_from_durable_store_after_a_reopen() {
         let hub = test_hub();
-        let (node_id, mut frames) = attach_reports(&hub,
-            vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
+        let (node_id, mut frames) =
+            attach_reports(&hub, vec![cli_report("codex-cli", "/fixture/codex", true)]).await;
         let generation = hub.inner.lock().await.nodes[&node_id].generation;
-        let (run_id, rx) = hub.try_dispatch(None, "codex-cli", "/work", &[], None,
-            &RunScope::default(), Some(&node_id)).await.unwrap().unwrap();
+        let (run_id, rx) = hub
+            .try_dispatch(
+                None,
+                "codex-cli",
+                "/work",
+                &[],
+                None,
+                &RunScope::default(),
+                Some(&node_id),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         frames.recv().await.unwrap();
         hub.apply_exit(&node_id, generation, &run_id, 1, 0).await;
         assert_eq!(rx.await.unwrap().unwrap().exit_code, 0);
         assert!(!hub.inner.lock().await.runs.contains_key(&run_id));
-        let reopened = Hub::new(Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
-            hub.store.clone());
+        let reopened = Hub::new(
+            Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
+            hub.store.clone(),
+        );
         let (tx, _frames) = mpsc::channel(4);
         let (cancel, _) = oneshot::channel();
-        let generation = reopened.attach(&node_id, Outbox { tx, urgent: None,
-            acks: Arc::new(StdMutex::new(HashMap::new())) }, cancel, "windows", "x86_64",
-            Vec::new()).await.unwrap();
+        let generation = reopened
+            .attach(
+                &node_id,
+                Outbox {
+                    tx,
+                    urgent: None,
+                    acks: Arc::new(StdMutex::new(HashMap::new())),
+                },
+                cancel,
+                "windows",
+                "x86_64",
+                Vec::new(),
+            )
+            .await
+            .unwrap();
         for (attempt, alive, sent_seq) in [(2, false, 1), (1, true, 1), (1, false, 2)] {
-            let messages = reopened.reconcile(&node_id, generation,
-                &[RunReport { run_id: run_id.clone(), attempt,
-                    process_alive: alive, sent_seq }]).await;
+            let messages = reopened
+                .reconcile(
+                    &node_id,
+                    generation,
+                    &[RunReport {
+                        run_id: run_id.clone(),
+                        attempt,
+                        process_alive: alive,
+                        sent_seq,
+                    }],
+                )
+                .await;
             assert!(messages.is_empty());
         }
-        let messages = reopened.reconcile(&node_id, generation,
-            &[RunReport { run_id: run_id.clone(), attempt: 1,
-                process_alive: false, sent_seq: 1 }]).await;
+        let messages = reopened
+            .reconcile(
+                &node_id,
+                generation,
+                &[RunReport {
+                    run_id: run_id.clone(),
+                    attempt: 1,
+                    process_alive: false,
+                    sent_seq: 1,
+                }],
+            )
+            .await;
         assert!(matches!(messages.as_slice(),
             [ServerMessage::Ack { run_id: id, seq: 1 }] if id == &run_id));
-        assert!(matches!(reopened.store.open_next_attempt(&run_id).unwrap(),
-            NextAttempt::NotInterrupted));
+        assert!(matches!(
+            reopened.store.open_next_attempt(&run_id).unwrap(),
+            NextAttempt::NotInterrupted
+        ));
     }
 
     async fn attach_reports(hub: &Hub, clis: Vec<CliReport>) -> (String, mpsc::Receiver<Outbound>) {
@@ -5227,9 +5654,14 @@ mod tests {
         // Not advertised: refused before a single byte reaches the socket.
         assert_eq!(hub.computer_generation(&node_id).await, None);
         assert_eq!(
-            hub.computer_request(&node_id, generation, info("req_1"), Duration::from_millis(50))
-                .await
-                .err(),
+            hub.computer_request(
+                &node_id,
+                generation,
+                info("req_1"),
+                Duration::from_millis(50)
+            )
+            .await
+            .err(),
             Some("computer_version_unsupported")
         );
         assert!(frames.try_recv().is_err());
@@ -5302,13 +5734,12 @@ mod tests {
     /// had answered correctly. This pins the device (and the decoded pixels) end to end.
     #[tokio::test]
     #[allow(clippy::clone_on_copy)]
-async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
+    async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         use base64::Engine as _;
         use base64::engine::general_purpose::STANDARD as B64;
         use loom_protocol::computer::{
             ComputerBoundsV1, ComputerCodeV1, ComputerDeviceV1, ComputerFrameChunkV1,
-            ComputerFrameHeaderV1, ComputerOpV1, ComputerReplyV1, ComputerRequestV1,
-            chunk_count,
+            ComputerFrameHeaderV1, ComputerOpV1, ComputerReplyV1, ComputerRequestV1, chunk_count,
         };
         let hub = Arc::new(test_hub());
         let (node_id, mut frames) = attach_reports(&hub, Vec::new()).await;
@@ -5365,8 +5796,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let Some(Outbound::Text(text)) = frames.recv().await else {
             panic!("no computer frame was sent")
         };
-        let Ok(ServerMessage::Computer { request }) =
-            serde_json::from_str::<ServerMessage>(&text)
+        let Ok(ServerMessage::Computer { request }) = serde_json::from_str::<ServerMessage>(&text)
         else {
             panic!("the frame was not a computer request")
         };
@@ -5674,7 +6104,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             hub.inner.lock().await.pairings.is_empty(),
             "a redeemed code leaves no digest behind"
         );
-        assert!(matches!(hub.redeem(&first, peer).await, Err("pairing_invalid")));
+        assert!(matches!(
+            hub.redeem(&first, peer).await,
+            Err("pairing_invalid")
+        ));
     }
 
     #[tokio::test]
@@ -5697,7 +6130,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         }
         hub.expire().await;
         assert!(hub.inner.lock().await.pairings.is_empty());
-        assert!(matches!(hub.redeem(&code, peer).await, Err("pairing_invalid")));
+        assert!(matches!(
+            hub.redeem(&code, peer).await,
+            Err("pairing_invalid")
+        ));
     }
 
     // `allow_insecure_lan` is not a parameter of this gate on purpose: an http
@@ -5705,7 +6141,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
     #[test]
     fn node_channel_transport_admits_loopback_and_a_matching_https_origin() {
         let loopback: SocketAddr = "127.0.0.1:8767".parse().unwrap();
-        assert_eq!(node_channel_transport(loopback, None, None, None, loopback.ip()), Ok(()));
+        assert_eq!(
+            node_channel_transport(loopback, None, None, None, loopback.ip()),
+            Ok(())
+        );
         assert_eq!(
             node_channel_transport(
                 loopback,
@@ -5732,7 +6171,13 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         // A non-browser loom-node/CLI dial sends no `Origin` header at all, so
         // its absence must not reject a `Host` that already names the origin.
         assert_eq!(
-            node_channel_transport(lan, public_origin, Some("loom.trycloudflare.com"), None, proxy_peer),
+            node_channel_transport(
+                lan,
+                public_origin,
+                Some("loom.trycloudflare.com"),
+                None,
+                proxy_peer
+            ),
             Ok(()),
             "a matching Host with no Origin is the loom-node/CLI case"
         );
@@ -5793,8 +6238,16 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             ),
             // `Host` has to name that authority.
             (public_origin, Some("evil.example"), public_origin),
-            (public_origin, Some("loom.trycloudflare.com.evil"), public_origin),
-            (public_origin, Some("evil@loom.trycloudflare.com"), public_origin),
+            (
+                public_origin,
+                Some("loom.trycloudflare.com.evil"),
+                public_origin,
+            ),
+            (
+                public_origin,
+                Some("evil@loom.trycloudflare.com"),
+                public_origin,
+            ),
             (public_origin, None, public_origin),
             // A non-default port cannot be dropped from `Host`.
             (
@@ -5858,7 +6311,8 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             let code = random_pairing_code();
             assert_eq!(code.len(), 8, "{code}");
             assert!(
-                code.bytes().all(|byte| matches!(byte, b'A'..=b'Z' | b'2'..=b'7')),
+                code.bytes()
+                    .all(|byte| matches!(byte, b'A'..=b'Z' | b'2'..=b'7')),
                 "{code} is not ^[A-Z2-7]{{8}}$"
             );
         }
@@ -5877,8 +6331,14 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             assert_eq!(test_pairing_ttl(Some("-5")), None);
             assert_eq!(test_pairing_ttl(Some("0")), Some(Duration::from_secs(1)));
             assert_eq!(test_pairing_ttl(Some("45")), Some(Duration::from_secs(45)));
-            assert_eq!(test_pairing_ttl(Some(" 600 ")), Some(Duration::from_secs(600)));
-            assert_eq!(test_pairing_ttl(Some("601")), Some(Duration::from_secs(600)));
+            assert_eq!(
+                test_pairing_ttl(Some(" 600 ")),
+                Some(Duration::from_secs(600))
+            );
+            assert_eq!(
+                test_pairing_ttl(Some("601")),
+                Some(Duration::from_secs(600))
+            );
             assert_eq!(test_pairing_ttl(Some("999999")), Some(PAIRING_TTL));
         }
     }
@@ -5939,7 +6399,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             json!({"missionId":"mission_a","nodeId":"node_b"}),
             json!({"missionId":"","nodeId":"node_b","sourceRoot":"/srv/source"}),
             json!({"missionId":"mission_a","nodeId":"node\u{0}b","sourceRoot":"/srv/source"}),
-            json!(["mission_a","node_b","/srv/source"]),
+            json!(["mission_a", "node_b", "/srv/source"]),
         ] {
             assert!(prepare_remote_params(refused.clone()).is_err(), "{refused}");
         }
@@ -5961,18 +6421,27 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         // exactly the answer the operation refuses instead of preparing anywhere.
         assert_eq!(store.node_role("node_missing").unwrap(), None);
         assert_eq!(
-            admit_workspace_prepare(&request, store.node_role(&request.node_id).unwrap().as_deref()),
+            admit_workspace_prepare(
+                &request,
+                store.node_role(&request.node_id).unwrap().as_deref()
+            ),
             Err((StatusCode::NOT_FOUND, "node_not_found"))
         );
         // A known remote node judges the source root with the executor's own rules.
-        assert_eq!(admit_workspace_prepare(&request, Some("remote")), Ok("remote".into()));
+        assert_eq!(
+            admit_workspace_prepare(&request, Some("remote")),
+            Ok("remote".into())
+        );
         // The same request on this Host would have to name an absolute path.
         assert_eq!(
             admit_workspace_prepare(&request, Some("local")),
             Err((StatusCode::BAD_REQUEST, "invalid_workspace"))
         );
         request.source = std::env::temp_dir().to_string_lossy().into_owned();
-        assert_eq!(admit_workspace_prepare(&request, Some("local")), Ok("local".into()));
+        assert_eq!(
+            admit_workspace_prepare(&request, Some("local")),
+            Ok("local".into())
+        );
     }
 
     /// `missions.workspace.prepareRemote` prepares a remote row and nothing else:
@@ -5981,7 +6450,9 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
     #[test]
     fn prepare_remote_admits_only_a_live_remote_node() {
         let store = NodeStore::open_ephemeral().unwrap();
-        store.insert_remote("node_b", "desk-b", &"ab".repeat(32)).unwrap();
+        store
+            .insert_remote("node_b", "desk-b", &"ab".repeat(32))
+            .unwrap();
         let request = PrepareWorkspace {
             mission_id: "mission_a".into(),
             camp_id: "thread_c".into(),
@@ -5990,23 +6461,38 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             remote_only: true,
         };
         let live = store.active_node_role(&request.node_id).unwrap();
-        assert_eq!(admit_workspace_prepare(&request, live.as_deref()), Ok("remote".into()));
+        assert_eq!(
+            admit_workspace_prepare(&request, live.as_deref()),
+            Ok("remote".into())
+        );
         // A local node is a refusal, not a local prepare of a remote root.
         assert_eq!(
             admit_workspace_prepare(&request, Some("local")),
             Err((StatusCode::NOT_FOUND, "node_not_found"))
         );
         assert_eq!(
-            admit_workspace_prepare(&request, store.active_node_role("node_missing").unwrap().as_deref()),
+            admit_workspace_prepare(
+                &request,
+                store.active_node_role("node_missing").unwrap().as_deref()
+            ),
             Err((StatusCode::NOT_FOUND, "node_not_found"))
         );
         // Revocation removes the role the admission reads, so the same node stops
         // answering even though the row and its role string remain stored.
-        assert!(matches!(store.revoke("node_b").unwrap(), RevokeResult::Revoked { .. }));
-        assert_eq!(store.node_role("node_b").unwrap().as_deref(), Some("remote"));
+        assert!(matches!(
+            store.revoke("node_b").unwrap(),
+            RevokeResult::Revoked { .. }
+        ));
+        assert_eq!(
+            store.node_role("node_b").unwrap().as_deref(),
+            Some("remote")
+        );
         assert_eq!(store.active_node_role("node_b").unwrap(), None);
         assert_eq!(
-            admit_workspace_prepare(&request, store.active_node_role(&request.node_id).unwrap().as_deref()),
+            admit_workspace_prepare(
+                &request,
+                store.active_node_role(&request.node_id).unwrap().as_deref()
+            ),
             Err((StatusCode::NOT_FOUND, "node_not_found"))
         );
     }
@@ -6050,8 +6536,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         }
 
         fn ledger_document(&self) -> Value {
-            let text =
-                std::fs::read_to_string(self.ledger_path()).expect("ownership side table");
+            let text = std::fs::read_to_string(self.ledger_path()).expect("ownership side table");
             serde_json::from_str(&text).expect("ownership side table is JSON")
         }
 
@@ -6114,29 +6599,63 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         fixture: &TenantFixture,
     ) -> (WebState, Vec<tokio::task::JoinHandle<anyhow::Result<()>>>) {
         let mut jobs = Vec::new();
-        let core = security_core(&fixture.root.join("owner"), "owner_mission", "OWNER_SECRET", &mut jobs).await;
-        let member_core = security_core(&fixture.root.join("member"), "member_mission", "MEMBER_STATUS", &mut jobs).await;
+        let core = security_core(
+            &fixture.root.join("owner"),
+            "owner_mission",
+            "OWNER_SECRET",
+            &mut jobs,
+        )
+        .await;
+        let member_core = security_core(
+            &fixture.root.join("member"),
+            "member_mission",
+            "MEMBER_STATUS",
+            &mut jobs,
+        )
+        .await;
         let (identities, _) = crate::identity_store::IdentityStore::open(
-            &fixture.root.join("identity"), false, None, None,
-        ).unwrap();
-        identities.claim_owner_github("12345", "test-owner", None, None, None).unwrap();
-        let invite = identities.create_invite(
-            crate::auth::CLOUD_OWNER_ID, "node test".into(), 3600, None, None,
-        ).unwrap();
-        let member = identities.redeem_invite_with_password(
-            &invite.token, "Member", "node-member", "node-test-password-123!",
-        ).unwrap();
+            &fixture.root.join("identity"),
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+        identities
+            .claim_owner_github("12345", "test-owner", None, None, None)
+            .unwrap();
+        let invite = identities
+            .create_invite(
+                crate::auth::CLOUD_OWNER_ID,
+                "node test".into(),
+                3600,
+                None,
+                None,
+            )
+            .unwrap();
+        let member = identities
+            .redeem_invite_with_password(
+                &invite.token,
+                "Member",
+                "node-member",
+                "node-test-password-123!",
+            )
+            .unwrap();
         let events = crate::EventLog::new("security-test");
         let tenants = Arc::new(crate::tenants::TenantManager::new(
-            core.clone(), events.clone(), fixture.root.clone(),
-            fixture.root.join("missing-tenant-executable"), "security-test".into(),
+            core.clone(),
+            events.clone(),
+            fixture.root.clone(),
+            fixture.root.join("missing-tenant-executable"),
+            "security-test".into(),
         ));
-        tenants.install_test_tenant(crate::tenants::TenantHandle {
-            user_id: member.id,
-            core: crate::tenants::TenantCore::Embedded(member_core),
-            events: crate::EventLog::new("member-test"),
-            data_dir: fixture.root.join("member/data"),
-        }).await;
+        tenants
+            .install_test_tenant(crate::tenants::TenantHandle {
+                user_id: member.id,
+                core: crate::tenants::TenantCore::Embedded(member_core),
+                events: crate::EventLog::new("member-test"),
+                data_dir: fixture.root.join("member/data"),
+            })
+            .await;
         let sessions = fixture.hub.sessions.read().unwrap().clone();
         let state = WebState {
             agents: crate::computer_agent::AgentGrants::with_core(&fixture.root, 0, core.clone()),
@@ -6147,7 +6666,9 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             channels: None,
             updates: None,
             sessions: sessions.clone(),
-            network: Arc::new(crate::network::Network::new("127.0.0.1:12345".parse().unwrap(), None).unwrap()),
+            network: Arc::new(
+                crate::network::Network::new("127.0.0.1:12345".parse().unwrap(), None).unwrap(),
+            ),
             assets: fixture.root.clone(),
             cached_assets: Arc::new(HashMap::new()),
             epoch: "security-test".into(),
@@ -6157,11 +6678,15 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             files: Arc::new(crate::resources::Handles::default()),
             downloads: Arc::new(crate::downloads::Downloads::new().unwrap()),
             nodes: fixture.hub.clone(),
-            multiuser: Arc::new(crate::multiuser::Multiuser::open(&fixture.root, sessions).unwrap()),
+            multiuser: Arc::new(
+                crate::multiuser::Multiuser::open(&fixture.root, sessions).unwrap(),
+            ),
             events,
             identities: Arc::new(identities),
             mail_jobs: Arc::new(tokio::sync::Semaphore::new(1)),
-            oauth: Arc::new(crate::oauth::OAuthManager::new(crate::oauth::OAuthConfig::from_env())),
+            oauth: Arc::new(crate::oauth::OAuthManager::new(
+                crate::oauth::OAuthConfig::from_env(),
+            )),
             tenants,
             deployment: crate::Deployment::Personal,
         };
@@ -6180,16 +6705,21 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             loom_core::application::CoreConfig {
                 data_dir: data_dir.clone(),
                 skill_library_root: root.join("skills"),
-                runtime_camp_files_root: loom_core::storage_layout::server_runtime_root(&data_dir).unwrap(),
+                runtime_camp_files_root: loom_core::storage_layout::server_runtime_root(&data_dir)
+                    .unwrap(),
                 mcp_config_path: Some(root.join("mcp.json")),
                 require_existing_authority: false,
                 automation_scheduler_control: None,
                 removed_skill_project_roots: Default::default(),
             },
             Arc::new(loom_core::runtime_discovery::RuntimeSearchEnvironment::capture_initial()),
-        ).unwrap();
+        )
+        .unwrap();
         jobs.push(tokio::spawn(runner.run()));
-        tokio::time::timeout(Duration::from_secs(60), core.wait_ready()).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(60), core.wait_ready())
+            .await
+            .unwrap()
+            .unwrap();
         let connection = rusqlite::Connection::open(data_dir.join("loom.sqlite")).unwrap();
         connection.busy_timeout(Duration::from_secs(5)).unwrap();
         connection
@@ -6208,11 +6738,13 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                 |_| Ok(String::new()),
             )
             .unwrap();
-        connection.execute(
-            "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
+        connection
+            .execute(
+                "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
              VALUES(?1,'Node security test','quick_chat','',?2,?2)",
-            rusqlite::params![mission_id, "2026-01-01T00:00:00Z"],
-        ).unwrap();
+                rusqlite::params![mission_id, "2026-01-01T00:00:00Z"],
+            )
+            .unwrap();
         connection.execute(
             "INSERT INTO mission(id,number,camp_id,title,description,status,created_at,updated_at)
              VALUES(?1,1,?1,'Node mission','','not_started',?2,?2)",
@@ -6228,67 +6760,139 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
 
     async fn shim_response(state: &WebState, token: &str) -> Response {
         let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
-        shim(State(state.clone()), headers, Ok(Json(ShimRequest {
-            args: vec!["loom".into(), "status".into()],
-        }))).await
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        shim(
+            State(state.clone()),
+            headers,
+            Ok(Json(ShimRequest {
+                args: vec!["loom".into(), "status".into()],
+            })),
+        )
+        .await
     }
 
     fn issue_shim(hub: &Hub, node_id: &str, mission_id: &str) -> String {
         let run_id = format!("run_t{}", uuid::Uuid::new_v4().simple());
-        hub.store.begin_dispatch(&run_id, 1, node_id, "codex-cli").unwrap();
-        hub.bind_shim(&run_id, 1, node_id, &RunScope {
-            mission_id: Some(mission_id.into()),
-            member_id: None,
-            frozen_bundle: None,
-        }).unwrap()
+        hub.store
+            .begin_dispatch(&run_id, 1, node_id, "codex-cli")
+            .unwrap();
+        hub.bind_shim(
+            &run_id,
+            1,
+            node_id,
+            &RunScope {
+                mission_id: Some(mission_id.into()),
+                member_id: None,
+                frozen_bundle: None,
+            },
+        )
+        .unwrap()
     }
 
     #[tokio::test]
     async fn shim_and_exec_never_read_the_owner_core_for_a_member_node() {
         let fixture = tenant_fixture();
         let (state, jobs) = security_state(&fixture).await;
-        let member = state.identities.list_users().into_iter()
-            .find(|user| user.role == crate::identity_store::UserRole::Member).unwrap();
+        let member = state
+            .identities
+            .list_users()
+            .into_iter()
+            .find(|user| user.role == crate::identity_store::UserRole::Member)
+            .unwrap();
         let (issued, _frames) = fixture.pair_and_attach(Some(&member.id), Vec::new()).await;
         let forbidden = issue_shim(&fixture.hub, &issued.node_id, "owner_mission");
         let response = shim_response(&state, &forbidden).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME)
+            .await
+            .unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("OWNER_SECRET"));
 
         state.sessions.enable();
         let ticket = state.sessions.login_ticket_for_user(&member.id).unwrap();
         let grant = state.sessions.authorize_ticket(&ticket).unwrap();
         let (_, session) = state.sessions.issue_ticket(grant, "a".repeat(64)).unwrap();
-        let response = exec(State(state.clone()), Extension(session.clone()), Ok(Json(ExecRequest {
-            runtime: "codex-cli".into(), cwd: "/work".into(), args: Vec::new(),
-            run_id: None, mission_id: Some("owner_mission".into()), member_id: None,
-        }))).await;
+        let response = exec(
+            State(state.clone()),
+            Extension(session.clone()),
+            Ok(Json(ExecRequest {
+                runtime: "codex-cli".into(),
+                cwd: "/work".into(),
+                args: Vec::new(),
+                run_id: None,
+                mission_id: Some("owner_mission".into()),
+                member_id: None,
+            })),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let response = exec(State(state.clone()), Extension(session), Ok(Json(ExecRequest {
-            runtime: "codex-cli".into(), cwd: "/work".into(), args: Vec::new(),
-            run_id: None, mission_id: Some("member_mission".into()),
-            member_id: Some("foreign_member".into()),
-        }))).await;
+        let response = exec(
+            State(state.clone()),
+            Extension(session),
+            Ok(Json(ExecRequest {
+                runtime: "codex-cli".into(),
+                cwd: "/work".into(),
+                args: Vec::new(),
+                run_id: None,
+                mission_id: Some("member_mission".into()),
+                member_id: Some("foreign_member".into()),
+            })),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        assert_eq!(fixture.hub.store.running_for_node(&issued.node_id).unwrap().len(), 1,
-            "exec must refuse before writing a dispatch or credential");
+        assert_eq!(
+            fixture
+                .hub
+                .store
+                .running_for_node(&issued.node_id)
+                .unwrap()
+                .len(),
+            1,
+            "exec must refuse before writing a dispatch or credential"
+        );
 
-        assert_eq!(shim_response(&state, &issued.token).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(shim_response(&state, &state.sessions.administrator_token()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            shim_response(&state, &issued.token).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            shim_response(&state, &state.sessions.administrator_token())
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
         let own = issue_shim(&fixture.hub, &issued.node_id, "member_mission");
         let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, format!("Bearer {own}").parse().unwrap());
-        assert_eq!(shim(State(state.clone()), headers, Ok(Json(ShimRequest {
-            args: vec!["loom".into(), "status".into(), "owner_mission".into()],
-        }))).await.status(), StatusCode::FORBIDDEN);
-        assert!(serde_json::from_value::<ShimRequest>(json!({
-            "args":["loom","status"], "missionId":"owner_mission", "tenantId":"owner",
-        })).is_err());
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {own}").parse().unwrap(),
+        );
+        assert_eq!(
+            shim(
+                State(state.clone()),
+                headers,
+                Ok(Json(ShimRequest {
+                    args: vec!["loom".into(), "status".into(), "owner_mission".into()],
+                }))
+            )
+            .await
+            .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert!(
+            serde_json::from_value::<ShimRequest>(json!({
+                "args":["loom","status"], "missionId":"owner_mission", "tenantId":"owner",
+            }))
+            .is_err()
+        );
         let response = shim_response(&state, &own).await;
         assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME)
+            .await
+            .unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert!(body["stdout"].as_str().unwrap().contains("MEMBER_STATUS"));
         assert!(!body["stdout"].as_str().unwrap().contains("OWNER_SECRET"));
@@ -6297,81 +6901,187 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let owner_token = issue_shim(&fixture.hub, &owner_node.node_id, "owner_mission");
         let response = shim_response(&state, &owner_token).await;
         assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME)
+            .await
+            .unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("OWNER_SECRET"));
-        fixture.hub.revoke_node_for_tenant(Some(&member.id), &issued.node_id).await.unwrap();
-        assert_eq!(shim_response(&state, &own).await.status(), StatusCode::UNAUTHORIZED);
-        for job in jobs { job.abort(); let _ = job.await; }
+        fixture
+            .hub
+            .revoke_node_for_tenant(Some(&member.id), &issued.node_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            shim_response(&state, &own).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        for job in jobs {
+            job.abort();
+            let _ = job.await;
+        }
     }
 
     #[tokio::test]
     async fn shim_refuses_missing_corrupt_or_deleted_ownership() {
         let fixture = tenant_fixture();
         let (state, jobs) = security_state(&fixture).await;
-        let member = state.identities.list_users().into_iter()
-            .find(|user| user.role == crate::identity_store::UserRole::Member).unwrap();
+        let member = state
+            .identities
+            .list_users()
+            .into_iter()
+            .find(|user| user.role == crate::identity_store::UserRole::Member)
+            .unwrap();
         let (issued, _frames) = fixture.pair_and_attach(Some(&member.id), Vec::new()).await;
         let token = issue_shim(&fixture.hub, &issued.node_id, "member_mission");
         let ledger = std::fs::read(fixture.ledger_path()).unwrap();
-        for damaged in [None, Some(b"not JSON".as_slice()), Some(b"{\"version\":1,\"nodes\":{}}".as_slice()),
-            Some(b"{\"version\":1,\"nodes\":{\"node_owner\":{}}}".as_slice())] {
+        for damaged in [
+            None,
+            Some(b"not JSON".as_slice()),
+            Some(b"{\"version\":1,\"nodes\":{}}".as_slice()),
+            Some(b"{\"version\":1,\"nodes\":{\"node_owner\":{}}}".as_slice()),
+        ] {
             match damaged {
                 None => std::fs::remove_file(fixture.ledger_path()).unwrap(),
                 Some(bytes) => atomic_write_private_bytes(&fixture.ledger_path(), bytes).unwrap(),
             }
-            assert_eq!(shim_response(&state, &token).await.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                shim_response(&state, &token).await.status(),
+                StatusCode::FORBIDDEN
+            );
             atomic_write_private_bytes(&fixture.ledger_path(), &ledger).unwrap();
         }
-        state.identities.delete_user(&member.id, crate::auth::CLOUD_OWNER_ID).unwrap();
-        assert_eq!(shim_response(&state, &token).await.status(), StatusCode::FORBIDDEN);
-        for job in jobs { job.abort(); let _ = job.await; }
+        state
+            .identities
+            .delete_user(&member.id, crate::auth::CLOUD_OWNER_ID)
+            .unwrap();
+        assert_eq!(
+            shim_response(&state, &token).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        for job in jobs {
+            job.abort();
+            let _ = job.await;
+        }
     }
 
     #[tokio::test]
     async fn tenant_cascade_revokes_online_offline_runs_and_keeps_tombstones_on_retry() {
         let fixture = tenant_fixture();
         let (state, jobs) = security_state(&fixture).await;
-        let member = state.identities.list_users().into_iter()
-            .find(|user| user.role == crate::identity_store::UserRole::Member).unwrap();
+        let member = state
+            .identities
+            .list_users()
+            .into_iter()
+            .find(|user| user.role == crate::identity_store::UserRole::Member)
+            .unwrap();
         let (online, _frames) = fixture.pair_and_attach(Some(&member.id), Vec::new()).await;
         let (offline, _frames) = fixture.pair_and_attach(Some(&member.id), Vec::new()).await;
-        let (other, _frames) = fixture.pair_and_attach(Some("another_member"), Vec::new()).await;
+        let (other, _frames) = fixture
+            .pair_and_attach(Some("another_member"), Vec::new())
+            .await;
         let (owner, _frames) = fixture.pair_and_attach(None, Vec::new()).await;
         let generation = fixture.hub.inner.lock().await.nodes[&offline.node_id].generation;
         fixture.hub.detach(&offline.node_id, generation).await;
         let online_token = issue_shim(&fixture.hub, &online.node_id, "member_mission");
         let offline_token = issue_shim(&fixture.hub, &offline.node_id, "member_mission");
         let generation = fixture.hub.inner.lock().await.nodes[&online.node_id].generation;
-        fixture.hub.set_computer_versions(&online.node_id, generation, vec![COMPUTER_VERSION]).await;
-        let device = state.node_computers.for_node(&state.nodes, &online.node_id).await.unwrap();
+        fixture
+            .hub
+            .set_computer_versions(&online.node_id, generation, vec![COMPUTER_VERSION])
+            .await;
+        let device = state
+            .node_computers
+            .for_node(&state.nodes, &online.node_id)
+            .await
+            .unwrap();
         let ledger = fixture.ledger_document();
-        let (late_code, _) = fixture.hub.create_pairing_ticket_for_tenant(Some(&member.id)).await.unwrap();
+        let (late_code, _) = fixture
+            .hub
+            .create_pairing_ticket_for_tenant(Some(&member.id))
+            .await
+            .unwrap();
         state.sessions.enable();
         for _ in 0..2 {
             assert_eq!(revoke_all_nodes_for_tenant(&state, &member.id).await, Ok(2));
             for token in [&online_token, &offline_token] {
-                assert!(!fixture.hub.store.run_grant(&digest_hex_kind(RUN_KIND, token))
-                    .unwrap().unwrap().usable);
+                assert!(
+                    !fixture
+                        .hub
+                        .store
+                        .run_grant(&digest_hex_kind(RUN_KIND, token))
+                        .unwrap()
+                        .unwrap()
+                        .usable
+                );
             }
             for issued in [&online, &offline] {
-                assert_eq!(fixture.hub.authorize(&issued.node_id, &issued.token).await, Err("token_revoked"));
-                assert!(fixture.hub.store.running_for_node(&issued.node_id).unwrap().is_empty());
-                assert_eq!(fixture.hub.node_owner_tenant(&issued.node_id).unwrap().as_deref(), Some(member.id.as_str()));
-                assert!(!fixture.hub.node_ownership().unwrap().reaches(None, &issued.node_id));
-                assert!(fixture.hub.inner.lock().await.nodes[&issued.node_id].outbound.is_none());
+                assert_eq!(
+                    fixture.hub.authorize(&issued.node_id, &issued.token).await,
+                    Err("token_revoked")
+                );
+                assert!(
+                    fixture
+                        .hub
+                        .store
+                        .running_for_node(&issued.node_id)
+                        .unwrap()
+                        .is_empty()
+                );
+                assert_eq!(
+                    fixture
+                        .hub
+                        .node_owner_tenant(&issued.node_id)
+                        .unwrap()
+                        .as_deref(),
+                    Some(member.id.as_str())
+                );
+                assert!(
+                    !fixture
+                        .hub
+                        .node_ownership()
+                        .unwrap()
+                        .reaches(None, &issued.node_id)
+                );
+                assert!(
+                    fixture.hub.inner.lock().await.nodes[&issued.node_id]
+                        .outbound
+                        .is_none()
+                );
             }
             assert_eq!(fixture.ledger_document(), ledger);
-            assert!(fixture.hub.authorize(&other.node_id, &other.token).await.is_ok());
-            assert!(fixture.hub.authorize(&owner.node_id, &owner.token).await.is_ok());
+            assert!(
+                fixture
+                    .hub
+                    .authorize(&other.node_id, &other.token)
+                    .await
+                    .is_ok()
+            );
+            assert!(
+                fixture
+                    .hub
+                    .authorize(&owner.node_id, &owner.token)
+                    .await
+                    .is_ok()
+            );
         }
-        assert_eq!(fixture.hub.redeem(&late_code, fixture.peer).await.err(), Some("pairing_invalid"));
+        assert_eq!(
+            fixture.hub.redeem(&late_code, fixture.peer).await.err(),
+            Some("pairing_invalid")
+        );
         let ticket = state.sessions.login_ticket_for_user(&member.id).unwrap();
         let grant = state.sessions.authorize_ticket(&ticket).unwrap();
         let (_, session) = state.sessions.issue_ticket(grant, "b".repeat(64)).unwrap();
         let sessions = state.sessions.clone();
-        assert_eq!(tokio::task::spawn_blocking(move || device.status(&sessions, &session)).await.unwrap().err(),
-            Some("computer_unavailable"));
-        for job in jobs { job.abort(); let _ = job.await; }
+        assert_eq!(
+            tokio::task::spawn_blocking(move || device.status(&sessions, &session))
+                .await
+                .unwrap()
+                .err(),
+            Some("computer_unavailable")
+        );
+        for job in jobs {
+            job.abort();
+            let _ = job.await;
+        }
     }
 
     #[tokio::test]
@@ -6380,18 +7090,45 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
         let old = fixture.hub.inner.lock().await.nodes[&issued.node_id].generation;
         let mut silent = futures_util::stream::pending::<Result<Message, std::io::Error>>();
-        assert!(next_live_frame(&mut silent, tokio::time::Instant::now() + Duration::from_millis(5)).await.is_err());
+        assert!(
+            next_live_frame(
+                &mut silent,
+                tokio::time::Instant::now() + Duration::from_millis(5)
+            )
+            .await
+            .is_err()
+        );
         let (tx, _rx) = mpsc::channel(8);
         let (cancel, _cancel_rx) = oneshot::channel();
-        let new = fixture.hub.attach(&issued.node_id, Outbox {
-            tx, urgent: None, acks: Arc::new(StdMutex::new(HashMap::new())),
-        }, cancel, "linux", "x86_64", Vec::new()).await.unwrap();
+        let new = fixture
+            .hub
+            .attach(
+                &issued.node_id,
+                Outbox {
+                    tx,
+                    urgent: None,
+                    acks: Arc::new(StdMutex::new(HashMap::new())),
+                },
+                cancel,
+                "linux",
+                "x86_64",
+                Vec::new(),
+            )
+            .await
+            .unwrap();
         assert!(new > old);
         fixture.hub.detach(&issued.node_id, old).await;
         assert!(fixture.hub.current_connection(&issued.node_id, new).await);
-        let mut pong = futures_util::stream::iter([Ok::<_, std::io::Error>(Message::Pong(Vec::new().into()))]);
-        assert!(matches!(next_live_frame(&mut pong, tokio::time::Instant::now() + Duration::from_secs(1)).await,
-            Ok(Some(Ok(Message::Pong(_))))));
+        let mut pong =
+            futures_util::stream::iter([Ok::<_, std::io::Error>(Message::Pong(Vec::new().into()))]);
+        assert!(matches!(
+            next_live_frame(
+                &mut pong,
+                tokio::time::Instant::now() + Duration::from_secs(1)
+            )
+            .await,
+            Ok(Some(Ok(Message::Pong(_))))
+        ));
         fixture.hub.detach(&issued.node_id, new).await;
         assert!(!fixture.hub.current_connection(&issued.node_id, new).await);
     }
@@ -6400,20 +7137,34 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
     async fn an_authenticated_silent_websocket_is_closed_by_liveness_timeout() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let fixture = tenant_fixture();
-        let (code, _) = fixture.hub.create_pairing_ticket_for_tenant(Some("member_a")).await.unwrap();
+        let (code, _) = fixture
+            .hub
+            .create_pairing_ticket_for_tenant(Some("member_a"))
+            .await
+            .unwrap();
         let issued = fixture.hub.redeem(&code, fixture.peer).await.unwrap();
         let hub = fixture.hub.clone();
-        let app = axum::Router::new().route("/socket", axum::routing::get(
-            move |upgrade: WebSocketUpgrade| {
+        let app = axum::Router::new().route(
+            "/socket",
+            axum::routing::get(move |upgrade: WebSocketUpgrade| {
                 let hub = hub.clone();
-                async move { upgrade.on_upgrade(move |socket| async move {
-                    hub.handle_with_liveness(socket, IpAddr::V4(Ipv4Addr::LOCALHOST), Duration::from_millis(100)).await;
-                }) }
-            },
-        ));
+                async move {
+                    upgrade.on_upgrade(move |socket| async move {
+                        hub.handle_with_liveness(
+                            socket,
+                            IpAddr::V4(Ipv4Addr::LOCALHOST),
+                            Duration::from_millis(100),
+                        )
+                        .await;
+                    })
+                }
+            }),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
         let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
         client.write_all(format!("GET /socket HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").as_bytes()).await.unwrap();
         let mut response = Vec::new();
@@ -6423,7 +7174,8 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         }
         assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 101"));
         let hello = json!({"type":"hello", "nodeId":issued.node_id, "token":issued.token,
-            "os":"linux", "arch":"x86_64", "clis":[], "runs":[]}).to_string();
+            "os":"linux", "arch":"x86_64", "clis":[], "runs":[]})
+        .to_string();
         let mask = [1_u8, 2, 3, 4];
         let mut frame = vec![0x81];
         if hello.len() < 126 {
@@ -6433,17 +7185,28 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             frame.extend_from_slice(&(hello.len() as u16).to_be_bytes());
         }
         frame.extend_from_slice(&mask);
-        frame.extend(hello.bytes().enumerate().map(|(index, byte)| byte ^ mask[index % 4]));
+        frame.extend(
+            hello
+                .bytes()
+                .enumerate()
+                .map(|(index, byte)| byte ^ mask[index % 4]),
+        );
         client.write_all(&frame).await.unwrap();
         let text = tokio::time::timeout(Duration::from_secs(2), async {
             let opcode = client.read_u8().await.unwrap();
             assert_eq!(opcode & 0x0f, 1);
             let length = client.read_u8().await.unwrap() & 0x7f;
-            let length = if length == 126 { client.read_u16().await.unwrap() as usize } else { length as usize };
+            let length = if length == 126 {
+                client.read_u16().await.unwrap() as usize
+            } else {
+                length as usize
+            };
             let mut text = vec![0; length];
             client.read_exact(&mut text).await.unwrap();
             String::from_utf8(text).unwrap()
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert!(text.contains("welcome"));
         let closed = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
@@ -6453,10 +7216,16 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                     Ok(_) => {}
                 }
             }
-        }).await;
+        })
+        .await;
         assert!(closed.is_ok(), "silent authenticated socket must close");
-        assert!(fixture.hub.inner.lock().await.nodes[&issued.node_id].outbound.is_none());
-        server.abort(); let _ = server.await;
+        assert!(
+            fixture.hub.inner.lock().await.nodes[&issued.node_id]
+                .outbound
+                .is_none()
+        );
+        server.abort();
+        let _ = server.await;
     }
 
     fn node_count(listed: &Value) -> usize {
@@ -6481,15 +7250,14 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let owner_list = fixture.hub.list_nodes_for_tenant(None).await.unwrap();
         assert_eq!(node_count(&owner_list), 0);
         assert_eq!(
-            fixture
-                .hub
-                .get_node_for_tenant(None, &node_id)
-                .await
-                .err(),
+            fixture.hub.get_node_for_tenant(None, &node_id).await.err(),
             Some("node_not_found")
         );
         assert_eq!(
-            fixture.hub.assert_node_owned_by_tenant(None, &node_id).await,
+            fixture
+                .hub
+                .assert_node_owned_by_tenant(None, &node_id)
+                .await,
             Err("node_not_found")
         );
         assert_eq!(
@@ -6648,7 +7416,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         // the node it ran on, so the side table holds no run entry to lose.
         assert!(is_member_run_id(&run_id));
         let document = fixture.ledger_document();
-        assert_eq!(document["nodes"][node_id.as_str()]["ownerTenantId"], "member_a");
+        assert_eq!(
+            document["nodes"][node_id.as_str()]["ownerTenantId"],
+            "member_a"
+        );
         assert!(document.get("runs").is_none());
     }
 
@@ -6719,7 +7490,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         }
         // Every refused revoke left the Owner's node paired and live.
         assert_eq!(
-            fixture.hub.assert_node_owned_by_tenant(None, &node_id).await,
+            fixture
+                .hub
+                .assert_node_owned_by_tenant(None, &node_id)
+                .await,
             Ok(())
         );
         assert!(
@@ -6730,7 +7504,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                 .is_ok()
         );
         assert_eq!(
-            fixture.hub.assert_node_owned_by_tenant(None, &node_id).await,
+            fixture
+                .hub
+                .assert_node_owned_by_tenant(None, &node_id)
+                .await,
             Err("node_not_found")
         );
     }
@@ -6870,10 +7647,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         );
         // The reverse direction too: the Owner does not read a member's output.
         assert_eq!(
-            fixture
-                .hub
-                .output_from_for_tenant(None, &run_id, 0)
-                .err(),
+            fixture.hub.output_from_for_tenant(None, &run_id, 0).err(),
             Some("node_run_not_found")
         );
         // The other member cannot retry it, and a guessed id answers the same.
@@ -6944,10 +7718,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         );
         reopened.use_tenant_ledger_file(path.clone()).unwrap();
         assert_eq!(
-            reopened
-                .list_nodes_for_tenant(Some("member_a"))
-                .await
-                .err(),
+            reopened.list_nodes_for_tenant(Some("member_a")).await.err(),
             Some("node_tenant_unavailable")
         );
         assert_eq!(
@@ -7168,7 +7939,11 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
 
-    fn share_body(grantee: &str, scopes: &[&str], expires_at: Option<u64>) -> share::CreateShareBody {
+    fn share_body(
+        grantee: &str,
+        scopes: &[&str],
+        expires_at: Option<u64>,
+    ) -> share::CreateShareBody {
         share::CreateShareBody {
             grantee_tenant_id: grantee.to_owned(),
             scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
@@ -7223,7 +7998,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             .expect("grant b agent control");
         let document = fixture.ledger_document();
         assert_eq!(document["version"], json!(TENANT_LEDGER_VERSION));
-        assert_eq!(document["shares"][first.as_str()]["revokedAt"], json!(now + 1));
+        assert_eq!(
+            document["shares"][first.as_str()]["revokedAt"],
+            json!(now + 1)
+        );
         assert_eq!(document["shares"][first.as_str()]["revision"], json!(2));
         assert_eq!(document["shares"][second.as_str()]["revision"], json!(1));
         assert_eq!(
@@ -7301,22 +8079,26 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         );
         // Unbinding the device revokes every grant on it, and the cascade is
         // retryable without moving a revision.
-        assert!(fixture
-            .hub
-            .revoke_node_for_tenant(Some(member), &node_id)
-            .await
-            .is_ok());
+        assert!(
+            fixture
+                .hub
+                .revoke_node_for_tenant(Some(member), &node_id)
+                .await
+                .is_ok()
+        );
         // Every durable revocation queued the device for one transport release, and
         // the queue is a set: a second drain is empty.
         let queued = fixture.hub.take_share_invalidations();
         assert!(queued.contains(&node_id), "the revoked device is queued");
         assert!(fixture.hub.take_share_invalidations().is_empty());
         let after_unbind = fixture.ledger_document();
-        assert!(after_unbind["shares"]
-            .as_object()
-            .expect("shares")
-            .values()
-            .all(|row| row["revokedAt"].is_number()));
+        assert!(
+            after_unbind["shares"]
+                .as_object()
+                .expect("shares")
+                .values()
+                .all(|row| row["revokedAt"].is_number())
+        );
         let (revoked, _) = fixture
             .hub
             .revoke_shares_for_node(&node_id, now + 200, Some(member))
@@ -7387,8 +8169,11 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             .clone();
         // A scope this Host never writes, and a row missing its identity stamps.
         document["shares"][grant_id.as_str()]["scopes"] = json!(["exec"]);
-        atomic_write_private_bytes(&fixture.ledger_path(), &serde_json::to_vec(&document).unwrap())
-            .expect("write");
+        atomic_write_private_bytes(
+            &fixture.ledger_path(),
+            &serde_json::to_vec(&document).unwrap(),
+        )
+        .expect("write");
         let reopened = Hub::new(
             Arc::new(Sessions::new(&crate::new_token().unwrap()).unwrap()),
             NodeStore::open_ephemeral().unwrap(),
@@ -7489,7 +8274,13 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                 let grant_id = grant_id.clone();
                 scope.spawn(move || {
                     let (_, changed) = hub
-                        .revoke_share_grant(&node_id, Some("member_a"), &grant_id, now + 1, Some("member_a"))
+                        .revoke_share_grant(
+                            &node_id,
+                            Some("member_a"),
+                            &grant_id,
+                            now + 1,
+                            Some("member_a"),
+                        )
                         .expect("a concurrent revoke");
                     assert!(changed);
                 });
@@ -7600,7 +8391,11 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         // Twenty grants, sixteen rows: fifteen are history and only the last is live.
         let document = fixture.ledger_document();
         let rows = document["shares"].as_object().expect("shares").clone();
-        assert_eq!(rows.len(), 16, "the device is held at its cap, never above it");
+        assert_eq!(
+            rows.len(),
+            16,
+            "the device is held at its cap, never above it"
+        );
         assert_eq!(
             rows.values()
                 .filter(|row| row["revokedAt"].is_null())
@@ -7783,7 +8578,11 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         // device's rows are what made room for the last, and a new grant still lands.
         let document = fixture.ledger_document();
         let rows = document["shares"].as_object().expect("shares").clone();
-        assert_eq!(rows.len(), 256, "the file is held at its cap, never above it");
+        assert_eq!(
+            rows.len(),
+            256,
+            "the file is held at its cap, never above it"
+        );
         assert!(
             rows.values().all(|row| row["nodeId"] != json!(nodes[0])),
             "the oldest device's dead rows are what made room"
@@ -7900,7 +8699,13 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let member_b = {
             let invite = state
                 .identities
-                .create_invite(crate::auth::CLOUD_OWNER_ID, "share b".into(), 3600, None, None)
+                .create_invite(
+                    crate::auth::CLOUD_OWNER_ID,
+                    "share b".into(),
+                    3600,
+                    None,
+                    None,
+                )
                 .expect("invite b");
             state
                 .identities
@@ -7915,7 +8720,13 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let member_c = {
             let invite = state
                 .identities
-                .create_invite(crate::auth::CLOUD_OWNER_ID, "share c".into(), 3600, None, None)
+                .create_invite(
+                    crate::auth::CLOUD_OWNER_ID,
+                    "share c".into(),
+                    3600,
+                    None,
+                    None,
+                )
                 .expect("invite c");
             state
                 .identities
@@ -7928,7 +8739,9 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                 .expect("member c")
         };
         // A pairs the one device it is going to share.
-        let (issued, _frames) = fixture.pair_and_attach(Some(&member_a.id), Vec::new()).await;
+        let (issued, _frames) = fixture
+            .pair_and_attach(Some(&member_a.id), Vec::new())
+            .await;
         let node_id = issued.node_id.clone();
         let session_a = session_for(&state, &member_a.id, 'a');
         let session_b = session_for(&state, &member_b.id, 'b');
@@ -7937,10 +8750,7 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
 
         // Only the node's own owner can mint a grant: another member, and the
         // deployment Owner, get the same 404 as an id this Host never paired.
-        for (session, client) in [
-            (session_c.clone(), 'c'),
-            (session_owner.clone(), 'o'),
-        ] {
+        for (session, client) in [(session_c.clone(), 'c'), (session_owner.clone(), 'o')] {
             let response = share::create_grant(
                 State(state.clone()),
                 Extension(session),
@@ -7948,7 +8758,11 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                 Ok(Json(share_body(&member_b.id, &["computer.view"], None))),
             )
             .await;
-            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{client} may not grant");
+            assert_eq!(
+                response.status(),
+                StatusCode::NOT_FOUND,
+                "{client} may not grant"
+            );
         }
         assert!(
             fixture.ledger_document()["shares"].is_null(),
@@ -7994,7 +8808,13 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             .share_proof(&node_id, Some(&member_b.id), share::now_ms())
             .expect("the proof");
         assert!(
-            share_admit(&state, &proof, share::ShareScope::View, "computer.view.frame").is_ok()
+            share_admit(
+                &state,
+                &proof,
+                share::ShareScope::View,
+                "computer.view.frame"
+            )
+            .is_ok()
         );
         assert_eq!(
             share_check(&state, &proof, share::ShareScope::Control),
@@ -8016,7 +8836,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                 >= 1,
             "every admitted frame is recorded"
         );
-        assert!(rows.iter().any(|row| row["action"] == json!("computer.view.frame")));
+        assert!(
+            rows.iter()
+                .any(|row| row["action"] == json!("computer.view.frame"))
+        );
 
         // Widening control and agent control is a separate, explicit grant, and each
         // replacement grant replaces the prior scope set rather than accumulating it.
@@ -8036,7 +8859,11 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
                 State(state.clone()),
                 Extension(session_a.clone()),
                 Path(node_id.clone()),
-                Ok(Json(share_body(&member_b.id, &["computer.view", scope], None))),
+                Ok(Json(share_body(
+                    &member_b.id,
+                    &["computer.view", scope],
+                    None,
+                ))),
             )
             .await;
             assert_eq!(granted.status(), StatusCode::OK, "{scope}");
@@ -8059,7 +8886,11 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             Path(node_id.clone()),
             Ok(Json(share_body(
                 &member_b.id,
-                &["computer.view", "computer.control", "computer.agent_control"],
+                &[
+                    "computer.view",
+                    "computer.control",
+                    "computer.agent_control",
+                ],
                 None,
             ))),
         )
@@ -8136,7 +8967,11 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         assert_eq!(
             fixture
                 .hub
-                .output_from_for_tenant(Some(&member_b.id), &format!("run_t{}", uuid::Uuid::new_v4().simple()), 1)
+                .output_from_for_tenant(
+                    Some(&member_b.id),
+                    &format!("run_t{}", uuid::Uuid::new_v4().simple()),
+                    1
+                )
                 .err(),
             Some("node_run_not_found"),
             "run output is never shared"
@@ -8148,17 +8983,18 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         );
 
         // Only the owner lists and revokes its own grants.
-        for (session, client) in [
-            (session_c.clone(), 'c'),
-            (session_owner.clone(), 'o'),
-        ] {
+        for (session, client) in [(session_c.clone(), 'c'), (session_owner.clone(), 'o')] {
             let listed = share::list_grants(
                 State(state.clone()),
                 Extension(session),
                 Path(node_id.clone()),
             )
             .await;
-            assert_eq!(listed.status(), StatusCode::NOT_FOUND, "{client} may not list");
+            assert_eq!(
+                listed.status(),
+                StatusCode::NOT_FOUND,
+                "{client} may not list"
+            );
         }
         let listed = response_json(
             share::list_grants(
@@ -8172,7 +9008,10 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         let shares = listed["shares"].as_array().expect("shares");
         assert_eq!(shares.len(), 4);
         assert_eq!(
-            shares.iter().filter(|row| row["revokedAt"].is_null()).count(),
+            shares
+                .iter()
+                .filter(|row| row["revokedAt"].is_null())
+                .count(),
             1,
             "exactly one live grant after replacements"
         );
@@ -8183,12 +9022,24 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             Path((node_id.clone(), grant_id.clone())),
         )
         .await;
-        assert_eq!(refused.status(), StatusCode::NOT_FOUND, "C may not revoke B's grant");
+        assert_eq!(
+            refused.status(),
+            StatusCode::NOT_FOUND,
+            "C may not revoke B's grant"
+        );
         let proof = fixture
             .hub
             .share_proof(&node_id, Some(&member_b.id), share::now_ms())
             .expect("still live");
-        assert!(share_admit(&state, &proof, share::ShareScope::View, "computer.view.frame").is_ok());
+        assert!(
+            share_admit(
+                &state,
+                &proof,
+                share::ShareScope::View,
+                "computer.view.frame"
+            )
+            .is_ok()
+        );
 
         // Ordinary sign-in (password login) records `last_login_at` without moving
         // `updated_at`, so signing in to view a shared device never revokes the grant.
@@ -8214,7 +9065,13 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
             "ordinary sign-in must not move updated_at or revoke active device grants"
         );
         assert!(
-            share_admit(&state, &proof, share::ShareScope::View, "computer.view.frame").is_ok(),
+            share_admit(
+                &state,
+                &proof,
+                share::ShareScope::View,
+                "computer.view.frame"
+            )
+            .is_ok(),
             "active device share survives an ordinary grantee sign-in"
         );
 
@@ -8232,11 +9089,19 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         tokio::time::sleep(Duration::from_millis(5)).await;
         state
             .identities
-            .set_user_status(&member_b.id, crate::identity_store::UserStatus::Disabled, crate::auth::CLOUD_OWNER_ID)
+            .set_user_status(
+                &member_b.id,
+                crate::identity_store::UserStatus::Disabled,
+                crate::auth::CLOUD_OWNER_ID,
+            )
             .expect("disable b");
         state
             .identities
-            .set_user_status(&member_b.id, crate::identity_store::UserStatus::Active, crate::auth::CLOUD_OWNER_ID)
+            .set_user_status(
+                &member_b.id,
+                crate::identity_store::UserStatus::Active,
+                crate::auth::CLOUD_OWNER_ID,
+            )
             .expect("re-enable b");
         assert!(
             state

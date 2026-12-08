@@ -176,9 +176,7 @@ pub fn resolve_codex_cmd_shim(shim_path: &Path) -> Option<PathBuf> {
     inspect_codex_cmd_shim(shim_path).map(|resolved| resolved.executable)
 }
 
-pub fn classify_package_manager_cmd_shim(
-    shim_path: &Path,
-) -> Option<PackageManagerShimKind> {
+pub fn classify_package_manager_cmd_shim(shim_path: &Path) -> Option<PackageManagerShimKind> {
     if !is_cmd_path(shim_path) {
         return None;
     }
@@ -197,20 +195,30 @@ pub fn inspect_node_cmd_shim(shim_path: &Path, adapter: &str) -> Option<Resolved
         "deepseek-harness" => ("dsh", "@deepseek-ai/dsh", "lib/bin.js"),
         _ => return None,
     };
-    if !os_strings_equal(shim_path.file_name()?, OsStr::new(&format!("{command}.cmd"))) {
+    if !os_strings_equal(
+        shim_path.file_name()?,
+        OsStr::new(&format!("{command}.cmd")),
+    ) {
         return None;
     }
     let root = shim_path.parent()?.canonicalize().ok()?;
     let shim = regular_node_member(shim_path)?;
     let text = read_bounded_utf8(&shim, MAX_CODEX_SHIM_BYTES)?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text)
-        .replace("\r\n", "\n").replace('\r', "\n");
+    let text = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&text)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let target = unique_node_entrypoint_target(&text)?;
     let package_manager = known_package_manager_shim_template(&text, &target)?;
     let script = regular_node_member(&resolve_shim_entrypoint(&root, &target)?)?;
-    if !path_is_within(&script, &root) { return None; }
+    if !path_is_within(&script, &root) {
+        return None;
+    }
     let mut package_root = script.clone();
-    for _ in Path::new(relative_entry).components() { package_root.pop(); }
+    for _ in Path::new(relative_entry).components() {
+        package_root.pop();
+    }
     // Derive the package from the admitted target, as Codex does, rather than
     // assuming npm's shallow placement. pnpm global targets live under
     // global/<n>/.pnpm/<package>@<version>/node_modules/<official-package>.
@@ -219,12 +227,15 @@ pub fn inspect_node_cmd_shim(shim_path: &Path, adapter: &str) -> Option<Resolved
         return None;
     }
     let expected_script = regular_node_member(&package_root.join(relative_entry))?;
-    if !paths_equal(&script, &expected_script) { return None; }
+    if !paths_equal(&script, &expected_script) {
+        return None;
+    }
     let package_json = regular_node_member(&package_root.join("package.json"))?;
     let package: serde_json::Value = read_json_bounded(&package_json, MAX_PACKAGE_JSON_BYTES)?;
     if package.get("name")?.as_str()? != package_name
         || package.get("version")?.as_str()?.is_empty()
-        || package.get("bin")?.get(command)?.as_str()? != relative_entry {
+        || package.get("bin")?.get(command)?.as_str()? != relative_entry
+    {
         return None;
     }
     let adjacent = root.join("node.exe");
@@ -232,10 +243,17 @@ pub fn inspect_node_cmd_shim(shim_path: &Path, adapter: &str) -> Option<Resolved
         regular_node_member(&adjacent)?
     } else {
         let path = env::var_os("PATH")?;
-        env::split_paths(&path).filter(|directory| directory.is_absolute())
+        env::split_paths(&path)
+            .filter(|directory| directory.is_absolute())
             .find_map(|directory| regular_node_member(&directory.join("node.exe")))?
     };
-    Some(ResolvedNodeCmdShim { interpreter, script, package_json, shim, package_manager })
+    Some(ResolvedNodeCmdShim {
+        interpreter,
+        script,
+        package_json,
+        shim,
+        package_manager,
+    })
 }
 
 fn regular_node_member(path: &Path) -> Option<PathBuf> {
@@ -246,10 +264,15 @@ fn regular_node_member(path: &Path) -> Option<PathBuf> {
         current.push(component);
         if matches!(component, Component::Normal(_)) {
             let metadata = fs::symlink_metadata(&current).ok()?;
-            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return None; }
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return None;
+            }
         }
     }
-    fs::metadata(&canonical).ok()?.is_file().then_some(canonical)
+    fs::metadata(&canonical)
+        .ok()?
+        .is_file()
+        .then_some(canonical)
 }
 
 fn read_registry_string(root: HKEY, subkey: &str, value_name: &str) -> Option<OsString> {
@@ -812,17 +835,29 @@ mod tests {
             let manifest = json!({"name":package,"version":"1.0.0","bin":{(command):entry}});
             fs::write(&package_json, serde_json::to_vec(&manifest).unwrap()).unwrap();
             let shim = root.join(format!("{command}.cmd"));
-            let target = format!(r"%dp0%\node_modules\{}\{}", package.replace('/', "\\"), entry.replace('/', "\\"));
-            for text in [npm_shim(&target), npm_current_shim(&target), pnpm_shim(&target.replace("%dp0%", "%~dp0"))] {
+            let target = format!(
+                r"%dp0%\node_modules\{}\{}",
+                package.replace('/', "\\"),
+                entry.replace('/', "\\")
+            );
+            for text in [
+                npm_shim(&target),
+                npm_current_shim(&target),
+                pnpm_shim(&target.replace("%dp0%", "%~dp0")),
+            ] {
                 fs::write(&shim, &text).unwrap();
                 let resolved = inspect_node_cmd_shim(&shim, adapter).unwrap();
                 assert_eq!(resolved.script, script.canonicalize().unwrap());
-                assert_eq!(resolved.interpreter, root.join("node.exe").canonicalize().unwrap());
+                assert_eq!(
+                    resolved.interpreter,
+                    root.join("node.exe").canonicalize().unwrap()
+                );
                 fs::write(&shim, format!("{text}\necho injected\n")).unwrap();
                 assert!(inspect_node_cmd_shim(&shim, adapter).is_none());
             }
             fs::write(&shim, npm_shim(&target)).unwrap();
-            let mut wrong = manifest.clone(); wrong["bin"][command] = json!("outside.js");
+            let mut wrong = manifest.clone();
+            wrong["bin"][command] = json!("outside.js");
             fs::write(&package_json, serde_json::to_vec(&wrong).unwrap()).unwrap();
             assert!(inspect_node_cmd_shim(&shim, adapter).is_none());
             fs::remove_dir_all(root).unwrap();
@@ -832,12 +867,27 @@ mod tests {
     #[test]
     fn pnpm_global_pi_dsh_shims_resolve_store_package_entrypoints() {
         for (adapter, command, package, entry, store) in [
-            ("pi", "pi", "@earendil-works/pi-coding-agent", "dist/cli.js", "@earendil-works+pi-coding-agent@0.85.1"),
-            ("deepseek-harness", "dsh", "@deepseek-ai/dsh", "lib/bin.js", "@deepseek-ai+dsh@0.2.2-rc.5"),
+            (
+                "pi",
+                "pi",
+                "@earendil-works/pi-coding-agent",
+                "dist/cli.js",
+                "@earendil-works+pi-coding-agent@0.85.1",
+            ),
+            (
+                "deepseek-harness",
+                "dsh",
+                "@deepseek-ai/dsh",
+                "lib/bin.js",
+                "@deepseek-ai+dsh@0.2.2-rc.5",
+            ),
         ] {
             let root = temporary_directory("pnpm-node-cli-shim");
-            let package_root = root.join("global/5/.pnpm").join(store)
-                .join("node_modules").join(package);
+            let package_root = root
+                .join("global/5/.pnpm")
+                .join(store)
+                .join("node_modules")
+                .join(package);
             let script = package_root.join(entry);
             fs::create_dir_all(script.parent().unwrap()).unwrap();
             fs::write(&script, b"// never executed\n").unwrap();
@@ -846,13 +896,17 @@ mod tests {
             let manifest = json!({"name":package,"version":"1.0.0","bin":{(command):entry}});
             fs::write(&package_json, serde_json::to_vec(&manifest).unwrap()).unwrap();
             let shim = root.join(format!("{command}.cmd"));
-            let target = format!(r"%~dp0\{}", windows_relative(script.strip_prefix(&root).unwrap()));
+            let target = format!(
+                r"%~dp0\{}",
+                windows_relative(script.strip_prefix(&root).unwrap())
+            );
             fs::write(&shim, pnpm_shim(&target)).unwrap();
             let resolved = inspect_node_cmd_shim(&shim, adapter).unwrap();
             assert_eq!(resolved.package_manager, PackageManagerShimKind::Pnpm);
             assert_eq!(resolved.script, script.canonicalize().unwrap());
             assert_eq!(resolved.package_json, package_json.canonicalize().unwrap());
-            let mut wrong = manifest.clone(); wrong["name"] = json!("unofficial-package");
+            let mut wrong = manifest.clone();
+            wrong["name"] = json!("unofficial-package");
             fs::write(&package_json, serde_json::to_vec(&wrong).unwrap()).unwrap();
             assert!(inspect_node_cmd_shim(&shim, adapter).is_none());
             fs::remove_dir_all(root).unwrap();
@@ -1062,7 +1116,10 @@ mod tests {
 /// The script is matched as data and never executed. Unknown wrappers and
 /// JavaScript-package layouts have no native admission through this function.
 pub fn inspect_claude_cmd_shim(shim_path: &Path) -> Option<PathBuf> {
-    if !shim_path.file_name().is_some_and(|name| os_strings_equal(name, OsStr::new("claude.cmd"))) {
+    if !shim_path
+        .file_name()
+        .is_some_and(|name| os_strings_equal(name, OsStr::new("claude.cmd")))
+    {
         return None;
     }
     let metadata = fs::symlink_metadata(shim_path).ok()?;
@@ -1074,9 +1131,19 @@ pub fn inspect_claude_cmd_shim(shim_path: &Path) -> Option<PathBuf> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     const TARGET: &str = r"%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe";
-    let prefix = concat!("@ECHO off\n", "GOTO start\n", ":find_dp0\n", "SET dp0=%~dp0\n",
-        "EXIT /b\n", ":start\n", "SETLOCAL\n", "CALL :find_dp0\n");
-    if !(1..=3).any(|spaces| normalized == format!("{prefix}\"{TARGET}\"{}%*\n", " ".repeat(spaces))) {
+    let prefix = concat!(
+        "@ECHO off\n",
+        "GOTO start\n",
+        ":find_dp0\n",
+        "SET dp0=%~dp0\n",
+        "EXIT /b\n",
+        ":start\n",
+        "SETLOCAL\n",
+        "CALL :find_dp0\n"
+    );
+    if !(1..=3)
+        .any(|spaces| normalized == format!("{prefix}\"{TARGET}\"{}%*\n", " ".repeat(spaces)))
+    {
         return None;
     }
     #[derive(Deserialize)]
@@ -1085,14 +1152,20 @@ pub fn inspect_claude_cmd_shim(shim_path: &Path) -> Option<PathBuf> {
         version: String,
         bin: BTreeMap<String, String>,
     }
-    let package_root = shim_root.join("node_modules/@anthropic-ai/claude-code").canonicalize().ok()?;
+    let package_root = shim_root
+        .join("node_modules/@anthropic-ai/claude-code")
+        .canonicalize()
+        .ok()?;
     if !path_is_within(&package_root, &shim_root) {
         return None;
     }
-    let package: NativeClaudePackage = read_json_bounded(&package_root.join("package.json"), MAX_PACKAGE_JSON_BYTES)?;
+    let package: NativeClaudePackage =
+        read_json_bounded(&package_root.join("package.json"), MAX_PACKAGE_JSON_BYTES)?;
     if package.name != "@anthropic-ai/claude-code"
-        || package.version.is_empty() || package.version.len() > 128
-        || package.bin.get("claude").map(String::as_str) != Some("bin/claude.exe") {
+        || package.version.is_empty()
+        || package.version.len() > 128
+        || package.bin.get("claude").map(String::as_str) != Some("bin/claude.exe")
+    {
         return None;
     }
     let executable = package_root.join("bin/claude.exe").canonicalize().ok()?;
@@ -1104,19 +1177,35 @@ mod claude_native_tests {
     use super::*;
     #[test]
     fn exact_native_claude_shim_is_resolved_without_running_script_content() {
-        let root = env::temp_dir().join(format!("loom-claude-native-shim-{}", uuid::Uuid::new_v4()));
+        let root =
+            env::temp_dir().join(format!("loom-claude-native-shim-{}", uuid::Uuid::new_v4()));
         let package = root.join("node_modules/@anthropic-ai/claude-code");
         fs::create_dir_all(package.join("bin")).unwrap();
         let executable = package.join("bin/claude.exe");
         fs::write(&executable, b"native fixture, never executed").unwrap();
         let metadata = serde_json::json!({"name":"@anthropic-ai/claude-code","version":"2.1.241","bin":{"claude":"bin/claude.exe"}});
-        fs::write(package.join("package.json"), serde_json::to_vec(&metadata).unwrap()).unwrap();
-        let body = concat!("@ECHO off\r\n", "GOTO start\r\n", ":find_dp0\r\n", "SET dp0=%~dp0\r\n",
-            "EXIT /b\r\n", ":start\r\n", "SETLOCAL\r\n", "CALL :find_dp0\r\n",
-            "\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n");
+        fs::write(
+            package.join("package.json"),
+            serde_json::to_vec(&metadata).unwrap(),
+        )
+        .unwrap();
+        let body = concat!(
+            "@ECHO off\r\n",
+            "GOTO start\r\n",
+            ":find_dp0\r\n",
+            "SET dp0=%~dp0\r\n",
+            "EXIT /b\r\n",
+            ":start\r\n",
+            "SETLOCAL\r\n",
+            "CALL :find_dp0\r\n",
+            "\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n"
+        );
         let shim = root.join("claude.cmd");
         fs::write(&shim, body).unwrap();
-        assert_eq!(inspect_claude_cmd_shim(&shim), Some(executable.canonicalize().unwrap()));
+        assert_eq!(
+            inspect_claude_cmd_shim(&shim),
+            Some(executable.canonicalize().unwrap())
+        );
         fs::write(&shim, format!("{body}echo unsafe>side-effect.txt\r\n")).unwrap();
         assert!(inspect_claude_cmd_shim(&shim).is_none());
         assert!(!root.join("side-effect.txt").exists());
@@ -1125,7 +1214,11 @@ mod claude_native_tests {
         fs::write(&shim, body).unwrap();
         let mut wrong_package = metadata;
         wrong_package["name"] = serde_json::json!("@example/other");
-        fs::write(package.join("package.json"), serde_json::to_vec(&wrong_package).unwrap()).unwrap();
+        fs::write(
+            package.join("package.json"),
+            serde_json::to_vec(&wrong_package).unwrap(),
+        )
+        .unwrap();
         assert!(inspect_claude_cmd_shim(&shim).is_none());
         fs::remove_dir_all(root).unwrap();
     }

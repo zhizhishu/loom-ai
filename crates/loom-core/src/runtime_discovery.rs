@@ -510,13 +510,11 @@ pub(crate) fn bundled_pi_fallback_from_entry(
         crate::embedded_pi::ExplicitEmbeddedPi::Refused(_) => {
             return RuntimeFallbackAvailability::Unverified;
         }
-        crate::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => {
-            BundledPiProvenance::verified(
-                bundle.launcher.to_string_lossy().to_string(),
-                bundle.pi_version,
-                bundle.tree_sha256,
-            )
-        }
+        crate::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => BundledPiProvenance::verified(
+            bundle.launcher.to_string_lossy().to_string(),
+            bundle.pi_version,
+            bundle.tree_sha256,
+        ),
     };
     let Some(entry) = verified_pi else {
         return RuntimeFallbackAvailability::Unverified;
@@ -2528,8 +2526,7 @@ mod tests {
 
     #[test]
     fn command_resolution_returns_the_first_executable_as_an_absolute_path() {
-        let directory =
-            env::temp_dir().join(format!("loom-command-resolution-{}", Uuid::new_v4()));
+        let directory = env::temp_dir().join(format!("loom-command-resolution-{}", Uuid::new_v4()));
         let first = directory.join("first");
         let second = directory.join("second");
         fs::create_dir_all(&first).unwrap();
@@ -2786,8 +2783,7 @@ mod tests {
 
     #[test]
     fn candidate_priority_is_manual_then_override_then_inherited_shell_and_known() {
-        let directory =
-            env::temp_dir().join(format!("loom-discovery-priority-{}", Uuid::new_v4()));
+        let directory = env::temp_dir().join(format!("loom-discovery-priority-{}", Uuid::new_v4()));
         let sources = [
             ("manual", SearchPathSource::KnownLocation),
             ("override", SearchPathSource::KnownLocation),
@@ -4148,10 +4144,9 @@ mod routing_tests {
             ] {
                 for kind in AdapterKind::ALL {
                     let allowed = runtime_launch_allowed_with_selection(enabled, kind, purpose);
-                    let refusal =
-                        crate::runtime_selection::runtime_launch_refusal_with_selection(
-                            enabled, kind,
-                        );
+                    let refusal = crate::runtime_selection::runtime_launch_refusal_with_selection(
+                        enabled, kind,
+                    );
                     assert_eq!(allowed, refusal.is_none(), "{kind:?}/{purpose:?}");
                 }
             }
@@ -4236,11 +4231,7 @@ mod routing_tests {
         let availability = routing_availability(
             AdapterKind::Pi,
             &context,
-            &found_observation(
-                AdapterKind::Pi,
-                &verified.executable_path,
-                "sha256:other",
-            ),
+            &found_observation(AdapterKind::Pi, &verified.executable_path, "sha256:other"),
             Some(&verified),
         );
         assert!(matches!(
@@ -4348,7 +4339,10 @@ mod routing_tests {
                     Path::new(provenance.launcher()),
                     &launcher,
                 ));
-                assert_eq!(provenance.pi_version(), crate::embedded_pi::EMBEDDED_PI_VERSION);
+                assert_eq!(
+                    provenance.pi_version(),
+                    crate::embedded_pi::EMBEDDED_PI_VERSION
+                );
                 assert!(!provenance.tree_sha256().is_empty());
             }
             other => panic!("expected a verified target, got {other:?}"),

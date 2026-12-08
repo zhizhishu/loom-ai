@@ -47,19 +47,32 @@ fn main() -> std::process::ExitCode {
 fn run(arguments: Vec<OsString>) -> std::process::ExitCode {
     let executable = match env::current_exe() {
         Ok(executable) => executable,
-        Err(error) => return fail(EXIT_BUNDLE, &format!("cannot resolve launcher path: {error}")),
+        Err(error) => {
+            return fail(
+                EXIT_BUNDLE,
+                &format!("cannot resolve launcher path: {error}"),
+            );
+        }
     };
     let root = match executable.canonicalize() {
         Ok(executable) => match executable.parent().map(Path::to_path_buf) {
             Some(parent) => match parent.canonicalize() {
                 Ok(root) => root,
                 Err(error) => {
-                    return fail(EXIT_BUNDLE, &format!("cannot resolve package root: {error}"));
+                    return fail(
+                        EXIT_BUNDLE,
+                        &format!("cannot resolve package root: {error}"),
+                    );
                 }
             },
             None => return fail(EXIT_BUNDLE, "launcher has no parent directory"),
         },
-        Err(error) => return fail(EXIT_BUNDLE, &format!("cannot resolve launcher path: {error}")),
+        Err(error) => {
+            return fail(
+                EXIT_BUNDLE,
+                &format!("cannot resolve launcher path: {error}"),
+            );
+        }
     };
     let node = match resolve_inside(&root, NODE_RELATIVE) {
         Ok(path) => path,
@@ -83,14 +96,9 @@ fn run(arguments: Vec<OsString>) -> std::process::ExitCode {
 /// target would remain inside the root. The final target must be a regular file
 /// whose canonical form stays inside the root.
 fn resolve_inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    if relative
-        .split('/')
-        .any(|component| {
-            matches!(component, "" | "." | "..")
-                || component.contains('\\')
-                || component.contains(':')
-        })
-    {
+    if relative.split('/').any(|component| {
+        matches!(component, "" | "." | "..") || component.contains('\\') || component.contains(':')
+    }) {
         return Err(format!("packaged DSH path is unsafe: {relative}"));
     }
     let mut candidate = root.to_path_buf();
@@ -110,7 +118,9 @@ fn resolve_inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
         return Err(format!("packaged DSH path is unsafe: {relative}"));
     };
     if !metadata.is_file() {
-        return Err(format!("packaged DSH path is not a regular file: {relative}"));
+        return Err(format!(
+            "packaged DSH path is not a regular file: {relative}"
+        ));
     }
     let canonical = candidate
         .canonicalize()
@@ -285,11 +295,7 @@ mod tests {
         let middle = TempRoot::new("middle-link");
         middle.write(ENTRY_RELATIVE, "real entry");
         std::fs::remove_dir_all(middle.path.join("node_modules/@deepseek-ai")).unwrap();
-        symlink(
-            &outside.path,
-            middle.path.join("node_modules/@deepseek-ai"),
-        )
-        .unwrap();
+        symlink(&outside.path, middle.path.join("node_modules/@deepseek-ai")).unwrap();
         let root = middle.canonical();
         let error = resolve_inside(&root, ENTRY_RELATIVE).unwrap_err();
         assert!(error.contains("symbolic link"), "{error}");

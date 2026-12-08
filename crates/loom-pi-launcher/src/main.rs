@@ -63,7 +63,10 @@ fn is_informational(arguments: &[OsString]) -> bool {
     // Only a standalone information request can bypass the explicit config root.
     // Mixed RPC/run flags never inherit the user's native Pi configuration.
     arguments.len() == 1
-        && matches!(arguments[0].to_str(), Some("--version" | "-v" | "--help" | "-h"))
+        && matches!(
+            arguments[0].to_str(),
+            Some("--version" | "-v" | "--help" | "-h")
+        )
 }
 
 /// Require an absolute, existing agent directory from the caller. LOOM's spelling
@@ -100,17 +103,32 @@ fn non_empty_var(key: &str) -> Option<OsString> {
 fn run(arguments: Vec<OsString>, agent_dir: Option<OsString>) -> std::process::ExitCode {
     let executable = match env::current_exe() {
         Ok(executable) => executable,
-        Err(error) => return fail(EXIT_BUNDLE, &format!("cannot resolve launcher path: {error}")),
+        Err(error) => {
+            return fail(
+                EXIT_BUNDLE,
+                &format!("cannot resolve launcher path: {error}"),
+            );
+        }
     };
     let root = match executable.canonicalize() {
         Ok(executable) => match executable.parent().map(Path::to_path_buf) {
             Some(parent) => match parent.canonicalize() {
                 Ok(root) => root,
-                Err(error) => return fail(EXIT_BUNDLE, &format!("cannot resolve package root: {error}")),
+                Err(error) => {
+                    return fail(
+                        EXIT_BUNDLE,
+                        &format!("cannot resolve package root: {error}"),
+                    );
+                }
             },
             None => return fail(EXIT_BUNDLE, "launcher has no parent directory"),
         },
-        Err(error) => return fail(EXIT_BUNDLE, &format!("cannot resolve launcher path: {error}")),
+        Err(error) => {
+            return fail(
+                EXIT_BUNDLE,
+                &format!("cannot resolve launcher path: {error}"),
+            );
+        }
     };
     let node = match resolve_inside(&root, NODE_RELATIVE) {
         Ok(path) => path,
@@ -144,10 +162,14 @@ fn resolve_inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let metadata = std::fs::symlink_metadata(&candidate)
         .map_err(|error| format!("packaged Pi file is missing ({relative}): {error}"))?;
     if metadata.file_type().is_symlink() {
-        return Err(format!("packaged Pi file must not be a symbolic link: {relative}"));
+        return Err(format!(
+            "packaged Pi file must not be a symbolic link: {relative}"
+        ));
     }
     if !metadata.is_file() {
-        return Err(format!("packaged Pi file is not a regular file: {relative}"));
+        return Err(format!(
+            "packaged Pi file is not a regular file: {relative}"
+        ));
     }
     let canonical = candidate
         .canonicalize()
@@ -188,16 +210,35 @@ mod tests {
         assert!(is_informational(&[OsString::from("--version")]));
         assert!(is_informational(&[OsString::from("--help")]));
         assert!(!is_informational(&[]));
-        assert!(!is_informational(&[OsString::from("--mode"), OsString::from("rpc"), OsString::from("--version")]));
-        assert!(!is_informational(&[OsString::from("--help"), OsString::from("unexpected")]));
+        assert!(!is_informational(&[
+            OsString::from("--mode"),
+            OsString::from("rpc"),
+            OsString::from("--version")
+        ]));
+        assert!(!is_informational(&[
+            OsString::from("--help"),
+            OsString::from("unexpected")
+        ]));
     }
 
     #[test]
     fn node_argv_removes_only_known_verbatim_forms() {
-        assert_eq!(node_script_argument(Path::new(r"\\?\C:\app\pi\cli.js")), OsString::from(r"C:\app\pi\cli.js"));
-        assert_eq!(node_script_argument(Path::new(r"\\?\UNC\host\share\cli.js")), OsString::from(r"\\host\share\cli.js"));
-        assert_eq!(node_script_argument(Path::new(r"C:\app\cli.js")), OsString::from(r"C:\app\cli.js"));
-        assert_eq!(node_script_argument(Path::new(r"\\.\device")), OsString::from(r"\\.\device"));
+        assert_eq!(
+            node_script_argument(Path::new(r"\\?\C:\app\pi\cli.js")),
+            OsString::from(r"C:\app\pi\cli.js")
+        );
+        assert_eq!(
+            node_script_argument(Path::new(r"\\?\UNC\host\share\cli.js")),
+            OsString::from(r"\\host\share\cli.js")
+        );
+        assert_eq!(
+            node_script_argument(Path::new(r"C:\app\cli.js")),
+            OsString::from(r"C:\app\cli.js")
+        );
+        assert_eq!(
+            node_script_argument(Path::new(r"\\.\device")),
+            OsString::from(r"\\.\device")
+        );
     }
 }
 
@@ -212,7 +253,10 @@ fn launch(mut command: Command, _node: &Path) -> std::process::ExitCode {
 
     // `exec` failure is the only way this returns.
     let error = command.exec();
-    fail(EXIT_BUNDLE, &format!("cannot start packaged Node runtime: {error}"))
+    fail(
+        EXIT_BUNDLE,
+        &format!("cannot start packaged Node runtime: {error}"),
+    )
 }
 
 #[cfg(windows)]

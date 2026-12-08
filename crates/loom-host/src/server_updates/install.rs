@@ -63,8 +63,7 @@ fn require_installation_owner(parent: &Path, marker: OwnerMarker) -> Result<()> 
             return Ok(());
         }
         Err(error) => {
-            return Err(anyhow::Error::new(error)
-                .context("installation marker is unreadable"));
+            return Err(anyhow::Error::new(error).context("installation marker is unreadable"));
         }
     };
     ensure!(
@@ -744,11 +743,11 @@ mod tests {
             arguments: vec![],
             data: data.clone(),
         };
+        assert_eq!(prepared.apply().unwrap(), root.join(program("loom-server")));
         assert_eq!(
-            prepared.apply().unwrap(),
-            root.join(program("loom-server"))
+            fs::read_to_string(root.join("package-info")).unwrap(),
+            "new"
         );
-        assert_eq!(fs::read_to_string(root.join("package-info")).unwrap(), "new");
         assert_eq!(
             fs::read_to_string(root.join(program("loom-server"))).unwrap(),
             "new"

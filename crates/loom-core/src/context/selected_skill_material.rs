@@ -69,7 +69,8 @@ impl PendingMaterial {
             let (section, identity_digest) =
                 verify_published(&run_root, &self.run_id, &self.member_id)?;
             ensure!(
-                identity_digest == self.manifest.identity_digest && section == self.manifest.section,
+                identity_digest == self.manifest.identity_digest
+                    && section == self.manifest.section,
                 "published Skill material does not match this Run"
             );
             return Ok(());
@@ -95,7 +96,8 @@ impl PendingMaterial {
             let _ = fs::remove_dir_all(&staging);
             return Err(error);
         }
-        let (section, identity_digest) = verify_published(&run_root, &self.run_id, &self.member_id)?;
+        let (section, identity_digest) =
+            verify_published(&run_root, &self.run_id, &self.member_id)?;
         ensure!(
             identity_digest == self.manifest.identity_digest && section == self.manifest.section,
             "published Skill material does not match this Run"
@@ -183,7 +185,13 @@ pub(super) fn prepare(
         collect_skill_files(&directory, &directory, &entry.name, &mut files, &mut total)?;
     }
     for source in &imported {
-        collect_skill_files(&source.path, &source.path, &source.name, &mut files, &mut total)?;
+        collect_skill_files(
+            &source.path,
+            &source.path,
+            &source.name,
+            &mut files,
+            &mut total,
+        )?;
     }
     // Neither the registered revision nor its Library root may move during the
     // read: a changed source is a different source, never a mixed Run snapshot.
@@ -256,7 +264,8 @@ pub(super) fn validate_existing(
     expected_identity_digest: &str,
     expected_section: &str,
 ) -> Result<()> {
-    let (section, identity_digest) = verify_published(&run_root(data_dir, run_id), run_id, member_id)?;
+    let (section, identity_digest) =
+        verify_published(&run_root(data_dir, run_id), run_id, member_id)?;
     ensure!(
         identity_digest == expected_identity_digest,
         "frozen Skill material identity changed for Run {run_id}"
@@ -279,10 +288,7 @@ fn run_exists(connection: &Connection, run_id: &str) -> Result<bool> {
 const CONTENT_PARENT: &str = "skills";
 
 fn run_root(data_dir: &Path, run_id: &str) -> PathBuf {
-    data_dir
-        .join("runtime")
-        .join(CONTENT_PARENT)
-        .join(run_id)
+    data_dir.join("runtime").join(CONTENT_PARENT).join(run_id)
 }
 
 fn verify_published(target: &Path, run_id: &str, member_id: &str) -> Result<(String, String)> {
@@ -304,14 +310,18 @@ fn verify_published(target: &Path, run_id: &str, member_id: &str) -> Result<(Str
     admit_directory(&target.join(CONTENT_DIR))?;
 
     let manifest_path = target.join(MANIFEST_FILE);
-    ensure!(!is_link(&manifest_path)?, "published Skill manifest is linked");
+    ensure!(
+        !is_link(&manifest_path)?,
+        "published Skill manifest is linked"
+    );
     let metadata = fs::symlink_metadata(&manifest_path)?;
     ensure!(metadata.is_file(), "published Skill manifest is missing");
     ensure!(
         metadata.len() <= MAX_MANIFEST_BYTES,
         "published Skill manifest is too large"
     );
-    let manifest: Manifest = serde_json::from_slice(&read_bounded(&manifest_path, MAX_MANIFEST_BYTES as usize)?)?;
+    let manifest: Manifest =
+        serde_json::from_slice(&read_bounded(&manifest_path, MAX_MANIFEST_BYTES as usize)?)?;
     ensure!(
         manifest.schema_version == SCHEMA_VERSION,
         "published Skill manifest has an unknown schema"
@@ -414,7 +424,10 @@ fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>> {
     fs::File::open(path)?
         .take(maximum as u64 + 1)
         .read_to_end(&mut content)?;
-    ensure!(content.len() <= maximum, "published Skill file is too large");
+    ensure!(
+        content.len() <= maximum,
+        "published Skill file is too large"
+    );
     Ok(content)
 }
 
@@ -494,7 +507,10 @@ fn is_link(path: &Path) -> Result<bool> {
 }
 
 fn commit_directory(staging: &Path, destination: &Path) -> Result<()> {
-    ensure!(!exists(destination)?, "published Skill material already exists");
+    ensure!(
+        !exists(destination)?,
+        "published Skill material already exists"
+    );
     #[cfg(windows)]
     crate::platform::private_storage::commit_private_directory_temporary(staging, destination)?;
     #[cfg(not(windows))]

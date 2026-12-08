@@ -413,7 +413,10 @@ impl StreamSecretMasker {
                 return scan.text;
             }
         }
-        let split = floor_char_boundary(&self.pending, self.pending.len() - hold.min(self.pending.len()));
+        let split = floor_char_boundary(
+            &self.pending,
+            self.pending.len() - hold.min(self.pending.len()),
+        );
         let tail = self.pending.split_off(split);
         let scan = self.redactor.mask_scan(&self.pending, self.replacement);
         let open = scan.open;
@@ -459,8 +462,7 @@ impl StreamSecretMasker {
 }
 
 fn is_stream_continuation_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(byte, b'_' | b'-' | b'.' | b'~' | b'+' | b'/' | b'=')
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'~' | b'+' | b'/' | b'=')
 }
 
 fn floor_char_boundary(text: &str, mut index: usize) -> usize {
@@ -813,12 +815,7 @@ fn push_thought_preview(buffer: &mut ExecutionTextBuffer, fragment: ThoughtPrevi
 /// Stops an item from previewing again. The item's own pending fragments stay queued: they are
 /// masked display bytes that were already promised, and dropping them would make the rendered
 /// prefix skip forward over bytes the reader never saw.
-fn close_thought_preview(
-    buffer: &mut ExecutionTextBuffer,
-    run: &str,
-    epoch: i64,
-    item_id: &str,
-) {
+fn close_thought_preview(buffer: &mut ExecutionTextBuffer, run: &str, epoch: i64, item_id: &str) {
     if let Some(block) = buffer
         .thoughts
         .get_mut(&key(run, epoch, "thought", Some(item_id)))
@@ -918,9 +915,10 @@ fn clear_settled_thought_previews(
     // Distinct (Run, epoch) pairs are few; ask once per pair and only keep the live ones.
     let mut live: Vec<(String, i64)> = Vec::new();
     for fragment in &buffer.thought_previews {
-        if live.iter().any(|(run, epoch)| {
-            run == &fragment.agent_run_id && *epoch == fragment.execution_epoch
-        }) {
+        if live
+            .iter()
+            .any(|(run, epoch)| run == &fragment.agent_run_id && *epoch == fragment.execution_epoch)
+        {
             continue;
         }
         if admitted(database, &fragment.agent_run_id, fragment.execution_epoch)? {
@@ -3844,17 +3842,18 @@ mod thought_tests {
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
         let record = |database: &mut Database, item: &str, delta: &str| {
-            ExecutionEvidenceService.record_runtime_event_with_ingress_redactor(
-                database,
-                &store,
-                &run,
-                epoch,
-                "agent.thought.delta",
-                &json!({"itemId": item, "delta": delta}),
-                None,
-                Some(&redactor),
-            )
-            .unwrap()
+            ExecutionEvidenceService
+                .record_runtime_event_with_ingress_redactor(
+                    database,
+                    &store,
+                    &run,
+                    epoch,
+                    "agent.thought.delta",
+                    &json!({"itemId": item, "delta": delta}),
+                    None,
+                    Some(&redactor),
+                )
+                .unwrap()
         };
         let recorded = record(&mut database, "pi-text-bound-1", "bound preview");
         assert!(recorded.evidence.is_none());
@@ -3973,7 +3972,10 @@ mod thought_tests {
                 json!({"itemId": format!("raw-{event}"), "delta": format!("raw {SECRET} end")}),
                 Some(&redactor),
             );
-            assert!(written.evidence.is_none(), "{event} produced public Evidence");
+            assert!(
+                written.evidence.is_none(),
+                "{event} produced public Evidence"
+            );
             assert!(written.invalidations.is_empty());
             let released: String = written
                 .previews
@@ -4014,17 +4016,18 @@ mod thought_tests {
         delta: &str,
         redactor: &CredentialRedactor,
     ) {
-        ExecutionEvidenceService.record_runtime_event_with_ingress_redactor(
-            database,
-            store,
-            run,
-            epoch,
-            "agent.thought.delta",
-            &json!({"itemId": item, "delta": delta}),
-            None,
-            Some(redactor),
-        )
-        .expect("private delta ingress");
+        ExecutionEvidenceService
+            .record_runtime_event_with_ingress_redactor(
+                database,
+                store,
+                run,
+                epoch,
+                "agent.thought.delta",
+                &json!({"itemId": item, "delta": delta}),
+                None,
+                Some(redactor),
+            )
+            .expect("private delta ingress");
     }
 
     // Settlement is the release boundary for live display state: a queue nobody drained after
@@ -4325,7 +4328,10 @@ mod secret_masker_tests {
         let redactor = CredentialRedactor::from_values(Vec::new());
         let mut masker = StreamSecretMasker::with_tail_window(redactor, 64);
         let mut output = String::new();
-        for character in ["s", "k", "-"].into_iter().chain(std::iter::repeat_n("A", 80)) {
+        for character in ["s", "k", "-"]
+            .into_iter()
+            .chain(std::iter::repeat_n("A", 80))
+        {
             output.push_str(&masker.push(character));
         }
         output.push_str(&masker.finish());

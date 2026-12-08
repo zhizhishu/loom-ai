@@ -1,9 +1,12 @@
 //! Host upload ingress into client-scoped source references. Ordinary uploads
 //! keep their source lifetime; generated paste files have deletion eligibility.
 use crate::{
-    command::*, db::Database, draft_client::DraftClient,
-    local_attachment_source::{LocalAttachmentSourceRef, AttachmentSourcePolicy,
-        validate_source_attachment_with_policy},
+    command::*,
+    db::Database,
+    draft_client::DraftClient,
+    local_attachment_source::{
+        AttachmentSourcePolicy, LocalAttachmentSourceRef, validate_source_attachment_with_policy,
+    },
 };
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, params};
@@ -191,9 +194,7 @@ pub fn composer_source_view_with_policy(
     source: &LocalAttachmentSourceRef,
     policy: &AttachmentSourcePolicy,
 ) -> Result<serde_json::Value> {
-    use crate::local_attachment_source::{
-        LocalAttachmentAvailability, LocalAttachmentFailureCode,
-    };
+    use crate::local_attachment_source::{LocalAttachmentAvailability, LocalAttachmentFailureCode};
     // A forbidden tenant path is an authorization failure, not a missing preview.
     if matches!(policy, AttachmentSourcePolicy::ConfinedRoots(_)) {
         validate_source_attachment_with_policy(source, policy).map_err(anyhow::Error::new)?;
@@ -232,9 +233,8 @@ pub fn bind_for_request(
     source: LocalAttachmentSourceRef,
     is_owner: bool,
 ) -> Result<CommandExecution> {
-    let policy = AttachmentSourcePolicy::for_request(
-        is_owner, data_dir, database.runtime_camp_files_root(),
-    );
+    let policy =
+        AttachmentSourcePolicy::for_request(is_owner, data_dir, database.runtime_camp_files_root());
     if !is_owner {
         validate_source_attachment_with_policy(&source, &policy).map_err(anyhow::Error::new)?;
     }

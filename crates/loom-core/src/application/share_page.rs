@@ -24,8 +24,8 @@ use crate::{
     file_preview_authority::{ResolveFilePreviewSourceParams, resolve_file_preview_source},
     local_attachment_source::load_source_attachment_for_client,
     managed_blob::ManagedBlobStore,
-    shares::{self, ShareCreateInput, ShareObjectRef},
     share_snapshot, share_tool,
+    shares::{self, ShareCreateInput, ShareObjectRef},
     team_tool::AuthenticatedTeamToolRun,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -97,8 +97,13 @@ impl Core {
     ) -> Result<Value> {
         match operation {
             "share.page.request" => {
-                let input: SharePageRequestInput = serde_json::from_value(input.clone())
-                    .map_err(|_| builtin_error("builtin_tool.invalid_input", "Command input does not match the accepted arguments."))?;
+                let input: SharePageRequestInput =
+                    serde_json::from_value(input.clone()).map_err(|_| {
+                        builtin_error(
+                            "builtin_tool.invalid_input",
+                            "Command input does not match the accepted arguments.",
+                        )
+                    })?;
                 let content = self.read_staged_page(&input.html_path, run_tmp)?;
                 ensure!(
                     content.len() == input.byte_size,
@@ -120,7 +125,9 @@ impl Core {
                         &input.expiry,
                         content,
                     )
-                    .map_err(|error| builtin_error("builtin_tool.invalid_input", &format!("{error:#}")))?;
+                    .map_err(|error| {
+                        builtin_error("builtin_tool.invalid_input", &format!("{error:#}"))
+                    })?;
                 Ok(json!({
                     "requestId": prepared.request_id,
                     "dialogTitle": prepared.dialog_title,
@@ -132,8 +139,13 @@ impl Core {
                 }))
             }
             "share.page.confirm" => {
-                let input: SharePageConfirmInput = serde_json::from_value(input.clone())
-                    .map_err(|_| builtin_error("builtin_tool.invalid_input", "Command input does not match the accepted arguments."))?;
+                let input: SharePageConfirmInput =
+                    serde_json::from_value(input.clone()).map_err(|_| {
+                        builtin_error(
+                            "builtin_tool.invalid_input",
+                            "Command input does not match the accepted arguments.",
+                        )
+                    })?;
                 let pending = self
                     .share_pending
                     .take_confirmed(
@@ -169,12 +181,26 @@ impl Core {
                 }))
             }
             "share.page.cancel" => {
-                let input: SharePageConfirmInput = serde_json::from_value(input.clone())
-                    .map_err(|_| builtin_error("builtin_tool.invalid_input", "Command input does not match the accepted arguments."))?;
+                let input: SharePageConfirmInput =
+                    serde_json::from_value(input.clone()).map_err(|_| {
+                        builtin_error(
+                            "builtin_tool.invalid_input",
+                            "Command input does not match the accepted arguments.",
+                        )
+                    })?;
                 let cancelled = self
                     .share_pending
-                    .cancel(&authenticated.agent_run_id, authenticated.execution_epoch, &input.request_id)
-                    .map_err(|_| builtin_error("share.request_unknown", "The share request belongs to another Run."))?;
+                    .cancel(
+                        &authenticated.agent_run_id,
+                        authenticated.execution_epoch,
+                        &input.request_id,
+                    )
+                    .map_err(|_| {
+                        builtin_error(
+                            "share.request_unknown",
+                            "The share request belongs to another Run.",
+                        )
+                    })?;
                 Ok(json!({ "cancelled": cancelled }))
             }
             _ => bail!("share page operation {operation} is not supported"),
@@ -187,20 +213,26 @@ impl Core {
     fn read_staged_page(&self, html_path: &str, run_tmp: &Path) -> Result<Vec<u8>> {
         let path = PathBuf::from(html_path);
         ensure!(path.is_absolute(), "the staged page path must be absolute");
-        let metadata = std::fs::symlink_metadata(&path).context("the staged page does not exist")?;
+        let metadata =
+            std::fs::symlink_metadata(&path).context("the staged page does not exist")?;
         ensure!(!metadata.is_symlink(), "the staged page must not be a link");
         ensure!(metadata.is_file(), "the staged page must be a regular file");
         ensure!(
             metadata.len() as usize <= share_tool::SHARE_PAGE_MAX_BYTES,
             "the staged page exceeds the share-page limit"
         );
-        let canonical_run_tmp = run_tmp.canonicalize().context("this Run's temp root is unavailable")?;
-        let canonical_path = path.canonicalize().context("the staged page is unavailable")?;
+        let canonical_run_tmp = run_tmp
+            .canonicalize()
+            .context("this Run's temp root is unavailable")?;
+        let canonical_path = path
+            .canonicalize()
+            .context("the staged page is unavailable")?;
         ensure!(
             canonical_path.starts_with(&canonical_run_tmp),
             "the staged page must live inside this Run's temp root"
         );
-        let content = std::fs::read(&canonical_path).context("the staged page could not be read")?;
+        let content =
+            std::fs::read(&canonical_path).context("the staged page could not be read")?;
         ensure!(
             !content.is_empty() && content.len() <= share_tool::SHARE_PAGE_MAX_BYTES,
             "the staged page must be 1..={} bytes",
@@ -225,10 +257,17 @@ impl Core {
             input.source["kind"] == "artifact",
             "share create source must be a mission artifact"
         );
-        let mission_id = input.source["missionId"].as_str().context("share source requires missionId")?;
-        let artifact_id = input.source["artifactId"].as_str().context("share source requires artifactId")?;
+        let mission_id = input.source["missionId"]
+            .as_str()
+            .context("share source requires missionId")?;
+        let artifact_id = input.source["artifactId"]
+            .as_str()
+            .context("share source requires artifactId")?;
         ensure!(
-            !mission_id.is_empty() && mission_id.len() <= 64 && !artifact_id.is_empty() && artifact_id.len() <= 64,
+            !mission_id.is_empty()
+                && mission_id.len() <= 64
+                && !artifact_id.is_empty()
+                && artifact_id.len() <= 64,
             "share artifact source ids must be bounded"
         );
         let mut database = self.database.lock().await;
@@ -279,8 +318,9 @@ impl Core {
         let object_ref = match input.source["kind"].as_str() {
             Some("attachment") => {
                 let locator: crate::local_attachment_source::LocalAttachmentOwnerLocator =
-                    serde_json::from_value(input.source["locator"].clone())
-                        .map_err(|_| anyhow!("副本分享的附件定位无效。 The attachment locator is invalid."))?;
+                    serde_json::from_value(input.source["locator"].clone()).map_err(|_| {
+                        anyhow!("副本分享的附件定位无效。 The attachment locator is invalid.")
+                    })?;
                 // The source lives in the caller's own message/draft records; the
                 // named Thread must be the locator's own Thread.
                 ensure!(
@@ -289,8 +329,9 @@ impl Core {
                 );
                 let (source_ref, policy) = {
                     let database = self.database.lock().await;
-                    let source_ref = load_source_attachment_for_client(&database, &locator, client)?
-                        .context("the copied attachment is not available in this workspace")?;
+                    let source_ref =
+                        load_source_attachment_for_client(&database, &locator, client)?
+                            .context("the copied attachment is not available in this workspace")?;
                     let policy = crate::local_attachment_source::AttachmentSourcePolicy::for_database_request(
                         is_owner,
                         &database,
@@ -319,8 +360,12 @@ impl Core {
                 share_tool::snapshot_object_ref(&receipt, Some(&source_ref.display_name))
             }
             Some("camp_workspace") => {
-                let raw_reference = input.source["rawReference"].as_str().context("copy share requires rawReference")?;
-                let thread_id = input.source["threadId"].as_str().context("copy share requires threadId")?;
+                let raw_reference = input.source["rawReference"]
+                    .as_str()
+                    .context("copy share requires rawReference")?;
+                let thread_id = input.source["threadId"]
+                    .as_str()
+                    .context("copy share requires threadId")?;
                 let resolved = {
                     let database = self.database.lock().await;
                     resolve_file_preview_source(
@@ -341,7 +386,10 @@ impl Core {
                     )?
                 };
                 let Some(crate::file_preview_authority::ResolvedFilePreviewSource::FileTarget {
-                    root_path, base_path, raw_reference, ..
+                    root_path,
+                    base_path,
+                    raw_reference,
+                    ..
                 }) = resolved
                 else {
                     bail!("the copy source could not be authorized in this workspace");
@@ -386,8 +434,8 @@ impl Core {
 
     /// `shares.list`: the owner's own rows, newest first, no tokens ever.
     pub(super) async fn handle_shares_list(&self, params: &Value) -> Result<Value> {
-        let input: SharesListParams =
-            serde_json::from_value(params.clone()).map_err(|_| anyhow!("分享列表输入格式无效。 Share list input is invalid."))?;
+        let input: SharesListParams = serde_json::from_value(params.clone())
+            .map_err(|_| anyhow!("分享列表输入格式无效。 Share list input is invalid."))?;
         let database = self.database.lock().await;
         let rows = shares::list_own(&database, &input.owner_user_id)?;
         Ok(json!({ "shares": rows }))
@@ -396,8 +444,8 @@ impl Core {
     /// `shares.revoke`: immediate, own rows only (S1 refuses foreign ids).
     /// S1's route reads the count (`result["revoked"].as_i64()`).
     pub(super) async fn handle_shares_revoke(&self, params: &Value) -> Result<Value> {
-        let input: SharesRevokeParams =
-            serde_json::from_value(params.clone()).map_err(|_| anyhow!("停止分享输入格式无效。 Share revoke input is invalid."))?;
+        let input: SharesRevokeParams = serde_json::from_value(params.clone())
+            .map_err(|_| anyhow!("停止分享输入格式无效。 Share revoke input is invalid."))?;
         let mut database = self.database.lock().await;
         let revoked = shares::revoke(&mut database, &input.owner_user_id, &input.share_id)?;
         Ok(json!({ "revoked": if revoked { 1_i64 } else { 0_i64 } }))
@@ -436,7 +484,9 @@ fn share_tool_public_reason(code: &str) -> &'static str {
         "share.request_expired" => {
             "分享请求已过期，请重新发起。 The share request has expired; start again."
         }
-        _ => "分享请求不存在或属于其他会话。 The share request is unknown or belongs to another Run.",
+        _ => {
+            "分享请求不存在或属于其他会话。 The share request is unknown or belongs to another Run."
+        }
     }
 }
 
@@ -454,15 +504,25 @@ fn authorized_camp_path(base_path: &str, root_path: &str, raw_reference: &str) -
         .context("the copy reference must be a relative workspace path")?;
     let base = PathBuf::from(base_path);
     let root = PathBuf::from(root_path);
-    ensure!(base.is_absolute() && root.is_absolute(), "the workspace roots must be absolute");
+    ensure!(
+        base.is_absolute() && root.is_absolute(),
+        "the workspace roots must be absolute"
+    );
     let candidate = base.join(relative);
     for ancestor in candidate.ancestors() {
         let metadata = std::fs::symlink_metadata(ancestor)
             .with_context(|| format!("the copy source {} is unavailable", relative))?;
-        ensure!(!metadata.is_symlink(), "the copy source must not contain a link");
+        ensure!(
+            !metadata.is_symlink(),
+            "the copy source must not contain a link"
+        );
     }
-    let canonical_root = root.canonicalize().context("the workspace root is unavailable")?;
-    let canonical_candidate = candidate.canonicalize().context("the copy source is unavailable")?;
+    let canonical_root = root
+        .canonicalize()
+        .context("the workspace root is unavailable")?;
+    let canonical_candidate = candidate
+        .canonicalize()
+        .context("the copy source is unavailable")?;
     ensure!(
         canonical_candidate.starts_with(&canonical_root),
         "the copy source escapes the workspace root"

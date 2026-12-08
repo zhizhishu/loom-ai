@@ -125,9 +125,9 @@ pub(crate) fn command_basename(command: &str) -> String {
 fn safe_token(name: &str) -> String {
     if !name.is_empty()
         && name.len() <= 64
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        })
     {
         name.to_owned()
     } else {
@@ -148,9 +148,9 @@ pub(crate) fn url_origin(url: &str) -> Option<String> {
     let host = authority.rsplit('@').next()?;
     let host = host.split(':').next()?;
     if host.is_empty()
-        || !host
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '.' | '[' | ']'))
+        || !host.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '.' | '[' | ']')
+        })
     {
         return None;
     }
@@ -200,16 +200,16 @@ fn text_has_secret(text: &str) -> bool {
     if text.contains('?') {
         return true;
     }
-    text.split_whitespace()
-        .any(|word| word.starts_with("sk-") || word.starts_with("ghp_") || word.starts_with("xoxb-"))
-        || text
-            .split(|character: char| !character.is_ascii_alphanumeric())
-            .any(|run| {
-                run.len() >= 32
-                    && run
-                        .chars()
-                        .all(|character| character.is_ascii_alphanumeric())
-            })
+    text.split_whitespace().any(|word| {
+        word.starts_with("sk-") || word.starts_with("ghp_") || word.starts_with("xoxb-")
+    }) || text
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|run| {
+            run.len() >= 32
+                && run
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
+        })
 }
 
 fn key_has_secret(key: &str) -> bool {
@@ -248,10 +248,16 @@ pub(crate) const MAX_LABEL_CHARS: usize = 200;
 pub(crate) fn frontmatter(text: &str) -> Frontmatter {
     let mut lines = text.lines();
     let Some(first) = lines.next() else {
-        return Frontmatter { name: None, description: None };
+        return Frontmatter {
+            name: None,
+            description: None,
+        };
     };
     if first.trim_end() != "---" {
-        return Frontmatter { name: None, description: None };
+        return Frontmatter {
+            name: None,
+            description: None,
+        };
     }
     let mut block = String::new();
     for line in lines {
@@ -260,13 +266,19 @@ pub(crate) fn frontmatter(text: &str) -> Frontmatter {
             break;
         }
         if block.len() + trimmed.len() > MAX_FILE_BYTES as usize {
-            return Frontmatter { name: None, description: None };
+            return Frontmatter {
+                name: None,
+                description: None,
+            };
         }
         block.push_str(trimmed);
         block.push('\n');
     }
     let Ok(value) = serde_yaml::from_str::<Value>(&block) else {
-        return Frontmatter { name: None, description: None };
+        return Frontmatter {
+            name: None,
+            description: None,
+        };
     };
     let label = |key: &str| {
         value
@@ -276,5 +288,8 @@ pub(crate) fn frontmatter(text: &str) -> Frontmatter {
             .filter(|text| !text.is_empty())
             .map(|text| truncate_chars(text, MAX_LABEL_CHARS).0)
     };
-    Frontmatter { name: label("name"), description: label("description") }
+    Frontmatter {
+        name: label("name"),
+        description: label("description"),
+    }
 }
