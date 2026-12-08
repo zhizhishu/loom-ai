@@ -782,7 +782,7 @@ impl IdentityStore {
                 next.users[user].email = Some(token.email.clone());
             }
         }
-        next.users[user].updated_at = now.max(next.users[user].updated_at);
+        next.users[user].updated_at = bump_updated_at(next.users[user].updated_at, now);
         push_audit(&mut next, AuditDraft {
             action: if purpose == MailPurpose::Reset { "auth.password_reset" } else { "auth.email_verified" },
             actor: Some(&token.user_id), user_id: Some(&token.user_id), method: Some("email"),
@@ -1245,7 +1245,7 @@ impl IdentityStore {
         };
         let projection = credential.project();
         next.credentials.push(credential);
-        next.users[position].updated_at = now;
+        next.users[position].updated_at = bump_updated_at(next.users[position].updated_at, now);
         push_audit(
             &mut next,
             AuditDraft {
@@ -1342,7 +1342,7 @@ impl IdentityStore {
                 projection
             }
         };
-        next.users[position].updated_at = now;
+        next.users[position].updated_at = bump_updated_at(next.users[position].updated_at, now);
         let replaced = existing.is_some();
         push_audit(
             &mut next,
@@ -1402,7 +1402,7 @@ impl IdentityStore {
         }
         let removed = next.credentials.remove(position);
         if let Some(user) = next.users.iter_mut().find(|user| user.id == user_id) {
-            user.updated_at = wall_clock();
+            user.updated_at = bump_updated_at(user.updated_at, wall_clock());
         }
         push_audit(
             &mut next,
@@ -1753,7 +1753,7 @@ impl IdentityStore {
         }
         let now = wall_clock();
         next.users[position].status = status;
-        next.users[position].updated_at = now;
+        next.users[position].updated_at = bump_updated_at(next.users[position].updated_at, now);
         let user = next.users[position].clone();
         push_audit(
             &mut next,
@@ -2533,6 +2533,15 @@ fn wall_clock() -> u64 {
         .as_millis() as u64
 }
 
+/// Advances a lifecycle `updated_at` by at least one millisecond, so two
+/// lifecycle writes inside the same millisecond can never publish the same
+/// stamp. Only identity/status/credential lifecycle writes call this; ordinary
+/// sign-ins record `last_login_at`/`last_login_ip` and leave `updated_at`
+/// untouched.
+fn bump_updated_at(previous: u64, now: u64) -> u64 {
+    now.max(previous.saturating_add(1))
+}
+
 fn new_code() -> anyhow::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("system random source unavailable"))?;
@@ -2649,6 +2658,15 @@ mod tests {
             .claim_owner_github("42", "echo", None, None, Some(&code))
             .unwrap();
         store
+    }
+
+    fn guest_member(store: &IdentityStore, identifier: &str) -> UserRecord {
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        store
+            .redeem_invite_with_password(&invite.token, "Guest", identifier, "correct horse battery")
+            .unwrap()
     }
 
     // New owner: mail proofs did not exist before A1. Pure in-memory state is
@@ -3097,5 +3115,117 @@ mod tests {
         assert_eq!(loaded.users.len(), 2);
         assert_eq!(loaded.credentials.len(), 2);
         assert!(!String::from_utf8(bytes).unwrap().contains("correct horse battery"));
+    }
+
+    // Device-share grants fence on `updated_at`, so two lifecycle writes inside
+    // one millisecond must still publish distinct stamps. The helper itself is
+    // the whole monotonic rule; no clock mocking and no sleeps.
+    #[test]
+    fn bump_updated_at_never_publishes_a_stamp_smaller_than_the_previous_one() {
+        assert_eq!(bump_updated_at(10, 10), 11);
+        assert_eq!(bump_updated_at(10, 9), 11);
+        assert_eq!(bump_updated_at(10, 11), 11);
+        assert_eq!(bump_updated_at(0, 0), 1);
+        assert_eq!(bump_updated_at(u64::MAX, 0), u64::MAX);
+    }
+
+    #[test]
+    fn lifecycle_writes_advance_updated_at_strictly_without_sleeping() {
+        let store = claimed_store();
+        let member = guest_member(&store, "guest@example.test");
+        let stamp = |store: &IdentityStore| store.get_user(&member.id).unwrap().updated_at;
+        let mut before = stamp(&store);
+        store
+            .set_user_status(&member.id, UserStatus::Disabled, OWNER_USER_ID)
+            .unwrap();
+        let mut after = stamp(&store);
+        assert!(after > before, "disable must advance updated_at: {before} -> {after}");
+        before = after;
+        store
+            .set_user_status(&member.id, UserStatus::Active, OWNER_USER_ID)
+            .unwrap();
+        after = stamp(&store);
+        assert!(after > before, "enable must advance updated_at: {before} -> {after}");
+        before = after;
+        store
+            .set_password_credential(
+                &member.id,
+                "guest@example.test",
+                "another password phrase",
+                &member.id,
+            )
+            .unwrap();
+        after = stamp(&store);
+        assert!(after > before, "password change must advance updated_at: {before} -> {after}");
+        before = after;
+        let linked = store
+            .bind_oauth_credential(
+                &member.id,
+                CredentialKind::Google,
+                "guest-google-subject",
+                Some("guest@example.test"),
+                Some(true),
+            )
+            .unwrap();
+        after = stamp(&store);
+        assert!(after > before, "credential link must advance updated_at: {before} -> {after}");
+        before = after;
+        store.unbind_credential(&member.id, &linked.id).unwrap();
+        after = stamp(&store);
+        assert!(after > before, "credential unlink must advance updated_at: {before} -> {after}");
+    }
+
+    #[test]
+    fn mail_lifecycle_writes_advance_updated_at_strictly_without_sleeping() {
+        // Reset: a spent reset link replaces the password hash.
+        let store = claimed_store();
+        store
+            .set_password_credential(OWNER_USER_ID, "reset@example.test", "correct horse battery", OWNER_USER_ID)
+            .unwrap();
+        let now = wall_clock();
+        let verify = store
+            .issue_mail(MailPurpose::Verify, "reset@example.test", Some(OWNER_USER_ID), now)
+            .unwrap()
+            .unwrap();
+        store.verify_email_with_mail(&verify.token, now).unwrap();
+        let reset = store
+            .issue_mail(MailPurpose::Reset, "reset@example.test", None, now)
+            .unwrap()
+            .unwrap();
+        let before = store.get_user(OWNER_USER_ID).unwrap().updated_at;
+        store
+            .reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| Ok(()))
+            .unwrap();
+        let after = store.get_user(OWNER_USER_ID).unwrap().updated_at;
+        assert!(after > before, "password reset must advance updated_at: {before} -> {after}");
+        // Verify: confirming an address is a lifecycle write too.
+        let store = claimed_store();
+        store
+            .set_password_credential(OWNER_USER_ID, "verify@example.test", "correct horse battery", OWNER_USER_ID)
+            .unwrap();
+        let now = wall_clock();
+        let proof = store
+            .issue_mail(MailPurpose::Verify, "verify@example.test", Some(OWNER_USER_ID), now)
+            .unwrap()
+            .unwrap();
+        let before = store.get_user(OWNER_USER_ID).unwrap().updated_at;
+        store.verify_email_with_mail(&proof.token, now).unwrap();
+        let after = store.get_user(OWNER_USER_ID).unwrap().updated_at;
+        assert!(after > before, "email verification must advance updated_at: {before} -> {after}");
+        assert!(store.email_verification(OWNER_USER_ID).1);
+    }
+
+    // Signing in is not a lifecycle change: it must never move `updated_at`.
+    #[test]
+    fn oauth_sign_in_does_not_advance_updated_at() {
+        let store = claimed_store();
+        let before = store.get_user(OWNER_USER_ID).unwrap();
+        let logged_in = store
+            .authenticate_oauth(CredentialKind::Github, "42", Some("127.0.0.1"))
+            .unwrap();
+        assert_eq!(logged_in.updated_at, before.updated_at);
+        assert!(logged_in.last_login_at.is_some());
+        assert_eq!(logged_in.last_login_ip.as_deref(), Some("127.0.0.1"));
+        assert_eq!(store.get_user(OWNER_USER_ID).unwrap().updated_at, before.updated_at);
     }
 }

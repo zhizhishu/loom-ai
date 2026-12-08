@@ -49,6 +49,9 @@ const GRANT_BODY_HEX: usize = 32;
 const MAX_GRANT_ID: usize = GRANT_PREFIX.len() + GRANT_BODY_HEX;
 
 /// Per-node and whole-file caps. A file above either bound was not written here.
+/// They bound the rows the file holds, not the authority it carries: a grant that
+/// reaches a cap drops the oldest dead rows (see [`evict_oldest_dead`]) and never a
+/// live one.
 const MAX_SHARES_PER_NODE: usize = 16;
 const MAX_SHARES_TOTAL: usize = 256;
 
@@ -555,6 +558,50 @@ fn grant_json(grant_id: &str, row: &ShareGrantRecord) -> Value {
     })
 }
 
+/// Make room under one cap by dropping the **oldest dead** rows in scope.
+///
+/// Only ever called for a document that already reached a cap, so a revoked or
+/// expired row stays readable as history for as long as the caps allow. Rows are
+/// dropped oldest first by `(revokedAt or createdAt, createdAt, grantId)`, and a
+/// live row is never a candidate: the caps bound history, never authority.
+///
+/// `node_id` restricts the scope to one device's rows; `None` is the whole file.
+fn evict_oldest_dead(
+    shares: &mut BTreeMap<String, ShareGrantRecord>,
+    now_ms: u64,
+    cap: usize,
+    node_id: Option<&str>,
+) {
+    loop {
+        let held = shares
+            .values()
+            .filter(|row| node_id.is_none_or(|node_id| row.node_id == node_id))
+            .count();
+        if held < cap {
+            return;
+        }
+        let oldest = shares
+            .iter()
+            .filter(|(_, row)| {
+                !row.active(now_ms) && node_id.is_none_or(|node_id| row.node_id == node_id)
+            })
+            .map(|(grant_id, row)| {
+                (
+                    row.revoked_at.unwrap_or(row.created_at),
+                    row.created_at,
+                    grant_id.clone(),
+                )
+            })
+            .min();
+        // Nothing dead is left in scope, so the cap is all live rows and the caller
+        // refuses instead of widening what this Host wrote.
+        let Some((_, _, oldest)) = oldest else {
+            return;
+        };
+        shares.remove(&oldest);
+    }
+}
+
 impl Hub {
     /// The private file beside the ledger that holds this ACL's audit trail.
     ///
@@ -808,6 +855,10 @@ impl Hub {
     /// so two concurrent grants can never publish over each other and lose one. An
     /// older live grant of the same node and grantee is revoked in the same publish,
     /// so a duplicate can never be chosen by a later proof.
+    ///
+    /// A device or a file that already holds its cap of rows grants by dropping its
+    /// own oldest dead rows, so a Host that has churned through more grants than the
+    /// cap allows still accepts the next one.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn create_share_grant(
         &self,
@@ -876,26 +927,45 @@ impl Hub {
             {
                 return Err("node_share_not_found");
             }
-            let total = ledger.file.shares.len();
-            let on_node = ledger
-                .file
-                .shares
-                .values()
-                .filter(|existing| existing.node_id == node_id)
-                .count();
-            if total >= MAX_SHARES_TOTAL || on_node >= MAX_SHARES_PER_NODE {
-                return Err("node_share_limit");
-            }
             let mut candidate = ledger.file.clone();
             // One live grant per (node, grantee): the earlier proof must not survive
             // as a second candidate.
             for existing in candidate.shares.values_mut() {
                 if existing.node_id == node_id
                     && existing.grantee_tenant_id.as_deref() == grantee
-                    && existing.revoked_at.is_none()
+                    && existing.active(now_ms)
                 {
                     existing.revoked_at = Some(now_ms);
                     existing.revision = existing.revision.saturating_add(1);
+                }
+            }
+            let total = candidate.shares.len();
+            let on_node = candidate
+                .shares
+                .values()
+                .filter(|existing| existing.node_id == node_id)
+                .count();
+            // A document at a cap makes room out of its own dead history - this
+            // device's oldest rows first, then the file's - because revoked and
+            // expired rows are history and never authority. Below a cap nothing is
+            // dropped, and a cap that is all live rows still refuses: the bound is
+            // on what this Host wrote, not on how often it has been asked.
+            if total >= MAX_SHARES_TOTAL || on_node >= MAX_SHARES_PER_NODE {
+                evict_oldest_dead(
+                    &mut candidate.shares,
+                    now_ms,
+                    MAX_SHARES_PER_NODE,
+                    Some(node_id),
+                );
+                evict_oldest_dead(&mut candidate.shares, now_ms, MAX_SHARES_TOTAL, None);
+                let total = candidate.shares.len();
+                let on_node = candidate
+                    .shares
+                    .values()
+                    .filter(|existing| existing.node_id == node_id)
+                    .count();
+                if total >= MAX_SHARES_TOTAL || on_node >= MAX_SHARES_PER_NODE {
+                    return Err("node_share_limit");
                 }
             }
             candidate.shares.insert(grant_id.clone(), row);
