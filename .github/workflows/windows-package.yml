@@ -69,6 +69,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build and verify unsigned NSIS package
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm dist:windows:x64
 
       - name: Upload unsigned package evidence

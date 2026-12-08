@@ -72,6 +72,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build ad-hoc DMG and ZIP package
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm dist:mac
 
       - name: Verify ad-hoc App signature and architecture

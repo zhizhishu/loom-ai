@@ -122,6 +122,7 @@ jobs:
       - name: Build native macOS Server package
         env:
           LOOM_PI_RUNTIME_DIR: ${{ runner.temp }}/loom-pi-runtime
+          NODE_OPTIONS: --max-old-space-size=4096
         run: node scripts/build-server.mjs --debug
       - name: Build the LOOM Node binary
         run: cargo +1.97.1 build --locked -p loom-node --bins
