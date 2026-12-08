@@ -152,7 +152,10 @@ fn project_input(operation: &str, input: &Value) -> Result<Value> {
             insert_identifier(&mut projected, "name", input.get("name"));
             insert_semantic_text(&mut projected, "description", input.get("description"));
             if let Some(instructions) = input.get("instructions").and_then(Value::as_str) {
-                projected.insert("instructionChars".into(), json!(instructions.chars().count()));
+                projected.insert(
+                    "instructionChars".into(),
+                    json!(instructions.chars().count()),
+                );
             }
             if let Some(rationale) = input.get("rationale").and_then(Value::as_str) {
                 projected.insert("rationaleChars".into(), json!(rationale.chars().count()));
@@ -169,7 +172,11 @@ fn project_input(operation: &str, input: &Value) -> Result<Value> {
         }
         "loom.claim_heartbeat" => {
             insert_identifier(&mut projected, "claimId", input.get("claimId"));
-            insert_i64(&mut projected, "fenceGeneration", input.get("fenceGeneration"));
+            insert_i64(
+                &mut projected,
+                "fenceGeneration",
+                input.get("fenceGeneration"),
+            );
         }
         "loom.evidence" => {
             insert_identifier(&mut projected, "taskId", input.get("taskId"));
@@ -200,8 +207,16 @@ fn project_input(operation: &str, input: &Value) -> Result<Value> {
             if let Some(focus) = input.get("focus").and_then(Value::as_str) {
                 projected.insert("focusCharCount".into(), json!(focus.chars().count()));
             }
-            insert_i64(&mut projected, "timeoutSeconds", input.get("timeoutSeconds"));
-            insert_i64(&mut projected, "maxSummaryChars", input.get("maxSummaryChars"));
+            insert_i64(
+                &mut projected,
+                "timeoutSeconds",
+                input.get("timeoutSeconds"),
+            );
+            insert_i64(
+                &mut projected,
+                "maxSummaryChars",
+                input.get("maxSummaryChars"),
+            );
         }
         CAMP_MESSAGE_SEND_TOOL_NAME => {
             insert_string_array(&mut projected, "recipientAgentIds", input.get("to"));
@@ -546,10 +561,22 @@ fn project_result(operation: &str, result: &Value) -> Result<Value> {
         "loom.claim_heartbeat" => {
             insert_identifier(&mut projected, "claimId", result.get("claimId"));
             insert_identifier(&mut projected, "taskId", result.get("taskId"));
-            insert_i64(&mut projected, "fenceGeneration", result.get("fenceGeneration"));
-            insert_identifier(&mut projected, "leaseExpiresAt", result.get("leaseExpiresAt"));
+            insert_i64(
+                &mut projected,
+                "fenceGeneration",
+                result.get("fenceGeneration"),
+            );
+            insert_identifier(
+                &mut projected,
+                "leaseExpiresAt",
+                result.get("leaseExpiresAt"),
+            );
             insert_identifier(&mut projected, "heartbeatAt", result.get("heartbeatAt"));
-            insert_i64(&mut projected, "extendedSeconds", result.get("extendedSeconds"));
+            insert_i64(
+                &mut projected,
+                "extendedSeconds",
+                result.get("extendedSeconds"),
+            );
         }
         "loom.evidence" => {
             if let Some(artifact) = result.get("artifact") {
@@ -568,7 +595,11 @@ fn project_result(operation: &str, result: &Value) -> Result<Value> {
             if let Some(candidate) = result.get("candidate").filter(|value| !value.is_null()) {
                 insert_identifier(&mut projected, "candidateId", candidate.get("candidateId"));
             }
-            insert_i64(&mut projected, "policyRevision", result.get("policyRevision"));
+            insert_i64(
+                &mut projected,
+                "policyRevision",
+                result.get("policyRevision"),
+            );
             if let Some(reviews) = result.get("stageReviews").and_then(Value::as_array) {
                 projected.insert("stageReviewCount".into(), json!(reviews.len()));
             }
@@ -1716,8 +1747,15 @@ mod workspace_rpc_evidence_tests {
         )
         .unwrap();
         let serialized = serde_json::to_string(&projected).unwrap();
-        for text in ["private task text", "private focus text", "private summary text"] {
-            assert!(!serialized.contains(text), "{text} must never enter evidence");
+        for text in [
+            "private task text",
+            "private focus text",
+            "private summary text",
+        ] {
+            assert!(
+                !serialized.contains(text),
+                "{text} must never enter evidence"
+            );
         }
         assert_eq!(projected["canonicalInput"]["taskCharCount"], 17);
         assert_eq!(projected["canonicalInput"]["taskBytes"], 17);

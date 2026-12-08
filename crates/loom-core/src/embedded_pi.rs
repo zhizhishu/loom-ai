@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -99,15 +99,19 @@ fn verify_bundle(root: &Path) -> Result<VerifiedBundle> {
     let manifest = read_manifest(&manifest_path)?;
     let manifest_version = required_str(&manifest, "piVersion")?;
     if manifest_version != EMBEDDED_PI_VERSION {
-        bail!(
-            "embedded Pi manifest is not pinned to {EMBEDDED_PI_VERSION}: {manifest_version}"
-        );
+        bail!("embedded Pi manifest is not pinned to {EMBEDDED_PI_VERSION}: {manifest_version}");
     }
     if required_str(&manifest, "platform")? != std::env::consts::OS {
-        bail!("embedded Pi bundle targets another platform than {}", std::env::consts::OS);
+        bail!(
+            "embedded Pi bundle targets another platform than {}",
+            std::env::consts::OS
+        );
     }
     if required_str(&manifest, "arch")? != std::env::consts::ARCH {
-        bail!("embedded Pi bundle targets another architecture than {}", std::env::consts::ARCH);
+        bail!(
+            "embedded Pi bundle targets another architecture than {}",
+            std::env::consts::ARCH
+        );
     }
     if required_str(&manifest, "nodeVersion")?.trim().is_empty() {
         bail!("embedded Pi manifest omitted the Node runtime version");
@@ -179,7 +183,11 @@ fn verify_bundle(root: &Path) -> Result<VerifiedBundle> {
         if digest != expected {
             bail!("embedded Pi hash mismatch: {portable}");
         }
-        observed.push((portable.to_string(), metadata.len(), file_modified_nanos(&metadata)));
+        observed.push((
+            portable.to_string(),
+            metadata.len(),
+            file_modified_nanos(&metadata),
+        ));
         recorded.insert(portable.to_string(), (bytes, digest));
     }
 
@@ -213,7 +221,10 @@ fn verify_bundle(root: &Path) -> Result<VerifiedBundle> {
             .extension()
             .map(|value| value.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
-        if CODE_EXTENSIONS.iter().any(|code| *code == extension.as_str()) {
+        if CODE_EXTENSIONS
+            .iter()
+            .any(|code| *code == extension.as_str())
+        {
             bail!("embedded Pi bundle has an undocumented executable or code file: {portable}");
         }
     }
@@ -259,7 +270,11 @@ pub fn embedded_pi_bundle(root: &Path) -> Option<EmbeddedPiBundle> {
     Some(bundle)
 }
 
-fn cached_lookup(root: &Path, manifest_len: u64, manifest_modified: u128) -> Option<EmbeddedPiBundle> {
+fn cached_lookup(
+    root: &Path,
+    manifest_len: u64,
+    manifest_modified: u128,
+) -> Option<EmbeddedPiBundle> {
     let cache = verified_cache().lock().ok()?;
     let cached = cache.get(root)?;
     if cached.manifest_len != manifest_len || cached.manifest_modified_nanos != manifest_modified {
@@ -433,7 +448,8 @@ fn admit_file(root: &Path, portable: &str) -> Result<PathBuf> {
 }
 
 fn file_sha256(path: &Path) -> Result<String> {
-    let mut file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
+    let mut file =
+        File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let mut digest = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -563,10 +579,8 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "loom-embedded-pi-{}",
-                uuid::Uuid::new_v4()
-            ));
+            let root =
+                std::env::temp_dir().join(format!("loom-embedded-pi-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             Self { root }
         }
@@ -657,7 +671,11 @@ mod tests {
         fixture.build();
         let bundle = verify_embedded_pi(&fixture.root).unwrap();
         assert_eq!(bundle.pi_version, EMBEDDED_PI_VERSION);
-        assert!(bundle.launcher.ends_with(if cfg!(windows) { "pi.exe" } else { "pi" }));
+        assert!(
+            bundle
+                .launcher
+                .ends_with(if cfg!(windows) { "pi.exe" } else { "pi" })
+        );
         assert!(bundle.node.ends_with("node"));
         assert!(bundle.entry.ends_with("cli.js"));
         assert!(bundle.launcher.is_absolute());
@@ -685,7 +703,12 @@ mod tests {
 
     #[test]
     fn absolute_and_parent_manifest_paths_are_rejected() {
-        for portable in ["/etc/passwd", "../outside", "node/../../escape", "C:/windows"] {
+        for portable in [
+            "/etc/passwd",
+            "../outside",
+            "node/../../escape",
+            "C:/windows",
+        ] {
             let fixture = Fixture::new();
             let mut manifest = fixture.build();
             manifest["entry"] = serde_json::json!(portable);
@@ -704,7 +727,10 @@ mod tests {
         verify_embedded_pi(&fixture.root).unwrap();
         fixture.write("node/node", b"tampered-node");
         let error = verify_embedded_pi(&fixture.root).unwrap_err();
-        assert!(error.to_string().contains("hash mismatch") || error.to_string().contains("size mismatch"));
+        assert!(
+            error.to_string().contains("hash mismatch")
+                || error.to_string().contains("size mismatch")
+        );
     }
 
     #[test]
@@ -729,10 +755,8 @@ mod tests {
     fn symlink_escapes_are_rejected() {
         let fixture = Fixture::new();
         fixture.build();
-        let outside = std::env::temp_dir().join(format!(
-            "loom-embedded-pi-outside-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let outside =
+            std::env::temp_dir().join(format!("loom-embedded-pi-outside-{}", uuid::Uuid::new_v4()));
         std::fs::write(&outside, b"outside").unwrap();
         let link = fixture.path("node/escape");
         std::os::unix::fs::symlink(&outside, &link).unwrap();

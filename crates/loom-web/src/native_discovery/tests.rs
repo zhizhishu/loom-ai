@@ -64,7 +64,8 @@ fn claude_mcp_source_over_64k_is_discovered_with_a_bounded_recheck() {
     let config = json!({
         "mcpServers": {"sample": {"command": "node", "args": []}},
         "padding": "x".repeat(80 * 1024)
-    }).to_string();
+    })
+    .to_string();
     assert!(config.len() > super::parse::MAX_FILE_BYTES as usize);
     assert!(config.len() < super::parse::MAX_CLAUDE_CONFIG_BYTES as usize);
     write(&path, &config);
@@ -81,13 +82,19 @@ fn claude_mcp_source_over_64k_is_discovered_with_a_bounded_recheck() {
             consent: true,
             thread_id: None,
         },
-    ).unwrap_or_else(|_| panic!("bounded Claude MCP import stays usable after scan"));
+    )
+    .unwrap_or_else(|_| panic!("bounded Claude MCP import stays usable after scan"));
     assert_eq!(prepared.name, "sample");
     // Limit is finite even for the one admitted larger configuration.
-    write(&path, &json!({"padding": "x".repeat(300 * 1024)}).to_string());
+    write(
+        &path,
+        &json!({"padding": "x".repeat(300 * 1024)}).to_string(),
+    );
     let too_large = scan_home(&root, Limits::default());
     assert!(too_large.items.iter().all(|entry| entry.name != "sample"));
-    assert!(too_large.errors.iter().any(|error| error.code == "native_config_unreadable" && error.runtime == "claude-code-cli"));
+    assert!(too_large.errors.iter().any(
+        |error| error.code == "native_config_unreadable" && error.runtime == "claude-code-cli"
+    ));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -151,7 +158,10 @@ fn junction_is_admitted_only_inside_a_known_native_skill_root() {
 #[test]
 fn per_skill_junction_is_read_and_an_escape_is_refused() {
     let root = fixture();
-    write(&root.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
+    write(
+        &root.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
     std::fs::create_dir_all(root.join(".codex/skills")).unwrap();
     std::os::unix::fs::symlink(
         root.join(".claude/skills/tool"),
@@ -177,7 +187,10 @@ fn per_skill_junction_is_read_and_an_escape_is_refused() {
         .iter()
         .find(|item| item.kind == scan::KIND_SKILL && item.runtime == "codex-cli")
         .expect("junctioned skill");
-    assert_eq!(claude.digest, codex.digest, "a junction reads the same bytes");
+    assert_eq!(
+        claude.digest, codex.digest,
+        "a junction reads the same bytes"
+    );
     assert!(outcome.errors.iter().any(|error| error.code == "native_link_refused"
         && error.runtime == "deepseek-harness"));
     let refused = outcome
@@ -196,7 +209,10 @@ fn per_skill_junction_is_read_and_an_escape_is_refused() {
 fn declared_root_is_compared_against_a_canonical_home() {
     let root = fixture();
     let real = root.join("real-home");
-    write(&real.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
+    write(
+        &real.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
     write(
         &real.join(".pi/agent/settings.json"),
         &json!({"skills": ["~/.claude/skills"]}).to_string(),
@@ -267,7 +283,10 @@ fn declared_root_outside_home_is_refused_even_when_it_exists() {
         refused.reason_code.as_deref(),
         Some("native_declared_root_outside_home")
     );
-    assert_eq!(refused.path, "<declared>", "the declared text is never echoed");
+    assert_eq!(
+        refused.path, "<declared>",
+        "the declared text is never echoed"
+    );
     assert_eq!(refused.declared, Some(true));
     std::fs::remove_dir_all(home).unwrap();
     std::fs::remove_dir_all(outside).unwrap();
@@ -276,7 +295,10 @@ fn declared_root_outside_home_is_refused_even_when_it_exists() {
 #[test]
 fn source_views_report_each_state_without_content() {
     let root = fixture();
-    write(&root.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
+    write(
+        &root.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
     let outcome = scan_home(&root, Limits::default());
 
     let claude = outcome
@@ -327,7 +349,10 @@ fn source_views_report_each_state_without_content() {
 fn skill_digest_is_content_bytes_and_source_id_is_path_identity() {
     let root = fixture();
     let entry = root.join(".claude/skills/tool/SKILL.md");
-    write(&entry, &skill("frontmatter-name", "Frontmatter description."));
+    write(
+        &entry,
+        &skill("frontmatter-name", "Frontmatter description."),
+    );
     let first = scan_home(&root, Limits::default());
     let first_item = item(&first, scan::KIND_SKILL, "frontmatter-name");
     assert_eq!(
@@ -335,16 +360,30 @@ fn skill_digest_is_content_bytes_and_source_id_is_path_identity() {
         super::parse::digest(&std::fs::read(&entry).unwrap()),
         "the digest is the SHA-256 of the admitted SKILL.md bytes"
     );
-    assert_eq!(first_item.description.as_deref(), Some("Frontmatter description."));
+    assert_eq!(
+        first_item.description.as_deref(),
+        Some("Frontmatter description.")
+    );
     assert_eq!(
         first_item.source_path,
         // The scanner publishes admitted canonical paths, including Win32's
         // verbatim prefix; compare identity, not caller path spelling.
-        root.join(".claude/skills/tool").canonicalize().unwrap().to_string_lossy().into_owned()
+        root.join(".claude/skills/tool")
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
     );
     assert_eq!(
         first_item.skill_path.as_deref(),
-        Some(entry.canonicalize().unwrap().to_string_lossy().into_owned().as_str())
+        Some(
+            entry
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+                .as_str()
+        )
     );
     let source_id = first_item.source_id.clone();
 
@@ -353,7 +392,10 @@ fn skill_digest_is_content_bytes_and_source_id_is_path_identity() {
     let second = scan_home(&root, Limits::default());
     let second_item = item(&second, scan::KIND_SKILL, "frontmatter-name");
     assert_eq!(second_item.source_id, source_id, "identity is path+runtime");
-    assert_ne!(second_item.digest, first_item.digest, "content integrity moved");
+    assert_ne!(
+        second_item.digest, first_item.digest,
+        "content integrity moved"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -401,14 +443,19 @@ fn mcp_and_hook_metadata_never_echo_values() {
         "pw@",
         "-y",
     ] {
-        assert!(!rendered.contains(secret), "catalog echoed {secret}: {rendered}");
+        assert!(
+            !rendered.contains(secret),
+            "catalog echoed {secret}: {rendered}"
+        );
     }
     assert!(rendered.contains("example.test"));
     assert!(rendered.contains("npx"));
 
     let hook = item(&outcome, scan::KIND_HOOK, "Stop#0");
     assert_eq!(
-        hook.hook.as_ref().map(|hook| (hook.event.as_str(), hook.executed)),
+        hook.hook
+            .as_ref()
+            .map(|hook| (hook.event.as_str(), hook.executed)),
         Some(("Stop", false))
     );
     assert!(
@@ -416,14 +463,18 @@ fn mcp_and_hook_metadata_never_echo_values() {
         "a command carrying an assignment is not a normalizable snippet"
     );
     assert_eq!(
-        hook.import.as_ref().and_then(|import| import.reason.as_deref()),
+        hook.import
+            .as_ref()
+            .and_then(|import| import.reason.as_deref()),
         Some("native_hook_contains_sensitive_fields")
     );
 
     let mcp = item(&outcome, scan::KIND_MCP, "fixture");
     assert!(mcp.importable, "Core mcp.servers.create is the real seam");
     assert_eq!(
-        mcp.import.as_ref().and_then(|import| import.operation.as_deref()),
+        mcp.import
+            .as_ref()
+            .and_then(|import| import.operation.as_deref()),
         Some("mcp.servers.create")
     );
     assert_eq!(mcp.compatibility, "native-only");
@@ -440,7 +491,8 @@ fn codex_and_pi_hooks_stay_native_only() {
     );
     write(
         &root.join(".pi/agent/settings.json"),
-        &json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "py hook.py"}]}]}}).to_string(),
+        &json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "py hook.py"}]}]}})
+            .to_string(),
     );
     let outcome = scan_home(&root, Limits::default());
     for runtime in ["codex-cli", "pi"] {
@@ -451,7 +503,9 @@ fn codex_and_pi_hooks_stay_native_only() {
             .unwrap_or_else(|| panic!("{runtime} hook"));
         assert!(!hook.importable, "{runtime} hook must stay native-only");
         assert_eq!(
-            hook.import.as_ref().and_then(|import| import.reason.as_deref()),
+            hook.import
+                .as_ref()
+                .and_then(|import| import.reason.as_deref()),
             Some("native_hook_not_normalizable")
         );
     }
@@ -462,18 +516,26 @@ fn codex_and_pi_hooks_stay_native_only() {
 fn rules_are_importable_snippets_and_skills_need_core_inspect() {
     let root = fixture();
     write(&root.join(".codex/AGENTS.md"), "# rules");
-    write(&root.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
+    write(
+        &root.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
     let outcome = scan_home(&root, Limits::default());
     let rule = item(&outcome, scan::KIND_RULE, "AGENTS.md");
     assert!(rule.importable);
     assert_eq!(
-        rule.import.as_ref().and_then(|import| import.operation.as_deref()),
+        rule.import
+            .as_ref()
+            .and_then(|import| import.operation.as_deref()),
         Some("members.capabilityCatalog.putItem")
     );
     let skill_item = item(&outcome, scan::KIND_SKILL, "tool");
     assert!(!skill_item.importable);
     assert_eq!(
-        skill_item.import.as_ref().and_then(|import| import.operation.as_deref()),
+        skill_item
+            .import
+            .as_ref()
+            .and_then(|import| import.operation.as_deref()),
         Some("skills.import.inspect")
     );
     std::fs::remove_dir_all(root).unwrap();
@@ -506,7 +568,9 @@ fn hook_bodies_with_quotes_headers_tokens_or_urls_stay_native_only() {
             .unwrap_or_else(|| panic!("hook item for {command}"));
         assert!(!hook.importable, "{command} must stay native-only");
         assert_eq!(
-            hook.import.as_ref().and_then(|import| import.reason.as_deref()),
+            hook.import
+                .as_ref()
+                .and_then(|import| import.reason.as_deref()),
             Some("native_hook_contains_sensitive_fields"),
             "{command}"
         );
@@ -558,7 +622,12 @@ fn aliased_mcp_server_name_is_refused_instead_of_confused_between_keys() {
             .any(|item| item.kind == scan::KIND_MCP && item.name == "same"),
         "an ambiguous alias pair must not produce an importable item"
     );
-    assert!(outcome.errors.iter().any(|error| error.code == "native_mcp_alias_ambiguous"));
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|error| error.code == "native_mcp_alias_ambiguous")
+    );
     let rendered = serde_json::to_string(&outcome.items).unwrap();
     assert!(!rendered.contains("synthetic-alias-secret"));
 
@@ -634,14 +703,25 @@ fn import_extraction_refuses_alias_ambiguity_even_for_a_synthetic_item() {
 #[test]
 fn source_ids_are_deterministic_namespaced_and_outside_the_library_namespace() {
     let root = fixture();
-    write(&root.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
+    write(
+        &root.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
     write(&root.join(".codex/AGENTS.md"), "# rules");
     let first = scan_home(&root, Limits::default());
     let second = scan_home(&root, Limits::default());
-    let ids: Vec<&str> = first.items.iter().map(|item| item.source_id.as_str()).collect();
+    let ids: Vec<&str> = first
+        .items
+        .iter()
+        .map(|item| item.source_id.as_str())
+        .collect();
     assert_eq!(
         ids,
-        second.items.iter().map(|item| item.source_id.as_str()).collect::<Vec<_>>()
+        second
+            .items
+            .iter()
+            .map(|item| item.source_id.as_str())
+            .collect::<Vec<_>>()
     );
     for id in ids {
         assert!(id.starts_with("native:"), "{id}");
@@ -677,16 +757,37 @@ fn malformed_or_oversized_config_is_an_error_for_that_runtime_only() {
     write(&root.join(".codex/config.toml"), "model = [unclosed\n");
     write(&root.join(".dsh/settings.yaml"), "model: default\n");
     let outcome = scan_home(&root, Limits::default());
-    assert!(outcome.errors.iter().any(|error| error.code == "native_config_invalid"
-        && error.runtime == "codex-cli"));
-    assert!(!outcome.items.iter().any(|item| item.runtime == "codex-cli"
-        && item.kind == scan::KIND_MCP));
-    assert!(outcome.errors.iter().all(|error| error.runtime != "deepseek-harness"));
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|error| error.code == "native_config_invalid" && error.runtime == "codex-cli")
+    );
+    assert!(
+        !outcome
+            .items
+            .iter()
+            .any(|item| item.runtime == "codex-cli" && item.kind == scan::KIND_MCP)
+    );
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .all(|error| error.runtime != "deepseek-harness")
+    );
 
     let oversized = root.join(".pi/agent/settings.json");
-    write(&oversized, &"x".repeat((super::parse::MAX_FILE_BYTES as usize) + 1));
+    write(
+        &oversized,
+        &"x".repeat((super::parse::MAX_FILE_BYTES as usize) + 1),
+    );
     let outcome = scan_home(&root, Limits::default());
-    assert!(outcome.errors.iter().any(|error| error.code == "native_config_unreadable"));
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|error| error.code == "native_config_unreadable")
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -710,14 +811,22 @@ fn unknown_config_shape_is_reported_not_fabricated() {
             .count()
             >= 2
     );
-    assert!(!outcome.items.iter().any(|item| matches!(item.kind.as_str(), "mcp" | "hook")));
+    assert!(
+        !outcome
+            .items
+            .iter()
+            .any(|item| matches!(item.kind.as_str(), "mcp" | "hook"))
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn pi_declared_root_and_mcp_import_are_admitted_only_inside_home() {
     let root = fixture();
-    write(&root.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
+    write(
+        &root.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
     write(
         &root.join(".claude.json"),
         &json!({"mcpServers": {"source-server": {"command": "npx", "args": []}}}).to_string(),
@@ -742,8 +851,18 @@ fn pi_declared_root_and_mcp_import_are_admitted_only_inside_home() {
         !pi_skill.source_path.contains(".pi"),
         "Pi owns no skill tree; the declared source is read in place"
     );
-    assert!(outcome.errors.iter().any(|error| error.code == "native_declared_root_refused"));
-    assert!(outcome.errors.iter().any(|error| error.code == "native_import_clause_unsupported"));
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|error| error.code == "native_declared_root_refused")
+    );
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|error| error.code == "native_import_clause_unsupported")
+    );
 
     let pi_mcp = outcome
         .items
@@ -757,12 +876,22 @@ fn pi_declared_root_and_mcp_import_are_admitted_only_inside_home() {
 #[test]
 fn dsh_live_mode_attributes_the_source_and_invents_no_directory() {
     let root = fixture();
-    write(&root.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
-    write(&root.join(".claude.json"), &json!({"mcpServers": {"s": {"command": "npx"}}}).to_string());
+    write(
+        &root.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
+    write(
+        &root.join(".claude.json"),
+        &json!({"mcpServers": {"s": {"command": "npx"}}}).to_string(),
+    );
     write(&root.join(".claude/CLAUDE.md"), "# rules");
 
     let off = scan_home(&root, Limits::default());
-    assert!(!off.items.iter().any(|item| item.runtime == "deepseek-harness"));
+    assert!(
+        !off.items
+            .iter()
+            .any(|item| item.runtime == "deepseek-harness")
+    );
 
     let on = scan_with(&root, Limits::default(), true);
     let dsh: Vec<&CatalogItem> = on
@@ -772,8 +901,15 @@ fn dsh_live_mode_attributes_the_source_and_invents_no_directory() {
         .collect();
     assert!(!dsh.is_empty(), "live mode consumes the source tree");
     for item in &dsh {
-        assert_eq!(item.alias_source.as_deref(), Some("claude-code"), "attribution kept");
-        assert!(!item.source_path.contains(".dsh"), "no invented DSH directory");
+        assert_eq!(
+            item.alias_source.as_deref(),
+            Some("claude-code"),
+            "attribution kept"
+        );
+        assert!(
+            !item.source_path.contains(".dsh"),
+            "no invented DSH directory"
+        );
     }
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -805,14 +941,19 @@ fn request_bodies_admit_no_caller_supplied_path() {
 }
 
 fn preview(item: &CatalogItem) -> super::PreviewResponse {
-    render_preview(item).ok().expect("preview renders or withholds")
+    render_preview(item)
+        .ok()
+        .expect("preview renders or withholds")
 }
 
 #[test]
 fn preview_returns_rule_and_skill_markdown_and_withholds_mcp_and_secret_hooks() {
     let root = fixture();
     write(&root.join(".claude/CLAUDE.md"), &"# rules\n".repeat(20));
-    write(&root.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
+    write(
+        &root.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
     write(
         &root.join(".claude.json"),
         &json!({"mcpServers": {"fixture": {"command": "npx", "args": []}}}).to_string(),
@@ -863,12 +1004,18 @@ fn preview_digest_mismatch_and_source_validators_refuse() {
     let outcome = scan_home(&root, Limits::default());
     let rule = item(&outcome, scan::KIND_RULE, "AGENTS.md");
     write(&root.join(".codex/AGENTS.md"), "# replacement");
-    assert!(matches!(render_preview(rule), Err(super::PreviewFailure::Changed)));
+    assert!(matches!(
+        render_preview(rule),
+        Err(super::PreviewFailure::Changed)
+    ));
     assert!(super::valid_source_id("native:codex-cli:rule:abc"));
     assert!(!super::valid_source_id("library:skill"));
     assert!(!super::valid_source_id("native:../../etc"));
     assert!(super::valid_config_digest(&"a".repeat(64)));
-    assert!(super::valid_config_digest(&format!("sha256:{}", "a".repeat(64))));
+    assert!(super::valid_config_digest(&format!(
+        "sha256:{}",
+        "a".repeat(64)
+    )));
     assert!(!super::valid_config_digest("sha256:zz"));
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -907,7 +1054,10 @@ fn import_requires_consent_and_exact_digest_and_never_returns_values() {
     ));
     // A file that changed after the scan is also stale.
     let prepared_request = request(true, &mcp.digest);
-    write(&root.join(".claude.json"), &json!({"mcpServers": {}}).to_string());
+    write(
+        &root.join(".claude.json"),
+        &json!({"mcpServers": {}}).to_string(),
+    );
     assert!(matches!(
         import::prepare(mcp, &prepared_request),
         Err(import::ImportFailure::Changed)
@@ -916,7 +1066,8 @@ fn import_requires_consent_and_exact_digest_and_never_returns_values() {
     // Unsupported auth/policy fields fail explicitly instead of being stripped.
     write(
         &root.join(".claude.json"),
-        &json!({"mcpServers": {"fixture": {"command": "npx", "oauth": {"scopes": ["x"]}}}}).to_string(),
+        &json!({"mcpServers": {"fixture": {"command": "npx", "oauth": {"scopes": ["x"]}}}})
+            .to_string(),
     );
     let rescan = scan_home(&root, Limits::default());
     let oauth = item(&rescan, scan::KIND_MCP, "fixture");
@@ -966,19 +1117,29 @@ fn import_requires_consent_and_exact_digest_and_never_returns_values() {
         "definitionJson",
         "endpoint",
     ] {
-        assert!(!rendered.contains(secret), "projection leaked {secret}: {rendered}");
+        assert!(
+            !rendered.contains(secret),
+            "projection leaked {secret}: {rendered}"
+        );
     }
     assert_eq!(projected["status"], json!("ok"));
     assert_eq!(projected["serverId"], json!("server-1"));
     assert_eq!(projected["enabled"], json!(false), "Core creates disabled");
-    assert_eq!(projected["assignedAgentIds"], json!([]), "Core creates unassigned");
+    assert_eq!(
+        projected["assignedAgentIds"],
+        json!([]),
+        "Core creates unassigned"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn locators_stay_internal() {
     let root = fixture();
-    write(&root.join(".claude/skills/tool/SKILL.md"), &skill("tool", "d"));
+    write(
+        &root.join(".claude/skills/tool/SKILL.md"),
+        &skill("tool", "d"),
+    );
     let outcome = scan_home(&root, Limits::default());
     let skill_item = item(&outcome, scan::KIND_SKILL, "tool");
     assert!(matches!(&skill_item.locate, Locate::Skill));

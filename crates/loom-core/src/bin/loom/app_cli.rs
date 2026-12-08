@@ -1983,7 +1983,10 @@ mod tests {
         assert_eq!(leaf(0), "connection-v1.json");
         assert_eq!(leaf(1), "automation-v1");
         assert_eq!(leaf(2), "LOOM");
-        assert_eq!(trial_journal_root(&root).parent(), Some(context.parent().unwrap()));
+        assert_eq!(
+            trial_journal_root(&root).parent(),
+            Some(context.parent().unwrap())
+        );
     }
 
     #[cfg(windows)]

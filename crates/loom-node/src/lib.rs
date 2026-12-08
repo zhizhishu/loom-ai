@@ -97,10 +97,15 @@ pub fn run() -> Result<()> {
 fn read_pair_code(reader: impl Read) -> Result<String> {
     let mut limited = std::io::BufReader::new(reader.take(4097));
     let mut line = String::new();
-    limited.read_line(&mut line).context("failed to read pairing code")?;
+    limited
+        .read_line(&mut line)
+        .context("failed to read pairing code")?;
     ensure!(line.len() <= 4096, "pairing code exceeds size limit");
     let code = line.trim_end_matches(['\r', '\n']);
-    ensure!(!code.is_empty() && !code.chars().any(char::is_control), "invalid pairing code input");
+    ensure!(
+        !code.is_empty() && !code.chars().any(char::is_control),
+        "invalid pairing code input"
+    );
     Ok(code.to_owned())
 }
 
@@ -142,13 +147,11 @@ async fn run_async(cli: Cli) -> Result<()> {
     // still verified last, right before serving. A device-only node verifies no
     // helper and can therefore never admit an R1 runtime.
     let hands = match discovered {
-        Some((clis, catalog)) => {
-            session::NodeHands::with_runtime(
-                clis,
-                catalog,
-                load_builtin_bridge(&cli.data_dir, cli.agent_cli.as_deref()).await?,
-            )
-        }
+        Some((clis, catalog)) => session::NodeHands::with_runtime(
+            clis,
+            catalog,
+            load_builtin_bridge(&cli.data_dir, cli.agent_cli.as_deref()).await?,
+        ),
         None => session::NodeHands::device_only(),
     };
     session::serve(
@@ -370,7 +373,10 @@ mod pairing_stdin_tests {
     use super::*;
     #[test]
     fn accepts_a_single_bounded_line_without_echoing_it() {
-        assert_eq!(read_pair_code(&b"owned-pair-code\r\n"[..]).unwrap(), "owned-pair-code");
+        assert_eq!(
+            read_pair_code(&b"owned-pair-code\r\n"[..]).unwrap(),
+            "owned-pair-code"
+        );
     }
     #[test]
     fn rejects_missing_oversized_or_control_content() {
@@ -380,23 +386,46 @@ mod pairing_stdin_tests {
     }
     #[test]
     fn code_sources_are_mutually_exclusive() {
-        assert!(Cli::try_parse_from(["loom-node", "--data-dir", "/owned/node", "--server", "ws://127.0.0.1:1", "--pair-code", "sample", "--pair-code-stdin"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "loom-node",
+                "--data-dir",
+                "/owned/node",
+                "--server",
+                "ws://127.0.0.1:1",
+                "--pair-code",
+                "sample",
+                "--pair-code-stdin"
+            ])
+            .is_err()
+        );
     }
     #[test]
     fn device_only_is_an_explicit_operator_choice() {
-        let base = ["loom-node", "--data-dir", "/owned/node", "--server", "ws://127.0.0.1:1"];
+        let base = [
+            "loom-node",
+            "--data-dir",
+            "/owned/node",
+            "--server",
+            "ws://127.0.0.1:1",
+        ];
         let device = Cli::try_parse_from(base.into_iter().chain(["--device-only"]))
             .expect("device-only parses");
         assert!(device.device_only);
         assert!(device.agent_cli.is_none());
         // The default node keeps its current runtime behavior and helper lookup.
-        assert!(!Cli::try_parse_from(base).expect("default parses").device_only);
+        assert!(
+            !Cli::try_parse_from(base)
+                .expect("default parses")
+                .device_only
+        );
         // An Agent CLI helper is meaningless without an R1 runtime.
         assert!(
-            Cli::try_parse_from(
-                base.into_iter()
-                    .chain(["--device-only", "--agent-cli", "/owned/loom"])
-            )
+            Cli::try_parse_from(base.into_iter().chain([
+                "--device-only",
+                "--agent-cli",
+                "/owned/loom"
+            ]))
             .is_err(),
             "device-only must refuse an Agent CLI helper"
         );
@@ -413,6 +442,9 @@ mod pairing_stdin_tests {
             computer.computer_helper,
             Some(PathBuf::from("/owned/helper.py"))
         );
-        assert_eq!(computer.computer_python, Some(PathBuf::from("/owned/python")));
+        assert_eq!(
+            computer.computer_python,
+            Some(PathBuf::from("/owned/python"))
+        );
     }
 }

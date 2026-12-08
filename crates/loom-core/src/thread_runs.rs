@@ -570,10 +570,7 @@ fn clipped_summary(text: &str, kind: WaitReasonKind) -> String {
     let normalized = text.replace(['\n', '\r', '\t'], " ");
     let trimmed = normalized.trim();
     let mut chars = trimmed.chars();
-    let mut clipped: String = chars
-        .by_ref()
-        .take(WAIT_REASON_SUMMARY_MAX_CHARS)
-        .collect();
+    let mut clipped: String = chars.by_ref().take(WAIT_REASON_SUMMARY_MAX_CHARS).collect();
     if chars.next().is_some() {
         clipped = clipped
             .chars()
@@ -695,7 +692,8 @@ fn load_run_wait_facts(
     }
     // The approval summary is the same public action text the Thread read
     // projection already publishes; no request body or secret is read here.
-    if table_available(connection, "approval")? && table_available(connection, "action_execution")? {
+    if table_available(connection, "approval")? && table_available(connection, "action_execution")?
+    {
         let mut statement = connection.prepare(
             "SELECT execution.agent_run_id, approval.action_summary
              FROM approval
@@ -841,7 +839,12 @@ fn failed_wait_reason(facts: &RunWaitFacts) -> WaitReason {
         .and_then(|raw| serde_json::from_str::<RuntimeFailureView>(raw).ok())
         .map(|failure| failure.summary)
         .filter(|summary| !summary.trim().is_empty())
-        .or_else(|| facts.terminal_reason_code.as_deref().map(terminal_reason_summary))
+        .or_else(|| {
+            facts
+                .terminal_reason_code
+                .as_deref()
+                .map(terminal_reason_summary)
+        })
         .unwrap_or_else(|| "执行失败。".to_owned());
     WaitReason::new(
         WaitReasonKind::Error,
@@ -876,8 +879,7 @@ fn classify_wait_reason(facts: &RunWaitFacts) -> Option<WaitReason> {
                 } else {
                     "运行时投递恢复中"
                 };
-                let recovery =
-                    (facts.deliveries.failed > 0).then_some(WaitReasonRecovery::Inspect);
+                let recovery = (facts.deliveries.failed > 0).then_some(WaitReasonRecovery::Inspect);
                 Some(WaitReason::new(
                     WaitReasonKind::Gateway,
                     &format!("{lead}{}。", delivery_detail(&facts.deliveries)),
@@ -1028,7 +1030,9 @@ pub(crate) fn active_run_wait_reasons(
 /// The stored `created_at` instant in the same order-preserving form
 /// `loom_thread_run_time_key` returns for `thread.runs` pagination.
 fn instant_sort_key(value: &str) -> Option<Vec<u8>> {
-    parse_timestamp(value).ok().map(|value| timestamp_key(&value))
+    parse_timestamp(value)
+        .ok()
+        .map(|value| timestamp_key(&value))
 }
 
 #[cfg(test)]
@@ -1176,7 +1180,10 @@ mod tests {
         approved.pending_approval_summary = Some("Run git push origin main in /srv/app".into());
         let reason = classify_wait_reason(&approved).unwrap();
         assert_eq!(reason.kind, WaitReasonKind::UserApproval);
-        assert_eq!(reason.summary, "等待你批准：Run git push origin main in /srv/app");
+        assert_eq!(
+            reason.summary,
+            "等待你批准：Run git push origin main in /srv/app"
+        );
         assert_eq!(reason.recovery, Some(WaitReasonRecovery::Approve));
         assert!(schema_valid(&reason));
         assert!(classify_wait_reason(&facts("waiting", Some("approval"))).is_none());
@@ -1200,7 +1207,10 @@ mod tests {
         assert_eq!(reason.recovery, None);
         delivery.deliveries.failed = 1;
         let reason = classify_wait_reason(&delivery).unwrap();
-        assert_eq!(reason.summary, "运行时投递待确认（待投递 2 项，失败 1 项）。");
+        assert_eq!(
+            reason.summary,
+            "运行时投递待确认（待投递 2 项，失败 1 项）。"
+        );
         assert_eq!(reason.recovery, Some(WaitReasonRecovery::Inspect));
         assert_eq!(
             classify_wait_reason(&facts("waiting", Some("runtime_delivery_recovery")))
@@ -1338,11 +1348,8 @@ mod tests {
         }
         // The widened schema still accepts the historical null item field.
         assert!(
-            crate::builtin_tool_cli_output::validate_schema(
-                &Value::Null,
-                &wait_reason_schema()
-            )
-            .is_ok()
+            crate::builtin_tool_cli_output::validate_schema(&Value::Null, &wait_reason_schema())
+                .is_ok()
         );
         for invalid in [
             json!({"kind":"busy","summary":"x"}),
@@ -1359,7 +1366,6 @@ mod tests {
             );
         }
     }
-
 
     /// Read-only fact sources for the Mission projection. Fixture DDL only: every
     /// column already exists in the shipped schema.
@@ -1465,7 +1471,10 @@ mod tests {
         // One of the four causes, end to end, from a pending approval row. The
         // newest Run wins by instant, not by `created_at` text.
         assert_eq!(waits["agent_1"].kind, WaitReasonKind::UserApproval);
-        assert_eq!(waits["agent_1"].summary, "等待你批准：Run git push origin main");
+        assert_eq!(
+            waits["agent_1"].summary,
+            "等待你批准：Run git push origin main"
+        );
         assert_eq!(waits["agent_1"].recovery, Some(WaitReasonRecovery::Approve));
         // A Run owned through `camp_turn.camp_id` is in scope, exactly like
         // `thread.runs`' `legacy_runs` branch.
@@ -1494,10 +1503,7 @@ mod tests {
         // The camp filter is exact: another Thread sees only its own newest Run,
         // so `camp_1`'s waiting Agents never leak into it.
         let elsewhere = active_run_wait_reasons(&connection, "camp_2").unwrap();
-        assert_eq!(
-            elsewhere.keys().cloned().collect::<Vec<_>>(),
-            ["agent_5"]
-        );
+        assert_eq!(elsewhere.keys().cloned().collect::<Vec<_>>(), ["agent_5"]);
         assert_eq!(elsewhere["agent_5"].summary, "等待你批准：Run elsewhere");
     }
 }
@@ -1842,7 +1848,12 @@ mod read_tests {
         insert_run(&connection, "caller", "running", None);
         insert_run(&connection, "approval-run", "waiting", Some("approval"));
         insert_run(&connection, "approval-settled", "waiting", Some("approval"));
-        insert_run(&connection, "delivery-run", "waiting", Some("runtime_delivery"));
+        insert_run(
+            &connection,
+            "delivery-run",
+            "waiting",
+            Some("runtime_delivery"),
+        );
         insert_run(
             &connection,
             "delivery-recovery-run",
@@ -1855,9 +1866,24 @@ mod read_tests {
             "waiting",
             Some("delivery_unknown"),
         );
-        insert_run(&connection, "blocked-run", "waiting", Some("network_recovery_blocked"));
-        insert_run(&connection, "recovery-run", "waiting", Some("runtime_recovery"));
-        insert_run(&connection, "compaction-run", "waiting", Some("context_compaction"));
+        insert_run(
+            &connection,
+            "blocked-run",
+            "waiting",
+            Some("network_recovery_blocked"),
+        );
+        insert_run(
+            &connection,
+            "recovery-run",
+            "waiting",
+            Some("runtime_recovery"),
+        );
+        insert_run(
+            &connection,
+            "compaction-run",
+            "waiting",
+            Some("context_compaction"),
+        );
         insert_run(&connection, "failed-run", "failed", None);
         insert_run(&connection, "remote-queued", "queued", None);
         insert_run(&connection, "remote-online", "queued", None);
@@ -1919,16 +1945,16 @@ mod read_tests {
         let tx = connection.transaction().unwrap();
         let before = tx.total_changes();
         let result = read_transaction(&tx, &run, &ThreadRunsInput::default()).unwrap();
-        assert_eq!(tx.total_changes(), before, "query must not mutate business data");
+        assert_eq!(
+            tx.total_changes(),
+            before,
+            "query must not mutate business data"
+        );
         crate::builtin_tool_cli_output::validate_schema(&result, &output_schema()).unwrap();
         tx.commit().unwrap();
         let items = result["items"].as_array().unwrap();
         let by_run = |id: &str| {
-            items
-                .iter()
-                .find(|item| item["agentRunId"] == id)
-                .unwrap()["waitReason"]
-                .clone()
+            items.iter().find(|item| item["agentRunId"] == id).unwrap()["waitReason"].clone()
         };
         let unclaimed = |agent: &str| {
             items
@@ -1939,14 +1965,20 @@ mod read_tests {
         };
         let approval = by_run("approval-run");
         assert_eq!(approval["kind"], "user_approval");
-        assert_eq!(approval["summary"], "等待你批准：Run git push origin main in /srv/app");
+        assert_eq!(
+            approval["summary"],
+            "等待你批准：Run git push origin main in /srv/app"
+        );
         assert_eq!(approval["recovery"], "approve");
         assert_eq!(approval.as_object().unwrap().len(), 3);
         // The same Wait Reason without a pending approval proves nothing.
         assert_eq!(by_run("approval-settled"), Value::Null);
         let delivery = by_run("delivery-run");
         assert_eq!(delivery["kind"], "gateway");
-        assert_eq!(delivery["summary"], "运行时投递待确认（待投递 2 项，失败 1 项）。");
+        assert_eq!(
+            delivery["summary"],
+            "运行时投递待确认（待投递 2 项，失败 1 项）。"
+        );
         assert_eq!(delivery["recovery"], "inspect");
         let recovery = by_run("delivery-recovery-run");
         assert_eq!(recovery["summary"], "运行时投递恢复中（待投递 1 项）。");
@@ -1965,7 +1997,10 @@ mod read_tests {
         }
         let remote = by_run("remote-queued");
         assert_eq!(remote["kind"], "remote_node");
-        assert_eq!(remote["summary"], "远程节点 node-offline 离线，等待上线后执行。");
+        assert_eq!(
+            remote["summary"],
+            "远程节点 node-offline 离线，等待上线后执行。"
+        );
         assert!(remote.get("recovery").is_none());
         // An online or revoked target, and a local Run, publish no remote cause.
         for id in ["remote-online", "remote-revoked", "local-queued"] {
@@ -1973,7 +2008,10 @@ mod read_tests {
         }
         let queued = unclaimed("agent_2");
         assert_eq!(queued["kind"], "remote_node");
-        assert_eq!(queued["summary"], "远程节点 node-offline 离线，等待上线后执行。");
+        assert_eq!(
+            queued["summary"],
+            "远程节点 node-offline 离线，等待上线后执行。"
+        );
         assert_eq!(unclaimed("agent_3"), Value::Null);
         assert_eq!(unclaimed("agent_4"), Value::Null);
         // The same facts, read again, produce the same projection: nothing above

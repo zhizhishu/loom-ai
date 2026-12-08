@@ -99,7 +99,8 @@ mod tests {
     }
 
     #[test]
-    fn a_device_is_online_while_the_session_it_opened_last_is_not_closed_whatever_time_has_passed() {
+    fn a_device_is_online_while_the_session_it_opened_last_is_not_closed_whatever_time_has_passed()
+    {
         let opened = instant("2026-11-17T10:00:00.000Z");
         let online = DeviceSessionState {
             session_opened_at: Some(opened),

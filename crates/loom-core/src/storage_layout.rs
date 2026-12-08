@@ -59,7 +59,10 @@ pub(crate) fn read_server_layout_marker(data_dir: &Path) -> Result<Option<Layout
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
             return Err(error).with_context(|| {
-                format!("failed to inspect server layout marker {}", marker_path.display())
+                format!(
+                    "failed to inspect server layout marker {}",
+                    marker_path.display()
+                )
             });
         }
     };
@@ -121,14 +124,15 @@ impl ServerPaths {
         // its pre-init entries, or a runtime root already admitted by this build
         // for this data directory may be present. Once `loom.sqlite` exists the
         // authority itself is the marker and database admission owns the checks.
-        if !data_dir.join(crate::db::AUTHORITY_MAIN_FILE_NAME).try_exists()? {
+        if !data_dir
+            .join(crate::db::AUTHORITY_MAIN_FILE_NAME)
+            .try_exists()?
+        {
             let entries = crate::database_admission::unmarked_directory_entries_with_runtime_root(
                 data_dir,
                 Some(&expected_paths.runtime_camp_files_root),
             )
-                .with_context(|| {
-                    format!("failed to inspect data directory {}", data_dir.display())
-                })?;
+            .with_context(|| format!("failed to inspect data directory {}", data_dir.display()))?;
             ensure!(
                 entries.is_empty(),
                 "server_data_directory_not_empty: {}, which has no current LOOM server-layout marker, already contains {} entry/entries starting with {}. LOOM never adopts, migrates or deletes a foreign data directory; use a new, empty directory.",
@@ -380,8 +384,8 @@ mod tests {
     // take the lease. Admission must still see an initializable directory.
     #[test]
     fn fresh_server_first_run_is_prepared_then_initializable() {
-        use crate::database_admission::{AdmissionAssessment, DatabaseAdmission};
         use crate::core_data_dir_lock::CoreDataDirLease;
+        use crate::database_admission::{AdmissionAssessment, DatabaseAdmission};
 
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let requested = parent.join(format!("loom-first-run-{}", uuid::Uuid::new_v4()));
@@ -408,8 +412,8 @@ mod tests {
     // directory into a refusal on the next launch.
     #[test]
     fn restart_after_prepare_but_before_initialize_stays_initializable() {
-        use crate::database_admission::{AdmissionAssessment, DatabaseAdmission};
         use crate::core_data_dir_lock::CoreDataDirLease;
+        use crate::database_admission::{AdmissionAssessment, DatabaseAdmission};
 
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let requested = parent.join(format!("loom-first-run-restart-{}", uuid::Uuid::new_v4()));
@@ -435,7 +439,10 @@ mod tests {
 
         let error = ServerPaths::prepare(&requested).unwrap_err();
         assert!(format!("{error:#}").contains("server_data_directory_not_empty"));
-        assert_eq!(std::fs::read_dir(&requested).unwrap().count(), entries_before);
+        assert_eq!(
+            std::fs::read_dir(&requested).unwrap().count(),
+            entries_before
+        );
         assert!(!requested.join(SERVER_LAYOUT_MARKER_FILE).exists());
         std::fs::remove_dir_all(requested).unwrap();
     }
@@ -480,10 +487,12 @@ mod tests {
         )
         .unwrap();
         #[cfg(unix)]
-        let linked = std::os::unix::fs::symlink(&outside, requested.join(SERVER_LAYOUT_MARKER_FILE)).is_ok();
+        let linked =
+            std::os::unix::fs::symlink(&outside, requested.join(SERVER_LAYOUT_MARKER_FILE)).is_ok();
         #[cfg(windows)]
         let linked =
-            std::os::windows::fs::symlink_file(&outside, requested.join(SERVER_LAYOUT_MARKER_FILE)).is_ok();
+            std::os::windows::fs::symlink_file(&outside, requested.join(SERVER_LAYOUT_MARKER_FILE))
+                .is_ok();
         if !linked {
             std::fs::remove_dir_all(&requested).ok();
             std::fs::remove_file(&outside).ok();
@@ -576,7 +585,10 @@ mod tests {
             Err(TicketValidationError::Blocked(block))
                 if matches!(*block, AuthorityBlock::NonemptyUnmarkedDirectory { .. })
         ));
-        assert!(sibling.is_dir(), "a refusal never deletes an unknown sibling");
+        assert!(
+            sibling.is_dir(),
+            "a refusal never deletes an unknown sibling"
+        );
         assert!(!paths.data_dir.join("loom.sqlite").exists());
         drop(lease);
         std::fs::remove_dir_all(requested).ok();

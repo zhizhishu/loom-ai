@@ -1,7 +1,7 @@
 // Office output validation/cache adapted from deepseek-harness (MIT), Copyright (c) 2026 DeepSeek.
 // Source revision: 3a3519f292c0a15a2567c56c48adc314d8177cbf,
 // packages/document/office-kit/src/{output,queue}.ts; full notice: skills/office-docx/LICENSE.
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -36,11 +36,15 @@ fn which(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths).find_map(|dir| {
             let path = dir.join(name);
-            if path.is_file() { return Some(path) }
+            if path.is_file() {
+                return Some(path);
+            }
             if cfg!(windows) {
                 for suffix in [".exe", ".bat", ".cmd"] {
                     let path = dir.join(format!("{name}{suffix}"));
-                    if path.is_file() { return Some(path) }
+                    if path.is_file() {
+                        return Some(path);
+                    }
                 }
             }
             None
@@ -53,7 +57,10 @@ fn bundled_office_command(name: &str) -> Option<PathBuf> {
     let candidates: &[&str] = if cfg!(windows) {
         match name {
             "soffice" => &["runtime/office/windows-x64/libreoffice/program/soffice.exe"],
-            _ => &["runtime/office/windows-x64/poppler/bin/pdftoppm.exe", "runtime/office/windows-x64/poppler/pdftoppm.exe"],
+            _ => &[
+                "runtime/office/windows-x64/poppler/bin/pdftoppm.exe",
+                "runtime/office/windows-x64/poppler/pdftoppm.exe",
+            ],
         }
     } else {
         match name {
@@ -61,7 +68,10 @@ fn bundled_office_command(name: &str) -> Option<PathBuf> {
             _ => &["runtime/office/linux-x64/poppler/bin/pdftoppm"],
         }
     };
-    candidates.iter().map(|relative| root.join(relative)).find(|path| path.is_file())
+    candidates
+        .iter()
+        .map(|relative| root.join(relative))
+        .find(|path| path.is_file())
 }
 
 fn office_command(name: &str) -> Option<PathBuf> {
@@ -69,17 +79,26 @@ fn office_command(name: &str) -> Option<PathBuf> {
 }
 
 fn poppler_ld_library_path() -> Option<std::ffi::OsString> {
-    if cfg!(windows) { return None }
+    if cfg!(windows) {
+        return None;
+    }
     let root = std::env::current_exe().ok()?.parent()?.to_path_buf();
     let office = root.join("runtime/office/linux-x64");
-    if !office.join("poppler/bin/pdftoppm").is_file() { return std::env::var_os("LD_LIBRARY_PATH") }
+    if !office.join("poppler/bin/pdftoppm").is_file() {
+        return std::env::var_os("LD_LIBRARY_PATH");
+    }
     let mut paths = vec![office.join("poppler/lib")];
-    if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") { paths.extend(std::env::split_paths(&existing)) }
+    if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
+        paths.extend(std::env::split_paths(&existing))
+    }
     std::env::join_paths(paths).ok()
 }
 
 fn zip_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
-    let eocd_pos = bytes.windows(22).rev().position(|w| w[..4] == [0x50, 0x4b, 0x05, 0x06])
+    let eocd_pos = bytes
+        .windows(22)
+        .rev()
+        .position(|w| w[..4] == [0x50, 0x4b, 0x05, 0x06])
         .map(|back| bytes.len() - back - 22)?;
     let eocd = bytes.get(eocd_pos..eocd_pos + 22)?;
     let count = (eocd[10] as usize) | ((eocd[11] as usize) << 8);
@@ -88,16 +107,22 @@ fn zip_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
     // Bound expanded OOXML, not just the compressed archived input.
     let mut remaining = 64 * 1024 * 1024usize;
     for _ in 0..count {
-        if bytes.get(pos..pos + 46)?[..4] != [0x50, 0x4b, 0x01, 0x02] { return None }
+        if bytes.get(pos..pos + 46)?[..4] != [0x50, 0x4b, 0x01, 0x02] {
+            return None;
+        }
         let method = u16::from_le_bytes(bytes[pos + 10..pos + 12].try_into().ok()?);
         let compressed = u32::from_le_bytes(bytes[pos + 20..pos + 24].try_into().ok()?) as usize;
         let name_len = u16::from_le_bytes(bytes[pos + 28..pos + 30].try_into().ok()?) as usize;
         let extra_len = u16::from_le_bytes(bytes[pos + 30..pos + 32].try_into().ok()?) as usize;
         let comment_len = u16::from_le_bytes(bytes[pos + 32..pos + 34].try_into().ok()?) as usize;
         let local = u32::from_le_bytes(bytes[pos + 42..pos + 46].try_into().ok()?) as usize;
-        let name = std::str::from_utf8(bytes.get(pos + 46..pos + 46 + name_len)?).ok()?.to_string();
-        let local_name = u16::from_le_bytes(bytes.get(local + 26..local + 28)?.try_into().ok()?) as usize;
-        let local_extra = u16::from_le_bytes(bytes.get(local + 28..local + 30)?.try_into().ok()?) as usize;
+        let name = std::str::from_utf8(bytes.get(pos + 46..pos + 46 + name_len)?)
+            .ok()?
+            .to_string();
+        let local_name =
+            u16::from_le_bytes(bytes.get(local + 26..local + 28)?.try_into().ok()?) as usize;
+        let local_extra =
+            u16::from_le_bytes(bytes.get(local + 28..local + 30)?.try_into().ok()?) as usize;
         let start = local + 30 + local_name + local_extra;
         let data = bytes.get(start..start + compressed)?;
         let data = match method {
@@ -105,7 +130,9 @@ fn zip_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
             8 => {
                 let mut out = Vec::new();
                 flate2::read::DeflateDecoder::new(data)
-                    .take(remaining as u64 + 1).read_to_end(&mut out).ok()?;
+                    .take(remaining as u64 + 1)
+                    .read_to_end(&mut out)
+                    .ok()?;
                 out
             }
             _ => return None,
@@ -118,43 +145,81 @@ fn zip_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
 }
 
 fn read_zip_entry(bytes: &[u8], wanted: &str) -> Option<Vec<u8>> {
-    zip_entries(bytes)?.into_iter().find(|(name, _)| name == wanted).map(|(_, data)| data)
+    zip_entries(bytes)?
+        .into_iter()
+        .find(|(name, _)| name == wanted)
+        .map(|(_, data)| data)
 }
 
-fn u16le(out: &mut Vec<u8>, value: u16) { out.extend_from_slice(&value.to_le_bytes()) }
-fn u32le(out: &mut Vec<u8>, value: u32) { out.extend_from_slice(&value.to_le_bytes()) }
+fn u16le(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes())
+}
+fn u32le(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes())
+}
 
 fn write_zip_entries(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, data) in entries {
-        if name.len() > u16::MAX as usize || data.len() > u32::MAX as usize { return Err("office zip entry too large".into()) }
+        if name.len() > u16::MAX as usize || data.len() > u32::MAX as usize {
+            return Err("office zip entry too large".into());
+        }
         let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(data).map_err(|e| e.to_string())?;
         let compressed = encoder.finish().map_err(|e| e.to_string())?;
-        if compressed.len() > u32::MAX as usize { return Err("office zip entry too large".into()) }
+        if compressed.len() > u32::MAX as usize {
+            return Err("office zip entry too large".into());
+        }
         let mut crc = flate2::Crc::new();
         crc.update(data);
         let offset = out.len() as u32;
-        u32le(&mut out, 0x04034b50); u16le(&mut out, 20); u16le(&mut out, 0x0800); u16le(&mut out, 8);
-        u16le(&mut out, 0); u16le(&mut out, 0); u32le(&mut out, crc.sum());
-        u32le(&mut out, compressed.len() as u32); u32le(&mut out, data.len() as u32);
-        u16le(&mut out, name.len() as u16); u16le(&mut out, 0);
-        out.extend_from_slice(name.as_bytes()); out.extend_from_slice(&compressed);
-        u32le(&mut central, 0x02014b50); u16le(&mut central, 20); u16le(&mut central, 20);
-        u16le(&mut central, 0x0800); u16le(&mut central, 8); u16le(&mut central, 0); u16le(&mut central, 0);
-        u32le(&mut central, crc.sum()); u32le(&mut central, compressed.len() as u32); u32le(&mut central, data.len() as u32);
-        u16le(&mut central, name.len() as u16); u16le(&mut central, 0); u16le(&mut central, 0);
-        u16le(&mut central, 0); u16le(&mut central, 0); u32le(&mut central, 0); u32le(&mut central, offset);
+        u32le(&mut out, 0x04034b50);
+        u16le(&mut out, 20);
+        u16le(&mut out, 0x0800);
+        u16le(&mut out, 8);
+        u16le(&mut out, 0);
+        u16le(&mut out, 0);
+        u32le(&mut out, crc.sum());
+        u32le(&mut out, compressed.len() as u32);
+        u32le(&mut out, data.len() as u32);
+        u16le(&mut out, name.len() as u16);
+        u16le(&mut out, 0);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&compressed);
+        u32le(&mut central, 0x02014b50);
+        u16le(&mut central, 20);
+        u16le(&mut central, 20);
+        u16le(&mut central, 0x0800);
+        u16le(&mut central, 8);
+        u16le(&mut central, 0);
+        u16le(&mut central, 0);
+        u32le(&mut central, crc.sum());
+        u32le(&mut central, compressed.len() as u32);
+        u32le(&mut central, data.len() as u32);
+        u16le(&mut central, name.len() as u16);
+        u16le(&mut central, 0);
+        u16le(&mut central, 0);
+        u16le(&mut central, 0);
+        u16le(&mut central, 0);
+        u32le(&mut central, 0);
+        u32le(&mut central, offset);
         central.extend_from_slice(name.as_bytes());
     }
-    if entries.len() > u16::MAX as usize { return Err("too many office zip entries".into()) }
+    if entries.len() > u16::MAX as usize {
+        return Err("too many office zip entries".into());
+    }
     let central_offset = out.len() as u32;
     let central_len = central.len() as u32;
     out.extend_from_slice(&central);
-    u32le(&mut out, 0x06054b50); u16le(&mut out, 0); u16le(&mut out, 0);
-    u16le(&mut out, entries.len() as u16); u16le(&mut out, entries.len() as u16);
-    u32le(&mut out, central_len); u32le(&mut out, central_offset); u16le(&mut out, 0);
+    u32le(&mut out, 0x06054b50);
+    u16le(&mut out, 0);
+    u16le(&mut out, 0);
+    u16le(&mut out, entries.len() as u16);
+    u16le(&mut out, entries.len() as u16);
+    u32le(&mut out, central_len);
+    u32le(&mut out, central_offset);
+    u16le(&mut out, 0);
     Ok(out)
 }
 
@@ -163,7 +228,9 @@ fn attr(tag: &str, name: &str) -> Option<String> {
         let needle = format!("{name}={quote}");
         if let Some(start) = tag.find(&needle) {
             let rest = &tag[start + needle.len()..];
-            if let Some(end) = rest.find(quote) { return Some(rest[..end].to_string()) }
+            if let Some(end) = rest.find(quote) {
+                return Some(rest[..end].to_string());
+            }
         }
     }
     None
@@ -175,7 +242,14 @@ fn replace_xml_attr(tag: &str, name: &str, value: &str) -> String {
         if let Some(start) = tag.find(&needle) {
             let value_start = start + needle.len();
             if let Some(end) = tag[value_start..].find(quote) {
-                return format!("{}{}{quote}{}{}{}", &tag[..value_start], "", value, "", &tag[value_start + end + 1..]);
+                return format!(
+                    "{}{}{quote}{}{}{}",
+                    &tag[..value_start],
+                    "",
+                    value,
+                    "",
+                    &tag[value_start + end + 1..]
+                );
             }
         }
     }
@@ -189,12 +263,16 @@ fn cut_outside_links(rels: &str) -> Option<Vec<u8>> {
     while let Some(pos) = rest.find("<Relationship") {
         out.push_str(&rest[..pos]);
         let after = &rest[pos..];
-        let Some(end) = after.find('>') else { return Some(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#.to_vec()) };
+        let Some(end) = after.find('>') else {
+            return Some(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#.to_vec());
+        };
         let tag = &after[..=end];
         let external = attr(tag, "TargetMode").is_some_and(|v| v.eq_ignore_ascii_case("external"));
         let target = attr(tag, "Target").unwrap_or_default();
         let lower = target.to_ascii_lowercase();
-        let web_or_mail = lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("mailto:");
+        let web_or_mail = lower.starts_with("http:")
+            || lower.starts_with("https:")
+            || lower.starts_with("mailto:");
         let hyperlink = attr(tag, "Type").is_some_and(|value| value.ends_with("/hyperlink"));
         if external && !(hyperlink && web_or_mail) {
             out.push_str(&replace_xml_attr(tag, "Target", "about:blank"));
@@ -223,20 +301,35 @@ fn without_outside_links(bytes: &[u8]) -> Result<Vec<u8>, String> {
         }
         rewritten.push((name, data));
     }
-    if changed { write_zip_entries(&rewritten) } else { Ok(bytes.to_vec()) }
+    if changed {
+        write_zip_entries(&rewritten)
+    } else {
+        Ok(bytes.to_vec())
+    }
 }
 
 fn opc_target(target: &str, external: bool) -> Option<String> {
-    if external { return None }
+    if external {
+        return None;
+    }
     let mut parts: Vec<&str> = vec!["ppt"];
     for part in target.trim_start_matches('/').split('/') {
-        match part { "" | "." => {}, ".." => { parts.pop()?; }, _ => parts.push(part) }
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
     }
     Some(parts.join("/"))
 }
 
 #[derive(Clone)]
-struct SlideInfo { name: String, hidden: bool }
+struct SlideInfo {
+    name: String,
+    hidden: bool,
+}
 
 fn decode_xml_entities(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -254,12 +347,16 @@ fn decode_xml_entities(input: &str) -> String {
                 "apos" => out.push('\''),
                 _ if entity.starts_with("#x") || entity.starts_with("#X") => {
                     if let Ok(code) = u32::from_str_radix(&entity[2..], 16) {
-                        if let Some(ch) = char::from_u32(code) { out.push(ch); }
+                        if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        }
                     }
                 }
                 _ if entity.starts_with('#') => {
                     if let Ok(code) = entity[1..].parse::<u32>() {
-                        if let Some(ch) = char::from_u32(code) { out.push(ch); }
+                        if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        }
                     }
                 }
                 _ => {
@@ -283,18 +380,24 @@ fn extract_paragraph_text(paragraph_xml: &str) -> String {
     let mut rest = paragraph_xml;
     while let Some(pos) = rest.find("<a:t") {
         let after = &rest[pos + 4..];
-        let Some(first) = after.as_bytes().first().copied() else { break };
+        let Some(first) = after.as_bytes().first().copied() else {
+            break;
+        };
         if !matches!(first, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/') {
             rest = after;
             continue;
         }
-        let Some(open_end) = after.find('>') else { break };
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
         if after[..open_end].ends_with('/') {
             rest = &after[open_end + 1..];
             continue;
         }
         let content = &after[open_end + 1..];
-        let Some(close_pos) = content.find("</a:t>") else { break };
+        let Some(close_pos) = content.find("</a:t>") else {
+            break;
+        };
         buf.push_str(&decode_xml_entities(&content[..close_pos]));
         rest = &content[close_pos + 6..];
     }
@@ -306,18 +409,24 @@ fn extract_slide_title(xml: &[u8]) -> Option<String> {
     let mut rest = text.as_ref();
     while let Some(pos) = rest.find("<a:p") {
         let after = &rest[pos + 4..];
-        let Some(first) = after.as_bytes().first().copied() else { break };
+        let Some(first) = after.as_bytes().first().copied() else {
+            break;
+        };
         if !matches!(first, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/') {
             rest = after;
             continue;
         }
-        let Some(open_end) = after.find('>') else { break };
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
         if after[..open_end].ends_with('/') {
             rest = &after[open_end + 1..];
             continue;
         }
         let body = &after[open_end + 1..];
-        let Some(close_pos) = body.find("</a:p>") else { break };
+        let Some(close_pos) = body.find("</a:p>") else {
+            break;
+        };
         let candidate = extract_paragraph_text(&body[..close_pos]);
         if !candidate.is_empty() {
             let trimmed: String = candidate.chars().take(160).collect();
@@ -329,7 +438,8 @@ fn extract_slide_title(xml: &[u8]) -> Option<String> {
 }
 
 fn slide_info(bytes: &[u8]) -> Result<Vec<SlideInfo>, String> {
-    let rels = read_zip_entry(bytes, "ppt/_rels/presentation.xml.rels").ok_or("missing presentation relationships")?;
+    let rels = read_zip_entry(bytes, "ppt/_rels/presentation.xml.rels")
+        .ok_or("missing presentation relationships")?;
     let rels = String::from_utf8_lossy(&rels);
     let mut rid_to_part = Vec::new();
     let mut rest = rels.as_ref();
@@ -340,7 +450,9 @@ fn slide_info(bytes: &[u8]) -> Result<Vec<SlideInfo>, String> {
         if attr(tag, "Type").is_some_and(|v| v.ends_with("/slide")) {
             if let (Some(id), Some(target)) = (attr(tag, "Id"), attr(tag, "Target")) {
                 let external = attr(tag, "TargetMode").is_some_and(|v| v == "External");
-                if let Some(part) = opc_target(&target, external) { rid_to_part.push((id, part)) }
+                if let Some(part) = opc_target(&target, external) {
+                    rid_to_part.push((id, part))
+                }
             }
         }
         rest = &after[end + 1..];
@@ -358,9 +470,15 @@ fn slide_info(bytes: &[u8]) -> Result<Vec<SlideInfo>, String> {
                 let xml = read_zip_entry(bytes, part).ok_or_else(|| format!("missing {part}"))?;
                 let head = String::from_utf8_lossy(&xml[..xml.len().min(2048)]);
                 let root_start = head.find("<p:sld").unwrap_or(0);
-                let root_end = head[root_start..].find('>').map(|end| root_start + end).unwrap_or(head.len());
+                let root_end = head[root_start..]
+                    .find('>')
+                    .map(|end| root_start + end)
+                    .unwrap_or(head.len());
                 let root = &head[root_start..root_end];
-                let hidden = root.contains("show=\"0\"") || root.contains("show='0'") || root.contains("show=\"false\"") || root.contains("show='false'");
+                let hidden = root.contains("show=\"0\"")
+                    || root.contains("show='0'")
+                    || root.contains("show=\"false\"")
+                    || root.contains("show='false'");
                 let fallback_name = part.rsplit('/').next().unwrap_or(part).to_string();
                 let name = extract_slide_title(&xml).unwrap_or(fallback_name);
                 out.push(SlideInfo { name, hidden });
@@ -368,13 +486,22 @@ fn slide_info(bytes: &[u8]) -> Result<Vec<SlideInfo>, String> {
         }
         rest = &after[end + 1..];
     }
-    if out.is_empty() { Err("no slides in presentation order".into()) } else { Ok(out) }
+    if out.is_empty() {
+        Err("no slides in presentation order".into())
+    } else {
+        Ok(out)
+    }
 }
 
 fn libreoffice_profile_url(profile: &Path) -> Result<String, String> {
     url::Url::from_file_path(profile)
         .map(|url| url.to_string())
-        .map_err(|()| format!("LibreOffice profile is not an absolute path: {}", profile.display()))
+        .map_err(|()| {
+            format!(
+                "LibreOffice profile is not an absolute path: {}",
+                profile.display()
+            )
+        })
 }
 
 /// The Office formats this module converts through one isolated LibreOffice profile.
@@ -418,7 +545,11 @@ const PDF_OPERATION: &str = "{\"kind\":\"pdf\"}";
 
 /// Ported from DSH's required-converter admission: a DOCX preview returns PDF bytes, so only the
 /// converter itself is required, while the PPTX page path still rasterizes through pdftoppm.
-fn missing_conversion_tool(format: OfficePreviewFormat, soffice: bool, pdftoppm: bool) -> Option<&'static str> {
+fn missing_conversion_tool(
+    format: OfficePreviewFormat,
+    soffice: bool,
+    pdftoppm: bool,
+) -> Option<&'static str> {
     match format {
         OfficePreviewFormat::Docx if soffice => None,
         OfficePreviewFormat::Docx => Some("soffice"),
@@ -458,7 +589,12 @@ impl PdfConversionInvocation {
     }
 }
 
-fn pdf_conversion_invocation(program: &Path, profile_url: &str, output: &Path, input: &Path) -> PdfConversionInvocation {
+fn pdf_conversion_invocation(
+    program: &Path,
+    profile_url: &str,
+    output: &Path,
+    input: &Path,
+) -> PdfConversionInvocation {
     PdfConversionInvocation {
         program: program.to_path_buf(),
         args: vec![
@@ -497,10 +633,13 @@ impl std::fmt::Display for PdfOutputError {
 /// Ported from DSH `readOutput` (`document/office-kit/src/output.ts:16-38`): refuse missing,
 /// link-shaped, oversized, and changed output, and return bytes independent of the scratch file.
 fn read_output(path: &Path, limit: usize) -> Result<Vec<u8>, PdfOutputError> {
-    let entry = fs::symlink_metadata(path)
-        .map_err(|error| PdfOutputError::Invalid(format!("the converter output is not readable: {error}")))?;
+    let entry = fs::symlink_metadata(path).map_err(|error| {
+        PdfOutputError::Invalid(format!("the converter output is not readable: {error}"))
+    })?;
     if entry.file_type().is_symlink() || !entry.file_type().is_file() {
-        return Err(PdfOutputError::Invalid("the converter output is not a regular file".into()));
+        return Err(PdfOutputError::Invalid(
+            "the converter output is not a regular file".into(),
+        ));
     }
     let mut options = fs::OpenOptions::new();
     options.read(true);
@@ -511,14 +650,16 @@ fn read_output(path: &Path, limit: usize) -> Result<Vec<u8>, PdfOutputError> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
     }
-    let file = options
-        .open(path)
-        .map_err(|error| PdfOutputError::Invalid(format!("the converter output cannot be opened: {error}")))?;
-    let opened = file
-        .metadata()
-        .map_err(|error| PdfOutputError::Invalid(format!("the converter output cannot be inspected: {error}")))?;
+    let file = options.open(path).map_err(|error| {
+        PdfOutputError::Invalid(format!("the converter output cannot be opened: {error}"))
+    })?;
+    let opened = file.metadata().map_err(|error| {
+        PdfOutputError::Invalid(format!("the converter output cannot be inspected: {error}"))
+    })?;
     if !opened.is_file() {
-        return Err(PdfOutputError::Invalid("the converter output is not a regular file".into()));
+        return Err(PdfOutputError::Invalid(
+            "the converter output is not a regular file".into(),
+        ));
     }
     if opened.len() > limit as u64 {
         return Err(PdfOutputError::TooLarge);
@@ -526,12 +667,16 @@ fn read_output(path: &Path, limit: usize) -> Result<Vec<u8>, PdfOutputError> {
     let mut bytes = Vec::with_capacity(opened.len() as usize);
     file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| PdfOutputError::Invalid(format!("the converter output cannot be read: {error}")))?;
+        .map_err(|error| {
+            PdfOutputError::Invalid(format!("the converter output cannot be read: {error}"))
+        })?;
     if bytes.len() > limit {
         return Err(PdfOutputError::TooLarge);
     }
     if bytes.len() as u64 != opened.len() {
-        return Err(PdfOutputError::Invalid("the converter output changed while it was read".into()));
+        return Err(PdfOutputError::Invalid(
+            "the converter output changed while it was read".into(),
+        ));
     }
     Ok(bytes)
 }
@@ -575,7 +720,12 @@ struct PdfCache {
 
 impl PdfCache {
     fn new(max_entries: usize, max_bytes: usize) -> Self {
-        Self { max_entries: max_entries.max(1), max_bytes, bytes: 0, entries: VecDeque::new() }
+        Self {
+            max_entries: max_entries.max(1),
+            max_bytes,
+            bytes: 0,
+            entries: VecDeque::new(),
+        }
     }
 
     /// A hit comes back as an independent copy and moves to most-recently-used.
@@ -637,7 +787,11 @@ fn convert_to_pdf(bytes: &[u8], format: OfficePreviewFormat) -> Result<Vec<u8>, 
     result
 }
 
-fn convert_to_pdf_in_root(bytes: &[u8], root: &Path, format: OfficePreviewFormat) -> Result<Vec<u8>, String> {
+fn convert_to_pdf_in_root(
+    bytes: &[u8],
+    root: &Path,
+    format: OfficePreviewFormat,
+) -> Result<Vec<u8>, String> {
     let input = input_path(root, format);
     fs::write(&input, bytes).map_err(|e| e.to_string())?;
     let profile = root.join("lo-profile");
@@ -649,9 +803,15 @@ fn convert_to_pdf_in_root(bytes: &[u8], root: &Path, format: OfficePreviewFormat
         root,
         &input,
     );
-    let output = invocation.command().output().map_err(|e| format!("soffice failed to start: {e}"))?;
+    let output = invocation
+        .command()
+        .output()
+        .map_err(|e| format!("soffice failed to start: {e}"))?;
     if !output.status.success() {
-        return Err(format!("PDF conversion failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+        return Err(format!(
+            "PDF conversion failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
     let pdf = read_output(&root.join("input.pdf"), MAX_OFFICE_PDF_PREVIEW_BYTES)
         .map_err(|error| error.to_string())?;
@@ -691,24 +851,47 @@ fn render_office_pdf(bytes: &[u8], format: OfficePreviewFormat) -> OfficePdfPrev
 
 pub fn render_pptx_preview(bytes: &[u8]) -> LoomArtifactPptxPreview {
     if let Some(missing) = conversion_command_missing(OfficePreviewFormat::Pptx) {
-        return LoomArtifactPptxPreview { status: "missing_dependency".into(), missing_dependency: Some(missing.into()), error: None, slides: vec![] };
+        return LoomArtifactPptxPreview {
+            status: "missing_dependency".into(),
+            missing_dependency: Some(missing.into()),
+            error: None,
+            slides: vec![],
+        };
     }
     match render_pptx_preview_inner(bytes) {
-        Ok(slides) => LoomArtifactPptxPreview { status: "ready".into(), missing_dependency: None, error: None, slides },
-        Err(error) => LoomArtifactPptxPreview { status: "conversion_failed".into(), missing_dependency: None, error: Some(error), slides: vec![] },
+        Ok(slides) => LoomArtifactPptxPreview {
+            status: "ready".into(),
+            missing_dependency: None,
+            error: None,
+            slides,
+        },
+        Err(error) => LoomArtifactPptxPreview {
+            status: "conversion_failed".into(),
+            missing_dependency: None,
+            error: Some(error),
+            slides: vec![],
+        },
     }
 }
 
 fn render_pptx_preview_inner(bytes: &[u8]) -> Result<Vec<LoomArtifactPptxSlide>, String> {
     let info = slide_info(bytes)?;
-    let root = std::env::temp_dir().join(format!("loom-pptx-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir().join(format!(
+        "loom-pptx-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let result = render_with_soffice(bytes, &root, &info);
     let _ = fs::remove_dir_all(&root);
     result
 }
 
-fn render_with_soffice(bytes: &[u8], root: &Path, info: &[SlideInfo]) -> Result<Vec<LoomArtifactPptxSlide>, String> {
+fn render_with_soffice(
+    bytes: &[u8],
+    root: &Path,
+    info: &[SlideInfo],
+) -> Result<Vec<LoomArtifactPptxSlide>, String> {
     let format = OfficePreviewFormat::Pptx;
     let input = input_path(root, format);
     let source = without_outside_links(bytes)?;
@@ -731,9 +914,15 @@ fn render_with_soffice(bytes: &[u8], root: &Path, info: &[SlideInfo]) -> Result<
             root,
             &input,
         );
-        let output = invocation.command().output().map_err(|e| format!("soffice failed to start: {e}"))?;
+        let output = invocation
+            .command()
+            .output()
+            .map_err(|e| format!("soffice failed to start: {e}"))?;
         if !output.status.success() || !pdf.is_file() {
-            return Err(format!("PDF conversion failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+            return Err(format!(
+                "PDF conversion failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
         }
         // Best-effort cache fill: a PDF beyond the cache bound or without the ported PDF header
         // and `%%EOF` simply is not retained; rasterization below stays on the existing path.
@@ -743,30 +932,61 @@ fn render_with_soffice(bytes: &[u8], root: &Path, info: &[SlideInfo]) -> Result<
             }
         }
     }
-    let output = Command::new(office_command("pdftoppm").ok_or("pdftoppm missing")?).args(["-jpeg", "-r", "100"]).arg(&pdf).arg(root.join("slide"))
-        .env("LD_LIBRARY_PATH", poppler_ld_library_path().unwrap_or_default())
-        .output().map_err(|e| format!("pdftoppm failed to start: {e}"))?;
-    if !output.status.success() { return Err("Image conversion failed".into()) }
-    let mut images: Vec<PathBuf> = fs::read_dir(root).map_err(|e| e.to_string())?
+    let output = Command::new(office_command("pdftoppm").ok_or("pdftoppm missing")?)
+        .args(["-jpeg", "-r", "100"])
+        .arg(&pdf)
+        .arg(root.join("slide"))
+        .env(
+            "LD_LIBRARY_PATH",
+            poppler_ld_library_path().unwrap_or_default(),
+        )
+        .output()
+        .map_err(|e| format!("pdftoppm failed to start: {e}"))?;
+    if !output.status.success() {
+        return Err("Image conversion failed".into());
+    }
+    let mut images: Vec<PathBuf> = fs::read_dir(root)
+        .map_err(|e| e.to_string())?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("slide-") && n.ends_with(".jpg")))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("slide-") && n.ends_with(".jpg"))
+        })
         .collect();
     images.sort();
     let visible_count = info.iter().filter(|slide| !slide.hidden).count();
     let rendered_hidden = images.len() == info.len() && info.len() != visible_count;
     if !rendered_hidden && images.len() != visible_count {
-        return Err(format!("LibreOffice rendered {} page(s) for {} visible slide(s) of {}; thumbnails would be mislabeled", images.len(), visible_count, info.len()))
+        return Err(format!(
+            "LibreOffice rendered {} page(s) for {} visible slide(s) of {}; thumbnails would be mislabeled",
+            images.len(),
+            visible_count,
+            info.len()
+        ));
     }
     let mut image_index = 0usize;
     let mut slides = Vec::new();
     for slide in info {
         let rendered = rendered_hidden || !slide.hidden;
         let jpeg_base64 = if rendered {
-            let path = images.get(image_index).ok_or("rendered slide image missing")?;
+            let path = images
+                .get(image_index)
+                .ok_or("rendered slide image missing")?;
             image_index += 1;
             Some(STANDARD.encode(fs::read(path).map_err(|e| e.to_string())?))
-        } else { None };
-        slides.push(LoomArtifactPptxSlide { label: format!("{}{}", slide.name, if slide.hidden { " (hidden)" } else { "" }), hidden: slide.hidden, jpeg_base64 });
+        } else {
+            None
+        };
+        slides.push(LoomArtifactPptxSlide {
+            label: format!(
+                "{}{}",
+                slide.name,
+                if slide.hidden { " (hidden)" } else { "" }
+            ),
+            hidden: slide.hidden,
+            jpeg_base64,
+        });
     }
     Ok(slides)
 }
@@ -774,9 +994,9 @@ fn render_with_soffice(bytes: &[u8], root: &Path, info: &[SlideInfo]) -> Result<
 #[cfg(test)]
 mod tests {
     use super::{
+        OfficePdfPreview, OfficePreviewFormat, PDF_CACHE_GENERATION, PdfCache, PdfOutputError,
         attr, complete_pdf, input_path, libreoffice_profile_url, missing_conversion_tool,
-        pdf_cache_key, pdf_conversion_invocation, read_output, OfficePdfPreview,
-        OfficePreviewFormat, PdfCache, PdfOutputError, PDF_CACHE_GENERATION,
+        pdf_cache_key, pdf_conversion_invocation, read_output,
     };
     use std::path::Path;
     #[test]
@@ -788,9 +1008,13 @@ mod tests {
     #[test]
     fn outside_links_are_cut_after_zip_rewrite() {
         let rels = br#"<Relationships xmlns="x"><Relationship Id="rId1" Type="t" Target="file:///etc/passwd" TargetMode="External"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.test" TargetMode="External"/><Relationship Id="rId3" Type="image" Target="https://internal.test/image.png" TargetMode="External"/></Relationships>"#.to_vec();
-        let zipped = super::write_zip_entries(&[("ppt/slides/_rels/slide1.xml.rels".into(), rels)]).unwrap();
+        let zipped =
+            super::write_zip_entries(&[("ppt/slides/_rels/slide1.xml.rels".into(), rels)]).unwrap();
         let sanitized = super::without_outside_links(&zipped).unwrap();
-        let rels = String::from_utf8(super::read_zip_entry(&sanitized, "ppt/slides/_rels/slide1.xml.rels").unwrap()).unwrap();
+        let rels = String::from_utf8(
+            super::read_zip_entry(&sanitized, "ppt/slides/_rels/slide1.xml.rels").unwrap(),
+        )
+        .unwrap();
         assert!(rels.contains("about:blank"));
         assert!(rels.contains("https://example.test"));
         assert!(!rels.contains("file:///etc/passwd"));
@@ -829,7 +1053,10 @@ mod tests {
             (OfficePreviewFormat::Pptx, "input.pptx"),
         ] {
             let input = input_path(&root, format);
-            assert_eq!(input.file_name().and_then(|file_name| file_name.to_str()), Some(name));
+            assert_eq!(
+                input.file_name().and_then(|file_name| file_name.to_str()),
+                Some(name)
+            );
             assert_eq!(input.parent(), Some(root.as_path()));
         }
     }
@@ -847,16 +1074,26 @@ mod tests {
             &input,
         );
         assert_eq!(invocation.program.as_path(), Path::new("soffice"));
-        let args: Vec<String> = invocation.args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        let args: Vec<String> = invocation
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(args.len(), 7, "{args:?}");
-        assert_eq!(args[0], "-env:UserInstallation=file:///tmp/loom-docx-unit-root/lo-profile");
+        assert_eq!(
+            args[0],
+            "-env:UserInstallation=file:///tmp/loom-docx-unit-root/lo-profile"
+        );
         assert_eq!(args[1], "--headless");
         assert_eq!(args[2], "--convert-to");
         assert_eq!(args[3], "pdf");
         assert_eq!(args[4], "--outdir");
         assert_eq!(Path::new(&args[5]), root.as_path());
         assert_eq!(Path::new(&args[6]), input.as_path());
-        assert_eq!(invocation.envs, vec![("SAL_USE_VCLPLUGIN", std::ffi::OsString::from("svp"))]);
+        assert_eq!(
+            invocation.envs,
+            vec![("SAL_USE_VCLPLUGIN", std::ffi::OsString::from("svp"))]
+        );
         assert!(
             !args.iter().any(|arg| arg.contains("font")),
             "assertion no font override displaces the system fontconfig setup: {args:?}"
@@ -867,38 +1104,68 @@ mod tests {
     /// package-relative part, and only a target that steps above the package root is refused.
     #[test]
     fn opc_target_refuses_only_targets_that_leave_the_package_root() {
-        assert_eq!(super::opc_target("slides/slide1.xml", false).as_deref(), Some("ppt/slides/slide1.xml"));
-        assert_eq!(super::opc_target("./slides//slide1.xml", false).as_deref(), Some("ppt/slides/slide1.xml"));
-        assert_eq!(super::opc_target("/slides/slide2.xml", false).as_deref(), Some("ppt/slides/slide2.xml"));
+        assert_eq!(
+            super::opc_target("slides/slide1.xml", false).as_deref(),
+            Some("ppt/slides/slide1.xml")
+        );
+        assert_eq!(
+            super::opc_target("./slides//slide1.xml", false).as_deref(),
+            Some("ppt/slides/slide1.xml")
+        );
+        assert_eq!(
+            super::opc_target("/slides/slide2.xml", false).as_deref(),
+            Some("ppt/slides/slide2.xml")
+        );
         // One `..` pops the `ppt` base and stays inside the package: a legal part, not an escape.
-        assert_eq!(super::opc_target("../evil.xml", false).as_deref(), Some("evil.xml"));
+        assert_eq!(
+            super::opc_target("../evil.xml", false).as_deref(),
+            Some("evil.xml")
+        );
         // Stepping past the package root is the actual boundary, and only that is refused.
-        assert_eq!(super::opc_target("slides/../../etc/passwd", false).as_deref(), Some("etc/passwd"));
+        assert_eq!(
+            super::opc_target("slides/../../etc/passwd", false).as_deref(),
+            Some("etc/passwd")
+        );
         assert_eq!(super::opc_target("../../etc/passwd", false), None);
         assert_eq!(super::opc_target("../../../etc/passwd", false), None);
-        assert_eq!(super::opc_target("https://example.test/slide.xml", true), None);
+        assert_eq!(
+            super::opc_target("https://example.test/slide.xml", true),
+            None
+        );
     }
 
     /// Ported from `office-kit/src/output.ts:16-38`: only a regular file inside its limit is read;
     /// the limit is inclusive and checked before reading. No converter is started here.
     #[test]
     fn read_output_refuses_non_regular_and_oversized_output() {
-        let root = std::env::temp_dir().join(format!("loom-office-output-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("loom-office-output-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let pdf = root.join("preview.pdf");
         let bytes = b"%PDF-1.7\npreview\n%%EOF\n";
         std::fs::write(&pdf, bytes).unwrap();
         assert_eq!(read_output(&pdf, bytes.len()).unwrap(), bytes.to_vec());
-        assert_eq!(read_output(&pdf, bytes.len() - 1), Err(PdfOutputError::TooLarge));
-        assert!(matches!(read_output(&root, 1024), Err(PdfOutputError::Invalid(_))));
-        assert!(matches!(read_output(&root.join("missing.pdf"), 1024), Err(PdfOutputError::Invalid(_))));
+        assert_eq!(
+            read_output(&pdf, bytes.len() - 1),
+            Err(PdfOutputError::TooLarge)
+        );
+        assert!(matches!(
+            read_output(&root, 1024),
+            Err(PdfOutputError::Invalid(_))
+        ));
+        assert!(matches!(
+            read_output(&root.join("missing.pdf"), 1024),
+            Err(PdfOutputError::Invalid(_))
+        ));
         #[cfg(unix)]
         {
             let link = root.join("link.pdf");
             std::os::unix::fs::symlink(&pdf, &link).unwrap();
             assert_eq!(
                 read_output(&link, 1024),
-                Err(PdfOutputError::Invalid("the converter output is not a regular file".into()))
+                Err(PdfOutputError::Invalid(
+                    "the converter output is not a regular file".into()
+                ))
             );
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -942,7 +1209,10 @@ mod tests {
         assert_eq!(pdf_cache_key(OfficePreviewFormat::Docx, bytes), expected);
         assert!(expected.starts_with("loom-office-pdf/1:"), "{expected}");
         assert_ne!(pdf_cache_key(OfficePreviewFormat::Pptx, bytes), expected);
-        assert_ne!(pdf_cache_key(OfficePreviewFormat::Docx, b"other bytes"), expected);
+        assert_ne!(
+            pdf_cache_key(OfficePreviewFormat::Docx, b"other bytes"),
+            expected
+        );
     }
 
     /// Ported from `office-kit/src/queue.ts:305-316`: failures are never inserted here, an entry
@@ -952,30 +1222,64 @@ mod tests {
         let mut cache = PdfCache::new(2, 6);
         cache.put("a".into(), &[1, 2, 3]);
         cache.put("b".into(), &[4, 5, 6]);
-        assert_eq!(cache.get("a"), Some(vec![1, 2, 3]), "assertion a hit returns its own copy");
+        assert_eq!(
+            cache.get("a"),
+            Some(vec![1, 2, 3]),
+            "assertion a hit returns its own copy"
+        );
         cache.put("c".into(), &[7, 8, 9]);
-        assert_eq!(cache.get("b"), None, "assertion the entry bound evicts the least recently used");
+        assert_eq!(
+            cache.get("b"),
+            None,
+            "assertion the entry bound evicts the least recently used"
+        );
         assert_eq!(cache.get("c"), Some(vec![7, 8, 9]));
         cache.put("oversized".into(), &[0; 7]);
-        assert_eq!(cache.get("oversized"), None, "assertion an entry above the byte bound is never retained");
+        assert_eq!(
+            cache.get("oversized"),
+            None,
+            "assertion an entry above the byte bound is never retained"
+        );
 
         let mut byte_bound = PdfCache::new(4, 6);
         byte_bound.put("a".into(), &[0; 3]);
         byte_bound.put("b".into(), &[0; 3]);
         byte_bound.put("c".into(), &[0; 3]);
-        assert_eq!(byte_bound.get("a"), None, "assertion the byte bound also evicts oldest first");
+        assert_eq!(
+            byte_bound.get("a"),
+            None,
+            "assertion the byte bound also evicts oldest first"
+        );
         assert_eq!(byte_bound.bytes, 6);
     }
 
     /// Missing-dependency naming is a pure mapping; a DOCX preview needs no pdftoppm at all.
     #[test]
     fn missing_conversion_tool_names_each_incomplete_setup() {
-        assert_eq!(missing_conversion_tool(OfficePreviewFormat::Docx, true, false), None);
-        assert_eq!(missing_conversion_tool(OfficePreviewFormat::Docx, false, true), Some("soffice"));
-        assert_eq!(missing_conversion_tool(OfficePreviewFormat::Pptx, true, true), None);
-        assert_eq!(missing_conversion_tool(OfficePreviewFormat::Pptx, false, true), Some("soffice"));
-        assert_eq!(missing_conversion_tool(OfficePreviewFormat::Pptx, true, false), Some("pdftoppm"));
-        assert_eq!(missing_conversion_tool(OfficePreviewFormat::Pptx, false, false), Some("soffice,pdftoppm"));
+        assert_eq!(
+            missing_conversion_tool(OfficePreviewFormat::Docx, true, false),
+            None
+        );
+        assert_eq!(
+            missing_conversion_tool(OfficePreviewFormat::Docx, false, true),
+            Some("soffice")
+        );
+        assert_eq!(
+            missing_conversion_tool(OfficePreviewFormat::Pptx, true, true),
+            None
+        );
+        assert_eq!(
+            missing_conversion_tool(OfficePreviewFormat::Pptx, false, true),
+            Some("soffice")
+        );
+        assert_eq!(
+            missing_conversion_tool(OfficePreviewFormat::Pptx, true, false),
+            Some("pdftoppm")
+        );
+        assert_eq!(
+            missing_conversion_tool(OfficePreviewFormat::Pptx, false, false),
+            Some("soffice,pdftoppm")
+        );
     }
 
     /// An unreadable archive is refused before any converter lookup or process: this is the same
@@ -995,8 +1299,15 @@ mod tests {
             <a:p><a:r><a:t>   </a:t></a:r></a:p>
             <a:p><a:r><a:t>&#x6838;&#x5FC3;</a:t></a:r><a:r><a:t>架构&amp;路线</a:t></a:r></a:p>
             <a:p><a:r><a:t>副标题</a:t></a:r></a:p>
-        </p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#.as_bytes();
-        assert_eq!(super::extract_slide_title(slide).as_deref(), Some("核心架构&路线"));
-        assert_eq!(super::extract_slide_title(b"<p:sld><p:cSld/></p:sld>"), None);
+        </p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+            .as_bytes();
+        assert_eq!(
+            super::extract_slide_title(slide).as_deref(),
+            Some("核心架构&路线")
+        );
+        assert_eq!(
+            super::extract_slide_title(b"<p:sld><p:cSld/></p:sld>"),
+            None
+        );
     }
 }

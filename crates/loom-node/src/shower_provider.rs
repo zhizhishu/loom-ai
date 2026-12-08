@@ -50,7 +50,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use loom_protocol::computer::{
     ComputerActionV1, ComputerBoundsV1, ComputerButtonV1, ComputerCodeV1, ComputerDeviceV1,
     ComputerFrameHeaderV1, ComputerInputV1, ComputerMimeTypeV1, ComputerOpV1, ComputerReplyV1,
-    ComputerRequestV1, MAX_CHUNK_BYTES, MAX_DIMENSION, MAX_FRAME_BYTES, chunk_count, known_platform,
+    ComputerRequestV1, MAX_CHUNK_BYTES, MAX_DIMENSION, MAX_FRAME_BYTES, chunk_count,
+    known_platform,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -122,8 +123,16 @@ impl Budgets {
     pub(crate) fn for_platform(platform: &str) -> Self {
         let windows = loom_protocol::computer::is_windows_platform(platform);
         Self {
-            prepare: if windows { WINDOWS_PREPARE } else { LINUX_PREPARE },
-            ensure: if windows { READY_DEADLINE } else { LINUX_PREPARE },
+            prepare: if windows {
+                WINDOWS_PREPARE
+            } else {
+                LINUX_PREPARE
+            },
+            ensure: if windows {
+                READY_DEADLINE
+            } else {
+                LINUX_PREPARE
+            },
             op: OP_BUDGET,
             cancel_grace: CANCEL_GRACE,
         }
@@ -242,7 +251,8 @@ pub(crate) trait Transport: Send + Sync + 'static {
     fn shutdown(&self);
 }
 
-type Factory = Box<dyn Fn(&ShowerLaunch) -> Result<Arc<dyn Transport>, ComputerCodeV1> + Send + Sync>;
+type Factory =
+    Box<dyn Fn(&ShowerLaunch) -> Result<Arc<dyn Transport>, ComputerCodeV1> + Send + Sync>;
 
 /// What a successful reply has to prove before it is reported as a success.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -303,9 +313,11 @@ impl ShowerProvider {
         );
         Some(Self::build(
             launch,
-            Box::new(|launch: &ShowerLaunch| -> Result<Arc<dyn Transport>, ComputerCodeV1> {
-                Ok(ProcessLink::spawn(launch)?)
-            }),
+            Box::new(
+                |launch: &ShowerLaunch| -> Result<Arc<dyn Transport>, ComputerCodeV1> {
+                    Ok(ProcessLink::spawn(launch)?)
+                },
+            ),
             Budgets::for_platform(std::env::consts::OS),
         ))
     }
@@ -358,11 +370,17 @@ impl ShowerProvider {
                 Err(code) => (ComputerReplyV1::refusal(&request_id, code), None),
             },
             ComputerOpV1::Input { input } => match self.apply_input(cancel, epoch, input) {
-                Ok(()) => (ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok), None),
+                Ok(()) => (
+                    ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok),
+                    None,
+                ),
                 Err(code) => (ComputerReplyV1::refusal(&request_id, code), None),
             },
             ComputerOpV1::Release {} => match self.release(cancel, epoch) {
-                Ok(()) => (ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok), None),
+                Ok(()) => (
+                    ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok),
+                    None,
+                ),
                 Err(code) => (ComputerReplyV1::refusal(&request_id, code), None),
             },
         }
@@ -430,11 +448,9 @@ impl ShowerProvider {
             // A physical helper's scale is encoded/source: a 1280 wide screen
             // resized to 640 reports 500. The inverse would double every input
             // coordinate the Host maps back.
-            Some(source) => {
-                (f64::from(width) / f64::from(source) * 1000.0)
-                    .round()
-                    .clamp(1.0, 16_000.0) as u32
-            }
+            Some(source) => (f64::from(width) / f64::from(source) * 1000.0)
+                .round()
+                .clamp(1.0, 16_000.0) as u32,
             None => 1000,
         };
         // A frame reply may repeat the device or not; either way the geometry it
@@ -804,10 +820,8 @@ fn device_object(value: &Value) -> Result<ComputerDeviceV1, ComputerCodeV1> {
         bounds: ComputerBoundsV1 {
             x: int_field(bounds, "x")?,
             y: int_field(bounds, "y")?,
-            width: dimension(bounds, "width")
-                .ok_or(ComputerCodeV1::VirtualScreenUnavailable)?,
-            height: dimension(bounds, "height")
-                .ok_or(ComputerCodeV1::VirtualScreenUnavailable)?,
+            width: dimension(bounds, "width").ok_or(ComputerCodeV1::VirtualScreenUnavailable)?,
+            height: dimension(bounds, "height").ok_or(ComputerCodeV1::VirtualScreenUnavailable)?,
         },
     };
     Ok(device)
@@ -1169,7 +1183,10 @@ pub(crate) mod testing {
 
         /// Every request line this sidecar received, in order.
         pub(crate) fn sent(&self) -> Vec<Value> {
-            self.sent.lock().map(|sent| sent.clone()).unwrap_or_default()
+            self.sent
+                .lock()
+                .map(|sent| sent.clone())
+                .unwrap_or_default()
         }
 
         /// The operations this sidecar received, in order.
@@ -1244,7 +1261,10 @@ pub(crate) mod testing {
                 script
                     .iter()
                     .map(|(op, body)| {
-                        ((*op).to_owned(), std::collections::VecDeque::from([body.clone()]))
+                        (
+                            (*op).to_owned(),
+                            std::collections::VecDeque::from([body.clone()]),
+                        )
                     })
                     .collect(),
             ),
@@ -1257,7 +1277,10 @@ pub(crate) mod testing {
     pub(crate) fn ready_script() -> Vec<(&'static str, Value)> {
         vec![
             ("prepare", json!({"ok": true, "phase": "idle"})),
-            ("info", json!({"ok": true, "phase": "ready", "device": device()})),
+            (
+                "info",
+                json!({"ok": true, "phase": "ready", "device": device()}),
+            ),
         ]
     }
 
@@ -1291,14 +1314,16 @@ pub(crate) mod testing {
             let sidecar = Arc::clone(self);
             ShowerProvider::build(
                 ShowerLaunch::fixture(),
-                Box::new(move |_launch: &ShowerLaunch| -> Result<Arc<dyn Transport>, ComputerCodeV1> {
-                    let link = MockLink::new((*sidecar.script).clone());
-                    if let Ok(mut links) = sidecar.links.lock() {
-                        links.push(Arc::clone(&link));
-                    }
-                    let link: Arc<dyn Transport> = link;
-                    Ok(link)
-                }),
+                Box::new(
+                    move |_launch: &ShowerLaunch| -> Result<Arc<dyn Transport>, ComputerCodeV1> {
+                        let link = MockLink::new((*sidecar.script).clone());
+                        if let Ok(mut links) = sidecar.links.lock() {
+                            links.push(Arc::clone(&link));
+                        }
+                        let link: Arc<dyn Transport> = link;
+                        Ok(link)
+                    },
+                ),
                 budgets,
             )
         }
@@ -1461,10 +1486,7 @@ mod tests {
             json!({"ok": false}),
             json!({"phase": "ready", "device": testing::device()}),
         ] {
-            let sidecar = testing::mock(&[
-                ("prepare", json!({"ok": true})),
-                ("info", body),
-            ]);
+            let sidecar = testing::mock(&[("prepare", json!({"ok": true})), ("info", body)]);
             assert_eq!(
                 provider(&sidecar).info(&epoch(), 0),
                 Err(ComputerCodeV1::VirtualScreenUnavailable)
@@ -1647,7 +1669,10 @@ mod tests {
         let jpeg = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
         let sidecar = testing::mock(&[
             ("prepare", json!({"ok": true, "phase": "idle"})),
-            ("info", json!({"ok": true, "phase": "ready", "device": testing::device()})),
+            (
+                "info",
+                json!({"ok": true, "phase": "ready", "device": testing::device()}),
+            ),
             (
                 "frame",
                 json!({"ok": true, "phase": "ready", "frame": {
@@ -1682,7 +1707,10 @@ mod tests {
             .expect("frame request");
         assert_eq!(asked["maxWidth"], 640);
         assert_eq!(asked["maxHeight"], 400);
-        assert!(asked.get("frame").is_none(), "the frame request must be flat");
+        assert!(
+            asked.get("frame").is_none(),
+            "the frame request must be flat"
+        );
     }
 
     #[test]
@@ -1738,8 +1766,14 @@ mod tests {
         ] {
             let sidecar = testing::mock(&[
                 ("prepare", json!({"ok": true, "phase": "ready"})),
-                ("info", json!({"ok": true, "phase": "ready", "device": testing::device()})),
-                ("frame", json!({"ok": true, "phase": "ready", "frame": frame})),
+                (
+                    "info",
+                    json!({"ok": true, "phase": "ready", "device": testing::device()}),
+                ),
+                (
+                    "frame",
+                    json!({"ok": true, "phase": "ready", "frame": frame}),
+                ),
             ]);
             assert_eq!(
                 provider(&sidecar).frame(&epoch(), 0, 640, 400),
@@ -1754,7 +1788,10 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
         let sidecar = testing::mock(&[
             ("prepare", json!({"ok": true, "phase": "ready"})),
-            ("info", json!({"ok": true, "phase": "ready", "device": testing::device()})),
+            (
+                "info",
+                json!({"ok": true, "phase": "ready", "device": testing::device()}),
+            ),
             (
                 "frame",
                 json!({"ok": true, "phase": "ready", "frame": {
@@ -1763,7 +1800,9 @@ mod tests {
                 }}),
             ),
         ]);
-        let (_, header, bytes) = provider(&sidecar).frame(&epoch(), 0, 1280, 800).expect("frame");
+        let (_, header, bytes) = provider(&sidecar)
+            .frame(&epoch(), 0, 1280, 800)
+            .expect("frame");
         assert_eq!(header.mime_type, Some(ComputerMimeTypeV1::Png));
         assert_eq!(header.scale_millis, 1000);
         assert_eq!(header.captured_at, 1_700_000_000_000);

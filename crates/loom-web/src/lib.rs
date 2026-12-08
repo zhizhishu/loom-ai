@@ -4,17 +4,17 @@
 
 mod admin;
 mod auth;
-mod identity_store;
-mod mail;
-mod member_export;
-mod oauth;
-mod password;
-mod tenants;
 mod channels;
 mod computer;
 mod computer_agent;
+mod identity_store;
+mod mail;
+mod member_export;
 mod native_discovery;
 mod nodes;
+mod oauth;
+mod password;
+mod tenants;
 pub use channels::{ChannelFuture, ChannelHost, ChannelReply, ChannelRequest};
 mod avatars;
 mod downloads;
@@ -23,20 +23,20 @@ mod network;
 mod operations;
 mod resources;
 mod shares;
+#[cfg(test)]
+mod tenant_parity_tests;
 mod updates;
 mod uploads;
 mod workspaces;
-#[cfg(test)]
-mod tenant_parity_tests;
 
 // The private tenant-core transport repeats the gateway's path validation.
-pub use tenants::admit_tenant_workspace_root;
-pub use workspaces::{member_workspace_inspection, validate_member_workspace_params};
-pub use updates::{UpdateFuture, UpdateHost, UpdateRequest};
 /// Host CLI recovery step: forget the bound Owner GitHub identity so a fresh
 /// one-time claim code is minted on the next start. Delegates to the identity
 /// store's single recovery path; nothing else may rewrite the anchor.
 pub use identity_store::reset_owner_github;
+pub use tenants::admit_tenant_workspace_root;
+pub use updates::{UpdateFuture, UpdateHost, UpdateRequest};
+pub use workspaces::{member_workspace_inspection, validate_member_workspace_params};
 
 use anyhow::{Context, Result, ensure};
 pub use auth::{
@@ -47,10 +47,6 @@ use auth::{
     DeviceClaim, DeviceLoginFailure, DeviceRevokeFailure, LOGIN_TICKET_LIFETIME, LoginFailure,
     SESSION_LIFETIME, Session, Sessions, TicketGrant, valid_cloud_user_id,
 };
-use identity_store::{CredentialKind, IdentityError, IdentityStore, UserRole};
-use loom_core::draft_client::DraftClient;
-use oauth::{OAuthConfig, OAuthIntent, OAuthManager, OAuthProvider};
-use tenants::TenantManager;
 use axum::{
     Json, Router,
     body::Body,
@@ -63,13 +59,17 @@ use axum::{
     },
     routing::{delete, get, post},
 };
+use identity_store::{CredentialKind, IdentityError, IdentityStore, UserRole};
 use loom_core::application::CoreService;
+use loom_core::draft_client::DraftClient;
+use oauth::{OAuthConfig, OAuthIntent, OAuthManager, OAuthProvider};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque, convert::Infallible, net::SocketAddr, path::PathBuf, sync::Arc,
     time::Duration,
 };
+use tenants::TenantManager;
 use tokio::{
     net::TcpListener,
     sync::{Semaphore, broadcast, oneshot},
@@ -705,10 +705,7 @@ fn routes(state: WebState) -> Router {
     // Session and the Owner role before any handler runs.
     let admin: Router<WebState> = admin::routes()
         .route("/mail/test", post(auth_admin_mail_test))
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            require_owner,
-        ))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_owner))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     let authenticated: Router<WebState> = Router::new()
         .route(
@@ -724,7 +721,10 @@ fn routes(state: WebState) -> Router {
         .route("/workspaces/inspect", post(workspaces::inspect))
         .route("/workspaces/create", post(workspaces::create_directory))
         .route("/workspaces/read", post(workspaces::read_file))
-        .route("/workspaces/write", post(workspaces::write_file).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
+        .route(
+            "/workspaces/write",
+            post(workspaces::write_file).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
         .route("/files", post(resources::files))
         .route("/files/bytes", post(resources::binary))
         // Tenant-isolated approval review queue (host local desktop & MCP grant wiring remain Owner-only).
@@ -879,7 +879,10 @@ fn routes(state: WebState) -> Router {
         .route("/api/v1/downloads/{token}", get(downloads::file))
         // Public share routes (S1): no session. The token is the only capability;
         // expired, revoked and unknown tokens answer the same generic 410.
-        .route("/api/v1/shares/public/{token}", get(shares::public_metadata))
+        .route(
+            "/api/v1/shares/public/{token}",
+            get(shares::public_metadata),
+        )
         // Same-origin content hrefs for the public page's frozen entry list.
         .route("/s/{token}/file/{*path}", get(shares::public_file))
         .route("/s/{token}", get(share_index))
@@ -960,10 +963,9 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
     } else {
         origin.and_then(|v| v.to_str().ok())
     };
-    let member_export_query = *req.method() == axum::http::Method::GET
-        && req.uri().path() == "/api/v1/auth/me/export";
-    let pdfjs_worker_query =
-        is_pdfjs_worker_query(req.method(), req.uri().path(), settings_query);
+    let member_export_query =
+        *req.method() == axum::http::Method::GET && req.uri().path() == "/api/v1/auth/me/export";
+    let pdfjs_worker_query = is_pdfjs_worker_query(req.method(), req.uri().path(), settings_query);
     let mut response = if !state.network.allows(host, checked_origin)
         || origin.is_some_and(|value| value.to_str().is_err())
     {
@@ -1041,9 +1043,7 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
 /// API path and never another method.
 fn is_public_share_route(method: &Method, path: &str) -> bool {
     matches!(*method, Method::GET | Method::HEAD)
-        && (path == "/s"
-            || path.starts_with("/s/")
-            || path.starts_with("/api/v1/shares/public/"))
+        && (path == "/s" || path.starts_with("/s/") || path.starts_with("/api/v1/shares/public/"))
 }
 
 /// The sandboxed frame response: `GET /s/<token>/frame` with a well-shaped
@@ -1059,9 +1059,7 @@ fn is_public_share_frame(method: &Method, path: &str) -> bool {
     let Some(token) = rest.strip_suffix("/frame") else {
         return false;
     };
-    !token.is_empty()
-        && !token.contains('/')
-        && loom_core::shares::valid_share_token(token)
+    !token.is_empty() && !token.contains('/') && loom_core::shares::valid_share_token(token)
 }
 
 /// The one query the Web entry accepts: `/` with `GET`/`HEAD` and exactly one `section`
@@ -1281,8 +1279,7 @@ async fn require_owner(State(state): State<WebState>, req: Request, next: Next) 
 }
 
 fn owner_route_denial(role: Option<UserRole>) -> Option<Response> {
-    (role != Some(UserRole::Owner))
-        .then(|| error(StatusCode::NOT_FOUND, "resource_not_found"))
+    (role != Some(UserRole::Owner)).then(|| error(StatusCode::NOT_FOUND, "resource_not_found"))
 }
 
 #[derive(Deserialize)]
@@ -1432,9 +1429,11 @@ async fn finish_login(
             Ok(client) => client,
             Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable"),
         };
-        let identity = match tenant.core.request_for_editor_as_owner(
-            "host.editor.resolve", Value::Null, bootstrap, false,
-        ).await {
+        let identity = match tenant
+            .core
+            .request_for_editor_as_owner("host.editor.resolve", Value::Null, bootstrap, false)
+            .await
+        {
             Ok(reply) if reply.error.is_none() => reply.result.unwrap_or(Value::Null),
             _ => return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable"),
         };
@@ -1466,11 +1465,9 @@ async fn finish_login(
                 .sessions
                 .issue_cloud_with_device(login.generation, client_id, &login.user, device)
         }
-        LoginGrant::Ticket(grant) => {
-            state
-                .sessions
-                .issue_ticket_with_device(grant, client_id, device)
-        }
+        LoginGrant::Ticket(grant) => state
+            .sessions
+            .issue_ticket_with_device(grant, client_id, device),
     };
     match result {
         Ok((token, session)) => {
@@ -1546,17 +1543,14 @@ async fn resume_session(
                 "fileTransfers": downloads::capabilities(&state),
                 "channels": "unsupported",
             });
-            identity
-                .as_object_mut()
-                .expect("member identity")
-                .extend(
-                    state
-                        .sessions
-                        .timing(&session)
-                        .as_object()
-                        .expect("session timing")
-                        .clone(),
-                );
+            identity.as_object_mut().expect("member identity").extend(
+                state
+                    .sessions
+                    .timing(&session)
+                    .as_object()
+                    .expect("session timing")
+                    .clone(),
+            );
             return Json(identity).into_response();
         }
         Some(UserRole::Owner) => {}
@@ -1969,9 +1963,15 @@ fn session_tenant_key(session: &Session) -> Option<&str> {
 // Tenant-isolated node registry and approval queue routes are wired above;
 // Member channels stay honestly `"unsupported"` until a tenant-capable Feishu/
 // DingTalk backend is registered (the `/channels` route still fails closed).
-fn member_nodes_enabled() -> bool { true }
-fn member_approval_enabled() -> bool { true }
-fn member_channels_enabled() -> bool { false }
+fn member_nodes_enabled() -> bool {
+    true
+}
+fn member_approval_enabled() -> bool {
+    true
+}
+fn member_channels_enabled() -> bool {
+    false
+}
 
 async fn nodes_pair_session(
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
@@ -2020,7 +2020,9 @@ async fn capabilities(
 ) -> Json<Value> {
     // Member workspace and file access is confined to the Session's tenant.
     match session_role(&state, &session) {
-        Some(UserRole::Member) => Json(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":member_approval_enabled(),"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if member_channels_enabled() { "desktop" } else { "unsupported" },"workspaces":true,"nodes":member_nodes_enabled(),"updates":false})),
+        Some(UserRole::Member) => Json(
+            json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":member_approval_enabled(),"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if member_channels_enabled() { "desktop" } else { "unsupported" },"workspaces":true,"nodes":member_nodes_enabled(),"updates":false}),
+        ),
         _ => Json(
             json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":true,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}),
         ),
@@ -2371,22 +2373,32 @@ async fn authorize_member_source(
     thread_id: &Value,
     source: &Value,
 ) -> Result<()> {
-    let source: loom_core::local_attachment_source::LocalAttachmentSourceRef = serde_json::from_value(source.clone())?;
+    let source: loom_core::local_attachment_source::LocalAttachmentSourceRef =
+        serde_json::from_value(source.clone())?;
     let root = state.tenants.user_root_dir(&session.cloud_user_id)?;
     resources::check_tenant_path(&root, std::path::Path::new(&source.source_path))?;
-    let reply = tenant.core.request_for_editor_as_owner(
-        "host.upload.restore",
-        json!({"threadId":thread_id,"attachmentRefIds":[source.id]}),
-        DraftClient::verified_web(&session.client_id)?, false,
-    ).await?;
+    let reply = tenant
+        .core
+        .request_for_editor_as_owner(
+            "host.upload.restore",
+            json!({"threadId":thread_id,"attachmentRefIds":[source.id]}),
+            DraftClient::verified_web(&session.client_id)?,
+            false,
+        )
+        .await?;
     ensure!(reply.error.is_none(), "source_not_authorized");
     let views = reply.result.context("source_not_authorized")?;
     let view = &views[0];
-    ensure!(view["id"] == source.id && view["sourcePath"] == source.source_path
-        && view["displayName"] == source.display_name && view["kind"] == "file"
-        && source.kind == loom_core::local_attachment_source::LocalAttachmentKind::File
-        && view["mediaType"] == json!(source.media_type)
-        && view["byteSize"] == json!(source.observed_byte_size), "source_not_authorized");
+    ensure!(
+        view["id"] == source.id
+            && view["sourcePath"] == source.source_path
+            && view["displayName"] == source.display_name
+            && view["kind"] == "file"
+            && source.kind == loom_core::local_attachment_source::LocalAttachmentKind::File
+            && view["mediaType"] == json!(source.media_type)
+            && view["byteSize"] == json!(source.observed_byte_size),
+        "source_not_authorized"
+    );
     Ok(())
 }
 
@@ -2410,7 +2422,9 @@ async fn member_request(
         )
         .await;
     }
-    if !member_operation_allowed(body.operation.method(), &body.params) { return error(StatusCode::FORBIDDEN, "owner_only"); }
+    if !member_operation_allowed(body.operation.method(), &body.params) {
+        return error(StatusCode::FORBIDDEN, "owner_only");
+    }
     let root = match state.tenants.workspace_root_dir(tenant_key) {
         Ok(root) => root,
         Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"),
@@ -2468,7 +2482,16 @@ async fn member_request(
     if body.operation.method() == "camp.messages.send" {
         if let Some(sources) = body.params["sourceAttachments"].as_array() {
             for source in sources {
-                if authorize_member_source(&state, &session, &tenant, &body.params["threadId"], source).await.is_err() {
+                if authorize_member_source(
+                    &state,
+                    &session,
+                    &tenant,
+                    &body.params["threadId"],
+                    source,
+                )
+                .await
+                .is_err()
+                {
                     return error(StatusCode::FORBIDDEN, "source_not_authorized");
                 }
             }
@@ -2553,7 +2576,9 @@ fn invalidation_payload(
     }
     // Multi-user boundary (Owner simulation only): drop message invalidations for
     // camps this user cannot see; the thread id never leaks.
-    if let Some((multiuser, user)) = visible && multiuser.enabled() {
+    if let Some((multiuser, user)) = visible
+        && multiuser.enabled()
+    {
         if let Some(messages) = payload.get_mut("messages").and_then(Value::as_array_mut) {
             messages.retain(|message| {
                 message["threadId"]
@@ -2983,31 +3008,50 @@ fn auth_mail_origin(state: &WebState) -> Option<String> {
 
 fn fixed_mail_origin(origin: &str) -> Option<String> {
     let url = url::Url::parse(origin).ok()?;
-    if url.origin().ascii_serialization() != origin || !url.username().is_empty()
-        || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
-        || url.path() != "/" { return None; }
+    if url.origin().ascii_serialization() != origin
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return None;
+    }
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    (url.scheme() == "https" || (url.scheme() == "http" && loopback))
-        .then(|| origin.to_owned())
+    (url.scheme() == "https" || (url.scheme() == "http" && loopback)).then(|| origin.to_owned())
 }
 
 fn auth_mail_enabled(state: &WebState) -> bool {
     auth_mail_origin(state).is_some() && mail::mail_available()
 }
 
-fn mail_audit(store: &IdentityStore, action: &str, user: Option<&str>,
-              ip: Option<&str>, outcome: &str) -> Result<(), IdentityError> {
+fn mail_audit(
+    store: &IdentityStore,
+    action: &str,
+    user: Option<&str>,
+    ip: Option<&str>,
+    outcome: &str,
+) -> Result<(), IdentityError> {
     store.record_audit_checked(identity_store::AuditEvent {
-        id: String::new(), ts: 0, user_id: user.map(str::to_owned),
-        actor_user_id: user.map(str::to_owned), action: action.to_owned(),
-        method: Some("email".into()), ip: ip.map(str::to_owned), user_agent: None,
+        id: String::new(),
+        ts: 0,
+        user_id: user.map(str::to_owned),
+        actor_user_id: user.map(str::to_owned),
+        action: action.to_owned(),
+        method: Some("email".into()),
+        ip: ip.map(str::to_owned),
+        user_agent: None,
         detail: json!({"outcome": outcome}),
     })
 }
 
-fn spawn_auth_mail(state: &WebState, issued: identity_store::IssuedMail,
-                   purpose: identity_store::MailPurpose, origin: String,
-                   permit: tokio::sync::OwnedSemaphorePermit) {
+fn spawn_auth_mail(
+    state: &WebState,
+    issued: identity_store::IssuedMail,
+    purpose: identity_store::MailPurpose,
+    origin: String,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) {
     let store = state.identities.clone();
     tokio::spawn(async move {
         let _permit = permit;
@@ -3015,22 +3059,53 @@ fn spawn_auth_mail(state: &WebState, issued: identity_store::IssuedMail,
             identity_store::MailPurpose::Reset => ("重置 LOOM 密码", "reset-token"),
             identity_store::MailPurpose::Verify => ("验证 LOOM 邮箱", "verify-token"),
         };
-        let text = format!("{subject}\n\n{origin}/#{fragment}={}\n\n此链接 30 分钟内有效，只能用一次。如果这不是你本人操作的，请忽略这封邮件。", issued.token);
+        let text = format!(
+            "{subject}\n\n{origin}/#{fragment}={}\n\n此链接 30 分钟内有效，只能用一次。如果这不是你本人操作的，请忽略这封邮件。",
+            issued.token
+        );
         // No message, recipient, token, URL, provider body or error reaches logs.
-        if mail_audit(&store, "auth.mail_send", Some(&issued.user_id), None, "attempt").is_err() {
+        if mail_audit(
+            &store,
+            "auth.mail_send",
+            Some(&issued.user_id),
+            None,
+            "attempt",
+        )
+        .is_err()
+        {
             return;
         }
         let result = mail::send_mail(mail::MailMessage {
-            to: &issued.email, subject, text: &text,
-        }).await;
-        let _ = mail_audit(&store, "auth.mail_send", Some(&issued.user_id), None,
-            if result.is_ok() { "accepted_by_provider" } else { "failed" });
+            to: &issued.email,
+            subject,
+            text: &text,
+        })
+        .await;
+        let _ = mail_audit(
+            &store,
+            "auth.mail_send",
+            Some(&issued.user_id),
+            None,
+            if result.is_ok() {
+                "accepted_by_provider"
+            } else {
+                "failed"
+            },
+        );
     });
 }
 
 fn queue_verification(state: &WebState, user: &str) -> &'static str {
     let status = queue_verification_inner(state, user);
-    if mail_audit(&state.identities, "auth.verify_schedule", Some(user), None, status).is_err() {
+    if mail_audit(
+        &state.identities,
+        "auth.verify_schedule",
+        Some(user),
+        None,
+        status,
+    )
+    .is_err()
+    {
         return "unavailable";
     }
     status
@@ -3038,13 +3113,29 @@ fn queue_verification(state: &WebState, user: &str) -> &'static str {
 
 fn queue_verification_inner(state: &WebState, user: &str) -> &'static str {
     let (email, verified) = state.identities.email_verification(user);
-    let Some(email) = email.filter(|_| !verified) else { return "not_applicable"; };
-    if !auth_mail_enabled(state) { return "unavailable"; }
-    let Ok(permit) = state.mail_jobs.clone().try_acquire_owned() else { return "throttled"; };
-    match state.identities.issue_mail(identity_store::MailPurpose::Verify, &email, Some(user), state.sessions.now()) {
+    let Some(email) = email.filter(|_| !verified) else {
+        return "not_applicable";
+    };
+    if !auth_mail_enabled(state) {
+        return "unavailable";
+    }
+    let Ok(permit) = state.mail_jobs.clone().try_acquire_owned() else {
+        return "throttled";
+    };
+    match state.identities.issue_mail(
+        identity_store::MailPurpose::Verify,
+        &email,
+        Some(user),
+        state.sessions.now(),
+    ) {
         Ok(Some(issued)) => {
-            spawn_auth_mail(state, issued, identity_store::MailPurpose::Verify,
-                            auth_mail_origin(state).expect("checked origin"), permit);
+            spawn_auth_mail(
+                state,
+                issued,
+                identity_store::MailPurpose::Verify,
+                auth_mail_origin(state).expect("checked origin"),
+                permit,
+            );
             "sent"
         }
         Ok(None) => "not_applicable",
@@ -3055,10 +3146,15 @@ fn queue_verification_inner(state: &WebState, user: &str) -> &'static str {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct MailAddress { email: String }
+struct MailAddress {
+    email: String,
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct MailReset { token: String, password: String }
+struct MailReset {
+    token: String,
+    password: String,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EmptyMailRequest {}
@@ -3075,18 +3171,36 @@ async fn auth_password_request(
     let now = state.sessions.now();
     let admitted_ip = state.identities.admit_mail_ip(&ip, now);
     let Ok(Json(body)) = body else {
-        let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "invalid_input");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.reset_request",
+            None,
+            Some(&ip),
+            "invalid_input",
+        );
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
     if !auth_mail_enabled(&state) {
-        let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "unavailable");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.reset_request",
+            None,
+            Some(&ip),
+            "unavailable",
+        );
         return error(StatusCode::SERVICE_UNAVAILABLE, "identity_mail_unavailable");
     }
     // Rate limits run BEFORE any credential lookup, so 429 never leaks whether
     // an address is registered while still capping per-IP and per-email abuse.
     let admitted = admitted_ip && state.identities.admit_mail_email(&body.email, now);
     if !admitted {
-        let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "throttled");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.reset_request",
+            None,
+            Some(&ip),
+            "throttled",
+        );
         tokio::time::sleep_until(start + Duration::from_millis(500)).await;
         return error(StatusCode::TOO_MANY_REQUESTS, "identity_rate_limited");
     }
@@ -3097,20 +3211,53 @@ async fn auth_password_request(
         let background = state.clone();
         tokio::spawn(async move {
             let _transition = background.multiuser.identity_transition.read().await;
-            if mail_audit(&background.identities, "auth.reset_request", None, Some(&ip),
-                          "accepted").is_err() { return; }
-            match background.identities.issue_mail_admitted(identity_store::MailPurpose::Reset,
-                    &body.email, None, background.sessions.now()) {
-                Ok(Some(issued)) => spawn_auth_mail(&background, issued, identity_store::MailPurpose::Reset,
-                    auth_mail_origin(&background).expect("checked origin"), permit),
+            if mail_audit(
+                &background.identities,
+                "auth.reset_request",
+                None,
+                Some(&ip),
+                "accepted",
+            )
+            .is_err()
+            {
+                return;
+            }
+            match background.identities.issue_mail_admitted(
+                identity_store::MailPurpose::Reset,
+                &body.email,
+                None,
+                background.sessions.now(),
+            ) {
+                Ok(Some(issued)) => spawn_auth_mail(
+                    &background,
+                    issued,
+                    identity_store::MailPurpose::Reset,
+                    auth_mail_origin(&background).expect("checked origin"),
+                    permit,
+                ),
                 result => {
-                    let _ = mail_audit(&background.identities, "auth.reset_request", None, None,
-                        if result.is_err() { "throttled_or_failed" } else { "unmatched" });
+                    let _ = mail_audit(
+                        &background.identities,
+                        "auth.reset_request",
+                        None,
+                        None,
+                        if result.is_err() {
+                            "throttled_or_failed"
+                        } else {
+                            "unmatched"
+                        },
+                    );
                 }
             }
         });
     } else {
-        let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "capacity");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.reset_request",
+            None,
+            Some(&ip),
+            "capacity",
+        );
     }
     tokio::time::sleep_until(start + Duration::from_millis(500)).await;
     Json(json!({"status":"accepted", "delivery":"unconfirmed"})).into_response()
@@ -3120,12 +3267,17 @@ async fn auth_password_request(
 /// starting Core, listening sockets, loading assets or constructing WebState.
 #[derive(Clone)]
 struct MailTokenState {
-    identities: Arc<IdentityStore>, sessions: Arc<Sessions>, multiuser: Arc<multiuser::Multiuser>,
+    identities: Arc<IdentityStore>,
+    sessions: Arc<Sessions>,
+    multiuser: Arc<multiuser::Multiuser>,
 }
 impl axum::extract::FromRef<WebState> for MailTokenState {
     fn from_ref(state: &WebState) -> Self {
-        Self { identities: state.identities.clone(), sessions: state.sessions.clone(),
-               multiuser: state.multiuser.clone() }
+        Self {
+            identities: state.identities.clone(),
+            sessions: state.sessions.clone(),
+            multiuser: state.multiuser.clone(),
+        }
     }
 }
 
@@ -3136,22 +3288,40 @@ async fn auth_password_reset(
 ) -> Response {
     let ip = peer.ip().to_string();
     let Ok(Json(body)) = body else {
-        let _ = mail_audit(&state.identities, "auth.reset", None, Some(&ip), "invalid_input");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.reset",
+            None,
+            Some(&ip),
+            "invalid_input",
+        );
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
     let _transition = state.multiuser.identity_transition.write().await;
     if let Err(failure) = mail_audit(&state.identities, "auth.reset", None, Some(&ip), "attempt") {
         return identity_failure(failure);
     }
-    let result = state.identities.reset_password_with_mail(&body.token, &body.password,
-        state.sessions.now(), |user| {
-            state.sessions.revoke_all_sessions_for_password_reset(user)
+    let result = state.identities.reset_password_with_mail(
+        &body.token,
+        &body.password,
+        state.sessions.now(),
+        |user| {
+            state
+                .sessions
+                .revoke_all_sessions_for_password_reset(user)
                 .map_err(|_| IdentityError::Storage("session_storage_unavailable".into()))
-        });
+        },
+    );
     match result {
         Ok(()) => Json(json!({"status":"reset"})).into_response(),
         Err(failure) => {
-            let _ = mail_audit(&state.identities, "auth.reset", None, Some(&ip), failure.code());
+            let _ = mail_audit(
+                &state.identities,
+                "auth.reset",
+                None,
+                Some(&ip),
+                failure.code(),
+            );
             identity_failure(failure)
         }
     }
@@ -3164,24 +3334,40 @@ async fn auth_email_verify(
 ) -> Response {
     let ip = peer.ip().to_string();
     let Ok(Json(body)) = body else {
-        let _ = mail_audit(&state.identities, "auth.verify", None, Some(&ip), "invalid_input");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.verify",
+            None,
+            Some(&ip),
+            "invalid_input",
+        );
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
     let _transition = state.multiuser.identity_transition.write().await;
     if let Err(failure) = mail_audit(&state.identities, "auth.verify", None, Some(&ip), "attempt") {
         return identity_failure(failure);
     }
-    match state.identities.verify_email_with_mail(&body.token, state.sessions.now()) {
+    match state
+        .identities
+        .verify_email_with_mail(&body.token, state.sessions.now())
+    {
         Ok(()) => Json(json!({"status":"verified"})).into_response(),
         Err(failure) => {
-            let _ = mail_audit(&state.identities, "auth.verify", None, Some(&ip), failure.code());
+            let _ = mail_audit(
+                &state.identities,
+                "auth.verify",
+                None,
+                Some(&ip),
+                failure.code(),
+            );
             identity_failure(failure)
         }
     }
 }
 
 async fn auth_me_email_verification(
-    State(state): State<WebState>, Extension(session): Extension<Arc<Session>>,
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     body: Result<Json<EmptyMailRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
@@ -3189,50 +3375,128 @@ async fn auth_me_email_verification(
     let ip = peer.ip().to_string();
     let admitted = state.identities.admit_mail_ip(&ip, state.sessions.now());
     if body.is_err() {
-        let _ = mail_audit(&state.identities, "auth.verify_request", Some(&session.cloud_user_id), Some(&ip), "invalid_input");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.verify_request",
+            Some(&session.cloud_user_id),
+            Some(&ip),
+            "invalid_input",
+        );
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     }
-    if !state.sessions.is_live(&session) { return error(StatusCode::UNAUTHORIZED, "session_required"); }
-    if let Err(failure) = mail_audit(&state.identities, "auth.verify_request", Some(&session.cloud_user_id), Some(&ip), "attempt") {
+    if !state.sessions.is_live(&session) {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    if let Err(failure) = mail_audit(
+        &state.identities,
+        "auth.verify_request",
+        Some(&session.cloud_user_id),
+        Some(&ip),
+        "attempt",
+    ) {
         return identity_failure(failure);
     }
-    let status = if admitted { queue_verification(&state, &session.cloud_user_id) } else { "throttled" };
-    let _ = mail_audit(&state.identities, "auth.verify_request", Some(&session.cloud_user_id), Some(&ip), status);
+    let status = if admitted {
+        queue_verification(&state, &session.cloud_user_id)
+    } else {
+        "throttled"
+    };
+    let _ = mail_audit(
+        &state.identities,
+        "auth.verify_request",
+        Some(&session.cloud_user_id),
+        Some(&ip),
+        status,
+    );
     Json(json!({"status": status})).into_response()
 }
 
 async fn auth_admin_mail_test(
-    State(state): State<WebState>, Extension(session): Extension<Arc<Session>>,
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     body: Result<Json<MailAddress>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let ip = peer.ip().to_string();
     let Ok(Json(body)) = body else {
-        let _ = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "invalid_input");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.mail_test",
+            Some(&session.cloud_user_id),
+            Some(&ip),
+            "invalid_input",
+        );
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
-    let Some(email) = password::normalize_identifier(&body.email).ok().filter(|e| e.contains('@')) else {
-        let _ = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "invalid_input");
+    let Some(email) = password::normalize_identifier(&body.email)
+        .ok()
+        .filter(|e| e.contains('@'))
+    else {
+        let _ = mail_audit(
+            &state.identities,
+            "auth.mail_test",
+            Some(&session.cloud_user_id),
+            Some(&ip),
+            "invalid_input",
+        );
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
     if !auth_mail_enabled(&state) {
-        let _ = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "unavailable");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.mail_test",
+            Some(&session.cloud_user_id),
+            Some(&ip),
+            "unavailable",
+        );
         return error(StatusCode::SERVICE_UNAVAILABLE, "identity_mail_unavailable");
     }
-    if let Err(failure) = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "attempt") {
+    if let Err(failure) = mail_audit(
+        &state.identities,
+        "auth.mail_test",
+        Some(&session.cloud_user_id),
+        Some(&ip),
+        "attempt",
+    ) {
         return identity_failure(failure);
     }
     let Ok(_permit) = state.mail_jobs.clone().try_acquire_owned() else {
-        let _ = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "capacity");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.mail_test",
+            Some(&session.cloud_user_id),
+            Some(&ip),
+            "capacity",
+        );
         return error(StatusCode::SERVICE_UNAVAILABLE, "mail_delivery_failed");
     };
-    let result = mail::send_mail(mail::MailMessage { to: &email, subject: "LOOM 测试邮件", text: "这是一封 LOOM 发信配置测试邮件。" }).await;
-    if let Err(failure) = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip),
-        if result.is_ok() { "accepted_by_provider" } else { "failed" }) { return identity_failure(failure); }
+    let result = mail::send_mail(mail::MailMessage {
+        to: &email,
+        subject: "LOOM 测试邮件",
+        text: "这是一封 LOOM 发信配置测试邮件。",
+    })
+    .await;
+    if let Err(failure) = mail_audit(
+        &state.identities,
+        "auth.mail_test",
+        Some(&session.cloud_user_id),
+        Some(&ip),
+        if result.is_ok() {
+            "accepted_by_provider"
+        } else {
+            "failed"
+        },
+    ) {
+        return identity_failure(failure);
+    }
     match result {
         Ok(()) => Json(json!({"status":"accepted"})).into_response(),
-        Err(mail::MailError::Unavailable) => error(StatusCode::SERVICE_UNAVAILABLE, "identity_mail_unavailable"),
-        Err(mail::MailError::Failed) => error(StatusCode::SERVICE_UNAVAILABLE, "mail_delivery_failed"),
+        Err(mail::MailError::Unavailable) => {
+            error(StatusCode::SERVICE_UNAVAILABLE, "identity_mail_unavailable")
+        }
+        Err(mail::MailError::Failed) => {
+            error(StatusCode::SERVICE_UNAVAILABLE, "mail_delivery_failed")
+        }
     }
 }
 
@@ -3294,7 +3558,12 @@ async fn auth_login(
     };
     let ticket = match state.sessions.login_ticket_for_user(&user.id) {
         Ok(ticket) => ticket,
-        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "session_storage_unavailable"),
+        Err(_) => {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "session_storage_unavailable",
+            );
+        }
     };
     Json(json!({"ticket": ticket, "user": user})).into_response()
 }
@@ -3351,14 +3620,25 @@ async fn auth_invite_redeem(
     };
     let ticket = match state.sessions.login_ticket_for_user(&user.id) {
         Ok(ticket) => ticket,
-        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "session_storage_unavailable"),
+        Err(_) => {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "session_storage_unavailable",
+            );
+        }
     };
     // An accepted invitation/ticket is never failed because delivery is absent,
     // saturated or rejected. The account page can resend later.
     if mail_admitted {
         let _ = queue_verification(&state, &user.id);
     } else {
-        let _ = mail_audit(&state.identities, "auth.verify_schedule", Some(&user.id), Some(&ip), "throttled");
+        let _ = mail_audit(
+            &state.identities,
+            "auth.verify_schedule",
+            Some(&user.id),
+            Some(&ip),
+            "throttled",
+        );
     }
     Json(json!({"ticket": ticket, "user": user})).into_response()
 }
@@ -3429,7 +3709,9 @@ async fn auth_oauth_start(
             if state.identities.validate_invite(&token).is_err() {
                 return error(StatusCode::BAD_REQUEST, "identity_invite_invalid");
             }
-            OAuthIntent::RedeemInvite { invite_token: token }
+            OAuthIntent::RedeemInvite {
+                invite_token: token,
+            }
         }
         _ => return error(StatusCode::BAD_REQUEST, "identity_invalid_input"),
     };
@@ -3527,7 +3809,9 @@ async fn auth_oauth_callback(
     let Some(pending_state) = query_value(query, "state") else {
         return oauth_redirect_error("oauth_invalid_state");
     };
-    let cookie = headers.get(header::COOKIE).and_then(|value| value.to_str().ok());
+    let cookie = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok());
     let (intent, identity) = match state
         .oauth
         .complete(provider, &code, &pending_state, cookie)
@@ -3597,12 +3881,10 @@ async fn auth_oauth_callback(
     };
     match outcome {
         Ok(OAuthOutcome::Bound) => redirect("/?section=account"),
-        Ok(OAuthOutcome::Ticket(user_id)) => {
-            match state.sessions.login_ticket_for_user(&user_id) {
-                Ok(ticket) => redirect(&format!("/#login-ticket={ticket}")),
-                Err(_) => oauth_redirect_error("session_storage_unavailable"),
-            }
-        }
+        Ok(OAuthOutcome::Ticket(user_id)) => match state.sessions.login_ticket_for_user(&user_id) {
+            Ok(ticket) => redirect(&format!("/#login-ticket={ticket}")),
+            Err(_) => oauth_redirect_error("session_storage_unavailable"),
+        },
         Err(failure) => oauth_redirect_error(failure.code()),
     }
 }
@@ -3660,18 +3942,26 @@ async fn auth_me_password(
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
     let user_id = session.cloud_user_id.clone();
-    match state
-        .identities
-        .set_password_credential(&user_id, &body.identifier, &body.password, &user_id)
-    {
+    match state.identities.set_password_credential(
+        &user_id,
+        &body.identifier,
+        &body.password,
+        &user_id,
+    ) {
         Ok(credential) => {
             if mail_admitted {
                 let _ = queue_verification(&state, &user_id);
             } else {
-                let _ = mail_audit(&state.identities, "auth.verify_schedule", Some(&user_id), Some(&ip), "throttled");
+                let _ = mail_audit(
+                    &state.identities,
+                    "auth.verify_schedule",
+                    Some(&user_id),
+                    Some(&ip),
+                    "throttled",
+                );
             }
             Json(json!({"credential": credential})).into_response()
-        },
+        }
         Err(failure) => identity_failure(failure),
     }
 }
@@ -3725,35 +4015,97 @@ mod tests {
         use super::*;
         use tower::ServiceExt;
         for (origin, allowed) in [
-            ("https://loom.example.test", true), ("http://127.0.0.1:3000", true),
-            ("http://loom.example.test", false), ("https://user@loom.example.test", false),
-            ("https://loom.example.test/path", false), ("https://loom.example.test#x", false),
-        ] { assert_eq!(fixed_mail_origin(origin).is_some(), allowed); }
+            ("https://loom.example.test", true),
+            ("http://127.0.0.1:3000", true),
+            ("http://loom.example.test", false),
+            ("https://user@loom.example.test", false),
+            ("https://loom.example.test/path", false),
+            ("https://loom.example.test#x", false),
+        ] {
+            assert_eq!(fixed_mail_origin(origin).is_some(), allowed);
+        }
         let identities = Arc::new(IdentityStore::mail_test_store());
         let sessions = Arc::new(Sessions::new(&new_token().unwrap()).unwrap());
         let absent = std::env::temp_dir().join(format!("loom-mail-http-{}", new_token().unwrap()));
         // Reads a missing sidecar only; never creates a filesystem fixture.
         let multiuser = Arc::new(multiuser::Multiuser::open(&absent, sessions.clone()).unwrap());
-        identities.set_password_credential("owner", "owner@example.test", "correct horse battery", "owner").unwrap();
+        identities
+            .set_password_credential(
+                "owner",
+                "owner@example.test",
+                "correct horse battery",
+                "owner",
+            )
+            .unwrap();
         let now = sessions.now();
-        let proof = identities.issue_mail(identity_store::MailPurpose::Verify, "owner@example.test", Some("owner"), now).unwrap().unwrap();
-        let state = MailTokenState { identities: identities.clone(), sessions: sessions.clone(), multiuser: multiuser.clone() };
+        let proof = identities
+            .issue_mail(
+                identity_store::MailPurpose::Verify,
+                "owner@example.test",
+                Some("owner"),
+                now,
+            )
+            .unwrap()
+            .unwrap();
+        let state = MailTokenState {
+            identities: identities.clone(),
+            sessions: sessions.clone(),
+            multiuser: multiuser.clone(),
+        };
         let app = Router::new()
             .route("/reset", post(auth_password_reset))
             .route("/verify", post(auth_email_verify))
-            .layer(Extension(axum::extract::ConnectInfo("127.0.0.1:1234".parse::<std::net::SocketAddr>().unwrap())))
+            .layer(Extension(axum::extract::ConnectInfo(
+                "127.0.0.1:1234".parse::<std::net::SocketAddr>().unwrap(),
+            )))
             .with_state(state);
-        let request = |path: &str, body: Value| axum::http::Request::builder()
-            .method("POST").uri(path).header("content-type", "application/json")
-            .body(axum::body::Body::from(body.to_string())).unwrap();
-        let response = app.clone().oneshot(request("/verify", json!({"token":proof.token}))).await.unwrap();
+        let request = |path: &str, body: Value| {
+            axum::http::Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap()
+        };
+        let response = app
+            .clone()
+            .oneshot(request("/verify", json!({"token":proof.token})))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let reset = identities.issue_mail(identity_store::MailPurpose::Reset, "owner@example.test", None, now).unwrap().unwrap();
-        let invalid = app.clone().oneshot(request("/reset", json!({"token":"invalid","password":"replacement password phrase"}))).await.unwrap();
+        let reset = identities
+            .issue_mail(
+                identity_store::MailPurpose::Reset,
+                "owner@example.test",
+                None,
+                now,
+            )
+            .unwrap()
+            .unwrap();
+        let invalid = app
+            .clone()
+            .oneshot(request(
+                "/reset",
+                json!({"token":"invalid","password":"replacement password phrase"}),
+            ))
+            .await
+            .unwrap();
         assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
-        let bytes = axum::body::to_bytes(invalid.into_body(), 1024).await.unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["error"]["code"], "identity_link_invalid");
-        let short = app.clone().oneshot(request("/reset", json!({"token":reset.token,"password":"short"}))).await.unwrap();
+        let bytes = axum::body::to_bytes(invalid.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["error"]["code"],
+            "identity_link_invalid"
+        );
+        let short = app
+            .clone()
+            .oneshot(request(
+                "/reset",
+                json!({"token":reset.token,"password":"short"}),
+            ))
+            .await
+            .unwrap();
         assert_eq!(short.status(), StatusCode::BAD_REQUEST);
         // Mimic the production read-fenced authorize->await->issue path. Poll
         // the actual reset handler until blocked on WRITE, then finish issuance.
@@ -3761,7 +4113,10 @@ mod tests {
         let read = multiuser.identity_transition.read().await;
         let ticket = sessions.login_ticket_for_user("owner").unwrap();
         let grant = sessions.authorize_ticket(&ticket).unwrap();
-        let reset_request = app.clone().oneshot(request("/reset", json!({"token":reset.token,"password":"replacement password phrase"})));
+        let reset_request = app.clone().oneshot(request(
+            "/reset",
+            json!({"token":reset.token,"password":"replacement password phrase"}),
+        ));
         tokio::pin!(reset_request);
         let waker = std::task::Waker::noop();
         let mut context = std::task::Context::from_waker(waker);
@@ -3770,13 +4125,32 @@ mod tests {
         drop(read);
         let response = reset_request.await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"status":"reset"}));
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"status":"reset"})
+        );
         assert!(sessions.authenticate(&bearer).is_none());
         assert!(*issued.revoked.borrow());
-        assert!(identities.authenticate_password("owner@example.test", "correct horse battery", None).is_err());
-        assert!(identities.authenticate_password("owner@example.test", "replacement password phrase", None).is_ok());
-        let replay = app.oneshot(request("/reset", json!({"token":reset.token,"password":"replacement password phrase"}))).await.unwrap();
+        assert!(
+            identities
+                .authenticate_password("owner@example.test", "correct horse battery", None)
+                .is_err()
+        );
+        assert!(
+            identities
+                .authenticate_password("owner@example.test", "replacement password phrase", None)
+                .is_ok()
+        );
+        let replay = app
+            .oneshot(request(
+                "/reset",
+                json!({"token":reset.token,"password":"replacement password phrase"}),
+            ))
+            .await
+            .unwrap();
         assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
     }
 
@@ -3806,19 +4180,44 @@ mod tests {
     #[tokio::test]
     async fn member_host_routes_keep_the_not_found_owner_gate() {
         let source = include_str!("lib.rs");
-        let host_routes = source.split("let host_global = Router::new()").nth(1).unwrap()
-            .split("let auth_public:").next().unwrap();
-        for route in ["/native-discovery", "/computer/agents/grant", "/updates", "/computer/status", "/computer/input", "/avatars"] {
-            assert!(host_routes.contains(format!("\"{route}\"").as_str()), "{route} must stay Owner-only");
+        let host_routes = source
+            .split("let host_global = Router::new()")
+            .nth(1)
+            .unwrap()
+            .split("let auth_public:")
+            .next()
+            .unwrap();
+        for route in [
+            "/native-discovery",
+            "/computer/agents/grant",
+            "/updates",
+            "/computer/status",
+            "/computer/input",
+            "/avatars",
+        ] {
+            assert!(
+                host_routes.contains(format!("\"{route}\"").as_str()),
+                "{route} must stay Owner-only"
+            );
         }
         assert!(host_routes.contains("require_owner"));
-        let admin_routes = source.split("let admin: Router<WebState>").nth(1).unwrap()
-            .split("let authenticated:").next().unwrap();
+        let admin_routes = source
+            .split("let admin: Router<WebState>")
+            .nth(1)
+            .unwrap()
+            .split("let authenticated:")
+            .next()
+            .unwrap();
         assert!(admin_routes.contains("require_owner"));
         let denial = super::owner_route_denial(Some(super::UserRole::Member)).unwrap();
         assert_eq!(denial.status(), axum::http::StatusCode::NOT_FOUND);
-        let bytes = axum::body::to_bytes(denial.into_body(), 1024).await.unwrap();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["error"]["code"], "resource_not_found");
+        let bytes = axum::body::to_bytes(denial.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["error"]["code"],
+            "resource_not_found"
+        );
         assert!(super::owner_route_denial(Some(super::UserRole::Owner)).is_none());
     }
 
@@ -3829,8 +4228,13 @@ mod tests {
     #[test]
     fn node_scoped_agent_routes_are_tenant_owned_while_host_agents_stay_owner_only() {
         let source = include_str!("lib.rs");
-        let host_routes = source.split("let host_global = Router::new()").nth(1).unwrap()
-            .split("let auth_public:").next().unwrap();
+        let host_routes = source
+            .split("let host_global = Router::new()")
+            .nth(1)
+            .unwrap()
+            .split("let auth_public:")
+            .next()
+            .unwrap();
         for route in [
             "/computer/agents/grant",
             "/computer/agents/list",
@@ -3838,8 +4242,10 @@ mod tests {
             "/computer/agents/mode",
             "/computer/agents/mode/status",
         ] {
-            assert!(host_routes.contains(format!("\"{route}\"").as_str()),
-                "{route} stays Owner-only");
+            assert!(
+                host_routes.contains(format!("\"{route}\"").as_str()),
+                "{route} stays Owner-only"
+            );
         }
         assert!(host_routes.contains("require_owner"));
         for route in [
@@ -3849,38 +4255,71 @@ mod tests {
             "/computer/nodes/{node_id}/agents/mode",
             "/computer/nodes/{node_id}/agents/mode/status",
         ] {
-            assert!(!host_routes.contains(format!("\"{route}\"").as_str()),
-                "{route} is tenant-scoped, not Owner-gated");
+            assert!(
+                !host_routes.contains(format!("\"{route}\"").as_str()),
+                "{route} is tenant-scoped, not Owner-gated"
+            );
         }
-        let member_routes = source.split("let authenticated: Router<WebState> = Router::new()").nth(1).unwrap()
-            .split("let cloud: Router<WebState>").next().unwrap();
+        let member_routes = source
+            .split("let authenticated: Router<WebState> = Router::new()")
+            .nth(1)
+            .unwrap()
+            .split("let cloud: Router<WebState>")
+            .next()
+            .unwrap();
         for (route, handler) in [
             ("/computer/nodes/{node_id}/agents/grant", "node_grant"),
             ("/computer/nodes/{node_id}/agents/list", "node_list"),
             ("/computer/nodes/{node_id}/agents/revoke", "node_revoke"),
             ("/computer/nodes/{node_id}/agents/mode", "node_set_mode"),
-            ("/computer/nodes/{node_id}/agents/mode/status", "node_mode_status"),
+            (
+                "/computer/nodes/{node_id}/agents/mode/status",
+                "node_mode_status",
+            ),
         ] {
-            assert!(member_routes.contains(format!("\"{route}\"").as_str()),
-                "{route} is mounted with Session tenant scoping");
-            assert!(member_routes.contains(format!("computer_agent::{handler}").as_str()),
-                "{route} runs the tenant handler");
+            assert!(
+                member_routes.contains(format!("\"{route}\"").as_str()),
+                "{route} is mounted with Session tenant scoping"
+            );
+            assert!(
+                member_routes.contains(format!("computer_agent::{handler}").as_str()),
+                "{route} runs the tenant handler"
+            );
         }
         // The private tenant pipe admits the member-Core MCP operations the member's own node
         // grant needs, and nothing on the browser request path does.
         for (method, params) in [
             ("mcp.config.get", json!({})),
-            ("mcp.servers.reveal", json!({"expectedConfigDigest":"d","serverId":"s"})),
-            ("mcp.servers.create", json!({"expectedConfigDigest":"d","definitionJson":"{}"})),
-            ("mcp.servers.setMembers", json!({"expectedConfigDigest":"d","serverId":"s","agentIds":["a"],"acknowledgeHighRisk":false})),
-            ("mcp.servers.setEnabled", json!({"expectedConfigDigest":"d","serverId":"s","enabled":true})),
-            ("mcp.servers.delete", json!({"expectedConfigDigest":"d","serverId":"s"})),
+            (
+                "mcp.servers.reveal",
+                json!({"expectedConfigDigest":"d","serverId":"s"}),
+            ),
+            (
+                "mcp.servers.create",
+                json!({"expectedConfigDigest":"d","definitionJson":"{}"}),
+            ),
+            (
+                "mcp.servers.setMembers",
+                json!({"expectedConfigDigest":"d","serverId":"s","agentIds":["a"],"acknowledgeHighRisk":false}),
+            ),
+            (
+                "mcp.servers.setEnabled",
+                json!({"expectedConfigDigest":"d","serverId":"s","enabled":true}),
+            ),
+            (
+                "mcp.servers.delete",
+                json!({"expectedConfigDigest":"d","serverId":"s"}),
+            ),
             ("members.executionTarget.get", json!({"memberId":"a"})),
         ] {
-            assert!(super::tenant_core_operation_allowed(method, &params),
-                "{method} is admitted on the private tenant pipe");
-            assert!(!super::member_operation_allowed(method, &params),
-                "{method} must stay closed to browser /request");
+            assert!(
+                super::tenant_core_operation_allowed(method, &params),
+                "{method} is admitted on the private tenant pipe"
+            );
+            assert!(
+                !super::member_operation_allowed(method, &params),
+                "{method} must stay closed to browser /request"
+            );
         }
         // No parameter can name another tenant or the Owner, so the pipe cannot be steered.
         for params in [
@@ -3888,11 +4327,19 @@ mod tests {
             json!({"owner":"owner","serverId":"s"}),
             json!({"memberId":"agent","serverId":"s"}),
         ] {
-            assert!(!super::tenant_core_operation_allowed("mcp.servers.create", &params),
-                "{params} must not select a tenant");
+            assert!(
+                !super::tenant_core_operation_allowed("mcp.servers.create", &params),
+                "{params} must not select a tenant"
+            );
         }
-        assert!(!super::tenant_core_operation_allowed("members.executionTarget.get", &json!({"memberId":7})));
-        assert!(!super::tenant_core_operation_allowed("mcp.servers.create", &json!(null)));
+        assert!(!super::tenant_core_operation_allowed(
+            "members.executionTarget.get",
+            &json!({"memberId":7})
+        ));
+        assert!(!super::tenant_core_operation_allowed(
+            "mcp.servers.create",
+            &json!(null)
+        ));
     }
 
     #[test]
@@ -3900,25 +4347,52 @@ mod tests {
         let mut params = json!({"commandId":"fixture", "threadId":"fixture",
             "content":{"version":2,"segments":[{"kind":"text","text":"hello"}]},
             "sourceAttachments":[],"quotes":[],"execution":null});
-        assert!(super::member_operation_allowed("camp.messages.send", &params));
+        assert!(super::member_operation_allowed(
+            "camp.messages.send",
+            &params
+        ));
         params["sourceAttachments"] = json!([{"sourcePath":"/etc/passwd"}]);
-        assert!(!super::member_operation_allowed("camp.messages.send", &params));
+        assert!(!super::member_operation_allowed(
+            "camp.messages.send",
+            &params
+        ));
         params["sourceAttachments"] = json!([{"id":uuid::Uuid::new_v4().to_string(),
             "sourcePath":"/tenant/core/uploads/attempt/source", "displayName":"own.txt",
             "kind":"file", "mediaType":null,"observedByteSize":8}]);
-        assert!(super::member_operation_allowed("camp.messages.send", &params));
+        assert!(super::member_operation_allowed(
+            "camp.messages.send",
+            &params
+        ));
         params["content"]["segments"] = json!([]);
-        assert!(super::member_operation_allowed("camp.messages.send", &params));
+        assert!(super::member_operation_allowed(
+            "camp.messages.send",
+            &params
+        ));
         params["execution"] = json!({"nodeId":"host"});
-        assert!(!super::member_operation_allowed("camp.messages.send", &params));
-        assert!(!super::member_operation_allowed("camps.create", &json!({"workspace":"/host"})));
+        assert!(!super::member_operation_allowed(
+            "camp.messages.send",
+            &params
+        ));
+        assert!(!super::member_operation_allowed(
+            "camps.create",
+            &json!({"workspace":"/host"})
+        ));
         assert!(!super::member_operation_allowed("nodes.list", &json!({})));
         let assignment = json!({"commandId":"assign-1","command":{
             "memoryId":"memory-1","expectedVersion":1,"companionAgentId":"agent-1"
         }});
-        assert!(super::member_operation_allowed("memory.assign", &assignment));
-        assert!(super::tenant_core_operation_allowed("memory.assign", &assignment));
-        assert!(!super::member_operation_allowed("memory.assignAll", &assignment));
+        assert!(super::member_operation_allowed(
+            "memory.assign",
+            &assignment
+        ));
+        assert!(super::tenant_core_operation_allowed(
+            "memory.assign",
+            &assignment
+        ));
+        assert!(!super::member_operation_allowed(
+            "memory.assignAll",
+            &assignment
+        ));
         for internal in [
             "host.upload.bind",
             "host.upload.reconcile",
@@ -3928,15 +4402,39 @@ mod tests {
             "host.upload.restore",
             "host.attachment.resolve",
         ] {
-            assert!(!super::member_operation_allowed(internal, &json!({})), "{internal} must remain closed to browser /request");
-            assert!(super::tenant_core_operation_allowed(internal, &json!({})), "{internal} must be admitted on private tenant-core pipe");
+            assert!(
+                !super::member_operation_allowed(internal, &json!({})),
+                "{internal} must remain closed to browser /request"
+            );
+            assert!(
+                super::tenant_core_operation_allowed(internal, &json!({})),
+                "{internal} must be admitted on private tenant-core pipe"
+            );
         }
-        assert!(super::tenant_core_operation_allowed("host.editor.resolve", &json!(null)));
-        assert!(!super::member_operation_allowed("host.editor.resolve", &json!(null)));
-        assert!(!super::tenant_core_operation_allowed("host.editor.resolve", &json!({})));
-        assert!(!super::tenant_core_operation_allowed("host.editor.resolve", &json!({"clientId":"a".repeat(64),"proof":"b".repeat(64)})));
-        assert!(!super::member_operation_allowed("host.editor.resolve", &json!({"clientId":"a".repeat(64),"proof":"b".repeat(64)})));
-        assert!(!super::tenant_core_operation_allowed("nodes.list", &json!({})));
+        assert!(super::tenant_core_operation_allowed(
+            "host.editor.resolve",
+            &json!(null)
+        ));
+        assert!(!super::member_operation_allowed(
+            "host.editor.resolve",
+            &json!(null)
+        ));
+        assert!(!super::tenant_core_operation_allowed(
+            "host.editor.resolve",
+            &json!({})
+        ));
+        assert!(!super::tenant_core_operation_allowed(
+            "host.editor.resolve",
+            &json!({"clientId":"a".repeat(64),"proof":"b".repeat(64)})
+        ));
+        assert!(!super::member_operation_allowed(
+            "host.editor.resolve",
+            &json!({"clientId":"a".repeat(64),"proof":"b".repeat(64)})
+        ));
+        assert!(!super::tenant_core_operation_allowed(
+            "nodes.list",
+            &json!({})
+        ));
     }
 
     /// The epoch of the process under test. Cursors from any other value belong

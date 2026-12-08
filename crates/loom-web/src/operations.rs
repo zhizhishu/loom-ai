@@ -1051,7 +1051,8 @@ fn project_loom_stage_review(review: &serde_json::Value) -> serde_json::Value {
             "reviewedAt",
         ],
     );
-    if let (Some(results), Some(object)) = (review.get("criteriaResults"), projected.as_object_mut())
+    if let (Some(results), Some(object)) =
+        (review.get("criteriaResults"), projected.as_object_mut())
     {
         object.insert(
             "criteriaResults".into(),
@@ -1307,7 +1308,10 @@ mod tests {
             "a nested per-criterion verdict keeps only criterionId, satisfied, evidenceIds and note"
         );
         assert_eq!(projected["dispatches"][0]["status"], json!("waiting"));
-        assert_eq!(projected["dispatches"][0]["agentRunId"], json!("run_fixture"));
+        assert_eq!(
+            projected["dispatches"][0]["agentRunId"],
+            json!("run_fixture")
+        );
         assert_eq!(projected["evaluatedAt"], json!("2026-01-01T00:00:00Z"));
         assert!(!projected.to_string().contains("secret"));
         assert!(

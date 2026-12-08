@@ -40,8 +40,8 @@ use crate::{
         ThreadTurnExecutionBudgetExhaustionReason, ThreadTurnExecutionBudgetRequest,
     },
     local_attachment_source::{
-        LocalAttachmentSourceRef, parse_source_attachments, serialize_source_attachments,
-        validate_source_attachments_with_policy, AttachmentSourcePolicy,
+        AttachmentSourcePolicy, LocalAttachmentSourceRef, parse_source_attachments,
+        serialize_source_attachments, validate_source_attachments_with_policy,
     },
     managed_attachment::{
         CommitManagedAttachmentIngest, ManagedAttachmentIngestSource, ManagedAttachmentService,
@@ -1231,11 +1231,7 @@ impl CollaborationService {
                     updated_at = ?3
                 WHERE id = ?1
                 "#,
-                params![
-                    envelope.payload.camp_id,
-                    envelope.payload.hidden,
-                    now
-                ],
+                params![envelope.payload.camp_id, envelope.payload.hidden, now],
             )?;
             let hidden_at: Option<String> = transaction.query_row(
                 "SELECT list_hidden_at FROM camp WHERE id = ?1",
@@ -3165,9 +3161,10 @@ impl CollaborationService {
             let prepared = prepare(transaction)?;
             let prepared = match prepared {
                 Ok(submission) => {
-                    if let Err(failure) =
-                        validate_source_attachments_with_policy(&submission.source_attachments, &self.source_policy)
-                    {
+                    if let Err(failure) = validate_source_attachments_with_policy(
+                        &submission.source_attachments,
+                        &self.source_policy,
+                    ) {
                         Err(rejected(
                             failure.code().as_str(),
                             "A Source Attachment is unavailable; repair the message before sending",
@@ -4046,7 +4043,9 @@ pub(crate) fn admit_loom_dispatch_message(
     )?;
     ensure_resolution_conversations(transaction, &camp_id, &mut resolution, admission.now)?;
     let body = loom_handoff_body(transaction, admission)?;
-    let content = normalize_content(vec![StructuredThreadMessageSegment::Text { text: body.clone() }]);
+    let content = normalize_content(vec![StructuredThreadMessageSegment::Text {
+        text: body.clone(),
+    }]);
     let camp_message_id = Uuid::new_v4().to_string();
     // LOOM work is never a DurableTask, so `taskId` stays None. The purpose reuses the approved
     // handoff sentence for this kind instead of introducing new model-visible wording.
@@ -4256,7 +4255,9 @@ fn loom_handoff_guidance(kind: &str) -> &'static str {
         "EXECUTE" | "REWORK" => {
             "The JSON line above is this Task's definition: title, description, revision, assignee and its acceptance criteria, read by Core from the approved plan. Work only on this Task, inside this Mission's working directory, with the file tools your runtime actually grants; do not guess a parent directory, a database path or a file name that the definition does not name. If this Run exposes the LOOM CLI, `loom loom status` and `loom loom inspect --task-id <taskId>` read the same state. Core has already claimed this Task for this Run before your first tool call, and claiming it again returns that same claim and fence instead of taking a new one. If, and only if, this Run exposes a LOOM evidence or submit tool, register the file you wrote and submit it under the Task's criteria; if it does not, stop after writing, report the absolute path you wrote, and state that submission is unresolved for the authenticated Host. This handoff does not prove that a Candidate was recorded, accepted or published; only the corresponding Core receipt proves such a change."
         }
-        _ => "Read current state with `loom loom status` and `loom loom inspect --task-id <taskId>` before acting.",
+        _ => {
+            "Read current state with `loom loom status` and `loom loom inspect --task-id <taskId>` before acting."
+        }
     }
 }
 
@@ -7779,8 +7780,7 @@ mod hidden_camp_tests {
     use super::*;
     use crate::{
         camp_attachment::ThreadAttachmentStore,
-        camp_content::StructuredThreadMessageSegment as Segment,
-        command::CommandResultStatus,
+        camp_content::StructuredThreadMessageSegment as Segment, command::CommandResultStatus,
     };
 
     fn user_envelope<P>(id: &str, camp_id: Option<&str>, payload: P) -> CommandEnvelope<P> {
@@ -7901,7 +7901,9 @@ mod hidden_camp_tests {
             .unwrap();
         assert_eq!(hide.result.payload["hidden"], json!(true));
 
-        let replay = service.send_user_camp_message(&mut database, &first).unwrap();
+        let replay = service
+            .send_user_camp_message(&mut database, &first)
+            .unwrap();
         assert!(replay.replayed);
         assert_eq!(replay.result.code, admitted.result.code);
         assert_eq!(replay.result.payload, admitted.result.payload);
@@ -9791,12 +9793,8 @@ mod slow_tests {
     fn removal_requires_the_previewed_generation_and_the_member_version() {
         let (mut database, directory) = test_database();
         let service = CollaborationService::default();
-        let camp_id = create_camp_with_members(
-            &service,
-            &mut database,
-            &directory,
-            &["agent_1", "agent_2"],
-        );
+        let camp_id =
+            create_camp_with_members(&service, &mut database, &directory, &["agent_1", "agent_2"]);
         let preview = service
             .camp_member_removal_preview(&database, &camp_id, "agent_2")
             .unwrap()
@@ -9932,7 +9930,10 @@ mod slow_tests {
             .unwrap()
             .unwrap();
         assert!(!ended.removable);
-        assert_eq!(ended.blocker_code.as_deref(), Some("camp.member_not_active"));
+        assert_eq!(
+            ended.blocker_code.as_deref(),
+            Some("camp.member_not_active")
+        );
         let removed_again = service
             .remove_camp_member(
                 &mut database,
@@ -10360,7 +10361,8 @@ mod slow_tests {
             .unwrap();
         assert_eq!(restored.result.payload["hidden"], json!(false));
         assert!(
-            ReadModelService.hidden_camps(&mut database)
+            ReadModelService
+                .hidden_camps(&mut database)
                 .unwrap()
                 .is_empty(),
             "assertion restoring_puts_it_back_in_the_list"
@@ -10371,7 +10373,10 @@ mod slow_tests {
                 row.get(0)
             })
             .unwrap();
-        assert!(!title.is_empty(), "assertion the_group_and_its_history_stay");
+        assert!(
+            !title.is_empty(),
+            "assertion the_group_and_its_history_stay"
+        );
         drop(database);
         std::fs::remove_dir_all(directory).expect("temporary database should be removable");
     }

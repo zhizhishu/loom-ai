@@ -1099,8 +1099,7 @@ mod tests {
     // No environment mutation or real credentials are used by this fixture.
     #[test]
     fn native_layers_preserve_byok_precedence_mcp_cwd_and_catalog_authority() {
-        let root =
-            std::env::temp_dir().join(format!("loom-zcode-config-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-zcode-config-{}", uuid::Uuid::new_v4()));
         let home = root.join("home");
         let project = root.join("project");
         let cwd = project.join("nested");

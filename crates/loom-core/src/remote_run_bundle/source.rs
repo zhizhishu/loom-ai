@@ -199,17 +199,24 @@ pub(crate) fn capture_in_existing_transaction(
         for (name, definition) in &servers {
             if reference_servers {
                 return Err(BundleSourceError::error(
-                    "bundle_mcp_reference_runtime_unsupported", name,
+                    "bundle_mcp_reference_runtime_unsupported",
+                    name,
                 ));
             }
             if let McpServerDefinition::Stdio { command, .. } = definition {
                 if command.contains(['/', '\\', ':']) {
-                    return Err(BundleSourceError::error("bundle_mcp_command_not_portable", name));
+                    return Err(BundleSourceError::error(
+                        "bundle_mcp_command_not_portable",
+                        name,
+                    ));
                 }
             }
             crate::mcp_projection::mcp_projection_transport_supported(
-                adapter, params.reported_runtime_version.as_deref(), definition.transport_name(),
-            ).map_err(|_| BundleSourceError::error("bundle_selected_mcp_unavailable", name))?;
+                adapter,
+                params.reported_runtime_version.as_deref(),
+                definition.transport_name(),
+            )
+            .map_err(|_| BundleSourceError::error("bundle_selected_mcp_unavailable", name))?;
         }
     } else if reference_servers {
         // The projector resolves A's own environment, so it must not see a
@@ -1106,49 +1113,115 @@ mod tests {
                 _ => panic!("selected MCP fixture mutation was refused"),
             }
         }
-        let directory = std::env::temp_dir()
-            .join(format!("loom-native-mcp-source-{}", uuid::Uuid::new_v4()));
-        let directory = crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("loom-native-mcp-source-{}", uuid::Uuid::new_v4()));
+        let directory =
+            crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
         let database = Database::open(&directory).unwrap();
         crate::test_support::seed_test_members(&database).unwrap();
-        let member = AgentProfileService::default().list_profiles(&database).unwrap()[0].agent_id.clone();
-        let known = AgentProfileService::default().all_profile_ids(&database).unwrap();
+        let member = AgentProfileService::default()
+            .list_profiles(&database)
+            .unwrap()[0]
+            .agent_id
+            .clone();
+        let known = AgentProfileService::default()
+            .all_profile_ids(&database)
+            .unwrap();
         let store = McpConfigStore::new(directory.join("mcp.json"));
         let definitions = [
-            ("docs", json!({"command":"only-on-b-mcp","args":[],"env":{}})),
-            ("web", json!({"url":"https://example.test/mcp","headers":{}})),
+            (
+                "docs",
+                json!({"command":"only-on-b-mcp","args":[],"env":{}}),
+            ),
+            (
+                "web",
+                json!({"url":"https://example.test/mcp","headers":{}}),
+            ),
         ];
         for (name, definition) in &definitions {
-            let created = config(store.create(CreateMcpServerParams {
-                expected_config_digest: store.get(&known).unwrap().config_digest,
-                definition_json: json!({"mcpServers":{(*name):definition}}).to_string(),
-            }, &known).unwrap());
-            let id = created.servers.iter().find(|server| server.name == *name).unwrap().server_id.clone();
-            config(store.set_members(SetMcpMembersParams {
-                expected_config_digest: created.config_digest,
-                server_id: id, agent_ids: vec![member.clone()], acknowledge_high_risk: true,
-            }, &known).unwrap());
+            let created = config(
+                store
+                    .create(
+                        CreateMcpServerParams {
+                            expected_config_digest: store.get(&known).unwrap().config_digest,
+                            definition_json: json!({"mcpServers":{(*name):definition}}).to_string(),
+                        },
+                        &known,
+                    )
+                    .unwrap(),
+            );
+            let id = created
+                .servers
+                .iter()
+                .find(|server| server.name == *name)
+                .unwrap()
+                .server_id
+                .clone();
+            config(
+                store
+                    .set_members(
+                        SetMcpMembersParams {
+                            expected_config_digest: created.config_digest,
+                            server_id: id,
+                            agent_ids: vec![member.clone()],
+                            acknowledge_high_risk: true,
+                        },
+                        &known,
+                    )
+                    .unwrap(),
+            );
         }
         let (_, raw) = store.get_with_raw_readonly(&known).unwrap();
         let expected = raw.unwrap().mcp_servers;
-        for (runtime, adapter) in [("pi", AdapterKind::Pi), ("deepseek-harness", AdapterKind::DeepseekHarness)] {
+        for (runtime, adapter) in [
+            ("pi", AdapterKind::Pi),
+            ("deepseek-harness", AdapterKind::DeepseekHarness),
+        ] {
             let params = FreezeMemberBundleParams {
-                member_id: member.clone(), runtime: runtime.into(), reported_runtime_version: None,
+                member_id: member.clone(),
+                runtime: runtime.into(),
+                reported_runtime_version: None,
             };
-            let captured = capture_member_bundle_source(&database, &directory, &store, &params).unwrap();
+            let captured =
+                capture_member_bundle_source(&database, &directory, &store, &params).unwrap();
             assert_eq!(captured.source.servers, expected);
             let frozen = freeze_member_bundle(&database, &directory, &store, &params).unwrap();
-            assert!(frozen.bundle.files.iter().any(|file| file.artifact == BundleArtifact::McpConfig));
+            assert!(
+                frozen
+                    .bundle
+                    .files
+                    .iter()
+                    .any(|file| file.artifact == BundleArtifact::McpConfig)
+            );
             // A projector would insert A's execution_root as cwd. The source above
             // keeps None and a B-only command name without probing that executable.
-            let projected = materialize_member_servers(&store, &McpProjectionRequest {
-                agent_run_id: "run_snapshot", execution_epoch: 1, agent_id: &member,
-                adapter_kind: adapter, reported_runtime_version: None, execution_root: &directory,
-            }, false).unwrap();
-            assert!(matches!(&projected["docs"], McpServerDefinition::Stdio { cwd: Some(_), .. }));
+            let projected = materialize_member_servers(
+                &store,
+                &McpProjectionRequest {
+                    agent_run_id: "run_snapshot",
+                    execution_epoch: 1,
+                    agent_id: &member,
+                    adapter_kind: adapter,
+                    reported_runtime_version: None,
+                    execution_root: &directory,
+                },
+                false,
+            )
+            .unwrap();
+            assert!(matches!(
+                &projected["docs"],
+                McpServerDefinition::Stdio { cwd: Some(_), .. }
+            ));
             for (name, original) in &definitions {
-                let id = store.get(&known).unwrap().servers.iter()
-                    .find(|server| server.name == *name).unwrap().server_id.clone();
+                let id = store
+                    .get(&known)
+                    .unwrap()
+                    .servers
+                    .iter()
+                    .find(|server| server.name == *name)
+                    .unwrap()
+                    .server_id
+                    .clone();
                 let mut cases = Vec::new();
                 if *name == "docs" {
                     for cwd in [".", "subdir", "/a/private/cwd"] {
@@ -1165,36 +1238,89 @@ mod tests {
                     json!({"TOKEN":"${NATIVE_SOURCE_TEST_TOKEN}"});
                 cases.push((reference, "bundle_mcp_reference_runtime_unsupported"));
                 for (definition, code) in cases {
-                    config(store.update(UpdateMcpServerParams {
-                        expected_config_digest: store.get(&known).unwrap().config_digest,
-                        server_id: id.clone(),
-                        definition_json: json!({"mcpServers":{(*name):definition}}).to_string(),
-                    }, &known).unwrap());
-                    let error = capture_member_bundle_source(&database, &directory, &store, &params)
-                        .err().expect("native selected MCP capture should refuse this declaration");
-                    assert_eq!(error.downcast_ref::<BundleSourceError>().unwrap().code(), code);
-                    config(store.update(UpdateMcpServerParams {
-                        expected_config_digest: store.get(&known).unwrap().config_digest,
-                        server_id: id.clone(),
-                        definition_json: json!({"mcpServers":{(*name):original}}).to_string(),
-                    }, &known).unwrap());
+                    config(
+                        store
+                            .update(
+                                UpdateMcpServerParams {
+                                    expected_config_digest: store
+                                        .get(&known)
+                                        .unwrap()
+                                        .config_digest,
+                                    server_id: id.clone(),
+                                    definition_json: json!({"mcpServers":{(*name):definition}})
+                                        .to_string(),
+                                },
+                                &known,
+                            )
+                            .unwrap(),
+                    );
+                    let error =
+                        capture_member_bundle_source(&database, &directory, &store, &params)
+                            .err()
+                            .expect("native selected MCP capture should refuse this declaration");
+                    assert_eq!(
+                        error.downcast_ref::<BundleSourceError>().unwrap().code(),
+                        code
+                    );
+                    config(
+                        store
+                            .update(
+                                UpdateMcpServerParams {
+                                    expected_config_digest: store
+                                        .get(&known)
+                                        .unwrap()
+                                        .config_digest,
+                                    server_id: id.clone(),
+                                    definition_json: json!({"mcpServers":{(*name):original}})
+                                        .to_string(),
+                                },
+                                &known,
+                            )
+                            .unwrap(),
+                    );
                 }
             }
         }
         // Legacy adapters still normalize explicit dot cwd to workspace inheritance.
-        let id = store.get(&known).unwrap().servers.iter()
-            .find(|server| server.name == "docs").unwrap().server_id.clone();
+        let id = store
+            .get(&known)
+            .unwrap()
+            .servers
+            .iter()
+            .find(|server| server.name == "docs")
+            .unwrap()
+            .server_id
+            .clone();
         let mut dot = definitions[0].1.clone();
         dot["cwd"] = json!(".");
-        config(store.update(UpdateMcpServerParams {
-            expected_config_digest: store.get(&known).unwrap().config_digest, server_id: id,
-            definition_json: json!({"mcpServers":{"docs":dot}}).to_string(),
-        }, &known).unwrap());
+        config(
+            store
+                .update(
+                    UpdateMcpServerParams {
+                        expected_config_digest: store.get(&known).unwrap().config_digest,
+                        server_id: id,
+                        definition_json: json!({"mcpServers":{"docs":dot}}).to_string(),
+                    },
+                    &known,
+                )
+                .unwrap(),
+        );
         for runtime in ["codex-cli", "claude-code"] {
-            let captured = capture_member_bundle_source(&database, &directory, &store,
-                &FreezeMemberBundleParams { member_id: member.clone(), runtime: runtime.into(),
-                    reported_runtime_version: None }).unwrap();
-            assert!(matches!(&captured.source.servers["docs"], McpServerDefinition::Stdio { cwd: None, .. }));
+            let captured = capture_member_bundle_source(
+                &database,
+                &directory,
+                &store,
+                &FreezeMemberBundleParams {
+                    member_id: member.clone(),
+                    runtime: runtime.into(),
+                    reported_runtime_version: None,
+                },
+            )
+            .unwrap();
+            assert!(matches!(
+                &captured.source.servers["docs"],
+                McpServerDefinition::Stdio { cwd: None, .. }
+            ));
         }
         drop(database);
         std::fs::remove_dir_all(directory).unwrap();
@@ -1263,7 +1389,11 @@ mod tests {
         let capabilities = receipt["capabilities"].as_array().unwrap();
         assert!(capabilities.iter().any(|item| item["kind"] == "skill"));
         assert!(capabilities.iter().any(|item| item["kind"] == "rule"));
-        assert!(capabilities.iter().all(|item| item["execution"] != item["authorization"]));
+        assert!(
+            capabilities
+                .iter()
+                .all(|item| item["execution"] != item["authorization"])
+        );
         assert_eq!(
             restored.manifest["capabilityStages"]["prepare"]["fingerprint"],
             receipt["fingerprint"]
@@ -1386,7 +1516,8 @@ mod tests {
         // consulting A's MCP environment/path projector. Launch admission stays closed.
         for runtime in ["pi", "deepseek-harness"] {
             let native = FreezeMemberBundleParams {
-                member_id: member.clone(), runtime: runtime.into(),
+                member_id: member.clone(),
+                runtime: runtime.into(),
                 reported_runtime_version: None,
             };
             let first = freeze_member_bundle(&database, &directory, &store, &native).unwrap();

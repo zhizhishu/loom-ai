@@ -1602,7 +1602,10 @@ enum ReviewSource {
 
 /// Runs created by explicit User continuations of `source_run_id`, newest lineage included.
 /// A continuation is the same authorized input under a new Run; it is not a new autonomous actor.
-fn continuation_successor_run_ids(connection: &Connection, source_run_id: &str) -> Result<Vec<String>> {
+fn continuation_successor_run_ids(
+    connection: &Connection,
+    source_run_id: &str,
+) -> Result<Vec<String>> {
     let mut statement = connection.prepare(
         "WITH RECURSIVE chain(run_id, depth) AS (
              SELECT ?1, 0

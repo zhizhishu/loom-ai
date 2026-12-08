@@ -1145,7 +1145,9 @@ impl Sessions {
         );
         let now = Instant::now();
         // Expired rows are dropped first, so the bound counts live tickets only.
-        state.tickets.retain(|ticket| ticket.expires_at > now && (!rotate_subject || ticket.cloud_user_id != user_id));
+        state.tickets.retain(|ticket| {
+            ticket.expires_at > now && (!rotate_subject || ticket.cloud_user_id != user_id)
+        });
         if state.tickets.len() >= MAX_LOGIN_TICKETS {
             // Like the device registry: age out the oldest row instead of refusing
             // forever. A dropped ticket is only a failed login attempt - the
@@ -1771,7 +1773,9 @@ impl Sessions {
         }
         // Only after the durable commit: a ticket left behind could mint a fresh
         // Session for the identity that was just revoked.
-        state.tickets.retain(|ticket| ticket.cloud_user_id != user_id);
+        state
+            .tickets
+            .retain(|ticket| ticket.cloud_user_id != user_id);
         Ok(RemovedCloudMember {
             user_id: user_id.to_owned(),
             revoked_at,
@@ -3573,7 +3577,11 @@ mod tests {
         assert_eq!(CloudMemberFailure::Fixed.code(), "fixed_cloud_identity");
         // No credential-shaped value can appear in a refusal message. Member
         // credentials no longer exist, so the Host Token is the value to check.
-        assert!(!CloudMemberFailure::Duplicate.to_string().contains(&administrator));
+        assert!(
+            !CloudMemberFailure::Duplicate
+                .to_string()
+                .contains(&administrator)
+        );
     }
 
     // Owns the durable deletion transaction: one document write removes the
@@ -3789,18 +3797,18 @@ mod tests {
         assert!(registry.login_ticket_for_user("dave").is_err());
         let grant = registry.authorize_ticket(&ticket).ok().unwrap();
         assert_eq!(grant.user_id(), "dave");
-        assert!(registry
-            .issue_ticket(grant, new_token().unwrap())
-            .is_err());
+        assert!(registry.issue_ticket(grant, new_token().unwrap()).is_err());
         // A stale roster projection is refused by the same issuance fence.
-        assert!(registry
-            .issue_cloud_with_device(
-                owner.generation,
-                new_token().unwrap(),
-                &dave,
-                DeviceClaim::default()
-            )
-            .is_err());
+        assert!(
+            registry
+                .issue_cloud_with_device(
+                    owner.generation,
+                    new_token().unwrap(),
+                    &dave,
+                    DeviceClaim::default()
+                )
+                .is_err()
+        );
         // Only durable tombstones are closed: an IdentityStore id still logs in.
         assert!(
             registry
@@ -3948,9 +3956,7 @@ mod tests {
         assert!(registry.find_cloud_user("dave").is_some());
         assert!(registry.authenticate(&dave_bearer).is_some());
         assert!(!*dave_session.revoked.borrow());
-        assert!(
-            registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null()
-        );
+        assert!(registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null());
         // Neither does the begin step.
         assert!(matches!(
             registry.tombstone_cloud_member(&owner_session, "dave"),
@@ -3979,9 +3985,7 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         assert!(registry.revoke_user_sessions_for_deletion("dave").is_err());
         assert!(!*dave_session.revoked.borrow());
-        assert!(
-            registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null()
-        );
+        assert!(registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null());
         assert!(registry.authorize_ticket(&ticket).is_ok());
         // The reserved id is already closed for new logins even while the sweep
         // keeps failing.
@@ -3993,9 +3997,7 @@ mod tests {
             Err(CloudMemberFailure::Storage(_))
         ));
         assert!(!*dave_session.revoked.borrow());
-        assert!(
-            registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null()
-        );
+        assert!(registry.devices_for_user("dave")["devices"][0]["revokedAt"].is_null());
         std::fs::remove_dir(&path).unwrap();
         std::fs::rename(&backup, &path).unwrap();
 
@@ -4039,7 +4041,9 @@ mod tests {
             .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
             .ok()
             .unwrap();
-        let carol = registry.find_cloud_user("carol").expect("configured member");
+        let carol = registry
+            .find_cloud_user("carol")
+            .expect("configured member");
         let (_, carol_session) = registry
             .issue_cloud(owner.generation, new_token().unwrap(), &carol)
             .ok()
@@ -4601,15 +4605,26 @@ mod tests {
     fn password_reset_revokes_owner_without_weakening_administrative_guard() {
         let administrator = new_token().unwrap();
         let registry = Sessions::new(&administrator).unwrap();
-        let (bearer, session) = login_with_device(&registry, &administrator, DeviceClaim::default()).unwrap();
+        let (bearer, session) =
+            login_with_device(&registry, &administrator, DeviceClaim::default()).unwrap();
         let ticket = registry.login_ticket_for_user(CLOUD_OWNER_ID).unwrap();
         assert!(registry.revoke_user_sessions(CLOUD_OWNER_ID).is_err());
         assert!(registry.authenticate(&bearer).is_some());
-        registry.revoke_all_sessions_for_password_reset(CLOUD_OWNER_ID).unwrap();
+        registry
+            .revoke_all_sessions_for_password_reset(CLOUD_OWNER_ID)
+            .unwrap();
         assert!(registry.authenticate(&bearer).is_none());
         assert!(*session.revoked.borrow());
         assert!(registry.authorize_ticket(&ticket).is_err());
-        assert!(registry.state.lock().unwrap().devices.iter().all(|d| d.revoked_at.is_some()));
+        assert!(
+            registry
+                .state
+                .lock()
+                .unwrap()
+                .devices
+                .iter()
+                .all(|d| d.revoked_at.is_some())
+        );
         // Password reset must not rotate the Host Token or global generation.
         assert!(registry.is_administrator(&administrator));
     }

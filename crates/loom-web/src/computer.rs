@@ -117,9 +117,9 @@ fn http_status(code: &'static str) -> StatusCode {
         "session_required" => StatusCode::UNAUTHORIZED,
         "computer_owner_session_required" | "computer_tenant_local_denied" => StatusCode::FORBIDDEN,
         "computer_invalid_request" | "computer_input_invalid" => StatusCode::BAD_REQUEST,
-        "computer_consent_required"
-        | "computer_share_denied"
-        | "computer_view_scope_denied" => StatusCode::FORBIDDEN,
+        "computer_consent_required" | "computer_share_denied" | "computer_view_scope_denied" => {
+            StatusCode::FORBIDDEN
+        }
         "computer_view_unknown" => StatusCode::NOT_FOUND,
         "node_not_found" => StatusCode::NOT_FOUND,
         "computer_node_unsupported" => StatusCode::CONFLICT,
@@ -627,13 +627,10 @@ impl Config {
         let script = std::path::PathBuf::from(script);
         let python = std::env::var_os("LOOM_COMPUTER_PYTHON")?;
         let python = std::path::PathBuf::from(python);
-        (script.is_absolute()
-            && script.is_file()
-            && python.is_absolute()
-            && python.is_file())
-        .then_some(Self {
-            helper: HelperLaunch { python, script },
-        })
+        (script.is_absolute() && script.is_file() && python.is_absolute() && python.is_file())
+            .then_some(Self {
+                helper: HelperLaunch { python, script },
+            })
     }
 }
 
@@ -976,10 +973,7 @@ impl Computer {
     }
 
     #[cfg(test)]
-    fn with_parts(
-        provider: Arc<dyn Provider>,
-        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
-    ) -> Self {
+    fn with_parts(provider: Arc<dyn Provider>, clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
         Self {
             config: Some(Config {
                 helper: HelperLaunch {
@@ -1075,11 +1069,7 @@ impl Computer {
     }
 
     fn supported_or(&self, code: &'static str) -> Result<(), &'static str> {
-        if self.supported() {
-            Ok(())
-        } else {
-            Err(code)
-        }
+        if self.supported() { Ok(()) } else { Err(code) }
     }
 
     fn sweep_views(gate: &mut Gate, now: u64) {
@@ -1255,7 +1245,8 @@ impl Computer {
         }
         Self::sweep_views(&mut gate, now);
         // One view per client: replacing it clears the previous capture consent.
-        gate.views.retain(|_, view| view.client_id != session.client_id);
+        gate.views
+            .retain(|_, view| view.client_id != session.client_id);
         if gate.views.len() >= MAX_VIEWS {
             return Err("computer_view_limit");
         }
@@ -1765,8 +1756,10 @@ impl Computer {
             }
         }
         let generation = gate.generation;
-        Ok(json!({"stopped": true, "controlRevoked": detached, "confirmed": true,
-            "generation": generation, "serverTime": now}))
+        Ok(
+            json!({"stopped": true, "controlRevoked": detached, "confirmed": true,
+            "generation": generation, "serverTime": now}),
+        )
     }
 
     /// The single input gate. Held across the live-session check, the lease and
@@ -2285,7 +2278,9 @@ pub(crate) async fn invalidate_node_authorizations(
 }
 
 #[allow(clippy::result_large_err)]
-fn json_or_bad<T>(body: Result<Json<T>, axum::extract::rejection::JsonRejection>) -> Result<T, Response> {
+fn json_or_bad<T>(
+    body: Result<Json<T>, axum::extract::rejection::JsonRejection>,
+) -> Result<T, Response> {
     body.map(|Json(value)| value)
         .map_err(|_| reject("computer_invalid_request"))
 }
@@ -2317,7 +2312,11 @@ pub(crate) async fn status(
         return reject(code);
     }
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.status(&sessions, &session)).await {
+    match blocking(&state.computer, move || {
+        computer.status(&sessions, &session)
+    })
+    .await
+    {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2333,7 +2332,11 @@ pub(crate) async fn preview(
     }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.preview(&sessions, &session, body)).await {
+    match blocking(&state.computer, move || {
+        computer.preview(&sessions, &session, body)
+    })
+    .await
+    {
         Ok((frame, seq)) => frame_response(frame, seq, None),
         Err(code) => reject(code),
     }
@@ -2349,7 +2352,11 @@ pub(crate) async fn view(
     }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.start_view(&sessions, &session, body)).await {
+    match blocking(&state.computer, move || {
+        computer.start_view(&sessions, &session, body)
+    })
+    .await
+    {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2366,7 +2373,11 @@ pub(crate) async fn frame(
     let body = body!(body);
     let view_id = body.view_id.clone();
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.frame(&sessions, &session, body)).await {
+    match blocking(&state.computer, move || {
+        computer.frame(&sessions, &session, body)
+    })
+    .await
+    {
         Ok((frame, seq)) => frame_response(frame, seq, Some(&view_id)),
         Err(code) => reject(code),
     }
@@ -2382,7 +2393,11 @@ pub(crate) async fn control(
     }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.acquire(&sessions, &session, body)).await {
+    match blocking(&state.computer, move || {
+        computer.acquire(&sessions, &session, body)
+    })
+    .await
+    {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2398,7 +2413,11 @@ pub(crate) async fn heartbeat(
     }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.heartbeat(&sessions, &session, body)).await {
+    match blocking(&state.computer, move || {
+        computer.heartbeat(&sessions, &session, body)
+    })
+    .await
+    {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2414,7 +2433,11 @@ pub(crate) async fn release(
     }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.release_control(&sessions, &session, body)).await {
+    match blocking(&state.computer, move || {
+        computer.release_control(&sessions, &session, body)
+    })
+    .await
+    {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2430,7 +2453,11 @@ pub(crate) async fn stop(
     }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.stop_view(&sessions, &session, body)).await {
+    match blocking(&state.computer, move || {
+        computer.stop_view(&sessions, &session, body)
+    })
+    .await
+    {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2446,7 +2473,11 @@ pub(crate) async fn input(
     }
     let body = body!(body);
     let (computer, sessions) = (state.computer.clone(), state.sessions.clone());
-    match blocking(&state.computer, move || computer.input(&sessions, &session, body)).await {
+    match blocking(&state.computer, move || {
+        computer.input(&sessions, &session, body)
+    })
+    .await
+    {
         Ok(value) => Json(value).into_response(),
         Err(code) => reject(code),
     }
@@ -2901,7 +2932,10 @@ pub(crate) async fn node_release_for_tenant(
     let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
-    let outcome = blocking(&job, move || computer.release_control(&sessions, &session, body)).await;
+    let outcome = blocking(&job, move || {
+        computer.release_control(&sessions, &session, body)
+    })
+    .await;
     share_complete(&state, access.proof.as_ref(), "release", outcome.is_ok());
     match outcome {
         Ok(value) => Json(value).into_response(),
@@ -3198,7 +3232,13 @@ mod tests {
                 },
             )
         }
-        fn handback(&self, session: &Arc<Session>, view: &str, control: &str, epoch: u64) -> Result<Value, &'static str> {
+        fn handback(
+            &self,
+            session: &Arc<Session>,
+            view: &str,
+            control: &str,
+            epoch: u64,
+        ) -> Result<Value, &'static str> {
             self.computer.release_control(
                 &self.sessions,
                 session,
@@ -3286,10 +3326,12 @@ mod tests {
                 human["generation"].as_u64().unwrap(),
             )
             .unwrap();
-        assert!(fixture
-            .computer
-            .acquire_agent(&fixture.sessions, &agent_session, body_for(&agent_view))
-            .is_ok());
+        assert!(
+            fixture
+                .computer
+                .acquire_agent(&fixture.sessions, &agent_session, body_for(&agent_view))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -3382,7 +3424,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &other, fixture.click(&other_view, &control, generation, 1))
+                .input(
+                    &fixture.sessions,
+                    &other,
+                    fixture.click(&other_view, &control, generation, 1)
+                )
                 .unwrap_err(),
             "computer_control_required"
         );
@@ -3390,21 +3436,33 @@ mod tests {
         assert!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, 1))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 1)
+                )
                 .is_ok()
         );
         assert_eq!(fixture.mock.inputs.lock().unwrap().len(), 1);
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, 1))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 1)
+                )
                 .unwrap_err(),
             "computer_input_out_of_order"
         );
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation + 9, 2))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation + 9, 2)
+                )
                 .unwrap_err(),
             "computer_input_stale"
         );
@@ -3424,7 +3482,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, 2))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 2)
+                )
                 .unwrap_err(),
             "computer_input_stale"
         );
@@ -3458,7 +3520,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, 3))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 3)
+                )
                 .unwrap_err(),
             // Stopping the view revoked the lease first, so the stale generation
             // is reported before the missing view.
@@ -3494,7 +3560,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, 1))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 1)
+                )
                 .unwrap_err(),
             "computer_input_stale"
         );
@@ -3595,7 +3665,10 @@ mod tests {
         let view = fixture.view();
         // A takeover of a free device is the first transition: epoch 1.
         let (holder, epoch) = fixture.control(&view);
-        assert_eq!(epoch, 1, "a takeover of a free device advances the epoch once");
+        assert_eq!(
+            epoch, 1,
+            "a takeover of a free device advances the epoch once"
+        );
         let other = fixture.second_session();
         let other_view = fixture.view_as(&other);
         // Exclusivity: a live lease is never displaced, and the loser gains
@@ -3607,7 +3680,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &other, fixture.click(&other_view, &holder, epoch, 1))
+                .input(
+                    &fixture.sessions,
+                    &other,
+                    fixture.click(&other_view, &holder, epoch, 1)
+                )
                 .unwrap_err(),
             "computer_control_required"
         );
@@ -3644,12 +3721,18 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &holder, epoch, 2))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &holder, epoch, 2)
+                )
                 .unwrap_err(),
             "computer_input_stale"
         );
         assert_eq!(
-            fixture.handback(&fixture.session, &view, &holder, epoch).unwrap_err(),
+            fixture
+                .handback(&fixture.session, &view, &holder, epoch)
+                .unwrap_err(),
             "computer_control_required"
         );
         assert_eq!(fixture.mock.inputs.lock().unwrap().len(), 0);
@@ -3663,7 +3746,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &other, fixture.click(&other_view, &next_holder, next_epoch, 1))
+                .input(
+                    &fixture.sessions,
+                    &other,
+                    fixture.click(&other_view, &next_holder, next_epoch, 1)
+                )
                 .unwrap_err(),
             "computer_input_stale"
         );
@@ -3739,7 +3826,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, epoch, 1))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, epoch, 1)
+                )
                 .unwrap_err(),
             "computer_input_stale"
         );
@@ -3992,7 +4083,10 @@ mod tests {
             key: None,
             text: None,
         };
-        assert_eq!(outside.command(bounds).unwrap_err(), "computer_input_invalid");
+        assert_eq!(
+            outside.command(bounds).unwrap_err(),
+            "computer_input_invalid"
+        );
         let mut stray = event(EventKind::Key);
         stray.key = Some(WireKey::Enter);
         stray.delta = Some(1);
@@ -4040,7 +4134,11 @@ mod tests {
         assert!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, 1))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 1)
+                )
                 .is_ok()
         );
         // Rotation protects nothing here: the revoked session must fail closed.
@@ -4133,7 +4231,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, 2))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 2)
+                )
                 .unwrap_err(),
             "computer_input_stale"
         );
@@ -4181,17 +4283,21 @@ mod tests {
             "computer_unsupported"
         );
         assert_eq!(
-            computer
-                .status(&sessions, &session)
-                .unwrap()["reason"],
+            computer.status(&sessions, &session).unwrap()["reason"],
             json!("computer_helper_not_configured")
         );
         assert_eq!(
             http_status("computer_unsupported"),
             StatusCode::SERVICE_UNAVAILABLE
         );
-        assert_eq!(http_status("computer_consent_required"), StatusCode::FORBIDDEN);
-        assert_eq!(http_status("person_unknown"), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            http_status("computer_consent_required"),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            http_status("person_unknown"),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[test]
@@ -4290,7 +4396,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, 1))
+                .input(
+                    &fixture.sessions,
+                    &fixture.session,
+                    fixture.click(&view, &control, generation, 1)
+                )
                 .unwrap_err(),
             "computer_input_unknown"
         );
@@ -4301,7 +4411,11 @@ mod tests {
             assert_eq!(
                 fixture
                     .computer
-                    .input(&fixture.sessions, &fixture.session, fixture.click(&view, &control, generation, seq))
+                    .input(
+                        &fixture.sessions,
+                        &fixture.session,
+                        fixture.click(&view, &control, generation, seq)
+                    )
                     .unwrap_err(),
                 "computer_input_stale"
             );
@@ -4329,7 +4443,11 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .preview(&fixture.sessions, &fixture.session, PreviewBody { consent: true })
+                .preview(
+                    &fixture.sessions,
+                    &fixture.session,
+                    PreviewBody { consent: true }
+                )
                 .unwrap_err(),
             "computer_unavailable"
         );
@@ -4491,13 +4609,7 @@ mod tests {
         assert_eq!(
             fixture
                 .computer
-                .stop_view(
-                    &fixture.sessions,
-                    &other,
-                    StopBody {
-                        view_id: shared,
-                    },
-                )
+                .stop_view(&fixture.sessions, &other, StopBody { view_id: shared },)
                 .unwrap_err(),
             "computer_view_unknown"
         );

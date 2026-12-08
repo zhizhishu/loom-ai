@@ -1,10 +1,10 @@
 use crate::discover::resolve_executable;
-use crate::{CliReport, shim};
 use crate::legacy_run::{Journal, LaunchKey, Phase};
-use loom_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy};
+use crate::{CliReport, shim};
 use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
+use loom_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy};
 use loom_protocol::{ClientMessage, OutputStream, RunReport, ServerMessage};
 use sha2::{Digest, Sha256};
 use std::{
@@ -207,22 +207,24 @@ pub(crate) async fn serve(
     });
     let flusher = tokio::spawn(flush(Arc::clone(&shared)));
     let mut failures: u32 = 0;
-    let connections = async { loop {
-        match connect_once(server, node_id, token, &shared).await {
-            Ok(Stop::Revoked) => break Err(anyhow::anyhow!("node token was revoked")),
-            // A clean close is not a failing dial: the streak restarts at the
-            // window floor instead of inheriting an older failure count.
-            Ok(Stop::Closed) => failures = 0,
-            Err(error) => {
-                if fatal(&error) {
-                    break Err(error);
+    let connections = async {
+        loop {
+            match connect_once(server, node_id, token, &shared).await {
+                Ok(Stop::Revoked) => break Err(anyhow::anyhow!("node token was revoked")),
+                // A clean close is not a failing dial: the streak restarts at the
+                // window floor instead of inheriting an older failure count.
+                Ok(Stop::Closed) => failures = 0,
+                Err(error) => {
+                    if fatal(&error) {
+                        break Err(error);
+                    }
+                    eprintln!("loom-node: {error:#}");
                 }
-                eprintln!("loom-node: {error:#}");
             }
+            tokio::time::sleep(reconnect_delay(failures, reconnect_entropy())).await;
+            failures = failures.saturating_add(1);
         }
-        tokio::time::sleep(reconnect_delay(failures, reconnect_entropy())).await;
-        failures = failures.saturating_add(1);
-    } };
+    };
     let mut registry_stop = shared.shutdown.subscribe();
     let result = tokio::select! {
         result = connections => result,
@@ -238,8 +240,7 @@ pub(crate) async fn serve(
             pipes.shutdown().await;
         }
     };
-    let (legacy_cleanup, ()) =
-        tokio::join!(shutdown_legacy(&shared), pipes_shutdown);
+    let (legacy_cleanup, ()) = tokio::join!(shutdown_legacy(&shared), pipes_shutdown);
     legacy_cleanup?;
     result
 }
@@ -425,7 +426,9 @@ impl Drop for ConnectionGuard<'_> {
         *self.shared.output.lock().expect("node output lock") = None;
         {
             let mut runs = lock_runs(self.shared);
-            for run in runs.values_mut() { run.queued = run.acked; }
+            for run in runs.values_mut() {
+                run.queued = run.acked;
+            }
         }
         self.shared.wake.notify_waiters();
     }
@@ -918,15 +921,21 @@ async fn shutdown_legacy(shared: &Shared) -> Result<()> {
     let joined = tokio::time::timeout(Duration::from_secs(8), async {
         let mut unknown = false;
         while let Some(result) = owners.join_next().await {
-            if !matches!(result, Ok(Ok(()))) { unknown = true; }
+            if !matches!(result, Ok(Ok(()))) {
+                unknown = true;
+            }
         }
         // Completed owners may already have been reaped before shutdown.
         // Their live unknown entries still retain the missing cleanup proof.
-        if lock_runs(&shared).values()
-            .any(|run| !run.tree_stopped) { unknown = true; }
-        if unknown { bail!("legacy_cleanup_unknown"); }
+        if lock_runs(&shared).values().any(|run| !run.tree_stopped) {
+            unknown = true;
+        }
+        if unknown {
+            bail!("legacy_cleanup_unknown");
+        }
         Ok::<_, anyhow::Error>(())
-    }).await;
+    })
+    .await;
     match joined {
         Ok(result) => result,
         Err(_) => {
@@ -940,9 +949,14 @@ async fn shutdown_legacy(shared: &Shared) -> Result<()> {
 }
 
 fn reject_start(shared: &Shared, key: &LaunchKey, code: &str) {
-    try_control(shared, &ClientMessage::Rejected {
-        run_id: key.run_id.clone(), attempt: key.attempt, code: code.into(),
-    });
+    try_control(
+        shared,
+        &ClientMessage::Rejected {
+            run_id: key.run_id.clone(),
+            attempt: key.attempt,
+            code: code.into(),
+        },
+    );
 }
 
 fn mark_no_process(shared: &Shared, key: &LaunchKey, _reason: &str) {
@@ -954,7 +968,9 @@ fn mark_no_process(shared: &Shared, key: &LaunchKey, _reason: &str) {
             Some(run) if run.key == *key && run.phase == Phase::Prepared => {
                 run.tree_stopped = true; // no process-creation API was called
                 let result = shared.journal.transition(key, Phase::NoProcess);
-                if result.is_ok() { runs.remove(&key.run_id); }
+                if result.is_ok() {
+                    runs.remove(&key.run_id);
+                }
                 result
             }
             _ => Err("legacy_start_conflict"),
@@ -969,12 +985,20 @@ fn mark_no_process(shared: &Shared, key: &LaunchKey, _reason: &str) {
 }
 
 fn mark_unknown(shared: &Shared, key: &LaunchKey) {
-    mark_owner_unknown(&shared.journal, &shared.runs, key, &shared.shutdown, &shared.wake);
+    mark_owner_unknown(
+        &shared.journal,
+        &shared.runs,
+        key,
+        &shared.shutdown,
+        &shared.wake,
+    );
 }
 
 fn lock_registry<'a>(
-    journal: &Journal, registry: &'a Mutex<HashMap<String, LiveRun>>,
-    shutdown: &watch::Sender<bool>, wake: &Notify,
+    journal: &Journal,
+    registry: &'a Mutex<HashMap<String, LiveRun>>,
+    shutdown: &watch::Sender<bool>,
+    wake: &Notify,
 ) -> std::sync::MutexGuard<'a, HashMap<String, LiveRun>> {
     match registry.lock() {
         Ok(runs) => runs,
@@ -997,15 +1021,25 @@ fn lock_registry<'a>(
 }
 
 fn lock_runs(shared: &Shared) -> std::sync::MutexGuard<'_, HashMap<String, LiveRun>> {
-    lock_registry(&shared.journal, &shared.runs, &shared.shutdown, &shared.wake)
+    lock_registry(
+        &shared.journal,
+        &shared.runs,
+        &shared.shutdown,
+        &shared.wake,
+    )
 }
 
 fn mark_owner_unknown(
-    journal: &Journal, runs: &Mutex<HashMap<String, LiveRun>>,
-    key: &LaunchKey, shutdown: &watch::Sender<bool>, wake: &Notify,
+    journal: &Journal,
+    runs: &Mutex<HashMap<String, LiveRun>>,
+    key: &LaunchKey,
+    shutdown: &watch::Sender<bool>,
+    wake: &Notify,
 ) {
     let mut runs = lock_registry(journal, runs, shutdown, wake);
-    if let Some(run) = runs.get_mut(&key.run_id) && run.key == *key {
+    if let Some(run) = runs.get_mut(&key.run_id)
+        && run.key == *key
+    {
         let _ = journal.transition(key, Phase::Unknown);
         run.phase = Phase::Unknown;
         run.closed = true;
@@ -1031,9 +1065,14 @@ impl Drop for LegacyOwnerGuard<'_> {
 
 fn mark_phase(shared: &Shared, key: &LaunchKey, phase: Phase, alive: bool) -> Result<()> {
     let mut runs = lock_runs(&shared);
-    let run = runs.get_mut(&key.run_id).filter(|run| run.key == *key)
+    let run = runs
+        .get_mut(&key.run_id)
+        .filter(|run| run.key == *key)
         .context("legacy owner changed")?;
-    shared.journal.transition(key, phase).map_err(|code| anyhow::anyhow!(code))?;
+    shared
+        .journal
+        .transition(key, phase)
+        .map_err(|code| anyhow::anyhow!(code))?;
     run.phase = phase;
     run.alive = alive;
     Ok(())
@@ -1041,18 +1080,38 @@ fn mark_phase(shared: &Shared, key: &LaunchKey, phase: Phase, alive: bool) -> Re
 
 #[allow(clippy::too_many_arguments)]
 async fn accept_start(
-    shared: &Arc<Shared>, run_id: String, attempt: u32,
-    adapter_kind: String, program: String, args: Vec<String>, cwd: String,
-    env: Vec<(String, String)>, shim_token: String,
+    shared: &Arc<Shared>,
+    run_id: String,
+    attempt: u32,
+    adapter_kind: String,
+    program: String,
+    args: Vec<String>,
+    cwd: String,
+    env: Vec<(String, String)>,
+    shim_token: String,
     bundle: Option<loom_protocol::run_bundle::RunBundleV1>,
 ) -> Result<()> {
-    let key = match LaunchKey::new(&run_id, attempt, &adapter_kind, &program,
-        &args, &cwd, &env, &shim_token, bundle.as_ref()) {
+    let key = match LaunchKey::new(
+        &run_id,
+        attempt,
+        &adapter_kind,
+        &program,
+        &args,
+        &cwd,
+        &env,
+        &shim_token,
+        bundle.as_ref(),
+    ) {
         Ok(key) => key,
         Err(code) => {
-            try_control(shared, &ClientMessage::Rejected {
-                run_id, attempt, code: code.into(),
-            });
+            try_control(
+                shared,
+                &ClientMessage::Rejected {
+                    run_id,
+                    attempt,
+                    code: code.into(),
+                },
+            );
             return Ok(());
         }
     };
@@ -1062,9 +1121,14 @@ async fn accept_start(
         // therefore before any possible spawn. The code is a real A-side
         // rejection; it is deliberately not `legacy_no_process`, which asserts a
         // durable no-spawn transition this node never wrote.
-        try_control(shared, &ClientMessage::Rejected {
-            run_id, attempt, code: "program_not_allowed".into(),
-        });
+        try_control(
+            shared,
+            &ClientMessage::Rejected {
+                run_id,
+                attempt,
+                code: "program_not_allowed".into(),
+            },
+        );
         return Ok(());
     }
     let choice = {
@@ -1094,17 +1158,24 @@ async fn accept_start(
         }
     };
     match choice {
-        StartChoice::Already(seq) => try_control(shared, &ClientMessage::AlreadyRunning {
-            run_id, attempt, seq,
-        }),
+        StartChoice::Already(seq) => try_control(
+            shared,
+            &ClientMessage::AlreadyRunning {
+                run_id,
+                attempt,
+                seq,
+            },
+        ),
         StartChoice::Reject(code) => reject_start(shared, &key, code),
         StartChoice::Prepare => {
             if let Err(code) = crate::legacy_run::validate_environment(&env) {
                 mark_no_process(shared, &key, code);
                 return Ok(());
             }
-            if let Some(packet) = bundle.as_ref() &&
-                let Err(code) = crate::run_bundle::admit(packet, &run_id, attempt, &adapter_kind, &args) {
+            if let Some(packet) = bundle.as_ref()
+                && let Err(code) =
+                    crate::run_bundle::admit(packet, &run_id, attempt, &adapter_kind, &args)
+            {
                 mark_no_process(shared, &key, code);
                 return Ok(());
             }
@@ -1113,41 +1184,72 @@ async fn accept_start(
                 return Ok(());
             };
             let prepared = if let Some(packet) = bundle.as_ref() {
-                match crate::run_bundle::materialize(&shared.data_dir, packet, &run_id,
-                    attempt, &adapter_kind, &args) {
+                match crate::run_bundle::materialize(
+                    &shared.data_dir,
+                    packet,
+                    &run_id,
+                    attempt,
+                    &adapter_kind,
+                    &args,
+                ) {
                     Ok(prepared) => Some(prepared),
                     Err(code) => {
                         mark_no_process(shared, &key, code);
                         return Ok(());
                     }
                 }
-            } else { None };
+            } else {
+                None
+            };
             let owner = Arc::clone(shared);
             let mut tasks = shared.owners.lock().expect("legacy owners");
             while tasks.try_join_next().is_some() {}
             tasks.spawn(async move {
                 // Before first poll this owner remains Prepared (never replayable).
                 // After first poll panic/abort must not leave a false Running claim.
-                let mut guard = LegacyOwnerGuard { journal: &owner.journal,
-                    runs: &owner.runs, key: &key, wake: &owner.wake,
-                    shutdown: &owner.shutdown, armed: true };
-                let result = drive_process(owner.clone(), key.clone(), adapter_kind, path,
-                    args, cwd, env, shim_token, prepared).await;
+                let mut guard = LegacyOwnerGuard {
+                    journal: &owner.journal,
+                    runs: &owner.runs,
+                    key: &key,
+                    wake: &owner.wake,
+                    shutdown: &owner.shutdown,
+                    armed: true,
+                };
+                let result = drive_process(
+                    owner.clone(),
+                    key.clone(),
+                    adapter_kind,
+                    path,
+                    args,
+                    cwd,
+                    env,
+                    shim_token,
+                    prepared,
+                )
+                .await;
                 if let Err(error) = &result {
                     // Closed stage, attempt and one-way run label only. The wire
                     // code and the durable Unknown transition are unchanged, so
                     // nothing here can authorize another spawn.
-                    eprintln!("{}", legacy_diagnostic(legacy_stage(error),
-                        key.attempt, &key.run_id));
+                    eprintln!(
+                        "{}",
+                        legacy_diagnostic(legacy_stage(error), key.attempt, &key.run_id)
+                    );
                     mark_unknown(&owner, &key);
                     reject_start(&owner, &key, LEGACY_UNKNOWN_WIRE);
                 }
                 // Output loss is not the same as cleanup failure. Only positive
                 // tree confirmation permits this owner to finish as cleaned.
-                let cleaned = result.is_ok() || lock_runs(&owner)
-                    .get(&key.run_id).is_some_and(|run| run.key == key && run.tree_stopped);
+                let cleaned = result.is_ok()
+                    || lock_runs(&owner)
+                        .get(&key.run_id)
+                        .is_some_and(|run| run.key == key && run.tree_stopped);
                 guard.armed = false;
-                if cleaned { Ok(()) } else { Err(anyhow::anyhow!("legacy_cleanup_unknown")) }
+                if cleaned {
+                    Ok(())
+                } else {
+                    Err(anyhow::anyhow!("legacy_cleanup_unknown"))
+                }
             });
         }
     }
@@ -1159,15 +1261,25 @@ fn on_resume(shared: &Shared, run_id: &str, attempt: u32, acked_seq: u64) {
     let Some(run) = runs.get_mut(run_id).filter(|run| run.attempt == attempt) else {
         // A missing owner after Node restart is not proof that its process tree
         // stopped. The durable intent remains a no-replay fence.
-        try_control(shared, &ClientMessage::Rejected {
-            run_id: run_id.into(), attempt,
-            code: shared.journal.resume_rejection(run_id, attempt).into(),
-        });
+        try_control(
+            shared,
+            &ClientMessage::Rejected {
+                run_id: run_id.into(),
+                attempt,
+                code: shared.journal.resume_rejection(run_id, attempt).into(),
+            },
+        );
         return;
     };
-    if acked_seq > run.next_seq { return; }
+    if acked_seq > run.next_seq {
+        return;
+    }
     run.acked = run.acked.max(acked_seq);
-    while run.pending.front().is_some_and(|frame| frame.seq <= run.acked) {
+    while run
+        .pending
+        .front()
+        .is_some_and(|frame| frame.seq <= run.acked)
+    {
         run.pending.pop_front();
     }
     run.queued = run.acked;
@@ -1182,7 +1294,9 @@ fn on_ack(shared: &Shared, run_id: &str, seq: u64) {
     let mut runs = lock_runs(&shared);
     let mut finished = false;
     if let Some(run) = runs.get_mut(run_id) {
-        if seq > run.next_seq { return; } // Future ACK cannot release an owner.
+        if seq > run.next_seq {
+            return;
+        } // Future ACK cannot release an owner.
         if seq > run.acked {
             run.acked = seq;
             while run.pending.front().is_some_and(|frame| frame.seq <= seq) {
@@ -1190,9 +1304,11 @@ fn on_ack(shared: &Shared, run_id: &str, seq: u64) {
             }
             run.queued = run.queued.max(seq);
         }
-        finished = run.phase == Phase::Finished && !run.alive &&
-            run.pending.is_empty() && run.acked == run.next_seq &&
-            run.terminal_seq == Some(run.next_seq);
+        finished = run.phase == Phase::Finished
+            && !run.alive
+            && run.pending.is_empty()
+            && run.acked == run.next_seq
+            && run.terminal_seq == Some(run.next_seq);
     }
     if finished {
         // Only the bounded output buffer is retired. Journal is never removed.
@@ -1228,8 +1344,10 @@ async fn flush(shared: Arc<Shared>) {
         if !sent {
             {
                 let mut runs = lock_runs(&shared);
-                if let Some(run) = runs.get_mut(&run_id) &&
-                    run.attempt == attempt && run.queued == seq {
+                if let Some(run) = runs.get_mut(&run_id)
+                    && run.attempt == attempt
+                    && run.queued == seq
+                {
                     run.queued = run.acked;
                 }
             }
@@ -1239,8 +1357,19 @@ async fn flush(shared: Arc<Shared>) {
 }
 
 fn fresh_run(key: LaunchKey) -> LiveRun {
-    LiveRun { attempt: key.attempt, key, phase: Phase::Prepared, closed: false, tree_stopped: false,
-        next_seq: 0, terminal_seq: None, acked: 0, queued: 0, pending: VecDeque::new(), alive: false }
+    LiveRun {
+        attempt: key.attempt,
+        key,
+        phase: Phase::Prepared,
+        closed: false,
+        tree_stopped: false,
+        next_seq: 0,
+        terminal_seq: None,
+        acked: 0,
+        queued: 0,
+        pending: VecDeque::new(),
+        alive: false,
+    }
 }
 
 /// Closed, static diagnosis for the legacy owner error path.
@@ -1261,9 +1390,15 @@ const LEGACY_STAGE_OUTPUT_LOST: &str = "output_lost";
 const LEGACY_STAGE_PHASE_FINISHED: &str = "phase_finished";
 const LEGACY_STAGE_TERMINAL_ENQUEUE: &str = "terminal_enqueue";
 const LEGACY_STAGES: &[&str] = &[
-    LEGACY_STAGE_OWNER_CHANGED, LEGACY_STAGE_SPAWN, LEGACY_STAGE_PHASE_RUNNING,
-    LEGACY_STAGE_PIPE_MISSING, LEGACY_STAGE_CLEANUP_IO, LEGACY_STAGE_TREE_NOT_EMPTY,
-    LEGACY_STAGE_OUTPUT_LOST, LEGACY_STAGE_PHASE_FINISHED, LEGACY_STAGE_TERMINAL_ENQUEUE,
+    LEGACY_STAGE_OWNER_CHANGED,
+    LEGACY_STAGE_SPAWN,
+    LEGACY_STAGE_PHASE_RUNNING,
+    LEGACY_STAGE_PIPE_MISSING,
+    LEGACY_STAGE_CLEANUP_IO,
+    LEGACY_STAGE_TREE_NOT_EMPTY,
+    LEGACY_STAGE_OUTPUT_LOST,
+    LEGACY_STAGE_PHASE_FINISHED,
+    LEGACY_STAGE_TERMINAL_ENQUEUE,
 ];
 const LEGACY_STAGE_UNKNOWN: &str = "unknown";
 /// The only wire code this path may emit. It must never become `legacy_no_process`.
@@ -1329,15 +1464,22 @@ fn legacy_run_label(run_id: &str) -> String {
 fn legacy_diagnostic(stage: &'static str, attempt: u32, run_id: &str) -> String {
     format!(
         "loom-node: legacy owner unknown stage={} attempt={} run={}",
-        stage, attempt, legacy_run_label(run_id),
+        stage,
+        attempt,
+        legacy_run_label(run_id),
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn drive_process(
-    shared: Arc<Shared>, key: LaunchKey, adapter_kind: String,
-    program: std::path::PathBuf, args: Vec<String>, cwd: String,
-    env: Vec<(String, String)>, shim_token: String,
+    shared: Arc<Shared>,
+    key: LaunchKey,
+    adapter_kind: String,
+    program: std::path::PathBuf,
+    args: Vec<String>,
+    cwd: String,
+    env: Vec<(String, String)>,
+    shim_token: String,
     prepared: Option<crate::run_bundle::PreparedRunBundle>,
 ) -> Result<()> {
     let mut stop = shared.shutdown.subscribe();
@@ -1345,8 +1487,13 @@ async fn drive_process(
         mark_no_process(&shared, &key, "legacy_stopping");
         return Ok(());
     }
-    let shim = match shim::install(&shared.data_dir, &key.run_id, key.attempt,
-        &shim_token, &shared.server) {
+    let shim = match shim::install(
+        &shared.data_dir,
+        &key.run_id,
+        key.attempt,
+        &shim_token,
+        &shared.server,
+    ) {
         Ok(shim) => shim,
         Err(_) => {
             mark_no_process(&shared, &key, "legacy_prepare_failed");
@@ -1354,17 +1501,31 @@ async fn drive_process(
         }
     };
     let setup = (|| -> Result<ProcessSpec> {
-        let mut environment = crate::process_admission::local_environment_for_adapter(
-            &adapter_kind, shim.root()).map_err(|code| anyhow::anyhow!(code))?;
-        for (name, value) in env { environment.insert(name.into(), value.into()); }
-        environment.retain(|_, value| !contains_secret(&value.to_string_lossy(),
-            &[&shared.node_token, &shim_token]));
+        let mut environment =
+            crate::process_admission::local_environment_for_adapter(&adapter_kind, shim.root())
+                .map_err(|code| anyhow::anyhow!(code))?;
+        for (name, value) in env {
+            environment.insert(name.into(), value.into());
+        }
+        environment.retain(|_, value| {
+            !contains_secret(&value.to_string_lossy(), &[&shared.node_token, &shim_token])
+        });
         let base = environment.get(std::ffi::OsStr::new("PATH")).cloned();
         environment.insert("PATH".into(), child_path(&shim.bin_dir, base)?);
-        let native_args = prepared.as_ref().map(|packet| packet.args())
-            .unwrap_or(args.as_slice()).iter().map(|arg| std::ffi::OsString::from(arg.as_str())).collect();
-        ProcessSpec::new(program, native_args, std::path::PathBuf::from(cwd),
-            environment, StdinPolicy::Null)
+        let native_args = prepared
+            .as_ref()
+            .map(|packet| packet.args())
+            .unwrap_or(args.as_slice())
+            .iter()
+            .map(|arg| std::ffi::OsString::from(arg.as_str()))
+            .collect();
+        ProcessSpec::new(
+            program,
+            native_args,
+            std::path::PathBuf::from(cwd),
+            environment,
+            StdinPolicy::Null,
+        )
     })();
     let spec = match setup {
         Ok(spec) => spec,
@@ -1381,11 +1542,14 @@ async fn drive_process(
         if *shared.shutdown.borrow() {
             None
         } else {
-            let owned = runs.get(&key.run_id).is_some_and(|run|
-                run.key == key && run.phase == Phase::Prepared && !run.closed);
+            let owned = runs
+                .get(&key.run_id)
+                .is_some_and(|run| run.key == key && run.phase == Phase::Prepared && !run.closed);
             if !owned {
-                return Err(staged(LEGACY_STAGE_OWNER_CHANGED,
-                    anyhow::anyhow!("legacy owner changed")));
+                return Err(staged(
+                    LEGACY_STAGE_OWNER_CHANGED,
+                    anyhow::anyhow!("legacy owner changed"),
+                ));
             }
             Some(spawn_legacy(&spec))
         }
@@ -1396,7 +1560,9 @@ async fn drive_process(
     };
     let mut process = spawned.map_err(|error| staged(LEGACY_STAGE_SPAWN, error))?;
     if let Err(error) = mark_phase(&shared, &key, Phase::Running, true) {
-        if process.terminate_and_wait(Duration::from_secs(5)).await
+        if process
+            .terminate_and_wait(Duration::from_secs(5))
+            .await
             .is_ok_and(|receipt| receipt.tree_empty)
         {
             let mut runs = lock_runs(&shared);
@@ -1407,24 +1573,37 @@ async fn drive_process(
         }
         return Err(staged(LEGACY_STAGE_PHASE_RUNNING, error));
     }
-    let stdout = process.take_stdout().ok_or_else(|| staged(LEGACY_STAGE_PIPE_MISSING,
-        anyhow::anyhow!("legacy stdout pipe missing")))?;
-    let stderr = process.take_stderr().ok_or_else(|| staged(LEGACY_STAGE_PIPE_MISSING,
-        anyhow::anyhow!("legacy stderr pipe missing")))?;
+    let stdout = process.take_stdout().ok_or_else(|| {
+        staged(
+            LEGACY_STAGE_PIPE_MISSING,
+            anyhow::anyhow!("legacy stdout pipe missing"),
+        )
+    })?;
+    let stderr = process.take_stderr().ok_or_else(|| {
+        staged(
+            LEGACY_STAGE_PIPE_MISSING,
+            anyhow::anyhow!("legacy stderr pipe missing"),
+        )
+    })?;
     let mut readers = tokio::task::JoinSet::new();
     {
-        let owner = shared.clone(); let key = key.clone();
+        let owner = shared.clone();
+        let key = key.clone();
         readers.spawn(async move { pump(stdout, owner, key, OutputStream::Stdout).await });
     }
     {
-        let owner = shared.clone(); let key = key.clone();
+        let owner = shared.clone();
+        let key = key.clone();
         readers.spawn(async move { pump(stderr, owner, key, OutputStream::Stderr).await });
     }
     let mut ticker = tokio::time::interval(Duration::from_millis(20));
     let mut stopped = false;
     let mut stream_failed = false;
     loop {
-        if *stop.borrow() { stopped = true; break; }
+        if *stop.borrow() {
+            stopped = true;
+            break;
+        }
         tokio::select! {
             biased;
             _ = stop.changed() => { stopped = true; break; }
@@ -1440,11 +1619,15 @@ async fn drive_process(
     }
     // Leader exit does not imply descendants stopped or stdio EOF. Terminate
     // the exact owned boundary first; this path is independent of ACK capacity.
-    let receipt = process.terminate_and_wait(Duration::from_secs(5)).await
+    let receipt = process
+        .terminate_and_wait(Duration::from_secs(5))
+        .await
         .map_err(|error| staged(LEGACY_STAGE_CLEANUP_IO, error.into()))?;
     if !receipt.tree_empty {
-        return Err(staged(LEGACY_STAGE_TREE_NOT_EMPTY,
-            anyhow::anyhow!("legacy_cleanup_unknown")));
+        return Err(staged(
+            LEGACY_STAGE_TREE_NOT_EMPTY,
+            anyhow::anyhow!("legacy_cleanup_unknown"),
+        ));
     }
     {
         let mut runs = lock_runs(&shared);
@@ -1456,8 +1639,10 @@ async fn drive_process(
     if stopped || stream_failed {
         readers.abort_all();
         while readers.join_next().await.is_some() {}
-        return Err(staged(LEGACY_STAGE_OUTPUT_LOST,
-            anyhow::anyhow!("legacy_output_unknown")));
+        return Err(staged(
+            LEGACY_STAGE_OUTPUT_LOST,
+            anyhow::anyhow!("legacy_output_unknown"),
+        ));
     }
     while !readers.is_empty() {
         tokio::select! {
@@ -1479,7 +1664,8 @@ async fn drive_process(
     }
     mark_phase(&shared, &key, Phase::Finished, false)
         .map_err(|error| staged(LEGACY_STAGE_PHASE_FINISHED, error))?;
-    enqueue_exit(&shared, &key, exit_code(receipt.exit_status)).await
+    enqueue_exit(&shared, &key, exit_code(receipt.exit_status))
+        .await
         .map_err(|error| staged(LEGACY_STAGE_TERMINAL_ENQUEUE, error))?;
     drop(prepared);
     drop(shim);
@@ -1527,10 +1713,13 @@ fn legacy_spawn_detail(phase: &'static str, error: Option<&std::io::Error>) -> S
     match error {
         Some(error) => format!(
             "loom-node: legacy spawn detail phase={} io={} os={}",
-            phase, legacy_io_kind(error.kind()), error.raw_os_error().unwrap_or(-1),
+            phase,
+            legacy_io_kind(error.kind()),
+            error.raw_os_error().unwrap_or(-1),
         ),
         None => format!(
-            "loom-node: legacy spawn detail phase={} io=unknown os=-1", phase,
+            "loom-node: legacy spawn detail phase={} io=unknown os=-1",
+            phase,
         ),
     }
 }
@@ -1541,21 +1730,32 @@ fn spawn_legacy(spec: &ProcessSpec) -> Result<NativeProcess> {
     // Keep the already-reported legacy script's real path/$0 and shebang
     // behavior. No /proc/self/fd script fallback is silently introduced.
     let mut command = Command::new(spec.application());
-    command.args(spec.arguments()).current_dir(spec.working_directory())
-        .env_clear().envs(spec.environment())
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .kill_on_drop(true).process_group(0);
+    command
+        .args(spec.arguments())
+        .current_dir(spec.working_directory())
+        .env_clear()
+        .envs(spec.environment())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .process_group(0);
     let child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             // Nothing was created, but the attempt is still UNKNOWN upward: the
             // boundary never ran, and the journal must not learn "no spawn".
-            eprintln!("{}", legacy_spawn_detail(LEGACY_SPAWN_CHILD_CREATE, Some(&error)));
+            eprintln!(
+                "{}",
+                legacy_spawn_detail(LEGACY_SPAWN_CHILD_CREATE, Some(&error))
+            );
             return Err(error.into());
         }
     };
     NativeProcess::adopt_legacy_process_group(child).map_err(|error| {
-        let io = error.chain().find_map(|cause| cause.downcast_ref::<std::io::Error>());
+        let io = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>());
         eprintln!("{}", legacy_spawn_detail(LEGACY_SPAWN_BOUNDARY_ADOPT, io));
         error
     })
@@ -1568,52 +1768,82 @@ fn spawn_legacy(spec: &ProcessSpec) -> Result<NativeProcess> {
 
 #[allow(clippy::clone_on_copy)]
 async fn pump<R: AsyncRead + Unpin>(
-    mut reader: R, shared: Arc<Shared>, key: LaunchKey, stream: OutputStream,
+    mut reader: R,
+    shared: Arc<Shared>,
+    key: LaunchKey,
+    stream: OutputStream,
 ) -> Result<()> {
     let mut buffer = vec![0; CHUNK];
     loop {
-        let count = reader.read(&mut buffer).await.context("could not read child output")?;
-        if count == 0 { return Ok(()); }
+        let count = reader
+            .read(&mut buffer)
+            .await
+            .context("could not read child output")?;
+        if count == 0 {
+            return Ok(());
+        }
         enqueue_output(&shared, &key, stream.clone(), &buffer[..count]).await?;
     }
 }
 
 async fn enqueue_output(
-    shared: &Shared, key: &LaunchKey, stream: OutputStream, data: &[u8],
+    shared: &Shared,
+    key: &LaunchKey,
+    stream: OutputStream,
+    data: &[u8],
 ) -> Result<()> {
     enqueue_frame(shared, key, false, |seq| ClientMessage::Output {
-        run_id: key.run_id.clone(), stream, seq, data: STANDARD.encode(data),
-    }).await
+        run_id: key.run_id.clone(),
+        stream,
+        seq,
+        data: STANDARD.encode(data),
+    })
+    .await
 }
 
 async fn enqueue_exit(shared: &Shared, key: &LaunchKey, code: i32) -> Result<()> {
     enqueue_frame(shared, key, true, |seq| ClientMessage::Exit {
-        run_id: key.run_id.clone(), seq, exit_code: code,
-    }).await
+        run_id: key.run_id.clone(),
+        seq,
+        exit_code: code,
+    })
+    .await
 }
 
-async fn enqueue_frame<F>(
-    shared: &Shared, key: &LaunchKey, terminal: bool, make: F,
-) -> Result<()>
-where F: FnOnce(u64) -> ClientMessage + Send {
+async fn enqueue_frame<F>(shared: &Shared, key: &LaunchKey, terminal: bool, make: F) -> Result<()>
+where
+    F: FnOnce(u64) -> ClientMessage + Send,
+{
     let mut make = Some(make);
     loop {
         let notified = shared.wake.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if *shared.shutdown.borrow() { bail!("legacy_stopping"); }
+        if *shared.shutdown.borrow() {
+            bail!("legacy_stopping");
+        }
         {
             let mut runs = lock_runs(&shared);
-            let run = runs.get_mut(&key.run_id).filter(|run| run.key == *key && !run.closed)
+            let run = runs
+                .get_mut(&key.run_id)
+                .filter(|run| run.key == *key && !run.closed)
                 .context("legacy owner changed")?;
             // Capacity check and insertion share one lock; stdout and stderr
             // cannot each consume the same last slot.
             if run.pending.len() < UNACKED_WINDOW {
-                run.next_seq = run.next_seq.checked_add(1).context("legacy sequence exhausted")?;
+                run.next_seq = run
+                    .next_seq
+                    .checked_add(1)
+                    .context("legacy sequence exhausted")?;
                 let seq = run.next_seq;
                 let frame = make.take().expect("legacy frame built once")(seq);
-                if terminal { run.terminal_seq = Some(seq); }
-                run.pending.push_back(Pending { seq, json: frame.to_json() });
+                if terminal {
+                    run.terminal_seq = Some(seq);
+                }
+                run.pending.push_back(Pending {
+                    seq,
+                    json: frame.to_json(),
+                });
                 drop(runs);
                 shared.wake.notify_waiters();
                 return Ok(());
@@ -1624,16 +1854,20 @@ where F: FnOnce(u64) -> ClientMessage + Send {
 }
 
 fn contains_secret(value: &str, secrets: &[&str]) -> bool {
-    secrets.iter().any(|secret| !secret.is_empty() && value.contains(secret))
+    secrets
+        .iter()
+        .any(|secret| !secret.is_empty() && value.contains(secret))
 }
 
 fn child_path(
-    shim_bin: &std::path::Path, base: Option<std::ffi::OsString>,
+    shim_bin: &std::path::Path,
+    base: Option<std::ffi::OsString>,
 ) -> Result<std::ffi::OsString> {
-    let visible = crate::run_bundle::native_path(shim_bin)
-        .map_err(|code| anyhow::anyhow!(code))?;
+    let visible = crate::run_bundle::native_path(shim_bin).map_err(|code| anyhow::anyhow!(code))?;
     let mut paths = vec![std::path::PathBuf::from(visible)];
-    if let Some(base) = base { paths.extend(std::env::split_paths(&base)); }
+    if let Some(base) = base {
+        paths.extend(std::env::split_paths(&base));
+    }
     std::env::join_paths(paths).context("legacy local PATH is invalid")
 }
 
@@ -1692,7 +1926,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
         assert!(process_running(pid), "grandchild was not running");
-        let receipt = process.terminate_and_wait(Duration::from_secs(2)).await.unwrap();
+        let receipt = process
+            .terminate_and_wait(Duration::from_secs(2))
+            .await
+            .unwrap();
         assert!(receipt.tree_empty);
         drop(process);
         let started = Instant::now();
@@ -1738,39 +1975,76 @@ mod legacy_owner_guard_tests {
     fn legacy_owner_unwind_fences_running_without_inventing_tree_cleanup() {
         let root = std::env::temp_dir().join(format!("loom-legacy-guard-{}", uuid::Uuid::new_v4()));
         let journal = Journal::open(&root, "node_guard").unwrap();
-        let key = LaunchKey::new("run_guard", 1, "codex-cli", "/fixture/cli",
-            &[], "/fixture/work", &[], &"a".repeat(64), None).unwrap();
+        let key = LaunchKey::new(
+            "run_guard",
+            1,
+            "codex-cli",
+            "/fixture/cli",
+            &[],
+            "/fixture/work",
+            &[],
+            &"a".repeat(64),
+            None,
+        )
+        .unwrap();
         journal.reserve(&key).unwrap();
         journal.transition(&key, Phase::Running).unwrap();
         let mut run = fresh_run(key.clone());
-        run.phase = Phase::Running; run.alive = true;
-        let second = LaunchKey::new("run_other", 1, "codex-cli", "/fixture/cli",
-            &[], "/fixture/work", &[], &"b".repeat(64), None).unwrap();
+        run.phase = Phase::Running;
+        run.alive = true;
+        let second = LaunchKey::new(
+            "run_other",
+            1,
+            "codex-cli",
+            "/fixture/cli",
+            &[],
+            "/fixture/work",
+            &[],
+            &"b".repeat(64),
+            None,
+        )
+        .unwrap();
         journal.reserve(&second).unwrap();
         journal.transition(&second, Phase::Running).unwrap();
         let mut other = fresh_run(second.clone());
-        other.phase = Phase::Running; other.alive = true;
-        let runs = Mutex::new(HashMap::from([(key.run_id.clone(), run),
-            (second.run_id.clone(), other)]));
+        other.phase = Phase::Running;
+        other.alive = true;
+        let runs = Mutex::new(HashMap::from([
+            (key.run_id.clone(), run),
+            (second.run_id.clone(), other),
+        ]));
         let wake = Notify::new();
         let (shutdown, mut stop) = watch::channel(false);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = LegacyOwnerGuard { journal: &journal, runs: &runs,
-                key: &key, wake: &wake, shutdown: &shutdown, armed: true };
+            let _guard = LegacyOwnerGuard {
+                journal: &journal,
+                runs: &runs,
+                key: &key,
+                wake: &wake,
+                shutdown: &shutdown,
+                armed: true,
+            };
             let _poisoned = runs.lock().unwrap();
             panic!("synthetic legacy owner failure");
         }));
         assert!(result.is_err());
-        assert!(!runs.is_poisoned(), "normal control/cleanup locks must be usable");
+        assert!(
+            !runs.is_poisoned(),
+            "normal control/cleanup locks must be usable"
+        );
         assert!(stop.has_changed().unwrap() && *stop.borrow_and_update());
         let rows = runs.lock().unwrap();
         for key in [&key, &second] {
             let run = &rows[&key.run_id];
             assert_eq!(run.phase, Phase::Unknown);
             assert!(run.closed && run.alive && !run.tree_stopped);
-            assert_eq!(journal.resume_rejection(&key.run_id, 1), "legacy_outcome_unknown");
+            assert_eq!(
+                journal.resume_rejection(&key.run_id, 1),
+                "legacy_outcome_unknown"
+            );
         }
-        drop(rows); drop(journal);
+        drop(rows);
+        drop(journal);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -1790,11 +2064,17 @@ mod legacy_stage_tests {
 
     #[test]
     #[allow(clippy::explicit_auto_deref)]
-fn every_drive_process_stage_maps_to_its_own_closed_code() {
-        assert_eq!(LEGACY_STAGES.len(), 9, "the drive_process error path has nine stages");
+    fn every_drive_process_stage_maps_to_its_own_closed_code() {
+        assert_eq!(
+            LEGACY_STAGES.len(),
+            9,
+            "the drive_process error path has nine stages"
+        );
         for stage in LEGACY_STAGES {
-            let failure = staged(*stage,
-                anyhow::anyhow!("boom {} {}", ACCOUNT_PATH, SECRET_TOKEN));
+            let failure = staged(
+                *stage,
+                anyhow::anyhow!("boom {} {}", ACCOUNT_PATH, SECRET_TOKEN),
+            );
             assert_eq!(legacy_stage(&failure), *stage, "{stage}");
             let line = legacy_diagnostic(legacy_stage(&failure), 3, "run_stage_table");
             assert!(line.contains(&format!("stage={stage}")), "{line}");
@@ -1807,18 +2087,38 @@ fn every_drive_process_stage_maps_to_its_own_closed_code() {
 
     #[test]
     fn credentials_paths_and_raw_text_never_reach_the_diagnostic() {
-        let failure = staged(LEGACY_STAGE_SPAWN, anyhow::anyhow!(
-            "spawn failed token={} path={} account={}", SECRET_TOKEN, ACCOUNT_PATH,
-            ACCOUNT_MAIL));
+        let failure = staged(
+            LEGACY_STAGE_SPAWN,
+            anyhow::anyhow!(
+                "spawn failed token={} path={} account={}",
+                SECRET_TOKEN,
+                ACCOUNT_PATH,
+                ACCOUNT_MAIL
+            ),
+        );
         assert_eq!(legacy_stage(&failure), LEGACY_STAGE_SPAWN);
         let line = legacy_diagnostic(legacy_stage(&failure), 2, "run_secret_identity");
-        for leak in [SECRET_TOKEN, ACCOUNT_PATH, ACCOUNT_MAIL, "sk-live", "auth.json",
-            "example.com"] {
+        for leak in [
+            SECRET_TOKEN,
+            ACCOUNT_PATH,
+            ACCOUNT_MAIL,
+            "sk-live",
+            "auth.json",
+            "example.com",
+        ] {
             assert!(!line.contains(leak), "diagnostic leaked {leak}: {line}");
         }
-        assert_eq!(line, format!("loom-node: legacy owner unknown stage=spawn attempt=2 run={}",
-            legacy_run_label("run_secret_identity")));
-        assert!(!line.contains("run_secret_identity"), "run id stays one-way: {line}");
+        assert_eq!(
+            line,
+            format!(
+                "loom-node: legacy owner unknown stage=spawn attempt=2 run={}",
+                legacy_run_label("run_secret_identity")
+            )
+        );
+        assert!(
+            !line.contains("run_secret_identity"),
+            "run id stays one-way: {line}"
+        );
     }
 
     #[test]
@@ -1831,10 +2131,10 @@ fn every_drive_process_stage_maps_to_its_own_closed_code() {
             assert!(!line.contains(leak), "{leak} leaked: {line}");
         }
         // A later outer context must not hide the exact stage.
-        let nested = Err::<(), anyhow::Error>(staged(LEGACY_STAGE_OUTPUT_LOST,
-            anyhow::anyhow!("lost")))
-            .context("legacy owner task")
-            .expect_err("staged failure");
+        let nested =
+            Err::<(), anyhow::Error>(staged(LEGACY_STAGE_OUTPUT_LOST, anyhow::anyhow!("lost")))
+                .context("legacy owner task")
+                .expect_err("staged failure");
         assert_eq!(legacy_stage(&nested), LEGACY_STAGE_OUTPUT_LOST);
     }
 
@@ -1842,32 +2142,50 @@ fn every_drive_process_stage_maps_to_its_own_closed_code() {
     #[test]
     fn spawn_detail_keeps_a_closed_phase_kind_and_errno_without_text() {
         let denied = std::io::Error::from_raw_os_error(13);
-        assert_eq!(legacy_spawn_detail(LEGACY_SPAWN_CHILD_CREATE, Some(&denied)),
-            "loom-node: legacy spawn detail phase=child_create io=permission_denied os=13");
+        assert_eq!(
+            legacy_spawn_detail(LEGACY_SPAWN_CHILD_CREATE, Some(&denied)),
+            "loom-node: legacy spawn detail phase=child_create io=permission_denied os=13"
+        );
         // A boundary error whose chain carries a token and a path keeps only the
         // closed fields: no inner text may reach the diagnostic.
         let boundary = Err::<(), std::io::Error>(std::io::Error::from_raw_os_error(1))
-            .context(format!("adopt failed token={} path={}", SECRET_TOKEN, ACCOUNT_PATH))
+            .context(format!(
+                "adopt failed token={} path={}",
+                SECRET_TOKEN, ACCOUNT_PATH
+            ))
             .expect_err("boundary failure");
-        let io = boundary.chain().find_map(|cause| cause.downcast_ref::<std::io::Error>());
+        let io = boundary
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>());
         let line = legacy_spawn_detail(LEGACY_SPAWN_BOUNDARY_ADOPT, io);
         for leak in [SECRET_TOKEN, ACCOUNT_PATH, "sk-live", "adopt failed"] {
             assert!(!line.contains(leak), "{leak} leaked: {line}");
         }
         assert!(line.contains("phase=boundary_adopt"), "{line}");
-        assert!(line.contains("io=permission_denied") && line.contains("os=1"), "{line}");
-        assert_eq!(legacy_spawn_detail(LEGACY_SPAWN_CHILD_CREATE, None),
-            "loom-node: legacy spawn detail phase=child_create io=unknown os=-1");
+        assert!(
+            line.contains("io=permission_denied") && line.contains("os=1"),
+            "{line}"
+        );
+        assert_eq!(
+            legacy_spawn_detail(LEGACY_SPAWN_CHILD_CREATE, None),
+            "loom-node: legacy spawn detail phase=child_create io=unknown os=-1"
+        );
     }
 
     #[test]
     #[allow(clippy::manual_contains)]
-fn the_only_wire_code_is_outcome_unknown_and_never_no_process() {
+    fn the_only_wire_code_is_outcome_unknown_and_never_no_process() {
         assert_eq!(LEGACY_UNKNOWN_WIRE, "legacy_outcome_unknown");
-        assert_ne!(LEGACY_UNKNOWN_WIRE, "legacy_no_process",
-            "a post-spawn failure must not authorize another attempt");
-        assert!(!LEGACY_STAGES.iter().any(|stage| *stage == LEGACY_STAGE_UNKNOWN),
-            "the closed set and the fallback stay disjoint");
+        assert_ne!(
+            LEGACY_UNKNOWN_WIRE, "legacy_no_process",
+            "a post-spawn failure must not authorize another attempt"
+        );
+        assert!(
+            !LEGACY_STAGES
+                .iter()
+                .any(|stage| *stage == LEGACY_STAGE_UNKNOWN),
+            "the closed set and the fallback stay disjoint"
+        );
     }
 }
 
@@ -2022,7 +2340,10 @@ mod device_only_tests {
             if parsed["type"] != "hello" {
                 return Err(format!("first frame was {hello}"));
             }
-            if !parsed["clis"].as_array().is_some_and(|clis| clis.is_empty()) {
+            if !parsed["clis"]
+                .as_array()
+                .is_some_and(|clis| clis.is_empty())
+            {
                 return Err(format!("device-only hello advertised a CLI: {hello}"));
             }
             for field in ["processPipeVersions", "runBundleVersions"] {
@@ -2087,8 +2408,14 @@ mod device_only_tests {
     #[test]
     fn device_only_advertises_no_runtime_bundle_or_pipe() {
         let (bundle, pipe, rpc) = hands_advertisement(None);
-        assert!(bundle.is_empty(), "device-only must not advertise an R1 bundle");
-        assert!(pipe.is_empty(), "device-only must not advertise a process pipe");
+        assert!(
+            bundle.is_empty(),
+            "device-only must not advertise an R1 bundle"
+        );
+        assert!(
+            pipe.is_empty(),
+            "device-only must not advertise a process pipe"
+        );
         assert_eq!(rpc, vec![loom_protocol::workspace_rpc::RPC_VERSION]);
     }
 
@@ -2124,7 +2451,10 @@ mod device_only_tests {
         for command in commands {
             let reply = crate::process_wire::refusal_for(&command, "device_only");
             assert_eq!(reply.key, key, "refusal must echo the command identity");
-            assert!(reply.validate().is_ok(), "refusal must be a valid control frame");
+            assert!(
+                reply.validate().is_ok(),
+                "refusal must be a valid control frame"
+            );
             match &reply.body {
                 ProcessControlBody::Refused { request_id, code } => {
                     assert_eq!(code, "device_only");
@@ -2234,9 +2564,12 @@ mod link_timing_tests {
             }
             // Different nodes must not pick the same wait: a single fixed value
             // would restore the lockstep redial the jitter exists to prevent.
-            let widest = *delays.iter().max().expect("samples")
-                - *delays.iter().min().expect("samples");
-            assert!(widest > Duration::ZERO, "no jitter at {failures}: {delays:?}");
+            let widest =
+                *delays.iter().max().expect("samples") - *delays.iter().min().expect("samples");
+            assert!(
+                widest > Duration::ZERO,
+                "no jitter at {failures}: {delays:?}"
+            );
         }
     }
 }

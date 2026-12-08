@@ -706,8 +706,8 @@ fn is_other_assistants_private_camp(
     // Historical membership, not live membership: DISTINCT agent_id over every
     // camp_member row, because leaving or being removed only marks the row 'left'.
     // A departure must neither publish a 1:1 Thread nor privatise a former group.
-    let mut statement = transaction
-        .prepare("SELECT DISTINCT agent_id FROM camp_member WHERE camp_id = ?1")?;
+    let mut statement =
+        transaction.prepare("SELECT DISTINCT agent_id FROM camp_member WHERE camp_id = ?1")?;
     let members = statement
         .query_map([camp_id], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -827,7 +827,8 @@ fn resolve_camp_target(
             |_| Ok(()),
         )
         .optional()?;
-    if available.is_none() || is_other_assistants_private_camp(transaction, camp_id, &run.agent_id)? {
+    if available.is_none() || is_other_assistants_private_camp(transaction, camp_id, &run.agent_id)?
+    {
         return Ok(None);
     }
     Ok(Some(ThreadTarget {
@@ -2505,7 +2506,12 @@ mod slow_tests {
             ("own_left", "agent_1", "left", None),
             ("other_active", "agent_2", "active", None),
             ("other_left", "agent_2", "left", None),
-            ("other_leaving", "agent_2", "active", Some("2026-10-03T12:00:00Z")),
+            (
+                "other_leaving",
+                "agent_2",
+                "active",
+                Some("2026-10-03T12:00:00Z"),
+            ),
             // Synthetic duplicate rows defensively test identity-set semantics.
             ("other_two_lifetimes", "agent_2", "active", None),
             ("other_two_lifetimes", "agent_2", "left", None),
@@ -2517,7 +2523,12 @@ mod slow_tests {
             ("group_viewer_left", "agent_1", "left", None),
             ("group_viewer_left", "agent_3", "left", None),
             ("group_member_leaving", "agent_2", "active", None),
-            ("group_member_leaving", "agent_3", "active", Some("2026-10-03T12:00:00Z")),
+            (
+                "group_member_leaving",
+                "agent_3",
+                "active",
+                Some("2026-10-03T12:00:00Z"),
+            ),
         ] {
             transaction
                 .execute(

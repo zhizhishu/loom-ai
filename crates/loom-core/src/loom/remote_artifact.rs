@@ -453,8 +453,12 @@ fn version_artifact_id(
          WHERE plan_id=?1 AND origin_key=?2 AND relative_path=?3
            AND agent_run_id=?4 AND creator_id=?5 AND task_id IS NOT ?6)",
         params![
-            prepared.plan_id, origin, prepared.relative_path,
-            auth.agent_run_id, auth.agent_id, prepared.task_id
+            prepared.plan_id,
+            origin,
+            prepared.relative_path,
+            auth.agent_run_id,
+            auth.agent_id,
+            prepared.task_id
         ],
         |row| row.get(0),
     )?;
@@ -463,16 +467,23 @@ fn version_artifact_id(
             "This producer's artifact path belongs to a different Task",
         ));
     }
-    Ok(connection.query_row(
-        "SELECT artifact_id FROM loom_artifact
+    Ok(connection
+        .query_row(
+            "SELECT artifact_id FROM loom_artifact
          WHERE plan_id=?1 AND origin_key=?2 AND relative_path=?3
            AND agent_run_id=?4 AND creator_id=?5 AND task_id IS ?6 AND sha256=?7",
-        params![
-            prepared.plan_id, origin, prepared.relative_path,
-            auth.agent_run_id, auth.agent_id, prepared.task_id, sha256
-        ],
-        |row| row.get(0),
-    ).optional()?)
+            params![
+                prepared.plan_id,
+                origin,
+                prepared.relative_path,
+                auth.agent_run_id,
+                auth.agent_id,
+                prepared.task_id,
+                sha256
+            ],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 pub(crate) fn registration_snapshot(
@@ -563,7 +574,9 @@ pub(crate) fn register(
     if let Some(id) = existing {
         let stored = read_stored_artifact(&tx, &id)?;
         if stored.sha256 != actual_sha || stored.size_bytes != actual_size {
-            return Err(unreadable("The immutable artifact metadata does not match its archive"));
+            return Err(unreadable(
+                "The immutable artifact metadata does not match its archive",
+            ));
         }
         let current_locator = read_archive_locator(&tx, &prepared.plan_id, &id)?;
         if current_locator.is_none() || current_locator != verified_existing {
@@ -935,7 +948,13 @@ pub(crate) fn test_archive_contract_on(
     );
 
     let stale_prepared = prepare(database.connection(), auth, &input).unwrap();
-    let stale_existing = registration_snapshot(database.connection(), auth, &stale_prepared, &receipt.sha256).unwrap();
+    let stale_existing = registration_snapshot(
+        database.connection(),
+        auth,
+        &stale_prepared,
+        &receipt.sha256,
+    )
+    .unwrap();
     assert!(stale_existing.is_none());
     let stale_verified =
         verify_registration(data_dir, dispatch.clone(), receipt.clone(), stale_existing).unwrap();
@@ -1068,13 +1087,23 @@ pub(crate) fn test_archive_contract_on(
     // A same-path revision preserves the prior archive and gets its own immutable identity.
     let revised_bytes = b"remote reviewed revision";
     let (revised_dispatch, revised_receipt) = completed_read(
-        database, data_dir, auth, &workspace, "out/report.md", revised_bytes,
+        database,
+        data_dir,
+        auth,
+        &workspace,
+        "out/report.md",
+        revised_bytes,
     );
     let revised_prepared = prepare(database.connection(), auth, &input).unwrap();
     let revised = register_from_receipt(
-        database, data_dir, auth, revised_prepared,
-        revised_dispatch.clone(), revised_receipt.clone(),
-    ).unwrap();
+        database,
+        data_dir,
+        auth,
+        revised_prepared,
+        revised_dispatch.clone(),
+        revised_receipt.clone(),
+    )
+    .unwrap();
     assert!(!revised.replayed);
     assert_ne!(revised.artifact.artifact_id, *artifact_id);
     for (id, expected) in [
@@ -1083,17 +1112,26 @@ pub(crate) fn test_archive_contract_on(
     ] {
         assert_eq!(
             read_verified_bytes(database.connection(), data_dir, &plan, id)
-                .unwrap().as_deref(),
+                .unwrap()
+                .as_deref(),
             Some(expected),
         );
     }
     let replay_prepared = prepare(database.connection(), auth, &input).unwrap();
     let replayed_revision = register_from_receipt(
-        database, data_dir, auth, replay_prepared,
-        revised_dispatch, revised_receipt,
-    ).unwrap();
+        database,
+        data_dir,
+        auth,
+        replay_prepared,
+        revised_dispatch,
+        revised_receipt,
+    )
+    .unwrap();
     assert!(replayed_revision.replayed);
-    assert_eq!(replayed_revision.artifact.artifact_id, revised.artifact.artifact_id);
+    assert_eq!(
+        replayed_revision.artifact.artifact_id,
+        revised.artifact.artifact_id
+    );
 
     // Archive+artifact publication is atomic even when the locator insert fails.
     let rollback_input = serde_json::json!({"relativePath":"out/rollback.md","taskId":"r1-task"});

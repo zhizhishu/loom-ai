@@ -516,7 +516,10 @@ mod tests {
         // already carries that spelling. Directory admission above is unchanged.
         #[cfg(windows)]
         let persisted_quick_chat = PathBuf::from(
-            canonical_quick_chat.to_str().unwrap().strip_prefix(r"\\?\")
+            canonical_quick_chat
+                .to_str()
+                .unwrap()
+                .strip_prefix(r"\\?\")
                 .unwrap_or(canonical_quick_chat.to_str().unwrap()),
         );
         assert!(persisted_workspace_path_matches_canonical(

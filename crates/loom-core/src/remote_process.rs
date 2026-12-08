@@ -174,8 +174,13 @@ impl ScopedRemoteLaunch {
             return Err(RemoteProcessError::LaunchRejected);
         }
         if let Some(grant) = &self.codex_hook_grant {
-            let bundle = self.bundle.as_ref().ok_or(RemoteProcessError::MaterializationRejected)?;
-            grant.validate(bundle).map_err(|_| RemoteProcessError::MaterializationRejected)?;
+            let bundle = self
+                .bundle
+                .as_ref()
+                .ok_or(RemoteProcessError::MaterializationRejected)?;
+            grant
+                .validate(bundle)
+                .map_err(|_| RemoteProcessError::MaterializationRejected)?;
         }
         if let Some(bundle) = &self.bundle {
             if bundle.run_id != self.initial_owner.agent_run_id

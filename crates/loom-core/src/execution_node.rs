@@ -117,13 +117,24 @@ pub fn shim_schema_matches(connection: &Connection) -> rusqlite::Result<bool> {
 /// is online while the session it opened last is not closed; `last_heartbeat` stays a
 /// display-only last-seen for people.
 pub fn session_schema_matches(connection: &Connection) -> rusqlite::Result<bool> {
-    let mut statement = connection.prepare("SELECT name, type FROM pragma_table_info('execution_node')")?;
+    let mut statement =
+        connection.prepare("SELECT name, type FROM pragma_table_info('execution_node')")?;
     let columns = statement
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(["session_opened_at", "session_closed_at", "session_socket_id"]
-        .iter()
-        .all(|wanted| columns.iter().any(|(name, kind)| name == wanted && kind == "TEXT")))
+    Ok([
+        "session_opened_at",
+        "session_closed_at",
+        "session_socket_id",
+    ]
+    .iter()
+    .all(|wanted| {
+        columns
+            .iter()
+            .any(|(name, kind)| name == wanted && kind == "TEXT")
+    }))
 }
 
 /// One gateway session report. The socket that opened last owns the session, so a late
@@ -352,18 +363,27 @@ pub enum NextAttempt {
 
 /// SQL INTEGER is signed. Convert only the advertised safe positive counter
 /// range; malformed retained rows are errors rather than a wrapped generation.
-fn read_installation_generation(row:&rusqlite::Row<'_>, index:usize)
-    ->rusqlite::Result<Option<u64>> {
-    row.get::<_,Option<i64>>(index)?.map(|value|{
-        u64::try_from(value).ok()
-            .filter(|generation|(1..=(1_u64<<53)-1).contains(generation))
-            .ok_or(rusqlite::Error::IntegralValueOutOfRange(index,value))
-    }).transpose()
+fn read_installation_generation(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<u64>> {
+    row.get::<_, Option<i64>>(index)?
+        .map(|value| {
+            u64::try_from(value)
+                .ok()
+                .filter(|generation| (1..=(1_u64 << 53) - 1).contains(generation))
+                .ok_or(rusqlite::Error::IntegralValueOutOfRange(index, value))
+        })
+        .transpose()
 }
 
 fn valid_installation_identity(identity: &str) -> bool {
-    identity.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64
-        && hex.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    identity.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
 }
 
 impl NodeStore {
@@ -393,7 +413,10 @@ impl NodeStore {
         // Migration 239 adds the device session pair. The fixture applies the same step instead of
         // 225 alone, so a store test reads the columns a migrated database has.
         connection.execute_batch("ALTER TABLE execution_node ADD COLUMN session_opened_at TEXT; ALTER TABLE execution_node ADD COLUMN session_closed_at TEXT; ALTER TABLE execution_node ADD COLUMN session_socket_id TEXT;")?;
-        debug_assert!(session_schema_matches(&connection)?, "the fixture must match migration 239");
+        debug_assert!(
+            session_schema_matches(&connection)?,
+            "the fixture must match migration 239"
+        );
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
         })
@@ -474,18 +497,24 @@ impl NodeStore {
             match (&cli.installation_identity, cli.installation_generation) {
                 (None, None) => {}
                 (Some(identity), Some(generation))
-                    if valid_installation_identity(identity) && (1..=(1_u64 << 53) - 1).contains(&generation) => {}
+                    if valid_installation_identity(identity)
+                        && (1..=(1_u64 << 53) - 1).contains(&generation) => {}
                 _ => bail!("invalid cli installation report"),
             }
-            if let (Some(identity), Some(generation)) = (&cli.installation_identity, cli.installation_generation) {
+            if let (Some(identity), Some(generation)) =
+                (&cli.installation_identity, cli.installation_generation)
+            {
                 let previous: Option<(String, Option<String>, Option<u64>)> = tx.query_row(
                     "SELECT path,installation_identity,installation_generation FROM execution_node_cli WHERE node_id=?1 AND adapter_kind=?2",
                     params![node_id,cli.adapter_kind], |row| Ok((row.get(0)?,row.get(1)?,read_installation_generation(row,2)?))
                 ).optional()?;
-                if let Some((previous_path, Some(previous_identity), Some(previous_generation))) = previous {
+                if let Some((previous_path, Some(previous_identity), Some(previous_generation))) =
+                    previous
+                {
                     let same_binding = previous_identity == *identity && previous_path == cli.path;
                     if (same_binding && previous_generation != generation)
-                        || (!same_binding && previous_generation >= generation) {
+                        || (!same_binding && previous_generation >= generation)
+                    {
                         bail!("cli installation generation regressed");
                     }
                 }
@@ -745,7 +774,10 @@ impl NodeStore {
         Ok(())
     }
 
-    pub fn revalidate_remote_launch(&self, launch: &crate::remote_process::ScopedRemoteLaunch) -> Result<()> {
+    pub fn revalidate_remote_launch(
+        &self,
+        launch: &crate::remote_process::ScopedRemoteLaunch,
+    ) -> Result<()> {
         let connection = self.lock()?;
         crate::remote_execution::revalidate_remote_launch(&connection, launch)
     }
@@ -915,7 +947,7 @@ impl NodeStore {
                         path_present: row.get::<_, i64>(3)? != 0,
                         reported_at: row.get(4)?,
                         installation_identity: row.get(5)?,
-                        installation_generation: read_installation_generation(row,6)?,
+                        installation_generation: read_installation_generation(row, 6)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1010,7 +1042,9 @@ impl NodeStore {
         let connection = self.lock()?;
         let predicate = crate::device_presence::device_session_open_sql("n");
         let held: bool = connection.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM execution_node n WHERE n.node_id=?1 AND {predicate})"),
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM execution_node n WHERE n.node_id=?1 AND {predicate})"
+            ),
             [node_id],
             |row| row.get(0),
         )?;
@@ -1073,12 +1107,16 @@ impl NodeStore {
     /// Read one exact current attempt without loading its output body.
     pub fn current_attempt(&self, run_id: &str, attempt: u32) -> Result<Option<DispatchRecord>> {
         let connection = self.lock()?;
-        Ok(connection.query_row(
-            "SELECT run_id, attempt, node_id, runtime, status, acked_seq, exit_code, started_at
+        Ok(connection
+            .query_row(
+                "SELECT run_id, attempt, node_id, runtime, status, acked_seq, exit_code, started_at
              FROM node_dispatch WHERE run_id=?1 AND attempt=?2
              AND NOT EXISTS (SELECT 1 FROM node_dispatch newer
                              WHERE newer.run_id=?1 AND newer.attempt>?2)",
-            params![run_id, attempt], read_dispatch).optional()?)
+                params![run_id, attempt],
+                read_dispatch,
+            )
+            .optional()?)
     }
 
     pub fn append_output(
@@ -1188,28 +1226,46 @@ impl NodeStore {
              WHERE run_id=?1 AND attempt=?2 AND status='running' AND acked_seq=0
              AND NOT EXISTS (SELECT 1 FROM node_dispatch_output
                              WHERE run_id=?1 AND attempt=?2)",
-            params![run_id, attempt, now])?;
-        if updated == 1 { revoke_run_credential(&tx, run_id, attempt, &now)?; }
+            params![run_id, attempt, now],
+        )?;
+        if updated == 1 {
+            revoke_run_credential(&tx, run_id, attempt, &now)?;
+        }
         tx.commit()?;
         Ok(updated == 1)
     }
 
     /// Completion must read the attempt it admitted, never the latest attempt.
     pub fn output_for_attempt(
-        &self, run_id: &str, attempt: u32, from_seq: u64,
+        &self,
+        run_id: &str,
+        attempt: u32,
+        from_seq: u64,
     ) -> Result<Option<(DispatchRecord, Vec<OutputFrame>)>> {
         let connection = self.lock()?;
-        let dispatch = connection.query_row(
-            "SELECT run_id, attempt, node_id, runtime, status, acked_seq, exit_code, started_at
+        let dispatch = connection
+            .query_row(
+                "SELECT run_id, attempt, node_id, runtime, status, acked_seq, exit_code, started_at
              FROM node_dispatch WHERE run_id=?1 AND attempt=?2",
-            params![run_id, attempt], read_dispatch).optional()?;
-        let Some(dispatch) = dispatch else { return Ok(None); };
+                params![run_id, attempt],
+                read_dispatch,
+            )
+            .optional()?;
+        let Some(dispatch) = dispatch else {
+            return Ok(None);
+        };
         let mut statement = connection.prepare(
             "SELECT seq, stream, data FROM node_dispatch_output
-             WHERE run_id=?1 AND attempt=?2 AND seq>=?3 ORDER BY seq")?;
-        let frames = statement.query_map(params![run_id, attempt, from_seq.max(1) as i64],
-            |row| Ok(OutputFrame { seq: row.get::<_, i64>(0)? as u64,
-                stream: row.get(1)?, data: row.get(2)? }))?
+             WHERE run_id=?1 AND attempt=?2 AND seq>=?3 ORDER BY seq",
+        )?;
+        let frames = statement
+            .query_map(params![run_id, attempt, from_seq.max(1) as i64], |row| {
+                Ok(OutputFrame {
+                    seq: row.get::<_, i64>(0)? as u64,
+                    stream: row.get(1)?,
+                    data: row.get(2)?,
+                })
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Some((dispatch, frames)))
     }
@@ -1362,18 +1418,25 @@ mod tests {
     #[test]
     fn the_newest_socket_owns_the_session_and_reports_are_idempotent() {
         let store = NodeStore::open_ephemeral().unwrap();
-        store.insert_remote("node_a", "desk", &"ab".repeat(32)).unwrap();
+        store
+            .insert_remote("node_a", "desk", &"ab".repeat(32))
+            .unwrap();
         let t0 = "2026-11-17T10:00:00.000Z";
         let t1 = "2026-11-17T10:00:10.000Z";
         let t2 = "2026-11-17T10:00:20.000Z";
-        assert!(!store.device_session_held("node_a").unwrap(), "never connected");
+        assert!(
+            !store.device_session_held("node_a").unwrap(),
+            "never connected"
+        );
 
-        assert!(store
-            .apply_device_session_report(
-                "node_a",
-                &report(SessionReportState::Connected, t0, "socket-aaaaaaaa")
-            )
-            .unwrap());
+        assert!(
+            store
+                .apply_device_session_report(
+                    "node_a",
+                    &report(SessionReportState::Connected, t0, "socket-aaaaaaaa")
+                )
+                .unwrap()
+        );
         assert!(store.device_session_held("node_a").unwrap());
         assert!(
             store
@@ -1459,12 +1522,18 @@ mod tests {
     #[test]
     fn a_session_is_opened_only_for_a_live_paired_node() {
         let store = NodeStore::open_ephemeral().unwrap();
-        store.insert_remote("node_a", "desk", &"ab".repeat(32)).unwrap();
+        store
+            .insert_remote("node_a", "desk", &"ab".repeat(32))
+            .unwrap();
         assert!(
             !store
                 .apply_device_session_report(
                     "node_missing",
-                    &report(SessionReportState::Connected, "2026-11-17T10:00:00.000Z", "socket-aaaaaaaa")
+                    &report(
+                        SessionReportState::Connected,
+                        "2026-11-17T10:00:00.000Z",
+                        "socket-aaaaaaaa"
+                    )
                 )
                 .unwrap(),
             "an unknown node gains no session"
@@ -1477,7 +1546,11 @@ mod tests {
             !store
                 .apply_device_session_report(
                     "node_a",
-                    &report(SessionReportState::Connected, "2026-11-17T10:00:00.000Z", "socket-aaaaaaaa")
+                    &report(
+                        SessionReportState::Connected,
+                        "2026-11-17T10:00:00.000Z",
+                        "socket-aaaaaaaa"
+                    )
                 )
                 .unwrap(),
             "a revoked node gains no session"
@@ -1511,7 +1584,11 @@ mod tests {
             store
                 .apply_device_session_report(
                     "node_remote",
-                    &report(SessionReportState::Connected, "2026-11-17T10:00:00.000Z", "1")
+                    &report(
+                        SessionReportState::Connected,
+                        "2026-11-17T10:00:00.000Z",
+                        "1"
+                    )
                 )
                 .unwrap()
         );
@@ -1519,7 +1596,11 @@ mod tests {
             store
                 .apply_device_session_report(
                     "node_ahead",
-                    &report(SessionReportState::Connected, "2999-01-01T00:00:00.000Z", "1")
+                    &report(
+                        SessionReportState::Connected,
+                        "2999-01-01T00:00:00.000Z",
+                        "1"
+                    )
                 )
                 .unwrap(),
             "an open stamp ahead of the Host clock is still a session"
@@ -1545,7 +1626,10 @@ mod tests {
         let remote_seen = heartbeat("node_remote");
         let ahead_seen = heartbeat("node_ahead");
         assert!(ahead_seen.is_some());
-        assert!(remote_seen.is_some(), "the open report is the display time too");
+        assert!(
+            remote_seen.is_some(),
+            "the open report is the display time too"
+        );
         assert!(store.device_session_held("node_remote").unwrap());
 
         assert_eq!(store.close_stale_device_sessions().unwrap(), 2);
@@ -1587,7 +1671,11 @@ mod tests {
             store
                 .apply_device_session_report(
                     "node_remote",
-                    &report(SessionReportState::Connected, "2026-11-18T10:00:00.000Z", "2")
+                    &report(
+                        SessionReportState::Connected,
+                        "2026-11-18T10:00:00.000Z",
+                        "2"
+                    )
                 )
                 .unwrap(),
             "a later socket opens after the reset"
@@ -1597,7 +1685,11 @@ mod tests {
             store
                 .apply_device_session_report(
                     "node_remote",
-                    &report(SessionReportState::Disconnected, "2026-11-18T10:00:10.000Z", "2")
+                    &report(
+                        SessionReportState::Disconnected,
+                        "2026-11-18T10:00:10.000Z",
+                        "2"
+                    )
                 )
                 .unwrap(),
             "and closes its own session"
@@ -1608,26 +1700,55 @@ mod tests {
     #[test]
     fn legacy_no_process_requires_zero_cursor_and_no_output_and_reads_exact_attempt() {
         let store = NodeStore::open_ephemeral().unwrap();
-        store.insert_remote("node_a", "desk", &"ab".repeat(32)).unwrap();
-        store.begin_dispatch("run_zero", 1, "node_a", "codex-cli").unwrap();
+        store
+            .insert_remote("node_a", "desk", &"ab".repeat(32))
+            .unwrap();
+        store
+            .begin_dispatch("run_zero", 1, "node_a", "codex-cli")
+            .unwrap();
         assert!(store.interrupt_unspawned("run_zero", 1).unwrap());
         assert!(!store.interrupt_unspawned("run_zero", 1).unwrap());
-        assert!(matches!(store.open_next_attempt("run_zero").unwrap(),
-            NextAttempt::Opened { attempt: 2, .. }));
+        assert!(matches!(
+            store.open_next_attempt("run_zero").unwrap(),
+            NextAttempt::Opened { attempt: 2, .. }
+        ));
         assert!(store.current_attempt("run_zero", 1).unwrap().is_none());
-        assert_eq!(store.output_for_attempt("run_zero", 1, 1).unwrap().unwrap().0.status,
-            "interrupted");
-        assert_eq!(store.output_for_attempt("run_zero", 2, 1).unwrap().unwrap().0.status,
-            "running");
-        store.append_output("run_zero", 2, 1, "stdout", b"owned", 100).unwrap();
-        assert!(!store.interrupt_unspawned("run_zero", 2).unwrap());
-        // A corrupted zero cursor still cannot erase evidence of process output.
-        store.lock().unwrap().execute(
-            "UPDATE node_dispatch SET acked_seq=0 WHERE run_id='run_zero' AND attempt=2", [])
+        assert_eq!(
+            store
+                .output_for_attempt("run_zero", 1, 1)
+                .unwrap()
+                .unwrap()
+                .0
+                .status,
+            "interrupted"
+        );
+        assert_eq!(
+            store
+                .output_for_attempt("run_zero", 2, 1)
+                .unwrap()
+                .unwrap()
+                .0
+                .status,
+            "running"
+        );
+        store
+            .append_output("run_zero", 2, 1, "stdout", b"owned", 100)
             .unwrap();
         assert!(!store.interrupt_unspawned("run_zero", 2).unwrap());
-        assert!(matches!(store.open_next_attempt("run_zero").unwrap(),
-            NextAttempt::StillRunning { attempt: 2 }));
+        // A corrupted zero cursor still cannot erase evidence of process output.
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE node_dispatch SET acked_seq=0 WHERE run_id='run_zero' AND attempt=2",
+                [],
+            )
+            .unwrap();
+        assert!(!store.interrupt_unspawned("run_zero", 2).unwrap());
+        assert!(matches!(
+            store.open_next_attempt("run_zero").unwrap(),
+            NextAttempt::StillRunning { attempt: 2 }
+        ));
     }
 
     #[test]
@@ -1913,7 +2034,9 @@ mod tests {
         store
             .save_workspace(&row("ws_remote", "node_b", "remote"))
             .unwrap();
-        store.save_workspace(&row("ws_local", "host", "local")).unwrap();
+        store
+            .save_workspace(&row("ws_local", "host", "local"))
+            .unwrap();
         // The local row is the newest, so only the remote preference can pick it.
         for (id, created_at) in [
             ("ws_remote", "2026-01-01T00:00:01Z"),
@@ -1940,7 +2063,10 @@ mod tests {
         store
             .lock()
             .unwrap()
-            .execute("UPDATE mission_workspace SET state='cleanup_pending' WHERE id='ws_remote'", [])
+            .execute(
+                "UPDATE mission_workspace SET state='cleanup_pending' WHERE id='ws_remote'",
+                [],
+            )
             .unwrap();
         assert_eq!(
             store.workspace_by_mission("mission_a").unwrap().unwrap().id,
@@ -1954,28 +2080,74 @@ mod tests {
 
     #[test]
     fn installation_generation_roundtrips_without_signed_wrap_or_catalog_regression() {
-        let store=NodeStore::open_ephemeral().unwrap();
-        store.insert_remote("node_a","desk",&"ab".repeat(32)).unwrap();
-        let report=|path:&str,generation:u64|CliRecord {
-            adapter_kind:"codex-cli".into(),path:path.into(),version:None,path_present:true,
-            reported_at:String::new(),installation_identity:Some(format!("sha256:{}","a".repeat(64))),
-            installation_generation:Some(generation),
+        let store = NodeStore::open_ephemeral().unwrap();
+        store
+            .insert_remote("node_a", "desk", &"ab".repeat(32))
+            .unwrap();
+        let report = |path: &str, generation: u64| CliRecord {
+            adapter_kind: "codex-cli".into(),
+            path: path.into(),
+            version: None,
+            path_present: true,
+            reported_at: String::new(),
+            installation_identity: Some(format!("sha256:{}", "a".repeat(64))),
+            installation_generation: Some(generation),
         };
-        store.record_hello("node_a","linux","x86_64",&[report("/opt/codex",1)]).unwrap();
-        assert_eq!(listed_cli(&store,"codex-cli").installation_generation,Some(1));
-        store.record_hello("node_a","linux","x86_64",&[report("/opt/codex",1)]).unwrap();
-        assert!(store.record_hello("node_a","linux","x86_64",&[report("/moved/codex",1)]).is_err());
-        store.record_hello("node_a","linux","x86_64",&[report("/moved/codex",2)]).unwrap();
-        assert_eq!(listed_cli(&store,"codex-cli").installation_generation,Some(2));
-        assert!(store.record_hello("node_a","linux","x86_64",&[report("/moved/codex",3)]).is_err());
-        for invalid in [0,1_u64<<53,u64::MAX] {
-            assert!(store.record_hello("node_a","linux","x86_64",&[report("/moved/codex",invalid)]).is_err());
+        store
+            .record_hello("node_a", "linux", "x86_64", &[report("/opt/codex", 1)])
+            .unwrap();
+        assert_eq!(
+            listed_cli(&store, "codex-cli").installation_generation,
+            Some(1)
+        );
+        store
+            .record_hello("node_a", "linux", "x86_64", &[report("/opt/codex", 1)])
+            .unwrap();
+        assert!(
+            store
+                .record_hello("node_a", "linux", "x86_64", &[report("/moved/codex", 1)])
+                .is_err()
+        );
+        store
+            .record_hello("node_a", "linux", "x86_64", &[report("/moved/codex", 2)])
+            .unwrap();
+        assert_eq!(
+            listed_cli(&store, "codex-cli").installation_generation,
+            Some(2)
+        );
+        assert!(
+            store
+                .record_hello("node_a", "linux", "x86_64", &[report("/moved/codex", 3)])
+                .is_err()
+        );
+        for invalid in [0, 1_u64 << 53, u64::MAX] {
+            assert!(
+                store
+                    .record_hello(
+                        "node_a",
+                        "linux",
+                        "x86_64",
+                        &[report("/moved/codex", invalid)]
+                    )
+                    .is_err()
+            );
         }
-        assert_eq!(listed_cli(&store,"codex-cli").installation_generation,Some(2));
-        store.lock().unwrap().execute(
-            "UPDATE execution_node_cli SET installation_generation=?1 WHERE node_id='node_a'",
-            [1_i64<<53]).unwrap();
-        assert!(store.list_nodes().is_err(),"out-of-wire-range retained SQL rows must fail closed");
+        assert_eq!(
+            listed_cli(&store, "codex-cli").installation_generation,
+            Some(2)
+        );
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE execution_node_cli SET installation_generation=?1 WHERE node_id='node_a'",
+                [1_i64 << 53],
+            )
+            .unwrap();
+        assert!(
+            store.list_nodes().is_err(),
+            "out-of-wire-range retained SQL rows must fail closed"
+        );
     }
 
     #[test]
@@ -2180,16 +2352,30 @@ mod tests {
     #[test]
     fn revocation_retry_stamps_credentials_left_after_an_earlier_revoke() {
         let store = NodeStore::open_ephemeral().unwrap();
-        store.insert_remote("node_retry", "retry", &"ab".repeat(32)).unwrap();
-        store.begin_dispatch("run_retry", 1, "node_retry", "codex-cli").unwrap();
+        store
+            .insert_remote("node_retry", "retry", &"ab".repeat(32))
+            .unwrap();
+        store
+            .begin_dispatch("run_retry", 1, "node_retry", "codex-cli")
+            .unwrap();
         store.revoke("node_retry").unwrap();
-        store.issue_run_credential(&"12".repeat(32), "run_retry", 1, "node_retry", None, None).unwrap();
+        store
+            .issue_run_credential(&"12".repeat(32), "run_retry", 1, "node_retry", None, None)
+            .unwrap();
         assert!(!store.run_grant(&"12".repeat(32)).unwrap().unwrap().usable);
-        assert!(matches!(store.revoke("node_retry").unwrap(), RevokeResult::Already { .. }));
-        let revoked: bool = store.lock().unwrap().query_row(
-            "SELECT revoked_at IS NOT NULL FROM node_run_credential WHERE token_digest=?1",
-            ["12".repeat(32)], |row| row.get(0),
-        ).unwrap();
+        assert!(matches!(
+            store.revoke("node_retry").unwrap(),
+            RevokeResult::Already { .. }
+        ));
+        let revoked: bool = store
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT revoked_at IS NOT NULL FROM node_run_credential WHERE token_digest=?1",
+                ["12".repeat(32)],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert!(revoked);
     }
 

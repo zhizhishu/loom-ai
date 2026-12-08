@@ -49,7 +49,9 @@ use loom_core::{
     },
 };
 
-use crate::runtime_process::{RuntimeExitStatus, RuntimeProcess, RuntimeStderr, RuntimeStdin, RuntimeStdout};
+use crate::runtime_process::{
+    RuntimeExitStatus, RuntimeProcess, RuntimeStderr, RuntimeStdin, RuntimeStdout,
+};
 
 use super::host::{
     GUARD_GRANT_FILE_NAME, configure_host_working_directory, create_private_directory, node_path,
@@ -129,7 +131,11 @@ impl SubagentRejection {
 
 impl std::fmt::Display for SubagentRejection {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "subagent_rejected:{}: {}", self.code, self.detail)
+        write!(
+            formatter,
+            "subagent_rejected:{}: {}",
+            self.code, self.detail
+        )
     }
 }
 
@@ -191,7 +197,10 @@ struct SubagentRequest {
 /// model's own text into the message: the audit and the returned error use stable codes.
 fn parse_subagent_input(input: Value) -> SubagentResult<SubagentRequest> {
     let input: SubagentInput = serde_json::from_value(input).map_err(|_| {
-        SubagentRejection::new("input_invalid", "input does not match the accepted arguments")
+        SubagentRejection::new(
+            "input_invalid",
+            "input does not match the accepted arguments",
+        )
     })?;
     if input.task.trim().is_empty() {
         return rejection("input_invalid", "task must not be empty");
@@ -265,10 +274,9 @@ fn validate_child_call_id(call_id: &str) -> SubagentResult<()> {
             format!("child call id exceeds {SUBAGENT_MAX_CALL_ID_BYTES} bytes"),
         );
     }
-    if call_id
-        .chars()
-        .any(|character| character.is_control() || character.is_whitespace() || matches!(character, '/' | '\\'))
-    {
+    if call_id.chars().any(|character| {
+        character.is_control() || character.is_whitespace() || matches!(character, '/' | '\\')
+    }) {
         return rejection(
             "input_invalid",
             "child call id must not contain whitespace, control characters or path separators",
@@ -423,7 +431,10 @@ struct SubagentPlanInput<'a> {
 /// workspace and the gate's shared window. Every value is narrowed, never composed by the caller.
 fn derive_plan(input: SubagentPlanInput<'_>) -> SubagentResult<SubagentPlan> {
     if input.call_id.trim().is_empty() || input.call_id.len() > 128 {
-        return rejection("input_invalid", "child call id is not a bounded UUID identity");
+        return rejection(
+            "input_invalid",
+            "child call id is not a bounded UUID identity",
+        );
     }
     let depth = derive_child_depth(SUBAGENT_PARENT_DEPTH)?;
     derive_child_tools(&input.parent_grant.allowed_tools)?;
@@ -461,11 +472,18 @@ fn derive_plan(input: SubagentPlanInput<'_>) -> SubagentResult<SubagentPlan> {
         .map_err(|error| SubagentRejection::new("parent_grant_invalid", error.to_string()))?;
     if input.request.mode == SubagentMode::WorktreeWrite {
         let grant = input.parent_grant;
-        if !["read", "write", "edit"].iter().all(|tool| grant.allowed_tools.iter().any(|allowed| allowed == tool))
-            || !grant.requires_claim || grant.claim_id.is_empty() || grant.fence_generation < 1
+        if !["read", "write", "edit"]
+            .iter()
+            .all(|tool| grant.allowed_tools.iter().any(|allowed| allowed == tool))
+            || !grant.requires_claim
+            || grant.claim_id.is_empty()
+            || grant.fence_generation < 1
             || grant.lease_expires_at_epoch_ms <= input.now_ms
         {
-            return rejection("write_claim_required", "worktree_write requires the parent's live fenced write claim");
+            return rejection(
+                "write_claim_required",
+                "worktree_write requires the parent's live fenced write claim",
+            );
         }
     }
     let mut prompt = compose_child_prompt(
@@ -535,9 +553,13 @@ impl SubagentGate {
             // The same parent Run keeps its ONE shared 120s window and any durable abort. A warm Host
             // rebind or a replacement Host for the same Run must never restart the budget or reopen
             // a revoked Run.
-            if state.identity.as_ref().is_some_and(|(bound_run, bound_epoch)| {
-                bound_run == run_id && *bound_epoch == execution_epoch
-            }) {
+            if state
+                .identity
+                .as_ref()
+                .is_some_and(|(bound_run, bound_epoch)| {
+                    bound_run == run_id && *bound_epoch == execution_epoch
+                })
+            {
                 return Ok(());
             }
             anyhow::ensure!(
@@ -564,7 +586,10 @@ impl SubagentGate {
             Some((bound_run, bound_epoch))
                 if bound_run == run_id && *bound_epoch == execution_epoch => {}
             Some(_) => {
-                return rejection("identity_mismatch", "parent Run is not the bound Host identity");
+                return rejection(
+                    "identity_mismatch",
+                    "parent Run is not the bound Host identity",
+                );
             }
             None => return rejection("identity_mismatch", "Host has no bound parent Run"),
         }
@@ -580,10 +605,16 @@ impl SubagentGate {
         let started = *state.window_started_epoch_ms.get_or_insert(now_ms);
         let window_end_epoch_ms = started.saturating_add(SUBAGENT_SHARED_WINDOW_MS);
         if now_ms >= window_end_epoch_ms {
-            return rejection("window_exhausted", "the shared 120s subagent window is over");
+            return rejection(
+                "window_exhausted",
+                "the shared 120s subagent window is over",
+            );
         }
         if state.inflight >= SUBAGENT_MAX_INFLIGHT {
-            return rejection("concurrency_exceeded", "two read-only children are already running");
+            return rejection(
+                "concurrency_exceeded",
+                "two read-only children are already running",
+            );
         }
         state.inflight += 1;
         let abort_rx = self.abort_tx.subscribe();
@@ -774,10 +805,9 @@ fn accumulate_usage(target: &mut SubagentUsage, usage: &Value) {
     target.cache_write_tokens = target
         .cache_write_tokens
         .saturating_add(nonneg_u64(usage.get("cacheWrite").unwrap_or(&Value::Null)));
-    target.cost_usd = (target.cost_usd + usage
-        .pointer("/cost/total")
-        .map(nonneg_f64)
-        .unwrap_or(0.0)).min(f64::MAX);
+    target.cost_usd = (target.cost_usd
+        + usage.pointer("/cost/total").map(nonneg_f64).unwrap_or(0.0))
+    .min(f64::MAX);
     if let Some(context) = usage
         .get("totalTokens")
         .or_else(|| usage.get("contextTokens"))
@@ -805,9 +835,10 @@ struct ChildOutputState {
 fn observe_child_event(state: &mut ChildOutputState, message: &Value) {
     match message.get("type").and_then(Value::as_str) {
         Some("message_end") => {
-            let Some(assistant) = message.get("message").filter(|message| {
-                message.get("role").and_then(Value::as_str) == Some("assistant")
-            }) else {
+            let Some(assistant) = message
+                .get("message")
+                .filter(|message| message.get("role").and_then(Value::as_str) == Some("assistant"))
+            else {
                 return;
             };
             state.assistant_messages = state.assistant_messages.saturating_add(1);
@@ -1178,7 +1209,9 @@ fn child_tree_alive(child: &mut RuntimeProcess, process_group_id: Option<i32>) -
     {
         // ManagedProcess also tracks descendants that create a separate process group.
         let captured_alive = match child {
-            RuntimeProcess::Local(process) => process.captured_tree_is_empty().map_or(true, |empty| !empty),
+            RuntimeProcess::Local(process) => process
+                .captured_tree_is_empty()
+                .map_or(true, |empty| !empty),
             RuntimeProcess::Remote(_) => true,
         };
         captured_alive || process_group_id.map_or(true, process_group_exists)
@@ -1312,7 +1345,13 @@ fn verify_child_guard(
     workspace_real: &str,
     expires_at_epoch_ms: i64,
 ) -> bool {
-    verify_child_guard_tools(log_path, child_call_id, workspace_real, expires_at_epoch_ms, &["read"])
+    verify_child_guard_tools(
+        log_path,
+        child_call_id,
+        workspace_real,
+        expires_at_epoch_ms,
+        &["read"],
+    )
 }
 
 fn verify_child_guard_tools(
@@ -1340,8 +1379,7 @@ fn verify_child_guard_tools(
             }
             Some("guard_ready") => {
                 ready = record.get("runId").and_then(Value::as_str) == Some(child_call_id)
-                    && record.get("workspaceReal").and_then(Value::as_str)
-                        == Some(workspace_real)
+                    && record.get("workspaceReal").and_then(Value::as_str) == Some(workspace_real)
                     && record.get("expiresAtEpochMs").and_then(Value::as_i64)
                         == Some(expires_at_epoch_ms)
                     && record
@@ -1349,7 +1387,10 @@ fn verify_child_guard_tools(
                         .and_then(Value::as_array)
                         .is_some_and(|tools| {
                             tools.len() == expected_tools.len()
-                                && tools.iter().zip(expected_tools).all(|(tool, expected)| tool.as_str() == Some(*expected))
+                                && tools
+                                    .iter()
+                                    .zip(expected_tools)
+                                    .all(|(tool, expected)| tool.as_str() == Some(*expected))
                         });
             }
             _ => {}
@@ -1409,7 +1450,11 @@ fn task_guard_ready(task: &ChildTask) -> bool {
         &task.child_call_id,
         &task.cwd.to_string_lossy(),
         task.deadline_epoch_ms,
-        if task.mode == SubagentMode::WorktreeWrite { &["read", "write", "edit"] } else { &["read"] },
+        if task.mode == SubagentMode::WorktreeWrite {
+            &["read", "write", "edit"]
+        } else {
+            &["read"]
+        },
     )
 }
 
@@ -1517,7 +1562,9 @@ async fn finish_slot(task: &mut ChildTask, confirmed: bool) {
     // The gate tracks live process trees, not potentially slow Git inspection. Parent cancel/release
     // may finish once the tree is reaped; this owned task still settles/audits the worktree afterward.
     if confirmed {
-        if let Some(slot) = task.slot.take() { slot.release(); }
+        if let Some(slot) = task.slot.take() {
+            slot.release();
+        }
     }
     if let Some(worktree) = task.worktree.take() {
         let settlement = worktree.finish(confirmed).await;
@@ -1533,8 +1580,13 @@ fn emit_task_terminal(task: &ChildTask, mut payload: Value) {
     if let Some(evidence) = &task.artifact_ref {
         payload["childWorkspace"] = evidence.clone();
     }
-    emit_subagent_audit(&task.audit, &task.parent_run_id, task.parent_execution_epoch,
-        "loom.subagent.terminal", payload);
+    emit_subagent_audit(
+        &task.audit,
+        &task.parent_run_id,
+        task.parent_execution_epoch,
+        "loom.subagent.terminal",
+        payload,
+    );
 }
 
 fn emit_failed_terminal(
@@ -1569,46 +1621,72 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
     let started = Instant::now();
     if task.mode == SubagentMode::WorktreeWrite {
         let setup: Result<()> = async {
-            let root = task.host.private_runtime_dir().join("pi-subagent-worktrees");
+            let root = task
+                .host
+                .private_runtime_dir()
+                .join("pi-subagent-worktrees");
             let worktree = crate::mission_workspace::ChildWorktree::create(
-                &task.cwd, &root, &task.child_call_id,
-            ).await?;
+                &task.cwd,
+                &root,
+                &task.child_call_id,
+            )
+            .await?;
             task.cwd = dunce::canonicalize(worktree.worktree_path())?;
             task.started_payload["childWorkspace"] = worktree.evidence();
             task.started_payload["tools"] = json!(["read", "write", "edit"]);
             task.worktree = Some(worktree);
             let grant = task.parent_grant.worktree_write_child(
-                &task.child_call_id, task.deadline_epoch_ms, &task.guard_log_path, &task.cwd,
+                &task.child_call_id,
+                task.deadline_epoch_ms,
+                &task.guard_log_path,
+                &task.cwd,
             )?;
             write_private_json(&task.grant_path, &grant.to_document()?)?;
-            anyhow::ensure!(parent_grant_still_authorized(&task)
-                && task.liveness.has_changed().is_ok()
-                && !task.slot.as_ref().is_some_and(|slot| slot.abort_receiver().borrow().is_some())
-                && now_epoch_ms() < task.deadline_epoch_ms, "parent revoked during child preparation");
+            anyhow::ensure!(
+                parent_grant_still_authorized(&task)
+                    && task.liveness.has_changed().is_ok()
+                    && !task
+                        .slot
+                        .as_ref()
+                        .is_some_and(|slot| slot.abort_receiver().borrow().is_some())
+                    && now_epoch_ms() < task.deadline_epoch_ms,
+                "parent revoked during child preparation"
+            );
             Ok(())
-        }.await;
+        }
+        .await;
         if let Err(error) = setup {
             finish_slot(&mut task, true).await;
             let mut payload = json!({"schema": SUBAGENT_AUDIT_SCHEMA,
                 "childCallId": task.child_call_id, "status": "failed", "reason": "child_setup_failed",
                 "cleanupConfirmed": true});
-            if let Some(evidence) = &task.artifact_ref { payload["childWorkspace"] = evidence.clone(); }
+            if let Some(evidence) = &task.artifact_ref {
+                payload["childWorkspace"] = evidence.clone();
+            }
             emit_task_terminal(&task, payload);
             let _ = outcome_tx.send(ChildOutcome {
-                artifact_ref: task.artifact_ref.take(), rejection: Some(format!("{error:#}")),
-                status: SubagentStatus::Failed, summary: String::new(),
-                usage: SubagentUsage::default(), cleanup_confirmed: true,
+                artifact_ref: task.artifact_ref.take(),
+                rejection: Some(format!("{error:#}")),
+                status: SubagentStatus::Failed,
+                summary: String::new(),
+                usage: SubagentUsage::default(),
+                cleanup_confirmed: true,
             });
             return;
         }
-        emit_subagent_audit(&task.audit, &task.parent_run_id, task.parent_execution_epoch,
-            "loom.subagent.started", task.started_payload.clone());
+        emit_subagent_audit(
+            &task.audit,
+            &task.parent_run_id,
+            task.parent_execution_epoch,
+            "loom.subagent.started",
+            task.started_payload.clone(),
+        );
     }
-    let spawned = loom_core::runtime_discovery::with_launch_environment(
-        task.environment.clone(),
-        async { spawn_child_process(&task) },
-    )
-    .await;
+    let spawned =
+        loom_core::runtime_discovery::with_launch_environment(task.environment.clone(), async {
+            spawn_child_process(&task)
+        })
+        .await;
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
@@ -1627,11 +1705,7 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
         }
     };
     let process_group_id = child.id().and_then(|pid| i32::try_from(pid).ok());
-    let streams = (
-        child.take_stdin(),
-        child.take_stdout(),
-        child.take_stderr(),
-    );
+    let streams = (child.take_stdin(), child.take_stdout(), child.take_stderr());
     let (Some(mut stdin), Some(stdout), Some(stderr)) = streams else {
         // The process exists; it must be killed and confirmed before the slot may be released.
         let confirmed = finish_child(&mut child, process_group_id, true, false).await;
@@ -1697,12 +1771,29 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
         finish_slot(&mut task, confirmed).await;
         let usage = SubagentUsage::default();
         let identity = audit_identity(&task);
-        emit_task_terminal(&task, terminal_audit_payload(
-            &identity, status, reason, &usage, 0, false, "", elapsed_ms(started), false, 0, confirmed,
-        ));
+        emit_task_terminal(
+            &task,
+            terminal_audit_payload(
+                &identity,
+                status,
+                reason,
+                &usage,
+                0,
+                false,
+                "",
+                elapsed_ms(started),
+                false,
+                0,
+                confirmed,
+            ),
+        );
         let _ = outcome_tx.send(ChildOutcome {
-            artifact_ref: task.artifact_ref.take(), rejection: None,
-            status, summary: String::new(), usage, cleanup_confirmed: confirmed,
+            artifact_ref: task.artifact_ref.take(),
+            rejection: None,
+            status,
+            summary: String::new(),
+            usage,
+            cleanup_confirmed: confirmed,
         });
         return;
     }
@@ -1752,12 +1843,29 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
         let usage = SubagentUsage::default();
         finish_slot(&mut task, confirmed).await;
         let identity = audit_identity(&task);
-        emit_task_terminal(&task, terminal_audit_payload(
-            &identity, status, reason, &usage, 0, false, "", elapsed_ms(started), false, 0, confirmed,
-        ));
+        emit_task_terminal(
+            &task,
+            terminal_audit_payload(
+                &identity,
+                status,
+                reason,
+                &usage,
+                0,
+                false,
+                "",
+                elapsed_ms(started),
+                false,
+                0,
+                confirmed,
+            ),
+        );
         let _ = outcome_tx.send(ChildOutcome {
-            artifact_ref: task.artifact_ref.take(), rejection: None,
-            status, summary: String::new(), usage, cleanup_confirmed: confirmed,
+            artifact_ref: task.artifact_ref.take(),
+            rejection: None,
+            status,
+            summary: String::new(),
+            usage,
+            cleanup_confirmed: confirmed,
         });
         return;
     }
@@ -1842,7 +1950,8 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
     drop(wait);
 
     let root_reaped = matches!(exit_status.as_ref(), Some(Ok(_)));
-    let cleanup_confirmed = finish_child(&mut child, process_group_id, !root_reaped, root_reaped).await;
+    let cleanup_confirmed =
+        finish_child(&mut child, process_group_id, !root_reaped, root_reaped).await;
 
     // Drain what the reader already buffered BEFORE aborting it, so a final assistant summary/usage
     // is never lost just because the root exited first. Bounds still apply.
@@ -1941,14 +2050,27 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
         );
     }
     let terminal_payload = terminal_audit_payload(
-        &identity, status, reason, &usage, summary.chars().count(), summary_truncated,
-        &summary_sha256, duration, exit_success, stderr_tail.len(), cleanup_confirmed,
+        &identity,
+        status,
+        reason,
+        &usage,
+        summary.chars().count(),
+        summary_truncated,
+        &summary_sha256,
+        duration,
+        exit_success,
+        stderr_tail.len(),
+        cleanup_confirmed,
     );
     finish_slot(&mut task, cleanup_confirmed).await;
     emit_task_terminal(&task, terminal_payload);
     let _ = outcome_tx.send(ChildOutcome {
-        artifact_ref: task.artifact_ref.take(), rejection: None,
-        status, summary, usage, cleanup_confirmed,
+        artifact_ref: task.artifact_ref.take(),
+        rejection: None,
+        status,
+        summary,
+        usage,
+        cleanup_confirmed,
     });
 }
 
@@ -2246,9 +2368,19 @@ pub(crate) async fn run(
     };
     if request.mode == SubagentMode::ReadOnly {
         emit_subagent_audit(
-            &audit, &run_id, execution_epoch, "loom.subagent.started",
-            started_audit_payload(&identity, plan.depth, &workspace_sha256, plan.deadline_epoch_ms,
-                slot.window_end_epoch_ms(), task_bytes, focus_bytes),
+            &audit,
+            &run_id,
+            execution_epoch,
+            "loom.subagent.started",
+            started_audit_payload(
+                &identity,
+                plan.depth,
+                &workspace_sha256,
+                plan.deadline_epoch_ms,
+                slot.window_end_epoch_ms(),
+                task_bytes,
+                focus_bytes,
+            ),
         );
     }
     let prompt = plan.prompt;
@@ -2262,8 +2394,13 @@ pub(crate) async fn run(
         worktree: None,
         artifact_ref: None,
         started_payload: started_audit_payload(
-            &identity, plan.depth, &workspace_sha256, plan.deadline_epoch_ms,
-            slot.window_end_epoch_ms(), task_bytes, focus_bytes,
+            &identity,
+            plan.depth,
+            &workspace_sha256,
+            plan.deadline_epoch_ms,
+            slot.window_end_epoch_ms(),
+            task_bytes,
+            focus_bytes,
         ),
         host: Arc::clone(&host),
         audit: audit.clone(),
@@ -2302,13 +2439,28 @@ pub(crate) async fn run(
     // slot was left pinned by the owned task, so no further child can start under this Run.
     let output = SubagentRunOutput {
         child_call_id,
-        status: if outcome.cleanup_confirmed { outcome.status } else { SubagentStatus::Failed },
+        status: if outcome.cleanup_confirmed {
+            outcome.status
+        } else {
+            SubagentStatus::Failed
+        },
         summary: outcome.summary,
         usage: outcome.usage,
         artifact_ref: outcome.artifact_ref.map(|evidence| {
             let mut artifact = serde_json::Map::new();
-            for key in ["mode", "worktreePath", "branchOrRef", "baseSha", "changedFiles", "diffSummary", "cleanupStatus"] {
-                artifact.insert(key.to_string(), evidence.get(key).cloned().unwrap_or(Value::Null));
+            for key in [
+                "mode",
+                "worktreePath",
+                "branchOrRef",
+                "baseSha",
+                "changedFiles",
+                "diffSummary",
+                "cleanupStatus",
+            ] {
+                artifact.insert(
+                    key.to_string(),
+                    evidence.get(key).cloned().unwrap_or(Value::Null),
+                );
             }
             Value::Object(artifact)
         }),
@@ -2436,16 +2588,29 @@ mod tests {
         for mode in [Value::Null, json!("write"), json!(true)] {
             assert!(parse_subagent_input(json!({"task": "edit", "mode": mode})).is_err());
         }
-        let request = parse_subagent_input(json!({"task": "edit", "mode": "worktree_write"})).unwrap();
+        let request =
+            parse_subagent_input(json!({"task": "edit", "mode": "worktree_write"})).unwrap();
         let workspace = temp_workspace("write-plan");
         let now = now_epoch_ms();
-        let mut parent = parent_grant(&workspace, &["read", "write", "edit", "loom_loom"], now + 90_000, None);
+        let mut parent = parent_grant(
+            &workspace,
+            &["read", "write", "edit", "loom_loom"],
+            now + 90_000,
+            None,
+        );
         let log = workspace.join("guard.jsonl");
-        let plan = |grant: &PiFileGrant| derive_plan(SubagentPlanInput {
-            call_id: "write-child", request: &request, parent_grant: grant, host_cwd: &workspace,
-            now_ms: now, window_end_epoch_ms: now + 120_000, parent_deadline_epoch_ms: None,
-            child_log_path: &log,
-        });
+        let plan = |grant: &PiFileGrant| {
+            derive_plan(SubagentPlanInput {
+                call_id: "write-child",
+                request: &request,
+                parent_grant: grant,
+                host_cwd: &workspace,
+                now_ms: now,
+                window_end_epoch_ms: now + 120_000,
+                parent_deadline_epoch_ms: None,
+                child_log_path: &log,
+            })
+        };
         assert_eq!(plan(&parent).unwrap_err().code(), "write_claim_required");
         parent.claim_id = "claim".into();
         parent.fence_generation = 1;
@@ -2666,7 +2831,10 @@ mod tests {
     fn child_argv_is_read_only_and_has_no_ambient_tool_source() {
         let guard = Path::new("/private/child/loom-pi-file-guard.ts");
         let args = child_arguments(guard, Some(("anthropic", "claude-x")), Some("high"));
-        assert_eq!(args.last().map(String::as_str), Some("/private/child/loom-pi-file-guard.ts"));
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("/private/child/loom-pi-file-guard.ts")
+        );
         // The task never enters argv: only the RPC stdin carries it, after the guard gate.
         assert!(!args.iter().any(|argument| argument == "Task: hello"));
         for (flag, value) in [
@@ -2680,7 +2848,10 @@ mod tests {
             ("--no-context-files", None),
             ("--no-prompt-templates", None),
         ] {
-            assert!(args.iter().any(|argument| argument == flag), "missing {flag}");
+            assert!(
+                args.iter().any(|argument| argument == flag),
+                "missing {flag}"
+            );
             if let Some(value) = value {
                 let index = args.iter().position(|argument| argument == flag).unwrap();
                 assert_eq!(args[index + 1], value, "{flag} value");
@@ -2702,12 +2873,26 @@ mod tests {
             );
         }
         // Exactly one strict allowlist and exactly one explicit extension (the shared guard).
-        assert_eq!(args.iter().filter(|argument| *argument == "--tools").count(), 1);
         assert_eq!(
-            args.iter().filter(|argument| *argument == "--extension").count(),
+            args.iter()
+                .filter(|argument| *argument == "--tools")
+                .count(),
             1
         );
-        for forbidden_tool in ["write", "edit", "bash", "loom_loom", "loom_share_page", "ask_user_question"] {
+        assert_eq!(
+            args.iter()
+                .filter(|argument| *argument == "--extension")
+                .count(),
+            1
+        );
+        for forbidden_tool in [
+            "write",
+            "edit",
+            "bash",
+            "loom_loom",
+            "loom_share_page",
+            "ask_user_question",
+        ] {
             assert!(
                 !args.iter().any(|argument| argument == forbidden_tool),
                 "child argv must not grant {forbidden_tool}"
@@ -2730,19 +2915,44 @@ mod tests {
         let ready = json!({"t": "guard_ready", "runId": "call-1", "workspaceReal": root.to_string_lossy(), "expiresAtEpochMs": 2_000, "allowedTools": ["read"]});
         let selftest = json!({"t": "guard_selftest", "failures": 0});
         write(&[selftest.clone(), ready.clone()]);
-        assert!(verify_child_guard(&log, "call-1", &root.to_string_lossy(), 2_000));
+        assert!(verify_child_guard(
+            &log,
+            "call-1",
+            &root.to_string_lossy(),
+            2_000
+        ));
         // A widened tool set, a different Run/workspace/expiry or a failed self-test never verifies.
         write(&[
             selftest.clone(),
             json!({"t": "guard_ready", "runId": "call-1", "workspaceReal": root.to_string_lossy(), "expiresAtEpochMs": 2_000, "allowedTools": ["read", "write"]}),
         ]);
-        assert!(!verify_child_guard(&log, "call-1", &root.to_string_lossy(), 2_000));
+        assert!(!verify_child_guard(
+            &log,
+            "call-1",
+            &root.to_string_lossy(),
+            2_000
+        ));
         write(&[selftest.clone(), ready.clone()]);
-        assert!(!verify_child_guard(&log, "call-2", &root.to_string_lossy(), 2_000));
+        assert!(!verify_child_guard(
+            &log,
+            "call-2",
+            &root.to_string_lossy(),
+            2_000
+        ));
         assert!(!verify_child_guard(&log, "call-1", "/other", 2_000));
-        assert!(!verify_child_guard(&log, "call-1", &root.to_string_lossy(), 2_001));
+        assert!(!verify_child_guard(
+            &log,
+            "call-1",
+            &root.to_string_lossy(),
+            2_001
+        ));
         write(&[json!({"t": "guard_selftest", "failures": 1}), ready]);
-        assert!(!verify_child_guard(&log, "call-1", &root.to_string_lossy(), 2_000));
+        assert!(!verify_child_guard(
+            &log,
+            "call-1",
+            &root.to_string_lossy(),
+            2_000
+        ));
         assert!(!verify_child_guard(
             &root.join("missing.jsonl"),
             "call-1",
@@ -2886,15 +3096,39 @@ mod tests {
             SubagentStatus::Failed
         );
         assert_eq!(
-            terminal_status(true, Some("end_turn"), Some(Cancelled), false, false, false, false),
+            terminal_status(
+                true,
+                Some("end_turn"),
+                Some(Cancelled),
+                false,
+                false,
+                false,
+                false
+            ),
             SubagentStatus::Cancelled
         );
         assert_eq!(
-            terminal_status(true, Some("end_turn"), Some(Revoked), false, false, false, false),
+            terminal_status(
+                true,
+                Some("end_turn"),
+                Some(Revoked),
+                false,
+                false,
+                false,
+                false
+            ),
             SubagentStatus::Cancelled
         );
         assert_eq!(
-            terminal_status(true, Some("end_turn"), Some(ParentExited), false, false, false, false),
+            terminal_status(
+                true,
+                Some("end_turn"),
+                Some(ParentExited),
+                false,
+                false,
+                false,
+                false
+            ),
             SubagentStatus::Cancelled
         );
         // Deadline beats a late abort; budget beats both.
@@ -3116,11 +3350,7 @@ mod tests {
 
     #[test]
     fn audit_payloads_are_sanitized_and_bounded() {
-        let identity = identity(
-            "11111111-2222-3333-4444-555555555555",
-            "run-1",
-            "host-1",
-        );
+        let identity = identity("11111111-2222-3333-4444-555555555555", "run-1", "host-1");
         let usage = SubagentUsage {
             input_tokens: 123_456,
             output_tokens: 7,
@@ -3152,7 +3382,14 @@ mod tests {
             let encoded = serde_json::to_vec(&payload).unwrap();
             assert!(encoded.len() <= SUBAGENT_MAX_AUDIT_BYTES);
             let text = String::from_utf8(encoded).unwrap();
-            for forbidden in ["read the docs", "\"focus\"", "\"task\"", "prompt", "summary\"", "/tmp/"] {
+            for forbidden in [
+                "read the docs",
+                "\"focus\"",
+                "\"task\"",
+                "prompt",
+                "summary\"",
+                "/tmp/",
+            ] {
                 assert!(!text.contains(forbidden), "{text} leaked {forbidden}");
             }
         }

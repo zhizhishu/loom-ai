@@ -65,13 +65,19 @@ pub fn validate_builtin_tool_input(canonical_name: &str, input: &Value) -> Resul
     if canonical_name == MEMBER_UPDATE_TOOL_NAME {
         return serde_json::from_value::<MemberUpdateInput>(input.clone())?.validate();
     }
-    if canonical_name=="loom.workspace.run" {
-        let args=input.get("args").and_then(Value::as_array);
-        anyhow::ensure!(match input["toolId"].as_str() {
-            Some("git.status")=>args.is_none_or(|args|args.is_empty()),
-            Some("shell.command")=>args.is_some_and(|args|args.len()==1 && args[0].as_str().is_some_and(|text|!text.trim().is_empty() && !text.contains('\0'))),
-            _=>false,
-        },"workspace command arguments are invalid");
+    if canonical_name == "loom.workspace.run" {
+        let args = input.get("args").and_then(Value::as_array);
+        anyhow::ensure!(
+            match input["toolId"].as_str() {
+                Some("git.status") => args.is_none_or(|args| args.is_empty()),
+                Some("shell.command") => args.is_some_and(|args| args.len() == 1
+                    && args[0]
+                        .as_str()
+                        .is_some_and(|text| !text.trim().is_empty() && !text.contains('\0'))),
+                _ => false,
+            },
+            "workspace command arguments are invalid"
+        );
     }
     if canonical_name == LOOM_SUBAGENT_RUN_TOOL_NAME {
         // `Option` would otherwise coerce an explicit JSON `null` into "omitted"; the contract
@@ -1373,11 +1379,14 @@ fn workspace_rpc_success_schema() -> Value {
             "name":{"type":"string","minLength":1,"maxLength":4096},
             "kind":{"type":"string","enum":["file","directory"]}}))}
     })));
-    result_variants.push(workspace_rpc_object(&["kind","bytesWritten","created"],json!({
-        "kind":{"const":"write"},
-        "bytesWritten":{"type":"integer","minimum":0,"maximum":1_048_576},
-        "created":{"type":"boolean"}
-    })));
+    result_variants.push(workspace_rpc_object(
+        &["kind", "bytesWritten", "created"],
+        json!({
+            "kind":{"const":"write"},
+            "bytesWritten":{"type":"integer","minimum":0,"maximum":1_048_576},
+            "created":{"type":"boolean"}
+        }),
+    ));
     result_variants.push(workspace_rpc_object(&["kind","exitCode","outputBytes","omittedBytes"],json!({
         "kind":{"const":"run"},"exitCode":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
         "outputBytes":{"type":"integer","minimum":0,"maximum":1_048_576},
@@ -1470,11 +1479,11 @@ fn workspace_rpc_definitions() -> Vec<Value> {
         "timeoutMs":{"type":"integer","minimum":1,"maximum":300_000,"default":30_000}
     });
     let output = json!({"oneOf":[workspace_rpc_success_schema(),workspace_rpc_object(
-        &["requestId","state"],json!({
-            "requestId":{"type":"string","minLength":69,"maxLength":69,"pattern":"^wrpc_[0-9a-f]{64}$"},
-            "state":{"type":"string","enum":["awaitingApproval","awaitingExecution","expired","denied","cancelled","unknown"]},
-            "approvalId":{"type":["string","null"]}
-        }))]});
+    &["requestId","state"],json!({
+        "requestId":{"type":"string","minLength":69,"maxLength":69,"pattern":"^wrpc_[0-9a-f]{64}$"},
+        "state":{"type":"string","enum":["awaitingApproval","awaitingExecution","expired","denied","cancelled","unknown"]},
+        "approvalId":{"type":["string","null"]}
+    }))]});
     [
         // `workspaceId` stays available but is no longer required: Core resolves the one
         // ready remote workspace of this Run's Mission, and two candidates must be named.
@@ -1904,7 +1913,11 @@ mod tests {
                 .iter()
                 .filter(|definition| definition["name"].as_str() == Some(*operation))
                 .collect::<Vec<_>>();
-            assert_eq!(matching.len(), 1, "{operation} must be defined exactly once");
+            assert_eq!(
+                matching.len(),
+                1,
+                "{operation} must be defined exactly once"
+            );
             // Closed root OR closed branches — the same rule the managed bridge applies.
             assert!(
                 crate::builtin_tool_transport::closed_input_schema(&matching[0]["inputSchema"]),
@@ -2540,14 +2553,27 @@ mod workspace_rpc_contract_tests {
             &json!({"path":"out/report.md","data":"eA=="}),
         )
         .unwrap();
-        validate_builtin_tool_input("loom.workspace.run", &json!({"toolId":"git.status"}))
-            .unwrap();
-        validate_builtin_tool_input("loom.workspace.run", &json!({"toolId":"shell.command","args":["echo ready"]})).unwrap();
-        for args in [json!([]),json!([""]),json!(["one","two"]),json!(["bad\0command"])] {
-            assert!(validate_builtin_tool_input("loom.workspace.run", &json!({"toolId":"shell.command","args":args})).is_err());
+        validate_builtin_tool_input("loom.workspace.run", &json!({"toolId":"git.status"})).unwrap();
+        validate_builtin_tool_input(
+            "loom.workspace.run",
+            &json!({"toolId":"shell.command","args":["echo ready"]}),
+        )
+        .unwrap();
+        for args in [
+            json!([]),
+            json!([""]),
+            json!(["one", "two"]),
+            json!(["bad\0command"]),
+        ] {
+            assert!(
+                validate_builtin_tool_input(
+                    "loom.workspace.run",
+                    &json!({"toolId":"shell.command","args":args})
+                )
+                .is_err()
+            );
         }
-        validate_builtin_tool_input("loom.workspace.list", &json!({"workspaceId":"ws_1"}))
-            .unwrap();
+        validate_builtin_tool_input("loom.workspace.list", &json!({"workspaceId":"ws_1"})).unwrap();
         assert!(validate_builtin_tool_input("loom.workspace.read", &json!({})).is_err());
         assert!(
             validate_builtin_tool_input("loom.workspace.run", &json!({"workspaceId":"ws_1"}))
@@ -2672,7 +2698,8 @@ mod workspace_rpc_contract_tests {
             json!(LOOM_SUBAGENT_MODE_READ_ONLY)
         );
         let max_task = "a".repeat(LOOM_SUBAGENT_TASK_MAX_BYTES);
-        validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &json!({"task": max_task})).unwrap();
+        validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &json!({"task": max_task}))
+            .unwrap();
         let max_focus = "f".repeat(LOOM_SUBAGENT_FOCUS_MAX_BYTES);
         validate_builtin_tool_input(
             LOOM_SUBAGENT_RUN_TOOL_NAME,
@@ -2683,7 +2710,8 @@ mod workspace_rpc_contract_tests {
         // so acceptance here proves the byte rule, and the next case proves the byte refusal.
         let multibyte = "é".repeat(LOOM_SUBAGENT_TASK_MAX_BYTES / 2);
         assert_eq!(multibyte.len(), LOOM_SUBAGENT_TASK_MAX_BYTES);
-        validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &json!({"task": multibyte})).unwrap();
+        validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &json!({"task": multibyte}))
+            .unwrap();
         for refused in [
             json!({}),
             json!({"task": null}),
@@ -2739,7 +2767,13 @@ mod workspace_rpc_contract_tests {
             "inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0,
             "cacheWriteTokens": 0, "costUsd": 0, "contextTokens": 0, "turns": 0
         });
-        for status in ["completed", "failed", "cancelled", "timed_out", "budget_exceeded"] {
+        for status in [
+            "completed",
+            "failed",
+            "cancelled",
+            "timed_out",
+            "budget_exceeded",
+        ] {
             validate_schema(
                 &json!({
                     "childCallId": "child-1", "status": status, "summary": "",
@@ -2754,10 +2788,22 @@ mod workspace_rpc_contract_tests {
             "usage": usage, "artifactRef": null
         });
         validate_schema(&base, schema).unwrap();
-        for extra in ["task", "focus", "status_text", "model", "depth", "cwd", "toolId", "agentRunId"] {
+        for extra in [
+            "task",
+            "focus",
+            "status_text",
+            "model",
+            "depth",
+            "cwd",
+            "toolId",
+            "agentRunId",
+        ] {
             let mut value = base.clone();
             value[extra] = json!("leak");
-            assert!(validate_schema(&value, schema).is_err(), "{extra} must be refused");
+            assert!(
+                validate_schema(&value, schema).is_err(),
+                "{extra} must be refused"
+            );
         }
         let mut unknown_status = base.clone();
         unknown_status["status"] = json!("ok");
@@ -2766,7 +2812,10 @@ mod workspace_rpc_contract_tests {
         negative["usage"]["inputTokens"] = json!(-1);
         assert!(validate_schema(&negative, schema).is_err());
         let mut missing_usage = base.clone();
-        missing_usage["usage"].as_object_mut().unwrap().remove("turns");
+        missing_usage["usage"]
+            .as_object_mut()
+            .unwrap()
+            .remove("turns");
         assert!(validate_schema(&missing_usage, schema).is_err());
         let mut extra_usage = base.clone();
         extra_usage["usage"]["totalTokens"] = json!(1);

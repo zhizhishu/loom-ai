@@ -471,25 +471,26 @@ pub(crate) fn dispatch_block_reason(
     dispatch_id: &str,
     now: &str,
 ) -> Result<Option<String>> {
-    let dispatch: Option<(String, String, String, String, Option<String>, i64, String)> = connection
-        .query_row(
-            "SELECT plan_id, task_id, kind, status, candidate_id, policy_revision,
+    let dispatch: Option<(String, String, String, String, Option<String>, i64, String)> =
+        connection
+            .query_row(
+                "SELECT plan_id, task_id, kind, status, candidate_id, policy_revision,
                     recipient_agent_id
              FROM loom_control_dispatch WHERE dispatch_id=?1",
-            [dispatch_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            },
-        )
-        .optional()?;
+                [dispatch_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .optional()?;
     let Some((plan_id, task_id, kind, status, candidate_id, policy_revision, recipient)) = dispatch
     else {
         return Ok(Some("loom.dispatch_not_found".to_string()));
@@ -522,9 +523,11 @@ pub(crate) fn dispatch_block_reason(
     // The policy has to belong to the Mission this Plan belongs to: a policy row cannot be used to
     // drive another Mission's Task merely because it names the same Plan id.
     let mission_id: Option<String> = connection
-        .query_row("SELECT mission_id FROM loom_plan WHERE plan_id=?1", [&plan_id], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT mission_id FROM loom_plan WHERE plan_id=?1",
+            [&plan_id],
+            |row| row.get(0),
+        )
         .optional()?;
     let Some(mission_id) = mission_id else {
         return Ok(Some("loom.dispatch_task_missing".to_string()));
@@ -585,7 +588,14 @@ fn admit_plan(
         )
         .optional()?;
 
-    let mut events = due_events(transaction, plan_id, mission_id, &policy, now, scoped_task_id)?;
+    let mut events = due_events(
+        transaction,
+        plan_id,
+        mission_id,
+        &policy,
+        now,
+        scoped_task_id,
+    )?;
     let mut admitted = 0usize;
     for event in events.drain(..) {
         if admitted >= remaining_ticks {
@@ -964,7 +974,8 @@ pub(crate) fn record_verification_mismatch(
         task_id,
         candidate_id,
         policy.authorization_revision,
-    )? else {
+    )?
+    else {
         return Ok(None);
     };
 
@@ -977,9 +988,11 @@ pub(crate) fn record_verification_mismatch(
         source.execution_epoch,
     )?;
     let camp_id: Option<String> = connection
-        .query_row("SELECT camp_id FROM mission WHERE id=?1", [mission_id], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT camp_id FROM mission WHERE id=?1",
+            [mission_id],
+            |row| row.get(0),
+        )
         .optional()?;
     let payload = serde_json::json!({
         "missionId": mission_id,
@@ -1028,13 +1041,9 @@ fn trusted_verification_mismatch(
     policy_revision: i64,
     excluding_dispatch_id: Option<&str>,
 ) -> Result<Option<VerificationMismatchFact>> {
-    let Some(source) = review_check_source(
-        connection,
-        plan_id,
-        task_id,
-        candidate_id,
-        policy_revision,
-    )? else {
+    let Some(source) =
+        review_check_source(connection, plan_id, task_id, candidate_id, policy_revision)?
+    else {
         return Ok(None);
     };
     if !matches!(
@@ -1113,22 +1122,31 @@ fn trusted_verification_mismatch(
     };
     let payload: serde_json::Value = serde_json::from_str(&payload)
         .context("a recorded LOOM verification mismatch fact must be JSON")?;
-    let same_fact = payload.get("planId").and_then(serde_json::Value::as_str)
-        == Some(plan_id)
+    let same_fact = payload.get("planId").and_then(serde_json::Value::as_str) == Some(plan_id)
         && payload.get("taskId").and_then(serde_json::Value::as_str) == Some(task_id)
-        && payload.get("candidateId").and_then(serde_json::Value::as_str)
+        && payload
+            .get("candidateId")
+            .and_then(serde_json::Value::as_str)
             == Some(candidate_id)
-        && payload.get("policyRevision").and_then(serde_json::Value::as_i64)
+        && payload
+            .get("policyRevision")
+            .and_then(serde_json::Value::as_i64)
             == Some(policy_revision)
-        && payload.get("reviewDispatchId").and_then(serde_json::Value::as_str)
+        && payload
+            .get("reviewDispatchId")
+            .and_then(serde_json::Value::as_str)
             == Some(source.dispatch_id.as_str())
-        && payload.get("reviewAgentRunId").and_then(serde_json::Value::as_str)
+        && payload
+            .get("reviewAgentRunId")
+            .and_then(serde_json::Value::as_str)
             == Some(source.agent_run_id.as_str())
         && payload
             .get("executionEpoch")
             .and_then(serde_json::Value::as_i64)
             == Some(source.execution_epoch)
-        && payload.get("reasonCode").and_then(serde_json::Value::as_str)
+        && payload
+            .get("reasonCode")
+            .and_then(serde_json::Value::as_str)
             == Some(VERIFICATION_MISMATCH_REASON);
     Ok(same_fact.then_some(VerificationMismatchFact { event_id }))
 }
@@ -1288,7 +1306,8 @@ fn due_events(
                         if status != "READY" {
                             continue;
                         }
-                        let Some(assignee) = assignee.filter(|assignee| !assignee.is_empty()) else {
+                        let Some(assignee) = assignee.filter(|assignee| !assignee.is_empty())
+                        else {
                             continue;
                         };
                         let Some(stage_review_id) = latest_stage_review_id(
@@ -1365,7 +1384,8 @@ fn due_events(
                         )? {
                             continue;
                         }
-                        let Some(assignee) = assignee.filter(|assignee| !assignee.is_empty()) else {
+                        let Some(assignee) = assignee.filter(|assignee| !assignee.is_empty())
+                        else {
                             continue;
                         };
                         let Some(stage_review_id) = latest_stage_review_id(
@@ -1474,9 +1494,11 @@ fn event_problem(
         return Ok(Some("loom.dispatch_mission_mismatch"));
     }
     let camp_id: Option<String> = transaction
-        .query_row("SELECT camp_id FROM mission WHERE id=?1", [mission_id], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT camp_id FROM mission WHERE id=?1",
+            [mission_id],
+            |row| row.get(0),
+        )
         .optional()?;
     let Some(camp_id) = camp_id else {
         return Ok(Some("loom.dispatch_mission_missing"));
@@ -1529,12 +1551,9 @@ fn event_problem(
         )
         .optional()?;
     let current_stage: Option<String> = match latest_candidate.as_ref() {
-        Some((latest_id, _, _)) => current_stage_verdict(
-            transaction,
-            plan_id,
-            latest_id,
-            authorization_revision,
-        )?,
+        Some((latest_id, _, _)) => {
+            current_stage_verdict(transaction, plan_id, latest_id, authorization_revision)?
+        }
         None => None,
     };
 
@@ -1818,8 +1837,16 @@ fn prior_dispatch_outcome(connection: &Connection, dispatch_id: &str) -> Result<
             },
         )
         .optional()?;
-    let Some((plan_id, kind, task_id, candidate_id, policy_revision, delivery_status, run_id, run_status)) =
-        row
+    let Some((
+        plan_id,
+        kind,
+        task_id,
+        candidate_id,
+        policy_revision,
+        delivery_status,
+        run_id,
+        run_status,
+    )) = row
     else {
         return Ok(PriorOutcome::NotExecuted);
     };
@@ -1861,8 +1888,10 @@ fn prior_dispatch_outcome(connection: &Connection, dispatch_id: &str) -> Result<
         if completed {
             return Ok(PriorOutcome::Completed);
         }
-        let failed = matches!(delivery_status.as_deref(), Some("failed") | Some("cancelled"))
-            || matches!(run_status.as_deref(), Some("failed") | Some("cancelled"));
+        let failed = matches!(
+            delivery_status.as_deref(),
+            Some("failed") | Some("cancelled")
+        ) || matches!(run_status.as_deref(), Some("failed") | Some("cancelled"));
         return Ok(if failed {
             PriorOutcome::Failed
         } else {
@@ -2032,7 +2061,10 @@ fn manual_continuation_output_reached(
 /// Close an unknown dispatch only after its User-authorized continuation creates the durable
 /// output the original dispatch required. This is still not a replay: the continuation itself is
 /// the User's explicit decision, and the ledger listens only for persisted successor facts.
-fn reconcile_manual_continuation_dispatches(transaction: &Transaction<'_>, now: &str) -> Result<()> {
+fn reconcile_manual_continuation_dispatches(
+    transaction: &Transaction<'_>,
+    now: &str,
+) -> Result<()> {
     let rows = {
         let mut statement = transaction.prepare(
             "SELECT dispatch.dispatch_id, dispatch.plan_id, dispatch.task_id, dispatch.kind,
@@ -2056,7 +2088,8 @@ fn reconcile_manual_continuation_dispatches(transaction: &Transaction<'_>, now: 
         })?;
         mapped.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    for (dispatch_id, plan_id, task_id, kind, candidate_id, policy_revision, source_run_id) in rows {
+    for (dispatch_id, plan_id, task_id, kind, candidate_id, policy_revision, source_run_id) in rows
+    {
         if manual_continuation_output_reached(
             transaction,
             &kind,
@@ -2094,10 +2127,7 @@ fn fold_dispatch_outcome(
         // finished; HANDOFF is the exception encoded inside `prior_dispatch_outcome` itself.
         ("settled", _) => match prior_dispatch_outcome(transaction, dispatch_id)? {
             PriorOutcome::Completed => Some(("SETTLED", None)),
-            _ => Some((
-                "BLOCKED",
-                Some("loom.dispatch_previous_outcome_unknown"),
-            )),
+            _ => Some(("BLOCKED", Some("loom.dispatch_previous_outcome_unknown"))),
         },
         ("failed", _) => Some((
             "BLOCKED",
@@ -2286,16 +2316,19 @@ fn watchdog_subjects(
                       task.updated_at, task.task_id
              LIMIT ?1",
         )?;
-        let mapped = statement.query_map(params![WATCHDOG_SCAN_LIMIT as i64, now.to_rfc3339()], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-            ))
-        })?;
+        let mapped = statement.query_map(
+            params![WATCHDOG_SCAN_LIMIT as i64, now.to_rfc3339()],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )?;
         for row in mapped {
             rows.push(row?);
         }
@@ -2648,9 +2681,9 @@ fn watchdog_uncertain_effect(
         // failed 5, cancelled 6, unknown 7. A terminal request has a settled receipt.
         let state: i64 = row.get(0)?;
         let dispatch: String = row.get(1)?;
-        let Ok(dispatch) = serde_json::from_str::<loom_protocol::workspace_rpc::WorkspaceDispatch>(
-            &dispatch,
-        ) else {
+        let Ok(dispatch) =
+            serde_json::from_str::<loom_protocol::workspace_rpc::WorkspaceDispatch>(&dispatch)
+        else {
             // A row this Core cannot read is not proof that nothing committed: fail closed.
             return Ok(true);
         };
@@ -2792,7 +2825,12 @@ fn retry_controlled_shutdown_cancellation(
     let Ok(receipt) = serde_json::from_str::<serde_json::Value>(&receipt) else {
         return Ok(false);
     };
-    let number = |key: &str| receipt.get(key).and_then(serde_json::Value::as_i64).unwrap_or(0);
+    let number = |key: &str| {
+        receipt
+            .get(key)
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0)
+    };
     let uncertain_action: bool = transaction.query_row(
         "SELECT EXISTS(
              SELECT 1 FROM action_execution
@@ -3208,7 +3246,13 @@ fn retry_watchdog_attempt(
     allow_cancelled_attempt: bool,
 ) -> Result<Option<(String, String)>> {
     transaction.execute_batch("SAVEPOINT watchdog_retry")?;
-    match write_watchdog_retry(transaction, subject, now, check_event, allow_cancelled_attempt) {
+    match write_watchdog_retry(
+        transaction,
+        subject,
+        now,
+        check_event,
+        allow_cancelled_attempt,
+    ) {
         Ok(Some(retry)) => {
             transaction.execute_batch("RELEASE SAVEPOINT watchdog_retry")?;
             Ok(Some(retry))
@@ -3249,7 +3293,10 @@ fn write_watchdog_retry(
     if !policy.enabled
         || policy.paused
         || policy.mission_id != subject.mission_id
-        || !policy.task_ids.iter().any(|scoped| scoped == &subject.task_id)
+        || !policy
+            .task_ids
+            .iter()
+            .any(|scoped| scoped == &subject.task_id)
     {
         return Ok(None);
     }
@@ -3531,7 +3578,9 @@ fn stage_block_rework_requested(
             == Some(stage_review_id.as_str())
             && payload.get("planId").and_then(serde_json::Value::as_str) == Some(plan_id)
             && payload.get("taskId").and_then(serde_json::Value::as_str) == Some(task_id)
-            && payload.get("candidateId").and_then(serde_json::Value::as_str)
+            && payload
+                .get("candidateId")
+                .and_then(serde_json::Value::as_str)
                 == Some(candidate_id);
         if same_decision {
             return Ok(true);

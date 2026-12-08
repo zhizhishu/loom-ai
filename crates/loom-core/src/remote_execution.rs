@@ -1229,7 +1229,10 @@ mod remote_selection_tests {
             AdapterKind::DeepseekHarness,
         ] {
             selection(adapter).validate().unwrap_or_else(|error| {
-                panic!("{} remote selection must validate: {error}", adapter.as_str())
+                panic!(
+                    "{} remote selection must validate: {error}",
+                    adapter.as_str()
+                )
             });
         }
         // Any other shipped kind stays refused; nothing silently local-falls-back.

@@ -15,13 +15,13 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use loom_core::execution_node::NodeStore;
 use loom_protocol::CliReport;
 use loom_protocol::ServerMessage;
 use loom_protocol::builtin_pipe::BUILTIN_PIPE_VERSION;
 use loom_protocol::run_bundle::{
     BundleArtifact, BundleFile, RUN_BUNDLE_VERSION, RunBundleV1, bundle_digest,
 };
-use loom_core::execution_node::NodeStore;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
 
@@ -97,30 +97,47 @@ fn open_for(key: &RemoteProcessKey, controller: &str) -> ProcessOpenV1 {
 
 fn add_reviewed_codex_hook(open: &mut ProcessOpenV1) {
     let settings=br#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"fixture-command","timeout":5}]}]}}"#;
-    let bootstrap=b"[SESSION_CHARTER]\nfixture\n[/SESSION_CHARTER]";
-    let mut bundle=RunBundleV1 {
-        version:RUN_BUNDLE_VERSION,
-        bundle_id:loom_protocol::run_bundle::bundle_id_for(&open.owner.agent_run_id,1),
-        run_id:open.owner.agent_run_id.clone(),attempt:1,agent_id:open.session.member_id.clone(),
-        adapter_kind:"codex-cli".into(),selection_revision:"fixture-revision".into(),
-        source_skill_root:None,digest:String::new(),
-        files:vec![
-            BundleFile{artifact:BundleArtifact::BootstrapPrompt,label:"bootstrap".into(),path:"bootstrap.txt".into(),
-                bytes:bootstrap.len(),content:STANDARD.encode(bootstrap)},
-            BundleFile{artifact:BundleArtifact::RuntimeSettings,label:"settings".into(),path:"settings.json".into(),
-                bytes:settings.len(),content:STANDARD.encode(settings)},
+    let bootstrap = b"[SESSION_CHARTER]\nfixture\n[/SESSION_CHARTER]";
+    let mut bundle = RunBundleV1 {
+        version: RUN_BUNDLE_VERSION,
+        bundle_id: loom_protocol::run_bundle::bundle_id_for(&open.owner.agent_run_id, 1),
+        run_id: open.owner.agent_run_id.clone(),
+        attempt: 1,
+        agent_id: open.session.member_id.clone(),
+        adapter_kind: "codex-cli".into(),
+        selection_revision: "fixture-revision".into(),
+        source_skill_root: None,
+        digest: String::new(),
+        files: vec![
+            BundleFile {
+                artifact: BundleArtifact::BootstrapPrompt,
+                label: "bootstrap".into(),
+                path: "bootstrap.txt".into(),
+                bytes: bootstrap.len(),
+                content: STANDARD.encode(bootstrap),
+            },
+            BundleFile {
+                artifact: BundleArtifact::RuntimeSettings,
+                label: "settings".into(),
+                path: "settings.json".into(),
+                bytes: settings.len(),
+                content: STANDARD.encode(settings),
+            },
         ],
     };
-    bundle.digest=bundle_digest(&bundle).unwrap();
-    open.adapter_kind="codex-cli".into();open.program="/opt/fixture/codex".into();
-    open.args=vec![ProcessArgument::Literal{value:"app-server".into()}];
-    open.version=loom_protocol::command_hooks::CODEX_HOOK_PIPE_VERSION;
-    open.codex_hook_grant=Some(loom_protocol::command_hooks::CodexHookGrantV1 {
-        version:loom_protocol::command_hooks::CODEX_HOOK_GRANT_VERSION,
-        settings_digest:loom_protocol::command_hooks::digest(settings),
-        review_digest:format!("sha256:{}","c".repeat(64)),
+    bundle.digest = bundle_digest(&bundle).unwrap();
+    open.adapter_kind = "codex-cli".into();
+    open.program = "/opt/fixture/codex".into();
+    open.args = vec![ProcessArgument::Literal {
+        value: "app-server".into(),
+    }];
+    open.version = loom_protocol::command_hooks::CODEX_HOOK_PIPE_VERSION;
+    open.codex_hook_grant = Some(loom_protocol::command_hooks::CodexHookGrantV1 {
+        version: loom_protocol::command_hooks::CODEX_HOOK_GRANT_VERSION,
+        settings_digest: loom_protocol::command_hooks::digest(settings),
+        review_digest: format!("sha256:{}", "c".repeat(64)),
     });
-    open.bundle=Some(bundle);
+    open.bundle = Some(bundle);
     open.validate().unwrap();
 }
 
@@ -638,7 +655,10 @@ async fn normal_release_is_durable_and_restart_sees_it() {
     // this socket has ACKed before `Release` (existing product behaviour).
     match fixture.next_command().await {
         ProcessPipeCommand::Ack { key, event_seq, .. } => {
-            assert_eq!(event_seq, 1, "the pre-release ACK repeats the durable highest");
+            assert_eq!(
+                event_seq, 1,
+                "the pre-release ACK repeats the durable highest"
+            );
             assert!(key == wire_key(&fixture.key), "ACK belongs to this pipe");
         }
         other => panic!("expected the pre-release ack, got {other:?}"),
@@ -709,11 +729,7 @@ async fn normal_release_is_durable_and_restart_sees_it() {
         reopened_digest, digest,
         "a new controller id is a different open"
     );
-    let mut guard = StartGuard::new(
-        Arc::clone(&restarted),
-        fixture.key.clone(),
-        reopened_digest,
-    );
+    let mut guard = StartGuard::new(Arc::clone(&restarted), fixture.key.clone(), reopened_digest);
     assert!(matches!(
         restarted.begin_pipe(reopened, scope(), &mut guard).await,
         Err(RemoteProcessError::UnknownOutcome)
@@ -769,12 +785,19 @@ fn open_conversion_is_pure_and_refuses_identity_mismatch() {
     let mut codex = launch.clone();
     codex.target.adapter_kind = codex_wire.adapter_kind.clone();
     codex.target.program = codex_wire.program.clone();
-    codex.arguments = vec![RemoteArgument::Literal { value: "app-server".into() }];
+    codex.arguments = vec![RemoteArgument::Literal {
+        value: "app-server".into(),
+    }];
     codex.bundle = codex_wire.bundle.clone();
     codex.codex_hook_grant = codex_wire.codex_hook_grant.clone();
     assert_eq!(open_from_launch(&codex, "ctl-test").unwrap(), codex_wire);
     assert_eq!(open.version, PROCESS_PIPE_VERSION);
-    assert!(serde_json::to_value(&open).unwrap().get("codexHookGrant").is_none());
+    assert!(
+        serde_json::to_value(&open)
+            .unwrap()
+            .get("codexHookGrant")
+            .is_none()
+    );
     // Owner, epoch and argument changes each change the canonical digest.
     launch.initial_owner = owner("run-2", 3);
     let changed = open_from_launch(&launch, "ctl-test").expect("open");
@@ -791,47 +814,103 @@ fn open_conversion_is_pure_and_refuses_identity_mismatch() {
 // capacity is unavailable cannot send a v2 grant to the now-v1 socket.
 #[tokio::test]
 async fn reviewed_hook_open_requires_current_v2_capability_even_after_backpressure() {
-    let mut f=Fixture::new("hook-version").await;
-    let mut open=open_for(&f.key,"controller-fixture");
+    let mut f = Fixture::new("hook-version").await;
+    let mut open = open_for(&f.key, "controller-fixture");
     add_reviewed_codex_hook(&mut open);
-    assert_eq!(f.hub.process_connection_generation(&open).await,Err("pipe_version_unsupported"));
-    let message=ServerMessage::ProcessPipe{command:ProcessPipeCommand::Open{launch:open.clone()}};
-    assert_eq!(f.hub.send_node_message_generation(&f.node_id,f.generation,message.clone(),false).await,
-        Err("pipe_version_unsupported"));
+    assert_eq!(
+        f.hub.process_connection_generation(&open).await,
+        Err("pipe_version_unsupported")
+    );
+    let message = ServerMessage::ProcessPipe {
+        command: ProcessPipeCommand::Open {
+            launch: open.clone(),
+        },
+    };
+    assert_eq!(
+        f.hub
+            .send_node_message_generation(&f.node_id, f.generation, message.clone(), false)
+            .await,
+        Err("pipe_version_unsupported")
+    );
     f.expect_quiet().await;
     // v2 extends Open only; stdin/stop/ACK still require the base v1 contract.
-    f.hub.set_process_versions(&f.node_id,f.generation,vec![2],Vec::new()).await;
-    assert_eq!(f.hub.process_connection_generation(&open).await,Err("pipe_version_unsupported"));
-    assert_eq!(f.hub.send_node_message_generation(&f.node_id,f.generation,message.clone(),false).await,
-        Err("pipe_version_unsupported"));
+    f.hub
+        .set_process_versions(&f.node_id, f.generation, vec![2], Vec::new())
+        .await;
+    assert_eq!(
+        f.hub.process_connection_generation(&open).await,
+        Err("pipe_version_unsupported")
+    );
+    assert_eq!(
+        f.hub
+            .send_node_message_generation(&f.node_id, f.generation, message.clone(), false)
+            .await,
+        Err("pipe_version_unsupported")
+    );
     f.expect_quiet().await;
     {
-        let mut inner=f.hub.inner.lock().await;
-        let node=inner.nodes.get_mut(&f.node_id).unwrap();
-        let mut cli=pipe_cli();cli.adapter_kind="codex-cli".into();cli.path=open.program.clone();
-        node.clis=vec![cli];
+        let mut inner = f.hub.inner.lock().await;
+        let node = inner.nodes.get_mut(&f.node_id).unwrap();
+        let mut cli = pipe_cli();
+        cli.adapter_kind = "codex-cli".into();
+        cli.path = open.program.clone();
+        node.clis = vec![cli];
     }
-    f.hub.set_process_versions(&f.node_id,f.generation,vec![1,2],Vec::new()).await;
-    assert_eq!(f.hub.process_connection_generation(&open).await,Ok(f.generation));
-    f.hub.send_node_message_generation(&f.node_id,f.generation,message.clone(),false).await.unwrap();
-    assert_eq!(f.next_command().await,ProcessPipeCommand::Open{launch:open});
-    let sender={
-        let inner=f.hub.inner.lock().await;
-        inner.nodes[&f.node_id].outbound.as_ref().unwrap().tx.clone()
+    f.hub
+        .set_process_versions(&f.node_id, f.generation, vec![1, 2], Vec::new())
+        .await;
+    assert_eq!(
+        f.hub.process_connection_generation(&open).await,
+        Ok(f.generation)
+    );
+    f.hub
+        .send_node_message_generation(&f.node_id, f.generation, message.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.next_command().await,
+        ProcessPipeCommand::Open { launch: open }
+    );
+    let sender = {
+        let inner = f.hub.inner.lock().await;
+        inner.nodes[&f.node_id]
+            .outbound
+            .as_ref()
+            .unwrap()
+            .tx
+            .clone()
     };
-    for _ in 0..64 { assert!(sender.try_send(Outbound::Text("owned-backpressure-fixture".into())).is_ok()); }
-    let sender_count=sender.strong_count();
-    let hub=f.hub.clone();let node=f.node_id.clone();let generation=f.generation;
-    let pending=tokio::spawn(async move {
-        hub.send_node_message_generation(&node,generation,message,false).await
+    for _ in 0..64 {
+        assert!(
+            sender
+                .try_send(Outbound::Text("owned-backpressure-fixture".into()))
+                .is_ok()
+        );
+    }
+    let sender_count = sender.strong_count();
+    let hub = f.hub.clone();
+    let node = f.node_id.clone();
+    let generation = f.generation;
+    let pending = tokio::spawn(async move {
+        hub.send_node_message_generation(&node, generation, message, false)
+            .await
     });
-    tokio::time::timeout(WAIT,async {
-        while sender.strong_count()<=sender_count { tokio::task::yield_now().await; }
-    }).await.expect("sender reserved by pending dispatch");
-    f.hub.set_process_versions(&f.node_id,f.generation,vec![1],Vec::new()).await;
+    tokio::time::timeout(WAIT, async {
+        while sender.strong_count() <= sender_count {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("sender reserved by pending dispatch");
+    f.hub
+        .set_process_versions(&f.node_id, f.generation, vec![1], Vec::new())
+        .await;
     f.rx.recv().await.unwrap();
-    assert_eq!(tokio::time::timeout(WAIT,pending).await.unwrap().unwrap(),Err("pipe_version_unsupported"));
-    while let Ok(frame)=f.rx.try_recv() {
+    assert_eq!(
+        tokio::time::timeout(WAIT, pending).await.unwrap().unwrap(),
+        Err("pipe_version_unsupported")
+    );
+    while let Ok(frame) = f.rx.try_recv() {
         assert!(matches!(frame,Outbound::Text(ref text) if text=="owned-backpressure-fixture"));
     }
     f.expect_quiet().await;
@@ -1368,7 +1447,9 @@ async fn queued_old_socket_output_cannot_be_rebranded_by_reconnect() {
                 assert!(event_seq <= 32, "ACK past the durable cursor: {event_seq}");
                 acks.push(event_seq);
             }
-            ProcessPipeCommand::Resume { after_event_seq, .. } => {
+            ProcessPipeCommand::Resume {
+                after_event_seq, ..
+            } => {
                 // The protocol resumes from a durable cursor, so the value may be
                 // lower than the highest retained frame; it must never be higher.
                 assert!(
@@ -1411,7 +1492,10 @@ async fn queued_old_socket_output_cannot_be_rebranded_by_reconnect() {
     .expect("the replayed frame must become durable and clear the loss window");
     {
         let state = replay_pipe.state();
-        assert!(!state.capture_incomplete, "a durable replay clears the loss flag");
+        assert!(
+            !state.capture_incomplete,
+            "a durable replay clears the loss flag"
+        );
         assert_eq!(state.dropped_upto, None);
         assert!(state.fault.is_none());
     }
@@ -1425,7 +1509,9 @@ async fn queued_old_socket_output_cannot_be_rebranded_by_reconnect() {
     while let Some(command) = quiet_command(&mut replay).await {
         match command {
             ProcessPipeCommand::Ack { event_seq, .. } => replayed_acks.push(event_seq),
-            ProcessPipeCommand::Resume { after_event_seq, .. } => assert!(
+            ProcessPipeCommand::Resume {
+                after_event_seq, ..
+            } => assert!(
                 after_event_seq <= 33,
                 "Resume must carry a durable cursor, got {after_event_seq}"
             ),
@@ -1453,12 +1539,16 @@ async fn queued_old_socket_output_cannot_be_rebranded_by_reconnect() {
     .expect("the exit record must become durable");
     let mut tail = [0u8; 8];
     assert_eq!(
-        read_some(&mut reader, &mut tail).await.expect("EOF is not an error"),
+        read_some(&mut reader, &mut tail)
+            .await
+            .expect("EOF is not an error"),
         0,
         "the durable Exited ends the stream exactly here"
     );
     assert_eq!(
-        read_some(&mut reader, &mut tail).await.expect("EOF stays sticky"),
+        read_some(&mut reader, &mut tail)
+            .await
+            .expect("EOF stays sticky"),
         0
     );
     phase("replay-eof", replay_started, 33);
@@ -1466,7 +1556,9 @@ async fn queued_old_socket_output_cannot_be_rebranded_by_reconnect() {
     while let Some(command) = quiet_command(&mut replay).await {
         match command {
             ProcessPipeCommand::Ack { event_seq, .. } => exit_acks.push(event_seq),
-            ProcessPipeCommand::Resume { after_event_seq, .. } => assert!(
+            ProcessPipeCommand::Resume {
+                after_event_seq, ..
+            } => assert!(
                 after_event_seq <= 34,
                 "Resume must carry a durable cursor, got {after_event_seq}"
             ),
@@ -1503,7 +1595,10 @@ async fn queued_old_socket_output_cannot_be_rebranded_by_reconnect() {
         .expect("the abandon decision is durable");
     {
         let state = abandon_pipe.state();
-        assert!(state.output_abandoned, "the abandon decision is authoritative");
+        assert!(
+            state.output_abandoned,
+            "the abandon decision is authoritative"
+        );
         assert!(
             !state.capture_incomplete,
             "an abandon is not a replay window"
@@ -1563,10 +1658,7 @@ async fn refused_process_not_live_after_open_faults_to_unknown_outcome() {
         .await;
     assert_eq!(pipe.state().fault, Some(PipeFault::ProcessNotLive));
     assert_eq!(pipe.cached_state(), super::RemoteProcessState::Unknown);
-    assert_eq!(
-        wait.await.unwrap(),
-        Err(RemoteProcessError::UnknownOutcome)
-    );
+    assert_eq!(wait.await.unwrap(), Err(RemoteProcessError::UnknownOutcome));
     assert!(
         quiet_command(&mut fixture).await.is_none(),
         "not-live refusal neither resends prompts nor authorizes cleanup"

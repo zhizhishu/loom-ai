@@ -26,7 +26,9 @@ pub fn resolve_executable(
     }
 }
 
-pub async fn installed_clis(data_dir: &std::path::Path) -> Result<(Vec<CliReport>, InstallationCatalog), &'static str> {
+pub async fn installed_clis(
+    data_dir: &std::path::Path,
+) -> Result<(Vec<CliReport>, InstallationCatalog), &'static str> {
     let mut catalog = InstallationCatalog::open(data_dir)?;
     let candidates = match std::env::var_os("PATH") {
         Some(path) => candidates_in(&path).await,
@@ -50,7 +52,11 @@ async fn candidates_in(path_env: &OsStr) -> Vec<Candidate> {
         found.push(Candidate {
             report: CliReport {
                 adapter_kind: (*adapter_kind).to_owned(),
-                path: native.as_ref().unwrap_or(&source_path).display().to_string(),
+                path: native
+                    .as_ref()
+                    .unwrap_or(&source_path)
+                    .display()
+                    .to_string(),
                 version,
                 path_present: native.is_some(),
                 installation_identity: None,
@@ -64,7 +70,11 @@ async fn candidates_in(path_env: &OsStr) -> Vec<Candidate> {
 
 #[cfg(test)]
 async fn installed_clis_in(path_env: &OsStr) -> Vec<CliReport> {
-    candidates_in(path_env).await.into_iter().map(|candidate| candidate.report).collect()
+    candidates_in(path_env)
+        .await
+        .into_iter()
+        .map(|candidate| candidate.report)
+        .collect()
 }
 
 fn which_in(path_env: &OsStr, names: &[&str]) -> Option<PathBuf> {
@@ -185,7 +195,10 @@ mod tests {
             #[cfg(not(windows))]
             let path = root.join(name);
             #[cfg(windows)]
-            let body = format!("@echo off\r\necho probed>\"{}\"\r\necho b3\r\n", root.join("version-probed").display());
+            let body = format!(
+                "@echo off\r\necho probed>\"{}\"\r\necho b3\r\n",
+                root.join("version-probed").display()
+            );
             #[cfg(not(windows))]
             let body: &[u8] =
                 b"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo b3; exit 0; fi\nexit 0\n";
@@ -207,9 +220,9 @@ mod tests {
         let found = installed_clis_in(root.as_os_str()).await;
         #[cfg(windows)]
         assert!(
-            found
-                .iter()
-                .all(|cli| cli.version.is_none() && !cli.path_present && cli.path.ends_with(".cmd"))
+            found.iter().all(|cli| cli.version.is_none()
+                && !cli.path_present
+                && cli.path.ends_with(".cmd"))
         );
         let kinds: Vec<_> = found.iter().map(|cli| cli.adapter_kind.as_str()).collect();
         assert!(kinds.contains(&"codex-cli"), "{kinds:?}");
@@ -221,7 +234,10 @@ mod tests {
         #[cfg(unix)]
         assert!(found.iter().all(|cli| cli.path_present));
         #[cfg(windows)]
-        assert!(!root.join("version-probed").exists(), "unknown cmd shims must not be executed for discovery");
+        assert!(
+            !root.join("version-probed").exists(),
+            "unknown cmd shims must not be executed for discovery"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

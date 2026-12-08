@@ -30,6 +30,14 @@ use std::{
     time::Duration,
 };
 
+use loom_core::builtin_tool_transport::BuiltinToolIpcRequestBody;
+use loom_core::remote_process::{
+    AgentRunOwner, RemoteArgument, RemoteBundleMaterialization, RemoteExitReceipt, RemoteFuture,
+    RemoteHostScope, RemoteOwnerReceipt, RemoteProcess, RemoteProcessControl, RemoteProcessError,
+    RemoteProcessKey, RemoteProcessLauncher, RemoteProcessState, RemoteTerminationMode,
+    RemoteTerminationReceipt, ScopedRemoteLaunch,
+};
+use loom_core::remote_runtime_services::RemoteBuiltinInvocation;
 use loom_protocol::ServerMessage;
 use loom_protocol::builtin_pipe::BuiltinCallV1;
 use loom_protocol::process_pipe::{
@@ -39,14 +47,6 @@ use loom_protocol::process_pipe::{
     ProcessOutputBody, ProcessOutputEvent, ProcessPipeCommand, ProcessSessionOwner,
     RemoteProcessKey as WireKey, decode_bounded,
 };
-use loom_core::builtin_tool_transport::BuiltinToolIpcRequestBody;
-use loom_core::remote_process::{
-    AgentRunOwner, RemoteArgument, RemoteBundleMaterialization, RemoteExitReceipt, RemoteFuture,
-    RemoteHostScope, RemoteOwnerReceipt, RemoteProcess, RemoteProcessControl, RemoteProcessError,
-    RemoteProcessKey, RemoteProcessLauncher, RemoteProcessState, RemoteTerminationMode,
-    RemoteTerminationReceipt, ScopedRemoteLaunch,
-};
-use loom_core::remote_runtime_services::RemoteBuiltinInvocation;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
@@ -190,7 +190,9 @@ fn open_from_launch(
     let open = ProcessOpenV1 {
         version: if launch.codex_hook_grant.is_some() {
             loom_protocol::command_hooks::CODEX_HOOK_PIPE_VERSION
-        } else { PROCESS_PIPE_VERSION },
+        } else {
+            PROCESS_PIPE_VERSION
+        },
         key: wire_key(&launch.key),
         session: ProcessSessionOwner {
             member_id: launch.host_scope.member_id.clone(),
@@ -1574,10 +1576,7 @@ impl LivePipe {
                 // restores a parser.
                 false
             }
-            ProcessControlBody::Refused {
-                request_id,
-                code,
-            } => {
+            ProcessControlBody::Refused { request_id, code } => {
                 let not_live_after_open = {
                     // Stable code only; no payload is kept or formatted. A refusal
                     // of an original write leaves it unresolved and fenced.

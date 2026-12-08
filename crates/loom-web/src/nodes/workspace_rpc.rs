@@ -1,8 +1,8 @@
 //! Workspace RPC uses the authenticated node WebSocket and Core's durable
 //! journal. It does not create an HTTP execute route or use B4 run credentials.
 use super::Hub;
-use loom_protocol::{ServerMessage, workspace_rpc::*};
 use loom_core::workspace_rpc_transport::{WorkspaceRpcFuture, WorkspaceRpcTransport};
+use loom_protocol::{ServerMessage, workspace_rpc::*};
 use std::sync::{Arc, Weak};
 
 fn now_ms() -> u64 {

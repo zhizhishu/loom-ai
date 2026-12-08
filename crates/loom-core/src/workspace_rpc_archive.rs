@@ -2,11 +2,11 @@
 //! The request journal is the only receipt registry. No caller-supplied path,
 //! Node hash, or remote absolute filename is used as local filesystem authority.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use loom_protocol::workspace_rpc::*;
 use loom_private_storage::{
     create_private_new_file, open_private_read_file, prepare_private_directory,
     publish_private_new_temporary_file,
 };
+use loom_protocol::workspace_rpc::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{

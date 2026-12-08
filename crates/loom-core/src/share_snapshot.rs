@@ -126,7 +126,11 @@ pub fn create_share_snapshot(data_dir: &Path, source: &Path) -> Result<ShareSnap
             snapshot_id.len() == 64 && snapshot_id.bytes().all(|byte| byte.is_ascii_hexdigit()),
             "snapshot digest is not 64 hex characters"
         );
-        let kind = if snapshot.kind == "file" { "file" } else { "directory" };
+        let kind = if snapshot.kind == "file" {
+            "file"
+        } else {
+            "directory"
+        };
         let manifest_sha256 = write_staging_manifest(
             &staging,
             &snapshot_id,
@@ -152,11 +156,13 @@ pub fn create_share_snapshot(data_dir: &Path, source: &Path) -> Result<ShareSnap
                 // Reuse: the STORED manifest is the authority. Identical content
                 // staged under a different display name has a different manifest,
                 // and only the stored one describes the fixed public bytes.
-                let stored_manifest = fs::read(final_dir.join(MANIFEST_NAME))
-                    .with_context(|| format!(
-                        "existing share snapshot {} manifest is unreadable",
-                        receipt.snapshot_id
-                    ))?;
+                let stored_manifest =
+                    fs::read(final_dir.join(MANIFEST_NAME)).with_context(|| {
+                        format!(
+                            "existing share snapshot {} manifest is unreadable",
+                            receipt.snapshot_id
+                        )
+                    })?;
                 ensure!(
                     verify_share_snapshot(data_dir, &receipt.snapshot_id)?,
                     "existing share snapshot {} is corrupt",
@@ -174,7 +180,10 @@ pub fn create_share_snapshot(data_dir: &Path, source: &Path) -> Result<ShareSnap
                 }
             } else {
                 fs::rename(&staging, &final_dir).with_context(|| {
-                    format!("failed to move staged snapshot into {}", final_dir.display())
+                    format!(
+                        "failed to move staged snapshot into {}",
+                        final_dir.display()
+                    )
                 })?;
                 set_read_only(&final_dir.join(MANIFEST_NAME))?;
                 receipt
@@ -199,7 +208,11 @@ pub fn snapshot_payload_root(data_dir: &Path, snapshot_id: &str) -> Result<PathB
         .join(SHARE_SNAPSHOTS_DIR)
         .join(snapshot_id)
         .join(PAYLOAD_NAME);
-    ensure!(payload.exists(), "share snapshot {} does not exist", snapshot_id);
+    ensure!(
+        payload.exists(),
+        "share snapshot {} does not exist",
+        snapshot_id
+    );
     Ok(payload)
 }
 
@@ -264,8 +277,14 @@ pub fn open_snapshot_entry(
     let path = manifest_entry_disk_path(&snapshot_dir, manifest.kind.as_str(), &entry.path)?;
     let metadata = fs::symlink_metadata(&path)
         .with_context(|| format!("share snapshot entry {} does not exist", relative))?;
-    ensure!(!metadata.is_symlink(), "share snapshot entry must not be a symlink");
-    ensure!(metadata.is_file(), "share snapshot entry is not a regular file");
+    ensure!(
+        !metadata.is_symlink(),
+        "share snapshot entry must not be a symlink"
+    );
+    ensure!(
+        metadata.is_file(),
+        "share snapshot entry is not a regular file"
+    );
     // Canonical containment: even a payload-internal link must not escape.
     let canonical_root = snapshot_dir.join(PAYLOAD_NAME).canonicalize()?;
     let canonical_entry = path.canonicalize()?;
@@ -305,7 +324,8 @@ pub fn verify_share_snapshot(data_dir: &Path, snapshot_id: &str) -> Result<bool>
         Ok(manifest) => manifest,
         Err(_) => return Ok(false),
     };
-    if manifest.schema_version != SHARE_SNAPSHOT_SCHEMA_VERSION || manifest.snapshot_id != snapshot_id
+    if manifest.schema_version != SHARE_SNAPSHOT_SCHEMA_VERSION
+        || manifest.snapshot_id != snapshot_id
     {
         return Ok(false);
     }
@@ -406,17 +426,30 @@ fn collect_directory_entries(
             collect_directory_entries(&path, &relative, entries)?;
         } else {
             let metadata = fs::symlink_metadata(&path)?;
-            ensure!(!metadata.is_symlink(), "share snapshot payload must not contain symlinks");
-            ensure!(metadata.is_file(), "share snapshot payload must contain only regular files");
+            ensure!(
+                !metadata.is_symlink(),
+                "share snapshot payload must not contain symlinks"
+            );
+            ensure!(
+                metadata.is_file(),
+                "share snapshot payload must contain only regular files"
+            );
             let (byte_size, sha256) = hash_regular_file(&path)?;
-            entries.push(ManifestEntry { path: relative, sha256, byte_size });
+            entries.push(ManifestEntry {
+                path: relative,
+                sha256,
+                byte_size,
+            });
         }
     }
     Ok(())
 }
 
 fn parse_manifest(bytes: &[u8]) -> Result<SnapshotManifest> {
-    ensure!(bytes.len() <= MAX_MANIFEST_BYTES, "share snapshot manifest exceeds the size limit");
+    ensure!(
+        bytes.len() <= MAX_MANIFEST_BYTES,
+        "share snapshot manifest exceeds the size limit"
+    );
     serde_json::from_slice(bytes).context("share snapshot manifest is unreadable")
 }
 
@@ -424,7 +457,10 @@ fn hash_regular_file(path: &Path) -> Result<(u64, String)> {
     let file: File = open_source_without_following(path)
         .with_context(|| format!("failed to open {}", path.display()))?;
     let metadata = file.metadata()?;
-    ensure!(!metadata.is_dir(), "cannot hash a directory as a regular file");
+    ensure!(
+        !metadata.is_dir(),
+        "cannot hash a directory as a regular file"
+    );
     let mut hasher = Sha256::new();
     let mut reader = BufReader::new(file);
     let mut buffer = [0_u8; 64 * 1024];
@@ -460,11 +496,19 @@ fn ensure_valid_snapshot_id(snapshot_id: &str) -> Result<()> {
 /// no absolute form, no control bytes, and every segment passes the same leaf
 /// rules the attachment path applies (reserved devices, trailing dot/space).
 pub(crate) fn validated_relative_path(relative: &str) -> Result<&str> {
-    ensure!(!relative.is_empty(), "share snapshot path must not be empty");
+    ensure!(
+        !relative.is_empty(),
+        "share snapshot path must not be empty"
+    );
     ensure!(relative.len() <= 1024, "share snapshot path is too long");
-    ensure!(relative.bytes().all(|byte| byte >= 0x20 && byte != 0x7f),
-        "share snapshot path must not contain control bytes");
-    ensure!(!relative.contains('\\'), "share snapshot path must use forward slashes");
+    ensure!(
+        relative.bytes().all(|byte| byte >= 0x20 && byte != 0x7f),
+        "share snapshot path must not contain control bytes"
+    );
+    ensure!(
+        !relative.contains('\\'),
+        "share snapshot path must use forward slashes"
+    );
     ensure!(
         !relative.starts_with('/') && !relative.contains(':'),
         "share snapshot path must be relative"
@@ -486,10 +530,8 @@ mod tests {
     use std::fs;
 
     fn temp_root(label: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "share-snapshot-{label}-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("share-snapshot-{label}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         root
     }
@@ -544,13 +586,21 @@ mod tests {
         assert_eq!(receipt.file_count, 2);
         let manifest = read_manifest(&root, &receipt.snapshot_id);
         assert_eq!(manifest.entries.len(), 2);
-        assert!(manifest.entries.iter().any(|entry| entry.path == "nested/a.txt"));
+        assert!(
+            manifest
+                .entries
+                .iter()
+                .any(|entry| entry.path == "nested/a.txt")
+        );
         // Tampering is detected. The payload is stored read-only, so an external
         // writer must clear that first; verification catches the changed bytes.
         let payload = snapshot_payload_root(&root, &receipt.snapshot_id).unwrap();
         let tampered = payload.join("b.txt");
         let mut perms = fs::metadata(&tampered).unwrap().permissions();
-        assert!(perms.readonly(), "snapshot payload must be stored read-only");
+        assert!(
+            perms.readonly(),
+            "snapshot payload must be stored read-only"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -586,9 +636,14 @@ mod tests {
         let second = create_share_snapshot(&root, &second_source).unwrap();
         assert_eq!(second.snapshot_id, first.snapshot_id);
         assert_eq!(second.manifest_sha256, sha256_hex(&stored));
-        assert_eq!(second.manifest_sha256, first.manifest_sha256, "reuse reports the stored manifest, which is the first creation's");
+        assert_eq!(
+            second.manifest_sha256, first.manifest_sha256,
+            "reuse reports the stored manifest, which is the first creation's"
+        );
         // The trusted-digest reader refuses a mismatching expectation.
-        assert!(read_share_snapshot_manifest(&root, &first.snapshot_id, &first.manifest_sha256).is_ok());
+        assert!(
+            read_share_snapshot_manifest(&root, &first.snapshot_id, &first.manifest_sha256).is_ok()
+        );
         assert!(read_share_snapshot_manifest(&root, &first.snapshot_id, &"0".repeat(64)).is_err());
         fs::remove_dir_all(&root).unwrap();
     }

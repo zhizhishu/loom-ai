@@ -26,7 +26,13 @@ use serde_json::{Map, Value, json};
 /// than silently stripped, so an unsupported auth or policy clause cannot look
 /// like a successful import.
 const SUPPORTED_FIELDS: [&str; 7] = [
-    "command", "args", "env", "url", "headers", "type", "transport",
+    "command",
+    "args",
+    "env",
+    "url",
+    "headers",
+    "type",
+    "transport",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -94,11 +100,13 @@ pub(crate) fn prepare(
     if item.source_id != request.source_id || item.digest != request.expected_digest {
         return Err(ImportFailure::Changed);
     }
-    let bytes = parse::read_bounded_native_config(&item.file).map_err(|_| ImportFailure::Unreadable)?;
+    let bytes =
+        parse::read_bounded_native_config(&item.file).map_err(|_| ImportFailure::Unreadable)?;
     if parse::digest(&bytes) != item.digest {
         return Err(ImportFailure::Changed);
     }
-    let value = super::parse_by_extension(&item.file, &bytes).map_err(|_| ImportFailure::Unreadable)?;
+    let value =
+        super::parse_by_extension(&item.file, &bytes).map_err(|_| ImportFailure::Unreadable)?;
     // Defence in depth: even if an item were produced without the scanner's
     // ambiguity check, a name declared under both aliases is refused here rather
     // than resolved to whichever key happens to be searched first.

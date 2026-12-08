@@ -2571,8 +2571,7 @@ mod tests {
         // The stream parser owns output mapping; this owner proves the native
         // initialization/input boundary with real pipes, including cancellation.
         for mode in ["missing", "foreign", "fenced", "aborted", "released"] {
-            let root =
-                std::env::temp_dir().join(format!("loom-agy-gate-{}", uuid::Uuid::new_v4()));
+            let root = std::env::temp_dir().join(format!("loom-agy-gate-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             let executable = root.join("agy");
             let session = "0bdd2166-d420-40c6-94be-70b93eb290c5";

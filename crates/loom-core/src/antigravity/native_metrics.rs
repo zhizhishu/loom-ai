@@ -468,10 +468,8 @@ mod tests {
     // Temporary data only; no Runtime, network, real native home or credentials.
     #[tokio::test]
     async fn native_database_supplements_only_the_current_completed_call() {
-        let root = std::env::temp_dir().join(format!(
-            "loom-antigravity-numbers-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("loom-antigravity-numbers-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         let path = root.join(format!("{SESSION}.db"));
         let database = Connection::open(&path).unwrap();

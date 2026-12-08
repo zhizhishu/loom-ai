@@ -448,14 +448,15 @@ impl ManagedBlobStore {
     ) -> Result<Vec<u8>> {
         #[cfg(test)]
         BLOB_READS.set(BLOB_READS.get() + 1);
-        let metadata = load_blob_metadata(connection, blob_id)?
-            .context("Managed Blob does not exist")?;
+        let metadata =
+            load_blob_metadata(connection, blob_id)?.context("Managed Blob does not exist")?;
         if metadata.state != "present" || metadata.byte_size > self.max_blob_bytes {
             anyhow::bail!("Managed Blob is not readable");
         }
         let path = safe_blob_path(&self.root, &metadata.sha256)?;
-        let mut file = crate::local_attachment_snapshot::open_resolved_file_without_following(&path)
-            .with_context(|| format!("failed to read Managed Blob {}", path.display()))?;
+        let mut file =
+            crate::local_attachment_snapshot::open_resolved_file_without_following(&path)
+                .with_context(|| format!("failed to read Managed Blob {}", path.display()))?;
         let mut bytes = Vec::new();
         (&mut file)
             .take(self.max_blob_bytes + 1)
@@ -584,7 +585,12 @@ impl ManagedBlobStore {
     /// The bytes leave the readable namespace first, the row is deleted, and the file is removed
     /// only once that delete committed; a row that changed under us rolls back and restores the
     /// bytes, so a reference can never be left pointing at content that is already gone.
-    fn collect_fenced_blob<F>(&self, transaction: Transaction<'_>, digest: &str, delete: F) -> Result<bool>
+    fn collect_fenced_blob<F>(
+        &self,
+        transaction: Transaction<'_>,
+        digest: &str,
+        delete: F,
+    ) -> Result<bool>
     where
         F: FnOnce(&Transaction<'_>) -> rusqlite::Result<usize>,
     {
@@ -997,7 +1003,9 @@ mod tests {
         fn on_busy(count: i32) -> bool {
             PROBE.with(|cell| {
                 let mut slot = cell.borrow_mut();
-                let Some(probe) = slot.as_mut() else { return false; };
+                let Some(probe) = slot.as_mut() else {
+                    return false;
+                };
                 probe.calls += 1;
                 if count != 0 || probe.calls != 1 {
                     probe.protocol_ok = false;
@@ -1012,14 +1020,27 @@ mod tests {
             })
         }
 
-        database.connection().pragma_update(None, "journal_mode", "WAL").unwrap();
-        let mode: String = database.connection()
-            .query_row("PRAGMA journal_mode", [], |row| row.get(0)).unwrap();
+        database
+            .connection()
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        let mode: String = database
+            .connection()
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(mode, "wal");
-        let path: String = database.connection()
-            .query_row("SELECT file FROM pragma_database_list WHERE name = 'main'", [], |row| row.get(0)).unwrap();
-        let timeout_ms: i64 = database.connection()
-            .query_row("PRAGMA busy_timeout", [], |row| row.get(0)).unwrap();
+        let path: String = database
+            .connection()
+            .query_row(
+                "SELECT file FROM pragma_database_list WHERE name = 'main'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let timeout_ms: i64 = database
+            .connection()
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
         let blob_id = seed.id.clone();
         let (ready_tx, ready_rx) = mpsc::channel();
         let (events_tx, events_rx) = mpsc::channel();
@@ -1028,21 +1049,29 @@ mod tests {
         std::thread::scope(|scope| {
             let writer = scope.spawn(move || {
                 let mut connection = Connection::open(path).unwrap();
-                let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
-                let changed = transaction.execute(
-                    "UPDATE managed_blob SET verified_at = ?1 WHERE id = ?2",
-                    params![WRITER_MARKER, blob_id],
-                ).unwrap();
+                let transaction = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .unwrap();
+                let changed = transaction
+                    .execute(
+                        "UPDATE managed_blob SET verified_at = ?1 WHERE id = ?2",
+                        params![WRITER_MARKER, blob_id],
+                    )
+                    .unwrap();
                 assert_eq!(changed, 1);
                 // A cannot start until B has really updated this row under its write lock.
                 ready_tx.send(()).unwrap();
-                let event = events_rx.recv_timeout(BOUND).expect("A neither contended nor finished");
+                let event = events_rx
+                    .recv_timeout(BOUND)
+                    .expect("A neither contended nor finished");
                 transaction.commit().unwrap();
                 released_tx.send(()).unwrap();
                 event
             });
 
-            ready_rx.recv_timeout(BOUND).expect("B did not acquire its actual write transaction");
+            ready_rx
+                .recv_timeout(BOUND)
+                .expect("B did not acquire its actual write transaction");
             PROBE.with(|cell| {
                 assert!(cell.borrow().is_none());
                 *cell.borrow_mut() = Some(Probe {
@@ -1064,12 +1093,19 @@ mod tests {
             // This event still releases B immediately; no sleep or blind retry is needed.
             let _ = events_tx.send(Event::Finished(extended_code));
             let event = writer.join().expect("writer thread panicked");
-            database.connection().busy_timeout(
-                Duration::from_millis(u64::try_from(timeout_ms).unwrap())
-            ).unwrap();
+            database
+                .connection()
+                .busy_timeout(Duration::from_millis(u64::try_from(timeout_ms).unwrap()))
+                .unwrap();
             let probe = PROBE.with(|cell| cell.borrow_mut().take().unwrap());
-            let count: i64 = database.connection()
-                .query_row("SELECT COUNT(*) FROM managed_blob WHERE sha256 = ?1", [&seed.sha256], |row| row.get(0)).unwrap();
+            let count: i64 = database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM managed_blob WHERE sha256 = ?1",
+                    [&seed.sha256],
+                    |row| row.get(0),
+                )
+                .unwrap();
             let row: (String, String, i64, String, Option<String>) = database.connection()
                 .query_row(
                     "SELECT id, sha256, byte_size, created_at, verified_at FROM managed_blob WHERE sha256 = ?1",
@@ -1078,28 +1114,39 @@ mod tests {
                 ).unwrap();
             let readback = store.read_bytes(database, &seed.id).unwrap();
             let trigger = match &event {
-                Event::Contended(retry_index) => serde_json::json!({"kind":"Contended","retryIndex":retry_index}),
-                Event::Finished(code) => serde_json::json!({"kind":"Finished","sqliteExtendedCode":code}),
+                Event::Contended(retry_index) => {
+                    serde_json::json!({"kind":"Contended","retryIndex":retry_index})
+                }
+                Event::Finished(code) => {
+                    serde_json::json!({"kind":"Finished","sqliteExtendedCode":code})
+                }
             };
-            println!("MANAGED_BLOB_CONTENTION {}", serde_json::json!({
-                "busyCallbacks":probe.calls, "busyProtocolOk":probe.protocol_ok,
-                "putOk":outcome.is_ok(), "sqliteExtendedCode":extended_code,
-                "writerCommitTrigger":trigger, "rowCount":count,
-                "createdAtPreserved":row.3 == seed.created_at,
-                "writerMarkerReplaced":row.4.as_deref() != Some(WRITER_MARKER),
-                "readbackSha256":format!("{:x}", Sha256::digest(&readback)),
-                "readbackBytes":readback.len()
-            }));
+            println!(
+                "MANAGED_BLOB_CONTENTION {}",
+                serde_json::json!({
+                    "busyCallbacks":probe.calls, "busyProtocolOk":probe.protocol_ok,
+                    "putOk":outcome.is_ok(), "sqliteExtendedCode":extended_code,
+                    "writerCommitTrigger":trigger, "rowCount":count,
+                    "createdAtPreserved":row.3 == seed.created_at,
+                    "writerMarkerReplaced":row.4.as_deref() != Some(WRITER_MARKER),
+                    "readbackSha256":format!("{:x}", Sha256::digest(&readback)),
+                    "readbackBytes":readback.len()
+                })
+            );
             assert_eq!(count, 1);
             assert_eq!(row.0, seed.id);
             assert_eq!(row.1, seed.sha256);
             assert_eq!(row.2, i64::try_from(bytes.len()).unwrap());
             assert_eq!(row.3, seed.created_at);
             assert_eq!(readback, bytes);
-            assert!(matches!(event, Event::Contended(0)), "put_reader failed before obtaining write admission: {outcome:?}");
+            assert!(
+                matches!(event, Event::Contended(0)),
+                "put_reader failed before obtaining write admission: {outcome:?}"
+            );
             assert_eq!(probe.calls, 1);
             assert!(probe.protocol_ok);
-            let result = outcome.expect("put_reader must succeed after the competing writer commits");
+            let result =
+                outcome.expect("put_reader must succeed after the competing writer commits");
             assert_eq!(result.id, seed.id);
             assert_eq!(result.sha256, seed.sha256);
             assert_eq!(result.verified_at, row.4);

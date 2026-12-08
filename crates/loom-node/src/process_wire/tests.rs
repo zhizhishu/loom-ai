@@ -3,9 +3,9 @@
 //! the installed LOOM CLI and real Core/Node E2E have separate acceptance.
 use super::*;
 use crate::builtin_bridge::BuiltinBridge;
-use loom_protocol::builtin_pipe::{BUILTIN_PIPE_VERSION, BuiltinCallV1, BuiltinReplyV1};
 use loom_local_ipc::{LocalIpcClientStream, LocalIpcEndpoint};
 use loom_process_boundary::{ProcessSpec, StdinPolicy};
+use loom_protocol::builtin_pipe::{BUILTIN_PIPE_VERSION, BuiltinCallV1, BuiltinReplyV1};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ffi::OsString, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

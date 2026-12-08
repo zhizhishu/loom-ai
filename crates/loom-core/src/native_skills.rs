@@ -851,8 +851,7 @@ mod tests {
     #[cfg(feature = "extended-tests")]
     #[test]
     fn native_reference_batch_rolls_back_when_one_source_is_invalid() {
-        let fixture =
-            std::env::temp_dir().join(format!("loom-native-register-{}", Uuid::new_v4()));
+        let fixture = std::env::temp_dir().join(format!("loom-native-register-{}", Uuid::new_v4()));
         let mut database = Database::open(&fixture).unwrap();
         let valid = NativeSkill {
             id: "native:valid".to_string(),

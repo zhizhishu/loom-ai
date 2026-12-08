@@ -23,7 +23,7 @@ use crate::auth::Session;
 use crate::{WebState, error};
 use anyhow::{Context, Result, bail, ensure};
 use axum::{
-    Json, Extension,
+    Extension, Json,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -65,7 +65,12 @@ impl NativeDiscovery {
     pub(crate) fn from_env() -> Self {
         let root = std::env::var_os(HOME_ENV).map(PathBuf::from);
         let dsh_claude_live = std::env::var_os(DSH_SOURCE_MODE_ENV)
-            .map(|value| value.to_string_lossy().trim().eq_ignore_ascii_case(DSH_CLAUDE_LIVE))
+            .map(|value| {
+                value
+                    .to_string_lossy()
+                    .trim()
+                    .eq_ignore_ascii_case(DSH_CLAUDE_LIVE)
+            })
             .unwrap_or(false);
         Self {
             root,
@@ -244,12 +249,7 @@ pub(crate) struct DiscoveryError {
 }
 
 impl DiscoveryError {
-    pub(crate) fn new(
-        scope: &str,
-        runtime: &str,
-        code: &str,
-        detail: Option<String>,
-    ) -> Self {
+    pub(crate) fn new(scope: &str, runtime: &str, code: &str, detail: Option<String>) -> Self {
         Self {
             scope: scope.to_owned(),
             runtime: runtime.to_owned(),
@@ -287,13 +287,7 @@ pub(crate) struct SourceView {
 }
 
 impl SourceView {
-    pub(crate) fn new(
-        runtime: &str,
-        scope: &str,
-        kind: &str,
-        path: String,
-        status: &str,
-    ) -> Self {
+    pub(crate) fn new(runtime: &str, scope: &str, kind: &str, path: String, status: &str) -> Self {
         Self {
             runtime: runtime.to_owned(),
             scope: scope.to_owned(),
@@ -519,7 +513,9 @@ pub(crate) async fn preview(
     }
     match render_preview(&item) {
         Ok(response) => Json(response).into_response(),
-        Err(PreviewFailure::Unreadable) => error(StatusCode::SERVICE_UNAVAILABLE, "source_unreadable"),
+        Err(PreviewFailure::Unreadable) => {
+            error(StatusCode::SERVICE_UNAVAILABLE, "source_unreadable")
+        }
         Err(PreviewFailure::Changed) => error(StatusCode::CONFLICT, "source_changed"),
     }
 }
@@ -535,7 +531,10 @@ pub(crate) async fn preview(
 pub(crate) async fn import_mcp(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
-    body: std::result::Result<Json<import::ImportMcpRequest>, axum::extract::rejection::JsonRejection>,
+    body: std::result::Result<
+        Json<import::ImportMcpRequest>,
+        axum::extract::rejection::JsonRejection,
+    >,
 ) -> Response {
     if !state.sessions.is_live(&session) {
         return error(StatusCode::UNAUTHORIZED, "session_required");
@@ -724,7 +723,8 @@ fn render_preview(item: &CatalogItem) -> std::result::Result<PreviewResponse, Pr
                     ..base(false)
                 });
             }
-            let text = serde_json::to_string_pretty(&hook).map_err(|_| PreviewFailure::Unreadable)?;
+            let text =
+                serde_json::to_string_pretty(&hook).map_err(|_| PreviewFailure::Unreadable)?;
             let (text, truncated) = parse::truncate_chars(&text, PREVIEW_CHARS);
             Ok(PreviewResponse {
                 content: Some(PreviewContent {
@@ -765,13 +765,16 @@ fn valid_source_id(source_id: &str) -> bool {
         && source_id.len() <= 160
         && source_id.starts_with("native:")
         && !source_id.starts_with("library:")
-        && source_id
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, ':' | '-' | '_' | '.'))
+        && source_id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, ':' | '-' | '_' | '.')
+        })
 }
 
 fn valid_digest(digest: &str) -> bool {
-    digest.len() == 64 && digest.chars().all(|character| character.is_ascii_hexdigit())
+    digest.len() == 64
+        && digest
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
 }
 
 /// Core config digests are `sha256:<64 hex>`; a bare 64-hex digest is accepted
@@ -808,7 +811,10 @@ async fn workspace_path(core: &CoreService, thread_id: &str) -> Result<PathBuf> 
 }
 
 async fn core_value(core: &CoreService, method: &str, params: Value) -> Result<Value> {
-    let reply = core.request(method, params).await.context("core_unavailable")?;
+    let reply = core
+        .request(method, params)
+        .await
+        .context("core_unavailable")?;
     if reply.error.is_some() {
         bail!("core_error");
     }
@@ -839,7 +845,10 @@ async fn programs(core: &CoreService) -> (Vec<ProgramView>, Vec<DiscoveryError>)
             .iter()
             .find(|record| {
                 record.get("adapterKind").and_then(Value::as_str) == Some(runtime)
-                    && record.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+                    && record
+                        .get("enabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true)
             })
             .or_else(|| {
                 records.iter().find(|record| {

@@ -6,15 +6,15 @@ use super::{
 };
 use crate::auth::Sessions;
 use anyhow::{Context, Result, ensure};
-use loom_protocol::builtin_pipe::{BuiltinCallV1, BuiltinReplyV1};
-use loom_protocol::computer::COMPUTER_VERSION;
-use loom_protocol::process_pipe::{PROCESS_PIPE_VERSION, ProcessOpenV1, ProcessPipeCommand};
-use loom_protocol::{ClientMessage, ServerMessage};
 use loom_core::{
     application::CoreService,
     execution_node::{NodeStore, WorkspaceRecord},
     remote_process::ScopedRemoteLaunch,
 };
+use loom_protocol::builtin_pipe::{BuiltinCallV1, BuiltinReplyV1};
+use loom_protocol::computer::COMPUTER_VERSION;
+use loom_protocol::process_pipe::{PROCESS_PIPE_VERSION, ProcessOpenV1, ProcessPipeCommand};
+use loom_protocol::{ClientMessage, ServerMessage};
 use std::{any::Any, path::Path, sync::Arc, time::Duration};
 
 static PROVIDER_INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -128,7 +128,8 @@ impl Hub {
             return Err("node_offline");
         }
         if !node.process_pipe_versions.contains(&PROCESS_PIPE_VERSION)
-            || !node.process_pipe_versions.contains(&open.version) {
+            || !node.process_pipe_versions.contains(&open.version)
+        {
             return Err("pipe_version_unsupported");
         }
         if !node.clis.iter().any(|cli| {
@@ -185,10 +186,15 @@ impl Hub {
             return Err("node_message_too_large");
         }
         let required_pipe_version = match &message {
-            ServerMessage::ProcessPipe { command: ProcessPipeCommand::Open { launch } } => launch.version,
+            ServerMessage::ProcessPipe {
+                command: ProcessPipeCommand::Open { launch },
+            } => launch.version,
             _ => PROCESS_PIPE_VERSION,
         };
-        let needs_pipe = matches!(&message, ServerMessage::ProcessPipe { .. } | ServerMessage::BuiltinReply { .. });
+        let needs_pipe = matches!(
+            &message,
+            ServerMessage::ProcessPipe { .. } | ServerMessage::BuiltinReply { .. }
+        );
         // A computer frame may only reach a node that announced the capability
         // on *this* connection generation.
         let needs_computer = matches!(&message, ServerMessage::Computer { .. });
@@ -243,9 +249,12 @@ impl Hub {
         {
             return Err("node_connection_changed");
         }
-        if needs_pipe && !inner.nodes.get(node_id)
-            .is_some_and(|node| node.process_pipe_versions.contains(&PROCESS_PIPE_VERSION)
-                && node.process_pipe_versions.contains(&required_pipe_version)) {
+        if needs_pipe
+            && !inner.nodes.get(node_id).is_some_and(|node| {
+                node.process_pipe_versions.contains(&PROCESS_PIPE_VERSION)
+                    && node.process_pipe_versions.contains(&required_pipe_version)
+            })
+        {
             return Err("pipe_version_unsupported");
         }
         if needs_computer

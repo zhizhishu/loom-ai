@@ -57,7 +57,10 @@ pub enum ShareObjectRef {
     /// path at view time (L05: a refresh shows the newest version). Created from the
     /// S2 source `{kind:'artifact', missionId, artifactId}` by the Core op arm, which
     /// anchors authorization on the artifact id and stores the logical path.
-    Artifact { mission_id: String, relative_path: String },
+    Artifact {
+        mission_id: String,
+        relative_path: String,
+    },
     /// One immutable chat attachment row (`message_attachment`) — the frozen copy of
     /// a single file. Attachments are content-addressed and never rewritten.
     Copy { attachment_id: String },
@@ -115,7 +118,10 @@ pub enum ShareContent {
     /// Fixed bytes in the share_snapshot store; the Web layer reads the manifest
     /// through `share_snapshot::read_share_snapshot_manifest` (digest-verified)
     /// and serves entries through `open_snapshot_entry` (re-hashed on open).
-    Snapshot { snapshot_id: String, manifest_sha256: String },
+    Snapshot {
+        snapshot_id: String,
+        manifest_sha256: String,
+    },
 }
 
 /// One anonymously resolvable share, already narrowed to a live row (not revoked,
@@ -190,7 +196,10 @@ pub fn iso_datetime(value: &str) -> String {
 /// True when `token` is exactly `<lo_><32 lowercase hex>`.
 pub fn valid_share_token(token: &str) -> bool {
     let hex = token.strip_prefix(SHARE_TOKEN_PREFIX).unwrap_or_default();
-    hex.len() == 32 && hex.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    hex.len() == 32
+        && hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `sha256(token)` as lowercase hex — the only form ever stored.
@@ -207,7 +216,10 @@ fn new_share_token() -> Result<String> {
     getrandom::fill(&mut bytes).map_err(|_| anyhow!("system random source unavailable"))?;
     Ok(format!(
         "{SHARE_TOKEN_PREFIX}{}",
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
     ))
 }
 
@@ -227,7 +239,10 @@ fn hex64(value: &str) -> bool {
 
 fn validate_object_ref(object_ref: &ShareObjectRef) -> Result<()> {
     match object_ref {
-        ShareObjectRef::Artifact { mission_id, relative_path } => {
+        ShareObjectRef::Artifact {
+            mission_id,
+            relative_path,
+        } => {
             ensure!(
                 !mission_id.trim().is_empty() && mission_id.len() <= OWNER_ID_MAX_CHARS,
                 "share artifact reference requires a bounded mission id"
@@ -243,17 +258,34 @@ fn validate_object_ref(object_ref: &ShareObjectRef) -> Result<()> {
                 "share copy reference requires a bounded attachment id"
             );
         }
-        ShareObjectRef::SnapshotDir { snapshot_id, manifest_sha256, title } => {
+        ShareObjectRef::SnapshotDir {
+            snapshot_id,
+            manifest_sha256,
+            title,
+        } => {
             ensure!(hex64(snapshot_id), "snapshot id must be 64 hex characters");
-            ensure!(hex64(manifest_sha256), "snapshot manifest digest must be sha256 hex");
             ensure!(
-                title.as_ref().is_none_or(|title| !title.trim().is_empty() && title.len() <= 200),
+                hex64(manifest_sha256),
+                "snapshot manifest digest must be sha256 hex"
+            );
+            ensure!(
+                title
+                    .as_ref()
+                    .is_none_or(|title| !title.trim().is_empty() && title.len() <= 200),
                 "snapshot title must be absent or bounded"
             );
         }
-        ShareObjectRef::Page { snapshot_id, manifest_sha256, media_type, title } => {
+        ShareObjectRef::Page {
+            snapshot_id,
+            manifest_sha256,
+            media_type,
+            title,
+        } => {
             ensure!(hex64(snapshot_id), "snapshot id must be 64 hex characters");
-            ensure!(hex64(manifest_sha256), "snapshot manifest digest must be sha256 hex");
+            ensure!(
+                hex64(manifest_sha256),
+                "snapshot manifest digest must be sha256 hex"
+            );
             ensure!(
                 !media_type.trim().is_empty() && media_type.len() <= 128,
                 "share page requires a bounded media type"
@@ -278,7 +310,10 @@ fn object_exists(
     let present = match object_ref {
         // The mission must exist *now*: the join refuses an artifact whose plan
         // no longer points at a live mission (no stale back door).
-        ShareObjectRef::Artifact { mission_id, relative_path } => connection
+        ShareObjectRef::Artifact {
+            mission_id,
+            relative_path,
+        } => connection
             .query_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM loom_artifact a
@@ -321,8 +356,7 @@ fn object_exists(
 pub fn create(database: &mut Database, input: ShareCreateInput) -> Result<ShareCreated> {
     let expires_in_days = validate_expiry(input.expires_in_days)?;
     ensure!(
-        !input.owner_user_id.trim().is_empty()
-            && input.owner_user_id.len() <= OWNER_ID_MAX_CHARS,
+        !input.owner_user_id.trim().is_empty() && input.owner_user_id.len() <= OWNER_ID_MAX_CHARS,
         "share owner user id is missing or too long"
     );
     validate_object_ref(&input.object_ref)?;
@@ -424,34 +458,41 @@ pub fn list_own(database: &Database, owner_user_id: &str) -> Result<Vec<ShareLis
         .collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?;
     Ok(rows
         .into_iter()
-        .map(|(id, kind, object_ref, created_at, expires_at, revoked_at)| {
-            let parsed: Option<ShareObjectRef> = serde_json::from_str(&object_ref).ok();
-            let title =
-                row_title(connection, parsed.as_ref()).unwrap_or_default();
-            let (snapshot_digest, file_count) = match &parsed {
-                Some(ShareObjectRef::SnapshotDir { snapshot_id, manifest_sha256, .. }) => {
-                    match crate::share_snapshot::read_share_snapshot_manifest(
-                        &data_dir,
+        .map(
+            |(id, kind, object_ref, created_at, expires_at, revoked_at)| {
+                let parsed: Option<ShareObjectRef> = serde_json::from_str(&object_ref).ok();
+                let title = row_title(connection, parsed.as_ref()).unwrap_or_default();
+                let (snapshot_digest, file_count) = match &parsed {
+                    Some(ShareObjectRef::SnapshotDir {
                         snapshot_id,
                         manifest_sha256,
-                    ) {
-                        Ok(manifest) => (Some(manifest_sha256.clone()), Some(manifest.file_count)),
-                        Err(_) => (None, None),
+                        ..
+                    }) => {
+                        match crate::share_snapshot::read_share_snapshot_manifest(
+                            &data_dir,
+                            snapshot_id,
+                            manifest_sha256,
+                        ) {
+                            Ok(manifest) => {
+                                (Some(manifest_sha256.clone()), Some(manifest.file_count))
+                            }
+                            Err(_) => (None, None),
+                        }
                     }
+                    _ => (None, None),
+                };
+                ShareListEntry {
+                    id,
+                    kind: share_kind_name(&kind),
+                    title,
+                    created_at: iso_datetime(&created_at),
+                    expires_at: expires_at.as_deref().map(iso_datetime),
+                    revoked_at: revoked_at.as_deref().map(iso_datetime),
+                    snapshot_digest,
+                    file_count,
                 }
-                _ => (None, None),
-            };
-            ShareListEntry {
-                id,
-                kind: share_kind_name(&kind),
-                title,
-                created_at: iso_datetime(&created_at),
-                expires_at: expires_at.as_deref().map(iso_datetime),
-                revoked_at: revoked_at.as_deref().map(iso_datetime),
-                snapshot_digest,
-                file_count,
-            }
-        })
+            },
+        )
         .collect())
 }
 
@@ -580,7 +621,10 @@ fn resolve_object(
     object_ref: &ShareObjectRef,
 ) -> Result<Option<(Option<String>, Option<String>, Option<i64>, ShareContent)>> {
     Ok(Some(match object_ref {
-        ShareObjectRef::Artifact { mission_id, relative_path } => {
+        ShareObjectRef::Artifact {
+            mission_id,
+            relative_path,
+        } => {
             // The latest registration wins (L05); every registration of a logical
             // path is immutable, so ordering by created time is stable.
             let found = connection
@@ -650,7 +694,11 @@ fn resolve_object(
                 },
             )
         }
-        ShareObjectRef::SnapshotDir { snapshot_id, manifest_sha256, title } => (
+        ShareObjectRef::SnapshotDir {
+            snapshot_id,
+            manifest_sha256,
+            title,
+        } => (
             title.clone(),
             None,
             None,
@@ -739,7 +787,9 @@ mod tests {
         // Hash-only storage: the plaintext token never lands in the database (L12).
         let raw: String = database
             .connection()
-            .query_row("SELECT group_concat(token_hash) FROM share", [], |row| row.get(0))
+            .query_row("SELECT group_concat(token_hash) FROM share", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert!(!raw.contains(&created.token));
         assert_eq!(raw.len(), 64);
@@ -783,14 +833,13 @@ mod tests {
             std::env::temp_dir().join(format!("loom-shares-refusal-{}", uuid::Uuid::new_v4()));
         let mut database = fresh_schema_database_fast_at(&directory);
         let attachment = fixture_camp_with_attachment(&mut database);
-        let input =
-            |days, attachment: &str| ShareCreateInput {
-                owner_user_id: "member-a".into(),
-                object_ref: ShareObjectRef::Copy {
-                    attachment_id: attachment.to_string(),
-                },
-                expires_in_days: days,
-            };
+        let input = |days, attachment: &str| ShareCreateInput {
+            owner_user_id: "member-a".into(),
+            object_ref: ShareObjectRef::Copy {
+                attachment_id: attachment.to_string(),
+            },
+            expires_in_days: days,
+        };
         // Only 1 / 7 / 30 / never are valid (L02 dropdown contract).
         assert!(create(&mut database, input(Some(2), &attachment)).is_err());
         assert!(create(&mut database, input(Some(0), &attachment)).is_err());
@@ -811,7 +860,9 @@ mod tests {
             &mut database,
             ShareCreateInput {
                 owner_user_id: "member-a".into(),
-                object_ref: ShareObjectRef::Copy { attachment_id: attachment },
+                object_ref: ShareObjectRef::Copy {
+                    attachment_id: attachment,
+                },
                 expires_in_days: Some(1),
             },
         )
@@ -840,7 +891,11 @@ mod tests {
         fixture_camp_with_attachment(&mut database);
         let data_dir = database.path().parent().unwrap().to_path_buf();
         // Shape checks before any database work.
-        assert!(resolve_anonymous(database.connection(), &data_dir, "").unwrap().is_none());
+        assert!(
+            resolve_anonymous(database.connection(), &data_dir, "")
+                .unwrap()
+                .is_none()
+        );
         assert!(
             resolve_anonymous(database.connection(), &data_dir, "lo_bad")
                 .unwrap()
@@ -930,7 +985,11 @@ mod tests {
         assert_eq!(resolved.title.as_deref(), Some("summary.html"));
         match resolved.content {
             ShareContent::Blob { sha256 } => {
-                assert_eq!(sha256, "2".repeat(64), "the latest registration must win (L05)");
+                assert_eq!(
+                    sha256,
+                    "2".repeat(64),
+                    "the latest registration must win (L05)"
+                );
             }
             other => panic!("expected blob content, got {other:?}"),
         }
@@ -946,22 +1005,37 @@ mod tests {
 
     #[test]
     fn baseline_rollback_refuses_without_changing_schema_or_data() {
-        let directory = std::env::temp_dir()
-            .join(format!("loom-shares-no-rollback-{}", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("loom-shares-no-rollback-{}", uuid::Uuid::new_v4()));
         let database = fresh_schema_database_fast_at(&directory);
         let schema = |connection: &Connection| -> Vec<(String, Option<String>)> {
-            connection.prepare("SELECT name,sql FROM sqlite_master ORDER BY type,name").unwrap()
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap()
-                .collect::<rusqlite::Result<_>>().unwrap()
+            connection
+                .prepare("SELECT name,sql FROM sqlite_master ORDER BY type,name")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
         };
         let before = schema(database.connection());
-        assert!(rollback_shares_migration(database.connection()).unwrap_err()
-            .to_string().contains("authority_legacy_upgrade_unsupported"));
+        assert!(
+            rollback_shares_migration(database.connection())
+                .unwrap_err()
+                .to_string()
+                .contains("authority_legacy_upgrade_unsupported")
+        );
         assert_eq!(schema(database.connection()), before);
-        assert_eq!(database.connection().query_row(
-            "SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1",
-            [], |row| row.get::<_, i64>(0),
-        ).unwrap(), SHARES_PROJECTION_SCHEMA_VERSION);
+        assert_eq!(
+            database
+                .connection()
+                .query_row(
+                    "SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            SHARES_PROJECTION_SCHEMA_VERSION
+        );
         drop(database);
         std::fs::remove_dir_all(directory).unwrap();
     }

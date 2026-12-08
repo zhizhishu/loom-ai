@@ -17,7 +17,7 @@ use loom_core::{
     builtin_tool_transport::{
         BUILTIN_TOOL_CONTRACT_VERSION, BUILTIN_TOOL_IPC_PROTOCOL_VERSION, BuiltinToolAuth,
         BuiltinToolCliContext, BuiltinToolInvocationEnvelope, BuiltinToolLeaseContext,
-        LocalIpcEndpoint, LOOM_AGENT_CLI_ENV, LOOM_CLI_CONTEXT_ENV, LOOM_RUN_TMP_ENV,
+        LOOM_AGENT_CLI_ENV, LOOM_CLI_CONTEXT_ENV, LOOM_RUN_TMP_ENV, LocalIpcEndpoint,
     },
     command::canonical_json_digest,
     team_tool::BuiltinToolBindingCredential,
@@ -1179,8 +1179,7 @@ mod tests {
         assert!(
             request_digest("thread.read", &json!({"campId":"a","threadId":"a"}), None).is_err()
         );
-        let root =
-            std::env::temp_dir().join(format!("loom-builtin-test-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-builtin-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let endpoint = LocalIpcEndpoint::UnixSocket {
             path: root.join("core.sock").to_string_lossy().into_owned(),
@@ -1311,7 +1310,10 @@ mod tests {
             let pixels = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
             let mut bytes = Vec::new();
             image::DynamicImage::ImageRgba8(pixels)
-                .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
                 .unwrap();
             bytes
         };

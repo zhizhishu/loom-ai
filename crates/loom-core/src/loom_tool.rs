@@ -285,15 +285,18 @@ pub fn invoke_with_skill_root(
     if name == LOOM_SKILL_SUGGEST_TOOL_NAME {
         let input: LoomSkillSuggestToolInput = serde_json::from_value(input)?;
         let service = crate::skill::SkillLibraryService::new(skill_library_root.to_path_buf())?;
-        return service.suggest_learned(database, crate::skill::LearnedSkillSuggestionInput {
-            camp_id: caller.camp_id.to_string(),
-            agent_id: caller.agent_id.to_string(),
-            agent_run_id: caller.agent_run_id.to_string(),
-            name: input.name,
-            description: input.description,
-            instructions: input.instructions,
-            rationale: input.rationale,
-        });
+        return service.suggest_learned(
+            database,
+            crate::skill::LearnedSkillSuggestionInput {
+                camp_id: caller.camp_id.to_string(),
+                agent_id: caller.agent_id.to_string(),
+                agent_run_id: caller.agent_run_id.to_string(),
+                name: input.name,
+                description: input.description,
+                instructions: input.instructions,
+                rationale: input.rationale,
+            },
+        );
     }
     let mission_id = current_mission_id(database.connection(), caller.camp_id)?;
     match name {
@@ -456,9 +459,8 @@ fn require_default_lead(connection: &Connection, caller: &LoomToolCaller<'_>) ->
 }
 
 fn status(database: &Database, mission_id: &str) -> Result<Value> {
-    let (mission_title, mission_goal, mission_status): (String, String, String) = database
-        .connection()
-        .query_row(
+    let (mission_title, mission_goal, mission_status): (String, String, String) =
+        database.connection().query_row(
             "SELECT title,description,status FROM mission WHERE id=?1",
             [mission_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -573,11 +575,11 @@ fn inspect(database: &Database, mission_id: &str, task_id: &str) -> Result<Value
             .unwrap_or_else(|| json!([])),
         "inputSchema": stage_review_schema,
         "guidance": "Write one JSON object with exactly these required fields and pass it with \
-`--input-file`. Each criteriaResults entry is {criterionId, satisfied, evidenceIds?, note?}; \
-`satisfied` is a boolean and there is no `passed` field. Answer every criterionId listed here \
-exactly once, and cite only evidence of this candidate. Copy policyRevision and manifestHash \
-from this response instead of inventing them. This object is guidance only: it records nothing, \
-approves nothing, and only the User accepts a delivery.",
+    `--input-file`. Each criteriaResults entry is {criterionId, satisfied, evidenceIds?, note?}; \
+    `satisfied` is a boolean and there is no `passed` field. Answer every criterionId listed here \
+    exactly once, and cite only evidence of this candidate. Copy policyRevision and manifestHash \
+    from this response instead of inventing them. This object is guidance only: it records nothing, \
+    approves nothing, and only the User accepts a delivery.",
     });
     Ok(json!({
         "task": task,
@@ -1173,12 +1175,16 @@ mod tests {
         .unwrap();
         assert_eq!(result["state"], "stale");
         assert_eq!(result["unchanged"], false);
-        let metadata: String = database.connection().query_row(
-            "SELECT revision.source_metadata_json FROM skill
+        let metadata: String = database
+            .connection()
+            .query_row(
+                "SELECT revision.source_metadata_json FROM skill
              JOIN skill_revision AS revision ON revision.id=skill.current_revision_id
              WHERE skill.name='triage-release'",
-            [], |row| row.get(0),
-        ).unwrap();
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         let metadata: Value = serde_json::from_str(&metadata).unwrap();
         assert_eq!(metadata["learning"]["campId"], "camp_learning");
         assert_eq!(metadata["learning"]["agentId"], "agent_2");
@@ -1409,8 +1415,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            inspected["candidate"]["candidateId"],
-            candidate["candidateId"],
+            inspected["candidate"]["candidateId"], candidate["candidateId"],
             "inspect shows the latest candidate of the task"
         );
         assert_eq!(inspected["task"]["taskId"], "t1");
@@ -1455,8 +1460,7 @@ mod tests {
         let canonical = crate::team_tool_catalog::builtin_tool_definitions()
             .iter()
             .find(|definition| {
-                definition.get("name").and_then(Value::as_str)
-                    == Some(LOOM_STAGE_REVIEW_TOOL_NAME)
+                definition.get("name").and_then(Value::as_str) == Some(LOOM_STAGE_REVIEW_TOOL_NAME)
             })
             .expect("the catalog must still define the stage review tool")["inputSchema"]
             .clone();
@@ -1763,7 +1767,11 @@ Optional: `acceptanceCriteriaVersion` (top level), `description`, `assigneeAgent
         let start = section
             .find(marker)
             .expect("the review section has one JSON example");
-        assert_eq!(section.matches(marker).count(), 1, "one review example only");
+        assert_eq!(
+            section.matches(marker).count(),
+            1,
+            "one review example only"
+        );
         let body = &section[start + marker.len()..];
         let end = body.find("\n```").expect("the JSON example is fenced");
         let example: Value =

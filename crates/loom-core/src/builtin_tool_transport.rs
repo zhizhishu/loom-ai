@@ -1714,11 +1714,23 @@ mod tests {
             "member.update",
             "member.create",
         ] {
-            assert!(is_managed_workflow_operation(operation), "{operation} must be managed");
+            assert!(
+                is_managed_workflow_operation(operation),
+                "{operation} must be managed"
+            );
         }
         // bash, an empty name and the retired/alias spellings stay outside the managed set.
-        for operation in ["bash", "", "share.page", "shares.create", "team.call_member"] {
-            assert!(!is_managed_workflow_operation(operation), "{operation} must stay outside");
+        for operation in [
+            "bash",
+            "",
+            "share.page",
+            "shares.create",
+            "team.call_member",
+        ] {
+            assert!(
+                !is_managed_workflow_operation(operation),
+                "{operation} must stay outside"
+            );
         }
     }
 
@@ -1741,7 +1753,10 @@ mod tests {
 
         let mut projected = BTreeSet::new();
         for operation in MANAGED_WORKFLOW_OPERATIONS {
-            assert!(projected.insert(operation), "{operation} is projected twice");
+            assert!(
+                projected.insert(operation),
+                "{operation} is projected twice"
+            );
             // One shipped CLI identity, whose derived argv is fixed lowercase words.
             let identity = builtin_tool_identity_by_operation(operation)
                 .unwrap_or_else(|| panic!("{operation} has no CLI identity"));
@@ -1752,7 +1767,10 @@ mod tests {
             if identity.action.is_empty() {
                 assert_eq!(argv, vec![identity.group.to_string()]);
             } else {
-                assert_eq!(argv, vec![identity.group.to_string(), identity.action.to_string()]);
+                assert_eq!(
+                    argv,
+                    vec![identity.group.to_string(), identity.action.to_string()]
+                );
             }
             for word in &argv {
                 assert!(
@@ -1772,7 +1790,11 @@ mod tests {
                 .iter()
                 .filter(|definition| definition["name"].as_str() == Some(operation))
                 .collect::<Vec<_>>();
-            assert_eq!(definitions.len(), 1, "{operation} must have exactly one definition");
+            assert_eq!(
+                definitions.len(),
+                1,
+                "{operation} must have exactly one definition"
+            );
             let schema = &definitions[0]["inputSchema"];
             assert!(
                 closed_input_schema(schema),
@@ -1793,7 +1815,10 @@ mod tests {
                 !projection_identity(operation).unwrap().is_empty(),
                 "{operation} has no projection identity"
             );
-            assert!(!error_contracts(operation).is_empty(), "{operation} has no error contract");
+            assert!(
+                !error_contracts(operation).is_empty(),
+                "{operation} has no error contract"
+            );
             // ...and it is classified exactly once.
             assert!(
                 managed_workflow_effect(operation).is_some(),
@@ -1801,15 +1826,17 @@ mod tests {
             );
         }
         for operation in MANAGED_SHARE_PAGE_OPERATIONS {
-            assert!(projected.insert(operation), "{operation} is projected twice");
+            assert!(
+                projected.insert(operation),
+                "{operation} is projected twice"
+            );
             assert!(!is_managed_workflow_operation(operation));
         }
         // A model-facing workflow call can never confirm a share on the User's behalf: the one
         // confirming operation lives in the separate share bridge and is refused here outright.
         assert!(!is_managed_workflow_operation("share.page.confirm"));
         assert_eq!(
-            projected,
-            identities,
+            projected, identities,
             "the managed projection must cover the whole 50-operation catalog and nothing else"
         );
         // The confirmation gate belongs to Core: the only managed operations that ask the User are
@@ -1890,8 +1917,8 @@ mod tests {
     fn every_declared_catalog_key_is_admitted_unless_it_is_authority_or_user_decision() {
         for operation in MANAGED_WORKFLOW_OPERATIONS {
             for key in declared_input_keys(operation).keys() {
-                let blocked_by_policy =
-                    AUTHORITY_INPUT_KEYS.contains(&key.as_str()) || USER_DECISION_INPUT_KEYS.contains(&key.as_str());
+                let blocked_by_policy = AUTHORITY_INPUT_KEYS.contains(&key.as_str())
+                    || USER_DECISION_INPUT_KEYS.contains(&key.as_str());
                 assert_eq!(
                     bridge_accepts_input_key(operation, key),
                     !blocked_by_policy,
@@ -1958,7 +1985,8 @@ mod tests {
             .find(|definition| definition["name"] == "member.update")
             .unwrap();
         assert!(
-            required_in_every_variant(&member_update["inputSchema"]).contains(&"requestId".to_string()),
+            required_in_every_variant(&member_update["inputSchema"])
+                .contains(&"requestId".to_string()),
             "member.update must require requestId"
         );
         assert!(!AUTHORITY_INPUT_KEYS.contains(&"requestId"));
@@ -1969,7 +1997,10 @@ mod tests {
         // The bridge's own lists are the same two sets: every name appears in its embedded source, so
         // the TypeScript policy and this boundary test cannot drift apart silently.
         let source = crate::pi::MANAGED_WORKFLOW_TOOL_EXTENSION;
-        for key in AUTHORITY_INPUT_KEYS.iter().chain(USER_DECISION_INPUT_KEYS.iter()) {
+        for key in AUTHORITY_INPUT_KEYS
+            .iter()
+            .chain(USER_DECISION_INPUT_KEYS.iter())
+        {
             assert!(source.contains(*key), "the bridge source lost {key}");
         }
         for key in ["missionId", "agentId", "threadId", "campId", "memberId"] {
@@ -1981,15 +2012,21 @@ mod tests {
         // The classification is explicit: no catch-all can hide a new operation behind `Mutating`.
         let read_only = MANAGED_WORKFLOW_OPERATIONS
             .iter()
-            .filter(|operation| managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::ReadOnly))
+            .filter(|operation| {
+                managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::ReadOnly)
+            })
             .count();
         let mutating = MANAGED_WORKFLOW_OPERATIONS
             .iter()
-            .filter(|operation| managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::Mutating))
+            .filter(|operation| {
+                managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::Mutating)
+            })
             .count();
         let user_confirmed = MANAGED_WORKFLOW_OPERATIONS
             .iter()
-            .filter(|operation| managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::UserConfirmed))
+            .filter(|operation| {
+                managed_workflow_effect(operation) == Some(ManagedWorkflowEffect::UserConfirmed)
+            })
             .count();
         assert_eq!((read_only, mutating, user_confirmed), (23, 22, 2));
         assert_eq!(managed_workflow_effect("bash"), None);
@@ -2077,11 +2114,14 @@ mod tests {
         }
         assert!(canonical_operation_result(json!({"task": {}})).is_err());
         for forbidden in ["loomTeamTool", "loomTeamReceipt"] {
-            assert!(BuiltinToolInvocationEnvelope::success(
-                "loom.inspect",
-                "7b5db24c-4a43-4cab-9217-d982b08f7691",
-                json!({"task": {}, forbidden: {}}),
-            ).is_err());
+            assert!(
+                BuiltinToolInvocationEnvelope::success(
+                    "loom.inspect",
+                    "7b5db24c-4a43-4cab-9217-d982b08f7691",
+                    json!({"task": {}, forbidden: {}}),
+                )
+                .is_err()
+            );
         }
     }
 
@@ -2143,7 +2183,10 @@ mod tests {
             call.validate()
                 .unwrap_or_else(|error| panic!("{}: {error}", identity.operation));
         }
-        assert!(identities_seen > 0, "the CLI identity table must not be empty");
+        assert!(
+            identities_seen > 0,
+            "the CLI identity table must not be empty"
+        );
         assert!(
             saw_stage_review,
             "loom.stage-review is missing from the CLI identity table"

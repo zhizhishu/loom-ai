@@ -23,9 +23,7 @@ use std::{
 use std::fs;
 
 use anyhow::{Context, Result};
-use rusqlite::{
-    Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params,
-};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -33,8 +31,7 @@ use uuid::Uuid;
 #[cfg(all(test, feature = "extended-tests"))]
 use crate::agent_identity::format_agent_id;
 use crate::database_admission::{
-    AuthorityBlock, ExistingAuthorityTicket, NewAuthorityTicket,
-    TicketValidationError,
+    AuthorityBlock, ExistingAuthorityTicket, NewAuthorityTicket, TicketValidationError,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -163,10 +160,7 @@ impl DatabaseOpenError {
 
     /// Old, future, versionless, legacy and corrupt authorities are refused as
     /// they are found: this build never migrates, rewrites or backs up history.
-    fn unsupported_database_version(
-        path: &Path,
-        marker: Option<&DatabaseContractMarker>,
-    ) -> Self {
+    fn unsupported_database_version(path: &Path, marker: Option<&DatabaseContractMarker>) -> Self {
         let observed = marker.map_or_else(
             || "without a readable current data-contract marker".to_string(),
             |marker| {
@@ -331,8 +325,12 @@ fn baseline_schema_objects() -> rusqlite::Result<&'static Vec<BaselineSchemaObje
         crate::monitoring::register_monitoring_sql_functions(&connection)
             .and_then(|()| crate::execution_evidence::register_preview_function(&connection))
             .map_err(|error| error.to_string())?;
-        register_runtime_camp_files_functions(&connection, Path::new("/baseline-runtime-files"), "baseline-schema")
-            .map_err(|error| error.to_string())?;
+        register_runtime_camp_files_functions(
+            &connection,
+            Path::new("/baseline-runtime-files"),
+            "baseline-schema",
+        )
+        .map_err(|error| error.to_string())?;
         connection
             .execute_batch(BASELINE_SCHEMA_SQL)
             .map_err(|error| format!("baseline schema is not executable: {error}"))?;
@@ -451,25 +449,38 @@ pub(crate) fn inspect_authority_copy<T>(
         for suffix in ["", "-wal", "-journal"] {
             let source = PathBuf::from(format!("{}{suffix}", path.display()));
             match std::fs::symlink_metadata(&source) {
-                Ok(metadata) => anyhow::ensure!(metadata.is_file() && !metadata.file_type().is_symlink(),
-                    "authority probe source is not a plain file: {}", source.display()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound && !suffix.is_empty() => continue,
+                Ok(metadata) => anyhow::ensure!(
+                    metadata.is_file() && !metadata.file_type().is_symlink(),
+                    "authority probe source is not a plain file: {}",
+                    source.display()
+                ),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound && !suffix.is_empty() =>
+                {
+                    continue;
+                }
                 Err(error) => return Err(error.into()),
             }
             let mut input = match std::fs::File::open(&source) {
                 Ok(file) => file,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound && !suffix.is_empty() => continue,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound && !suffix.is_empty() =>
+                {
+                    continue;
+                }
                 Err(error) => return Err(error.into()),
             };
             let destination = PathBuf::from(format!("{}{suffix}", target.display()));
-            let mut output = crate::platform::private_storage::create_private_new_file(&destination)?;
+            let mut output =
+                crate::platform::private_storage::create_private_new_file(&destination)?;
             std::io::copy(&mut input, &mut output)?;
         }
         // WAL indexes are rebuilt only in this private copy; never copy the
         // source SHM, which may contain stale locks from a crashed process.
         let connection = Connection::open_with_flags(
             &target,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         connection.busy_timeout(Duration::from_millis(250))?;
@@ -480,7 +491,10 @@ pub(crate) fn inspect_authority_copy<T>(
     let cleanup = std::fs::remove_dir_all(&temporary);
     match result {
         Err(error) => Err(error),
-        Ok(value) => { cleanup.context("remove private authority probe")?; Ok(value) }
+        Ok(value) => {
+            cleanup.context("remove private authority probe")?;
+            Ok(value)
+        }
     }
 }
 
@@ -499,9 +513,15 @@ fn open_read_only_authority_connection(
         }
         snapshot.execute_batch("PRAGMA query_only = ON;")?;
         Ok(snapshot)
-    }).map_err(|error| DatabaseOpenError::operation(
-        "authority_probe_failed", "inspect authority without modifying", path, error,
-    ))
+    })
+    .map_err(|error| {
+        DatabaseOpenError::operation(
+            "authority_probe_failed",
+            "inspect authority without modifying",
+            path,
+            error,
+        )
+    })
 }
 
 fn open_existing_authority_connection(
@@ -1039,11 +1059,14 @@ impl Database {
             .with_context(|| format!("failed to create data dir {}", data_dir.display()))?;
         let path = data_dir.join(AUTHORITY_MAIN_FILE_NAME);
         if !path.exists() {
-            let foreign = crate::database_admission::unmarked_directory_entries(data_dir)
-                .map_err(|error| anyhow::anyhow!(
-                    "failed to inspect data directory {}: {error}",
-                    data_dir.display()
-                ))?;
+            let foreign = crate::database_admission::unmarked_directory_entries(data_dir).map_err(
+                |error| {
+                    anyhow::anyhow!(
+                        "failed to inspect data directory {}: {error}",
+                        data_dir.display()
+                    )
+                },
+            )?;
             if let Some(entry) = foreign.first() {
                 anyhow::bail!(
                     "data_directory_not_empty_without_current_authority: {} already contains {entry}; LOOM never adopts, migrates or deletes a foreign data directory. Use a new, empty directory.",
@@ -1074,8 +1097,9 @@ impl Database {
             runtime_camp_files_root_identity_digest: runtime_camp_files_root_identity_digest
                 .to_string(),
         };
-        crate::monitoring::register_monitoring_sql_functions(&database.connection)
-            .and_then(|()| crate::execution_evidence::register_preview_function(&database.connection))?;
+        crate::monitoring::register_monitoring_sql_functions(&database.connection).and_then(
+            |()| crate::execution_evidence::register_preview_function(&database.connection),
+        )?;
         register_runtime_camp_files_functions(
             &database.connection,
             runtime_camp_files_root,
@@ -2542,7 +2566,10 @@ mod baseline_contract_tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_eq!(marker, ("v1.72".to_string(), 189, "activity-v4".to_string()));
+        assert_eq!(
+            marker,
+            ("v1.72".to_string(), 189, "activity-v4".to_string())
+        );
         let hosts: i64 = connection
             .query_row("SELECT COUNT(*) FROM mission_execution_host", [], |row| {
                 row.get(0)
@@ -2558,9 +2585,11 @@ mod baseline_contract_tests {
             .unwrap();
         assert_eq!(local_nodes, 1);
         let sequence: i64 = connection
-            .query_row("SELECT next_value FROM agent_id_sequence WHERE singleton = 1", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT next_value FROM agent_id_sequence WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(sequence, 5);
         assert!(matches!(
@@ -2576,7 +2605,10 @@ mod baseline_contract_tests {
         let before = schema_objects(&connection).unwrap();
         let changes = connection.total_changes();
         let current = classify_database_contract(&connection).unwrap();
-        assert!(matches!(current, DatabaseContractClassification::Current(_)));
+        assert!(matches!(
+            current,
+            DatabaseContractClassification::Current(_)
+        ));
         assert!(baseline_schema_matches(&connection).unwrap());
         assert_eq!(connection.total_changes(), changes);
         assert_eq!(schema_objects(&connection).unwrap(), before);
@@ -2621,7 +2653,9 @@ mod baseline_contract_tests {
             DatabaseContractClassification::Unknown(None)
         );
         let no_ledger = baseline_connection();
-        no_ledger.execute("DELETE FROM schema_migration", []).unwrap();
+        no_ledger
+            .execute("DELETE FROM schema_migration", [])
+            .unwrap();
         assert!(matches!(
             classify_database_contract(&no_ledger).unwrap(),
             DatabaseContractClassification::Unknown(Some(_))
@@ -2699,10 +2733,8 @@ mod baseline_contract_tests {
     }
 
     fn scratch_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "loom-baseline-{name}-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("loom-baseline-{name}-{}", uuid::Uuid::new_v4()));
         // Windows creates the leaf with a protected DACL and later admission
         // verifies it; `create_dir_all` would produce an inherited-ACL directory
         // that the private-storage contract rejects.
@@ -2712,11 +2744,14 @@ mod baseline_contract_tests {
 
     #[test]
     fn initialized_baseline_reopens_and_preserves_business_data_and_seeds() {
-        use crate::{core_data_dir_lock::CoreDataDirLease,
-            database_admission::{AdmissionAssessment, DatabaseAdmission}};
+        use crate::{
+            core_data_dir_lock::CoreDataDirLease,
+            database_admission::{AdmissionAssessment, DatabaseAdmission},
+        };
         let dir = scratch_dir("restart");
         let lease = CoreDataDirLease::acquire(&dir).unwrap();
-        let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap() else {
+        let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap()
+        else {
             panic!("new directory must be initializable");
         };
         let mut database = Database::initialize_new(*ticket).unwrap();
@@ -2729,24 +2764,57 @@ mod baseline_contract_tests {
             "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
              VALUES('baseline-restart-camp','keep this title','quick_chat','','2026-12-06T00:00:00Z','2026-12-06T00:00:00Z');",
         ).unwrap();
-        assert_eq!(database.connection().query_row(
-            "SELECT COUNT(*) FROM agent_profile WHERE slug='loom-builtin-pi-primary'",
-            [], |row| row.get::<_, i64>(0),
-        ).unwrap(), 1);
-        assert_eq!(database.connection().query_row(
-            "SELECT COUNT(*) FROM compaction_detector_policy", [], |row| row.get::<_, i64>(0),
-        ).unwrap(), 11);
+        assert_eq!(
+            database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM agent_profile WHERE slug='loom-builtin-pi-primary'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM compaction_detector_policy",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            11
+        );
         drop(database);
-        let AdmissionAssessment::AdmittedExisting(ticket) = DatabaseAdmission::assess(&lease).unwrap() else {
+        let AdmissionAssessment::AdmittedExisting(ticket) =
+            DatabaseAdmission::assess(&lease).unwrap()
+        else {
             panic!("current baseline must reopen without migration");
         };
         let reopened = Database::open_admitted(*ticket).unwrap();
-        assert_eq!(reopened.connection().query_row(
-            "SELECT title FROM camp WHERE id='baseline-restart-camp'", [], |row| row.get::<_, String>(0),
-        ).unwrap(), "keep this title");
-        assert_eq!(reopened.connection().query_row(
-            "SELECT next_value FROM agent_id_sequence WHERE singleton=1", [], |row| row.get::<_, i64>(0),
-        ).unwrap(), 6);
+        assert_eq!(
+            reopened
+                .connection()
+                .query_row(
+                    "SELECT title FROM camp WHERE id='baseline-restart-camp'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+            "keep this title"
+        );
+        assert_eq!(
+            reopened
+                .connection()
+                .query_row(
+                    "SELECT next_value FROM agent_id_sequence WHERE singleton=1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            6
+        );
         assert!(baseline_ledger_matches(reopened.connection()).unwrap());
         assert_eq!(reopened.connection().query_row(
             "SELECT COUNT(*) FROM member_toolbox_skill WHERE agent_id=(SELECT id FROM agent_profile WHERE slug='loom-builtin-pi-primary')",
@@ -2766,8 +2834,16 @@ mod baseline_contract_tests {
             let entries = dir_entries(&dir);
             let refused = Database::open(&dir);
             assert!(refused.is_err(), "projection {projection} must be refused");
-            assert_eq!(sha256_of(&path), before, "projection {projection} bytes changed");
-            assert_eq!(dir_entries(&dir), entries, "refusal created or removed files");
+            assert_eq!(
+                sha256_of(&path),
+                before,
+                "projection {projection} bytes changed"
+            );
+            assert_eq!(
+                dir_entries(&dir),
+                entries,
+                "refusal created or removed files"
+            );
             assert!(
                 !dir_entries(&dir).iter().any(|entry| {
                     entry.ends_with("-wal")
@@ -2785,20 +2861,42 @@ mod baseline_contract_tests {
         let dir = scratch_dir("wal-refusal");
         let path = baseline_file(&dir, 188);
         let writer = Connection::open(&path).unwrap();
-        writer.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
-            UPDATE loom_data_contract SET updated_at='old-wal-fixture' WHERE singleton=1;").unwrap();
-        let paths = [path.clone(), PathBuf::from(format!("{}-wal", path.display())),
-            PathBuf::from(format!("{}-shm", path.display()))];
-        let before = paths.iter().map(|path| std::fs::read(path).unwrap()).collect::<Vec<_>>();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+            UPDATE loom_data_contract SET updated_at='old-wal-fixture' WHERE singleton=1;",
+            )
+            .unwrap();
+        let paths = [
+            path.clone(),
+            PathBuf::from(format!("{}-wal", path.display())),
+            PathBuf::from(format!("{}-shm", path.display())),
+        ];
+        let before = paths
+            .iter()
+            .map(|path| std::fs::read(path).unwrap())
+            .collect::<Vec<_>>();
         let lease = crate::core_data_dir_lock::CoreDataDirLease::acquire(&dir).unwrap();
         // The lease creates the lock entry; snapshot after it so only refusal
         // side effects are compared.
         let entries = dir_entries(&dir);
-        assert!(matches!(crate::database_admission::DatabaseAdmission::assess(&lease).unwrap(),
-            crate::database_admission::AdmissionAssessment::Blocked(_)));
+        assert!(matches!(
+            crate::database_admission::DatabaseAdmission::assess(&lease).unwrap(),
+            crate::database_admission::AdmissionAssessment::Blocked(_)
+        ));
         assert!(Database::open(&dir).is_err());
-        assert_eq!(paths.iter().map(|path| std::fs::read(path).unwrap()).collect::<Vec<_>>(), before);
-        assert_eq!(dir_entries(&dir), entries, "refusal created or removed files");
+        assert_eq!(
+            paths
+                .iter()
+                .map(|path| std::fs::read(path).unwrap())
+                .collect::<Vec<_>>(),
+            before
+        );
+        assert_eq!(
+            dir_entries(&dir),
+            entries,
+            "refusal created or removed files"
+        );
         drop(lease);
         drop(writer);
         std::fs::remove_dir_all(dir).unwrap();
@@ -2820,7 +2918,11 @@ mod baseline_contract_tests {
             "a foreign authority must be refused even when its schema matches the baseline"
         );
         assert_eq!(sha256_of(&path), before, "foreign authority bytes changed");
-        assert_eq!(dir_entries(&dir), entries, "refusal created or removed files");
+        assert_eq!(
+            dir_entries(&dir),
+            entries,
+            "refusal created or removed files"
+        );
         assert!(
             !dir.join(AUTHORITY_MAIN_FILE_NAME).exists(),
             "refusal created the LOOM authority next to foreign data"
@@ -2835,8 +2937,15 @@ mod baseline_contract_tests {
         std::fs::write(dir.join("notes.txt"), b"foreign notes").unwrap();
         let entries = dir_entries(&dir);
         let refused = Database::open(&dir);
-        assert!(refused.is_err(), "an unmarked non-empty directory is never adopted");
-        assert_eq!(dir_entries(&dir), entries, "refusal created or removed files");
+        assert!(
+            refused.is_err(),
+            "an unmarked non-empty directory is never adopted"
+        );
+        assert_eq!(
+            dir_entries(&dir),
+            entries,
+            "refusal created or removed files"
+        );
         assert!(!dir.join(AUTHORITY_MAIN_FILE_NAME).exists());
         std::fs::remove_dir_all(dir).ok();
     }

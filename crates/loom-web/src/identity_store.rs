@@ -516,7 +516,10 @@ const MAX_MAIL_TOKENS: usize = 64;
 const MAX_MAIL_BUCKETS: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MailPurpose { Reset, Verify }
+pub(crate) enum MailPurpose {
+    Reset,
+    Verify,
+}
 impl MailPurpose {
     fn domain(self) -> &'static [u8] {
         match self {
@@ -526,25 +529,45 @@ impl MailPurpose {
     }
 }
 struct MailToken {
-    digest: [u8; 32], purpose: MailPurpose, user_id: String,
-    credential_id: String, email: String, secret_version: u64, expires_at: u64,
+    digest: [u8; 32],
+    purpose: MailPurpose,
+    user_id: String,
+    credential_id: String,
+    email: String,
+    secret_version: u64,
+    expires_at: u64,
 }
-struct MailBucket { key: [u8; 32], times: VecDeque<u64> }
+struct MailBucket {
+    key: [u8; 32],
+    times: VecDeque<u64>,
+}
 #[derive(Default)]
 struct MailState {
-    tokens: Vec<MailToken>, ips: Vec<MailBucket>, emails: Vec<MailBucket>,
+    tokens: Vec<MailToken>,
+    ips: Vec<MailBucket>,
+    emails: Vec<MailBucket>,
 }
 /// Raw token exists only in the immediate delivery job. Never Debug/Serialize.
 pub(crate) struct IssuedMail {
-    pub user_id: String, pub email: String, pub token: String,
+    pub user_id: String,
+    pub email: String,
+    pub token: String,
 }
 
 fn mail_address(subject: &str) -> Option<String> {
-    normalize_identifier(subject).ok().filter(|email| email.contains('@'))
+    normalize_identifier(subject)
+        .ok()
+        .filter(|email| email.contains('@'))
 }
 
-fn admit_bucket(buckets: &mut Vec<MailBucket>, key: [u8; 32], now: u64,
-                window: u64, limit: usize, count_denied: bool) -> bool {
+fn admit_bucket(
+    buckets: &mut Vec<MailBucket>,
+    key: [u8; 32],
+    now: u64,
+    window: u64,
+    limit: usize,
+    count_denied: bool,
+) -> bool {
     for bucket in buckets.iter_mut() {
         bucket.times.retain(|at| now.saturating_sub(*at) < window);
     }
@@ -552,7 +575,10 @@ fn admit_bucket(buckets: &mut Vec<MailBucket>, key: [u8; 32], now: u64,
     let index = match buckets.iter().position(|bucket| bucket.key == key) {
         Some(index) => index,
         None if buckets.len() < MAX_MAIL_BUCKETS => {
-            buckets.push(MailBucket { key, times: VecDeque::new() });
+            buckets.push(MailBucket {
+                key,
+                times: VecDeque::new(),
+            });
             buckets.len() - 1
         }
         // Never evict a live bucket to admit another identity/IP.
@@ -561,7 +587,9 @@ fn admit_bucket(buckets: &mut Vec<MailBucket>, key: [u8; 32], now: u64,
     let bucket = &mut buckets[index];
     let allowed = bucket.times.len() < limit;
     if allowed || count_denied {
-        if bucket.times.len() == limit { bucket.times.pop_front(); }
+        if bucket.times.len() == limit {
+            bucket.times.pop_front();
+        }
         bucket.times.push_back(now);
     }
     allowed
@@ -587,13 +615,15 @@ impl IdentityStore {
         pinned_owner_github_login: Option<String>,
     ) -> anyhow::Result<(Self, Option<String>)> {
         let pinned_owner_github_id = match pinned_owner_github_id {
-            Some(id) => Some(normalize_github_id(&id).context("pinned owner GitHub id is invalid")?),
+            Some(id) => {
+                Some(normalize_github_id(&id).context("pinned owner GitHub id is invalid")?)
+            }
             None => None,
         };
         let pinned_owner_github_login = match pinned_owner_github_login {
-            Some(login) => {
-                Some(normalize_github_login(&login).context("pinned owner GitHub login is invalid")?)
-            }
+            Some(login) => Some(
+                normalize_github_login(&login).context("pinned owner GitHub login is invalid")?,
+            ),
             None => None,
         };
         let path = data_dir.join(STORE_FILE);
@@ -633,22 +663,38 @@ impl IdentityStore {
     /// lookup. Denied requests extend the bounded last-ten sliding window too.
     pub(crate) fn admit_mail_ip(&self, ip: &str, now: u64) -> bool {
         let mut mail = self.mail.lock().expect("mail state poisoned");
-        admit_bucket(&mut mail.ips, digest(b"loom-mail-ip\0", ip), now,
-                     MAIL_IP_WINDOW_MS, 10, true)
+        admit_bucket(
+            &mut mail.ips,
+            digest(b"loom-mail-ip\0", ip),
+            now,
+            MAIL_IP_WINDOW_MS,
+            10,
+            true,
+        )
     }
 
     /// Per-email sliding window (3 / 10 min) evaluated before any credential lookup
     /// so rate limiting never leaks whether an address is registered.
     pub(crate) fn admit_mail_email(&self, email: &str, now: u64) -> bool {
-        let Some(email) = mail_address(email) else { return true; };
+        let Some(email) = mail_address(email) else {
+            return true;
+        };
         let mut mail = self.mail.lock().expect("mail state poisoned");
-        admit_bucket(&mut mail.emails, digest(b"loom-mail-email\0", &email), now,
-                     MAIL_EMAIL_WINDOW_MS, 3, false)
+        admit_bucket(
+            &mut mail.emails,
+            digest(b"loom-mail-email\0", &email),
+            now,
+            MAIL_EMAIL_WINDOW_MS,
+            3,
+            false,
+        )
     }
 
     pub(crate) fn email_verification(&self, user_id: &str) -> (Option<String>, bool) {
         let state = self.state.lock().expect("identity store poisoned");
-        state.credentials.iter()
+        state
+            .credentials
+            .iter()
             .find(|c| c.user_id == user_id && c.kind == CredentialKind::Password)
             .map(|c| (mail_address(&c.subject), c.email_verified == Some(true)))
             .unwrap_or((None, false))
@@ -657,66 +703,116 @@ impl IdentityStore {
     /// All sends (automatic registration/address changes, resend and reset) share
     /// this email bucket. Public callers receive no eligibility information.
     /// Ok(None) means no eligible password email; Err means throttled/capacity.
-    pub(crate) fn issue_mail(&self, purpose: MailPurpose, email: &str,
-                             user_id: Option<&str>, now: u64)
-        -> Result<Option<IssuedMail>, IdentityError>
-    {
+    pub(crate) fn issue_mail(
+        &self,
+        purpose: MailPurpose,
+        email: &str,
+        user_id: Option<&str>,
+        now: u64,
+    ) -> Result<Option<IssuedMail>, IdentityError> {
         self.issue_mail_inner(purpose, email, user_id, now, true)
     }
 
     /// Variant for handlers that already admitted the per-email bucket synchronously
     /// before spawning background delivery (so one request never consumes two slots).
-    pub(crate) fn issue_mail_admitted(&self, purpose: MailPurpose, email: &str,
-                                      user_id: Option<&str>, now: u64)
-        -> Result<Option<IssuedMail>, IdentityError>
-    {
+    pub(crate) fn issue_mail_admitted(
+        &self,
+        purpose: MailPurpose,
+        email: &str,
+        user_id: Option<&str>,
+        now: u64,
+    ) -> Result<Option<IssuedMail>, IdentityError> {
         self.issue_mail_inner(purpose, email, user_id, now, false)
     }
 
-    fn issue_mail_inner(&self, purpose: MailPurpose, email: &str,
-                        user_id: Option<&str>, now: u64, check_email_quota: bool)
-        -> Result<Option<IssuedMail>, IdentityError>
-    {
-        let Some(email) = mail_address(email) else { return Ok(None); };
+    fn issue_mail_inner(
+        &self,
+        purpose: MailPurpose,
+        email: &str,
+        user_id: Option<&str>,
+        now: u64,
+        check_email_quota: bool,
+    ) -> Result<Option<IssuedMail>, IdentityError> {
+        let Some(email) = mail_address(email) else {
+            return Ok(None);
+        };
         let mut mail = self.mail.lock().expect("mail state poisoned");
-        if check_email_quota && !admit_bucket(&mut mail.emails, digest(b"loom-mail-email\0", &email), now,
-                         MAIL_EMAIL_WINDOW_MS, 3, false) {
+        if check_email_quota
+            && !admit_bucket(
+                &mut mail.emails,
+                digest(b"loom-mail-email\0", &email),
+                now,
+                MAIL_EMAIL_WINDOW_MS,
+                3,
+                false,
+            )
+        {
             return Err(IdentityError::InvalidInput("邮件请求过于频繁。".into()));
         }
         let mut guard = self.state.lock().expect("identity store poisoned");
         let credential = guard.credentials.iter().find(|c| {
-            c.kind == CredentialKind::Password && c.subject == email
+            c.kind == CredentialKind::Password
+                && c.subject == email
                 && user_id.is_none_or(|id| c.user_id == id)
                 && c.password_hash.is_some()
                 && (purpose != MailPurpose::Reset || c.email_verified == Some(true))
-                && guard.users.iter().any(|u| u.id == c.user_id && u.status == UserStatus::Active)
+                && guard
+                    .users
+                    .iter()
+                    .any(|u| u.id == c.user_id && u.status == UserStatus::Active)
         });
-        let Some(credential) = credential else { return Ok(None); };
+        let Some(credential) = credential else {
+            return Ok(None);
+        };
         if purpose == MailPurpose::Verify && credential.email_verified == Some(true) {
             return Ok(None);
         }
         mail.tokens.retain(|t| t.expires_at > now);
-        let replacing = mail.tokens.iter().any(|t| t.user_id == credential.user_id && t.purpose == purpose);
+        let replacing = mail
+            .tokens
+            .iter()
+            .any(|t| t.user_id == credential.user_id && t.purpose == purpose);
         if !replacing && mail.tokens.len() >= MAX_MAIL_TOKENS {
             return Err(IdentityError::InvalidInput("邮件请求容量已满。".into()));
         }
         let raw = new_code().map_err(|e| storage_error("邮件凭证无法生成", &e))?;
-        let token_sha256: String = Sha256::digest(raw.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let token_sha256: String = Sha256::digest(raw.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let token = MailToken {
-            digest: digest(purpose.domain(), &raw), purpose,
-            user_id: credential.user_id.clone(), credential_id: credential.id.clone(),
-            email: email.clone(), secret_version: credential.secret_version,
+            digest: digest(purpose.domain(), &raw),
+            purpose,
+            user_id: credential.user_id.clone(),
+            credential_id: credential.id.clone(),
+            email: email.clone(),
+            secret_version: credential.secret_version,
             expires_at: now.saturating_add(mail_ttl_ms()),
         };
-        let issued = IssuedMail { user_id: token.user_id.clone(), email, token: raw };
+        let issued = IssuedMail {
+            user_id: token.user_id.clone(),
+            email,
+            token: raw,
+        };
         let mut next = guard.clone();
-        push_audit(&mut next, AuditDraft {
-            action: "auth.mail_issued", actor: user_id, user_id: Some(&issued.user_id),
-            method: Some(if purpose == MailPurpose::Reset { "reset" } else { "verify" }),
-            ip: None, detail: json!({"mailSha256": token_sha256}),
-        });
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "auth.mail_issued",
+                actor: user_id,
+                user_id: Some(&issued.user_id),
+                method: Some(if purpose == MailPurpose::Reset {
+                    "reset"
+                } else {
+                    "verify"
+                }),
+                ip: None,
+                detail: json!({"mailSha256": token_sha256}),
+            },
+        );
         self.commit(&mut guard, next)?;
-        mail.tokens.retain(|t| !(t.user_id == token.user_id && t.purpose == purpose));
+        mail.tokens
+            .retain(|t| !(t.user_id == token.user_id && t.purpose == purpose));
         mail.tokens.push(token);
         Ok(Some(issued))
     }
@@ -727,44 +823,71 @@ impl IdentityStore {
     /// consume. Revoke/save errors leave a valid token retryable. No await or
     /// token pre-consumption can open an address/password-change race.
     pub(crate) fn reset_password_with_mail(
-        &self, raw: &str, password: &str, now: u64,
+        &self,
+        raw: &str,
+        password: &str,
+        now: u64,
         revoke: impl FnOnce(&str) -> Result<(), IdentityError>,
     ) -> Result<(), IdentityError> {
         if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(IdentityError::InvalidLink);
         }
         validate_password_policy(password)?;
-        self.consume_mail(raw, MailPurpose::Reset, now, || {
-            hash_password(password).map(Some).map_err(|e| storage_error("密码无法哈希", &e))
-        }, revoke)
+        self.consume_mail(
+            raw,
+            MailPurpose::Reset,
+            now,
+            || {
+                hash_password(password)
+                    .map(Some)
+                    .map_err(|e| storage_error("密码无法哈希", &e))
+            },
+            revoke,
+        )
     }
 
     pub(crate) fn verify_email_with_mail(&self, raw: &str, now: u64) -> Result<(), IdentityError> {
         self.consume_mail(raw, MailPurpose::Verify, now, || Ok(None), |_| Ok(()))
     }
 
-    fn consume_mail(&self, raw: &str, purpose: MailPurpose, now: u64,
-                    prepare_hash: impl FnOnce() -> Result<Option<String>, IdentityError>,
-                    revoke: impl FnOnce(&str) -> Result<(), IdentityError>)
-        -> Result<(), IdentityError>
-    {
+    fn consume_mail(
+        &self,
+        raw: &str,
+        purpose: MailPurpose,
+        now: u64,
+        prepare_hash: impl FnOnce() -> Result<Option<String>, IdentityError>,
+        revoke: impl FnOnce(&str) -> Result<(), IdentityError>,
+    ) -> Result<(), IdentityError> {
         if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(IdentityError::InvalidLink);
         }
         let mut mail = self.mail.lock().expect("mail state poisoned");
         let candidate = digest(purpose.domain(), raw);
-        let token = mail.tokens.iter().find(|t| t.purpose == purpose
-            && bool::from(t.digest.ct_eq(&candidate)) && t.expires_at > now)
+        let token = mail
+            .tokens
+            .iter()
+            .find(|t| {
+                t.purpose == purpose && bool::from(t.digest.ct_eq(&candidate)) && t.expires_at > now
+            })
             .ok_or(IdentityError::InvalidLink)?;
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
-        let index = next.credentials.iter().position(|c| c.id == token.credential_id
-            && c.user_id == token.user_id && c.kind == CredentialKind::Password
-            && c.subject == token.email && c.secret_version == token.secret_version
-            && (purpose != MailPurpose::Reset || c.email_verified == Some(true)))
+        let index = next
+            .credentials
+            .iter()
+            .position(|c| {
+                c.id == token.credential_id
+                    && c.user_id == token.user_id
+                    && c.kind == CredentialKind::Password
+                    && c.subject == token.email
+                    && c.secret_version == token.secret_version
+                    && (purpose != MailPurpose::Reset || c.email_verified == Some(true))
+            })
             .ok_or(IdentityError::InvalidLink)?;
         let user = user_position(&next, &token.user_id).ok_or(IdentityError::InvalidLink)?;
-        if next.users[user].status != UserStatus::Active { return Err(IdentityError::InvalidLink); }
+        if next.users[user].status != UserStatus::Active {
+            return Err(IdentityError::InvalidLink);
+        }
         // Lazy PBKDF2 only after the live proof AND current credential binding
         // have been checked. Random 64-hex proofs must not do expensive work
         // under the global issuance fence. Keep both locks through commit so
@@ -774,8 +897,10 @@ impl IdentityStore {
         match purpose {
             MailPurpose::Reset => {
                 next.credentials[index].password_hash = hash;
-                next.credentials[index].secret_version = next.credentials[index].secret_version
-                    .checked_add(1).ok_or(IdentityError::InvalidLink)?;
+                next.credentials[index].secret_version = next.credentials[index]
+                    .secret_version
+                    .checked_add(1)
+                    .ok_or(IdentityError::InvalidLink)?;
             }
             MailPurpose::Verify => {
                 next.credentials[index].email_verified = Some(true);
@@ -783,15 +908,26 @@ impl IdentityStore {
             }
         }
         next.users[user].updated_at = bump_updated_at(next.users[user].updated_at, now);
-        push_audit(&mut next, AuditDraft {
-            action: if purpose == MailPurpose::Reset { "auth.password_reset" } else { "auth.email_verified" },
-            actor: Some(&token.user_id), user_id: Some(&token.user_id), method: Some("email"),
-            ip: None, detail: json!({"sessionsRevoked": purpose == MailPurpose::Reset}),
-        });
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: if purpose == MailPurpose::Reset {
+                    "auth.password_reset"
+                } else {
+                    "auth.email_verified"
+                },
+                actor: Some(&token.user_id),
+                user_id: Some(&token.user_id),
+                method: Some("email"),
+                ip: None,
+                detail: json!({"sessionsRevoked": purpose == MailPurpose::Reset}),
+            },
+        );
         let user_id = token.user_id.clone();
         self.commit(&mut guard, next)?;
-        mail.tokens.retain(|t| !(t.user_id == user_id &&
-            (purpose == MailPurpose::Reset || t.purpose == purpose)));
+        mail.tokens.retain(|t| {
+            !(t.user_id == user_id && (purpose == MailPurpose::Reset || t.purpose == purpose))
+        });
         Ok(())
     }
 
@@ -801,11 +937,17 @@ impl IdentityStore {
         let mut document = StoredIdentityDocument::empty();
         document.bootstrap_code_digest = Some(digest(BOOTSTRAP_DIGEST_DOMAIN, &code));
         let store = Self {
-            path: None, owner_github_required: true, pinned_owner_github_id: None,
-            pinned_owner_github_login: None, dummy_hash: OnceLock::new(),
-            state: Mutex::new(document), mail: Mutex::new(MailState::default()),
+            path: None,
+            owner_github_required: true,
+            pinned_owner_github_id: None,
+            pinned_owner_github_login: None,
+            dummy_hash: OnceLock::new(),
+            state: Mutex::new(document),
+            mail: Mutex::new(MailState::default()),
         };
-        store.claim_owner_github("42", "echo", None, None, Some(&code)).unwrap();
+        store
+            .claim_owner_github("42", "echo", None, None, Some(&code))
+            .unwrap();
         store
     }
 
@@ -1117,8 +1259,7 @@ impl IdentityStore {
                 .credentials
                 .iter()
                 .find(|credential| {
-                    credential.kind == CredentialKind::Password
-                        && credential.subject == normalized
+                    credential.kind == CredentialKind::Password && credential.subject == normalized
                 })
                 .and_then(|credential| {
                     credential.password_hash.as_ref().map(|hash| {
@@ -1195,12 +1336,13 @@ impl IdentityStore {
         email_verified: Option<bool>,
     ) -> std::result::Result<PublicCredential, IdentityError> {
         let (kind, subject) = normalize_external(provider, subject)?;
-        let login_or_email = match login_or_email {
-            Some(value) => Some(normalize_identifier(value).map_err(|_| {
-                IdentityError::InvalidInput(String::from("外部登录标识不合法。"))
-            })?),
-            None => None,
-        };
+        let login_or_email =
+            match login_or_email {
+                Some(value) => Some(normalize_identifier(value).map_err(|_| {
+                    IdentityError::InvalidInput(String::from("外部登录标识不合法。"))
+                })?),
+                None => None,
+            };
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
         let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
@@ -1277,7 +1419,8 @@ impl IdentityStore {
         let identifier = normalize_identifier(identifier)
             .map_err(|_| IdentityError::InvalidInput(String::from("标识符不合法。")))?;
         validate_password_policy(password)?;
-        let hash = hash_password(password).map_err(|error| storage_error("密码无法哈希", &error))?;
+        let hash =
+            hash_password(password).map_err(|error| storage_error("密码无法哈希", &error))?;
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
         authorize_self_or_owner(&next, actor, user_id)?;
@@ -1305,9 +1448,8 @@ impl IdentityStore {
                 next.credentials[index].subject = identifier;
                 next.credentials[index].login_or_email = None;
                 next.credentials[index].password_hash = Some(hash);
-                next.credentials[index].secret_version = next.credentials[index]
-                    .secret_version
-                    .saturating_add(1);
+                next.credentials[index].secret_version =
+                    next.credentials[index].secret_version.saturating_add(1);
                 next.credentials[index].project()
             }
             None => {
@@ -1430,7 +1572,9 @@ impl IdentityStore {
         allowed_github_login: Option<String>,
     ) -> std::result::Result<CreatedInvite, IdentityError> {
         if note.chars().count() > MAX_NOTE_CHARS || note.chars().any(char::is_control) {
-            return Err(IdentityError::InvalidInput(String::from("邀请备注不合法。")));
+            return Err(IdentityError::InvalidInput(String::from(
+                "邀请备注不合法。",
+            )));
         }
         if !(MIN_INVITE_TTL_SECS..=MAX_INVITE_TTL_SECS).contains(&ttl_secs) {
             return Err(IdentityError::InvalidInput(String::from(
@@ -1439,11 +1583,12 @@ impl IdentityStore {
         }
         let allowed_email = match allowed_email {
             Some(value) => {
-                let normalized = normalize_identifier(&value).map_err(|_| {
-                    IdentityError::InvalidInput(String::from("限制邮箱不合法。"))
-                })?;
+                let normalized = normalize_identifier(&value)
+                    .map_err(|_| IdentityError::InvalidInput(String::from("限制邮箱不合法。")))?;
                 if !normalized.contains('@') {
-                    return Err(IdentityError::InvalidInput(String::from("限制邮箱不合法。")));
+                    return Err(IdentityError::InvalidInput(String::from(
+                        "限制邮箱不合法。",
+                    )));
                 }
                 Some(normalized)
             }
@@ -1588,7 +1733,8 @@ impl IdentityStore {
         let identifier = normalize_identifier(identifier)
             .map_err(|_| IdentityError::InvalidInput(String::from("标识符不合法。")))?;
         validate_password_policy(password)?;
-        let hash = hash_password(password).map_err(|error| storage_error("密码无法哈希", &error))?;
+        let hash =
+            hash_password(password).map_err(|error| storage_error("密码无法哈希", &error))?;
         let token_digest = digest(INVITE_DIGEST_DOMAIN, raw_token);
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
@@ -1663,24 +1809,20 @@ impl IdentityStore {
     ) -> std::result::Result<UserRecord, IdentityError> {
         let (kind, subject) = normalize_external(provider, subject)?;
         let display_name = normalize_display_name(display_name)?;
-        let login_or_email = match login_or_email {
-            Some(value) => Some(normalize_identifier(value).map_err(|_| {
-                IdentityError::InvalidInput(String::from("外部登录标识不合法。"))
-            })?),
-            None => None,
-        };
+        let login_or_email =
+            match login_or_email {
+                Some(value) => Some(normalize_identifier(value).map_err(|_| {
+                    IdentityError::InvalidInput(String::from("外部登录标识不合法。"))
+                })?),
+                None => None,
+            };
         let avatar_url = normalize_optional_url(avatar_url)?;
         let token_digest = digest(INVITE_DIGEST_DOMAIN, raw_token);
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
         let position = live_invite_position(&next, &token_digest)?;
         let invite = next.invites[position].clone();
-        if !invite_admits(
-            &invite,
-            kind,
-            login_or_email.as_deref(),
-            email_verified,
-        ) {
+        if !invite_admits(&invite, kind, login_or_email.as_deref(), email_verified) {
             return Err(IdentityError::InviteInvalid);
         }
         ensure_capacity_for_new_user(&next)?;
@@ -1783,7 +1925,11 @@ impl IdentityStore {
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
         authorize_owner(&next, actor)?;
-        if next.tombstones.iter().any(|tombstone| tombstone.user_id == user_id) {
+        if next
+            .tombstones
+            .iter()
+            .any(|tombstone| tombstone.user_id == user_id)
+        {
             return Ok(());
         }
         let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
@@ -1898,7 +2044,8 @@ impl IdentityStore {
         next: StoredIdentityDocument,
     ) -> std::result::Result<(), IdentityError> {
         if let Some(path) = &self.path {
-            write_document(path, &next).map_err(|error| storage_error("身份存储无法保存", &error))?;
+            write_document(path, &next)
+                .map_err(|error| storage_error("身份存储无法保存", &error))?;
         }
         **guard = next;
         Ok(())
@@ -2036,7 +2183,10 @@ fn validate_document(document: &StoredIdentityDocument) -> anyhow::Result<()> {
         "too many credentials"
     );
     ensure!(document.invites.len() <= MAX_INVITES, "too many invites");
-    ensure!(document.tombstones.len() <= MAX_TOMBSTONES, "too many tombstones");
+    ensure!(
+        document.tombstones.len() <= MAX_TOMBSTONES,
+        "too many tombstones"
+    );
     ensure!(
         document.audit.len() <= MAX_AUDIT_EVENTS,
         "too many audit events"
@@ -2228,7 +2378,10 @@ fn validate_document(document: &StoredIdentityDocument) -> anyhow::Result<()> {
             );
         }
         if let Some(login) = &invite.allowed_github_login {
-            ensure!(valid_github_login(login), "invalid invite GitHub restriction");
+            ensure!(
+                valid_github_login(login),
+                "invalid invite GitHub restriction"
+            );
         }
         ensure!(
             !(invite.allowed_email.is_some() && invite.allowed_github_login.is_some()),
@@ -2469,9 +2622,7 @@ fn normalize_optional_email(
     }
 }
 
-fn normalize_optional_url(
-    url: Option<&str>,
-) -> std::result::Result<Option<String>, IdentityError> {
+fn normalize_optional_url(url: Option<&str>) -> std::result::Result<Option<String>, IdentityError> {
     match url {
         None => Ok(None),
         Some(url) => {
@@ -2481,9 +2632,7 @@ fn normalize_optional_url(
             }
             if trimmed.len() > MAX_AVATAR_URL_BYTES
                 || !trimmed.starts_with("https://")
-                || trimmed
-                    .chars()
-                    .any(|c| c.is_control() || c.is_whitespace())
+                || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
             {
                 return Err(IdentityError::InvalidInput(String::from(
                     "头像地址不合法。",
@@ -2607,9 +2756,7 @@ fn sanitize_value(value: Value, depth: usize) -> Value {
                 .map(|item| sanitize_value(item, depth + 1))
                 .collect(),
         ),
-        Value::String(text) => {
-            Value::String(truncate_chars(&text, MAX_DETAIL_STRING_CHARS))
-        }
+        Value::String(text) => Value::String(truncate_chars(&text, MAX_DETAIL_STRING_CHARS)),
         other => other,
     }
 }
@@ -2665,7 +2812,12 @@ mod tests {
             .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
             .unwrap();
         store
-            .redeem_invite_with_password(&invite.token, "Guest", identifier, "correct horse battery")
+            .redeem_invite_with_password(
+                &invite.token,
+                "Guest",
+                identifier,
+                "correct horse battery",
+            )
             .unwrap()
     }
 
@@ -2674,13 +2826,36 @@ mod tests {
     #[test]
     fn mail_proofs_bind_verified_password_email_expire_and_never_serialize_secrets() {
         let store = claimed_store();
-        store.set_password_credential(OWNER_USER_ID, "owner@example.test", "correct horse battery", OWNER_USER_ID).unwrap();
+        store
+            .set_password_credential(
+                OWNER_USER_ID,
+                "owner@example.test",
+                "correct horse battery",
+                OWNER_USER_ID,
+            )
+            .unwrap();
         let now = wall_clock();
-        assert!(store.issue_mail(MailPurpose::Reset, "owner@example.test", None, now).unwrap().is_none());
-        let proof = store.issue_mail(MailPurpose::Verify, " OWNER@Example.test ", Some(OWNER_USER_ID), now).unwrap().unwrap();
+        assert!(
+            store
+                .issue_mail(MailPurpose::Reset, "owner@example.test", None, now)
+                .unwrap()
+                .is_none()
+        );
+        let proof = store
+            .issue_mail(
+                MailPurpose::Verify,
+                " OWNER@Example.test ",
+                Some(OWNER_USER_ID),
+                now,
+            )
+            .unwrap()
+            .unwrap();
         {
             let mail = store.mail.lock().unwrap();
-            assert_eq!(mail.tokens[0].digest, digest(MailPurpose::Verify.domain(), &proof.token));
+            assert_eq!(
+                mail.tokens[0].digest,
+                digest(MailPurpose::Verify.domain(), &proof.token)
+            );
             assert_ne!(mail.tokens[0].digest.as_slice(), proof.token.as_bytes());
         }
         // The existing v1 document has no mail fields/tokens. Reopening the old
@@ -2693,44 +2868,146 @@ mod tests {
         }
         let loaded: StoredIdentityDocument = serde_json::from_value(old).unwrap();
         validate_document(&loaded).unwrap();
-        assert!(loaded.credentials.iter().all(|c| c.email_verified.is_none()));
+        assert!(
+            loaded
+                .credentials
+                .iter()
+                .all(|c| c.email_verified.is_none())
+        );
         let restarted = IdentityStore::mail_test_store();
         *restarted.state.lock().unwrap() = loaded;
-        assert_eq!(restarted.verify_email_with_mail(&proof.token, now), Err(IdentityError::InvalidLink));
-        assert_eq!(store.verify_email_with_mail(&proof.token, now + MAIL_TTL_MS), Err(IdentityError::InvalidLink));
+        assert_eq!(
+            restarted.verify_email_with_mail(&proof.token, now),
+            Err(IdentityError::InvalidLink)
+        );
+        assert_eq!(
+            store.verify_email_with_mail(&proof.token, now + MAIL_TTL_MS),
+            Err(IdentityError::InvalidLink)
+        );
         store.verify_email_with_mail(&proof.token, now).unwrap();
-        assert_eq!(store.verify_email_with_mail(&proof.token, now), Err(IdentityError::InvalidLink));
+        assert_eq!(
+            store.verify_email_with_mail(&proof.token, now),
+            Err(IdentityError::InvalidLink)
+        );
         assert!(store.email_verification(OWNER_USER_ID).1);
         // Shared cap: reset was request one, verification request two, reset
         // request three; resend at the same timestamp is denied.
-        let reset = store.issue_mail(MailPurpose::Reset, "owner@example.test", None, now).unwrap().unwrap();
-        assert_eq!(store.reset_password_with_mail(&reset.token, "correct horse battery", now + MAIL_TTL_MS, |_| panic!("expired token")), Err(IdentityError::InvalidLink));
-        assert!(store.reset_password_with_mail(&reset.token, &"a".repeat(MAX_PASSWORD_BYTES + 1), now, |_| panic!("oversized password")).is_err());
-        assert!(store.issue_mail(MailPurpose::Verify, "owner@example.test", Some(OWNER_USER_ID), now).is_err());
-        store.reset_password_with_mail(&reset.token, "新的密码有十二个汉字以上才行", now, |_| Ok(())).unwrap();
-        assert!(store.authenticate_password("owner@example.test", "correct horse battery", None).is_err());
-        assert!(store.authenticate_password("owner@example.test", "新的密码有十二个汉字以上才行", None).is_ok());
-        assert_eq!(store.reset_password_with_mail(&reset.token, "correct horse battery", now, |_| panic!("spent token")), Err(IdentityError::InvalidLink));
+        let reset = store
+            .issue_mail(MailPurpose::Reset, "owner@example.test", None, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            store.reset_password_with_mail(
+                &reset.token,
+                "correct horse battery",
+                now + MAIL_TTL_MS,
+                |_| panic!("expired token")
+            ),
+            Err(IdentityError::InvalidLink)
+        );
+        assert!(
+            store
+                .reset_password_with_mail(
+                    &reset.token,
+                    &"a".repeat(MAX_PASSWORD_BYTES + 1),
+                    now,
+                    |_| panic!("oversized password")
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .issue_mail(
+                    MailPurpose::Verify,
+                    "owner@example.test",
+                    Some(OWNER_USER_ID),
+                    now
+                )
+                .is_err()
+        );
+        store
+            .reset_password_with_mail(
+                &reset.token,
+                "新的密码有十二个汉字以上才行",
+                now,
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert!(
+            store
+                .authenticate_password("owner@example.test", "correct horse battery", None)
+                .is_err()
+        );
+        assert!(
+            store
+                .authenticate_password("owner@example.test", "新的密码有十二个汉字以上才行", None)
+                .is_ok()
+        );
+        assert_eq!(
+            store.reset_password_with_mail(&reset.token, "correct horse battery", now, |_| panic!(
+                "spent token"
+            )),
+            Err(IdentityError::InvalidLink)
+        );
         assert!(store.email_verification(OWNER_USER_ID).1);
-        store.set_password_credential(OWNER_USER_ID, "owner@example.test", "another password phrase", OWNER_USER_ID).unwrap();
+        store
+            .set_password_credential(
+                OWNER_USER_ID,
+                "owner@example.test",
+                "another password phrase",
+                OWNER_USER_ID,
+            )
+            .unwrap();
         assert!(store.email_verification(OWNER_USER_ID).1);
         let later = now + MAIL_EMAIL_WINDOW_MS;
-        let reset = store.issue_mail(MailPurpose::Reset, "owner@example.test", None, later).unwrap().unwrap();
-        store.set_password_credential(OWNER_USER_ID, "changed@example.test", "another password phrase", OWNER_USER_ID).unwrap();
+        let reset = store
+            .issue_mail(MailPurpose::Reset, "owner@example.test", None, later)
+            .unwrap()
+            .unwrap();
+        store
+            .set_password_credential(
+                OWNER_USER_ID,
+                "changed@example.test",
+                "another password phrase",
+                OWNER_USER_ID,
+            )
+            .unwrap();
         assert!(!store.email_verification(OWNER_USER_ID).1);
-        assert_eq!(store.reset_password_with_mail(&reset.token, "correct horse battery", later, |_| panic!("changed address")), Err(IdentityError::InvalidLink));
+        assert_eq!(
+            store.reset_password_with_mail(
+                &reset.token,
+                "correct horse battery",
+                later,
+                |_| panic!("changed address")
+            ),
+            Err(IdentityError::InvalidLink)
+        );
         // Live capacity is never reclaimed just to admit another account.
         {
             let mut mail = store.mail.lock().unwrap();
             mail.tokens.clear();
             for n in 0..MAX_MAIL_TOKENS {
-                mail.tokens.push(MailToken { digest: [0;32], purpose: MailPurpose::Reset,
-                    user_id: format!("other-{n}"), credential_id: "unused".into(),
-                    email: "other@example.test".into(), secret_version: 0,
-                    expires_at: later + MAIL_TTL_MS });
+                mail.tokens.push(MailToken {
+                    digest: [0; 32],
+                    purpose: MailPurpose::Reset,
+                    user_id: format!("other-{n}"),
+                    credential_id: "unused".into(),
+                    email: "other@example.test".into(),
+                    secret_version: 0,
+                    expires_at: later + MAIL_TTL_MS,
+                });
             }
         }
-        assert!(store.issue_mail(MailPurpose::Verify, "changed@example.test", Some(OWNER_USER_ID), later).is_err());
+        assert!(
+            store
+                .issue_mail(
+                    MailPurpose::Verify,
+                    "changed@example.test",
+                    Some(OWNER_USER_ID),
+                    later
+                )
+                .is_err()
+        );
         assert_eq!(store.mail.lock().unwrap().tokens.len(), MAX_MAIL_TOKENS);
     }
 
@@ -2742,13 +3019,32 @@ mod tests {
         let now = 1_800_000_000_000;
         for n in 0..10 {
             assert!(store.admit_mail_ip("127.0.0.1", now + n));
-            let result = store.issue_mail(MailPurpose::Reset, "unknown@example.test", None, now + n);
+            let result =
+                store.issue_mail(MailPurpose::Reset, "unknown@example.test", None, now + n);
             assert_eq!(result.is_ok(), n < 3);
         }
         assert!(!store.admit_mail_ip("127.0.0.1", now + 10));
         assert!(store.admit_mail_ip("127.0.0.2", now + 10));
-        assert!(store.issue_mail(MailPurpose::Verify, "UNKNOWN@example.test", None, now + MAIL_EMAIL_WINDOW_MS - 1).is_err());
-        assert!(store.issue_mail(MailPurpose::Verify, "unknown@example.test", None, now + MAIL_EMAIL_WINDOW_MS).is_ok());
+        assert!(
+            store
+                .issue_mail(
+                    MailPurpose::Verify,
+                    "UNKNOWN@example.test",
+                    None,
+                    now + MAIL_EMAIL_WINDOW_MS - 1
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .issue_mail(
+                    MailPurpose::Verify,
+                    "unknown@example.test",
+                    None,
+                    now + MAIL_EMAIL_WINDOW_MS
+                )
+                .is_ok()
+        );
         // Every denial is counted: the last ten requests, not just admitted ones.
         assert!(!store.admit_mail_ip("127.0.0.1", now + MAIL_IP_WINDOW_MS - 1));
         assert!(!store.admit_mail_ip("127.0.0.1", now + MAIL_IP_WINDOW_MS));
@@ -2760,22 +3056,54 @@ mod tests {
             let admitted = automatic.admit_mail_ip("192.0.2.1", now);
             assert_eq!(admitted, n < 10);
             if admitted {
-                assert!(automatic.issue_mail(MailPurpose::Verify,
-                    &format!("automatic-{n}@example.test"), None, now).is_ok());
+                assert!(
+                    automatic
+                        .issue_mail(
+                            MailPurpose::Verify,
+                            &format!("automatic-{n}@example.test"),
+                            None,
+                            now
+                        )
+                        .is_ok()
+                );
             }
         }
         // A subsequent reset/resend from that peer is also denied.
         assert!(!automatic.admit_mail_ip("192.0.2.1", now));
-        let mut buckets: Vec<_> = (0..MAX_MAIL_BUCKETS).map(|n| MailBucket {
-            key: digest(b"test", &n.to_string()), times: VecDeque::from([now]),
-        }).collect();
-        assert!(!admit_bucket(&mut buckets, [255;32], now, MAIL_IP_WINDOW_MS, 10, true));
+        let mut buckets: Vec<_> = (0..MAX_MAIL_BUCKETS)
+            .map(|n| MailBucket {
+                key: digest(b"test", &n.to_string()),
+                times: VecDeque::from([now]),
+            })
+            .collect();
+        assert!(!admit_bucket(
+            &mut buckets,
+            [255; 32],
+            now,
+            MAIL_IP_WINDOW_MS,
+            10,
+            true
+        ));
         assert_eq!(buckets.len(), MAX_MAIL_BUCKETS);
         let expected_times = VecDeque::from([now]);
         assert!(buckets.iter().all(|b| b.times == expected_times));
-        assert!(!admit_bucket(&mut buckets, [254;32], now, MAIL_EMAIL_WINDOW_MS, 3, false));
+        assert!(!admit_bucket(
+            &mut buckets,
+            [254; 32],
+            now,
+            MAIL_EMAIL_WINDOW_MS,
+            3,
+            false
+        ));
         assert_eq!(buckets.len(), MAX_MAIL_BUCKETS);
-        assert!(admit_bucket(&mut buckets, [255;32], now + MAIL_IP_WINDOW_MS, MAIL_IP_WINDOW_MS, 10, true));
+        assert!(admit_bucket(
+            &mut buckets,
+            [255; 32],
+            now + MAIL_IP_WINDOW_MS,
+            MAIL_IP_WINDOW_MS,
+            10,
+            true
+        ));
     }
 
     // New owner: two-store failure ordering cannot be proved by the ordinary
@@ -2784,41 +3112,129 @@ mod tests {
     #[test]
     fn mail_reset_revokes_before_save_and_retains_proof_on_either_failure() {
         let mut store = claimed_store();
-        store.set_password_credential(OWNER_USER_ID, "owner@example.test", "correct horse battery", OWNER_USER_ID).unwrap();
+        store
+            .set_password_credential(
+                OWNER_USER_ID,
+                "owner@example.test",
+                "correct horse battery",
+                OWNER_USER_ID,
+            )
+            .unwrap();
         let now = wall_clock();
-        let verify = store.issue_mail(MailPurpose::Verify, "owner@example.test", Some(OWNER_USER_ID), now).unwrap().unwrap();
+        let verify = store
+            .issue_mail(
+                MailPurpose::Verify,
+                "owner@example.test",
+                Some(OWNER_USER_ID),
+                now,
+            )
+            .unwrap()
+            .unwrap();
         store.verify_email_with_mail(&verify.token, now).unwrap();
-        let reset = store.issue_mail(MailPurpose::Reset, "owner@example.test", None, now).unwrap().unwrap();
-        let before = store.state.lock().unwrap().credentials.iter().find(|c| c.kind == CredentialKind::Password).unwrap().secret_version;
+        let reset = store
+            .issue_mail(MailPurpose::Reset, "owner@example.test", None, now)
+            .unwrap()
+            .unwrap();
+        let before = store
+            .state
+            .lock()
+            .unwrap()
+            .credentials
+            .iter()
+            .find(|c| c.kind == CredentialKind::Password)
+            .unwrap()
+            .secret_version;
         // Deterministic lazy-hash regression: no timing assertion or PBKDF2
         // counter. These are the same hash/revoke closures production supplies.
         let mut unknown = reset.token.clone();
-        unknown.replace_range(..1, if reset.token.starts_with('0') { "1" } else { "0" });
+        unknown.replace_range(
+            ..1,
+            if reset.token.starts_with('0') {
+                "1"
+            } else {
+                "0"
+            },
+        );
         for (raw, at) in [(unknown, now), (reset.token.clone(), now + MAIL_TTL_MS)] {
-            assert_eq!(store.consume_mail(&raw, MailPurpose::Reset, at,
-                || panic!("invalid proof must not hash"),
-                |_| panic!("invalid proof must not revoke")), Err(IdentityError::InvalidLink));
+            assert_eq!(
+                store.consume_mail(
+                    &raw,
+                    MailPurpose::Reset,
+                    at,
+                    || panic!("invalid proof must not hash"),
+                    |_| panic!("invalid proof must not revoke")
+                ),
+                Err(IdentityError::InvalidLink)
+            );
         }
         {
             let mut state = store.state.lock().unwrap();
-            state.credentials.iter_mut().find(|c| c.kind == CredentialKind::Password).unwrap().secret_version += 1;
+            state
+                .credentials
+                .iter_mut()
+                .find(|c| c.kind == CredentialKind::Password)
+                .unwrap()
+                .secret_version += 1;
         }
-        assert_eq!(store.consume_mail(&reset.token, MailPurpose::Reset, now,
-            || panic!("stale binding must not hash"),
-            |_| panic!("stale binding must not revoke")), Err(IdentityError::InvalidLink));
-        store.state.lock().unwrap().credentials.iter_mut().find(|c| c.kind == CredentialKind::Password).unwrap().secret_version = before;
+        assert_eq!(
+            store.consume_mail(
+                &reset.token,
+                MailPurpose::Reset,
+                now,
+                || panic!("stale binding must not hash"),
+                |_| panic!("stale binding must not revoke")
+            ),
+            Err(IdentityError::InvalidLink)
+        );
+        store
+            .state
+            .lock()
+            .unwrap()
+            .credentials
+            .iter_mut()
+            .find(|c| c.kind == CredentialKind::Password)
+            .unwrap()
+            .secret_version = before;
         let failure = IdentityError::Storage("injected revoke refusal".into());
-        assert_eq!(store.reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| Err(failure.clone())), Err(failure));
+        assert_eq!(
+            store.reset_password_with_mail(
+                &reset.token,
+                "replacement password phrase",
+                now,
+                |_| Err(failure.clone())
+            ),
+            Err(failure)
+        );
         assert_eq!(store.mail.lock().unwrap().tokens.len(), 1);
         // Empty path cannot be admitted as a private document on any platform.
         store.path = Some(PathBuf::new());
         let called = std::cell::Cell::new(false);
-        assert!(store.reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| { called.set(true); Ok(()) }).is_err());
+        assert!(
+            store
+                .reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| {
+                    called.set(true);
+                    Ok(())
+                })
+                .is_err()
+        );
         assert!(called.get());
         assert_eq!(store.mail.lock().unwrap().tokens.len(), 1);
-        assert_eq!(store.state.lock().unwrap().credentials.iter().find(|c| c.kind == CredentialKind::Password).unwrap().secret_version, before);
+        assert_eq!(
+            store
+                .state
+                .lock()
+                .unwrap()
+                .credentials
+                .iter()
+                .find(|c| c.kind == CredentialKind::Password)
+                .unwrap()
+                .secret_version,
+            before
+        );
         store.path = None;
-        store.reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| Ok(())).unwrap();
+        store
+            .reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| Ok(()))
+            .unwrap();
         assert!(store.mail.lock().unwrap().tokens.is_empty());
     }
 
@@ -3016,54 +3432,98 @@ mod tests {
 
     #[test]
     fn deletion_tombstone_survives_reopen_and_retry_without_another_write() {
-        let root = std::env::temp_dir().join(format!("loom-identity-delete-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("loom-identity-delete-{}", uuid::Uuid::new_v4()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let (store, code) = IdentityStore::open(&root, true, None, None).unwrap();
-        store.claim_owner_github("42", "echo", None, None, code.as_deref()).unwrap();
-        let invite = store.create_invite(OWNER_USER_ID, String::new(), 3600, None, None).unwrap();
-        let member = store.redeem_invite_with_password(
-            &invite.token, "Guest", "guest", "correct horse battery",
-        ).unwrap();
-        assert_eq!(store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap(), None);
+        store
+            .claim_owner_github("42", "echo", None, None, code.as_deref())
+            .unwrap();
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        let member = store
+            .redeem_invite_with_password(&invite.token, "Guest", "guest", "correct horse battery")
+            .unwrap();
+        assert_eq!(
+            store
+                .deleted_at_for_user(&member.id, OWNER_USER_ID)
+                .unwrap(),
+            None
+        );
         store.delete_user(&member.id, OWNER_USER_ID).unwrap();
-        let deleted_at = store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap().unwrap();
+        let deleted_at = store
+            .deleted_at_for_user(&member.id, OWNER_USER_ID)
+            .unwrap()
+            .unwrap();
         assert!(deleted_at > 0);
-        assert_eq!(store.is_user_active_for_session(&member.id), Err(IdentityError::UserNotFound));
+        assert_eq!(
+            store.is_user_active_for_session(&member.id),
+            Err(IdentityError::UserNotFound)
+        );
         let bytes = std::fs::read(root.join(STORE_FILE)).unwrap();
         drop(store);
         let (store, _) = IdentityStore::open(&root, true, None, None).unwrap();
-        assert_eq!(store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap(), Some(deleted_at));
+        assert_eq!(
+            store
+                .deleted_at_for_user(&member.id, OWNER_USER_ID)
+                .unwrap(),
+            Some(deleted_at)
+        );
         store.delete_user(&member.id, OWNER_USER_ID).unwrap();
         assert_eq!(std::fs::read(root.join(STORE_FILE)).unwrap(), bytes);
         assert_eq!(store.state.lock().unwrap().tombstones.len(), 1);
         assert!(store.delete_user(&member.id, &member.id).is_err());
         assert!(store.deleted_at_for_user(&member.id, &member.id).is_err());
-        assert_eq!(store.delete_user("unknown", OWNER_USER_ID), Err(IdentityError::UserNotFound));
+        assert_eq!(
+            store.delete_user("unknown", OWNER_USER_ID),
+            Err(IdentityError::UserNotFound)
+        );
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn failed_deletion_does_not_publish_a_tombstone() {
-        let root = std::env::temp_dir().join(format!("loom-identity-delete-fail-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "loom-identity-delete-fail-{}",
+            uuid::Uuid::new_v4()
+        ));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let (store, code) = IdentityStore::open(&root, true, None, None).unwrap();
-        store.claim_owner_github("42", "echo", None, None, code.as_deref()).unwrap();
-        let invite = store.create_invite(OWNER_USER_ID, String::new(), 3600, None, None).unwrap();
-        let member = store.redeem_invite_with_password(
-            &invite.token, "Guest", "guest", "correct horse battery",
-        ).unwrap();
+        store
+            .claim_owner_github("42", "echo", None, None, code.as_deref())
+            .unwrap();
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        let member = store
+            .redeem_invite_with_password(&invite.token, "Guest", "guest", "correct horse battery")
+            .unwrap();
         let path = root.join(STORE_FILE);
         let backup = root.join("saved-identities");
         std::fs::rename(&path, &backup).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(matches!(store.delete_user(&member.id, OWNER_USER_ID), Err(IdentityError::Storage(_))));
+        assert!(matches!(
+            store.delete_user(&member.id, OWNER_USER_ID),
+            Err(IdentityError::Storage(_))
+        ));
         assert!(store.get_user(&member.id).is_some());
-        assert_eq!(store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap(), None);
+        assert_eq!(
+            store
+                .deleted_at_for_user(&member.id, OWNER_USER_ID)
+                .unwrap(),
+            None
+        );
         std::fs::remove_dir(&path).unwrap();
         std::fs::rename(backup, path).unwrap();
         store.delete_user(&member.id, OWNER_USER_ID).unwrap();
-        assert!(store.deleted_at_for_user(&member.id, OWNER_USER_ID).unwrap().is_some());
+        assert!(
+            store
+                .deleted_at_for_user(&member.id, OWNER_USER_ID)
+                .unwrap()
+                .is_some()
+        );
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -3114,7 +3574,11 @@ mod tests {
         validate_document(&loaded).unwrap();
         assert_eq!(loaded.users.len(), 2);
         assert_eq!(loaded.credentials.len(), 2);
-        assert!(!String::from_utf8(bytes).unwrap().contains("correct horse battery"));
+        assert!(
+            !String::from_utf8(bytes)
+                .unwrap()
+                .contains("correct horse battery")
+        );
     }
 
     // Device-share grants fence on `updated_at`, so two lifecycle writes inside
@@ -3139,13 +3603,19 @@ mod tests {
             .set_user_status(&member.id, UserStatus::Disabled, OWNER_USER_ID)
             .unwrap();
         let mut after = stamp(&store);
-        assert!(after > before, "disable must advance updated_at: {before} -> {after}");
+        assert!(
+            after > before,
+            "disable must advance updated_at: {before} -> {after}"
+        );
         before = after;
         store
             .set_user_status(&member.id, UserStatus::Active, OWNER_USER_ID)
             .unwrap();
         after = stamp(&store);
-        assert!(after > before, "enable must advance updated_at: {before} -> {after}");
+        assert!(
+            after > before,
+            "enable must advance updated_at: {before} -> {after}"
+        );
         before = after;
         store
             .set_password_credential(
@@ -3156,7 +3626,10 @@ mod tests {
             )
             .unwrap();
         after = stamp(&store);
-        assert!(after > before, "password change must advance updated_at: {before} -> {after}");
+        assert!(
+            after > before,
+            "password change must advance updated_at: {before} -> {after}"
+        );
         before = after;
         let linked = store
             .bind_oauth_credential(
@@ -3168,11 +3641,17 @@ mod tests {
             )
             .unwrap();
         after = stamp(&store);
-        assert!(after > before, "credential link must advance updated_at: {before} -> {after}");
+        assert!(
+            after > before,
+            "credential link must advance updated_at: {before} -> {after}"
+        );
         before = after;
         store.unbind_credential(&member.id, &linked.id).unwrap();
         after = stamp(&store);
-        assert!(after > before, "credential unlink must advance updated_at: {before} -> {after}");
+        assert!(
+            after > before,
+            "credential unlink must advance updated_at: {before} -> {after}"
+        );
     }
 
     #[test]
@@ -3180,11 +3659,21 @@ mod tests {
         // Reset: a spent reset link replaces the password hash.
         let store = claimed_store();
         store
-            .set_password_credential(OWNER_USER_ID, "reset@example.test", "correct horse battery", OWNER_USER_ID)
+            .set_password_credential(
+                OWNER_USER_ID,
+                "reset@example.test",
+                "correct horse battery",
+                OWNER_USER_ID,
+            )
             .unwrap();
         let now = wall_clock();
         let verify = store
-            .issue_mail(MailPurpose::Verify, "reset@example.test", Some(OWNER_USER_ID), now)
+            .issue_mail(
+                MailPurpose::Verify,
+                "reset@example.test",
+                Some(OWNER_USER_ID),
+                now,
+            )
             .unwrap()
             .unwrap();
         store.verify_email_with_mail(&verify.token, now).unwrap();
@@ -3197,21 +3686,37 @@ mod tests {
             .reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| Ok(()))
             .unwrap();
         let after = store.get_user(OWNER_USER_ID).unwrap().updated_at;
-        assert!(after > before, "password reset must advance updated_at: {before} -> {after}");
+        assert!(
+            after > before,
+            "password reset must advance updated_at: {before} -> {after}"
+        );
         // Verify: confirming an address is a lifecycle write too.
         let store = claimed_store();
         store
-            .set_password_credential(OWNER_USER_ID, "verify@example.test", "correct horse battery", OWNER_USER_ID)
+            .set_password_credential(
+                OWNER_USER_ID,
+                "verify@example.test",
+                "correct horse battery",
+                OWNER_USER_ID,
+            )
             .unwrap();
         let now = wall_clock();
         let proof = store
-            .issue_mail(MailPurpose::Verify, "verify@example.test", Some(OWNER_USER_ID), now)
+            .issue_mail(
+                MailPurpose::Verify,
+                "verify@example.test",
+                Some(OWNER_USER_ID),
+                now,
+            )
             .unwrap()
             .unwrap();
         let before = store.get_user(OWNER_USER_ID).unwrap().updated_at;
         store.verify_email_with_mail(&proof.token, now).unwrap();
         let after = store.get_user(OWNER_USER_ID).unwrap().updated_at;
-        assert!(after > before, "email verification must advance updated_at: {before} -> {after}");
+        assert!(
+            after > before,
+            "email verification must advance updated_at: {before} -> {after}"
+        );
         assert!(store.email_verification(OWNER_USER_ID).1);
     }
 
@@ -3226,6 +3731,9 @@ mod tests {
         assert_eq!(logged_in.updated_at, before.updated_at);
         assert!(logged_in.last_login_at.is_some());
         assert_eq!(logged_in.last_login_ip.as_deref(), Some("127.0.0.1"));
-        assert_eq!(store.get_user(OWNER_USER_ID).unwrap().updated_at, before.updated_at);
+        assert_eq!(
+            store.get_user(OWNER_USER_ID).unwrap().updated_at,
+            before.updated_at
+        );
     }
 }

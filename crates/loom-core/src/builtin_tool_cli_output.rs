@@ -1242,7 +1242,13 @@ mod tests {
             "inputTokens": 12, "outputTokens": 34, "cacheReadTokens": 0,
             "cacheWriteTokens": 5, "costUsd": 0.25, "contextTokens": 4096, "turns": 2
         });
-        for status in ["completed", "failed", "cancelled", "timed_out", "budget_exceeded"] {
+        for status in [
+            "completed",
+            "failed",
+            "cancelled",
+            "timed_out",
+            "budget_exceeded",
+        ] {
             let result = json!({
                 "childCallId": "child-call-1", "status": status, "summary": "bounded summary",
                 "usage": usage, "artifactRef": null

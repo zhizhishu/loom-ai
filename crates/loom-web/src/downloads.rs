@@ -489,13 +489,23 @@ mod tests {
         use futures_util::StreamExt;
 
         let administrator = new_token().unwrap();
-        let roster = auth::CloudUsers::parse(&format!("member-a={},member-b={}", new_token().unwrap(), new_token().unwrap()));
+        let roster = auth::CloudUsers::parse(&format!(
+            "member-a={},member-b={}",
+            new_token().unwrap(),
+            new_token().unwrap()
+        ));
         let sessions = Arc::new(Sessions::new_with_cloud_users(&administrator, roster).unwrap());
         let grant = sessions.authorize_cloud_login(&administrator).ok().unwrap();
         let a = sessions.find_cloud_user("member-a").unwrap();
         let b = sessions.find_cloud_user("member-b").unwrap();
-        let (_, a) = sessions.issue_cloud(grant.generation, new_token().unwrap(), &a).ok().unwrap();
-        let (_, b) = sessions.issue_cloud(grant.generation, new_token().unwrap(), &b).ok().unwrap();
+        let (_, a) = sessions
+            .issue_cloud(grant.generation, new_token().unwrap(), &a)
+            .ok()
+            .unwrap();
+        let (_, b) = sessions
+            .issue_cloud(grant.generation, new_token().unwrap(), &b)
+            .ok()
+            .unwrap();
         assert!(check_ticket_session(&a, &a).is_ok());
         assert!(check_ticket_session(&a, &b).is_err());
         let transfer_body = |session: Arc<Session>, size| {
@@ -527,7 +537,10 @@ mod tests {
         };
         let (tx, mut body, ticket, progress) = transfer_body(a.clone(), 2);
         tx.send(Some(Bytes::from_static(b"a"))).await.unwrap();
-        assert_eq!(body.next().await.unwrap().unwrap(), Bytes::from_static(b"a"));
+        assert_eq!(
+            body.next().await.unwrap().unwrap(),
+            Bytes::from_static(b"a")
+        );
         assert!(!ticket.completed.load(Ordering::Acquire));
         // The final byte is already queued when admin-style revocation happens.
         tx.send(Some(Bytes::from_static(b"b"))).await.unwrap();
@@ -542,15 +555,21 @@ mod tests {
 
         let (tx, mut body, ticket, _) = transfer_body(b.clone(), 1);
         tx.send(Some(Bytes::from_static(b"b"))).await.unwrap();
-        assert_eq!(body.next().await.unwrap().unwrap(), Bytes::from_static(b"b"));
+        assert_eq!(
+            body.next().await.unwrap().unwrap(),
+            Bytes::from_static(b"b")
+        );
         assert!(ticket.completed.load(Ordering::Acquire));
 
         // Also revoke while the body is awaiting its first chunk.
         let (tx, mut body, ticket, progress) = transfer_body(b.clone(), 1);
         std::future::poll_fn(|cx| {
-            assert!(futures_util::Stream::poll_next(std::pin::Pin::new(&mut body), cx).is_pending());
+            assert!(
+                futures_util::Stream::poll_next(std::pin::Pin::new(&mut body), cx).is_pending()
+            );
             std::task::Poll::Ready(())
-        }).await;
+        })
+        .await;
         sessions.revoke(&b).unwrap();
         tx.send(Some(Bytes::from_static(b"b"))).await.unwrap();
         assert!(body.next().await.unwrap().is_err());

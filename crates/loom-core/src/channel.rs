@@ -1194,7 +1194,8 @@ fn truncate_sealed_public_output_to_budget(
         return Ok(false);
     }
     snapshot.public_output = Some(String::new());
-    let mut best = (sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES)
+    let mut best = (sealed_snapshot_len(snapshot)?
+        <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES)
         .then_some(0usize);
     let mut low = 0usize;
     let mut high = utf8_prefix_floor(&original, SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES);
@@ -1259,7 +1260,8 @@ fn truncate_sealed_agent_display_name_to_budget(
         return Ok(());
     }
     let original = std::mem::take(&mut snapshot.agent_display_name);
-    let mut best = (sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES)
+    let mut best = (sealed_snapshot_len(snapshot)?
+        <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES)
         .then_some(0usize);
     let mut low = 0usize;
     let mut high = utf8_prefix_floor(&original, SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES);
@@ -1280,9 +1282,7 @@ fn truncate_sealed_agent_display_name_to_budget(
 }
 
 /// Last resort: keep only the run identity/status skeleton plus degradation markers.
-fn reduce_sealed_snapshot_to_skeleton(
-    snapshot: &mut SealedExecutionConsoleSnapshot,
-) -> Result<()> {
+fn reduce_sealed_snapshot_to_skeleton(snapshot: &mut SealedExecutionConsoleSnapshot) -> Result<()> {
     let dropped = snapshot
         .dropped_count
         .saturating_add(snapshot.evidence.len() as u64);
@@ -1370,7 +1370,9 @@ fn execution_web_snapshot_overhead_len(
     Ok(serde_json::to_string(&measure)?.len())
 }
 
-fn execution_web_snapshot_serialized_len(snapshot: &ChannelExecutionWebSnapshotView) -> Result<usize> {
+fn execution_web_snapshot_serialized_len(
+    snapshot: &ChannelExecutionWebSnapshotView,
+) -> Result<usize> {
     Ok(serde_json::to_string(snapshot)?.len())
 }
 
@@ -1541,7 +1543,8 @@ fn bound_execution_web_snapshot(
         if run_lens[index] <= EXECUTION_WEB_RUN_BUDGET_BYTES {
             continue;
         }
-        if fit_execution_web_run_content(&mut snapshot.runs[index], EXECUTION_WEB_RUN_BUDGET_BYTES)? {
+        if fit_execution_web_run_content(&mut snapshot.runs[index], EXECUTION_WEB_RUN_BUDGET_BYTES)?
+        {
             truncated = true;
         }
         run_lens[index] = execution_web_run_len(&snapshot.runs[index])?;
@@ -1588,8 +1591,7 @@ fn bound_execution_web_snapshot(
         snapshot.truncated = Some(true);
         // The marker itself is budgeted: shed hydration oldest-first until the
         // serialized response fits, or until only preview facts remain.
-        while execution_web_snapshot_serialized_len(snapshot)?
-            > EXECUTION_WEB_RESPONSE_BUDGET_BYTES
+        while execution_web_snapshot_serialized_len(snapshot)? > EXECUTION_WEB_RESPONSE_BUDGET_BYTES
         {
             let Some(index) = hydrated.pop() else {
                 break;
@@ -1598,8 +1600,7 @@ fn bound_execution_web_snapshot(
                 restore_execution_web_run(&mut snapshot.runs[index], backup);
             }
         }
-        if execution_web_snapshot_serialized_len(snapshot)? > EXECUTION_WEB_RESPONSE_BUDGET_BYTES
-        {
+        if execution_web_snapshot_serialized_len(snapshot)? > EXECUTION_WEB_RESPONSE_BUDGET_BYTES {
             // Base content still overflows: trim only the excess from the oldest
             // Runs, then fall back to a preview-only Run. The focus Run is last.
             let mut order = (0..run_count).collect::<Vec<_>>();
@@ -24687,7 +24688,9 @@ mod tests {
         }
     }
 
-    fn budget_web_snapshot(runs: Vec<ChannelExecutionWebRunView>) -> ChannelExecutionWebSnapshotView {
+    fn budget_web_snapshot(
+        runs: Vec<ChannelExecutionWebRunView>,
+    ) -> ChannelExecutionWebSnapshotView {
         ChannelExecutionWebSnapshotView {
             schema_version: 1,
             focus_run_id: runs
@@ -24798,12 +24801,16 @@ mod tests {
         .unwrap();
         assert!(encoded.len() <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES);
         let parsed: SealedExecutionConsoleSnapshot = serde_json::from_str(&encoded).unwrap();
-        let output = parsed.public_output.expect("truncated output remains present");
+        let output = parsed
+            .public_output
+            .expect("truncated output remains present");
         assert!(parsed.public_output_truncated);
         assert!(original.starts_with(&output));
-        assert!(output
-            .chars()
-            .all(|character| character == '汉' || character == '🙂'));
+        assert!(
+            output
+                .chars()
+                .all(|character| character == '汉' || character == '🙂')
+        );
     }
 
     #[test]
@@ -24844,7 +24851,10 @@ mod tests {
             anyhow::bail!("an over-budget Blob must not be read")
         })
         .unwrap();
-        assert_eq!(reads, 0, "budget rejection must happen before payload hydration");
+        assert_eq!(
+            reads, 0,
+            "budget rejection must happen before payload hydration"
+        );
         assert_eq!(snapshot.truncated, Some(true));
         let evidence = &snapshot.runs[0].evidence[0];
         assert_eq!(evidence.content_blob_id.as_deref(), Some("blob_huge"));
@@ -24958,7 +24968,9 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut snapshot = budget_web_snapshot(runs);
-        assert!(serde_json::to_string(&snapshot).unwrap().len() > EXECUTION_WEB_RESPONSE_BUDGET_BYTES);
+        assert!(
+            serde_json::to_string(&snapshot).unwrap().len() > EXECUTION_WEB_RESPONSE_BUDGET_BYTES
+        );
         let mut reads = 0usize;
         bound_execution_web_snapshot(&mut snapshot, |_blob_id| -> Result<Vec<u8>> {
             reads += 1;
@@ -25016,8 +25028,7 @@ mod tests {
                 vec![budget_evidence(1, json!({"text": "x".repeat(text)}))],
             )
         };
-        let mut snapshot =
-            budget_web_snapshot((1..=9).map(|index| run(index, per_run)).collect());
+        let mut snapshot = budget_web_snapshot((1..=9).map(|index| run(index, per_run)).collect());
         snapshot.runs[0].evidence.push(budget_blob_evidence(
             2,
             "blob_unhydratable",

@@ -686,7 +686,9 @@ fn the_first_explicit_configure_replaces_the_seeded_default() {
         policy_input(&mission_id, "command_replace_seeded", REVIEWER_AGENT),
     )
     .unwrap();
-    let policy = approved.policy.expect("explicit approval still produces a policy");
+    let policy = approved
+        .policy
+        .expect("explicit approval still produces a policy");
     assert_eq!((policy.revision, policy.authorization_revision), (2, 2));
 
     let stale = control::configure(
@@ -2782,7 +2784,12 @@ fn stage_review_independence_is_judged_at_the_verdict_not_by_the_assignment() {
         REVIEWER_AGENT,
         &shared_review_run,
         "command_stage_shared_session_reviewer",
-        stage_input(&second_candidate_id, 2, &second_manifest, LoomStageVerdict::Pass),
+        stage_input(
+            &second_candidate_id,
+            2,
+            &second_manifest,
+            LoomStageVerdict::Pass,
+        ),
     )
     .unwrap_err();
     assert_eq!(
@@ -2843,7 +2850,12 @@ fn stage_review_independence_is_judged_at_the_verdict_not_by_the_assignment() {
         INDEPENDENT_REVIEWER_AGENT,
         &observer_run,
         "command_stage_dispatch_fence_observer",
-        stage_input(&second_candidate_id, 3, &second_manifest, LoomStageVerdict::Pass),
+        stage_input(
+            &second_candidate_id,
+            3,
+            &second_manifest,
+            LoomStageVerdict::Pass,
+        ),
     )
     .unwrap();
     assert_eq!(
@@ -2970,9 +2982,7 @@ fn stage_review_compares_a_native_session_with_its_installation() {
     assert_eq!(
         count(
             &database,
-            &format!(
-                "SELECT COUNT(*) FROM loom_stage_review WHERE candidate_id='{candidate_id}'"
-            ),
+            &format!("SELECT COUNT(*) FROM loom_stage_review WHERE candidate_id='{candidate_id}'"),
         ),
         1,
         "assertion the_refused_verdict_leaves_the_one_recorded_verdict_alone"
@@ -4173,31 +4183,32 @@ fn the_prerun_recheck_writes_nothing() {
             |row| row.get(0),
         )
         .unwrap();
-    let snapshot = |database: &Database| -> (i64, i64, String, Option<String>, Option<String>, i64) {
-        database
-            .connection()
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM event_log WHERE entity_type='loom_task'),
+    let snapshot =
+        |database: &Database| -> (i64, i64, String, Option<String>, Option<String>, i64) {
+            database
+                .connection()
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM event_log WHERE entity_type='loom_task'),
                         (SELECT COUNT(*) FROM loom_control_dispatch WHERE task_id='task_a'),
                         dispatch.status, dispatch.reason, task.blocked_reason, task.revision
                  FROM loom_control_dispatch dispatch
                  JOIN loom_task task
                    ON task.plan_id=dispatch.plan_id AND task.task_id=dispatch.task_id
                  WHERE dispatch.dispatch_id=?1",
-                [&dispatch_id],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ))
-                },
-            )
-            .unwrap()
-    };
+                    [&dispatch_id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
     let before = snapshot(&database);
     let now = chrono::Utc::now().to_rfc3339();
     for attempt in 0..2 {
@@ -7019,7 +7030,12 @@ fn retry_test_handoff_run(database: &mut OwnedTestDatabase, task: &DispatchedTas
         REVIEWER_AGENT,
         &review_run,
         "handoff_review_pass",
-        stage_input(&candidate.candidate_id, 1, &manifest, LoomStageVerdict::Pass),
+        stage_input(
+            &candidate.candidate_id,
+            1,
+            &manifest,
+            LoomStageVerdict::Pass,
+        ),
     )
     .unwrap();
     persist_retry_fixture_terminal(database, &review_run, "succeeded");
@@ -7028,15 +7044,21 @@ fn retry_test_handoff_run(database: &mut OwnedTestDatabase, task: &DispatchedTas
     assert_eq!(runs.len(), 1);
     let run_id = runs.pop().unwrap();
     assert_eq!(
-        claim_the_run(database, &task.camp_id, &run_id).result.status,
+        claim_the_run(database, &task.camp_id, &run_id)
+            .result
+            .status,
         crate::command::CommandResultStatus::Accepted,
     );
-    let kind: String = database.connection().query_row(
-        "SELECT dispatch.kind FROM loom_control_dispatch dispatch
+    let kind: String = database
+        .connection()
+        .query_row(
+            "SELECT dispatch.kind FROM loom_control_dispatch dispatch
          JOIN camp_message_delivery delivery ON delivery.id=dispatch.delivery_id
          WHERE delivery.claimed_agent_run_id=?1",
-        [&run_id], |row| row.get(0),
-    ).unwrap();
+            [&run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(kind, "HANDOFF");
     run_id
 }
@@ -7050,20 +7072,32 @@ fn persist_accepted_input_handoff_loss(
     let details = user_closed.then_some(
         r#"{"reason":"core_restarted_after_runtime_input_accepted","resolution":"user_closed_unknown_outcome"}"#,
     );
-    assert_eq!(database.connection().execute(
-        "UPDATE agent_run SET status='failed', ended_at=?2, updated_at=?2,
+    assert_eq!(
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET status='failed', ended_at=?2, updated_at=?2,
          terminal_resolution_source=NULL, terminal_reason_code=NULL,
          last_error_code='accepted_input_outcome_unknown', last_error_details_ref=?3,
          public_runtime_failure_json=NULL, manual_retry_allowed=0,
          execution_lease_owner=NULL, execution_lease_expires_at=NULL WHERE id=?1",
-        params![run_id, &now, details],
-    ).unwrap(), 1);
-    assert_eq!(database.connection().execute(
-        "UPDATE camp_message_delivery SET status='failed',
+                params![run_id, &now, details],
+            )
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        database
+            .connection()
+            .execute(
+                "UPDATE camp_message_delivery SET status='failed',
          failure_code='accepted_input_outcome_unknown', ended_at=?2, updated_at=?2
          WHERE claimed_agent_run_id=?1 AND status='claimed'",
-        params![run_id, &now],
-    ).unwrap(), 1);
+                params![run_id, &now],
+            )
+            .unwrap(),
+        1
+    );
 }
 
 #[test]
@@ -7083,29 +7117,49 @@ fn handoff_accepted_input_loss_reconciles_only_after_successor_fact() {
     let (latest_dispatch, _, latest_key) = latest_dispatch_and_run(&database, "task_a");
     assert_eq!(latest_dispatch, old_dispatch);
     assert_eq!(latest_key, old_key);
-    let blocked: (String, String) = database.connection().query_row(
-        "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
-        [&old_dispatch], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).unwrap();
-    assert_eq!(blocked, ("BLOCKED".into(), "accepted_input_outcome_unknown".into()));
+    let blocked: (String, String) = database
+        .connection()
+        .query_row(
+            "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
+            [&old_dispatch],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        blocked,
+        ("BLOCKED".into(), "accepted_input_outcome_unknown".into())
+    );
 
-    database.connection().execute(
-        "UPDATE loom_candidate SET acceptance_status='ACCEPTED'
+    database
+        .connection()
+        .execute(
+            "UPDATE loom_candidate SET acceptance_status='ACCEPTED'
          WHERE plan_id=?1 AND task_id='task_a'",
-        [&task.plan_id],
-    ).unwrap();
-    database.connection().execute(
-        "UPDATE loom_task SET status='DONE'
+            [&task.plan_id],
+        )
+        .unwrap();
+    database
+        .connection()
+        .execute(
+            "UPDATE loom_task SET status='DONE'
          WHERE plan_id=?1 AND task_id='task_a'",
-        [&task.plan_id],
-    ).unwrap();
+            [&task.plan_id],
+        )
+        .unwrap();
     assert_eq!(tick_at(&mut database, judged).admitted, 0);
     assert_eq!(loom_deliveries(&database), before);
-    let reconciled: (String, String) = database.connection().query_row(
-        "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
-        [old_dispatch], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).unwrap();
-    assert_eq!(reconciled, ("SETTLED".into(), "loom.dispatch_handoff_reconciled".into()));
+    let reconciled: (String, String) = database
+        .connection()
+        .query_row(
+            "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
+            [old_dispatch],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        reconciled,
+        ("SETTLED".into(), "loom.dispatch_handoff_reconciled".into())
+    );
 }
 
 #[test]
@@ -7115,7 +7169,8 @@ fn review_manual_continuation_can_answer_and_reconcile_unknown() {
     let mut database = fixture();
     let now = chrono::Utc::now();
     let task = retry_test_task(&mut database, now);
-    let (claim_id, fence_generation) = open_claim_of(&database, &task.plan_id, "task_a", &task.run_id);
+    let (claim_id, fence_generation) =
+        open_claim_of(&database, &task.plan_id, "task_a", &task.run_id);
     let candidate = candidate_record(
         &mut database,
         LoomCandidateRecordInput {
@@ -7136,12 +7191,22 @@ fn review_manual_continuation_can_answer_and_reconcile_unknown() {
     let review_run = dispatched_review_run(&mut database, &task.camp_id, &candidate.candidate_id);
     let (review_dispatch, _, _) = latest_dispatch_and_run(&database, "task_a");
     persist_accepted_input_handoff_loss(&database, &review_run, false);
-    assert_eq!(tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted, 0);
-    let blocked: (String, String) = database.connection().query_row(
-        "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
-        [&review_dispatch], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).unwrap();
-    assert_eq!(blocked, ("BLOCKED".into(), "accepted_input_outcome_unknown".into()));
+    assert_eq!(
+        tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted,
+        0
+    );
+    let blocked: (String, String) = database
+        .connection()
+        .query_row(
+            "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
+            [&review_dispatch],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        blocked,
+        ("BLOCKED".into(), "accepted_input_outcome_unknown".into())
+    );
 
     let mut continuation = command(ContinueAgentRunCommand {
         camp_id: task.camp_id.clone(),
@@ -7150,7 +7215,10 @@ fn review_manual_continuation_can_answer_and_reconcile_unknown() {
     });
     continuation.camp_id = Some(task.camp_id.clone());
     assert_eq!(
-        continue_agent_run(&mut database, &continuation).unwrap().result.code,
+        continue_agent_run(&mut database, &continuation)
+            .unwrap()
+            .result
+            .code,
         "agent_run.continuation_requested"
     );
     let mut continued = claim_mission_lane(&mut database, &task.camp_id, 1);
@@ -7158,25 +7226,43 @@ fn review_manual_continuation_can_answer_and_reconcile_unknown() {
     let continued_run = continued.pop().unwrap();
     assert_ne!(continued_run, review_run);
     assert_eq!(
-        claim_the_run(&mut database, &task.camp_id, &continued_run).result.status,
+        claim_the_run(&mut database, &task.camp_id, &continued_run)
+            .result
+            .status,
         crate::command::CommandResultStatus::Accepted,
     );
 
-    assert_eq!(tick_at(&mut database, now + chrono::Duration::seconds(6)).admitted, 0);
-    let still_blocked: String = database.connection().query_row(
-        "SELECT status FROM loom_control_dispatch WHERE dispatch_id=?1",
-        [&review_dispatch], |row| row.get(0),
-    ).unwrap();
-    assert_eq!(still_blocked, "BLOCKED", "starting the continuation is not its output");
+    assert_eq!(
+        tick_at(&mut database, now + chrono::Duration::seconds(6)).admitted,
+        0
+    );
+    let still_blocked: String = database
+        .connection()
+        .query_row(
+            "SELECT status FROM loom_control_dispatch WHERE dispatch_id=?1",
+            [&review_dispatch],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        still_blocked, "BLOCKED",
+        "starting the continuation is not its output"
+    );
 
-    let manifest = control::candidate_manifest_hash(database.connection(), &candidate.candidate_id).unwrap();
+    let manifest =
+        control::candidate_manifest_hash(database.connection(), &candidate.candidate_id).unwrap();
     let recorded = control::stage_review_record(
         &mut database,
         &task.mission_id,
         REVIEWER_AGENT,
         &continued_run,
         "continued_review_pass",
-        stage_input(&candidate.candidate_id, 1, &manifest, LoomStageVerdict::Pass),
+        stage_input(
+            &candidate.candidate_id,
+            1,
+            &manifest,
+            LoomStageVerdict::Pass,
+        ),
     )
     .unwrap();
     assert!(!recorded.replayed);
@@ -7186,11 +7272,21 @@ fn review_manual_continuation_can_answer_and_reconcile_unknown() {
         1,
         "the answered review should release only the task's verification handoff"
     );
-    let reconciled: (String, String) = database.connection().query_row(
-        "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
-        [review_dispatch], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).unwrap();
-    assert_eq!(reconciled, ("SETTLED".into(), "loom.dispatch_manual_continuation_reconciled".into()));
+    let reconciled: (String, String) = database
+        .connection()
+        .query_row(
+            "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
+            [review_dispatch],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        reconciled,
+        (
+            "SETTLED".into(),
+            "loom.dispatch_manual_continuation_reconciled".into()
+        )
+    );
 }
 
 #[test]
@@ -7203,7 +7299,10 @@ fn handoff_manual_continuation_reconciles_unknown_after_success() {
     let handoff_run = retry_test_handoff_run(&mut database, &task);
     let (handoff_dispatch, _, _) = latest_dispatch_and_run(&database, "task_a");
     persist_accepted_input_handoff_loss(&database, &handoff_run, false);
-    assert_eq!(tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted, 0);
+    assert_eq!(
+        tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted,
+        0
+    );
 
     let mut continuation = command(ContinueAgentRunCommand {
         camp_id: task.camp_id.clone(),
@@ -7212,23 +7311,41 @@ fn handoff_manual_continuation_reconciles_unknown_after_success() {
     });
     continuation.camp_id = Some(task.camp_id.clone());
     assert_eq!(
-        continue_agent_run(&mut database, &continuation).unwrap().result.code,
+        continue_agent_run(&mut database, &continuation)
+            .unwrap()
+            .result
+            .code,
         "agent_run.continuation_requested"
     );
     let mut continued = claim_mission_lane(&mut database, &task.camp_id, 1);
     assert_eq!(continued.len(), 1);
     let continued_run = continued.pop().unwrap();
     assert_eq!(
-        claim_the_run(&mut database, &task.camp_id, &continued_run).result.status,
+        claim_the_run(&mut database, &task.camp_id, &continued_run)
+            .result
+            .status,
         crate::command::CommandResultStatus::Accepted,
     );
     persist_retry_fixture_terminal(&database, &continued_run, "succeeded");
-    assert_eq!(tick_at(&mut database, now + chrono::Duration::seconds(6)).admitted, 0);
-    let reconciled: (String, String) = database.connection().query_row(
-        "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
-        [handoff_dispatch], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).unwrap();
-    assert_eq!(reconciled, ("SETTLED".into(), "loom.dispatch_manual_continuation_reconciled".into()));
+    assert_eq!(
+        tick_at(&mut database, now + chrono::Duration::seconds(6)).admitted,
+        0
+    );
+    let reconciled: (String, String) = database
+        .connection()
+        .query_row(
+            "SELECT status, reason FROM loom_control_dispatch WHERE dispatch_id=?1",
+            [handoff_dispatch],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        reconciled,
+        (
+            "SETTLED".into(),
+            "loom.dispatch_manual_continuation_reconciled".into()
+        )
+    );
 }
 
 #[test]
@@ -7239,10 +7356,12 @@ fn handoff_user_closed_unknown_outcome_does_not_redispatch() {
     let handoff_run = retry_test_handoff_run(&mut database, &task);
     persist_accepted_input_handoff_loss(&database, &handoff_run, true);
     let before = loom_deliveries(&database);
-    assert_eq!(tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted, 0);
+    assert_eq!(
+        tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted,
+        0
+    );
     assert_eq!(loom_deliveries(&database), before);
 }
-
 
 fn settle_controlled_shutdown(
     database: &mut OwnedTestDatabase,
@@ -7267,10 +7386,12 @@ fn controlled_shutdown_cancellation_redispatches_interrupted_work_once() {
     let before = loom_deliveries(&database);
 
     let settlement = settle_controlled_shutdown(&mut database, "shutdown-loom-retry");
-    assert!(settlement
-        .fenced_agent_runs
-        .iter()
-        .any(|run| run.agent_run_id == task.run_id));
+    assert!(
+        settlement
+            .fenced_agent_runs
+            .iter()
+            .any(|run| run.agent_run_id == task.run_id)
+    );
     let run_facts: (String, String) = database
         .connection()
         .query_row(
@@ -7288,24 +7409,33 @@ fn controlled_shutdown_cancellation_redispatches_interrupted_work_once() {
     // shutdown receipt may therefore say the input survived while still allowing one handoff-shaped
     // retry whose body tells the next executor to inspect existing work first.
     assert_eq!(
-        database.connection().execute(
-            r#"UPDATE event_log
+        database
+            .connection()
+            .execute(
+                r#"UPDATE event_log
              SET payload_json=json_set(
                  payload_json,
                  '$.acceptedInputPreserved', json('true'),
                  '$.externalEffectEvidencePreserved', json('true'))
              WHERE event_type='agent_run.cancelled' AND entity_type='agent_run' AND entity_id=?1"#,
-            [&task.run_id],
-        ).unwrap(),
+                [&task.run_id],
+            )
+            .unwrap(),
         1
     );
 
-    assert_eq!(tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted, 1);
+    assert_eq!(
+        tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted,
+        1
+    );
     assert_eq!(loom_deliveries(&database), before + 1);
     let (retry_dispatch, retry_run, retry_key) = latest_dispatch_and_run(&database, "task_a");
     assert_ne!(old_dispatch, retry_dispatch);
     assert_eq!(retry_run, None);
-    assert_eq!(control::request_epoch(&retry_key), control::request_epoch(&old_key));
+    assert_eq!(
+        control::request_epoch(&retry_key),
+        control::request_epoch(&old_key)
+    );
     let retry_parts: Vec<String> = serde_json::from_str(&retry_key).unwrap();
     assert_eq!(retry_parts[retry_parts.len() - 2], "watchdog_retry");
     assert_eq!(retry_parts[retry_parts.len() - 1], "2");
@@ -7324,7 +7454,10 @@ fn controlled_shutdown_cancellation_redispatches_interrupted_work_once() {
     assert!(retry_body.contains("先检查已有成果，不重复外部操作。"));
 
     let before_second = loom_deliveries(&database);
-    assert_eq!(tick_at(&mut database, now + chrono::Duration::seconds(10)).admitted, 0);
+    assert_eq!(
+        tick_at(&mut database, now + chrono::Duration::seconds(10)).admitted,
+        0
+    );
     assert_eq!(loom_deliveries(&database), before_second);
 }
 
@@ -7345,7 +7478,10 @@ fn controlled_shutdown_with_unsettled_effect_does_not_redispatch() {
         .unwrap();
     assert_eq!(rewritten, 1);
     let before = loom_deliveries(&database);
-    assert_eq!(tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted, 0);
+    assert_eq!(
+        tick_at(&mut database, now + chrono::Duration::seconds(5)).admitted,
+        0
+    );
     assert_eq!(loom_deliveries(&database), before);
 }
 
@@ -7559,7 +7695,11 @@ fn watchdog_recovers_by_redispatching_until_the_epoch_budget_is_spent() {
             "assertion the_hold_stands_through_the_backoff (cycle {cycle})"
         );
 
-        acknowledge_stop(&database, &task.run_id, judged + chrono::Duration::minutes(1));
+        acknowledge_stop(
+            &database,
+            &task.run_id,
+            judged + chrono::Duration::minutes(1),
+        );
         let after_stop = tick_at(&mut database, judged + chrono::Duration::minutes(2));
         if cycle < 3 {
             assert_eq!(
@@ -7641,8 +7781,7 @@ fn watchdog_recovers_by_redispatching_until_the_epoch_budget_is_spent() {
                 assert_eq!(
                     tick_at(
                         &mut database,
-                        now + chrono::Duration::hours(12)
-                            + chrono::Duration::minutes(30 + tick)
+                        now + chrono::Duration::hours(12) + chrono::Duration::minutes(30 + tick)
                     )
                     .recovered,
                     0,
@@ -8387,12 +8526,7 @@ fn recorded_candidate_with_evidence(
 /// The real terminal commit the completion callback hands to the hook: the same
 /// `succeed_agent_run` command the ACP normal-commit branch writes, which settles the claimed
 /// Delivery from the same transaction.
-fn succeed_run_for_real(
-    database: &mut OwnedTestDatabase,
-    camp_id: &str,
-    run_id: &str,
-    turn: &str,
-) {
+fn succeed_run_for_real(database: &mut OwnedTestDatabase, camp_id: &str, run_id: &str, turn: &str) {
     let (version, epoch, adapter_kind): (i64, i64, String) = database
         .connection()
         .query_row(
@@ -8500,9 +8634,11 @@ fn fail_run_for_real(
 fn cancel_run_for_real(database: &mut OwnedTestDatabase, camp_id: &str, run_id: &str) {
     let version: i64 = database
         .connection()
-        .query_row("SELECT version FROM agent_run WHERE id=?1", [run_id], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT version FROM agent_run WHERE id=?1",
+            [run_id],
+            |row| row.get(0),
+        )
         .unwrap();
     let cancelled = crate::runtime::ExecutionRuntimeService::default()
         .request_agent_run_cancellation(
@@ -8535,10 +8671,7 @@ fn cancel_run_for_real(database: &mut OwnedTestDatabase, camp_id: &str, run_id: 
 }
 
 /// The claimed run and execution epoch of one dispatch, as the completion callback knows them.
-fn claimed_run_of(
-    database: &OwnedTestDatabase,
-    task_id: &str,
-) -> (String, i64) {
+fn claimed_run_of(database: &OwnedTestDatabase, task_id: &str) -> (String, i64) {
     database
         .connection()
         .query_row(
@@ -8566,7 +8699,9 @@ fn loom_m6c_current_completion_admits_review_and_replay_is_idempotent() {
     );
     let camp_id = camp_of(&database, &mission_id);
     assert_eq!(
-        control::admit_due_dispatches_at(&mut database, now).unwrap().admitted,
+        control::admit_due_dispatches_at(&mut database, now)
+            .unwrap()
+            .admitted,
         1,
         "assertion the_approved_task_reserves_its_execution_delivery"
     );
@@ -8575,9 +8710,17 @@ fn loom_m6c_current_completion_admits_review_and_replay_is_idempotent() {
     let run_id = runs.pop().unwrap();
     claim_the_run(&mut database, &camp_id, &run_id);
     let (claimed_run, epoch) = claimed_run_of(&database, "task_a");
-    assert_eq!(claimed_run, run_id, "assertion the_claim_is_the_ledger_pinned_run");
+    assert_eq!(
+        claimed_run, run_id,
+        "assertion the_claim_is_the_ledger_pinned_run"
+    );
 
-    let _ = recorded_candidate(&mut database, &mission_id, &run_id, "command_candidate_m6c_review");
+    let _ = recorded_candidate(
+        &mut database,
+        &mission_id,
+        &run_id,
+        "command_candidate_m6c_review",
+    );
     succeed_run_for_real(&mut database, &camp_id, &run_id, "turn_m6c_review");
 
     let admitted = control::reconcile_completed_run_at(&mut database, &run_id, epoch, now).unwrap();
@@ -8617,7 +8760,9 @@ fn loom_m6c_current_completion_admits_review_and_replay_is_idempotent() {
         "assertion the_replayed_hook_admits_nothing"
     );
     assert_eq!(
-        control::admit_due_dispatches_at(&mut database, now).unwrap().admitted,
+        control::admit_due_dispatches_at(&mut database, now)
+            .unwrap()
+            .admitted,
         0,
         "assertion the_global_fallback_admits_nothing_behind_the_hook"
     );
@@ -8630,7 +8775,9 @@ fn loom_m6c_current_completion_admits_review_and_replay_is_idempotent() {
         "assertion the_replayed_hook_after_a_reopen_admits_nothing"
     );
     assert_eq!(
-        control::admit_due_dispatches_at(&mut database, now).unwrap().admitted,
+        control::admit_due_dispatches_at(&mut database, now)
+            .unwrap()
+            .admitted,
         0,
         "assertion the_global_fallback_after_a_reopen_admits_nothing"
     );
@@ -8664,7 +8811,9 @@ fn loom_m6c_success_without_domain_fact_does_not_admit_next_stage() {
     );
     let camp_id = camp_of(&database, &mission_id);
     assert_eq!(
-        control::admit_due_dispatches_at(&mut database, now).unwrap().admitted,
+        control::admit_due_dispatches_at(&mut database, now)
+            .unwrap()
+            .admitted,
         1,
         "assertion the_approved_task_reserves_its_execution_delivery"
     );
@@ -8673,7 +8822,10 @@ fn loom_m6c_success_without_domain_fact_does_not_admit_next_stage() {
     let run_id = runs.pop().unwrap();
     claim_the_run(&mut database, &camp_id, &run_id);
     let (claimed_run, epoch) = claimed_run_of(&database, "task_a");
-    assert_eq!(claimed_run, run_id, "assertion the_claim_is_the_ledger_pinned_run");
+    assert_eq!(
+        claimed_run, run_id,
+        "assertion the_claim_is_the_ledger_pinned_run"
+    );
 
     // A success that writes no matching successor fact — no Candidate, nothing the ledger can
     // fold a stage from — is still a terminal commit the hook sees.
@@ -8685,7 +8837,9 @@ fn loom_m6c_success_without_domain_fact_does_not_admit_next_stage() {
         "assertion the_scoped_hook_admits_no_stage_without_a_domain_fact"
     );
     assert_eq!(
-        control::admit_due_dispatches_at(&mut database, now).unwrap().admitted,
+        control::admit_due_dispatches_at(&mut database, now)
+            .unwrap()
+            .admitted,
         0,
         "assertion the_global_fallback_also_admits_no_stage_without_a_domain_fact"
     );
@@ -8825,10 +8979,7 @@ fn mismatch_case(database: &mut OwnedTestDatabase, title: &str, prefix: &str) ->
     }
 }
 
-fn trusted_mismatch_input(
-    case: &MismatchCase,
-    command_id: &str,
-) -> LoomVerificationRecordInput {
+fn trusted_mismatch_input(case: &MismatchCase, command_id: &str) -> LoomVerificationRecordInput {
     LoomVerificationRecordInput {
         mission_id: case.mission_id.clone(),
         task_id: "task_a".into(),
@@ -8885,9 +9036,7 @@ fn rework_dispatches(database: &Database, task_id: &str) -> Vec<(String, String,
         )
         .unwrap();
     statement
-        .query_map([task_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
+        .query_map([task_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap()
@@ -8896,11 +9045,7 @@ fn rework_dispatches(database: &Database, task_id: &str) -> Vec<(String, String,
 #[test]
 fn loom_m6b_verification_mismatch_records_one_scoped_repair_fact() {
     let mut database = fixture();
-    let case = mismatch_case(
-        &mut database,
-        "m6b mismatch fact",
-        "m6b_mismatch_fact",
-    );
+    let case = mismatch_case(&mut database, "m6b mismatch fact", "m6b_mismatch_fact");
     std::fs::write(
         case.workspace.join("evidence_one.txt"),
         b"bytes nobody registered",
@@ -9146,11 +9291,7 @@ fn loom_m6b_unreadable_and_stale_evidence_do_not_authorize_rework() {
 #[test]
 fn loom_m6b_mismatch_rework_reserves_one_claimable_delivery() {
     let mut database = fixture();
-    let case = mismatch_case(
-        &mut database,
-        "m6b mismatch rework",
-        "m6b_mismatch_rework",
-    );
+    let case = mismatch_case(&mut database, "m6b mismatch rework", "m6b_mismatch_rework");
     std::fs::write(
         case.workspace.join("evidence_one.txt"),
         b"bytes nobody registered",
@@ -9295,7 +9436,12 @@ fn loom_m6c_failure_retries_then_stops_at_budget() {
 
     // The Runtime's own failure command commits the terminal the completion hook is called
     // about: `manualRetryAllowed` passes the gate and the public failure carries `retryable`.
-    fail_run_for_real(&mut database, &task.camp_id, &task.run_id, "runtime_turn_failed");
+    fail_run_for_real(
+        &mut database,
+        &task.camp_id,
+        &task.run_id,
+        "runtime_turn_failed",
+    );
     assert_eq!(
         run_status(&database, &task.run_id),
         "failed",
@@ -9357,7 +9503,10 @@ fn loom_m6c_failure_retries_then_stops_at_budget() {
         );
         let parts: Vec<String> = serde_json::from_str(&retry_key).unwrap();
         assert_eq!(
-            (parts[parts.len() - 2].as_str(), parts[parts.len() - 1].as_str()),
+            (
+                parts[parts.len() - 2].as_str(),
+                parts[parts.len() - 1].as_str()
+            ),
             ("watchdog_retry", expected_ordinal),
             "assertion the_{expected_ordinal}_child_is_the_repair_of_the_same_event"
         );
@@ -9371,7 +9520,9 @@ fn loom_m6c_failure_retries_then_stops_at_budget() {
         );
         let child_run_id = runs.pop().unwrap();
         assert_eq!(
-            claim_the_run(&mut database, &task.camp_id, &child_run_id).result.status,
+            claim_the_run(&mut database, &task.camp_id, &child_run_id)
+                .result
+                .status,
             crate::command::CommandResultStatus::Accepted,
             "assertion the_{expected_ordinal}_repair_child_starts"
         );
@@ -9585,7 +9736,12 @@ fn loom_m6c_existing_recovery_successor_suppresses_second_launch() {
         )
         .unwrap();
 
-    fail_run_for_real(&mut database, &task.camp_id, &task.run_id, "runtime_turn_failed");
+    fail_run_for_real(
+        &mut database,
+        &task.camp_id,
+        &task.run_id,
+        "runtime_turn_failed",
+    );
 
     // The shared tick launches exactly one recovery successor of the failed Attempt, in the same
     // epoch, and shows the old Attempt's history: superseded Dispatch, failed Delivery and Run.
@@ -9606,7 +9762,10 @@ fn loom_m6c_existing_recovery_successor_suppresses_second_launch() {
     );
     let parts: Vec<String> = serde_json::from_str(&child_key).unwrap();
     assert_eq!(
-        (parts[parts.len() - 2].as_str(), parts[parts.len() - 1].as_str()),
+        (
+            parts[parts.len() - 2].as_str(),
+            parts[parts.len() - 1].as_str()
+        ),
         ("watchdog_retry", "2"),
         "assertion the_child_is_the_first_repair_of_the_same_event"
     );
@@ -9661,14 +9820,26 @@ fn loom_m6c_existing_recovery_successor_suppresses_second_launch() {
     );
     let child_run_id = runs.pop().unwrap();
     assert_eq!(
-        claim_the_run(&mut database, &task.camp_id, &child_run_id).result.status,
+        claim_the_run(&mut database, &task.camp_id, &child_run_id)
+            .result
+            .status,
         crate::command::CommandResultStatus::Accepted,
         "assertion the_recovery_successor_starts"
     );
-    seed_run(&database, &task.camp_id, REVIEWER_AGENT, "m6c_recovery_successor");
+    seed_run(
+        &database,
+        &task.camp_id,
+        REVIEWER_AGENT,
+        "m6c_recovery_successor",
+    );
     set_predecessor(&database, "m6c_recovery_successor", Some(&child_run_id));
     finish_run(&database, "m6c_recovery_successor");
-    fail_run_for_real(&mut database, &task.camp_id, &child_run_id, "runtime_turn_failed_2");
+    fail_run_for_real(
+        &mut database,
+        &task.camp_id,
+        &child_run_id,
+        "runtime_turn_failed_2",
+    );
     let before = loom_deliveries(&database);
     assert_eq!(
         tick_at(&mut database, now + chrono::Duration::seconds(15)).admitted,
@@ -9738,9 +9909,7 @@ fn rework_requests(database: &OwnedTestDatabase, task_id: &str) -> Vec<(String, 
         )
         .unwrap();
     statement
-        .query_map([task_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
+        .query_map([task_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap()
@@ -9802,11 +9971,7 @@ fn mission_dispatches(
 /// and would prove nothing about the redo decision.
 fn plan_with_assignee(mission_id: &str, assignee_agent_id: &str) -> LoomPlanImportInput {
     let mut input = plan_input(mission_id);
-    if let Some(task) = input
-        .tasks
-        .iter_mut()
-        .find(|task| task.task_id == "task_a")
-    {
+    if let Some(task) = input.tasks.iter_mut().find(|task| task.task_id == "task_a") {
         task.assignee_agent_id = Some(assignee_agent_id.to_string());
     }
     input
@@ -9939,7 +10104,9 @@ fn releasing_a_stage_blocked_task_records_the_redo_and_dispatches_one_rework() {
             payload.get("missionId").and_then(|value| value.as_str()),
             payload.get("taskId").and_then(|value| value.as_str()),
             payload.get("candidateId").and_then(|value| value.as_str()),
-            payload.get("stageReviewId").and_then(|value| value.as_str()),
+            payload
+                .get("stageReviewId")
+                .and_then(|value| value.as_str()),
         ),
         (
             Some(mission_id.as_str()),
@@ -9950,7 +10117,9 @@ fn releasing_a_stage_blocked_task_records_the_redo_and_dispatches_one_rework() {
         "assertion the_redo_decision_names_the_delivery_and_verdict_it_is_about"
     );
     assert_eq!(
-        payload.get("blockedReason").and_then(|value| value.as_str()),
+        payload
+            .get("blockedReason")
+            .and_then(|value| value.as_str()),
         Some(parked_reason.as_str()),
         "assertion the_redo_decision_keeps_the_reason_it_overrides"
     );

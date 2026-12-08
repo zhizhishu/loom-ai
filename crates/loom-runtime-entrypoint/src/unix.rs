@@ -31,8 +31,12 @@ const CODEX_PLATFORM_SUFFIXES: [&str; 4] =
 /// The four npm alias directories the official release publishes. Anything below
 /// one of these inside a `node_modules/@openai` scope is a refused placement, never
 /// a generic executable.
-const CODEX_PLATFORM_DIRECTORIES: [&str; 4] =
-    ["codex-linux-x64", "codex-linux-arm64", "codex-darwin-x64", "codex-darwin-arm64"];
+const CODEX_PLATFORM_DIRECTORIES: [&str; 4] = [
+    "codex-linux-x64",
+    "codex-linux-arm64",
+    "codex-darwin-x64",
+    "codex-darwin-arm64",
+];
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 /// Mach-O thin images (32/64-bit, both byte orders) and universal/fat images.
 const MACHO_MAGIC: [[u8; 4]; 8] = [
@@ -177,9 +181,7 @@ pub fn inspect_codex_npm_entrypoint(path: &Path) -> CodexUnixEntrypoint {
 /// Nothing on disk: a name that claims an official component stays rejected so a
 /// broken link inside the package is never retried as a wrapper or native file.
 fn classify_unresolved(path: &Path) -> CodexUnixEntrypoint {
-    if is_js_candidate(path)
-        || under_codex_package(path)
-        || under_recognized_platform_package(path)
+    if is_js_candidate(path) || under_codex_package(path) || under_recognized_platform_package(path)
     {
         CodexUnixEntrypoint::Rejected
     } else {
@@ -239,8 +241,10 @@ fn official_entry_layout(canonical: &Path, requested: &Path) -> Option<CodexLayo
 fn resolve_npm_native(layout: &CodexLayout) -> Option<PathBuf> {
     // An official layout on an unsupported host cannot be admitted at all.
     let platform = host_platform()?;
-    let package: CodexMainPackage =
-        read_json_bounded(&layout.package_root.join("package.json"), MAX_PACKAGE_JSON_BYTES)?;
+    let package: CodexMainPackage = read_json_bounded(
+        &layout.package_root.join("package.json"),
+        MAX_PACKAGE_JSON_BYTES,
+    )?;
     if !valid_main_package(&package, platform) {
         return None;
     }
@@ -306,7 +310,10 @@ fn resolve_vendor_native_fixed_point(canonical: &Path, requested: &Path) -> Opti
     let parent = node_modules.parent()?.to_path_buf();
     let nested = parent.file_name() == Some(OsStr::new("codex"))
         && parent.parent().and_then(Path::file_name) == Some(OsStr::new("@openai"))
-        && parent.parent().and_then(Path::parent).and_then(Path::file_name)
+        && parent
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
             == Some(OsStr::new("node_modules"));
     let entrypoint = if nested {
         parent.join("bin").join("codex.js")
@@ -330,7 +337,12 @@ fn valid_main_package(package: &CodexMainPackage, platform: HostPlatform) -> boo
         || CODEX_PLATFORM_SUFFIXES
             .iter()
             .any(|suffix| package.version.ends_with(suffix))
-        || package.bin.get("codex").map(String::as_str).map(normalize_bin).as_deref()
+        || package
+            .bin
+            .get("codex")
+            .map(String::as_str)
+            .map(normalize_bin)
+            .as_deref()
             != Some(CODEX_ENTRY_SCRIPT)
     {
         return false;
@@ -402,7 +414,11 @@ fn admitted_native(root: &Path, executable: &Path, os: &str) -> Option<PathBuf> 
             return None;
         };
         current.push(name);
-        if fs::symlink_metadata(&current).ok()?.file_type().is_symlink() {
+        if fs::symlink_metadata(&current)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
             return None;
         }
     }
@@ -574,7 +590,11 @@ fn read_prefix(path: &Path, limit: u64) -> Option<Vec<u8>> {
         return None;
     }
     let mut bytes = Vec::with_capacity(limit as usize);
-    File::open(path).ok()?.take(limit).read_to_end(&mut bytes).ok()?;
+    File::open(path)
+        .ok()?
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .ok()?;
     Some(bytes)
 }
 
@@ -664,7 +684,12 @@ mod tests {
     }
 
     fn write_main_manifest(package: &Path, platform: HostPlatform, fields: MainManifest<'_>) {
-        let MainManifest { name, version, bin, dependency } = fields;
+        let MainManifest {
+            name,
+            version,
+            bin,
+            dependency,
+        } = fields;
         let manifest = format!(
             concat!(
                 "{{\"name\":\"{}\",\"version\":\"{}\",",
@@ -703,7 +728,11 @@ mod tests {
         let entrypoint = package.join("bin/codex.js");
         fs::create_dir_all(entrypoint.parent().unwrap()).unwrap();
         // The official entry is a JavaScript wrapper: data that is never executed.
-        fs::write(&entrypoint, b"#!/usr/bin/env node\nconsole.log('wrapper')\n").unwrap();
+        fs::write(
+            &entrypoint,
+            b"#!/usr/bin/env node\nconsole.log('wrapper')\n",
+        )
+        .unwrap();
         write_main_manifest(
             &package,
             platform,
@@ -748,7 +777,9 @@ mod tests {
 
     #[test]
     fn nested_and_hoisted_platform_packages_resolve_to_the_vendor_native() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         for nested in [true, false] {
             let root = temporary_root("codex-npm");
             let fixture = install(&root, nested, platform);
@@ -787,7 +818,9 @@ mod tests {
 
     #[test]
     fn symlinked_verified_components_and_tree_escapes_are_rejected() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         let look_alike = temporary_root("codex-look-alike");
         let look_alike_fixture = install(&look_alike, false, platform);
         // 1. The platform package is reachable only through a symlinked component.
@@ -815,7 +848,10 @@ mod tests {
             linked_manifest_fixture.platform_root.join("package.json"),
         )
         .unwrap();
-        assert_eq!(class(&linked_manifest_fixture), CodexUnixEntrypoint::Rejected);
+        assert_eq!(
+            class(&linked_manifest_fixture),
+            CodexUnixEntrypoint::Rejected
+        );
         // 4. A symlinked <pkg>/bin cannot be laundered into the same official path
         //    by canonicalization: the requested components must be real.
         let laundered = temporary_root("codex-laundered");
@@ -827,14 +863,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(class(&laundered_fixture), CodexUnixEntrypoint::Rejected);
-        for root in [look_alike, escaped, linked_native, linked_manifest, laundered] {
+        for root in [
+            look_alike,
+            escaped,
+            linked_native,
+            linked_manifest,
+            laundered,
+        ] {
             cleanup(&root);
         }
     }
 
     #[test]
     fn wrong_identity_version_platform_and_entry_declarations_are_rejected() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         let root = temporary_root("codex-declarations");
         let fixture = install(&root, true, platform);
         assert_eq!(class(&fixture), resolved(&fixture));
@@ -867,7 +911,11 @@ mod tests {
         ];
         for (name, version, os, cpu) in platform_cases {
             write_platform_manifest(&fixture.platform_root, &name, &version, &os, &cpu);
-            assert_eq!(class(&fixture), CodexUnixEntrypoint::Rejected, "{name} {version}");
+            assert_eq!(
+                class(&fixture),
+                CodexUnixEntrypoint::Rejected,
+                "{name} {version}"
+            );
         }
         write_platform_manifest(
             &fixture.platform_root,
@@ -906,9 +954,18 @@ mod tests {
             ),
         ];
         for (name, version, bin, spec) in main_cases {
-            let fields = MainManifest { name: &name, version: &version, bin: &bin, dependency: &spec };
+            let fields = MainManifest {
+                name: &name,
+                version: &version,
+                bin: &bin,
+                dependency: &spec,
+            };
             write_main_manifest(&fixture.package_root, platform, fields);
-            assert_eq!(class(&fixture), CodexUnixEntrypoint::Rejected, "{name} {version} {bin}");
+            assert_eq!(
+                class(&fixture),
+                CodexUnixEntrypoint::Rejected,
+                "{name} {version} {bin}"
+            );
         }
         // An npm-normalized declaration is the same entry.
         write_main_manifest(
@@ -934,11 +991,17 @@ mod tests {
 
     #[test]
     fn missing_executable_bits_and_non_native_images_are_rejected() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         let root = temporary_root("codex-images");
         let fixture = install(&root, true, platform);
         fs::set_permissions(&fixture.native, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(class(&fixture), CodexUnixEntrypoint::Rejected, "not executable");
+        assert_eq!(
+            class(&fixture),
+            CodexUnixEntrypoint::Rejected,
+            "not executable"
+        );
         fs::set_permissions(&fixture.native, fs::Permissions::from_mode(0o755)).unwrap();
         // A script with executable bits is still not a native image.
         fs::write(&fixture.native, b"#!/bin/sh\nexit 0\n").unwrap();
@@ -950,7 +1013,11 @@ mod tests {
             [0xcf, 0xfa, 0xed, 0xfe].to_vec()
         };
         fs::write(&fixture.native, foreign).unwrap();
-        assert_eq!(class(&fixture), CodexUnixEntrypoint::Rejected, "foreign magic");
+        assert_eq!(
+            class(&fixture),
+            CodexUnixEntrypoint::Rejected,
+            "foreign magic"
+        );
         fs::write(&fixture.native, b"").unwrap();
         assert_eq!(class(&fixture), CodexUnixEntrypoint::Rejected, "empty");
         fs::write(&fixture.native, native_bytes(platform)).unwrap();
@@ -960,18 +1027,28 @@ mod tests {
 
     #[test]
     fn javascript_native_and_shell_candidates_keep_their_admission_class() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         let root = temporary_root("codex-class");
         let fixture = install(&root, true, platform);
         // Arbitrary JavaScript and Node wrappers never reach the executable check.
         let javascript = root.join("codex.js");
-        fs::write(&javascript, b"#!/usr/bin/env node\nconsole.log('wrapper')\n").unwrap();
+        fs::write(
+            &javascript,
+            b"#!/usr/bin/env node\nconsole.log('wrapper')\n",
+        )
+        .unwrap();
         assert_eq!(
             inspect_codex_npm_entrypoint(&javascript),
             CodexUnixEntrypoint::Rejected
         );
         let node_wrapper = root.join("codex-node");
-        fs::write(&node_wrapper, b"#!/usr/bin/env node\nconsole.log('wrapper')\n").unwrap();
+        fs::write(
+            &node_wrapper,
+            b"#!/usr/bin/env node\nconsole.log('wrapper')\n",
+        )
+        .unwrap();
         fs::set_permissions(&node_wrapper, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
             inspect_codex_npm_entrypoint(&node_wrapper),
@@ -1053,7 +1130,9 @@ mod tests {
 
     #[test]
     fn the_declared_platform_placement_is_authoritative_and_missing_pieces_are_rejected() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         // A valid nested placement resolves; an invalid one never falls back to a
         // valid hoisted placement.
         let root = temporary_root("codex-authoritative");
@@ -1087,7 +1166,11 @@ mod tests {
             platform.os,
             platform.cpu,
         );
-        assert_eq!(class(&fixture), CodexUnixEntrypoint::Rejected, "nested is authoritative");
+        assert_eq!(
+            class(&fixture),
+            CodexUnixEntrypoint::Rejected,
+            "nested is authoritative"
+        );
         // No declared platform package and no official entrypoint are both rejected.
         let missing = temporary_root("codex-missing");
         let missing_fixture = install(&missing, true, platform);
@@ -1101,7 +1184,9 @@ mod tests {
 
     #[test]
     fn the_admitted_vendor_native_reinspects_to_itself_in_both_placements() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         for nested in [true, false] {
             let root = temporary_root("codex-vendor-fixed-point");
             let fixture = install(&root, nested, platform);
@@ -1123,7 +1208,9 @@ mod tests {
 
     #[test]
     fn vendor_native_reinspection_rejects_tampered_foreign_and_missing_packages() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         let root = temporary_root("codex-vendor-negative");
         let fixture = install(&root, true, platform);
         let native = fixture.native.clone();
@@ -1157,8 +1244,12 @@ mod tests {
             ),
         ];
         for (name, version, bin, spec) in main_cases {
-            let fields =
-                MainManifest { name: &name, version: &version, bin: &bin, dependency: &spec };
+            let fields = MainManifest {
+                name: &name,
+                version: &version,
+                bin: &bin,
+                dependency: &spec,
+            };
             write_main_manifest(&fixture.package_root, platform, fields);
             assert_eq!(
                 inspect_codex_npm_entrypoint(&native),
@@ -1222,7 +1313,10 @@ mod tests {
         assert_eq!(inspect_codex_npm_entrypoint(&native), resolved(&fixture));
         // A missing platform manifest is terminal, never a different native.
         fs::remove_file(fixture.platform_root.join("package.json")).unwrap();
-        assert_eq!(inspect_codex_npm_entrypoint(&native), CodexUnixEntrypoint::Rejected);
+        assert_eq!(
+            inspect_codex_npm_entrypoint(&native),
+            CodexUnixEntrypoint::Rejected
+        );
         write_platform_manifest(
             &fixture.platform_root,
             CODEX_PACKAGE_NAME,
@@ -1260,30 +1354,53 @@ mod tests {
         let platform_manifest = fixture.platform_root.join("package.json");
         // 1. Main manifest missing.
         fs::remove_file(&main_manifest).unwrap();
-        assert_eq!(inspect_codex_npm_entrypoint(&native), CodexUnixEntrypoint::Rejected);
+        assert_eq!(
+            inspect_codex_npm_entrypoint(&native),
+            CodexUnixEntrypoint::Rejected
+        );
         fs::copy(&main_backup, &main_manifest).unwrap();
         assert_eq!(inspect_codex_npm_entrypoint(&native), resolved(&fixture));
         // 2. Main manifest beyond the bound.
-        fs::write(&main_manifest, vec![b' '; MAX_PACKAGE_JSON_BYTES as usize + 1]).unwrap();
-        assert_eq!(inspect_codex_npm_entrypoint(&native), CodexUnixEntrypoint::Rejected);
+        fs::write(
+            &main_manifest,
+            vec![b' '; MAX_PACKAGE_JSON_BYTES as usize + 1],
+        )
+        .unwrap();
+        assert_eq!(
+            inspect_codex_npm_entrypoint(&native),
+            CodexUnixEntrypoint::Rejected
+        );
         fs::copy(&main_backup, &main_manifest).unwrap();
         assert_eq!(inspect_codex_npm_entrypoint(&native), resolved(&fixture));
         // 3. Main manifest symlinked onto valid data.
         fs::remove_file(&main_manifest).unwrap();
         symlink(&main_backup, &main_manifest).unwrap();
-        assert_eq!(inspect_codex_npm_entrypoint(&native), CodexUnixEntrypoint::Rejected);
+        assert_eq!(
+            inspect_codex_npm_entrypoint(&native),
+            CodexUnixEntrypoint::Rejected
+        );
         fs::remove_file(&main_manifest).unwrap();
         fs::copy(&main_backup, &main_manifest).unwrap();
         assert_eq!(inspect_codex_npm_entrypoint(&native), resolved(&fixture));
         // 4. Platform manifest beyond the bound.
-        fs::write(&platform_manifest, vec![b' '; MAX_PACKAGE_JSON_BYTES as usize + 1]).unwrap();
-        assert_eq!(inspect_codex_npm_entrypoint(&native), CodexUnixEntrypoint::Rejected);
+        fs::write(
+            &platform_manifest,
+            vec![b' '; MAX_PACKAGE_JSON_BYTES as usize + 1],
+        )
+        .unwrap();
+        assert_eq!(
+            inspect_codex_npm_entrypoint(&native),
+            CodexUnixEntrypoint::Rejected
+        );
         fs::copy(&platform_backup, &platform_manifest).unwrap();
         assert_eq!(inspect_codex_npm_entrypoint(&native), resolved(&fixture));
         // 5. Platform manifest symlinked onto valid data.
         fs::remove_file(&platform_manifest).unwrap();
         symlink(&platform_backup, &platform_manifest).unwrap();
-        assert_eq!(inspect_codex_npm_entrypoint(&native), CodexUnixEntrypoint::Rejected);
+        assert_eq!(
+            inspect_codex_npm_entrypoint(&native),
+            CodexUnixEntrypoint::Rejected
+        );
         fs::remove_file(&platform_manifest).unwrap();
         fs::copy(&platform_backup, &platform_manifest).unwrap();
         assert_eq!(inspect_codex_npm_entrypoint(&native), resolved(&fixture));
@@ -1370,7 +1487,9 @@ mod tests {
 
     #[test]
     fn a_symlinked_vendor_component_never_falls_back_to_a_standalone_native() {
-        let Some(platform) = host_platform() else { return };
+        let Some(platform) = host_platform() else {
+            return;
+        };
         let root = temporary_root("codex-vendor-escape");
         let fixture = install(&root, true, platform);
         // The same bytes standing alone outside every package are only a wrapper.
@@ -1395,7 +1514,11 @@ mod tests {
             fixture.platform_root.join("vendor-real"),
         )
         .unwrap();
-        symlink(&outside.join("vendor"), fixture.platform_root.join("vendor")).unwrap();
+        symlink(
+            &outside.join("vendor"),
+            fixture.platform_root.join("vendor"),
+        )
+        .unwrap();
         assert_eq!(
             inspect_codex_npm_entrypoint(&fixture.native),
             CodexUnixEntrypoint::Rejected

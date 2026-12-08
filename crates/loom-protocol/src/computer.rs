@@ -358,9 +358,7 @@ impl ComputerRequestV1 {
 
 fn validate_input(input: &ComputerInputV1) -> Result<(), ComputerCodeV1> {
     match input {
-        ComputerInputV1::Pointer {
-            button, action, ..
-        } => match (action, button) {
+        ComputerInputV1::Pointer { button, action, .. } => match (action, button) {
             (ComputerActionV1::Move, None) | (ComputerActionV1::Click, Some(_)) => Ok(()),
             _ => Err(ComputerCodeV1::InvalidRequest),
         },
@@ -634,16 +632,18 @@ mod tests {
             max_height: 1080,
         });
         let json = serde_json::to_string(&frame).expect("request serializes");
-        for key in ["\"version\":1", "\"requestId\":\"req_1\"", "\"kind\":\"frame\""] {
+        for key in [
+            "\"version\":1",
+            "\"requestId\":\"req_1\"",
+            "\"kind\":\"frame\"",
+        ] {
             assert!(json.contains(key), "missing {key} in {json}");
         }
         assert_eq!(
             serde_json::from_str::<ComputerRequestV1>(&json).expect("round trip"),
             frame
         );
-        assert!(
-            serde_json::from_str::<ComputerRequestV1>(&with_unknown_field(&json)).is_err()
-        );
+        assert!(serde_json::from_str::<ComputerRequestV1>(&with_unknown_field(&json)).is_err());
 
         // A caller cannot smuggle a program, a path or an environment value:
         // there is no field for it and unknown fields are rejected.
@@ -654,13 +654,19 @@ mod tests {
             r#"{"kind":"run","args":["-c","id"]}"#,
             r#"{"kind":"shell","command":"id"}"#,
         ] {
-            assert!(serde_json::from_str::<ComputerOpV1>(smuggled).is_err(), "{smuggled}");
+            assert!(
+                serde_json::from_str::<ComputerOpV1>(smuggled).is_err(),
+                "{smuggled}"
+            );
         }
         for smuggled in [
             r#"{"kind":"text","text":"a","file":"/tmp/x"}"#,
             r#"{"kind":"pointer","x":1,"y":1,"action":"click","button":"left","argv":["sh"]}"#,
         ] {
-            assert!(serde_json::from_str::<ComputerInputV1>(smuggled).is_err(), "{smuggled}");
+            assert!(
+                serde_json::from_str::<ComputerInputV1>(smuggled).is_err(),
+                "{smuggled}"
+            );
         }
 
         // Unknown versions and unknown codes are refused.
@@ -674,19 +680,34 @@ mod tests {
     #[test]
     fn request_bounds_cover_ids_dimensions_wheel_and_text() {
         let long = "a".repeat(MAX_ID_BYTES + 1);
-        for (request_id, ok) in [("r", true), ("", false), ("a b", false), (long.as_str(), false)] {
+        for (request_id, ok) in [
+            ("r", true),
+            ("", false),
+            ("a b", false),
+            (long.as_str(), false),
+        ] {
             let mut ask = request(ComputerOpV1::Info {});
             ask.request_id = request_id.to_owned();
             assert_eq!(ask.validate().is_ok(), ok, "{request_id:?}");
         }
-        for (width, ok) in [(0, false), (1, true), (MAX_DIMENSION, true), (MAX_DIMENSION + 1, false)] {
+        for (width, ok) in [
+            (0, false),
+            (1, true),
+            (MAX_DIMENSION, true),
+            (MAX_DIMENSION + 1, false),
+        ] {
             let op = ComputerOpV1::Frame {
                 max_width: width,
                 max_height: 1,
             };
             assert_eq!(request(op).validate().is_ok(), ok, "{width}");
         }
-        for (delta, ok) in [(0, false), (1, true), (-MAX_WHEEL, true), (MAX_WHEEL + 1, false)] {
+        for (delta, ok) in [
+            (0, false),
+            (1, true),
+            (-MAX_WHEEL, true),
+            (MAX_WHEEL + 1, false),
+        ] {
             let op = ComputerOpV1::Input {
                 input: ComputerInputV1::Wheel { x: 0, y: 0, delta },
             };
@@ -700,7 +721,12 @@ mod tests {
             (ComputerActionV1::Click, Some(ComputerButtonV1::Left), true),
         ] {
             let op = ComputerOpV1::Input {
-                input: ComputerInputV1::Pointer { x: 0, y: 0, button, action },
+                input: ComputerInputV1::Pointer {
+                    x: 0,
+                    y: 0,
+                    button,
+                    action,
+                },
             };
             assert_eq!(request(op).validate().is_ok(), ok);
         }
@@ -712,7 +738,9 @@ mod tests {
             ("\u{1f600}", false),
         ] {
             let op = ComputerOpV1::Input {
-                input: ComputerInputV1::Text { text: text.to_owned() },
+                input: ComputerInputV1::Text {
+                    text: text.to_owned(),
+                },
             };
             assert_eq!(request(op).validate().is_ok(), ok, "{text:?}");
         }
@@ -748,14 +776,23 @@ mod tests {
     fn one_chunk_frame_stays_far_below_the_node_frame_ceiling() {
         // base64 expansion of the largest chunk, plus the JSON envelope.
         let encoded = encoded_chunk_bound();
-        assert!(encoded < 2 * 1024 * 1024, "chunk payload {encoded} exceeds 2 MiB");
+        assert!(
+            encoded < 2 * 1024 * 1024,
+            "chunk payload {encoded} exceeds 2 MiB"
+        );
         assert_eq!(encoded, 1_398_104);
 
         // A full 4 MiB capture is exactly 4 chunks at 1 MiB each.
         assert_eq!(chunk_count(MAX_FRAME_BYTES, MAX_CHUNK_BYTES).unwrap(), 4);
         assert_eq!(chunk_count(1, MAX_CHUNK_BYTES).unwrap(), 1);
-        assert_eq!(chunk_count(MAX_CHUNK_BYTES + 1, MAX_CHUNK_BYTES).unwrap(), 2);
-        assert_eq!(chunk_count(0, MAX_CHUNK_BYTES), Err(ComputerCodeV1::InvalidRequest));
+        assert_eq!(
+            chunk_count(MAX_CHUNK_BYTES + 1, MAX_CHUNK_BYTES).unwrap(),
+            2
+        );
+        assert_eq!(
+            chunk_count(0, MAX_CHUNK_BYTES),
+            Err(ComputerCodeV1::InvalidRequest)
+        );
         assert_eq!(chunk_count(1, 0), Err(ComputerCodeV1::InvalidRequest));
 
         let header = ComputerFrameHeaderV1 {
@@ -792,10 +829,16 @@ mod tests {
         assert_eq!(chunk.validate_for(&header), Ok(()));
         let mut late = chunk.clone();
         late.seq = 5;
-        assert_eq!(late.validate_for(&header), Err(ComputerCodeV1::InvalidRequest));
+        assert_eq!(
+            late.validate_for(&header),
+            Err(ComputerCodeV1::InvalidRequest)
+        );
         let mut huge = chunk;
         huge.data = "A".repeat((encoded_chunk_bound() + 4) as usize);
-        assert_eq!(huge.validate_for(&header), Err(ComputerCodeV1::InvalidRequest));
+        assert_eq!(
+            huge.validate_for(&header),
+            Err(ComputerCodeV1::InvalidRequest)
+        );
     }
 
     #[test]
@@ -848,7 +891,10 @@ mod tests {
         let json = serde_json::to_string(&ask).unwrap();
         assert!(json.contains(r#""kind":"release""#), "{json}");
         assert!(!json.contains("payload"), "{json}");
-        assert_eq!(serde_json::from_str::<ComputerRequestV1>(&json).unwrap(), ask);
+        assert_eq!(
+            serde_json::from_str::<ComputerRequestV1>(&json).unwrap(),
+            ask
+        );
         assert_eq!(ask.validate(), Ok(()));
         assert!(
             serde_json::from_str::<ComputerRequestV1>(&with_unknown_field(&json)).is_err(),
@@ -865,20 +911,31 @@ mod tests {
 
         let mut other = reply.clone();
         other.request_id = "req_2".to_owned();
-        assert_eq!(other.validate_for(&ask), Err(ComputerCodeV1::InvalidRequest));
+        assert_eq!(
+            other.validate_for(&ask),
+            Err(ComputerCodeV1::InvalidRequest)
+        );
 
         // A device reply must name a known backend and a non-empty screen.
         reply.device = Some(ComputerDeviceV1 {
             device_id: "sha256:abc".to_owned(),
             platform: "linux-x11".to_owned(),
-            bounds: ComputerBoundsV1 { x: 0, y: 0, width: 1920, height: 1080 },
+            bounds: ComputerBoundsV1 {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
         });
         assert_eq!(reply.validate_for(&ask), Ok(()));
         let mut unknown = reply.clone();
         if let Some(device) = unknown.device.as_mut() {
             device.platform = "wayland".to_owned();
         }
-        assert_eq!(unknown.validate_for(&ask), Err(ComputerCodeV1::InputUnsupported));
+        assert_eq!(
+            unknown.validate_for(&ask),
+            Err(ComputerCodeV1::InputUnsupported)
+        );
 
         // Every code is a stable, unique, non-empty spelling.
         let codes = [
@@ -931,7 +988,10 @@ mod tests {
             ComputerCodeV1::VirtualScreenUnavailable.code(),
             "virtual_screen_unavailable"
         );
-        assert_eq!(ComputerCodeV1::VirtualScreenBusy.code(), "virtual_screen_busy");
+        assert_eq!(
+            ComputerCodeV1::VirtualScreenBusy.code(),
+            "virtual_screen_busy"
+        );
     }
 
     #[test]
@@ -942,10 +1002,14 @@ mod tests {
         let decoded: ComputerRequestV1 = serde_json::from_str(old).expect("old request decodes");
         assert_eq!(decoded.surface, None);
         assert_eq!(decoded.op, ComputerOpV1::Info {});
-        assert_eq!(serde_json::to_string(&request(ComputerOpV1::Info {})).unwrap(), old);
+        assert_eq!(
+            serde_json::to_string(&request(ComputerOpV1::Info {})).unwrap(),
+            old
+        );
 
         // The surface set is closed and case-sensitive: physical or virtual.
-        let explicit = r#"{"version":1,"requestId":"req_1","op":{"kind":"info"},"surface":"physical"}"#;
+        let explicit =
+            r#"{"version":1,"requestId":"req_1","op":{"kind":"info"},"surface":"physical"}"#;
         assert_eq!(
             serde_json::from_str::<ComputerRequestV1>(explicit)
                 .unwrap()
@@ -956,7 +1020,10 @@ mod tests {
         virtual_ask.surface = Some(ComputerSurfaceV1::Virtual);
         assert_eq!(virtual_ask.validate(), Ok(()));
         let virtual_json = serde_json::to_string(&virtual_ask).unwrap();
-        assert!(virtual_json.contains(r#""surface":"virtual""#), "{virtual_json}");
+        assert!(
+            virtual_json.contains(r#""surface":"virtual""#),
+            "{virtual_json}"
+        );
         assert_eq!(
             serde_json::from_str::<ComputerRequestV1>(&virtual_json).unwrap(),
             virtual_ask
@@ -969,7 +1036,10 @@ mod tests {
             r#"{"version":1,"requestId":"req_1","op":{"kind":"info"},"surface":"Physical"}"#,
             r#"{"version":1,"requestId":"req_1","op":{"kind":"info"},"surface":3}"#,
         ] {
-            assert!(serde_json::from_str::<ComputerRequestV1>(raw).is_err(), "{raw}");
+            assert!(
+                serde_json::from_str::<ComputerRequestV1>(raw).is_err(),
+                "{raw}"
+            );
         }
 
         // A virtual surface changes no bounds: dimension checks still apply.
@@ -1007,7 +1077,10 @@ mod tests {
         assert_eq!(jpeg.effective_mime_type(), ComputerMimeTypeV1::Jpeg);
         assert_eq!(jpeg.validate(), Ok(()));
         let jpeg_json = serde_json::to_string(&jpeg).unwrap();
-        assert!(jpeg_json.contains(r#""mimeType":"image/jpeg""#), "{jpeg_json}");
+        assert!(
+            jpeg_json.contains(r#""mimeType":"image/jpeg""#),
+            "{jpeg_json}"
+        );
         assert_eq!(
             serde_json::from_str::<ComputerFrameHeaderV1>(&jpeg_json).unwrap(),
             jpeg
@@ -1024,7 +1097,10 @@ mod tests {
                 r#"{{"width":640,"height":480,"scaleMillis":1000,"capturedAt":1,"chunkBytes":{},"chunkCount":1,"totalBytes":10,"mimeType":"{mime}"}}"#,
                 MAX_CHUNK_BYTES
             );
-            assert!(serde_json::from_str::<ComputerFrameHeaderV1>(&raw).is_err(), "{raw}");
+            assert!(
+                serde_json::from_str::<ComputerFrameHeaderV1>(&raw).is_err(),
+                "{raw}"
+            );
         }
         let numeric = format!(
             r#"{{"width":640,"height":480,"scaleMillis":1000,"capturedAt":1,"chunkBytes":{},"chunkCount":1,"totalBytes":10,"mimeType":3}}"#,

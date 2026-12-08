@@ -339,7 +339,14 @@ fn credential_forms(value: &str) -> Vec<String> {
 }
 
 const CREDENTIAL_STARTS: &[&str] = &[
-    "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "eyJ", "sk-",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "eyJ",
+    "sk-",
 ];
 const ASSIGNMENT_LABELS: &[&str] = &[
     "authorization",
@@ -372,8 +379,7 @@ fn is_jwt_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
 }
 fn is_value_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(byte, b'_' | b'-' | b'.' | b'~' | b'+' | b'/' | b'=')
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'~' | b'+' | b'/' | b'=')
 }
 fn is_value_terminator(byte: u8) -> bool {
     byte.is_ascii_whitespace()
@@ -383,12 +389,9 @@ fn is_value_terminator(byte: u8) -> bool {
         )
 }
 fn boundary_before(text: &str, index: usize) -> bool {
-    text[..index]
-        .chars()
-        .next_back()
-        .map_or(true, |character| {
-            !(character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
-        })
+    text[..index].chars().next_back().map_or(true, |character| {
+        !(character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+    })
 }
 fn boundary_before_label(text: &str, index: usize) -> bool {
     text[..index]
@@ -468,10 +471,7 @@ fn generic_match(text: &str, index: usize) -> Option<GenericMatch> {
             while first_end < bytes.len() && is_jwt_byte(bytes[first_end]) {
                 first_end += 1;
             }
-            if first_end - (index + 3) >= 8
-                && first_end < bytes.len()
-                && bytes[first_end] == b'.'
-            {
+            if first_end - (index + 3) >= 8 && first_end < bytes.len() && bytes[first_end] == b'.' {
                 let second_start = first_end + 1;
                 let mut second_end = second_start;
                 while second_end < bytes.len() && is_jwt_byte(bytes[second_end]) {
@@ -538,7 +538,8 @@ fn scheme_value(text: &str, index: usize) -> Option<(usize, usize)> {
                     .bytes()
                     .any(|byte| byte.is_ascii_digit() || !byte.is_ascii_alphanumeric()))
     } else {
-        value.len() >= 8 && (basic_credential(value) || (cursor == bytes.len() && value.len() >= 24))
+        value.len() >= 8
+            && (basic_credential(value) || (cursor == bytes.len() && value.len() >= 24))
     };
     confident.then_some((start, cursor))
 }
@@ -819,10 +820,7 @@ mod credential_mask_tests {
         for (input, expected) in [
             ("a sk-live-abcdefghijkl b", "a [REDACTED] b"),
             ("ghp_0123456789abcdef", "[REDACTED]"),
-            (
-                "github_pat_11AAAAAAA0yyyyyyyyyyyyyyyyyyyy",
-                "[REDACTED]",
-            ),
+            ("github_pat_11AAAAAAA0yyyyyyyyyyyyyyyyyyyy", "[REDACTED]"),
             (
                 "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmaXh0dXJlIn0.signature_part",
                 "[REDACTED]",
@@ -836,8 +834,14 @@ mod credential_mask_tests {
                 "Authorization: Bearer [REDACTED] scheme",
             ),
             ("authorization: denied", "authorization: [REDACTED]"),
-            ("Authorization: Bearer abc", "Authorization: Bearer [REDACTED]"),
-            ("{\"api_key\":\"opaque-value\"}", "{\"api_key\":\"[REDACTED]\"}"),
+            (
+                "Authorization: Bearer abc",
+                "Authorization: Bearer [REDACTED]",
+            ),
+            (
+                "{\"api_key\":\"opaque-value\"}",
+                "{\"api_key\":\"[REDACTED]\"}",
+            ),
             ("api_key=fixture-secret-value", "api_key=[REDACTED]"),
             ("OPENAI_API_KEY=abc", "OPENAI_API_KEY=[REDACTED]"),
             (

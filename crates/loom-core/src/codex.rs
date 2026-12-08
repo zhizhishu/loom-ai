@@ -513,32 +513,69 @@ pub(crate) struct CodexStdioRelay {
 }
 
 impl CodexStdioRelay {
-    pub(crate) fn prepare(config: &loom_core::cospan_adapter::CospanRuntimeConfig, runtime: &FrozenAgentRuntimeConfig, workspace: &Path) -> Result<Self> {
-        anyhow::ensure!(cfg!(target_os = "linux") && runtime.adapter_kind == AdapterKind::CodexCli, "cospan_native_stdio_unavailable");
+    pub(crate) fn prepare(
+        config: &loom_core::cospan_adapter::CospanRuntimeConfig,
+        runtime: &FrozenAgentRuntimeConfig,
+        workspace: &Path,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            cfg!(target_os = "linux") && runtime.adapter_kind == AdapterKind::CodexCli,
+            "cospan_native_stdio_unavailable"
+        );
         let root = workspace.canonicalize()?;
         let trusted = |file: &Path| -> Result<PathBuf> {
             anyhow::ensure!(file.is_absolute(), "relative relay path");
             let path = file.canonicalize()?;
-            anyhow::ensure!(path.is_file() && !path.starts_with(&root), "relay path inside workspace or not a file");
+            anyhow::ensure!(
+                path.is_file() && !path.starts_with(&root),
+                "relay path inside workspace or not a file"
+            );
             Ok(path)
         };
         let entry = trusted(&config.entry)?;
-        anyhow::ensure!(entry.ends_with("bin/cospan.mjs"), "invalid cospan distribution layout");
-        let dist = entry.parent().and_then(Path::parent).context("invalid cospan distribution")?;
+        anyhow::ensure!(
+            entry.ends_with("bin/cospan.mjs"),
+            "invalid cospan distribution layout"
+        );
+        let dist = entry
+            .parent()
+            .and_then(Path::parent)
+            .context("invalid cospan distribution")?;
         let script_path = dist.join("src/native-stdio.mjs");
         let script = trusted(&script_path)?;
         anyhow::ensure!(script == script_path, "redirected cospan relay script");
-        let digest = runtime.executable_fingerprint.strip_prefix("sha256:").context("unsupported frozen executable fingerprint")?;
-        anyhow::ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "invalid executable fingerprint");
-        Ok(Self { node: trusted(&config.node)?, script, executable: trusted(Path::new(&runtime.executable_path))?, digest: digest.into() })
+        let digest = runtime
+            .executable_fingerprint
+            .strip_prefix("sha256:")
+            .context("unsupported frozen executable fingerprint")?;
+        anyhow::ensure!(
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "invalid executable fingerprint"
+        );
+        Ok(Self {
+            node: trusted(&config.node)?,
+            script,
+            executable: trusted(Path::new(&runtime.executable_path))?,
+            digest: digest.into(),
+        })
     }
 
     pub(crate) fn compatibility(&self, native: &str) -> Result<String> {
-        canonical_json_digest(&json!({"transport":"cospan-native-stdio:v1","node":self.node,"script":self.script,"native":native,"executable":self.executable,"digest":self.digest}))
+        canonical_json_digest(
+            &json!({"transport":"cospan-native-stdio:v1","node":self.node,"script":self.script,"native":native,"executable":self.executable,"digest":self.digest}),
+        )
     }
 
     fn configure(&self, command: &mut Command) {
-        command.arg(&self.script).arg("codex").arg(&self.executable).arg(&self.digest).arg("builtin");
+        command
+            .arg(&self.script)
+            .arg("codex")
+            .arg(&self.executable)
+            .arg(&self.digest)
+            .arg("builtin");
     }
 
     fn validate_environment(spec: &ManagedProcessLaunchSpec) -> Result<()> {
@@ -547,8 +584,22 @@ impl CodexStdioRelay {
             // Refuse instead of deleting or exposing the value. Inspect the final
             // captured env after the member overlay and the Core-owned lease paths.
             anyhow::ensure!(
-                !["NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_"].iter().any(|prefix| name.starts_with(prefix))
-                    && !matches!(name.as_str(), "GLIBC_TUNABLES" | "GCONV_PATH" | "ICU_DATA" | "SSLKEYLOGFILE" | "TZDIR" | "LOCPATH" | "GETCONF_DIR" | "HOSTALIASES" | "RESOLV_HOST_CONF" | "NLSPATH"),
+                !["NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+                    && !matches!(
+                        name.as_str(),
+                        "GLIBC_TUNABLES"
+                            | "GCONV_PATH"
+                            | "ICU_DATA"
+                            | "SSLKEYLOGFILE"
+                            | "TZDIR"
+                            | "LOCPATH"
+                            | "GETCONF_DIR"
+                            | "HOSTALIASES"
+                            | "RESOLV_HOST_CONF"
+                            | "NLSPATH"
+                    ),
                 "cospan relay refuses native loader or Node startup overrides"
             );
         }
@@ -605,10 +656,15 @@ impl CodexHost {
             config.configure_command(&mut command)?;
             // Keep the Host's Run-bound CLI PATH. A second login initialization
             // can put a different installed loom ahead of this process's CLI.
-            if relay.is_none() { command.args(["-c", "allow_login_shell=false"]); }
+            if relay.is_none() {
+                command.args(["-c", "allow_login_shell=false"]);
+            }
         }
         if let Some(relay) = &relay {
-            anyhow::ensure!(builtin_tools.is_some(), "managed Codex host requires leased built-ins");
+            anyhow::ensure!(
+                builtin_tools.is_some(),
+                "managed Codex host requires leased built-ins"
+            );
             relay.configure(&mut command);
         } else {
             command.args([
@@ -633,7 +689,9 @@ impl CodexHost {
             ManagedWindowsArgvDialect::MicrosoftCrt,
             "runtime-host:codex-cli",
         )?;
-        if relay.is_some() { CodexStdioRelay::validate_environment(&spec)?; }
+        if relay.is_some() {
+            CodexStdioRelay::validate_environment(&spec)?;
+        }
         let child = RuntimeProcess::spawn(spec)
             .with_context(|| format!("failed to start {} app-server", codex_path.display()))?;
         let redactor = environment
@@ -914,10 +972,7 @@ impl CodexHost {
         });
     }
 
-    fn spawn_stderr_reader(
-        host: Arc<Self>,
-        stderr: RuntimeStderr,
-    ) -> tokio::task::JoinHandle<()> {
+    fn spawn_stderr_reader(host: Arc<Self>, stderr: RuntimeStderr) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             loop {
@@ -1455,28 +1510,57 @@ impl CodexRuntime {
         };
         let Some(grant) = remote.frozen.codex_hook_grant.as_ref() else {
             // The no-hook RPC sequence and serialized native request are unchanged.
-            return self.start_or_resume_thread_with_config(cwd, options.existing_thread_id, start).await;
+            return self
+                .start_or_resume_thread_with_config(cwd, options.existing_thread_id, start)
+                .await;
         };
         let result = async {
-            let config = self.rpc("config/read", json!({
-                "cwd": remote.frozen.target.workspace_root, "includeLayers": true,
-            })).await.map_err(|_| anyhow::anyhow!("codex_hook_config_unavailable"))?;
-            let listed = self.rpc("hooks/list", json!({
-                "cwds": [remote.frozen.target.workspace_root],
-            })).await.map_err(|_| anyhow::anyhow!("codex_hook_list_unavailable"))?;
+            let config = self
+                .rpc(
+                    "config/read",
+                    json!({
+                        "cwd": remote.frozen.target.workspace_root, "includeLayers": true,
+                    }),
+                )
+                .await
+                .map_err(|_| anyhow::anyhow!("codex_hook_config_unavailable"))?;
+            let listed = self
+                .rpc(
+                    "hooks/list",
+                    json!({
+                        "cwds": [remote.frozen.target.workspace_root],
+                    }),
+                )
+                .await
+                .map_err(|_| anyhow::anyhow!("codex_hook_list_unavailable"))?;
             let trust = hook_trust::NativeHookTrust::prepare(
-                bundle, grant, &remote.frozen.target.workspace_root,
-                &remote.frozen.target.program, &config, &listed,
+                bundle,
+                grant,
+                &remote.frozen.target.workspace_root,
+                &remote.frozen.target.program,
+                &config,
+                &listed,
             )?;
             start.config = Some(trust.merge_thread_config(start.config.take())?);
-            self.start_or_resume_thread_verified(cwd, options.existing_thread_id, start, Some(&trust)).await
-        }.await;
+            self.start_or_resume_thread_verified(
+                cwd,
+                options.existing_thread_id,
+                start,
+                Some(&trust),
+            )
+            .await
+        }
+        .await;
         if result.is_err() {
             // A failed native trust/policy proof must not return this Host to the
             // warm pool. A timeout retains the transport's existing unknown
             // cleanup evidence; it is never reported as a positive tree receipt.
             self.host.alive.store(false, Ordering::Release);
-            if !self.host.force_reap_until(tokio::time::Instant::now() + Duration::from_secs(4)).await {
+            if !self
+                .host
+                .force_reap_until(tokio::time::Instant::now() + Duration::from_secs(4))
+                .await
+            {
                 return result.context("codex_hook_cleanup_unknown");
             }
         }
@@ -1649,7 +1733,8 @@ impl CodexRuntime {
         existing_thread_id: Option<&str>,
         options: CodexThreadStartOptions<'_>,
     ) -> Result<String> {
-        self.start_or_resume_thread_verified(cwd, existing_thread_id, options, None).await
+        self.start_or_resume_thread_verified(cwd, existing_thread_id, options, None)
+            .await
     }
 
     async fn start_or_resume_thread_verified(
@@ -1679,16 +1764,28 @@ impl CodexRuntime {
         }
         if let Some(trust) = trust {
             trust.verify_launch_response(
-                verification_request.as_ref().context("codex_hook_launch_contract_missing")?,
+                verification_request
+                    .as_ref()
+                    .context("codex_hook_launch_contract_missing")?,
                 &result,
             )?;
-            let scoped = self.rpc("hooks/list", json!({"threadId": thread_id})).await
+            let scoped = self
+                .rpc("hooks/list", json!({"threadId": thread_id}))
+                .await
                 .map_err(|_| anyhow::anyhow!("codex_hook_thread_list_unavailable"))?;
             trust.verify_thread_hooks(&scoped)?;
-            let global_config = self.rpc("config/read", json!({
-                "cwd": cwd.to_string_lossy(), "includeLayers": true,
-            })).await.map_err(|_| anyhow::anyhow!("codex_hook_config_unavailable"))?;
-            let global_hooks = self.rpc("hooks/list", json!({"cwds": [cwd.to_string_lossy()]})).await
+            let global_config = self
+                .rpc(
+                    "config/read",
+                    json!({
+                        "cwd": cwd.to_string_lossy(), "includeLayers": true,
+                    }),
+                )
+                .await
+                .map_err(|_| anyhow::anyhow!("codex_hook_config_unavailable"))?;
+            let global_hooks = self
+                .rpc("hooks/list", json!({"cwds": [cwd.to_string_lossy()]}))
+                .await
                 .map_err(|_| anyhow::anyhow!("codex_hook_list_unavailable"))?;
             trust.verify_global_unchanged(&global_config, &global_hooks)?;
         }
@@ -2050,21 +2147,48 @@ mod native_policy_tests {
     fn cospan_stdio_host_identity_and_startup_environment() {
         use super::*;
         let relay = CodexStdioRelay {
-            node: "/trusted/node".into(), script: "/trusted/native-stdio.mjs".into(),
-            executable: "/trusted/codex".into(), digest: "a".repeat(64),
+            node: "/trusted/node".into(),
+            script: "/trusted/native-stdio.mjs".into(),
+            executable: "/trusted/codex".into(),
+            digest: "a".repeat(64),
         };
         let native = "frozen-native-identity";
         assert_ne!(relay.compatibility(native).unwrap(), native);
         let mut different = relay.clone();
         different.digest = "b".repeat(64);
-        assert_ne!(relay.compatibility(native).unwrap(), different.compatibility(native).unwrap());
+        assert_ne!(
+            relay.compatibility(native).unwrap(),
+            different.compatibility(native).unwrap()
+        );
         let mut command = Command::new(std::env::current_exe().unwrap());
         relay.configure(&mut command);
-        let args: Vec<_> = command.as_std().get_args().map(|s| s.to_str().unwrap()).collect();
-        assert_eq!(args, ["/trusted/native-stdio.mjs", "codex", "/trusted/codex", relay.digest.as_str(), "builtin"]);
+        let args: Vec<_> = command
+            .as_std()
+            .get_args()
+            .map(|s| s.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "/trusted/native-stdio.mjs",
+                "codex",
+                "/trusted/codex",
+                relay.digest.as_str(),
+                "builtin"
+            ]
+        );
         command.env("NODE_OPTIONS", "blocked-test-value");
-        let spec = ManagedProcessLaunchSpec::capture(&command, ManagedProcessPurpose::RuntimeHost, ManagedStdinPolicy::Piped, ManagedWindowsArgvDialect::MicrosoftCrt, "test").unwrap();
-        let error = CodexStdioRelay::validate_environment(&spec).unwrap_err().to_string();
+        let spec = ManagedProcessLaunchSpec::capture(
+            &command,
+            ManagedProcessPurpose::RuntimeHost,
+            ManagedStdinPolicy::Piped,
+            ManagedWindowsArgvDialect::MicrosoftCrt,
+            "test",
+        )
+        .unwrap();
+        let error = CodexStdioRelay::validate_environment(&spec)
+            .unwrap_err()
+            .to_string();
         assert!(!error.contains("blocked-test-value"));
     }
 
@@ -2233,7 +2357,7 @@ pub(crate) fn codex_mcp_session_config(
                     value["cwd"] = json!(cwd);
                 }
                 value
-            },
+            }
             McpServerDefinition::StreamableHttp { url, headers } => json!({
                 "url": url,
                 "http_headers": headers,
@@ -2484,7 +2608,8 @@ impl CodexCliRuntimeAdapter {
         &self,
         request: CodexAgentRunRuntimeRequest<'_>,
     ) -> Result<Arc<CodexRuntime>> {
-        self.ensure_agent_run_runtime_with_relay(request, None).await
+        self.ensure_agent_run_runtime_with_relay(request, None)
+            .await
     }
 
     pub(crate) async fn ensure_agent_run_runtime_with_relay(
@@ -2492,7 +2617,10 @@ impl CodexCliRuntimeAdapter {
         request: CodexAgentRunRuntimeRequest<'_>,
         relay: Option<CodexStdioRelay>,
     ) -> Result<Arc<CodexRuntime>> {
-        anyhow::ensure!(relay.is_none() || request.remote_launch.is_none(), "managed relay is local only");
+        anyhow::ensure!(
+            relay.is_none() || request.remote_launch.is_none(),
+            "managed relay is local only"
+        );
         let CodexAgentRunRuntimeRequest {
             agent_run_id,
             execution_epoch,
@@ -2546,7 +2674,10 @@ impl CodexCliRuntimeAdapter {
                     Some(remote) => runtime
                         .host
                         .validate_remote_identity(remote, runtime_compatibility_digest)?,
-                    None => anyhow::ensure!(!runtime.host.is_remote() && runtime.host.stdio_relay == relay, "local_codex_transport_identity_mismatch"),
+                    None => anyhow::ensure!(
+                        !runtime.host.is_remote() && runtime.host.stdio_relay == relay,
+                        "local_codex_transport_identity_mismatch"
+                    ),
                 }
                 return Ok(runtime);
             }
@@ -4395,7 +4526,10 @@ for line in sys.stdin:
                             chain.contains("memory configuration rejected"),
                             "{scenario}: {chain}"
                         ),
-                        _ => assert!(chain.contains("protocol incompatible"), "{scenario}: {chain}"),
+                        _ => assert!(
+                            chain.contains("protocol incompatible"),
+                            "{scenario}: {chain}"
+                        ),
                     }
                 } else {
                     let runtime = result.unwrap();

@@ -273,17 +273,24 @@ impl MissionGit {
             command.env("GIT_INDEX_FILE", git_compatible_path(index));
         }
         let deadline = match self.child_deadline {
-            Some(deadline) => deadline.checked_duration_since(Instant::now())
+            Some(deadline) => deadline
+                .checked_duration_since(Instant::now())
                 .context("pi.subagent_git_budget_exhausted")?,
             None => Duration::from_secs(120),
         };
         if self.child_deadline.is_some() {
             // Suppress incidental repository hooks/fsmonitor during Core-owned probes.
-            command.env("GIT_CONFIG_COUNT", "3")
+            command
+                .env("GIT_CONFIG_COUNT", "3")
                 .env("GIT_CONFIG_KEY_0", "core.hooksPath")
-                .env("GIT_CONFIG_VALUE_0", if cfg!(windows) { "NUL" } else { "/dev/null" })
-                .env("GIT_CONFIG_KEY_1", "core.fsmonitor").env("GIT_CONFIG_VALUE_1", "false")
-                .env("GIT_CONFIG_KEY_2", "protocol.ext.allow").env("GIT_CONFIG_VALUE_2", "never");
+                .env(
+                    "GIT_CONFIG_VALUE_0",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                )
+                .env("GIT_CONFIG_KEY_1", "core.fsmonitor")
+                .env("GIT_CONFIG_VALUE_1", "false")
+                .env("GIT_CONFIG_KEY_2", "protocol.ext.allow")
+                .env("GIT_CONFIG_VALUE_2", "never");
         }
         let output = run_bounded_command_with_input(
             &mut command,
@@ -453,7 +460,9 @@ impl MissionGit {
         parent_cwd: &Path,
         child_id: &str,
     ) -> Result<String> {
-        let base = self.text(parent_cwd, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+        let base = self
+            .text(parent_cwd, &["rev-parse", "--verify", "HEAD^{commit}"])
+            .await?;
         ensure!(Self::valid_object_id(&base), "pi.subagent_base_invalid");
         ensure!(
             !child_id.is_empty()
@@ -493,14 +502,16 @@ impl MissionGit {
                 .await
             }
             Ok(output) => Err(anyhow::anyhow!(
-                "pi.subagent_base_fetch_failed: {}", output.stderr.lossy_text()
+                "pi.subagent_base_fetch_failed: {}",
+                output.stderr.lossy_text()
             )),
             Err(error) => Err(error),
         };
         // Give ref deletion its own small budget even if fetch consumed the preparation budget.
         let mut cleanup = self.clone();
         cleanup.child_deadline = Some(Instant::now() + Duration::from_millis(500));
-        let _ = cleanup.output(
+        let _ = cleanup
+            .output(
                 &repository.root,
                 &["update-ref".into(), "-d".into(), reference.into()],
                 None,
@@ -511,9 +522,13 @@ impl MissionGit {
     }
 
     async fn child_writer(&self, key: &Path) -> Result<GitWriter> {
-        let remaining = self.child_deadline.context("pi.subagent_git_budget_missing")?
-            .checked_duration_since(Instant::now()).context("pi.subagent_git_budget_exhausted")?;
-        tokio::time::timeout(remaining, git_writer(key)).await
+        let remaining = self
+            .child_deadline
+            .context("pi.subagent_git_budget_missing")?
+            .checked_duration_since(Instant::now())
+            .context("pi.subagent_git_budget_exhausted")?;
+        tokio::time::timeout(remaining, git_writer(key))
+            .await
             .context("pi.subagent_git_writer_timeout")
     }
 
@@ -595,8 +610,11 @@ impl MissionGit {
         {
             let mut git = self.clone();
             git.child_deadline = Some(Instant::now() + Duration::from_secs(10));
-            let Ok(_writer) = git.child_writer(&child.git_common_dir).await else { return; };
-            let _ = git.output(
+            let Ok(_writer) = git.child_writer(&child.git_common_dir).await else {
+                return;
+            };
+            let _ = git
+                .output(
                     &child.repository_root,
                     &[
                         "worktree".into(),
@@ -2031,7 +2049,7 @@ impl ChildChanges {
         bounded_utf8(
             &format!(
                 "{} file(s) changed; {} listed, {} omitted; {} committed, {} uncommitted; \
-                 commits ahead of base: {}; {} byte(s) listed; sha256:{}\n{}", 
+                 commits ahead of base: {}; {} byte(s) listed; sha256:{}\n{}",
                 self.total,
                 listed,
                 omitted,
@@ -2051,7 +2069,9 @@ impl ChildChanges {
 /// anything; every other outcome keeps the tree for a person to look at.
 #[derive(Debug)]
 pub enum ChildSettlement {
-    Removed { changes: ChildChanges },
+    Removed {
+        changes: ChildChanges,
+    },
     Retained {
         changes: ChildChanges,
         /// `tree_unconfirmed` | `changed` | `commits`
@@ -2107,11 +2127,7 @@ pub struct ChildWorktree {
 
 impl ChildWorktree {
     /// Core entry: detach the child at the parent Run's own HEAD commit.
-    pub async fn create(
-        parent_cwd: &Path,
-        root: &Path,
-        child_call_id: &str,
-    ) -> Result<Self> {
+    pub async fn create(parent_cwd: &Path, root: &Path, child_call_id: &str) -> Result<Self> {
         let child_call_id = validate_child_call_id(child_call_id)?;
         let mut git = MissionGit::discover()?;
         git.child_deadline = Some(Instant::now() + Duration::from_secs(15));
@@ -2142,10 +2158,15 @@ impl ChildWorktree {
             &requested,
             &working_directory,
         ])?;
-        ensure!(!path_occupied(&requested)?, "pi.subagent_child_path_occupied");
+        ensure!(
+            !path_occupied(&requested)?,
+            "pi.subagent_child_path_occupied"
+        );
         // Local snapshot only: still use a private run ref and never shared FETCH_HEAD.
         // This is the production Mikka fetch path, not a remote-selection framework.
-        let base_sha = git.fetch_pi_subagent_base(&repository, &parent_cwd, &id).await?;
+        let base_sha = git
+            .fetch_pi_subagent_base(&repository, &parent_cwd, &id)
+            .await?;
         let branch_or_ref = format!("detached@{base_sha}");
         let output = {
             let _writer = git.child_writer(&repository.common_dir).await?;
@@ -2173,8 +2194,7 @@ impl ChildWorktree {
             child_call_id: child_call_id.to_string(),
             git_common_dir: repository.common_dir.clone(),
             repository_root: repository.root.clone(),
-            worktree_path: fs::canonicalize(&requested)
-                .context("pi.subagent_worktree_missing")?,
+            worktree_path: fs::canonicalize(&requested).context("pi.subagent_worktree_missing")?,
             working_directory,
             base_sha,
             base_kind: "parent_head",
@@ -2213,9 +2233,12 @@ impl ChildWorktree {
 
     /// `payload.childWorkspace` for the existing `loom.subagent.terminal` audit.
     pub fn settlement_evidence(&self, settlement: &ChildSettlement) -> serde_json::Value {
-        let mut evidence = self.evidence_document(settlement.changes(), settlement.cleanup_status());
+        let mut evidence =
+            self.evidence_document(settlement.changes(), settlement.cleanup_status());
         match settlement {
-            ChildSettlement::Retained { reason, .. } => evidence["cleanupReason"] = serde_json::json!(reason),
+            ChildSettlement::Retained { reason, .. } => {
+                evidence["cleanupReason"] = serde_json::json!(reason)
+            }
             ChildSettlement::Failed { reason, diagnostic } => {
                 evidence["cleanupReason"] = serde_json::json!(reason);
                 evidence["diagnostic"] = serde_json::json!(diagnostic);
@@ -2314,7 +2337,8 @@ impl ChildWorktree {
                 ],
             )
             .await?;
-        let status = git.bytes(
+        let status = git
+            .bytes(
                 cwd,
                 &[
                     "status",
@@ -2360,16 +2384,33 @@ impl ChildWorktree {
             }
         }
         let ahead_sha = format!("{}..HEAD", self.base_sha);
-        let ahead = git.text(cwd, &["rev-list", "--count", &ahead_sha])
+        let ahead = git
+            .text(cwd, &["rev-list", "--count", &ahead_sha])
             .await?
             .parse::<u64>()
             .unwrap_or(0);
-        let stat = git.text(cwd, &[
-            "diff", "--no-ext-diff", "--no-textconv", "--stat", &self.base_sha, "--",
-        ]).await?;
+        let stat = git
+            .text(
+                cwd,
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--stat",
+                    &self.base_sha,
+                    "--",
+                ],
+            )
+            .await?;
         Ok(ChildChanges {
-            files, total, committed: committed_count, dirty: dirty_count,
-            ahead, bytes, digest, stat: bounded_utf8(&stat, CHILD_MAX_DIFF_SUMMARY_BYTES),
+            files,
+            total,
+            committed: committed_count,
+            dirty: dirty_count,
+            ahead,
+            bytes,
+            digest,
+            stat: bounded_utf8(&stat, CHILD_MAX_DIFF_SUMMARY_BYTES),
         })
     }
 
@@ -2381,7 +2422,8 @@ impl ChildWorktree {
     pub async fn finish(&self, tree_confirmed: bool) -> ChildSettlement {
         if !tree_confirmed {
             return ChildSettlement::Retained {
-                changes: ChildChanges::default(), reason: "tree_unconfirmed",
+                changes: ChildChanges::default(),
+                reason: "tree_unconfirmed",
             };
         }
         let changes = match self.changes().await {
@@ -2417,11 +2459,15 @@ impl ChildWorktree {
         {
             let _writer = match git.child_writer(&self.git_common_dir).await {
                 Ok(writer) => writer,
-                Err(error) => return ChildSettlement::Failed {
-                    reason: "writer_timeout", diagnostic: bounded_diagnostic(&format!("{error:#}")),
-                },
+                Err(error) => {
+                    return ChildSettlement::Failed {
+                        reason: "writer_timeout",
+                        diagnostic: bounded_diagnostic(&format!("{error:#}")),
+                    };
+                }
             };
-            let removed = git.output(
+            let removed = git
+                .output(
                     &self.repository_root,
                     &[
                         "worktree".into(),
@@ -2470,13 +2516,22 @@ fn prepare_child_root(root: &Path, repository_root: &Path) -> Result<PathBuf> {
     let mut ancestor = root;
     let mut suffix = Vec::new();
     while !ancestor.exists() {
-        suffix.push(ancestor.file_name().context("pi.subagent_root_invalid")?.to_owned());
+        suffix.push(
+            ancestor
+                .file_name()
+                .context("pi.subagent_root_invalid")?
+                .to_owned(),
+        );
         ancestor = ancestor.parent().context("pi.subagent_root_invalid")?;
     }
     let mut candidate = fs::canonicalize(ancestor)?;
-    for component in suffix.into_iter().rev() { candidate.push(component); }
-    ensure!(!candidate.starts_with(repository_root) && !repository_root.starts_with(&candidate),
-        "pi.subagent_root_inside_repository");
+    for component in suffix.into_iter().rev() {
+        candidate.push(component);
+    }
+    ensure!(
+        !candidate.starts_with(repository_root) && !repository_root.starts_with(&candidate),
+        "pi.subagent_root_inside_repository"
+    );
     fs::create_dir_all(root)?;
     #[cfg(unix)]
     {
@@ -2497,7 +2552,10 @@ fn enforce_child_path_budget(paths: &[&Path]) -> Result<()> {
     let mut total = 0usize;
     for path in paths {
         let chars = path.as_os_str().to_string_lossy().chars().count();
-        ensure!(chars <= CHILD_MAX_OWNED_PATH_CHARS, "pi.subagent_path_too_long");
+        ensure!(
+            chars <= CHILD_MAX_OWNED_PATH_CHARS,
+            "pi.subagent_path_too_long"
+        );
         total = total.saturating_add(chars);
     }
     ensure!(
@@ -3709,7 +3767,11 @@ mod tests {
                 [&camp_id],
             )
             .unwrap();
-        let insert = |id: &str, host: &str, worktree: &str, state: &str, diagnostic: Option<&str>,
+        let insert = |id: &str,
+                      host: &str,
+                      worktree: &str,
+                      state: &str,
+                      diagnostic: Option<&str>,
                       created_at: &str| {
             connection
                 .execute(
@@ -3762,9 +3824,11 @@ mod tests {
         connection
             .execute("DELETE FROM mission_workspace WHERE id='ws_local'", [])
             .unwrap();
-        assert!(local_workspace(connection, "mission_host_scope")
-            .unwrap()
-            .is_none());
+        assert!(
+            local_workspace(connection, "mission_host_scope")
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             cleanup_projection(connection, "mission_host_scope", &camp_id).unwrap(),
             (false, false, false, None)
@@ -3811,8 +3875,17 @@ mod tests {
         let parent_head = git.text(&repo, &["rev-parse", "HEAD"]).await.unwrap();
         let repository = git.inspect(&repo).await.unwrap().unwrap();
         let writer = git_writer(&repository.common_dir).await;
-        let queued = Arc::clone(GIT_WRITERS.lock().unwrap().get(&repository.common_dir).unwrap());
-        assert!(queued.try_lock().is_err(), "same-repository config writers must queue");
+        let queued = Arc::clone(
+            GIT_WRITERS
+                .lock()
+                .unwrap()
+                .get(&repository.common_dir)
+                .unwrap(),
+        );
+        assert!(
+            queued.try_lock().is_err(),
+            "same-repository config writers must queue"
+        );
         drop(writer);
         let call_ids = [
             format!("sha256:{}", "a".repeat(64)),
@@ -3842,11 +3915,12 @@ mod tests {
             fs::read_to_string(repo.join("shared.txt")).unwrap(),
             "parent\n"
         );
-        assert!(git
-            .bytes(&repo, &["status", "--porcelain"])
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            git.bytes(&repo, &["status", "--porcelain"])
+                .await
+                .unwrap()
+                .is_empty()
+        );
         let started = first.evidence();
         assert_eq!(started["mode"], CHILD_WORKTREE_MODE);
         assert_eq!(started["cleanupStatus"], "prepared");
@@ -3875,10 +3949,12 @@ mod tests {
                 serde_json::to_vec(&evidence).unwrap().len() <= CHILD_MAX_EVIDENCE_BYTES,
                 "the settled evidence must fit the audit budget too"
             );
-            assert!(evidence["diffSummary"]
-                .as_str()
-                .unwrap()
-                .contains("sha256:"));
+            assert!(
+                evidence["diffSummary"]
+                    .as_str()
+                    .unwrap()
+                    .contains("sha256:")
+            );
             assert!(child.worktree_path().is_dir());
         }
         // Both concurrent add/remove sequences completed without config.lock races.
@@ -3898,7 +3974,9 @@ mod tests {
             .err()
             .expect("a writing child needs Git and its own worktree");
         assert!(
-            error.to_string().contains("pi.subagent_repository_required"),
+            error
+                .to_string()
+                .contains("pi.subagent_repository_required"),
             "{error:#}"
         );
         assert!(!children.exists());
@@ -3914,15 +3992,20 @@ mod tests {
         let fetch_head = git
             .text(
                 &repo,
-                &["rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD"],
+                &[
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-path",
+                    "FETCH_HEAD",
+                ],
             )
             .await
             .unwrap();
         assert!(!Path::new(&fetch_head).exists());
         git.reset_command_count();
         let child = ChildWorktree::create(&repo, &children, "sha256:fetch")
-        .await
-        .unwrap();
+            .await
+            .unwrap();
         assert_eq!(child.base_sha(), release.as_str());
         let calls = child.git.take_invocations();
         let fetch = calls
@@ -3944,19 +4027,19 @@ mod tests {
             fetch
                 .iter()
                 .any(|arg| arg == &format!("+{release}:refs/loom/pi-subagent/{}", child.id())),
-
             "{fetch:?}"
         );
         // The private ref existed only for this call, and FETCH_HEAD was never written.
         assert!(!Path::new(&fetch_head).exists());
-        assert!(git
-            .bytes(
+        assert!(
+            git.bytes(
                 &repo,
                 &["for-each-ref", "--format=%(refname)", "refs/loom/"],
             )
             .await
             .unwrap()
-            .is_empty());
+            .is_empty()
+        );
         assert!(matches!(
             child.finish(true).await,
             ChildSettlement::Removed { .. }
@@ -3988,10 +4071,12 @@ mod tests {
         assert!(matches!(&removed, ChildSettlement::Removed { .. }));
         assert_eq!(removed.cleanup_status(), "removed");
         assert!(!clean_path.exists());
-        assert!(clean.settlement_evidence(&removed)["changedFiles"]
-            .as_array()
-            .unwrap()
-            .is_empty());
+        assert!(
+            clean.settlement_evidence(&removed)["changedFiles"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
 
         let dirty = ChildWorktree::create(&repo, &children, "sha256:dirty")
             .await
@@ -3999,7 +4084,13 @@ mod tests {
         fs::write(dirty.worktree_path().join("kept.txt"), "kept\n").unwrap();
         let retained = dirty.finish(true).await;
         assert!(
-            matches!(&retained, ChildSettlement::Retained { reason: "changed", .. }),
+            matches!(
+                &retained,
+                ChildSettlement::Retained {
+                    reason: "changed",
+                    ..
+                }
+            ),
             "{retained:?}"
         );
         assert!(dirty.worktree_path().join("kept.txt").is_file());
@@ -4015,12 +4106,21 @@ mod tests {
         git.bytes(committing.worktree_path(), &["add", "committed.txt"])
             .await
             .unwrap();
-        git.bytes(committing.worktree_path(), &["commit", "-m", "child commit"])
-            .await
-            .unwrap();
+        git.bytes(
+            committing.worktree_path(),
+            &["commit", "-m", "child commit"],
+        )
+        .await
+        .unwrap();
         let committed = committing.finish(true).await;
         assert!(
-            matches!(&committed, ChildSettlement::Retained { reason: "changed", .. }),
+            matches!(
+                &committed,
+                ChildSettlement::Retained {
+                    reason: "changed",
+                    ..
+                }
+            ),
             "a commit is work too: {committed:?}"
         );
 

@@ -90,26 +90,38 @@ impl RemoteRuntimeServices {
     /// Workspace requests share the embedding Host lifetime, but have their own
     /// journal and transport authority. Reinstalling the same Arc is idempotent.
     pub fn install_workspace_transport(
-        &self, transport: Arc<dyn WorkspaceRpcTransport>,
+        &self,
+        transport: Arc<dyn WorkspaceRpcTransport>,
     ) -> Result<(), RemoteProcessError> {
-        let mut current = self.workspace.write().map_err(|_| RemoteProcessError::Unavailable)?;
+        let mut current = self
+            .workspace
+            .write()
+            .map_err(|_| RemoteProcessError::Unavailable)?;
         if self.closed.load(Ordering::Acquire) {
             return Err(RemoteProcessError::Unavailable);
         }
         if let Some(existing) = current.as_ref() {
-            return if Arc::ptr_eq(existing, &transport) { Ok(()) }
-                else { Err(RemoteProcessError::IdentityMismatch) };
+            return if Arc::ptr_eq(existing, &transport) {
+                Ok(())
+            } else {
+                Err(RemoteProcessError::IdentityMismatch)
+            };
         }
         *current = Some(transport);
         Ok(())
     }
 
-    pub fn workspace_transport(&self) -> Result<Arc<dyn WorkspaceRpcTransport>, RemoteProcessError> {
+    pub fn workspace_transport(
+        &self,
+    ) -> Result<Arc<dyn WorkspaceRpcTransport>, RemoteProcessError> {
         if self.closed.load(Ordering::Acquire) {
             return Err(RemoteProcessError::Unavailable);
         }
-        self.workspace.read().map_err(|_| RemoteProcessError::Unavailable)?
-            .clone().ok_or(RemoteProcessError::Unavailable)
+        self.workspace
+            .read()
+            .map_err(|_| RemoteProcessError::Unavailable)?
+            .clone()
+            .ok_or(RemoteProcessError::Unavailable)
     }
 
     /// Called only when the unique Core runner has completed or is abandoned.

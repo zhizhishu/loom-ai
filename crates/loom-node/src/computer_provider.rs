@@ -26,8 +26,8 @@
 //! * **no optimistic success** — an input whose outcome is unknown (timeout,
 //!   cancellation, refusal) leaves the device *unproven*, and all further input is
 //!   refused until a release from the current epoch proves cleanup.
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use crate::shower_provider::ShowerProvider;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use loom_protocol::ClientMessage;
 use loom_protocol::computer::{
     COMPUTER_VERSION, ComputerBoundsV1, ComputerCodeV1, ComputerDeviceV1, ComputerFrameChunkV1,
@@ -245,10 +245,7 @@ impl ComputerHost {
         // before the physical helper is even considered, so an unavailable
         // physical device never hides a configured virtual one. There is no
         // fallback in either direction.
-        if matches!(
-            request.surface.as_ref(),
-            Some(ComputerSurfaceV1::Virtual)
-        ) {
+        if matches!(request.surface.as_ref(), Some(ComputerSurfaceV1::Virtual)) {
             self.handle_virtual(request, epoch, output);
             return;
         }
@@ -308,10 +305,8 @@ impl ComputerHost {
         let Ok(permit) = self.jobs.clone().try_acquire_owned() else {
             // The virtual screen has its own busy code: a saturated node must not
             // be reported as a physical-device refusal.
-            let reply = ComputerReplyV1::refusal(
-                &request.request_id,
-                ComputerCodeV1::VirtualScreenBusy,
-            );
+            let reply =
+                ComputerReplyV1::refusal(&request.request_id, ComputerCodeV1::VirtualScreenBusy);
             let _ = output.try_send(ClientMessage::ComputerReply { reply });
             return;
         };
@@ -343,7 +338,10 @@ impl ComputerHost {
         &self,
         output: mpsc::Sender<ClientMessage>,
         epoch: u64,
-        result: (ComputerReplyV1, Option<(String, ComputerFrameHeaderV1, Vec<u8>)>),
+        result: (
+            ComputerReplyV1,
+            Option<(String, ComputerFrameHeaderV1, Vec<u8>)>,
+        ),
     ) {
         if self.epoch.load(Ordering::SeqCst) != epoch {
             return;
@@ -410,11 +408,17 @@ impl ComputerHost {
                 Err(code) => (ComputerReplyV1::refusal(&request_id, code), None),
             },
             ComputerOpV1::Input { input } => match self.apply_input(epoch, &request_id, input) {
-                Ok(()) => (ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok), None),
+                Ok(()) => (
+                    ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok),
+                    None,
+                ),
                 Err(code) => (ComputerReplyV1::refusal(&request_id, code), None),
             },
             ComputerOpV1::Release {} => match self.release(epoch, &request_id) {
-                Ok(()) => (ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok), None),
+                Ok(()) => (
+                    ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok),
+                    None,
+                ),
                 Err(code) => (ComputerReplyV1::refusal(&request_id, code), None),
             },
         }
@@ -1084,10 +1088,8 @@ mod tests {
         let Some(python) = test_python() else {
             return;
         };
-        let script = std::env::temp_dir().join(format!(
-            "loom-computer-sleep-{}.py",
-            std::process::id()
-        ));
+        let script =
+            std::env::temp_dir().join(format!("loom-computer-sleep-{}.py", std::process::id()));
         std::fs::write(&script, b"import time\ntime.sleep(30)\n").unwrap();
         let launch = HelperLaunch {
             python,
@@ -1130,7 +1132,11 @@ mod tests {
     #[test]
     fn computer_is_off_until_both_absolute_paths_exist() {
         // Default: disabled. Nothing is advertised, so nothing can be routed.
-        assert!(ComputerHost::open(None, None).advertised_versions().is_empty());
+        assert!(
+            ComputerHost::open(None, None)
+                .advertised_versions()
+                .is_empty()
+        );
         // A relative path is never accepted, even beside a valid interpreter.
         assert!(
             ComputerHost::open(
@@ -1205,7 +1211,10 @@ mod tests {
             "linux-x11",
         );
         let (output, mut replies) = tokio::sync::mpsc::channel(8);
-        host.handle(virtual_request("req_virtual_1", ComputerOpV1::Info {}), output);
+        host.handle(
+            virtual_request("req_virtual_1", ComputerOpV1::Info {}),
+            output,
+        );
         let answer = next_reply(&mut replies).await;
         assert_eq!(answer.request_id, "req_virtual_1");
         assert_eq!(answer.code, ComputerCodeV1::VirtualScreenUnavailable);
@@ -1225,7 +1234,10 @@ mod tests {
         let physical: Arc<dyn HelperRunner> = runner.clone();
         let host = ComputerHost::with_runner(physical, "linux-x11");
         let (output, mut replies) = tokio::sync::mpsc::channel(8);
-        host.handle(virtual_request("req_virtual_2", ComputerOpV1::Info {}), output);
+        host.handle(
+            virtual_request("req_virtual_2", ComputerOpV1::Info {}),
+            output,
+        );
         assert_eq!(
             next_reply(&mut replies).await.code,
             ComputerCodeV1::VirtualScreenUnavailable
@@ -1239,16 +1251,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_physical_request_never_reaches_the_virtual_screen() {
-        let sidecar = crate::shower_provider::testing::mock(
-            &crate::shower_provider::testing::ready_script(),
-        );
+        let sidecar =
+            crate::shower_provider::testing::mock(&crate::shower_provider::testing::ready_script());
         let host = ComputerHost::with_devices(
             None,
             Some(sidecar.provider(crate::shower_provider::testing::budgets())),
             "linux-x11",
         );
         let (output, mut replies) = tokio::sync::mpsc::channel(8);
-        host.handle(physical_request("req_physical_1", ComputerOpV1::Info {}), output);
+        host.handle(
+            physical_request("req_physical_1", ComputerOpV1::Info {}),
+            output,
+        );
         // No physical helper is configured, so this is refused instead of being
         // routed to the virtual screen.
         assert_eq!(
@@ -1272,9 +1286,8 @@ mod tests {
             vec![COMPUTER_VERSION],
             "the transport must not be announced twice"
         );
-        let sidecar = crate::shower_provider::testing::mock(
-            &crate::shower_provider::testing::ready_script(),
-        );
+        let sidecar =
+            crate::shower_provider::testing::mock(&crate::shower_provider::testing::ready_script());
         let host = ComputerHost::with_devices(
             None,
             Some(sidecar.provider(crate::shower_provider::testing::budgets())),

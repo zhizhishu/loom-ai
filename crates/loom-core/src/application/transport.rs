@@ -67,9 +67,12 @@ impl CoreService {
 
     /// Trusted in-process embedding capability; never a public JSON operation.
     pub fn install_workspace_rpc_transport(
-        &self, transport: Arc<dyn crate::workspace_rpc_transport::WorkspaceRpcTransport>,
+        &self,
+        transport: Arc<dyn crate::workspace_rpc_transport::WorkspaceRpcTransport>,
     ) -> Result<()> {
-        self.remote_runtime_services.install_workspace_transport(transport).map_err(Into::into)
+        self.remote_runtime_services
+            .install_workspace_transport(transport)
+            .map_err(Into::into)
     }
 
     pub fn remote_process_launcher(

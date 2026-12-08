@@ -259,8 +259,7 @@ fn acceptance_at(root: &Path) -> Result<()> {
 /// from "B refused the run", which both used to surface as a run failure.
 #[cfg(target_os = "linux")]
 fn wait_node_online(origin: &str, data_dir: &Path, limit: Duration) -> Result<String> {
-    let admin =
-        loom_web::stored_administrator_token(data_dir)?.context("administrator token")?;
+    let admin = loom_web::stored_administrator_token(data_dir)?.context("administrator token")?;
     let host = origin
         .trim_start_matches("https://")
         .trim_start_matches("http://")
@@ -289,16 +288,17 @@ fn online_remote_node(host: &str, login_body: &str) -> Result<Option<String>> {
     if status != 200 {
         bail!("administrator login returned {status}");
     }
-    let session = serde_json::from_str::<serde_json::Value>(&text)
-        .context("login was not JSON")?["token"]
-        .as_str()
-        .context("login had no session token")?
-        .to_owned();
+    let session =
+        serde_json::from_str::<serde_json::Value>(&text).context("login was not JSON")?["token"]
+            .as_str()
+            .context("login had no session token")?
+            .to_owned();
     let (status, text) = http_request(host, "GET", "/api/v1/nodes", Some(&session), None)?;
     if status != 200 {
         bail!("node list returned {status}");
     }
-    let listed: serde_json::Value = serde_json::from_str(&text).context("node list was not JSON")?;
+    let listed: serde_json::Value =
+        serde_json::from_str(&text).context("node list was not JSON")?;
     for node in listed["nodes"].as_array().cloned().unwrap_or_default() {
         if node["role"].as_str() != Some("remote") || node["status"].as_str() != Some("online") {
             continue;
@@ -379,7 +379,10 @@ fn preserve_evidence(root: &Path) {
             }
         }
     }
-    eprintln!("B1 evidence: copied {copied} file(s) to {}", target.display());
+    eprintln!(
+        "B1 evidence: copied {copied} file(s) to {}",
+        target.display()
+    );
 }
 
 /// `create_new` refuses an existing file or symlink, so an earlier run is never
@@ -524,7 +527,10 @@ fn http_request(
 #[cfg(target_os = "linux")]
 #[allow(clippy::while_let_loop)]
 fn decode_http_body(head: &str, raw: &str) -> String {
-    if !head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+    if !head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
         return raw.to_owned();
     }
     let mut rest = raw;
@@ -533,8 +539,8 @@ fn decode_http_body(head: &str, raw: &str) -> String {
         let Some((size, after)) = rest.split_once("\r\n") else {
             break;
         };
-        let size = usize::from_str_radix(size.trim().split(';').next().unwrap_or("0"), 16)
-            .unwrap_or(0);
+        let size =
+            usize::from_str_radix(size.trim().split(';').next().unwrap_or("0"), 16).unwrap_or(0);
         if size == 0 {
             break;
         }

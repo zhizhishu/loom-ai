@@ -2295,10 +2295,7 @@ mod tests {
         assert!(validate_member_avatar_update(legacy, legacy).is_ok());
         assert!(validate_member_avatar_update(None, legacy).is_err());
         assert!(validate_member_avatar_update(legacy, None).is_ok());
-        let managed = format!(
-            "loom://member-avatar/managed/{}",
-            Uuid::new_v4()
-        );
+        let managed = format!("loom://member-avatar/managed/{}", Uuid::new_v4());
         assert!(validate_member_avatar_update(legacy, Some(&managed)).is_ok());
     }
 

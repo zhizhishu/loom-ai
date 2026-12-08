@@ -35,7 +35,11 @@ fn subject<'a>(
 }
 
 fn current_subject<'a>(state: &WebState, session: &'a Session) -> Result<&'a str, StatusCode> {
-    subject(&state.sessions, super::session_role(state, session), session)
+    subject(
+        &state.sessions,
+        super::session_role(state, session),
+        session,
+    )
 }
 
 fn profile(user: &UserRecord) -> Value {
@@ -90,21 +94,41 @@ pub(super) async fn export(
     let Some(user) = state.identities.get_user(&user_id) else {
         return super::error(StatusCode::UNAUTHORIZED, "session_required");
     };
-    if state.identities.record_audit_checked(audit_event(&user_id)).is_err() {
+    if state
+        .identities
+        .record_audit_checked(audit_event(&user_id))
+        .is_err()
+    {
         return super::error(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
     }
     // Explicit public projections only. In particular, historical audit detail,
     // request headers and whole credential/session records never enter metadata.
-    let credentials: Vec<Value> = state.identities.list_credentials_for_user(&user_id)
-        .iter().map(sign_in_method).collect();
-    let devices: Vec<Value> = state.sessions.devices(&session).iter()
+    let credentials: Vec<Value> = state
+        .identities
+        .list_credentials_for_user(&user_id)
+        .iter()
+        .map(sign_in_method)
+        .collect();
+    let devices: Vec<Value> = state
+        .sessions
+        .devices(&session)
+        .iter()
         .filter(|device| device.cloud_user_id == user_id)
-        .map(|device| json!({"deviceId":device.id,"label":device.label,
+        .map(|device| {
+            json!({"deviceId":device.id,"label":device.label,
             "pairedAt":device.paired_at,"lastUsedAt":device.last_used_at,
-            "revokedAt":device.revoked_at})).collect();
-    let audit: Vec<Value> = state.identities.list_audit_events(Some(&user_id), 200)
-        .iter().map(|event| json!({"id":event.id,"ts":event.ts,
-            "action":event.action,"userId":event.user_id})).collect();
+            "revokedAt":device.revoked_at})
+        })
+        .collect();
+    let audit: Vec<Value> = state
+        .identities
+        .list_audit_events(Some(&user_id), 200)
+        .iter()
+        .map(|event| {
+            json!({"id":event.id,"ts":event.ts,
+            "action":event.action,"userId":event.user_id})
+        })
+        .collect();
     let meta = json!({"user":profile(&user),"credentials":credentials,
         "devices":devices,"audit":audit});
     let worker_state = state.clone();
@@ -113,7 +137,8 @@ pub(super) async fn export(
         let id = current_subject(&worker_state, &worker_session)
             .map_err(|_| anyhow::anyhow!("session_required"))?;
         worker_state.tenants.export_user_bundle_gz(id, meta)
-    }).await;
+    })
+    .await;
     // A revocation during the blocking build must prevent publishing the result.
     if let Err(status) = current_subject(&state, &session) {
         return super::error(status, "session_required");
@@ -122,17 +147,26 @@ pub(super) async fn export(
         return super::error(StatusCode::SERVICE_UNAVAILABLE, "export_unavailable");
     };
     let length = bytes.len();
-    let body = export_body(bytes, capacity, move || current_subject(&state, &session).is_ok());
+    let body = export_body(bytes, capacity, move || {
+        current_subject(&state, &session).is_ok()
+    });
     (
         [
             (header::CONTENT_TYPE, "application/gzip".to_owned()),
-            (header::CONTENT_DISPOSITION, "attachment; filename=\"my-data.export.json.gz\"".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"my-data.export.json.gz\"".to_owned(),
+            ),
             (header::CONTENT_LENGTH, length.to_string()),
             (header::CACHE_CONTROL, "no-store".to_owned()),
-            (header::HeaderName::from_static("x-content-type-options"), "nosniff".to_owned()),
+            (
+                header::HeaderName::from_static("x-content-type-options"),
+                "nosniff".to_owned(),
+            ),
         ],
         body,
-    ).into_response()
+    )
+        .into_response()
 }
 
 fn export_body(
@@ -165,26 +199,65 @@ mod tests {
         let sessions = Sessions::new(&"a".repeat(64)).unwrap();
         let (token, owner) = sessions.login(&"a".repeat(64)).ok().unwrap();
         assert!(!token.is_empty());
-        assert_eq!(subject(&sessions, Some(UserRole::Owner), &owner), Err(StatusCode::FORBIDDEN));
+        assert_eq!(
+            subject(&sessions, Some(UserRole::Owner), &owner),
+            Err(StatusCode::FORBIDDEN)
+        );
         let mut members = Vec::new();
         for id in ["u-alice", "u-bob"] {
-            let (_, session) = sessions.issue_cloud(0, crate::new_token().unwrap(), &CloudUser {
-                id: id.to_owned(), display_name: id.to_owned(), role: CloudRole::Member,
-            }).ok().unwrap();
+            let (_, session) = sessions
+                .issue_cloud(
+                    0,
+                    crate::new_token().unwrap(),
+                    &CloudUser {
+                        id: id.to_owned(),
+                        display_name: id.to_owned(),
+                        role: CloudRole::Member,
+                    },
+                )
+                .ok()
+                .unwrap();
             assert_eq!(subject(&sessions, Some(UserRole::Member), &session), Ok(id));
-            assert_eq!(subject(&sessions, None, &session), Err(StatusCode::UNAUTHORIZED));
+            assert_eq!(
+                subject(&sessions, None, &session),
+                Err(StatusCode::UNAUTHORIZED)
+            );
             members.push(session);
         }
-        assert_ne!(subject(&sessions, Some(UserRole::Member), &members[0]).unwrap(),
-            subject(&sessions, Some(UserRole::Member), &members[1]).unwrap());
+        assert_ne!(
+            subject(&sessions, Some(UserRole::Member), &members[0]).unwrap(),
+            subject(&sessions, Some(UserRole::Member), &members[1]).unwrap()
+        );
         // Both existing download slots are held atomically; retries cannot overlap.
-        let permit = members[0].downloads.clone().try_acquire_many_owned(2).unwrap();
-        assert!(members[0].downloads.clone().try_acquire_many_owned(2).is_err());
+        let permit = members[0]
+            .downloads
+            .clone()
+            .try_acquire_many_owned(2)
+            .unwrap();
+        assert!(
+            members[0]
+                .downloads
+                .clone()
+                .try_acquire_many_owned(2)
+                .is_err()
+        );
         drop(permit);
-        assert!(members[0].downloads.clone().try_acquire_many_owned(2).is_ok());
+        assert!(
+            members[0]
+                .downloads
+                .clone()
+                .try_acquire_many_owned(2)
+                .is_ok()
+        );
         sessions.revoke(&members[0]).unwrap();
-        assert_eq!(subject(&sessions, Some(UserRole::Member), &members[0]), Err(StatusCode::UNAUTHORIZED));
-        assert_eq!(subject(&sessions, Some(UserRole::Member), &members[1]), Ok("u-bob"));
+        assert_eq!(
+            subject(&sessions, Some(UserRole::Member), &members[0]),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        assert_eq!(
+            subject(&sessions, Some(UserRole::Member), &members[1]),
+            Ok("u-bob")
+        );
     }
 
     #[tokio::test]
@@ -199,7 +272,9 @@ mod tests {
         ));
         let registry = sessions.clone();
         let caller = session.clone();
-        let body = export_body(vec![42; CHUNK_BYTES + 1], capacity, move || registry.is_live(&caller));
+        let body = export_body(vec![42; CHUNK_BYTES + 1], capacity, move || {
+            registry.is_live(&caller)
+        });
         let mut stream = body.into_data_stream();
         assert_eq!(stream.next().await.unwrap().unwrap().len(), CHUNK_BYTES);
         assert_eq!(global.available_permits(), 0);
@@ -213,15 +288,25 @@ mod tests {
     #[test]
     fn public_metadata_and_audit_never_copy_private_fields() {
         let user = UserRecord {
-            id: "u-alice".into(), role: UserRole::Member, status: UserStatus::Active,
-            display_name: "Alice".into(), avatar_url: Some("private-avatar".into()),
-            email: Some("alice@example.test".into()), created_at: 1, updated_at: 2,
-            last_login_at: Some(3), last_login_ip: Some("private-ip".into()),
+            id: "u-alice".into(),
+            role: UserRole::Member,
+            status: UserStatus::Active,
+            display_name: "Alice".into(),
+            avatar_url: Some("private-avatar".into()),
+            email: Some("alice@example.test".into()),
+            created_at: 1,
+            updated_at: 2,
+            last_login_at: Some(3),
+            last_login_ip: Some("private-ip".into()),
         };
         let credential = PublicCredential {
-            id: "private-credential-id".into(), user_id: user.id.clone(),
-            kind: CredentialKind::Github, subject: "private-provider-subject".into(),
-            login_or_email: Some("alice".into()), email_verified: Some(true), linked_at: 1,
+            id: "private-credential-id".into(),
+            user_id: user.id.clone(),
+            kind: CredentialKind::Github,
+            subject: "private-provider-subject".into(),
+            login_or_email: Some("alice".into()),
+            email_verified: Some(true),
+            linked_at: 1,
         };
         let meta = json!({"user":profile(&user),"credential":sign_in_method(&credential)});
         assert_eq!(meta["user"]["id"], "u-alice");
@@ -230,6 +315,9 @@ mod tests {
         assert_eq!(event.actor_user_id, event.user_id);
         assert_eq!(event.user_id.as_deref(), Some("u-alice"));
         assert!(event.ip.is_none() && event.user_agent.is_none());
-        assert_eq!(event.detail, json!({"kind":"business_bundle","stage":"requested"}));
+        assert_eq!(
+            event.detail,
+            json!({"kind":"business_bundle","stage":"requested"})
+        );
     }
 }

@@ -1376,7 +1376,10 @@ impl ReadModelService {
         .filter(|event| {
             matches!(
                 event.event_type.as_str(),
-                "thread.member_added" | "thread.member_removed" | "camp.member_added" | "camp.member_removed"
+                "thread.member_added"
+                    | "thread.member_removed"
+                    | "camp.member_added"
+                    | "camp.member_removed"
             )
         })
         .collect();
@@ -4701,7 +4704,10 @@ mod tests {
             watchdog_retry_ordinal(Some(r#"["EXECUTE","plan","task","watchdog_retry","2"]"#)),
             Some(2)
         );
-        assert_eq!(watchdog_retry_ordinal(Some(r#"["EXECUTE","plan","task"]"#)), None);
+        assert_eq!(
+            watchdog_retry_ordinal(Some(r#"["EXECUTE","plan","task"]"#)),
+            None
+        );
         assert_eq!(watchdog_retry_ordinal(Some("not-json")), None);
         assert_eq!(watchdog_retry_ordinal(None), None);
     }
@@ -4889,7 +4895,10 @@ mod tests {
         let wake = wake.iter().find(|d| d.id == "user-current").unwrap();
         assert_eq!(wake.wake_attempts, Some(1));
         assert_eq!(wake.next_wake_at.as_deref(), Some("2999-01-01T00:00:00Z"));
-        assert_eq!(wake.wake_lease_until.as_deref(), Some("2999-01-01T00:00:00Z"));
+        assert_eq!(
+            wake.wake_lease_until.as_deref(),
+            Some("2999-01-01T00:00:00Z")
+        );
         assert_eq!(wake.wake_state.as_deref(), Some("wake_waiting"));
         transaction
             .execute_batch(
@@ -4970,7 +4979,6 @@ mod tests {
         );
     }
 }
-
 
 #[cfg(all(test, feature = "slow-tests"))]
 #[path = "read_model/camp_open_tests.rs"]
@@ -5234,10 +5242,8 @@ mod slow_tests {
 
     #[test]
     fn message_around_reads_a_bounded_old_window_without_leaking_unavailable_sources() {
-        let directory = std::env::temp_dir().join(format!(
-            "loom-read-model-message-around-{}",
-            Uuid::new_v4()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("loom-read-model-message-around-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let collaboration = CollaborationService::default();
         let created = collaboration
@@ -7386,10 +7392,8 @@ mod slow_tests {
 
     #[test]
     fn agent_run_diagnostic_projects_only_safe_frozen_and_public_facts() {
-        let directory = std::env::temp_dir().join(format!(
-            "loom-agent-run-diagnostic-test-{}",
-            Uuid::new_v4()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("loom-agent-run-diagnostic-test-{}", Uuid::new_v4()));
         let workspace = directory.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
@@ -7552,8 +7556,7 @@ mod slow_tests {
 
     #[test]
     fn event_reader_requests_snapshot_after_retention_gap() {
-        let directory =
-            std::env::temp_dir().join(format!("loom-read-gap-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-read-gap-test-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
         for sequence in 0..6 {
             database

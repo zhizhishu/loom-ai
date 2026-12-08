@@ -37,8 +37,8 @@
 //! the `usize` constants exported by the existing `workspace` module, so it
 //! must not be re-exported from the crate root under the same names.
 
-use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -264,11 +264,7 @@ impl WorkspaceRequest {
                 validate_write_path(path)?;
                 decode_base64_bounded(data, u64::from(MAX_WRITE_BYTES))?;
             }
-            WorkspaceOperation::Run {
-                tool_id,
-                args,
-                cwd,
-            } => {
+            WorkspaceOperation::Run { tool_id, args, cwd } => {
                 validate_id(tool_id)?;
                 validate_relative_path(cwd, true)?;
                 if args.len() > MAX_ARGV {
@@ -374,10 +370,17 @@ pub struct WorkspaceExecutionAuthorization {
 }
 
 impl WorkspaceExecutionAuthorization {
-    fn validate_for(&self, request: &WorkspaceRequest, accepted_at: u64) -> Result<(), RpcErrorCode> {
+    fn validate_for(
+        &self,
+        request: &WorkspaceRequest,
+        accepted_at: u64,
+    ) -> Result<(), RpcErrorCode> {
         validate_id(&self.action_id)?;
         if self.action_digest.len() != 64
-            || !self.action_digest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            || !self
+                .action_digest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         {
             return Err(RpcErrorCode::InvalidRequest);
         }
@@ -387,11 +390,15 @@ impl WorkspaceExecutionAuthorization {
         };
         if !self.cwd_prefix.is_empty()
             && cwd != &self.cwd_prefix
-            && !cwd.strip_prefix(self.cwd_prefix.as_str()).is_some_and(|suffix| suffix.starts_with('/'))
+            && !cwd
+                .strip_prefix(self.cwd_prefix.as_str())
+                .is_some_and(|suffix| suffix.starts_with('/'))
         {
             return Err(RpcErrorCode::PathRejected);
         }
-        if self.expires_at_unix_ms.checked_sub(accepted_at)
+        if self
+            .expires_at_unix_ms
+            .checked_sub(accepted_at)
             .is_none_or(|remaining| remaining == 0 || remaining > 15 * 60 * 1000)
         {
             return Err(RpcErrorCode::InvalidRequest);
@@ -447,13 +454,21 @@ impl WorkspaceDispatch {
     }
 
     /// Attach Core approval evidence before journaling; never use this on an already sent request.
-    pub fn with_execution_authorization(mut self, authorization: WorkspaceExecutionAuthorization) -> Result<Self, RpcErrorCode> {
+    pub fn with_execution_authorization(
+        mut self,
+        authorization: WorkspaceExecutionAuthorization,
+    ) -> Result<Self, RpcErrorCode> {
         self.validate()?;
         authorization.validate_for(&self.request, self.accepted_at_unix_ms)?;
         self.execution_authorization = Some(authorization);
         self.request_digest = dispatch_digest_hex(
-            &self.request, &self.scope, &self.owner_node_id, self.policy_revision,
-            self.accepted_at_unix_ms, self.deadline_unix_ms, self.execution_authorization.as_ref(),
+            &self.request,
+            &self.scope,
+            &self.owner_node_id,
+            self.policy_revision,
+            self.accepted_at_unix_ms,
+            self.deadline_unix_ms,
+            self.execution_authorization.as_ref(),
         )?;
         self.validate()?;
         Ok(self)
@@ -548,10 +563,7 @@ pub enum WorkspaceResult {
         truncated: bool,
     },
     /// `bytes_written` is the count of bytes actually stored, never a path.
-    Write {
-        bytes_written: u64,
-        created: bool,
-    },
+    Write { bytes_written: u64, created: bool },
     Run {
         exit_code: i32,
         output_bytes: u64,
@@ -660,13 +672,23 @@ pub enum WorkspaceEventBody {
         data: String,
     },
     /// The producer dropped `omitted_bytes` raw bytes. Truncation is explicit.
-    OutputTruncated { omitted_bytes: u64 },
-    Completed { result: WorkspaceResult },
-    Failed { code: RpcErrorCode },
-    Cancelled { cause: CancelCause },
+    OutputTruncated {
+        omitted_bytes: u64,
+    },
+    Completed {
+        result: WorkspaceResult,
+    },
+    Failed {
+        code: RpcErrorCode,
+    },
+    Cancelled {
+        cause: CancelCause,
+    },
     /// The outcome is not known; the request identity is retained so a late
     /// definitive terminal state can still be accepted.
-    Unknown { code: RpcErrorCode },
+    Unknown {
+        code: RpcErrorCode,
+    },
 }
 
 /// One event on the per-request, sequence-numbered stream. Data fields may
@@ -719,9 +741,7 @@ impl WorkspaceEvent {
                     Ok(())
                 }
             }
-            WorkspaceEventBody::Completed { result } => {
-                result.validate_for(&dispatch.request)
-            }
+            WorkspaceEventBody::Completed { result } => result.validate_for(&dispatch.request),
             WorkspaceEventBody::Failed { code: _ }
             | WorkspaceEventBody::Cancelled { cause: _ }
             | WorkspaceEventBody::Unknown { code: _ } => Ok(()),
@@ -871,10 +891,7 @@ fn validate_path_component(component: &str) -> Result<(), RpcErrorCode> {
     if component.contains(':') {
         return Err(RpcErrorCode::PathRejected);
     }
-    if component
-        .bytes()
-        .any(|byte| byte < 0x20 || byte == 0x7f)
-    {
+    if component.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
         return Err(RpcErrorCode::PathRejected);
     }
     if component.ends_with('.') || component.ends_with(' ') {
@@ -951,8 +968,7 @@ fn dispatch_digest_hex(
 /// declaration order of the digest input struct and no map is involved, so the
 /// bytes do not depend on hashing, iteration or the current platform.
 fn digest_hex<T: Serialize>(input: &T) -> Result<String, RpcErrorCode> {
-    let canonical =
-        serde_json::to_string(input).map_err(|_| RpcErrorCode::InvalidRequest)?;
+    let canonical = serde_json::to_string(input).map_err(|_| RpcErrorCode::InvalidRequest)?;
     Ok(sha256_hex(canonical.as_bytes()))
 }
 
@@ -993,56 +1009,131 @@ fn decode_base64_bounded(data: &str, raw_max: u64) -> Result<usize, RpcErrorCode
 // Tests
 // ---------------------------------------------------------------------------
 
-
 /// Correlated admission refusal. The authenticated node connection supplies the
 /// responder identity; this object cannot select a different owner or caller.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceRejection {
-    pub version:u32,
-    pub request_id:String,
-    pub run_id:String,
-    pub attempt:u32,
-    pub request_digest:String,
-    pub code:RpcErrorCode,
+    pub version: u32,
+    pub request_id: String,
+    pub run_id: String,
+    pub attempt: u32,
+    pub request_digest: String,
+    pub code: RpcErrorCode,
 }
 impl WorkspaceRejection {
-    pub fn validate_for(&self,dispatch:&WorkspaceDispatch)->Result<(),RpcErrorCode> {
-        validate_identity(self.version,&self.request_id,&self.run_id,self.attempt,&self.request_digest,dispatch)
+    pub fn validate_for(&self, dispatch: &WorkspaceDispatch) -> Result<(), RpcErrorCode> {
+        validate_identity(
+            self.version,
+            &self.request_id,
+            &self.run_id,
+            self.attempt,
+            &self.request_digest,
+            dispatch,
+        )
     }
 }
 // Wire payloads can contain private files and arguments. Debug is metadata only.
 impl std::fmt::Debug for WorkspaceOperation {
-    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {match self {
-        Self::List{path,limit}=>f.debug_struct("List").field("path_bytes",&path.len()).field("limit",limit).finish(),
-        Self::Read{path,offset,max_bytes}=>f.debug_struct("Read").field("path_bytes",&path.len()).field("offset",offset).field("max_bytes",max_bytes).finish(),
-        Self::Write{path,data}=>f.debug_struct("Write").field("path_bytes",&path.len()).field("encoded_bytes",&data.len()).finish(),
-        Self::Run{tool_id,args,cwd}=>f.debug_struct("Run").field("tool_id",tool_id).field("argument_count",&args.len()).field("cwd_bytes",&cwd.len()).finish(),
-    }}
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::List { path, limit } => f
+                .debug_struct("List")
+                .field("path_bytes", &path.len())
+                .field("limit", limit)
+                .finish(),
+            Self::Read {
+                path,
+                offset,
+                max_bytes,
+            } => f
+                .debug_struct("Read")
+                .field("path_bytes", &path.len())
+                .field("offset", offset)
+                .field("max_bytes", max_bytes)
+                .finish(),
+            Self::Write { path, data } => f
+                .debug_struct("Write")
+                .field("path_bytes", &path.len())
+                .field("encoded_bytes", &data.len())
+                .finish(),
+            Self::Run { tool_id, args, cwd } => f
+                .debug_struct("Run")
+                .field("tool_id", tool_id)
+                .field("argument_count", &args.len())
+                .field("cwd_bytes", &cwd.len())
+                .finish(),
+        }
+    }
 }
 impl std::fmt::Debug for WorkspaceEntry {
-    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
-        f.debug_struct("WorkspaceEntry").field("name_bytes",&self.name.len()).field("kind",&self.kind).finish()
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkspaceEntry")
+            .field("name_bytes", &self.name.len())
+            .field("kind", &self.kind)
+            .finish()
     }
 }
 impl std::fmt::Debug for WorkspaceResult {
-    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {match self {
-        Self::List{entries,truncated}=>f.debug_struct("ListResult").field("entry_count",&entries.len()).field("truncated",truncated).finish(),
-        Self::Read{data,offset,truncated}=>f.debug_struct("ReadResult").field("encoded_bytes",&data.len()).field("offset",offset).field("truncated",truncated).finish(),
-        Self::Write{bytes_written,created}=>f.debug_struct("WriteResult").field("bytes_written",bytes_written).field("created",created).finish(),
-        Self::Run{exit_code,output_bytes,omitted_bytes}=>f.debug_struct("RunResult").field("exit_code",exit_code).field("output_bytes",output_bytes).field("omitted_bytes",omitted_bytes).finish(),
-    }}
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::List { entries, truncated } => f
+                .debug_struct("ListResult")
+                .field("entry_count", &entries.len())
+                .field("truncated", truncated)
+                .finish(),
+            Self::Read {
+                data,
+                offset,
+                truncated,
+            } => f
+                .debug_struct("ReadResult")
+                .field("encoded_bytes", &data.len())
+                .field("offset", offset)
+                .field("truncated", truncated)
+                .finish(),
+            Self::Write {
+                bytes_written,
+                created,
+            } => f
+                .debug_struct("WriteResult")
+                .field("bytes_written", bytes_written)
+                .field("created", created)
+                .finish(),
+            Self::Run {
+                exit_code,
+                output_bytes,
+                omitted_bytes,
+            } => f
+                .debug_struct("RunResult")
+                .field("exit_code", exit_code)
+                .field("output_bytes", output_bytes)
+                .field("omitted_bytes", omitted_bytes)
+                .finish(),
+        }
+    }
 }
 impl std::fmt::Debug for WorkspaceEventBody {
-    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {match self {
-        Self::Accepted=>f.write_str("Accepted"),
-        Self::Output{stream,data}=>f.debug_struct("Output").field("stream",stream).field("encoded_bytes",&data.len()).finish(),
-        Self::OutputTruncated{omitted_bytes}=>f.debug_struct("OutputTruncated").field("omitted_bytes",omitted_bytes).finish(),
-        Self::Completed{result}=>f.debug_struct("Completed").field("result",result).finish(),
-        Self::Failed{code}=>f.debug_struct("Failed").field("code",code).finish(),
-        Self::Cancelled{cause}=>f.debug_struct("Cancelled").field("cause",cause).finish(),
-        Self::Unknown{code}=>f.debug_struct("Unknown").field("code",code).finish(),
-    }}
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Accepted => f.write_str("Accepted"),
+            Self::Output { stream, data } => f
+                .debug_struct("Output")
+                .field("stream", stream)
+                .field("encoded_bytes", &data.len())
+                .finish(),
+            Self::OutputTruncated { omitted_bytes } => f
+                .debug_struct("OutputTruncated")
+                .field("omitted_bytes", omitted_bytes)
+                .finish(),
+            Self::Completed { result } => {
+                f.debug_struct("Completed").field("result", result).finish()
+            }
+            Self::Failed { code } => f.debug_struct("Failed").field("code", code).finish(),
+            Self::Cancelled { cause } => f.debug_struct("Cancelled").field("cause", cause).finish(),
+            Self::Unknown { code } => f.debug_struct("Unknown").field("code", code).finish(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1086,10 +1177,7 @@ mod tests {
 
     fn run_with_tool(tool_id: &str) -> WorkspaceRequest {
         let mut request = run_request(Vec::new());
-        if let WorkspaceOperation::Run {
-            tool_id: slot, ..
-        } = &mut request.operation
-        {
+        if let WorkspaceOperation::Run { tool_id: slot, .. } = &mut request.operation {
             *slot = tool_id.to_string();
         }
         request
@@ -1119,7 +1207,11 @@ mod tests {
     #[test]
     fn optional_execution_authorization_preserves_legacy_bytes_and_binds_approval() {
         let mut request = run_request(vec![]);
-        request.operation = WorkspaceOperation::Run { tool_id: "git.status".into(), args: vec![], cwd: "src/sub".into() };
+        request.operation = WorkspaceOperation::Run {
+            tool_id: "git.status".into(),
+            args: vec![],
+            cwd: "src/sub".into(),
+        };
         let legacy = WorkspaceDispatch::new(request, scope(), "node_b".into(), 7, 1000).unwrap();
         let old_json = serde_json::json!({
             "version": legacy.version, "request": legacy.request, "scope": legacy.scope,
@@ -1134,18 +1226,34 @@ mod tests {
         // This is the exact pre-authorization digest input, including its field order.
         let old_digest_input = format!(
             "{{\"domain\":{},\"request\":{},\"scope\":{},\"owner_node_id\":{},\"policy_revision\":{},\"accepted_at_unix_ms\":{},\"deadline_unix_ms\":{}}}",
-            serde_json::to_string(DISPATCH_DIGEST_DOMAIN).unwrap(), serde_json::to_string(&legacy.request).unwrap(),
-            serde_json::to_string(&legacy.scope).unwrap(), serde_json::to_string(&legacy.owner_node_id).unwrap(),
-            legacy.policy_revision, legacy.accepted_at_unix_ms, legacy.deadline_unix_ms,
+            serde_json::to_string(DISPATCH_DIGEST_DOMAIN).unwrap(),
+            serde_json::to_string(&legacy.request).unwrap(),
+            serde_json::to_string(&legacy.scope).unwrap(),
+            serde_json::to_string(&legacy.owner_node_id).unwrap(),
+            legacy.policy_revision,
+            legacy.accepted_at_unix_ms,
+            legacy.deadline_unix_ms,
         );
-        assert_eq!(legacy.request_digest, sha256_hex(old_digest_input.as_bytes()));
+        assert_eq!(
+            legacy.request_digest,
+            sha256_hex(old_digest_input.as_bytes())
+        );
         let authorization = WorkspaceExecutionAuthorization {
-            action_id: "workspace_action_1".into(), action_digest: "a".repeat(64),
-            cwd_prefix: "src".into(), expires_at_unix_ms: 1000 + 15 * 60 * 1000,
+            action_id: "workspace_action_1".into(),
+            action_digest: "a".repeat(64),
+            cwd_prefix: "src".into(),
+            expires_at_unix_ms: 1000 + 15 * 60 * 1000,
         };
-        let approved = legacy.clone().with_execution_authorization(authorization.clone()).unwrap();
+        let approved = legacy
+            .clone()
+            .with_execution_authorization(authorization.clone())
+            .unwrap();
         assert_ne!(approved.request_digest, legacy.request_digest);
-        assert_eq!(serde_json::from_str::<WorkspaceDispatch>(&serde_json::to_string(&approved).unwrap()).unwrap(), approved);
+        assert_eq!(
+            serde_json::from_str::<WorkspaceDispatch>(&serde_json::to_string(&approved).unwrap())
+                .unwrap(),
+            approved
+        );
         for field in ["actionId", "actionDigest", "cwdPrefix", "expiresAtUnixMs"] {
             let mut tampered = serde_json::to_value(&approved).unwrap();
             tampered["executionAuthorization"][field] = match field {
@@ -1168,31 +1276,54 @@ mod tests {
         if let WorkspaceOperation::Run { cwd, .. } = &mut sibling.request.operation {
             *cwd = "src-other".into();
         }
-        assert_eq!(authorization.validate_for(&sibling.request, 1000), Err(RpcErrorCode::PathRejected));
+        assert_eq!(
+            authorization.validate_for(&sibling.request, 1000),
+            Err(RpcErrorCode::PathRejected)
+        );
         for prefix in ["src/submarine", "../src", "/src"] {
             let mut invalid = authorization.clone();
             invalid.cwd_prefix = prefix.into();
-            assert!(legacy.clone().with_execution_authorization(invalid).is_err());
+            assert!(
+                legacy
+                    .clone()
+                    .with_execution_authorization(invalid)
+                    .is_err()
+            );
         }
         for expiry in [999, 1000, 1000 + 15 * 60 * 1000 + 1] {
             let mut invalid = authorization.clone();
             invalid.expires_at_unix_ms = expiry;
-            assert!(legacy.clone().with_execution_authorization(invalid).is_err());
+            assert!(
+                legacy
+                    .clone()
+                    .with_execution_authorization(invalid)
+                    .is_err()
+            );
         }
         let mut invalid = authorization.clone();
         invalid.action_digest = "G".repeat(64);
-        assert!(legacy.clone().with_execution_authorization(invalid).is_err());
+        assert!(
+            legacy
+                .clone()
+                .with_execution_authorization(invalid)
+                .is_err()
+        );
         let mut invalid = authorization.clone();
         invalid.action_id = "bad/action".into();
-        assert!(legacy.clone().with_execution_authorization(invalid).is_err());
-        assert!(dispatch().with_execution_authorization(authorization).is_err());
+        assert!(
+            legacy
+                .clone()
+                .with_execution_authorization(invalid)
+                .is_err()
+        );
+        assert!(
+            dispatch()
+                .with_execution_authorization(authorization)
+                .is_err()
+        );
     }
 
-    fn event(
-        dispatch: &WorkspaceDispatch,
-        seq: u64,
-        body: WorkspaceEventBody,
-    ) -> WorkspaceEvent {
+    fn event(dispatch: &WorkspaceDispatch, seq: u64, body: WorkspaceEventBody) -> WorkspaceEvent {
         WorkspaceEvent {
             version: RPC_VERSION,
             request_id: dispatch.request.request_id.clone(),
@@ -1245,9 +1376,8 @@ mod tests {
         // Every wire struct rejects an unknown field.
         let request_json = serde_json::to_string(&baseline.request).expect("request");
         let scope_json = serde_json::to_string(&baseline.scope).expect("scope");
-        let event_json =
-            serde_json::to_string(&event(&baseline, 1, WorkspaceEventBody::Accepted))
-                .expect("event");
+        let event_json = serde_json::to_string(&event(&baseline, 1, WorkspaceEventBody::Accepted))
+            .expect("event");
         let entry_json = serde_json::to_string(&WorkspaceEntry {
             name: "src".to_string(),
             kind: EntryKind::Directory,
@@ -1272,20 +1402,19 @@ mod tests {
         })
         .expect("replay");
 
-        assert!(serde_json::from_str::<WorkspaceRequest>(&with_unknown_field(&request_json))
-            .is_err());
-        assert!(serde_json::from_str::<CallerScope>(&with_unknown_field(&scope_json)).is_err());
         assert!(
-            serde_json::from_str::<WorkspaceDispatch>(&with_unknown_field(&json)).is_err()
+            serde_json::from_str::<WorkspaceRequest>(&with_unknown_field(&request_json)).is_err()
         );
-        assert!(serde_json::from_str::<WorkspaceEvent>(&with_unknown_field(&event_json))
-            .is_err());
-        assert!(serde_json::from_str::<WorkspaceEntry>(&with_unknown_field(&entry_json))
-            .is_err());
-        assert!(serde_json::from_str::<WorkspaceCancel>(&with_unknown_field(&cancel_json))
-            .is_err());
-        assert!(serde_json::from_str::<WorkspaceReplay>(&with_unknown_field(&replay_json))
-            .is_err());
+        assert!(serde_json::from_str::<CallerScope>(&with_unknown_field(&scope_json)).is_err());
+        assert!(serde_json::from_str::<WorkspaceDispatch>(&with_unknown_field(&json)).is_err());
+        assert!(serde_json::from_str::<WorkspaceEvent>(&with_unknown_field(&event_json)).is_err());
+        assert!(serde_json::from_str::<WorkspaceEntry>(&with_unknown_field(&entry_json)).is_err());
+        assert!(
+            serde_json::from_str::<WorkspaceCancel>(&with_unknown_field(&cancel_json)).is_err()
+        );
+        assert!(
+            serde_json::from_str::<WorkspaceReplay>(&with_unknown_field(&replay_json)).is_err()
+        );
 
         // Nested tagged enums are closed too.
         let nested_operation = concat!(
@@ -1293,14 +1422,12 @@ mod tests {
             r#""operation":{"kind":"list","path":"","limit":1,"zz":1}}"#
         );
         assert!(serde_json::from_str::<WorkspaceRequest>(nested_operation).is_err());
-        assert!(serde_json::from_str::<WorkspaceOperation>(
-            r#"{"kind":"delete","path":"","limit":1}"#
-        )
-        .is_err());
-        assert!(serde_json::from_str::<WorkspaceResult>(r#"{"kind":"prepare"}"#).is_err());
         assert!(
-            serde_json::from_str::<WorkspaceEventBody>(r#"{"kind":"rewound"}"#).is_err()
+            serde_json::from_str::<WorkspaceOperation>(r#"{"kind":"delete","path":"","limit":1}"#)
+                .is_err()
         );
+        assert!(serde_json::from_str::<WorkspaceResult>(r#"{"kind":"prepare"}"#).is_err());
+        assert!(serde_json::from_str::<WorkspaceEventBody>(r#"{"kind":"rewound"}"#).is_err());
         assert!(serde_json::from_str::<RpcErrorCode>(r#""bogus""#).is_err());
         assert!(serde_json::from_str::<EntryKind>(r#""symlink""#).is_err());
         assert!(serde_json::from_str::<CancelCause>(r#""timeout""#).is_err());
@@ -1358,7 +1485,11 @@ mod tests {
         for code in codes {
             assert_eq!(code.to_string(), code.code());
             assert!(!code.code().is_empty());
-            assert!(!seen.contains(&code.code()), "duplicate code {}", code.code());
+            assert!(
+                !seen.contains(&code.code()),
+                "duplicate code {}",
+                code.code()
+            );
             seen.push(code.code());
         }
         assert_eq!(seen.len(), 21);
@@ -1495,12 +1626,20 @@ mod tests {
         assert_eq!(request.validate(), Err(RpcErrorCode::PathRejected));
 
         // argv count, single entry size (in bytes, not characters) and total.
-        assert!(run_request(vec!["a".to_string(); MAX_ARGV]).validate().is_ok());
+        assert!(
+            run_request(vec!["a".to_string(); MAX_ARGV])
+                .validate()
+                .is_ok()
+        );
         assert_eq!(
             run_request(vec!["a".to_string(); MAX_ARGV + 1]).validate(),
             Err(RpcErrorCode::InvalidRequest)
         );
-        assert!(run_request(vec!["a".repeat(MAX_ARG_BYTES)]).validate().is_ok());
+        assert!(
+            run_request(vec!["a".repeat(MAX_ARG_BYTES)])
+                .validate()
+                .is_ok()
+        );
         assert_eq!(
             run_request(vec!["a".repeat(MAX_ARG_BYTES + 1)]).validate(),
             Err(RpcErrorCode::InvalidRequest)
@@ -1531,9 +1670,11 @@ mod tests {
             Err(RpcErrorCode::InvalidRequest)
         );
         // argv keeps its original text; only NUL and size are constrained.
-        assert!(run_request(vec!["--flag=$HOME; rm -rf /".to_string()])
-            .validate()
-            .is_ok());
+        assert!(
+            run_request(vec!["--flag=$HOME; rm -rf /".to_string()])
+                .validate()
+                .is_ok()
+        );
 
         // Ids: request, workspace, tool and every scope field.
         let long_id = "a".repeat(MAX_ID_BYTES + 1);
@@ -1548,7 +1689,11 @@ mod tests {
         ] {
             let mut request = list_request();
             request.request_id = value.to_string();
-            assert_eq!(request.validate().is_ok(), expected_ok, "requestId {value:?}");
+            assert_eq!(
+                request.validate().is_ok(),
+                expected_ok,
+                "requestId {value:?}"
+            );
 
             let mut request = list_request();
             request.workspace_id = value.to_string();
@@ -1653,13 +1798,15 @@ mod tests {
         )
         .expect("valid read dispatch");
         let read_request = &read_dispatch.request;
-        assert!(WorkspaceResult::Read {
-            data: b64(b"12345678"),
-            offset: 5,
-            truncated: false,
-        }
-        .validate_for(read_request)
-        .is_ok());
+        assert!(
+            WorkspaceResult::Read {
+                data: b64(b"12345678"),
+                offset: 5,
+                truncated: false,
+            }
+            .validate_for(read_request)
+            .is_ok()
+        );
         assert_eq!(
             WorkspaceResult::Read {
                 data: b64(b"123456789"),
@@ -1713,12 +1860,14 @@ mod tests {
             10
         ];
         entries[9].kind = EntryKind::File;
-        assert!(WorkspaceResult::List {
-            entries,
-            truncated: true,
-        }
-        .validate_for(list_request)
-        .is_ok());
+        assert!(
+            WorkspaceResult::List {
+                entries,
+                truncated: true,
+            }
+            .validate_for(list_request)
+            .is_ok()
+        );
         assert_eq!(
             WorkspaceResult::List {
                 entries: vec![
@@ -1759,13 +1908,15 @@ mod tests {
         )
         .expect("valid run dispatch");
         let run_request_ref = &run_dispatch.request;
-        assert!(WorkspaceResult::Run {
-            exit_code: -1,
-            output_bytes: MAX_OUTPUT_BYTES,
-            omitted_bytes: 0,
-        }
-        .validate_for(run_request_ref)
-        .is_ok());
+        assert!(
+            WorkspaceResult::Run {
+                exit_code: -1,
+                output_bytes: MAX_OUTPUT_BYTES,
+                omitted_bytes: 0,
+            }
+            .validate_for(run_request_ref)
+            .is_ok()
+        );
         assert_eq!(
             WorkspaceResult::Run {
                 exit_code: 0,
@@ -1823,10 +1974,12 @@ mod tests {
         );
         let unknown = json.replace("}", r#","mode":"append"}"#);
         assert!(serde_json::from_str::<WorkspaceOperation>(&unknown).is_err());
-        assert!(serde_json::from_str::<WorkspaceOperation>(
-            r#"{"kind":"write","path":"a","data":"","delete":true}"#
-        )
-        .is_err());
+        assert!(
+            serde_json::from_str::<WorkspaceOperation>(
+                r#"{"kind":"write","path":"a","data":"","delete":true}"#
+            )
+            .is_err()
+        );
 
         // The target must be a non-empty relative path with no traversal, no
         // foreign absolute form and no Git metadata component.
@@ -1881,8 +2034,11 @@ mod tests {
         );
         // Padding-free input is not part of the standard padded grammar.
         assert_eq!(
-            write_request("bad.bin", STANDARD.encode(b"xy").trim_end_matches('=').to_string())
-                .validate(),
+            write_request(
+                "bad.bin",
+                STANDARD.encode(b"xy").trim_end_matches('=').to_string()
+            )
+            .validate(),
             Err(RpcErrorCode::InvalidRequest)
         );
 
@@ -1897,12 +2053,14 @@ mod tests {
         )
         .expect("valid write dispatch");
         let write_request_ref = &write_dispatch.request;
-        assert!(WorkspaceResult::Write {
-            bytes_written: 9,
-            created: true,
-        }
-        .validate_for(write_request_ref)
-        .is_ok());
+        assert!(
+            WorkspaceResult::Write {
+                bytes_written: 9,
+                created: true,
+            }
+            .validate_for(write_request_ref)
+            .is_ok()
+        );
         // The count must be exactly the decoded request length: a short, long or
         // merely "within the limit" answer is not this write's result.
         for bytes_written in [0_u64, 8, 10, 65_536, u64::from(MAX_WRITE_BYTES)] {
@@ -1924,12 +2082,14 @@ mod tests {
             1_700_000_000_000,
         )
         .expect("valid empty write dispatch");
-        assert!(WorkspaceResult::Write {
-            bytes_written: 0,
-            created: true,
-        }
-        .validate_for(&empty_dispatch.request)
-        .is_ok());
+        assert!(
+            WorkspaceResult::Write {
+                bytes_written: 0,
+                created: true,
+            }
+            .validate_for(&empty_dispatch.request)
+            .is_ok()
+        );
         assert_eq!(
             WorkspaceResult::Write {
                 bytes_written: 1,
@@ -1996,10 +2156,12 @@ mod tests {
         let baseline = dispatch();
         assert_eq!(baseline.deadline_unix_ms, 1_700_000_000_000 + 30_000);
         assert_eq!(baseline.request_digest.len(), 64);
-        assert!(baseline
-            .request_digest
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        assert!(
+            baseline
+                .request_digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        );
         assert_eq!(baseline.validate(), Ok(()));
 
         // Deterministic: same inputs, same digest.
@@ -2100,21 +2262,19 @@ mod tests {
             Err(RpcErrorCode::InvalidRequest)
         );
         // Unix epoch zero is valid; only deadline overflow is rejected.
-        assert!(WorkspaceDispatch::new(list_request(), scope(), "node_b".to_string(), 1, 0).is_ok());
+        assert!(
+            WorkspaceDispatch::new(list_request(), scope(), "node_b".to_string(), 1, 0).is_ok()
+        );
         assert_eq!(
             WorkspaceDispatch::new(list_request(), scope(), "node_b".to_string(), 1, u64::MAX),
             Err(RpcErrorCode::InvalidRequest)
         );
         let mut tiny = list_request();
         tiny.timeout_ms = 1;
-        assert!(WorkspaceDispatch::new(
-            tiny.clone(),
-            scope(),
-            "node_b".to_string(),
-            1,
-            u64::MAX - 1
-        )
-        .is_ok());
+        assert!(
+            WorkspaceDispatch::new(tiny.clone(), scope(), "node_b".to_string(), 1, u64::MAX - 1)
+                .is_ok()
+        );
         assert_eq!(
             WorkspaceDispatch::new(tiny, scope(), "node_b".to_string(), 1, u64::MAX),
             Err(RpcErrorCode::InvalidRequest)

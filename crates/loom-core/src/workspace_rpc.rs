@@ -382,7 +382,9 @@ impl WorkspaceRpcStore {
         }
         let command = matches!(&request.operation, WorkspaceOperation::Run { tool_id, .. } if tool_id == "shell.command");
         if command {
-            if authorization.is_none() { return Err(RpcErrorCode::ToolDenied); }
+            if authorization.is_none() {
+                return Err(RpcErrorCode::ToolDenied);
+            }
         } else if authorization.is_some() || !grant.permits(&request.operation) {
             return Err(RpcErrorCode::ToolDenied);
         }
@@ -483,9 +485,15 @@ impl WorkspaceRpcStore {
                         .map_err(|_| RpcErrorCode::StorageUnavailable)?;
                     Ok(())
                 } else {
-                    crate::action::ActionSafetyService::default().reconcile_workspace_receipt(
-                        &transaction,&row.dispatch,&WorkspaceEventBody::Cancelled {cause:CancelCause::Deadline},
-                    ).map_err(|_|RpcErrorCode::StorageUnavailable)?;
+                    crate::action::ActionSafetyService::default()
+                        .reconcile_workspace_receipt(
+                            &transaction,
+                            &row.dispatch,
+                            &WorkspaceEventBody::Cancelled {
+                                cause: CancelCause::Deadline,
+                            },
+                        )
+                        .map_err(|_| RpcErrorCode::StorageUnavailable)?;
                     set_state(
                         conn,
                         request_id,
@@ -667,8 +675,8 @@ impl WorkspaceRpcStore {
         let seq_i64 = as_i64(seq)?;
 
         crate::action::ActionSafetyService::default()
-            .reconcile_workspace_receipt(&transaction,&row.dispatch,&event.body)
-            .map_err(|_|RpcErrorCode::StorageUnavailable)?;
+            .reconcile_workspace_receipt(&transaction, &row.dispatch, &event.body)
+            .map_err(|_| RpcErrorCode::StorageUnavailable)?;
         store_event(conn, &event.request_id, seq_i64, &hash, &body_json)?;
         update_after_event(
             conn,
@@ -723,8 +731,12 @@ impl WorkspaceRpcStore {
         match row.state {
             RequestState::Queued => {
                 crate::action::ActionSafetyService::default()
-                    .reconcile_workspace_receipt(&transaction,&row.dispatch,&WorkspaceEventBody::Cancelled {cause})
-                    .map_err(|_|RpcErrorCode::StorageUnavailable)?;
+                    .reconcile_workspace_receipt(
+                        &transaction,
+                        &row.dispatch,
+                        &WorkspaceEventBody::Cancelled { cause },
+                    )
+                    .map_err(|_| RpcErrorCode::StorageUnavailable)?;
                 set_state(conn, request_id, RequestState::Cancelled, Some(cause))?;
                 audit(
                     conn,
@@ -812,10 +824,16 @@ impl WorkspaceRpcStore {
         };
         let count = transition_to_unknown(conn, &ids, now)?;
         for id in &ids {
-            let row=load_request(conn,id)?.ok_or(RpcErrorCode::NotFound)?;
-            crate::action::ActionSafetyService::default().reconcile_workspace_receipt(
-                &transaction,&row.dispatch,&WorkspaceEventBody::Unknown {code:RpcErrorCode::NodeOffline},
-            ).map_err(|_|RpcErrorCode::StorageUnavailable)?;
+            let row = load_request(conn, id)?.ok_or(RpcErrorCode::NotFound)?;
+            crate::action::ActionSafetyService::default()
+                .reconcile_workspace_receipt(
+                    &transaction,
+                    &row.dispatch,
+                    &WorkspaceEventBody::Unknown {
+                        code: RpcErrorCode::NodeOffline,
+                    },
+                )
+                .map_err(|_| RpcErrorCode::StorageUnavailable)?;
         }
         transaction
             .commit()
@@ -849,10 +867,16 @@ impl WorkspaceRpcStore {
         };
         let count = transition_to_unknown(conn, &ids, now)?;
         for id in &ids {
-            let row=load_request(conn,id)?.ok_or(RpcErrorCode::NotFound)?;
-            crate::action::ActionSafetyService::default().reconcile_workspace_receipt(
-                &transaction,&row.dispatch,&WorkspaceEventBody::Unknown {code:RpcErrorCode::UnknownOutcome},
-            ).map_err(|_|RpcErrorCode::StorageUnavailable)?;
+            let row = load_request(conn, id)?.ok_or(RpcErrorCode::NotFound)?;
+            crate::action::ActionSafetyService::default()
+                .reconcile_workspace_receipt(
+                    &transaction,
+                    &row.dispatch,
+                    &WorkspaceEventBody::Unknown {
+                        code: RpcErrorCode::UnknownOutcome,
+                    },
+                )
+                .map_err(|_| RpcErrorCode::StorageUnavailable)?;
         }
         transaction
             .commit()
@@ -863,10 +887,7 @@ impl WorkspaceRpcStore {
     /// Internal Core adapter existence probe for pending Action handoff.
     /// Does not expose status or payload; external callers still go through
     /// `trusted_status` / authenticated `replay`.
-    pub fn has_request(
-        conn: &Connection,
-        request_id: &str,
-    ) -> Result<bool, RpcErrorCode> {
+    pub fn has_request(conn: &Connection, request_id: &str) -> Result<bool, RpcErrorCode> {
         Ok(load_request(conn, request_id)?.is_some())
     }
 
@@ -1569,12 +1590,24 @@ mod tests {
 
     #[test]
     fn shell_command_never_inherits_a_plain_tool_allowlist() {
-        let mut conn=setup();
-        let mut authority=grant(Some(1));
+        let mut conn = setup();
+        let mut authority = grant(Some(1));
         authority.allowed_tools.insert("shell.command".into());
-        let request=WorkspaceRequest {version:RPC_VERSION,request_id:"shell_no_approval".into(),workspace_id:"ws_1".into(),timeout_ms:1000,
-            operation:WorkspaceOperation::Run {tool_id:"shell.command".into(),args:vec!["echo no".into()],cwd:String::new()}};
-        assert!(matches!(WorkspaceRpcStore::admit(&mut conn,&agent(),&authority,request,1000),Err(RpcErrorCode::ToolDenied)));
+        let request = WorkspaceRequest {
+            version: RPC_VERSION,
+            request_id: "shell_no_approval".into(),
+            workspace_id: "ws_1".into(),
+            timeout_ms: 1000,
+            operation: WorkspaceOperation::Run {
+                tool_id: "shell.command".into(),
+                args: vec!["echo no".into()],
+                cwd: String::new(),
+            },
+        };
+        assert!(matches!(
+            WorkspaceRpcStore::admit(&mut conn, &agent(), &authority, request, 1000),
+            Err(RpcErrorCode::ToolDenied)
+        ));
     }
 
     fn list_request(request_id: &str) -> WorkspaceRequest {

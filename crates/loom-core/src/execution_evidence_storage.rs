@@ -270,8 +270,16 @@ mod tests {
     fn codex_dedup_requires_matching_admitted_path_kind_and_body() {
         // A rooted POSIX spelling is not an absolute path on Windows. Exercise
         // the same admitted-path semantics with this platform's native root.
-        let root = if cfg!(windows) { "C:/fixture/repo" } else { "/fixture/repo" };
-        let outside = if cfg!(windows) { "C:/outside/removed.rs" } else { "/outside/removed.rs" };
+        let root = if cfg!(windows) {
+            "C:/fixture/repo"
+        } else {
+            "/fixture/repo"
+        };
+        let outside = if cfg!(windows) {
+            "C:/outside/removed.rs"
+        } else {
+            "/outside/removed.rs"
+        };
         let workspace = json!({"executionRoot":root}).to_string();
         for (kind, path, moved) in [
             ("update", "src/file.rs".to_owned(), None),

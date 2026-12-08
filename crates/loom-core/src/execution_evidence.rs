@@ -1330,9 +1330,8 @@ impl ExecutionEvidenceService {
             .map(|part| part.value.clone());
         let mut next_output_truncated = existing.as_ref().and_then(|row| row.output_truncated);
         if !incoming_is_start {
-            let incoming_result = json_difference(payload, &next_input).unwrap_or_else(
-                || serde_json::json!({"_loomLifecycle": {"resultObserved": true}}),
-            );
+            let incoming_result = json_difference(payload, &next_input)
+                .unwrap_or_else(|| serde_json::json!({"_loomLifecycle": {"resultObserved": true}}));
             next_result = Some(match next_result {
                 Some(mut old) if terminal_conflict => {
                     fill_missing(&mut old, &incoming_result);
@@ -5041,8 +5040,7 @@ mod tests {
                 }
             }),
         );
-        let managed_output_path =
-            absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp");
+        let managed_output_path = absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp");
         let managed_output_root = Path::new(&managed_output_path);
         normalize_runtime_file_operation_evidence(
             &mut managed_payload,
@@ -5075,8 +5073,7 @@ mod tests {
 
     #[test]
     fn terminal_run_snapshot_drops_managed_output_before_it_becomes_durable_evidence() {
-        let managed_output_path =
-            absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp");
+        let managed_output_path = absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp");
         let managed_output_root = Path::new(&managed_output_path);
         let mut payload = normalize_public_payload(
             "runtime.file_changes.snapshot",

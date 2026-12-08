@@ -4190,7 +4190,10 @@ mod tests {
     fn pi_file_access_descriptor_is_honest_about_native_permissions() {
         let registry = AgentRuntimeAdapterRegistry::default();
         // The default stays empty, i.e. the legacy native policy: nothing is silently enabled.
-        assert_eq!(registry.member_permission_defaults(AdapterKind::Pi), json!({}));
+        assert_eq!(
+            registry.member_permission_defaults(AdapterKind::Pi),
+            json!({})
+        );
 
         let options = registry.permission_options(AdapterKind::Pi);
         assert_eq!(options.len(), 1, "Pi ships exactly one file-access option");
@@ -4208,7 +4211,12 @@ mod tests {
                 .iter()
                 .map(|choice| choice.value.as_str())
                 .collect::<Vec<_>>(),
-            ["native", "workspace_read_only", "workspace_read_write", "workspace_workflow"]
+            [
+                "native",
+                "workspace_read_only",
+                "workspace_read_write",
+                "workspace_workflow"
+            ]
         );
         // The native choice must never be described as a workspace restriction.
         assert!(descriptor.description.contains("未限制到工作目录"));
@@ -5917,10 +5925,7 @@ mod tests {
                 McpApprovalControl::RuntimeNative
             );
         }
-        for kind in [
-            AdapterKind::AntigravityApp,
-            AdapterKind::CursorAgent,
-        ] {
+        for kind in [AdapterKind::AntigravityApp, AdapterKind::CursorAgent] {
             let capability = registry.mcp_projection(kind);
             assert!(!capability.supports_stdio);
             assert!(!capability.supports_streamable_http);
@@ -6137,16 +6142,13 @@ mod routing_tests {
         let mut foreign = pi_permissions();
         foreign.adapter_kind = AdapterKind::CodexCli;
         assert_eq!(
-            registry.runtime_route_alignment_defect(&route, &pi_input(&route, &foreign, &protocols)),
+            registry
+                .runtime_route_alignment_defect(&route, &pi_input(&route, &foreign, &protocols)),
             Some("runtime_permission_adapter_mismatch")
         );
 
         // A receipt that does not align is never resolved.
-        assert!(
-            registry
-                .resolve_route(&route, other_installation)
-                .is_err()
-        );
+        assert!(registry.resolve_route(&route, other_installation).is_err());
     }
 
     #[test]
@@ -6231,10 +6233,7 @@ mod routing_tests {
         ));
         let provenance_only_input = codex_input(&provenance_only_codex, &codex_permissions);
         assert_eq!(
-            registry.runtime_route_alignment_defect(
-                &provenance_only_codex,
-                &provenance_only_input
-            ),
+            registry.runtime_route_alignment_defect(&provenance_only_codex, &provenance_only_input),
             Some("runtime_pi_source_unexpected")
         );
     }

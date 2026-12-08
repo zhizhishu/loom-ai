@@ -1376,10 +1376,8 @@ mod tests {
 
     #[test]
     fn new_private_publish_never_replaces_an_existing_destination() {
-        let root = std::env::temp_dir().join(format!(
-            "loom-private-new-publish-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("loom-private-new-publish-{}", uuid::Uuid::new_v4()));
         prepare_private_directory(&root).unwrap();
         let source = root.join("staging");
         let destination = root.join("authority");

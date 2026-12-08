@@ -1284,7 +1284,9 @@ mod tests {
             )
             .is_err()
         );
-        assert!(serde_json::from_str::<Segment>(r#"{"kind":"markdown","text":"@Test Beta"}"#).is_err());
+        assert!(
+            serde_json::from_str::<Segment>(r#"{"kind":"markdown","text":"@Test Beta"}"#).is_err()
+        );
         assert!(
             serde_json::from_value::<Segment>(serde_json::json!({
                 "kind": "file_selection",

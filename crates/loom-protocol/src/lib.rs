@@ -4,15 +4,15 @@
 //! text frames so one codec covers heartbeat, dispatch, and process output.
 //! Sequence numbers are per run, starting at 1, shared by stdout and stderr.
 
-pub mod run_bundle;
-pub mod v2_domain;
-pub mod v2_capability;
+pub mod builtin_pipe;
 pub mod command_hooks;
 pub mod computer;
 pub mod process_pipe;
-pub mod builtin_pipe;
-pub mod workspace_rpc;
+pub mod run_bundle;
+pub mod v2_capability;
+pub mod v2_domain;
 mod workspace;
+pub mod workspace_rpc;
 
 pub use workspace::{
     CLI_CATALOG, FsEntry, MAX_LIST_ENTRIES, MAX_READ_BYTES, PreparedWorktree, git_command_path,
@@ -63,16 +63,30 @@ pub struct RunReport {
     deny_unknown_fields
 )]
 pub enum ClientMessage {
-    BuiltinCall { call: builtin_pipe::BuiltinCallV1 },
-    ProcessPipeOutput { output: process_pipe::ProcessOutputEvent },
-    ProcessPipeControl { control: process_pipe::ProcessControlReply },
-    WorkspaceRpcEvent { event: workspace_rpc::WorkspaceEvent },
-    WorkspaceRpcRejected { rejection: workspace_rpc::WorkspaceRejection },
+    BuiltinCall {
+        call: builtin_pipe::BuiltinCallV1,
+    },
+    ProcessPipeOutput {
+        output: process_pipe::ProcessOutputEvent,
+    },
+    ProcessPipeControl {
+        control: process_pipe::ProcessControlReply,
+    },
+    WorkspaceRpcEvent {
+        event: workspace_rpc::WorkspaceEvent,
+    },
+    WorkspaceRpcRejected {
+        rejection: workspace_rpc::WorkspaceRejection,
+    },
     /// One bounded slice of a capture. Pixels never travel inside a reply.
-    ComputerFrameChunk { chunk: computer::ComputerFrameChunkV1 },
+    ComputerFrameChunk {
+        chunk: computer::ComputerFrameChunkV1,
+    },
     /// Result of one `ServerMessage::Computer` operation. `request_id` must
     /// match a live waiter on the same connection generation.
-    ComputerReply { reply: computer::ComputerReplyV1 },
+    ComputerReply {
+        reply: computer::ComputerReplyV1,
+    },
     Pair {
         pairing_code: String,
     },
@@ -165,14 +179,26 @@ pub enum ClientMessage {
     deny_unknown_fields
 )]
 pub enum ServerMessage {
-    BuiltinReply { reply: builtin_pipe::BuiltinReplyV1 },
-    ProcessPipe { command: process_pipe::ProcessPipeCommand },
-    WorkspaceRpcDispatch { dispatch: workspace_rpc::WorkspaceDispatch },
-    WorkspaceRpcCancel { cancel: workspace_rpc::WorkspaceCancel },
-    WorkspaceRpcReplay { replay: workspace_rpc::WorkspaceReplay },
+    BuiltinReply {
+        reply: builtin_pipe::BuiltinReplyV1,
+    },
+    ProcessPipe {
+        command: process_pipe::ProcessPipeCommand,
+    },
+    WorkspaceRpcDispatch {
+        dispatch: workspace_rpc::WorkspaceDispatch,
+    },
+    WorkspaceRpcCancel {
+        cancel: workspace_rpc::WorkspaceCancel,
+    },
+    WorkspaceRpcReplay {
+        replay: workspace_rpc::WorkspaceReplay,
+    },
     /// One closed computer operation for the desktop this node owns. The
     /// operation carries no program, path, environment or URL.
-    Computer { request: computer::ComputerRequestV1 },
+    Computer {
+        request: computer::ComputerRequestV1,
+    },
     Paired {
         node_id: String,
         token: String,

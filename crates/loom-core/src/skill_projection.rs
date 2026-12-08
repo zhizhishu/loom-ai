@@ -214,7 +214,6 @@ enum EntryState {
     ProjectOwned(&'static str),
 }
 
-
 #[derive(Debug, Default)]
 pub struct SkillProjectionReconciler;
 
@@ -417,13 +416,7 @@ impl SkillProjectionReconciler {
             }
         };
         if observed != 0 && !mutation_blocked {
-            match self.reconcile_root_internal(
-                database,
-                library,
-                execution_root,
-                &[],
-                None,
-            ) {
+            match self.reconcile_root_internal(database, library, execution_root, &[], None) {
                 Ok(report) => {
                     if finish_reconciliation_state(database, &report)? {
                         self.finalize_deleting_skills(database, library)?;
@@ -4625,11 +4618,14 @@ mod slow_tests {
             foreign_target,
             "explicit reconciliation must preserve a foreign projection entry"
         );
-        assert!(explicit_report.iter().flat_map(|report| &report.observations).any(
-            |observation| observation.skill_id == skill.id
-                && observation.last_error_code.as_deref()
-                    == Some("broken_or_unavailable_symlink")
-        ));
+        assert!(
+            explicit_report
+                .iter()
+                .flat_map(|report| &report.observations)
+                .any(|observation| observation.skill_id == skill.id
+                    && observation.last_error_code.as_deref()
+                        == Some("broken_or_unavailable_symlink"))
+        );
 
         fs::remove_file(&codex_entry).unwrap();
         let external_broken_target =

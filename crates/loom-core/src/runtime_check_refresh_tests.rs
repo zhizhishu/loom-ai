@@ -34,8 +34,7 @@ impl Fixture {
         let root =
             std::env::temp_dir().join(format!("loom-check-refresh-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        let root =
-            loom_core::runtime_discovery::runtime_visible_path(root.canonicalize().unwrap());
+        let root = loom_core::runtime_discovery::runtime_visible_path(root.canonicalize().unwrap());
         let paths = Arc::new(StdMutex::new(Vec::new()));
         let captures = Arc::new(AtomicUsize::new(0));
         let mut core = crate::application::tests::runtime_resolution_test_core(&root).unwrap();

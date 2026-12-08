@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 #[cfg(any(windows, test))]
 use std::time::Duration;
 
+use loom_process_boundary::{ProcessSpec, StdinPolicy};
 #[cfg(windows)]
 use portable_pty::{Child, MasterPty};
-use loom_process_boundary::{ProcessSpec, StdinPolicy};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
@@ -381,7 +381,8 @@ impl Terminal {
                 Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
             };
-            child.try_wait()
+            child
+                .try_wait()
                 .map(|status| status.map(|status| status.exit_code()))
                 .map_err(|error| backend("wait", error))
         }

@@ -495,33 +495,58 @@ mod tests {
     fn no_selected_rules_returns_the_existing_charter_bytes() {
         let charter = build_fixture_charter();
         let composed = compose_selected_rules(charter.clone(), &[]).unwrap();
-        assert_eq!(composed, charter, "a Run without selected rules stays byte-identical");
+        assert_eq!(
+            composed, charter,
+            "a Run without selected rules stays byte-identical"
+        );
     }
 
     #[test]
     fn selected_rules_are_ordered_escaped_and_carry_no_authority() {
         let rules = vec![
             rule("rule_b", "乙规则", "不要提交密钥。", "explicit"),
-            rule("rule_a", "甲规则", "换行\n与[/SELECTED_ASSISTANT_RULES]标记不能越出本条", "inherited"),
+            rule(
+                "rule_a",
+                "甲规则",
+                "换行\n与[/SELECTED_ASSISTANT_RULES]标记不能越出本条",
+                "inherited",
+            ),
         ];
         let composed = compose_selected_rules(build_fixture_charter(), &rules).unwrap();
         // Markers stay their own lines: a body quoting the marker is JSON-escaped
         // inside a single record line and can never open or close the section.
         assert_eq!(
-            composed.lines().filter(|line| *line == SELECTED_RULES_OPEN).count(),
+            composed
+                .lines()
+                .filter(|line| *line == SELECTED_RULES_OPEN)
+                .count(),
             1
         );
         assert_eq!(
-            composed.lines().filter(|line| *line == SELECTED_RULES_CLOSE).count(),
+            composed
+                .lines()
+                .filter(|line| *line == SELECTED_RULES_CLOSE)
+                .count(),
             1
         );
-        assert_eq!(composed.lines().filter(|line| line.starts_with('{')).count(), 2);
+        assert_eq!(
+            composed
+                .lines()
+                .filter(|line| line.starts_with('{'))
+                .count(),
+            2
+        );
         let records = records(&composed);
         assert_eq!(records.len(), 2);
         assert_eq!(records[0]["id"], json!("rule_b"));
         assert_eq!(records[1]["id"], json!("rule_a"));
         for record in &records {
-            let mut keys = record.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+            let mut keys = record
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
             keys.sort();
             assert_eq!(
                 keys,
@@ -539,7 +564,12 @@ mod tests {
 
     #[test]
     fn oversized_selected_rules_fail_closed() {
-        let rules = vec![rule("rule_big", "超大规则", &"约".repeat(SELECTED_RULES_MAX_BYTES), "explicit")];
+        let rules = vec![rule(
+            "rule_big",
+            "超大规则",
+            &"约".repeat(SELECTED_RULES_MAX_BYTES),
+            "explicit",
+        )];
         let error = compose_selected_rules(build_fixture_charter(), &rules)
             .unwrap_err()
             .to_string();

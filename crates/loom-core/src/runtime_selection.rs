@@ -34,7 +34,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent_profile::{AdapterKind, AdapterPermissionConfig, DiscoveredRuntimeEntry, InstallationSource};
+use crate::agent_profile::{
+    AdapterKind, AdapterPermissionConfig, DiscoveredRuntimeEntry, InstallationSource,
+};
 
 /// The environment variable owned by this module.
 pub const ENABLED_RUNTIMES_ENV: &str = "LOOM_ENABLED_RUNTIMES";
@@ -998,9 +1000,15 @@ pub struct RuntimeRoutingBlocker {
 pub enum RuntimeRoutingDecision {
     /// Not one of the four scoped Runtimes: this module makes no decision and
     /// the caller keeps its existing behavior.
-    NotScoped { requested_kind: AdapterKind },
-    Blocked { blocker: RuntimeRoutingBlocker },
-    Route { receipt: RuntimeRoutingReceipt },
+    NotScoped {
+        requested_kind: AdapterKind,
+    },
+    Blocked {
+        blocker: RuntimeRoutingBlocker,
+    },
+    Route {
+        receipt: RuntimeRoutingReceipt,
+    },
 }
 
 impl RuntimeRoutingDecision {
@@ -1199,15 +1207,13 @@ pub fn route_runtime(
                 &request.permissions,
             )
         }
-        RuntimeAvailability::NotInstalled { diagnostic_code } => {
-            route_verified_bundled_pi(
-                request,
-                requested_permissions_digest,
-                fallback,
-                policy,
-                diagnostic_code,
-            )
-        }
+        RuntimeAvailability::NotInstalled { diagnostic_code } => route_verified_bundled_pi(
+            request,
+            requested_permissions_digest,
+            fallback,
+            policy,
+            diagnostic_code,
+        ),
     }
 }
 
@@ -1812,7 +1818,10 @@ mod routing_tests {
             receipt.requested_pi_source(),
             Some(PiInstallationSource::External)
         );
-        assert_eq!(receipt.route().pi_source, Some(PiInstallationSource::Bundled));
+        assert_eq!(
+            receipt.route().pi_source,
+            Some(PiInstallationSource::Bundled)
+        );
 
         // The same request, pinned: never replaced.
         let mut pinned = routing_request(AdapterKind::Pi);
@@ -1824,7 +1833,9 @@ mod routing_tests {
         );
         assert_eq!(
             decision.blocker().unwrap().cause,
-            RuntimeRoutingBlockerCause::FallbackUnavailable(RuntimeFallbackRefusal::SelectionPinned)
+            RuntimeRoutingBlockerCause::FallbackUnavailable(
+                RuntimeFallbackRefusal::SelectionPinned
+            )
         );
 
         // An unnamed Pi installation is still an invalid request.
@@ -1906,14 +1917,12 @@ mod routing_tests {
     fn a_bundled_pi_route_requires_matching_provenance() {
         let installation = committed("bundled-pi-installation", 2);
         let pi_permissions = adapter_permissions(AdapterKind::Pi);
-        let bundled_entry = || {
-            DiscoveredRuntimeEntry {
-                adapter_kind: AdapterKind::Pi,
-                executable_path: BUNDLED_LAUNCHER.to_string(),
-                source: InstallationSource::Env,
-                executable_fingerprint: "sha256:bundled-pi".to_string(),
-                entrypoint_locator_identity: None,
-            }
+        let bundled_entry = || DiscoveredRuntimeEntry {
+            adapter_kind: AdapterKind::Pi,
+            executable_path: BUNDLED_LAUNCHER.to_string(),
+            source: InstallationSource::Env,
+            executable_fingerprint: "sha256:bundled-pi".to_string(),
+            entrypoint_locator_identity: None,
         };
 
         // Claiming the bundle without verified provenance is refused.
@@ -1977,11 +1986,7 @@ mod routing_tests {
 
         let zero_installation = committed("bundled-pi-installation", 0);
         assert_eq!(
-            FrozenRuntimeRoute::freeze(
-                &bundled_pi_evidence(),
-                &zero_installation,
-                &pi_permissions
-            ),
+            FrozenRuntimeRoute::freeze(&bundled_pi_evidence(), &zero_installation, &pi_permissions),
             Err(RuntimeEvidenceDefect::InstallationGenerationInvalid)
         );
 
@@ -2017,7 +2022,10 @@ mod routing_tests {
             bundled_fallback(),
             &policy,
         );
-        assert_eq!(blocked_code(&decision), RuntimeEvidenceDefect::RunEpochInvalid.code());
+        assert_eq!(
+            blocked_code(&decision),
+            RuntimeEvidenceDefect::RunEpochInvalid.code()
+        );
 
         let mut no_run = routing_request(AdapterKind::CodexCli);
         no_run.run_id = "  ".to_string();
@@ -2270,7 +2278,10 @@ mod routing_tests {
         let link = receipt.successor_of().expect("the successor is traceable");
         assert_eq!(link.predecessor_digest, predecessor.digest());
         assert_eq!(link.predecessor_kind, AdapterKind::ClaudeCodeCli);
-        assert_eq!(link.predecessor_selection, RuntimeSelectionIntent::Automatic);
+        assert_eq!(
+            link.predecessor_selection,
+            RuntimeSelectionIntent::Automatic
+        );
         assert_eq!(link.predecessor_pi_source, None);
         assert_eq!(link.failure.code(), "spawn_enoent");
         assert_eq!(receipt.selected_kind(), AdapterKind::Pi);
@@ -2407,7 +2418,10 @@ mod routing_tests {
 
         let bumped = committed("bundled-pi-installation", 3);
         let current = bundled_route(&bumped, &pi_permissions);
-        assert_eq!(frozen.fence(&current), Some(RuntimeRouteFence::Installation));
+        assert_eq!(
+            frozen.fence(&current),
+            Some(RuntimeRouteFence::Installation)
+        );
 
         // An external Pi route compares its own executable path and identity.
         let path_installation = committed("path-pi", 1);
@@ -2428,10 +2442,7 @@ mod routing_tests {
         receipt
     }
 
-    fn selected_receipt(
-        policy: &RuntimeRoutingPolicy,
-        kind: AdapterKind,
-    ) -> RuntimeRoutingReceipt {
+    fn selected_receipt(policy: &RuntimeRoutingPolicy, kind: AdapterKind) -> RuntimeRoutingReceipt {
         routed(route_runtime(
             &routing_request(kind),
             RuntimeAvailability::InstalledUsable(discovered(
@@ -2444,10 +2455,7 @@ mod routing_tests {
         ))
     }
 
-    fn fallback_receipt(
-        policy: &RuntimeRoutingPolicy,
-        kind: AdapterKind,
-    ) -> RuntimeRoutingReceipt {
+    fn fallback_receipt(policy: &RuntimeRoutingPolicy, kind: AdapterKind) -> RuntimeRoutingReceipt {
         routed(route_runtime(
             &routing_request(kind),
             absent(),
@@ -2571,7 +2579,10 @@ mod routing_tests {
             &policy,
         ));
         assert_eq!(predecessor.selection(), RuntimeSelectionIntent::Pinned);
-        assert_eq!(predecessor.disposition(), RuntimeRoutingDisposition::Selected);
+        assert_eq!(
+            predecessor.disposition(),
+            RuntimeRoutingDisposition::Selected
+        );
 
         // ...and an automatic fallback for the same Run, kind and permissions may
         // not continue it.
@@ -2630,7 +2641,9 @@ mod routing_tests {
         let automatic_successor = fallback_receipt(&policy, AdapterKind::CodexCli);
         let pinned_successor = RuntimeRoutingReceipt::seal(
             automatic_successor.requested_kind(),
-            automatic_successor.requested_permissions_digest().to_string(),
+            automatic_successor
+                .requested_permissions_digest()
+                .to_string(),
             RuntimeSelectionIntent::Pinned,
             automatic_successor.requested_pi_source(),
             automatic_successor.disposition(),

@@ -378,9 +378,10 @@ pub fn admit_tenant_workspace_root(tenant_root: &Path) -> Result<PathBuf> {
         "tenant workspace root must be absolute"
     );
     ensure!(
-        tenant_root
-            .components()
-            .all(|part| matches!(part, Component::Prefix(_) | Component::RootDir | Component::Normal(_))),
+        tenant_root.components().all(|part| matches!(
+            part,
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_)
+        )),
         "tenant workspace root must be a normalized path"
     );
     ensure!(
@@ -516,10 +517,9 @@ fn resolve_inside_tenant_tree(
     // never canonicalized first and then compared, because that would admit an
     // outside symlink alias whose target lands inside the tenant.
     ensure!(
-        !requested_path.components().any(|part| matches!(
-            part,
-            Component::ParentDir | Component::CurDir
-        )),
+        !requested_path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir)),
         TenantError::PathEscape(format!(
             "{} contains a traversal component",
             requested_path.display()
@@ -826,12 +826,8 @@ impl SubprocessCoreClient {
             .lock()
             .map_err(|_| anyhow!("tenant pending map poisoned"))?
             .insert(id.clone(), tx);
-        let line = serde_json::to_vec(&tenant_request_frame(
-            &id,
-            method,
-            params,
-            editor_client_id,
-        ))?;
+        let line =
+            serde_json::to_vec(&tenant_request_frame(&id, method, params, editor_client_id))?;
         {
             use tokio::io::AsyncWriteExt;
             let mut stdin = self.stdin.lock().await;
@@ -845,10 +841,7 @@ impl SubprocessCoreClient {
             .map_err(|_| anyhow!("tenant core exited before replying to {method}"))?;
         // Reply frame: {"id":String,"result":Value,"error":Value}. A null error is
         // success; a present error is a structured failure, never a transport loss.
-        let error = reply
-            .get("error")
-            .filter(|value| !value.is_null())
-            .cloned();
+        let error = reply.get("error").filter(|value| !value.is_null()).cloned();
         let result = if error.is_none() {
             reply.get("result").cloned()
         } else {
@@ -1076,7 +1069,9 @@ impl TenantManager {
         let workspace_root = self.workspace_root_dir(user_id)?;
         ensure_within(root, &workspace_root)?;
         let canonical_data_dir = loom_core::platform::prepare_private_directory(&data_dir)
-            .with_context(|| format!("failed to prepare tenant directory {}", data_dir.display()))?;
+            .with_context(|| {
+                format!("failed to prepare tenant directory {}", data_dir.display())
+            })?;
         ensure_within(root, &data_dir)?;
         loom_core::platform::prepare_private_directory(&skill_library_root).with_context(|| {
             format!(
@@ -1138,7 +1133,10 @@ impl TenantManager {
         // allowlist cannot carry an Owner key/token/secret/proxy credential.
         for key in TENANT_PLATFORM_ENV_KEYS {
             if looks_like_credential_key(key) {
-                debug_assert!(false, "platform env allowlist contains a credential key: {key}");
+                debug_assert!(
+                    false,
+                    "platform env allowlist contains a credential key: {key}"
+                );
                 continue;
             }
             if let Some(value) = std::env::var_os(key) {
@@ -1294,7 +1292,12 @@ impl TenantManager {
         admit_live_member_identity(identities, user_id)?;
         let handle = self.get_or_open(user_id).await?;
         let editor = tenant_editor_for(&self.epoch, user_id)?;
-        let [plan_method, tasks_method, dependencies_method, claims_method] = LOOM_STATUS_METHODS;
+        let [
+            plan_method,
+            tasks_method,
+            dependencies_method,
+            claims_method,
+        ] = LOOM_STATUS_METHODS;
         let plan = tenant_loom_status_query(&handle.core, &editor, plan_method, mission_id).await?;
         // The Plan is the Mission's identity proof inside this tenant. Without one,
         // the remaining reads describe nothing this caller may be served.
@@ -1345,18 +1348,17 @@ impl TenantManager {
         let root = self.user_root_dir(user_id)?;
         match business_file_prefix(rel_path)? {
             BusinessFileRoot::CampFiles => {
-                let path = resolve_relative(&tenant_camp_files_export_dir(&root), rel_path_suffix(rel_path)?)?;
+                let path = resolve_relative(
+                    &tenant_camp_files_export_dir(&root),
+                    rel_path_suffix(rel_path)?,
+                )?;
                 read_verified_file(&path, TENANT_INLINE_LIMIT_BYTES.saturating_mul(64))
             }
             BusinessFileRoot::Attachment => {
                 // Paths are built as `attachments/<attachment id>/<display name>`; the
                 // id is the key and the display name is inert data.
                 let suffix = rel_path_suffix(rel_path)?;
-                let attachment_id = suffix
-                    .split('/')
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned();
+                let attachment_id = suffix.split('/').next().unwrap_or_default().to_owned();
                 ensure!(!attachment_id.is_empty(), "tenant attachment id is empty");
                 let (path, digest) = self.attachment_location(user_id, &attachment_id)?;
                 let bytes = read_verified_file(&path, u64::MAX)?;
@@ -1441,11 +1443,7 @@ impl TenantManager {
     /// Digest-verified managed blob read for one subject's public share content
     /// (artifact and page bytes). The blob layout mirrors the subject Core's own
     /// `managed-blobs/sha256/<2>/<digest>` store.
-    pub(crate) fn read_share_blob(
-        &self,
-        user_id: Option<&str>,
-        digest: &str,
-    ) -> Result<Vec<u8>> {
+    pub(crate) fn read_share_blob(&self, user_id: Option<&str>, digest: &str) -> Result<Vec<u8>> {
         ensure!(
             valid_digest(digest),
             TenantError::AttachmentUnverified("blob digest is invalid".into())
@@ -1513,9 +1511,10 @@ impl TenantManager {
                 )
                 .optional()?;
             match row {
-                Some((storage_path, digest)) => {
-                    Some((self.resolve_share_attachment_path(user_id, &storage_path)?, digest))
-                }
+                Some((storage_path, digest)) => Some((
+                    self.resolve_share_attachment_path(user_id, &storage_path)?,
+                    digest,
+                )),
                 None => None,
             }
         } else if cols.iter().any(|c| c == "blob_id") {
@@ -1529,12 +1528,21 @@ impl TenantManager {
                 .optional()?;
             match digest {
                 Some(digest) => {
-                    ensure!(valid_digest(&digest), TenantError::AttachmentUnverified(format!(
-                        "attachment {attachment_id} has an invalid digest"
-                    )));
+                    ensure!(
+                        valid_digest(&digest),
+                        TenantError::AttachmentUnverified(format!(
+                            "attachment {attachment_id} has an invalid digest"
+                        ))
+                    );
                     let data_dir = self.share_data_dir(user_id)?;
-                    Some((data_dir.join(TENANT_BLOB_DIRECTORY).join(TENANT_BLOB_PREFIX)
-                        .join(&digest[..2]).join(&digest), digest))
+                    Some((
+                        data_dir
+                            .join(TENANT_BLOB_DIRECTORY)
+                            .join(TENANT_BLOB_PREFIX)
+                            .join(&digest[..2])
+                            .join(&digest),
+                        digest,
+                    ))
                 }
                 None => None,
             }
@@ -1567,12 +1575,16 @@ impl TenantManager {
     ) -> Result<PathBuf> {
         let attachments_root = match user_id {
             None => self.owner_data_dir.join("camp-attachments"),
-            Some(user_id) => self.user_root_dir(user_id)?.join("core").join("camp-attachments"),
+            Some(user_id) => self
+                .user_root_dir(user_id)?
+                .join("core")
+                .join("camp-attachments"),
         };
         let raw = Path::new(storage_path);
         let relative = raw.strip_prefix(&attachments_root).map_err(|_| {
-            TenantError::PathEscape("attachment path is outside the subject camp-attachments root"
-                .into())
+            TenantError::PathEscape(
+                "attachment path is outside the subject camp-attachments root".into(),
+            )
         })?;
         let relative_str = relative.to_str().ok_or_else(|| {
             TenantError::PathEscape("attachment path contains non-UTF-8 component".into())
@@ -1600,8 +1612,9 @@ impl TenantManager {
             std::process::id()
         ));
         if let Some(parent) = temporary.parent() {
-            loom_core::platform::prepare_private_directory(parent)
-                .with_context(|| format!("failed to prepare export directory {}", parent.display()))?;
+            loom_core::platform::prepare_private_directory(parent).with_context(|| {
+                format!("failed to prepare export directory {}", parent.display())
+            })?;
         }
         let built = (|| -> Result<Vec<u8>> {
             let _ = std::fs::remove_file(&temporary);
@@ -1619,10 +1632,8 @@ impl TenantManager {
                     .map(|column| format!("\"{column}\""))
                     .collect::<Vec<_>>()
                     .join(",");
-                destination.execute_batch(&format!(
-                    "CREATE TABLE \"{}\" ({columns});",
-                    table.table
-                ))?;
+                destination
+                    .execute_batch(&format!("CREATE TABLE \"{}\" ({columns});", table.table))?;
             }
             destination.execute_batch("BEGIN")?;
             for table in BUSINESS_TABLES {
@@ -1630,10 +1641,7 @@ impl TenantManager {
                     continue;
                 };
                 let placeholders = vec!["?"; table.columns.len()].join(",");
-                let statement = format!(
-                    "INSERT INTO \"{}\" VALUES ({placeholders})",
-                    table.table
-                );
+                let statement = format!("INSERT INTO \"{}\" VALUES ({placeholders})", table.table);
                 let mut insert = destination.prepare(&statement)?;
                 for row in rows {
                     insert.execute(rusqlite::params_from_iter(row.iter()))?;
@@ -1669,7 +1677,9 @@ impl TenantManager {
                     for (index, column) in table.columns.iter().enumerate() {
                         object.insert(
                             (*column).to_owned(),
-                            stored_value_to_json(row.get(index).unwrap_or(&rusqlite::types::Value::Null)),
+                            stored_value_to_json(
+                                row.get(index).unwrap_or(&rusqlite::types::Value::Null),
+                            ),
                         );
                     }
                     Value::Object(object)
@@ -1898,9 +1908,10 @@ impl TenantManager {
                 )
                 .optional()?;
             match row {
-                Some((storage_path, digest)) => {
-                    Some((resolve_tenant_attachment_path(&root, &storage_path)?, digest))
-                }
+                Some((storage_path, digest)) => Some((
+                    resolve_tenant_attachment_path(&root, &storage_path)?,
+                    digest,
+                )),
                 None => None,
             }
         } else if cols.iter().any(|c| c == "blob_id") {
@@ -2012,7 +2023,10 @@ impl TenantManager {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
-        ensure!(!rejects_link(&metadata), "tenant root is a link; refusing to purge");
+        ensure!(
+            !rejects_link(&metadata),
+            "tenant root is a link; refusing to purge"
+        );
         let mut entries = std::fs::read_dir(&root)?;
         if entries.next().is_some() {
             bail!(
@@ -2150,11 +2164,9 @@ fn sent_camp_source_attachments(
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     for raw_json in payloads {
-        let Ok(sources) =
-            serde_json::from_str::<Vec<loom_core::local_attachment_source::LocalAttachmentSourceRef>>(
-                &raw_json,
-            )
-        else {
+        let Ok(sources) = serde_json::from_str::<
+            Vec<loom_core::local_attachment_source::LocalAttachmentSourceRef>,
+        >(&raw_json) else {
             continue;
         };
         for source in sources {
@@ -2330,8 +2342,8 @@ fn read_verified_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
         before.is_file() && !rejects_link(&before),
         TenantError::LinkRefused(format!("{} is not a plain file", path.display()))
     );
-    let mut file = std::fs::File::open(path)
-        .with_context(|| format!("failed to open {}", path.display()))?;
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let opened = file.metadata()?;
     ensure!(
         opened.is_file() && !rejects_link(&opened),
@@ -2470,12 +2482,7 @@ fn spawn_frame_reader(
 /// One host-to-child frame: `{id, method, params, editorClientId}`.
 ///
 /// There is deliberately no `isOwner` field: the child hardcodes `is_owner = false`.
-fn tenant_request_frame(
-    id: &str,
-    method: &str,
-    params: Value,
-    editor_client_id: &str,
-) -> Value {
+fn tenant_request_frame(id: &str, method: &str, params: Value, editor_client_id: &str) -> Value {
     serde_json::json!({
         "id": id,
         "method": method,
@@ -2525,7 +2532,8 @@ fn classify_frame(frame: &Value) -> TenantFrame {
 
 /// The closed allowlist of Owner-process platform variables a tenant child may
 /// inherit. `env_clear()` runs first, so this list is the entire inherited set.
-const TENANT_PLATFORM_ENV_KEYS: [&str; 6] = ["PATH", "SystemRoot", "windir", "LANG", "LC_ALL", "TZ"];
+const TENANT_PLATFORM_ENV_KEYS: [&str; 6] =
+    ["PATH", "SystemRoot", "windir", "LANG", "LC_ALL", "TZ"];
 
 /// Markers that make an inherited variable a credential, proxy or session secret.
 const TENANT_CREDENTIAL_MARKERS: [&str; 16] = [
@@ -2723,7 +2731,11 @@ fn rejects_link(metadata: &std::fs::Metadata) -> bool {
 /// Ensures `child` stays within `root` without resolving through links.
 fn ensure_within(root: &Path, child: &Path) -> Result<()> {
     let relative = child.strip_prefix(root).map_err(|_| {
-        TenantError::PathEscape(format!("{} is not under {}", child.display(), root.display()))
+        TenantError::PathEscape(format!(
+            "{} is not under {}",
+            child.display(),
+            root.display()
+        ))
     })?;
     for component in relative.components() {
         ensure!(
@@ -2756,9 +2768,8 @@ fn resolve_relative(root: &Path, rel_path: &str) -> Result<PathBuf> {
             TenantError::PathEscape(format!("{rel_path} has a reserved component"))
         );
         resolved.push(part);
-        let metadata = std::fs::symlink_metadata(&resolved).with_context(|| {
-            format!("failed to inspect tenant path {}", resolved.display())
-        })?;
+        let metadata = std::fs::symlink_metadata(&resolved)
+            .with_context(|| format!("failed to inspect tenant path {}", resolved.display()))?;
         ensure!(
             !rejects_link(&metadata),
             TenantError::PathEscape(format!("{} is a link", resolved.display()))
@@ -2785,8 +2796,7 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b0 = u32::from(chunk[0]);
@@ -2815,10 +2825,10 @@ fn base64_encode(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::test_fixtures::{
         TempTree, as_tenant, core_config, live_core, seed_thread_and_mission,
     };
+    use super::*;
     use crate::identity_store::{IdentityStore, UserRole, UserStatus};
 
     /// A stand-in for the identifiers that must never appear in an export.
@@ -2864,12 +2874,12 @@ mod tests {
             .iter()
             .find(|table| table.table == "conversation")
             .unwrap();
-        assert!(!conversation
-            .columns
-            .contains(&"native_session_id"));
-        assert!(!conversation
-            .columns
-            .contains(&"action_permission_profile_ref"));
+        assert!(!conversation.columns.contains(&"native_session_id"));
+        assert!(
+            !conversation
+                .columns
+                .contains(&"action_permission_profile_ref")
+        );
     }
 
     #[test]
@@ -2917,9 +2927,11 @@ mod tests {
         assert_eq!(TENANT_DATABASE_ADMISSION_NAMES, ["loom.sqlite"]);
         // No glob and no guessing: an unlisted name is simply not admitted, and a
         // pre-rename database file is not scanned, opened or migrated.
-        assert!(!TENANT_DATABASE_ADMISSION_NAMES
-            .iter()
-            .any(|name| name.contains('*')));
+        assert!(
+            !TENANT_DATABASE_ADMISSION_NAMES
+                .iter()
+                .any(|name| name.contains('*'))
+        );
         for legacy in ["legacy.sqlite", "core/legacy.sqlite", "loom.sqlite-wal"] {
             assert!(!TENANT_DATABASE_ADMISSION_NAMES.contains(&legacy));
         }
@@ -3006,7 +3018,10 @@ mod tests {
             frame.as_object().unwrap().keys().collect::<Vec<_>>(),
             vec!["editorClientId", "id", "method", "params"]
         );
-        assert!(frame["id"].is_string(), "id must be a string, never a number");
+        assert!(
+            frame["id"].is_string(),
+            "id must be a string, never a number"
+        );
         assert_eq!(frame["editorClientId"], serde_json::json!("a".repeat(64)));
         assert!(frame.get("isOwner").is_none());
         assert!(frame.get("is_owner").is_none());
@@ -3238,8 +3253,14 @@ mod tests {
                 "a plan for another Mission",
                 serde_json::json!({"planId": "plan_b", "missionId": "mission_b"}),
             ),
-            ("a plan with no missionId", serde_json::json!({"planId": "plan_c"})),
-            ("a plan whose missionId is not a string", serde_json::json!({"missionId": 7})),
+            (
+                "a plan with no missionId",
+                serde_json::json!({"planId": "plan_c"}),
+            ),
+            (
+                "a plan whose missionId is not a string",
+                serde_json::json!({"missionId": 7}),
+            ),
             ("a non-object plan", serde_json::json!(["plan_d"])),
         ] {
             let error = admit_loom_plan_scope(&refused, "mission_a").unwrap_err();
@@ -3268,7 +3289,10 @@ mod tests {
             }),
         )
         .unwrap();
-        assert!(text.ends_with('\n'), "a CLI reads one newline-terminated document");
+        assert!(
+            text.ends_with('\n'),
+            "a CLI reads one newline-terminated document"
+        );
         assert_eq!(text.matches('\n').count(), 1);
         let document: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(document["missionId"], serde_json::json!("mission_a"));
@@ -3345,11 +3369,7 @@ mod tests {
             .unwrap();
         assert!(refused(&member_id));
         identities
-            .set_user_status(
-                &member_id,
-                UserStatus::Active,
-                crate::auth::CLOUD_OWNER_ID,
-            )
+            .set_user_status(&member_id, UserStatus::Active, crate::auth::CLOUD_OWNER_ID)
             .unwrap();
         assert!(admit_live_member_identity(&identities, &member_id).is_ok());
 
@@ -3442,17 +3462,26 @@ mod tests {
         assert!(text.ends_with('\n'));
         let document: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(document["missionId"], serde_json::json!(own_mission));
-        assert_eq!(document["plan"]["missionId"], serde_json::json!(own_mission));
+        assert_eq!(
+            document["plan"]["missionId"],
+            serde_json::json!(own_mission)
+        );
         assert_eq!(
             document["plan"]["goal"],
             serde_json::json!("Ship the shim read")
         );
-        assert!(text.contains("task_a"), "the plan's Task is in the document");
+        assert!(
+            text.contains("task_a"),
+            "the plan's Task is in the document"
+        );
         assert_eq!(document["claims"], serde_json::json!([]));
         let evaluated_at = document["evaluatedAt"]
             .as_str()
             .expect("the live Core stamped its own clock");
-        assert!(evaluated_at.contains('T') && evaluated_at.len() >= 20, "{evaluated_at}");
+        assert!(
+            evaluated_at.contains('T') && evaluated_at.len() >= 20,
+            "{evaluated_at}"
+        );
         assert_eq!(document.as_object().map(|object| object.len()), Some(6));
 
         // A Mission only the Owner's Core could know has no Plan in this tenant, so the
@@ -3494,15 +3523,26 @@ mod tests {
         let (owner_core, owner_runner) = loom_core::application::embedded(
             core_config(&tree, "owner"),
             Arc::new(loom_core::runtime_discovery::RuntimeSearchEnvironment::capture_initial()),
-        ).unwrap();
+        )
+        .unwrap();
         drop(owner_runner);
         let manager = TenantManager::new(
-            owner_core, EventLog::new("unavailable-test"), tree.dir(&["owner-data"]),
-            tree.root.join("missing-tenant-executable"), "unavailable-test".into(),
-        ).with_verified_editor_identity(true);
-        assert!(tokio::time::timeout(Duration::from_secs(5),
-            manager.read_loom_status_for_shim(&identities, &member_id, "owner_mission"),
-        ).await.unwrap().is_err());
+            owner_core,
+            EventLog::new("unavailable-test"),
+            tree.dir(&["owner-data"]),
+            tree.root.join("missing-tenant-executable"),
+            "unavailable-test".into(),
+        )
+        .with_verified_editor_identity(true);
+        assert!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                manager.read_loom_status_for_shim(&identities, &member_id, "owner_mission"),
+            )
+            .await
+            .unwrap()
+            .is_err()
+        );
         assert!(manager.tenants.read().await.is_empty());
     }
 
@@ -3521,7 +3561,10 @@ mod tests {
             serde_json::json!({"missionId": absent}),
         )
         .await;
-        assert!(plan.error.is_none(), "plan get does not refuse an absent Mission");
+        assert!(
+            plan.error.is_none(),
+            "plan get does not refuse an absent Mission"
+        );
         assert_eq!(plan.result.unwrap_or(Value::Null), Value::Null);
 
         let claims = as_tenant(

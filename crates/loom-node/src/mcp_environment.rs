@@ -102,7 +102,9 @@ pub(crate) fn confirm_launch_environment(
     local: &BTreeMap<OsString, OsString>,
     prepared: &LaunchEnvironment,
 ) -> Result<(), &'static str> {
-    confirm_with(data_dir, launch, local, prepared, &|name| std::env::var_os(name))
+    confirm_with(data_dir, launch, local, prepared, &|name| {
+        std::env::var_os(name)
+    })
 }
 
 fn confirm_with(
@@ -219,9 +221,7 @@ fn read_bindings(data_dir: &Path) -> Result<(Bindings, String), &'static str> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let metadata = file
-            .metadata()
-            .map_err(|_| "pipe_mcp_reference_bindings")?;
+        let metadata = file.metadata().map_err(|_| "pipe_mcp_reference_bindings")?;
         if metadata.uid() != unsafe { libc::geteuid() } {
             return Err("pipe_mcp_reference_bindings");
         }
@@ -427,7 +427,10 @@ mod tests {
                 };
                 let document = if adapter == ADAPTER_PI {
                     let body = json!({"schemaVersion":1,"servers":[server]});
-                    let digest = format!("sha256:{:x}", Sha256::digest(serde_json::to_vec(&body).unwrap()));
+                    let digest = format!(
+                        "sha256:{:x}",
+                        Sha256::digest(serde_json::to_vec(&body).unwrap())
+                    );
                     json!({"schemaVersion":1,"configDigest":digest,"servers":body["servers"]})
                 } else {
                     json!([server])
@@ -436,9 +439,13 @@ mod tests {
                 launch.adapter_kind = adapter.into();
                 // No bindings file or source variable may be consulted on refusal.
                 let missing = Path::new("missing-native-mcp-bindings");
-                assert_eq!(resolve_with(missing, &launch, &BTreeMap::new(), &|_| {
-                    panic!("refused native declaration read a credential")
-                }).err(), Some("bundle_content"));
+                assert_eq!(
+                    resolve_with(missing, &launch, &BTreeMap::new(), &|_| {
+                        panic!("refused native declaration read a credential")
+                    })
+                    .err(),
+                    Some("bundle_content")
+                );
             }
         }
     }
@@ -784,7 +791,10 @@ mod tests {
                 {
                     receipt["threadStartRetryVariant"] = json!("loopback_provider");
                     response = rpc
-                        .call("thread/start", native_thread_params(&isolated, config, true))
+                        .call(
+                            "thread/start",
+                            native_thread_params(&isolated, config, true),
+                        )
                         .await;
                 }
                 match response {
@@ -830,10 +840,8 @@ mod tests {
         };
         let stderr_text = stderr_task.await.unwrap_or_default();
         let stderr_tail: String = {
-            let text = String::from_utf8_lossy(&stderr_text).replace(
-                &isolated.to_string_lossy().into_owned(),
-                "<isolatedRoot>",
-            );
+            let text = String::from_utf8_lossy(&stderr_text)
+                .replace(&isolated.to_string_lossy().into_owned(), "<isolatedRoot>");
             let tail: Vec<char> = text.chars().rev().take(1200).collect();
             tail.into_iter().rev().collect()
         };
@@ -850,11 +858,13 @@ mod tests {
             .any(|row| row["event"] == "request" && row["method"] == "initialize");
         let cleanup_confirmed = tree_empty;
         cleanup["treeEmpty"] = json!(tree_empty);
-        cleanup["fixturePids"] = json!(records
-            .iter()
-            .filter(|row| row["event"] == "fixture_start")
-            .filter_map(|row| row["pid"].as_i64())
-            .collect::<Vec<_>>());
+        cleanup["fixturePids"] = json!(
+            records
+                .iter()
+                .filter(|row| row["event"] == "fixture_start")
+                .filter_map(|row| row["pid"].as_i64())
+                .collect::<Vec<_>>()
+        );
         cleanup["cleanupConfirmed"] = json!(cleanup_confirmed);
         receipt["envVarDeliveredToStdioChild"] =
             json!(present && received.as_deref() == Some(expected.as_str()));
@@ -863,20 +873,26 @@ mod tests {
         receipt["nativeHandshake"] = json!(handshake);
         receipt["treeEmpty"] = json!(tree_empty);
         receipt["cleanupConfirmed"] = json!(cleanup_confirmed);
-        receipt["stdioRecord"] = json!(records
-            .iter()
-            .map(|row| scrub(row, &isolated))
-            .collect::<Vec<_>>());
+        receipt["stdioRecord"] = json!(
+            records
+                .iter()
+                .map(|row| scrub(row, &isolated))
+                .collect::<Vec<_>>()
+        );
         // Names only: the MCP document carries command/args/env_vars, no value.
         receipt["nativeConfig"] = scrub(&native_config, &isolated);
-        receipt["startupNotifications"] = json!(notifications
-            .iter()
-            .map(|message| scrub(message, &isolated))
-            .collect::<Vec<_>>());
-        receipt["serverRequests"] = json!(server_requests
-            .iter()
-            .map(|message| scrub(message, &isolated))
-            .collect::<Vec<_>>());
+        receipt["startupNotifications"] = json!(
+            notifications
+                .iter()
+                .map(|message| scrub(message, &isolated))
+                .collect::<Vec<_>>()
+        );
+        receipt["serverRequests"] = json!(
+            server_requests
+                .iter()
+                .map(|message| scrub(message, &isolated))
+                .collect::<Vec<_>>()
+        );
         receipt["cleanup"] = cleanup;
         receipt["stderrTail"] = json!(stderr_tail);
         std::fs::create_dir_all(&artifact_dir).unwrap();
@@ -1022,19 +1038,15 @@ mod tests {
         let digest = github_digest(&bundle);
         let launch = make_launch(bundle);
         let local = BTreeMap::new();
-        let lookup = |name: &str| {
-            (name == "NODE_GITHUB_TOKEN").then(|| OsString::from("fixture-value"))
-        };
+        let lookup =
+            |name: &str| (name == "NODE_GITHUB_TOKEN").then(|| OsString::from("fixture-value"));
         let resolve = |root: &Path| resolve_with(root, &launch, &local, &lookup);
 
         // No operator file is a refusal, never an empty rule set.
         assert_eq!(resolve(&root).err(), Some("pipe_mcp_reference_bindings"));
         // Missing binding.
         write_bindings(&root, &bindings_document(&[]));
-        assert_eq!(
-            resolve(&root).err(),
-            Some("pipe_mcp_reference_unbound")
-        );
+        assert_eq!(resolve(&root).err(), Some("pipe_mcp_reference_unbound"));
         // Every scope field is exact; none may fall back to a wider rule.
         for (field, value) in [
             ("controllerId", "controller_other"),
@@ -1117,7 +1129,10 @@ mod tests {
             json!({"GITHUB_TOKEN": "PATH"}),
             json!({"GITHUB_TOKEN": "NODE_GITHUB_TOKEN "}),
         ] {
-            write_bindings(&root, &bindings_document(&[binding("github", &digest, variables)]));
+            write_bindings(
+                &root,
+                &bindings_document(&[binding("github", &digest, variables)]),
+            );
             assert_eq!(resolve(&root).err(), Some("pipe_mcp_reference_name"));
         }
         // Unknown, missing and unsupported shapes are refused whole.
@@ -1187,15 +1202,17 @@ mod tests {
             );
         }
         // A wire-supplied name may not be overwritten by a binding.
-        let colliding =
-            BTreeMap::from([(OsString::from("GITHUB_TOKEN"), OsString::from("wire"))]);
+        let colliding = BTreeMap::from([(OsString::from("GITHUB_TOKEN"), OsString::from("wire"))]);
         assert_eq!(
             resolve_with(&root, &launch, &colliding, &lookup).err(),
             Some("pipe_mcp_reference_conflict")
         );
         // Values are bounded and never carry NUL.
         assert_eq!(
-            resolve_with(&root, &launch, &local, &|_| Some(OsString::from("bad\0value"))).err(),
+            resolve_with(&root, &launch, &local, &|_| Some(OsString::from(
+                "bad\0value"
+            )))
+            .err(),
             Some("pipe_mcp_reference_value")
         );
         assert_eq!(
@@ -1231,21 +1248,35 @@ mod tests {
         write_bindings(
             &root,
             &bindings_document(&[
-                binding("alpha", &alpha.config_digest, json!({"SHARED_TOKEN": "NODE_ALPHA"})),
-                binding("beta", &beta.config_digest, json!({"SHARED_TOKEN": "NODE_BETA"})),
+                binding(
+                    "alpha",
+                    &alpha.config_digest,
+                    json!({"SHARED_TOKEN": "NODE_ALPHA"}),
+                ),
+                binding(
+                    "beta",
+                    &beta.config_digest,
+                    json!({"SHARED_TOKEN": "NODE_BETA"}),
+                ),
             ]),
         );
         let shared_launch = make_launch(shared);
         assert_eq!(
             resolve_with(&root, &shared_launch, &local, &|name| {
-                Some(OsString::from(if name == "NODE_ALPHA" { "one" } else { "two" }))
+                Some(OsString::from(if name == "NODE_ALPHA" {
+                    "one"
+                } else {
+                    "two"
+                }))
             })
             .err(),
             Some("pipe_mcp_reference_conflict")
         );
         assert!(
-            resolve_with(&root, &shared_launch, &local, &|_| Some(OsString::from("one")))
-                .is_ok()
+            resolve_with(&root, &shared_launch, &local, &|_| Some(OsString::from(
+                "one"
+            )))
+            .is_ok()
         );
         std::fs::remove_dir_all(root).unwrap();
     }

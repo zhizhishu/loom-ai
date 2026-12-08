@@ -1196,8 +1196,7 @@ mod tests {
     #[cfg(all(unix, feature = "extended-tests"))]
     #[test]
     fn host_overlay_preserves_native_paths_and_fences_config_changes() {
-        let temp =
-            std::env::temp_dir().join(format!("loom-cline-config-{}", uuid::Uuid::new_v4()));
+        let temp = std::env::temp_dir().join(format!("loom-cline-config-{}", uuid::Uuid::new_v4()));
         let paths = NativePaths::resolve(&temp, |_| None);
         for directory in [
             paths.data.join("settings"),

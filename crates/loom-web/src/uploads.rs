@@ -22,20 +22,37 @@ impl UploadContext {
         client: DraftClient,
     ) -> Result<loom_core::application::CoreReply> {
         if let Some(tenant) = &self.tenant {
-            tenant.core.request_for_editor_as_owner(method, params, client, false).await
+            tenant
+                .core
+                .request_for_editor_as_owner(method, params, client, false)
+                .await
         } else {
-            self.owner.as_ref().context("tenant_unavailable")?
-                .request_for_editor_as_owner(method, params, client, true).await
+            self.owner
+                .as_ref()
+                .context("tenant_unavailable")?
+                .request_for_editor_as_owner(method, params, client, true)
+                .await
         }
     }
 }
-pub(super) async fn resolve_upload_context(state: &WebState, session: &Session) -> Result<UploadContext> {
+pub(super) async fn resolve_upload_context(
+    state: &WebState,
+    session: &Session,
+) -> Result<UploadContext> {
     if session.is_cloud_owner() {
-        return Ok(UploadContext { owner: Some(state.core.clone()), tenant: None, tenant_root: None });
+        return Ok(UploadContext {
+            owner: Some(state.core.clone()),
+            tenant: None,
+            tenant_root: None,
+        });
     }
     let tenant = state.tenants.get_or_open(&session.cloud_user_id).await?;
     let root = state.tenants.user_root_dir(&session.cloud_user_id)?;
-    Ok(UploadContext { owner: None, tenant: Some(tenant), tenant_root: Some(root) })
+    Ok(UploadContext {
+        owner: None,
+        tenant: Some(tenant),
+        tenant_root: Some(root),
+    })
 }
 fn attempt_client(session: &Session) -> String {
     attempt_namespace(&session.cloud_user_id, &session.client_id)
@@ -155,7 +172,10 @@ impl TemporaryUpload {
     fn create(context: &UploadContext) -> Result<Self> {
         let directory = if let Some(tenant) = &context.tenant {
             let directory = tenant.uploads_dir().join(new_token()?);
-            resources::check_tenant_path(context.tenant_root.as_ref().context("tenant_unavailable")?, &tenant.uploads_dir())?;
+            resources::check_tenant_path(
+                context.tenant_root.as_ref().context("tenant_unavailable")?,
+                &tenant.uploads_dir(),
+            )?;
             directory
         } else {
             std::env::temp_dir().join(format!("loom-web-upload-{}", new_token()?))
@@ -551,7 +571,11 @@ pub async fn upload(
     }
 }
 
-async fn upload_draft(context: &UploadContext, intent: &UploadIntent, client: &DraftClient) -> Response {
+async fn upload_draft(
+    context: &UploadContext,
+    intent: &UploadIntent,
+    client: &DraftClient,
+) -> Response {
     match context
         .request(
             "host.upload.reconcile",

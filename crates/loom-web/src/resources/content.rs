@@ -349,10 +349,7 @@ mod tests {
         let fixture = Fixture(
             std::fs::canonicalize(std::env::temp_dir())
                 .unwrap()
-                .join(format!(
-                    "loom-content-test-{}",
-                    crate::new_token().unwrap()
-                )),
+                .join(format!("loom-content-test-{}", crate::new_token().unwrap())),
         );
         let text = format!(
             "{}🌸\n{}",
