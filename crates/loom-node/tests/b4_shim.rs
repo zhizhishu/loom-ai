@@ -133,7 +133,6 @@ os.execvp(loom, ["loom", "loom", "status"])
         .trim_start_matches("http://")
         .trim_start_matches("https://")
         .to_owned();
-    seed_plan(&a)?;
     let mut session = login(&host, &a)?;
     let admin = loom_web::stored_administrator_token(&a)?.context("administrator token")?;
 
@@ -183,12 +182,17 @@ os.execvp(loom, ["loom", "loom", "status"])
     // A real member through the product's own command path: the run bundle
     // freezes a real profile instead of a fabricated id.
     let member_id = create_member(&host, &session)?;
+    // A real Mission for that member through the same command path, then A's plan
+    // for exactly that Mission: the exec scope, the shim credential and the plan
+    // all name one id the database actually holds.
+    let mission_id = create_mission(&host, &session, &member_id)?;
+    seed_plan(&a, &mission_id)?;
 
     let status_body = serde_json::json!({
         "runtime": "codex-cli",
         "cwd": work.display().to_string(),
         "args": ["exec", "status"],
-        "missionId": "mission_b4",
+        "missionId": mission_id.clone(),
         "memberId": member_id.clone(),
     })
     .to_string();
@@ -207,7 +211,7 @@ os.execvp(loom, ["loom", "loom", "status"])
         );
     }
     let stdout = decode_b64(status["stdout"].as_str().context("stdout")?)?;
-    if !stdout.contains("LOOM_B4_GOAL_FROM_A") || !stdout.contains("mission_b4") {
+    if !stdout.contains("LOOM_B4_GOAL_FROM_A") || !stdout.contains(&mission_id) {
         bail!("loom loom status did not read A's plan: {stdout}");
     }
     let run_token = fs::read_to_string(&capture).context("status run did not capture a token")?;
@@ -241,7 +245,7 @@ os.execvp(loom, ["loom", "loom", "status"])
             expired.body
         );
     }
-    assert_credential_row(&a, &member_id, "mission_b4", &run_token)?;
+    assert_credential_row(&a, &member_id, &mission_id, &run_token)?;
     if contains_sqlite(&b) {
         bail!("node data directory contains a product database");
     }
@@ -251,7 +255,7 @@ os.execvp(loom, ["loom", "loom", "status"])
         "runtime": "codex-cli",
         "cwd": work.display().to_string(),
         "args": ["exec", "sleep"],
-        "missionId": "mission_b4",
+        "missionId": mission_id.clone(),
         "memberId": member_id.clone(),
     })
     .to_string();
@@ -334,15 +338,19 @@ os.execvp(loom, ["loom", "loom", "status"])
     Ok(())
 }
 
+/// A's plan for the Mission that was just created. The Mission id is bound as a
+/// statement parameter, so the seeded plan and the shim's exec scope are the same
+/// row by construction.
 #[cfg(target_os = "linux")]
-fn seed_plan(data_dir: &Path) -> Result<()> {
+fn seed_plan(data_dir: &Path, mission_id: &str) -> Result<()> {
     let script = r#"
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
 con.execute("PRAGMA busy_timeout=5000")
 con.execute("PRAGMA foreign_keys=OFF")
 con.execute(
-    "INSERT INTO loom_plan(plan_id, mission_id, goal, acceptance_criteria_json, acceptance_criteria_version, created_at, revision) VALUES ('plan_b4', 'mission_b4', 'LOOM_B4_GOAL_FROM_A', '[]', 'ac-v1', '2026-11-01T00:00:00.000Z', 1)"
+    "INSERT INTO loom_plan(plan_id, mission_id, goal, acceptance_criteria_json, acceptance_criteria_version, created_at, revision) VALUES ('plan_b4', ?, 'LOOM_B4_GOAL_FROM_A', '[]', 'ac-v1', '2026-11-01T00:00:00.000Z', 1)",
+    (sys.argv[2],),
 )
 con.commit()
 "#;
@@ -350,6 +358,7 @@ con.commit()
         .arg("-c")
         .arg(script)
         .arg(data_dir.join("loom.sqlite"))
+        .arg(mission_id)
         .output()
         .context("could not seed A's plan")?;
     if !output.status.success() {
@@ -462,6 +471,55 @@ fn create_member(host: &str, session: &str) -> Result<String> {
     Ok(agent.to_owned())
 }
 
+/// A real Mission created through the same Core command the product uses, with the
+/// run's member as its only member and Default Lead. The id is read back from the
+/// applied receipt; nothing is written to the database directly.
+#[cfg(target_os = "linux")]
+fn create_mission(host: &str, session: &str, member_id: &str) -> Result<String> {
+    let body = serde_json::json!({
+        "operation": "missions.create",
+        "params": {
+            "commandId": format!("cmd_b4_mission_{}", std::process::id()),
+            "command": {
+                "title": "B4 shim mission",
+                "description": "fixture only",
+                // Quick Chat: Core substitutes its own data-dir child for the
+                // caller's path, so this binding needs no fixture directory.
+                "projectBindingKind": "quick_chat",
+                "projectPath": "",
+                "memberAgentIds": [member_id],
+                "defaultLeadAgentId": member_id,
+                "tags": [],
+            },
+        },
+    })
+    .to_string();
+    let (status, text) = request(
+        "POST",
+        host,
+        "/api/v1/request",
+        Some(session),
+        Some(&body),
+        Duration::from_secs(20),
+    )?;
+    if status != 200 {
+        bail!("missions.create failed ({status}): {text}");
+    }
+    let reply: serde_json::Value = serde_json::from_str(&text).context("missions.create reply")?;
+    if reply["error"] != serde_json::Value::Null {
+        bail!("missions.create was rejected: {}", reply["error"]);
+    }
+    let result = &reply["result"];
+    if result["status"] != "applied" {
+        bail!("missions.create was not applied: {result}");
+    }
+    let mission = result["payload"]["missionId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .context("an applied missions.create receipt had no missionId")?;
+    Ok(mission.to_owned())
+}
+
 #[cfg(target_os = "linux")]
 fn decode_b64(value: &str) -> Result<String> {
     let bytes = STANDARD
@@ -550,6 +608,9 @@ fn spawn_server(
 ) -> Result<std::process::Child> {
     Command::new(std::env::current_exe()?)
         .env("LOOM_B4_ROLE", "server")
+        // This fixture starts a loopback listener, so it must claim the personal
+        // deployment explicitly; a Server would fail closed on the Owner door.
+        .env("LOOM_DEPLOYMENT_MODE", "personal")
         .args([
             "--data-dir",
             a.to_str().context("data dir")?,
