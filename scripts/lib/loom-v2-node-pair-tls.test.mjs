@@ -53,7 +53,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { accessSync, chmodSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { connect as netConnect } from 'node:net'
@@ -662,6 +662,27 @@ function requireFixture () {
 }
 
 /**
+ * A Linux run can leave entries inside the fixture root that a plain recursive removal
+ * refuses with `EACCES` (a directory the Host opened up or locked down), so the tree is
+ * opened up before it is removed. No symlink is ever followed: a link is left as it is and
+ * only its own entry goes away with the `rmSync` that follows. Only `ENOENT` is ignored
+ * (an entry another step already removed); every other error is rethrown.
+ */
+function makeFixtureTreeRemovable (path) {
+  // Windows has no POSIX mode bits to repair; its removal path is the Host's DACL one.
+  if (process.platform === 'win32') return
+  try {
+    const metadata = lstatSync(path)
+    if (metadata.isSymbolicLink()) return
+    if (!metadata.isDirectory()) return
+    chmodSync(path, 0o700)
+    for (const name of readdirSync(path)) makeFixtureTreeRemovable(join(path, name))
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+}
+
+/**
  * Two real Host processes, one real TLS proxy and an isolated GitHub claim fixture.
  * The run-time CA and leaf are generated here into this fixture's temporary directory,
  * and that CA is the only trust input of every TLS client in this file. Every child,
@@ -752,6 +773,7 @@ async function startFixture () {
       // (database, WAL and log files are released by the OS slightly after the process
       // exits), so the removal retries instead of turning a correct run red. A root that
       // still will not go away throws: cleanup never passes silently.
+      makeFixtureTreeRemovable(root)
       rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 120 })
     }
   }
