@@ -248,7 +248,7 @@ async function verifyInstallerConfiguration() {
   if (packageMetadata.build?.appId !== 'ai.loom.desktop') {
     throw new Error(`build.appId must be ai.loom.desktop, found ${packageMetadata.build?.appId}`)
   }
-  if (!/name="LoomAI\.Desktop"/u.test(applicationManifest)) {
+  if (!/\bname="LoomAI\.Desktop"/u.test(applicationManifest)) {
     throw new Error('the Windows application manifest must carry the LoomAI.Desktop assembly identity')
   }
   // The opt-in uninstall data section must name the real managed data root.
