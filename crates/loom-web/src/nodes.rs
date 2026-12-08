@@ -7550,6 +7550,338 @@ async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         assert!(!live.allows(share::ShareScope::View));
     }
 
+    /// Churn on one device never fills its own cap with history: granting,
+    /// replacing and revoking more than the per-device cap of times still grants,
+    /// every published document still passes the strict reader, and the proof an
+    /// evicted row backed is refused.
+    #[tokio::test]
+    async fn a_device_keeps_granting_past_its_row_cap_by_dropping_its_own_history() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+        let node_id = issued.node_id.clone();
+        let now = share::now_ms();
+        let mut first_proof = None;
+        let mut last_grant = String::new();
+        for round in 0..20u64 {
+            let (grant_id, _) = fixture
+                .hub
+                .create_share_grant(
+                    &node_id,
+                    Some("member_a"),
+                    Some("member_b"),
+                    &[share::ShareScope::View],
+                    None,
+                    "member_a",
+                    now + round,
+                    None,
+                    None,
+                )
+                .unwrap_or_else(|error| panic!("grant {round} was refused with {error}"));
+            if first_proof.is_none() {
+                first_proof = Some(
+                    fixture
+                        .hub
+                        .share_proof(&node_id, Some("member_b"), now + round)
+                        .expect("the live proof"),
+                );
+            }
+            // Every publish is a document this Host can read back whole.
+            let document = fixture.ledger_document();
+            assert!(
+                share::read_ledger_shares(&document).is_ok(),
+                "the document published by grant {round} must pass the strict reader"
+            );
+            assert!(
+                document["shares"].as_object().expect("shares").len() <= 16,
+                "one device never holds more rows than its cap"
+            );
+            last_grant = grant_id;
+        }
+        // Twenty grants, sixteen rows: fifteen are history and only the last is live.
+        let document = fixture.ledger_document();
+        let rows = document["shares"].as_object().expect("shares").clone();
+        assert_eq!(rows.len(), 16, "the device is held at its cap, never above it");
+        assert_eq!(
+            rows.values()
+                .filter(|row| row["revokedAt"].is_null())
+                .count(),
+            1,
+            "exactly one live grant"
+        );
+        let first = first_proof.expect("the first proof");
+        assert!(
+            !rows.contains_key(&first.grant_id),
+            "the oldest history is the row the cap dropped"
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .share_guard(&first, share::ShareScope::View, now + 100),
+            Err("node_share_denied"),
+            "a proof whose row was dropped is refused"
+        );
+        let live = fixture
+            .hub
+            .share_proof(&node_id, Some("member_b"), now + 100)
+            .expect("the live proof");
+        assert_eq!(live.grant_id, last_grant);
+        assert_eq!(
+            fixture
+                .hub
+                .share_guard(&live, share::ShareScope::View, now + 100),
+            Ok(())
+        );
+    }
+
+    /// The per-device cap counts live grantees, not history: sixteen live grantees
+    /// fill it, a seventeenth is refused, and replacing one of the sixteen - whose
+    /// revoked row is the dead row the cap then drops - is admitted.
+    #[tokio::test]
+    async fn a_devices_cap_refuses_a_seventeenth_grantee_but_never_a_replacement() {
+        let fixture = tenant_fixture();
+        let (issued, _frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+        let node_id = issued.node_id.clone();
+        let now = share::now_ms();
+        let mut seats = Vec::new();
+        for seat in 0..16u64 {
+            let grantee = format!("guest{seat}");
+            let (grant_id, _) = fixture
+                .hub
+                .create_share_grant(
+                    &node_id,
+                    Some("member_a"),
+                    Some(&grantee),
+                    &[share::ShareScope::View],
+                    None,
+                    "member_a",
+                    now + seat,
+                    None,
+                    None,
+                )
+                .expect("one of the sixteen live grantees");
+            seats.push((grantee, grant_id));
+        }
+        // Nothing is dead yet, so there is nothing to drop: the seventeenth grantee
+        // is refused and publishes nothing.
+        let before = fixture.ledger_document();
+        assert_eq!(
+            fixture
+                .hub
+                .create_share_grant(
+                    &node_id,
+                    Some("member_a"),
+                    Some("guest16"),
+                    &[share::ShareScope::View],
+                    None,
+                    "member_a",
+                    now + 20,
+                    None,
+                    None,
+                )
+                .err(),
+            Some("node_share_limit"),
+            "sixteen live grantees are the cap"
+        );
+        assert_eq!(
+            fixture.ledger_document(),
+            before,
+            "a refused grant publishes nothing"
+        );
+        // Replacing one of the sixteen is not a seventeenth grantee: the same
+        // publish revokes its old row, which is the dead row the cap then drops.
+        let (replaced_grantee, replaced_grant_id) = seats[3].clone();
+        let (replacement, _) = fixture
+            .hub
+            .create_share_grant(
+                &node_id,
+                Some("member_a"),
+                Some(&replaced_grantee),
+                &[share::ShareScope::Control],
+                None,
+                "member_a",
+                now + 21,
+                None,
+                None,
+            )
+            .expect("a replacement is never a seventeenth grantee");
+        let rows = fixture.ledger_document()["shares"]
+            .as_object()
+            .expect("shares")
+            .clone();
+        assert_eq!(rows.len(), 16, "the replacement takes the row it replaced");
+        assert!(
+            !rows.contains_key(&replaced_grant_id),
+            "the replaced row is the history that made room"
+        );
+        let live = fixture
+            .hub
+            .share_proof(&node_id, Some(&replaced_grantee), now + 22)
+            .expect("the replacement is live");
+        assert_eq!(live.grant_id, replacement);
+        assert!(live.allows(share::ShareScope::Control));
+        assert!(!live.allows(share::ShareScope::View));
+    }
+
+    /// The caps bound the rows the file holds, not the authority it carries: after
+    /// more grants than the whole-file cap have been created and revoked across
+    /// devices, a new grant is still admitted, while a file of 256 live grants
+    /// refuses the 257th.
+    #[tokio::test]
+    async fn revoked_history_never_consumes_the_whole_file_cap() {
+        let fixture = tenant_fixture();
+        let mut nodes = Vec::new();
+        let mut attached = Vec::new();
+        for _ in 0..17 {
+            let (issued, frames) = fixture.pair_and_attach(Some("member_a"), Vec::new()).await;
+            nodes.push(issued.node_id.clone());
+            attached.push(frames);
+        }
+        assert_eq!(attached.len(), nodes.len(), "every device stays attached");
+        let mut clock = share::now_ms();
+        let mut churned = 0usize;
+        for (index, node_id) in nodes.iter().enumerate() {
+            for seat in 0..16u64 {
+                clock += 1;
+                fixture
+                    .hub
+                    .create_share_grant(
+                        node_id,
+                        Some("member_a"),
+                        Some(&format!("g{index}_{seat}")),
+                        &[share::ShareScope::View],
+                        None,
+                        "member_a",
+                        clock,
+                        None,
+                        None,
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("grant {index}/{seat} was refused with {error} after {churned}")
+                    });
+            }
+            clock += 1;
+            let (revoked, _) = fixture
+                .hub
+                .revoke_shares_for_node(node_id, clock, Some("member_a"))
+                .expect("revoke one device's round");
+            assert_eq!(revoked, 16);
+            churned += revoked;
+            // Every publish is still a document this Host can read back whole, and
+            // one both caps admit.
+            let document = fixture.ledger_document();
+            assert!(
+                share::read_ledger_shares(&document).is_ok(),
+                "{churned} revoked rows must still be one admissible document"
+            );
+            assert!(document["shares"].as_object().expect("shares").len() <= 256);
+        }
+        assert!(
+            churned > 256,
+            "the churn passed the file cap with {churned} revoked rows"
+        );
+        // Only dead history was dropped: the file sits at its cap, the first
+        // device's rows are what made room for the last, and a new grant still lands.
+        let document = fixture.ledger_document();
+        let rows = document["shares"].as_object().expect("shares").clone();
+        assert_eq!(rows.len(), 256, "the file is held at its cap, never above it");
+        assert!(
+            rows.values().all(|row| row["nodeId"] != json!(nodes[0])),
+            "the oldest device's dead rows are what made room"
+        );
+        let (fresh, _) = fixture
+            .hub
+            .create_share_grant(
+                &nodes[0],
+                Some("member_a"),
+                Some("fresh"),
+                &[share::ShareScope::View],
+                None,
+                "member_a",
+                clock + 1,
+                None,
+                None,
+            )
+            .expect("dead history never consumes the cap");
+        let document = fixture.ledger_document();
+        assert_eq!(document["shares"].as_object().expect("shares").len(), 256);
+        assert!(document["shares"][fresh.as_str()]["revokedAt"].is_null());
+
+        // The mirror half, over a document that is all live grants: 256 live rows
+        // are the cap, so a paired device with no grant of its own still cannot
+        // exceed it, and no live row is dropped to try.
+        let now = share::now_ms();
+        let seeded_node = |index: u64| format!("{}{index:032x}", NODE_ID_MEMBER_PREFIX);
+        let mut seeded = TenantLedgerFile {
+            version: TENANT_LEDGER_VERSION,
+            ..TenantLedgerFile::default()
+        };
+        for index in 0..17u64 {
+            seeded.nodes.insert(
+                seeded_node(index),
+                TenantBinding {
+                    owner_tenant_id: Some("member_a".to_owned()),
+                },
+            );
+        }
+        for grant in 0..256u64 {
+            seeded.shares.insert(
+                format!("share_{grant:032x}"),
+                share::ShareGrantRecord {
+                    node_id: seeded_node(grant / 16),
+                    owner_tenant_id: Some("member_a".to_owned()),
+                    grantee_tenant_id: Some(format!("guest{grant}")),
+                    scopes: vec![share::ShareScope::View.as_str().to_owned()],
+                    expires_at: None,
+                    revoked_at: None,
+                    revision: 1,
+                    granted_by: "member_a".to_owned(),
+                    created_at: now.saturating_sub(1_000) + grant,
+                    owner_identity_stamp: None,
+                    grantee_identity_stamp: None,
+                },
+            );
+        }
+        atomic_write_private_bytes(
+            &fixture.ledger_path(),
+            &serde_json::to_vec(&seeded).expect("a seeded document"),
+        )
+        .expect("write");
+        fixture
+            .hub
+            .use_tenant_ledger_file(fixture.ledger_path())
+            .expect("install the seeded document");
+        let seeded_document = fixture.ledger_document();
+        assert_eq!(
+            share::read_ledger_shares(&seeded_document)
+                .expect("256 live rows are one admissible document")
+                .len(),
+            256
+        );
+        assert_eq!(
+            fixture
+                .hub
+                .create_share_grant(
+                    &seeded_node(16),
+                    Some("member_a"),
+                    Some("one_too_many"),
+                    &[share::ShareScope::View],
+                    None,
+                    "member_a",
+                    now,
+                    None,
+                    None,
+                )
+                .err(),
+            Some("node_share_limit"),
+            "a file of live grants is the cap"
+        );
+        assert_eq!(
+            fixture.ledger_document(),
+            seeded_document,
+            "a refused grant drops no live row"
+        );
+    }
+
     /// The whole surface through the real handlers: one member shares its node with
     /// two others, and only the granted scope works. Ownership is unchanged for every
     /// other gate, so a share can never become `exec`, output, a pipe or a shim, and a
