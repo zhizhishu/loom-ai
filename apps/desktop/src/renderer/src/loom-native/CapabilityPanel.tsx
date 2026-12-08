@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { AgentRunDiagnosticView, McpExposureEntry, RuntimeInputDeliveryView, SkillExposureEntry } from '@contracts'
 import type { AgentProfile } from './types'
 import type { ThreadClient } from '../camp-client'
 import {
@@ -39,6 +40,111 @@ export function hookScopeHint(item: Pick<CapabilityItem, 'kind' | 'hookDefinitio
 }
 
 /**
+ * 本次运行的交付证据。只由某一个 Run 的回执生成，绝不跨 Run 复用：旧 Run、清单摘要、
+ * 下次运行的预览都不能证明这一次真的交付了什么。每执行一份快照的表达参考
+ * mikka-current lib/agent-kit/definition.ts:79-91 与 store.ts:138-144（MIT）。
+ */
+export type RunDeliveryEvidence = {
+  /** 这份证据属于哪位助手；界面只认这个 agent，不拿别人的 Run 顶。 */
+  agentId?: string
+  /** 证据属于哪一个 Run。界面只显示这个 id，不猜「最近一次」。 */
+  agentRunId: string
+  status: AgentRunDiagnosticView['status']
+  /** 该 Run 诊断里的运行输入清单摘要（AgentRunDiagnosticView.contextManifest）。 */
+  manifest: AgentRunDiagnosticView['contextManifest']
+  /** 运行端是否真的收下这份输入。null 是「回执没记」，不是「没交付」。 */
+  delivery: RuntimeInputDeliveryView['status'] | null
+  /** 同一份清单的逐项明细。缺了只说整份清单，不冒充逐项已加载。 */
+  skills?: readonly SkillExposureEntry[] | null
+  mcp?: readonly McpExposureEntry[] | null
+}
+
+export type DeliveryProofState = 'unread' | 'delivered' | 'not-delivered' | 'unproven'
+export type DeliveryProof = { state: DeliveryProofState; headline: string; detail: string }
+
+const deliveryProof = (state: DeliveryProofState, headline: string, detail: string): DeliveryProof => ({ state, headline, detail })
+const shortRunId = (value: string) => value.slice(0, 8)
+const shortDigest = (value: string) => `${value.slice(0, 12)}…`
+const listed = (values: readonly string[]) => values.length > 3 ? `${values.slice(0, 3).join('、')} 等 ${values.length} 项` : values.join('、')
+
+/** MCP 里每个状态都有各自的原因，不笼统说「不可用」；ready 只表示配置交付，不是已连接。 */
+const MCP_STATE: Record<McpExposureEntry['status'], string> = {
+  ready: '配置已交付',
+  skipped_native_name_conflict: '同名原生工具优先',
+  disabled: '已停用',
+  unassigned: '未分配给这个助手',
+  adapter_unsupported: '当前引擎不支持',
+  missing_environment: '缺少运行环境',
+  invalid: '配置无效'
+}
+
+/**
+ * 四态证明：已保存、下次准备都不算数。只有这次 Run 的回执能说「交付/加载」；
+ * 证据不够时一律 unproven，绝不把摘要或预览冒充成已加载。
+ */
+export function capabilityDeliveryProof(kind: CapabilityKind, evidence: RunDeliveryEvidence | null): DeliveryProof {
+  if (!evidence) return deliveryProof('unread', '本次运行还没有可读的交付回执', '已保存、清单和下次运行的配置都不等于这次真的加载了。')
+  if (evidence.status === 'failed') return deliveryProof('not-delivered', '这次运行失败，不计为已生效', '失败运行的输入清单不当作交付证据。')
+  if (evidence.status === 'cancelled') return deliveryProof('not-delivered', '这次运行已取消，不计为已生效', '取消的运行没有交付结果。')
+  if (evidence.status === 'queued') return deliveryProof('unproven', '这次运行还没开始', '排队中没有交付记录，不能说明任何能力已加载。')
+  // delivery 只影响「送没送到」，与运行是否成功分开说。
+  if (evidence.delivery === 'not_accepted') return deliveryProof('not-delivered', '运行端没有接受这次输入', '回执是 not_accepted：这次就是没送到，不是「下次再说」。')
+  if (evidence.delivery === 'prepared') return deliveryProof('unproven', '输入已准备好，运行端还没确认收到', 'prepared 只是准备好，不能算交付。')
+  if (evidence.delivery === 'delivery_unknown') return deliveryProof('unproven', '是否收到这份输入还没确认', 'delivery_unknown 是「不知道」，不是「没交付」。')
+  if (evidence.delivery === null) return deliveryProof('unproven', '回执没有记录这份输入的交付状态', '缺交付状态只能说不知道，不当作已加载。')
+  if (kind === 'skill') {
+    const entries = evidence.skills ?? []
+    const ready = entries.filter(entry => entry.status === 'ready')
+    const rest = entries.filter(entry => entry.status !== 'ready')
+    if (ready.length) {
+      return deliveryProof('delivered', `这次运行交付了 ${ready.length} 项技能`,
+        rest.length ? `另有 ${rest.length} 项没有 ready：${listed(rest.map(entry => `${entry.name}（${entry.status}）`))}` : '回执里每一项技能都是 ready。')
+    }
+    if (entries.length) return deliveryProof('not-delivered', `这次运行里 ${entries.length} 项技能都没有 ready`, listed(entries.map(entry => `${entry.name}（${entry.status}）`)))
+    if (evidence.manifest.skillExposureDigest) {
+      return deliveryProof('unproven', '只读到技能清单摘要，没有逐项明细',
+        `清单摘要 ${shortDigest(evidence.manifest.skillExposureDigest)} 只证明这次带了哪份清单，不能证明某个技能被加载。`)
+    }
+    return deliveryProof('not-delivered', '这次运行没有技能清单', '回执里没有技能暴露摘要，选中的技能没有进入这次交付。')
+  }
+  if (kind === 'mcp') {
+    const entries = evidence.mcp ?? []
+    const ready = entries.filter(entry => entry.status === 'ready')
+    const rest = entries.filter(entry => entry.status !== 'ready')
+    if (ready.length) {
+      return deliveryProof('delivered', `这次运行交付了 ${ready.length} 个 MCP 连接配置`,
+        rest.length ? `仅配置交付，不代表已连接；另有 ${rest.length} 个没有交付：${listed(rest.map(entry => `${entry.name}（${MCP_STATE[entry.status]}）`))}` : '仅配置交付，不代表已连接；回执里每个连接都是配置已交付。')
+    }
+    if (entries.length) return deliveryProof('not-delivered', '这次运行的 MCP 连接都没有交付配置', listed(entries.map(entry => `${entry.name}（${MCP_STATE[entry.status]}）`)))
+    if (evidence.manifest.mcpExposureDigest || evidence.manifest.mcpProjectionDigest) {
+      return deliveryProof('unproven', '只读到 MCP 清单摘要，没有逐项明细', '摘要只证明这次带了 MCP 清单，不能证明某个连接可用。')
+    }
+    return deliveryProof('not-delivered', '这次运行没有 MCP 清单', '回执里没有 MCP 投影摘要。')
+  }
+  if (kind === 'rule') {
+    const mode = evidence.manifest.charterDeliveryMode
+    if (!mode) {
+      return evidence.manifest.renderedPayloadDigest
+        ? deliveryProof('unproven', '只读到渲染摘要，没有规则交付通道', '摘要不能说明这份工作约定是怎么送到运行端的。')
+        : deliveryProof('not-delivered', '这次运行没有规则交付记录', '回执里既没有引导交付方式，也没有渲染摘要。')
+    }
+    return deliveryProof('delivered', '这次运行已交付引导通道（charter）',
+      `${mode === 'native_append' ? '原生追加' : '第一段输入'}已在回执里；这只证明 charter 通道到了运行端，不是逐条规则的交付清单。`)
+  }
+  // Hook 在运行清单里没有自己的交付通道，所以它永远只能停留在 unproven。
+  return deliveryProof('unproven', '这次运行的回执不记录 Hook 是否加载', '没有逐条 Hook 的交付证据；勾选、清单摘要和预览都不能当作它已经加载或执行。')
+}
+
+/** 本次运行的一行证明。运行 id 只写这一份回执的 id，不用别的 Run 顶替。 */
+export function RunDeliveryLine({ kind, evidence }: { kind: CapabilityKind; evidence: RunDeliveryEvidence | null }) {
+  const result = capabilityDeliveryProof(kind, evidence)
+  const icon: IconName = result.state === 'delivered' ? 'check' : result.state === 'not-delivered' ? 'blocked' : 'clock'
+  return <div className={`ln-cap-state ${result.state === 'delivered' ? 'is-saved' : ''}`} data-capability-delivery={result.state}>
+    <Icon name={icon} size={13}/><span>{result.headline}{evidence && <small title={evidence.agentRunId}> · 运行 {shortRunId(evidence.agentRunId)}</small>}<br/><small>{result.detail}</small></span>
+  </div>
+}
+
+/**
  * 一行能力。开关和行文用同一道门禁：只有 off → on 会被拦，已勾上的永远能取消。
  */
 export function CapabilityRow({ item, icon, saving, refusal, onToggle }: {
@@ -58,8 +164,10 @@ export function CapabilityRow({ item, icon, saving, refusal, onToggle }: {
   </article>
 }
 
-export function CapabilityPanel({ client, agent, threadId, theme = 'day', compact = false, onDirtyChange, onSaved, onLibrary }: {
+export function CapabilityPanel({ client, agent, threadId, theme = 'day', compact = false, runDelivery = null, onDirtyChange, onSaved, onLibrary }: {
   client: ThreadClient; agent: AgentProfile; threadId?: string; theme?: 'day' | 'night'; compact?: boolean
+  /** 本次运行的交付证据。只由这一个 Run 的回执生成，界面不自己猜「最近一次」。 */
+  runDelivery?: RunDeliveryEvidence | null
   onDirtyChange?(dirty: boolean): void; onSaved?(): void; onLibrary?(): void
 }) {
   const port = useMemo(() => createCapabilityPort(client,threadId), [client,threadId])
@@ -158,6 +266,7 @@ export function CapabilityPanel({ client, agent, threadId, theme = 'day', compac
       })}</div>
       {!rows.length && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name={category.icon} size={18}/></EmptyMedia><EmptyTitle>{query ? '没有匹配的能力' : kind === 'skill' ? '尚未添加 Skills' : kind === 'mcp' ? '尚未配置工具连接' : kind === 'rule' ? '尚未添加规则' : '尚未添加 Hooks'}</EmptyTitle><EmptyDescription>{query ? '换一个关键词，或清除搜索查看全部能力。' : category.help}</EmptyDescription></EmptyHeader><EmptyContent>{query ? <button type="button" className="ln-action" onClick={() => setQuery('')}>{<UiText zh={"清除搜索"} />}</button> : onLibrary ? <button type="button" className="ln-action" onClick={onLibrary}>{<UiText zh={"打开能力库"} />}</button> : null}</EmptyContent></Empty>}
       <div className={`ln-cap-state ${saved && !dirty ? 'is-saved' : ''}`}><Icon name={dirty ? 'clock' : 'check'} size={13}/><span>{dirty ? '修改尚未保存' : saved ? '已保存，下次运行采用新选择' : `已选 ${total} 项`}</span></div>
+      <RunDeliveryLine kind={kind} evidence={runDelivery}/>
       {preview === 'ready' && <FormMessage>{<UiText zh={"已生成下次运行的配置。"} />}</FormMessage>}
       {preview === 'unsupported' && <FormMessage>{<UiText zh={"当前 AI 引擎不支持配置预览，已保存的选择会保留。"} />}</FormMessage>}
       {preview === 'error' && <FormMessage error>{<UiText zh={"运行配置预览失败，已保存的选择不受影响。"} />}</FormMessage>}

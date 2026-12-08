@@ -41,6 +41,8 @@ import { formatThreadTitle } from '../camp-title'
 import { displayAgentCopy } from '../seed-copy'
 import { useAppUpdates } from '../useAppUpdates'
 import { UpdateRailBadge, updateApiForShell } from './UpdateRailBadge'
+import type { SendRecipients } from './service'
+import { composerRecipients } from './group-mentions'
 
 // Load optional editors only when opened; keep them mounted after first use so
 // transport-unknown drafts cannot be discarded by closing a modal.
@@ -286,11 +288,11 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (patch.text !== undefined) saveEditorText(draftKey, patch.text)
     setDrafts(current => ({ ...current, [draftKey]: { ...(current[draftKey] ?? { text: '', files: [] }), ...patch } }))
   }
-  const submit = async (key: string, submitted: Draft, agentId?: string) => {
+  const submit = async (key: string, submitted: Draft, recipients?: SendRecipients) => {
     if (sending) return
     setSending(true); setSendError(null); setSendErrorDiagnostic(null)
     try {
-      await data.send(withQuote(submitted.text, submitted.quote), submitted.files, agentId)
+      await data.send(withQuote(submitted.text, submitted.quote), submitted.files, recipients)
       setDrafts(current => {
         const entry = current[key]
         const sameQuote = (entry?.quote ?? null) === (submitted.quote ?? null)
@@ -314,16 +316,25 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     }
     finally { setSending(false) }
   }
-  const send = (agentId?: string) => { void submit(draftKey, { ...draft }, agentId) }
+  const send = (recipients?: SendRecipients) => { void submit(draftKey, { ...draft }, recipients) }
   /** 失败块里的「重试」：把上一条用户消息再发一次（Mikka 失败块同样是重新发起这一轮，不是只换个按钮）。
    *  输入框里的草稿不属于这次重试，因此不清空。 */
+  /** 重试的收件人从**当前**这条正文与**当前**成员名册重算：不带跨线程 ref，刷新/切会话都不会拿别的群收件人。 */
+  const retryRecipients = (body: string): SendRecipients | undefined => {
+    const snapshot = data.snapshot
+    if (!snapshot) return undefined
+    const active = new Set(snapshot.members.filter(member => member.membershipStatus === 'active').map(member => member.agentId))
+    // 路由用保存的 displayName（与 ConversationView 的 rawActiveMembers / storageName 一致），不用本地化显示名。
+    const roster = data.agents.filter(agent => active.has(agent.agentId)).map(agent => ({ agentId: agent.agentId, displayName: agent.displayName }))
+    return roster.length > 1 ? composerRecipients(body, roster) : undefined
+  }
   const retryLastRun = () => {
     if (sending) return
     const last = data.snapshot?.messages.filter(message => (message.authorType === 'user' || message.authorType === 'external_principal') && !message.withdrawn).at(-1)
     if (!last?.body.trim()) return
     const notice = '【重试】先检查已有成果，不重复外部操作。'
     const text = last.body.startsWith(notice) ? last.body : `${notice}\n\n${last.body}`
-    void submit(draftKey, { text, files: [] })
+    void submit(draftKey, { text, files: [] }, retryRecipients(last.body))
   }
   // An OpenUI card's button continues the conversation with its own words instead of the composer's draft.
   const sendPrompt = async (text: string) => {
@@ -448,12 +459,12 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         {settingsSection ? <SettingsPage section={settingsSection} onLeaveGuard={registerSettingsLeave} onSection={setSettingsSection} environment={environment} agents={data.agents} theme={theme} onTheme={setTheme} threadId={active?.threadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }} onManageAssistants={() => manageAssistant(activeAgent?.agentId)} onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={() => { setCapabilityEpoch(value => value + 1); void data.refresh().catch(report) }}/>
         : <>{sidebarOpen && <Sidebar firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={item => safeInspectorAction(() => { setCapabilityDirty(false); void select(item) })} onCreate={beginConversation} onCollapse={() => setSidebarOpen(false)} onEditAssistant={agentId => manageAssistant(agentId)}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
         {!settingsSection && <SetupChecklist agents={data.agents} hasWorkspaceDefault={typeof localStorage !== 'undefined' && readWorkspaceDefault(localStorage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
-        <ConversationView firstRunThreadId={data.firstRunThreadId} item={active} agents={data.agents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={sendError ?? piQuestions.error} errorDiagnostic={sendError ? sendErrorDiagnostic : null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} onSend={agentId => { void send(agentId) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} onMembers={() => setMembersOpen(true)} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
+        <ConversationView firstRunThreadId={data.firstRunThreadId} item={active} agents={data.agents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={sendError ?? piQuestions.error} errorDiagnostic={sendError ? sendErrorDiagnostic : null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} onSend={recipients => { void send(recipients) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} onMembers={() => setMembersOpen(true)} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
         {inspectorOpen && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {inspectorOpen && <Inspector key={capabilityEpoch} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(() => { setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false) })} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={setArtifact} loading={data.loading} onOpenConversation={threadId => { const item = data.conversations.find(item => item.threadId === threadId); if (item) void select(item) }}/>}</>}</section>
     </div>
     {(notice || data.error) && <div className="ln-notice" role="alert"><span>{notice || data.error}</span><IconButton icon="refresh" label="重试读取" onClick={() => { setNotice(null); void data.refresh().catch(report) }}/><IconButton icon="close" label="关闭提示" onClick={() => setNotice(null)}/></div>}
-    {visitedPanels.studio&&<Suspense fallback={<span role="status" className="ln-loading">正在打开助手编辑…</span>}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} onOpenConnections={() => openSettings('runtime')} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={data.agents} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)}/></Suspense>}
+    {visitedPanels.studio&&<Suspense fallback={<span role="status" className="ln-loading">正在打开助手编辑…</span>}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} onOpenConnections={() => openSettings('runtime')} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={data.agents} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)} onCreateRoom={() => { setStudioOpen(false); setRoomMode('group'); setNewRoom(true) }}/></Suspense>}
     {visitedPanels.room&&<Suspense fallback={<span role="status" className="ln-loading">正在打开新工作…</span>}><RoomDialog open={newRoom} initialMode={roomMode} initialWorkspace={roomInitialWorkspace} environment={environment} agents={data.agents} initialAgentId={activeAgent?.agentId} theme={theme} onClose={() => setNewRoom(false)} onCreated={openCreatedConversation} onNewAssistant={() => manageAssistant()}/></Suspense>}
     {visitedPanels.members&&<Suspense fallback={null}><RoomMembersDialog open={membersOpen} environment={environment} agents={data.agents} snapshot={data.snapshot} theme={theme} onClose={() => setMembersOpen(false)} onRefresh={data.refresh}/></Suspense>}
     {visitedPanels.library&&<Suspense fallback={<span role="status" className="ln-loading">正在打开能力库…</span>}><CapabilityLibrary open={libraryOpen} environment={environment} theme={theme} onClose={() => setLibraryOpen(false)} onChanged={() => { setCapabilityEpoch(value => value + 1); void data.refresh() }}/></Suspense>}

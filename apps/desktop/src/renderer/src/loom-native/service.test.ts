@@ -430,6 +430,87 @@ describe('native sender preservation and replay',()=>{
   })
 })
 
+describe('group @ recipients',()=>{
+  const segments=(draft:ThreadComposerDraftView)=>draft.content.segments
+  it('writes one member atom per mentioned agent, deduped in mention order, before the body',()=>{
+    const prepared=prepareSendDraft('group','@Nova @Iris 都看一下',['agent_nova','agent_iris','agent_nova'])
+    expect(segments(prepared)).toEqual([
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},
+      {kind:'atom',atom:{type:'member',agentId:'agent_iris'}},
+      {kind:'text',text:'@Nova @Iris 都看一下'}
+    ])
+  })
+  it('keeps the single-recipient call shape and an unaddressed message working',()=>{
+    expect(segments(prepareSendDraft('single','只给你','agent_nova'))).toEqual([
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},
+      {kind:'text',text:'只给你'}
+    ])
+    expect(segments(prepareSendDraft('nobody','大家看一下'))).toEqual([{kind:'text',text:'大家看一下'}])
+  })
+  it('drops blank ids and duplicates instead of writing a wildcard or a second mention',()=>{
+    expect(segments(prepareSendDraft('blank','正文',['  ','agent_nova','agent_nova','']))).toEqual([
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},
+      {kind:'text',text:'正文'}
+    ])
+  })
+  it('writes the @所有人 broadcast after the members it accompanies',()=>{
+    expect(segments(prepareSendDraft('broadcast','开工',{memberAgentIds:['agent_nova','agent_iris'],allMembers:true}))).toEqual([
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},
+      {kind:'atom',atom:{type:'member',agentId:'agent_iris'}},
+      {kind:'atom',atom:{type:'all_members'}},
+      {kind:'text',text:'开工'}
+    ])
+  })
+  it('reuses the preserved draft only when it already addresses the same people',()=>{
+    saveLocalThreadComposerDraft({...emptyLocalThreadComposerDraft('reroute'),revision:4,body:'一起看',content:{version:2,segments:[
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},{kind:'text',text:'一起看'}]}})
+    // 同一具正文、同一个人：沿用已存草稿（版本与引用快照都保住）。
+    expect(prepareSendDraft('reroute','一起看',['agent_nova'])).toEqual(loadLocalThreadComposerDraft('reroute'))
+    // 同一句正文但改指别人：不能把上一个人的收件人拉回来。
+    const rerouted=prepareSendDraft('reroute','一起看',['agent_iris'])
+    expect(segments(rerouted)).toEqual([
+      {kind:'atom',atom:{type:'member',agentId:'agent_iris'}},
+      {kind:'text',text:'一起看'}
+    ])
+    expect(rerouted.revision).toBe(4)
+  })
+  it('puts every @mention atom where it is written instead of repeating the @text',()=>{
+    const prepared=prepareSendDraft('inline','请 @Nova 和 @Iris 一起看',{mentions:[
+      {agentId:'agent_nova',displayName:'Nova'},{agentId:'agent_iris',displayName:'Iris'}]})
+    expect(segments(prepared)).toEqual([
+      {kind:'text',text:'请 '},
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},
+      {kind:'text',text:' 和 '},
+      {kind:'atom',atom:{type:'member',agentId:'agent_iris'}},
+      {kind:'text',text:' 一起看'}
+    ])
+    // 正文只留一份 @：不再前置 atom 再带一遍完整 @原文。
+    expect(prepared.body).toBe('请 @Nova 和 @Iris 一起看')
+  })
+  it('keeps a repeated @name as one atom and leaves the second occurrence as text',()=>{
+    const prepared=prepareSendDraft('repeat','@Nova 先看，@Nova 再看',{mentions:[{agentId:'agent_nova',displayName:'Nova'}]})
+    expect(segments(prepared)).toEqual([
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},
+      {kind:'text',text:' 先看，@Nova 再看'}
+    ])
+  })
+  it('sends every deduped mention to Core while the legacy single recipient still works',async()=>{
+    const request=vi.fn().mockResolvedValue({commandResult:applied})
+    await sendThreadMessage(mockClient(request),{threadId:'group-send',text:'@Iris @Nova 一起看',files:[],recipients:{memberAgentIds:['agent_nova','agent_iris','agent_nova',' ']}})
+    expect(request.mock.calls[0][1].content.segments).toEqual([
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},
+      {kind:'atom',atom:{type:'member',agentId:'agent_iris'}},
+      {kind:'text',text:'@Iris @Nova 一起看'}
+    ])
+    const legacy=vi.fn().mockResolvedValue({commandResult:applied})
+    await sendThreadMessage(mockClient(legacy),{threadId:'group-legacy',text:'只找你',files:[],recipientAgentId:'agent_nova'})
+    expect(legacy.mock.calls[0][1].content.segments).toEqual([
+      {kind:'atom',atom:{type:'member',agentId:'agent_nova'}},
+      {kind:'text',text:'只找你'}
+    ])
+  })
+})
+
 describe('pending outbox transport boundary',()=>{
   it('enqueues transport uncertainty once with the frozen command and retains the draft',async()=>{
     const request=vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))

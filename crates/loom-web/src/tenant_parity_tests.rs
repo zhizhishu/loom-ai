@@ -707,8 +707,12 @@ fn member_capabilities_and_operation_gates_match_wired_tenant_surfaces() {
     for method in [
         "updates.install",
         "updates.download",
+        "updates.status",
         "computer.input",
+        "computer.status",
+        "computer.frame",
         "members.runtime.set",
+        "members.runtime.clear",
         "nodes.exec",
         "action.approvals.resolve",
         "missions.start",
@@ -955,6 +959,339 @@ fn anchored_write_cannot_follow_a_replaced_parent_into_another_tenant() {
     std::fs::remove_file(parent).unwrap();
 }
 
+// -- the member capability catalog, Pi answers and evidence reads ----------
+
+/// The browser allowlist is a closed key set per method: each admitted shape runs,
+/// and every selector (`tenantId`, `ownerTenantId`, `owner`, `memberId`), every
+/// extra key and every wrong type stays refused. Core re-validates all of them;
+/// this gate is what keeps a Member's request from ever naming a tenant.
+#[test]
+fn member_capability_catalog_admits_only_its_closed_shape() {
+    for params in [
+        json!({"agentId": "agent-1"}),
+        json!({"agentId": "agent-1", "localCampId": "camp-1"}),
+        json!({"agentId": "agent-1", "localCampId": null}),
+    ] {
+        assert!(
+            member_operation_allowed("members.capabilityCatalog.get", &params),
+            "{params}"
+        );
+    }
+    for params in [
+        json!({}),
+        json!(null),
+        json!([]),
+        json!("agent-1"),
+        json!({"agentId": ""}),
+        json!({"agentId": 7}),
+        json!({"agentId": "agent-1", "tenantId": MEMBER_B}),
+        json!({"agentId": "agent-1", "ownerTenantId": MEMBER_B}),
+        json!({"agentId": "agent-1", "owner": true}),
+        json!({"agentId": "agent-1", "memberId": MEMBER_B}),
+        json!({"agentId": "agent-1", "localCampId": "x", "memberId": MEMBER_B}),
+        json!({"agentId": "agent-1", "localCampId": 7}),
+        json!({"agentId": "a".repeat(129)}),
+    ] {
+        assert!(
+            !member_operation_allowed("members.capabilityCatalog.get", &params),
+            "{params}"
+        );
+    }
+
+    // Safe Member capability saves (rules/skills/MCP, disabling hooks, no high-risk self-approval) are admitted.
+    let save = json!({
+        "agentId": "agent-1",
+        "localCampId": "camp-1",
+        "expectedRevision": "rev-1",
+        "acknowledgeHighRisk": false,
+        "selections": [
+            {"kind": "skill", "id": "library:skill-1", "selected": true},
+            {"kind": "hook", "id": "hook-1", "selected": false},
+        ],
+        "reviewedHooks": [],
+    });
+    assert!(member_operation_allowed(
+        "members.capabilityCatalog.set",
+        &save
+    ));
+    // Acknowledging nothing and reviewing nothing is the empty save.
+    assert!(member_operation_allowed(
+        "members.capabilityCatalog.set",
+        &json!({
+            "agentId": "agent-1",
+            "expectedRevision": "rev-1",
+            "acknowledgeHighRisk": false,
+            "selections": [],
+        })
+    ));
+    for refused in [
+        json!({"agentId": "agent-1"}),
+        json!({"agentId": "agent-1", "expectedRevision": 1, "selections": []}),
+        json!({"agentId": "agent-1", "expectedRevision": "", "selections": []}),
+        json!({// required shape, but the selections are not
+            "agentId": "agent-1", "expectedRevision": "r", "selections": {}}),
+        json!({// a selection with a fourth key is not Core's shape
+            "agentId": "agent-1", "expectedRevision": "r",
+            "selections": [{"kind": "skill", "id": "x", "selected": true, "risk": "low"}]}),
+        json!({// a selection without its verdict
+            "agentId": "agent-1", "expectedRevision": "r",
+            "selections": [{"kind": "skill", "id": "x"}]}),
+        json!({// Members cannot enable local hooks or self-approve high risk
+            "agentId": "agent-1", "expectedRevision": "r", "acknowledgeHighRisk": true,
+            "selections": []}),
+        json!({// Members cannot turn a hook on
+            "agentId": "agent-1", "expectedRevision": "r",
+            "selections": [{"kind": "hook", "id": "hook-1", "selected": true}]}),
+        json!({// Members cannot self-review hooks
+            "agentId": "agent-1", "expectedRevision": "r", "selections": [],
+            "reviewedHooks": [{"id": "hook-1", "definitionDigest": "d1", "scopeDigest": "s1"}]}),
+        json!({// a reviewed hook carries malformed keys
+            "agentId": "agent-1", "expectedRevision": "r", "selections": [],
+            "reviewedHooks": [{"id": "hook-1", "definitionDigest": "d1"}]}),
+        json!({// the tenant selector is never part of this body
+            "agentId": "agent-1", "expectedRevision": "r", "selections": [],
+            "tenantId": MEMBER_B}),
+        json!({// nor is the owner flag
+            "agentId": "agent-1", "expectedRevision": "r", "selections": [], "owner": true}),
+    ] {
+        assert!(
+            !member_operation_allowed("members.capabilityCatalog.set", &refused),
+            "{refused}"
+        );
+    }
+
+    for params in [
+        json!({"kind": "skill", "itemId": "library:skill-1", "toolNames": []}),
+        json!({"kind": "rule", "name": "rule", "note": "n", "scope": "cloud", "body": "b"}),
+        json!({"kind": "mcp", "itemId": "server-1"}),
+    ] {
+        assert!(
+            member_operation_allowed("members.capabilityCatalog.putItem", &params),
+            "{params}"
+        );
+    }
+    let long_body = "a".repeat(8001);
+    let long_note = "a".repeat(401);
+    for refused in [
+        json!({}),
+        json!({"itemId": "library:skill-1"}),
+        json!({"kind": "hook", "name": "hook", "body": "b", "scope": "project"}),
+        json!({"kind": "toolbox", "itemId": "library:skill-1"}),
+        json!({"kind": "plugin", "itemId": "library:skill-1"}),
+        json!({"kind": "rule", "scope": "global", "body": "b"}),
+        json!({"kind": "rule", "body": long_body}),
+        json!({"kind": "rule", "note": long_note, "body": "b"}),
+        json!({"kind": "rule", "name": "a".repeat(121), "body": "b"}),
+        json!({"kind": "rule", "itemId": "a".repeat(81), "body": "b"}),
+        json!({"kind": "skill", "itemId": "library:skill-1", "toolNames": ["a b"]}),
+        json!({"kind": "skill", "itemId": "library:skill-1", "toolNames": 7}),
+        json!({// the tenant selector is never part of this body either
+            "kind": "skill", "itemId": "library:skill-1", "tenantId": MEMBER_B}),
+        json!({"kind": "skill", "itemId": "library:skill-1", "owner": true}),
+    ] {
+        assert!(
+            !member_operation_allowed("members.capabilityCatalog.putItem", &refused),
+            "{refused}"
+        );
+    }
+}
+
+/// A Pi dialog answer is exactly `pi::ExtensionUiAnswer` (Core deserializes it with
+/// `deny_unknown_fields`), and an evidence read is exactly one thread plus one
+/// evidence id. Nothing here can reach another tenant, a Host node or a file.
+#[test]
+fn member_pi_answers_and_evidence_reads_keep_their_exact_shapes() {
+    for params in [
+        json!({
+            "threadId": "thread-1", "agentRunId": "run-1", "executionEpoch": 2,
+            "hostInstanceId": "host-1", "requestId": "dialog-1", "confirmed": false,
+        }),
+        json!({
+            "threadId": "thread-1", "agentRunId": "run-1", "executionEpoch": 0,
+            "hostInstanceId": "host-1", "requestId": "dialog-1", "value": "answer",
+        }),
+        json!({
+            "threadId": "thread-1", "agentRunId": "run-1", "executionEpoch": 2,
+            "hostInstanceId": "host-1", "requestId": "dialog-1", "cancelled": true,
+        }),
+    ] {
+        assert!(
+            member_operation_allowed("pi.extensionUi.respond", &params),
+            "{params}"
+        );
+    }
+    for refused in [
+        json!({}),
+        json!(null),
+        json!({"threadId": "thread-1"}),
+        json!({// the epoch is a number, never a string
+            "threadId": "t", "agentRunId": "r", "executionEpoch": "2",
+            "hostInstanceId": "h", "requestId": "d"}),
+        json!({// a verdict is a boolean, never a string
+            "threadId": "t", "agentRunId": "r", "executionEpoch": 2,
+            "hostInstanceId": "h", "requestId": "d", "confirmed": "yes"}),
+        json!({// a selector is never part of this body
+            "threadId": "t", "agentRunId": "r", "executionEpoch": 2,
+            "hostInstanceId": "h", "requestId": "d", "tenantId": MEMBER_B}),
+        json!({// nor does a body get to name another node's local desktop
+            "threadId": "t", "agentRunId": "r", "executionEpoch": 2,
+            "hostInstanceId": "h", "requestId": "d", "nodeId": "node-1"}),
+    ] {
+        assert!(
+            !member_operation_allowed("pi.extensionUi.respond", &refused),
+            "{refused}"
+        );
+    }
+
+    assert!(member_operation_allowed(
+        "agentRunEvidence.getContent",
+        &json!({"threadId": "thread-1", "evidenceId": "evidence-1"})
+    ));
+    assert!(member_operation_allowed(
+        "agentRunEvidence.getContent",
+        &json!({"campId": "thread-1", "evidenceId": "evidence-1"})
+    ));
+    for refused in [
+        json!({}),
+        json!({// exactly one thread spelling, never both
+            "threadId": "t", "campId": "t", "evidenceId": "e"}),
+        json!({"evidenceId": "e"}),
+        json!({"threadId": "t"}),
+        json!({"threadId": "", "evidenceId": "e"}),
+        json!({"threadId": "t", "evidenceId": ""}),
+        json!({"threadId": "t", "evidenceId": 7}),
+        json!({// no paging or offset on a single-row read
+            "threadId": "t", "evidenceId": "e", "offset": 0}),
+        json!({// no tenant selector
+            "threadId": "t", "evidenceId": "e", "tenantId": MEMBER_B}),
+    ] {
+        assert!(
+            !member_operation_allowed("agentRunEvidence.getContent", &refused),
+            "{refused}"
+        );
+    }
+    // The private Host-to-tenant pipe carries the same member set: these are the
+    // member's own Core writes, not Host-owned internals, so admitting them there
+    // adds no new authority.
+    assert!(crate::tenant_core_operation_allowed(
+        "members.capabilityCatalog.get",
+        &json!({"agentId": "agent-1"})
+    ));
+    assert!(crate::tenant_core_operation_allowed(
+        "members.capabilityCatalog.putItem",
+        &json!({"kind": "rule", "name": "r", "body": "b"})
+    ));
+    assert!(crate::tenant_core_operation_allowed(
+        "pi.extensionUi.respond",
+        &json!({
+            "threadId": "t", "agentRunId": "r", "executionEpoch": 2,
+            "hostInstanceId": "h", "requestId": "d", "confirmed": true,
+        })
+    ));
+}
+
+// -- the signed-in member directory ----------------------------------------
+
+/// The directory query is admitted in exactly one shape: at most one each of
+/// `q`/`limit`/`offset`, no other key, no empty or un-decodable value.
+#[test]
+fn member_directory_query_is_bounded_and_defaults_to_one_page() {
+    use crate::{MemberDirectoryQuery, is_member_directory_query, parse_member_directory_query};
+    use axum::http::Method;
+
+    assert_eq!(
+        parse_member_directory_query(""),
+        Some(MemberDirectoryQuery::default()),
+        "no query is the first page"
+    );
+    assert_eq!(
+        parse_member_directory_query("q=%E5%BC%A0&limit=5&offset=10"),
+        Some(MemberDirectoryQuery {
+            q: Some("张".to_owned()),
+            limit: Some(5),
+            offset: Some(10),
+        })
+    );
+    assert_eq!(
+        parse_member_directory_query("q=owner+admin"),
+        Some(MemberDirectoryQuery {
+            q: Some("owner admin".to_owned()),
+            limit: None,
+            offset: None,
+        })
+    );
+    for refused in [
+        "q",
+        "q=",
+        "offset=",
+        "q=a&q=b",
+        "limit=1&limit=2",
+        "offset=1&offset=2",
+        "admin=1",
+        "q=a&admin=1",
+        "Limit=1",
+        "limit=-1",
+        "limit=1.5",
+        "limit=1234567",
+        "offset=1234567",
+        "q=%ZZ",
+        "q=a b",
+        "q=a+b&",
+        "q=账户",
+        "&q=owner",
+    ] {
+        assert!(parse_member_directory_query(refused).is_none(), "{refused}");
+    }
+
+    let path = "/api/v1/members/directory";
+    assert!(is_member_directory_query(&Method::GET, path, ""));
+    assert!(is_member_directory_query(
+        &Method::GET,
+        path,
+        "q=owner&limit=5"
+    ));
+    // One exact path and one method: the same query anywhere else stays refused.
+    for (method, other) in [
+        (Method::POST, path),
+        (Method::HEAD, path),
+        (Method::GET, "/api/v1/member-directory"),
+        (Method::GET, "/api/v1/members"),
+        (Method::GET, "/api/v1/members/directory/extra"),
+        (Method::GET, "/api/v1/nodes"),
+    ] {
+        assert!(
+            !is_member_directory_query(&method, other, "q=owner"),
+            "{method} {other}?q=owner"
+        );
+    }
+    // And on the one admitted path, an unknown key is refused by the same rule.
+    assert!(!is_member_directory_query(&Method::GET, path, "admin=1"));
+}
+
+/// The local desktop flag is Owner-only and fail-closed. It is a pure decision, so
+/// it is pinned without a live router; the directory's own wire contract (`items`,
+/// `nextOffset`, the `owner` tenant spelling) is the identity store's own test.
+#[test]
+fn local_desktop_capability_is_owner_only_and_fails_closed() {
+    assert!(crate::local_desktop_capability(
+        Some(UserRole::Owner),
+        &session_for(CLOUD_OWNER_ID)
+    ));
+    for (role, user) in [
+        (Some(UserRole::Member), MEMBER_A),
+        (None, CLOUD_OWNER_ID),
+        // An Owner role with a member id, and a member role with the Owner id, are
+        // both inconsistent: the flag must not default to `true` for either.
+        (Some(UserRole::Owner), MEMBER_A),
+        (Some(UserRole::Member), CLOUD_OWNER_ID),
+    ] {
+        assert!(
+            !crate::local_desktop_capability(role, &session_for(user)),
+            "{role:?} {user}"
+        );
+    }
+}
+
 // -- route wiring (a supplement, not the primary evidence) -----------------
 
 /// The route table is a literal `Router` inside `routes()` with no state-free seam,
@@ -1039,6 +1376,7 @@ fn tenant_isolated_routes_are_member_reachable_while_host_local_stays_owner_only
         "/nodes/{node_id}/revoke",
         "/channels",
         "/capabilities",
+        "/members/directory",
         "/request",
     ] {
         assert!(
@@ -1072,6 +1410,15 @@ fn tenant_isolated_routes_are_member_reachable_while_host_local_stays_owner_only
     assert!(
         member.contains("channels_request_session"),
         "channels derive tenant from Session and fail closed"
+    );
+    assert!(
+        member.contains("members_directory"),
+        "the signed-in member directory is wired in authenticated"
+    );
+    assert_eq!(
+        source.matches("canAccessLocalComputer").count(),
+        2,
+        "both /capabilities branches publish the explicit local host flag"
     );
     assert!(
         member.contains(".merge(host_global)"),

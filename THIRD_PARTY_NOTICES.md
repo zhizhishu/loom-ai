@@ -405,4 +405,14 @@ with its upstream MIT `LICENSE` (Copyright (c) ZiChuanLan), under
 `runtime/extensions/pi-purge/upstream/` in the Linux server package and
 container image.
 
+## 18. Wave II Multi-User, Pi Question, Group Routing & Bot Memory References (MIT)
+
+Wave II adapts patterns from the project owner's local MIT reference snapshots (not vendored as runtime dependencies):
+
+- **Movo** (`reference/movo`, MIT): bounded public member directory projection and non-enumerating member identity fields adapted from `services/chat-api/app/services/skill_sharing/member_directory.py:32-69,89-94` and `services/chat-api/app/services/member_identity.py:10-26,37-47` into `crates/loom-web/src/identity_store.rs`, `crates/loom-web/src/lib.rs`, and `apps/web/src/client.ts`.
+- **Mikka** (`reference/mikka-current` commit `1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`, MIT; full license at `legal/licenses/mikka/LICENSE`):
+  - Pi pending-question state machine (`open` -> `answered` / `expired` / `superseded`, answer fingerprint, TTL, instance/epoch fencing) adapted from `lib/factory/questions/store.ts:255-290,472,628-637,689,758`, `lib/factory/questions/contract.ts:17-32`, and `lib/factory/questions/schema.ts:8-18` into `crates/loom-core/src/pi/host.rs` and `baseline_schema.sql`.
+  - Group multi-mention / broadcast routing and skill-scope semantics adapted from `lib/coordinator/group-routing.ts:53-61`, `lib/agent-kit/definition.ts:79-91`, and `lib/agent-kit/store.ts:138-144` into `apps/desktop/src/renderer/src/loom-native/`.
+- **AgenTeam** (`reference/agenteam` commit `e3a5b1373fad76dfdd53613457857020424d117f`, MIT per `reference/agenteam/LICENSE:1-21`, confirmed by project owner): per-assistant memory management UI layout adapted from `agenteam-web/src/features/memory/components/memory-detail-page.tsx:30-92` into `apps/desktop/src/renderer/src/loom-native/BotMemoryTab.tsx`. No Java/Spring/Redis backend code is reused.
+
 Future reuse must record its exact snapshot commit and `path:line` here.

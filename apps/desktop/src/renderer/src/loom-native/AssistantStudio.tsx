@@ -1,4 +1,5 @@
 import { LearnedSkillsPanel } from './LearnedSkillsPanel'
+import { BotMemoryTab } from './BotMemoryTab'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantCreateWizard } from './AssistantCreateWizard'
 import './assistant-studio.css'
@@ -27,6 +28,25 @@ const blankIdentity = (): AssistantIdentity => ({ name: '', role: '', purpose: '
 export function AssistantLearnedTab({ environment, agent }: { environment: BusinessEnvironment; agent: AgentProfile | null }) {
   return agent ? <LearnedSkillsPanel environment={environment} agentId={agent.agentId}/> : null
 }
+// 独立记忆只服务当前选中的助手；没选中时和「学到」一样什么都不画，不去猜一个默认助手。
+export function AssistantMemoryTab({ environment, agent }: { environment: BusinessEnvironment; agent: AgentProfile | null }) {
+  return agent ? <BotMemoryTab environment={environment} agent={agent}/> : null
+}
+/** 新建完成后的直达入口：三个去处都是已有页面（记忆 Tab / 能力 Tab / RoomDialog），不另开流程。 */
+export function AssistantCreatedGuide({ onOpen, onCreateRoom }: {
+  onOpen(tab: 'memory' | 'capabilities'): void
+  onCreateRoom?(): void
+}) {
+  const open = onCreateRoom
+  return <section className="ln-settings-card" role="group" aria-label={uiAttribute('下一步')} data-testid="assistant-created-guide">
+    <div className="ln-settings-card-head"><div><h3>{<UiText zh={"下一步"} />}</h3><p>{<UiText zh={"AI 引擎、能力、工作区都能稍后配置；起点不会替你授予权限。"} />}</p></div></div>
+    <div className="ln-native-filter">
+      <button type="button" className="ln-action" data-testid="assistant-guide-memory" onClick={() => onOpen('memory')}>{<UiText zh={"记忆"} />}</button>
+      <button type="button" className="ln-action" data-testid="assistant-guide-capabilities" onClick={() => onOpen('capabilities')}>{<UiText zh={"能力"} />}</button>
+      {open && <button type="button" className="ln-action is-primary" data-testid="assistant-guide-room" onClick={() => open()}>{<UiText zh={"新建群聊"} />}</button>}
+    </div>
+  </section>
+}
 // 职责模板来自职业起点（`AssistantRoleStarter`）：`name` 是起点自己的显示标签，不再是人名。
 // 选中只填职责/用途/沟通方式与工作约定，名称输入保持用户已经写下的内容。
 // 当前八个起点的 name 与 role 同义，所以 role 只在它确实多说了什么时进说明，不重复一遍标签。
@@ -51,16 +71,18 @@ export async function saveAssistantRuntimeFromStudio({ client, agent, choice }: 
   }
 }
 
-export function AssistantStudio({ open, environment, agents, initialAgentId, initialCreate = false, threadId, theme = 'day', onClose, onRefresh, onLibrary, catalogEpoch = 0, onCreatedConversation, onOpenConnections }: {
+export function AssistantStudio({ open, environment, agents, initialAgentId, initialCreate = false, threadId, theme = 'day', onClose, onRefresh, onLibrary, catalogEpoch = 0, onCreatedConversation, onOpenConnections, onCreateRoom }: {
   open: boolean; environment: BusinessEnvironment; agents: AgentProfile[]; initialAgentId?: string; initialCreate?: boolean; threadId?: string
   theme?: 'day' | 'night'; onClose(): void; onRefresh(): Promise<void>; onLibrary?(): void; catalogEpoch?: number; onCreatedConversation?(threadId: string): Promise<void> | void; onOpenConnections?(): void
+  /** 创建后的「建群」引导沿用现有 RoomDialog（由调用方打开）；没有这个入口就不画那个按钮。 */
+  onCreateRoom?(): void
 }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [local, setLocal] = useState<AgentProfile | null>(null)
   // `persona` is Pi Purge, moved out of 「运行与权限」 so the built-in primary
   // assistant's character has its own place instead of a third-level fold below
   // the model selectors.
-  const [tab, setTab] = useState<'identity' | 'capabilities' | 'runtime' | 'persona' | 'location' | 'learned'>('identity')
+  const [tab, setTab] = useState<'identity' | 'capabilities' | 'memory' | 'runtime' | 'persona' | 'location' | 'learned'>('identity')
   const [identity, setIdentity] = useState<AssistantIdentity>(blankIdentity)
   const [identityTouched, setIdentityTouched] = useState<Partial<Record<keyof AssistantIdentity, boolean>>>({})
   const [baseline, setBaseline] = useState('')
@@ -77,6 +99,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [loadingRuntime, setLoadingRuntime] = useState(false)
+  // 刚建好的助手才显示「下一步」直达入口；换人、重开 Studio 都会清掉。
+  const [createdGuide, setCreatedGuide] = useState<string | null>(null)
   const generation = useRef(0)
   const interfaceLanguage = useInterfaceLanguage()
   const listSeparator = useMemo(() => uiAttribute('、'), [interfaceLanguage])
@@ -89,7 +113,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     const next = agent ? assistantIdentityOf(agent) : blankIdentity()
     setIdentity(next); setIdentityTouched({}); setBaseline(JSON.stringify(next)); setRuntime(agent?.runtimeConfiguration ?? null)
     setRuntimeBase(JSON.stringify(agent?.runtimeConfiguration ?? null)); setTab('identity')
-    setCapDirty(false); setLocationDirty(false); setError(''); setMessage(''); setDangerConfirm(false)
+    setCapDirty(false); setLocationDirty(false); setError(''); setMessage(''); setDangerConfirm(false); setCreatedGuide(null)
   }
   useEffect(() => {
     // 显式指定（initialAgentId）优先；否则默认选中第一个可见成员。
@@ -233,9 +257,11 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
       {liveAgents.map(agent => <button type="button" data-testid={`assistant-person-${agent.agentId}`} className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || uiAttribute('助手')}</small></span></button>)}
       <button type="button" className={`ln-studio-person ${!selected ? 'is-selected' : ''}`} onClick={() => guard(() => choose(null))}><Icon name="plus" size={25}/><span><strong>{<UiText zh={"新建助手"} />}</strong></span></button>
     </aside><div className="ln-studio-main">{!local ? <AssistantCreateWizard environment={environment} agents={agents} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onOpenConnections={onOpenConnections}
-      onCreated={async (created, threadId) => { choose(created); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }} /> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || uiAttribute('新助手')} size={48}/><div><h3>{local ? displayAgentName(local) : uiAttribute('新助手')}</h3><p>{local ? displayAgentRole(local) || uiAttribute('定义职责，配好能力，再开始协作。') : uiAttribute('从用途开始，不需要写很长的提示词。')}</p></div></div>
-      <nav className="ln-segment-tabs ln-studio-tabs" aria-label={uiAttribute("助手配置分区")}>{(['identity','capabilities','runtime','persona','location','learned'] as const).map((value,index) => <button type="button" key={value} data-testid={`assistant-tab-${value}`} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{[uiAttribute('资料'),uiAttribute('能力'),uiAttribute('引擎与权限'),uiAttribute('人格'),uiAttribute('工作位置'),uiAttribute('学到')][index]}</button>)}</nav>
+      onCreated={async (created, threadId) => { choose(created); setCreatedGuide(created.agentId); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }} /> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || uiAttribute('新助手')} size={48}/><div><h3>{local ? displayAgentName(local) : uiAttribute('新助手')}</h3><p>{local ? displayAgentRole(local) || uiAttribute('定义职责，配好能力，再开始协作。') : uiAttribute('从用途开始，不需要写很长的提示词。')}</p></div></div>
+      <nav className="ln-segment-tabs ln-studio-tabs" aria-label={uiAttribute("助手配置分区")}>{(['identity','capabilities','memory','runtime','persona','location','learned'] as const).map((value,index) => <button type="button" key={value} data-testid={`assistant-tab-${value}`} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{[uiAttribute('资料'),uiAttribute('能力'),uiAttribute('记忆'),uiAttribute('引擎与权限'),uiAttribute('人格'),uiAttribute('工作位置'),uiAttribute('学到')][index]}</button>)}</nav>
       <div className="ln-studio-content">
+        {local && createdGuide === local.agentId && <AssistantCreatedGuide onCreateRoom={onCreateRoom} onOpen={value => guard(() => setTab(value))}/>}
+        {tab === 'memory' && <AssistantMemoryTab environment={environment} agent={local}/>}
         {tab === 'learned' && <AssistantLearnedTab environment={environment} agent={local}/>}
         {tab === 'identity' && <>
           <section className="ln-settings-card-stack">

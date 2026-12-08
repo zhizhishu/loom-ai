@@ -10,6 +10,14 @@ import { Avatar } from './Avatar'
 import { FormMessage, SurfaceDialog } from './Controls'
 import { Icon } from './icons'
 
+/** 成员目录的一行（登录态、租户内部）：`tenantId` 就是设备共享 ACL 已经认的那个租户值，
+ *  `username` 已由 Host 打码，可能缺失。邮箱、手机号、令牌等其余字段一概不在这里。 */
+export type MemberDirectoryMember = { tenantId: string; userId: string; displayName: string; username: string | null }
+/** 一页目录：`nextOffset` 为 `null` 表示没有更多。 */
+export type MemberDirectoryPage = { items: MemberDirectoryMember[]; nextOffset: number | null }
+/** 目录端口：只有搜索词、页大小与偏移；`HostWorkbench` 之外的 Web 适配层才提供。 */
+export type MemberDirectoryPort = (input?: { q?: string; limit?: number; offset?: number }) => Promise<MemberDirectoryPage>
+
 export function ComputerAgentModeControls({ mode, modeReady, busy, onChoose }: { mode: ComputerAgentMode; modeReady: boolean; busy: boolean; onChoose(mode: ComputerAgentMode): void }) {
   return <div className="ln-computer-mode" role="group" aria-label={uiAttribute('助手电脑操作模式')}><span>{uiAttribute('助手操作模式')}</span><button type="button" className={mode === 'ask' ? 'ln-action is-primary' : 'ln-action'} disabled={busy || !modeReady} onClick={() => onChoose('ask')}>{uiAttribute('每步先问我')}</button><button type="button" className={mode === 'full' ? 'ln-action is-primary' : 'ln-action'} disabled={busy || !modeReady} onClick={() => onChoose('full')}>{uiAttribute('全权限')}</button></div>
 }
@@ -209,8 +217,17 @@ export async function revokeDeviceShare(sharing: ComputerSharingPort, nodeId: st
 /** Owner-side device sharing: which tenant window holds which of the three independent
  *  scopes, until when, and what the Host last recorded about it. New grants start with the
  *  smallest scope on offer; ticking control never ticks assistant tools, and the Host's own
- *  intersection stays the authority for every request the other tenant makes. */
-export function DeviceSharing({ sharing, nodeId, displayName }: { sharing?: ComputerSharingPort; nodeId: string; displayName: string }) {
+ *  intersection stays the authority for every request the other tenant makes.
+ *
+ *  `directory` is the optional member search of the Web adapter: picking a member fills the
+ *  tenant field with that row's `tenantId` and nothing else, so the ACL, the receipt checks
+ *  and the manual tenant input all stay exactly what they were. Desktop publishes no
+ *  directory, so there the plain tenant field is the only door. */
+const MEMBER_PAGE = 8
+/** Bounded on screen: a search can never grow an unbounded list. */
+const MEMBER_MAX = 24
+
+export function DeviceSharing({ sharing, nodeId, displayName, directory }: { sharing?: ComputerSharingPort; nodeId: string; displayName: string; directory?: MemberDirectoryPort }) {
   const english = useInterfaceLanguage() === 'en'
   const copy = computerShareCopy(english)
   const [listing, setListing] = useState<ComputerShareListing | null>(null)
@@ -219,6 +236,12 @@ export function DeviceSharing({ sharing, nodeId, displayName }: { sharing?: Comp
   const [notice, setNotice] = useState('')
   const [grantee, setGrantee] = useState('')
   const [scopes, setScopes] = useState<ComputerShareScope[]>(['computer.view'])
+  const [memberQuery, setMemberQuery] = useState('')
+  const [members, setMembers] = useState<MemberDirectoryMember[]>([])
+  const [memberNext, setMemberNext] = useState<number | null>(null)
+  const [memberBusy, setMemberBusy] = useState(false)
+  const [memberError, setMemberError] = useState('')
+  const memberTicket = useRef(0)
   const generation = useRef(0)
   const reload = useCallback(async () => {
     if (!sharing) return
@@ -235,6 +258,25 @@ export function DeviceSharing({ sharing, nodeId, displayName }: { sharing?: Comp
     void reload()
     return () => { generation.current++ }
   }, [reload])
+  // One search round trip per settled keyword. The ticket is what makes a late answer (from a
+  // keyword the user already replaced) harmless, and changing the keyword discards the page.
+  useEffect(() => {
+    if (!directory) return
+    const term = memberQuery.trim().slice(0, 64)
+    const ticket = ++memberTicket.current
+    if (!term) { setMembers([]); setMemberNext(null); setMemberError(''); setMemberBusy(false); return }
+    setMemberBusy(true); setMemberError('')
+    const timer = setTimeout(() => {
+      directory({ q: term, limit: MEMBER_PAGE }).then(page => {
+        if (ticket !== memberTicket.current) return
+        setMembers(page.items.slice(0, MEMBER_MAX)); setMemberNext(page.nextOffset); setMemberBusy(false)
+      }, cause => {
+        if (ticket !== memberTicket.current) return
+        setMembers([]); setMemberNext(null); setMemberBusy(false); setMemberError(hostFeatureError(cause))
+      })
+    }, 250)
+    return () => { clearTimeout(timer); memberTicket.current++ }
+  }, [directory, memberQuery])
   if (!sharing) return null
   // One narrowed binding for the closures below, so no callback has to re-check the port.
   const port = sharing
@@ -269,6 +311,28 @@ export function DeviceSharing({ sharing, nodeId, displayName }: { sharing?: Comp
       setError(cause instanceof Error && cause.message === copy.unconfirmed ? copy.unconfirmed : hostFeatureError(cause))
     } finally { setBusy(false) }
   }
+  // A member row only ever hands over its own `tenantId`: the username is a label, never a
+  // tenant value, and an empty id selects nothing.
+  const chooseMember = (row: MemberDirectoryMember): void => {
+    if (busy || !row.tenantId) return
+    setGrantee(row.tenantId)
+  }
+  const moreMembers = async (): Promise<void> => {
+    const term = memberQuery.trim().slice(0, 64)
+    if (!directory || memberNext === null || memberBusy || !term) return
+    const ticket = ++memberTicket.current
+    setMemberBusy(true); setMemberError('')
+    try {
+      const page = await directory({ q: term, limit: MEMBER_PAGE, offset: memberNext })
+      if (ticket !== memberTicket.current) return
+      setMembers(current => [...current, ...page.items].slice(0, MEMBER_MAX))
+      setMemberNext(page.nextOffset)
+    } catch (cause) {
+      if (ticket === memberTicket.current) setMemberError(hostFeatureError(cause))
+    } finally {
+      if (ticket === memberTicket.current) setMemberBusy(false)
+    }
+  }
   const shares = listing?.shares ?? []
   const audit = listing?.audit ?? []
   return <section className="ln-device-sharing" aria-label={`${copy.deviceSharing} · ${displayName}`}>
@@ -287,6 +351,17 @@ export function DeviceSharing({ sharing, nodeId, displayName }: { sharing?: Comp
       </div>
     })}</div>}
     <div className="ln-share-new">
+      {directory && <div className="ln-share-members" role="group" aria-label={uiAttribute('搜索队员')}>
+        <label className="ln-share-field"><span>{uiAttribute('搜索队员')}</span><input value={memberQuery} onChange={event => setMemberQuery(event.target.value)} maxLength={64} autoComplete="off" placeholder={uiAttribute('搜索队员…')} disabled={busy}/></label>
+        {memberBusy && <p className="ln-muted">{uiAttribute('搜索中…')}</p>}
+        {memberError && <FormMessage error>{uiAttribute(presentErrorMessage(memberError))}</FormMessage>}
+        {!memberBusy && !memberError && memberQuery.trim() !== '' && members.length === 0 && <p className="ln-muted">{uiAttribute('没有匹配的队员。')}</p>}
+        {members.length > 0 && <div className="ln-share-member-list">{members.map(row => {
+          const selected = row.tenantId === grantee.trim()
+          return <button key={row.userId} type="button" className={selected ? 'ln-share-member is-selected' : 'ln-share-member'} aria-pressed={selected} disabled={busy} onClick={() => chooseMember(row)}><strong>{row.displayName}</strong>{row.username && row.username !== row.displayName && <small>{row.username}</small>}</button>
+        })}</div>}
+        {memberNext !== null && members.length > 0 && members.length < MEMBER_MAX && <button type="button" className="ln-text-action" disabled={busy || memberBusy} onClick={() => { void moreMembers() }}>{uiAttribute('加载更多')}</button>}
+      </div>}
       <label className="ln-share-field"><span>{copy.tenantId}</span><input value={grantee} onChange={event => setGrantee(event.target.value)} maxLength={128} autoComplete="off" placeholder={copy.tenantId} disabled={busy}/></label>
       <fieldset className="ln-share-choices" aria-label={copy.selectedScopes}>
         {([['computer.view', copy.view], ['computer.control', copy.control], ['computer.agent_control', copy.agent]] as ReadonlyArray<readonly [ComputerShareScope, string]>).map(([scope, label]) => <label key={scope}><input type="checkbox" checked={scopes.includes(scope)} disabled={busy} onChange={event => toggle(scope, event.target.checked)}/><span>{label}</span></label>)}

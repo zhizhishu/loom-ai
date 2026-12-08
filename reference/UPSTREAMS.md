@@ -7,7 +7,7 @@
 | Destination (repo-relative) | Remote from .git/config | HEAD | Branch | Local license evidence |
 | --- | --- | --- | --- | --- |
 | `reference/agent-purge-current` | origin: https://github.com/ZiChuanLan/agent-purge.git | `3286796669ea31c7da7fe30b005ea7769a8e2136` | `main` | `LICENSE:1` MIT |
-| `reference/agenteam` | origin: https://github.com/Stonewuu/agenteam.git | `11199cc48fbdefd9be7d316f2a780f7bbed95845` | `main` | `LICENSE:1` MIT |
+| `reference/agenteam` | origin: https://github.com/Stonewuu/agenteam.git | `e3a5b1373fad76dfdd53613457857020424d117f` | `main` | `LICENSE:1` MIT |
 | `reference/cospan` | origin: https://github.com/keli-wen/cospan.git | `565db030cdace12b9633aba8358ea329a022abf9` | `master` | `LICENSE:1` MIT |
 | `reference/deepseek-harness` | origin: https://github.com/deepseek-ai/deepseek-harness.git | `3a3519f292c0a15a2567c56c48adc314d8177cbf` | `master` | `LICENSE:1` MIT |
 | `reference/deskfleet` | origin: https://github.com/yet-another-ai/deskfleet.git | `fdc5d02476133b7b29f10f67aef8d7801e24dc5d` | `main` | `LICENSE:1` MIT |

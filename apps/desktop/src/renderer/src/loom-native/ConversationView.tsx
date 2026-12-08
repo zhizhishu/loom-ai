@@ -8,7 +8,7 @@ import { PiQuestionCard } from './PiQuestionCard'
 import { questionKey, type PiAnswer, type PiQuestion } from './pi-questions'
 import { Avatar } from './Avatar'
 import { GroupAvatar } from './GroupAvatar'
-import { mentionRecipient } from './group-mentions'
+import { composerRecipients, mentionRecipient } from './group-mentions'
 import { MentionPopup } from './MentionPopup'
 import { completeMention, liveMentionQuery, mentionOptions, mentionQuery, mentionScope, type MentionMember, type MentionQuery } from './mention-completion'
 import { useComposerSendPreference } from './ComposerSendPreference'
@@ -44,6 +44,7 @@ import { ThreadResults } from './ThreadResults'
 import type { ComputerAgentMode, ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
+import type { SendRecipients } from './service'
 
 /** 群成员系统行（验收 C2）：由 timeline 的群成员变更事件生成，是聊天流条目，不写库、不进「会话记录」。 */
 export type MemberSystemLine = {
@@ -485,7 +486,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   /** 成果里选中的文字：在输入框上方等待随下一条消息发出。 */
   quote?: ArtifactQuote | null; onRemoveQuote?(): void
   onDraft(value: string): void; onFiles(files: File[]): void
-  onSend(agentId?: string): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
+  onSend(recipients?: SendRecipients): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
   onShowSidebar(): void; sidebarHidden: boolean; onShowWork(): void; inspectorHidden: boolean
   onAttachment(messageId: string, attachmentId: string): void
   /** Image thumbnails for a sent attachment read back through Core; absent when the connection cannot preview. */
@@ -570,6 +571,12 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
     ? mentionRecipient(draft, rawActiveMembers) ?? activeAgent?.agentId
     : activeAgent?.agentId
   const composerAgent = displayAgents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
+  // 群聊的收件人：正文 @ 到的每位成员（去重）或 `@所有人` 的整群广播。没写 @ 时
+  // 不造 atom，留给 Core 的 Default 地址（主理人答）。单聊不添成员 atom。
+  const addressedRecipients = useMemo(() => isGroup
+    ? composerRecipients(draft, rawActiveMembers)
+    : undefined,
+    [draft, isGroup, rawActiveMembers])
   // @ 补全只在群聊、且会话条目与快照同步时开：单聊、快照缺失、两者不同步一律没有候选。
   const scope = mentionScope(item, snapshot, isGroup)
   // 草稿在别处被改写（发送后清空、换会话）时上一轮的区间立刻作废，不留悬空候选。
@@ -919,7 +926,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       {segment === 'chat' && showLatest && (showUnreadPill
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title="回到最新消息" aria-label="回到最新消息" onClick={jump}><Icon name="down" size={18}/></button>)}
-      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(isGroup ? mentionRecipient(draft, rawActiveMembers) : undefined)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
+      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(addressedRecipients)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
       {snapshot?.approvals.filter(approval => approval.status === 'pending').map(approval => <ApprovalRequestCard
         key={approval.id}
         approval={approval}
@@ -928,7 +935,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         onResolve={onResolveApproval}
       />)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
-      {segment === 'chat' && <form className="ln-composer" onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) onSend(isGroup ? mentionRecipient(draft, rawActiveMembers) : undefined) }}>
+      {segment === 'chat' && <form className="ln-composer" onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) onSend(addressedRecipients) }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
         <PendingAttachments files={files} onRemove={onFiles}/>
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
@@ -965,7 +972,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
               event.currentTarget.form?.requestSubmit()
             }
           }}/>
-        {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">写 <strong>@名字</strong> 指定谁回复，不 @ 时由服务端挑选。可 @ {activeMembers.map(agent => agent.displayName).join('、')}</p>}
+        {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">写 <strong>@名字</strong> 指定谁回复（可 @ 多个），<strong>@所有人</strong> 通知全群，不 @ 时默认主理人回答。可 @ {activeMembers.map(agent => agent.displayName).join('、')}</p>}
         <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && composerAgent && <button type="button" className={fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullMode === 'full'} disabled={!fullModeReady || fullModeBusy} title={`${composerAgent.displayName} 的全权限运行只影响这个助手`} onClick={() => chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={insertMention}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label="添加图片或附件（也可直接粘贴图片）" onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>

@@ -659,6 +659,40 @@ impl MissionGit {
         ))
         .context("mission.worktree_registration_missing")
     }
+
+    /// A child tree's own index file and, when the repository uses a split index, the shared
+    /// index it links to. Read-only: this probe writes neither file.
+    async fn child_index(&self, path: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
+        let text = self
+            .text(
+                path,
+                &[
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-path",
+                    "index",
+                    "--shared-index-path",
+                ],
+            )
+            .await?;
+        let mut fields = text.lines();
+        let index = PathBuf::from(fields.next().context("pi.subagent_index_unavailable")?);
+        ensure!(index.is_absolute(), "pi.subagent_index_unavailable");
+        let shared = match fields.next().filter(|field| !field.is_empty()) {
+            Some(field) => {
+                let shared = PathBuf::from(field);
+                // Git may print a repository-relative shared index path.
+                Some(if shared.is_absolute() {
+                    shared
+                } else {
+                    path.join(shared)
+                })
+            }
+            None => None,
+        };
+        ensure!(fields.next().is_none(), "pi.subagent_index_unavailable");
+        Ok((index, shared))
+    }
     async fn verify_tree(
         &self,
         path: &Path,
@@ -1579,28 +1613,49 @@ impl MissionGit {
         workspace: &MissionWorkspace,
         metadata: &MissionDiffMetadata,
     ) -> Result<TemporaryIndex> {
+        self.temporary_index_at(
+            Path::new(&workspace.worktree_path),
+            Some(metadata.index.as_path()),
+            metadata.shared_index.as_deref(),
+        )
+        .await
+    }
+
+    /// A private copy of one checkout's index, for any tree this process drives (a Mission
+    /// worktree or a Core-owned child worktree). The real index is only ever READ: it is copied
+    /// (with its split shared index) or replaced by an empty tree, and every intent-to-add of an
+    /// untracked file lands in the copy through `GIT_INDEX_FILE`, so a change list or an exported
+    /// patch can never leave the real index altered.
+    async fn temporary_index_at(
+        &self,
+        cwd: &Path,
+        index: Option<&Path>,
+        shared_index: Option<&Path>,
+    ) -> Result<TemporaryIndex> {
         let temporary = TemporaryIndex::new()?;
-        let cwd = Path::new(&workspace.worktree_path);
-        if metadata.index.exists() {
-            fs::copy(&metadata.index, &temporary.index)?;
-            if let Some(shared) = &metadata.shared_index {
-                fs::copy(
-                    shared,
-                    temporary
-                        .root
-                        .join(shared.file_name().context("mission.invalid_shared_index")?),
-                )?;
+        match index.filter(|index| index.exists()) {
+            Some(index) => {
+                fs::copy(index, &temporary.index)?;
+                if let Some(shared) = shared_index {
+                    fs::copy(
+                        shared,
+                        temporary
+                            .root
+                            .join(shared.file_name().context("mission.invalid_shared_index")?),
+                    )?;
+                }
             }
-        } else {
-            let output = self
-                .output(
-                    cwd,
-                    &["read-tree".into(), "--empty".into()],
-                    Some(&temporary.index),
-                    None,
-                )
-                .await?;
-            ensure!(output.status.success(), "mission.temporary_index_failed");
+            None => {
+                let output = self
+                    .output(
+                        cwd,
+                        &["read-tree".into(), "--empty".into()],
+                        Some(&temporary.index),
+                        None,
+                    )
+                    .await?;
+                ensure!(output.status.success(), "mission.temporary_index_failed");
+            }
         }
         let prepared = self
             .output(
@@ -2011,6 +2066,12 @@ const CHILD_MAX_OWNED_PATH_CHARS_TOTAL: usize = 2_048;
 /// Hard ceiling for the whole `childWorkspace` object, well inside the 16 KiB audit cap and
 /// the 12 KiB this integration guarantees.
 const CHILD_MAX_EVIDENCE_BYTES: usize = 12_000;
+/// One exported patch file is bounded exactly like the Git output that produced it: a child
+/// result is small by construction, and a tree that diffs past this is refused rather than
+/// written somewhere unbounded.
+const CHILD_MAX_PATCH_BYTES: u64 = 16 * 1024 * 1024;
+/// A patch file name is one bounded path component (`<child id>-<call id>.patch`).
+const CHILD_MAX_PATCH_NAME_CHARS: usize = 160;
 
 fn bounded_utf8(value: &str, limit: usize) -> String {
     if value.len() <= limit {
@@ -2228,13 +2289,25 @@ impl ChildWorktree {
 
     /// `payload.childWorkspace` for the existing `loom.subagent.started` audit.
     pub fn evidence(&self) -> serde_json::Value {
-        self.evidence_document(None, "prepared")
+        self.evidence_document(None, "prepared", None)
     }
 
     /// `payload.childWorkspace` for the existing `loom.subagent.terminal` audit.
     pub fn settlement_evidence(&self, settlement: &ChildSettlement) -> serde_json::Value {
+        self.settlement_evidence_with_patch(settlement, None)
+    }
+
+    /// The same terminal evidence object, carrying the exported patch of this child tree as
+    /// `patchPath`/`patchSha256`. Both are `null` when the child changed nothing
+    /// ([`ChildWorktree::export_patch`] returned `None`) and when no export ran at all, so "no
+    /// patch" is one value, never an empty file or a missing key.
+    pub fn settlement_evidence_with_patch(
+        &self,
+        settlement: &ChildSettlement,
+        patch: Option<&ChildPatchExport>,
+    ) -> serde_json::Value {
         let mut evidence =
-            self.evidence_document(settlement.changes(), settlement.cleanup_status());
+            self.evidence_document(settlement.changes(), settlement.cleanup_status(), patch);
         match settlement {
             ChildSettlement::Retained { reason, .. } => {
                 evidence["cleanupReason"] = serde_json::json!(reason)
@@ -2252,6 +2325,7 @@ impl ChildWorktree {
         &self,
         changes: Option<&ChildChanges>,
         cleanup_status: &str,
+        patch: Option<&ChildPatchExport>,
     ) -> serde_json::Value {
         let mut listed: Vec<String> = Vec::new();
         let mut listed_bytes = 0usize;
@@ -2276,7 +2350,7 @@ impl ChildWorktree {
         // The ownership metadata is never shed: only the bounded path list and the bounded
         // summary yield, and the create-time path budget keeps the rest far under the ceiling.
         loop {
-            let document = self.evidence_value(&listed, &summary, cleanup_status);
+            let document = self.evidence_value(&listed, &summary, cleanup_status, patch);
             let size = serde_json::to_vec(&document).map_or(0, |bytes| bytes.len());
             if size <= CHILD_MAX_EVIDENCE_BYTES {
                 return document;
@@ -2299,6 +2373,7 @@ impl ChildWorktree {
         listed: &[String],
         summary: &str,
         cleanup_status: &str,
+        patch: Option<&ChildPatchExport>,
     ) -> serde_json::Value {
         serde_json::json!({
             "mode": CHILD_WORKTREE_MODE,
@@ -2314,6 +2389,9 @@ impl ChildWorktree {
             "changedFiles": listed,
             "diffSummary": summary,
             "cleanupStatus": cleanup_status,
+            // The exported patch of this tree, or `null` twice when the child changed nothing.
+            "patchPath": patch.map(ChildPatchExport::path_label),
+            "patchSha256": patch.map(|patch| patch.sha256.clone()),
         })
     }
 
@@ -2414,6 +2492,129 @@ impl ChildWorktree {
         })
     }
 
+    /// Export EVERY real change of this tree as one applyable patch inside `directory`, and report
+    /// the managed path plus the SHA-256 of its exact bytes. `None` means the child changed
+    /// nothing: no file was written and both `artifactRef` fields stay `null`.
+    ///
+    /// The patch is the net difference between the base commit Core detached this tree at and the
+    /// tree's CURRENT content, so it covers all four ways a child changes a tree:
+    ///
+    /// * unstaged edits of tracked files and deletions,
+    /// * staged-but-uncommitted edits of tracked files and deletions,
+    /// * non-ignored untracked new files, and
+    /// * everything already committed in this tree (`HEAD` may have moved past the base).
+    ///
+    /// It is never a `base..HEAD` diff, which would silently drop every uncommitted change. It is
+    /// produced through [`MissionGit::temporary_index_at`], so the child's real index is only read
+    /// and never written: exporting a patch changes no Git state at all.
+    ///
+    /// Because the patch is the NET difference between the base tree and the current working tree,
+    /// a change that exists only in the index — a path staged and then restored to its base content
+    /// in the worktree, or a staged rename undone on disk — nets out to nothing and this returns
+    /// `None`, while [`ChildWorktree::finish`] still counts that path as dirty and retains the tree.
+    /// "No patch" is therefore exactly "the tree's bytes equal the base tree's bytes", never "the
+    /// index is clean"; a retained tree with `None` means there is nothing a parent could apply.
+    ///
+    /// `directory` is the caller's Run-private managed directory; it must already exist and must
+    /// be disjoint from both this worktree and the repository that owns it, so an export can
+    /// never drop a file into a checkout (where it would read as a change of its own).
+    ///
+    /// Call it once the child's own process tree is reaped: a tree that is still being written
+    /// yields a patch of whatever happened to be on disk at that moment.
+    pub async fn export_patch(&self, directory: &Path) -> Result<Option<ChildPatchExport>> {
+        let cwd = self.worktree_path.as_path();
+        ensure!(
+            fs::canonicalize(cwd)? == cwd,
+            "pi.subagent_child_path_changed"
+        );
+        let directory = prepare_child_patch_directory(directory, cwd, &self.repository_root)?;
+        let mut git = self.git.clone();
+        git.child_deadline = Some(Instant::now() + Duration::from_secs(20));
+        // Cheap identity proof: this path is still the root of THIS repository's worktree. The
+        // full ownership marker check belongs to teardown; an export only needs to know that the
+        // bytes it reads and the base commit it diffs belong to the same tree Core created.
+        let identity = git
+            .text(
+                cwd,
+                &[
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--show-toplevel",
+                    "--git-common-dir",
+                ],
+            )
+            .await?;
+        let mut fields = identity.lines();
+        ensure!(
+            fs::canonicalize(fields.next().context("pi.subagent_child_root_missing")?)? == cwd,
+            "pi.subagent_child_root_mismatch"
+        );
+        ensure!(
+            fs::canonicalize(fields.next().context("pi.subagent_child_root_missing")?)?
+                == self.git_common_dir,
+            "mission.repository_mismatch"
+        );
+        let (index, shared) = git.child_index(cwd).await?;
+        let temporary = git
+            .temporary_index_at(cwd, Some(index.as_path()), shared.as_deref())
+            .await?;
+        let output = git
+            .output(
+                cwd,
+                &[
+                    "diff".into(),
+                    "--no-ext-diff".into(),
+                    "--no-textconv".into(),
+                    "--no-color".into(),
+                    "--find-renames".into(),
+                    // A patch that cannot carry binary bytes cannot be applied, so this is not a
+                    // display convenience: without `--binary` (and the full index it needs) a
+                    // changed image or archive would have to be dropped or faked.
+                    "--binary".into(),
+                    "--full-index".into(),
+                    "--unified=3".into(),
+                    self.base_sha.clone().into(),
+                    "--".into(),
+                ],
+                Some(&temporary.index),
+                None,
+            )
+            .await?;
+        ensure!(
+            output.status.success(),
+            "pi.subagent_patch_failed: {}",
+            bounded_diagnostic(&output.stderr.lossy_text())
+        );
+        let bytes = output.stdout.bytes;
+        // The private index copy is gone from here on; the child's real index was never written.
+        drop(temporary);
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        ensure!(
+            bytes.len() as u64 <= CHILD_MAX_PATCH_BYTES,
+            "pi.subagent_patch_too_large"
+        );
+        ensure!(count_patch_headers(&bytes) > 0, "pi.subagent_patch_invalid");
+        let sha256 = patch_sha256(&bytes);
+        let target = directory.join(child_patch_file_name(&self.id, &self.child_call_id)?);
+        ensure!(
+            target.parent() == Some(directory.as_path()),
+            "pi.subagent_patch_path_escapes_root"
+        );
+        write_child_patch(&target, &bytes)?;
+        // Prove the bytes a parent will later apply are exactly the bytes whose digest is
+        // reported here, not the bytes this process happened to hold.
+        ensure!(
+            patch_sha256(&fs::read(&target).context("pi.subagent_patch_missing")?) == sha256,
+            "pi.subagent_patch_digest_mismatch"
+        );
+        Ok(Some(ChildPatchExport {
+            path: target,
+            sha256,
+        }))
+    }
+
     /// Settle the tree exactly once. Never fails: a teardown that cannot be proven keeps the
     /// tree and reports `Failed`, so the child's own outcome can never be rewritten as success.
     ///
@@ -2507,6 +2708,287 @@ impl ChildWorktree {
         }
         ChildSettlement::Removed { changes }
     }
+}
+
+// ---------------------------------------------------------------------------
+// One child's exported patch, and its minimal controlled application
+// ---------------------------------------------------------------------------
+
+/// One exported child patch: the managed `.patch` file plus the SHA-256 of its exact bytes.
+///
+/// The public producer returns `Option<Self>`: `None` is the child that changed nothing, so "no
+/// patch" is expressed once — as `null` twice in `artifactRef` — and can never be confused with
+/// an empty file, a missing key or a path that happens to exist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildPatchExport {
+    /// Absolute path of the patch inside the Run-private managed directory.
+    pub path: PathBuf,
+    /// Lowercase hex SHA-256 of exactly the bytes at [`Self::path`].
+    pub sha256: String,
+}
+
+impl ChildPatchExport {
+    /// Re-open an already-reported patch and bind it back to its digest.
+    ///
+    /// A caller that stored `patchPath` and `patchSha256` (for example in an earlier
+    /// `artifactRef`, possibly in another process) re-proves both halves here before anything is
+    /// applied: a rewritten, truncated or replaced file is refused as
+    /// `pi.subagent_patch_digest_mismatch` instead of applied.
+    pub fn load(path: &Path, expected_sha256: &str) -> Result<Self> {
+        ensure!(path.is_absolute(), "pi.subagent_patch_path_invalid");
+        let patch = Self {
+            path: path.to_path_buf(),
+            sha256: expected_sha256.to_string(),
+        };
+        patch.verified()?;
+        Ok(patch)
+    }
+
+    /// The managed path as text, for the `patchPath` field.
+    pub fn path_label(&self) -> String {
+        self.path.to_string_lossy().into_owned()
+    }
+
+    /// The two `artifactRef` fields this patch contributes.
+    pub fn evidence_fields(&self) -> serde_json::Value {
+        serde_json::json!({
+            "patchPath": self.path_label(),
+            "patchSha256": self.sha256.clone(),
+        })
+    }
+
+    /// The exact bytes this patch describes, after proving they are the bytes whose digest was
+    /// reported. Nothing here trusts the path or the digest alone.
+    fn verified(&self) -> Result<(Vec<u8>, usize)> {
+        ensure!(self.path.is_absolute(), "pi.subagent_patch_path_invalid");
+        let metadata = fs::metadata(&self.path).context("pi.subagent_patch_missing")?;
+        ensure!(metadata.is_file(), "pi.subagent_patch_missing");
+        ensure!(
+            metadata.len() <= CHILD_MAX_PATCH_BYTES,
+            "pi.subagent_patch_too_large"
+        );
+        let bytes = fs::read(&self.path).context("pi.subagent_patch_missing")?;
+        ensure!(
+            self.sha256 == patch_sha256(&bytes),
+            "pi.subagent_patch_digest_mismatch"
+        );
+        let files = count_patch_headers(&bytes);
+        ensure!(files > 0, "pi.subagent_patch_invalid");
+        Ok((bytes, files))
+    }
+}
+
+/// The closed result of one controlled patch application.
+///
+/// `applied` is `true` only after `git apply` really wrote the parent tree; [`check_child_patch`]
+/// always reports `false`, because a check writes nothing anywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildPatchApplication {
+    pub applied: bool,
+    /// The verified digest of the patch bytes that were checked or applied.
+    pub sha256: String,
+    /// How many files the patch describes.
+    pub files: usize,
+}
+
+/// Prove the parent tree can take this patch, and change NOTHING.
+///
+/// The only Git command is `apply --check`, which by construction writes no file, no index entry
+/// and no commit: a conflicting (or stale, or tampered) patch fails here with the parent tree
+/// byte-identical. This is the step the parent's approval reads.
+pub async fn check_child_patch(
+    parent_cwd: &Path,
+    patch: &ChildPatchExport,
+) -> Result<ChildPatchApplication> {
+    let (git, parent, bytes, files) = prepare_patch_application(parent_cwd, patch).await?;
+    apply_patch_bytes(&git, &parent, &bytes, true).await?;
+    Ok(ChildPatchApplication {
+        applied: false,
+        sha256: patch.sha256.clone(),
+        files,
+    })
+}
+
+/// Apply one child patch to the parent Run's own tree: prove it first, then write the WORKING
+/// TREE only.
+///
+/// The check is repeated immediately before the write, so a conflict can never be applied half
+/// way. Nothing else is touched: the parent's index, HEAD, branches and the child's retained tree
+/// stay exactly as they were, and nothing is staged, committed or merged — the parent reviews an
+/// ordinary unstaged diff and decides what to keep.
+pub async fn apply_child_patch(
+    parent_cwd: &Path,
+    patch: &ChildPatchExport,
+) -> Result<ChildPatchApplication> {
+    let (git, parent, bytes, files) = prepare_patch_application(parent_cwd, patch).await?;
+    apply_patch_bytes(&git, &parent, &bytes, true).await?;
+    apply_patch_bytes(&git, &parent, &bytes, false).await?;
+    Ok(ChildPatchApplication {
+        applied: true,
+        sha256: patch.sha256.clone(),
+        files,
+    })
+}
+
+/// The bytes handed to Git are the bytes that were hashed, and `parent_cwd` must be the root of a
+/// checkout rather than some subdirectory of one.
+async fn prepare_patch_application(
+    parent_cwd: &Path,
+    patch: &ChildPatchExport,
+) -> Result<(MissionGit, PathBuf, Vec<u8>, usize)> {
+    let (bytes, files) = patch.verified()?;
+    let git = MissionGit::discover().context("pi.subagent_patch_git_unavailable")?;
+    let parent = fs::canonicalize(parent_cwd).context("pi.subagent_patch_parent_missing")?;
+    ensure!(parent.is_dir(), "pi.subagent_patch_parent_missing");
+    let root = fs::canonicalize(git.text(&parent, &["rev-parse", "--show-toplevel"]).await?)
+        .context("pi.subagent_patch_parent_required")?;
+    ensure!(root == parent, "pi.subagent_patch_parent_root_required");
+    Ok((git, parent, bytes, files))
+}
+
+/// The one Git call behind both entry points. `check_only` is `apply --check`, which writes
+/// nothing; the write itself is plain `git apply` against the working tree, with no `--index`,
+/// no `--cached`, no `--3way` and no commit.
+async fn apply_patch_bytes(
+    git: &MissionGit,
+    parent: &Path,
+    bytes: &[u8],
+    check_only: bool,
+) -> Result<()> {
+    let mut git = git.clone();
+    git.child_deadline = Some(Instant::now() + Duration::from_secs(60));
+    let mut args: Vec<OsString> = vec!["apply".into()];
+    if check_only {
+        args.push("--check".into());
+    }
+    args.push("--whitespace=nowarn".into());
+    // `-` reads the patch from stdin, so the exact bytes proven above are the bytes applied.
+    args.push("-".into());
+    let output = git.output(parent, &args, None, Some(bytes)).await?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let diagnostic = bounded_diagnostic(&output.stderr.lossy_text());
+    bail!(
+        "{}: {}",
+        if check_only {
+            "pi.subagent_patch_conflict"
+        } else {
+            "pi.subagent_patch_apply_failed"
+        },
+        diagnostic
+    )
+}
+
+/// The managed directory a child patch may be written to: absolute, already existing, and
+/// disjoint from both the tree it describes and the repository that owns that tree.
+fn prepare_child_patch_directory(
+    directory: &Path,
+    worktree: &Path,
+    repository_root: &Path,
+) -> Result<PathBuf> {
+    ensure!(directory.is_absolute(), "pi.subagent_patch_root_invalid");
+    ensure!(directory.is_dir(), "pi.subagent_patch_root_missing");
+    let directory = fs::canonicalize(directory).context("pi.subagent_patch_root_missing")?;
+    let overlaps = |root: &Path| directory.starts_with(root) || root.starts_with(&directory);
+    ensure!(
+        !overlaps(worktree),
+        "pi.subagent_patch_root_inside_worktree"
+    );
+    ensure!(
+        !overlaps(repository_root),
+        "pi.subagent_patch_root_inside_repository"
+    );
+    Ok(directory)
+}
+
+/// A patch file name that is exactly one bounded path component: this child's id plus a
+/// sanitized call id, so two children of one Run never share a file and nothing taken from a call
+/// id can become a separator, a parent reference or an option.
+fn child_patch_file_name(child_id: &str, child_call_id: &str) -> Result<String> {
+    ensure!(
+        !child_id.is_empty()
+            && child_id.len() <= 64
+            && child_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+        "pi.subagent_patch_name_invalid"
+    );
+    // Every character this keeps is ASCII, so the truncation below stays on a char boundary.
+    let sanitized = child_call_id
+        .chars()
+        .take(64)
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    ensure!(!sanitized.is_empty(), "pi.subagent_patch_name_invalid");
+    let name = format!("{child_id}-{sanitized}.patch");
+    ensure!(
+        name.chars().count() <= CHILD_MAX_PATCH_NAME_CHARS,
+        "pi.subagent_patch_name_invalid"
+    );
+    Ok(name)
+}
+
+/// How many files a unified patch describes.
+///
+/// Only a header line starts at column 0 with `diff --git `; every body line is prefixed by a
+/// space, `+`, `-`, a backslash or a base85 character, so counting header lines is exact without
+/// having to parse (possibly quoted) paths.
+fn count_patch_headers(patch: &[u8]) -> usize {
+    patch
+        .split(|byte| *byte == b'\n')
+        .filter(|line| line.starts_with(b"diff --git "))
+        .count()
+}
+
+fn patch_sha256(patch: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(patch))
+}
+
+/// Write one patch as a private file: the complete bytes land under a temporary name in the same
+/// directory and are renamed into place, so a half-written patch can never be read as the real
+/// one that a reported digest describes.
+fn write_child_patch(target: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("pi.subagent_patch_path_invalid")?;
+    let temporary = target.with_file_name(format!(".{name}.tmp-{}", Uuid::new_v4()));
+    let written: Result<()> = (|| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            // A result patch inside the Run's private directory is owner-only: a `create_new` file
+            // would otherwise inherit the 0o666/umask default and be readable by group and world.
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&temporary)
+            .context("pi.subagent_patch_write_failed")?;
+        file.write_all(bytes)
+            .context("pi.subagent_patch_write_failed")?;
+        file.sync_all().context("pi.subagent_patch_write_failed")?;
+        Ok(())
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&temporary, target) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error).context("pi.subagent_patch_write_failed");
+    }
+    Ok(())
 }
 
 /// A private child root: absolute, Core-created, and never inside the repository it serves.
@@ -3860,6 +4342,8 @@ mod tests {
             .await
             .unwrap();
         fs::write(repo.join("shared.txt"), "parent\n").unwrap();
+        // One extra tracked file so a test can export a real deletion.
+        fs::write(repo.join("remove.txt"), "remove me\n").unwrap();
         git.bytes(&repo, &["add", "."]).await.unwrap();
         git.bytes(&repo, &["commit", "-m", "base"]).await.unwrap();
         let children = root.join("pi-subagent-worktrees");
@@ -4145,6 +4629,414 @@ mod tests {
             "{empty_settlement:?}"
         );
         assert!(empty.worktree_path().is_dir());
+    }
+
+    /// A Run-private managed patch directory beside the fixture's repository.
+    fn patch_root(repo: &Path) -> PathBuf {
+        let directory = repo.parent().unwrap().join("patches");
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    /// A child's exported patch covers every shape of change at once — a modified tracked file, a
+    /// staged-but-uncommitted edit, a deletion and an untracked new file — and exporting it leaves
+    /// the child's real index byte-identical.
+    #[tokio::test]
+    async fn child_patch_export_covers_modified_added_and_deleted_paths_without_touching_the_index()
+    {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let patches = patch_root(&repo);
+        let child = ChildWorktree::create(&repo, &children, "sha256:patch-shapes")
+            .await
+            .unwrap();
+        let tree = child.worktree_path().to_path_buf();
+        let status_before = git
+            .text(&tree, &["status", "--porcelain=v1"])
+            .await
+            .unwrap();
+        assert!(status_before.is_empty(), "a fresh child tree is clean");
+        fs::write(tree.join("shared.txt"), "child edit\n").unwrap();
+        fs::write(tree.join("added.txt"), "added\n").unwrap();
+        fs::remove_file(tree.join("remove.txt")).unwrap();
+        // One edit is staged and the rest is not: a `base..HEAD` view would export the tracked
+        // half only, and an index-only view the other.
+        git.bytes(&tree, &["add", "shared.txt"]).await.unwrap();
+        let index = PathBuf::from(
+            git.text(
+                &tree,
+                &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+            )
+            .await
+            .unwrap(),
+        );
+        let index_before = fs::read(&index).unwrap();
+        let patch = child
+            .export_patch(&patches)
+            .await
+            .unwrap()
+            .expect("one changed child exports one patch");
+        assert_eq!(
+            fs::read(&index).unwrap(),
+            index_before,
+            "exporting a patch must not write the child's real index"
+        );
+        assert!(
+            patch.path.starts_with(&patches),
+            "the patch lives in the managed directory: {}",
+            patch.path.display()
+        );
+        assert!(
+            !patch.path.starts_with(&tree),
+            "the patch is never written into the tree it describes"
+        );
+        let bytes = fs::read(&patch.path).unwrap();
+        assert_eq!(patch.sha256, format!("{:x}", Sha256::digest(&bytes)));
+        let document = String::from_utf8(bytes).unwrap();
+        assert_eq!(document.matches("diff --git ").count(), 3, "{document}");
+        assert!(document.contains("--- a/shared.txt"), "{document}");
+        assert!(document.contains("+child edit"), "{document}");
+        assert!(document.contains("new file mode"), "{document}");
+        assert!(document.contains("added.txt"), "{document}");
+        assert!(document.contains("deleted file mode"), "{document}");
+        assert!(document.contains("remove.txt"), "{document}");
+        // The export never staged the untracked file in the child's real index either.
+        assert_eq!(
+            git.text(&tree, &["diff", "--cached", "--name-only"])
+                .await
+                .unwrap(),
+            "shared.txt"
+        );
+        let status = git
+            .text(&tree, &["status", "--porcelain=v1"])
+            .await
+            .unwrap();
+        assert!(status.contains("?? added.txt"), "{status}");
+        assert!(status.contains(" D remove.txt"), "{status}");
+    }
+
+    /// A tree that changed nothing exports no patch at all: no file, and both audit fields
+    /// `null`. A tree that committed its work AND then edited it again exports both halves, which
+    /// is exactly what a `base..HEAD` diff would have dropped.
+    #[tokio::test]
+    async fn child_patch_is_empty_for_a_clean_tree_and_covers_committed_work() {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let patches = patch_root(&repo);
+        let clean = ChildWorktree::create(&repo, &children, "sha256:patch-clean")
+            .await
+            .unwrap();
+        let empty = clean.export_patch(&patches).await.unwrap();
+        assert!(empty.is_none(), "a clean child exports no patch");
+        assert_eq!(
+            fs::read_dir(&patches).unwrap().count(),
+            0,
+            "a zero-change child writes no patch file at all"
+        );
+        let removed = clean.finish(true).await;
+        assert!(matches!(&removed, ChildSettlement::Removed { .. }));
+        let evidence = clean.settlement_evidence(&removed);
+        assert!(evidence["patchPath"].is_null(), "{evidence}");
+        assert!(evidence["patchSha256"].is_null(), "{evidence}");
+
+        let committing = ChildWorktree::create(&repo, &children, "sha256:patch-committed")
+            .await
+            .unwrap();
+        let tree = committing.worktree_path().to_path_buf();
+        fs::write(tree.join("shared.txt"), "committed edit\n").unwrap();
+        git.bytes(&tree, &["add", "shared.txt"]).await.unwrap();
+        git.bytes(&tree, &["commit", "-m", "child commit"])
+            .await
+            .unwrap();
+        fs::write(tree.join("shared.txt"), "committed edit\nworktree edit\n").unwrap();
+        let patch = committing
+            .export_patch(&patches)
+            .await
+            .unwrap()
+            .expect("a changed child exports a patch");
+        let document = String::from_utf8(fs::read(&patch.path).unwrap()).unwrap();
+        assert!(document.contains("+committed edit"), "{document}");
+        assert!(document.contains("+worktree edit"), "{document}");
+        let retained = committing.finish(true).await;
+        assert!(retained.retained(), "{retained:?}");
+        let evidence = committing.settlement_evidence_with_patch(&retained, Some(&patch));
+        let label = patch.path_label();
+        assert_eq!(evidence["patchPath"].as_str(), Some(label.as_str()));
+        assert_eq!(
+            evidence["patchSha256"].as_str(),
+            Some(patch.sha256.as_str())
+        );
+        assert_eq!(evidence["mode"], "worktree_write");
+        assert_eq!(patch.sha256.len(), 64, "the digest is a full SHA-256");
+        assert_eq!(
+            patch.evidence_fields(),
+            serde_json::json!({"patchPath": label, "patchSha256": patch.sha256}),
+            "the two artifactRef fields are exactly the exported ones"
+        );
+    }
+
+    /// The minimal controlled application: the check writes nothing, the apply writes the parent's
+    /// WORKING TREE only, and nothing is staged, committed, merged or written into the child tree.
+    /// One round trip covers all four shapes at once: a modified file, a new text file, a deleted
+    /// file, a binary file with 0x00 bytes and an empty new file.
+    #[tokio::test]
+    async fn child_patch_applies_onto_the_parent_tree_without_staging_or_committing() {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let patches = patch_root(&repo);
+        let child = ChildWorktree::create(&repo, &children, "sha256:patch-apply")
+            .await
+            .unwrap();
+        let tree = child.worktree_path().to_path_buf();
+        let binary: &[u8] = b"\x00\x01\x02\x00\xff\x00binary\n\x00";
+        fs::write(tree.join("shared.txt"), "child result\n").unwrap();
+        fs::write(tree.join("added.txt"), "added\n").unwrap();
+        fs::write(tree.join("blob.bin"), binary).unwrap();
+        fs::write(tree.join("empty.txt"), "").unwrap();
+        fs::remove_file(tree.join("remove.txt")).unwrap();
+        let patch = child
+            .export_patch(&patches)
+            .await
+            .unwrap()
+            .expect("a changed child exports a patch");
+        let head = git.text(&repo, &["rev-parse", "HEAD"]).await.unwrap();
+        let check = check_child_patch(&repo, &patch).await.unwrap();
+        assert!(!check.applied, "a check never applies");
+        assert_eq!(check.sha256, patch.sha256);
+        assert_eq!(check.files, 5, "modify + add + delete + binary + empty");
+        assert_eq!(
+            fs::read_to_string(repo.join("shared.txt")).unwrap(),
+            "parent\n",
+            "the check leaves the parent tree byte-identical"
+        );
+        assert_eq!(
+            fs::read_to_string(repo.join("remove.txt")).unwrap(),
+            "remove me\n",
+            "the check never performs the deletion"
+        );
+        for absent in ["added.txt", "blob.bin", "empty.txt"] {
+            assert!(!repo.join(absent).exists(), "the check creates nothing");
+        }
+        let applied = apply_child_patch(&repo, &patch).await.unwrap();
+        assert!(applied.applied);
+        assert_eq!(applied.files, 5, "the same five paths are really applied");
+        assert_eq!(applied.sha256, patch.sha256);
+        assert_eq!(
+            fs::read_to_string(repo.join("shared.txt")).unwrap(),
+            "child result\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo.join("added.txt")).unwrap(),
+            "added\n"
+        );
+        // A binary change and an empty new file are real results: the bytes must survive exactly.
+        assert_eq!(fs::read(repo.join("blob.bin")).unwrap(), binary.to_vec());
+        assert_eq!(
+            fs::metadata(repo.join("empty.txt")).unwrap().len(),
+            0,
+            "an empty new file is created, not skipped"
+        );
+        assert_eq!(
+            fs::read_to_string(tree.join("empty.txt")).unwrap(),
+            "",
+            "the child's own empty file is untouched"
+        );
+        // The deletion really lands in the parent working tree, and only there.
+        assert!(!repo.join("remove.txt").exists(), "the deletion is applied");
+        assert_eq!(
+            git.text(&repo, &["diff", "--name-status"]).await.unwrap(),
+            "D\tremove.txt\nM\tshared.txt",
+            "the parent reviews one ordinary unstaged diff"
+        );
+        assert_eq!(
+            git.text(&repo, &["rev-parse", "HEAD"]).await.unwrap(),
+            head,
+            "nothing is committed"
+        );
+        assert!(
+            git.text(&repo, &["diff", "--cached", "--name-only"])
+                .await
+                .unwrap()
+                .is_empty(),
+            "nothing is staged"
+        );
+        let status = git
+            .text(&repo, &["status", "--porcelain=v1"])
+            .await
+            .unwrap();
+        for path in ["shared.txt", "added.txt", "blob.bin", "empty.txt"] {
+            assert!(status.contains(path), "{path} missing from {status}");
+        }
+        assert!(status.contains("remove.txt"), "{status}");
+        assert_eq!(
+            fs::read_to_string(tree.join("shared.txt")).unwrap(),
+            "child result\n",
+            "the child tree is never the apply target"
+        );
+        // Re-checking the SAME patch against the now-applied parent is a conflict, and a check
+        // still writes nothing: every applied byte, and the deletion, stay exactly as they are.
+        let before = fs::read(repo.join("shared.txt")).unwrap();
+        let error = check_child_patch(&repo, &patch)
+            .await
+            .expect_err("the applied tree no longer matches the patch")
+            .to_string();
+        assert!(error.contains("pi.subagent_patch_conflict"), "{error}");
+        assert_eq!(fs::read(repo.join("shared.txt")).unwrap(), before);
+        assert_eq!(fs::read(repo.join("blob.bin")).unwrap(), binary.to_vec());
+        assert_eq!(fs::metadata(repo.join("empty.txt")).unwrap().len(), 0);
+        assert!(
+            !repo.join("remove.txt").exists(),
+            "a refused check never resurrects a deleted path"
+        );
+        assert_eq!(
+            git.text(&repo, &["rev-parse", "HEAD"]).await.unwrap(),
+            head,
+            "a refused check changes no history"
+        );
+    }
+
+    /// A conflicting or tampered patch is refused, and the parent tree keeps exactly its bytes: the
+    /// check runs first, so the only failure mode that can write is the write itself.
+    #[tokio::test]
+    async fn a_conflicting_or_tampered_child_patch_leaves_the_parent_tree_unchanged() {
+        let (_fixture, _git, repo, children) = child_repo_fixture().await;
+        let patches = patch_root(&repo);
+        let child = ChildWorktree::create(&repo, &children, "sha256:patch-conflict")
+            .await
+            .unwrap();
+        let tree = child.worktree_path().to_path_buf();
+        fs::write(tree.join("shared.txt"), "child result\n").unwrap();
+        fs::write(tree.join("added.txt"), "added\n").unwrap();
+        let patch = child
+            .export_patch(&patches)
+            .await
+            .unwrap()
+            .expect("a changed child exports a patch");
+        // The parent moved the same file after the child branched: this patch no longer fits.
+        fs::write(repo.join("shared.txt"), "parent moved on\n").unwrap();
+        let error = apply_child_patch(&repo, &patch)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("pi.subagent_patch_conflict"), "{error}");
+        assert_eq!(
+            fs::read_to_string(repo.join("shared.txt")).unwrap(),
+            "parent moved on\n",
+            "a refused patch writes nothing at all"
+        );
+        assert!(!repo.join("added.txt").exists());
+        // A patch file rewritten after its digest was reported is refused before Git is asked.
+        fs::write(repo.join("shared.txt"), "parent\n").unwrap();
+        let path = patch.path.clone();
+        fs::write(
+            &path,
+            "diff --git a/shared.txt b/shared.txt\n--- a/shared.txt\n+++ b/shared.txt\n@@ -1 +1 @@\n-parent\n+tampered\n",
+        )
+        .unwrap();
+        let error = apply_child_patch(&repo, &patch)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("pi.subagent_patch_digest_mismatch"),
+            "{error}"
+        );
+        assert_eq!(
+            fs::read_to_string(repo.join("shared.txt")).unwrap(),
+            "parent\n"
+        );
+        // Re-opening the rewritten file with the recorded digest refuses it too.
+        assert!(ChildPatchExport::load(&path, &patch.sha256).is_err());
+        // A patch whose file disappeared is refused, and the parent keeps its bytes.
+        fs::remove_file(&path).unwrap();
+        let error = apply_child_patch(&repo, &patch)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("pi.subagent_patch_missing"), "{error}");
+        assert_eq!(
+            fs::read_to_string(repo.join("shared.txt")).unwrap(),
+            "parent\n"
+        );
+    }
+
+    /// Patch names, header counts and the managed directory are pure decisions: no Git, no child.
+    #[test]
+    fn child_patch_names_and_header_counts_are_bounded_and_safe() {
+        let name = child_patch_file_name(
+            "0f8fad5b-d9cb-469f-a165-70867728950e",
+            "sha256:abc/../../etc",
+        )
+        .unwrap();
+        assert!(name.ends_with(".patch"));
+        assert!(!name.contains('/') && !name.contains('\\'), "{name}");
+        assert!(!name.starts_with('.'), "{name}");
+        assert!(name.chars().count() <= CHILD_MAX_PATCH_NAME_CHARS);
+        assert_eq!(
+            child_patch_file_name("child-1", "call-1").unwrap(),
+            "child-1-call-1.patch"
+        );
+        assert!(child_patch_file_name("", "call-1").is_err());
+        assert!(child_patch_file_name("child/1", "call-1").is_err());
+        assert!(child_patch_file_name("child-1", "").is_err());
+        assert!(
+            child_patch_file_name("child-1", &"a".repeat(400))
+                .unwrap()
+                .chars()
+                .count()
+                <= CHILD_MAX_PATCH_NAME_CHARS
+        );
+        // Only a real header at column 0 counts; a body line that quotes one never does.
+        let document = b"diff --git a/one b/one\nindex 1..2 100644\n--- a/one\n+++ b/one\n@@ -1 +1 @@\n-old\n+new\n+diff --git a/two b/two\n diff --git a/three b/three\ndiff --git a/four b/four\n";
+        assert_eq!(count_patch_headers(document), 2);
+        assert_eq!(count_patch_headers(b""), 0);
+        assert_eq!(count_patch_headers(b"just text\n"), 0);
+    }
+
+    #[test]
+    fn child_patch_directory_is_refused_inside_the_trees_it_describes() {
+        let root = std::env::temp_dir().join(format!("loom-pi-patch-root-{}", Uuid::new_v4()));
+        let _fixture = Fixture(root.clone());
+        let repo = root.join("app");
+        let worktree = root.join("children/one");
+        let managed = root.join("patches");
+        let inside_tree = worktree.join("sub");
+        let inside_repo = repo.join("sub");
+        for directory in [&repo, &worktree, &managed, &inside_tree, &inside_repo] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        let repo = fs::canonicalize(&repo).unwrap();
+        let worktree = fs::canonicalize(&worktree).unwrap();
+        let managed = fs::canonicalize(&managed).unwrap();
+        assert_eq!(
+            prepare_child_patch_directory(&managed, &worktree, &repo).unwrap(),
+            managed
+        );
+        for (directory, code) in [
+            (
+                inside_tree.as_path(),
+                "pi.subagent_patch_root_inside_worktree",
+            ),
+            (
+                inside_repo.as_path(),
+                "pi.subagent_patch_root_inside_repository",
+            ),
+            (worktree.as_path(), "pi.subagent_patch_root_inside_worktree"),
+            (repo.as_path(), "pi.subagent_patch_root_inside_repository"),
+        ] {
+            let error = prepare_child_patch_directory(directory, &worktree, &repo)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(code), "{directory:?}: {error}");
+        }
+        // An ancestor of the repository is refused, a missing directory is never created for the
+        // caller, and neither is a relative one.
+        let above = fs::canonicalize(root.parent().unwrap()).unwrap();
+        assert!(prepare_child_patch_directory(&above, &worktree, &repo).is_err());
+        let missing = root.join("missing");
+        let error = prepare_child_patch_directory(&missing, &worktree, &repo)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("pi.subagent_patch_root_missing"), "{error}");
+        assert!(!missing.exists());
+        assert!(prepare_child_patch_directory(Path::new("relative"), &worktree, &repo).is_err());
     }
 
     /// The ledger is projected from the audit the parent already emits, one row per child, and

@@ -66,8 +66,12 @@ use oauth::{OAuthConfig, OAuthIntent, OAuthManager, OAuthProvider};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque, convert::Infallible, net::SocketAddr, path::PathBuf, sync::Arc,
-    time::Duration,
+    collections::VecDeque,
+    convert::Infallible,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 use tenants::TenantManager;
 use tokio::{
@@ -831,6 +835,10 @@ fn routes(state: WebState) -> Router {
         // closed (`501 channel_tenant_unsupported`) unless a tenant adapter is mounted.
         .route("/channels", post(channels_request_session))
         .route("/capabilities", get(capabilities))
+        // Signed-in member directory (Wave II-1): the device-share picker's minimal
+        // roster. The route is in `authenticated`, so a live Session comes first, and
+        // the actor is that Session's own identity — never a query or body value.
+        .route("/members/directory", get(members_directory))
         .route("/request", post(request))
         .route("/events", get(events))
         .route("/logout", post(logout))
@@ -953,6 +961,11 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
     // nothing else (see `is_admin_inspect_file`). Auth, the Owner gate and the
     // tenant's own registered-file listing still decide the response.
     let admin_inspect_file = is_admin_inspect_file(req.method(), req.uri().path(), settings_query);
+    // The signed-in member directory is the fourth and last query this boundary
+    // admits: one exact GET path with at most the three bounded paging keys (see
+    // `is_member_directory_query`). The route itself still requires a live Session.
+    let member_directory_query =
+        is_member_directory_query(req.method(), req.uri().path(), settings_query);
     // Public share routes (S1): the sandboxed frame's subrequests arrive with an
     // opaque origin (`Origin: null`). The same tolerance the preview assets
     // already apply covers exactly these GET routes and nothing else.
@@ -976,6 +989,7 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
         && !oauth_callback
         && !admin_inspect_file
         && !member_export_query
+        && !member_directory_query
         && !pdfjs_worker_query
     {
         // Ordinary credentials and API parameters have no query representation.
@@ -1062,7 +1076,7 @@ fn is_public_share_frame(method: &Method, path: &str) -> bool {
     !token.is_empty() && !token.contains('/') && loom_core::shares::valid_share_token(token)
 }
 
-/// The one query the Web entry accepts: `/` with `GET`/`HEAD` and exactly one `section`
+/// The Web entry's address-bar query: `/` with `GET`/`HEAD` and exactly one `section`
 /// key whose value is a bounded identifier. Unknown or empty names resolve in the page, so
 /// the server keeps no copy of the section list; everything else stays `query_not_allowed`.
 fn is_settings_deep_link(method: &Method, path: &str, query: &str) -> bool {
@@ -1197,9 +1211,9 @@ fn bearer_session(state: &WebState, headers: &HeaderMap) -> Option<Arc<Session>>
     session_role(state, &session).map(|_| session)
 }
 
-/// The Owner console's one file-read GET is the third and last query the boundary
-/// admits: `GET /api/v1/admin/users/{id}/inspect/file?path=…` with a structurally
-/// valid user id and exactly one bounded `path` key.
+/// The Owner console's one file-read GET is one of the four bounded queries the
+/// boundary admits: `GET /api/v1/admin/users/{id}/inspect/file?path=…` with a
+/// structurally valid user id and exactly one bounded `path` key.
 ///
 /// This only decides that the query *shape* is admissible. Admission to the file
 /// itself stays where it belongs: the route lives under `/admin` (so a live
@@ -1231,6 +1245,93 @@ fn is_admin_inspect_file(method: &Method, path: &str, query: &str) -> bool {
     }
     value.bytes().all(|byte| byte.is_ascii_graphic())
 }
+
+/// The member directory's own query, parsed once so the boundary and the handler
+/// cannot disagree about what a directory request is.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MemberDirectoryQuery {
+    /// The needle, already percent-decoded. `None` and the empty string both mean
+    /// "filter nothing"; the store trims and case-folds it.
+    q: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+/// One bounded decimal paging value: digits only, at most six of them, so a
+/// caller can neither spell a negative page nor make the store walk past its own
+/// rows (the store floors, caps and defaults the two numbers it actually uses).
+fn directory_paging_value(value: &str) -> Option<usize> {
+    if value.is_empty() || value.len() > 6 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+/// The one admitted form of `GET /api/v1/members/directory`: at most one each of
+/// `q`, `limit` and `offset`, no other key, no empty value, no duplicate key and
+/// no value longer than 256 bytes. An absent query is the default page, so
+/// `?`, `?q=`, and `?q=a&q=b` are three different answers: empty, refused,
+/// refused.
+fn parse_member_directory_query(query: &str) -> Option<MemberDirectoryQuery> {
+    let mut parsed = MemberDirectoryQuery::default();
+    if query.is_empty() {
+        return Some(parsed);
+    }
+    if query.len() > 768 {
+        return None;
+    }
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=')?;
+        if value.is_empty() || value.len() > 256 {
+            return None;
+        }
+        // Printable ASCII only: a `%XX` escape is legal, a raw control byte, a
+        // space or a non-ASCII run is not. The decoder below is what turns an
+        // escape into the UTF-8 byte run the store compares.
+        if !value.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return None;
+        }
+        match key {
+            "q" => {
+                if parsed.q.is_some() {
+                    return None;
+                }
+                parsed.q = Some(percent_decode(value)?);
+            }
+            "limit" => {
+                if parsed.limit.is_some() {
+                    return None;
+                }
+                parsed.limit = Some(directory_paging_value(value)?);
+            }
+            "offset" => {
+                if parsed.offset.is_some() {
+                    return None;
+                }
+                parsed.offset = Some(directory_paging_value(value)?);
+            }
+            _ => return None,
+        }
+    }
+    Some(parsed)
+}
+
+/// The signed-in member directory is the fourth bounded query the boundary admits:
+/// `GET /api/v1/members/directory` with at most the three bounded paging keys above,
+/// and nothing else.
+///
+/// This only decides that the query *shape* is admissible. The route lives in
+/// `authenticated`, so a live Session still comes first, and the identity store
+/// still decides which rows one page may contain.
+fn is_member_directory_query(method: &Method, path: &str, query: &str) -> bool {
+    matches!(*method, Method::GET)
+        && path == MEMBER_DIRECTORY_PATH
+        && parse_member_directory_query(query).is_some()
+}
+
+/// The one path the directory rules are written against: the API group is nested
+/// under `/api/v1`, so this is the full request path the boundary sees.
+const MEMBER_DIRECTORY_PATH: &str = "/api/v1/members/directory";
 
 async fn authenticate(State(state): State<WebState>, mut req: Request, next: Next) -> Response {
     let token = req
@@ -2014,18 +2115,80 @@ async fn channels_request_session(
     channels::request_for_tenant(&state, session_tenant_key(&session), request).await
 }
 
+/// Whether this Session may drive the Host's own desktop (screen preview, input,
+/// local agent grants). Those routes live in `host_global` and stay Owner-only, so
+/// this is the one place a client learns that a local desktop exists for *its*
+/// Session: a Member must hide `local` and pick one of its own paired nodes
+/// instead of being sent to a route that would refuse it.
+fn local_desktop_capability(role: Option<UserRole>, session: &Session) -> bool {
+    matches!(role, Some(UserRole::Owner)) && session.is_cloud_owner()
+}
+
 async fn capabilities(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
 ) -> Json<Value> {
+    // One live identity decision, read once: it decides the branch and the local
+    // desktop flag below, so the two can never disagree.
+    let role = session_role(&state, &session);
+    let local_desktop = local_desktop_capability(role, &session);
     // Member workspace and file access is confined to the Session's tenant.
-    match session_role(&state, &session) {
+    match role {
         Some(UserRole::Member) => Json(
-            json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":member_approval_enabled(),"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if member_channels_enabled() { "desktop" } else { "unsupported" },"workspaces":true,"nodes":member_nodes_enabled(),"updates":false}),
+            json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":member_approval_enabled(),"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"canAccessLocalComputer":local_desktop,"fileTransfers":downloads::capabilities(&state),"channels":if member_channels_enabled() { "desktop" } else { "unsupported" },"workspaces":true,"nodes":member_nodes_enabled(),"updates":false}),
         ),
         _ => Json(
-            json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":true,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}),
+            json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":true,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"canAccessLocalComputer":local_desktop,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}),
         ),
+    }
+}
+
+/// One page of the signed-in member directory.
+///
+/// The route is mounted in `authenticated`, so the caller holds a live Session, and
+/// the actor is that Session's own identity — never a query or body value. The
+/// identity store owns everything a page may contain (enabled identities only,
+/// never the caller, never an address, credential, status, role or token), the
+/// paging bounds, the `q` match and the `tenantId` spelling, which is the same
+/// `owner`/identity-id spelling `nodes/share.rs` `wire_tenant` uses. This handler
+/// therefore adds no second projection and no second tenant rule: it admits one
+/// bounded query shape and returns the page exactly as the store wrote it.
+async fn members_directory(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    uri: Uri,
+) -> Response {
+    // A live Session is not enough on its own: a disabled or deleted identity must
+    // not enumerate the roster even before its registry row is revoked.
+    if session_role(&state, &session).is_none() {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    // The boundary already admitted exactly this shape. It is parsed again through
+    // the same function, so a future route change cannot widen one side silently.
+    let Some(query) = parse_member_directory_query(uri.query().unwrap_or_default()) else {
+        return error(StatusCode::BAD_REQUEST, "directory_query_invalid");
+    };
+    match state.identities.list_member_directory(
+        &session.cloud_user_id,
+        query.q.as_deref(),
+        query.limit,
+        query.offset,
+    ) {
+        // `{ "items": [...], "nextOffset": number|null }`, straight from the store's
+        // own `MemberDirectoryPage`: one projection, one wire spelling.
+        Ok(page) => Json(page).into_response(),
+        // In single-user / personal mode the Owner has no identity-store row yet;
+        // answer an empty directory page rather than surfacing a 404 in the picker.
+        Err(identity_store::IdentityError::UserNotFound) if session.is_cloud_owner() => {
+            Json(identity_store::MemberDirectoryPage {
+                items: Vec::new(),
+                next_offset: None,
+            })
+            .into_response()
+        }
+        // The store's refusals (unknown/disabled caller, over-long query) keep their
+        // own codes; nothing here turns one into a directory-wide error.
+        Err(failure) => identity_failure(failure),
     }
 }
 
@@ -2226,6 +2389,47 @@ async fn request(
     }
 }
 
+/// Longest selector value (`agentId`, a Pi dialog id, an evidence id) this browser
+/// gate admits. Core's own shapes are shorter; this bound is the boundary's belt,
+/// never the validation.
+const MEMBER_SELECTOR_MAX: usize = 128;
+/// One catalog save cannot carry more selections or hook approvals than a catalog
+/// holds, so a body cannot turn the write into a bulk one.
+const MEMBER_CATALOG_ITEMS_MAX: usize = 512;
+/// A rule/hook body the capability catalog accepts (`capability-service.ts` bounds
+/// the same 8000 characters in the renderer).
+const MEMBER_CATALOG_BODY_MAX: usize = 8000;
+
+/// The one request-shape rule the own-tenant writes below need: a closed key set.
+/// Any extra key is refused, so a body can never smuggle a tenant selector
+/// (`tenantId`, `ownerTenantId`, `owner`, `memberId`) past the gate, and the depth
+/// checks in each arm only narrow that further.
+fn only_keys<'a>(
+    params: &'a Value,
+    allowed: &[&str],
+) -> Option<&'a serde_json::Map<String, Value>> {
+    let object = params.as_object()?;
+    object
+        .keys()
+        .all(|key| allowed.contains(&key.as_str()))
+        .then_some(object)
+}
+
+/// One required, non-empty, bounded string.
+fn bounded_text(value: Option<&Value>, max: usize) -> bool {
+    value.is_some_and(|value| {
+        value
+            .as_str()
+            .is_some_and(|text| !text.is_empty() && text.len() <= max)
+    })
+}
+
+/// One optional text field: absent, `null`, or bounded text.
+fn optional_text(value: Option<&Value>, max: usize) -> bool {
+    value
+        .is_none_or(|value| value.is_null() || value.as_str().is_some_and(|text| text.len() <= max))
+}
+
 /// A member request never reaches the Owner's Core, the Owner's event log, the Host's
 /// nodes, the Host's filesystem, the Host's channels or its update feed. It runs on
 /// the member's own tenant child with `is_owner = false`, and a tenant that cannot be
@@ -2266,6 +2470,148 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
                 && command.get("projectBindingKind").and_then(Value::as_str)
                     .is_some_and(|kind| matches!(kind, "directory" | "quick_chat"))
         }),
+        // The member capability catalog (Wave II-1). This is the same own-tenant
+        // surface the desktop already binds in `capability-service.ts`; the browser
+        // gets exactly those keys. `agentId`/`localCampId` name one profile and one
+        // local thread inside the member's own tenant Core, and every save key is a
+        // fact Core re-validates (revision, selections, reviewed hook digests). No
+        // key can name a tenant, an owner or another account.
+        "members.capabilityCatalog.get" => {
+            only_keys(params, &["agentId", "localCampId"]).is_some_and(|p| {
+                bounded_text(p.get("agentId"), MEMBER_SELECTOR_MAX)
+                    && optional_text(p.get("localCampId"), MEMBER_SELECTOR_MAX)
+            })
+        }
+        "members.capabilityCatalog.set" => {
+            only_keys(
+                params,
+                &[
+                    "agentId",
+                    "localCampId",
+                    "expectedRevision",
+                    "acknowledgeHighRisk",
+                    "selections",
+                    "reviewedHooks",
+                ],
+            )
+            .is_some_and(|p| {
+                bounded_text(p.get("agentId"), MEMBER_SELECTOR_MAX)
+                    && optional_text(p.get("localCampId"), MEMBER_SELECTOR_MAX)
+                    && bounded_text(p.get("expectedRevision"), MEMBER_SELECTOR_MAX)
+                    // Members may never self-approve high-risk hooks on the Host.
+                    && p.get("acknowledgeHighRisk")
+                        .is_none_or(|value| value == &Value::Bool(false))
+                    && p.get("selections").is_some_and(|value| {
+                        value.as_array().is_some_and(|items| {
+                            items.len() <= MEMBER_CATALOG_ITEMS_MAX
+                                && items.iter().all(|item| {
+                                    item.as_object().is_some_and(|entry| {
+                                        let kind = entry.get("kind").and_then(Value::as_str);
+                                        let selected = entry.get("selected").and_then(Value::as_bool);
+                                        entry.len() == 3
+                                            && bounded_text(entry.get("kind"), 16)
+                                            && bounded_text(entry.get("id"), MEMBER_SELECTOR_MAX)
+                                            && selected.is_some()
+                                            && !(kind == Some("hook") && selected == Some(true))
+                                    })
+                                })
+                        })
+                    })
+                    && p.get("reviewedHooks")
+                        .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
+            })
+        }
+        // Creating one catalog item is the only write here that Core turns into a
+        // new record, so the key set is closed and Members cannot author local hooks.
+        "members.capabilityCatalog.putItem" => {
+            only_keys(
+                params,
+                &[
+                    "kind",
+                    "itemId",
+                    "name",
+                    "note",
+                    "scope",
+                    "body",
+                    "sourceLabel",
+                    "toolNames",
+                ],
+            )
+            .is_some_and(|p| {
+                p.get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| matches!(kind, "rule" | "skill" | "mcp"))
+                    && optional_text(p.get("itemId"), 80)
+                    && optional_text(p.get("name"), 120)
+                    && optional_text(p.get("note"), 400)
+                    && p.get("scope")
+                        .is_none_or(|value| {
+                            value.is_null() || matches!(value.as_str(), Some("project" | "cloud"))
+                        })
+                    && optional_text(p.get("body"), MEMBER_CATALOG_BODY_MAX)
+                    && optional_text(p.get("sourceLabel"), 120)
+                    && p.get("toolNames").is_none_or(|value| {
+                        value.as_array().is_some_and(|names| {
+                            names.len() <= 32
+                                && names.iter().all(|name| {
+                                    name.as_str().is_some_and(|name| {
+                                        !name.is_empty()
+                                            && name.len() <= 80
+                                            && name.chars().all(|character| {
+                                                character.is_ascii_alphanumeric()
+                                                    || matches!(character, '_' | '-' | '.')
+                                            })
+                                    })
+                                })
+                        })
+                    })
+            })
+        }
+        // One Pi dialog answer for a run this Session's own tenant Core owns. The
+        // body is exactly `pi::ExtensionUiAnswer`, which Core deserializes with
+        // `deny_unknown_fields`: the same eight keys, no selector, no host choice.
+        "pi.extensionUi.respond" => {
+            only_keys(
+                params,
+                &[
+                    "threadId",
+                    "agentRunId",
+                    "executionEpoch",
+                    "hostInstanceId",
+                    "requestId",
+                    "value",
+                    "confirmed",
+                    "cancelled",
+                ],
+            )
+            .is_some_and(|p| {
+                bounded_text(p.get("threadId"), MEMBER_SELECTOR_MAX)
+                    && bounded_text(p.get("agentRunId"), MEMBER_SELECTOR_MAX)
+                    && p.get("executionEpoch").is_some_and(Value::is_i64)
+                    && bounded_text(p.get("hostInstanceId"), MEMBER_SELECTOR_MAX)
+                    && bounded_text(p.get("requestId"), MEMBER_SELECTOR_MAX)
+                    && optional_text(p.get("value"), 4096)
+                    && p.get("confirmed").is_none_or(Value::is_boolean)
+                    && p.get("cancelled").is_none_or(Value::is_boolean)
+            })
+        }
+        // The chat's own full-body read of one evidence row it already lists: one
+        // thread and one evidence id, both from this tenant's Core.
+        "agentRunEvidence.getContent" => {
+            only_keys(params, &["threadId", "campId", "evidenceId"]).is_some_and(|p| {
+                let threads = usize::from(p.contains_key("threadId"))
+                    + usize::from(p.contains_key("campId"));
+                threads == 1
+                    && p.get("threadId")
+                        .or_else(|| p.get("campId"))
+                        .is_some_and(|thread| {
+                            thread
+                                .as_str()
+                                .is_some_and(|id| !id.is_empty() && id.len() <= MEMBER_SELECTOR_MAX)
+                        })
+                    && bounded_text(p.get("evidenceId"), MEMBER_SELECTOR_MAX)
+            })
+        }
         "state.snapshot" | "bootstrap.get" | "app.info" | "camps.list" | "camps.get" | "camps.open" | "camps.exists" |
         "camps.enter" | "camps.memberTimeline" | "camps.hiddenList" | "camps.creationPreflight" |
         "camps.rename" | "camps.setHidden" | "camps.pendingDraft.setPresence" | "threads.list" | "threads.open" |
@@ -3538,6 +3884,173 @@ struct PasswordLogin {
     password: String,
 }
 
+/// How long one failed password attempt is remembered.
+const PASSWORD_FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
+/// Failures one identifier may accumulate inside one window before the gate
+/// answers `429 login_throttled` instead of verifying another secret.
+const PASSWORD_FAILURES_PER_SUBJECT: usize = 10;
+/// Most subjects this ledger keeps at once; the oldest window is evicted first,
+/// so memory stays bounded even while identifiers are attacker-chosen.
+const PASSWORD_FAILURE_SUBJECTS: usize = 4096;
+/// The key every malformed identifier shares. `password::normalize_identifier`
+/// only ever yields `a-z 0-9 . _ - + @`, so a control character can never
+/// collide with one a real login could produce.
+const PASSWORD_FAILURE_INVALID_SUBJECT: &str = "\u{1}";
+
+#[derive(Default)]
+struct PasswordFailureState {
+    /// Timestamps of failed attempts, oldest first, per submitted identifier.
+    by_subject: std::collections::HashMap<String, VecDeque<Instant>>,
+}
+
+/// Bounded, in-memory record of failed password logins.
+///
+/// Nothing here is persisted, and nothing is keyed by *account*: the key is the
+/// submitted identifier, so a known and an unknown identifier are counted,
+/// throttled and cleared by exactly the same code — a `429` can never say whether
+/// an account exists. Verifying still runs `identity_store`'s own dummy PBKDF2 for
+/// an unknown subject, so timing is not a second signal either. A successful
+/// login clears that identifier's window; no Redis, no background task, and the
+/// whole ledger drops with the process like `auth::Sessions::admit_login`.
+#[derive(Default)]
+struct PasswordFailures {
+    state: std::sync::Mutex<PasswordFailureState>,
+}
+
+impl PasswordFailures {
+    fn lock(&self) -> std::sync::MutexGuard<'_, PasswordFailureState> {
+        // A panic elsewhere must not silently disable the throttle.
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Drops every attempt that fell out of the window, then every subject that
+    /// attempt pruning left empty. Runs before each read and write, so the ledger
+    /// cannot outgrow the window even when nothing else ever touches it.
+    fn prune(state: &mut PasswordFailureState, now: Instant) {
+        state.by_subject.retain(|_, attempts| {
+            while attempts
+                .front()
+                .is_some_and(|at| now.duration_since(*at) >= PASSWORD_FAILURE_WINDOW)
+            {
+                attempts.pop_front();
+            }
+            !attempts.is_empty()
+        });
+    }
+
+    /// Whether this identifier has spent its window. Kept for unit tests.
+    #[cfg(test)]
+    fn limited_at(&self, subject: &str, now: Instant) -> bool {
+        let mut state = self.lock();
+        Self::prune(&mut state, now);
+        state
+            .by_subject
+            .get(subject)
+            .is_some_and(|attempts| attempts.len() >= PASSWORD_FAILURES_PER_SUBJECT)
+    }
+
+    /// Counts one failed attempt. Kept for unit tests.
+    #[cfg(test)]
+    fn record_at(&self, subject: &str, now: Instant) {
+        let mut state = self.lock();
+        Self::prune(&mut state, now);
+        // A new subject at the key cap evicts the subject whose oldest attempt is
+        // oldest. The scan borrows the map only for its own statement, so the
+        // eviction below can take it mutably.
+        let at_capacity = !state.by_subject.contains_key(subject)
+            && state.by_subject.len() >= PASSWORD_FAILURE_SUBJECTS;
+        if at_capacity {
+            let oldest = state
+                .by_subject
+                .iter()
+                .filter_map(|(key, attempts)| attempts.front().map(|at| (key.clone(), *at)))
+                .min_by_key(|(_, at)| *at)
+                .map(|(key, _)| key);
+            if let Some(oldest) = oldest {
+                state.by_subject.remove(&oldest);
+            }
+        }
+        let attempts = state.by_subject.entry(subject.to_owned()).or_default();
+        attempts.push_back(now);
+        while attempts.len() > PASSWORD_FAILURES_PER_SUBJECT {
+            attempts.pop_front();
+        }
+    }
+
+    /// Atomically checks the window cap and reserves one attempt slot under a
+    /// single lock, eliminating concurrent TOCTOU overshoot.
+    fn admit(&self, subject: &str) -> bool {
+        self.admit_at(subject, Instant::now())
+    }
+
+    fn admit_at(&self, subject: &str, now: Instant) -> bool {
+        let mut state = self.lock();
+        Self::prune(&mut state, now);
+        if state
+            .by_subject
+            .get(subject)
+            .is_some_and(|attempts| attempts.len() >= PASSWORD_FAILURES_PER_SUBJECT)
+        {
+            return false;
+        }
+        let at_capacity = !state.by_subject.contains_key(subject)
+            && state.by_subject.len() >= PASSWORD_FAILURE_SUBJECTS;
+        if at_capacity {
+            let oldest = state
+                .by_subject
+                .iter()
+                .filter_map(|(key, attempts)| attempts.front().map(|at| (key.clone(), *at)))
+                .min_by_key(|(_, at)| *at)
+                .map(|(key, _)| key);
+            if let Some(oldest) = oldest {
+                state.by_subject.remove(&oldest);
+            }
+        }
+        let attempts = state.by_subject.entry(subject.to_owned()).or_default();
+        attempts.push_back(now);
+        true
+    }
+
+    /// Releases the speculatively reserved slot when authentication failed for
+    /// a non-credential reason (e.g. disabled account or transient storage error).
+    fn release_last(&self, subject: &str) {
+        let mut state = self.lock();
+        if let Some(attempts) = state.by_subject.get_mut(subject) {
+            attempts.pop_back();
+            if attempts.is_empty() {
+                state.by_subject.remove(subject);
+            }
+        }
+    }
+
+    /// A verified login clears its own window; no other subject is touched.
+    fn clear(&self, subject: &str) {
+        self.lock().by_subject.remove(subject);
+    }
+}
+
+/// The one throttle key for a submitted identifier: its normalized form when it
+/// has one, and the shared invalid bucket otherwise. Both decisions are made
+/// before the store is consulted, so the ledger never encodes which accounts
+/// exist.
+fn password_failure_subject(identifier: &str) -> String {
+    crate::password::normalize_identifier(identifier)
+        .unwrap_or_else(|_| PASSWORD_FAILURE_INVALID_SUBJECT.to_owned())
+}
+
+/// The process's one ledger. It deliberately is not a `WebState` field: the
+/// throttle is a process fact (like `auth::Sessions::admit_login`), it holds no
+/// per-deployment state, and a new `WebState` field would have to be named by
+/// every `WebState` literal in the crate. A restart is an empty ledger, which is
+/// exactly the intended lifetime.
+static PASSWORD_FAILURES: std::sync::OnceLock<PasswordFailures> = std::sync::OnceLock::new();
+
+fn password_failures() -> &'static PasswordFailures {
+    PASSWORD_FAILURES.get_or_init(PasswordFailures::default)
+}
+
 /// Password login: the store verifies the secret, the policy and the account
 /// status, then this handler mints one per-identity ticket. The Session itself is
 /// issued at redemption, where the identity is re-checked a third time.
@@ -3549,13 +4062,26 @@ async fn auth_login(
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
+    // Atomically check and reserve one failure slot before touching the store so
+    // concurrent bursts cannot race past the window cap. Non-credential refusals
+    // release the slot; valid logins clear the subject window.
+    let subject = password_failure_subject(&body.identifier);
+    if !password_failures().admit(&subject) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "login_throttled");
+    }
     let user = match state
         .identities
         .authenticate_password(&body.identifier, &body.password, None)
     {
         Ok(user) => user,
-        Err(failure) => return identity_failure(failure),
+        Err(failure) => {
+            if !matches!(failure, identity_store::IdentityError::InvalidCredentials) {
+                password_failures().release_last(&subject);
+            }
+            return identity_failure(failure);
+        }
     };
+    password_failures().clear(&subject);
     let ticket = match state.sessions.login_ticket_for_user(&user.id) {
         Ok(ticket) => ticket,
         Err(_) => {
@@ -4757,5 +5283,87 @@ mod tests {
             "/assets/index.js",
             "v=6.4.299"
         ));
+    }
+
+    // One identifier's window: the tenth failure throttles it, the eleventh
+    // arrival after the window expires is admitted again, and another identifier
+    // is never affected by it.
+    #[test]
+    fn password_failures_throttle_one_identifier_and_expire_with_the_window() {
+        use super::{PASSWORD_FAILURE_WINDOW, PASSWORD_FAILURES_PER_SUBJECT, PasswordFailures};
+        use std::time::{Duration, Instant};
+        let failures = PasswordFailures::default();
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        for attempt in 0..PASSWORD_FAILURES_PER_SUBJECT {
+            let now = at(attempt as u64);
+            assert!(!failures.limited_at("alice", now), "attempt {attempt}");
+            failures.record_at("alice", now);
+        }
+        assert!(
+            failures.limited_at("alice", at(PASSWORD_FAILURES_PER_SUBJECT as u64)),
+            "the window is spent"
+        );
+        // Another identifier is untouched, and the spent one recovers once every
+        // attempt has left the window: no lockout outlives the window.
+        assert!(!failures.limited_at("bob", at(30)));
+        let expired = PASSWORD_FAILURE_WINDOW + Duration::from_secs(60);
+        assert!(!failures.limited_at("alice", start + expired));
+        // Counting keeps the queue at the cap instead of growing without bound.
+        for second in 0..(PASSWORD_FAILURES_PER_SUBJECT as u64 * 3) {
+            failures.record_at("alice", start + expired + Duration::from_secs(second));
+        }
+        assert_eq!(
+            failures
+                .lock()
+                .by_subject
+                .get("alice")
+                .map(|attempts| attempts.len()),
+            Some(PASSWORD_FAILURES_PER_SUBJECT)
+        );
+    }
+
+    // The ledger is bounded even while the identifiers are attacker-chosen, and a
+    // success clears only its own subject.
+    #[test]
+    fn password_failures_stay_bounded_and_clear_only_their_own_subject() {
+        use super::{PASSWORD_FAILURE_SUBJECTS, PasswordFailures};
+        use std::time::Instant;
+        let failures = PasswordFailures::default();
+        let now = Instant::now();
+        for index in 0..(PASSWORD_FAILURE_SUBJECTS + 64) {
+            failures.record_at(&format!("subject-{index}"), now);
+        }
+        let kept = failures.lock().by_subject.len();
+        assert_eq!(kept, PASSWORD_FAILURE_SUBJECTS, "the key cap holds");
+        let newest = format!("subject-{}", PASSWORD_FAILURE_SUBJECTS + 63);
+        assert!(failures.lock().by_subject.contains_key(&newest));
+        failures.clear(&newest);
+        assert!(!failures.lock().by_subject.contains_key(&newest));
+    }
+
+    // Known and unknown identifiers are keyed, throttled and cleared by the same
+    // rule, so the ledger cannot encode whether an account exists.
+    #[test]
+    fn password_failure_subjects_are_identity_blind() {
+        use super::{PASSWORD_FAILURE_INVALID_SUBJECT, password_failure_subject};
+        assert_eq!(
+            password_failure_subject("  Guest@Example.COM "),
+            "guest@example.com"
+        );
+        // Anything that is not a valid identifier shares one bucket, and that
+        // bucket can never equal a normalized identifier: normalize only yields
+        // `a-z 0-9 . _ - + @`.
+        for malformed in ["", "   ", "a b", "guest@@example.com", "guést"] {
+            assert_eq!(
+                password_failure_subject(malformed),
+                PASSWORD_FAILURE_INVALID_SUBJECT
+            );
+        }
+        assert!(!password_failure_subject("owner").is_empty());
+        assert_ne!(
+            password_failure_subject("owner"),
+            PASSWORD_FAILURE_INVALID_SUBJECT
+        );
     }
 }

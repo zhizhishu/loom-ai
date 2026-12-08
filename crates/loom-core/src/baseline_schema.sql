@@ -4116,6 +4116,40 @@ CREATE TABLE pi_prompt_image_evidence (
                 UNIQUE(runtime_input_delivery_id, image_index)
             );
 
+-- One unanswered Pi dialog, as issued by exactly one Pi Host instance for one AgentRun/epoch.
+-- This is the durable projection the UI reads after a Core restart and the fence every answer must
+-- pass: `open` moves to `answered` | `expired` | `superseded` (never back, except `answered -> open`
+-- via `reopen` when the native write fails), so an answer aimed at
+-- a Host instance that is gone is refused instead of being replayed into whatever Host replaces it.
+-- `answer_fingerprint` is the sha256 of the canonical answered envelope, which is what makes an
+-- identical retry a replay and a different answer a conflict.
+CREATE TABLE pi_pending_question (
+                host_instance_id TEXT NOT NULL CHECK(length(trim(host_instance_id)) > 0),
+                id TEXT NOT NULL CHECK(length(trim(id)) > 0),
+                agent_run_id TEXT NOT NULL CHECK(length(trim(agent_run_id)) > 0),
+                execution_epoch INTEGER NOT NULL CHECK(execution_epoch >= 1),
+                camp_id TEXT NOT NULL,
+                request_json TEXT NOT NULL
+                    CHECK(json_valid(request_json) AND json_type(request_json) = 'object'),
+                status TEXT NOT NULL CHECK(status IN ('open','answered','expired','superseded')),
+                revision INTEGER NOT NULL CHECK(revision >= 1),
+                expires_at_epoch_ms INTEGER,
+                answer_json TEXT CHECK(answer_json IS NULL
+                    OR (json_valid(answer_json) AND json_type(answer_json) = 'object')),
+                answer_fingerprint TEXT CHECK(answer_fingerprint IS NULL OR (
+                    length(answer_fingerprint) = 64
+                    AND answer_fingerprint NOT GLOB '*[^0-9a-f]*')),
+                answered_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(host_instance_id, id),
+                CHECK((status = 'answered') = (answer_fingerprint IS NOT NULL)),
+                CHECK((status = 'answered') = (answered_at IS NOT NULL))
+            );
+
+CREATE INDEX pi_pending_question_run
+                ON pi_pending_question(agent_run_id, execution_epoch, status);
+
 CREATE TABLE "planned_shutdown_cycle" (
             core_generation TEXT PRIMARY KEY
                 CHECK(length(trim(core_generation)) > 0),

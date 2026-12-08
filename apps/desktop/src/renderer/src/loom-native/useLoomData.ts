@@ -16,7 +16,8 @@ import {
   readNavigation,
   readThreadSnapshot,
   readWorkBundle,
-  sendThreadMessage
+  sendThreadMessage,
+  type SendRecipients
 } from './service'
 import { readHiddenRooms, roomPort, setRoomHidden } from './room-service'
 import type { ConversationItem, WorkBundle } from './types'
@@ -157,7 +158,7 @@ export interface LoomData {
   selectedId: string | null
   select(item: ConversationItem): Promise<void>
   refresh(): Promise<void>
-  send(text: string, files: File[], recipientAgentId?: string): Promise<void>
+  send(text: string, files: File[], recipients?: SendRecipients): Promise<void>
   createConversation(agentId?: string): Promise<void>
   openConversation(threadId: string): Promise<void>
   /** 隐藏（从我的列表拿出去）或恢复一个群；恢复后它重新出现在会话列表里。 */
@@ -354,10 +355,11 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
 
   const refresh = useCallback((): Promise<void> => loadAll('explicit'), [loadAll])
 
-  const send = useCallback(async (text: string, files: File[], recipientAgentId?: string): Promise<void> => {
+  const send = useCallback(async (text: string, files: File[], recipients?: SendRecipients): Promise<void> => {
     const current = live.current
     const item = current.conversations.find(entry => entry.id === current.selectedId) ?? null
-    const agentId = recipientAgentId ?? item?.agentId ?? current.snapshot?.thread.defaultLeadAgentId ?? null
+    // 建单聊 Thread 仍只按第一个被 @ 到的具体助手；群里不 @ 时收件人里已经是主理人。
+    const agentId = recipients?.memberAgentIds?.[0] ?? item?.agentId ?? current.snapshot?.thread.defaultLeadAgentId ?? null
     let threadId = item?.threadId ?? null
     setError(null)
     try {
@@ -376,7 +378,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
         threadId,
         text,
         files,
-        ...(recipientAgentId ? { recipientAgentId } : {})
+        ...(recipients ? { recipients } : {})
       })
     } catch (nextError) {
       // Fail closed: caller keeps text and files, nothing was cleared.
