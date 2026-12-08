@@ -45,6 +45,10 @@ pub const MAX_TEXT_CODEPOINTS: usize = 2048;
 /// Largest wheel delta a single event may carry.
 pub const MAX_WHEEL: i32 = 1000;
 
+/// Most advertised capability versions one diagnosis may list. A diagnosis is
+/// metadata, so it stays far below the reply/frame bounds.
+pub const MAX_ADVERTISED: usize = 64;
+
 /// Closed refusal/result set. No variant carries caller data, so nothing here
 /// can echo a coordinate or captured pixels into a log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -514,6 +518,44 @@ pub fn encoded_chunk_bound() -> u64 {
     u64::from(MAX_CHUNK_BYTES).div_ceil(3) * 4
 }
 
+/// The node's own structured answer to "what can this device do right now".
+///
+/// Both strings are node-authored tokens, never caller text: `physical` is the
+/// backend token (`ready`, `no_display`, `wayland_session`, ...) and `code` is
+/// the same closed spelling [`ComputerCodeV1::code`] produces, so nothing from a
+/// request, a path or a captured pixel can appear here. `advertised` is exactly
+/// what the node advertised for this capability, and `virtual_screen` is a
+/// separate device that is never claimed on the physical one's behalf.
+///
+/// This is diagnostics only. An `Info` reply may carry it and no other
+/// operation may, so serde success here never authorizes a capture or a
+/// keystroke.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComputerDiagnosticsV1 {
+    pub physical: String,
+    pub code: String,
+    pub advertised: Vec<u32>,
+    pub virtual_screen: bool,
+}
+
+impl ComputerDiagnosticsV1 {
+    /// Check a diagnosis before the Host believes any of it.
+    ///
+    /// Both tokens must fit the id alphabet and bound, which is what stops a
+    /// diagnosis from becoming a side channel for a program path or a command
+    /// line. The advertised list is bounded so one reply cannot approach the
+    /// node channel's frame ceiling.
+    pub fn validate(&self) -> Result<(), ComputerCodeV1> {
+        validate_id(&self.physical)?;
+        validate_id(&self.code)?;
+        if self.advertised.len() > MAX_ADVERTISED {
+            return Err(ComputerCodeV1::InvalidRequest);
+        }
+        Ok(())
+    }
+}
+
 /// Result of one operation. `frame` is a header only; pixels arrive separately.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -525,6 +567,13 @@ pub struct ComputerReplyV1 {
     pub device: Option<ComputerDeviceV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<ComputerFrameHeaderV1>,
+    /// Optional diagnosis of the node's own backend, `Info` replies only.
+    ///
+    /// Declared last and skipped when absent, so every reply written before
+    /// this field existed serializes byte-identically and an old reply decodes
+    /// with `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<ComputerDiagnosticsV1>,
 }
 
 impl ComputerReplyV1 {
@@ -535,6 +584,7 @@ impl ComputerReplyV1 {
             code,
             device: None,
             frame: None,
+            diagnostics: None,
         }
     }
 
@@ -559,6 +609,16 @@ impl ComputerReplyV1 {
             if device.bounds.width == 0 || device.bounds.height == 0 {
                 return Err(ComputerCodeV1::InvalidRequest);
             }
+        }
+        if let Some(diagnostics) = self.diagnostics.as_ref() {
+            // A diagnosis answers "what can this node really do", which only
+            // `Info` asks. A frame, input or release reply that carries one is
+            // tagging data onto an operation that never asked for it, so it is
+            // refused rather than trusted.
+            if !matches!(&request.op, ComputerOpV1::Info {}) {
+                return Err(ComputerCodeV1::InvalidRequest);
+            }
+            diagnostics.validate()?;
         }
         Ok(())
     }
@@ -1114,5 +1174,132 @@ mod tests {
         over.total_bytes = MAX_FRAME_BYTES + 1;
         over.chunk_count = 5;
         assert_eq!(over.validate(), Err(ComputerCodeV1::InvalidRequest));
+    }
+
+    #[test]
+    fn a_reply_without_diagnostics_is_the_same_wire_it_always_was() {
+        // Every reply written before the field existed omits it, so it must
+        // decode to `None` and serialize back to the exact same bytes.
+        let old = r#"{"version":1,"requestId":"req_1","code":"ok"}"#;
+        let decoded: ComputerReplyV1 = serde_json::from_str(old).expect("old reply decodes");
+        assert_eq!(decoded.diagnostics, None);
+        assert_eq!(
+            decoded,
+            ComputerReplyV1::refusal("req_1", ComputerCodeV1::Ok)
+        );
+        assert_eq!(serde_json::to_string(&decoded).unwrap(), old);
+        assert!(
+            !serde_json::to_string(&decoded)
+                .unwrap()
+                .contains("diagnostics"),
+            "an absent diagnosis is not serialized"
+        );
+
+        // The refusal constructor never invents one, whatever the code.
+        for code in [
+            ComputerCodeV1::Ok,
+            ComputerCodeV1::BackendUnavailable,
+            ComputerCodeV1::VirtualScreenBusy,
+        ] {
+            let reply = ComputerReplyV1::refusal("req_1", code);
+            assert_eq!(reply.diagnostics, None, "{code}");
+            assert!(
+                !serde_json::to_string(&reply)
+                    .unwrap()
+                    .contains("diagnostics")
+            );
+        }
+    }
+
+    #[test]
+    fn an_info_reply_may_carry_a_bounded_diagnosis_and_no_other_op_may() {
+        let ask = request(ComputerOpV1::Info {});
+        let diagnostics = ComputerDiagnosticsV1 {
+            physical: "wayland_session".to_owned(),
+            code: "computer_backend_unavailable".to_owned(),
+            advertised: vec![COMPUTER_VERSION],
+            virtual_screen: false,
+        };
+        assert_eq!(diagnostics.validate(), Ok(()));
+
+        let mut reply = ComputerReplyV1::refusal("req_1", ComputerCodeV1::BackendUnavailable);
+        reply.diagnostics = Some(diagnostics.clone());
+        // The node's own valid diagnosis is never rejected by our validation.
+        assert_eq!(reply.validate_for(&ask), Ok(()));
+
+        let json = serde_json::to_string(&reply).unwrap();
+        for key in [
+            r#""diagnostics":{"physical":"wayland_session""#,
+            r#""code":"computer_backend_unavailable""#,
+            r#""advertised":[1]"#,
+            r#""virtualScreen":false"#,
+        ] {
+            assert!(json.contains(key), "missing {key} in {json}");
+        }
+        assert_eq!(
+            serde_json::from_str::<ComputerReplyV1>(&json).unwrap(),
+            reply
+        );
+        // The nested shape is closed like every other struct on this wire.
+        let nested = with_unknown_field(&serde_json::to_string(&diagnostics).unwrap());
+        assert!(serde_json::from_str::<ComputerDiagnosticsV1>(&nested).is_err());
+
+        // A diagnosis belongs to `Info` alone: a frame, input or release reply
+        // that carries one is refused, so the Host never has to guess whether a
+        // field it never asked for is authoritative.
+        for op in [
+            ComputerOpV1::Frame {
+                max_width: 640,
+                max_height: 400,
+            },
+            ComputerOpV1::Input {
+                input: ComputerInputV1::Key {
+                    key: ComputerKeyV1::Enter,
+                },
+            },
+            ComputerOpV1::Release {},
+        ] {
+            let other = request(op);
+            let mut wrong = ComputerReplyV1::refusal("req_1", ComputerCodeV1::Ok);
+            wrong.diagnostics = Some(diagnostics.clone());
+            assert_eq!(
+                wrong.validate_for(&other),
+                Err(ComputerCodeV1::InvalidRequest)
+            );
+        }
+
+        // The diagnosis is closed and bounded: no path, no caller text, no
+        // unbounded list. The bound itself stays legal.
+        let long = "a".repeat(MAX_ID_BYTES + 1);
+        let mut full = diagnostics.clone();
+        full.advertised = vec![COMPUTER_VERSION; MAX_ADVERTISED];
+        assert_eq!(full.validate(), Ok(()));
+
+        let mut no_physical = diagnostics.clone();
+        no_physical.physical = String::new();
+        assert_eq!(no_physical.validate(), Err(ComputerCodeV1::InvalidRequest));
+
+        let mut no_code = diagnostics.clone();
+        no_code.code = String::new();
+        assert_eq!(no_code.validate(), Err(ComputerCodeV1::InvalidRequest));
+
+        let mut long_physical = diagnostics.clone();
+        long_physical.physical = long;
+        assert_eq!(
+            long_physical.validate(),
+            Err(ComputerCodeV1::InvalidRequest)
+        );
+
+        let mut path = diagnostics.clone();
+        path.physical = "/usr/bin/Xvfb".to_owned();
+        assert_eq!(path.validate(), Err(ComputerCodeV1::InvalidRequest));
+
+        let mut spaced = diagnostics.clone();
+        spaced.code = "a b".to_owned();
+        assert_eq!(spaced.validate(), Err(ComputerCodeV1::InvalidRequest));
+
+        let mut too_many = diagnostics.clone();
+        too_many.advertised = vec![COMPUTER_VERSION; MAX_ADVERTISED + 1];
+        assert_eq!(too_many.validate(), Err(ComputerCodeV1::InvalidRequest));
     }
 }

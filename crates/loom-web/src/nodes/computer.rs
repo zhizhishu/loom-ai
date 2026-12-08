@@ -24,6 +24,28 @@ use tokio::sync::oneshot;
 /// Pending computer requests allowed per node at once.
 pub(crate) const MAX_COMPUTER_WAITS: usize = 4;
 /// One operation, including a capture, measured from dispatch.
+///
+/// This is the Host's *whole-request* bound: the node answers inside it or the outcome
+/// becomes unknown. It is deliberately unchanged. The Host's outer blocking section is
+/// 14 s as well, and that section also has to pay for the Host's own gate wait (7 s)
+/// before the provider is called at all, so raising this deadline could only ever be
+/// abandoned earlier by the outer bound.
+///
+/// What the Host can do here is state the requirement the node has to meet: one
+/// *absolute local* budget per request, measured from the moment the node starts
+/// handling it, small enough that the Host's gate wait plus that budget plus the reply
+/// still fit inside the outer section — for the Shower (virtual screen) path that means
+/// the admission wait, the blocking queue, the operation gate, the sidecar phase it
+/// needs and its cancellation/cleanup reserve, all inside one cap. The node's helper
+/// invocation for the physical path is bounded at 5 s, but its input mutex queue is a
+/// separate wait that the same number does not cover.
+///
+/// The Host cannot verify any of this. The wire carries no absolute deadline and no
+/// cancellation field, a blocking section may contain more than one provider call, and
+/// work already queued on the blocking pool is not visible from here. The requirement
+/// below is therefore a declaration to coordinate against, not a guarantee that no
+/// node action can land after the Host gives up; the arithmetic that keeps the Host's
+/// own numbers consistent is pinned in this module's tests.
 pub(crate) const COMPUTER_DEADLINE: Duration = Duration::from_secs(14);
 
 /// A completed operation. `png` is present only for a capture that delivered
@@ -314,6 +336,10 @@ impl Hub {
                 // same screen identity the node captured, not a blank one.
                 device: wait.device,
                 frame: Some(header),
+                // The Host assembles this reply itself from validated chunks, so there
+                // is no node-side diagnosis to forward. `None` is the honest answer:
+                // nothing was observed here beyond the frame that just completed.
+                diagnostics: None,
             };
             let _ = done.send(ComputerOutcome {
                 reply,
@@ -354,5 +380,99 @@ pub(super) fn fail_computer_waiters(inner: &mut Inner, node_id: &str) {
     for id in ids {
         // Dropping the sender fails the waiting caller; no outcome is invented.
         inner.computer_waits.remove(&id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Host-side numbers this module does not own, named here because they are
+    /// private to `crate::computer` and cannot be imported. If either moves, this test
+    /// is where the arithmetic has to be re-checked.
+    ///
+    /// * `crate::computer::BLOCKING_DEADLINE` — the outer bound for one whole blocking
+    ///   section, 14 s, and the same value as `COMPUTER_DEADLINE`.
+    /// * `crate::computer::GATE_DEADLINE_MS` — how long the Host itself waits for the
+    ///   device gate before it reports `computer_busy`, 7 s, and that wait happens
+    ///   *inside* the outer section, before the provider is called at all.
+    const HOST_OUTER_DEADLINE: Duration = Duration::from_secs(14);
+    const HOST_GATE_WAIT: Duration = Duration::from_secs(7);
+
+    /// The node-side requirement the Host coordinates against: one absolute local
+    /// budget per request, measured from the moment the node starts handling it
+    /// (admission wait, blocking queue, operation gate, the sidecar phase it needs and
+    /// its cancellation/cleanup reserve, all inside this cap). Test-only, because the
+    /// Host cannot enforce or verify a node's local budget — this test pins the numbers
+    /// on the Host's side of the agreement, not a guarantee the node meets them.
+    const NODE_REQUEST_BUDGET: Duration = Duration::from_secs(5);
+    /// What the Host keeps for the reply to travel back and for one scheduling hop.
+    const REPLY_MARGIN: Duration = Duration::from_secs(2);
+
+    /// The Host's own budget arithmetic: its gate wait, the node's whole request and the
+    /// reply margin together must fit inside the outer blocking section, otherwise the
+    /// Host abandons the request while the node may still be working, the caller is told
+    /// the outcome is unknown, and anything the node does afterwards lands unobserved.
+    /// Whether the node really stays inside its budget is the node's contract, not
+    /// something this crate can check.
+    #[test]
+    fn the_hosts_gate_node_budget_and_reply_margin_fit_the_outer_section() {
+        assert_eq!(COMPUTER_DEADLINE, HOST_OUTER_DEADLINE);
+
+        // Host gate wait + node's whole request + reply/scheduling margin <= the outer
+        // section. A node budget of 12 s, or the virtual screen's old 30 s operation
+        // budget, would not fit even with no margin at all.
+        assert!(
+            HOST_GATE_WAIT + NODE_REQUEST_BUDGET + REPLY_MARGIN <= HOST_OUTER_DEADLINE,
+            "the Host's own numbers cannot accommodate the node budget it asks for"
+        );
+        // The Host's request deadline must at least cover the node budget plus the
+        // margin, otherwise it gives up before the node's own deadline could fire.
+        assert!(NODE_REQUEST_BUDGET + REPLY_MARGIN <= COMPUTER_DEADLINE);
+        assert!(NODE_REQUEST_BUDGET < COMPUTER_DEADLINE);
+        // The node's physical helper invocation is bounded at 5 s, so the same cap
+        // covers it; that does not cover the node's input mutex queue, which is a
+        // separate wait inside the node and is why this is a budget, not a proof.
+        assert!(Duration::from_secs(5) <= NODE_REQUEST_BUDGET);
+        assert!(Duration::from_secs(30) > HOST_OUTER_DEADLINE);
+        assert!(Duration::from_secs(12) > HOST_OUTER_DEADLINE - HOST_GATE_WAIT);
+    }
+
+    /// The node routes' screen selector: omitted means the physical screen (the wire shape
+    /// every existing client already sends), an explicit value is preserved, and an unknown
+    /// value is refused by serde instead of being read as the physical screen.
+    #[test]
+    fn the_node_surface_selector_defaults_to_physical_and_refuses_unknown_values() {
+        use loom_protocol::computer::ComputerSurfaceV1;
+
+        let omitted: crate::computer::SurfaceQuery =
+            serde_json::from_str("{}").expect("an empty selector is valid");
+        assert_eq!(
+            crate::computer::surface_of(&omitted),
+            ComputerSurfaceV1::Physical
+        );
+
+        let physical: crate::computer::SurfaceQuery =
+            serde_json::from_str(r#"{"surface":"physical"}"#).expect("physical is a value");
+        assert_eq!(
+            crate::computer::surface_of(&physical),
+            ComputerSurfaceV1::Physical
+        );
+
+        let virtual_screen: crate::computer::SurfaceQuery =
+            serde_json::from_str(r#"{"surface":"virtual"}"#).expect("virtual is a value");
+        assert_eq!(
+            crate::computer::surface_of(&virtual_screen),
+            ComputerSurfaceV1::Virtual,
+            "an explicit virtual target must survive the selector"
+        );
+
+        // Unknown spellings are refused, never silently downgraded to the physical screen.
+        for raw in [r#"{"surface":"remote"}"#, r#"{"surface":"Physical"}"#] {
+            assert!(
+                serde_json::from_str::<crate::computer::SurfaceQuery>(raw).is_err(),
+                "{raw}"
+            );
+        }
     }
 }

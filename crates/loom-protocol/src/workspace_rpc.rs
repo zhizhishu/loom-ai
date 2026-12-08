@@ -32,6 +32,13 @@
 //! never through `std::path`, so a Windows-shaped path is rejected on Linux
 //! exactly as it is rejected on Windows.
 //!
+//! Every request names workspace-relative paths only; the root itself is chosen
+//! locally and never travels on the wire. One root may be a prepared Git
+//! worktree or an ordinary directory an authenticated Core explicitly
+//! authorized, and both are served by that same grammar: an absolute path, an
+//! empty component, `.`, `..` and a link that resolves outside the root are
+//! refused by the node against the canonical root, not here.
+//!
 //! This module owns its own versioned limits. Its
 //! `MAX_LIST_ENTRIES` / `MAX_READ_BYTES` deliberately shadow (do not replace)
 //! the `usize` constants exported by the existing `workspace` module, so it
@@ -201,8 +208,12 @@ pub enum WorkspaceOperation {
     },
     /// `path` is relative and must be non-empty; `data` is standard padded
     /// base64 of the complete new file bytes, at most `MAX_WRITE_BYTES`. The
-    /// node replaces the file in place: no directory is created, nothing is
-    /// deleted, and no other target than a contained regular file is written.
+    /// node replaces the target atomically: the complete bytes are written and
+    /// flushed into a unique sibling in the target's own directory and then
+    /// renamed over the target in one step. Nothing is truncated first, so a
+    /// refused, failed or interrupted write leaves the previous content under
+    /// that name; no directory is created, nothing is deleted, and no target
+    /// other than a contained regular file is replaced.
     Write { path: String, data: String },
     /// `tool_id` is a key into the approved local policy; `args` are kept
     /// verbatim (never shell-interpreted) but bounded; `cwd` is relative and
@@ -870,9 +881,10 @@ pub fn validate_relative_path(raw: &str, allow_root: bool) -> Result<(), RpcErro
 }
 
 /// A write target uses the same relative grammar with one extra rule: no
-/// component may name Git metadata. The prepared workspace is a Git worktree
-/// and `.git` is what binds it, so a write there could invalidate the local
-/// authority facts later operations are checked against.
+/// component may name Git metadata. A prepared workspace is a Git worktree and
+/// `.git` is what binds it, so a write there could invalidate the local
+/// authority facts later operations are checked against; an ordinary
+/// authorized directory must likewise not gain a Git binding through a write.
 pub fn validate_write_path(raw: &str) -> Result<(), RpcErrorCode> {
     validate_relative_path(raw, false)?;
     if raw

@@ -49,7 +49,7 @@ use crate::{WebState, error};
 use axum::{
     Extension, Json,
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -2256,25 +2256,37 @@ where
 /// input that was admitted a moment later. An unprovable release is reported, never
 /// assumed: the caller can then say `released: false` instead of claiming a clean revoke.
 ///
-/// A node with no live connection generation has nothing to release; its cached (already
-/// retired) instance is dropped so a later reconnect starts from an empty device.
+/// A node with no cached device has nothing to release: no screen of it was ever resolved
+/// for this Host, so there is no view, lease or input to fence. That is the only "no work"
+/// answer here, and it is proved by the cache being empty rather than assumed.
+///
+/// Both screens are fenced when they exist, and neither is created on demand: resolving a
+/// device for a screen the node may not even have would turn a release into a fresh probe.
+/// An unconfirmed release is returned as an error, never folded into `Ok`.
 pub(crate) async fn invalidate_node_authorizations(
     state: &WebState,
     node_id: &str,
 ) -> Result<(), &'static str> {
-    let computer = match state.node_computers.for_node(&state.nodes, node_id).await {
-        Ok(computer) => computer,
-        Err(_) => {
-            state.node_computers.retire_cached(node_id);
-            return Ok(());
+    let devices = state.node_computers.cached_devices(node_id);
+    if devices.is_empty() {
+        state.node_computers.retire_cached(node_id);
+        return Ok(());
+    }
+    let mut failure = None;
+    for (_, computer) in devices {
+        let device = Arc::clone(&computer);
+        // Each release runs inside its own bounded blocking section, with the device gate
+        // held, so it belongs to exactly the state that was cleared.
+        if let Err(code) = blocking(&computer, move || device.fence_and_release()).await {
+            // Keep the first failure: a device whose release could not be proved must be
+            // reported, and the caller then says `released: false`.
+            failure.get_or_insert(code);
         }
-    };
-    let device = Arc::clone(&computer);
-    // `blocking` is `Result<T, _>` where `T` is what the closure returns, and
-    // `fence_and_release` returns `Result<(), &'static str>`, so `T = ()` and this call is
-    // the one `Result<(), &'static str>` this function returns. A trailing `?` here would
-    // unwrap it to `()`.
-    blocking(&computer, move || device.fence_and_release()).await
+    }
+    match failure {
+        Some(code) => Err(code),
+        None => Ok(()),
+    }
 }
 
 #[allow(clippy::result_large_err)]
@@ -2574,6 +2586,26 @@ fn share_complete(
     }
 }
 
+/// Explicit screen selector for the node routes.
+///
+/// Optional and defaulting to `Physical`, so every existing client keeps the real screen
+/// and its request shape is unchanged. `Virtual` is forwarded as named and is never
+/// silently replaced by the physical device: a node that has no virtual screen refuses,
+/// and that refusal is the answer.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SurfaceQuery {
+    #[serde(default)]
+    pub surface: Option<loom_protocol::computer::ComputerSurfaceV1>,
+}
+
+/// The screen a node route targets: the caller's explicit choice, or the real screen.
+pub(crate) fn surface_of(query: &SurfaceQuery) -> loom_protocol::computer::ComputerSurfaceV1 {
+    query
+        .surface
+        .unwrap_or(loom_protocol::computer::ComputerSurfaceV1::Physical)
+}
+
 /// The device behind one node route, plus the share that admitted it.
 async fn node_access(
     state: &WebState,
@@ -2581,6 +2613,7 @@ async fn node_access(
     node_id: &str,
     scopes: &[ShareScope],
     action: &'static str,
+    surface: loom_protocol::computer::ComputerSurfaceV1,
 ) -> Result<NodeAccess, &'static str> {
     let tenant = tenant_of(session);
     match state
@@ -2590,7 +2623,10 @@ async fn node_access(
     {
         // The owner's own path: unchanged, no proof read, no share required beyond it.
         Ok(()) => Ok(NodeAccess {
-            computer: state.node_computers.for_node(&state.nodes, node_id).await?,
+            computer: state
+                .node_computers
+                .for_node_surface(&state.nodes, node_id, surface)
+                .await?,
             proof: None,
         }),
         Err(code @ ("node_tenant_unavailable" | "node_store_unavailable")) => Err(code),
@@ -2606,7 +2642,7 @@ async fn node_access(
             share_scopes(state, &proof, scopes, action)?;
             let computer = state
                 .node_computers
-                .for_node(&state.nodes, node_id)
+                .for_node_surface(&state.nodes, node_id, surface)
                 .await
                 .map_err(|_| "computer_share_denied")?;
             Ok(NodeAccess {
@@ -2630,7 +2666,13 @@ pub(crate) async fn node_status(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_status_for_tenant(State(state), Extension(session), Path(node_id)).await
+    node_status_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_status`]. The tenant comes from the verified session, so the same
@@ -2640,13 +2682,24 @@ pub(crate) async fn node_status_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
 ) -> Response {
     let scopes = [
         ShareScope::View,
         ShareScope::Control,
         ShareScope::AgentControl,
     ];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "status").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "status",
+            surface_of(&query)
+        )
+        .await
+    );
     let computer = access.computer;
     let job = Arc::clone(&computer);
     let sessions = state.sessions.clone();
@@ -2673,7 +2726,14 @@ pub(crate) async fn node_preview(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_preview_for_tenant(State(state), Extension(session), Path(node_id), body).await
+    node_preview_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+        body,
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_preview`]. A stateless capture, so it needs the capture scope
@@ -2683,10 +2743,21 @@ pub(crate) async fn node_preview_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
     body: Result<Json<PreviewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let scopes = [ShareScope::View];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "preview").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "preview",
+            surface_of(&query)
+        )
+        .await
+    );
     let body = body!(body);
     let computer = access.computer;
     let job = Arc::clone(&computer);
@@ -2710,7 +2781,14 @@ pub(crate) async fn node_view(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_view_for_tenant(State(state), Extension(session), Path(node_id), body).await
+    node_view_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+        body,
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_view`].
@@ -2722,10 +2800,21 @@ pub(crate) async fn node_view_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
     body: Result<Json<ViewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let scopes = [ShareScope::View, ShareScope::Control];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "view").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "view",
+            surface_of(&query)
+        )
+        .await
+    );
     let body = body!(body);
     // Capture is a scope of its own: a control-only share gets a view that can bind a lease
     // but never yields a frame, so `control` never quietly becomes `view`.
@@ -2759,7 +2848,14 @@ pub(crate) async fn node_frame(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_frame_for_tenant(State(state), Extension(session), Path(node_id), body).await
+    node_frame_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+        body,
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_frame`].
@@ -2772,10 +2868,21 @@ pub(crate) async fn node_frame_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
     body: Result<Json<FrameBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let scopes = [ShareScope::View];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "frame").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "frame",
+            surface_of(&query)
+        )
+        .await
+    );
     let body = body!(body);
     let view_id = body.view_id.clone();
     let share_state = state.clone();
@@ -2812,7 +2919,14 @@ pub(crate) async fn node_control(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_control_for_tenant(State(state), Extension(session), Path(node_id), body).await
+    node_control_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+        body,
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_control`]. Taking the device is control exactly: a view-only share
@@ -2821,10 +2935,21 @@ pub(crate) async fn node_control_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
     body: Result<Json<ControlBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let scopes = [ShareScope::Control];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "control").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "control",
+            surface_of(&query)
+        )
+        .await
+    );
     let body = body!(body);
     let share_state = state.clone();
     let proof = access.proof;
@@ -2860,7 +2985,14 @@ pub(crate) async fn node_heartbeat(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_heartbeat_for_tenant(State(state), Extension(session), Path(node_id), body).await
+    node_heartbeat_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+        body,
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_heartbeat`].
@@ -2871,10 +3003,21 @@ pub(crate) async fn node_heartbeat_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
     body: Result<Json<HeartbeatBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let scopes = [ShareScope::Control];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "heartbeat").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "heartbeat",
+            surface_of(&query)
+        )
+        .await
+    );
     let body = body!(body);
     let share_state = state.clone();
     let proof = access.proof;
@@ -2910,7 +3053,14 @@ pub(crate) async fn node_release(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_release_for_tenant(State(state), Extension(session), Path(node_id), body).await
+    node_release_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+        body,
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_release`]. Handing the device back is teardown, so any scope the
@@ -2920,6 +3070,7 @@ pub(crate) async fn node_release_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
     body: Result<Json<ReleaseBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let scopes = [
@@ -2927,7 +3078,17 @@ pub(crate) async fn node_release_for_tenant(
         ShareScope::View,
         ShareScope::AgentControl,
     ];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "release").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "release",
+            surface_of(&query)
+        )
+        .await
+    );
     let body = body!(body);
     let computer = access.computer;
     let job = Arc::clone(&computer);
@@ -2954,7 +3115,14 @@ pub(crate) async fn node_stop(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_stop_for_tenant(State(state), Extension(session), Path(node_id), body).await
+    node_stop_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+        body,
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_stop`]. Teardown of one view, so any scope the proof still carries
@@ -2963,6 +3131,7 @@ pub(crate) async fn node_stop_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
     body: Result<Json<StopBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let scopes = [
@@ -2970,7 +3139,17 @@ pub(crate) async fn node_stop_for_tenant(
         ShareScope::Control,
         ShareScope::AgentControl,
     ];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "view.stop").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "view.stop",
+            surface_of(&query)
+        )
+        .await
+    );
     let body = body!(body);
     let computer = access.computer;
     let job = Arc::clone(&computer);
@@ -2994,7 +3173,14 @@ pub(crate) async fn node_input(
     if let Err(code) = owner_only(&session) {
         return reject(code);
     }
-    node_input_for_tenant(State(state), Extension(session), Path(node_id), body).await
+    node_input_for_tenant(
+        State(state),
+        Extension(session),
+        Path(node_id),
+        Query(SurfaceQuery::default()),
+        body,
+    )
+    .await
 }
 
 /// Tenant-scoped [`node_input`]. Control exactly: `view` alone reaches no synthetic input,
@@ -3005,10 +3191,21 @@ pub(crate) async fn node_input_for_tenant(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     Path(node_id): Path<String>,
+    Query(query): Query<SurfaceQuery>,
     body: Result<Json<InputBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let scopes = [ShareScope::Control];
-    let access = access!(node_access(&state, &session, &node_id, &scopes, "input").await);
+    let access = access!(
+        node_access(
+            &state,
+            &session,
+            &node_id,
+            &scopes,
+            "input",
+            surface_of(&query)
+        )
+        .await
+    );
     let body = body!(body);
     let share_state = state.clone();
     let proof = access.proof;

@@ -811,6 +811,11 @@ fn routes(state: WebState) -> Router {
         .route("/nodes/tasks/exec", post(nodes::task_exec))
         .route("/nodes/workspaces", post(nodes::prepare_workspace))
         .route("/nodes/workspaces/files", post(nodes::workspace_files))
+        // Explicit interactive terminals and the owner-only ordinary-directory
+        // routes they need. One merge; every handler derives its tenant from the
+        // verified Session and the two directory handlers re-check the live Owner
+        // verdict themselves.
+        .merge(nodes::process_pipe::terminal::routes())
         .route("/nodes/runs/{run_id}/output/{from}", get(nodes::output))
         .route("/nodes/{node_id}/revoke", post(nodes::revoke))
         // Device-share ACL (Wave3 3A): the owner tenant grants a closed, non-implying

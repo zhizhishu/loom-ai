@@ -437,6 +437,24 @@ export class LoomMobileClient {
   }
 
   /**
+   * The Pi dialogs this Session is waiting for a person on (`pi.extensionUi.pending`),
+   * returned raw. `threadId` is passed only when one is named, so the Host filters the list
+   * itself; `readPiQuestions` verifies whatever comes back before a screen renders it.
+   */
+  async listPiQuestions(threadId) {
+    return this.#rpc('pi.extensionUi.pending', typeof threadId === 'string' && threadId !== '' ? { threadId } : {});
+  }
+
+  /**
+   * Answer one pending Pi dialog. The body is the closed `piAnswerParams` contract and an
+   * answer is never retried: a dialog is single-use on the Host, so an unknown outcome is
+   * reported to the caller instead of being sent twice.
+   */
+  async respondPiQuestion(question, answer) {
+    return this.#rpc('pi.extensionUi.respond', piAnswerParams(question, answer));
+  }
+
+  /**
    * Ask the Host what happened to one command: `{ operation, params }`.
    * Returns `{ state: 'unknown' }` while the Host cannot say, which is not a failure.
    */
@@ -955,6 +973,201 @@ export function approvalParams(input) {
   const reason = input.reason === undefined ? `The owner chose option ${optionId}.` : input.reason;
   if (typeof reason !== 'string' || !reason.trim()) throw new LoomProtocolError('invalid_payload', 'A decision reason is required.');
   return { commandId, threadId, approvalId, expectedVersion: input.expectedVersion, optionId, reason };
+}
+
+// ---- Pi dialogs --------------------------------------------------------
+
+/**
+ * The closed dialog methods the Host parses (`ExtensionUiRequest::parse`,
+ * crates/loom-core/src/pi/extension_ui.rs).
+ */
+export const PI_QUESTION_METHODS = Object.freeze(['select', 'input', 'editor', 'confirm']);
+
+/**
+ * One question as this app may show it, so a TypeScript screen narrows `ok` exactly as it
+ * does for `ReadResult` in `session-context.tsx` (the same reason `computer.mjs` states its
+ * reader shapes).
+ *
+ * @typedef {{ threadId: string, agentRunId: string, executionEpoch: number,
+ * hostInstanceId: string, agentId: string | null, status: string,
+ * request: { id: string, method: string, title: string, options: string[],
+ * message: string | null, placeholder: string | null, prefill: string | null } }} PiQuestionView
+ */
+
+/**
+ * One question's identity: the Host instance, the run, its execution epoch and the dialog's
+ * own id — the same four fields the desktop's `questionKey` dedupes by
+ * (apps/desktop/src/renderer/src/loom-native/pi-questions.ts:16-18). Two listings that name
+ * the same four are one question, so it can never be shown or answered twice.
+ */
+export function piQuestionKey(question) {
+  const source = question !== null && typeof question === 'object' ? question : {};
+  const request = source.request !== null && typeof source.request === 'object' ? source.request : {};
+  return JSON.stringify([source.hostInstanceId, source.agentRunId, source.executionEpoch, request.id]);
+}
+
+/**
+ * Why a listed question can no longer be answered, or `null` while it can. The rule is the
+ * reference's `factoryQuestionUnavailable`
+ * (reference/mikka-current/hooks/use-factory-questions.ts:48-53): `open`/`waiting_user` (and
+ * the Pi Host's own `waiting_for_user`) are answerable, `expired` is its own answer, and
+ * every other status is closed. An unknown status is never guessed to be answerable, so no
+ * answer is ever composed for it.
+ */
+export function piQuestionUnavailable(status) {
+  if (status === 'waiting_for_user' || status === 'open' || status === 'waiting_user') return null;
+  if (typeof status !== 'string' || status === '') return 'This question cannot be answered, so nothing was sent.';
+  return status === 'expired'
+    ? 'This question expired before it was answered, so nothing was sent.'
+    : 'This question was already closed on the Host, so nothing was sent.';
+}
+
+/**
+ * The one gate every Pi answer goes through before it is composed: a question that expired or
+ * closed, one this screen already answered, and one the Host's latest read no longer lists
+ * are refused here. `view` is `{ listed: PiQuestion[], settled: string[] }` — the questions
+ * as the Host last listed them and the keys this screen already answered. `settled` is this
+ * app's small answer ledger, the counterpart of the reference's rule that a different answer
+ * must first read what already happened
+ * (reference/mikka-current/hooks/use-factory-questions.ts:123).
+ */
+export function piQuestionBlocked(question, view = {}) {
+  const unavailable = piQuestionUnavailable(question !== null && typeof question === 'object' ? question.status : undefined);
+  if (unavailable !== null) return unavailable;
+  const key = piQuestionKey(question);
+  const settled = view !== null && typeof view === 'object' && Array.isArray(view.settled) ? view.settled : [];
+  if (settled.includes(key)) return 'This question was already answered here, so nothing was sent again.';
+  const listed = view !== null && typeof view === 'object' && Array.isArray(view.listed) ? view.listed : [];
+  if (!listed.some(item => piQuestionKey(item) === key)) {
+    return 'The Host no longer lists this question, so nothing was sent.';
+  }
+  return null;
+}
+
+function piText(value) {
+  return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
+function piOptionalText(value) {
+  return typeof value === 'string' ? value : null;
+}
+
+/** One pending-question item, verified field by field; `null` when it is not usable. */
+function readPiQuestion(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const threadId = piText(raw.threadId);
+  const agentRunId = piText(raw.agentRunId);
+  const hostInstanceId = piText(raw.hostInstanceId);
+  const status = piText(raw.status);
+  if (threadId === null || agentRunId === null || hostInstanceId === null || status === null) return null;
+  if (!Number.isSafeInteger(raw.executionEpoch) || raw.executionEpoch < 0) return null;
+  const request = raw.request;
+  if (request === null || typeof request !== 'object' || Array.isArray(request)) return null;
+  const id = piText(request.id);
+  const title = piText(request.title);
+  if (id === null || title === null || !PI_QUESTION_METHODS.includes(request.method)) return null;
+  const options = request.options === undefined ? [] : request.options;
+  if (!Array.isArray(options) || options.some(option => piText(option) === null)) return null;
+  // A `select` with nothing to select, or more than the Host's own bound, is not a question.
+  if (request.method === 'select' && (options.length === 0 || options.length > 64)) return null;
+  return {
+    threadId,
+    agentRunId,
+    executionEpoch: raw.executionEpoch,
+    hostInstanceId,
+    // Core adds the run's member when it can find the execution; it is never invented here.
+    agentId: piText(raw.agentId),
+    status,
+    request: {
+      id,
+      method: request.method,
+      title,
+      options: options.slice(),
+      message: piOptionalText(request.message),
+      placeholder: piOptionalText(request.placeholder),
+      prefill: piOptionalText(request.prefill),
+    },
+  };
+}
+
+function unsupportedPi(what) {
+  return { ok: false, error: `This app cannot read the ${what} this server sent. Update the app or the Host.` };
+}
+
+/**
+ * `pi.extensionUi.pending` → the questions this app may show. A malformed item fails the
+ * whole read (like every other reader here) instead of silently shrinking the list; an item
+ * for another thread is dropped when one is named, and an identity listed twice keeps its
+ * first occurrence only.
+ *
+ * @param {unknown} raw
+ * @param {string} [threadId]
+ * @returns {{ ok: true, value: PiQuestionView[] } | { ok: false, error: string }}
+ */
+export function readPiQuestions(raw, threadId) {
+  if (!Array.isArray(raw)) return unsupportedPi('question list');
+  const questions = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const question = readPiQuestion(item);
+    if (question === null) return unsupportedPi('question');
+    if (typeof threadId === 'string' && threadId !== '' && question.threadId !== threadId) continue;
+    const key = piQuestionKey(question);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    questions.push(question);
+  }
+  return { ok: true, value: questions };
+}
+
+/**
+ * `pi.extensionUi.respond` params: the closed `ExtensionUiAnswer` body
+ * (crates/loom-core/src/pi/extension_ui.rs, `deny_unknown_fields`) exactly as
+ * apps/desktop/src/renderer/src/loom-native/pi-questions.ts:20-25 composes it —
+ * `{ threadId, agentRunId, executionEpoch, hostInstanceId, requestId }` plus exactly one of
+ * `value` / `confirmed` / `cancelled`. A `select` answer must be one of the dialog's own
+ * options, so an unoffered value can never be sent.
+ */
+export function piAnswerParams(question, answer) {
+  if (question === null || typeof question !== 'object' || question.request === null
+    || typeof question.request !== 'object' || !PI_QUESTION_METHODS.includes(question.request.method)) {
+    throw new LoomProtocolError('invalid_payload', 'An answer needs the question it answers.');
+  }
+  if (!Number.isSafeInteger(question.executionEpoch) || question.executionEpoch < 0) {
+    throw new LoomProtocolError('invalid_payload', 'This question came without a usable execution epoch.');
+  }
+  const base = {
+    threadId: requireId(question.threadId, 'threadId'),
+    agentRunId: requireId(question.agentRunId, 'agentRunId'),
+    executionEpoch: question.executionEpoch,
+    hostInstanceId: requireId(question.hostInstanceId, 'hostInstanceId'),
+    requestId: requireId(question.request.id, 'requestId'),
+  };
+  if (answer === null || typeof answer !== 'object') {
+    throw new LoomProtocolError('invalid_payload', 'An answer needs a value, a confirmation or a cancellation.');
+  }
+  if (answer.cancelled !== undefined) {
+    if (answer.cancelled !== true || answer.value !== undefined || answer.confirmed !== undefined) {
+      throw new LoomProtocolError('invalid_payload', 'A cancellation is a bare cancelled: true.');
+    }
+    return { ...base, cancelled: true };
+  }
+  if (question.request.method === 'confirm') {
+    if (typeof answer.confirmed !== 'boolean' || answer.value !== undefined) {
+      throw new LoomProtocolError('invalid_payload', 'This question is answered yes or no.');
+    }
+    return { ...base, confirmed: answer.confirmed };
+  }
+  if (typeof answer.value !== 'string' || answer.confirmed !== undefined) {
+    throw new LoomProtocolError('invalid_payload', 'This question is answered with text.');
+  }
+  if (question.request.method === 'select') {
+    const options = Array.isArray(question.request.options) ? question.request.options : [];
+    if (!options.includes(answer.value)) {
+      throw new LoomProtocolError('invalid_payload', 'That option is not one this question offered.');
+    }
+  }
+  return { ...base, value: answer.value };
 }
 
 function reconcileRequest(params, legacyParams) {

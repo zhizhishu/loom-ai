@@ -13,6 +13,7 @@
 | `README.md` | 本文件 |
 
 包里没有 Server、Web UI、Pi runtime 或 computer helper；解压后请让这四个文件保持在同一目录。
+helper 不在包里是有原因的：这一波 Physical 与 Virtual 都没有 macOS 后端，装上也用不了（见文末）。
 
 用浏览器下载解压时文件可能带 quarantine 标记，若 Gatekeeper 拦下，可对单个文件执行
 `xattr -d com.apple.quarantine <文件>` 后再运行；不要为此关闭全局安全检查。
@@ -69,3 +70,20 @@ loom-server node-pair --data-dir "$HOME/Library/Application Support/LoomServer" 
 - 脚本在前台运行：不退到后台、不自动重试、不注册系统服务。断线后重新运行一次即可。
 - `loom-node` 的输出直接留在当前控制台：首次配对时由脚本转发回来，重连时直接继承。
 - `loom-node` 的退出码由脚本原样返回，方便放进别的 shell 流程里判断。
+
+## macOS 这一版没有 Physical / Virtual
+
+连接脚本仍然接受 `--computer-helper` / `--computer-python` / `--shower-sidecar` /
+`--shower-node`（和 Linux 同名同义，相对路径会解析成绝对路径），但 macOS 节点上这两个设备
+都会如实报告不可用，不会自动装好也不会假成功：
+
+- **Physical**：`resources/computer/host_desktop.py` 只有两套后端 — Windows GDI + SendInput
+  和 X11 XGetImage + XTest。macOS 既不是 `win32` 也没有 X11，`info` 探测直接失败，节点因此
+  不广告 Physical，后续请求一律拒绝。
+- **Virtual**：`resources/shower` 的 manager 只建 `win32` 和 `linux` 后端，`darwin` 直接报
+  `SHOWER_UNAVAILABLE`（sidecar 把它映射成 wire 上的 `virtual_screen_unavailable`；只有
+  `SHOWER_UNSUPPORTED` 才是 `virtual_screen_unsupported`）。就算把六个
+  `LOOM_SHOWER_*` 全设齐，也只是把这行错误推到第一次 `info` 上。
+
+所以 macOS 小包就不带 `resources/`：带了也只能得到一个“配置了但不可用”的设备。真要在这台
+机器上用图形控制，请选一个 Windows 或 Linux 节点。

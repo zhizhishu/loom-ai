@@ -79,7 +79,7 @@ import { deleteRetiredManagedDirectory } from './quick-chat-cutover'
 import { CurrentUserProfileStore } from './current-user-profile'
 import { NavigationPreferencesStore } from './navigation-preferences'
 import { RemoteHostError, RemoteHostsStore, RemoteHostWindows } from './remote-hosts'
-import { nodeChannelCall, type NodeChannelSession } from './node-channel'
+import { ensureSession, hostErrorCode, nodeChannelCall, readJson, NodeChannelError, type NodeChannelSession } from './node-channel'
 import { workbenchChannelCall } from './workbench-channel'
 import { isNavigationThreadReadState } from '../shared/navigation-preferences-model'
 import { revealProjectDirectory } from './reveal-project-directory'
@@ -1408,6 +1408,55 @@ ipcMain.handle('loom:nodes', async (event, operation: unknown, value: unknown) =
     return await nodeChannelCall(core, nodeChannelSession, operation, nodeId, fetch, output)
   } catch {
     return { ok: false, code: 'nodes_unavailable' }
+  }
+})
+
+/** Host 的远程工作区只收可移植相对路径；形状先在 Main 挡掉，越界细节仍由 Host/节点裁决。 */
+function workspaceRelativeIsPortable(value: string): boolean {
+  if (value.length > 4096 || value.includes('\0') || value.includes(':') || value.includes('\\')) return false
+  if (value.startsWith('/')) return false
+  return value.split('/').every(part => part === '' || (part !== '..' && !part.endsWith('.') && !part.endsWith(' ')))
+}
+
+/**
+ * 项目树的只读目录列举（T7）：唯一一条到 Host 既有 `POST /api/v1/nodes/workspaces/files`
+ * 的转发。路由、方法和 `op` 都固定在 Main，渲染进程只能给线程与工作区相对目录；
+ * 会话与管理员凭据留在 Main（与 `loom:nodes` 同一条 node-channel 会话），绝不启动服务。
+ */
+ipcMain.handle('loom:workspace-files', async (event, value: unknown) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+    || event.senderFrame !== event.sender.mainFrame) {
+    return { ok: false, code: 'workspace_unavailable' }
+  }
+  const record = value && typeof value === 'object' ? value as { threadId?: unknown; relative?: unknown } : {}
+  const threadId = typeof record.threadId === 'string' ? record.threadId : ''
+  const relative = typeof record.relative === 'string' ? record.relative : ''
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(threadId) || !workspaceRelativeIsPortable(relative)) {
+    return { ok: false, code: 'workspace_invalid_request' }
+  }
+  try {
+    const call = (session: { origin: string; token: string }) => fetch(`${session.origin}/api/v1/nodes/workspaces/files`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ threadId, relative, op: 'list' }),
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store'
+    })
+    let session = await ensureSession(core, nodeChannelSession, fetch)
+    let response = await call(session)
+    if (response.status === 401) {
+      nodeChannelSession.current = null
+      session = await ensureSession(core, nodeChannelSession, fetch)
+      response = await call(session)
+    }
+    const body = await readJson(response)
+    // 只把 Host 的短错误码交给渲染进程（含 node_offline / workspace_not_found）。
+    if (!response.ok) return { ok: false, code: hostErrorCode(body) ?? (response.status === 401 ? 'session_required' : 'workspace_unavailable') }
+    return { ok: true, value: body }
+  } catch (error) {
+    nodeChannelSession.current = null
+    return { ok: false, code: error instanceof NodeChannelError ? error.code : 'workspace_unavailable' }
   }
 })
 

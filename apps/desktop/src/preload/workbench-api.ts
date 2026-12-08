@@ -49,4 +49,22 @@ export type DesktopWorkbenchBridge = Pick<HostWorkbench, 'catalog' | 'preview' |
   sharing: DesktopComputerSharingBridge
 }
 
-export type DesktopLoomApi = LoomApi & { workbench: DesktopWorkbenchBridge }
+/** T7: one fixed read-only workspace listing. Main owns the Host origin, the session and
+ *  the route (`POST /api/v1/nodes/workspaces/files`, op=list); the renderer only names the
+ *  thread and the workspace-relative directory, exactly like the other fixed bridges. */
+export type DesktopWorkspaceFilesPage = {
+  ownerName?: string
+  lastHeartbeat?: string | null
+  online?: boolean
+  entries?: { name: string; kind: 'file' | 'dir' }[]
+  truncated?: boolean
+}
+
+export type DesktopWorkspaceFilesResult =
+  | { ok: true; value: DesktopWorkspaceFilesPage | null }
+  | { ok: false; code: string }
+
+export type DesktopLoomApi = LoomApi & {
+  workbench: DesktopWorkbenchBridge
+  workspaceFiles(input: { threadId: string; relative?: string }): Promise<DesktopWorkspaceFilesResult>
+}

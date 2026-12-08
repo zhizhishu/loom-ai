@@ -11,11 +11,25 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  // The answer field of a Pi question is the same control under another name: the thread's
+  // own composer must stay the first text field rendered from this file, which
+  // apps/mobile/e2e/ios-screenshots.test.mjs:1105-1111 pins.
+  TextInput as PiAnswerInput,
   View
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { mergeThreadMessages } from '../../src/loom/thread-state.mjs'
-import { LoomCommandUnconfirmed, approvalParams, newCommandId, sendMessageParams } from '../../src/loom/client.mjs'
+import {
+  LoomCommandUnconfirmed,
+  LoomProtocolError,
+  approvalParams,
+  newCommandId,
+  piQuestionBlocked,
+  piQuestionKey,
+  piQuestionUnavailable,
+  readPiQuestions,
+  sendMessageParams
+} from '../../src/loom/client.mjs'
 import {
   describeError,
   isSessionLost,
@@ -40,6 +54,29 @@ function clock(iso: string): string {
     return at.toISOString().slice(11, 16)
   }
 }
+
+/** One Pi dialog as the Host lists it, already verified by `readPiQuestions`. */
+interface PiQuestionView {
+  threadId: string
+  agentRunId: string
+  executionEpoch: number
+  hostInstanceId: string
+  agentId: string | null
+  status: string
+  request: {
+    id: string
+    /** `'select' | 'input' | 'editor' | 'confirm'`. */
+    method: string
+    title: string
+    options: string[]
+    message: string | null
+    placeholder: string | null
+    prefill: string | null
+  }
+}
+
+/** The three answer shapes a Pi dialog accepts, as the desktop sends them. */
+type PiQuestionAnswer = { value: string } | { confirmed: boolean } | { cancelled: true }
 
 interface PendingNoticeProps {
   item: PendingCommand
@@ -159,6 +196,10 @@ export default function ThreadScreen() {
   const [olderAvailable, setOlderAvailable] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [confirmDismiss, setConfirmDismiss] = useState<string | null>(null)
+  const [questions, setQuestions] = useState<PiQuestionView[]>([])
+  const [questionsError, setQuestionsError] = useState<string | null>(null)
+  const [answering, setAnswering] = useState<string | null>(null)
+  const [answers, setAnswers] = useState<Record<string, string>>({})
 
   const client = session.client
 
@@ -169,6 +210,12 @@ export default function ThreadScreen() {
   const generationRef = useRef(session.generation)
   generationRef.current = session.generation
   const handledRecorded = useRef<Set<string>>(new Set())
+  // Pi questions are single-use on the Host, so one answer at a time, and a key this
+  // screen already settled is never offered or sent again.
+  const answerLock = useRef<string | null>(null)
+  const answeredQuestions = useRef<Set<string>>(new Set())
+  const questionsRef = useRef<PiQuestionView[]>([])
+  questionsRef.current = questions
 
   const sendKey = `send:${threadId}`
   const pendingForThread = session.pendingCommands.filter(item => item.threadId === threadId)
@@ -219,6 +266,46 @@ export default function ThreadScreen() {
   useEffect(() => {
     void load('initial')
   }, [load, session.revision])
+
+  /**
+   * The Pi dialogs the Host is waiting on for this thread. Read on open, on every Host
+   * invalidation (`session.revision`, which the Host's own Pi-dialog change event also
+   * causes) and after an answer — no timer is invented here. The Host's pending list is the
+   * only authority for what may still be answered, so a question it no longer lists is
+   * dropped rather than left tappable.
+   */
+  const loadQuestions = useCallback(async () => {
+    if (client === null || threadId === '') return
+    const startedAt = generationRef.current
+    try {
+      const verified = readPiQuestions(await client.listPiQuestions(threadId), threadId) as
+        | { ok: true; value: PiQuestionView[] }
+        | { ok: false; error: string }
+      if (generationRef.current !== startedAt) return
+      if (!verified.ok) {
+        setQuestions([])
+        setQuestionsError(verified.error)
+        return
+      }
+      // A question this screen already answered is never offered again, even when a late
+      // listing still carries it.
+      setQuestions(verified.value.filter(item => !answeredQuestions.current.has(piQuestionKey(item))))
+      setQuestionsError(null)
+    } catch (failure) {
+      if (generationRef.current !== startedAt) return
+      if (isSessionLost(failure)) {
+        session.reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
+        return
+      }
+      // An unreadable list is not an empty one: nothing here is answerable until it reads.
+      setQuestions([])
+      setQuestionsError(describeError(failure, 'Questions waiting for an answer could not be read.'))
+    }
+  }, [client, threadId, session])
+
+  useEffect(() => {
+    void loadQuestions()
+  }, [loadQuestions, session.revision])
 
   // A pending send still owns the text it was composed from; give it back once,
   // and only into an empty composer so a later edit is never overwritten.
@@ -396,6 +483,62 @@ export default function ThreadScreen() {
     } finally {
       decideLock.current = null
       if (generationRef.current === startedAt) setDeciding(null)
+    }
+  }
+
+  /**
+   * Answer one Pi question. `piQuestionBlocked` refuses an expired, closed, already-answered
+   * or no-longer-listed question before anything is composed, and only one answer is in
+   * flight at a time. A dialog is single-use on the Host, so an answer the Host cannot
+   * confirm is dropped and never replayed — the reference's deterministic answer id
+   * (use-factory-questions.ts:56-63) has no wire counterpart here, and not sending twice is
+   * what keeps one dialog from being answered twice.
+   */
+  async function answerQuestion(question: PiQuestionView, response: PiQuestionAnswer) {
+    if (client === null) return
+    if (answerLock.current !== null) return
+    const key: string = piQuestionKey(question)
+    const blocked: string | null = piQuestionBlocked(question, {
+      listed: questionsRef.current,
+      settled: Array.from(answeredQuestions.current)
+    })
+    if (blocked !== null) {
+      setNote(blocked)
+      // Nothing on the Host can still be waiting for this card, so stop showing it.
+      setQuestions(current => current.filter(item => piQuestionKey(item) !== key))
+      return
+    }
+    answerLock.current = key
+    setAnswering(key)
+    setNote(null)
+    const startedAt = session.generation
+    try {
+      await client.respondPiQuestion(question, response)
+      if (generationRef.current !== startedAt) return
+      answeredQuestions.current.add(key)
+      setQuestions(current => current.filter(item => piQuestionKey(item) !== key))
+      setNote('Your answer was sent.')
+      void loadQuestions()
+    } catch (failure) {
+      if (generationRef.current !== startedAt) return
+      if (isSessionLost(failure)) {
+        session.reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
+        return
+      }
+      if (failure instanceof LoomProtocolError) {
+        // Nothing left this app: the card stays exactly as it was.
+        setNote(describeError(failure, 'This answer could not be composed.'))
+        return
+      }
+      // The Host answered and said no (the dialog expired, was already consumed, or this
+      // account may not answer it), or the wire broke: never resend this answer. The card is
+      // dropped now and the Host's own list decides whether it comes back.
+      setQuestions(current => current.filter(item => piQuestionKey(item) !== key))
+      setNote(describeError(failure, 'The Host did not confirm this answer. Nothing was resent.'))
+      void loadQuestions()
+    } finally {
+      answerLock.current = null
+      if (generationRef.current === startedAt) setAnswering(null)
     }
   }
 
@@ -599,6 +742,138 @@ export default function ThreadScreen() {
             ))
           : null}
 
+        {questionsError !== null ? (
+          <View style={[styles.notice, { borderColor: theme.colors.border, borderRadius: theme.radius.control }]}>
+            <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>{questionsError}</Text>
+          </View>
+        ) : null}
+
+        {questions.map(question => {
+          const key: string = piQuestionKey(question)
+          const request = question.request
+          const unavailable: string | null = piQuestionUnavailable(question.status)
+          const busy = answering === key
+          const blocked = busy || answering !== null || unavailable !== null
+          const answer = answers[key] ?? request.prefill ?? ''
+          const asking = request.method === 'input' || request.method === 'editor'
+          return (
+            <View
+              key={key}
+              testID={`question-${request.id}`}
+              style={[styles.approval, { backgroundColor: theme.colors.card, borderColor: theme.colors.border, borderRadius: theme.radius.surface }]}
+            >
+              <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta, letterSpacing: 0.6 }}>WAITING FOR YOUR ANSWER</Text>
+              <Text style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600' }}>{request.title}</Text>
+              {request.message !== null ? (
+                <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>{request.message}</Text>
+              ) : null}
+              {unavailable !== null ? (
+                <Text style={{ color: theme.colors.danger, fontSize: theme.text.meta }}>{unavailable}</Text>
+              ) : null}
+              {asking && unavailable === null ? (
+                <PiAnswerInput
+                  testID={`question-input-${request.id}`}
+                  value={answer}
+                  onChangeText={next => setAnswers(current => ({ ...current, [key]: next }))}
+                  placeholder={request.placeholder ?? ''}
+                  placeholderTextColor={theme.colors.muted}
+                  multiline={request.method === 'editor'}
+                  editable={!busy}
+                  style={[
+                    styles.questionInput,
+                    {
+                      backgroundColor: theme.colors.background,
+                      borderColor: theme.colors.border,
+                      color: theme.colors.text,
+                      fontSize: theme.text.body,
+                      borderRadius: theme.radius.control
+                    }
+                  ]}
+                />
+              ) : null}
+              <View style={styles.pendingActions}>
+                {request.method === 'select' && unavailable === null
+                  ? request.options.map(option => (
+                      <Pressable
+                        key={option}
+                        testID={`question-option-${option}`}
+                        onPress={() => {
+                          void answerQuestion(question, { value: option })
+                        }}
+                        disabled={blocked}
+                        accessibilityRole="button"
+                        accessibilityLabel={option}
+                        style={[styles.pendingButton, { borderColor: theme.colors.border, borderRadius: theme.radius.control, opacity: blocked ? 0.5 : 1 }]}
+                      >
+                        <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>{option}</Text>
+                      </Pressable>
+                    ))
+                  : null}
+                {request.method === 'confirm' && unavailable === null ? (
+                  <>
+                    <Pressable
+                      testID={`question-yes-${request.id}`}
+                      onPress={() => {
+                        void answerQuestion(question, { confirmed: true })
+                      }}
+                      disabled={blocked}
+                      accessibilityRole="button"
+                      accessibilityLabel="Yes"
+                      style={[styles.pendingButton, { borderColor: theme.colors.border, borderRadius: theme.radius.control, opacity: blocked ? 0.5 : 1 }]}
+                    >
+                      <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>Yes</Text>
+                    </Pressable>
+                    <Pressable
+                      testID={`question-no-${request.id}`}
+                      onPress={() => {
+                        void answerQuestion(question, { confirmed: false })
+                      }}
+                      disabled={blocked}
+                      accessibilityRole="button"
+                      accessibilityLabel="No"
+                      style={[styles.pendingButton, { borderColor: theme.colors.border, borderRadius: theme.radius.control, opacity: blocked ? 0.5 : 1 }]}
+                    >
+                      <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>No</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+                {asking && unavailable === null ? (
+                  <Pressable
+                    testID={`question-submit-${request.id}`}
+                    onPress={() => {
+                      void answerQuestion(question, { value: answer })
+                    }}
+                    disabled={blocked}
+                    accessibilityRole="button"
+                    accessibilityLabel="Send answer"
+                    style={[
+                      styles.pendingButton,
+                      { borderColor: theme.colors.accent, borderRadius: theme.radius.control, opacity: blocked ? 0.5 : 1 }
+                    ]}
+                  >
+                    <Text style={{ color: theme.colors.accent, fontSize: theme.text.body }}>Send answer</Text>
+                  </Pressable>
+                ) : null}
+                {unavailable === null ? (
+                  <Pressable
+                    testID={`question-cancel-${request.id}`}
+                    onPress={() => {
+                      void answerQuestion(question, { cancelled: true })
+                    }}
+                    disabled={blocked}
+                    accessibilityRole="button"
+                    accessibilityLabel="Decline this question"
+                    style={[styles.pendingButton, { borderColor: theme.colors.border, borderRadius: theme.radius.control, opacity: blocked ? 0.5 : 1 }]}
+                  >
+                    <Text style={{ color: theme.colors.muted, fontSize: theme.text.body }}>Decline</Text>
+                  </Pressable>
+                ) : null}
+                {busy ? <ActivityIndicator color={theme.colors.muted} /> : null}
+              </View>
+            </View>
+          )
+        })}
+
         {pendingApprovals.map(item => (
           <PendingNotice key={item.key} {...notice(item)} />
         ))}
@@ -693,6 +968,7 @@ const styles = StyleSheet.create({
   messageHead: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 2 },
   bubble: { borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: 10 },
   approval: { borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 8 },
+  questionInput: { borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: 10, maxHeight: 120 },
   option: { borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: 10, gap: 3 },
   pending: { borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 6, marginHorizontal: 12 },
   pendingBlock: { gap: 6 },

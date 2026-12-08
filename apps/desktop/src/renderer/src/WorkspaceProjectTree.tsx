@@ -36,9 +36,16 @@ export type WorkspaceFileRead = (threadId: string, relative: string) => Promise<
 
 let loader: WorkspaceTreeLoad | null = null
 let reader: WorkspaceFileRead | null = null
+let loaderPreservesTabbedPreview = false
 
-export function registerWorkspaceTreeLoader(next: WorkspaceTreeLoad | null): void {
+export interface WorkspaceTreeLoaderOptions {
+  /** Desktop：树只能在有真实条目时占位，且不得遮住既有文件预览标签页。 */
+  preserveTabbedPreview?: boolean
+}
+
+export function registerWorkspaceTreeLoader(next: WorkspaceTreeLoad | null, options?: WorkspaceTreeLoaderOptions): void {
   loader = next
+  loaderPreservesTabbedPreview = next !== null && options?.preserveTabbedPreview === true
 }
 
 export function registerWorkspaceFileReader(next: WorkspaceFileRead | null): void {
@@ -47,6 +54,60 @@ export function registerWorkspaceFileReader(next: WorkspaceFileRead | null): voi
 
 export function workspaceTreeLoader(): WorkspaceTreeLoad | null {
   return loader
+}
+
+/**
+ * Desktop 的项目树数据来自 Host 既有的 `POST /api/v1/nodes/workspaces/files`（op=list）：
+ * Main 只转发一条固定路由，回来的是 `{ok,value}|{ok,code}`。这里只做纯映射——
+ * 渲染层不碰凭据，也不猜形状。
+ */
+export interface WorkspaceFilesHostPage {
+  ownerName?: string
+  lastHeartbeat?: string | null
+  online?: boolean
+  entries?: { name: string; kind: 'file' | 'dir' }[]
+  truncated?: boolean
+}
+
+/** 与 Web 接线同一条映射（apps/web/src/main.tsx:32-53）：空目录是读取成功，不是失败。 */
+export function workspaceTreeModelFromHostPage(page: WorkspaceFilesHostPage | null, relative: string): WorkspaceTreeModel {
+  const entries = page?.entries ?? []
+  return {
+    ownerName: page?.ownerName ?? '',
+    online: page?.online !== false,
+    lastHeartbeat: page?.lastHeartbeat,
+    status: entries.length === 0 ? 'empty' : 'ready',
+    relative,
+    entries,
+    truncated: page?.truncated
+  }
+}
+
+/**
+ * 失败映射：`workspace_not_found` 与 Web 一致——这个会话没有工作区，树不出现；
+ * 其余失败给出明确状态，由面板写清楚原因，而不是冒充空目录或机器离线。
+ */
+export function workspaceTreeModelFromHostFailure(code: string, relative: string): WorkspaceTreeModel | null {
+  if (code === 'workspace_not_found') return null
+  if (code === 'node_offline') {
+    return { ownerName: '', online: false, lastHeartbeat: null, status: 'offline', relative, entries: [], message: uiAttribute('这台机器不在线，上线后再刷新') }
+  }
+  return { ownerName: '', online: false, lastHeartbeat: null, status: 'error', relative, entries: [], message: workspaceFailureMessage(code) }
+}
+
+function workspaceFailureMessage(code: string): string {
+  if (code === 'nodes_unavailable' || code === 'workspace_unavailable') return uiAttribute('这台电脑还没有开启远程连接，暂时无法读取项目文件')
+  if (code === 'path_rejected' || code === 'invalid_workspace' || code === 'workspace_invalid_request') return uiAttribute('这个目录不能读取')
+  return uiAttribute('项目文件读取失败，请刷新重试')
+}
+
+/**
+ * 树到底能不能占一格。`preserveTabbedPreview`（Desktop）下，只有拿到真实条目才挂载：
+ * 宿主没开、读取失败、空目录、没有工作区都返回 false，既有标签页预览保持可见。
+ */
+export function workspaceTreeVisible(preserveTabbedPreview: boolean, mounted: boolean, failed: boolean, entryCount: number): boolean {
+  if (!mounted || failed) return false
+  return !preserveTabbedPreview || entryCount > 0
 }
 
 export function WorkspaceProjectPane({
@@ -60,6 +121,8 @@ export function WorkspaceProjectPane({
   error,
   everLoaded,
   loading,
+  status,
+  message,
   onOpen,
   onToggle,
   onRefresh,
@@ -74,12 +137,16 @@ export function WorkspaceProjectPane({
   error?: WorkspaceFileError | null
   everLoaded: boolean
   loading?: boolean
+  status?: WorkspaceTreeModel['status']
+  message?: string
   onOpen?(path: string): void
   onToggle?(path: string): void
   onRefresh?(): void
 }): JSX.Element {
-  const offlineCached = !online && everLoaded
-  const offlineEmpty = !online && !everLoaded
+  // 读取失败时先写清楚原因：既不能说成「空目录」，也不能说成「机器不在线」。
+  const failed = status === 'error'
+  const offlineCached = !online && everLoaded && !failed
+  const offlineEmpty = !online && !everLoaded && !failed
   return <div className={`workspace-project-pane${offlineCached ? ' is-offline-cached' : ''}${offlineEmpty ? ' is-offline-empty' : ''}`}>
     {offlineCached && <p className="workspace-offline-banner" role="status">
       {uiAttribute('这台机器不在线 · 最后心跳 {0} 前 · 显示的是离线前的内容', heartbeatAgo(lastHeartbeat))}
@@ -96,7 +163,8 @@ export function WorkspaceProjectPane({
             <UiText zh="刷新" />
           </button>
         </header>
-        {loading && <p className="workspace-project-tree-status"><UiText zh="正在从主人节点读取…" /></p>}
+        {failed && <p className="workspace-project-tree-status" role="alert">{message}</p>}
+        {loading && !failed && <p className="workspace-project-tree-status"><UiText zh="正在从主人节点读取…" /></p>}
         {offlineEmpty && <p className="workspace-project-tree-status"><UiText zh="这台机器不在线，上线后自动加载文件列表" /></p>}
         {!offlineEmpty && !loading && entries.length === 0 && online && <p className="workspace-project-tree-status"><UiText zh="这是空目录" /></p>}
         {!offlineEmpty && entries.length > 0 && <>
@@ -224,7 +292,9 @@ export function LiveWorkspaceProjectTree({ threadId, onOpen }: {
     })
   }
   useEffect(() => { reload() }, [active, threadId])
-  if (!active || !model) return null
+  if (!active) return null
+  if (!workspaceTreeVisible(loaderPreservesTabbedPreview, model !== null, model?.status === 'error', entries.length)) return null
+  if (!model) return null
   const toggle = (path: string): void => {
     const current = findEntry(entries, path)
     if (current?.children) {
@@ -253,7 +323,7 @@ export function LiveWorkspaceProjectTree({ threadId, onOpen }: {
       setError({ path, message })
     })
   }
-  return <WorkspaceProjectPane
+  const pane = <WorkspaceProjectPane
     ownerName={model.ownerName}
     online={model.online && model.status !== 'offline'}
     lastHeartbeat={model.lastHeartbeat}
@@ -264,10 +334,16 @@ export function LiveWorkspaceProjectTree({ threadId, onOpen }: {
     error={error}
     everLoaded={everLoaded}
     loading={loading && !everLoaded}
+    status={model.status}
+    message={model.message}
     onOpen={open}
     onToggle={toggle}
     onRefresh={reload}
   />
+  // Desktop：包一层不带 workspace-project-pane 的元素，让 styles.css 的
+  // `:has(> .workspace-project-pane)` 规则不命中——既有标签页预览不会被隐藏。
+  if (!loaderPreservesTabbedPreview) return pane
+  return <div className="workspace-project-slot" style={{ display: 'flex', flex: 1, minWidth: 0, minHeight: 0 }}>{pane}</div>
 }
 
 function findEntry(entries: WorkspaceTreeEntry[], path: string, prefix = ''): WorkspaceTreeEntry | undefined {
