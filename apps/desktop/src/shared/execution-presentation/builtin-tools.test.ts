@@ -52,7 +52,7 @@ describe('Built-in input presentation', () => {
   it('uses the CLI catalog for all display names without changing internal identities', () => {
     const source = readFileSync('crates/loom-core/src/builtin_tool_transport.rs', 'utf8')
     const identities = [...source.matchAll(/BuiltinToolCliIdentity\s*\{\s*operation: "([^"]+)",\s*group: "([^"]+)",\s*action: "([^"]*)"/gu)]
-    expect(identities).toHaveLength(49)
+    expect(identities).toHaveLength(50)
     expect(BUILTIN_CLI_NAMES).toEqual(Object.fromEntries(identities.map(([, operation, group, action]) =>
       [operation, ['loom', group, action].filter(Boolean).join(' ')])))
     for (const [operation, name] of Object.entries(BUILTIN_CLI_NAMES)) {
