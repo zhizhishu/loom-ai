@@ -11,7 +11,7 @@ import {
 const root = resolve(import.meta.dirname, '..')
 const release = process.argv.includes('--release')
 const profile = release ? 'release' : 'debug'
-const args = ['build', '--package', 'loom-core', '--package', 'loom-host']
+const args = ['build', '--locked', '--package', 'loom-core', '--package', 'loom-host']
 const targetOption = process.argv.indexOf('--target-key')
 const targetKey = targetOption === -1
   ? hostSidecarTargetKey()

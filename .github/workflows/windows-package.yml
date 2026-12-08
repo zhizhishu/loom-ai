@@ -2,13 +2,43 @@ name: Windows x64 package
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - patches/**
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - resources/dsh-hook-executor/**
+      - apps/desktop/**
+      - apps/web/**
+      - packages/**
+      - skills/**
+      - build/**
+      - electron.vite.config.ts
+      - web.vite.config.ts
+      - tsconfig.json
+      - .gitattributes
+      - scripts/build-core.mjs
+      - scripts/after-pack.cjs
+      - scripts/check-release-source.mjs
+      - scripts/copy-pdfjs-assets.mjs
+      - scripts/loom-canvas/**
+      - scripts/lib/**
+      - scripts/package-windows.mjs
+      - scripts/verify-windows-release.mjs
+      - .github/workflows/windows-package.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-package-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unsigned-package:
@@ -39,6 +69,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build and verify unsigned NSIS package
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm dist:windows:x64
 
       - name: Upload unsigned package evidence

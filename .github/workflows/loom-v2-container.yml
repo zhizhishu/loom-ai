@@ -20,7 +20,11 @@ on:
     paths:
       - docker/**
       - crates/**
-      - apps/**
+      - apps/desktop/**
+      - apps/web/**
+      - packages/**
+      - resources/dsh-hook-executor/**
+      - patches/**
       - skills/**
       - third-party/cospan/**
       - scripts/loom-canvas/**
@@ -28,7 +32,13 @@ on:
       - Cargo.*
       - LICENSE
       - package.json
+      - pnpm-workspace.yaml
+      - tsconfig.json
+      - web.vite.config.ts
+      - .gitattributes
       - scripts/build-server.mjs
+      - scripts/copy-pdfjs-assets.mjs
+      - scripts/install-server.*
       - scripts/package-embedded-pi.mjs
       - scripts/runtime/pi-source/**
       - scripts/lib/**
@@ -44,7 +54,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: loom-container-candidate-${{ github.ref }}-${{ github.event_name }}-${{ inputs.publish && 'publish' || 'check' }}
+  group: loom-container-candidate-${{ github.ref }}-${{ github.event_name }}-${{ inputs.publish && 'publish' || 'check' }}-${{ github.sha }}
   cancel-in-progress: ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)) }}
 
 env:

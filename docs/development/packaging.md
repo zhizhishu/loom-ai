@@ -24,6 +24,9 @@ pnpm core:build
 pnpm build:desktop
 ```
 
+所有 `core:build*` 命令都经 [`scripts/build-core.mjs`](../../scripts/build-core.mjs) 调用 Cargo，并传入 `--locked`：
+`Cargo.lock` 与 `Cargo.toml` 不一致时构建直接失败，不会静默改写锁文件。
+
 生成可直接运行、仅供本地工程验收的 unsigned/ad-hoc `.app`：
 
 ```bash
@@ -85,10 +88,20 @@ pnpm dist:mac
 `LOOM-<version>-<arch>` 文件名；文件名由 `package.json#build.mac.artifactName` 决定，DMG
 内部仍是 `LOOM.app`。
 
-只允许从 `main` 手动运行的 `.github/workflows/macos-package.yml` 用零 Secrets 的 ad-hoc 路径复现同一集合：
-`macos-15` runner 固定 Node 24.14.1、pnpm 11.20.0、Rust 1.97.1 与 frozen lockfile，依次执行 `pnpm dist:mac` 和
-`node scripts/verify-macos-app.mjs arm64`，只上传 DMG、ZIP 与 `latest-mac.yml`（保留 7 天）。该 workflow 不读取
-Keychain 证书、不进入 `release-signing` 环境，因此不是 Developer ID 签名、公证或自动升级连续性的发布证据。
+`.github/workflows/macos-package.yml` 用零 Secrets 的 ad-hoc 路径复现同一集合。合并到 `main` 且推送命中该
+workflow `push.paths` 声明的构建路径（例如 `package.json`、`pnpm-lock.yaml`、`Cargo.toml`、`Cargo.lock`、
+`crates/**`、`apps/desktop/**`、`apps/web/**`、`packages/**`、`skills/**`、`build/**`、`scripts/build-core.mjs`、
+`scripts/lib/**`）时自动触发；`workflow_dispatch` 保留用于从 `main` 手动重跑。
+`macos-15` runner 固定 Node 24.14.1、pnpm 11.20.0、Rust 1.97.1 与 frozen lockfile，安装 Node 后立即断言 runner 为原生
+`darwin`/`arm64`，随后依次执行 `pnpm dist:mac`、`node scripts/verify-macos-app.mjs arm64` 和 `dist/` 归档非空检查
+（至少一个非空 `.dmg`、至少一个非空 `.zip` 与非空 `latest-mac.yml`），只上传 DMG、ZIP 与 `latest-mac.yml`（保留
+7 天）。该 workflow 不读取 Keychain 证书、不进入 `release-signing` 环境，因此不是 Developer ID 签名、公证或自动升级
+连续性的发布证据。
+
+该 workflow 绿只证明 Desktop 客户端主壳与内置 Core/CLI 二进制的 ad-hoc 签名、架构和归档存在性验证通过。当前 Desktop
+安装器不打包 Pi、DSH、office、computer 等 Product Runtime：这些 Runtime 由独立打包脚本和独立 qualification lane
+产出，不在 `package.json#build.mac.extraResources` 中。因此绿包不得表述为任何 Runtime 已安装、已可运行或已准入，
+也不能替代本文其余签名与 Runtime 证据。
 
 ## 主动检查更新发布集合
 
