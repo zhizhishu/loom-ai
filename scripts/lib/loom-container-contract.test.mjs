@@ -15,13 +15,13 @@ const readme = read('docker/README.md')
 // This suite is a static contract only: it needs no Docker daemon, no network
 // and no Server binary, so it can run before any build work is spent.
 
-test('the container workflow checks main and candidate branches with opt-in dispatch publishing', () => {
+test('the container workflow checks main pushes and opt-in dispatch publishing', () => {
   assert.match(workflow, /^on:\s*$/m)
   assert.match(workflow, /^  workflow_dispatch:\s*$/m)
   assert.match(workflow, /^  push:\s*$/m)
   const branches = workflow.match(/^    branches:\n((?:      - [^\n]+\n)+)/m)?.[1]
   assert.ok(branches, 'push must declare its branch allowlist')
-  assert.deepEqual(branches.trim().split('\n').map(line => line.trim()), ['- main', "- 'cand/*'"])
+  assert.deepEqual(branches.trim().split('\n').map(line => line.trim()), ['- main'])
   assert.match(workflow, /^    paths:\s*$/m)
   for (const path of ['docker/**', 'scripts/package-embedded-pi.mjs', 'scripts/runtime/pi-source/**', '.github/workflows/loom-v2-container.yml', '.github/workflows/loom-v2-e3-linux.yml', '.github/workflows/full-check.yml', 'scripts/lib/loom-container-contract.test.mjs']) {
     assert.ok(workflow.includes(`      - ${path}`), `push paths must include ${path}`)

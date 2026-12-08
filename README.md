@@ -116,6 +116,19 @@ Desktop and standalone Server share the Host implementation. Each instance has i
 | Connect another device | [Desktop Web](./docs/guides/server-access.md) · [Server installation](./docs/guides/installation.md) · [Connection options](./docs/guides/server-access.md) |
 | Build from source or contribute | [Developer guide](https://github.com/zhizhishu/loom-ai/blob/main/docs/development/README.md) · [Architecture](https://github.com/zhizhishu/loom-ai/blob/main/docs/architecture/README.md) · [Compatibility evidence](https://github.com/zhizhishu/loom-ai/blob/main/docs/runtime-compatibility.md) |
 
+**Project documents**
+
+| Document | What it covers |
+| --- | --- |
+| [PRODUCT.md](./PRODUCT.md) | What LOOM is for, who it serves, and what it does not claim |
+| [DESIGN.md](./DESIGN.md) | Visual system and interaction principles |
+| [CONTEXT.md](./CONTEXT.md) | Domain glossary and stable product terminology |
+| [LOOM-IMPLEMENTATION.md](./LOOM-IMPLEMENTATION.md) | Implementation progress, failures, and acceptance evidence |
+| [docs/decisions/CURRENT.md](./docs/decisions/CURRENT.md) | Current product decisions and their authority |
+| [docs/loom/LOOM-ARCHITECTURE.md](./docs/loom/LOOM-ARCHITECTURE.md) | Architecture and the reuse source for each layer |
+| [SECURITY.md](./SECURITY.md) | Report a vulnerability privately |
+| [CONTRIBUTING.md](./CONTRIBUTING.md) | Contribution rules and the documentation map |
+
 The engineering guides are primarily in Chinese. Start with the developer guide for environment setup and isolated development data, then:
 
 ```sh

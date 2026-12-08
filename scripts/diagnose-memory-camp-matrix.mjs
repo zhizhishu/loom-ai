@@ -35,7 +35,7 @@ const adapters = selectAdapters(process.env.LOOM_MEMORY_CAMP_ADAPTERS ?? 'all')
 const runStamp = new Date().toISOString().replaceAll(':', '').replaceAll('.', '-')
 const reportDirectory = process.env.LOOM_MEMORY_CAMP_REPORT_DIR
   ? resolve(process.env.LOOM_MEMORY_CAMP_REPORT_DIR)
-  : join(root, 'artifacts', `memory-camp-matrix-${runStamp}`)
+  : join(root, '_artifacts', `memory-camp-matrix-${runStamp}`)
 const aggregatePath = process.env.LOOM_MEMORY_CAMP_MATRIX_REPORT
   ? resolve(process.env.LOOM_MEMORY_CAMP_MATRIX_REPORT)
   : join(reportDirectory, 'summary.json')

@@ -94,8 +94,9 @@ jobs:
                 ;;
             esac
 
+            # Root governance docs, contributing/ and legal/ also gate docs:check:ci.
             case "$file" in
-              docs/*|README*|CONTRIBUTING*|SECURITY*|CODE_OF_CONDUCT*|scripts/check-doc-*|scripts/lib/doc-*)
+              docs/*|README*|CONTEXT.md|LOOM-IMPLEMENTATION.md|PRODUCT.md|DESIGN.md|CONTRIBUTING*|SECURITY*|CODE_OF_CONDUCT*|THIRD_PARTY_NOTICES.md|contributing/*|legal/*|scripts/check-doc-*|scripts/lib/doc-*)
                 docs=true
                 ;;
             esac

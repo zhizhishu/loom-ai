@@ -5,6 +5,13 @@
 > **2026-12-05 Wave 3 收官交付总账（唯一冻结实测提交 `f674e00d` + 治理收口 `bc215488` / `b81d8695`）**：
 > - **Linux 109/109 真浏览器 + 真模型验收（PASS）**：在 Colab 隔离机以唯一冻结提交 `f674e00d9b6c27c6f111106d17d87d28b5c04da1`（`cand/cospan-integration`）单轮 12 段全绿通关 **109/109 PASS**（`strictGate=true`、`videoGate=true`、4 段 MP4 录屏 `h264 1440×900 10fps ≤300s`、双零密钥扫描 0 命中），覆盖聊天图表/Mermaid/KaTeX/生图（V01–V04）、Office 三件套生成与预览（V05–V07）、RokBot 互动画布与公开分享（V08–V09）、Mikka 流式脱敏与人话报错（U20–U21）、Pi/Codex/DSH/Claude 四端实跑及纯手设备 b2（R03–R06, R11）与每助手记忆隔离。完整证据包已锁存 Drive（`loom-wave3-final-109-f674e00d.tar.gz`，md5 `df90c3414843548794b7658aadaa6b0f`）并拉回本机 `_artifacts/acceptance-wave3-final-109-f674e00d/`（2,538 文件哈希 0 差异）。
 > - **单仓治理与远端试编推送**：`bc215488` 完成 13 参考仓归位 `reference/`、`AGENTS.md` 退出公开跟踪并保留本地、`CONTEXT.md` 公开权威收口；`b81d8695` 完成 `reference/UPSTREAMS.md` 13 仓 MIT 核实收口；均通过 `docs:test / docs:check / docs:check:ci`（基线 `f674e00d`）。主线试编 `cand/cospan-integration` 与独立 iOS 试编仓 `cand/ios-rakazo-trial-v2`（`4975f5ce`，64/64 单测 PASS）已推送至 `zhizhishu/loom-ai`（不动 `main`），并触发 macOS 云端截图工作流 `438459460`（Run `47546484366`）；远端 382 条陈年旧分支已完成 8 批原子安全清理（双份 `R.bundle`/`RL.bundle` 100% 兜底，精确保留 10 条受保护分支）。
+>
+> **2026-12-07 最新完成（用户提供的历史证据；本轮只改文档，未独立复跑 CI）**：以下三条晚于上方 2026-11-30 的 `b628f71` 记录，按时间以本段为最新。
+> - **方案1 已合入主线**：`0e3c4b29`（方案1合入）→ PR #21 `acec9e2f` → PR #22 `8203f24e`；`main` 当前为 `8203f24e`。
+> - **PR #22 三路全绿，`main` 自跑双绿**：PR #22 三路流水线全部通过；`main` 上自跑 GitHub Actions CI run `47996264875` 与容器流水线 run `47996264933` 双绿。
+> - **`f674e00d` 的 109 项证据构成**：109 条证据中 **45 条为非模拟（真跑）证据、64 条标注为模拟（simulation-marked）**（45 + 64 = 109）。
+>
+> 以上三条均为用户提供的历史事实；本页未在本机或远端复跑 CI 与容器流水线，也未把这些 run id 平移为其他提交的验收结论。
 
 产品要做什么看 [PRODUCT.md](PRODUCT.md)，已选 Mikka/PiBot 三栏 UI 与用户指定猫耳品牌看 [DESIGN.md](DESIGN.md)，架构与每层复用来源看 [LOOM-ARCHITECTURE](docs/loom/LOOM-ARCHITECTURE.md)，交接与施工规则看 [LOOM-HANDOFF](docs/loom/LOOM-HANDOFF.md)，验收标准看 [LOOM-ACCEPTANCE](docs/loom/LOOM-ACCEPTANCE.md)，参考项目看 [参考锁](docs/loom/LOOM-V2-REFERENCE-LOCK.md)。旧计划（含 P0–P14 原设计）已归档于 [plans-2026-11-18](docs/loom/archive/plans-2026-11-18/README.md)，不在本页重复叙述。
 

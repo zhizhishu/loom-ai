@@ -984,7 +984,7 @@
     },
     {
       "path": "docs/loom/LOOM-V2-REFERENCE-LOCK.md",
-      "exactText": "| **\u0052OVAI** | ../_references/\u0072ovai-ai | f5f4cb26feaba2d09ee5a6e0d73ac53371a2e246 | 当前项目 UI / Team/Thread/Mission/Artifact 的实用体验与数据迁移素材 |",
+      "exactText": "| **\u0052OVAI** | `\u0072ovai-ai` | f5f4cb26feaba2d09ee5a6e0d73ac53371a2e246 | 当前项目 UI / Team/Thread/Mission/Artifact 的实用体验与数据迁移素材 |",
       "expectedCount": 1,
       "category": "upstream_attribution",
       "reason": "Upstream source-mapping fragment keeps the historical reference repository names so the mapping stays traceable.",
@@ -992,7 +992,7 @@
     },
     {
       "path": "docs/loom/LOOM-V2-REFERENCE-LOCK.md",
-      "exactText": "**2026-12-05 `reference/` 归位说明**：本仓 `reference/` 下 13 个 MIT 参考镜像目录的磁盘当前 HEAD 与许可证清单见 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)；Pi、PiBot、ACCP、\u0052OVAI 仍在父级 `../_references/`。实际复用一律以本机磁盘当前 HEAD 为准（严禁按旧 SHA 回退或联网拉取），上表历史固定 SHA 仅作溯源。",
+      "exactText": "**参考仓清单说明**：本仓 `reference/` 下 13 个 MIT 参考镜像目录的磁盘当前 HEAD 与许可证清单见 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)；Pi、PiBot、ACCP、\u0052OVAI 四个参考仓不在本仓镜像内，本页只以上表固定 SHA 作溯源标识。实际复用一律以本机磁盘当前 HEAD 为准（严禁按旧 SHA 回退或联网拉取），上表历史固定 SHA 仅作溯源。",
       "expectedCount": 1,
       "category": "upstream_attribution",
       "reason": "Upstream source-mapping fragment keeps the historical reference repository names so the mapping stays traceable.",
@@ -1040,7 +1040,7 @@
     },
     {
       "path": "docs/loom/LOOM-ARCHITECTURE.md",
-      "exactText": "路径相对各参考仓库根；13 个归位本仓 `reference/` 的 MIT 参考镜像当前 HEAD 见 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)，历史参考版本与外部 `../_references/`（`pi-agent`、`pibot`、`accp`、`\u0072ovai-ai`）溯源见 [参考锁](LOOM-V2-REFERENCE-LOCK.md)。仓内 crate 已统一命名：`crates/\u0072ovai-core/*` → `crates/loom-core/*`，`crates/\u0072ovai-web/*` → `crates/loom-web/*`（下表保留原对照行按此映射读取）。“LOOM 只写”是允许新增的全部范围，超出就是造轮子。",
+      "exactText": "路径相对各参考仓库根；13 个归位本仓 `reference/` 的 MIT 参考镜像当前 HEAD 见 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)，历史参考版本与外部参考仓（`pi-agent`、`pibot`、`accp`、`\u0072ovai-ai`）的固定 SHA 溯源见 [参考锁](LOOM-V2-REFERENCE-LOCK.md)。仓内 crate 已统一命名：`crates/\u0072ovai-core/*` → `crates/loom-core/*`，`crates/\u0072ovai-web/*` → `crates/loom-web/*`（下表保留原对照行按此映射读取）。“LOOM 只写”是允许新增的全部范围，超出就是造轮子。",
       "expectedCount": 1,
       "category": "upstream_attribution",
       "reason": "Upstream source-mapping fragment keeps the historical reference repository names so the mapping stays traceable.",

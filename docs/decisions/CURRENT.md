@@ -27,7 +27,7 @@ last_updated: 2026-12-05
 
 | ID | 决定键 | 已决定内容 | 当前权威 |
 | --- | --- | --- | --- |
-| D1 | `builtin-pi` | 主助手 = 内置 Pi + Pi Purge，开箱即用；Pi、DSH、Codex、Claude Code 四个运行端，Claude Code 产品默认禁用，只在隔离验收显式放开。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[Runtime Catalog](../architecture/runtime-catalog-boundaries.md) |
+| D1 | `builtin-pi` | 主助手 = 内置 Pi + Pi Purge，开箱即用；Pi、DSH、Codex、Claude Code 四个运行端，Claude Code 与另外三个外接运行端一样**默认启用**，只按各平台准入规则与资格证据参与（`crates/loom-core/src/runtime_platform_admission.rs`）；只有显式关闭才回到禁用：`LOOM_CLAUDE_RUNTIME_DISABLED=1` 或 `LOOM_CLAUDE_RUNTIME_ENABLED=0`（两者同时命中时关闭优先），平台准入仍照旧生效。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[Runtime Catalog](../architecture/runtime-catalog-boundaries.md) |
 | D2 | `db-zero-migration` | 旧数据库零迁移：LOOM 只接受当前数据契约，检测到未知或历史数据契约即结构化拒绝启动，由用户按全新安装流程重建；不提供原地升级、迁移或自动清理。该决定优先于仍在描述旧库原地升级的既有文案（待相关轨道同步），不代表迁移代码已完成。 | [Availability-first Runtime](../architecture/availability-first-runtime.md)、[Runtime 基础不变量](../architecture/foundational-invariants.md) |
 | D3 | `retire-docs-versions` | 旧 220 条历史 ADR 冻结体系正式退役，正文仅从 Git 历史追溯；同时退役 `docs/versions` 与版本内决策，只保留本页导航、当前主题覆盖与退役登记，并禁止复活目录、迁移清单或编号 ADR。 | [当前决策治理](README.md)、[当前主题覆盖](AUTHORITY-COVERAGE.md)、[退役登记](LEGACY-MAP.md) |
 | D4 | `loom-hard-cut` | 硬切改名已落地：不迁移旧包、旧浏览器状态与旧数据；旧安装按全新安装处理，历史格式只作 B0 冻结样本的负向验收输入。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[硬切外部样本](../../scripts/fixtures/hard-cut-e13/external/README.md) |
