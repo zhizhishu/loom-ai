@@ -252,8 +252,8 @@ async function verifyInstallerConfiguration() {
     throw new Error('the Windows application manifest must carry the LoomAI.Desktop assembly identity')
   }
   // The opt-in uninstall data section must name the real managed data root.
-  if (!installerInclude.includes('RMDir /r "$LOCALAPPDATA\LOOM"')) {
-    throw new Error('the LOOM uninstaller must delete the real %LOCALAPPDATA%\LOOM userData directory')
+  if (!installerInclude.includes('RMDir /r "$LOCALAPPDATA\\LOOM"')) {
+    throw new Error('the LOOM uninstaller must delete the real %LOCALAPPDATA%\\LOOM userData directory')
   }
   const pollMs = nsisDefineNumber(installerInclude, 'LOOM_SHUTDOWN_POLL_MS')
   const gracefulMs = nsisDefineNumber(installerInclude, 'LOOM_GRACEFUL_SHUTDOWN_MS')
@@ -525,6 +525,7 @@ try {
 }
 
 if (process.exitCode) {
+  console.error(report.join('\n'))
   console.error(`Windows verification failed; report: ${reportPath}`)
 } else {
   console.log(`Windows verification passed; report: ${reportPath}`)
