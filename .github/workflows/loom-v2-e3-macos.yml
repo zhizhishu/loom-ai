@@ -181,7 +181,7 @@ jobs:
             "$SRV_BIN" --data-dir "$SRV_DATA" node-list | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const j=JSON.parse(d);const r=(j.nodes||[]).filter(n=>n.role==="remote");console.log(r.length+" "+r.map(n=>n.nodeId+"="+n.status).join(","))})'
           }
 
-          "$SRV_BIN" --data-dir "$SRV_DATA" --listen 127.0.0.1:18767 >"$SRV/server.log" 2>&1 &
+          LOOM_DEPLOYMENT_MODE=personal "$SRV_BIN" --data-dir "$SRV_DATA" --listen 127.0.0.1:18767 >"$SRV/server.log" 2>&1 &
           SRV_PID=$!
           ready=0
           for _ in $(seq 1 60); do
@@ -198,6 +198,7 @@ jobs:
           done
           if [ "$ready" -ne 1 ]; then
             cat "$SRV/server.log"
+            cat "$SRV/list.err" || true
             echo 'Server did not answer node-list within 120s'
             exit 1
           fi
