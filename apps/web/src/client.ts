@@ -453,6 +453,57 @@ function readCloudUser(value: unknown): CloudUser | null {
     ? { id: user.id, displayName: user.displayName, role: user.role } : null
 }
 
+/** 登录态 `/capabilities` 里这一页真正要读的项。`canAccessLocalComputer` 只有 Host 明确
+ *  回 `true` 才算“可以用本机电脑”：字段缺失、`false`、非布尔或整段读不到，一律按不可用处理，
+ *  绝不 fail-open——本机桌面只对 Owner 有意义，猜错就会是一次注定被拒的 local 请求。 */
+export type HostSessionCapabilities = { canAccessLocalComputer: boolean }
+
+export function readHostSessionCapabilities(value: unknown): HostSessionCapabilities {
+  const body = value && typeof value === 'object' ? value as { canAccessLocalComputer?: unknown } : {}
+  return {
+    canAccessLocalComputer: body.canAccessLocalComputer === true
+  }
+}
+
+/** 成员目录的一行：`tenantId` 就是设备共享 ACL 已经认的那个租户值（成员 id，Owner 为
+ *  `owner`），`username` 由 Host 打码且可能为 `null`。邮箱、手机号、令牌等其余字段一律不读、
+ *  不存、不画。 */
+export type MemberDirectoryMember = { tenantId: string; userId: string; displayName: string; username: string | null }
+/** 一页目录：`nextOffset` 为 `null` 表示没有更多；`0` 是第一页本身，永远不是续页。 */
+export type MemberDirectoryPage = { items: MemberDirectoryMember[]; nextOffset: number | null }
+
+/** 搜索词的客户端上限：Host 按**编码后**的查询值算 256 字节，而一个汉字编码后是 9 字节，
+ *  所以光按字符截断不够。这里先把词剪到 64 字，再在编码超长时从尾巴上收，
+ *  这样搜索仍然可用，而不会变成一个被 Host 拒绝的请求。 */
+function directoryQueryTerm(value: string | undefined): string {
+  let term = value?.trim().slice(0, 64) ?? ''
+  while (term.length > 0 && encodeURIComponent(term).length > 200) term = term.slice(0, -1)
+  return term
+}
+
+/** `GET /api/v1/members/directory` → `{items, nextOffset}`。`items` 不是数组就是读不到（不猜空表），
+ *  没有 `tenantId` 的行直接丢掉（没有租户值就不能授权给别人），名字退回打码后的登录名、再退回租户值——
+ *  绝不把邮箱或手机号当成显示名。 */
+export function readMemberDirectoryPage(value: unknown): MemberDirectoryPage | null {
+  if (!value || typeof value !== 'object') return null
+  const body = value as { items?: unknown; nextOffset?: unknown }
+  if (!Array.isArray(body.items)) return null
+  const items: MemberDirectoryMember[] = []
+  for (const entry of body.items) {
+    if (!entry || typeof entry !== 'object') continue
+    const row = entry as Record<string, unknown>
+    const tenantId = typeof row.tenantId === 'string' ? row.tenantId.trim() : ''
+    if (!tenantId) continue
+    const masked = typeof row.username === 'string' ? row.username.trim() : ''
+    const userId = typeof row.userId === 'string' && row.userId ? row.userId : tenantId
+    const named = typeof row.displayName === 'string' ? row.displayName.trim() : ''
+    items.push({ tenantId, userId, displayName: named || masked || tenantId, username: masked || null })
+  }
+  const nextOffset = typeof body.nextOffset === 'number' && Number.isSafeInteger(body.nextOffset) && body.nextOffset > 0
+    ? body.nextOffset : null
+  return { items, nextOffset }
+}
+
 /** 边界云人员的固定路由：名册、新建、逐个移除，以及一个群聊的成员增删。
  * 每一段都只装 Host 自己签发的 id，不允许拼出别的路径。 */
 type CloudRoute = 'cloud/users' | `cloud/users/${string}` | 'cloud/camp-members' | `cloud/camp-members/${string}` | `cloud/camp-members/${string}/${string}`
@@ -705,7 +756,16 @@ function readAdminInspect(value: unknown): AdminInspect {
 type AccountApiPath = `auth/${string}` | `admin/${string}` | 'shares' | `shares/${string}`
 
 type RemoteComputerPath = `computer/nodes/${string}`
+/** 成员目录：路径段只有一个，变化全在查询串里（`q`/`limit`/`offset`）。 */
+type MemberDirectoryPath = 'members/directory' | `members/directory?${string}`
 type WorkbenchPath = RemoteComputerPath | 'computer/agents/list' | 'computer/agents/grant' | 'computer/agents/revoke' | 'computer/agents/mode' | 'computer/agents/mode/status' | 'computer/agents/approvals/list' | 'computer/agents/approvals/decide' | 'native-discovery' | 'native-discovery/preview' | 'native-discovery/import-mcp' | 'computer/status' | 'computer/view' | 'computer/frame' | 'computer/control' | 'computer/control/heartbeat' | 'computer/control/release' | 'computer/view/stop' | 'computer/input'
+
+/** Web 适配层比 `HostWorkbench` 多出的两件东西：登录态能力与成员目录。共享页面一律按
+ *  可选端口读（`typeof port.x === 'function'`），桌面端一个都没有，所以桌面行为不变。 */
+export type WebWorkbenchExtras = {
+  capabilities(): Promise<HostSessionCapabilities>
+  memberDirectory(input?: { q?: string; limit?: number; offset?: number }): Promise<MemberDirectoryPage>
+}
 
 export class ConsoleClient {
   readonly origin: string
@@ -1633,6 +1693,30 @@ export class ConsoleClient {
     return nodes
   }
 
+  /** 登录态 `/capabilities`：本页只读 `canAccessLocalComputer` 与角色，两项都由 Host 裁决。
+   *  这里不做失败回落——调用方拿到拒绝或未知时按“不能用本机”处理；一个挂住的答复也不会
+   *  把页面卡在“正在加载”，到点算一次失败（不把整页判成离线）。 */
+  async capabilities(): Promise<HostSessionCapabilities> {
+    return readHostSessionCapabilities(await this.#json<unknown>('capabilities', { method: 'GET', signal: AbortSignal.timeout(10_000) }))
+  }
+
+  /** 成员目录（登录态、租户内部）：只有搜索词、页码与上限进查询串，`limit` 锁在 1..50。
+   *  返回的行只带 `tenantId`/`userId`/`displayName`/`username`；选好后仍然把 `tenantId` 交给
+   *  既有的设备共享 ACL，用户名永远不会被当成租户值。 */
+  async memberDirectory(input: { q?: string; limit?: number; offset?: number } = {}): Promise<MemberDirectoryPage> {
+    const query = new URLSearchParams()
+    // Host 自己的契约：q 去空白、最多 64 字且编码值不超 256 字节；limit 默认 20、硬上限 50；
+    // offset 从 0 起（省略就是第一页）。空搜索词不进查询串：Host 会把空值当一次拒绝。
+    const term = directoryQueryTerm(input.q)
+    if (term) query.set('q', term)
+    query.set('limit', String(Math.min(50, Math.max(1, Number.isSafeInteger(input.limit) ? input.limit! : 20))))
+    if (Number.isSafeInteger(input.offset) && (input.offset ?? 0) > 0) query.set('offset', String(input.offset))
+    const body = await this.#json<unknown>(`members/directory?${query.toString()}`, { method: 'GET' })
+    const page = readMemberDirectoryPage(body)
+    if (page === null) throw new HttpRequestError(0, 'directory_unavailable', '成员目录的答复无效，没有显示任何默认值。')
+    return page
+  }
+
   /** Login devices registered in the Host's Web boundary. Only the Web adapter
    * supplies this provider; Desktop does not show the block. */
   readonly devices: PairedDevicesApi = {
@@ -2146,8 +2230,12 @@ export class ConsoleClient {
     await this.#cloud<unknown>(`cloud/users/${encodeURIComponent(userId)}`, 'DELETE')
   }
 
-  /** Fixed-route Host adapters share the existing authenticated transport. */
-  readonly workbench: HostWorkbench = {
+  /** Fixed-route Host adapters share the existing authenticated transport.
+   *  Web 比 `HostWorkbench` 多出两个端口（登录态能力与成员目录），合并类型让共享页面能按可选
+   *  端口读到它们；Desktop 没有这两个端口，那里依然什么也不变。 */
+  readonly workbench: HostWorkbench & WebWorkbenchExtras = {
+    capabilities: () => this.capabilities(),
+    memberDirectory: input => this.memberDirectory(input),
     catalog: threadId => this.#workbenchJson<NativeCatalog>('native-discovery', threadId ? { threadId } : {}),
     preview: (sourceId, expectedDigest, threadId) => this.#workbenchJson<NativePreview>('native-discovery/preview', { sourceId, expectedDigest, ...(threadId ? { threadId } : {}) }),
     importMcp: (sourceId, expectedDigest, expectedConfigDigest, threadId) => this.#workbenchJson('native-discovery/import-mcp', { sourceId, expectedDigest, expectedConfigDigest, consent: true, ...(threadId ? { threadId } : {}) }),
@@ -2243,7 +2331,7 @@ export class ConsoleClient {
     return this.#json('workspaces', { method: 'POST', body: JSON.stringify({ path, offset }) })
   }
 
-  async #json<T>(path: WorkbenchPath | 'session' | 'session/renew' | 'channels' | 'updates' | 'workspaces' | 'uploads' | 'uploads/reconcile' | 'files' | 'downloads' | 'avatars', options: RequestInit = {}, recovery = false): Promise<T> {
+  async #json<T>(path: WorkbenchPath | MemberDirectoryPath | 'capabilities' | 'session' | 'session/renew' | 'channels' | 'updates' | 'workspaces' | 'uploads' | 'uploads/reconcile' | 'files' | 'downloads' | 'avatars', options: RequestInit = {}, recovery = false): Promise<T> {
     const generation = this.#generation
     const response = await this.#authorized(path, options, recovery)
     const result = await this.#readResponse(() => response.json(), generation, options.signal, path !== 'session/renew') as T
@@ -2265,7 +2353,7 @@ export class ConsoleClient {
     }
   }
 
-  async #authorized(path: WorkbenchPath | 'session' | 'session/renew' | 'channels' | 'updates' | 'request' | 'events' | 'logout' | 'workspaces' | 'uploads' | 'uploads/reconcile' | 'files' | 'files/bytes' | 'attachments' | 'downloads' | 'avatars', options: RequestInit = {}, recovery = false): Promise<Response> {
+  async #authorized(path: WorkbenchPath | MemberDirectoryPath | 'capabilities' | 'session' | 'session/renew' | 'channels' | 'updates' | 'request' | 'events' | 'logout' | 'workspaces' | 'uploads' | 'uploads/reconcile' | 'files' | 'files/bytes' | 'attachments' | 'downloads' | 'avatars', options: RequestInit = {}, recovery = false): Promise<Response> {
     if (!this.#token) throw new SessionRequired()
     const internal = recovery || ['session', 'session/renew', 'events', 'logout', 'uploads/reconcile'].includes(path)
     // Pending domain submissions block new commands/uploads at their admission

@@ -32,6 +32,8 @@ use loom_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+// `optional()` on `query_row`: a dialog row legitimately may not exist yet.
+use rusqlite::OptionalExtension as _;
 use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncWriteExt, BufReader},
@@ -2079,6 +2081,58 @@ impl PiHost {
         &self.host_instance_id
     }
 
+    /// The frozen Session bootstrap this Host launched the current Run with, so a read-only
+    /// subagent child inherits the SAME frozen Rules projection instead of re-reading the mutable
+    /// member selection (which may already belong to the next Run).
+    ///
+    /// The caller names the Run/epoch it believes it is serving (`PiRuntime`'s own view), so this is
+    /// deliberately not "whatever the Host owns right now": the frozen binding, the live owner and
+    /// the request must all agree, and the bootstrap bytes must still hash to the digest the launch
+    /// recorded.
+    ///
+    /// `Ok(None)` means only one thing: this Host carries no frozen binding document at all
+    /// (released, or never activated), so there is nothing to inherit. Anything that cannot be
+    /// proven — no live owner, another Host instance, another Run or epoch, a rewritten bootstrap —
+    /// is an error, because a child that silently loses its inherited Rules is worse than no child.
+    ///
+    /// Both locks are taken as separate short reads, exactly like [`Self::route_message`]:
+    /// `bind`/`release`/`cleanup_for_release` hold `owner` while they read the binding, so nesting
+    /// these two in the opposite order would invert that order.
+    pub(crate) async fn frozen_bootstrap(
+        &self,
+        agent_run_id: &str,
+        execution_epoch: i64,
+    ) -> Result<Option<String>> {
+        let Some(binding) = self.binding_document.read().await.clone() else {
+            return Ok(None);
+        };
+        let owner = self
+            .owner
+            .read()
+            .await
+            .clone()
+            .context("Pi frozen bootstrap has no live AgentRun owner")?;
+        anyhow::ensure!(
+            binding.host_instance_id == self.host_instance_id,
+            "Pi frozen bootstrap belongs to another Host instance"
+        );
+        anyhow::ensure!(
+            binding.agent_run_id == owner.agent_run_id
+                && binding.execution_epoch == owner.execution_epoch
+                && binding.agent_run_id == agent_run_id
+                && binding.execution_epoch == execution_epoch,
+            "Pi frozen bootstrap belongs to another AgentRun"
+        );
+        // Same derivation the launch paths record (`bootstrap_payload_digest`), so a bootstrap
+        // rewritten or relocated after the launch can never be inherited as if it were frozen.
+        anyhow::ensure!(
+            format!("{:x}", Sha256::digest(binding.bootstrap.as_bytes()))
+                == binding.bootstrap_payload_digest,
+            "Pi frozen bootstrap no longer matches its recorded digest"
+        );
+        Ok(Some(binding.bootstrap))
+    }
+
     pub(crate) fn pid(&self) -> Option<u32> {
         self.child.try_lock().ok().and_then(|child| child.id())
     }
@@ -2527,6 +2581,400 @@ impl PiHost {
     }
 }
 
+/// Durable projection of one Pi dialog; the adapter owns exactly one of these.
+///
+/// It borrows the authority connection the Application already holds — never a second connection,
+/// never a process global — so a pending question survives a Core restart while every write still
+/// serialises with the single authority writer. Each method is one closed unit of synchronous
+/// SQLite work: the only await inside is acquiring the mutex, and the guard is never held across an
+/// await point.
+///
+/// The state machine is the local port of `reference/mikka-current/lib/factory/questions/store.ts`
+/// (MIT): a question is created `open` with a deadline (`store.ts:472`), becomes `answered` with an
+/// answer fingerprint (`store.ts:689`), and is otherwise only ever `expired` (deadline passed) or
+/// `superseded` (its Host instance is gone or replaced). No status ever moves back except the one
+/// explicit revert used when a recorded answer fails to reach the native session.
+pub(crate) struct PiPendingQuestionStore {
+    database: Arc<Mutex<crate::db::Database>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PiPendingQuestionStatus {
+    Open,
+    Answered,
+    Expired,
+    Superseded,
+}
+
+impl PiPendingQuestionStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Answered => "answered",
+            Self::Expired => "expired",
+            Self::Superseded => "superseded",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self> {
+        Ok(match value {
+            "open" => Self::Open,
+            "answered" => Self::Answered,
+            "expired" => Self::Expired,
+            "superseded" => Self::Superseded,
+            other => bail!("unknown pi_pending_question status {other}"),
+        })
+    }
+}
+
+/// One decoded row: exactly what a projection or an answer decision needs.
+#[derive(Debug, Clone)]
+struct PiPendingQuestion {
+    host_instance_id: String,
+    id: String,
+    agent_run_id: String,
+    execution_epoch: i64,
+    camp_id: String,
+    request: super::ExtensionUiRequest,
+    status: PiPendingQuestionStatus,
+    revision: i64,
+    expires_at_epoch_ms: Option<i64>,
+    answer_fingerprint: Option<String>,
+}
+
+struct PiPendingQuestionRaw {
+    host_instance_id: String,
+    id: String,
+    agent_run_id: String,
+    execution_epoch: i64,
+    camp_id: String,
+    request_json: String,
+    status: String,
+    revision: i64,
+    expires_at_epoch_ms: Option<i64>,
+    answer_fingerprint: Option<String>,
+}
+
+const PI_PENDING_QUESTION_COLUMNS: &str = "host_instance_id,id,agent_run_id,execution_epoch,camp_id,request_json,status,revision,\
+     expires_at_epoch_ms,answer_fingerprint";
+
+fn pi_pending_question_raw(row: &rusqlite::Row<'_>) -> rusqlite::Result<PiPendingQuestionRaw> {
+    Ok(PiPendingQuestionRaw {
+        host_instance_id: row.get(0)?,
+        id: row.get(1)?,
+        agent_run_id: row.get(2)?,
+        execution_epoch: row.get(3)?,
+        camp_id: row.get(4)?,
+        request_json: row.get(5)?,
+        status: row.get(6)?,
+        revision: row.get(7)?,
+        expires_at_epoch_ms: row.get(8)?,
+        answer_fingerprint: row.get(9)?,
+    })
+}
+
+impl TryFrom<PiPendingQuestionRaw> for PiPendingQuestion {
+    type Error = anyhow::Error;
+
+    fn try_from(raw: PiPendingQuestionRaw) -> Result<Self> {
+        Ok(Self {
+            host_instance_id: raw.host_instance_id,
+            id: raw.id,
+            agent_run_id: raw.agent_run_id,
+            execution_epoch: raw.execution_epoch,
+            camp_id: raw.camp_id,
+            request: serde_json::from_str(&raw.request_json)
+                .context("pi_pending_question request_json is not a Pi dialog")?,
+            status: PiPendingQuestionStatus::parse(&raw.status)?,
+            revision: raw.revision,
+            expires_at_epoch_ms: raw.expires_at_epoch_ms,
+            answer_fingerprint: raw.answer_fingerprint,
+        })
+    }
+}
+
+/// Mikka's answer fingerprint (MIT `questions/contract.ts:17-32` + `questions/store.ts:628-637`):
+/// sha256 over the canonical envelope, so transport key order can never change what counts as "the
+/// same answer". An identical retry is a replay; anything else for an answered question is a
+/// conflict, and neither ever reaches the native session twice.
+fn pi_pending_answer_fingerprint(answer: &super::ExtensionUiAnswer) -> Result<String> {
+    canonical_json_digest(&json!({
+        "source": "human",
+        "threadId": answer.thread_id,
+        "agentRunId": answer.agent_run_id,
+        "executionEpoch": answer.execution_epoch,
+        "hostInstanceId": answer.host_instance_id,
+        "requestId": answer.request_id,
+        "value": answer.value,
+        "confirmed": answer.confirmed,
+        "cancelled": answer.cancelled,
+    }))
+}
+
+fn pi_pending_timestamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// The deadline a recorded question is born with.
+///
+/// The dialog's own native timeout wins; a dialog with none gets Mikka's own default
+/// (`reference/mikka-current/lib/factory/questions/store.ts:472`: `now() + interval '24 hours'`).
+/// Without a bounded default an orphan row of a vanished Host never expires, and the restart
+/// projection would keep showing it as answerable-in-principle forever.
+fn pi_pending_question_deadline(timeout_ms: Option<u64>, now_ms: i64) -> i64 {
+    const DEFAULT_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+    timeout_ms.map_or(now_ms.saturating_add(DEFAULT_TTL_MS), |ms| {
+        now_ms.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX))
+    })
+}
+
+/// What one answer attempt may do, decided only from the durable row plus its signed fingerprint
+/// (MIT `questions/store.ts:628-637`): an identical retry is a replay, a different answer for an
+/// answered question is a conflict, a closed or past-deadline question is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PiPendingAnswerDecision {
+    Replay,
+    Accept,
+    Expire,
+    Refuse(&'static str),
+}
+
+fn pi_pending_answer_decision(
+    status: PiPendingQuestionStatus,
+    stored_fingerprint: Option<&str>,
+    answer_fingerprint: &str,
+    expires_at_epoch_ms: Option<i64>,
+    now_ms: i64,
+) -> PiPendingAnswerDecision {
+    match status {
+        PiPendingQuestionStatus::Answered => {
+            if stored_fingerprint == Some(answer_fingerprint) {
+                PiPendingAnswerDecision::Replay
+            } else {
+                PiPendingAnswerDecision::Refuse("Pi 该问题已由另一个回答终结，拒绝重放")
+            }
+        }
+        PiPendingQuestionStatus::Expired => {
+            PiPendingAnswerDecision::Refuse("Pi 该问题已过期，不能再作答")
+        }
+        PiPendingQuestionStatus::Superseded => {
+            PiPendingAnswerDecision::Refuse("Pi Host 实例已重启或失效，该问题已作废，不能作答")
+        }
+        PiPendingQuestionStatus::Open => match expires_at_epoch_ms {
+            Some(deadline) if deadline <= now_ms => PiPendingAnswerDecision::Expire,
+            _ => PiPendingAnswerDecision::Accept,
+        },
+    }
+}
+
+/// How a still-`open` durable row is shown when no live Host can answer it: the effective status is
+/// derived from the clock and the live-instance set at read time, exactly like Mikka's `currentView`
+/// with `persist=false` (`store.ts:252-275`), so a GET never writes.
+fn pi_pending_question_projection(
+    expires_at_epoch_ms: Option<i64>,
+    instance_live: bool,
+    now_ms: i64,
+) -> (&'static str, bool, &'static str) {
+    if expires_at_epoch_ms.is_some_and(|deadline| deadline <= now_ms) {
+        (
+            "expired",
+            !instance_live,
+            "该 Pi 问题已过期，不能再作答；请在原始 Run 重新发起提问",
+        )
+    } else if !instance_live {
+        (
+            "invalidated",
+            true,
+            "Pi Host 实例已重启或失效，该问题不能作答；请在原始 Run 重新发起提问",
+        )
+    } else {
+        (
+            "invalidated",
+            false,
+            "Pi 会话已不再等待该问题，不能作答；请在原始 Run 重新发起提问",
+        )
+    }
+}
+
+impl PiPendingQuestionStore {
+    pub(crate) fn new(database: Arc<Mutex<crate::db::Database>>) -> Self {
+        Self { database }
+    }
+
+    /// Create the `open` row for one dialog and report whether it was actually created. Idempotent
+    /// for the same Host instance and dialog id, so a repeated native request can never fork one
+    /// question into two — and a caller that only ever retires a row it created itself can ask.
+    async fn record_open(&self, question: &PiPendingQuestion) -> Result<bool> {
+        let request_json = serde_json::to_string(&question.request)?;
+        let timestamp = pi_pending_timestamp();
+        let database = self.database.lock().await;
+        let created = database.connection().execute(
+            "INSERT INTO pi_pending_question(
+                 host_instance_id,id,agent_run_id,execution_epoch,camp_id,request_json,
+                 status,revision,expires_at_epoch_ms,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,'open',1,?7,?8,?8)
+             ON CONFLICT(host_instance_id,id) DO NOTHING",
+            rusqlite::params![
+                question.host_instance_id,
+                question.id,
+                question.agent_run_id,
+                question.execution_epoch,
+                question.camp_id,
+                request_json,
+                question.expires_at_epoch_ms,
+                timestamp,
+            ],
+        )?;
+        Ok(created == 1)
+    }
+
+    async fn load(&self, host_instance_id: &str, id: &str) -> Result<Option<PiPendingQuestion>> {
+        let database = self.database.lock().await;
+        let raw = database
+            .connection()
+            .query_row(
+                &format!(
+                    "SELECT {PI_PENDING_QUESTION_COLUMNS} FROM pi_pending_question\n                     WHERE host_instance_id=?1 AND id=?2"
+                ),
+                rusqlite::params![host_instance_id, id],
+                pi_pending_question_raw,
+            )
+            .optional()?;
+        drop(database);
+        raw.map(PiPendingQuestion::try_from).transpose()
+    }
+
+    /// Every still-`open` row a projection could show, newest first, mirroring the pending
+    /// collection's newest-50 discipline (MIT `store.ts:44-46`).
+    async fn open_rows(&self, camp_id: Option<&str>) -> Result<Vec<PiPendingQuestion>> {
+        let database = self.database.lock().await;
+        let mut statement = database.connection().prepare(&format!(
+            "SELECT {PI_PENDING_QUESTION_COLUMNS} FROM pi_pending_question\n             WHERE status='open' AND (?1 IS NULL OR camp_id=?1)\n             ORDER BY created_at DESC, id DESC LIMIT 50"
+        ))?;
+        let rows = statement
+            .query_map(rusqlite::params![camp_id], pi_pending_question_raw)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(statement);
+        drop(database);
+        rows.into_iter().map(PiPendingQuestion::try_from).collect()
+    }
+
+    /// Claim `open -> answered`. `false` means another actor already settled it, which is exactly
+    /// the race the single authority writer cannot lose.
+    async fn settle_answer(
+        &self,
+        question: &PiPendingQuestion,
+        answer_json: &str,
+        fingerprint: &str,
+    ) -> Result<bool> {
+        let timestamp = pi_pending_timestamp();
+        let database = self.database.lock().await;
+        let changed = database.connection().execute(
+            "UPDATE pi_pending_question
+                 SET status='answered',answer_json=?3,answer_fingerprint=?4,answered_at=?5,
+                     revision=revision+1,updated_at=?5
+             WHERE host_instance_id=?1 AND id=?2 AND status='open'",
+            rusqlite::params![
+                question.host_instance_id,
+                question.id,
+                answer_json,
+                fingerprint,
+                timestamp,
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// The one deliberate reverse edge: a claimed answer that never reached the native session goes
+    /// back to `open` so the human can answer again instead of losing the question.
+    async fn reopen(&self, question: &PiPendingQuestion) -> Result<()> {
+        let timestamp = pi_pending_timestamp();
+        let database = self.database.lock().await;
+        database.connection().execute(
+            "UPDATE pi_pending_question
+                 SET status='open',answer_json=NULL,answer_fingerprint=NULL,answered_at=NULL,
+                     revision=revision+1,updated_at=?3
+             WHERE host_instance_id=?1 AND id=?2 AND status='answered'",
+            rusqlite::params![question.host_instance_id, question.id, timestamp],
+        )?;
+        Ok(())
+    }
+
+    /// `open -> expired | superseded` for one dialog.
+    async fn settle_terminal(
+        &self,
+        host_instance_id: &str,
+        id: &str,
+        status: PiPendingQuestionStatus,
+    ) -> Result<bool> {
+        anyhow::ensure!(
+            matches!(
+                status,
+                PiPendingQuestionStatus::Expired | PiPendingQuestionStatus::Superseded
+            ),
+            "pi_pending_question terminal transition must be expired or superseded"
+        );
+        let timestamp = pi_pending_timestamp();
+        let database = self.database.lock().await;
+        let changed = database.connection().execute(
+            "UPDATE pi_pending_question SET status=?3,revision=revision+1,updated_at=?4
+             WHERE host_instance_id=?1 AND id=?2 AND status='open'",
+            rusqlite::params![host_instance_id, id, status.as_str(), timestamp],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// The Host that held these dialogs is gone: they can no longer be answered, anywhere.
+    async fn supersede_run(
+        &self,
+        host_instance_id: &str,
+        agent_run_id: &str,
+        execution_epoch: i64,
+    ) -> Result<usize> {
+        let timestamp = pi_pending_timestamp();
+        let database = self.database.lock().await;
+        let changed = database.connection().execute(
+            "UPDATE pi_pending_question SET status='superseded',revision=revision+1,updated_at=?4
+             WHERE host_instance_id=?1 AND agent_run_id=?2 AND execution_epoch=?3
+               AND status='open'",
+            rusqlite::params![host_instance_id, agent_run_id, execution_epoch, timestamp],
+        )?;
+        Ok(changed)
+    }
+
+    /// A replacement Host instance took this Run/epoch over: every dialog the previous instance was
+    /// waiting on is invalidated here, once, at the moment the old instance stops being the owner.
+    async fn supersede_other_instances(
+        &self,
+        agent_run_id: &str,
+        execution_epoch: i64,
+        host_instance_id: &str,
+    ) -> Result<usize> {
+        let timestamp = pi_pending_timestamp();
+        let database = self.database.lock().await;
+        let changed = database.connection().execute(
+            "UPDATE pi_pending_question SET status='superseded',revision=revision+1,updated_at=?4
+             WHERE agent_run_id=?1 AND execution_epoch=?2 AND host_instance_id<>?3
+               AND status='open'",
+            rusqlite::params![agent_run_id, execution_epoch, host_instance_id, timestamp],
+        )?;
+        Ok(changed)
+    }
+
+    /// Deadline sweep, run only on write paths: reads never write.
+    async fn expire_due(&self, now_ms: i64) -> Result<usize> {
+        let timestamp = pi_pending_timestamp();
+        let database = self.database.lock().await;
+        let changed = database.connection().execute(
+            "UPDATE pi_pending_question SET status='expired',revision=revision+1,updated_at=?1
+             WHERE status='open' AND expires_at_epoch_ms IS NOT NULL
+               AND expires_at_epoch_ms<=?2",
+            rusqlite::params![timestamp, now_ms],
+        )?;
+        Ok(changed)
+    }
+}
+
 pub struct PiRuntime {
     owner: PiRuntimeOwner,
     camp_id: String,
@@ -2541,7 +2989,9 @@ pub struct PiRuntime {
     text_state: Mutex<super::PiTextState>,
     input_submission: Mutex<()>,
     stopping: AtomicBool,
-    // TODO: Pending questions are lost on Core restart; add recovery if durable answers become required.
+    /// Durable side of every dialog this Run opens. `None` only for a Runtime with no authority
+    /// handle (fixtures and the un-wired embedded adapter); production always carries one.
+    pending_questions: Option<Arc<PiPendingQuestionStore>>,
     pending_ui: Mutex<HashMap<String, (super::ExtensionUiRequest, Option<tokio::time::Instant>)>>,
 }
 
@@ -2565,6 +3015,7 @@ impl PiRuntime {
         camp_id: String,
         host: Arc<PiHost>,
         activation: ActivatedPiSession,
+        pending_questions: Option<Arc<PiPendingQuestionStore>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             owner,
@@ -2580,6 +3031,7 @@ impl PiRuntime {
             text_state: Mutex::new(super::PiTextState::default()),
             input_submission: Mutex::new(()),
             stopping: AtomicBool::new(false),
+            pending_questions,
             pending_ui: Mutex::new(HashMap::new()),
         })
     }
@@ -2779,6 +3231,7 @@ impl PiRuntime {
     pub async fn cancel(&self) -> Result<()> {
         self.stopping.store(true, Ordering::Release);
         self.pending_ui.lock().await.clear();
+        self.supersede_pending_questions().await;
         // Cancellation owns the read-only children too: abort first so their loop kills the real
         // process tree, then wait for confirmed teardown after the native abort below.
         self.host.abort_subagents(SubagentAbortReason::Cancelled);
@@ -2805,13 +3258,64 @@ impl PiRuntime {
         let deadline = request
             .timeout
             .and_then(|ms| tokio::time::Instant::now().checked_add(Duration::from_millis(ms)));
+        // A duplicate id is a protocol violation, not a new question: the dialog that is already
+        // waiting on the human stays untouched, in memory and in the durable row.
+        if self.pending_ui.lock().await.contains_key(&request.id) {
+            bail!("Pi dialog limit or duplicate id");
+        }
+        // Durable first, and only then the in-memory dialog: a question Core cannot record would be
+        // lost by exactly the restart this table exists to survive, so it is refused here instead of
+        // being handed to the human as if it could be answered.
+        let mut created_row = false;
+        if let Some(store) = self.pending_questions.as_ref() {
+            let now_ms = now_epoch_ms();
+            store.expire_due(now_ms).await?;
+            created_row = store
+                .record_open(&PiPendingQuestion {
+                    host_instance_id: self.host_instance_id().to_string(),
+                    id: request.id.clone(),
+                    agent_run_id: self.owner.agent_run_id.clone(),
+                    execution_epoch: self.owner.execution_epoch,
+                    camp_id: self.camp_id.clone(),
+                    request: request.clone(),
+                    status: PiPendingQuestionStatus::Open,
+                    revision: 1,
+                    expires_at_epoch_ms: Some(pi_pending_question_deadline(
+                        request.timeout,
+                        now_ms,
+                    )),
+                    answer_fingerprint: None,
+                })
+                .await?;
+            anyhow::ensure!(created_row, "Pi dialog limit or duplicate id");
+        }
+        // The memory lock is taken only after the store released the authority connection and is
+        // never held across an await.
         let mut pending = self.pending_ui.lock().await;
         pending
             .retain(|_, (_, until)| until.is_none_or(|until| until > tokio::time::Instant::now()));
-        anyhow::ensure!(
-            pending.len() < 32 && !pending.contains_key(&request.id),
-            "Pi dialog limit or duplicate id"
-        );
+        if pending.len() >= 32 {
+            // This dialog was just recorded but cannot be shown, so only ITS row is retired; no
+            // dialog that is already waiting is ever settled by a capacity rejection.
+            drop(pending);
+            if created_row {
+                if let Some(store) = self.pending_questions.as_ref() {
+                    let _ = store
+                        .settle_terminal(
+                            self.host_instance_id(),
+                            &request.id,
+                            PiPendingQuestionStatus::Superseded,
+                        )
+                        .await;
+                }
+            }
+            bail!("Pi dialog limit or duplicate id");
+        }
+        if pending.contains_key(&request.id) {
+            // Lost a race for this id to a concurrent request: the winner owns the row.
+            drop(pending);
+            bail!("Pi dialog limit or duplicate id");
+        }
         pending.insert(request.id.clone(), (request, deadline));
         Ok(())
     }
@@ -2823,16 +3327,24 @@ impl PiRuntime {
         let mut pending = self.pending_ui.lock().await;
         pending
             .retain(|_, (_, until)| until.is_none_or(|until| until > tokio::time::Instant::now()));
-        pending.values().map(|(request, _)| json!({
-            "threadId": self.camp_id, "agentRunId": self.owner.agent_run_id,
-            "executionEpoch": self.owner.execution_epoch, "hostInstanceId": self.host_instance_id(),
-            "status": "waiting_for_user", "request": request,
-        })).collect()
+        pending
+            .values()
+            .map(|(request, _)| json!({
+                "threadId": self.camp_id, "agentRunId": self.owner.agent_run_id,
+                "executionEpoch": self.owner.execution_epoch, "hostInstanceId": self.host_instance_id(),
+                "status": "waiting_for_user", "request": request, "answerable": true,
+            }))
+            .collect()
     }
 
     /// Answers one pending dialog and returns the request that was answered, so the
     /// caller can inspect the dialog's composed message (the share tool's confirm
     /// marker lives there). Single-use: the pending entry is consumed.
+    ///
+    /// The durable row is the fence, not a mirror: `open -> answered` is claimed before the answer
+    /// reaches the native session, so two competing answers cannot both be delivered, an identical
+    /// retry is a replay, and any answer aimed at a Host instance that is already gone is refused
+    /// instead of being replayed into its successor (MIT `questions/store.ts:628-637`).
     pub(crate) async fn answer_ui(
         &self,
         answer: &super::ExtensionUiAnswer,
@@ -2844,20 +3356,109 @@ impl PiRuntime {
                 && self.host_instance_id() == answer.host_instance_id,
             "Pi dialog route mismatch"
         );
-        // Serialize competing answers; retain on validation failure, consume once stdin is written.
-        let mut pending = self.pending_ui.lock().await;
-        let (request, deadline) = pending
-            .get(&answer.request_id)
-            .context("Pi dialog is no longer pending")?;
-        anyhow::ensure!(
-            deadline.is_none_or(|until| until > tokio::time::Instant::now()),
-            "Pi dialog expired"
-        );
-        let response = request.response(answer)?;
-        self.respond(json!(request.id), response).await?;
-        let answered = request.clone();
-        pending.remove(&answer.request_id);
-        Ok(answered)
+        let fingerprint = pi_pending_answer_fingerprint(answer)?;
+        // The durable row is the authority and is consulted FIRST, before any in-memory lookup: an
+        // already-terminal question answers a byte-identical retry (`Replay`) and refuses anything
+        // else, even though its in-memory dialog was consumed by the first answer.
+        if let Some(store) = self.pending_questions.as_ref() {
+            let host_instance_id = self.host_instance_id();
+            if let Some(row) = store.load(host_instance_id, &answer.request_id).await? {
+                anyhow::ensure!(
+                    row.agent_run_id == answer.agent_run_id
+                        && row.execution_epoch == answer.execution_epoch,
+                    "Pi dialog belongs to another AgentRun"
+                );
+                match pi_pending_answer_decision(
+                    row.status,
+                    row.answer_fingerprint.as_deref(),
+                    &fingerprint,
+                    row.expires_at_epoch_ms,
+                    now_epoch_ms(),
+                ) {
+                    PiPendingAnswerDecision::Replay => {
+                        // Byte-identical retry: report the dialog as answered, write nothing to the
+                        // native session a second time.
+                        return Ok(row.request);
+                    }
+                    PiPendingAnswerDecision::Refuse(reason) => bail!(reason),
+                    PiPendingAnswerDecision::Expire => {
+                        store
+                            .settle_terminal(
+                                host_instance_id,
+                                &answer.request_id,
+                                PiPendingQuestionStatus::Expired,
+                            )
+                            .await?;
+                        bail!("Pi 该问题已过期，不能再作答");
+                    }
+                    PiPendingAnswerDecision::Accept => {}
+                }
+                // Shape validation runs before the claim, so a malformed answer never consumes the
+                // question; the request bytes are the recorded ones, not a memory copy.
+                let response = row.request.response(answer)?;
+                let answer_json = serde_json::to_string(&json!({
+                    "requestId": answer.request_id,
+                    "threadId": answer.thread_id,
+                    "agentRunId": answer.agent_run_id,
+                    "executionEpoch": answer.execution_epoch,
+                    "hostInstanceId": answer.host_instance_id,
+                    "value": answer.value,
+                    "confirmed": answer.confirmed,
+                    "cancelled": answer.cancelled,
+                }))?;
+                anyhow::ensure!(
+                    store
+                        .settle_answer(&row, &answer_json, &fingerprint)
+                        .await?,
+                    "Pi 该问题已由另一个回答终结，拒绝重放"
+                );
+                // One claim: the durable row is already `answered`, and this removes the in-memory
+                // dialog exactly once. A failed native write puts both back.
+                let claimed = self.pending_ui.lock().await.remove(&answer.request_id);
+                if let Err(error) = self.respond(json!(row.request.id), response).await {
+                    let _ = store.reopen(&row).await;
+                    if let Some(claimed) = claimed {
+                        self.pending_ui
+                            .lock()
+                            .await
+                            .insert(answer.request_id.clone(), claimed);
+                    }
+                    return Err(error);
+                }
+                return Ok(row.request);
+            }
+        }
+        // A dialog Core never recorded (fixture, or one created before this Host had a store) keeps
+        // its previous in-memory semantics, with `remove` as the single claim.
+        let Some((request, deadline)) = self.pending_ui.lock().await.remove(&answer.request_id)
+        else {
+            bail!("Pi dialog is no longer pending");
+        };
+        if deadline.is_some_and(|until| until <= tokio::time::Instant::now()) {
+            self.pending_ui
+                .lock()
+                .await
+                .insert(answer.request_id.clone(), (request, deadline));
+            bail!("Pi dialog expired");
+        }
+        let response = match request.response(answer) {
+            Ok(response) => response,
+            Err(error) => {
+                self.pending_ui
+                    .lock()
+                    .await
+                    .insert(answer.request_id.clone(), (request, deadline));
+                return Err(error);
+            }
+        };
+        if let Err(error) = self.respond(json!(request.id), response).await {
+            self.pending_ui
+                .lock()
+                .await
+                .insert(answer.request_id.clone(), (request, deadline));
+            return Err(error);
+        }
+        Ok(request)
     }
 
     pub async fn respond(&self, id: Value, response: Value) -> Result<()> {
@@ -2879,7 +3480,10 @@ impl PiRuntime {
 
     pub async fn observe(&self, mut message: Value) -> Result<(Value, Option<CompletedAcpAction>)> {
         match message.get("type").and_then(Value::as_str) {
-            Some("agent_end") => self.pending_ui.lock().await.clear(),
+            Some("agent_end") => {
+                self.pending_ui.lock().await.clear();
+                self.supersede_pending_questions().await;
+            }
             Some("message_end") => {
                 let Some(assistant) = message
                     .get("message")
@@ -3008,15 +3612,24 @@ impl PiRuntime {
     /// The single Core entry point for the read-only Pi subagent MVP.
     ///
     /// `call_id` is a Core-minted child call identity, `input` is the `loom.subagent.run` input
-    /// object, and `parent_deadline_epoch_ms` is the parent's own budget deadline (already min'd by
-    /// the caller). The returned document is the contracted output; `Err` means no child ran.
+    /// object, `parent_deadline_epoch_ms` is the parent's own budget deadline (already min'd by the
+    /// caller), and `frozen_selected_skills` is the JSON evidence Core already froze on this Run's
+    /// `context_manifest`. The returned document is the contracted output; `Err` means no child ran.
     pub(crate) async fn run_subagent(
         &self,
         call_id: &str,
         input: Value,
         parent_deadline_epoch_ms: Option<i64>,
+        frozen_selected_skills: Option<String>,
     ) -> Result<Value> {
-        super::subagent::run(self, call_id, input, parent_deadline_epoch_ms).await
+        super::subagent::run(
+            self,
+            call_id,
+            input,
+            parent_deadline_epoch_ms,
+            frozen_selected_skills,
+        )
+        .await
     }
 
     /// Revoke every in-flight read-only child of this parent Run and wait for confirmed teardown.
@@ -3100,9 +3713,42 @@ impl PiRuntime {
         self.camp_id == camp_id
     }
 
+    /// The exact identity a durable question is bound to: this Host instance, this Run, this epoch.
+    fn pending_question_instance(&self) -> (String, String, i64) {
+        (
+            self.host_instance_id().to_string(),
+            self.owner.agent_run_id.clone(),
+            self.owner.execution_epoch,
+        )
+    }
+
+    /// `open -> superseded` for every dialog this Run still holds: a question must never stay
+    /// answerable through a Host that no longer waits on it (turn ended, run cancelled, Host
+    /// released, or the Core that owned it is going away). A store failure is reported as a
+    /// diagnostic instead of failing teardown, so it is visible and never silent.
+    async fn supersede_pending_questions(&self) {
+        let Some(store) = self.pending_questions.as_ref() else {
+            return;
+        };
+        if let Err(error) = store
+            .supersede_run(
+                self.host_instance_id(),
+                &self.owner.agent_run_id,
+                self.owner.execution_epoch,
+            )
+            .await
+        {
+            let message = format!("{error:#}");
+            self.host
+                .emit_diagnostic("pending_question_supersede_failed", &message)
+                .await;
+        }
+    }
+
     async fn cleanup_for_release(&self) -> Result<()> {
         self.stopping.store(true, Ordering::Release);
         self.pending_ui.lock().await.clear();
+        self.supersede_pending_questions().await;
         let session_result = if self.host.remote_settings.is_some() {
             Ok(())
         } else {
@@ -3181,6 +3827,9 @@ pub struct PiRpcRuntimeAdapter {
     incoming: mpsc::UnboundedSender<PiIncoming>,
     fleet: Arc<AgentRuntimeFleetManager>,
     private_runtime_dir: PathBuf,
+    /// Durable pending-question projection. Unset only for an embedded adapter nobody wired to the
+    /// authority; `OnceLock` keeps the read path lock-free and the wiring a single idempotent call.
+    pending_questions: std::sync::OnceLock<Arc<PiPendingQuestionStore>>,
 }
 
 #[derive(Debug, Clone)]
@@ -3248,6 +3897,26 @@ impl PiRpcRuntimeAdapter {
         gates.remove(&(run_id.to_string(), execution_epoch));
     }
 
+    /// Invalidate every dialog recorded by a *previous* Host instance of this Run/epoch. This is the
+    /// write-side twin of the restart projection: by the time a new instance owns the Run, no row of
+    /// the old one may still look answerable.
+    async fn supersede_other_instance_questions(&self, runtime: &PiRuntime) {
+        let Some(store) = self.pending_questions.get() else {
+            return;
+        };
+        let (host_instance_id, agent_run_id, execution_epoch) = runtime.pending_question_instance();
+        if let Err(error) = store
+            .supersede_other_instances(&agent_run_id, execution_epoch, &host_instance_id)
+            .await
+        {
+            let message = format!("{error:#}");
+            runtime
+                .host
+                .emit_diagnostic("pending_question_supersede_failed", &message)
+                .await;
+        }
+    }
+
     pub fn deferred(
         data_dir: &Path,
         incoming: mpsc::UnboundedSender<PiIncoming>,
@@ -3260,7 +3929,24 @@ impl PiRpcRuntimeAdapter {
             incoming,
             fleet,
             private_runtime_dir: private_runtime_directory(data_dir),
+            pending_questions: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Hand this adapter the authority connection the Application already owns, so a pending Pi
+    /// question outlives a Core restart. Takes the plain `Arc<Mutex<Database>>` rather than a private
+    /// store type, so the owner can wire it without naming anything in this module.
+    pub fn with_pending_questions(self, database: Arc<Mutex<crate::db::Database>>) -> Self {
+        self.attach_pending_questions(database);
+        self
+    }
+
+    /// Same wiring for a Core that is already built and cannot be reordered: idempotent, and a
+    /// second call can never replace the store the first one installed.
+    pub fn attach_pending_questions(&self, database: Arc<Mutex<crate::db::Database>>) {
+        let _ = self
+            .pending_questions
+            .set(Arc::new(PiPendingQuestionStore::new(database)));
     }
 
     pub fn initialize_storage(&self) -> Result<()> {
@@ -3498,7 +4184,13 @@ impl PiRpcRuntimeAdapter {
                 error,
             ));
         }
-        let runtime = PiRuntime::from_host(owner, request.camp_id.to_string(), host, activation);
+        let runtime = PiRuntime::from_host(
+            owner,
+            request.camp_id.to_string(),
+            host,
+            activation,
+            self.pending_questions.get().cloned(),
+        );
         let displaced = {
             let mut active = self.active.lock().await;
             if let Some(existing) = active.get(request.agent_run_id)
@@ -3530,6 +4222,9 @@ impl PiRpcRuntimeAdapter {
                 )
                 .await;
         }
+        // This instance is the Run's owner now: any dialog a previous instance was still waiting on
+        // can never be answered through it.
+        self.supersede_other_instance_questions(&runtime).await;
         Ok(runtime)
     }
 
@@ -3667,11 +4362,18 @@ impl PiRpcRuntimeAdapter {
                 .await;
             return Err(error);
         }
-        let runtime = PiRuntime::from_host(owner, request.camp_id.to_string(), host, activation);
+        let runtime = PiRuntime::from_host(
+            owner,
+            request.camp_id.to_string(),
+            host,
+            activation,
+            self.pending_questions.get().cloned(),
+        );
         self.active
             .lock()
             .await
             .insert(request.agent_run_id.to_string(), runtime.clone());
+        self.supersede_other_instance_questions(&runtime).await;
         Ok(runtime)
     }
 
@@ -3718,8 +4420,68 @@ impl PiRpcRuntimeAdapter {
             .cloned()
             .collect::<Vec<_>>();
         let mut result = Vec::new();
+        let mut live_instances = Vec::new();
         for runtime in runtimes {
+            live_instances.push(runtime.pending_question_instance());
             result.extend(runtime.pending_ui().await);
+        }
+        // Restart projection: a dialog whose Host instance is gone can no longer be answered, so it
+        // is shown (with its exact request) as invalidated instead of silently vanishing. Reads
+        // never write: the row keeps its `open` status and its deadline decides `expired`.
+        if let Some(store) = self.pending_questions.get() {
+            match store.open_rows(thread_id).await {
+                Ok(rows) => {
+                    let projected = result
+                        .iter()
+                        .filter_map(|question| {
+                            Some((
+                                question["hostInstanceId"].as_str()?.to_string(),
+                                question["request"]["id"].as_str()?.to_string(),
+                            ))
+                        })
+                        .collect::<Vec<_>>();
+                    for row in rows {
+                        if projected
+                            .iter()
+                            .any(|(host, id)| host == &row.host_instance_id && id == &row.id)
+                        {
+                            continue;
+                        }
+                        let instance_live = live_instances.contains(&(
+                            row.host_instance_id.clone(),
+                            row.agent_run_id.clone(),
+                            row.execution_epoch,
+                        ));
+                        let (status, restarted, reason) = pi_pending_question_projection(
+                            row.expires_at_epoch_ms,
+                            instance_live,
+                            now_epoch_ms(),
+                        );
+                        result.push(json!({
+                            "threadId": row.camp_id,
+                            "agentRunId": row.agent_run_id,
+                            "executionEpoch": row.execution_epoch,
+                            "hostInstanceId": row.host_instance_id,
+                            "status": status,
+                            "request": row.request,
+                            "revision": row.revision,
+                            "expiresAtEpochMs": row.expires_at_epoch_ms,
+                            "restarted": restarted,
+                            "answerable": false,
+                            "reason": reason,
+                        }));
+                    }
+                }
+                Err(error) => {
+                    // A read failure must not hide live dialogs; it is reported once per poll.
+                    result.push(json!({
+                        "status": "unreadable",
+                        "answerable": false,
+                        "reason": "Pi 待答问题投影读取失败",
+                        "error": format!("{error:#}"),
+                    }));
+                }
+            }
         }
         result.sort_by(|a, b| {
             a["request"]["id"]
@@ -5345,6 +6107,7 @@ done
                 model_fingerprint: "model-abort".to_string(),
                 model_supports_images: false,
             },
+            None,
         );
 
         host.bind(runtime.owner.clone()).await.unwrap();
@@ -6420,6 +7183,7 @@ done
                 model_fingerprint: "fp".to_string(),
                 model_supports_images: false,
             },
+            None,
         )
     }
 
@@ -6572,6 +7336,371 @@ done
         assert!(host.poisoned.load(Ordering::Acquire));
         assert!(host.owner.read().await.is_some());
         assert!(host.binding_document.read().await.is_some());
+    }
+
+    /// The frozen Rules/Skills bootstrap a read-only subagent child inherits must belong to THIS
+    /// Host, THIS Run and THIS epoch, and its bytes must still hash to the recorded digest. A
+    /// missing binding is `None`; every unprovable combination is an error, so the child is refused
+    /// instead of silently losing its inherited Rules.
+    #[tokio::test]
+    async fn frozen_bootstrap_is_bound_to_this_host_run_epoch_and_digest() {
+        let (host, _receiver, _control, _b_stdin, _b_stdout, _b_stderr) =
+            remote_test_host(true, "run-bootstrap");
+        // The fixture records an unverifiable digest: unverified bytes are never inherited.
+        assert!(host.frozen_bootstrap("run-bootstrap", 4).await.is_err());
+        {
+            let mut binding = host.binding_document.write().await;
+            binding.as_mut().unwrap().bootstrap_payload_digest =
+                format!("{:x}", Sha256::digest(b"b"));
+        }
+        assert_eq!(
+            host.frozen_bootstrap("run-bootstrap", 4)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("b")
+        );
+        // A caller serving another Run/epoch never receives this Run's frozen projection.
+        assert!(host.frozen_bootstrap("run-other", 4).await.is_err());
+        assert!(host.frozen_bootstrap("run-bootstrap", 5).await.is_err());
+        // Another Host instance never inherits this Run's projection either.
+        {
+            let mut binding = host.binding_document.write().await;
+            binding.as_mut().unwrap().host_instance_id = "other-host".into();
+        }
+        assert!(host.frozen_bootstrap("run-bootstrap", 4).await.is_err());
+        {
+            let mut binding = host.binding_document.write().await;
+            binding.as_mut().unwrap().host_instance_id = host.host_instance_id().into();
+        }
+        assert_eq!(
+            host.frozen_bootstrap("run-bootstrap", 4)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("b")
+        );
+        // A binding the Host can no longer corroborate against a live owner is refused too.
+        *host.owner.write().await = None;
+        assert!(host.frozen_bootstrap("run-bootstrap", 4).await.is_err());
+        *host.owner.write().await = Some(PiRuntimeOwner {
+            agent_run_id: "run-bootstrap".into(),
+            execution_epoch: 4,
+            native_prompt_id: "prompt-1".into(),
+            delivery_id: "delivery-1".into(),
+        });
+        // A released binding is the one case with nothing to inherit at all.
+        *host.binding_document.write().await = None;
+        assert!(
+            host.frozen_bootstrap("run-bootstrap", 4)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    fn pending_question_fixture(
+        host_instance_id: &str,
+        id: &str,
+        camp_id: &str,
+        agent_run_id: &str,
+        execution_epoch: i64,
+        expires_at_epoch_ms: Option<i64>,
+    ) -> PiPendingQuestion {
+        PiPendingQuestion {
+            host_instance_id: host_instance_id.into(),
+            id: id.into(),
+            agent_run_id: agent_run_id.into(),
+            execution_epoch,
+            camp_id: camp_id.into(),
+            request: super::super::ExtensionUiRequest {
+                id: id.into(),
+                method: "select".into(),
+                title: "Pick one".into(),
+                options: vec!["A".into(), "B".into()],
+                message: None,
+                placeholder: None,
+                prefill: None,
+                timeout: None,
+            },
+            status: PiPendingQuestionStatus::Open,
+            revision: 1,
+            expires_at_epoch_ms,
+            answer_fingerprint: None,
+        }
+    }
+
+    /// A pending dialog survives the Core that asked it: the row is the authority for what may still
+    /// be answered, `open` only ever moves to `answered` / `expired` / `superseded`, and the DDL
+    /// itself refuses any other status or an answered row without a fingerprint.
+    #[tokio::test]
+    async fn pending_question_rows_are_durable_and_only_open_moves_forward() {
+        let directory =
+            std::env::temp_dir().join(format!("loom-pi-question-{}", uuid::Uuid::new_v4()));
+        crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
+        let result = async {
+            let database = crate::test_support::fresh_schema_database_fast_at(&directory);
+            let store = PiPendingQuestionStore::new(Arc::new(Mutex::new(database)));
+            let question = pending_question_fixture(
+                "host-1",
+                "question-1",
+                "camp-1",
+                "run-1",
+                2,
+                Some(now_epoch_ms() + 60_000),
+            );
+            store.record_open(&question).await.unwrap();
+            // A repeated native request for the same dialog id never forks one question into two.
+            store.record_open(&question).await.unwrap();
+            let loaded = store.load("host-1", "question-1").await.unwrap().unwrap();
+            assert_eq!(loaded.status, PiPendingQuestionStatus::Open);
+            assert_eq!(loaded.revision, 1);
+            assert_eq!(
+                loaded.request.options,
+                vec!["A".to_string(), "B".to_string()]
+            );
+            assert_eq!(loaded.agent_run_id, "run-1");
+            assert_eq!(loaded.execution_epoch, 2);
+            assert_eq!(store.open_rows(None).await.unwrap().len(), 1);
+            assert!(
+                store
+                    .open_rows(Some("camp-other"))
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+
+            // `open -> answered` is a compare-and-set: the loser of a race is refused.
+            assert!(
+                store
+                    .settle_answer(&loaded, "{\"value\":\"B\"}", &"a".repeat(64))
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !store
+                    .settle_answer(&loaded, "{\"value\":\"A\"}", &"b".repeat(64))
+                    .await
+                    .unwrap()
+            );
+            let answered = store.load("host-1", "question-1").await.unwrap().unwrap();
+            assert_eq!(answered.status, PiPendingQuestionStatus::Answered);
+            assert_eq!(answered.answer_fingerprint, Some("a".repeat(64)));
+            assert_eq!(answered.revision, 2);
+            assert!(store.open_rows(None).await.unwrap().is_empty());
+
+            // An answer that never reached the native session gives the question back.
+            store.reopen(&answered).await.unwrap();
+            let reopened = store.load("host-1", "question-1").await.unwrap().unwrap();
+            assert_eq!(reopened.status, PiPendingQuestionStatus::Open);
+            assert_eq!(reopened.answer_fingerprint, None);
+            assert_eq!(reopened.revision, 3);
+
+            // Deadline sweep and the Host that went away are the only two terminal write edges.
+            store.expire_due(now_epoch_ms() + 120_000).await.unwrap();
+            let expired = store.load("host-1", "question-1").await.unwrap().unwrap();
+            assert_eq!(expired.status, PiPendingQuestionStatus::Expired);
+            assert_eq!(expired.revision, 4);
+
+            let second =
+                pending_question_fixture("host-1", "question-2", "camp-1", "run-1", 2, None);
+            store.record_open(&second).await.unwrap();
+            assert_eq!(store.supersede_run("host-1", "run-1", 2).await.unwrap(), 1);
+            let superseded = store.load("host-1", "question-2").await.unwrap().unwrap();
+            assert_eq!(superseded.status, PiPendingQuestionStatus::Superseded);
+
+            // The single-baseline DDL owns the enum: nothing else can be written by accident.
+            let connection = std::sync::Arc::clone(&store.database);
+            let database = connection.lock().await;
+            assert!(
+                database
+                    .connection()
+                    .execute(
+                        "UPDATE pi_pending_question SET status='cancelled' WHERE id='question-2'",
+                        [],
+                    )
+                    .is_err(),
+                "only open/answered/expired/superseded may exist"
+            );
+            drop(database);
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&directory);
+        result.unwrap();
+    }
+
+    /// A restart is exactly this: the same authority, a new Host instance. The old question is still
+    /// there to show, and because a new instance now owns the Run it can never be answered again.
+    #[tokio::test]
+    async fn restarted_host_instance_restores_the_question_but_refuses_the_answer() {
+        let directory =
+            std::env::temp_dir().join(format!("loom-pi-question-restart-{}", uuid::Uuid::new_v4()));
+        crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
+        let result = async {
+            let database = crate::test_support::fresh_schema_database_fast_at(&directory);
+            let store = Arc::new(PiPendingQuestionStore::new(Arc::new(Mutex::new(database))));
+            let question =
+                pending_question_fixture("host-1", "question-1", "camp-1", "run-1", 2, None);
+            store.record_open(&question).await.unwrap();
+
+            // Restart: the row is still the projection, and no live instance owns it.
+            let restored = store.open_rows(Some("camp-1")).await.unwrap();
+            assert_eq!(restored.len(), 1);
+            assert_eq!(restored[0].id, "question-1");
+            assert_eq!(
+                pi_pending_question_projection(
+                    restored[0].expires_at_epoch_ms,
+                    false,
+                    now_epoch_ms()
+                ),
+                (
+                    "invalidated",
+                    true,
+                    "Pi Host 实例已重启或失效，该问题不能作答；请在原始 Run 重新发起提问",
+                )
+            );
+            // An answer aimed at the dead instance is refused, not replayed into the new one.
+            assert_eq!(
+                pi_pending_answer_decision(
+                    restored[0].status,
+                    restored[0].answer_fingerprint.as_deref(),
+                    &"c".repeat(64),
+                    restored[0].expires_at_epoch_ms,
+                    now_epoch_ms(),
+                ),
+                PiPendingAnswerDecision::Accept,
+                "while the old instance is the owner the answer is still valid"
+            );
+            assert_eq!(
+                store
+                    .supersede_other_instances("run-1", 2, "host-2")
+                    .await
+                    .unwrap(),
+                1
+            );
+            let after_restart = store.load("host-1", "question-1").await.unwrap().unwrap();
+            assert_eq!(after_restart.status, PiPendingQuestionStatus::Superseded);
+            assert_eq!(
+                pi_pending_answer_decision(
+                    after_restart.status,
+                    after_restart.answer_fingerprint.as_deref(),
+                    &"c".repeat(64),
+                    after_restart.expires_at_epoch_ms,
+                    now_epoch_ms(),
+                ),
+                PiPendingAnswerDecision::Refuse("Pi Host 实例已重启或失效，该问题已作废，不能作答")
+            );
+            assert!(store.open_rows(None).await.unwrap().is_empty());
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&directory);
+        result.unwrap();
+    }
+
+    /// The answer fingerprint is what makes a retry a replay and a different answer a conflict, and
+    /// the TTL is the deadline that turns a forgotten question into `expired`.
+    #[test]
+    fn answer_decision_replays_only_identical_fingerprints_and_expires_on_deadline() {
+        let fingerprint = "d".repeat(64);
+        let now = 1_000i64;
+        assert_eq!(
+            pi_pending_answer_decision(
+                PiPendingQuestionStatus::Open,
+                None,
+                &fingerprint,
+                None,
+                now
+            ),
+            PiPendingAnswerDecision::Accept
+        );
+        assert_eq!(
+            pi_pending_answer_decision(
+                PiPendingQuestionStatus::Open,
+                None,
+                &fingerprint,
+                Some(now + 1),
+                now
+            ),
+            PiPendingAnswerDecision::Accept
+        );
+        assert_eq!(
+            pi_pending_answer_decision(
+                PiPendingQuestionStatus::Open,
+                None,
+                &fingerprint,
+                Some(now),
+                now
+            ),
+            PiPendingAnswerDecision::Expire
+        );
+        assert_eq!(
+            pi_pending_answer_decision(
+                PiPendingQuestionStatus::Answered,
+                Some(&fingerprint),
+                &fingerprint,
+                None,
+                now
+            ),
+            PiPendingAnswerDecision::Replay
+        );
+        assert_eq!(
+            pi_pending_answer_decision(
+                PiPendingQuestionStatus::Answered,
+                Some(&"e".repeat(64)),
+                &fingerprint,
+                None,
+                now
+            ),
+            PiPendingAnswerDecision::Refuse("Pi 该问题已由另一个回答终结，拒绝重放")
+        );
+        assert_eq!(
+            pi_pending_answer_decision(
+                PiPendingQuestionStatus::Expired,
+                None,
+                &fingerprint,
+                Some(now),
+                now
+            ),
+            PiPendingAnswerDecision::Refuse("Pi 该问题已过期，不能再作答")
+        );
+        assert_eq!(
+            pi_pending_answer_decision(
+                PiPendingQuestionStatus::Superseded,
+                None,
+                &fingerprint,
+                None,
+                now
+            ),
+            PiPendingAnswerDecision::Refuse("Pi Host 实例已重启或失效，该问题已作废，不能作答")
+        );
+    }
+
+    /// The projection a restarted Core shows: a live instance that merely stopped waiting and a dead
+    /// instance are both unanswerable, but only the dead one is reported as restarted.
+    #[test]
+    fn pending_question_projection_distinguishes_restarted_from_merely_stale() {
+        let now = 1_000i64;
+        assert_eq!(
+            pi_pending_question_projection(Some(now + 1), true, now),
+            (
+                "invalidated",
+                false,
+                "Pi 会话已不再等待该问题，不能作答；请在原始 Run 重新发起提问",
+            )
+        );
+        assert_eq!(
+            pi_pending_question_projection(None, false, now).0,
+            "invalidated"
+        );
+        assert!(pi_pending_question_projection(None, false, now).1);
+        let expired = pi_pending_question_projection(Some(now), false, now);
+        assert_eq!(expired.0, "expired");
+        assert!(
+            expired.1,
+            "an expired question on a dead instance restarted too"
+        );
     }
 
     /// The remote liveness watcher against a CLI that fails every command natively: one failed
@@ -6865,6 +7994,7 @@ done
                 model_fingerprint: "fixture".to_string(),
                 model_supports_images: false,
             },
+            None,
         )
     }
 
@@ -6924,6 +8054,7 @@ done
                         call_id,
                         json!({"mode": "worktree_write", "task": "wait for review"}),
                         None,
+                        None,
                     )
                     .await
             }
@@ -6958,6 +8089,7 @@ done
             .run_subagent(
                 call_id,
                 json!({"mode": "worktree_write", "task": "add a shared note"}),
+                None,
                 None,
             )
             .await
@@ -7058,6 +8190,7 @@ done
                 "call-seam-after",
                 json!({"mode": "worktree_write", "task": "again"}),
                 None,
+                None,
             )
             .await
             .expect_err("a revoked Run must refuse every further child")
@@ -7120,8 +8253,8 @@ done
         let runtime = subagent_seam_runtime(&host, owner);
         let input = json!({"mode": "worktree_write", "task": "write the shared note"});
         let (first, second) = tokio::join!(
-            runtime.run_subagent("call-seam-a", input.clone(), None),
-            runtime.run_subagent("call-seam-b", input, None)
+            runtime.run_subagent("call-seam-a", input.clone(), None, None),
+            runtime.run_subagent("call-seam-b", input, None, None)
         );
         assert_eq!(first.unwrap()["status"], "completed");
         assert_eq!(second.unwrap()["status"], "completed");

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ConsoleClient, InvalidationDecoder, SessionRequired } from './client'
+import { ConsoleClient, InvalidationDecoder, SessionRequired, readHostSessionCapabilities, readMemberDirectoryPage } from './client'
 import { newCommandId } from '../../desktop/src/shared/command-id'
 
 // Owns browser credential routing and connection generations. Host HTTP tests
@@ -677,6 +677,93 @@ describe('console transport', () => {
     await expect(pending).resolves.toEqual(result)
     expect(sends).toBe(2)
     expect(client.pendingCommandCount).toBe(0)
+  })
+})
+
+describe('member directory and host capabilities', () => {
+  const origin = 'http://127.0.0.1:4317'
+  const session = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
+
+  it('reads the authenticated capability answer without ever failing open', async () => {
+    let reply: unknown = { canAccessLocalComputer: true }
+    const fetcher = vi.fn<typeof fetch>(async url => {
+      const text = String(url)
+      if (text.endsWith('/login')) return Response.json(session)
+      if (text.endsWith('/capabilities')) return Response.json(reply)
+      throw new Error(`unexpected request: ${text}`)
+    })
+    const client = new ConsoleClient(origin, fetcher)
+    await client.login('b'.repeat(64))
+    await expect(client.capabilities()).resolves.toEqual({ canAccessLocalComputer: true })
+    // 共享电脑页读的就是这一个端口（Web workbench），不是另一份形状。
+    await expect(client.workbench.capabilities()).resolves.toEqual({ canAccessLocalComputer: true })
+    // 只有明确的 true 才算“可以用本机”：false、缺字段、字符串、非对象全部按未知关闭。
+    for (const [value, expected] of [
+      [{ canAccessLocalComputer: false }, { canAccessLocalComputer: false }],
+      [{}, { canAccessLocalComputer: false }],
+      [{ canAccessLocalComputer: 'true' }, { canAccessLocalComputer: false }],
+      [[], { canAccessLocalComputer: false }]
+    ] as const) {
+      reply = value
+      await expect(client.capabilities()).resolves.toEqual(expected)
+    }
+    client.clear()
+    expect(readHostSessionCapabilities(null)).toEqual({ canAccessLocalComputer: false })
+    expect(readHostSessionCapabilities({ canAccessLocalComputer: true })).toEqual({ canAccessLocalComputer: true })
+  })
+
+  it('asks the bounded member directory and keeps only the four public fields', async () => {
+    const calls: Array<{ url: string; method: string | undefined; authorization: string | null }> = []
+    const body = {
+      items: [
+        { tenantId: 'usr_0001', userId: 'usr_0001', displayName: '小明', username: 'x***@example.com', email: 'xm@example.com', phone: '13800000000', token: 'secret' },
+        { tenantId: '   ', userId: 'broken', displayName: '空租户' },
+        { userId: 'no-tenant', displayName: '没有租户' },
+        { tenantId: 'owner', userId: 'owner', displayName: '', username: null }
+      ],
+      nextOffset: 8,
+      total: 999
+    }
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const text = String(url)
+      if (text.endsWith('/login')) return Response.json(session)
+      calls.push({ url: text, method: init?.method, authorization: new Headers(init?.headers).get('Authorization') })
+      return Response.json(body)
+    })
+    const client = new ConsoleClient(origin, fetcher)
+    await client.login('b'.repeat(64))
+    const page = await client.memberDirectory({ q: '  小明  ', limit: 500, offset: 4 })
+    // 没有 tenantId 的行不进结果；邮箱/手机号/令牌一概不落地，名字退回租户值。
+    expect(page).toEqual({
+      items: [
+        { tenantId: 'usr_0001', userId: 'usr_0001', displayName: '小明', username: 'x***@example.com' },
+        { tenantId: 'owner', userId: 'owner', displayName: 'owner', username: null }
+      ],
+      nextOffset: 8
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].method).toBe('GET')
+    expect(calls[0].authorization).toBe(`Bearer ${session.token}`)
+    const url = new URL(calls[0].url)
+    expect(url.origin + url.pathname).toBe(`${origin}/api/v1/members/directory`)
+    expect([...url.searchParams.entries()]).toEqual([['q', '小明'], ['limit', '50'], ['offset', '4']])
+    // 目录端口也挂在 Web workbench 上，共享页面读到的是同一形状。
+    await expect(client.workbench.memberDirectory({ q: 'a' })).resolves.toMatchObject({
+      items: [{ tenantId: 'usr_0001' }, { tenantId: 'owner' }],
+      nextOffset: 8
+    })
+    // 编码后的查询值有 256 字节上限（汉字一字编码后 9 字节），所以长中文搜索词要先剪短，
+    // 不能被 Host 当成一次拒绝。
+    await client.memberDirectory({ q: '张'.repeat(64) })
+    const bounded = new URL(calls.at(-1)!.url).searchParams.get('q') ?? ''
+    expect(bounded.length).toBeGreaterThan(0)
+    expect(encodeURIComponent(bounded).length).toBeLessThanOrEqual(256)
+    client.clear()
+    // 读不到 items 就是读不到，不猜空表；0 是第一页，永远不是续页。
+    expect(readMemberDirectoryPage({ nextOffset: null })).toBeNull()
+    expect(readMemberDirectoryPage({ items: 'nope' })).toBeNull()
+    expect(readMemberDirectoryPage({ items: [], nextOffset: 0 })).toEqual({ items: [], nextOffset: null })
+    expect(readMemberDirectoryPage(null)).toBeNull()
   })
 })
 

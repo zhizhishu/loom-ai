@@ -2,6 +2,7 @@ import { enqueueOutbox, updateOutbox, type PendingRecord } from './pending-outbo
 import { observeUnconfirmedThreadSend } from '../camp-client'
 import type {
   AgentProfile,
+  ComposerAtom,
   ComposerDocument,
   ComposerSegment,
   DomainEventView,
@@ -37,6 +38,8 @@ import {
 } from '../camp-composer-local-store'
 import type { ThreadClient } from '../camp-client'
 import { classifyControlSnapshot, LOOM_CONTROL_GET } from './control-service'
+import { composerDocumentsEqualDirect } from '../composer-document'
+import { ALL_MEMBERS_ALIASES } from './group-mentions'
 import type {
   ConversationItem,
   WorkBundle,
@@ -233,6 +236,19 @@ export async function readThreadSnapshot(client: Reader, threadId: string): Prom
     approvals: projection.approvals,
     contextManifests: [], actions: [], timeline
   }
+}
+
+/**
+ * 最薄的真实证据读取：直接读 Host 已放行的 `threads.snapshot`（main/index.ts:349），
+ * 不再把 `threads.open` 的轻量投影当成证据源（`ThreadOpenProjection` 本身没有
+ * `contextManifests`，见 packages/contracts/src/index.ts:2672）。
+ */
+export async function readThreadDeliverySnapshot(client: Reader, threadId: string): Promise<ThreadSnapshot> {
+  const snapshot = await client.request<ThreadSnapshot | null>('threads.snapshot', { threadId })
+  if (!snapshot || snapshot.schemaVersion !== THREAD_SNAPSHOT_SCHEMA_VERSION || snapshot.thread.id !== threadId) {
+    throw new Error('会话证据快照版本不兼容，请重试打开会话。')
+  }
+  return snapshot
 }
 
 // ------------------------------------------------------------------ work
@@ -440,10 +456,120 @@ export async function readWorkBundlesFast(
 
 // --------------------------------------------------------------- composing
 
-function composerDocument(text: string, recipientAgentId?: string): ComposerDocument {
+/** 正文里 `@名字` 的原位置：把提及原位换成 atom，既不在前面重复一份，也不把 `@原文` 再留一遍。 */
+export interface SendMention {
+  agentId: string
+  displayName: string
+}
+
+/** 这条消息指给谁：群里被 `@` 到的成员，和/或 `@所有人` 的整群广播。 */
+export interface SendRecipients {
+  /** 被 @ 到的成员。重复的 id 只留第一次出现，未去重的原文进来也不会写出重复 atom。 */
+  memberAgentIds?: readonly string[]
+  /** `@所有人`：整群广播。可以和成员提及同时存在。 */
+  allMembers?: boolean
+  /** 每个被 @ 成员的正文写法；有它才能原位换 atom。缺省时按旧行为把 atom 放在正文前面。 */
+  mentions?: readonly SendMention[]
+}
+
+/** 收件人的三种写法：旧的单个 agentId、一组 agentId、或完整描述。 */
+export type SendRecipientInput = string | readonly string[] | SendRecipients
+
+/**
+ * 收件人去重照 Mikka `lib/coordinator/group-routing.ts:52-59` 的 `responders[]`：
+ * 按提及出现的先后顺序保留第一次，重复的 @ 不再生成第二个 atom（Core 的
+ * `member_mention_ids` 也按首次出现去重）。空 id 不是通配提及，直接丢掉。
+ */
+function uniqueAgentIds(agentIds: readonly string[]): string[] {
+  const unique: string[] = []
+  for (const agentId of agentIds) {
+    const id = agentId.trim()
+    if (id !== '' && !unique.includes(id)) unique.push(id)
+  }
+  return unique
+}
+
+/** 同一个成员 `@` 多遍只算一次；空名字定位不到正文，直接丢掉。 */
+function uniqueMentions(mentions: readonly SendMention[]): SendMention[] {
+  const unique: SendMention[] = []
+  for (const mention of mentions) {
+    const agentId = mention.agentId.trim()
+    const displayName = mention.displayName.trim()
+    if (agentId === '' || displayName === '') continue
+    if (unique.some(item => item.agentId === agentId)) continue
+    unique.push({ agentId, displayName })
+  }
+  return unique
+}
+
+/** `Array.isArray` 的类型谓词：`readonly` 数组只在 true 分支被收窄，false 分支才能安全当 `SendRecipients` 用。 */
+function isRecipientIds(value: SendRecipientInput | undefined): value is readonly string[] {
+  return Array.isArray(value)
+}
+
+/** 旧调用只传一个 `recipientAgentId`，新调用传数组或完整描述，这里收成一种形态。 */
+function addressedRecipients(recipient?: SendRecipientInput): Required<SendRecipients> {
+  if (typeof recipient === 'string') return { memberAgentIds: uniqueAgentIds([recipient]), allMembers: false, mentions: [] }
+  if (isRecipientIds(recipient)) return { memberAgentIds: uniqueAgentIds(recipient), allMembers: false, mentions: [] }
+  return {
+    memberAgentIds: uniqueAgentIds(recipient?.memberAgentIds ?? []),
+    allMembers: recipient?.allMembers === true,
+    mentions: uniqueMentions(recipient?.mentions ?? [])
+  }
+}
+
+/** 正文里 `@名字` 第一次出现、且不与已占区间重叠的位置。 */
+function locatedMention(
+  text: string, needle: string, used: readonly { start: number; end: number }[]
+): { start: number; end: number } | null {
+  const target = needle.toLowerCase()
+  const lower = text.toLowerCase()
+  let from = 0
+  for (;;) {
+    const at = lower.indexOf(target, from)
+    if (at === -1) return null
+    const end = at + target.length
+    if (!used.some(span => at < span.end && end > span.start)) return { start: at, end }
+    from = at + 1
+  }
+}
+
+/** 成员提及与 `@所有人` 都在正文原位置换成 atom；没有名字可定位的旧调用仍前置 atom（正文里本来也没那份 `@名字`）。 */
+function composerDocument(text: string, recipient?: SendRecipientInput): ComposerDocument {
+  const addressed = addressedRecipients(recipient)
+  const placed: Array<{ start: number; end: number; atom: ComposerAtom }> = []
+  const seen = new Set<string>()
+  for (const mention of [...addressed.mentions].sort((a, b) => b.displayName.length - a.displayName.length)) {
+    if (seen.has(mention.agentId)) continue
+    const span = locatedMention(text, `@${mention.displayName}`, placed)
+    if (!span) continue
+    seen.add(mention.agentId)
+    placed.push({ ...span, atom: { type: 'member', agentId: mention.agentId } })
+  }
+  if (addressed.allMembers) {
+    // 别名也要原位识别：旧正文里 Core 写的是 `@所有队员`。
+    for (const alias of ALL_MEMBERS_ALIASES) {
+      const span = locatedMention(text, alias, placed)
+      if (!span) continue
+      placed.push({ ...span, atom: { type: 'all_members' } })
+      break
+    }
+  }
   const segments: ComposerSegment[] = []
-  if (recipientAgentId) segments.push({ kind: 'atom', atom: { type: 'member', agentId: recipientAgentId } })
-  if (text !== '') segments.push({ kind: 'text', text })
+  for (const agentId of addressed.memberAgentIds) {
+    if (!seen.has(agentId)) segments.push({ kind: 'atom', atom: { type: 'member', agentId } })
+  }
+  if (addressed.allMembers && !placed.some(item => item.atom.type === 'all_members')) {
+    segments.push({ kind: 'atom', atom: { type: 'all_members' } })
+  }
+  let cursor = 0
+  for (const item of [...placed].sort((left, right) => left.start - right.start)) {
+    if (item.start > cursor) segments.push({ kind: 'text', text: text.slice(cursor, item.start) })
+    segments.push({ kind: 'atom', atom: item.atom })
+    cursor = item.end
+  }
+  const rest = text.slice(cursor)
+  if (rest !== '') segments.push({ kind: 'text', text: rest })
   return { version: 2, segments }
 }
 
@@ -451,18 +577,20 @@ function composerDocument(text: string, recipientAgentId?: string): ComposerDocu
  * The revisioned draft protocol: an existing local draft keeps its revision, quotes,
  * attachments and reply/continuation routing. The body passed to an explicit send is
  * the visible composer's confirmed content, so it replaces the preserved body instead
- * of trapping the user in a draft-conflict loop.
+ * of trapping the user in a draft-conflict loop. A preserved draft is reused only when
+ * it already addresses the same recipients: the same body with a different `@` set must
+ * not resurrect the previous recipients.
  */
 export function prepareSendDraft(
   threadId: string,
   text: string,
-  recipientAgentId?: string
+  recipient?: SendRecipientInput
 ): ThreadComposerDraftView {
+  const content = composerDocument(text, recipient)
   const stored = loadLocalThreadComposerDraft(threadId)
-  if (stored && stored.body === text) return stored
+  if (stored && stored.body === text && composerDocumentsEqualDirect(stored.content, content)) return stored
   const base = stored ?? emptyLocalThreadComposerDraft(threadId)
-  return { ...base, body: text, content: composerDocument(text, recipientAgentId),
-    quotes: base.quotes.map(copyQuoteSnapshot) }
+  return { ...base, body: text, content, quotes: base.quotes.map(copyQuoteSnapshot) }
 }
 
 // File identity is retained by the composer across a failed send. Name/size alone
@@ -553,16 +681,27 @@ export function threadMessageSendParams(commandId: string, draft: ThreadComposer
 
 export type SendOutcome = { threadMessageId: string | null }
 
+/** 一次发送要带的收件人：旧调用给单个 `recipientAgentId`，群聊给被 @ 到的每个成员或整群广播。 */
+export type SendThreadMessageInput = {
+  threadId: string
+  text: string
+  files: readonly File[]
+  /** 旧调用的单个收件人；与 `recipients` 同时给出时以 `recipients` 为准。 */
+  recipientAgentId?: string
+  /** 群里被 @ 到的每个成员（未去重也能收）与 `@所有人`。 */
+  recipients?: SendRecipients
+}
+
 /**
  * Submits one message through the revisioned draft protocol. Nothing is cleared and
  * no state is committed unless Core accepted the command (`applied`/`accepted`).
  */
 export async function sendThreadMessage(
   client: ThreadClient,
-  input: { threadId: string; text: string; files: readonly File[]; recipientAgentId?: string },
+  input: SendThreadMessageInput,
   enqueue: (record: PendingRecord) => void = enqueueOutbox
 ): Promise<SendOutcome> {
-  const prepared = prepareSendDraft(input.threadId, input.text, input.recipientAgentId)
+  const prepared = prepareSendDraft(input.threadId, input.text, input.recipients ?? input.recipientAgentId)
   if (!Number.isInteger(prepared.revision) || prepared.revision < 1) {
     throw new Error(uiAttribute('草稿版本无效，请重新打开会话后再试。'))
   }

@@ -334,12 +334,17 @@ fn loom_subagent_run_definition() -> Value {
 /// instead of an empty object, so the absence of a worktree is expressed as `null`, never as a
 /// partially filled evidence document. `baseSha` is bounded by length only — the selected validator
 /// does not implement `pattern` — and Core fills it from Git, never from child text.
+///
+/// `patchPath` and `patchSha256` are the exported result patch of this child tree: the managed
+/// `.patch` file a person reviews and the SHA-256 of its exact bytes. They are nullable but always
+/// present, because "this child changed nothing" is one value (`null` twice), never a missing key —
+/// so a parent can never confuse an absent field with an empty result.
 fn loom_subagent_worktree_evidence_schema() -> Value {
     json!({
         "type": "object", "additionalProperties": false,
         "required": [
             "mode", "worktreePath", "branchOrRef", "baseSha", "changedFiles",
-            "diffSummary", "cleanupStatus"
+            "diffSummary", "cleanupStatus", "patchPath", "patchSha256"
         ],
         "properties": {
             "mode": {"const": LOOM_SUBAGENT_MODE_WORKTREE_WRITE},
@@ -356,7 +361,9 @@ fn loom_subagent_worktree_evidence_schema() -> Value {
                 "type": "string",
                 "maxLength": LOOM_SUBAGENT_WORKTREE_DIFF_SUMMARY_CHARS_MAX
             },
-            "cleanupStatus": {"type": "string", "enum": LOOM_SUBAGENT_CLEANUP_STATUSES}
+            "cleanupStatus": {"type": "string", "enum": LOOM_SUBAGENT_CLEANUP_STATUSES},
+            "patchPath": {"type": ["string", "null"], "minLength": 1, "maxLength": 1024},
+            "patchSha256": {"type": ["string", "null"], "minLength": 64, "maxLength": 64}
         }
     })
 }
@@ -2845,13 +2852,13 @@ mod workspace_rpc_contract_tests {
         }
     }
 
-    /// The child worktree evidence rides `artifactRef` as ONE closed object: the seven contracted
-    /// keys, a fixed `worktree_write` mode word, bounded paths, a bounded unique file list and a
-    /// closed cleanup status. There is no second `status` inside it — the child's terminal status
-    /// stays the top-level `status` of the same document, and `cleanupStatus` is the only worktree
-    /// lifecycle. A `read_only` child keeps the shipped `null`, so its document did not change. The
-    /// document below is a plain JSON fixture: Core's producer emits this JSON itself, so no second
-    /// shape of it lives in Rust.
+    /// The child worktree evidence rides `artifactRef` as ONE closed object: the nine contracted
+    /// keys, a fixed `worktree_write` mode word, bounded paths, a bounded unique file list, a
+    /// closed cleanup status and the two nullable patch fields. There is no second `status` inside
+    /// it — the child's terminal status stays the top-level `status` of the same document, and
+    /// `cleanupStatus` is the only worktree lifecycle. A `read_only` child keeps the shipped
+    /// `null`, so its document did not change. The document below is a plain JSON fixture: Core's
+    /// producer emits this JSON itself, so no second shape of it lives in Rust.
     #[test]
     fn subagent_worktree_evidence_is_one_closed_object_in_artifact_ref() {
         let definition = builtin_tool_definitions()
@@ -2866,10 +2873,13 @@ mod workspace_rpc_contract_tests {
             "baseSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
             "changedFiles": ["crates/loom-core/src/team_tool_catalog.rs"],
             "diffSummary": "1 file changed, 12 insertions(+), 3 deletions(-)",
-            "cleanupStatus": "retained"
+            "cleanupStatus": "retained",
+            // A child that changed nothing: both patch fields are present and `null`.
+            "patchPath": null,
+            "patchSha256": null
         });
         let keys = document.as_object().expect("the evidence is one object");
-        assert_eq!(keys.len(), 7, "the evidence carries exactly seven keys");
+        assert_eq!(keys.len(), 9, "the evidence carries exactly nine keys");
         for key in [
             "mode",
             "worktreePath",
@@ -2878,6 +2888,8 @@ mod workspace_rpc_contract_tests {
             "changedFiles",
             "diffSummary",
             "cleanupStatus",
+            "patchPath",
+            "patchSha256",
         ] {
             assert!(keys.contains_key(key), "artifactRef evidence needs {key}");
         }
@@ -2920,6 +2932,15 @@ mod workspace_rpc_contract_tests {
             ),
             ("cleanupStatus", json!("gone")),
             ("cleanupStatus", json!(null)),
+            // The two patch fields are nullable but bounded: an empty path, a non-string and an
+            // over-long path are refused, and a digest that is not one full SHA-256 is refused.
+            ("patchPath", json!("")),
+            ("patchPath", json!(42)),
+            ("patchPath", json!("x".repeat(1_025))),
+            ("patchSha256", json!("")),
+            ("patchSha256", json!("a".repeat(63))),
+            ("patchSha256", json!("a".repeat(65))),
+            ("patchSha256", json!(true)),
         ] {
             let mut value = result.clone();
             value["artifactRef"][field] = wrong.clone();
@@ -2928,6 +2949,25 @@ mod workspace_rpc_contract_tests {
                 "artifactRef.{field} = {wrong} must be refused"
             );
         }
+        // Both patch fields are genuinely nullable (a child that changed nothing) and both are
+        // real strings when a patch was exported: the same closed object, two legal states.
+        let exported = json!({
+            "patchPath": "C:/runs/run-1/pi-subagent-patches/child-1.patch",
+            "patchSha256": "b".repeat(64),
+        });
+        for (field, value) in [
+            ("patchPath", exported["patchPath"].clone()),
+            ("patchSha256", exported["patchSha256"].clone()),
+        ] {
+            let mut document = result.clone();
+            document["artifactRef"][field] = value;
+            validate_schema(&document, schema)
+                .unwrap_or_else(|error| panic!("a non-null {field} must be contracted: {error:#}"));
+        }
+        let mut both_null = result.clone();
+        both_null["artifactRef"]["patchPath"] = json!(null);
+        both_null["artifactRef"]["patchSha256"] = json!(null);
+        validate_schema(&both_null, schema).unwrap();
         // A missing key and an undeclared key are both refused: the object is closed.
         for field in [
             "mode",
@@ -2937,6 +2977,8 @@ mod workspace_rpc_contract_tests {
             "changedFiles",
             "diffSummary",
             "cleanupStatus",
+            "patchPath",
+            "patchSha256",
         ] {
             let mut value = result.clone();
             value["artifactRef"]
@@ -2954,5 +2996,15 @@ mod workspace_rpc_contract_tests {
             validate_schema(&extra, schema).is_err(),
             "artifactRef carries no second status"
         );
+        // The patch fields are the only patch surface the contract admits: no export status, no
+        // digest algorithm, no size or file count leaves Core as a second field.
+        for undeclared in ["patchStatus", "patchBytes", "patchFiles"] {
+            let mut value = result.clone();
+            value["artifactRef"][undeclared] = json!("leak");
+            assert!(
+                validate_schema(&value, schema).is_err(),
+                "artifactRef must refuse {undeclared}"
+            );
+        }
     }
 }

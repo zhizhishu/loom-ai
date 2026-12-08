@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { ComputerAgentApprovalCards, ComputerAgentModeControls, ComputerShareScopeBadges, createDeviceShare, revokeDeviceShare } from './ComputerAgentAccess'
 import type { ComputerFrame, ComputerShareGrant, ComputerShareListing, ComputerShareScope, ComputerSharingPort, ComputerSharedNode } from './host-services'
 import { COMPUTER_MIN_FRAME_INTERVAL_MS, ComputerPanel, computerFrameAgeText, computerFrameIntervalMs, createComputerFramePump } from './ComputerPanel'
-import { SharedDeviceList } from './ComputerWorkspace'
+import { SharedDeviceList, computerTarget, localComputerGate } from './ComputerWorkspace'
 
 function frame(seq: number, capturedAt = Date.now()): ComputerFrame {
   return { blob: new Blob([]), bounds: { x: 0, y: 0, width: 1280, height: 720 }, width: 1280, height: 720, seq, capturedAt }
@@ -62,6 +62,42 @@ describe('computer takeover UI', () => {
     const send = source.slice(source.indexOf('const send = useCallback('), source.indexOf('}, [port, dropControl])'))
     expect(send).toContain("if (ticket === epoch.current && controlRef.current?.controlId === id && document.visibilityState === 'visible') wakeFrame.current?.()")
     expect(send.split('wakeFrame.current?.').length - 1).toBe(1)
+  })
+})
+
+describe('local computer availability', () => {
+  // A Member session may not use the Host's own screen. These two decisions are pure, so the
+  // page's whole local-404 story is pinned without a DOM harness.
+  it('opens the Host computer only on an explicit yes from an authenticated answer', () => {
+    // No capability port at all (Desktop): today's behaviour, unchanged.
+    expect(localComputerGate(false, undefined)).toBe('absent')
+    expect(localComputerGate(false, { canAccessLocalComputer: false })).toBe('absent')
+    // With the port, only a literal true opens it; loading, a failed read, a missing field,
+    // a string or a number all stay closed — unknown never fails open.
+    expect(localComputerGate(true, { canAccessLocalComputer: true })).toBe('granted')
+    for (const reply of [{ canAccessLocalComputer: false }, { canAccessLocalComputer: 'true' }, { canAccessLocalComputer: 1 }, {}, null, undefined, 'yes', [], 0])
+      expect(localComputerGate(true, reply)).toBe('denied')
+  })
+
+  it('never falls back to a local target this session may not use', () => {
+    // A Member with one online desktop device lands on that device.
+    expect(computerTarget('local', false, 'node_a')).toBe('node_a')
+    // With none, nothing is selected: the empty state, never a local request.
+    expect(computerTarget('local', false, '')).toBe('')
+    // The Owner keeps the Host computer, exactly as before.
+    expect(computerTarget('local', true, 'node_a')).toBe('local')
+    // An explicit pick of a real device is never silently replaced.
+    expect(computerTarget('node_b', false, 'node_a')).toBe('node_b')
+  })
+
+  it('mounts no local port and lists no local choice while the answer is unknown', () => {
+    const workspace = readFileSync(new URL('./ComputerWorkspace.tsx', import.meta.url), 'utf8')
+    expect(workspace).toContain("const localAllowed=localGate==='absent'||localGate==='granted'")
+    expect(workspace).toContain("if(nodeId==='local')return localAllowed?workbench?.computer:undefined")
+    // The local choice is built only when the gate allows it, and the target row (and so the
+    // panel under it) waits for the answer instead of painting a local default first.
+    expect(workspace).toContain("[...(localAllowed?[{value:'local'")
+    expect(workspace).toContain("{localGate==='loading'?<p className=\"ln-muted\">")
   })
 })
 

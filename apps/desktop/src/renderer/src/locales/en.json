@@ -6698,5 +6698,6 @@
   "数据表格": "Data table",
   "标签页": "Tabs",
   "按{0}排序": "Sort by {0}",
-  "没有数据": "No data."
+  "没有数据": "No data.",
+  "分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。": "The assignment outcome is not confirmed yet. Refresh to check, or retry the same request; the target and request ID will not change."
 }

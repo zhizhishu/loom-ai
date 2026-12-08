@@ -8451,6 +8451,14 @@ impl Core {
                         .transpose()
                         .context("Pi subagent parent deadline is invalid")?
                         .map(|deadline| deadline.timestamp_millis());
+                    // The parent Run's frozen Skill selection, read only from the evidence the claim
+                    // already persisted. A Skill source that changed after `send` can therefore never
+                    // be presented to the child as frozen.
+                    let frozen_selected_skills = frozen_subagent_skills(
+                        &database,
+                        &authenticated_run.agent_run_id,
+                        authenticated_run.execution_epoch,
+                    )?;
                     drop(database);
                     let runtime = self.pi.get_agent_run(
                         &authenticated_run.agent_run_id, authenticated_run.execution_epoch,
@@ -8460,7 +8468,7 @@ impl Core {
                     // The digest is a bounded, Core-derived identity scoped to the parent Run
                     // and operation; never expose an arbitrarily long provider call id to Pi.
                     runtime.run_subagent(
-                        tool_call_id, request.input, deadline_ms,
+                        tool_call_id, request.input, deadline_ms, frozen_selected_skills,
                     ).await.map_err(|error| automation_tool_error(
                         "loom.subagent.rejected", &error.to_string(),
                     ))
@@ -23485,6 +23493,9 @@ async fn run_core(
         remote_runtime_services,
         data_dir,
     });
+    // A pending Pi question must outlive a Core restart, so the adapter writes it into the same
+    // single authority this Core just took ownership of.
+    core.pi.attach_pending_questions(Arc::clone(&core.database));
     let remote_builtin_handler: Arc<dyn crate::remote_runtime_services::RemoteBuiltinHandler> =
         core.clone();
     core.remote_runtime_services
@@ -43179,4 +43190,109 @@ for line in sys.stdin:
         drop(database);
         std::fs::remove_dir_all(&root).ok();
     }
+}
+
+/// The parent Run's already-frozen Skill selection, in the shape the read-only subagent consumes.
+///
+/// Only evidence the claim itself persisted is read: `agent_run.skill_selection_snapshot_*` and
+/// `context_manifest.current_input_skill_resolution_*`, the latter validated against its digest by
+/// [`loom_core::current_input_skill::validate_persisted_resolution`]. Nothing here resolves a Skill
+/// again, so a source that changed after `send` (or the member's mutable current selection) can never
+/// be presented as frozen; the child inherits exactly the Skills this Run selected and nothing else.
+///
+/// Objective limit of the frozen evidence: `skill_exposure_json` pins each Skill's identity,
+/// immutable `revisionId` and `contentDigest`, but it carries **no body bytes**. Every entry is
+/// therefore reported with `bodyFrozen: false` and no `body`/`files` — reading a body would mean a
+/// new read authority plus a fresh source read, i.e. exactly the mutable-content risk this seam
+/// exists to avoid. `schemaVersion: 2` sources are not revision-pinned at all, so they carry the
+/// explicit `v2_source_not_pinned` reason instead.
+fn frozen_subagent_skills(
+    database: &Database,
+    agent_run_id: &str,
+    execution_epoch: i64,
+) -> Result<Option<String>> {
+    let selection = database
+        .connection()
+        .query_row(
+            "SELECT skill_selection_snapshot_json, skill_selection_snapshot_digest
+             FROM agent_run WHERE id = ?1 AND execution_epoch = ?2",
+            rusqlite::params![agent_run_id, execution_epoch],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?;
+    let Some((selection_json, Some(selection_digest))) = selection else {
+        return Ok(None);
+    };
+    let manifest = database
+        .connection()
+        .query_row(
+            "SELECT current_input_skill_resolution_json, current_input_skill_resolution_digest,
+                    skill_exposure_digest
+             FROM context_manifest WHERE agent_run_id = ?1 AND source_delivery_id IS NULL",
+            [agent_run_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((resolution_json, Some(resolution_digest), exposure_digest)) = manifest else {
+        return Ok(None);
+    };
+    let selection = loom_core::current_input_skill::parse_skill_selection_snapshot(
+        &selection_json,
+        &selection_digest,
+    )?;
+    let resolution = loom_core::current_input_skill::validate_persisted_resolution(
+        &resolution_json,
+        &resolution_digest,
+        &selection,
+        &selection_digest,
+        exposure_digest.as_deref().unwrap_or_default(),
+    )?;
+    let mut skills = Vec::new();
+    for entry in &resolution.entries {
+        if !matches!(
+            entry.outcome,
+            loom_core::current_input_skill::CurrentInputSkillResolutionOutcome::Included
+                | loom_core::current_input_skill::CurrentInputSkillResolutionOutcome::Available
+        ) {
+            continue;
+        }
+        let mut skill = json!({
+            "skillId": entry.skill_id,
+            "name": entry.name_at_send,
+            // No body bytes were frozen, and inventing them from the live source is forbidden.
+            "bodyFrozen": false,
+        });
+        if let Some(revision_id) = entry.revision_id.as_ref() {
+            skill["revisionId"] = json!(revision_id);
+        }
+        if let Some(content_digest) = entry.content_digest.as_ref() {
+            skill["contentDigest"] = json!(content_digest);
+        }
+        if let Some(source_path) = entry.path.as_ref().or(entry.source_path.as_ref()) {
+            skill["sourcePath"] = json!(source_path);
+        }
+        if resolution.schema_version == 2 {
+            skill["reason"] = json!("v2_source_not_pinned");
+        }
+        skills.push(skill);
+    }
+    if skills.is_empty() {
+        return Ok(None);
+    }
+    let mut payload = json!({
+        "schemaVersion": 1,
+        "selectionSnapshotDigest": resolution.selection_snapshot_digest,
+        "skills": skills,
+    });
+    // `skillExposureDigest` is asserted by the persisted resolution for v1 only.
+    if resolution.schema_version == 1 {
+        payload["skillExposureDigest"] = json!(resolution.skill_exposure_digest);
+    }
+    Ok(Some(serde_json::to_string(&payload)?))
 }

@@ -43,7 +43,10 @@
 //! - **Gate the reads.** `settings` is the only projection safe before login.
 //!   `list_users`, `get_user`, `list_credentials_for_user`, `list_invites` and
 //!   `list_audit_events` have no actor parameter by design; the transport calls
-//!   them only for the Owner.
+//!   them only for the Owner. `list_member_directory` is the one read that names
+//!   its actor: it is the member-facing picker projection, so it re-checks that
+//!   the caller is a live identity and refuses an unknown or disabled one before
+//!   it enumerates anything.
 //! - **Pass the authenticated identity.** Every `actor` argument is the user id
 //!   of the live Session. This store re-checks it: an unknown actor and a
 //!   non-owner actor return the same error, so a member cannot probe for ids.
@@ -98,6 +101,15 @@ const MAX_NOTE_CHARS: usize = 200;
 const MAX_IP_CHARS: usize = 45;
 const MAX_USER_AGENT_CHARS: usize = 256;
 const MAX_AVATAR_URL_BYTES: usize = 512;
+/// Directory read bounds. One page is capped here so a caller cannot turn a
+/// picker query into a roster dump by naming a huge `limit`.
+const MAX_DIRECTORY_PAGE: usize = 50;
+const DEFAULT_DIRECTORY_PAGE: usize = 20;
+const MAX_DIRECTORY_QUERY_CHARS: usize = 64;
+/// A GitHub login is at most 39 bytes and a bare password username at most 64
+/// (`crate::password`), so this only ever refuses a value those paths cannot
+/// produce — the bound is a belt, not the validation.
+const MAX_DIRECTORY_USERNAME_CHARS: usize = 64;
 const MAX_DETAIL_BYTES: usize = 2048;
 const MAX_DETAIL_DEPTH: usize = 4;
 const MAX_DETAIL_KEYS: usize = 32;
@@ -198,6 +210,31 @@ pub struct PublicCredential {
     pub login_or_email: Option<String>,
     pub email_verified: Option<bool>,
     pub linked_at: u64,
+}
+
+/// One row of the minimal member directory: the four fields a device-share
+/// picker needs, and nothing else. `tenant_id` is the ACL's spelling (see
+/// [`directory_tenant`]) and `display_name` is always a public name, never an
+/// address or a phone number (see [`public_display_name`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberDirectoryEntry {
+    pub tenant_id: String,
+    pub user_id: String,
+    pub display_name: String,
+    /// A GitHub login or a password username; `None` when this identity holds no
+    /// handle that may leave the boundary.
+    pub username: Option<String>,
+}
+
+/// One directory page: the rows plus the offset of the next page, or `null` on
+/// the last one. The applied window is not echoed, so the body is exactly
+/// `{ items, nextOffset }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberDirectoryPage {
+    pub items: Vec<MemberDirectoryEntry>,
+    pub next_offset: Option<usize>,
 }
 
 /// One invite as the boundary may project it. The token itself is never stored,
@@ -1014,6 +1051,72 @@ impl IdentityStore {
             .iter()
             .find(|user| user.id == user_id)
             .cloned()
+    }
+
+    /// One page of the minimal member directory: the active identities a
+    /// signed-in caller may name in a device-share picker, never itself, and
+    /// never an address or a phone number. Trimmed port of the reference
+    /// `member_directory.py:32-69` (`search`) and `:89-94` (`member_view`), with
+    /// offset paging in place of the cursor and the ACL tenant spelling added.
+    ///
+    /// `q` is a trimmed, case-insensitive substring over the *public* display
+    /// name, the public username and the identity id — never over the stored
+    /// name, which may be an address. `limit` is capped at [`MAX_DIRECTORY_PAGE`]
+    /// and `offset` walks a fixed order, so pages never repeat or skip a row. An
+    /// unknown or disabled caller is refused before anything is enumerated.
+    pub fn list_member_directory(
+        &self,
+        actor: &str,
+        q: Option<&str>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> std::result::Result<MemberDirectoryPage, IdentityError> {
+        let needle = normalize_directory_query(q)?;
+        let document = self.state.lock().expect("identity store poisoned");
+        let Some(position) = user_position(&document, actor) else {
+            return Err(IdentityError::UserNotFound);
+        };
+        if document.users[position].status != UserStatus::Active {
+            return Err(IdentityError::UserDisabled);
+        }
+        let mut rows: Vec<(String, MemberDirectoryEntry)> = Vec::new();
+        for user in &document.users {
+            if user.status != UserStatus::Active || user.id == actor {
+                continue;
+            }
+            let username = directory_username(&document.credentials, &user.id);
+            let display_name = public_display_name(user, username.as_deref());
+            if !directory_matches(&needle, &display_name, user, username.as_deref()) {
+                continue;
+            }
+            let sort_key = display_name.to_lowercase();
+            rows.push((
+                sort_key,
+                MemberDirectoryEntry {
+                    tenant_id: directory_tenant(user),
+                    user_id: user.id.clone(),
+                    display_name,
+                    username,
+                },
+            ));
+        }
+        // Two stable passes: id first, then the case-folded public name.
+        rows.sort_by(|left, right| left.1.user_id.cmp(&right.1.user_id));
+        rows.sort_by(|left, right| left.0.cmp(&right.0));
+        let matched = rows.len();
+        let limit = directory_page_limit(limit);
+        let offset = offset.unwrap_or(0);
+        let items: Vec<MemberDirectoryEntry> = rows
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|(_, entry)| entry)
+            .collect();
+        // Only a page that stops short of the end has a next one; an offset past
+        // the end is the same `None`, never a wrapped window.
+        let consumed = offset.saturating_add(items.len());
+        let next_offset = (consumed < matched).then_some(consumed);
+        Ok(MemberDirectoryPage { items, next_offset })
     }
 
     /// Owner-only deletion marker, retained after the live row is removed.
@@ -2606,6 +2709,137 @@ fn normalize_display_name(name: &str) -> std::result::Result<String, IdentityErr
     Ok(trimmed.to_owned())
 }
 
+/// The one admitted directory query form: trimmed, case-folded and bounded.
+/// `None` and an empty value are the empty needle, which matches every row.
+fn normalize_directory_query(q: Option<&str>) -> std::result::Result<String, IdentityError> {
+    let Some(q) = q else {
+        return Ok(String::new());
+    };
+    let trimmed = q.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().count() > MAX_DIRECTORY_QUERY_CHARS {
+        return Err(IdentityError::InvalidInput(String::from("搜索内容过长。")));
+    }
+    Ok(trimmed.to_lowercase())
+}
+
+/// The page size this store actually applies: the default when the caller names
+/// none, and a hard ceiling either way, so one query can never return a roster.
+fn directory_page_limit(limit: Option<usize>) -> usize {
+    limit
+        .unwrap_or(DEFAULT_DIRECTORY_PAGE)
+        .clamp(1, MAX_DIRECTORY_PAGE)
+}
+
+/// The wire spelling of one member tenant, mirroring
+/// `crate::nodes::share::wire_tenant`: the Owner is the literal [`OWNER_USER_ID`]
+/// (`"owner"`), a member is its own identity id.
+fn directory_tenant(user: &UserRecord) -> String {
+    match user.role {
+        UserRole::Owner => OWNER_USER_ID.to_owned(),
+        UserRole::Member => user.id.clone(),
+    }
+}
+
+/// Whether one identity passes the directory query: a case-insensitive substring
+/// of its **public** display name, its public username or its id. The stored
+/// display name is never matched, because it may be an address.
+fn directory_matches(
+    needle: &str,
+    display_name: &str,
+    user: &UserRecord,
+    username: Option<&str>,
+) -> bool {
+    needle.is_empty()
+        || display_name.to_lowercase().contains(needle)
+        || user.id.contains(needle)
+        || username.is_some_and(|value| value.to_lowercase().contains(needle))
+}
+
+/// One account identifier that must stay out of public UI: an address or a
+/// mainland mobile number. Port of the reference `is_private_identifier`
+/// (`member_identity.py:10-13`).
+fn is_private_identifier(value: &str) -> bool {
+    let text = value.trim();
+    !text.is_empty() && (text.contains('@') || is_mobile_number(text))
+}
+
+/// `^(?:\+?86[- ]?)?1[3-9]\d{9}$` from the reference, without a regex crate.
+fn is_mobile_number(value: &str) -> bool {
+    let body = value
+        .strip_prefix("+86")
+        .or_else(|| value.strip_prefix("86"))
+        .unwrap_or(value);
+    let digits = body
+        .strip_prefix('-')
+        .or_else(|| body.strip_prefix(' '))
+        .unwrap_or(body);
+    let bytes = digits.as_bytes();
+    bytes.len() == 11
+        && bytes[0] == b'1'
+        && (b'3'..=b'9').contains(&bytes[1])
+        && bytes.iter().all(|byte| byte.is_ascii_digit())
+}
+
+/// The one name a directory may show, in the reference order
+/// (`member_identity.py:16-26`): the stored display name when it is public, else
+/// the already filtered username, else the identity id — which is public, stable
+/// and never empty, so `display_name` is always a string for the client.
+fn public_display_name(user: &UserRecord, username: Option<&str>) -> String {
+    let stored = user.display_name.trim();
+    if !stored.is_empty() && !is_private_identifier(stored) {
+        return stored.to_owned();
+    }
+    match username {
+        Some(username) if !is_private_identifier(username) => username.to_owned(),
+        _ => user.id.clone(),
+    }
+}
+
+/// The one public handle this identity may show: a GitHub login or a password
+/// username. An address and a phone number never qualify, and the reference's
+/// username masking (`member_identity.py:37-47`) is not needed here because this
+/// boundary drops such an identifier instead of showing it.
+fn directory_username(credentials: &[StoredCredential], user_id: &str) -> Option<String> {
+    let mut github: Option<String> = None;
+    let mut password: Option<String> = None;
+    for credential in credentials {
+        if credential.user_id != user_id {
+            continue;
+        }
+        // A credential that yields no handle (an address, an opaque subject)
+        // leaves the slot empty, so a later one of the same kind is still tried.
+        match credential.kind {
+            CredentialKind::Github if github.is_none() => {
+                github = credential
+                    .login_or_email
+                    .as_deref()
+                    .and_then(public_username);
+            }
+            CredentialKind::Password if password.is_none() => {
+                password = public_username(&credential.subject);
+            }
+            _ => {}
+        }
+    }
+    github.or(password)
+}
+
+/// A directory handle is never a private identifier and never unbounded.
+fn public_username(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_DIRECTORY_USERNAME_CHARS
+        || trimmed.chars().any(char::is_control)
+        || is_private_identifier(trimmed)
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
 fn normalize_optional_email(
     email: Option<&str>,
 ) -> std::result::Result<Option<String>, IdentityError> {
@@ -3735,5 +3969,362 @@ mod tests {
             store.get_user(OWNER_USER_ID).unwrap().updated_at,
             before.updated_at
         );
+    }
+
+    /// One invited member whose display name the caller chose, so the directory
+    /// order and the `q` filter have two rows they can tell apart.
+    fn directory_member(store: &IdentityStore, display: &str, identifier: &str) -> UserRecord {
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        store
+            .redeem_invite_with_password(
+                &invite.token,
+                display,
+                identifier,
+                "correct horse battery",
+            )
+            .unwrap()
+    }
+
+    // The directory is a display projection: active rows only, four fields each,
+    // and an address can leave through neither the entry nor its JSON.
+    #[test]
+    fn the_member_directory_lists_only_active_identities_with_four_display_fields() {
+        let store = claimed_store();
+        let alice = directory_member(&store, "Alice", "alice");
+        let bob = directory_member(&store, "Bob", "bob@example.test");
+        // The Owner sees both members and never itself: a self share is refused
+        // by the share ACL, so the picker must not offer one.
+        let page = store
+            .list_member_directory(OWNER_USER_ID, None, None, None)
+            .unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.next_offset, None, "the last page has no next offset");
+        assert_eq!(
+            page.items,
+            vec![
+                MemberDirectoryEntry {
+                    tenant_id: alice.id.clone(),
+                    user_id: alice.id.clone(),
+                    display_name: String::from("Alice"),
+                    username: Some(String::from("alice")),
+                },
+                MemberDirectoryEntry {
+                    tenant_id: bob.id.clone(),
+                    user_id: bob.id.clone(),
+                    display_name: String::from("Bob"),
+                    // An address is a login key, never a public handle.
+                    username: None,
+                },
+            ]
+        );
+        // The wire row is the contract: four keys, the ACL tenant spelling, and
+        // a page body of exactly `{ items, nextOffset }`.
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(wire["nextOffset"], Value::Null);
+        let mut page_keys: Vec<&str> = wire
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        page_keys.sort_unstable();
+        assert_eq!(page_keys, ["items", "nextOffset"]);
+        for member in wire["items"].as_array().unwrap() {
+            let object = member.as_object().unwrap();
+            let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["displayName", "tenantId", "userId", "username"]);
+            assert_eq!(object["tenantId"], object["userId"]);
+        }
+        let encoded = wire.to_string();
+        for forbidden in [
+            "bob@example.test",
+            "email",
+            "password",
+            "token",
+            "disabled",
+            "status",
+            "role",
+            "lastLogin",
+        ] {
+            assert!(
+                !encoded.contains(forbidden),
+                "{forbidden} must never reach the directory wire"
+            );
+        }
+        // A disabled identity disappears from the directory while its row, its
+        // credentials and the resources it owns stay exactly where they were.
+        store
+            .set_user_status(&bob.id, UserStatus::Disabled, OWNER_USER_ID)
+            .unwrap();
+        let after = store
+            .list_member_directory(OWNER_USER_ID, None, None, None)
+            .unwrap();
+        assert_eq!(after.items.len(), 1);
+        assert_eq!(after.items[0].user_id, alice.id);
+        assert!(store.get_user(&bob.id).is_some(), "disabling keeps the row");
+    }
+
+    // Paging is one hard cap plus a stable order: the cap is applied silently,
+    // `nextOffset` closes the list, and an offset past the end is an empty page.
+    #[test]
+    fn the_member_directory_caps_the_page_and_pages_a_stable_order() {
+        // The applied page size is the only bound that never reaches the wire, so
+        // it is asserted directly: a caller cannot widen a page past the cap and
+        // a zero is one row, never "everything".
+        assert_eq!(directory_page_limit(None), DEFAULT_DIRECTORY_PAGE);
+        assert_eq!(directory_page_limit(Some(0)), 1);
+        assert_eq!(directory_page_limit(Some(7)), 7);
+        assert_eq!(directory_page_limit(Some(1_000)), MAX_DIRECTORY_PAGE);
+
+        let store = claimed_store();
+        directory_member(&store, "Carol", "carol");
+        directory_member(&store, "Alice", "alice");
+        directory_member(&store, "Bob", "bob");
+        let all = store
+            .list_member_directory(OWNER_USER_ID, None, Some(1_000), None)
+            .unwrap();
+        assert_eq!(all.items.len(), 3);
+        assert_eq!(all.next_offset, None, "the last page closes the list");
+        assert_eq!(
+            all.items
+                .iter()
+                .map(|member| member.display_name.as_str())
+                .collect::<Vec<_>>(),
+            ["Alice", "Bob", "Carol"],
+            "the order is display name, then id"
+        );
+        // Three one-row pages in that same order; only the last one closes the
+        // list, and every earlier one names the exact next offset.
+        let first = store
+            .list_member_directory(OWNER_USER_ID, None, Some(1), Some(0))
+            .unwrap();
+        let second = store
+            .list_member_directory(OWNER_USER_ID, None, Some(1), Some(1))
+            .unwrap();
+        let third = store
+            .list_member_directory(OWNER_USER_ID, None, Some(1), Some(2))
+            .unwrap();
+        assert_eq!(first.items[0].display_name, "Alice");
+        assert_eq!(second.items[0].display_name, "Bob");
+        assert_eq!(third.items[0].display_name, "Carol");
+        assert_eq!(first.next_offset, Some(1));
+        assert_eq!(second.next_offset, Some(2));
+        assert_eq!(third.next_offset, None);
+        // An offset past the end is an empty page with no next one.
+        let past = store
+            .list_member_directory(OWNER_USER_ID, None, Some(50), Some(99))
+            .unwrap();
+        assert!(past.items.is_empty());
+        assert_eq!(past.next_offset, None);
+        // A zero page still answers with one row and the offset that follows it.
+        let clamped = store
+            .list_member_directory(OWNER_USER_ID, None, Some(0), None)
+            .unwrap();
+        assert_eq!(clamped.items.len(), 1);
+        assert_eq!(clamped.next_offset, Some(1));
+    }
+
+    // `q` is one trimmed, case-insensitive substring over the display name, the
+    // public username and the id, and a dead caller enumerates nothing at all.
+    #[test]
+    fn the_member_directory_filters_by_q_and_refuses_a_dead_caller() {
+        let store = claimed_store();
+        let alice = directory_member(&store, "Alice", "alice");
+        let bob = directory_member(&store, "Bob", "bob");
+
+        let matched = store
+            .list_member_directory(OWNER_USER_ID, Some(" ALI "), None, None)
+            .unwrap();
+        assert_eq!(
+            matched.items.len(),
+            1,
+            "the needle is trimmed and case-folded"
+        );
+        assert_eq!(matched.items[0].display_name, "Alice");
+        // The public username matches too, and so does the identity id.
+        assert_eq!(
+            store
+                .list_member_directory(OWNER_USER_ID, Some("alice"), None, None)
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        assert_eq!(
+            store
+                .list_member_directory(OWNER_USER_ID, Some(alice.id.as_str()), None, None)
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        // No query, an empty one and a blank one are one and the same request.
+        for empty in [None, Some(""), Some("   ")] {
+            assert_eq!(
+                store
+                    .list_member_directory(OWNER_USER_ID, empty, None, None)
+                    .unwrap()
+                    .items
+                    .len(),
+                2
+            );
+        }
+        let missing = store
+            .list_member_directory(OWNER_USER_ID, Some("zoe"), None, None)
+            .unwrap();
+        assert!(missing.items.is_empty());
+        assert_eq!(missing.next_offset, None);
+        // Over-long input is refused, never truncated into a wider match.
+        let too_long = "x".repeat(MAX_DIRECTORY_QUERY_CHARS + 1);
+        assert!(matches!(
+            store.list_member_directory(OWNER_USER_ID, Some(too_long.as_str()), None, None),
+            Err(IdentityError::InvalidInput(_))
+        ));
+        // A member is a caller too: it sees the Owner, spelled with the ACL's
+        // own tenant literal and with the GitHub login as its one public handle,
+        // and never its own row. That literal is the check the whole wave hangs
+        // on: the picker hands it back as `granteeTenantId`.
+        store
+            .set_user_status(&bob.id, UserStatus::Disabled, OWNER_USER_ID)
+            .unwrap();
+        let seen_by_member = store
+            .list_member_directory(&alice.id, None, None, None)
+            .unwrap();
+        assert_eq!(seen_by_member.items.len(), 1);
+        assert_eq!(seen_by_member.items[0].tenant_id, CLOUD_OWNER_ID);
+        assert_eq!(seen_by_member.items[0].user_id, OWNER_USER_ID);
+        assert_eq!(seen_by_member.items[0].display_name, "echo");
+        assert_eq!(seen_by_member.items[0].username.as_deref(), Some("echo"));
+        // A disabled caller enumerates nothing; an unknown one is the same
+        // refusal every other actor check in this store uses.
+        store
+            .set_user_status(&alice.id, UserStatus::Disabled, OWNER_USER_ID)
+            .unwrap();
+        assert_eq!(
+            store.list_member_directory(&alice.id, None, None, None),
+            Err(IdentityError::UserDisabled)
+        );
+        assert_eq!(
+            store.list_member_directory("u-unknown", None, None, None),
+            Err(IdentityError::UserNotFound)
+        );
+    }
+
+    /// One invited member whose account is a verified Google identity, so a test
+    /// can name the display name independently of the address.
+    fn google_member(
+        store: &IdentityStore,
+        display: &str,
+        email: &str,
+        subject: &str,
+    ) -> UserRecord {
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        store
+            .redeem_invite_with_oauth(
+                &invite.token,
+                CredentialKind::Google,
+                subject,
+                display,
+                Some(email),
+                Some(true),
+                None,
+            )
+            .unwrap()
+    }
+
+    // A stored display name is user input and may itself be an address (the OAuth
+    // path falls back to the provider address when the profile has no name), so
+    // the directory projects a public name instead of copying the stored one.
+    #[test]
+    fn the_member_directory_never_publishes_a_private_identifier() {
+        let store = claimed_store();
+        let leaked = google_member(
+            &store,
+            "gina@example.test",
+            "gina@example.test",
+            "google-sub-1",
+        );
+        assert_eq!(
+            leaked.display_name, "gina@example.test",
+            "the store keeps the name it was written"
+        );
+        let page = store
+            .list_member_directory(OWNER_USER_ID, None, None, None)
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        // The address is replaced by the stable identity id: public, never empty.
+        assert_eq!(page.items[0].display_name, leaked.id);
+        assert_eq!(page.items[0].username, None);
+        let encoded = serde_json::to_value(&page).unwrap().to_string();
+        for private in ["gina@example.test", "example.test", "google-sub-1"] {
+            assert!(
+                !encoded.contains(private),
+                "{private} must never reach the directory wire"
+            );
+        }
+        // Nor is it a search key: the stored name is not matched.
+        for needle in ["gina@", "gina", "example.test"] {
+            assert!(
+                store
+                    .list_member_directory(OWNER_USER_ID, Some(needle), None, None)
+                    .unwrap()
+                    .items
+                    .is_empty(),
+                "{needle} must not match an address"
+            );
+        }
+        // A normal profile name is still shown, and still found.
+        let named = google_member(&store, "Gina", "gina2@example.test", "google-sub-2");
+        let page = store
+            .list_member_directory(OWNER_USER_ID, Some("gina"), None, None)
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].user_id, named.id);
+        assert_eq!(page.items[0].display_name, "Gina");
+        assert_eq!(page.items[0].username, None);
+        assert!(
+            store
+                .list_member_directory(OWNER_USER_ID, Some("gina2@"), None, None)
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        // A mainland mobile number is private the same way: a stored mobile is
+        // replaced by the password username, and a mobile username is dropped
+        // rather than shown (the reference masks it; this boundary never ships it).
+        directory_member(&store, "13800138000", "caller");
+        let by_username = store
+            .list_member_directory(OWNER_USER_ID, Some("caller"), None, None)
+            .unwrap();
+        assert_eq!(by_username.items.len(), 1);
+        assert_eq!(by_username.items[0].display_name, "caller");
+        assert_eq!(by_username.items[0].username.as_deref(), Some("caller"));
+        assert!(
+            store
+                .list_member_directory(OWNER_USER_ID, Some("13800138000"), None, None)
+                .unwrap()
+                .items
+                .is_empty(),
+            "a stored mobile is not a search key"
+        );
+        let mobile_handle = directory_member(&store, "Mobile", "13900139000");
+        let page = store
+            .list_member_directory(OWNER_USER_ID, None, None, None)
+            .unwrap();
+        let mobile = page
+            .items
+            .iter()
+            .find(|item| item.user_id == mobile_handle.id)
+            .expect("the member with a mobile identifier is listed");
+        assert_eq!(mobile.display_name, "Mobile");
+        assert_eq!(mobile.username, None, "a mobile number is never a handle");
+        let encoded = serde_json::to_value(&page).unwrap().to_string();
+        assert!(!encoded.contains("13900139000"));
+        assert!(!encoded.contains("13800138000"));
     }
 }

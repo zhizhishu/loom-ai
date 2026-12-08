@@ -4,7 +4,7 @@ import type { BusinessEnvironment } from '../business-environment'
 import { createCapabilityPort } from './capability-service'
 import { ChoiceMenu, FormMessage, SurfaceDialog, UnsavedNotice } from './Controls'
 import { Icon } from './icons'
-import { matchesVisibility, scopeLabel, visibilityChoices } from './capability-scope'
+import { matchesVisibility, scopeChoicesFor, scopeLabel, visibilityChoices } from './capability-scope'
 import { setSkillMetadata } from './capability-service'
 import { UiText, uiAttribute } from '../interface-language'
 
@@ -86,7 +86,7 @@ export function CapabilityLibrary({ open, environment, theme = 'day', onClose, o
       <div className="ln-panel-title" style={{marginTop:24}}><h3>{<UiText zh={"已有技能"} />}</h3><small>{library.length} {<UiText zh={"项"} />}</small></div>
       <ChoiceMenu label={uiAttribute("技能可见范围")} value={visibility} onChange={setVisibility} theme={theme} choices={visibilityChoices}/>
       {library.filter(skill => matchesVisibility(skill.visibilityScope,visibility) && skill.lifecycleStatus === 'active' && skill.managementPolicy !== 'system_required').map(skill => <article className="ln-cap-item" key={skill.id}><div className="ln-cap-main"><Icon name="bulb" size={18}/><div className="ln-cap-copy"><strong>{skill.name}</strong><p>{<UiText zh={"库内版本"} />} {skill.version} · {scopeLabel(skill.visibilityScope,!!skill.learned)}</p>
-      {skill.learned && <ChoiceMenu label={skill.name+'的可见范围'} value={skill.visibilityScope??'private'} theme={theme} choices={visibilityChoices.filter(c=>c.value!=='all')} onChange={value=>{void execute(async()=>{await setSkillMetadata(environment.client,skill.id,skill.version,{visibilityScope:value as import('@contracts').SkillVisibilityScope});setLibrary(await port.listLibrary());onChanged()})}}/>}</div><button type="button" className="ln-action" disabled={busy} onClick={() => { void register(skill.id) }}>{<UiText zh={"加入可选目录"} />}</button></div></article>)}
+      {skill.learned && <ChoiceMenu label={skill.name+'的可见范围'} value={skill.visibilityScope??'private'} theme={theme} choices={scopeChoicesFor(skill.visibilityScope)} onChange={value=>{void execute(async()=>{await setSkillMetadata(environment.client,skill.id,skill.version,{visibilityScope:value as import('@contracts').SkillVisibilityScope});setLibrary(await port.listLibrary());onChanged()})}}/>}</div><button type="button" className="ln-action" disabled={busy} onClick={() => { void register(skill.id) }}>{<UiText zh={"加入可选目录"} />}</button></div></article>)}
     </> : <>
       <label className="ln-field"><span>{<UiText zh={"名称"} />}</span><input value={name} maxLength={120} aria-label={uiAttribute("能力名称")} placeholder={tab === 'rule' ? '例如：前端代码约定' : '例如：任务结束后检查'} onChange={event => setName(event.target.value)}/></label>
       {tab === 'rule' ? <label className="ln-field"><span>{<UiText zh={"规则正文"} />}</span><textarea value={body} rows={6} maxLength={8000} aria-label={uiAttribute("规则正文")} placeholder={uiAttribute("描述可执行的工作约定，例如使用 pnpm、修改后运行类型检查。")} onChange={event => setBody(event.target.value)}/><small>{<UiText zh={"规则是给助手的指引，不会获得额外文件或账号权限。"} />}</small></label>
