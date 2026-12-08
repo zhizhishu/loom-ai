@@ -265,6 +265,63 @@ export function screenPoint(painted, bounds, x, y) {
   };
 }
 
+// ---- scrolling --------------------------------------------------------
+
+/**
+ * The detents one phone scroll button carries, using the desktop's own convention
+ * (`host-services.ts` `wheelDetent`, mirrored by `ComputerPanel.tsx`): a wheel event's
+ * `deltaY > 0` is one notch toward the user, so scrolling *down* is `-1` and *up* is `1`.
+ * A direction this screen does not offer carries no scroll at all.
+ */
+export function scrollDetent(direction) {
+  return direction === 'down' ? -1 : direction === 'up' ? 1 : 0;
+}
+
+/**
+ * One scroll notch for a phone button, as the Host's closed `wheel` event: a bounded
+ * detent, never a pixel distance. The desktop aims the notch at the pointer; a button has
+ * none, so it is aimed at the middle of the painted picture — a point that is never on the
+ * letterbox, and the same point `screenPoint` already maps for a click.
+ */
+export function scrollWheelEvent(painted, bounds, direction) {
+  const delta = scrollDetent(direction);
+  if (delta === 0 || !finiteBox(painted) || !finiteBounds(bounds)) return null;
+  const point = screenPoint(painted, bounds, painted.left + painted.width / 2, painted.top + painted.height / 2);
+  return point === null ? null : { kind: 'wheel', x: point.x, y: point.y, delta };
+}
+
+/** How far a finger may travel and still be a tap on the picture, in phone pixels — the
+ * same 10px the mobile WebUI already treats as the end of a press and the start of a
+ * scroll (docs/ui/host-web-mobile.md, the project's long-press rule). */
+export const TAP_SLOP_PX = 10;
+
+/**
+ * Whether a press that started and ended at these page points was a tap. A phone scrolls
+ * with the same finger that clicks, so a press that travelled past the slop must send no
+ * click at all; two points that cannot be measured are never called a tap.
+ */
+export function tapWithinSlop(start, end, slop = TAP_SLOP_PX) {
+  if (start === null || typeof start !== 'object' || end === null || typeof end !== 'object') return false;
+  const limit = Number.isFinite(slop) && slop >= 0 ? slop : TAP_SLOP_PX;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+  return Math.hypot(dx, dy) <= limit;
+}
+
+/**
+ * Latches one gesture as a swipe the moment any touch move leaves the slop, and never
+ * clears it for that gesture: a finger that goes out and comes back is still a scroll, not
+ * a click. `touch` is `{ x, y, swiped }` (the start point plus this latch), reset only by
+ * the next gesture's own start; returns whether this gesture is a swipe now.
+ */
+export function latchSwipe(touch, point, slop = TAP_SLOP_PX) {
+  if (touch === null || typeof touch !== 'object') return false;
+  if (touch.swiped === true) return true;
+  if (!tapWithinSlop(touch, point, slop)) touch.swiped = true;
+  return touch.swiped === true;
+}
+
 // ---- frames -----------------------------------------------------------
 
 /**

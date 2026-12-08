@@ -415,4 +415,12 @@ Wave II adapts patterns from the project owner's local MIT reference snapshots (
   - Group multi-mention / broadcast routing and skill-scope semantics adapted from `lib/coordinator/group-routing.ts:53-61`, `lib/agent-kit/definition.ts:79-91`, and `lib/agent-kit/store.ts:138-144` into `apps/desktop/src/renderer/src/loom-native/`.
 - **AgenTeam** (`reference/agenteam` commit `e3a5b1373fad76dfdd53613457857020424d117f`, MIT per `reference/agenteam/LICENSE:1-21`, confirmed by project owner): per-assistant memory management UI layout adapted from `agenteam-web/src/features/memory/components/memory-detail-page.tsx:30-92` into `apps/desktop/src/renderer/src/loom-native/BotMemoryTab.tsx`. No Java/Spring/Redis backend code is reused.
 
+## 19. Wave III Node PTY Terminal, Authorized Non-Git Roots & Mobile Pi Question References (MIT)
+
+Wave III adapts patterns from the project owner's local MIT reference snapshots:
+
+- **DeskFleet** (`reference/deskfleet` commit `fdc5d02476133b7b29f10f67aef8d7801e24dc5d`, MIT per `reference/deskfleet/LICENSE:1-21`, confirmed by project owner): interactive terminal session table, bounded disk replay history (`output.bin`, 64 KiB replay, `running` -> `interrupted` recovery) and protocol semantics adapted from `apps/daemon/src/terminals.ts:58-106`, `apps/daemon/src/terminal-history.ts:35-110`, and `apps/daemon/src/terminal-protocol.ts:8-38` into `crates/loom-node/src/terminal_session.rs` and `crates/loom-web/src/nodes/terminal.rs`.
+- **MindFS** (`reference/mindfs-current` commit `2a83561510cfb870648c6269fd0059471ac31571`, MIT): explicit non-Git authorized workspace directory registry and contained root verification adapted from `server/internal/fs/registry.go:20-212` and `server/internal/fs/fs.go:75,145` into `crates/loom-node/src/workspace_authority.rs`, `crates/loom-node/src/workspace_rpc.rs`, and `crates/loom-node/src/workspace_rpc_wire.rs`.
+- **Mikka** (`reference/mikka-current` commit `1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`, MIT; full license at `legal/licenses/mikka/LICENSE`): mobile Pi pending-question polling and answer submission state handling adapted from `hooks/use-factory-questions.ts:48-63,123` into `apps/mobile/app/thread/[id].tsx` and `apps/mobile/src/loom/client.mjs`.
+
 Future reuse must record its exact snapshot commit and `path:line` here.

@@ -24,6 +24,15 @@ use serde::{Deserialize, Serialize};
 
 pub const CONNECT_PATH: &str = "/api/v1/nodes/connect";
 
+/// Capability gate advertised inside the existing `Hello.workspace_rpc_versions`
+/// list, beside [`workspace_rpc::RPC_VERSION`] (which stays 1). A node that
+/// lists 2 understands `ServerMessage::Terminal` and
+/// `ServerMessage::AuthorizeWorkspaceDirectory`; Core must not send either frame
+/// to a node that does not advertise this value, and must keep sending RPC v1
+/// frames to a node that advertises 1. The list is reused so no `Hello` field
+/// and no constructor changes.
+pub const WORKSPACE_TERMINAL_CAPABILITY_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OutputStream {
@@ -249,6 +258,27 @@ pub enum ServerMessage {
         worktree: String,
         branch: String,
     },
+    /// Explicit, Core-decided authorization of one ordinary (non-Git) local
+    /// directory as a Workspace RPC root, answered with the existing
+    /// `FsResult`. `root` is an absolute path Core selected on this
+    /// authenticated channel; the node canonicalizes it, refuses a filesystem
+    /// or share root and records the directory under `workspace_id` before it
+    /// answers. Only this message enrolls a directory: a `ListDir`, a
+    /// `ReadFile` or an RPC `cwd` never does.
+    AuthorizeWorkspaceDirectory {
+        request_id: String,
+        workspace_id: String,
+        root: String,
+    },
+    /// One bounded terminal request for an already authorized workspace root,
+    /// answered with the existing `FsResult`. Gated on
+    /// [`WORKSPACE_TERMINAL_CAPABILITY_VERSION`] being advertised in
+    /// `Hello.workspace_rpc_versions`; `request` is a bounded opaque command
+    /// text and never names a program, an environment or a second root.
+    Terminal {
+        request_id: String,
+        request: String,
+    },
 }
 
 impl ClientMessage {
@@ -344,5 +374,63 @@ mod tests {
             serde_json::from_str::<ServerMessage>(&json).unwrap(),
             resume
         );
+    }
+
+    #[test]
+    fn ordinary_directory_authorization_is_its_own_bounded_frame() {
+        let authorize = ServerMessage::AuthorizeWorkspaceDirectory {
+            request_id: "ws_plain".into(),
+            workspace_id: "ws_plain".into(),
+            root: "/home/member/notes".into(),
+        };
+        let json = authorize.to_json();
+        assert!(json.contains("\"type\":\"authorizeWorkspaceDirectory\""));
+        assert!(json.contains("\"workspaceId\":\"ws_plain\""));
+        assert_eq!(
+            serde_json::from_str::<ServerMessage>(&json).unwrap(),
+            authorize
+        );
+        // The frame is closed: no extra field, and no other frame aliases it.
+        let mut with_extra = serde_json::to_value(&authorize).unwrap();
+        with_extra["program"] = serde_json::json!("/bin/sh");
+        assert!(serde_json::from_value::<ServerMessage>(with_extra).is_err());
+        assert!(
+            serde_json::from_str::<ServerMessage>(
+                r#"{"type":"authorizeWorkspaceDirectory","requestId":"r","workspaceId":"w"}"#
+            )
+            .is_err(),
+            "a missing root must not decode as an empty grant"
+        );
+    }
+
+    #[test]
+    fn terminal_frames_share_one_capability_gate_and_stay_closed() {
+        // One advertised value gates both new frames; RPC v1 keeps version 1.
+        assert_eq!(WORKSPACE_TERMINAL_CAPABILITY_VERSION, 2);
+        assert_ne!(
+            WORKSPACE_TERMINAL_CAPABILITY_VERSION,
+            workspace_rpc::RPC_VERSION
+        );
+        let terminal = ServerMessage::Terminal {
+            request_id: "term_1".into(),
+            request: "status".into(),
+        };
+        let json = terminal.to_json();
+        assert!(json.contains("\"type\":\"terminal\""));
+        assert!(json.contains("\"request\":\"status\""));
+        assert_eq!(
+            serde_json::from_str::<ServerMessage>(&json).unwrap(),
+            terminal
+        );
+        for malformed in [
+            r#"{"type":"terminal","requestId":"term_1"}"#,
+            r#"{"type":"terminal","requestId":"term_1","request":"status","cols":80}"#,
+            r#"{"type":"terminal","request":"status"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<ServerMessage>(malformed).is_err(),
+                "{malformed} must not decode"
+            );
+        }
     }
 }

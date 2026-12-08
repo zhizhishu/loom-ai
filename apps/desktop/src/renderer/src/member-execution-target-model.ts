@@ -10,11 +10,23 @@ import { remoteNodes } from './nodes-model'
 
 /**
  * The two Runtimes Core admits for a remote member target
- * (`RemoteMemberSelection::validate` in `crates/loom-core/src/remote_execution.rs`).
- * This list is a Renderer mirror of that closed set, never a catalog probe.
+ * (`remote_admitted_adapter_kinds` and the announced `runtimeDescriptors` in
+ * `crates/loom-core/src/remote_execution.rs`). Pi and DSH have no demonstrated
+ * node-side launch path yet, so they stay local Runtimes and this list is the
+ * Renderer's mirror of Core's closed set, never a catalog probe.
  */
 export const EXECUTION_TARGET_ADAPTERS = ['claude-code-cli', 'codex-cli'] as const
 export type ExecutionTargetAdapterKind = (typeof EXECUTION_TARGET_ADAPTERS)[number]
+
+/**
+ * Whether a value — including a descriptor or selection read from the wire —
+ * names a Runtime this Renderer may bind remotely at all. A saved target from an
+ * older Core can name another kind, and that must read as a capability gap
+ * rather than as a normal choice.
+ */
+export function isExecutionTargetAdapter(value: string): value is ExecutionTargetAdapterKind {
+  return (EXECUTION_TARGET_ADAPTERS as readonly string[]).includes(value)
+}
 
 /** One saved remote target. Identical to Core's `RemoteMemberSelection`. */
 export type ExecutionTargetSelection = {
@@ -86,6 +98,7 @@ export type ExecutionTargetBlock =
   | 'reload-required'
   | 'no-workspace'
   | 'workspace-required'
+  | 'adapter-unadmitted'
   | 'adapter-required'
   | 'node-unknown'
 
@@ -185,7 +198,9 @@ function remoteDraftFromDefaults(
   view: ExecutionTargetView,
   workspace: ExecutionTargetWorkspace | null
 ): ExecutionTargetRemoteDraft | null {
-  const descriptor = view.runtimeDescriptors[0]
+  // Only an admitted descriptor may seed a draft: a Core that also announces
+  // another Runtime must not turn into a remote default here.
+  const descriptor = view.runtimeDescriptors.find((entry) => isExecutionTargetAdapter(entry.adapterKind)) ?? null
   if (!descriptor) return null
   return {
     nodeId: workspace?.nodeId ?? '',
@@ -392,6 +407,10 @@ export function executionTargetBlock(
   if (!remote) return 'no-workspace'
   if (!remote.nodeId) return 'no-workspace'
   if (!remote.workspaceId) return workspaceChoices(view, remote.nodeId).length ? 'workspace-required' : 'no-workspace'
+  // A saved target may name a Runtime this Renderer and Core no longer admit.
+  // That is a capability gap, not a device without configuration.
+  const adapterKind: string = remote.adapterKind
+  if (!isExecutionTargetAdapter(adapterKind)) return 'adapter-unadmitted'
   if (!descriptorFor(view, remote.adapterKind)) return 'adapter-required'
   // A node choice that is not the saved one needs a readable node list to be honest.
   if (view.selection?.nodeId !== remote.nodeId && !nodes) return 'node-unknown'

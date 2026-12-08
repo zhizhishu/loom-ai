@@ -3,7 +3,7 @@
 //! Policies are local approvals; no wire field selects a root, program or env.
 //! A private journal is committed before spawn. A restarted owner reports
 //! UNKNOWN for unfinished requests and never starts the same request twice.
-use crate::workspace_authority::TrustedPreparedWorkspace;
+use crate::workspace_authority::TrustedWorkspaceRoot;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use loom_private_storage::{
     atomic_write_private_bytes, create_private_new_file, open_private_read_file,
@@ -99,7 +99,7 @@ pub struct WorkspacePolicy {
     allow_read: bool,
     allow_write: bool,
     tools: BTreeMap<String, ToolPolicy>,
-    prepared: Option<TrustedPreparedWorkspace>,
+    prepared: Option<TrustedWorkspaceRoot>,
 }
 impl WorkspacePolicy {
     #[cfg(test)]
@@ -132,9 +132,10 @@ impl WorkspacePolicy {
             prepared: None,
         })
     }
-    /// The root comes from a completed local prepare, never from a wire request.
+    /// The root comes from a completed local prepare or an explicit plain-directory grant, never
+    /// from a wire request. Any previously accepted `TrustedPreparedWorkspace` still converts.
     pub fn from_prepared(
-        prepared: TrustedPreparedWorkspace,
+        prepared: impl Into<TrustedWorkspaceRoot>,
         mission_id: String,
         revision: u64,
         allow_list: bool,
@@ -142,6 +143,7 @@ impl WorkspacePolicy {
         allow_write: bool,
         tools: BTreeMap<String, ToolPolicy>,
     ) -> RpcResult<Self> {
+        let prepared = prepared.into();
         prepared.revalidate()?;
         if revision == 0 {
             return Err(RpcErrorCode::InvalidRequest);
@@ -878,20 +880,20 @@ enum Prepared {
         root: PathBuf,
         path: String,
         limit: u32,
-        authority: Option<TrustedPreparedWorkspace>,
+        authority: Option<TrustedWorkspaceRoot>,
     },
     Read {
         root: PathBuf,
         path: String,
         offset: u64,
         max_bytes: u32,
-        authority: Option<TrustedPreparedWorkspace>,
+        authority: Option<TrustedWorkspaceRoot>,
     },
     Write {
         root: PathBuf,
         path: String,
         bytes: Vec<u8>,
-        authority: Option<TrustedPreparedWorkspace>,
+        authority: Option<TrustedWorkspaceRoot>,
     },
     Run(ProcessSpec),
 }
@@ -1036,11 +1038,12 @@ fn resolve(root: &Path, path: &str) -> RpcResult<PathBuf> {
 }
 /// Resolve a write target without creating anything: the parent must already be
 /// a contained canonical directory in the workspace, the final component must
-/// be a single legal name, and an existing target may not be a symlink or a
-/// directory. The bytes are written afterwards through the generic
+/// be a single legal name, and an existing target must be a regular file whose
+/// permission bits the replacing inode has to keep; `None` means the name is
+/// still free. Every byte afterwards travels through the generic
 /// `verify_open_file_inside` re-check, so a swap between this decision and the
 /// open is refused rather than followed.
-fn write_target(root: &Path, path: &str) -> RpcResult<(PathBuf, bool)> {
+fn write_target(root: &Path, path: &str) -> RpcResult<(PathBuf, Option<fs::Metadata>)> {
     validate_write_path(path)?;
     let (parent, name) = path
         .rsplit_once('/')
@@ -1050,17 +1053,25 @@ fn write_target(root: &Path, path: &str) -> RpcResult<(PathBuf, bool)> {
         return Err(RpcErrorCode::NotDirectory);
     }
     let target = parent.join(name);
-    let created = match fs::symlink_metadata(&target) {
+    let existing = match fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(RpcErrorCode::PathRejected);
         }
-        Ok(metadata) if metadata.is_dir() => return Err(RpcErrorCode::NotFile),
-        Ok(_) => false,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        // Only a regular file is ever replaced: a directory, FIFO or device is refused by the
+        // decision itself instead of being opened and then found to be the wrong kind.
+        Ok(metadata) if !metadata.is_file() => return Err(RpcErrorCode::NotFile),
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return Err(RpcErrorCode::NotFound),
     };
-    Ok((target, created))
+    Ok((target, existing))
 }
+/// Execute one already-admitted filesystem operation. Every path decision below uses only the
+/// decided root and the canonical names the request grammar admitted: no Git metadata or Git
+/// command is consulted to list a directory, read a file or name a write target. The optional
+/// prepared identity is revalidated around the operation, which is the owning policy's own
+/// binding check, so a plain explicitly authorized directory root reaches exactly the same arms a
+/// prepared worktree does.
 fn execute_fs(operation: Prepared) -> RpcResult<WorkspaceResult> {
     match operation {
         Prepared::List {
@@ -1168,30 +1179,46 @@ fn execute_fs(operation: Prepared) -> RpcResult<WorkspaceResult> {
             if let Some(authority) = &authority {
                 authority.revalidate()?;
             }
-            let (target, created) = write_target(&root, &path)?;
-            // Open WITHOUT truncating. A target that was swapped for a symlink or for a file
-            // outside the root between the decision above and this open must be rejected before
-            // any byte of the file it names is destroyed.
-            let mut file = open_write_target(&target)?;
-            if let Err(code) = verify_open_file_inside(&file, &root) {
-                drop(file);
-                return Err(code);
+            let (target, mut existing) = write_target(&root, &path)?;
+            // Nothing is truncated here. An existing target must first prove, through the same
+            // handle-path check the old in-place writer used, that it is still this process's
+            // writable regular file inside the root: a target swapped for a symlink or for a file
+            // it may not write is refused before any byte of any name changes.
+            if existing.is_some() {
+                let probe = open_existing_write_target(&target)?;
+                if let Err(code) = verify_open_file_inside(&probe, &root) {
+                    drop(probe);
+                    return Err(code);
+                }
+                let opened = probe
+                    .metadata()
+                    .map_err(|_| RpcErrorCode::StorageUnavailable)?;
+                // The opened handle, not the earlier path metadata, decides what is replaced and
+                // which mode the replacement must keep.
+                if !opened.is_file() {
+                    return Err(RpcErrorCode::NotFile);
+                }
+                existing = Some(opened);
+                drop(probe);
             }
-            let metadata = file
-                .metadata()
-                .map_err(|_| RpcErrorCode::StorageUnavailable)?;
-            if !metadata.is_file() {
-                return Err(RpcErrorCode::NotFile);
+            let created = existing.is_none();
+            // The complete bytes are written and synced into a unique sibling of the target, so a
+            // crash or a failed write can only leave a removable sibling behind, never a
+            // half-written workspace file under the requested name.
+            let staged = WriteTemporary::stage(
+                &root,
+                &target,
+                &bytes,
+                existing.as_ref().map(fs::Metadata::permissions),
+            )?;
+            // The binding must still hold before the single commit point, so a write that
+            // invalidated the prepared identity leaves the target untouched instead of
+            // destroying content the caller is no longer authorized to replace.
+            if let Some(authority) = &authority {
+                authority.revalidate()?;
             }
-            // Only a handle already proven to be this workspace's regular file is truncated.
-            file.set_len(0)
-                .map_err(|_| RpcErrorCode::StorageUnavailable)?;
-            file.seek(SeekFrom::Start(0))
-                .map_err(|_| RpcErrorCode::StorageUnavailable)?;
-            file.write_all(&bytes)
-                .map_err(|_| RpcErrorCode::StorageUnavailable)?;
-            file.flush().map_err(|_| RpcErrorCode::StorageUnavailable)?;
-            // The binding must still hold after the only mutating operation, so a
+            staged.publish(&target)?;
+            // ... and it must still hold after the only mutating operation, so a
             // write that invalidated the prepared identity is reported, not
             // silently accepted.
             if let Some(authority) = &authority {
@@ -1205,17 +1232,18 @@ fn execute_fs(operation: Prepared) -> RpcResult<WorkspaceResult> {
         Prepared::Run(_) => Err(RpcErrorCode::InvalidRequest),
     }
 }
-/// Open one already-decided write target for writing without truncating it. On Unix the narrowest
-/// available guard is `O_NOFOLLOW`, so a final component swapped for a symlink fails the open
-/// itself; elsewhere the existing handle-path proof (`verify_open_file_inside`) runs before the
-/// first truncating call.
+/// Open one already-decided write target only to prove it may still be replaced. Nothing is
+/// created and nothing is truncated, so a refused or swapped target keeps every byte it had. On
+/// Unix the narrowest available guard is `O_NOFOLLOW`, so a final component swapped for a symlink
+/// fails the open itself; elsewhere the existing handle-path proof (`verify_open_file_inside`)
+/// runs on the returned handle.
 #[cfg(unix)]
-fn open_write_target(target: &Path) -> RpcResult<File> {
+fn open_existing_write_target(target: &Path) -> RpcResult<File> {
     use std::os::unix::fs::OpenOptionsExt;
     fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        // O_NONBLOCK keeps a swapped-in FIFO from blocking the owner while it is judged.
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(target)
         .map_err(|error| {
             if error.raw_os_error() == Some(libc::ELOOP) {
@@ -1226,12 +1254,280 @@ fn open_write_target(target: &Path) -> RpcResult<File> {
         })
 }
 #[cfg(not(unix))]
-fn open_write_target(target: &Path) -> RpcResult<File> {
+fn open_existing_write_target(target: &Path) -> RpcResult<File> {
     fs::OpenOptions::new()
         .write(true)
-        .create(true)
         .open(target)
         .map_err(|_| RpcErrorCode::StorageUnavailable)
+}
+/// One staged replacement for an already-decided write target.
+///
+/// The sibling is created with `create_new` in the target's own directory, so its name is unique,
+/// an existing leaf is never followed, and the final rename can only replace a directory entry
+/// inside that same directory. Bytes are written and synced while the target still keeps its old
+/// content; the rename is the single commit point. A sibling that never publishes (write, sync,
+/// permission or revalidation failure) is removed on drop.
+struct WriteTemporary {
+    /// On Unix the sibling's directory is held open, so the create, the publish and the cleanup
+    /// are all fd-relative and never resolve the path again after it was admitted.
+    #[cfg(unix)]
+    directory: File,
+    /// Name of this sibling inside `directory`.
+    #[cfg(unix)]
+    name: OsString,
+    /// The authorized root this sibling and its target must stay inside.
+    #[cfg(unix)]
+    root: PathBuf,
+    path: PathBuf,
+    published: bool,
+}
+impl WriteTemporary {
+    /// Write and sync `bytes` into a fresh sibling of `target`, keeping `existing`'s permission
+    /// bits so a replacement does not silently narrow or widen a file's mode. A brand-new file
+    /// keeps the private mode the sibling was created with: that is stricter than the umask
+    /// default the in-place writer produced, and it is the only default this process can apply
+    /// without reading another process's umask.
+    fn stage(
+        root: &Path,
+        target: &Path,
+        bytes: &[u8],
+        existing: Option<fs::Permissions>,
+    ) -> RpcResult<Self> {
+        let (staged, mut file) = Self::create(root, target)?;
+        let written = Self::fill(&mut file, bytes, existing);
+        // The handle is closed before the guard can remove the sibling (an open file cannot be
+        // deleted on Windows) and before the publish renames it.
+        drop(file);
+        written.map(|()| staged)
+    }
+    /// Apply the replacement mode, write every byte and sync, so a publish can never name unsynced
+    /// or partially written content.
+    fn fill(file: &mut File, bytes: &[u8], existing: Option<fs::Permissions>) -> RpcResult<()> {
+        // Bytes first: the sibling keeps the private 0600 it was created with for as long as its
+        // content is incomplete. The replaced file's own mode is copied through the open handle
+        // afterwards, never through the path and never before the write.
+        file.write_all(bytes)
+            .map_err(|_| RpcErrorCode::StorageUnavailable)?;
+        if let Some(permissions) = existing {
+            file.set_permissions(permissions)
+                .map_err(|_| RpcErrorCode::StorageUnavailable)?;
+        }
+        // The rename must never be reachable with unsynced bytes: a crash between a rename and a
+        // later flush would publish an empty or partial file under the real name, which is exactly
+        // what this staging exists to prevent.
+        file.sync_all()
+            .map_err(|_| RpcErrorCode::StorageUnavailable)
+    }
+    /// Create the sibling relative to the admitted directory. The directory handle is checked
+    /// against both the path that named it and the authorized root, and the sibling handle is
+    /// checked again, so a parent swapped for a link or moved out of the root is refused.
+    #[cfg(unix)]
+    fn create(root: &Path, target: &Path) -> RpcResult<(Self, File)> {
+        use std::os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::{ffi::OsStrExt, fs::MetadataExt, fs::OpenOptionsExt},
+        };
+        let parent = target.parent().ok_or(RpcErrorCode::PathRejected)?;
+        let directory = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(parent)
+            .map_err(|_| RpcErrorCode::PathRejected)?;
+        let opened = directory
+            .metadata()
+            .map_err(|_| RpcErrorCode::StorageUnavailable)?;
+        let named = fs::metadata(parent).map_err(|_| RpcErrorCode::PathRejected)?;
+        // The handle must be the directory the decision named; otherwise the path was swapped
+        // between the decision and this open and nothing may be written through it.
+        if !opened.is_dir() || opened.dev() != named.dev() || opened.ino() != named.ino() {
+            return Err(RpcErrorCode::PathRejected);
+        }
+        verify_open_file_inside(&directory, root)?;
+        // A short opaque name stays legal when the requested name is already at the directory's
+        // name-length limit, and it never collides with a name the request grammar admits as a
+        // write target of its own.
+        let name = OsString::from(format!(".loom-write-{}.tmp", uuid::Uuid::new_v4().simple()));
+        let c_name =
+            std::ffi::CString::new(name.as_bytes()).map_err(|_| RpcErrorCode::PathRejected)?;
+        let fd = unsafe {
+            // SAFETY: `c_name` is NUL-terminated and outlives the call; the directory handle is
+            // live. O_EXCL refuses every existing leaf, O_NOFOLLOW refuses a link, and the mode
+            // keeps half-written bytes private.
+            libc::openat(
+                directory.as_raw_fd(),
+                c_name.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                libc::mode_t::from(0o600_u16),
+            )
+        };
+        if fd < 0 {
+            return Err(match std::io::Error::last_os_error().raw_os_error() {
+                Some(libc::ELOOP) | Some(libc::EEXIST) => RpcErrorCode::PathRejected,
+                _ => RpcErrorCode::StorageUnavailable,
+            });
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        let staged = Self {
+            path: parent.join(&name),
+            directory,
+            name,
+            root: root.to_owned(),
+            published: false,
+        };
+        // The same handle-path proof the target open uses: a sibling that the OS resolved outside
+        // the root is refused and removed by the guard.
+        if let Err(code) = verify_open_file_inside(&file, root) {
+            drop(file);
+            return Err(code);
+        }
+        Ok((staged, file))
+    }
+    #[cfg(not(unix))]
+    fn create(root: &Path, target: &Path) -> RpcResult<(Self, File)> {
+        let parent = target.parent().ok_or(RpcErrorCode::PathRejected)?;
+        let path = parent.join(format!(".loom-write-{}.tmp", uuid::Uuid::new_v4().simple()));
+        let file = create_write_temporary(&path)?;
+        let staged = Self {
+            path,
+            published: false,
+        };
+        // The parent directory could have been swapped for a link after the decision: the
+        // handle-path proof refuses a sibling that the OS resolved outside the root, and the
+        // guard removes it.
+        if let Err(code) = verify_open_file_inside(&file, root) {
+            drop(file);
+            return Err(code);
+        }
+        Ok((staged, file))
+    }
+    #[cfg(test)]
+    fn path(&self) -> &Path {
+        &self.path
+    }
+    /// Replace the target name with the synced sibling in one step. A destination that became a
+    /// link, a directory or another non-file after the decision is refused instead of replaced,
+    /// and the staged sibling is removed by the guard.
+    #[cfg(unix)]
+    fn publish(mut self, target: &Path) -> RpcResult<()> {
+        use std::os::{
+            fd::AsRawFd,
+            unix::{ffi::OsStrExt, fs::MetadataExt},
+        };
+        let name = target.file_name().ok_or(RpcErrorCode::PathRejected)?;
+        // The held directory must still be the admitted one: a whole subtree moved out of the
+        // authorized root (or replaced by another directory) fails here, before the commit, even
+        // though every operation below is fd-relative.
+        verify_open_file_inside(&self.directory, &self.root)?;
+        let parent = self.path.parent().ok_or(RpcErrorCode::PathRejected)?;
+        let held = self
+            .directory
+            .metadata()
+            .map_err(|_| RpcErrorCode::StorageUnavailable)?;
+        let named = fs::metadata(parent).map_err(|_| RpcErrorCode::PathRejected)?;
+        if !named.is_dir() || held.dev() != named.dev() || held.ino() != named.ino() {
+            return Err(RpcErrorCode::PathRejected);
+        }
+        let c_target =
+            std::ffi::CString::new(name.as_bytes()).map_err(|_| RpcErrorCode::PathRejected)?;
+        let c_temp =
+            std::ffi::CString::new(self.name.as_bytes()).map_err(|_| RpcErrorCode::PathRejected)?;
+        // The destination is re-read relative to the held directory with AT_SYMLINK_NOFOLLOW, so a
+        // target swapped for a link is refused instead of replaced and a non-file is refused
+        // instead of overwritten.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        let queried = unsafe {
+            libc::fstatat(
+                self.directory.as_raw_fd(),
+                c_target.as_ptr(),
+                &mut stat,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if queried == 0 {
+            let kind = stat.st_mode & libc::S_IFMT;
+            if kind == libc::S_IFLNK {
+                return Err(RpcErrorCode::PathRejected);
+            }
+            if kind != libc::S_IFREG {
+                return Err(RpcErrorCode::NotFile);
+            }
+        } else if std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOENT) {
+            return Err(RpcErrorCode::PathRejected);
+        }
+        let renamed = unsafe {
+            // SAFETY: both names are NUL-terminated and relative to the live directory handle, so
+            // the commit cannot be redirected by a path swap at any point.
+            libc::renameat(
+                self.directory.as_raw_fd(),
+                c_temp.as_ptr(),
+                self.directory.as_raw_fd(),
+                c_target.as_ptr(),
+            )
+        };
+        if renamed != 0 {
+            return Err(RpcErrorCode::StorageUnavailable);
+        }
+        // Best-effort parent directory fsync for rename durability; publish already succeeded.
+        let _ = self.directory.sync_all();
+        self.published = true;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    fn publish(mut self, target: &Path) -> RpcResult<()> {
+        match fs::symlink_metadata(target) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(RpcErrorCode::PathRejected);
+            }
+            Ok(metadata) if !metadata.is_file() => return Err(RpcErrorCode::NotFile),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(RpcErrorCode::NotFound),
+        }
+        replace_file(&self.path, target)?;
+        self.published = true;
+        Ok(())
+    }
+}
+impl Drop for WriteTemporary {
+    fn drop(&mut self) {
+        if self.published {
+            return;
+        }
+        // Only this request's own `create_new` sibling is ever removed: the target keeps the
+        // content it had before the failed write.
+        #[cfg(unix)]
+        {
+            use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+            if let Ok(name) = std::ffi::CString::new(self.name.as_bytes()) {
+                unsafe {
+                    // SAFETY: the name is NUL-terminated and relative to the live directory
+                    // handle; only our own O_EXCL sibling can carry it.
+                    libc::unlinkat(self.directory.as_raw_fd(), name.as_ptr(), 0);
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+/// Create one unique staging sibling. `create_new` refuses every existing leaf, including a
+/// dangling symlink, so no name race can make this open write through a link.
+#[cfg(not(unix))]
+fn create_write_temporary(path: &Path) -> RpcResult<File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| RpcErrorCode::StorageUnavailable)
+}
+/// Publish a synced sibling under the target's name on a platform without `renameat`, where the
+/// caller already re-checked the destination entry. Unix commits with `renameat` relative to the
+/// held directory handle instead.
+#[cfg(not(unix))]
+fn replace_file(source: &Path, destination: &Path) -> RpcResult<()> {
+    fs::rename(source, destination).map_err(|_| RpcErrorCode::StorageUnavailable)
 }
 #[cfg(target_os = "linux")]
 fn verify_open_file_inside(file: &File, root: &Path) -> RpcResult<()> {
@@ -1313,6 +1609,271 @@ fn now_ms() -> u64 {
         .map(|n| u64::try_from(n.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(u64::MAX)
 }
+#[cfg(test)]
+mod atomic_write_tests {
+    use super::*;
+
+    /// A canonical, Git-less root with one writable child directory.
+    fn fixture() -> PathBuf {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../_artifacts/node-rpc-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(path.join("plain")).unwrap();
+        fs::canonicalize(path).unwrap()
+    }
+
+    fn names(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn write(root: &Path, path: &str, bytes: &[u8]) -> RpcResult<WorkspaceResult> {
+        execute_fs(Prepared::Write {
+            root: root.to_owned(),
+            path: path.into(),
+            bytes: bytes.to_vec(),
+            authority: None,
+        })
+    }
+
+    /// The commit is one rename of an already complete sibling: creating and then replacing a
+    /// target publishes exactly one entry and never a staged leftover.
+    #[test]
+    fn write_creates_and_replaces_without_leaving_a_sibling() {
+        let root = fixture();
+        let workspace = root.join("plain");
+        assert!(matches!(
+            write(&workspace, "report.md", b"# first\n"),
+            Ok(WorkspaceResult::Write {
+                bytes_written: 8,
+                created: true
+            })
+        ));
+        assert_eq!(fs::read(workspace.join("report.md")).unwrap(), b"# first\n");
+        assert!(matches!(
+            write(&workspace, "report.md", b"second"),
+            Ok(WorkspaceResult::Write {
+                bytes_written: 6,
+                created: false
+            })
+        ));
+        assert_eq!(fs::read(workspace.join("report.md")).unwrap(), b"second");
+        assert_eq!(names(&workspace), vec!["report.md".to_owned()]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A staged sibling is unique, private on Unix and removed when it never publishes, so an
+    /// aborted write cannot leave workspace content behind.
+    #[test]
+    fn unpublished_sibling_is_unique_private_and_removed() {
+        let root = fixture();
+        let workspace = root.join("plain");
+        let target = workspace.join("target.txt");
+        let first = WriteTemporary::stage(&workspace, &target, b"one", None).unwrap();
+        let second = WriteTemporary::stage(&workspace, &target, b"two", None).unwrap();
+        assert_ne!(first.path(), second.path());
+        assert_eq!(fs::read(first.path()).unwrap(), b"one");
+        assert_eq!(fs::read(second.path()).unwrap(), b"two");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::symlink_metadata(first.path())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        drop(first);
+        drop(second);
+        assert!(!target.exists());
+        assert!(names(&workspace).is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A replacement keeps the mode of the file it replaces instead of the private mode of the
+    /// staged sibling, and a target this process may not write is still refused untouched.
+    #[cfg(unix)]
+    #[test]
+    fn replacement_keeps_the_existing_mode_and_refuses_a_read_only_target() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = fixture();
+        let workspace = root.join("plain");
+        let script = workspace.join("script.sh");
+        fs::write(&script, b"old").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(matches!(
+            write(&workspace, "script.sh", b"new"),
+            Ok(WorkspaceResult::Write {
+                bytes_written: 3,
+                created: false
+            })
+        ));
+        assert_eq!(fs::read(&script).unwrap(), b"new");
+        assert_eq!(
+            fs::symlink_metadata(&script).unwrap().permissions().mode() & 0o777,
+            0o750
+        );
+        let locked = workspace.join("locked.txt");
+        fs::write(&locked, b"keep").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o400)).unwrap();
+        let refused = write(&workspace, "locked.txt", b"clobber");
+        if refused.is_err() {
+            assert_eq!(refused.err(), Some(RpcErrorCode::StorageUnavailable));
+            assert_eq!(fs::read(&locked).unwrap(), b"keep");
+            let expected: Vec<String> = vec!["locked.txt".into(), "script.sh".into()];
+            assert_eq!(names(&workspace), expected);
+        } else {
+            // A privileged runner may write a 0400 file, so the refusal is only asserted where
+            // the owner probe can actually refuse.
+            eprintln!("READ_ONLY_PROBE_SKIPPED: privileged runner may write a 0400 file");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A final component swapped for a symlink is refused, the link target keeps every byte and no
+    /// staged sibling survives the refusal.
+    #[test]
+    fn a_symlinked_target_is_refused_and_its_link_target_is_untouched() {
+        let root = fixture();
+        let workspace = root.join("plain");
+        fs::write(root.join("outside.txt"), b"OUTSIDE_SECRET").unwrap();
+        let link = workspace.join("link.txt");
+        let outside = root.join("outside.txt");
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, &link);
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&outside, &link);
+        if linked.is_err() {
+            eprintln!("SYMLINK_PROBE_UNAVAILABLE: OS did not permit fixture link creation");
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        assert_eq!(
+            write(&workspace, "link.txt", b"ESCAPED").err(),
+            Some(RpcErrorCode::PathRejected)
+        );
+        assert_eq!(
+            fs::read(root.join("outside.txt")).unwrap(),
+            b"OUTSIDE_SECRET"
+        );
+        assert_eq!(names(&workspace), vec!["link.txt".to_owned()]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A hard link to a file outside the root is a second name for the same inode. Replacing the
+    /// decided entry must leave that other name and its bytes untouched, which an in-place writer
+    /// could not do because it wrote through the shared inode.
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_linked_target_is_replaced_without_editing_the_other_name() {
+        let root = fixture();
+        let workspace = root.join("plain");
+        let outside = root.join("outside.txt");
+        fs::write(&outside, b"OUTSIDE_SECRET").unwrap();
+        fs::hard_link(&outside, workspace.join("linked.txt")).unwrap();
+        assert!(matches!(
+            write(&workspace, "linked.txt", b"replaced"),
+            Ok(WorkspaceResult::Write {
+                bytes_written: 8,
+                created: false
+            })
+        ));
+        assert_eq!(fs::read(workspace.join("linked.txt")).unwrap(), b"replaced");
+        assert_eq!(fs::read(&outside).unwrap(), b"OUTSIDE_SECRET");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A parent directory moved out of the authorized root after the sibling was staged must not
+    /// commit: the held directory is re-proven against the root and against the parent path's own
+    /// identity, the target keeps its bytes and the fd-relative guard removes the sibling.
+    #[cfg(unix)]
+    #[test]
+    fn publish_refuses_a_parent_directory_moved_out_of_the_root() {
+        let root = fixture();
+        let workspace = root.join("plain");
+        let nested = workspace.join("nested");
+        fs::create_dir(&nested).unwrap();
+        let target = nested.join("kept.txt");
+        fs::write(&target, b"ORIGINAL").unwrap();
+        let staged = WriteTemporary::stage(&workspace, &target, b"STAGED", None).unwrap();
+        // The whole granted subtree leaves the authorized root after the sibling exists.
+        let moved = root.join("moved-out");
+        fs::rename(&nested, &moved).unwrap();
+        assert_eq!(
+            staged.publish(&target).err(),
+            Some(RpcErrorCode::PathRejected)
+        );
+        assert_eq!(fs::read(moved.join("kept.txt")).unwrap(), b"ORIGINAL");
+        assert_eq!(names(&moved), vec!["kept.txt".to_owned()]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A destination that became a directory between the decision and the commit is refused, and
+    /// the staged sibling is cleaned up rather than left inside the workspace.
+    #[test]
+    fn publish_refuses_a_destination_that_became_a_directory() {
+        let root = fixture();
+        let workspace = root.join("plain");
+        let target = workspace.join("became-a-dir");
+        let staged = WriteTemporary::stage(&workspace, &target, b"bytes", None).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert_eq!(staged.publish(&target).err(), Some(RpcErrorCode::NotFile));
+        assert!(target.is_dir());
+        assert_eq!(names(&workspace), vec!["became-a-dir".to_owned()]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// File operations are decided only by the policy root, the admitted relative names and the
+    /// optional prepared identity: a plain authorized directory with no Git metadata at all
+    /// reaches the same list/read/write arms a prepared worktree does.
+    #[test]
+    fn plain_directory_root_serves_list_read_and_write_without_git_metadata() {
+        let root = fixture();
+        let workspace = root.join("plain");
+        assert!(!workspace.join(".git").exists());
+        assert!(matches!(
+            write(&workspace, "notes.md", b"plain root\n"),
+            Ok(WorkspaceResult::Write {
+                bytes_written: 11,
+                created: true
+            })
+        ));
+        let read = execute_fs(Prepared::Read {
+            root: workspace.clone(),
+            path: "notes.md".into(),
+            offset: 6,
+            max_bytes: 8,
+            authority: None,
+        });
+        assert!(matches!(
+            &read,
+            Ok(WorkspaceResult::Read { data, offset: 6, truncated: false })
+                if STANDARD.decode(data.as_bytes()).unwrap() == b"root\n"
+        ));
+        let list = execute_fs(Prepared::List {
+            root: workspace.clone(),
+            path: String::new(),
+            limit: 8,
+            authority: None,
+        });
+        assert!(matches!(
+            &list,
+            Ok(WorkspaceResult::List { entries, truncated: false })
+                if entries.len() == 1
+                    && entries[0].name == "notes.md"
+                    && entries[0].kind == EntryKind::File
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
 #[cfg(test)]
 #[path = "workspace_rpc_tests.rs"]
 mod tests;

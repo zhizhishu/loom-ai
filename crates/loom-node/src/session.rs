@@ -102,6 +102,9 @@ struct Shared {
     computer: Arc<crate::computer_provider::ComputerHost>,
     /// `None` on a device-only node: it owns no R1 process boundary at all.
     pipes: Option<Arc<crate::process_wire::NodePipes>>,
+    /// Explicit human-interactive terminals. Independent of `pipes`: a
+    /// device-only node still owns a shell, and no Agent-CLI stdio is involved.
+    terminals: crate::pty::terminal_session::Sessions,
     authority: crate::workspace_authority::WorkspaceAuthority,
     workspace_rpc: crate::workspace_rpc::WorkspaceRpcWire,
     client_output: Mutex<Option<mpsc::Sender<ClientMessage>>>,
@@ -184,6 +187,11 @@ pub(crate) async fn serve(
     .map_err(|code| anyhow::anyhow!(code.code()))?;
     let workspace_rpc =
         crate::workspace_rpc::WorkspaceRpcWire::with_authority(rpc, authority.clone());
+    // Transcript recovery runs before the first connection: a leftover `running`
+    // entry from a previous process is already `interrupted` on disk.
+    let terminals =
+        crate::pty::terminal_session::Sessions::open(data_dir, node_id, authority.clone())
+            .map_err(|code| anyhow::anyhow!(code))?;
     let journal = Journal::open(data_dir, node_id).map_err(|code| anyhow::anyhow!(code))?;
     let (shutdown, _) = watch::channel(false);
     let shared = Arc::new(Shared {
@@ -193,6 +201,7 @@ pub(crate) async fn serve(
         clis,
         computer,
         pipes,
+        terminals,
         authority,
         workspace_rpc,
         client_output: Mutex::new(None),
@@ -242,6 +251,9 @@ pub(crate) async fn serve(
     };
     let (legacy_cleanup, ()) = tokio::join!(shutdown_legacy(&shared), pipes_shutdown);
     legacy_cleanup?;
+    // Explicit terminals are stopped after the same shutdown fence; their
+    // transcripts stay on disk for the next process to replay as interrupted.
+    shared.terminals.shutdown();
     result
 }
 
@@ -464,7 +476,13 @@ fn hands_advertisement(
         return (
             Vec::new(),
             Vec::new(),
-            vec![loom_protocol::workspace_rpc::RPC_VERSION],
+            vec![
+                loom_protocol::workspace_rpc::RPC_VERSION,
+                // Explicit interactive terminals and ordinary-directory
+                // enrollment share this independent marker; Workspace RPC stays
+                // at version 1.
+                loom_protocol::WORKSPACE_TERMINAL_CAPABILITY_VERSION,
+            ],
         );
     };
     (
@@ -480,7 +498,11 @@ fn hands_advertisement(
         } else {
             Vec::new()
         },
-        vec![loom_protocol::workspace_rpc::RPC_VERSION],
+        vec![
+            loom_protocol::workspace_rpc::RPC_VERSION,
+            // Kept ahead of any RPC version bump: one marker, one admission.
+            loom_protocol::WORKSPACE_TERMINAL_CAPABILITY_VERSION,
+        ],
     )
 }
 
@@ -732,6 +754,33 @@ async fn read_loop(
                                 &worktree,
                                 &branch,
                             )
+                        });
+                    }
+                    ServerMessage::AuthorizeWorkspaceDirectory {
+                        request_id,
+                        workspace_id,
+                        root,
+                    } => {
+                        let identity = request_id.clone();
+                        // The authority records the directory itself; a failed or
+                        // refused enrollment is answered on the same FsResult lane
+                        // and never reaches a process or a PTY.
+                        let authority = shared.authority.clone();
+                        schedule_fs(shared, &identity, move || {
+                            authority.authorize_directory_message(&request_id, &workspace_id, &root)
+                        });
+                    }
+                    ServerMessage::Terminal {
+                        request_id,
+                        request,
+                    } => {
+                        // Explicit human-interactive terminals only. The Agent
+                        // CLI JSON stdio pipe keeps its own frames and lifetime:
+                        // nothing here can turn an agent run into a TTY.
+                        let shared = Arc::clone(shared);
+                        tokio::spawn(async move {
+                            let reply = shared.terminals.handle_json(&request_id, &request).await;
+                            reply_fs(&shared, reply);
                         });
                     }
                     ServerMessage::Error { code } if token_is_dead(&code) => {
@@ -2226,6 +2275,11 @@ mod device_only_tests {
             Err(code) => panic!("journal refused the fixture root: {code}"),
         };
         let (shutdown, _) = watch::channel(false);
+        let terminals =
+            match crate::pty::terminal_session::Sessions::open(root, NODE, authority.clone()) {
+                Ok(terminals) => terminals,
+                Err(code) => panic!("terminal table refused the fixture root: {code}"),
+            };
         Arc::new(Shared {
             data_dir: root.to_path_buf(),
             server: "ws://127.0.0.1:1".to_owned(),
@@ -2233,6 +2287,7 @@ mod device_only_tests {
             clis: Vec::new(),
             computer: crate::computer_provider::ComputerHost::open(None, None),
             pipes: None,
+            terminals,
             authority,
             workspace_rpc,
             client_output: Mutex::new(None),
@@ -2351,7 +2406,12 @@ mod device_only_tests {
                     return Err(format!("device-only hello advertised {field}: {hello}"));
                 }
             }
-            if parsed["workspaceRpcVersions"] != serde_json::json!([1]) {
+            if parsed["workspaceRpcVersions"]
+                != serde_json::json!([
+                    loom_protocol::workspace_rpc::RPC_VERSION,
+                    loom_protocol::WORKSPACE_TERMINAL_CAPABILITY_VERSION,
+                ])
+            {
                 return Err(format!("workspace rpc was not advertised: {hello}"));
             }
             socket
@@ -2416,7 +2476,13 @@ mod device_only_tests {
             pipe.is_empty(),
             "device-only must not advertise a process pipe"
         );
-        assert_eq!(rpc, vec![loom_protocol::workspace_rpc::RPC_VERSION]);
+        assert_eq!(
+            rpc,
+            vec![
+                loom_protocol::workspace_rpc::RPC_VERSION,
+                loom_protocol::WORKSPACE_TERMINAL_CAPABILITY_VERSION,
+            ]
+        );
     }
 
     #[test]

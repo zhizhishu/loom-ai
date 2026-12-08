@@ -14,5 +14,12 @@
 
 mod terminal;
 
+// Explicit user terminals: a durable, replayable transcript per interactive
+// shell. `terminal.rs` above is the PTY primitive; this table is the session
+// registry that survives a viewer detaching. Registered with `#[path]` from here
+// so the copied upstream files and `lib.rs` stay byte-identical.
+#[path = "../terminal_session.rs"]
+pub(crate) mod terminal_session;
+
 #[allow(unused_imports)]
 pub use terminal::{Terminal, TerminalConfig, TerminalError, TerminalEvent};

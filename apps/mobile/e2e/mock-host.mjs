@@ -433,6 +433,15 @@ export async function startMockHost({ port = 0 } = {}) {
         const receipt = commandId !== null ? commandReceipts.get(commandId) : undefined;
         return sendJson(response, 200, { result: receipt ?? { state: 'unknown' } });
       }
+      case 'pi.extensionUi.pending':
+        // This fixture runs no Pi runtimes, so nothing is ever waiting for an answer.
+        return sendJson(response, 200, { result: [] });
+      case 'pi.extensionUi.respond': {
+        const requestId = typeof params.requestId === 'string' ? params.requestId : null;
+        if (requestId === null) return sendError(response, 400, 'pi_dialog_invalid', 'A Pi answer needs its requestId.');
+        // Single use: this fixture lists no dialogs, so no id is pending and no answer is consumed twice.
+        return sendError(response, 404, 'pi_dialog_not_pending', 'Pi dialog is no longer pending');
+      }
       default:
         return sendError(response, 400, 'unknown_operation', 'That operation is not part of this fixture.');
     }

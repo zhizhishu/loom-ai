@@ -21,12 +21,14 @@ import {
   frameAgeSeconds,
   frameAgeText,
   frameIntervalMs,
+  latchSwipe,
   MIN_FRAME_INTERVAL_MS,
   readComputerLease,
   readComputerStatus,
   readComputerView,
   readNodeRows,
   screenPoint,
+  scrollWheelEvent,
   toPngDataUrl
 } from '../src/loom/computer.mjs'
 import { createControlSeat } from '../src/loom/computer-seat.mjs'
@@ -154,6 +156,9 @@ export default function ComputerScreen() {
   const activeRef = useRef(true)
   const boxRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 })
   const loadTokenRef = useRef(0)
+  // A phone scrolls with the same finger that clicks: the gesture's start point and its
+  // latched swipe state, consulted by the press itself (`latchSwipe`).
+  const touchRef = useRef<{ x: number; y: number; swiped: boolean } | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -596,6 +601,19 @@ export default function ComputerScreen() {
     send({ kind: 'pointer', action: 'click', button: 'left', x: point.x, y: point.y })
   }
 
+  /** One scroll notch for the phone's own buttons. The desktop sends a wheel notch at the
+   * pointer; a button has none, so the notch is aimed at the middle of the picture — the
+   * desktop's own detent convention (`deltaY > 0` is one notch toward the user). */
+  const scroll = (direction: 'up' | 'down') => {
+    const seat = seatRef.current
+    if (seat === null || seat.held() === null || picture === null) return
+    const painted = containFit(boxRef.current, picture.width, picture.height)
+    const event = painted === null ? null : scrollWheelEvent(painted, picture.bounds, direction)
+    // No usable picture rectangle means no notch: a scroll is never invented at a bar.
+    if (event === null) return
+    send(event)
+  }
+
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
       <View style={[styles.header, { paddingTop: insets.top + theme.spacing.sm, borderBottomColor: theme.colors.border }]}>
@@ -706,7 +724,24 @@ export default function ComputerScreen() {
           ) : controlling ? (
             <Pressable
               style={StyleSheet.absoluteFill}
-              onPress={event => tap(event.nativeEvent.locationX, event.nativeEvent.locationY)}
+              onTouchStart={event => {
+                // A new gesture starts its own measurement; the previous latch is gone.
+                touchRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, swiped: false }
+              }}
+              onTouchMove={event => {
+                // Any move beyond the slop latches this gesture as a scroll, and the latch
+                // never clears: out-and-back is still a swipe, never a click.
+                latchSwipe(touchRef.current, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY })
+              }}
+              onPress={event => {
+                // Consulted directly, so a click never depends on onPressOut running first.
+                const swiped = touchRef.current !== null && touchRef.current.swiped === true
+                touchRef.current = null
+                // A swipe must never send a click, and no held pointer is ever faked:
+                // the pointer events this screen sends are clicks only.
+                if (swiped) return
+                tap(event.nativeEvent.locationX, event.nativeEvent.locationY)
+              }}
               accessibilityRole="imagebutton"
               accessibilityLabel="Remote screen. Tap to send a click."
             >
@@ -795,6 +830,26 @@ export default function ComputerScreen() {
                   <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>{item.label}</Text>
                 </Pressable>
               ))}
+            </View>
+            <View style={styles.keys}>
+              <Pressable
+                testID="computer-scroll-up"
+                accessibilityRole="button"
+                accessibilityLabel="Scroll up"
+                onPress={() => scroll('up')}
+                style={[styles.key, { borderColor: theme.colors.border, borderRadius: theme.radius.control, backgroundColor: theme.colors.card }]}
+              >
+                <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>Scroll up</Text>
+              </Pressable>
+              <Pressable
+                testID="computer-scroll-down"
+                accessibilityRole="button"
+                accessibilityLabel="Scroll down"
+                onPress={() => scroll('down')}
+                style={[styles.key, { borderColor: theme.colors.border, borderRadius: theme.radius.control, backgroundColor: theme.colors.card }]}
+              >
+                <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>Scroll down</Text>
+              </Pressable>
             </View>
             <View style={styles.composer}>
               <TextInput

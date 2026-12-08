@@ -75,10 +75,13 @@ export function ExecutionPanel({ environment, agentId, threadId, theme = 'day', 
   const descriptor = remote ? descriptorFor(view,remote.adapterKind) : null
   const workspaces = remote ? service.workspaces(view,remote.nodeId) : []
   const block = service.block(draft,view,nodes)
-  const blockCopy: Record<string,string> = {
+  // Every block reason must carry its own copy: the Record type is total, so a
+  // new reason cannot ship with a generic fallback instead of an explanation.
+  const blockCopy: Record<ExecutionTargetBlock,string> = {
+    '':'',
     'read-error':uiAttribute("先成功读取运行位置，再选择目标。"), 'reload-required':uiAttribute("当前结果未确认，请重新读取。"),
     'no-workspace':uiAttribute("所选设备还没有准备好的工作区。"),
-    'workspace-required':uiAttribute("请选择已准备好的工作区。"), 'adapter-required':uiAttribute("所选设备没有对应的 AI 引擎配置。"), 'node-unknown':uiAttribute("设备状态尚未确认。")
+    'workspace-required':uiAttribute("请选择已准备好的工作区。"), 'adapter-unadmitted':uiAttribute("这个 AI 引擎没有远程支持：Pi / DSH 目前只能在本机运行，请改选 Claude 或 Codex。"), 'adapter-required':uiAttribute("所选设备没有对应的 AI 引擎配置。"), 'node-unknown':uiAttribute("设备状态尚未确认。")
   }
   const busy = current?.saving ?? false
   const save = async () => { await controller.save(); if (memberTargetState(controller.getState(),agentId)?.notice.kind === 'saved') onSaved?.() }
@@ -118,7 +121,7 @@ export function ExecutionPanel({ environment, agentId, threadId, theme = 'day', 
       {current.notice.kind === 'read-failed' && <FormMessage error>{uiAttribute("更新读取失败；保留上次状态和未保存的选择。")}</FormMessage>}
       {current.notice.kind === 'rejected' && <FormMessage error>{uiAttribute("保存被拒绝：")}{current.notice.code}</FormMessage>}
       {current.notice.kind === 'conflict' && <FormMessage error>{uiAttribute("运行位置刚被修改，请重新读取后核对。")}</FormMessage>}
-      {block && <FormMessage>{blockCopy[block] ?? uiAttribute("当前目标还不能保存。")}</FormMessage>}
+      {block && <FormMessage>{blockCopy[block]}</FormMessage>}
       <RemoteWorkspacePrepare block={block} draft={draft} nodes={nodes} sourceRoot={sourceRoot} busy={busy} preparing={preparing} onSourceRoot={value => { setSourceRoot(value); setPrepareError(''); setPrepareNotice('') }} onPrepare={() => { void prepareRemote() }}/>
       {prepareError && <FormMessage error>{prepareError}</FormMessage>}
       {prepareNotice && <FormMessage>{prepareNotice}</FormMessage>}

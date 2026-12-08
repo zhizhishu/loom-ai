@@ -140,6 +140,8 @@ const api: DesktopLoomApi = {
     revoke: (nodeId: string) => ipcRenderer.invoke('loom:nodes', 'revoke', { nodeId }),
     output: (runId: string, from: number) => ipcRenderer.invoke('loom:nodes', 'output', { runId, from })
   },
+  // T7 项目树：固定通道 + 固定操作，渲染进程给不出 URL，也拿不到任何凭据。
+  workspaceFiles: (input: { threadId: string; relative?: string }) => ipcRenderer.invoke('loom:workspace-files', input),
   async request<T>(method: CoreMethod, params?: unknown): Promise<T> {
     const transport = await ipcRenderer.invoke(
       'loom:request',

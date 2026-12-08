@@ -57,6 +57,13 @@ use spool::{JournalIdentity, OrphanState, Spool, SpoolError, TerminalSummary};
 
 mod io;
 mod spool;
+// Explicit interactive terminals (a human's own login shell) and the two
+// owner-only directory routes they need. Registered from here with `#[path]` so
+// neither `lib.rs` nor `nodes.rs` is touched: the module path is
+// `crate::nodes::process_pipe::terminal` and its routes are mounted with
+// `.merge(nodes::process_pipe::terminal::routes())`.
+#[path = "terminal.rs"]
+pub(crate) mod terminal;
 #[cfg(test)]
 mod tests;
 

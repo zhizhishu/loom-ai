@@ -106,16 +106,6 @@ impl RemoteMemberSelection {
             "remote_target_workspace"
         );
         ensure!(
-            matches!(
-                self.adapter_kind,
-                AdapterKind::ClaudeCodeCli
-                    | AdapterKind::CodexCli
-                    | AdapterKind::Pi
-                    | AdapterKind::DeepseekHarness
-            ),
-            "remote_target_adapter_unsupported"
-        );
-        ensure!(
             self.permissions.adapter_kind == self.adapter_kind
                 && self.permissions.schema_version >= 1
                 && self.permissions.values.is_object(),
@@ -143,6 +133,12 @@ impl RemoteMemberSelection {
             .is_none(),
             "remote_target_runtime_configuration_invalid"
         );
+        // The capability gate comes last on purpose: a Runtime's own
+        // configuration refusals keep their documented codes (Pi Purge maps to
+        // `remote_target_runtime_configuration_invalid`), while a well-formed
+        // document naming a Runtime without node-side launch evidence is still
+        // refused instead of falling through to a local or guessed remote path.
+        ensure_remote_adapter_admitted(self.adapter_kind)?;
         Ok(())
     }
 }
@@ -358,7 +354,7 @@ pub(crate) fn get_member_target(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let registry = crate::agent_runtime_adapter::AgentRuntimeAdapterRegistry::default();
-    let runtime_descriptors = remote_runtime_descriptor_kinds()
+    let runtime_descriptors = remote_admitted_adapter_kinds()
         .into_iter()
         .map(|adapter| {
             serde_json::json!({
@@ -394,17 +390,29 @@ pub(crate) fn set_member_target(
     Ok(selected)
 }
 
-/// The runtimes a remote member selection may name today. Claude stays listed:
-/// selecting it keeps flowing through the same disabled-policy gate as local
-/// runs (never auto-enabled by widening this list), and unsupported kinds are
-/// refused by `RemoteMemberSelection::validate`.
-fn remote_runtime_descriptor_kinds() -> [AdapterKind; 4] {
-    [
-        AdapterKind::ClaudeCodeCli,
-        AdapterKind::CodexCli,
-        AdapterKind::Pi,
-        AdapterKind::DeepseekHarness,
-    ]
+/// The complete closed set of Runtimes a remote member target may name, and the
+/// exact descriptor list `get_member_target` announces. One list owns both ends,
+/// so the settings UI can never offer a Runtime that Core would refuse to save.
+///
+/// Only Claude Code and Codex have node-side launch behaviour that has been
+/// demonstrated end to end. Pi and Deepseek Harness keep their local Runtime,
+/// configuration and Pi Purge semantics; they stay outside remote binding until
+/// that launch path is shown to work, rather than being offered and then failing
+/// on the node.
+fn remote_admitted_adapter_kinds() -> [AdapterKind; 2] {
+    [AdapterKind::ClaudeCodeCli, AdapterKind::CodexCli]
+}
+
+fn remote_adapter_admitted(adapter_kind: AdapterKind) -> bool {
+    remote_admitted_adapter_kinds().contains(&adapter_kind)
+}
+
+fn ensure_remote_adapter_admitted(adapter_kind: AdapterKind) -> Result<()> {
+    ensure!(
+        remote_adapter_admitted(adapter_kind),
+        "remote_target_adapter_unsupported"
+    );
+    Ok(())
 }
 
 fn valid_id(value: &str, cap: usize) -> bool {
@@ -1201,9 +1209,11 @@ mod terminal_path_tests {
     }
 }
 
-/// Focused owner for the widened remote selection: exactly the four runtimes
-/// are admitted (and only they are offered as descriptors); every other kind
-/// fails closed instead of falling through to a local runtime.
+/// Focused owner for remote binding capability. Core admits exactly the Runtimes
+/// with demonstrated node-side launch behaviour (Claude Code and Codex), announces
+/// exactly those as descriptors, and refuses every other kind instead of falling
+/// through to a local runtime. Pi and Deepseek Harness stay local Runtimes, so
+/// their own configuration refusals keep the codes they always had.
 #[cfg(test)]
 mod remote_selection_tests {
     use super::*;
@@ -1221,28 +1231,53 @@ mod remote_selection_tests {
     }
 
     #[test]
-    fn remote_selection_admits_pi_and_deepseek_harness_alongside_codex_and_claude() {
-        for adapter in [
-            AdapterKind::CodexCli,
-            AdapterKind::ClaudeCodeCli,
-            AdapterKind::Pi,
-            AdapterKind::DeepseekHarness,
-        ] {
-            selection(adapter).validate().unwrap_or_else(|error| {
-                panic!(
-                    "{} remote selection must validate: {error}",
-                    adapter.as_str()
-                )
-            });
+    fn remote_binding_admits_and_announces_only_claude_and_codex() {
+        // The literal set is the assertion: widening it is a deliberate edit,
+        // never a side effect of another change.
+        assert_eq!(
+            remote_admitted_adapter_kinds().map(AdapterKind::as_str),
+            ["claude-code-cli", "codex-cli"]
+        );
+        assert!(remote_adapter_admitted(AdapterKind::ClaudeCodeCli));
+        assert!(remote_adapter_admitted(AdapterKind::CodexCli));
+        // The two Runtimes without node-side launch evidence stay local-only.
+        for adapter in [AdapterKind::Pi, AdapterKind::DeepseekHarness] {
+            assert!(
+                !remote_adapter_admitted(adapter),
+                "{} must not be a remote target",
+                adapter.as_str()
+            );
         }
-        // Any other shipped kind stays refused; nothing silently local-falls-back.
-        for adapter in [
-            AdapterKind::KiroCli,
-            AdapterKind::OpencodeCli,
-            AdapterKind::CopilotCli,
-            AdapterKind::KimiCodeCli,
-            AdapterKind::AntigravityApp,
-        ] {
+        // Admission and the announced descriptors are one closed set, for every
+        // shipped Runtime: what the settings UI is offered is exactly what a save
+        // accepts.
+        for adapter in AdapterKind::ALL {
+            let announced = remote_admitted_adapter_kinds().contains(&adapter);
+            assert_eq!(
+                remote_adapter_admitted(adapter),
+                announced,
+                "{}",
+                adapter.as_str()
+            );
+            match ensure_remote_adapter_admitted(adapter) {
+                Ok(()) => assert!(announced, "{} was admitted", adapter.as_str()),
+                Err(error) => {
+                    assert!(!announced, "{} was announced", adapter.as_str());
+                    assert_eq!(error.to_string(), "remote_target_adapter_unsupported");
+                }
+            }
+            // A selection for a Runtime outside that set never validates, whatever
+            // its own configuration says; nothing falls through to a local runtime.
+            assert_eq!(
+                selection(adapter).validate().is_ok(),
+                announced,
+                "{} admission disagrees with validate()",
+                adapter.as_str()
+            );
+        }
+        // The unverified Runtimes name the capability reason explicitly instead of
+        // failing for an accidental configuration reason.
+        for adapter in [AdapterKind::Pi, AdapterKind::DeepseekHarness] {
             assert_eq!(
                 selection(adapter).validate().unwrap_err().to_string(),
                 "remote_target_adapter_unsupported",
@@ -1253,16 +1288,46 @@ mod remote_selection_tests {
     }
 
     #[test]
-    fn runtime_descriptors_offer_exactly_the_admitted_remote_runtimes() {
-        let kinds = super::remote_runtime_descriptor_kinds();
+    fn unverified_runtime_configuration_refusals_keep_their_own_codes() {
+        // Pi keeps its own refusal contract even though it can no longer be a
+        // remote target: the shared configuration check still runs, so the
+        // documented code is reported instead of a generic "unsupported".
+        let model = ModelSelection::RuntimeDefault;
+        let mut permissions =
+            crate::agent_profile::member_runtime_defaults(AdapterKind::Pi).permissions;
+        permissions.values = serde_json::json!({
+            "loom_file_access": "native",
+            "piPurge": {"mode": "append", "persona": "persona"},
+        });
+        let blocker = crate::agent_profile::validate_remote_member_configuration(
+            AdapterKind::Pi,
+            &model,
+            &permissions,
+        )
+        .unwrap()
+        .expect("unguarded file access cannot satisfy the saved persona");
+        assert_eq!(blocker.code, "pi_purge_requires_file_grant");
+        let mut malformed = selection(AdapterKind::Pi);
+        malformed.permissions = permissions;
         assert_eq!(
-            kinds.map(AdapterKind::as_str),
-            ["claude-code-cli", "codex-cli", "pi", "deepseek-harness"]
+            malformed.validate().unwrap_err().to_string(),
+            "remote_target_runtime_configuration_invalid"
         );
+        // The gate never masks an admitted Runtime's structural refusal.
+        let mut admitted_but_broken = selection(AdapterKind::CodexCli);
+        admitted_but_broken.workspace_root = "   ".into();
+        assert_eq!(
+            admitted_but_broken.validate().unwrap_err().to_string(),
+            "remote_target_workspace"
+        );
+    }
+
+    #[test]
+    fn admitted_descriptors_are_shippable_settings_targets() {
         // Each offered runtime must carry shippable member defaults, so the
         // descriptor is never a dead end for the settings UI.
         let registry = crate::agent_runtime_adapter::AgentRuntimeAdapterRegistry::default();
-        for adapter in kinds {
+        for adapter in remote_admitted_adapter_kinds() {
             let defaults = crate::agent_profile::member_runtime_defaults(adapter);
             assert_eq!(defaults.adapter_kind, adapter);
             assert!(

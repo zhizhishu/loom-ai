@@ -11,8 +11,11 @@
 | `loom` | 同一份源码编出的 LOOM CLI helper；`loom-node` 需要它在同目录 |
 | `Connect-LoomNode.sh` | 连接 / 重连脚本，读取配对码并前台启动 `loom-node` |
 | `README.md` | 本文件 |
+| `resources/computer/host_desktop.py` | 可选：Physical 桌面 helper，打包时带上才有（见文末） |
+| `resources/shower/` | 可选：Virtual 屏幕 sidecar 与上游代码，打包时带上才有（见文末） |
 
-包里没有 Server、Web UI、Pi runtime 或 computer helper；解压后请让这四个文件保持在同一目录。
+包里没有 Server、Web UI 或 Pi runtime；解压后请让这四个根文件保持在同一目录
+（如果打包时带上了 `resources/`，它只是多出来的第五个目录，不影响上面四个文件）。
 
 `loom` 不是 Server，也不是另一个节点：它是 `loom-node` 的本地 CLI helper。
 `loom-node` 默认在同目录里找 `loom`，找不到就无法使用持久原生会话（它会报
@@ -49,7 +52,8 @@ loom-server node-pair --data-dir /var/lib/loom-server | ./Connect-LoomNode.sh -s
 ./Connect-LoomNode.sh -s wss://<Server 地址>/api/v1/nodes/connect
 ```
 
-这时传给 `loom-node` 的参数只有 `--data-dir` 和 `--server`。
+这时传给 `loom-node` 的参数只有 `--data-dir` 和 `--server`（除非你像文末那样传了
+`--computer-helper` / `--computer-python`，那就再加这两个）。
 
 ## 配对码的传递
 
@@ -66,3 +70,60 @@ loom-server node-pair --data-dir /var/lib/loom-server | ./Connect-LoomNode.sh -s
 - 脚本在前台运行：不退到后台、不自动重试、不注册系统服务。断线后重新运行一次即可。
 - `loom-node` 的输出直接留在当前控制台：首次配对时由脚本转发回来，重连时直接继承。
 - `loom-node` 的退出码由脚本原样返回，方便放进别的 shell 流程里判断。
+
+## 可选：启用 Physical（真实桌面）与 Virtual（虚拟屏）
+
+两个设备默认都关。`loom-node` 只认你自己的配置：Physical 由 `--computer-helper` 与
+`--computer-python` 两个参数开启，Virtual 由六个 `LOOM_SHOWER_*` 环境变量开启（缺一个就
+整体关闭，只在 stderr 打一行）。连接脚本只把路径解析成绝对路径再转交；两个都不传时它
+发给 `loom-node` 的参数和以前完全一样（只有 `--data-dir` 和 `--server`）。
+
+```bash
+./Connect-LoomNode.sh -s wss://<Server 地址>/api/v1/nodes/connect \
+  --computer-helper ./resources/computer/host_desktop.py --computer-python python3 \
+  --shower-sidecar ./resources/shower/loom-shower-sidecar.mjs --shower-node node
+```
+
+- `--computer-helper` 与 `--computer-python` 必须成对出现；`--shower-sidecar` 与
+  `--shower-node` 同理。
+- 相对路径按当前目录解析成绝对路径；`--computer-python`、`--shower-node` 以及
+  `LOOM_SHOWER_NODE` 也可以只写程序名，脚本会用 `command -v` 在 PATH 上找一个。
+- 路径里有空格没问题（每个值整体作为一个参数），但不能有双引号：含双引号的路径直接报错退出。
+- 脚本还会检查 `LOOM_SHOWER_*`：六个值不齐就报出缺哪几个，而不是让节点自己把 Virtual
+  静默关掉；`LOOM_SHOWER_DATA_ROOT` 目录不存在时会被创建（和 `-d` 一样）。
+
+Virtual 还差三项身份（节点和 sidecar 都只接受 `[A-Za-z0-9._-]{1,128}`，写错脚本直接拒绝）。
+这三项加上数据目录一起决定虚拟屏的 state 目录，改了就是另一个 owner：换代号之前先把旧会话
+release 掉，不要以为新身份会接管旧身份留下的环境。
+
+```bash
+export LOOM_SHOWER_DATA_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/LoomNode/shower"
+export LOOM_SHOWER_TENANT_ID=local
+export LOOM_SHOWER_DEVICE_ID=node1
+export LOOM_SHOWER_BOT_ID=me
+```
+
+### 真实依赖（脚本一个也不装）
+
+Physical（`resources/computer/host_desktop.py`，X11 + XTest）：
+
+- `--computer-python` 指向的解释器里必须有 Pillow：抓屏的 PNG 编码走 Pillow，缺了就是
+  `encoder_unavailable`。不想另装可以用 personal 包里 `runtime/computer/python` 那一套
+  （`scripts/package-computer-runtime-linux.mjs` 生成，自带 Pillow wheel）。
+- 只有 X11 后端：需要 `DISPLAY` 指向真实存在的 X server，并且有 `libX11`、`libXtst`。
+- 纯 Wayland 没有 XWayland 时 `DISPLAY` 是空的，helper 直接报 `no_display` 失败关闭，
+  不会用 portal 或别的接口去截 Wayland 会话，也不会退化成"看着能用但拍不到"。
+  Wayland 会话里有 XWayland（`DISPLAY` 可用）时，拍到的只是 XWayland 里的窗口。
+- 节点启动时会用 `info` 探一次；探不到就不广告 Physical，后续请求全部拒绝，不会假装可用。
+
+Virtual（`resources/shower/loom-shower-sidecar.mjs` 与 `upstream/`）：
+
+- 需要 Node.js 来跑 sidecar（`--shower-node node`）。sidecar 只用 `node:` 内置模块，不需要
+  `npm install`；仓库 CI 用 Node 24.14.1，更早的版本这里没有验证过。
+- 会在一个私有 Xvnc 会话里起轻量桌面，所以系统里必须已经装好（脚本什么也不装）：
+  `Xvnc`/`Xtigervnc`、`xfwm4` 或 `openbox`、`xfdesktop`、`xfce4-panel`、`xfce4-terminal`、
+  `xauth`、`dbus-daemon`、`xdotool`、`ffmpeg`。缺哪个就是 `unavailable` /
+  `virtual_screen_unavailable`，不会先给一张空屏。
+- `info` 才会真的拉起会话；没 ready 之前 `frame`/`input` 报 `virtual_screen_busy`。
+- 这两个目录打包时怎么带进小包，见仓库里的 `scripts/node/README-package.md`；包里没有就
+  自己从 LOOM 仓库把 `resources/computer` 和 `resources/shower` 两个目录拷到小包根目录下。

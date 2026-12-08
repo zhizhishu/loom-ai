@@ -28,6 +28,35 @@ not a new portable-pty lifecycle.
   foreground killpg and HUP/KILL escalation, writer synchronization, output drain,
   ConPTY startup cursor reply, and explicit close/Drop ordering are retained.
 - Copied upstream tests; unique names use a counter instead of adding rand.
+
+## Explicit interactive terminals (Wave III-2 T6)
+
+Read from the main checkout at `C:/Users/echo/Downloads/claude/loom/reference/deskfleet`
+(not present in this worktree's tracked `reference/`), same revision
+`fdc5d02476133b7b29f10f67aef8d7801e24dc5d`:
+
+- `apps/daemon/src/terminals.ts` — `TerminalSessions` table, `init()` recovery
+  (leftover `running` becomes `interrupted`), `snapshot`/`read`, `claim`/`release`
+  owner fence, `input`/`resize`, `#stop` (stop keeps the transcript), `#drain`
+  (append before the next event, exit vs. stop labelling).
+- `apps/daemon/src/terminal-history.ts` — `TerminalHistory`: staging directory +
+  atomic publish, private directory and files, append-then-datasync before the
+  committed end advances, `MAX_TERMINAL_HISTORY_READ_BYTES` (64 KiB) read window,
+  recovery that sweeps `.creating-*`/`.hungup-*` and validates every record.
+- `apps/daemon/src/terminal-protocol.ts` — `TerminalSummary`/status shape and the
+  bounded message sizes (`TERMINAL_CHUNK_BYTES`, `MAX_TERMINAL_MESSAGE_BYTES`,
+  `TERMINAL_OUTPUT_WINDOW_BYTES`) that set this module's bounds.
+- `LICENSE` (MIT, `Copyright (c) 2026 DeskFleet contributors`) — reproduced
+  verbatim at the end of this file.
+
+Not a verbatim port: the table lives in
+`crates/loom-node/src/terminal_session.rs` and is expressed in LOOM's own
+vocabulary (one request document answered on the existing `ClientMessage::FsResult`
+envelope, `WorkspaceAuthority` admission, `tokio` tasks instead of promises, no
+WebRTC DataChannel, no ACK-per-chunk stream, no ACP/read-only terminal kind, no
+worktree hangup cascade, no tmux/OSC-133/battery sampling). The PTY primitive
+underneath is the copied `terminal.rs` above, used through its default login
+shell entry: an Agent CLI stdio pipe is never converted into a TTY.
   Added admitted-command/environment/identity/close tests. Production manager
   tests cover Unicode input, resize, replay/owner fencing, ACK backpressure and
   cancellation with honest leader/handle receipts.

@@ -23,6 +23,12 @@
 //! * **Bounded cleanup** — a timeout, an exit or a fence cancels, waits a bounded
 //!   grace window, then closes, kills and reaps the child. A forced kill cannot
 //!   reach descendants the sidecar started itself.
+//! * **One budget, anchored at admission** — a virtual operation is bounded by a
+//!   single deadline the caller anchors before its own queue, and every phase is
+//!   clamped to what is left of it. Nothing this node does may outlive the answer
+//!   it already owes: once the budget is spent the operation refuses instead of
+//!   writing, spawning or waiting, and the cancel, close, kill and reap happen
+//!   inside the same budget rather than after it.
 //! * **No optimistic success** — `info`, `frame` and `input` succeed only on
 //!   `phase:"ready"`; a sidecar that is still provisioning is reported as
 //!   `virtual_screen_busy` instead of a fabricated result. `prepare` settles as
@@ -92,6 +98,20 @@ const CANCEL_GRACE: Duration = Duration::from_secs(2);
 const CLOSE_WAIT: Duration = Duration::from_secs(25);
 /// How often a pending operation re-checks its epoch, its deadline and its exit.
 const OP_POLL: Duration = Duration::from_millis(5);
+/// The whole virtual operation: prepare, the one action, and the cancel, close,
+/// kill and reap that a spent budget makes necessary. Measured from the instant
+/// this node admits the request, before its own queue.
+///
+/// This is the number the Host's budgets are coordinated with. The physical
+/// helper is bounded by 5 s per call, so the virtual screen may not be slower
+/// than the device it stands in for, and the Host's own 14 s blocking section and
+/// 7 s input gate keep their room around this call instead of being outlived by
+/// it.
+const CALL_TOTAL: Duration = Duration::from_secs(5);
+/// Held back from device work so the cancel, close, kill and reap of an expired
+/// budget happens inside the operation's budget instead of after it. An OS reap
+/// is not perfectly boundable from here; that is the one residual.
+const CLEANUP_RESERVE: Duration = Duration::from_secs(1);
 /// One reply line, bounded before it is buffered. The largest legal frame is
 /// 737_280 base64 bytes upstream, so this leaves room without being unbounded.
 const MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
@@ -117,6 +137,11 @@ pub(crate) struct Budgets {
     pub(crate) ensure: Duration,
     pub(crate) op: Duration,
     pub(crate) cancel_grace: Duration,
+    /// The whole operation, from admission. This is the one budget a caller hands
+    /// over, and every phase above is clamped to what is left of it, so a
+    /// platform's long provisioning window can never turn into work a caller has
+    /// already stopped waiting for.
+    pub(crate) total: Duration,
 }
 
 impl Budgets {
@@ -135,7 +160,68 @@ impl Budgets {
             },
             op: OP_BUDGET,
             cancel_grace: CANCEL_GRACE,
+            total: CALL_TOTAL,
         }
+    }
+}
+
+/// One admitted operation's single deadline.
+///
+/// Every wait in this module is clamped to it. The two instants are what keeps an
+/// expired operation from earning more work: device work ends at `work`, and the
+/// cancel, close, kill and reap that a spent budget makes necessary end at
+/// `total`, so cleanup is paid for by the operation itself and never by the
+/// caller that already stopped waiting.
+#[derive(Clone, Copy, Debug)]
+struct Call {
+    work: Instant,
+    total: Instant,
+}
+
+impl Call {
+    /// A whole operation that ends `total` from now. Only a test uses this:
+    /// production always anchors [`Call::at`] at admission.
+    #[cfg(test)]
+    fn new(total: Duration) -> Self {
+        Self::at(Instant::now() + total)
+    }
+
+    /// A whole operation whose budget runs out at `total`.
+    fn at(total: Instant) -> Self {
+        let now = Instant::now();
+        let remaining = total.saturating_duration_since(now);
+        Self {
+            // A budget shorter than the reserve has no reserve at all: only
+            // hold back the reserve when the budget is strictly longer than it,
+            // so a short call never starts with its work deadline in the past.
+            work: if remaining > CLEANUP_RESERVE {
+                total.checked_sub(CLEANUP_RESERVE).unwrap_or(total)
+            } else {
+                total
+            },
+            total,
+        }
+    }
+
+    /// What one device-facing phase may actually use. A spent window is
+    /// `Timeout` rather than a zero-length wait, so the refusal happens before a
+    /// request is written or a sidecar is started.
+    fn fit(&self, budget: Duration) -> Result<Duration, ComputerCodeV1> {
+        let now = Instant::now();
+        if now >= self.work {
+            return Err(ComputerCodeV1::Timeout);
+        }
+        Ok(budget.min(self.work.saturating_duration_since(now)))
+    }
+
+    /// What is left for cleanup: never a fixed floor after the deadline.
+    fn cleanup(&self) -> Duration {
+        self.total.saturating_duration_since(Instant::now())
+    }
+
+    /// True once no device work may start or continue.
+    fn spent(&self) -> bool {
+        Instant::now() >= self.work
     }
 }
 
@@ -249,6 +335,13 @@ pub(crate) trait Transport: Send + Sync + 'static {
     fn exited(&self) -> bool;
     /// Explicit close, then bounded kill and reap. Idempotent.
     fn shutdown(&self);
+    /// The same close, bounded by what is left of an operation's own budget: a
+    /// caller that already stopped waiting is not kept behind a close it cannot
+    /// see, and a spent budget kills and reaps at once instead of waiting out a
+    /// fixed floor. Links that own no process keep their plain close.
+    fn shutdown_within(&self, _window: Option<Duration>) {
+        self.shutdown();
+    }
 }
 
 type Factory =
@@ -343,13 +436,35 @@ impl ShowerProvider {
         cancel: &AtomicU64,
         epoch: u64,
         request: &ComputerRequestV1,
+        admitted: Instant,
+    ) -> (
+        ComputerReplyV1,
+        Option<(String, ComputerFrameHeaderV1, Vec<u8>)>,
+    ) {
+        self.run(cancel, epoch, request, Call::at(admitted))
+    }
+
+    /// The instant a caller must anchor at admission, before any queue this node
+    /// owns, so waiting for that queue is charged to the operation instead of
+    /// hiding outside its budget.
+    pub(crate) fn admission_deadline(&self) -> Instant {
+        Instant::now() + self.budgets.total
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn run(
+        &self,
+        cancel: &AtomicU64,
+        epoch: u64,
+        request: &ComputerRequestV1,
+        call: Call,
     ) -> (
         ComputerReplyV1,
         Option<(String, ComputerFrameHeaderV1, Vec<u8>)>,
     ) {
         let request_id = request.request_id.clone();
         match &request.op {
-            ComputerOpV1::Info {} => match self.info(cancel, epoch) {
+            ComputerOpV1::Info {} => match self.info(cancel, epoch, call) {
                 Ok(device) => {
                     let mut reply = ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok);
                     reply.device = Some(device);
@@ -360,7 +475,7 @@ impl ShowerProvider {
             ComputerOpV1::Frame {
                 max_width,
                 max_height,
-            } => match self.frame(cancel, epoch, *max_width, *max_height) {
+            } => match self.frame(cancel, epoch, *max_width, *max_height, call) {
                 Ok((device, header, bytes)) => {
                     let mut reply = ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok);
                     reply.device = Some(device);
@@ -369,14 +484,14 @@ impl ShowerProvider {
                 }
                 Err(code) => (ComputerReplyV1::refusal(&request_id, code), None),
             },
-            ComputerOpV1::Input { input } => match self.apply_input(cancel, epoch, input) {
+            ComputerOpV1::Input { input } => match self.apply_input(cancel, epoch, input, call) {
                 Ok(()) => (
                     ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok),
                     None,
                 ),
                 Err(code) => (ComputerReplyV1::refusal(&request_id, code), None),
             },
-            ComputerOpV1::Release {} => match self.release(cancel, epoch) {
+            ComputerOpV1::Release {} => match self.release(cancel, epoch, call) {
                 Ok(()) => (
                     ComputerReplyV1::refusal(&request_id, ComputerCodeV1::Ok),
                     None,
@@ -386,7 +501,12 @@ impl ShowerProvider {
         }
     }
 
-    fn info(&self, cancel: &AtomicU64, epoch: u64) -> Result<ComputerDeviceV1, ComputerCodeV1> {
+    fn info(
+        &self,
+        cancel: &AtomicU64,
+        epoch: u64,
+        call: Call,
+    ) -> Result<ComputerDeviceV1, ComputerCodeV1> {
         let _gate = self
             .op
             .lock()
@@ -395,7 +515,7 @@ impl ShowerProvider {
         if cancel.load(Ordering::SeqCst) != epoch {
             return Err(ComputerCodeV1::Cancelled);
         }
-        let (link, prepared) = self.worker(cancel, epoch)?;
+        let (link, prepared) = self.worker(cancel, epoch, call)?;
         if prepared {
             // The `info` that just proved this fresh sidecar *is* this
             // operation's answer: no second probe is sent, and the device is
@@ -404,14 +524,17 @@ impl ShowerProvider {
                 return Ok(device);
             }
         }
+        // A repeat probe is bounded by what is left of the caller's own budget.
+        let budget = call.fit(self.budgets.ensure)?;
         let reply = self.exchange(
             &*link,
             cancel,
             epoch,
-            self.budgets.ensure,
+            budget,
             "info",
             Map::new(),
             Settle::Ready,
+            call,
         )?;
         let device = device_from(&reply)?;
         if let Ok(mut cached) = self.device.lock() {
@@ -426,6 +549,7 @@ impl ShowerProvider {
         epoch: u64,
         max_width: u32,
         max_height: u32,
+        call: Call,
     ) -> Result<(ComputerDeviceV1, ComputerFrameHeaderV1, Vec<u8>), ComputerCodeV1> {
         // Flat limits: the adapter's frame request has no nested object.
         let mut extra = Map::new();
@@ -438,6 +562,7 @@ impl ShowerProvider {
             "frame",
             extra,
             Settle::Ready,
+            call,
         )?;
         let body = reply.get("frame").ok_or(ComputerCodeV1::CaptureFailed)?;
         let (mime, bytes) = frame_bytes(body)?;
@@ -490,6 +615,7 @@ impl ShowerProvider {
         cancel: &AtomicU64,
         epoch: u64,
         input: &ComputerInputV1,
+        call: Call,
     ) -> Result<(), ComputerCodeV1> {
         // Refused before anything is written when the Shower contract has no
         // exact equivalent: nothing is ever approximated into a click or a key.
@@ -503,11 +629,12 @@ impl ShowerProvider {
             "input",
             extra,
             Settle::Ready,
+            call,
         )
         .map(|_| ())
     }
 
-    fn release(&self, cancel: &AtomicU64, epoch: u64) -> Result<(), ComputerCodeV1> {
+    fn release(&self, cancel: &AtomicU64, epoch: u64, call: Call) -> Result<(), ComputerCodeV1> {
         self.call(
             cancel,
             epoch,
@@ -515,6 +642,7 @@ impl ShowerProvider {
             "release",
             Map::new(),
             Settle::Closed,
+            call,
         )
         .map(|_| ())
     }
@@ -527,6 +655,7 @@ impl ShowerProvider {
         op: &str,
         extra: Map<String, Value>,
         settle: Settle,
+        call: Call,
     ) -> Result<Value, ComputerCodeV1> {
         let _gate = self
             .op
@@ -537,8 +666,18 @@ impl ShowerProvider {
         if cancel.load(Ordering::SeqCst) != epoch {
             return Err(ComputerCodeV1::Cancelled);
         }
-        let (link, _) = self.worker(cancel, epoch)?;
-        self.exchange(&*link, cancel, epoch, budget, op, extra, settle)
+        // Waiting for this gate, and everything before it, is charged to the
+        // caller's own budget: a spent budget refuses here, before a write or a
+        // spawn, instead of producing a late operation.
+        if call.spent() {
+            return Err(ComputerCodeV1::Timeout);
+        }
+        let (link, _) = self.worker(cancel, epoch, call)?;
+        // Fitted again now that the sidecar is ready: a cold start may consume most
+        // of the window, and the action must never be handed a budget that outlives
+        // the operation as a whole.
+        let budget = call.fit(budget)?;
+        self.exchange(&*link, cancel, epoch, budget, op, extra, settle, call)
     }
 
     /// The prepared sidecar for this owner, spawning and preparing it once. The
@@ -548,6 +687,7 @@ impl ShowerProvider {
         &self,
         cancel: &AtomicU64,
         epoch: u64,
+        call: Call,
     ) -> Result<(Arc<dyn Transport>, bool), ComputerCodeV1> {
         let _lifecycle = self
             .lifecycle
@@ -565,16 +705,20 @@ impl ShowerProvider {
             // An exited sidecar can never answer again: reap it before a
             // replacement is prepared, so two processes never share one owner.
             self.take_worker();
-            link.shutdown();
+            self.close(&*link, call);
         }
-        // Last check before a process exists: a replaced socket must not spawn
-        // a sidecar at all.
+        // Last check before a process exists: a replaced socket must not spawn a
+        // sidecar at all, and neither may a budget that is already spent — the
+        // caller stopped waiting, so nothing may start on its behalf.
         if cancel.load(Ordering::SeqCst) != epoch {
             return Err(ComputerCodeV1::Cancelled);
         }
+        if call.spent() {
+            return Err(ComputerCodeV1::Timeout);
+        }
         let link = (self.factory)(&self.launch)?;
-        if let Err(code) = self.prepare(&link, cancel, epoch) {
-            link.shutdown();
+        if let Err(code) = self.prepare(&link, cancel, epoch, call) {
+            self.close(&*link, call);
             return Err(code);
         }
         *self
@@ -589,29 +733,39 @@ impl ShowerProvider {
     /// settlement of either kind is accepted here. The device is reported only
     /// once `info` has proved it, within its own ensure budget — the probe runs
     /// exactly once, so no retry can replay it.
+    ///
+    /// The platform windows above are semantics; what this operation may actually
+    /// wait is what is left of the caller's budget. A cold Windows session (300 s)
+    /// therefore answers honestly at its own deadline instead of provisioning for
+    /// a caller that already gave up.
     fn prepare(
         &self,
         link: &Arc<dyn Transport>,
         cancel: &AtomicU64,
         epoch: u64,
+        call: Call,
     ) -> Result<(), ComputerCodeV1> {
+        let prepare = call.fit(self.budgets.prepare)?;
         let prepared = self.exchange(
             &**link,
             cancel,
             epoch,
-            self.budgets.prepare,
+            prepare,
             "prepare",
             Map::new(),
             Settle::Prepared,
+            call,
         )?;
+        let ensure = call.fit(self.budgets.ensure)?;
         let info = self.exchange(
             &**link,
             cancel,
             epoch,
-            self.budgets.ensure,
+            ensure,
             "info",
             Map::new(),
             Settle::Ready,
+            call,
         )?;
         let device = device_from(&info).or_else(|_| device_from(&prepared))?;
         if let Ok(mut cached) = self.device.lock() {
@@ -630,6 +784,7 @@ impl ShowerProvider {
         op: &str,
         extra: Map<String, Value>,
         settle: Settle,
+        call: Call,
     ) -> Result<Value, ComputerCodeV1> {
         let id = format!("n{}", self.ids.fetch_add(1, Ordering::SeqCst) + 1);
         let mut request = extra;
@@ -652,11 +807,12 @@ impl ShowerProvider {
             // The epoch moved, no answer came, or the sidecar is gone. The
             // operation cancels itself while the sidecar may still be working,
             // waits a bounded grace window and then closes: a replacement socket
-            // must not inherit work that could still be running.
+            // must not inherit work that could still be running. Both the grace
+            // and the close are paid for out of the operation's own budget.
             Err(code) => {
                 self.cancel(link);
-                self.await_grace(link, &id);
-                self.retire(link);
+                self.await_grace(link, &id, call);
+                self.retire(link, call);
                 Err(code)
             }
         }
@@ -730,9 +886,11 @@ impl ShowerProvider {
         let _ = link.write(json!({"id": id, "op": "cancel"}).to_string());
     }
 
-    /// Bounded window for the sidecar to answer the cancelled operation.
-    fn await_grace(&self, link: &dyn Transport, id: &str) {
-        let deadline = Instant::now() + self.budgets.cancel_grace;
+    /// Bounded window for the sidecar to answer the cancelled operation. It is
+    /// clamped to what is left of the caller's budget, so a caller that already
+    /// stopped waiting is not kept behind a grace window it cannot see.
+    fn await_grace(&self, link: &dyn Transport, id: &str, call: Call) {
+        let deadline = Instant::now() + self.budgets.cancel_grace.min(call.cleanup());
         loop {
             let now = Instant::now();
             if now >= deadline || link.exited() {
@@ -751,7 +909,7 @@ impl ShowerProvider {
     /// Close and reap this sidecar if it is still the current one. Deliberately
     /// takes no lifecycle lock: it is called from an operation that already
     /// holds it on the startup path, and nested acquisition would deadlock.
-    fn retire(&self, link: &dyn Transport) {
+    fn retire(&self, link: &dyn Transport, call: Call) {
         let current = self
             .worker
             .lock()
@@ -765,7 +923,15 @@ impl ShowerProvider {
             return;
         }
         self.take_worker();
-        link.shutdown();
+        self.close(link, call);
+    }
+
+    /// Close and reap inside what is left of the operation's own budget. After an
+    /// expired budget there is no fixed floor: the bounded kill and reap below is
+    /// the honest end, and an OS reap is the one step this module cannot promise a
+    /// hard bound on.
+    fn close(&self, link: &dyn Transport, call: Call) {
+        link.shutdown_within(Some(call.cleanup()));
     }
 
     fn take_worker(&self) -> Option<Arc<dyn Transport>> {
@@ -1006,6 +1172,44 @@ impl ProcessLink {
         }
         Ok(link)
     }
+
+    /// Explicit close and a bounded wait for a clean exit, then kill and reap.
+    /// `wait` is the caller's own window: zero means kill now, which is still a
+    /// bounded kill and reap and never a child left behind.
+    fn close(&self, wait: Duration) {
+        // Explicit close while the pipe is still open, so the sidecar releases
+        // the environment it owns instead of being killed while holding it.
+        if let Ok(mut stdin) = self.stdin.lock() {
+            if let Some(pipe) = stdin.as_mut() {
+                let _ = pipe.write_all(b"{\"id\":\"close\",\"op\":\"close\"}\n");
+                let _ = pipe.flush();
+            }
+            // EOF: no further request can be written.
+            stdin.take();
+        }
+        self.dead.store(true, Ordering::SeqCst);
+        let child = self.child.lock().ok().and_then(|mut child| child.take());
+        if let Some(mut child) = child {
+            // Bounded wait for a clean exit, then kill, then reap. There is no
+            // path out of here that leaves the sidecar running.
+            let started = Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if started.elapsed() < wait => thread::sleep(OP_POLL),
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(handle) = self.reader.lock().ok().and_then(|mut reader| reader.take()) {
+            // The child is reaped, so stdout is at EOF and the reader ends.
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Drain stdout line by line into the bounded reply channel. EOF, an oversized
@@ -1083,38 +1287,13 @@ impl Transport for ProcessLink {
     }
 
     fn shutdown(&self) {
-        // Explicit close while the pipe is still open, so the sidecar releases
-        // the environment it owns instead of being killed while holding it.
-        if let Ok(mut stdin) = self.stdin.lock() {
-            if let Some(pipe) = stdin.as_mut() {
-                let _ = pipe.write_all(b"{\"id\":\"close\",\"op\":\"close\"}\n");
-                let _ = pipe.flush();
-            }
-            // EOF: no further request can be written.
-            stdin.take();
-        }
-        self.dead.store(true, Ordering::SeqCst);
-        let child = self.child.lock().ok().and_then(|mut child| child.take());
-        if let Some(mut child) = child {
-            // Bounded wait for a clean exit, then kill, then reap. There is no
-            // path out of here that leaves the sidecar running.
-            let started = Instant::now();
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) if started.elapsed() < self.close_wait => thread::sleep(OP_POLL),
-                    _ => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
-                }
-            }
-        }
-        if let Some(handle) = self.reader.lock().ok().and_then(|mut reader| reader.take()) {
-            // The child is reaped, so stdout is at EOF and the reader ends.
-            let _ = handle.join();
-        }
+        self.close(self.close_wait);
+    }
+
+    fn shutdown_within(&self, window: Option<Duration>) {
+        // Never longer than this link's own close window, and never a fixed floor
+        // after the operation's deadline: a spent budget kills and reaps now.
+        self.close(window.map_or(self.close_wait, |window| window.min(self.close_wait)));
     }
 }
 
@@ -1145,12 +1324,15 @@ pub(crate) mod testing {
     use super::*;
 
     /// Small budgets so a timeout test costs milliseconds, not the real ones.
+    /// `total` is generous here so each test's own phase budget is what ends a
+    /// wait; the clamping itself is proved by its own test.
     pub(crate) fn budgets() -> Budgets {
         Budgets {
             prepare: Duration::from_millis(300),
             ensure: Duration::from_millis(300),
             op: Duration::from_millis(300),
             cancel_grace: Duration::from_millis(20),
+            total: Duration::from_secs(60),
         }
     }
 
@@ -1343,6 +1525,12 @@ mod tests {
         AtomicU64::new(0)
     }
 
+    /// One operation's whole budget. Generous here, so a test asserts the phase it
+    /// cares about rather than this ceiling; the ceiling has its own test.
+    fn call() -> Call {
+        Call::new(Duration::from_secs(60))
+    }
+
     fn enter() -> ComputerInputV1 {
         ComputerInputV1::Key {
             key: loom_protocol::computer::ComputerKeyV1::Enter,
@@ -1455,6 +1643,114 @@ mod tests {
     }
 
     #[test]
+    fn one_call_budget_is_what_the_host_deadline_leaves_room_for() {
+        // One virtual operation, end to end: prepare, the one action, and the
+        // cancel, close, kill and reap an expired budget makes necessary.
+        assert_eq!(CALL_TOTAL, Duration::from_secs(5));
+        // Cleanup is paid out of the same budget, never after it.
+        assert!(CLEANUP_RESERVE < CALL_TOTAL);
+        // The Host's own outer bounds (a 14 s blocking section and a 7 s input
+        // gate in loom-web) still hold around a 5 s call with room to spare.
+        assert!(CALL_TOTAL + Duration::from_secs(7) <= Duration::from_secs(14));
+        // A platform's long provisioning window stays semantics; it is never the
+        // budget one operation may spend.
+        for platform in ["linux", "windows"] {
+            let budgets = Budgets::for_platform(platform);
+            assert_eq!(budgets.total, CALL_TOTAL, "{platform}");
+            assert!(budgets.prepare > budgets.total, "{platform}");
+            assert!(budgets.op > budgets.total, "{platform}");
+        }
+    }
+
+    #[test]
+    fn a_fit_budget_is_never_longer_than_what_is_left_of_the_call() {
+        let short = Call::at(Instant::now() + Duration::from_millis(50));
+        // The reserve is longer than this budget, so no work window is invented
+        // past the operation itself.
+        let fitted = short
+            .fit(Duration::from_secs(30))
+            .expect("the budget is still open");
+        assert!(fitted <= Duration::from_millis(50));
+
+        // A spent window refuses instead of becoming a zero-length wait, and it
+        // leaves nothing for cleanup that a caller could be kept behind.
+        let spent = Call::at(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(
+            spent.fit(Duration::from_secs(30)),
+            Err(ComputerCodeV1::Timeout)
+        );
+        assert_eq!(spent.cleanup(), Duration::ZERO);
+        assert!(spent.spent());
+    }
+
+    #[test]
+    fn a_phase_budget_is_clamped_to_what_is_left_of_the_call() {
+        // The sidecar answers `prepare` and `info` and never this `input`, so the
+        // 30 s op budget would be a real 30 s wait without the clamp.
+        let sidecar = testing::mock(&testing::ready_script());
+        let shower = sidecar.provider(Budgets {
+            op: Duration::from_secs(30),
+            cancel_grace: Duration::from_secs(30),
+            total: Duration::from_millis(120),
+            ..testing::budgets()
+        });
+        let started = Instant::now();
+        assert_eq!(
+            shower.apply_input(&epoch(), 0, &enter(), Call::new(Duration::from_millis(120))),
+            Err(ComputerCodeV1::Timeout)
+        );
+        // Both the wait and the cancel grace were clamped: a spent budget does
+        // not open a 30 s grace window it cannot pay for.
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let link = sidecar.first();
+        assert!(link.ops().iter().any(|op| op == "input"));
+        assert!(link.ops().iter().any(|op| op == "cancel"));
+        // Bounded close and reap, still inside the operation's own budget.
+        assert_eq!(link.shutdowns(), 1);
+    }
+
+    #[test]
+    fn a_spent_budget_spawns_nothing_and_writes_nothing() {
+        let sidecar = testing::mock(&testing::ready_script());
+        let shower = sidecar.provider(testing::budgets());
+        let spent = Call::new(Duration::ZERO);
+        // Let the clock move past the instant this budget names.
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(
+            shower.info(&epoch(), 0, spent),
+            Err(ComputerCodeV1::Timeout)
+        );
+        assert_eq!(sidecar.spawns(), 0, "a spent budget started a sidecar");
+        assert!(sidecar.current().is_none());
+        // The same holds for an action: no request line at all for a caller that
+        // already stopped waiting.
+        assert_eq!(
+            shower.apply_input(&epoch(), 0, &enter(), spent),
+            Err(ComputerCodeV1::Timeout)
+        );
+        assert_eq!(sidecar.spawns(), 0);
+        assert!(spent.spent());
+    }
+
+    #[test]
+    fn the_call_is_anchored_at_admission_before_any_queue() {
+        let sidecar = testing::mock(&testing::ready_script());
+        let shower = sidecar.provider(Budgets {
+            total: Duration::from_millis(300),
+            ..testing::budgets()
+        });
+        let before = Instant::now();
+        let admitted = shower.admission_deadline();
+        // The deadline a caller anchors covers the whole budget and is taken
+        // before the node's own queue, so queueing is charged to the operation
+        // instead of hiding outside it.
+        let budget = admitted.saturating_duration_since(before);
+        assert!(budget >= Duration::from_millis(300));
+        assert!(budget <= Duration::from_secs(1));
+    }
+
+    #[test]
     fn a_refused_sidecar_maps_to_the_virtual_screen_codes_and_unknown_codes_fail_closed() {
         for (code, expected) in [
             (
@@ -1469,7 +1765,7 @@ mod tests {
             let sidecar = testing::mock(&script);
             let shower = provider(&sidecar);
             assert_eq!(
-                shower.apply_input(&epoch(), 0, &enter()),
+                shower.apply_input(&epoch(), 0, &enter(), call()),
                 Err(expected),
                 "code {code} was not mapped"
             );
@@ -1488,7 +1784,7 @@ mod tests {
         ] {
             let sidecar = testing::mock(&[("prepare", json!({"ok": true})), ("info", body)]);
             assert_eq!(
-                provider(&sidecar).info(&epoch(), 0),
+                provider(&sidecar).info(&epoch(), 0, call()),
                 Err(ComputerCodeV1::VirtualScreenUnavailable)
             );
         }
@@ -1502,7 +1798,7 @@ mod tests {
         let shower = provider(&sidecar);
         let epoch = epoch();
         assert_eq!(
-            shower.apply_input(&epoch, 0, &enter()),
+            shower.apply_input(&epoch, 0, &enter(), call()),
             Err(ComputerCodeV1::Timeout)
         );
         let link = sidecar.first();
@@ -1511,7 +1807,7 @@ mod tests {
         assert_eq!(link.shutdowns(), 1);
         // The worker is gone, so the next call prepares a fresh process instead
         // of trusting one that never answered.
-        let _ = shower.apply_input(&epoch, 0, &enter());
+        let _ = shower.apply_input(&epoch, 0, &enter(), call());
         assert_eq!(sidecar.spawns(), 2);
     }
 
@@ -1521,7 +1817,9 @@ mod tests {
         // device, and this operation is answered from that proof — no second probe
         // is sent for the same preparation.
         let sidecar = testing::mock(&testing::ready_script());
-        let device = provider(&sidecar).info(&epoch(), 0).expect("idle prepare");
+        let device = provider(&sidecar)
+            .info(&epoch(), 0, call())
+            .expect("idle prepare");
         assert_eq!(device.platform, "linux-x11");
         assert_eq!(sidecar.first().ops(), vec!["prepare", "info"]);
 
@@ -1533,7 +1831,7 @@ mod tests {
                 json!({"ok": true, "phase": "ready", "device": testing::device()}),
             ),
         ]);
-        assert!(provider(&sidecar).info(&epoch(), 0).is_ok());
+        assert!(provider(&sidecar).info(&epoch(), 0, call()).is_ok());
 
         // A later `info` costs exactly one more probe, bounded by the ensure
         // budget — not by the prepare budget and not by a replayed probe.
@@ -1544,8 +1842,11 @@ mod tests {
             op: Duration::from_secs(5),
             ..testing::budgets()
         });
-        assert!(shower.info(&epoch(), 0).is_ok());
-        assert_eq!(shower.info(&epoch(), 0), Err(ComputerCodeV1::Timeout));
+        assert!(shower.info(&epoch(), 0, call()).is_ok());
+        assert_eq!(
+            shower.info(&epoch(), 0, call()),
+            Err(ComputerCodeV1::Timeout)
+        );
         assert_eq!(
             sidecar.first().ops(),
             vec!["prepare", "info", "info", "cancel"]
@@ -1559,7 +1860,10 @@ mod tests {
             ..testing::budgets()
         });
         let started = Instant::now();
-        assert_eq!(shower.info(&epoch(), 0), Err(ComputerCodeV1::Timeout));
+        assert_eq!(
+            shower.info(&epoch(), 0, call()),
+            Err(ComputerCodeV1::Timeout)
+        );
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -1572,7 +1876,7 @@ mod tests {
         let sidecar = testing::mock(&script);
         let shower = provider(&sidecar);
         assert_eq!(
-            shower.apply_input(&epoch(), 0, &enter()),
+            shower.apply_input(&epoch(), 0, &enter(), call()),
             Err(ComputerCodeV1::VirtualScreenBusy)
         );
         // The sidecar answered, so this is its own verdict and it stays up.
@@ -1584,7 +1888,7 @@ mod tests {
         script.push(("frame", json!({"ok": true, "phase": "starting"})));
         let sidecar = testing::mock(&script);
         assert_eq!(
-            provider(&sidecar).frame(&epoch(), 0, 640, 400),
+            provider(&sidecar).frame(&epoch(), 0, 640, 400, call()),
             Err(ComputerCodeV1::VirtualScreenBusy)
         );
         let sidecar = testing::mock(&[
@@ -1595,7 +1899,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            provider(&sidecar).info(&epoch(), 0),
+            provider(&sidecar).info(&epoch(), 0, call()),
             Err(ComputerCodeV1::VirtualScreenBusy)
         );
     }
@@ -1612,7 +1916,7 @@ mod tests {
         let worker = {
             let shower = Arc::clone(&shower);
             let cancel = Arc::clone(&cancel);
-            std::thread::spawn(move || shower.apply_input(&cancel, 0, &enter()))
+            std::thread::spawn(move || shower.apply_input(&cancel, 0, &enter(), call()))
         };
         // The sidecar is really holding the unanswered operation.
         let link = wait_for_op(&sidecar, "input");
@@ -1651,7 +1955,7 @@ mod tests {
             let shower = Arc::clone(&shower);
             std::thread::spawn(move || {
                 let epoch = epoch();
-                shower.apply_input(&epoch, 0, &enter())
+                shower.apply_input(&epoch, 0, &enter(), call())
             })
         };
         let link = wait_for_op(&sidecar, "input");
@@ -1687,7 +1991,7 @@ mod tests {
             ),
         ]);
         let (device, header, bytes) = provider(&sidecar)
-            .frame(&epoch(), 0, 640, 400)
+            .frame(&epoch(), 0, 640, 400, call())
             .expect("frame");
         // The header is the encoded image; the device keeps the source screen.
         assert_eq!((header.width, header.height), (640, 400));
@@ -1776,7 +2080,7 @@ mod tests {
                 ),
             ]);
             assert_eq!(
-                provider(&sidecar).frame(&epoch(), 0, 640, 400),
+                provider(&sidecar).frame(&epoch(), 0, 640, 400, call()),
                 Err(ComputerCodeV1::CaptureFailed),
                 "a frame with {case} was accepted"
             );
@@ -1801,7 +2105,7 @@ mod tests {
             ),
         ]);
         let (_, header, bytes) = provider(&sidecar)
-            .frame(&epoch(), 0, 1280, 800)
+            .frame(&epoch(), 0, 1280, 800, call())
             .expect("frame");
         assert_eq!(header.mime_type, Some(ComputerMimeTypeV1::Png));
         assert_eq!(header.scale_millis, 1000);
@@ -1920,8 +2224,10 @@ mod tests {
         let sidecar = testing::mock(&script);
         let shower = provider(&sidecar);
         let epoch = epoch();
-        shower.apply_input(&epoch, 0, &enter()).expect("input");
-        shower.release(&epoch, 0).expect("release");
+        shower
+            .apply_input(&epoch, 0, &enter(), call())
+            .expect("input");
+        shower.release(&epoch, 0, call()).expect("release");
         let sent = sidecar.first().sent();
         let input = sent
             .iter()

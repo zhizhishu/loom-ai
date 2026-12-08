@@ -47,7 +47,7 @@ impl WorkspaceRpcWire {
         let Some(authority) = &self.authority else {
             return Ok(());
         };
-        let prepared = authority.admit(&dispatch.request.workspace_id, Path::new(""))?;
+        let prepared = authority.admit_root(&dispatch.request.workspace_id, Path::new(""))?;
         if prepared.node_id() != dispatch.owner_node_id {
             return Err(RpcErrorCode::WrongNode);
         }
@@ -74,7 +74,9 @@ impl WorkspaceRpcWire {
         self.executor.register_trusted_workspace(policy)
     }
     /// Caller must be the authenticated Core connection. Identity and policy
-    /// were resolved by Core, and the executor requires a local prepared policy.
+    /// were resolved by Core, and the executor requires a locally admitted root:
+    /// a plain authorized directory root is admitted exactly like a prepared
+    /// worktree, and no failure here is downgraded to an unchecked policy.
     pub async fn handle_dispatch(
         &self,
         dispatch: WorkspaceDispatch,

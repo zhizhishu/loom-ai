@@ -537,11 +537,28 @@ pub(crate) struct GrantBody {
     /// report it.
     #[serde(default)]
     pub node_id: Option<String>,
+    /// The screen of that device this grant covers. Absent means the physical screen, which
+    /// is what every existing client asked for; `virtual` names the node's virtual screen and
+    /// is forwarded as named, never replaced by the physical one. The local Host has no
+    /// virtual screen, so a local grant that names it is refused instead of being treated as
+    /// the local desktop.
+    #[serde(default)]
+    pub surface: Option<loom_protocol::computer::ComputerSurfaceV1>,
     /// The digest the UI showed the user before this click. Required: the Host never
     /// silently adopts a newer configuration than the one that was reviewed.
     pub expected_config_digest: String,
     #[serde(default)]
     pub ttl_seconds: u32,
+}
+
+impl GrantBody {
+    /// The screen this grant targets: the caller's explicit choice, or the physical screen
+    /// every existing client already asked for by omission. Resolved once here so nothing
+    /// downstream can re-decide it from a later request.
+    pub(crate) fn surface(&self) -> loom_protocol::computer::ComputerSurfaceV1 {
+        self.surface
+            .unwrap_or(loom_protocol::computer::ComputerSurfaceV1::Physical)
+    }
 }
 
 #[derive(Deserialize)]
@@ -852,6 +869,11 @@ pub(crate) struct Grant {
     /// The paired node that owns [`Grant::target`], or `None` for the local screen. Recorded
     /// so a revocation, the sweep and the report name the same device the user reviewed.
     node_id: Option<String>,
+    /// The screen of that device this grant covers, fixed at consent time. Omitted means the
+    /// physical screen; `Virtual` is forwarded as named on every capture, input and reconnect
+    /// lookup and is never replaced by the physical device. The local screen has no virtual
+    /// one, so a local grant carrying `Virtual` is refused rather than downgraded.
+    surface: loom_protocol::computer::ComputerSurfaceV1,
     /// The explicit node share this grant was minted under. `None` is the Host's own screen
     /// or the node owner's own path, and both keep exactly the behaviour they had. Only the
     /// small proof is kept — never `WebState` — so a grant can never close the
@@ -2573,11 +2595,17 @@ async fn resolve_target(
     tenant_id: Option<&str>,
     node_id: Option<&str>,
     device_id: &str,
+    surface: loom_protocol::computer::ComputerSurfaceV1,
     share: Option<&NodeShareProof>,
 ) -> Result<(Arc<Computer>, String, Option<String>), &'static str> {
     // A caller can never resolve a device for a tenant its own session does not hold.
     tenant_checked(session, tenant_id)?;
     let Some(node_id) = node_id.filter(|id| !id.is_empty()) else {
+        // This Host has no virtual screen: a local grant naming one is refused here, never
+        // answered by the local physical desktop.
+        if surface == loom_protocol::computer::ComputerSurfaceV1::Virtual {
+            return Err("computer_agent_target_unsupported");
+        }
         // A Member tenant never reaches this Host's own screen: its computer use is its own
         // paired node and nothing else.
         tenant_local_allowed(tenant_id).map_err(|_| "computer_agent_tenant_local_denied")?;
@@ -2613,7 +2641,7 @@ async fn resolve_target(
     }
     let target = state
         .node_computers
-        .for_node(&state.nodes, node_id)
+        .for_node_surface(&state.nodes, node_id, surface)
         .await
         .map_err(|_| "computer_agent_device_unavailable")?;
     let seen = Arc::clone(&target);
@@ -2677,7 +2705,11 @@ async fn current_target(state: &WebState, grant: &Grant) -> Result<Arc<Computer>
             .await
             .map_err(|_| "computer_agent_device_unavailable")?;
     }
-    let Ok(current) = state.node_computers.for_node(&state.nodes, node_id).await else {
+    let Ok(current) = state
+        .node_computers
+        .for_node_surface(&state.nodes, node_id, grant.surface)
+        .await
+    else {
         return Ok(grant.target.clone());
     };
     if Arc::ptr_eq(&current, &grant.target) {
@@ -2829,12 +2861,14 @@ async fn grant_in(
     // desktop of the one paired node the page named. A node that is unknown, offline or
     // without a desktop has no device and is refused rather than falling back to the local
     // screen, so the consent review can never be answered by a different machine.
+    let surface = body.surface();
     let (target, device_id, node_id) = match resolve_target(
         &state,
         &session,
         tenant_id.as_deref(),
         body.node_id.as_deref(),
         &body.device_id,
+        surface,
         share.as_ref(),
     )
     .await
@@ -2981,6 +3015,7 @@ async fn grant_in(
 
     let pending = Arc::new(Grant {
         id: grant_id.clone(),
+        surface,
         owner: session.clone(),
         owner_sessions: state.sessions.clone(),
         target: target.clone(),
@@ -3033,6 +3068,7 @@ async fn grant_in(
             }
             let live = Arc::new(Grant {
                 id: pending.id.clone(),
+                surface: pending.surface,
                 owner: pending.owner.clone(),
                 owner_sessions: pending.owner_sessions.clone(),
                 target: pending.target.clone(),
@@ -4513,6 +4549,7 @@ mod tests {
             .expect("session must be issued");
         Arc::new(Grant {
             id: "g".repeat(64),
+            surface: loom_protocol::computer::ComputerSurfaceV1::Physical,
             owner: owner.clone(),
             owner_sessions: browser.clone(),
             target: Arc::new(Computer::from_env()),
