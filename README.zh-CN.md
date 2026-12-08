@@ -116,6 +116,19 @@ Desktop 与独立 Server 复用 Host 实现，各自拥有数据和运行环境�
 | 从另一台设备访问 | [Desktop Web](./docs/guides/server-access.md) · [Server 安装](./docs/guides/installation.md) · [连接方式](./docs/guides/server-access.md) |
 | 从源码运行或参与开发 | [开发者指南](https://github.com/zhizhishu/loom-ai/blob/main/docs/development/README.md) · [系统架构](https://github.com/zhizhishu/loom-ai/blob/main/docs/architecture/README.md) · [兼容性实测](https://github.com/zhizhishu/loom-ai/blob/main/docs/runtime-compatibility.md) |
 
+**项目文档**
+
+| 文档 | 内容 |
+| --- | --- |
+| [PRODUCT.md](./PRODUCT.md) | 产品做什么、给谁用、不承诺什么 |
+| [DESIGN.md](./DESIGN.md) | 视觉系统与交互原则 |
+| [CONTEXT.md](./CONTEXT.md) | 领域术语表与稳定产品用词 |
+| [LOOM-IMPLEMENTATION.md](./LOOM-IMPLEMENTATION.md) | 实现进度、未通过项与验收证据 |
+| [docs/decisions/CURRENT.md](./docs/decisions/CURRENT.md) | 当前产品决定与权威归属 |
+| [docs/loom/LOOM-ARCHITECTURE.md](./docs/loom/LOOM-ARCHITECTURE.md) | 架构与各层复用来源 |
+| [SECURITY.md](./SECURITY.md) | 私密上报安全问题 |
+| [CONTRIBUTING.md](./CONTRIBUTING.md) | 参与贡献规则与文档地图 |
+
 先按开发者指南准备环境与隔离的开发数据，再运行：
 
 ```sh

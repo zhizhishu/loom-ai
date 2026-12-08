@@ -1,13 +1,12 @@
 # Documentation governance and every future version/topic use the same owner boundary.
-/docs/ @murray17
-/CONTEXT.md @murray17
-/CONTRIBUTING.md @murray17
-/SECURITY.md @murray17
-/scripts/check-doc-*.mjs @murray17
-/scripts/generate-doc-adr.mjs @murray17
-/scripts/lib/doc-adr* @murray17
-/package.json @murray17
-/pnpm-lock.yaml @murray17
-/.github/workflows/ @murray17
-/.github/dependabot.yml @murray17
-/.github/CODEOWNERS @murray17
+/docs/ @zhizhishu
+/CONTEXT.md @zhizhishu
+/CONTRIBUTING.md @zhizhishu
+/SECURITY.md @zhizhishu
+/LOOM-IMPLEMENTATION.md @zhizhishu
+/scripts/check-doc-*.mjs @zhizhishu
+/package.json @zhizhishu
+/pnpm-lock.yaml @zhizhishu
+/.github/workflows/ @zhizhishu
+/.github/dependabot.yml @zhizhishu
+/.github/CODEOWNERS @zhizhishu

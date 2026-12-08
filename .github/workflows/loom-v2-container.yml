@@ -2,7 +2,7 @@ name: LOOM container candidate
 
 # Linux x64 Host+Web container candidate.
 #
-# Builds main and cand/* pushes, or an explicitly dispatched ref.
+# Builds main pushes, or an explicitly dispatched ref.
 # Publishing remains opt-in on workflow_dispatch; no release/channel promotion.
 # Uses the same release-profile server packaging entrypoint as full-check.yml.
 on:
@@ -15,7 +15,6 @@ on:
   push:
     branches:
       - main
-      - 'cand/*'
     paths:
       - docker/**
       - crates/**

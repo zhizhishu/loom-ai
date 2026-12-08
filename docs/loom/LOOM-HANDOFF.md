@@ -1,10 +1,10 @@
 # LOOM 交接与施工规则（2026-12-05 收官更新）
 
 > **⚠️ 2026-12-05 收官声明（已退役旧禁令与并行施工计划书）**：历史临时施工计划书已归档并清除，现行架构统一收口至 [LOOM-ARCHITECTURE.md](LOOM-ARCHITECTURE.md)，实测进度与交付数据统一收口至根目录 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)，本地项目记忆见根目录 `PROJECT_CONTEXT.md` / `TASK.md` / `LOG.md`：
-> - **四端测试放开**：Pi / Codex / DSH / **Claude Code** 四端在 **Colab 隔离机** 上全部放开测试（需同时配 `LOOM_CLAUDE_RUNTIME_ENABLED=1` 与验收 Runner `r.claudeRuntimeEnabled`）；**唯一禁区是用户本地 Win11**（本机不编译、不起服务、不装依赖、不调本机 Claude CLI）。
+> - **四端测试放开**：Pi / Codex / DSH / **Claude Code** 四端在 **Colab 隔离机** 上全部放开测试（Claude Code 产品默认启用，不再需要 `LOOM_CLAUDE_RUNTIME_ENABLED=1` 才开；验收 Runner 只在要关掉时用 `r.claudeRuntimeEnabled: false`）；**唯一禁区是用户本地 Win11**（本机不编译、不起服务、不装依赖、不调本机 Claude CLI）。
 > - **测试与开发机**：重编译与 Linux 验收在 **Colab 隔离机** 执行，终验打包走 GitHub Actions；DE-BERO 仅保留正式服务，不再作为日常开发容器。
 > - **依赖与参考**：npm/Python/Rust/LibreOffice/poppler/中文字体按需直装；本地开源参考仓全部为 MIT（含 Mikka、PiBot、DSH、RokBot、MOVO、cospan 等），**一律以本地磁盘当前 HEAD 为准**，严禁联网拉取参考仓。
-> - **唯一标准单仓**：`skill-cli/loom/` 为唯一项目根与活动 Git 仓，不再使用 `_worktrees/relay` 双仓套娃。
+> - **唯一标准单仓**：本仓（Git 仓库根）即唯一项目根与活动 Git 仓，不再使用 `_worktrees/relay` 双仓套娃。
 
 ## 1. 用户核心意图（以 2026-12 最新拍板为准）
 
@@ -24,7 +24,7 @@
 6. **数据只进一个 Core。** 移植 Mikka/PiBot 逻辑时，存储落到 Rust Core + SQLite；不另跑 Postgres、不另起 PiBot Center、不建第二套调度。
 7. **依赖版本跟随用户实际安装版本**（DSH `0.2.0-rc.2`、固定 Pi 版本），仓内不另锁旧版。注意系统 PATH 上的 `dsh --version` 仍报 `0.1.5-rc.2`，不要误判。
 8. **既有纪律不变**：只认原始回执；失败记录不改写；不碰 64851 / 64852、日常 userData 和正式数据；DE-BERO 只用自己建的独立容器、不动已有容器；不 `reset`、不清理用户 WIP；未经用户同意不推送远端。
-9. **四端测试（2026-12 更新）**：产品默认禁用 Claude Code，但在 **Colab 隔离机** 放开 Pi / Codex / DSH / Claude Code 四端全量测试（`LOOM_CLAUDE_RUNTIME_ENABLED=1` + Runner `r.claudeRuntimeEnabled`）；绝不动用户本地 Win11。
+9. **四端测试（2026-12 更新）**：Claude Code 产品默认启用、按平台准入与资格证据参与（`crates/loom-core/src/runtime_platform_admission.rs`），只有 `LOOM_CLAUDE_RUNTIME_DISABLED=1` 或 `LOOM_CLAUDE_RUNTIME_ENABLED=0` 才显式关闭（关闭优先）；在 **Colab 隔离机** 放开 Pi / Codex / DSH / Claude Code 四端全量测试（Runner 只在要关掉时用 `r.claudeRuntimeEnabled: false`）；绝不动用户本地 Win11。
 10. **在 Colab 隔离机开发和验收**：重编译、Linux 测试与 118 项验收在 Colab 执行；Windows/iOS 打包走 GitHub Actions；DE-BERO 仅保留正式服务。
 11. 阶段结果只更新根 `TASK.md` / `LOG.md` / `LOOM-IMPLEMENTATION.md`，**不再新建计划书或交接书**；需要改计划就改本页三件套。
 
@@ -49,7 +49,7 @@
 - 电脑控制：`L5-computer/run-07/run.json` 模型自主截图识码，`synthetic_frame=true`。
 - 能力矩阵：`L9` 16 格真实表，7 格正向回执。
 
-**未完成**：写入早于认领（r9 实证 claim 晚 6.031 秒）；E6-B 恢复对账缺故障注入；记忆只按 Bot 不按 Workspace；Claude 已定禁用但代码仍判可用；Codex MCP 外部 relay 卡点；Owner 接受 = 0。
+**未完成**：写入早于认领（r9 实证 claim 晚 6.031 秒）；E6-B 恢复对账缺故障注入；记忆只按 Bot 不按 Workspace；Claude 准入已按现行策略改为默认启用（原“先禁后放”待办作废）；Codex MCP 外部 relay 卡点；Owner 接受 = 0。
 
 **Git**：个人工作分支（历史分支名只在 Git 记录中保留）；本地提交未推送。
 
@@ -111,7 +111,7 @@
 按 §3.1 建 `loom-dev`，跑通一次 `cargo check` 与现有 Node 测试，cospan `doctor --check` 通过（codex、dsh），记录基线耗时。**进行中**：容器与基线已完成（见 §3.1 当前状态），剩 4 个 Linux 失败与运行端安装。
 
 ### P0 先领后写（附带：Claude 禁用对齐）
-0. 把 `agent_runtime_adapter.rs` 中 Claude Code 的准入改为禁用（只识别），UI 显示“已禁用”；加负例测试：选 Claude 派工被拒。
+0. ~~把 `agent_runtime_adapter.rs` 中 Claude Code 的准入改为禁用（只识别），UI 显示“已禁用”；加负例测试：选 Claude 派工被拒~~ 已作废（现行策略：Claude Code 默认启用，准入只看平台准入/资格证据与显式关闭，见 §2 规则 9）。现在要的负例是：显式关闭（`LOOM_CLAUDE_RUNTIME_DISABLED=1` 或 `LOOM_CLAUDE_RUNTIME_ENABLED=0`）后选 Claude 派工被拒。
 1. Core 在 claim 事务里原子生成 Run + 快照 + 租约，并发放单调递增的 fence（对照 Mikka `claim.ts` / `worker-lease.ts` 的租约写法与 ACCP 不变量）。
 2. 写授权只在 claim 成功后由 Core 签发并携带 fence；guard 对每次写入（含首次新建）校验，缺失或过期即拒绝。
 3. heartbeat / report / artifact 全部校验 fence；过期租约不能被旧心跳复活。

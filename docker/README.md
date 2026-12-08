@@ -78,7 +78,7 @@ fixed commit, on an `ubuntu-22.04` runner:
    inside the image as uid 10001; `--target runtime` is the artifact.
 
 Trigger: `workflow_dispatch` (publishes only when `publish` is true) or a push to
-`main` or `cand/*` that touches the workflow's allowlisted build inputs,
+`main` that touches the workflow's allowlisted build inputs,
 including Docker files, Pi packaging and the pinned Pi source lockfile.
 Never on pull requests, schedules or releases.
 
