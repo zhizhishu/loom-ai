@@ -11,6 +11,15 @@ import { makeWebUiWorldReadable } from './lib/server-package-permissions.mjs'
 import { serverPiRuntime, stageCanvasRuntime, stageServerPiRuntime } from './lib/server-canvas-runtime.mjs'
 import { makeRuntimeDirectoriesTraversable } from './lib/server-package-permissions.mjs'
 
+// The optional Pi Purge extension ships the pinned upstream source file plus the
+// MIT LICENSE that attributes it. scripts/package-linux-personal.mjs pins the same
+// sha256 and the E3 Linux workflow rewrites the same file the same way before it
+// verifies, so the pin below covers the CRLF-normalized bytes rather than this
+// checkout's line endings.
+const PI_PURGE_SOURCE_SHA256 = '983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d'
+const PI_PURGE_PACKAGE_PATH = 'runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts'
+const PI_PURGE_LICENSE_PATH = 'runtime/extensions/pi-purge/upstream/LICENSE'
+
 const repository = resolve(import.meta.dirname, '..')
 const arguments_ = process.argv.slice(2)
 const targetIndex = arguments_.indexOf('--target-key')
@@ -23,7 +32,10 @@ const customOutput = outputIndex === -1 ? null : arguments_[outputIndex + 1]
 if (outputIndex !== -1 && (!customOutput || customOutput.startsWith('--'))) throw new Error('--output-dir requires a new directory')
 const destination = customOutput ? resolve(customOutput) : join(repository, 'out/server', key)
 if (customOutput && existsSync(destination)) throw new Error('--output-dir must not replace an existing installation')
-const allowed = new Set(['--debug', '--target-key', key, '--output-dir', ...(customOutput ? [customOutput] : [])])
+const purgeIndex = arguments_.indexOf('--pi-purge-file')
+const customPiPurge = purgeIndex === -1 ? null : arguments_[purgeIndex + 1]
+if (purgeIndex !== -1 && (!customPiPurge || customPiPurge.startsWith('--'))) throw new Error('--pi-purge-file requires the pinned pi-purge.ts path')
+const allowed = new Set(['--debug', '--target-key', key, '--output-dir', ...(customOutput ? [customOutput] : []), '--pi-purge-file', ...(customPiPurge ? [customPiPurge] : [])])
 if (arguments_.some((argument) => !allowed.has(argument))) throw new Error('Unknown Server build option')
 // Native verification owns the resulting executable; do not package a foreign
 // binary as though this machine had run its platform acceptance.
@@ -32,6 +44,44 @@ if (target.key !== hostServerTargetKey()) throw new Error('Server packaging must
 function run(command, args) {
   const result = spawnSync(command, args, { cwd: repository, stdio: 'inherit', shell: process.platform === 'win32' })
   if (result.status !== 0) throw new Error(`Server build step failed: ${command}`)
+}
+// `--pi-purge-file` or LOOM_PI_PURGE_FILE names a checkout outside this
+// repository, so staging the pinned extension cannot dirty the recorded manifest
+// and cannot ship an unverified copy. With neither, the in-repo reference
+// checkout is used when it exists and the optional extension is left out.
+function stagePiPurgeExtension() {
+  const requested = customPiPurge ?? process.env.LOOM_PI_PURGE_FILE
+  const source = requested ? resolve(requested) : join(repository, 'reference/pi-purge-current/extensions/pi-purge.ts')
+  if (!existsSync(source)) {
+    // An explicit path is a promise this package keeps; an absent default only
+    // means this checkout never staged the optional extension.
+    if (requested) throw new Error(`Pi Purge source is missing: ${source}`)
+    console.log(`Pi Purge extension skipped: ${source} is not present (optional; pass --pi-purge-file to include it)`)
+    return
+  }
+  const normalized = readFileSync(source, 'utf8').replace(/\r\n/g, '\n').replace(/\n/g, '\r\n')
+  const digest = createHash('sha256').update(normalized).digest('hex')
+  if (digest !== PI_PURGE_SOURCE_SHA256) throw new Error(`Pi Purge source byte pin mismatch: ${source} is sha256 ${digest}`)
+  // The upstream MIT LICENSE ships beside the extension, as it does in the pinned
+  // mirror that scripts/loom-v2-pi-purge-stage.mjs stages. Without it the package
+  // would redistribute third-party source with no copyright or permission text.
+  const license = join(resolve(dirname(source), '..'), 'LICENSE')
+  if (!existsSync(license)) throw new Error(`Pi Purge attribution is missing: ${license}`)
+  const licenseText = readFileSync(license, 'utf8').replace(/\r\n/g, '\n').replace(/\n/g, '\r\n')
+  // The same three facts scripts/loom-v2-pi-purge-stage.mjs asserts about this text.
+  if (!/^MIT License\s*$/m.test(licenseText) || !licenseText.includes('ZiChuanLan') || !licenseText.includes('Permission is hereby granted')) {
+    throw new Error(`Pi Purge LICENSE does not carry the pinned MIT attribution: ${license}`)
+  }
+  const staged = join(destination, PI_PURGE_PACKAGE_PATH)
+  mkdirSync(dirname(staged), { recursive: true })
+  writeFileSync(staged, normalized)
+  writeFileSync(join(destination, PI_PURGE_LICENSE_PATH), licenseText)
+  // The runtime tree must stay reachable and readable for uid 10001 in the image.
+  if (target.platform !== 'win32') {
+    chmodSync(staged, 0o644)
+    chmodSync(join(destination, PI_PURGE_LICENSE_PATH), 0o644)
+  }
+  console.log(`Pi Purge extension staged at ${staged} (sha256 ${digest}) with its upstream LICENSE`)
 }
 // Fail before expensive builds if the native portable Pi closure was not staged.
 const piRuntime = await serverPiRuntime(repository, target)
@@ -64,6 +114,9 @@ try {
   if (target.platform === 'linux') stageCospanRuntime(repository, destination)
   stageCanvasRuntime(repository, destination)
   stageServerPiRuntime(piRuntime, destination)
+  // Own the pinned optional extension here so the runtime permission pass below
+  // normalizes the directories an unprivileged container identity has to reach.
+  stagePiPurgeExtension()
   if (target.platform !== 'win32') {
     makeRuntimeDirectoriesTraversable(join(destination, 'runtime'))
     makeWebUiWorldReadable(join(destination, 'scripts'))

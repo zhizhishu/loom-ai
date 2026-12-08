@@ -3,7 +3,9 @@ name: LOOM container candidate
 # Linux x64 Host+Web container candidate.
 #
 # Builds main pushes, or an explicitly dispatched ref.
-# Publishing remains opt-in on workflow_dispatch; no release/channel promotion.
+# A push to refs/heads/main publishes the immutable candidate tag; a dispatched run
+# publishes only when inputs.publish is true on that same ref. Re-running a commit
+# whose tag already exists reuses it and pushes nothing. No release/channel promotion.
 # Uses the same release-profile server packaging entrypoint as full-check.yml.
 on:
   workflow_dispatch:
@@ -19,7 +21,13 @@ on:
       - docker/**
       - crates/**
       - apps/**
+      - skills/**
+      - third-party/cospan/**
+      - scripts/loom-canvas/**
+      - docs/development/server-preview.md
       - Cargo.*
+      - LICENSE
+      - package.json
       - scripts/build-server.mjs
       - scripts/package-embedded-pi.mjs
       - scripts/runtime/pi-source/**
@@ -36,8 +44,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: loom-container-candidate-${{ github.ref }}-${{ inputs.publish && 'publish' || 'check' }}
-  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) }}
+  group: loom-container-candidate-${{ github.ref }}-${{ github.event_name }}-${{ inputs.publish && 'publish' || 'check' }}
+  cancel-in-progress: ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)) }}
 
 env:
   LOOM_RUST_VERSION: 1.97.1
@@ -109,6 +117,39 @@ jobs:
             grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || { echo 'Required test owner did not execute exactly once'; exit 1; }
           done
 
+      - name: Fetch the pinned optional Pi Purge source outside the checkout
+        # Same repository, commit and relative layout as the E3 Linux job
+        # (.github/workflows/loom-v2-e3-linux.yml: reference/pi-purge-current), but
+        # rooted in RUNNER_TEMP so nothing is written into this source tree and the
+        # recorded Server manifest stays dirty=false. Anonymous read of one public
+        # commit: no token, no credential helper, no checkout action.
+        run: |
+          set -euo pipefail
+          : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
+          export GIT_TERMINAL_PROMPT=0
+          commit=d0196ccfd773b0ed342bd2f25372aff65f1a4a53
+          purge="$RUNNER_TEMP/reference/pi-purge-current"
+          rm -rf "$purge"
+          mkdir -p "$purge"
+          git -C "$purge" init --quiet
+          # Keep the fetched bytes exactly as committed; scripts/build-server.mjs
+          # still CRLF-normalizes and re-checks the pinned sha256 before packaging.
+          git -C "$purge" config core.autocrlf false
+          git -C "$purge" fetch --quiet --depth 1 --no-tags https://github.com/ZiChuanLan/pi-purge.git "$commit"
+          git -C "$purge" checkout --quiet --detach "$commit"
+          test "$(git -C "$purge" rev-parse HEAD)" = "$commit"
+          test -f "$purge/extensions/pi-purge.ts"
+          # The extension and the upstream MIT LICENSE travel together, so the package
+          # always carries the third-party copyright and permission text; the builder
+          # re-verifies the pin and the MIT facts before either enters the manifest.
+          test -f "$purge/LICENSE"
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --porcelain
+            echo "::error::the workspace is not clean before Server packaging"
+            exit 1
+          fi
+          echo "Fetched pinned Pi Purge source outside the checkout: $purge (HEAD $commit)"
+
       - name: Stage and verify the native Linux Pi bundle outside the checkout
         run: |
           set -euo pipefail
@@ -129,6 +170,7 @@ jobs:
         # Same release-profile packaging entrypoint as full-check.yml.
         env:
           LOOM_PI_RUNTIME_DIR: ${{ runner.temp }}/loom-pi-runtime
+          LOOM_PI_PURGE_FILE: ${{ runner.temp }}/reference/pi-purge-current/extensions/pi-purge.ts
         run: node scripts/build-server.mjs --target-key linux-x64
 
       - name: Refuse a dirty or mismatched package manifest
@@ -143,7 +185,7 @@ jobs:
             if (manifest.target !== "linux-x64") throw new Error(`unexpected target ${manifest.target}`);
             if (manifest.profile !== "release") throw new Error(`unexpected profile ${manifest.profile}; this job requires the release-profile candidate`);
             if (manifest.qualification !== "development-preview") throw new Error(`unexpected qualification ${manifest.qualification}`);
-            for (const required of ["loom-server", "loom-host", "loom", "web-ui/index.html", "skills/cli-operations/SKILL.md", "runtime/pi/pi-bundle.json", "runtime/pi/pi", "runtime/pi/node/node", "scripts/loom-canvas/compile-canvas.mjs", "linux-abi.json", "LICENSE"]) {
+            for (const required of ["loom-server", "loom-host", "loom", "web-ui/index.html", "skills/cli-operations/SKILL.md", "runtime/pi/pi-bundle.json", "runtime/pi/pi", "runtime/pi/node/node", "runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts", "runtime/extensions/pi-purge/upstream/LICENSE", "scripts/loom-canvas/compile-canvas.mjs", "linux-abi.json", "LICENSE"]) {
               if (!(required in manifest.files)) throw new Error(`package is missing ${required}`);
             }
             console.log(`manifest ok: ${manifest.commit} ${manifest.target} ${manifest.profile} dirty=${manifest.dirty}`);
@@ -255,6 +297,8 @@ jobs:
             test -f /opt/loom/web-ui/index.html
             test -f /opt/loom/skills/cli-operations/SKILL.md
             test -f /opt/loom/runtime/pi/pi-bundle.json
+            test -f /opt/loom/runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts
+            test -f /opt/loom/runtime/extensions/pi-purge/upstream/LICENSE
             test -x /opt/loom/runtime/pi/pi
             test -x /opt/loom/runtime/pi/node/node
             test "$(command -v node)" = /usr/local/bin/node
@@ -315,8 +359,17 @@ jobs:
           PUBLISH_INPUT: ${{ inputs.publish }}
         run: |
           set -euo pipefail
+          # Publishing is allowed for exactly two events, and both must be the main
+          # branch itself: a push to main, or a dispatched run whose caller asked
+          # for it with inputs.publish. Any other ref and event stays check-only.
           publish=false
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$PUBLISH_INPUT" = true ]; then publish=true; fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              publish=true
+            elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$PUBLISH_INPUT" = true ]; then
+              publish=true
+            fi
+          fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "Publish decision: $publish (event $GITHUB_EVENT_NAME, ref $GITHUB_REF)"
 
@@ -326,25 +379,43 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
 
-      - name: Refuse to overwrite an existing immutable tag
+      - name: Detect an already published immutable tag
+        id: existing
         if: steps.publish.outputs.publish == 'true'
         run: |
           set -euo pipefail
           tag="sha-$GITHUB_SHA"
+          # Candidate tags are immutable: a re-run of this commit reads the tag back,
+          # records its digest and pushes nothing. Only an answer that proves neither
+          # presence nor absence fails, so the registry stays the authority on what a
+          # re-run may reuse and a broken or unauthorized read still stops the job.
           if existing=$(docker manifest inspect "$LOOM_IMAGE:$tag" 2>&1); then
-            echo "::error::Tag $tag already exists; candidate tags are immutable and are never overwritten."
-            exit 1
+            docker pull "$LOOM_IMAGE:$tag"
+            digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$LOOM_IMAGE:$tag")
+            case "$digest" in
+              "$LOOM_IMAGE@sha256:"*) ;;
+              *) echo "::error::Existing tag $tag did not resolve to $LOOM_IMAGE@sha256:... (got: $digest)"; exit 1 ;;
+            esac
+            echo "LOOM_PUSHED_DIGEST=$digest" >> "$GITHUB_ENV"
+            echo "LOOM_ALREADY_PUBLISHED=true" >> "$GITHUB_ENV"
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "Tag $tag is already published as $digest; the immutable tag is reused and never overwritten."
+            exit 0
           fi
           case "$existing" in
-            *manifest\ unknown*|*no\ such\ manifest*|*manifest_unknown*) ;;
+            *manifest\ unknown*|*no\ such\ manifest*|*manifest_unknown*|*name\ unknown*|*NAME_UNKNOWN*) ;;
             *)
               echo "::error::Registry response did not prove tag absence for $tag: $existing"
               exit 1 ;;
           esac
+          echo "LOOM_ALREADY_PUBLISHED=false" >> "$GITHUB_ENV"
+          echo "already_published=false" >> "$GITHUB_OUTPUT"
           echo "Tag $tag is absent; it will be created at most once."
 
       - name: Push the immutable candidate tag
-        if: steps.publish.outputs.publish == 'true'
+        # The previous step proved the tag absent; an already published tag skips
+        # this push entirely instead of overwriting an immutable candidate.
+        if: steps.publish.outputs.publish == 'true' && steps.existing.outputs.already_published != 'true'
         run: |
           set -euo pipefail
           tag="sha-$GITHUB_SHA"
@@ -390,6 +461,7 @@ jobs:
               localTag: process.env.LOOM_LOCAL_IMAGE,
               publishedTag: process.env.LOOM_PUSHED_DIGEST ? `${process.env.LOOM_IMAGE}:sha-${process.env.GITHUB_SHA}` : null,
               publishedDigest: process.env.LOOM_PUSHED_DIGEST || null,
+              alreadyPublished: process.env.LOOM_ALREADY_PUBLISHED === "true",
               port: "8767",
               user: "10001:10001",
               dataRoot: "/data",
@@ -401,6 +473,8 @@ jobs:
               gates: [
                 "container contract test",
                 "manifest commit/dirty/profile refusal",
+                "pinned Pi Purge extension present in the package and the runtime image",
+                "published tag idempotency: an existing immutable tag is reused, never overwritten",
                 "existing server entry/lifecycle/web/install tests",
                 "native ABI gate inside scripts/build-server.mjs (GLIBC <= 2.35)",
                 "Gate A smoke as uid 10001 inside the verify image",
@@ -425,6 +499,7 @@ jobs:
             echo "- base image: \`$LOOM_BASE_IMAGE\`"
             echo "- image: \`$LOOM_IMAGE:sha-$GITHUB_SHA\`"
             echo "- digest: \`${LOOM_PUSHED_DIGEST:-not pushed (publish=false)}\`"
+            echo "- already published: \`${LOOM_ALREADY_PUBLISHED:-false}\` (true reuses the existing immutable tag and pushes nothing)"
             echo "- runtime user: 10001:10001, data root \`/data\`, port 8767"
             echo "- Pi runtime: **bundled** at \`/opt/loom/runtime/pi\`; embedded Node >= 22, Canvas syntax checked; no model-call qualification"
             echo "- authentication: manual owner token via \`loom-server token\`; no default and no env token"
@@ -446,6 +521,6 @@ jobs:
         run: |
           docker rm -f loom-container-smoke >/dev/null 2>&1 || true
           docker volume rm "loom-container-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >/dev/null 2>&1 || true
-          for image in "loom-server-candidate-verify:$GITHUB_SHA" "loom-server-candidate:sha-$GITHUB_SHA"; do
+          for image in "loom-server-candidate-verify:$GITHUB_SHA" "loom-server-candidate:sha-$GITHUB_SHA" "$LOOM_IMAGE:sha-$GITHUB_SHA"; do
             docker image rm "$image" >/dev/null 2>&1 || true
           done

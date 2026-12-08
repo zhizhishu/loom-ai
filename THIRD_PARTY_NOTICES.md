@@ -394,4 +394,15 @@ crate, and honest leader/handle lifecycle reporting without forging
 `tree_stopped`) plus the verbatim MIT License (Copyright (c) 2026 DeskFleet
 contributors) are recorded in `crates/loom-node/src/pty/UPSTREAM.md`.
 
+## 17. Pi Purge Optional Extension (MIT)
+
+`scripts/build-server.mjs` and `.github/workflows/loom-v2-container.yml` stage
+the pinned optional Pi Purge extension from `https://github.com/ZiChuanLan/pi-purge`
+at commit `d0196ccfd773b0ed342bd2f25372aff65f1a4a53`, `extensions/pi-purge.ts`
+(CRLF-normalized SHA-256
+`983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d`), together
+with its upstream MIT `LICENSE` (Copyright (c) ZiChuanLan), under
+`runtime/extensions/pi-purge/upstream/` in the Linux server package and
+container image.
+
 Future reuse must record its exact snapshot commit and `path:line` here.

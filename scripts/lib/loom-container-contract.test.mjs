@@ -23,13 +23,33 @@ test('the container workflow checks main pushes and opt-in dispatch publishing',
   assert.ok(branches, 'push must declare its branch allowlist')
   assert.deepEqual(branches.trim().split('\n').map(line => line.trim()), ['- main'])
   assert.match(workflow, /^    paths:\s*$/m)
-  for (const path of ['docker/**', 'scripts/package-embedded-pi.mjs', 'scripts/runtime/pi-source/**', '.github/workflows/loom-v2-container.yml', '.github/workflows/loom-v2-e3-linux.yml', '.github/workflows/full-check.yml', 'scripts/lib/loom-container-contract.test.mjs']) {
+  for (const path of ['docker/**', 'skills/**', 'scripts/loom-canvas/**', 'third-party/cospan/**', 'docs/development/server-preview.md', 'LICENSE', 'package.json', 'scripts/package-embedded-pi.mjs', 'scripts/runtime/pi-source/**', '.github/workflows/loom-v2-container.yml', '.github/workflows/loom-v2-e3-linux.yml', '.github/workflows/full-check.yml', 'scripts/lib/loom-container-contract.test.mjs']) {
     assert.ok(workflow.includes(`      - ${path}`), `push paths must include ${path}`)
   }
   assert.doesNotMatch(workflow, /^  (?:pull_request|pull_request_target|pull_request_review|merge_group|schedule|release|workflow_run|repository_dispatch|issues):/m)
-  assert.match(workflow, /if \[ "\$GITHUB_EVENT_NAME" = workflow_dispatch \] && \[ "\$PUBLISH_INPUT" = true \]/)
-  assert.match(workflow, /publish=false/)
-  assert.equal((workflow.match(/if: steps\.publish\.outputs\.publish == 'true'/g) || []).length, 3)
+})
+
+test('publishing needs a main push or an explicit dispatch on main and nothing else', () => {
+  const decide = workflow.slice(workflow.indexOf('      - name: Decide publish eligibility'), workflow.indexOf('      - name: Log in to GHCR'))
+  assert.match(decide, /id: publish/)
+  assert.match(decide, /echo "publish=\$publish" >> "\$GITHUB_OUTPUT"/)
+  const defaulted = decide.indexOf('publish=false')
+  const guarded = decide.indexOf('if [ "$GITHUB_REF" = refs/heads/main ]')
+  assert.ok(defaulted >= 0 && guarded > defaulted, 'publish must default to false before the main-ref guard closes the door')
+  // Both ways to publish sit inside that guard and nowhere else.
+  const approvals = [...decide.matchAll(/^\s*publish=true$/gm)]
+  assert.equal(approvals.length, 2)
+  for (const approval of approvals) assert.ok(approval.index > guarded, 'publish=true may only be assigned inside the main-ref guard')
+  const branch = decide.slice(guarded)
+  assert.match(branch, /if \[ "\$GITHUB_EVENT_NAME" = push \]; then\n\s+publish=true/)
+  assert.match(branch, /elif \[ "\$GITHUB_EVENT_NAME" = workflow_dispatch \] && \[ "\$PUBLISH_INPUT" = true \]; then\n\s+publish=true/)
+  // Only the GHCR login, the existing-tag probe and the push itself read the decision.
+  const gated = [...workflow.matchAll(/if: steps\.publish\.outputs\.publish == 'true'[^\n]*/g)].map(match => match[0])
+  assert.deepEqual(gated, [
+    "if: steps.publish.outputs.publish == 'true'",
+    "if: steps.publish.outputs.publish == 'true'",
+    "if: steps.publish.outputs.publish == 'true' && steps.existing.outputs.already_published != 'true'"
+  ])
 })
 
 test('the container workflow cannot release, merge or widen repository access', () => {
@@ -161,15 +181,99 @@ test('proof and summary agree with the embedded Pi image without claiming model 
   assert.match(readme, /release-profile/)
 })
 
-test('the candidate tag is commit-addressed, immutable and never latest', () => {
+test('the candidate tag is commit-addressed, immutable, idempotent and never latest', () => {
   assert.doesNotMatch(workflow, /:latest/)
   assert.match(workflow, /tag="sha-\$GITHUB_SHA"/)
   assert.match(workflow, /docker manifest inspect "\$LOOM_IMAGE:\$tag"/)
-  assert.match(workflow, /candidate tags are immutable and are never overwritten/)
+  assert.match(workflow, /the immutable tag is reused and never overwritten/)
   assert.match(workflow, /if existing=\$\(docker manifest inspect/)
   assert.match(workflow, /manifest\\ unknown\*\|\*no\\ such\\ manifest/)
   assert.match(workflow, /Registry response did not prove tag absence/)
+  assert.match(workflow, /Existing tag \$tag did not resolve to \$LOOM_IMAGE@sha256/)
   assert.match(workflow, /LOOM_PUSHED_DIGEST=\$digest/)
+  // A rerun of the same commit records the published digest and skips docker tag/push.
+  assert.match(workflow, /id: existing/)
+  assert.match(workflow, /docker pull "\$LOOM_IMAGE:\$tag"/)
+  assert.match(workflow, /"\$LOOM_IMAGE@sha256:"\*\)/)
+  assert.match(workflow, /echo "LOOM_ALREADY_PUBLISHED=true" >> "\$GITHUB_ENV"/)
+  assert.match(workflow, /echo "already_published=true" >> "\$GITHUB_OUTPUT"/)
+  assert.match(workflow, /echo "already_published=false" >> "\$GITHUB_OUTPUT"/)
+  assert.match(workflow, /alreadyPublished: process\.env\.LOOM_ALREADY_PUBLISHED === "true",/)
+  const detect = workflow.slice(workflow.indexOf('      - name: Detect an already published immutable tag'), workflow.indexOf('      - name: Push the immutable candidate tag'))
+  assert.match(detect, /if existing=\$\(docker manifest inspect "\$LOOM_IMAGE:\$tag" 2>&1\); then/)
+  assert.match(detect, /exit 0/)
+  assert.doesNotMatch(detect, /docker push/)
+  const push = workflow.slice(workflow.indexOf('      - name: Push the immutable candidate tag'), workflow.indexOf('      - name: Record the sanitized build proof'))
+  assert.match(push, /if: steps\.publish\.outputs\.publish == 'true' && steps\.existing\.outputs\.already_published != 'true'/)
+  assert.match(push, /docker tag "\$LOOM_LOCAL_IMAGE" "\$LOOM_IMAGE:\$tag"/)
+  assert.match(push, /docker push "\$LOOM_IMAGE:\$tag"/)
+})
+
+test('the sanitized proof reads the publish flag as a quoted JS string inside the shell single quotes', () => {
+  const proof = workflow.slice(workflow.indexOf('      - name: Record the sanitized build proof'), workflow.indexOf('      - name: Summarize the candidate'))
+  assert.ok(proof.includes("node -e '"))
+  assert.ok(proof.includes('alreadyPublished: process.env.LOOM_ALREADY_PUBLISHED === "true",'),
+    'an env var is never the JS boolean true, so the field must compare to the string "true"')
+  assert.doesNotMatch(proof, /===\s*true\b/)
+  // The body sits between shell single quotes: one ' inside it would close the
+  // shell string, drop the JS quotes and leave `=== true`, which is always false.
+  const body = proof.slice(proof.indexOf("node -e '") + "node -e '".length, proof.lastIndexOf("'"))
+  assert.ok(body.length > 0, 'the node -e body must be extractable between the shell quotes')
+  assert.doesNotMatch(body, /'/, 'a single quote inside the node -e body ends the surrounding shell string')
+})
+
+test('the pinned Pi Purge source and its upstream MIT LICENSE ship inside the package and image', () => {
+  const fetch = workflow.slice(workflow.indexOf('      - name: Fetch the pinned optional Pi Purge source outside the checkout'), workflow.indexOf('      - name: Stage and verify the native Linux Pi bundle'))
+  // Same repository, commit and relative layout as the E3 Linux job.
+  assert.match(fetch, /commit=d0196ccfd773b0ed342bd2f25372aff65f1a4a53/)
+  assert.match(read('.github/workflows/loom-v2-e3-linux.yml'), /ref: d0196ccfd773b0ed342bd2f25372aff65f1a4a53/)
+  // An anonymous shallow read of that one public commit, rooted in RUNNER_TEMP.
+  assert.match(fetch, /purge="\$RUNNER_TEMP\/reference\/pi-purge-current"/)
+  assert.match(fetch, /export GIT_TERMINAL_PROMPT=0/)
+  assert.match(fetch, /git -C "\$purge" init --quiet/)
+  assert.match(fetch, /git -C "\$purge" config core\.autocrlf false/)
+  assert.match(fetch, /git -C "\$purge" fetch --quiet --depth 1 --no-tags https:\/\/github\.com\/ZiChuanLan\/pi-purge\.git "\$commit"/)
+  assert.match(fetch, /git -C "\$purge" checkout --quiet --detach "\$commit"/)
+  assert.match(fetch, /test "\$\(git -C "\$purge" rev-parse HEAD\)" = "\$commit"/)
+  assert.match(fetch, /test -f "\$purge\/extensions\/pi-purge\.ts"/)
+  // The upstream attribution text travels with the third-party source.
+  assert.match(fetch, /test -f "\$purge\/LICENSE"/)
+  // No credential, no checkout action and no write into this source tree.
+  assert.doesNotMatch(fetch, /uses:/)
+  assert.doesNotMatch(fetch, /x-access-token|github\.token|secrets\.|GH_TOKEN|persist-credentials/)
+  assert.doesNotMatch(fetch, /source=reference\/pi-purge-current|cp "\$source|rm -rf "\$source/)
+  assert.match(fetch, /::error::the workspace is not clean before Server packaging/)
+  assert.match(workflow, /LOOM_PI_PURGE_FILE: \$\{\{ runner\.temp \}\}\/reference\/pi-purge-current\/extensions\/pi-purge\.ts/)
+  assert.ok(workflow.includes('"runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts"'))
+  assert.ok(workflow.includes('"runtime/extensions/pi-purge/upstream/LICENSE"'))
+  assert.match(workflow, /test -f \/opt\/loom\/runtime\/extensions\/pi-purge\/upstream\/extensions\/pi-purge\.ts/)
+  assert.match(workflow, /test -f \/opt\/loom\/runtime\/extensions\/pi-purge\/upstream\/LICENSE/)
+  const builder = read('scripts/build-server.mjs')
+  // One pin, one normalization: the personal packager and this builder cannot drift.
+  const pin = '983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d'
+  assert.ok(builder.includes(`const PI_PURGE_SOURCE_SHA256 = '${pin}'`))
+  assert.ok(read('scripts/package-linux-personal.mjs').includes(`const PI_PURGE_SOURCE_SHA256 = '${pin}'`))
+  assert.ok(builder.includes("readFileSync(source, 'utf8').replace(/\\r\\n/g, '\\n').replace(/\\n/g, '\\r\\n')"),
+    'the staged bytes must be CRLF-normalized before the pin is checked')
+  assert.match(builder, /Pi Purge source byte pin mismatch/)
+  assert.ok(builder.includes("'--pi-purge-file'"))
+  assert.match(builder, /--pi-purge-file requires the pinned pi-purge\.ts path/)
+  assert.match(builder, /process\.env\.LOOM_PI_PURGE_FILE/)
+  assert.match(builder, /Pi Purge source is missing:/)
+  assert.match(builder, /Pi Purge extension skipped:/)
+  assert.match(builder, /join\(repository, 'reference\/pi-purge-current\/extensions\/pi-purge\.ts'\)/)
+  assert.ok(builder.includes("const PI_PURGE_PACKAGE_PATH = 'runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts'"))
+  // No silently unlicensed copy: a missing or truncated LICENSE fails the build.
+  assert.ok(builder.includes("const PI_PURGE_LICENSE_PATH = 'runtime/extensions/pi-purge/upstream/LICENSE'"))
+  assert.match(builder, /Pi Purge attribution is missing:/)
+  assert.ok(builder.includes('/^MIT License\\s*$/m'))
+  assert.ok(builder.includes("licenseText.includes('ZiChuanLan')"))
+  assert.ok(builder.includes("licenseText.includes('Permission is hereby granted')"))
+  assert.match(builder, /Pi Purge LICENSE does not carry the pinned MIT attribution/)
+  // The same three facts the existing optional-extension stager asserts.
+  const stager = read('scripts/loom-v2-pi-purge-stage.mjs')
+  assert.ok(stager.includes("PI_PURGE_COPY_SET = Object.freeze(['package.json', 'LICENSE', 'extensions/pi-purge.ts'])"))
+  assert.match(stager, /function assertLockedLicense/)
 })
 
 test('the base image is resolved to a digest and recorded with the source commit', () => {
@@ -185,6 +289,7 @@ test('the base image is resolved to a digest and recorded with the source commit
 test('every gate runs before the push step', () => {
   const order = [
     'node --test scripts/lib/loom-container-contract.test.mjs',
+    'Fetch the pinned optional Pi Purge source outside the checkout',
     'cargo build --locked -p loom-pi-launcher --release',
     'node scripts/package-embedded-pi.mjs --verify --destination "$bundle"',
     'run: node scripts/build-server.mjs --target-key linux-x64',

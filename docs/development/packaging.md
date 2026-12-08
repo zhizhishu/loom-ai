@@ -85,6 +85,11 @@ pnpm dist:mac
 `LOOM-<version>-<arch>` 文件名；文件名由 `package.json#build.mac.artifactName` 决定，DMG
 内部仍是 `LOOM.app`。
 
+只允许从 `main` 手动运行的 `.github/workflows/macos-package.yml` 用零 Secrets 的 ad-hoc 路径复现同一集合：
+`macos-15` runner 固定 Node 24.14.1、pnpm 11.20.0、Rust 1.97.1 与 frozen lockfile，依次执行 `pnpm dist:mac` 和
+`node scripts/verify-macos-app.mjs arm64`，只上传 DMG、ZIP 与 `latest-mac.yml`（保留 7 天）。该 workflow 不读取
+Keychain 证书、不进入 `release-signing` 环境，因此不是 Developer ID 签名、公证或自动升级连续性的发布证据。
+
 ## 主动检查更新发布集合
 
 正式打包 App 在首个主窗口加载完成 5 秒后主动检查，之后在每轮完成 6 小时后再检查。Main 通过打包进

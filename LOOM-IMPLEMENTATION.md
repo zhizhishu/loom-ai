@@ -144,6 +144,7 @@ L5 电脑模型自主截图、L6 新候选真装、L7 relay 取证、L8 恢复�
 - r9 的 guard 首次新建写授权 `15:16:47.440Z`、写入完成 `15:16:47.553Z`，而 Claim 直到 `15:16:53.584+00:00` 才取得（**晚 6.031 秒**）。即 `loom-v2-runtime-file-guard.ts:482` 的首次新建放行可以早于 Core 的 Claim，违反“先领后写”。
 - r13 恰好顺序正确（claim 15:35:30 先于写入），说明**这是非确定性的，不是已修好**。源码位置：guard 放行逻辑 `scripts/loom-v2-runtime-file-guard.ts:482`、Core Claim 事务 `crates/loom-core/src/loom.rs:1281,1325,1475`。
 - 严重性：直接关系到目标架构图“Claim / Lease / Fence”的可信性；本次不修，但不得在对外取数时把该不变量当作已保证。
+- 账注记（Wave I 复查源码）：claim 检查现已前置到路径策略和任何文件系统探测之前（`scripts/loom-v2-runtime-file-guard.ts:668-675`，`CLAIM_GATE_TOOLS` 为 `write`/`edit`、判定函数 `claimRefusal` 在 `:485`），即首次新建文件的 `write` 与既有文件的 `edit` 同样先要有效 Claim；上述 r9 观测原文一条不改保留，尚缺一次真实回归复跑，复跑前按“未验证修复”对待，不得当作该不变量已保证。
 
 ### L5 电脑控制 · 模型自主截图 —— PASS（零桌面干扰）
 
