@@ -4,6 +4,7 @@
 #
 #   bash scripts/cloud/bero-up.sh <loom-personal-preview-linux-<sha>.tar.gz>
 #   bash scripts/cloud/bero-up.sh --upgrade <loom-personal-preview-linux-<sha>.tar.gz>
+#   bash scripts/cloud/bero-up.sh --image ghcr.io/<owner>/<repo>-server-candidate:sha-<commit>
 #
 # Input is one downloaded CI Linux personal artifact (uploaded by
 # .github/workflows/loom-v2-e3-linux.yml as loom-personal-preview-linux-<sha>,
@@ -12,9 +13,9 @@
 # it: tunnel URL, image tag, where the Owner token lives and the exact command
 # that prints it.
 #
-# Both modes share one build path: the archive is extracted, the allowlisted
-# payload is staged and the `runtime` image is built exactly the same way. They
-# differ only in what they do to the running compose stack:
+# Both archive modes share one build path: the archive is extracted, the
+# allowlisted payload is staged and the `runtime` image is built exactly the same
+# way. They differ only in what they do to the running compose stack:
 #   * normal (no flag) starts cloudflared + core, waits for the quick tunnel URL
 #     and recreates core once with PUBLIC_ORIGIN=<that URL>.
 #   * --upgrade leaves the running stack alone. It never runs the initial
@@ -30,6 +31,15 @@
 #     web-auth.json, skills, logs) is reused as-is, so the Owner token and all
 #     server state survive the upgrade.
 #
+# Two switches, no second code path:
+#   * --profile debug|release records BUILD_PROFILE (docker/Dockerfile:34,41). It
+#     defaults to the profile the package manifest records and may only confirm
+#     it, never overrule it (archive mode only).
+#   * --image <ref> runs that prebuilt reference instead: nothing is extracted,
+#     bundle-checked or built, LOOM_IMAGE is exported and the same compose file
+#     starts the stack or recreates core. Such an image has no desktop
+#     (runtime/computer) and no packaged office (runtime/office) extras.
+#
 # Nothing here compiles: no cargo, no pnpm, no npm, no python3, neither inside
 # nor outside the image. The only build is the `runtime` stage of
 # docker/Dockerfile, from binaries CI already built. Nothing secret is printed:
@@ -39,12 +49,13 @@
 # Why this extracts the payload directly instead of replaying manifest.json:
 #   * The server package is already inside the personal package —
 #     scripts/package-linux-personal.mjs cpSync()s the whole built server package
-#     (loom, loom-host, loom-server, web-ui/, skills/, LICENSE, package-info,
-#     linux-abi.json, manifest.json) into it, then deletes install-server.sh and
-#     replaces README.md with the personal guide.
+#     (loom, loom-host, loom-server, web-ui/, skills/, scripts/, node_modules/,
+#     LICENSE, package-info, linux-abi.json, manifest.json) into it, then deletes
+#     install-server.sh and replaces README.md with the personal guide.
 #   * docker/Dockerfile consumes exactly this tree: `COPY package/ /opt/loom/`
-#     (plus entrypoint.sh/healthcheck.sh, staged from this checkout) and
-#     presence checks for web-ui/index.html, skills/cli-operations/SKILL.md,
+#     (plus entrypoint.sh/healthcheck.sh, staged from this checkout) and checks
+#     web-ui/index.html, skills/cli-operations/SKILL.md,
+#     scripts/loom-canvas/compile-canvas.mjs, node_modules/esbuild/package.json,
 #     manifest.json and linux-abi.json. So copying exactly those files is all the
 #     image needs; nothing is rewritten and README.md is not regenerated.
 #   * Strict provenance — dirty=false plus a sha256 replay of every manifest
@@ -66,11 +77,15 @@ set -Eeuo pipefail
 umask 022
 
 usage() {
-  printf 'usage: bash scripts/cloud/bero-up.sh <CI-linux-personal.tar.gz>\n' >&2
-  printf '       bash scripts/cloud/bero-up.sh --upgrade <CI-linux-personal.tar.gz>\n' >&2
+  printf 'usage: bash scripts/cloud/bero-up.sh [--upgrade] [--profile debug|release] <CI-linux-personal.tar.gz>\n' >&2
+  printf '       bash scripts/cloud/bero-up.sh [--upgrade] --image <image-reference>\n' >&2
   printf '  --upgrade  build the new image, then recreate only core against the\n' >&2
   printf '             existing cloudflared quick tunnel URL (cloudflared and /data\n' >&2
   printf '             are left untouched)\n' >&2
+  printf '  --profile  BUILD_PROFILE debug|release; defaults to the manifest profile\n' >&2
+  printf '             and may only confirm it (archive mode only)\n' >&2
+  printf '  --image    run a prebuilt reference instead of an archive: no extraction,\n' >&2
+  printf '             no bundle check, no local build; no desktop/office extras\n' >&2
 }
 
 die() {
@@ -93,6 +108,46 @@ for required in docker-compose.yml docker/Dockerfile docker/entrypoint.sh docker
   [ -f "$required" ] || die "$repo_root is not a LOOM checkout: missing $required"
 done
 
+# --------------------------------------------------------- 0. argument parsing
+mode=normal
+input_mode=bundle
+build_profile=''
+image_ref=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --upgrade) mode=upgrade; shift ;;
+    --profile) [ "$#" -ge 2 ] || { usage; exit 2; }; build_profile=$2; shift 2 ;;
+    --image) [ "$#" -ge 2 ] || { usage; exit 2; }; image_ref=$2; input_mode=image; shift 2 ;;
+    --) shift; break ;;
+    -*) usage; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+if [ "$input_mode" = image ]; then
+  # --image replaces the archive: no positional argument, no --profile.
+  [ -z "$build_profile" ] ||
+    die '--profile labels a local build; with --image the profile comes from the image'
+  [ "$#" -eq 0 ] || die '--image takes no positional argument'
+  case "$image_ref" in
+    '' | -*) die "expected an image reference after --image (got: '$image_ref')" ;;
+    *[[:space:]]*) die "expected one image reference, got: $image_ref" ;;
+  esac
+else
+  [ "$#" -eq 1 ] || { usage; exit 2; }
+  archive_input=$1
+  case "$archive_input" in
+    -*) usage; exit 2 ;;
+  esac
+  [ -f "$archive_input" ] && [ -r "$archive_input" ] ||
+    die "input is not a readable file: $archive_input"
+  case "$archive_input" in
+    *.tar.gz | *.tgz) ;;
+    *) die "expected the CI personal package archive (*.tar.gz), got: $archive_input" ;;
+  esac
+  archive=$(CDPATH= cd -- "$(dirname -- "$archive_input")" && pwd -P)/$(basename -- "$archive_input")
+fi
+
 # Pin the docker compose project for EVERY compose call in this script.
 # docker compose derives the default project name from the working directory:
 # run from the on-host checkout /opt/loom-cloud/src the default project would be
@@ -105,24 +160,6 @@ done
 # override it when a host runs the stack under a different project name.
 export COMPOSE_PROJECT_NAME="${LOOM_COMPOSE_PROJECT:-loomcloud}"
 
-mode=normal
-if [ "${1:-}" = '--upgrade' ]; then
-  mode=upgrade
-  shift
-fi
-[ "$#" -eq 1 ] || { usage; exit 2; }
-archive_input=$1
-case "$archive_input" in
-  -*) usage; exit 2 ;;
-esac
-[ -f "$archive_input" ] && [ -r "$archive_input" ] ||
-  die "input is not a readable file: $archive_input"
-case "$archive_input" in
-  *.tar.gz | *.tgz) ;;
-  *) die "expected the CI personal package archive (*.tar.gz), got: $archive_input" ;;
-esac
-archive=$(CDPATH= cd -- "$(dirname -- "$archive_input")" && pwd -P)/$(basename -- "$archive_input")
-
 for tool in docker tar; do
   command -v "$tool" >/dev/null 2>&1 ||
     die "$tool is required; install it first (this runner installs nothing)"
@@ -130,6 +167,19 @@ done
 docker compose version >/dev/null 2>&1 ||
   die 'docker compose (v2) is required; this runner drives docker compose only'
 
+# ------------------------------------------------------ the image to run
+# Both input modes converge on $image; --image pulls the published reference
+# instead of extracting, bundle-checking and building one.
+if [ "$input_mode" = image ]; then
+  image=$image_ref
+  source_commit='not read (--image mode)'
+  log "image mode: pulling $image (no extraction, no bundle check, no build)"
+  log 'image mode: no desktop (runtime/computer) and no packaged office (runtime/office) extras'
+  docker pull "$image" >/dev/null || die "could not pull $image (nothing was started)"
+fi
+
+# ------------------------------------ bundle mode: extract, verify, build
+if [ "$input_mode" = bundle ]; then
 work=$(mktemp -d "${TMPDIR:-/tmp}/loom-bero-up.XXXXXXXX") ||
   die 'could not create a temporary work directory'
 cleanup() {
@@ -159,8 +209,21 @@ manifest=$personal/manifest.json
   die "loom-personal-linux-x64/manifest.json is missing; not a CI linux personal package"
 grep -Eq '"target"[[:space:]]*:[[:space:]]*"linux-x64"' "$manifest" ||
   die 'manifest target is not linux-x64; this runner only serves the CI linux-x64 package'
-grep -Eq '"profile"[[:space:]]*:[[:space:]]*"debug"' "$manifest" ||
-  die 'manifest profile is not debug; this runner only serves the CI debug candidate package'
+if grep -Eq '"profile"[[:space:]]*:[[:space:]]*"debug"' "$manifest"; then
+  manifest_profile=debug
+elif grep -Eq '"profile"[[:space:]]*:[[:space:]]*"release"' "$manifest"; then
+  manifest_profile=release
+else
+  die 'manifest records neither profile "debug" nor profile "release"; this runner needs a CI server package'
+fi
+# --profile may confirm the manifest profile, never overrule it: the archive
+# carries whichever binaries CI built.
+if [ -z "$build_profile" ]; then
+  build_profile=$manifest_profile
+elif [ "$build_profile" != "$manifest_profile" ]; then
+  die "--profile $build_profile contradicts the package manifest profile $manifest_profile; the image label must match the binaries in the archive"
+fi
+log "package profile: $build_profile"
 if grep -Eq '"dirty"[[:space:]]*:[[:space:]]*true' "$manifest"; then
   log 'warning: manifest records dirty=true (CI stages reference repos in the checkout); continuing — Gate A provenance is not claimed here'
 fi
@@ -181,7 +244,7 @@ log 'staging the docker context from the personal package payload'
 context=$work/context
 package=$context/package
 mkdir -p "$package"
-payload=(loom loom-host loom-server web-ui skills LICENSE package-info linux-abi.json manifest.json)
+payload=(loom loom-host loom-server web-ui skills scripts node_modules LICENSE package-info linux-abi.json manifest.json)
 for item in "${payload[@]}"; do
   [ -e "$personal/$item" ] && [ ! -L "$personal/$item" ] ||
     die "the personal package has no regular $item; it is not a complete linux-x64 server package"
@@ -207,9 +270,13 @@ for runtime_item in pi extensions; do
 done
 # New Linux candidates carry the opt-in Codex relay. Older personal releases
 # have no such directory and must remain installable with dispatch disabled.
+# These six members are the gate of scripts/lib/server-cospan-runtime.mjs, so a
+# truncated cospan runtime is refused here instead of inside the image.
 if [ -e "$personal/runtime/cospan" ] || [ -L "$personal/runtime/cospan" ]; then
   [ -d "$personal/runtime/cospan" ] && [ ! -L "$personal/runtime/cospan" ] || die 'invalid runtime/cospan directory'
-  for member in bin/cospan.mjs src/native-stdio.mjs src/dsh-native-stdio.mjs package.json LICENSE; do
+  for member in bin/cospan.mjs src/native-stdio.mjs src/dsh-native-stdio.mjs \
+    src/job-worker.mjs src/managed-contract.mjs src/stream-worker.mjs \
+    package.json LICENSE; do
     [ -f "$personal/runtime/cospan/$member" ] || die "missing runtime/cospan/$member"
   done
   cp -a -- "$personal/runtime/cospan" "$package/runtime/cospan"
@@ -230,13 +297,14 @@ case "$base_image" in
 esac
 
 image="loom-bero-core:sha-$source_commit"
-log "building the runtime image $image (no Rust or Node compilation)"
+log "building the runtime image $image as $build_profile (no Rust or Node compilation)"
 docker build --progress=plain --target runtime \
   --build-arg "BASE_IMAGE=$base_image" \
   --build-arg "SOURCE_COMMIT=$source_commit" \
-  --build-arg BUILD_PROFILE=debug \
+  --build-arg "BUILD_PROFILE=$build_profile" \
   -t "$image" -f "$context/Dockerfile" "$context" ||
   die "docker build failed for $image (see the build log above)"
+fi # end of bundle mode
 
 # ---------------------------------------------------- 4. cloudflared + core
 export LOOM_IMAGE="$image"
