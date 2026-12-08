@@ -1357,7 +1357,7 @@ impl WriteTemporary {
                 directory.as_raw_fd(),
                 c_name.as_ptr(),
                 libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                libc::mode_t::from(0o600_u16),
+                libc::c_uint::from(0o600_u16),
             )
         };
         if fd < 0 {
