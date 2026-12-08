@@ -86,6 +86,11 @@ verifier 版本，不能与正式签名发布混用，也不能用 Windows Serve
 客户端完成相应验收后，才允许以 `Windows x64 Preview — unsigned` 发布；公开说明必须包含 SmartScreen 可能显示
 未知发布者，并要求用户只从官方 GitHub Release 下载。
 
+`windows-package.yml` 绿只证明 Desktop 客户端主壳、内置 `loom-core.exe`/`loom.exe`/`loom-host.exe` 的 PE 架构、hash、
+manifest 与 unsigned verifier 检查通过。当前 Desktop 安装器不打包 Pi、DSH、office、computer 等 Product Runtime：
+它们由独立打包脚本与独立 E3 lane 产出，不在 `package.json#build.win.extraResources` 中。因此绿包不得表述为任何
+Runtime 已安装、已可运行或已准入，也不能替代本文件的安装验收与逐 Runtime 资格证据。
+
 ## 安装、升级与卸载
 
 - clean install：新用户安装、启动、Core ready、v20 Built-in roundtrip 与现有 Onboarding gate 通过；
@@ -134,9 +139,12 @@ timestamp 与 release-manifest hash。SmartScreen reputation 与签名有效性�
 
 ## Acceptance routing
 
-手动 `.github/workflows/full-check.yml` 的固定 `windows-2022` job 证明 Windows 编译与专项自动化；只允许从
-`main` 手动运行的 `.github/workflows/windows-package.yml` 使用 Node 26、pnpm 11.20.0、Rust 1.97.1 与 frozen
-lockfile 生成并上传 unsigned NSIS 证据，不上传 `win-unpacked` 目录。正式发布另在 Windows 10 22H2 与 Windows 11 客户端环境完成 native
+手动 `.github/workflows/full-check.yml` 的固定 `windows-2022` job 证明 Windows 编译与专项自动化；
+`.github/workflows/windows-package.yml` 在合并到 `main` 且推送命中该 workflow `push.paths` 声明的构建路径
+（例如 `package.json`、`pnpm-lock.yaml`、`Cargo.toml`、`Cargo.lock`、`crates/**`、`apps/desktop/**`、`apps/web/**`、
+`packages/**`、`skills/**`、`build/**`、`scripts/build-core.mjs`、`scripts/lib/**`）时自动运行，`workflow_dispatch`
+保留用于手动重跑；它使用 Node 26、pnpm 11.20.0、Rust 1.97.1 与 frozen lockfile 生成并上传 unsigned NSIS 证据，
+不上传 `win-unpacked` 目录。正式发布另在 Windows 10 22H2 与 Windows 11 客户端环境完成 native
 frame、DPI、Forced Colors/High Contrast、NVDA、中文 IME、Explorer、安装/升级/卸载和 SmartScreen 验收。逐 Runtime
 资格证据仍按 [Runtime Platform Admission v1](../contracts/runtime-platform-admission-v1.md)独立取得，三类 execution-shape
 基础设施测试不能自行批量放行十二个 Adapter。当前 Windows 10 x64 设置页范围内十一种 Runtime 由同一份

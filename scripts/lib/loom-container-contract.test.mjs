@@ -409,3 +409,137 @@ test('native package smoke preserves release default and the workflow selects re
   assert.match(workflow, /--expected-profile release/)
   assert.doesNotMatch(workflow, /--expected-profile debug/)
 })
+
+// --- Workflow wiring invariants ----------------------------------------------
+// Lock the all-platform main push triggers, path filters, concurrency guards
+// and macOS Node kit Pi pre-staging without freezing unrelated YAML prose.
+
+function workflowText(name) {
+  return read(`.github/workflows/${name}`)
+}
+
+// Body lines of a `key:` entry declared at exactly `indent` spaces, stopping at
+// the next sibling or parent entry. Blank lines and comments are transparent, so
+// unrelated prose never changes the parsed shape.
+function yamlSection(source, key, indent = 0) {
+  const lines = source.split('\n')
+  const start = lines.indexOf(`${' '.repeat(indent)}${key}:`)
+  if (start < 0) return null
+  const body = []
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() === '' || line.trimStart().startsWith('#')) continue
+    if (line.length - line.trimStart().length <= indent) break
+    body.push(line)
+  }
+  return body.length > 0 ? body : null
+}
+
+function yamlList(block) {
+  if (!block) return null
+  return block
+    .map(line => line.trim())
+    .filter(line => line.startsWith('- '))
+    .map(line => line.slice(2).trim().replace(/^(['"])(.*)\1$/, '$2'))
+}
+
+// Name of every `actions/upload-artifact` step, read from the `name:` that
+// belongs to that same step.
+function artifactNames(source) {
+  const lines = source.split('\n')
+  const names = []
+  lines.forEach((line, index) => {
+    if (!/^\s*uses:\s*actions\/upload-artifact@/.test(line)) return
+    const usesIndent = line.length - line.trimStart().length
+    for (const next of lines.slice(index + 1)) {
+      const text = next.trim()
+      if (text === '' || text.startsWith('#')) continue
+      const indent = next.length - next.trimStart().length
+      if (text.startsWith('- ') || indent < usesIndent) break
+      if (indent === usesIndent && !/^with:\s*$/.test(text)) break
+      const name = /^name:\s*(\S.*)$/.exec(text)
+      if (name && indent > usesIndent) {
+        names.push(name[1].trim())
+        break
+      }
+    }
+  })
+  return names
+}
+
+test('the packaging workflows build main pushes with path filters and cancel only pull request runs', async t => {
+  for (const name of ['windows-package.yml', 'macos-package.yml', 'loom-mobile-ios-unsigned.yml', 'loom-v2-e3-macos.yml']) {
+    await t.test(name, () => {
+      const source = workflowText(name)
+      const triggers = yamlSection(source, 'on')
+      assert.ok(triggers, `${name} must declare its triggers`)
+      const push = yamlSection(triggers.join('\n'), 'push', 2)
+      assert.ok(push, `${name} must build main pushes`)
+      assert.deepEqual(yamlList(yamlSection(push.join('\n'), 'branches', 4)), ['main'], `${name} may only build main pushes`)
+      const paths = yamlList(yamlSection(push.join('\n'), 'paths', 4))
+      assert.ok(paths && paths.length > 0, `${name} main pushes must stay path-filtered`)
+      const concurrency = yamlSection(source, 'concurrency')
+      assert.ok(concurrency, `${name} must declare concurrency`)
+      const block = concurrency.join('\n')
+      assert.match(block, /^ {2}group:\s*\S+/m, `${name} concurrency must name a group`)
+      assert.match(block, /^ {2}cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/m,
+        `${name} must cancel pull request runs only and never a main build`)
+    })
+  }
+})
+
+test('the iOS unsigned workflow is main-only and stamps both artifacts with the source commit', () => {
+  const source = workflowText('loom-mobile-ios-unsigned.yml')
+  assert.doesNotMatch(source, /loom\/ios-rakazo-trial/,
+    'the trial branch must not be referenced anywhere, header comments included')
+  const names = artifactNames(source)
+  assert.ok(names.length >= 2, `both artifact uploads must stay (found ${names.length})`)
+  for (const name of names) {
+    assert.match(name, /\$\{\{\s*github\.sha\s*\}\}/, `artifact ${name} must carry the source commit`)
+  }
+})
+
+test('the macOS E3 kit verifies the staged Pi runtime before it builds the Server', () => {
+  const source = workflowText('loom-v2-e3-macos.yml')
+  const jobs = yamlSection(source, 'jobs')?.join('\n') ?? ''
+  assert.ok(jobs.length > 0, 'loom-v2-e3-macos.yml must declare jobs')
+  const packaged = jobs.indexOf('node scripts/package-embedded-pi.mjs')
+  const build = jobs.indexOf('node scripts/build-server.mjs')
+  assert.ok(packaged >= 0, 'the kit must package the embedded Pi runtime')
+  assert.ok(build >= 0, 'the kit must build the Server')
+  assert.ok(packaged < build, 'package-embedded-pi.mjs must run before build-server.mjs')
+  const verify = jobs.indexOf('--verify', packaged)
+  assert.ok(verify > packaged && verify < build, 'the packaged Pi runtime must be verified before the Server build')
+  const runtimeDir = jobs.search(/^ {6,}LOOM_PI_RUNTIME_DIR:/m)
+  assert.ok(runtimeDir >= 0, 'the Server build must read the staged Pi runtime through LOOM_PI_RUNTIME_DIR')
+  assert.ok(runtimeDir < build, 'LOOM_PI_RUNTIME_DIR must be exported before build-server.mjs runs')
+  for (const copy of [
+    'cp target/debug/loom-node "$staging/loom-node"',
+    'cp target/debug/loom "$staging/loom"',
+    'cp scripts/node/Connect-LoomNode-macOS.sh "$staging/Connect-LoomNode.sh"',
+    'cp scripts/node/README-macos.md "$staging/README.md"'
+  ]) {
+    assert.ok(source.includes(copy), `the four-file kit must keep ${copy}`)
+  }
+  assert.match(source, /ls -A "\$staging" \| wc -l \| tr -d ' '\)" -eq 4/,
+    'the kit staging directory must hold exactly four files')
+  assert.match(source, /grep -c '\/\[\^\/\]'\)" -eq 4/, 'the uploaded kit archive must hold exactly four files')
+})
+
+test('the container workflow watches the desktop and web apps without a generic apps wildcard', () => {
+  const source = workflowText('loom-v2-container.yml')
+  const triggers = yamlSection(source, 'on')
+  assert.ok(triggers, 'the container workflow must declare its triggers')
+  const push = yamlSection(triggers.join('\n'), 'push', 2)
+  assert.ok(push, 'the container workflow must build main pushes')
+  const paths = yamlList(yamlSection(push.join('\n'), 'paths', 4))
+  assert.ok(paths && paths.length > 0, 'container main pushes must stay path-filtered')
+  assert.ok(!paths.includes('apps/**'), 'a generic apps/** path would rebuild the image for every app')
+  for (const path of ['apps/desktop/**', 'apps/web/**', 'resources/dsh-hook-executor/**']) {
+    assert.ok(paths.includes(path), `container push paths must include ${path}`)
+  }
+  const concurrency = yamlSection(source, 'concurrency')
+  assert.ok(concurrency, 'the container workflow must declare concurrency')
+  const group = concurrency.map(line => line.trim()).find(line => line.startsWith('group:'))
+  assert.ok(group, 'the container workflow must name its concurrency group')
+  assert.match(group, /\$\{\{\s*github\.sha\s*\}\}$/, 'the container concurrency group must be commit-addressed')
+})

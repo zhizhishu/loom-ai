@@ -2,13 +2,42 @@ name: macOS arm64 ad-hoc package
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - patches/**
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - resources/dsh-hook-executor/**
+      - apps/desktop/**
+      - apps/web/**
+      - packages/**
+      - skills/**
+      - build/**
+      - electron.vite.config.ts
+      - web.vite.config.ts
+      - tsconfig.json
+      - .gitattributes
+      - scripts/build-core.mjs
+      - scripts/after-pack.cjs
+      - scripts/check-release-source.mjs
+      - scripts/copy-pdfjs-assets.mjs
+      - scripts/loom-canvas/**
+      - scripts/lib/**
+      - scripts/verify-macos-app.mjs
+      - .github/workflows/macos-package.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos-package-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   adhoc-package:
@@ -27,6 +56,10 @@ jobs:
         with:
           node-version: 24.14.1
 
+      - name: Assert arm64 macOS runner
+        run: |
+          node -e "if (process.platform !== 'darwin' || process.arch !== 'arm64') { console.error('expected darwin/arm64, got', process.platform, process.arch); process.exit(1); }"
+
       - name: Install pnpm
         run: npm install --global pnpm@11.20.0
 
@@ -43,6 +76,41 @@ jobs:
 
       - name: Verify ad-hoc App signature and architecture
         run: node scripts/verify-macos-app.mjs arm64
+
+      - name: Verify ad-hoc archives exist and are non-empty
+        shell: bash
+        run: |
+          node --input-type=commonjs - <<'JS'
+          const { existsSync, readdirSync, statSync } = require('node:fs')
+          const { join } = require('node:path')
+          const directory = 'dist'
+
+          function nonEmptyFile(name) {
+            const fullPath = join(directory, name)
+            if (!existsSync(fullPath)) return false
+            const stats = statSync(fullPath)
+            return stats.isFile() && stats.size > 0
+          }
+
+          const entries = readdirSync(directory)
+          const dmg = entries.filter((name) => name.endsWith('.dmg') && nonEmptyFile(name))
+          const zip = entries.filter((name) => name.endsWith('.zip') && nonEmptyFile(name))
+
+          if (dmg.length === 0) {
+            console.error('dist/ has no non-empty .dmg archive')
+            process.exit(1)
+          }
+          if (zip.length === 0) {
+            console.error('dist/ has no non-empty .zip archive')
+            process.exit(1)
+          }
+          if (!nonEmptyFile('latest-mac.yml')) {
+            console.error('dist/latest-mac.yml is missing or empty')
+            process.exit(1)
+          }
+
+          console.log('Ad-hoc archives present:', dmg.join(', '), zip.join(', '), 'latest-mac.yml')
+          JS
 
       - name: Upload ad-hoc package evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

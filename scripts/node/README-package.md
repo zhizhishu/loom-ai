@@ -10,13 +10,13 @@
 | 平台 | 步骤 | 根条目断言 |
 | --- | --- | --- |
 | Linux | `.github/workflows/loom-v2-e3-linux.yml:251-271` | `ls -A` 条目数 `-eq 4`（:267） |
-| macOS | `.github/workflows/loom-v2-e3-macos.yml:57-83` | 目录条目 `-eq 4`（:74）、tar 列表条目 `-eq 4`（:82） |
+| macOS | `.github/workflows/loom-v2-e3-macos.yml:128-154` | 目录条目 `-eq 4`（:145）、tar 列表条目 `-eq 4`（:153） |
 | Windows | `.github/workflows/loom-v2-e3-windows.yml:289-312` | `Get-ChildItem` 的 `.Count -ne 4`（:308） |
 
 四个条目是 `loom-node`、`loom`、连接脚本、`README.md`。macOS 与 Linux 还会在两处 CI 里用
-`bash -n` 做语法检查（`loom-v2-e3-linux.yml:258`、`loom-v2-e3-macos.yml:62`）。
+`bash -n` 做语法检查（`loom-v2-e3-linux.yml:258`、`loom-v2-e3-macos.yml:133`）。
 
-**这三份 workflow 文件（`.github/workflows/*`）不在本次改动范围内。** 所以现状是：包流程
+**这三份 workflow 里的小包打包步骤（`.github/workflows/*`）不随这份说明改动。** 所以现状是：包流程
 仍然只产四个根条目，`resources/` 需要打包步骤自己带上；下面 §3 给的是把这一步改掉的最小 diff。
 
 ## 2. 把两个 helper 目录放进小包
@@ -61,11 +61,12 @@ node scripts/node/package-node-resources.mjs --verify --staging out/loom-node-ki
 +          node scripts/node/package-node-resources.mjs --verify --staging "$staging"
 ```
 
-macOS 的两处断言（`:74`、`:82`）和 Windows 的 `.Count -ne 4`（`:308`）同理：要么一起改掉，
+macOS 的两处断言（`:145`、`:153`）和 Windows 的 `.Count -ne 4`（`:308`）同理：要么一起改掉，
 要么保持现状（小包不带 helper，连接脚本的参数仍然可用，只是操作者得自己把两个目录放到机器上）。
-另外 `scripts/node/package-node-resources.mjs` 值得加进三个 workflow 的 `paths` 触发列表
-（Linux 现在只列了 `Connect-LoomNode.sh` 与 `README-linux.md`：`loom-v2-e3-linux.yml:32-33`；
-macOS 同理：`loom-v2-e3-macos.yml:9-10`；Windows 的 `paths` 里没有 `scripts/node/**`，
+另外 `scripts/node/package-node-resources.mjs` 值得加进还需要它的 workflow 的 `paths` 触发列表
+（macOS 的 `paths` 已经用 `scripts/node/**` 覆盖到它：`loom-v2-e3-macos.yml:17`，`pull_request`
+里同一项在 `:45`；Linux 现在只列了 `Connect-LoomNode.sh` 与 `README-linux.md`：
+`loom-v2-e3-linux.yml:32-33`；Windows 的 `paths` 里没有 `scripts/node/**`，
 只有 `resources/computer/**`）。
 
 ## 4. 小包里的设备怎么启用

@@ -1,6 +1,6 @@
-name: LOOM mobile iOS unsigned IPA (manual)
+name: LOOM mobile iOS unsigned IPA
 
-# Manual/trial-branch macOS 26 build of `apps/mobile` that packs an UNSIGNED device IPA.
+# Main-branch and manual macOS 26 build of `apps/mobile` that packs an UNSIGNED device IPA.
 # LOOM_APP_INTENTS=1 compiles LoomIntents.swift into the app and LoomWidgets.swift into
 # the embedded LoomWidgets.appex extension; both participate in the device build.
 # The app and every embedded extension must remain unsigned with MinimumOSVersion <= 17.0.
@@ -8,9 +8,9 @@ name: LOOM mobile iOS unsigned IPA (manual)
 # This is the wired counterpart of `apps/mobile/ci/ios-macos15-build.yml`. That template has
 # to stay in `apps/mobile/ci/` under its own name (`plugins.test.mjs` asserts the same file
 # is absent from `.github/workflows/`), so it is not copied here; this workflow is its own
-# file with its own name. Triggers are strictly limited to manual `workflow_dispatch` and
-# pushes to the `loom/ios-rakazo-trial` trial branch touching `apps/mobile/**` or this file.
-# Never runs on `main`, pull requests, schedules, or tags.
+# file with its own name. Triggers are `main` pushes that touch `apps/mobile/**` or this
+# file (path-filtered automatic builds) plus manual `workflow_dispatch`. Never runs on pull
+# requests, schedules, or tags.
 #
 # What a green run proves: `apps/mobile` installs from its own committed lockfile
 # (`apps/mobile/package-lock.json`) rather than from the repository-root pnpm workspace, the
@@ -37,9 +37,9 @@ name: LOOM mobile iOS unsigned IPA (manual)
 # apps/mobile/e2e/run-ios-screenshots.mjs to produce I01–I09 evidence (screens/,
 # videos/I_flow.mp4 + chapters, receipts) against a loopback mock Host on 127.0.0.1:3110
 # — all of it simulated, indexed as 模拟 Host. The evidence uploads as the
-# loom-ios-capture-evidence artifact also when the capture fails (always()), so a red
-# run still ships its receipts. Push-triggered runs never capture (workflow_dispatch
-# inputs are empty there).
+# loom-ios-capture-evidence artifact (named after the source commit) also when the capture
+# fails (always()), so a red run still ships its receipts. Push-triggered runs never capture
+# (workflow_dispatch inputs are empty there).
 #
 # The simulator boot belongs to that runner: `simctl boot` plus `simctl bootstatus -b`
 # streamed into logs/sim-boot.log with an 8-minute budget per attempt (SIM_BOOT_TIMEOUT_MS
@@ -61,7 +61,7 @@ on:
         type: boolean
   push:
     branches:
-      - 'loom/ios-rakazo-trial'
+      - main
     paths:
       - 'apps/mobile/**'
       - '.github/workflows/loom-mobile-ios-unsigned.yml'
@@ -74,8 +74,8 @@ env:
   EXPO_NO_TELEMETRY: '1'
 
 concurrency:
-  group: loom-mobile-ios-unsigned-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unsigned-ipa:
@@ -435,7 +435,7 @@ jobs:
       - name: Upload the unsigned IPA and its checksum
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: loom-ios-unsigned-ipa
+          name: loom-ios-unsigned-ipa-${{ github.sha }}
           path: |
             ${{ runner.temp }}/LOOM-unsigned.ipa
             ${{ runner.temp }}/SHA256SUMS
@@ -540,7 +540,7 @@ jobs:
         if: ${{ always() && inputs.capture_screens }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: loom-ios-capture-evidence
+          name: loom-ios-capture-evidence-${{ github.sha }}
           path: ${{ runner.temp }}/loom-ios-capture
           if-no-files-found: warn
           retention-days: 7

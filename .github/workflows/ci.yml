@@ -83,7 +83,7 @@ jobs:
             esac
 
             case "$file" in
-              apps/desktop/*|packages/*|scripts/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|vite*.*|vitest*.*)
+              apps/desktop/*|apps/web/*|packages/*|scripts/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|vite*.*|vitest*.*)
                 node=true
                 ;;
             esac
@@ -161,6 +161,17 @@ jobs:
             export DOCS_BASE_REF="$GITHUB_SHA"
           fi
           pnpm docs:check:ci
+
+      # Independent of the documentation governance step above. Both suites are
+      # static contracts that use Node built-ins plus tracked files only, so they
+      # need no installed dependency and run on the always-present Node toolchain.
+      # The docs scope already covers .github/workflows/**, docs/** and
+      # scripts/** (scripts/lib included), and manual or full runs enable every
+      # scope, so that one guard keeps docs, workflow, scripts/lib and full
+      # checks covered without adding a new scope.
+      - name: Run workflow and documentation contract tests
+        if: steps.changes.outputs.docs == 'true'
+        run: node --test scripts/lib/doc-decisions.test.mjs scripts/lib/loom-container-contract.test.mjs
 
       - name: Run Skill checks
         if: steps.changes.outputs.skills == 'true'
