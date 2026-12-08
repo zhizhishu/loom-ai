@@ -45,6 +45,7 @@ export const BUILTIN_CLI_NAMES: Readonly<Record<string, string>> = Object.freeze
   'loom.submit': 'loom loom submit',
   'loom.inspect': 'loom loom inspect',
   'loom.stage-review': 'loom loom stage-review',
+  'loom.subagent.run': 'loom loom subagent-run',
   'loom.workspace.list': 'loom workspace list',
   'loom.workspace.read': 'loom workspace read',
   'loom.workspace.write': 'loom workspace write',
