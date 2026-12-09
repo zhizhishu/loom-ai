@@ -27,7 +27,7 @@
 | [ZCode](https://zcode.z.ai/en/docs/install) | 原生应用 |
 | [Antigravity](https://antigravity.google/) | 应用附带的 CLI |
 
-表中链接指向各产品的官方安装说明。Pi 需要 0.84.4 或更高的兼容版本，DSH 需要 0.1.5-rc.2 或更高的兼容版本，Grok 需要 1.0.0 或更高的兼容版本。Intel Mac 上的 ZCode 仍为预览；各系统的可用范围见[支持平台与智能体](/zh/docs/compatibility.html)。
+表中链接指向各产品的官方安装说明。外部 Pi 需要 1.8.0 或更高的兼容版本，DSH 需要 0.1.5-rc.2 或更高的兼容版本，Grok 需要 1.0.0 或更高的兼容版本。Intel Mac 上的 ZCode 仍为预览；各系统的可用范围见[支持平台与智能体](/zh/docs/compatibility.html)。
 
 ## DSH：自定义模型与思考强度 {#dsh}
 

@@ -77,7 +77,7 @@
   - `runtime_probe_process` 进程组 ×1：容器缺 init。`docker run --init` 下 5/5 通过。
   - `database_admission` ×3：unix 的 `artifact_state_key`（`database_admission.rs` 约 1096 行）把 ctime 算进身份；bundled SQLite 在 euid=0 时每次打开 `-wal`/`-journal` 都 `fchown`，Linux 会刷新 ctime，于是 `db.rs` 约 7871 行的严格复核判成 `IdentityChanged`。同一测试二进制：**root 9/12，uid 10001 12/12**。Windows 身份不含 ctime，所以没暴露。
   - **已修（2026-11-18 23:25 PST，方案②，Pi 工兵执笔、用户 审+复测）**：`ArtifactIdentity::unchanged_by_admission` 只在 unix 准入复核忽略 ctime（dev:ino、长度、mtime 仍须一致；旁路文件有无须一致）；身份 token 与迁移 manifest 仍严格；Windows 不变。新增测试 `admission_revalidation_ignores_only_a_ctime_change_on_unix`；macOS xattr 断言同批翻转。Bero 容器 root + `--init`：**loom-core lib 639 过 / 0 败 / 1 忽略**。Windows 上尚未跑此测试，macOS 未验证。
-- 下一位接手顺序：① ~~`--init`~~ 已重建；~~身份判等~~ 已修；② 用户电脑上跑一次 `cargo test -p loom-core --lib database_admission::` 确认 Windows 不回退；③ 在容器里装 Pi 固定版本、DSH `0.2.0-rc.2`、Codex（密钥只进容器环境），`cospan doctor --check` 见到 codex、dsh；④ 进 P0。
+- 下一位接手顺序：① ~~`--init`~~ 已重建；~~身份判等~~ 已修；② ~~用户电脑上跑一次 `cargo test -p loom-core --lib database_admission::` 确认 Windows 不回退~~（已废止：用户 Win11 不跑 Cargo；Windows 回归走 GitHub Actions，Linux 测试走 Colab）；③ 在容器里装 Pi 固定版本、DSH `0.2.0-rc.2`、Codex（密钥只进容器环境），`cospan doctor --check` 见到 codex、dsh；④ 进 P0。
 
 **2026-11-19 更新（阶段交接）**
 - **用户硬规则**：用户 Win11 是大本营，不浪费本机资源。编译、测试、文档检查全在 Bero；Windows 包走 GitHub Actions；用户电脑只做 git、文档编辑和安装冒烟。要在用户电脑跑重活必须先问。

@@ -7,7 +7,6 @@ on:
   pull_request:
     paths:
       - .github/workflows/loom-v2-e3-windows.yml
-      - apps/desktop/src/renderer/src/loom-native/**
       - apps/desktop/src/renderer/src/**
       - apps/web/**
       - web.vite.config.ts

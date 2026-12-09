@@ -32,7 +32,7 @@ jobs:
           owner: ${{ github.repository_owner }}
           repository: ${{ github.event.repository.name }}
           package: loom-ai-server-candidate
-          dry-run: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run }}
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           keep-n-tagged: 10
           tags: sha-*
           exclude-tags: release*,deployed*,v*,latest
