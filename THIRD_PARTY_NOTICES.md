@@ -424,3 +424,39 @@ Wave III adapts patterns from the project owner's local MIT reference snapshots:
 - **Mikka** (`reference/mikka-current` commit `1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`, MIT; full license at `legal/licenses/mikka/LICENSE`): mobile Pi pending-question polling and answer submission state handling adapted from `hooks/use-factory-questions.ts:48-63,123` into `apps/mobile/app/thread/[id].tsx` and `apps/mobile/src/loom/client.mjs`.
 
 Future reuse must record its exact snapshot commit and `path:line` here.
+
+## 20. AgenTeam short CJK memory search (MIT)
+
+The two-character fallback in `crates/loom-core/src/memory_retrieval.rs` adapts
+`KnowledgeSearchTerms.pairs` from the local MIT snapshot of
+[`Stonewuu/agenteam`](https://github.com/Stonewuu/agenteam) at commit
+`e3a5b1373fad76dfdd53613457857020424d117f`, file
+`agenteam-server/src/main/java/com/stonewu/agenteam/mapper/knowledge/KnowledgeSearchTerms.java:37-54`.
+LOOM matches adjacent NFC code points within an authorized current body or a
+single retrieval key, folding ASCII case for mixed pairs. It does not copy the
+Java index, hex encoding or resource-prefix scheme. Longer queries still use
+SQLite FTS5. The snapshot's `LICENSE` follows:
+
+```text
+MIT License
+
+Copyright (c) 2026 AgenTeam contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
