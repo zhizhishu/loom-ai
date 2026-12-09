@@ -44,10 +44,10 @@ function incompatibleRuntimeDetail(availability: ProductRuntimeAvailability): st
     ? uiAttribute('当前版本 {0} 不受支持，请更新后重试。', availability.reportedVersion)
     : uiAttribute('当前版本或必要能力不受支持，请更新后重试。')
   const detail = publicFailureDetail(availability, fallback)
-  if (availability.runtimeKind !== 'deepseek-harness' || detail.includes('0.1.5-rc.2')) {
+  if (availability.runtimeKind !== 'deepseek-harness' || detail.includes('0.2.0-rc.2')) {
     return detail
   }
-  return `${detail}\n${uiAttribute('DeepSeek Harness 需要 0.1.5-rc.2 或更高版本。')}`
+  return `${detail}\n${uiAttribute('DeepSeek Harness 需要 0.2.0-rc.2 或更高版本。')}`
 }
 
 const STATUS_LABELS: Record<RuntimeUserStatus, string> = {

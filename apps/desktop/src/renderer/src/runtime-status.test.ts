@@ -105,7 +105,7 @@ describe('Runtime user status projection', () => {
     expect(result).toEqual({
       status: 'version_unsupported',
       label: '版本不支持',
-      detail: '当前版本 0.1.5-rc.1 不受支持，请更新后重试。\nDeepSeek Harness 需要 0.1.5-rc.2 或更高版本。'
+      detail: '当前版本 0.1.5-rc.1 不受支持，请更新后重试。\nDeepSeek Harness 需要 0.2.0-rc.2 或更高版本。'
     })
   })
 
