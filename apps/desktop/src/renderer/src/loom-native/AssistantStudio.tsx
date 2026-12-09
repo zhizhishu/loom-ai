@@ -1,6 +1,6 @@
 import { LearnedSkillsPanel } from './LearnedSkillsPanel'
 import { BotMemoryTab } from './BotMemoryTab'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AssistantCreateWizard } from './AssistantCreateWizard'
 import './assistant-studio.css'
 import { presentErrorMessage } from '../error-message'
@@ -14,6 +14,7 @@ import { Icon } from './icons'
 import { ChoiceMenu, FormMessage, SurfaceDialog, UnsavedNotice } from './Controls'
 import { AssistantCapabilityEditor } from './AssistantCapabilityEditor'
 import { AssistantAvatarPicker } from './AssistantAvatarPicker'
+import { lineDiff } from './persona-import-diff'
 import { importPersonaMarkdownFile } from './persona-markdown'
 import { ExecutionPanel } from './ExecutionPanel'
 import {
@@ -55,6 +56,64 @@ const purposeTemplates = ASSISTANT_ROLE_STARTERS.map(starter => ({
   description: starter.role === starter.name ? undefined : starter.role,
   role: starter.role, purpose: starter.purpose, style: [...starter.style]
 }))
+
+type ImportedPersona = Awaited<ReturnType<typeof importPersonaMarkdownFile>>
+
+function PersonaImportField({ draft, dirty, disabled, theme, onStart, onError, onApply }: {
+  draft: string; dirty: boolean; disabled: boolean; theme: 'day' | 'night'
+  onStart(): void; onError(message: string): void; onApply(imported: ImportedPersona): void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState<ImportedPersona | null>(null)
+  // Read the live draft, not the one captured before the asynchronous file read/hash.
+  const receive = useEffectEvent((imported: ImportedPersona) => {
+    if (draft || dirty) setPreview(imported)
+    else onApply(imported)
+  })
+  useLayoutEffect(() => {
+    if (!file) return
+    let active = true
+    void importPersonaMarkdownFile(file).then(imported => {
+      if (!active) return
+      setFile(null)
+      receive(imported)
+    }, cause => {
+      if (!active) return
+      setFile(null)
+      onError(cause instanceof Error ? cause.message : uiAttribute('人格 Markdown 导入失败。'))
+    })
+    // Retire this read at commit when another file replaces it or this editor unmounts.
+    return () => { active = false }
+  }, [file, onError])
+
+  const diff = preview && lineDiff(draft, preview.persona)
+  return <>
+    <label className="ln-field"><span>{uiAttribute('导入 Markdown 人格')}</span>
+      <input ref={input} aria-label={uiAttribute('导入 Markdown 人格')} type="file" accept=".md,text/markdown" disabled={disabled} onChange={event => {
+        const next = event.currentTarget.files?.[0]
+        event.currentTarget.value = ''
+        if (next) { onStart(); setPreview(null); setFile(next) }
+      }}/>
+      <small>{uiAttribute('读取文件开头的名称、版本和许可信息，将正文作为补充设定；内容摘要用于核对原始文件。')}</small>
+    </label>
+    {preview && diff && <SurfaceDialog open title={uiAttribute('预览人格导入')} theme={theme} className="ln-room-dialog"
+      description={uiAttribute('应用后，草稿将使用文件中的补充设定和来源。点击「保存人格」才会保存。')}
+      closeLabel={uiAttribute('关闭')} onClose={() => setPreview(null)}
+      onCloseAutoFocus={event => { if (input.current) { event.preventDefault(); input.current.focus() } }}>
+      <div className="ln-room-content">
+        <div className="ln-review-card"><h3>{preview.source.fileName}</h3><p>SHA-256 {preview.source.sha256}</p>
+          <pre>{diff.text}</pre>
+          {diff.truncated && <p>{uiAttribute('预览已截短，应用时使用完整正文。')}</p>}
+        </div>
+        <footer className="ln-form-actions">
+          <button type="button" className="ln-action" onClick={() => setPreview(null)}>{uiAttribute('取消')}</button>
+          <button type="button" className="ln-action is-primary" disabled={disabled} onClick={() => { onApply(preview); setPreview(null) }}>{uiAttribute('应用到草稿')}</button>
+        </footer>
+      </div>
+    </SurfaceDialog>}
+  </>
+}
 
 /** The Studio's one Runtime save path; tests enter here instead of calling the service directly. */
 export type AssistantRuntimeSaveResult =
@@ -186,15 +245,9 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   } : current)
   const updatePiPurge = (patch: Partial<PiPurgeSelection>) => setRuntime(current =>
     current?.adapterKind === 'pi' ? { ...current, piPurge: { mode: 'off', persona: '', ...current.piPurge, ...patch } } : current)
-  const importPersona = async (file: File) => {
-    setError(''); setMessage('')
-    try {
-      const imported = await importPersonaMarkdownFile(file)
-      updatePiPurge({ mode: 'append', persona: imported.persona, source: imported.source })
-      setMessage(uiAttribute('已导入 {0}，保存后自下次运行开始生效。', imported.source.fileName))
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : uiAttribute('人格 Markdown 导入失败。'))
-    }
+  const applyPersonaToDraft = (imported: ImportedPersona) => {
+    updatePiPurge({ mode: 'append', persona: imported.persona, source: imported.source })
+    setMessage(uiAttribute('已导入 {0}，保存后自下次运行开始生效。', imported.source.fileName))
   }
   const changedDangerous = useMemo(() => {
     if (!runtime || !option) return []
@@ -315,7 +368,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
           <p className="ln-native-help">{<UiText zh={"补充设定放在 Pi 原有设定前，并保留原文；不扩大工具与文件授权。"} />}</p>
           <section className="ln-review-card" aria-label={uiAttribute("助手人格设定")}>
             <label className="ln-field"><span>{<UiText zh={"启用方式"} />}</span><ChoiceMenu testId="pi-purge-mode" label={uiAttribute("人格启用方式")} theme={theme} value={runtime.piPurge?.mode ?? 'off'} disabled={busy} onChange={value => updatePiPurge({mode: value as 'off' | 'append'})} choices={[{ value:'off', label:uiAttribute('关闭'), description:uiAttribute('不补充设定') }, { value:'append', label:uiAttribute('在原有设定上补充') }]}/></label>
-            <label className="ln-field"><span>{<UiText zh={"导入 Markdown 人格"} />}</span><input aria-label={uiAttribute("导入 Markdown 人格")} type="file" accept=".md,text/markdown" disabled={busy} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importPersona(file) }}/><small>{<UiText zh={"读取文件开头的名称、版本和许可信息，将正文作为补充设定；内容摘要用于核对原始文件。"} />}</small></label>
+            <PersonaImportField key={local.agentId} draft={runtime.piPurge?.persona ?? ''} dirty={dirty} disabled={busy} theme={theme}
+              onStart={() => { setError(''); setMessage('') }} onError={setError} onApply={applyPersonaToDraft}/>
             <label className="ln-field"><span>{<UiText zh={"角色与偏好"} />}</span><textarea data-testid="pi-purge-persona" aria-label={uiAttribute("助手人格提示词")} rows={6} maxLength={16 * 1024} disabled={busy} value={runtime.piPurge?.persona ?? ''} placeholder={uiAttribute("写清这个助手的角色、表达风格和任务偏好")} onChange={event => updatePiPurge({persona:event.target.value})}/><small>{purgeStatus}{purgeDirty ? ` ${uiAttribute('· 有未保存修改，保存后自下次运行开始生效。')}` : ''}</small></label>
             {runtime.piPurge?.source && <div className="ln-review-card" aria-label={uiAttribute("人格来源")}><h3>{<UiText zh={"导入来源"} />}</h3><p>{runtime.piPurge.source.name ? `${runtime.piPurge.source.name} · ` : ''}{runtime.piPurge.source.fileName}{runtime.piPurge.source.origin ? ` · ${runtime.piPurge.source.origin}` : ''}{runtime.piPurge.source.version ? ` · v${runtime.piPurge.source.version}` : ''}{runtime.piPurge.source.license ? ` · ${runtime.piPurge.source.license}` : ''}</p><p><small>SHA-256 {runtime.piPurge.source.sha256} {<UiText zh={"· 导入于"} />} {runtime.piPurge.source.importedAt}</small></p></div>}
           </section>
