@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { uiAttribute } from '../interface-language'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
@@ -41,6 +41,7 @@ import { shouldSendComposerKey } from '../../../shared/shortcuts'
 import { adapterLabel } from '../runtime-products'
 import { hasThreadResults, resultStatusLabel, threadResultEntries, type ThreadSegment } from './thread-artifacts'
 import { ThreadResults } from './ThreadResults'
+import { ThreadFindBar } from './ThreadFindBar'
 import type { ComputerAgentMode, ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
@@ -509,6 +510,21 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const fileInput = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
   const pinned = useRef(true)
+  const readingFind = useRef(false)
+  const pauseFollowing = useCallback(() => {
+    const viewport = scroll.current
+    const top = viewport?.scrollTop ?? 0
+    const wasPinned = pinned.current
+    const bottomGap = viewport ? Math.max(0, viewport.scrollHeight - viewport.clientHeight - top) : 0
+    readingFind.current = true
+    return () => {
+      readingFind.current = false
+      if (viewport && scroll.current === viewport) {
+        pinned.current = wasPinned
+        viewport.scrollTop = wasPinned ? viewport.scrollHeight - viewport.clientHeight - bottomGap : top
+      }
+    }
+  }, [])
   const [showLatest, setShowLatest] = useState(false)
   // 「成果」段（Mikka 的 Artifact 段）：这条线程实际产出的一切，按 计划/改动/报告/截图 分组。
   // 会话流尾部的产物卡与成果段读同一份 entries，打开的是同一个既有预览入口（成果浮层）。
@@ -703,8 +719,9 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   }, [draft])
   useEffect(() => { pinned.current = true; setShowLatest(false); setLeftBottomKey(null); setDismissedLatestKey(null) }, [item?.id])
   useEffect(() => {
-    if (pinned.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
-    else if (lastId) setShowLatest(true)
+    if (pinned.current && scroll.current) {
+      if (!readingFind.current) scroll.current.scrollTop = scroll.current.scrollHeight
+    } else if (lastId) setShowLatest(true)
   }, [lastId, item?.id, snapshot?.throughGlobalSequence, segment])
   useEffect(() => {
     if (!input.current) return
@@ -812,6 +829,8 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
           ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||uiAttribute('当前项目'))
           : uiAttribute(HOST_DEFAULT_ROOT_LABEL)}</span></button>}
       {onMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={onMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
+      {segment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
+        threadId={threadId} messages={snapshot.messages} transcript={scroll} pauseFollowing={pauseFollowing}/>}
       {inspectorHidden && <IconButton icon="board" label="打开工作面板" onClick={onShowWork} className="ln-chat-work-toggle"/>}
     </header>
     {/* 聊天 | 成果（Mikka ThreadSegments）：线程产出过什么才出现，否则顶栏保持原样。 */}
@@ -822,6 +841,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       </div>
     </div>}
     {segment === 'chat' ? <div className="ln-transcript" ref={scroll} onScroll={event => {
+      if (readingFind.current) return
       const el = event.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90
       if (pinned.current) {
         setShowLatest(false)

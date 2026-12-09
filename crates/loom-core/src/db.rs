@@ -2541,8 +2541,8 @@ mod baseline_contract_tests {
     fn baseline_schema_has_exact_object_counts() {
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(BASELINE_SCHEMA_SQL).unwrap();
-        assert_eq!(object_count(&connection, "table"), 224);
-        assert_eq!(object_count(&connection, "index"), 235);
+        assert_eq!(object_count(&connection, "table"), 225);
+        assert_eq!(object_count(&connection, "index"), 236);
         assert_eq!(object_count(&connection, "trigger"), 131);
         assert_eq!(object_count(&connection, "view"), 3);
     }
