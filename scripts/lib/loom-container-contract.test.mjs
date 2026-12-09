@@ -101,6 +101,15 @@ test('the container stages a locked native Pi bundle outside the checkout before
   }
 })
 
+test('the manifest gate interlocks the crate Pi pin with the packaged bundle version', () => {
+  const gate = workflow.slice(workflow.indexOf('      - name: Refuse a dirty or mismatched package manifest'), workflow.indexOf('      - name: Run the existing Server entry'))
+  assert.ok(gate.includes('/^pub const EMBEDDED_PI_VERSION: &str = "([^"]+)";$/m.exec(readFileSync("crates/loom-core/src/embedded_pi.rs", "utf8"))'),
+    'the interlock must read the real crate pin declaration')
+  assert.ok(gate.includes('JSON.parse(readFileSync("out/server/linux-x64/runtime/pi/pi-bundle.json", "utf8")).piVersion'),
+    'the interlock must read the raw packaged piVersion')
+  assert.match(gate, /if \(bundled !== pinned\) throw new Error\(/, 'a version mismatch must fail the node -e gate')
+})
+
 test('Linux personal packaging verifies out-of-checkout Pi before the Server and later dirty staging', () => {
   const personal = read('.github/workflows/loom-v2-e3-linux.yml')
   const stageStart = personal.indexOf('      - name: Install pinned Pi source')

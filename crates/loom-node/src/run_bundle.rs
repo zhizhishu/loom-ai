@@ -614,6 +614,7 @@ fn materialize_pi(
         "--no-themes".into(),
         "--approve".into(),
         "--no-extensions".into(),
+        "--no-mcp".into(),
         "--session-dir".into(),
         native_path(&sessions)?,
     ]);
@@ -1384,6 +1385,7 @@ mod tests {
         assert!(!prepared.args().iter().any(|arg| arg == "-c"));
         assert_eq!(prepared.args()[0], "--mode");
         assert_eq!(prepared.args()[1], "rpc");
+        assert!(prepared.args().iter().any(|arg| arg == "--no-mcp"));
         let session_index = prepared
             .args()
             .iter()

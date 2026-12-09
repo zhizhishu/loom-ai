@@ -80,17 +80,17 @@ function listFiles(directory, prefix = '') {
  * dependency, one missing optional dependency, and non-runtime directories that
  * must not be packaged.
  */
-function makeFixtureSource(root, { requestLog, withDependency = true } = {}) {
+function makeFixtureSource(root, { requestLog, withDependency = true, bin = 'dist/bundle/cli.js' } = {}) {
   const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
   writeJson(join(packageRoot, 'package.json'), {
     name: EMBEDDED_PI_PACKAGE,
     version: EMBEDDED_PI_VERSION,
     license: 'MIT',
-    bin: { pi: 'dist/bundle/cli.js' },
+    bin: { pi: bin },
     files: ['dist', 'package.json', 'npm-shrinkwrap.json', '!dist/client'],
     dependencies: withDependency
-      ? { '@earendil-works/pi-ai': '0.85.1', alpha: '2.0.0', leaf: '1.0.0' }
-      : { '@earendil-works/missing': '0.85.1' },
+      ? { '@earendil-works/pi-ai': '1.8.0', alpha: '2.0.0', leaf: '1.0.0' }
+      : { '@earendil-works/missing': '1.8.0' },
     optionalDependencies: { '@mariozechner/clipboard': '0.3.9' }
   })
   writeJson(join(packageRoot, 'npm-shrinkwrap.json'), { name: EMBEDDED_PI_PACKAGE, lockfileVersion: 3, packages: {} })
@@ -113,7 +113,7 @@ function makeFixtureSource(root, { requestLog, withDependency = true } = {}) {
   const dependencyRoot = join(root, 'node_modules', '@earendil-works/pi-ai')
   writeJson(join(dependencyRoot, 'package.json'), {
     name: '@earendil-works/pi-ai',
-    version: '0.85.1',
+    version: '1.8.0',
     license: 'MIT',
     main: 'dist/index.js'
   })
@@ -261,8 +261,8 @@ test('manifest digests are reproducible and independent of input order', () => {
     launcher,
     node: 'node/node',
     entry: 'node_modules/x/dist/cli.js',
-    piVersion: '0.84.4'
-  }), /pinned to 0\.85\.1/)
+    piVersion: '1.7.9'
+  }), /pinned to 1\.8\.0/)
 })
 
 test('manifest paths reject absolute, parent, backslash and drive forms', () => {
@@ -800,6 +800,110 @@ test('stage refuses a non-empty destination and preserves the user files', async
   }
 })
 
+test('files allowlists accept globs without letting * cross a directory', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    const fixture = (relative, contents) => {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, contents)
+    }
+    const allowList = (files) => writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files
+    })
+    const copied = (destination) => listFiles(
+      join(destination, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    ).sort()
+    allowList(['dist', 'extensions/*/*.so', '!extensions/skip/*.so'])
+    fixture('dist/bundle/cli.js', '// entry\n')
+    fixture('extensions/native/clipboard.so', 'native\n')
+    fixture('extensions/skip/clipboard.so', 'negated\n')
+    fixture('extensions/native/deep/nested.so', 'deeper than one segment\n')
+    await copyDependencyClosure(packageRoot, join(root, 'closure'))
+    assert.deepEqual(copied(join(root, 'closure')), [
+      'dist/bundle/cli.js', 'extensions/native/clipboard.so', 'package.json'
+    ])
+    // Same package, a second allowlist: `**` spans zero or many directories and
+    // `?` stays inside one segment.
+    allowList(['native/**/*.so', 'icons/?.png'])
+    fixture('native/zero.so', 'zero directories\n')
+    fixture('native/one/two/deep.so', 'many directories\n')
+    fixture('icons/a.png', 'one character\n')
+    fixture('icons/ab.png', 'two characters\n')
+    await copyDependencyClosure(packageRoot, join(root, 'globstar'))
+    assert.deepEqual(copied(join(root, 'globstar')), [
+      'icons/a.png', 'native/one/two/deep.so', 'native/zero.so', 'package.json'
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('multi-platform prebuild directories keep only binaries matching the bundle target', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files: [
+        'dist',
+        'native/linux/prebuilds/**/*.node',
+        'native/darwin/prebuilds/**/*.node',
+        'native/win32/prebuilds/**/*.node'
+      ]
+    })
+    for (const relative of [
+      'dist/bundle/cli.js',
+      'native/linux/prebuilds/linux-x64/linux-platform-x11.node',
+      'native/linux/prebuilds/linux-arm64/linux-platform-x11.node',
+      'native/darwin/prebuilds/darwin-arm64/darwin-platform.node',
+      'native/win32/prebuilds/win32-x64/win32-platform.node'
+    ]) {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, relative)
+    }
+    await copyDependencyClosure(packageRoot, join(root, 'linux-x64'), { platform: 'linux', arch: 'x86_64' })
+    assert.deepEqual(
+      listFiles(join(root, 'linux-x64', 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))).sort(),
+      ['dist/bundle/cli.js', 'native/linux/prebuilds/linux-x64/linux-platform-x11.node', 'package.json']
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('staging refuses a source whose bin.pi is not the packaged entry', async () => {
+  const root = workspace()
+  try {
+    const source = makeFixtureSource(join(root, 'install'), {
+      requestLog: join(root, 'requests.log'),
+      bin: './dist/other-cli.js'
+    })
+    const destination = join(root, 'bundle')
+    await assert.rejects(
+      stageEmbeddedPi({
+        source,
+        destination,
+        nodeExecutable: process.execPath,
+        ...platformStagingOptions(),
+        launchCheck: false
+      }),
+      /bin\.pi dist\/other-cli\.js does not match the packaged entry dist\/bundle\/cli\.js/
+    )
+    assert.equal(existsSync(destination), false)
+    assert.deepEqual(readdirSync(root).filter((name) => name.includes('.staging-')), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 describe('staged bundle', () => {
   const root = workspace()
   const requestLog = join(root, 'requests.log')
@@ -887,7 +991,7 @@ describe('staged bundle', () => {
     assert.equal(existsSync(join(destination, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'), 'test')), false)
     assert.equal(existsSync(join(destination, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'), 'docs')), false)
     const notices = readFileSync(join(destination, 'THIRD_PARTY_NOTICES.md'), 'utf8')
-    assert.match(notices, /@earendil-works\/pi-ai \| 0\.85\.1 \| MIT/)
+    assert.match(notices, /@earendil-works\/pi-ai \| 1\.8\.0 \| MIT/)
     for (const state of ['auth.json', 'models.json', 'settings.json', 'sessions']) {
       assert.equal(existsSync(join(destination, state)), false, `bundle must not contain ${state}`)
     }

@@ -42,7 +42,7 @@ import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
-export const EMBEDDED_PI_VERSION = '0.85.1'
+export const EMBEDDED_PI_VERSION = '1.8.0'
 export const EMBEDDED_PI_PACKAGE = '@earendil-works/pi-coding-agent'
 export const EMBEDDED_PI_SCHEMA = 1
 export const EMBEDDED_PI_ENTRY = 'dist/bundle/cli.js'
@@ -330,17 +330,58 @@ function normalizeAllowList(files) {
   return { include, exclude }
 }
 
-function matchesAllowEntry(portablePath, entry) {
-  return portablePath === entry || portablePath.startsWith(`${entry}/`)
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function keepPackageFile(portablePath, allowList) {
+/**
+ * npm `files` entries are plain paths or tiny globs: `*` and `?` never cross a
+ * separator, `**` does, and `**\/` admits zero or more whole directories. A glob
+ * that matches a directory also admits everything below it, while a plain path
+ * keeps the exact-or-subtree rule.
+ */
+function matchesAllowEntry(portablePath, entry) {
+  if (!/[*?]/.test(entry)) return portablePath === entry || portablePath.startsWith(`${entry}/`)
+  let source = ''
+  for (let index = 0; index < entry.length; index += 1) {
+    const character = entry[index]
+    if (character === '*' && entry[index + 1] === '*') {
+      index += 1
+      const globstar = entry[index + 1] === '/'
+      if (globstar) index += 1
+      source += globstar ? '(?:[^/]+/)*' : '.*'
+    } else if (character === '*') source += '[^/]*'
+    else if (character === '?') source += '[^/]'
+    else source += escapeRegExp(character)
+  }
+  return new RegExp(`^${source}(?:/|$)`).test(portablePath)
+}
+
+const PREBUILD_TARGET_PATTERN =
+  /(?:^|\/)prebuilds\/(darwin|linux|win32)-(arm64|x64|ia32|arm|ppc64|s390x)(?:-(glibc|musl))?(?:\/|$)/
+
+/**
+ * Multi-platform packages (for example `@earendil-works/pi-tui`) bundle native
+ * addons for every OS/arch under `prebuilds/<os>-<cpu>/`. Keep only the slice
+ * matching this bundle's target so foreign ELF/Mach-O/PE binaries never ship.
+ */
+function isForeignPrebuild(portablePath, target) {
+  const match = PREBUILD_TARGET_PATTERN.exec(portablePath)
+  if (!match) return false
+  const [, os, cpu, libc] = match
+  if (os !== target.os || cpu !== target.cpu) return true
+  if (libc && target.libc && libc !== target.libc) return true
+  return false
+}
+
+function keepPackageFile(portablePath, allowList, platformTarget) {
   for (const entry of ALWAYS_INCLUDED_ROOTS) if (entry.test(portablePath)) return true
   const firstSegment = portablePath.split('/')[0]
   if (firstSegment === 'node_modules' || firstSegment === '.bin') return false
   // Tests, docs and examples are never needed at runtime, even when the upstream
   // package lists them, so they are dropped before the allowlist is consulted.
   if (NON_RUNTIME_DIRECTORIES.has(firstSegment)) return false
+  if (platformTarget && isForeignPrebuild(portablePath, platformTarget)) return false
   if (allowList) {
     if (allowList.exclude.some((entry) => matchesAllowEntry(portablePath, entry))) return false
     return allowList.include.some((entry) => matchesAllowEntry(portablePath, entry))
@@ -458,12 +499,12 @@ export async function copyDependencyClosure(source, nodeModulesDestination, { pl
     const files = walkFiles(canonical, { skipDirectories: new Set(['node_modules', '.bin']) })
     let copied = 0
     for (const portable of files) {
-      if (!keepPackageFile(portable, allowList)) continue
-      copyFileRecording(
-        { portable: `${target}/${portable}`, absolute: join(canonical, ...portable.split('/')) },
-        nodeModulesDestination,
-        stats
-      )
+      if (!keepPackageFile(portable, allowList, platformTarget)) continue
+      const absolute = join(canonical, ...portable.split('/'))
+      // An executable bit in the install is the only signal that the copied file
+      // must stay executable; anything else keeps the platform-default mode.
+      const mode = statSync(absolute).mode & 0o111 ? 0o755 : undefined
+      copyFileRecording({ portable: `${target}/${portable}`, absolute, mode }, nodeModulesDestination, stats)
       copied += 1
     }
     packages.push({
@@ -740,10 +781,10 @@ function verifyEnvironment(privateHome) {
 
 function assertPinnedVersion(label, stdout) {
   const trimmed = stdout.trim()
-  if (!/^(?:pi\s+)?v?0\.85\.1$/.test(trimmed)) {
-    throw new Error(`${label} did not report the pinned Pi version 0.85.1 (got ${JSON.stringify(trimmed.slice(0, 200))})`)
+  if (!new RegExp(`^(?:pi\\s+)?v?${escapeRegExp(EMBEDDED_PI_VERSION)}$`).test(trimmed)) {
+    throw new Error(`${label} did not report the pinned Pi version ${EMBEDDED_PI_VERSION} (got ${JSON.stringify(trimmed.slice(0, 200))})`)
   }
-  return '0.85.1'
+  return EMBEDDED_PI_VERSION
 }
 
 async function verifyEntry({ nodeExecutable, entryPath, privateHome }) {
@@ -758,7 +799,7 @@ async function verifyEntry({ nodeExecutable, entryPath, privateHome }) {
   const requestId = `loom-embedded-pi-verify-${process.pid}`
   const rpc = await runBounded(
     nodeExecutable,
-    [entryPath, '--mode', 'rpc', '--no-themes', '--approve'],
+    [entryPath, '--mode', 'rpc', '--no-themes', '--no-mcp', '--approve'],
     {
       cwd: dirname(entryPath),
       env: verifyEnvironment(privateHome),
@@ -984,6 +1025,16 @@ export async function stageEmbeddedPi({
   }
   if (sourceManifest.version !== EMBEDDED_PI_VERSION) {
     throw new Error(`source version ${sourceManifest.version} is not the pinned ${EMBEDDED_PI_VERSION}`)
+  }
+  // The launcher and the readiness probe both execute the pinned entry, so a
+  // source that declares another `bin.pi` can never produce a working bundle.
+  const declaredBin = typeof sourceManifest.bin?.pi === 'string'
+    ? sourceManifest.bin.pi.replace(/^\.\//, '')
+    : null
+  if (declaredBin !== EMBEDDED_PI_ENTRY) {
+    throw new Error(
+      `source bin.pi ${declaredBin ?? '(missing)'} does not match the packaged entry ${EMBEDDED_PI_ENTRY}`
+    )
   }
   if (!existsSync(nodePath) || !statSync(nodePath).isFile()) {
     throw new Error(`standalone Node runtime is missing: ${nodePath}`)

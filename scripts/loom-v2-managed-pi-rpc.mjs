@@ -38,10 +38,15 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export const PI_RPC_API_VERSION = 'loom.v2alpha1'
 
-// Pinned Pi bundle identity Root verified (tree SHA from the P1-B handoff). A
-// manifest that does not declare exactly this bundle is refused.
+// Current embedded Pi pin (repo-wide). Production runtime-execution consumes only `version`.
 export const PINNED_PI = Object.freeze({
   packageName: '@earendil-works/pi',
+  version: '1.8.0'
+})
+
+// The only bundle whose tree digest was measured here. The managed P1-B supervisor may
+// launch exactly this version+digest pair and nothing else: no 1.8.0 tree digest exists.
+export const P1B_VERIFIED_PI = Object.freeze({
   version: '0.85.1',
   treeSha256: '5692cc77a900ec7fccc8b6e9dcc6648b8ec42d81e83b627cd06c21fd0707c871'
 })
@@ -116,8 +121,8 @@ export function verifyManifestPin(manifest) {
     return { ok: false, errors: ['manifest_must_be_object'] }
   }
   const errors = []
-  if (manifest.piVersion !== PINNED_PI.version) errors.push('piVersion_must_match_pinned_bundle')
-  if (manifest.treeSha256 !== PINNED_PI.treeSha256) errors.push('treeSha256_must_match_pinned_bundle')
+  if (manifest.piVersion !== P1B_VERIFIED_PI.version) errors.push('piVersion_must_match_pinned_bundle')
+  if (manifest.treeSha256 !== P1B_VERIFIED_PI.treeSha256) errors.push('treeSha256_must_match_pinned_bundle')
   if (typeof manifest.extensionSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.extensionSha256)) {
     errors.push('extensionSha256_invalid')
   }

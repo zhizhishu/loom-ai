@@ -60,7 +60,7 @@ test('V2 E3 CI pins versions and isolates both native Host and managed Pi', () =
   assert.match(workflow, /pnpm install --frozen-lockfile/)
   assert.match(workflow, /cargo build --locked -p loom-host -p loom-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
   assert.match(workflow, /pnpm build:web/)
-  assert.equal(sourcePackage.dependencies['@earendil-works/pi-coding-agent'], '0.85.1')
+  assert.equal(sourcePackage.dependencies['@earendil-works/pi-coding-agent'], '1.8.0')
   assert.match(workflow, /npm ci --prefix \$sourceRoot --ignore-scripts --no-audit --no-fund/)
   assert.match(workflow, /Pi source lock changed during installation/)
   assert.match(workflow, /package-embedded-pi\.mjs --source/)
@@ -89,7 +89,7 @@ test('V2 E3 CI fails on skip and cannot silently promote E3 to E4-E7', () => {
 
 test('Pi source dependency lock pins every package to public registry bytes', () => {
   assert.equal(sourceLock.lockfileVersion, 3)
-  assert.equal(sourceLock.packages[''].dependencies['@earendil-works/pi-coding-agent'], '0.85.1')
+  assert.equal(sourceLock.packages[''].dependencies['@earendil-works/pi-coding-agent'], '1.8.0')
   const packages = Object.entries(sourceLock.packages).filter(([path]) => path !== '')
   assert.ok(packages.length > 0)
   for (const [path, entry] of packages) {
@@ -102,6 +102,15 @@ test('Pi source dependency lock pins every package to public registry bytes', ()
     assert.equal(source.username + source.password + source.search + source.hash, '', path)
     assert.equal(entry.link, undefined, path)
   }
+})
+
+// The Pi source closure, the Node packager and the runtime crate must pin one exact version.
+test('embedded Pi version pin agrees across the source closure, packager and runtime crate', () => {
+  const expected = sourcePackage.dependencies['@earendil-works/pi-coding-agent']
+  const packager = readFileSync(new URL('../package-embedded-pi.mjs', import.meta.url), 'utf8')
+  const crate = readFileSync(new URL('../../crates/loom-core/src/embedded_pi.rs', import.meta.url), 'utf8')
+  assert.equal(/^export const EMBEDDED_PI_VERSION = '([^']+)'$/mu.exec(packager)?.[1], expected, 'scripts/package-embedded-pi.mjs')
+  assert.equal(/^pub const EMBEDDED_PI_VERSION: &str = "([^"]+)";$/mu.exec(crate)?.[1], expected, 'crates/loom-core/src/embedded_pi.rs')
 })
 
 test('V2 E3 CI uploads only validated, short-lived text evidence', () => {
@@ -187,7 +196,7 @@ test('candidate runs the node pairing TLS acceptance fail-closed after the real 
   const build = indexOfStep('Fresh official Host and native Pi launcher')
   const brand = indexOfStep('Test exact public brand routes over real Host HTTP')
   const pairing = indexOfStep(stepName)
-  const piStaging = indexOfStep('Stage exact Pi 0.85.1 into isolated repository runtime directory')
+  const piStaging = indexOfStep('Stage exact pinned Pi into isolated repository runtime directory')
   const acceptance = indexOfStep('Test real guarded Pi + official Host + production Web Electron (E3 only)')
   assert.ok(build > 0 && brand > build, 'the brand gate must consume the Host built by this job')
   assert.ok(pairing > brand, 'the node pairing TLS gate must run after the real Host brand routes')

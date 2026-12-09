@@ -59,7 +59,7 @@ export const PI_PURGE_COMMIT = 'd0196ccfd773b0ed342bd2f25372aff65f1a4a53'
 export const PI_PURGE_EXTENSION_SHA256 =
   '983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d'
 export const PI_PURGE_STAGE_DIRNAME = 'pi-purge-stage-v030'
-export const PI_BUNDLE_LOCKED_VERSION = '0.85.1'
+export const PI_BUNDLE_LOCKED_VERSION = '1.8.0'
 
 // Timeouts — every wait is bounded; on expiry we fail closed.
 export const READY_TIMEOUT_MS = 120_000

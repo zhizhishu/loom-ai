@@ -681,11 +681,14 @@ fn append_host_arguments(
     purge_extension: Option<&Path>,
 ) {
     command.args(["--mode", "rpc"]);
-    command.args(["--no-themes", "--approve", "--no-extensions"]);
+    command.args(["--no-themes", "--approve", "--no-extensions", "--no-mcp"]);
     // Pi CLI semantics: `--no-extensions` disables user/project extension discovery while explicit
-    // `--extension` paths still load. Only the managed guard/host/question/purge files below are admitted.
-    // `--tools` carries the comma-joined tool list Core derived from the frozen access mode,
-    // never a caller-composed list.
+    // `--extension` paths still load; `--no-mcp` disables Pi's own built-in MCP configuration
+    // discovery, so no ambient/configured MCP server can start. Only the managed
+    // guard/host/question/purge files below are admitted, and the managed MCP entry remains the
+    // only MCP source: its frozen per-Run selection arrives through that extension, never through
+    // Pi's built-in MCP loader. `--tools` carries the comma-joined tool list Core derived from the
+    // frozen access mode, never a caller-composed list.
     if let Some((guard_path, tools)) = file_access {
         // The managed question tool has no filesystem or execution capability.
         command
@@ -6495,6 +6498,7 @@ done
                 "--no-themes",
                 "--approve",
                 "--no-extensions",
+                "--no-mcp",
                 "--extension",
                 "/private/loom-pi-host-v13.ts",
                 "--extension",
@@ -6539,6 +6543,7 @@ done
                     "--no-themes",
                     "--approve",
                     "--no-extensions",
+                    "--no-mcp",
                     "--tools",
                     &format!("{tools},ask_user_question"),
                     "--extension",

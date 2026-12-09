@@ -12,6 +12,8 @@ on:
       - 'resources/computer/**'
       - 'resources/dsh-runtime/**'
       - 'scripts/package-dsh-runtime.mjs'
+      - 'scripts/package-embedded-pi.mjs'
+      - 'scripts/runtime/pi-source/**'
       - 'scripts/lib/dsh-runtime-package.test.mjs'
       - 'scripts/package-linux-personal.mjs'
       - 'scripts/package-computer-runtime-linux.mjs'

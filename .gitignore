@@ -57,6 +57,8 @@ __pycache__/
 /resources/runtime/dsh-hook-executor/
 # Generated, verified complete official DSH ACP runtime.
 /resources/runtime/dsh/
+/resources/runtime/pi/
+/resources/runtime/pi.staging-*/
 # Generated pdf.js runtime assets copied from node_modules by the root postinstall script
 # (worker, cmaps, standard fonts, wasm, iccs) for the Renderer and Web public directories.
 /apps/desktop/src/renderer/public/pdfjs/

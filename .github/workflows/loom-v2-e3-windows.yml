@@ -345,7 +345,7 @@ jobs:
           $tap = Get-Content -LiteralPath $tapFile -Raw
           if ($tap -notmatch '(?m)^# fail 0\s*$') { throw 'Node pairing TLS TAP summary is missing or reports a failure' }
 
-      - name: Stage exact Pi 0.85.1 into isolated repository runtime directory
+      - name: Stage exact pinned Pi into isolated repository runtime directory
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -353,7 +353,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $sourceRoot | Out-Null
           Copy-Item scripts/runtime/pi-source/package.json, scripts/runtime/pi-source/package-lock.json -Destination $sourceRoot
           npm ci --prefix $sourceRoot --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'Locked Pi 0.85.1 source install failed (no fallback version)' }
+          if ($LASTEXITCODE -ne 0) { throw 'Locked pinned Pi source install failed (no fallback version)' }
           $sourceLockSha = (Get-FileHash (Join-Path $sourceRoot 'package-lock.json') -Algorithm SHA256).Hash
           $committedLockSha = (Get-FileHash scripts/runtime/pi-source/package-lock.json -Algorithm SHA256).Hash
           if ($sourceLockSha -ne $committedLockSha) { throw 'Pi source lock changed during installation' }
@@ -418,8 +418,9 @@ jobs:
           $piSha = (Get-FileHash 'resources/runtime/pi/pi.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           $piManifestPath = 'resources/runtime/pi/pi-bundle.json'
           $piManifest = Get-Content -LiteralPath $piManifestPath -Raw | ConvertFrom-Json
-          if ($piManifest.piVersion -ne '0.85.1' -or !$piManifest.closureComplete -or $piManifest.launchKind -ne 'native') {
-            throw 'Embedded Pi provenance is not the pinned native 0.85.1 release'
+          $pinnedPiVersion = (Get-Content scripts/runtime/pi-source/package.json -Raw | ConvertFrom-Json).dependencies.'@earendil-works/pi-coding-agent'
+          if ($piManifest.piVersion -ne $pinnedPiVersion -or !$piManifest.closureComplete -or $piManifest.launchKind -ne 'native') {
+            throw 'Embedded Pi provenance does not match the pinned native Pi release'
           }
           # npm ci enforces the committed dependency versions and registry integrity.
           # Record the platform-specific closure; do not compare it with a different
@@ -538,6 +539,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Bundled computer helper/bridge regression failed' }
           node scripts/package-embedded-pi.mjs --verify --destination (Join-Path $kit 'runtime/pi')
           if ($LASTEXITCODE -ne 0) { throw 'Copied candidate Pi bundle failed verification' }
+          $piBundle = Get-Content -LiteralPath (Join-Path $kit 'runtime/pi/pi-bundle.json') -Raw | ConvertFrom-Json
           $purge = Join-Path $kit 'runtime/extensions/pi-purge'
           New-Item -ItemType Directory -Path $purge -Force | Out-Null
           node scripts/loom-v2-pi-purge-stage.mjs --source (Resolve-Path 'reference/pi-purge-current').Path --output (Join-Path $purge 'upstream') --output-root $purge --apply
@@ -578,7 +580,7 @@ jobs:
             computerRuntime = [ordered]@{ python = $computerBundle.pythonVersion; pillow = $computerBundle.pillowVersion }
             dshRuntime = [ordered]@{ rootVersion = $dshBundle.rootVersion; platform = $dshBundle.platform; arch = $dshBundle.arch; nodeVersion = $dshBundle.nodeVersion; manifestSha256 = $dshManifestSha; treeSha256 = $dshBundle.treeSha256; lockSha256 = $dshBundle.lockSha256; fileCount = $dshBundle.files.Count }
             dshHookExecutor = [ordered]@{ dshVersion = $hookBundle.dshVersion; manifestSha256 = $hookManifestSha; treeSha256 = $hookBundle.treeSha256; lockSha256 = $hookBundle.lockSha256; packageCount = $hookBundle.packages.Count }
-            embeddedPiVersion = '0.85.1'
+            embeddedPiVersion = $piBundle.piVersion
             optionalPiPurgeVersion = '0.3.0'
             piPurgeDefaultEnabled = $false
             piPurgeCoreUiBindingVerified = $false
