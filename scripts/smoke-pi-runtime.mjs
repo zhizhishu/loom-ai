@@ -27,8 +27,8 @@ const piAgentDir = join(fixtureRoot, 'pi-agent')
 const piConfigSource = resolve(process.env.LOOM_PI_CONFIG_SOURCE ?? join(homedir(), '.pi', 'agent'))
 const piBinary = await resolvePiBinary(process.env.LOOM_PI_BIN)
 const piVersion = (await runCapture(piBinary, ['--version'], root)).trim()
-if (!piVersionAtLeast(piVersion, [0, 84, 4])) {
-  throw new Error(`Pi Runtime smoke requires Pi >= 0.84.4; found ${JSON.stringify(piVersion)}`)
+if (!piVersionAtLeast(piVersion, [1, 8, 0])) {
+  throw new Error(`Pi Runtime smoke requires Pi >= 1.8.0; found ${JSON.stringify(piVersion)}`)
 }
 const nativeWritePath = join(projectRoot, 'PI_NATIVE_WRITE.txt')
 const cancelledPath = join(projectRoot, 'PI_CANCELLED_WRITE.txt')
@@ -1092,7 +1092,7 @@ async function resolvePiBinary(configured) {
       return realpath(candidate)
     } catch {}
   }
-  throw new Error('Pi executable was not found; set LOOM_PI_BIN to a Pi >= 0.84.4 executable')
+  throw new Error('Pi executable was not found; set LOOM_PI_BIN to a Pi >= 1.8.0 executable')
 }
 
 function piVersionAtLeast(value, minimum) {

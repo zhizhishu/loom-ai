@@ -32,7 +32,7 @@ function assistantStatus(agent: AgentProfile): string {
   return agent.presence === 'present' ? uiAttribute('在线') : ''
 }
 
-export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null }: {
+export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null, automationsOpen = false, onOpenAutomations }: {
   agents: AgentProfile[]; items: ConversationItem[]; selectedId: string | null; loading: boolean
   onSelect(item: ConversationItem): void
   /** 列表头的 ＋ 只开新群聊；新单聊是左侧 rail 那一个 ＋。 */
@@ -45,6 +45,9 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   onRestoreHidden?(threadId: string): void
   /** Durable first-run checkpoint id; title text alone is never enough to localize a user room. */
   firstRunThreadId?: string | null
+  /** 定时任务 is a first-class page beside conversations, not a thread. */
+  automationsOpen?: boolean
+  onOpenAutomations?(): void
 }) {
   // 副标题在渲染时才本地化（`uiAttribute` 读实时语言），所以语言切换必须重画这一层。
   useInterfaceLanguage()
@@ -125,6 +128,11 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
       })}
       {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('还没有对话')}</EmptyTitle><EmptyDescription>{uiAttribute('先建一个群聊，或从左侧 ＋ 开始单聊。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{uiAttribute('新建群聊')}</button></EmptyContent></Empty>}
     </div>
+    {onOpenAutomations && <div className="ln-sidebar-pages">
+      <button type="button" className={`ln-sidebar-page${automationsOpen ? ' is-active' : ''}`} aria-current={automationsOpen ? 'page' : undefined} onClick={() => onOpenAutomations?.()}>
+        <Icon name="clock" size={14}/><span>{uiAttribute('定时任务')}</span>
+      </button>
+    </div>}
     {hidden.length > 0 && <div className="ln-hidden">
       <button type="button" className="ln-hidden-toggle" aria-expanded={showHidden} onClick={() => setShowHidden(value => !value)}>
         <Icon name="panel" size={14}/><span>{uiAttribute('已隐藏')}</span><small>{hidden.length}</small>

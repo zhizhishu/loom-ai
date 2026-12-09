@@ -64,6 +64,12 @@ impl HookReviewScope {
     pub(super) fn is_local(&self) -> bool {
         matches!(self, Self::Local(_))
     }
+    pub(super) fn local_adapter_kind(&self) -> Option<crate::agent_profile::AdapterKind> {
+        match self {
+            Self::Local(scope) => Some(scope.adapter_kind),
+            Self::Remote(_) => None,
+        }
+    }
     fn matches_target(&self, target: &crate::remote_execution::FrozenRunTarget) -> bool {
         matches!(self,Self::Remote(scope) if scope.matches_target(target))
     }
@@ -125,7 +131,7 @@ pub(super) fn current_scope_for_camp(
         [member_id],
         |r| r.get(0),
     )?;
-    if adapter.as_deref() != Some("deepseek-harness") {
+    if !matches!(adapter.as_deref(), Some("deepseek-harness" | "pi")) {
         return Ok(None);
     }
     match crate::local_hook::current_scope(connection, member_id, camp_id) {

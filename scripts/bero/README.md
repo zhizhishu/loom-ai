@@ -1,5 +1,7 @@
 # DE-BERO loom-dev（P-1 开发容器）
 
+> **已退役：** `scripts/bero/` 仅保留历史开发容器说明。现役生产部署的唯一入口是 [`scripts/cloud/bero-up.sh`](../cloud/bero-up.sh)。
+
 用户 2026-11-18 决定：LOOM 在 DE-BERO 极速开发、测试、验收；Windows 包走 GitHub Actions；终态上云。
 
 - 进机只走 `komari-ssh`（主机别名 `bero`），按 `berobox`：自己的编译用默认 runc，不加 gVisor；不挂宿主密钥；删容器/卷/prune 先问用户。

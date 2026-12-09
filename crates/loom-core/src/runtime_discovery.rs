@@ -2945,6 +2945,7 @@ mod tests {
                 AdapterKind::CodexCli => "codex 1.2.3",
                 AdapterKind::TraeCnCli => "trae 9.9.9",
                 AdapterKind::CursorAgent => "2026.08.11-e8db854",
+                AdapterKind::Pi => "1.8.0",
                 _ => "1.2.3",
             };
             executable(
@@ -3060,6 +3061,7 @@ mod tests {
                 AdapterKind::CodexCli => "codex 1.2.3",
                 AdapterKind::TraeCnCli => "trae 9.9.9",
                 AdapterKind::CursorAgent => "2026.08.11-e8db854",
+                AdapterKind::Pi => "1.8.0",
                 // 四外接默认启用：Claude Code 也走同一条版本探测路径（夹具回 1.2.3）。
                 _ => "1.2.3",
             };
@@ -3100,10 +3102,10 @@ mod tests {
         assert!(lines.iter().all(|line| line.ends_with(":--version")));
         assert!(!invocations.contains("acp"));
         assert!(!invocations.contains("session"));
-        for kind in [
-            AdapterKind::Pi,
-            AdapterKind::QwenCode,
-            AdapterKind::GrokBuild,
+        for (kind, expected) in [
+            (AdapterKind::Pi, "1.8.0"),
+            (AdapterKind::QwenCode, "1.2.3"),
+            (AdapterKind::GrokBuild, "1.2.3"),
         ] {
             // Launch-time version completion uses the frozen path and never
             // performs a model/permission/catalog check.
@@ -3115,7 +3117,7 @@ mod tests {
                 )
                 .await
                 .unwrap(),
-                "1.2.3"
+                expected
             );
         }
         let invocations = fs::read_to_string(&marker).unwrap();
@@ -4158,7 +4160,7 @@ mod routing_tests {
         let launcher = Path::new("/opt/loom/resources/runtime/pi/pi");
         let provenance = BundledPiProvenance::verified(
             launcher.to_string_lossy().to_string(),
-            "0.85.1".to_string(),
+            "1.8.0".to_string(),
             "sha256:tree".to_string(),
         );
         assert_eq!(

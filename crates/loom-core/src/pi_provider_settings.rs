@@ -50,7 +50,7 @@ const DSH_ACP_ENTRY_ID: &str = "acp";
 /// The protocol a section with nothing stored is on, and the only one DSH's fixed relay uses.
 pub const DEFAULT_API: &str = "openai-completions";
 /// Exact Pi `api` values the settings form can write. They are the five wire protocols named by
-/// `KnownApi` in `@earendil-works/pi-ai` 0.85.1 (`dist/types.d.ts:15`), the version pinned by
+/// `KnownApi` in the pinned `@earendil-works/pi-ai` types, the version pinned by
 /// `scripts/runtime/pi-source/package-lock.json`.
 pub const SUPPORTED_APIS: [&str; 5] = [
     DEFAULT_API,

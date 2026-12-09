@@ -1310,7 +1310,11 @@ pub fn claim_waiting_delivery_batches_with_sources(
                 },
             };
             let local_hooks = if remote_selection.is_none()
-                && runtime.adapter_kind == crate::agent_profile::AdapterKind::DeepseekHarness
+                && matches!(
+                    runtime.adapter_kind,
+                    crate::agent_profile::AdapterKind::DeepseekHarness
+                        | crate::agent_profile::AdapterKind::Pi
+                )
                 && selection.failure_code.is_none()
                 && crate::remote_execution::authority_table_available(
                     &transaction,
