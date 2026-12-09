@@ -231,6 +231,7 @@ const allowedMethods = new Set<CoreMethod>([
   'automations.list',
   'automations.runs.list',
   'automations.get',
+  'automations.previewSchedule',
   'automations.create',
   'automations.update',
   'automations.close',

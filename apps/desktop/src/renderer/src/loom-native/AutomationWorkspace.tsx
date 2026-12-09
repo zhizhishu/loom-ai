@@ -6,12 +6,14 @@
  * Copyright (c) 2026 Aspectly Labs and Mikka contributors, MIT.
  * Mikka's bot / cloud machine / event triggers / webhook fields are not ported.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type {
   AutomationListPage,
   AutomationNotifyChannel,
   AutomationRunListPage,
   AutomationRunSummary,
+  AutomationSchedulePreview,
+  AutomationSchedulePreviewQuery,
   AutomationView,
   CoreMethod,
   CreateAutomationCommand,
@@ -30,9 +32,12 @@ import { Icon, IconButton } from './icons'
 import { UnsavedNotice } from './Controls'
 import {
   AUTOMATION_WEEKDAYS,
+  CRON_PROBLEM,
   definitionFrom,
   draftFrom,
   emptyDraft,
+  scheduleFromDraft,
+  schedulePreviewExpression,
   scheduleSummary,
   toggleNotifyChannel,
   type AutomationDraft
@@ -58,6 +63,7 @@ type AutomationMutationMethod =
 export interface AutomationService {
   list(query?: { status?: AutomationStatusFilter; query?: string; cursor?: string; limit?: number }): Promise<AutomationListPage>
   get(id: string): Promise<AutomationView | null>
+  previewSchedule(query: AutomationSchedulePreviewQuery): Promise<AutomationSchedulePreview>
   create(command: CreateAutomationCommand): Promise<Record<string, unknown>>
   update(command: UpdateAutomationCommand): Promise<Record<string, unknown>>
   close(id: string, expectedVersion: number): Promise<Record<string, unknown>>
@@ -84,6 +90,7 @@ export function createAutomationService(client: Pick<ThreadClient, 'request'>): 
   return {
     list: query => request<AutomationListPage>('automations.list', query ?? {}),
     get: id => request<AutomationView | null>('automations.get', { automationId: id }),
+    previewSchedule: query => request<AutomationSchedulePreview>('automations.previewSchedule', query),
     create: command => mutate('automations.create', command),
     update: command => mutate('automations.update', command),
     close: (id, expectedVersion) => mutate('automations.close', { automationId: id, expectedVersion }),
@@ -107,6 +114,61 @@ const RUN_STATUS: Record<AutomationRunSummary['status'], string> = {
   completed: '已完成',
   failed: '失败',
   skipped: '已跳过'
+}
+
+/** Inline, target-clock preview adapted from PiBot's BotSchedules.tsx (see THIRD_PARTY_NOTICES.md). */
+function NextRunsPreview({ draft, service, paused }: {
+  draft: AutomationDraft
+  service: Pick<AutomationService, 'previewSchedule'>
+  paused: boolean
+}) {
+  const t = useUiText()
+  const schedule = scheduleFromDraft(draft)
+  const scheduleKind = draft.scheduleKind
+  const scheduleExpr = 'schedule' in schedule ? schedulePreviewExpression(schedule.schedule) : null
+  const [preview, setPreview] = useState<AutomationSchedulePreview | 'unavailable' | null>(null)
+  const generation = useRef(0)
+
+  useEffect(() => {
+    const current = ++generation.current
+    setPreview(null)
+    if (scheduleExpr === null) return
+    const timer = setTimeout(() => {
+      void service.previewSchedule({ scheduleKind, scheduleExpr, timezone: 'local' }).then(
+        result => { if (current === generation.current) setPreview(result) },
+        () => { if (current === generation.current) setPreview('unavailable') }
+      )
+    }, 250)
+    return () => {
+      clearTimeout(timer)
+      ++generation.current // Discard in-flight replies, including during the next debounce or after unmount.
+    }
+  }, [service, scheduleKind, scheduleExpr])
+
+  let content: ReactNode
+  if ('missing' in schedule) {
+    content = schedule.missing === 'cron' ? t(CRON_PROBLEM)
+      : schedule.missing === 'date' ? t('请选择日期。') : t('请填写时间。')
+  } else if (preview === null) {
+    content = t('正在计算运行时间…')
+  } else if (preview === 'unavailable') {
+    content = t('暂时无法读取运行时间预览。')
+  } else if (preview.status === 'invalid') {
+    content = t('运行时间无效：{0}', preview.message)
+  } else if (!preview.occurrences.length) {
+    content = scheduleKind === 'manual' ? t('仅手动触发，不会自动运行。') : t('没有未来的运行时间，请检查所选日期。')
+  } else {
+    // Keep Core's wall time and offset together; Date.toLocaleString() would convert to the browser zone.
+    content = <ol>{preview.occurrences.slice(0, 5).map(at =>
+      <li key={at}><time dateTime={at}>{at.slice(0, 10)} {at.slice(11, 16)} <small>UTC{at.slice(-6)}</small></time></li>
+    )}</ol>
+  }
+
+  return <section className="ln-automation-preview" aria-label={t('接下来 5 次运行')}>
+    <h3>{t('接下来 5 次运行')}</h3>
+    <small>{paused ? t('任务已停用；以下为启用后的预计运行时间（调度器本地时间）。') : t('调度器本地时间')}</small>
+    <div role="status">{content}</div>
+  </section>
 }
 
 export function AutomationWorkspace({ environment, agents, onOpenThread, onDirtyChange }: {
@@ -408,7 +470,8 @@ export function AutomationWorkspace({ environment, agents, onOpenThread, onDirty
               {draft.scheduleKind === 'cron' && <input value={draft.cron} aria-label={t('5 段 Cron 表达式')}
                 onChange={event => setDraft(current => ({ ...current, cron: event.target.value }))}/>}
             </div>
-            <small>{draft.scheduleKind === 'cron' ? t('分钟 · 小时 · 日期 · 月份 · 星期') : t('本地时间')}</small>
+            {draft.scheduleKind === 'cron' && <small>{t('分钟 · 小时 · 日期 · 月份 · 星期')}</small>}
+            <NextRunsPreview draft={draft} service={service} paused={selected?.enabled === false}/>
           </fieldset>
           <fieldset className="ln-automation-field"><legend>{t('通知到渠道')}</legend>
             {selected

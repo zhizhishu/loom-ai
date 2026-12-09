@@ -245,6 +245,7 @@ export const WEB_OPERATIONS = [
   'memory.hearthReviewItems.list',
   'automations.list',
   'automations.get',
+  'automations.previewSchedule',
   'automations.runs.list',
   'runtime.installations.list',
   'runtime.subsystems.get',

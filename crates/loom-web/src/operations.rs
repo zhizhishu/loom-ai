@@ -372,6 +372,8 @@ pub enum Operation {
     Automations,
     #[serde(rename = "automations.get")]
     Automation,
+    #[serde(rename = "automations.previewSchedule")]
+    AutomationSchedulePreview,
     #[serde(rename = "automations.runs.list")]
     AutomationRuns,
     #[serde(rename = "runtime.installations.list")]
@@ -879,6 +881,7 @@ impl Operation {
             Self::Memory => "memory.get",
             Self::Automations => "automations.list",
             Self::Automation => "automations.get",
+            Self::AutomationSchedulePreview => "automations.previewSchedule",
             Self::AutomationRuns => "automations.runs.list",
             Self::Installations => "runtime.installations.list",
             Self::Subsystems => "runtime.subsystems.get",

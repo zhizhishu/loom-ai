@@ -2485,6 +2485,119 @@ fn validate_schedule(schedule: &AutomationSchedule) -> Result<()> {
     Ok(())
 }
 
+const MAX_PREVIEW_RUNS: usize = 5;
+const SCHEDULER_TIMEZONE: &str = "local";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SchedulePreviewQuery {
+    schedule_kind: String,
+    #[serde(default)]
+    schedule_expr: String,
+    timezone: Option<String>,
+    now_ms: Option<i64>,
+    count: Option<usize>,
+}
+
+impl SchedulePreviewQuery {
+    fn schedule(&self) -> Result<AutomationSchedule> {
+        let expr = self.schedule_expr.trim();
+        Ok(match self.schedule_kind.as_str() {
+            "daily" => AutomationSchedule::Daily { at: expr.into() },
+            "weekdays" => AutomationSchedule::Weekdays { at: expr.into() },
+            "weekly" => {
+                let (day, at) = expr
+                    .split_once(' ')
+                    .context("Weekly schedule requires a weekday and HH:MM")?;
+                let weekday = serde_json::from_value(json!(day))
+                    .context("Weekly schedule requires a weekday such as monday")?;
+                AutomationSchedule::Weekly {
+                    weekday,
+                    at: at.into(),
+                }
+            }
+            "once" => {
+                let (date, at) = expr
+                    .split_once('T')
+                    .context("One-time schedule must use YYYY-MM-DDTHH:MM")?;
+                AutomationSchedule::Once {
+                    date: date.into(),
+                    at: at.into(),
+                }
+            }
+            "cron" => AutomationSchedule::Cron {
+                expression: expr.into(),
+            },
+            "manual" if expr.is_empty() => AutomationSchedule::Manual,
+            "manual" => anyhow::bail!("Manual schedules have no schedule expression"),
+            _ => anyhow::bail!("Unknown Automation schedule kind"),
+        })
+    }
+
+    fn occurrences(&self) -> Result<Vec<String>> {
+        // Saved schedules use Core's Local timezone. Never simulate a browser zone that
+        // the scheduler would ignore after Save.
+        anyhow::ensure!(
+            self.timezone.as_deref().unwrap_or(SCHEDULER_TIMEZONE) == SCHEDULER_TIMEZONE,
+            "Automation schedules use the scheduler's local timezone"
+        );
+        let schedule = self.schedule()?;
+        let mut cursor = match self.now_ms {
+            Some(ms) => DateTime::from_timestamp_millis(ms)
+                .filter(|at| (1..=9999).contains(&at.year()))
+                .context("nowMs is outside the supported timestamp range")?,
+            None => Utc::now(),
+        };
+        let count = self.count.unwrap_or(MAX_PREVIEW_RUNS).min(MAX_PREVIEW_RUNS);
+        let mut occurrences = Vec::with_capacity(count);
+        if count == 0 {
+            validate_schedule(&schedule)?;
+        }
+        for _ in 0..count {
+            let Some(next) = next_occurrence_after(&schedule, cursor)? else {
+                break;
+            };
+            // RFC 3339 carries the scheduler's offset *at this occurrence*, including DST.
+            occurrences.push(
+                next.with_timezone(&Local)
+                    .to_rfc3339_opts(SecondsFormat::Secs, false),
+            );
+            cursor = next;
+        }
+        Ok(occurrences)
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(crate) enum SchedulePreview {
+    Ready {
+        timezone: &'static str,
+        occurrences: Vec<String>,
+    },
+    Invalid {
+        code: &'static str,
+        message: String,
+    },
+}
+
+/// Expected draft validation failures are data (on both transports), not a failed command.
+pub(crate) fn preview_schedule(params: Value) -> SchedulePreview {
+    match serde_json::from_value::<SchedulePreviewQuery>(params)
+        .map_err(anyhow::Error::from)
+        .and_then(|query| query.occurrences())
+    {
+        Ok(occurrences) => SchedulePreview::Ready {
+            timezone: SCHEDULER_TIMEZONE,
+            occurrences,
+        },
+        Err(error) => SchedulePreview::Invalid {
+            code: "automation.invalid_schedule",
+            message: format!("{error:#}"),
+        },
+    }
+}
+
 pub fn next_occurrence_after(
     schedule: &AutomationSchedule,
     after: DateTime<Utc>,
@@ -2670,6 +2783,112 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    mod schedule_preview {
+        use super::*;
+
+        fn runs(kind: &str, expr: &str, after: &str, count: usize) -> Vec<String> {
+            let now = NaiveDateTime::parse_from_str(after, "%Y-%m-%d %H:%M")
+                .unwrap()
+                .and_local_timezone(Local)
+                .single()
+                .unwrap();
+            match preview_schedule(json!({
+                "scheduleKind": kind, "scheduleExpr": expr, "timezone": "local",
+                "nowMs": now.timestamp_millis(), "count": count
+            })) {
+                SchedulePreview::Ready {
+                    timezone,
+                    occurrences,
+                } => {
+                    assert_eq!(timezone, "local");
+                    occurrences
+                }
+                invalid => panic!("unexpected preview: {invalid:?}"),
+            }
+        }
+
+        #[test]
+        fn cron_starts_strictly_after_now_and_caps_count() {
+            let times = runs("cron", "*/10 * * * *", "2026-01-09 09:00", 100);
+            assert_eq!(
+                times.iter().map(|at| &at[11..16]).collect::<Vec<_>>(),
+                ["09:10", "09:20", "09:30", "09:40", "09:50"]
+            );
+        }
+
+        #[test]
+        fn weekdays_and_weekly_skip_the_weekend() {
+            let after = "2026-01-08 10:00"; // Thursday
+            let times = runs("weekdays", "09:00", after, 3);
+            assert_eq!(runs("cron", "0 9 * * 1-5", after, 3), times);
+            assert_eq!(
+                times.iter().map(|at| &at[..16]).collect::<Vec<_>>(),
+                ["2026-01-09T09:00", "2026-01-12T09:00", "2026-01-13T09:00"]
+            );
+            let weekly = runs("weekly", "monday 08:30", after, 2);
+            assert_eq!(
+                weekly.iter().map(|at| &at[..16]).collect::<Vec<_>>(),
+                ["2026-01-12T08:30", "2026-01-19T08:30"]
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn dst_uses_the_offset_of_each_run() {
+            // chrono::Local follows the process timezone. Isolate it rather than
+            // changing TZ underneath other tests or depending on the CI host zone.
+            if std::env::var("TZ").as_deref() != Ok("America/New_York") {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "automation::tests::schedule_preview::dst_uses_the_offset_of_each_run",
+                        "--nocapture",
+                    ])
+                    .env("TZ", "America/New_York")
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+                return;
+            }
+            assert_eq!(
+                runs("daily", "02:30", "2026-03-07 00:00", 3),
+                [
+                    "2026-03-07T02:30:00-05:00",
+                    "2026-03-08T03:00:00-04:00", // the scheduler advances out of the spring gap
+                    "2026-03-09T02:30:00-04:00",
+                ]
+            );
+        }
+
+        #[test]
+        fn one_shot_is_not_repeated() {
+            let expr = "2026-01-09T09:00";
+            let times = runs("once", expr, "2026-01-09 08:59", 5);
+            assert_eq!(times.len(), 1);
+            assert_eq!(&times[0][..16], expr);
+            assert!(runs("once", expr, "2026-01-09 09:00", 5).is_empty());
+        }
+
+        #[test]
+        fn manual_has_no_occurrences() {
+            assert!(runs("manual", "", "2026-01-09 09:00", 5).is_empty());
+        }
+
+        #[test]
+        fn invalid_cron_returns_a_validation_error_not_an_empty_list() {
+            let invalid =
+                preview_schedule(json!({"scheduleKind": "cron", "scheduleExpr": "0 9 *"}));
+            assert!(matches!(invalid, SchedulePreview::Invalid {
+                code: "automation.invalid_schedule", message
+            } if message.contains("five fields")));
+        }
+    }
 
     fn user_command<P>(command_id: &str, payload: P) -> CommandEnvelope<P> {
         CommandEnvelope {

@@ -665,6 +665,29 @@ fn member_workspace_inspection_projects_only_the_callers_tree() {
 // -- capabilities and the Owner gate ---------------------------------------
 
 #[test]
+fn automation_preview_uses_the_same_owner_only_route_as_automation_reads() {
+    for (method, params) in [
+        ("automations.list", json!({})),
+        ("automations.get", json!({"automationId": "atm_1"})),
+        (
+            "automations.previewSchedule",
+            json!({
+                "scheduleKind": "cron", "scheduleExpr": "0 9 * * 1-5", "timezone": "local"
+            }),
+        ),
+    ] {
+        let operation: crate::operations::Operation =
+            serde_json::from_value(json!(method)).unwrap();
+        assert_eq!(operation.method(), method); // admitted on the authenticated owner route
+        assert!(!member_operation_allowed(method, &params), "{method}");
+        assert!(
+            !crate::tenant_core_operation_allowed(method, &params),
+            "{method}"
+        );
+    }
+}
+
+#[test]
 fn member_capabilities_and_operation_gates_match_wired_tenant_surfaces() {
     assert!(member_nodes_enabled());
     assert!(member_approval_enabled());
