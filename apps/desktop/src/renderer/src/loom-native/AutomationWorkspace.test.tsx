@@ -1,0 +1,390 @@
+// @vitest-environment happy-dom
+import { act, createElement, type ReactElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { AutomationRunSummary, AutomationView, StoredCommandResult } from '@contracts'
+import type { BusinessEnvironment } from '../business-environment'
+import type { AgentProfile } from './types'
+import { AutomationWorkspace, type AutomationRunLaunch } from './AutomationWorkspace'
+import {
+  definitionFrom,
+  draftFrom,
+  scheduleSummary
+} from './automation-draft'
+
+/**
+ * Integration coverage for the 定时任务 workspace ported from Mikka
+ * `components/automations/automations-page.tsx` + `automation-editor.tsx` (MIT).
+ */
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const AGENTS = [
+  { agentId: 'agent_1', displayName: '小满', presence: 'active' },
+  { agentId: 'agent_2', displayName: '阿岚', presence: 'active' }
+] as unknown as readonly AgentProfile[]
+
+const THREAD_NAMING = {
+  includeDate: true,
+  includeTime: false,
+  dateFormat: 'iso',
+  timeFormat: '24',
+  position: 'prefix'
+} as const
+
+function view(over: Partial<AutomationView> = {}): AutomationView {
+  return {
+    automationId: 'atm_1',
+    version: 3,
+    name: '每日简报',
+    prompt: '汇总今天的进展',
+    enabled: true,
+    memberId: 'agent_1',
+    projectRef: { kind: 'quick_chat' },
+    schedule: { kind: 'daily', at: '09:00' },
+    notifyChannels: ['feishu'],
+    nextRunAt: '2026-02-01T01:00:00.000Z',
+    lastRun: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    threadNaming: { ...THREAD_NAMING },
+    ...over
+  }
+}
+
+function runSummary(over: Partial<AutomationRunSummary> = {}): AutomationRunSummary {
+  return {
+    runId: 'run_1',
+    status: 'completed',
+    reason: null,
+    scheduledFor: '2026-02-01T01:00:00.000Z',
+    threadId: null,
+    resultMessageId: null,
+    notificationStatus: 'none',
+    createdAt: '2026-02-01T01:00:00.000Z',
+    endedAt: '2026-02-01T01:05:00.000Z',
+    ...over
+  }
+}
+
+function applied(payload: Record<string, unknown>, commandType = 'automations'): StoredCommandResult {
+  return {
+    commandId: 'cmd',
+    commandType,
+    status: 'applied',
+    code: 'applied',
+    payload,
+    resultEntity: null,
+    recordedAt: '2026-02-01T01:00:00.000Z'
+  }
+}
+
+type Call = { method: string; params: Record<string, unknown> }
+
+function fakeClient(reply: (method: string, params: Record<string, unknown>) => unknown) {
+  const calls: Call[] = []
+  const request = async <T,>(method: string, params?: unknown): Promise<T> => {
+    calls.push({ method, params: (params ?? {}) as Record<string, unknown> })
+    return reply(method, (params ?? {}) as Record<string, unknown>) as T
+  }
+  return { calls, request }
+}
+
+function environment(client: ReturnType<typeof fakeClient>): Pick<BusinessEnvironment, 'client' | 'selectWorkspaceDirectory'> {
+  return {
+    client: client as unknown as BusinessEnvironment['client'],
+    selectWorkspaceDirectory: async () => ({ name: 'repo', projectPath: '/srv/repo' })
+  }
+}
+
+let container: HTMLElement | null = null
+let root: Root | null = null
+
+const flush = async (): Promise<void> => {
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+}
+
+async function mount(element: ReactElement): Promise<HTMLElement> {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  await act(async () => { root!.render(element) })
+  await flush()
+  return container
+}
+
+function button(host: HTMLElement, label: string): HTMLButtonElement {
+  const found = Array.from(host.querySelectorAll('button')).find((element) => element.textContent?.trim() === label)
+  if (!found) throw new Error(`missing button ${label}; saw: ${host.textContent}`)
+  return found
+}
+
+function rowButton(host: HTMLElement, name: string): HTMLButtonElement {
+  const found = Array.from(host.querySelectorAll<HTMLButtonElement>('.ln-automation-row'))
+    .find((element) => element.textContent?.includes(name))
+  if (!found) throw new Error(`missing row ${name}; saw: ${host.textContent}`)
+  return found
+}
+
+async function click(element: HTMLElement): Promise<void> {
+  await act(async () => { element.click() })
+  await flush()
+}
+
+async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void> {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set
+  await act(async () => {
+    setter?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await flush()
+}
+
+async function select(control: HTMLSelectElement, value: string): Promise<void> {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value')?.set
+  await act(async () => {
+    setter?.call(control, value)
+    control.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await flush()
+}
+
+async function submit(form: HTMLFormElement): Promise<void> {
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await flush()
+}
+
+afterEach(async () => {
+  if (root) await act(async () => { root!.unmount() })
+  container?.remove()
+  root = null
+  container = null
+})
+
+describe('the automation draft keeps only the fields this editor owns', () => {
+  it('summarizes each of the six schedule kinds', () => {
+    expect(scheduleSummary({ kind: 'daily', at: '09:00' })).toBe('每天 09:00')
+    expect(scheduleSummary({ kind: 'weekdays', at: '18:30' })).toBe('工作日 18:30')
+    expect(scheduleSummary({ kind: 'weekly', weekday: 'wednesday', at: '08:00' })).toBe('每周三 08:00')
+    expect(scheduleSummary({ kind: 'once', date: '2026-02-01', at: '07:15' })).toBe('2026-02-01 07:15')
+    expect(scheduleSummary({ kind: 'cron', expression: '0 9 * * 1-5' })).toBe('自定义 · 0 9 * * 1-5')
+    expect(scheduleSummary({ kind: 'manual' })).toBe('手动触发')
+  })
+
+  it('reads a saved view back into the editor and refuses incomplete fields', () => {
+    const saved = draftFrom(view({ schedule: { kind: 'weekly', weekday: 'sunday', at: '21:00' } }))
+    expect(saved).toMatchObject({ name: '每日简报', prompt: '汇总今天的进展', scheduleKind: 'weekly', weekday: 'sunday', at: '21:00' })
+    expect(definitionFrom({ ...saved, name: '  ' })).toEqual({ missing: 'name' })
+    expect(definitionFrom({ ...saved, prompt: '' })).toEqual({ missing: 'prompt' })
+    expect(definitionFrom({ ...saved, memberId: '' })).toEqual({ missing: 'member' })
+    expect(definitionFrom({ ...saved, at: '9:00' })).toEqual({ missing: 'time' })
+    expect(definitionFrom({ ...saved, scheduleKind: 'once', at: '21:00' })).toEqual({ missing: 'date' })
+    expect(definitionFrom({ ...saved, scheduleKind: 'cron', cron: '0 9 *' })).toEqual({ missing: 'cron' })
+    expect(definitionFrom({ ...saved, projectRef: { kind: 'directory', path: '  ' } })).toEqual({ missing: 'directory' })
+    expect(definitionFrom(saved)).toEqual({
+      definition: {
+        name: '每日简报',
+        prompt: '汇总今天的进展',
+        memberId: 'agent_1',
+        projectRef: { kind: 'quick_chat' },
+        schedule: { kind: 'weekly', weekday: 'sunday', at: '21:00' },
+        notifyChannels: []
+      }
+    })
+  })
+})
+
+describe('the 定时任务 workspace reads Core and sends the shared command payloads', () => {
+  it('lists automations and forwards search and filter to Core', async () => {
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [view()], nextCursor: null, truncated: false }
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+    expect(host.textContent).toContain('每日简报')
+    expect(host.textContent).toContain('每天 09:00')
+    expect(host.textContent).toContain('小满')
+    expect(host.textContent).toContain('下次')
+    expect(client.calls[0]).toMatchObject({ method: 'automations.list', params: { status: 'all' } })
+
+    const searchForm = host.querySelector<HTMLFormElement>('.ln-automation-search')!
+    await type(searchForm.querySelector<HTMLInputElement>('input')!, '简报')
+    await submit(searchForm)
+    expect(client.calls.at(-1)).toMatchObject({ method: 'automations.list', params: { status: 'all', query: '简报' } })
+
+    const filterSelect = host.querySelector<HTMLSelectElement>('.ln-automation-filter select')!
+    await select(filterSelect, 'closed')
+    expect(client.calls.at(-1)).toMatchObject({ method: 'automations.list', params: { status: 'closed', query: '简报' } })
+  })
+
+  it('creates an automation with a command id and re-reads the list', async () => {
+    const created = view({ automationId: 'atm_new', version: 1, name: '新任务', schedule: { kind: 'manual' } })
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [], nextCursor: null, truncated: false }
+      if (method === 'automations.create') return applied({ ...created }, 'automations.create')
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+
+    const detail = host.querySelector('.ln-automation-form')!
+    await type(detail.querySelector<HTMLInputElement>('input')!, '新任务')
+    await type(detail.querySelector<HTMLTextAreaElement>('textarea')!, '请整理今天的待办')
+    await select(detail.querySelectorAll<HTMLSelectElement>('select')[1]!, 'manual')
+    await click(button(host, '保存'))
+
+    const call = client.calls.find((entry) => entry.method === 'automations.create')!
+    expect(typeof call.params.commandId).toBe('string')
+    expect(call.params.commandId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(call.params.command).toEqual({
+      name: '新任务',
+      prompt: '请整理今天的待办',
+      memberId: 'agent_1',
+      projectRef: { kind: 'quick_chat' },
+      schedule: { kind: 'manual' },
+      notifyChannels: []
+    })
+    expect(client.calls.filter((entry) => entry.method === 'automations.list').length).toBeGreaterThan(1)
+  })
+
+  it('updates only editable fields and leaves notify channels and thread naming alone', async () => {
+    const current = view()
+    const updated = view({ name: '改名后的简报', version: 4 })
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [current], nextCursor: null, truncated: false }
+      if (method === 'automations.runs.list') return { runs: [], nextCursor: null, truncated: false }
+      if (method === 'automations.update') return applied({ ...updated }, 'automations.update')
+      if (method === 'automations.get') return updated
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+    await click(rowButton(host, '每日简报'))
+
+    const detail = host.querySelector('.ln-automation-form')!
+    await type(detail.querySelector<HTMLInputElement>('input')!, '改名后的简报')
+    await click(button(host, '保存'))
+
+    const call = client.calls.find((entry) => entry.method === 'automations.update')!
+    const command = call.params.command as Record<string, unknown>
+    expect(Object.keys(command).sort()).toEqual(['automationId', 'expectedVersion', 'memberId', 'name', 'projectRef', 'prompt', 'schedule'])
+    expect(command).toMatchObject({ automationId: 'atm_1', expectedVersion: 3, name: '改名后的简报', prompt: '汇总今天的进展' })
+    expect(JSON.stringify(call.params)).not.toContain('notifyChannels')
+    expect(JSON.stringify(call.params)).not.toContain('threadNaming')
+  })
+
+  it('closes and reopens through the versioned commands', async () => {
+    let current = view()
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [current], nextCursor: null, truncated: false }
+      if (method === 'automations.runs.list') return { runs: [], nextCursor: null, truncated: false }
+      if (method === 'automations.get') return current
+      if (method === 'automations.close') {
+        current = view({ enabled: false, version: 4, nextRunAt: null })
+        return applied({ ...current }, 'automations.close')
+      }
+      if (method === 'automations.update') {
+        current = view({ enabled: true, version: 5 })
+        return applied({ ...current }, 'automations.update')
+      }
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+    await click(rowButton(host, '每日简报'))
+
+    await click(button(host, '关闭'))
+    const closed = client.calls.find((entry) => entry.method === 'automations.close')!
+    expect(closed.params.command).toEqual({ automationId: 'atm_1', expectedVersion: 3 })
+
+    await click(button(host, '启用'))
+    const reopened = client.calls.find((entry) => entry.method === 'automations.update')!
+    expect(reopened.params.command).toMatchObject({ automationId: 'atm_1', expectedVersion: 4, enabled: true })
+  })
+
+  it('reports a started run and opens only the real thread it names', async () => {
+    const result: AutomationRunLaunch = { status: 'started', threadId: 'thread_run_1', runId: 'run_1', reason: null }
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [view()], nextCursor: null, truncated: false }
+      if (method === 'automations.runs.list') return { runs: [], nextCursor: null, truncated: false }
+      if (method === 'automations.run') return applied({ ...result }, 'automations.run')
+      throw new Error(method)
+    })
+    const opened: string[] = []
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: (id) => opened.push(id) }))
+    await click(rowButton(host, '每日简报'))
+
+    await click(button(host, '运行一次'))
+    expect(client.calls.find((entry) => entry.method === 'automations.run')!.params.command).toEqual({ automationId: 'atm_1' })
+    expect(host.querySelector('[data-run-status="started"]')?.textContent).toContain('运行已开始')
+    expect(opened).toEqual(['thread_run_1'])
+  })
+
+  it('refuses to open a failed run even when Core names a thread', async () => {
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [view()], nextCursor: null, truncated: false }
+      if (method === 'automations.runs.list') return { runs: [], nextCursor: null, truncated: false }
+      if (method === 'automations.run') return applied({ status: 'failed', threadId: 'thread_other', runId: 'run_2', reason: '队员当前不可用' }, 'automations.run')
+      throw new Error(method)
+    })
+    const opened: string[] = []
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: (id) => opened.push(id) }))
+    await click(rowButton(host, '每日简报'))
+
+    await click(button(host, '运行一次'))
+    const notice = host.querySelector('[data-run-status="failed"]')!
+    expect(notice.textContent).toContain('运行未能开始')
+    expect(notice.textContent).toContain('队员当前不可用')
+    expect(opened).toEqual([])
+  })
+
+  it('asks before deleting and keeps runs with Core', async () => {
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [view()], nextCursor: null, truncated: false }
+      if (method === 'automations.runs.list') return { runs: [], nextCursor: null, truncated: false }
+      if (method === 'automations.delete') return applied({ automationId: 'atm_1' }, 'automations.delete')
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+    await click(rowButton(host, '每日简报'))
+
+    await click(button(host, '删除'))
+    expect(client.calls.some((entry) => entry.method === 'automations.delete')).toBe(false)
+    expect(host.textContent).toContain('删除定义，保留已有运行与对话。')
+
+    await click(button(host, '取消'))
+    expect(client.calls.some((entry) => entry.method === 'automations.delete')).toBe(false)
+
+    await click(button(host, '删除'))
+    await click(button(host, '确认删除'))
+    const call = client.calls.find((entry) => entry.method === 'automations.delete')!
+    expect(call.params.command).toEqual({ automationId: 'atm_1', expectedVersion: 3 })
+  })
+
+  it('shows the run history Core recorded and links only runs with a thread', async () => {
+    const runs = [
+      runSummary({ runId: 'run_running', status: 'running', threadId: 'thread_a', endedAt: null }),
+      runSummary({ runId: 'run_cancelling', status: 'cancelling' }),
+      runSummary({ runId: 'run_completed', status: 'completed' }),
+      runSummary({ runId: 'run_failed', status: 'failed', threadId: 'thread_b', reason: 'runtime offline' }),
+      runSummary({ runId: 'run_skipped', status: 'skipped', reason: 'overlap' })
+    ]
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [view()], nextCursor: null, truncated: false }
+      if (method === 'automations.runs.list') return { runs, nextCursor: null, truncated: false }
+      throw new Error(method)
+    })
+    const opened: string[] = []
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: (id) => opened.push(id) }))
+    await click(rowButton(host, '每日简报'))
+
+    expect(client.calls.find((entry) => entry.method === 'automations.runs.list')!.params).toMatchObject({ automationId: 'atm_1' })
+    const entries = Array.from(host.querySelectorAll('.ln-automation-run'))
+    expect(entries.map((entry) => entry.getAttribute('data-run-status'))).toEqual(['running', 'cancelling', 'completed', 'failed', 'skipped'])
+    expect(entries.map((entry) => entry.querySelector('button') !== null)).toEqual([true, false, false, true, false])
+    expect(entries[0]!.textContent).toContain('运行中')
+    expect(entries[4]!.textContent).toContain('已跳过')
+
+    await click(entries[3]!.querySelector('button')!)
+    expect(opened).toEqual(['thread_b'])
+  })
+})
