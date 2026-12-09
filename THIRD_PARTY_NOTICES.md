@@ -424,3 +424,74 @@ Wave III adapts patterns from the project owner's local MIT reference snapshots:
 - **Mikka** (`reference/mikka-current` commit `1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`, MIT; full license at `legal/licenses/mikka/LICENSE`): mobile Pi pending-question polling and answer submission state handling adapted from `hooks/use-factory-questions.ts:48-63,123` into `apps/mobile/app/thread/[id].tsx` and `apps/mobile/src/loom/client.mjs`.
 
 Future reuse must record its exact snapshot commit and `path:line` here.
+
+## 20. Rakazo in-thread find (MIT)
+
+`apps/desktop/src/renderer/src/loom-native/{ThreadFindBar.tsx,thread-find.ts}`
+adapt the following files from the `rakazo` reference snapshot at commit
+`b6b3ec69b6dd5b1711437d86527082353c987982`:
+
+- `apps/web/src/pages/shell/chat/chat-find-bar.tsx:19-51,126-197` — match reveal, highlighting, navigation and keyboard controls.
+- `apps/web/src/pages/shell/chat/chat-find.ts:19-112` — locating text ranges across rendered nodes.
+- `apps/web/src/pages/shell/chat/use-message-jump.ts:101-133,147-164` — scoping an asynchronous message jump to the current conversation.
+
+LOOM takes the count and selected occurrence from Core and displays off-screen
+messages in a separate, read-only view rather than replacing the live transcript.
+
+```text
+MIT License
+
+Copyright (c) 2026 Rakazo contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Upstream NOTICE (the agent importer described here is not part of this port):
+
+```text
+Rakazo includes third-party code under the notices below.
+
+Importing a Grok Bot (packages/core/src/agent-import/grok-bot.ts) adapts the
+export prompt, reply repairs and export reading of
+OpenMausBot's shared/grok-import.ts, https://github.com/milind-soni/OpenMausBot,
+Copyright 2026 Milind Soni and OpenMausBot contributors, used under the Apache
+License, Version 2.0.
+
+That code in turn adapts the agent-importers plugin in hermes-official-plugins,
+https://github.com/NousResearch/hermes-official-plugins, Copyright (c) 2026
+Nous Research, used under the MIT License:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+```
