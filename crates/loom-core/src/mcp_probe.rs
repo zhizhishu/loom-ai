@@ -538,10 +538,25 @@ mod tests {
     async fn differentiates_http_responses_from_mcp_and_from_each_other() {
         for (code, headers, body, expected) in [
             (200, "Content-Type: text/html\r\n", "<html>", Endpoint::Html),
-            (200, "", "<!doctype html><title>Home</title>", Endpoint::Html),
-            (200, "", r#"{"result":"not JSON-RPC"}"#, Endpoint::Unrecognized),
+            (
+                200,
+                "",
+                "<!doctype html><title>Home</title>",
+                Endpoint::Html,
+            ),
+            (
+                200,
+                "",
+                r#"{"result":"not JSON-RPC"}"#,
+                Endpoint::Unrecognized,
+            ),
             (403, "", "", Endpoint::HttpError),
-            (503, "Content-Type: text/html\r\n", "<html>", Endpoint::ServerError),
+            (
+                503,
+                "Content-Type: text/html\r\n",
+                "<html>",
+                Endpoint::ServerError,
+            ),
         ] {
             let report = run_script(vec![reply(code, headers, body)]).await;
             assert_eq!(report.outcome, Outcome::Reachable(expected));
@@ -557,12 +572,18 @@ mod tests {
         assert_eq!(report.outcome, Outcome::AuthRequired(Challenge::Bearer));
         let mismatch = reply(405, "", "");
         let report = run_script(vec![reply(401, "", ""), mismatch.clone(), mismatch]).await;
-        assert_eq!(report.outcome, Outcome::AuthRequired(Challenge::Unspecified));
+        assert_eq!(
+            report.outcome,
+            Outcome::AuthRequired(Challenge::Unspecified)
+        );
         assert_eq!(report.strategy, Some(Strategy::Discover));
         for headers in ["", "WWW-Authenticate: Basic realm=\"a, Bearer token\"\r\n"] {
             let unauthorized = reply(401, headers, "");
             let report = run_script(vec![unauthorized.clone(), unauthorized]).await;
-            assert_eq!(report.outcome, Outcome::AuthRequired(Challenge::Unspecified));
+            assert_eq!(
+                report.outcome,
+                Outcome::AuthRequired(Challenge::Unspecified)
+            );
             assert_eq!(report.http_status, Some(401));
         }
     }
@@ -594,7 +615,10 @@ mod tests {
             vec![mismatch.clone(), mismatch, redirect],
         ] {
             let report = run_script(script).await;
-            assert_eq!(report.outcome, Outcome::Reachable(Endpoint::RedirectRefused));
+            assert_eq!(
+                report.outcome,
+                Outcome::Reachable(Endpoint::RedirectRefused)
+            );
             assert_eq!(report.http_status, Some(307));
         }
         assert_unused(&target).await;

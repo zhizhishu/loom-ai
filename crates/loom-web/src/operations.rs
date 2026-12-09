@@ -557,7 +557,13 @@ impl Operation {
             Self::Mcp | Self::McpRepair => project_mcp_config(value),
             Self::McpProbe => select_fields(
                 &value,
-                &["status", "classification", "httpStatus", "strategy", "latencyMs"],
+                &[
+                    "status",
+                    "classification",
+                    "httpStatus",
+                    "strategy",
+                    "latencyMs",
+                ],
             ),
             Self::McpCreate
             | Self::McpUpdate

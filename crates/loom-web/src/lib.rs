@@ -4739,7 +4739,10 @@ mod tests {
             json!({"error":{"code":"resource_not_found"}})
         );
         assert!(!super::member_operation_allowed(method, &request.params));
-        assert!(!super::tenant_core_operation_allowed(method, &request.params));
+        assert!(!super::tenant_core_operation_allowed(
+            method,
+            &request.params
+        ));
 
         let facts = json!({"status":"auth_required","classification":"bearer",
             "httpStatus":401,"strategy":"discover","latencyMs":12});
