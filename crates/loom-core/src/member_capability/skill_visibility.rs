@@ -42,7 +42,12 @@ pub(super) fn skill_is_visible_to_agent(
         params![skill_id, agent],
         |row| row.get(0),
     )?;
-    Ok(is_visible_to_agent(owner.as_deref(), &scope, agent, assigned))
+    Ok(is_visible_to_agent(
+        owner.as_deref(),
+        &scope,
+        agent,
+        assigned,
+    ))
 }
 
 #[cfg(test)]
@@ -59,15 +64,35 @@ mod tests {
                 scope == "global"
             );
         }
-        assert!(!is_visible_to_agent(Some("owner"), "invalid", "other", false));
+        assert!(!is_visible_to_agent(
+            Some("owner"),
+            "invalid",
+            "other",
+            false
+        ));
     }
 
     #[test]
     fn assigned_scope_admits_only_the_assignment_hit() {
-        assert!(is_visible_to_agent(Some("owner"), "assigned", "other", true));
-        assert!(!is_visible_to_agent(Some("owner"), "assigned", "other", false));
+        assert!(is_visible_to_agent(
+            Some("owner"),
+            "assigned",
+            "other",
+            true
+        ));
+        assert!(!is_visible_to_agent(
+            Some("owner"),
+            "assigned",
+            "other",
+            false
+        ));
         // A private Skill ignores a stale assignment row left by an earlier scope.
-        assert!(!is_visible_to_agent(Some("owner"), "private", "other", true));
+        assert!(!is_visible_to_agent(
+            Some("owner"),
+            "private",
+            "other",
+            true
+        ));
     }
 
     #[test]
@@ -91,7 +116,8 @@ mod tests {
         assert!(skill_is_visible_to_agent(&db, "s", "A").unwrap());
         assert!(skill_is_visible_to_agent(&db, "s", "B").unwrap());
         assert!(!skill_is_visible_to_agent(&db, "s", "C").unwrap());
-        db.execute_batch("DELETE FROM skill_agent_assignment").unwrap();
+        db.execute_batch("DELETE FROM skill_agent_assignment")
+            .unwrap();
         assert!(!skill_is_visible_to_agent(&db, "s", "B").unwrap());
     }
 }
