@@ -6704,5 +6704,14 @@
   "标签页": "Tabs",
   "按{0}排序": "Sort by {0}",
   "没有数据": "No data.",
-  "分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。": "The assignment outcome is not confirmed yet. Refresh to check, or retry the same request; the target and request ID will not change."
+  "分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。": "The assignment outcome is not confirmed yet. Refresh to check, or retry the same request; the target and request ID will not change.",
+  "最长依赖链（按任务数）": "Longest dependency chain (by task count)",
+  "没有未完成的任务。": "No unfinished tasks.",
+  "未完成任务之间没有未释放的依赖，高亮其中一项。": "No remaining dependencies link unfinished tasks. One task is highlighted.",
+  "仅计未完成任务和未释放的依赖，不估算工期，也不改变派工优先级。": "Only unfinished tasks linked by unreleased dependencies count. This does not estimate duration or change dispatch priority.",
+  "依赖关系仍在读取，暂不判定最长依赖链。": "Dependencies are still loading, so the longest chain is not determined yet.",
+  "依赖读取失败，暂不判定最长依赖链。": "Dependencies could not be read, so the longest chain is not determined.",
+  "依赖数据缺少任务端点，暂不判定最长依赖链。": "Dependency data is missing task endpoints, so the longest chain is not determined.",
+  "依赖数据存在循环，暂不判定最长依赖链。": "Dependency data contains a cycle, so the longest chain is not determined.",
+  "位于最长依赖链": "In the longest dependency chain"
 }

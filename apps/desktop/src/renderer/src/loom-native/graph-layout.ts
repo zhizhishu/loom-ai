@@ -1,5 +1,7 @@
 /** Deterministic fact-graph layout. Missing endpoints and cycles stay diagnostic;
  * timestamps never create edges and graph geometry never mutates domain state. */
+import type { LoomDependency, LoomPlan, LoomTask } from '@contracts'
+
 export type GraphEdge = { id: string; source: string; target: string; label: string; resolved?: boolean }
 export type PositionedNode = { id: string; x: number; y: number; column: number }
 export type GraphLayout = { nodes: PositionedNode[]; edges: GraphEdge[]; width: number; height: number; missingEdges: GraphEdge[]; cyclicIds: string[] }
@@ -46,6 +48,94 @@ export function layoutFactGraph(ids: readonly string[], input: readonly GraphEdg
   return { nodes, edges, missingEdges, cyclicIds,
     width: Math.max(320, ...nodes.map(node => node.x + GRAPH_NODE_WIDTH + PAD)),
     height: Math.max(220, ...nodes.map(node => node.y + GRAPH_NODE_HEIGHT + PAD)) }
+}
+
+/** No receipt yet is distinct from a successful read of zero dependencies. */
+export type DependencyRead =
+  | { status: 'loaded'; dependencies: readonly LoomDependency[] }
+  | { status: 'failed'; message: string }
+
+type DependencyScope = {
+  mission: { missionId: string }
+  plan: Pick<LoomPlan, 'planId' | 'revision'> | null
+  tasks: ReadonlyArray<Pick<LoomTask, 'taskId' | 'revision'>>
+}
+
+/** Replacing a task or plan can reuse its predecessor's revision number. */
+export function dependencyReadKey(bundles: readonly DependencyScope[]): string {
+  return JSON.stringify(bundles.map(({ mission, plan, tasks }) => [
+    mission.missionId, plan && [plan.planId, plan.revision], tasks.map(task => [task.taskId, task.revision])
+  ]))
+}
+
+export type DependencyChainUnknownReason = 'loading' | 'read_failed' | 'graph_incomplete' | 'graph_cyclic'
+export type DependencyChain =
+  | { status: 'known'; taskIds: string[]; edgeIds: string[]; taskCount: number }
+  | { status: 'unknown'; reason: DependencyChainUnknownReason }
+
+type ChainNode = {
+  id: string
+  order: number
+  incoming: LoomDependency[]
+  outdegree: number
+  length: number // longest remaining suffix, including this node; zero for a terminal task
+  next?: { node: ChainNode; edgeId: string }
+}
+
+// Longest-path traversal adapted from get_longest_path; see THIRD_PARTY_NOTICES.md.
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+/** Visit leaves first, so each candidate suffix is final before its parent uses it.
+ * All edges participate in cycle detection; only remaining dependencies extend a chain.
+ * Keep a successor per node, not a copy of every path: O(tasks + dependencies). */
+export function longestDependencyChain(
+  tasks: ReadonlyArray<Pick<LoomTask, 'taskId' | 'status'>>,
+  read: DependencyRead | undefined
+): DependencyChain {
+  if (!read) return { status: 'unknown', reason: 'loading' }
+  if (read.status === 'failed') return { status: 'unknown', reason: 'read_failed' }
+
+  const nodes = new Map<string, ChainNode>()
+  for (const { taskId, status } of tasks) {
+    if (nodes.has(taskId)) continue
+    nodes.set(taskId, { id: taskId, order: nodes.size, incoming: [], outdegree: 0,
+      length: status === 'done' || status === 'canceled' ? 0 : 1 })
+  }
+  for (const edge of read.dependencies) {
+    const from = nodes.get(edge.upstreamTaskId), to = nodes.get(edge.downstreamTaskId)
+    if (!from || !to) return { status: 'unknown', reason: 'graph_incomplete' }
+    from.outdegree++
+    to.incoming.push(edge)
+  }
+
+  const queue = [...nodes.values()].filter(node => node.outdegree === 0)
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const to = queue[cursor]!
+    for (const edge of to.incoming) {
+      const from = nodes.get(edge.upstreamTaskId)!
+      if (--from.outdegree === 0) queue.push(from)
+      if (edge.resolution !== null || from.length === 0 || to.length === 0) continue
+      const length = 1 + to.length
+      const next = from.next
+      // Equal suffixes: prefer the first differing task in input order, then edge ID for parallel edges.
+      if (length > from.length || (length === from.length && next &&
+        (to.order < next.node.order || (to === next.node && edge.dependencyId < next.edgeId)))) {
+        from.length = length
+        from.next = { node: to, edgeId: edge.dependencyId }
+      }
+    }
+  }
+  if (queue.length !== nodes.size) return { status: 'unknown', reason: 'graph_cyclic' }
+
+  // Strict comparison picks the first tied start, including a singleton when every edge is absent/released.
+  let first: ChainNode | undefined
+  for (const node of nodes.values()) if (node.length > (first?.length ?? 0)) first = node
+  const taskIds: string[] = [], edgeIds: string[] = []
+  for (let node: ChainNode | undefined = first; node; node = node.next?.node) {
+    taskIds.push(node.id)
+    if (node.next) edgeIds.push(node.next.edgeId)
+  }
+  return { status: 'known', taskIds, edgeIds, taskCount: taskIds.length }
 }
 
 export function graphEdgePath(from: PositionedNode, to: PositionedNode): string {
