@@ -24,7 +24,7 @@ pub(crate) use skill_source::require_selectable as require_selectable_skill_sour
 pub(crate) use skill_source::{
     ID_PREFIX as SKILL_SOURCE_ID_PREFIX, SCHEMA_SQL as SKILL_SOURCE_SCHEMA_SQL, SelectedSource,
     admit_library_root as admit_skill_library_root, schema_matches as skill_source_schema_matches,
-    selected_library_sources, verify_selected_source as verify_selected_skill_source,
+    verify_selected_source as verify_selected_skill_source,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -304,6 +304,26 @@ fn library_stamps(database: &Database) -> Result<BTreeMap<String, skill_source::
             )
         })
         .collect())
+}
+
+/// Every `library:` Skill this member selected and may still see. A new Run
+/// re-judges visibility here, so a scope or assignment change since the
+/// checkbox drops delivery instead of resurrecting the old selection.
+pub(crate) fn selected_library_sources(
+    connection: &Connection,
+    agent_id: &str,
+) -> Result<Vec<SelectedSource>> {
+    let mut visible = Vec::new();
+    for source in skill_source::selected_library_sources(connection, agent_id)? {
+        let skill_id = source
+            .id
+            .strip_prefix(SKILL_SOURCE_ID_PREFIX)
+            .unwrap_or_default();
+        if skill_visibility::skill_is_visible_to_agent(connection, skill_id, agent_id)? {
+            visible.push(source);
+        }
+    }
+    Ok(visible)
 }
 
 pub(crate) fn get_member_capability_catalog(
@@ -806,11 +826,11 @@ fn catalog_pieces_scoped(
     }
     // Registered imported Skills are extra catalog rows; the toolbox list above is unchanged.
     for registered in skill_source::list(database)? {
-        if !skill_visibility::is_visible_to_agent(
-            registered.stamp.owner_agent_id.as_deref(),
-            &registered.stamp.visibility_scope,
+        if !skill_visibility::skill_is_visible_to_agent(
+            connection,
+            &registered.skill_id,
             &profile.agent_id,
-        ) {
+        )? {
             continue;
         }
         let id = skill_source::item_id(&registered.skill_id);
@@ -2069,6 +2089,7 @@ mod tests {
             expected_version: imported.version,
             patch: SkillMetadataPatch {
                 visibility_scope: Some("assigned".to_string()),
+                assigned_agent_ids: None,
                 learned_state: None,
                 pinned: None,
                 locked: None,

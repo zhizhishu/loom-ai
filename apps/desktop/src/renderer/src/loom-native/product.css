@@ -332,3 +332,46 @@
 .ln-room-person>span.ln-room-lead-badge,.ln-member-row-actions>.ln-room-lead-badge{display:inline-flex;flex-direction:row;align-items:center;flex:0 0 auto;font-size:10px;line-height:16px;color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 9%,transparent);border-radius:999px;padding:2px 7px;white-space:nowrap}
 .ln-members-empty{margin:4px 0 18px;border:1px dashed var(--ln-soft-line);border-radius:14px;background:var(--ln-soft-fill)}
 @media(max-width:520px){.ln-member-row{align-items:flex-start;flex-wrap:wrap}.ln-member-row-actions{width:100%;justify-content:flex-start;padding-left:45px}.ln-room-person{min-height:72px}.ln-member-runtime-badge{max-width:96px}}
+
+/* Inline evidence diff: fit the chat column rather than imposing the drawer's
+   520px line width. A wrapped replacement still occupies one comparison row. */
+.ln-split-diff-preview {
+  --ln-split-diff-border: var(--ln-line, var(--evidence-line));
+  --ln-split-diff-muted: var(--ln-muted, var(--evidence-muted));
+  --ln-split-diff-fill: var(--ln-soft-fill, var(--diff-hunk-soft));
+  min-width: 0;
+  color: var(--ln-text, var(--evidence-ink));
+  font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.ln-split-diff-controls { margin: 4px; font-family: system-ui, sans-serif; }
+.ln-split-diff-controls button { padding: 3px 9px; }
+.ln-split-diff-preview .modified-file-diff-line {
+  display: grid;
+  grid-template-columns: 2ch repeat(2, minmax(4ch, max-content)) minmax(0, 1fr);
+  min-width: 0;
+}
+.ln-split-diff-preview .modified-file-diff-line > span { color: var(--ln-split-diff-muted); text-align: center; user-select: none; }
+.ln-split-diff-preview .modified-file-diff-line:is(.is-hunk, .is-metadata), .ln-split-diff-note {
+  min-width: 0;
+  padding: 2px 6px;
+  color: var(--ln-split-diff-muted);
+  background: var(--ln-split-diff-fill);
+}
+.ln-split-diff-preview .modified-file-diff-line:is(.is-hunk, .is-metadata) { display: block; }
+.ln-split-diff-preview .modified-file-diff-line code, .ln-split-diff-table code {
+  min-width: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ln-split-diff-table { width: 100%; table-layout: fixed; border-collapse: collapse; font: inherit; }
+.ln-split-diff-table th { padding: 2px 6px; text-align: start; color: var(--ln-split-diff-muted); }
+.ln-split-diff-cell { padding: 0; vertical-align: top; }
+.ln-split-diff-cell:first-child, .ln-split-diff-table th:first-child { border-inline-end: 1px solid var(--ln-split-diff-border); }
+.ln-split-diff-cell.is-empty { background: var(--ln-split-diff-fill); }
+.ln-split-diff-preview .is-addition { background: color-mix(in srgb, var(--ln-success, var(--diff-add)) 14%, transparent); }
+.ln-split-diff-preview .is-deletion { background: color-mix(in srgb, var(--ln-danger, var(--diff-remove)) 14%, transparent); }
+.ln-split-diff-line { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 1ch; padding: 2px 5px; }
+.ln-split-diff-gutter { min-width: 4ch; color: var(--ln-split-diff-muted); text-align: end; white-space: pre; user-select: none; font-variant-numeric: tabular-nums; }
+.ln-split-diff-preview .ln-split-diff-more { width: 100%; padding: 5px 8px; border-top: 1px solid var(--ln-split-diff-border); color: var(--ln-split-diff-muted); text-align: start; font-family: system-ui, sans-serif; }
+.ln-split-diff-more:hover { background: var(--ln-split-diff-fill); }
