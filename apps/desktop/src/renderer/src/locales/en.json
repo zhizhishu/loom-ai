@@ -6736,5 +6736,14 @@
   "正在读取助手名单…": "Loading assistants…",
   "还没有可指定的助手。先创建助手，再回来指定。": "No assistants available to assign yet. Create an assistant first.",
   "还没读到已保存的指定助手名单，先刷新再改，避免把已有助手清空。": "Saved assistant assignments have not loaded yet. Refresh before editing to avoid clearing them.",
-  "指定助手已保存。": "Assigned assistants saved."
+  "指定助手已保存。": "Assigned assistants saved.",
+  "最长依赖链（按任务数）": "Longest dependency chain (by task count)",
+  "没有未完成的任务。": "No unfinished tasks.",
+  "未完成任务之间没有未释放的依赖，高亮其中一项。": "No remaining dependencies link unfinished tasks. One task is highlighted.",
+  "仅计未完成任务和未释放的依赖，不估算工期，也不改变派工优先级。": "Only unfinished tasks linked by unreleased dependencies count. This does not estimate duration or change dispatch priority.",
+  "依赖关系仍在读取，暂不判定最长依赖链。": "Dependencies are still loading, so the longest chain is not determined yet.",
+  "依赖读取失败，暂不判定最长依赖链。": "Dependencies could not be read, so the longest chain is not determined.",
+  "依赖数据缺少任务端点，暂不判定最长依赖链。": "Dependency data is missing task endpoints, so the longest chain is not determined.",
+  "依赖数据存在循环，暂不判定最长依赖链。": "Dependency data contains a cycle, so the longest chain is not determined.",
+  "位于最长依赖链": "In the longest dependency chain"
 }

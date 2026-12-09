@@ -370,3 +370,20 @@ a.ln-openui-chip{color:var(--ln-blue);text-decoration:underline;text-underline-o
 .ln-automation-run{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:8px;background:var(--ln-card);border:1px solid var(--ln-line)}
 .ln-automation-run-state{font-size:12px;font-weight:500}
 @media(max-width:820px){.ln-automation-body{grid-template-columns:1fr}.ln-automation-list{border-right:0;border-bottom:1px solid var(--ln-line);max-height:42vh}}
+
+/* Keep the chain stripe distinct from the blue selection ring and keyboard focus outline. */
+.ln-fact-graph{--ln-chain:#9c5f1c;--ln-chain-fill:color-mix(in srgb,var(--ln-chain) 8%,var(--ln-bg))}
+.ln-app[data-theme=night] .ln-fact-graph{--ln-chain:#e2b184}
+.ln-graph-critical{display:flex;align-items:center;flex-wrap:wrap;gap:3px 7px;margin:0;padding:8px 12px;border-bottom:1px solid var(--ln-line);font-size:12px;line-height:1.65;color:var(--ln-muted)}
+.ln-graph-critical-swatch{flex:0 0 3px;width:3px;height:13px;border-radius:2px;background:var(--ln-chain)}
+.ln-graph-critical strong{font-size:12px;font-weight:600;color:var(--ln-text)}
+.ln-graph-critical-count{font-weight:600;color:var(--ln-chain);font-variant-numeric:tabular-nums}
+.ln-graph-critical-note{min-width:0;overflow-wrap:anywhere}
+.ln-app .ln-graph-node.is-critical{background:var(--ln-chain-fill)!important}
+.ln-app .ln-graph-node.is-critical:not(.is-focused){box-shadow:inset 3px 0 0 var(--ln-chain),0 2px 7px #00000005}
+.ln-app .ln-graph-node.is-focused.is-critical{box-shadow:inset 3px 0 0 var(--ln-chain),0 0 0 2px color-mix(in srgb,var(--ln-blue) 13%,transparent)}
+.ln-graph-edges g.is-critical>path{stroke:var(--ln-chain);stroke-width:2.6}
+.ln-graph-edges marker path{stroke:context-stroke}
+.ln-graph-edges g.is-critical>text{fill:var(--ln-chain);font-weight:600}
+@media(forced-colors:active){.ln-app .ln-graph-node.is-critical{border-inline-start:4px double ButtonText}.ln-graph-edges g.is-critical>path{stroke:CanvasText}}
+@media(max-width:520px){.ln-graph-critical{padding:7px 10px}.ln-graph-critical-note{flex-basis:100%}}
