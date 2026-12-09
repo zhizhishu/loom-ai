@@ -7,6 +7,7 @@ import { RunningText } from './RunningText'
 import { ExecutionStatusGlyph } from './ExecutionStatusGlyph'
 import { useOptionalFilePreview } from './FilePreviewContext'
 import { exactMutationDiffLines, inlineDiffLines } from './file-changes-presentation'
+import { CompactSplitDiff } from './CompactSplitDiff'
 import { openAgentRunActivityFilePreview, runFileOperationEvidencePath } from './agent-run-file-preview'
 import { readErrorMessage } from './error-message'
 import {
@@ -427,27 +428,12 @@ export function ModifiedFileRow({ threadId, change, semanticKind, completeEviden
           {expanded && diff === null && (diffError
             ? <div role="status"><UiText zh={"文件差异读取失败。"} /><button className="quiet-button compact" type="button" onClick={() => setRetry(value => value + 1)}><UiText zh={"重试"} /></button></div>
             : <div role="status"><UiText zh={"正在读取文件差异…"} /></div>)}
-          {lines.map((line, index) => fragmentDiff
-            ? (
-                <div className={`modified-file-diff-line is-${line.kind}`} key={`${index}:${line.text}`}>
-                  <span aria-hidden="true">{line.kind === 'addition' ? '+' : '-'}</span>
-                  <code>{line.text || ' '}</code>
-                </div>
-              )
-            : line.kind === 'hunk' || line.kind === 'metadata'
-            ? (
-                <div className={`modified-file-diff-line is-${line.kind}`} key={`${index}:${line.text}`}>
-                  <code>{line.text}</code>
-                </div>
-              )
-            : (
-                <div className={`modified-file-diff-line is-${line.kind}`} key={`${index}:${line.text}`}>
-                  <span aria-hidden="true">{line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '−' : ''}</span>
-                  <span aria-hidden="true">{line.oldLine ?? ''}</span>
-                  <span aria-hidden="true">{line.newLine ?? ''}</span>
-                  <code>{line.text || ' '}</code>
-                </div>
-              ))}
+          {fragmentDiff ? lines.map((line, index) => (
+            <div className={`modified-file-diff-line is-${line.kind}`} key={`${index}:${line.text}`}>
+              <span aria-hidden="true">{line.kind === 'addition' ? '+' : '-'}</span>
+              <code>{line.text || ' '}</code>
+            </div>
+          )) : expanded && diff !== null && <CompactSplitDiff lines={lines} />}
       </div>
     </details>
   )

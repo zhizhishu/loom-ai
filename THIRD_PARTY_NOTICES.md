@@ -449,7 +449,222 @@ schedule discriminants (`daily`, `weekdays`, `weekly`, `once`, `cron`,
 `manual`), project references and versioned writes are LOOM-specific and not
 transplanted from the reference.
 
-## 21. Persona Markdown Import Diff Preview (MIT)
+## 21. AgenTeam short CJK memory search (MIT)
+
+The two-character fallback in `crates/loom-core/src/memory_retrieval.rs` adapts
+`KnowledgeSearchTerms.pairs` from the local MIT snapshot of
+[`Stonewuu/agenteam`](https://github.com/Stonewuu/agenteam) at commit
+`e3a5b1373fad76dfdd53613457857020424d117f`, file
+`agenteam-server/src/main/java/com/stonewu/agenteam/mapper/knowledge/KnowledgeSearchTerms.java:37-54`.
+LOOM matches adjacent NFC code points within an authorized current body or a
+single retrieval key, folding ASCII case for mixed pairs. It does not copy the
+Java index, hex encoding or resource-prefix scheme. Longer queries still use
+SQLite FTS5. The snapshot's `LICENSE` follows:
+
+```text
+MIT License
+
+Copyright (c) 2026 AgenTeam contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 22. Rakazo in-thread find (MIT)
+
+`apps/desktop/src/renderer/src/loom-native/{ThreadFindBar.tsx,thread-find.ts}`
+adapt the following files from the `rakazo` reference snapshot at commit
+`b6b3ec69b6dd5b1711437d86527082353c987982`:
+
+- `apps/web/src/pages/shell/chat/chat-find-bar.tsx:19-51,126-197` — match reveal, highlighting, navigation and keyboard controls.
+- `apps/web/src/pages/shell/chat/chat-find.ts:19-112` — locating text ranges across rendered nodes.
+- `apps/web/src/pages/shell/chat/use-message-jump.ts:101-133,147-164` — scoping an asynchronous message jump to the current conversation.
+
+LOOM takes the count and selected occurrence from Core and displays off-screen
+messages in a separate, read-only view rather than replacing the live transcript.
+
+```text
+MIT License
+
+Copyright (c) 2026 Rakazo contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Upstream NOTICE (the agent importer described here is not part of this port):
+
+```text
+Rakazo includes third-party code under the notices below.
+
+Importing a Grok Bot (packages/core/src/agent-import/grok-bot.ts) adapts the
+export prompt, reply repairs and export reading of
+OpenMausBot's shared/grok-import.ts, https://github.com/milind-soni/OpenMausBot,
+Copyright 2026 Milind Soni and OpenMausBot contributors, used under the Apache
+License, Version 2.0.
+
+That code in turn adapts the agent-importers plugin in hermes-official-plugins,
+https://github.com/NousResearch/hermes-official-plugins, Copyright (c) 2026
+Nous Research, used under the MIT License:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+```
+
+## 23. Codeg compact diff (MIT)
+
+The inline chat diff adapts two files from the project owner's local `codeg`
+snapshot at commit `fdf843a9418110e5f7c3064d2f9e7813f3338604`:
+
+- `src/components/diff/unified-diff-preview.tsx:548-620` — positional pairing
+  of deletion/addition runs, adapted in `apps/desktop/src/renderer/src/split-diff-rows.ts`.
+- `src/components/diff/compact-diff.tsx:17-21,112-140,240-270` — the 400-row
+  preview and compact old/new columns, adapted in
+  `apps/desktop/src/renderer/src/CompactSplitDiff.tsx` and `loom-native/product.css`
+  in the same renderer directory. LOOM caps rows in the selected layout, after
+  pairing in split mode. It uses its existing patch reader and evidence loader;
+  no upstream parser or dependency is included.
+
+Original MIT license:
+
+```text
+MIT License
+
+Copyright (c) 2026 xintaofei and Codeg contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 24. WorkMap remaining dependency chain (MIT)
+
+`apps/desktop/src/renderer/src/loom-native/graph-layout.ts` adapts the
+topological longest-path algorithm from Microsoft UFO (local reference
+`reference/ufo-galaxy`), commit `eae3c0a8d168c47cb10df0652e293e092eda1078`,
+[`galaxy/constellation/task_constellation.py:549–608`, `get_longest_path`](https://github.com/microsoft/UFO/blob/eae3c0a8d168c47cb10df0652e293e092eda1078/galaxy/constellation/task_constellation.py#L549-L608).
+LOOM walks from the leaves, counts unfinished tasks joined by unreleased
+dependencies, chooses tied paths deterministically and returns a real
+one-task path for isolated work. An unread or invalid graph yields no
+conclusion. No upstream Python runtime is bundled.
+
+Upstream license:
+
+```text
+Copyright (c) Microsoft Corporation.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED *AS IS*, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 25. pi-desktop Workspace Search Reference (MIT)
+
+LOOM's workspace search adapts the page/settings destinations and keyboard
+listbox interaction from [pi-desktop, `apps/desktop/src/components/SearchDialog.tsx`
+(lines 25–30, 205–246, 346–385)](https://github.com/vastsa/PI-Desktop/blob/0844145986a974b04c10631244731f8cfa9aca9d/apps/desktop/src/components/SearchDialog.tsx),
+commit `0844145986a974b04c10631244731f8cfa9aca9d`. No command execution is ported.
+
+```text
+MIT License
+
+Copyright (c) 2026 vastsa and PI-Desktop contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 26. Persona Markdown Import Diff Preview (MIT)
 
 `apps/desktop/src/renderer/src/loom-native/persona-import-diff.ts` adapts
 `lineDiff` from [agent-purge](https://github.com/ZiChuanLan/agent-purge)
