@@ -3026,7 +3026,7 @@
   "暂时无法确认保存结果，请重新载入后核对配置。填写内容已保留。": "The save result could not be confirmed. Reload and check the configuration. Your entries have been preserved.",
   "运行环境尚未完成验证，请先检查智能体。填写内容已保留。": "The Agent environment has not been verified. Check the Agent first. Your entries have been preserved.",
   "当前运行环境不可用，请检查智能体。填写内容已保留。": "The Agent environment is unavailable. Check the Agent. Your entries have been preserved.",
-  "DeepSeek Harness 需要 0.1.5-rc.2 或更高版本。": "DeepSeek Harness requires version 0.1.5-rc.2 or later.",
+  "DeepSeek Harness 需要 0.2.0-rc.2 或更高版本。": "DeepSeek Harness requires version 0.2.0-rc.2 or later.",
   "执行组件：{0}": "Execution component: {0}",
   "重启中": "Restarting",
   "{0} 小时": "{0} hr",
