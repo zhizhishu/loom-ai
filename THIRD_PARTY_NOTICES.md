@@ -424,3 +424,27 @@ Wave III adapts patterns from the project owner's local MIT reference snapshots:
 - **Mikka** (`reference/mikka-current` commit `1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`, MIT; full license at `legal/licenses/mikka/LICENSE`): mobile Pi pending-question polling and answer submission state handling adapted from `hooks/use-factory-questions.ts:48-63,123` into `apps/mobile/app/thread/[id].tsx` and `apps/mobile/src/loom/client.mjs`.
 
 Future reuse must record its exact snapshot commit and `path:line` here.
+
+## 20. Automation Workspace Port (MIT)
+
+`apps/desktop/src/renderer/src/loom-native/AutomationWorkspace.tsx` and
+`automation-draft.ts` port the automation list/editor surface from the local
+`mikka-current` snapshot at commit
+`a7d2d4c8932a09993ccf1daa88065df73b000746`:
+
+- `components/automations/automations-page.tsx`: list/detail framing, draft
+  entry point and run-history presentation, adapted to LOOM's
+  `automations.*` client commands and `AutomationView` contract.
+- `components/automations/automation-editor.tsx`: name, prompt, member,
+  workspace and schedule fields with save/close guards, adapted to LOOM's
+  `CreateAutomationCommand` / `UpdateAutomationCommand` without Mikka's bot,
+  cloud-machine or event-trigger fields.
+- `components/automations/automation-draft.ts` and
+  `automation-summary.ts`: `AutomationDraft`, `emptyDraft`, `draftFrom`,
+  `definitionFrom` and the one-line schedule summary.
+
+Copyright (c) 2026 Aspectly Labs and Mikka contributors. The full MIT text
+retained at `legal/licenses/mikka/LICENSE` also covers this snapshot. LOOM's
+schedule discriminants (`daily`, `weekdays`, `weekly`, `once`, `cron`,
+`manual`), project references and versioned writes are LOOM-specific and not
+transplanted from the reference.
