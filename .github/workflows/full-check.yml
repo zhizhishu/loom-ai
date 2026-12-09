@@ -404,7 +404,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $sourceRoot | Out-Null
           Copy-Item scripts/runtime/pi-source/package.json, scripts/runtime/pi-source/package-lock.json -Destination $sourceRoot
           npm ci --prefix $sourceRoot --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'Locked Pi 0.85.1 source install failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Locked pinned Pi source install failed' }
           node scripts/package-embedded-pi.mjs --source (Join-Path $sourceRoot 'node_modules/@earendil-works/pi-coding-agent') --node (Get-Command node).Source --launcher-built (Resolve-Path 'target/debug/loom-pi-launcher.exe').Path --destination $runtime
           if ($LASTEXITCODE -ne 0) { throw 'Pinned native Pi staging failed' }
           node scripts/package-embedded-pi.mjs --verify --destination $runtime

@@ -198,6 +198,11 @@ jobs:
             for (const required of ["loom-server", "loom-host", "loom", "web-ui/index.html", "skills/cli-operations/SKILL.md", "runtime/pi/pi-bundle.json", "runtime/pi/pi", "runtime/pi/node/node", "runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts", "runtime/extensions/pi-purge/upstream/LICENSE", "scripts/loom-canvas/compile-canvas.mjs", "linux-abi.json", "LICENSE"]) {
               if (!(required in manifest.files)) throw new Error(`package is missing ${required}`);
             }
+            // Interlock: the crate pin and the packaged bundle must name one Pi version.
+            const pinned = /^pub const EMBEDDED_PI_VERSION: &str = "([^"]+)";$/m.exec(readFileSync("crates/loom-core/src/embedded_pi.rs", "utf8"))[1];
+            const bundled = JSON.parse(readFileSync("out/server/linux-x64/runtime/pi/pi-bundle.json", "utf8")).piVersion;
+            if (bundled !== pinned) throw new Error(`pi-bundle.json piVersion ${JSON.stringify(bundled)} is not EMBEDDED_PI_VERSION ${JSON.stringify(pinned)}`);
+            console.log(`embedded Pi interlock ok: ${pinned}`);
             console.log(`manifest ok: ${manifest.commit} ${manifest.target} ${manifest.profile} dirty=${manifest.dirty}`);
           '
 

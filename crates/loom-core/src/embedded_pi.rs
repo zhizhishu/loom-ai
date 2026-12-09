@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 /// while native Pi stays available as a later candidate.
 pub const EMBEDDED_PI_ROOT_ENV: &str = "LOOM_EMBEDDED_PI_ROOT";
 /// The only Pi version this crate admits for the embedded runtime.
-pub const EMBEDDED_PI_VERSION: &str = "0.85.1";
+pub const EMBEDDED_PI_VERSION: &str = "1.8.0";
 pub const EMBEDDED_PI_MANIFEST_FILE: &str = "pi-bundle.json";
 pub const EMBEDDED_PI_SCHEMA: u64 = 1;
 
@@ -50,9 +50,9 @@ const MANIFEST_KEYS: [&str; 12] = [
     "treeSha256",
 ];
 
-const CODE_EXTENSIONS: [&str; 15] = [
+const CODE_EXTENSIONS: [&str; 18] = [
     "js", "mjs", "cjs", "ts", "mts", "cts", "node", "exe", "dll", "cmd", "bat", "ps1", "sh", "so",
-    "wasm",
+    "dylib", "wasm", "jar", "py",
 ];
 
 /// A verified embedded Pi bundle. Every path is absolute, canonical, and

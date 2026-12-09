@@ -2,7 +2,7 @@
 //!
 //! One parent AgentRun may dispatch a bounded, read-only Pi child through the existing authenticated
 //! [`super::PiRuntime`] (never a second DB, scheduler, inbox or child AgentRun). The child is the same
-//! bundled Pi 0.85.1 binary, the same canonical workspace and the SAME shared guard as the parent, but
+//! bundled Pi binary, the same canonical workspace and the SAME shared guard as the parent, but
 //! with:
 //!
 //! - tools narrowed to the parent's effective tools ∩ `{read}` (always exactly `read`);
@@ -720,10 +720,12 @@ fn compose_child_prompt(
     prompt
 }
 
-/// The exact child argv. `--tools read` is a strict allowlist across built-in, extension and custom
-/// tools; `--no-extensions`/`--no-skills`/`--no-context-files`/`--no-prompt-templates` remove every
-/// ambient tool source, and the only explicit extension is the SAME shared guard bytes the parent
-/// runs under. There is no workflow/question/MCP/purge extension and no session persistence.
+/// The exact child argv. `--tools read` narrows the native tool set (built-in, extension, custom)
+/// but does not disable MCP on its own; `--no-extensions`/`--no-skills`/`--no-context-files`/
+/// `--no-prompt-templates`/`--no-mcp` remove the other ambient sources, the last one by keeping Pi
+/// from connecting to any MCP server its configuration names. The only explicit extension is the
+/// SAME shared guard bytes the parent runs under: no workflow/question/MCP/purge extension and no
+/// session persistence.
 fn child_arguments(
     guard_path: &Path,
     model: Option<(&str, &str)>,
@@ -739,6 +741,7 @@ fn child_arguments(
         "--no-skills".to_string(),
         "--no-context-files".to_string(),
         "--no-prompt-templates".to_string(),
+        "--no-mcp".to_string(),
         "--tools".to_string(),
         "read".to_string(),
     ];
@@ -3392,6 +3395,7 @@ mod tests {
             ("--no-skills", None),
             ("--no-context-files", None),
             ("--no-prompt-templates", None),
+            ("--no-mcp", None),
         ] {
             assert!(
                 args.iter().any(|argument| argument == flag),

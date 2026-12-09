@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import {
   MANAGED_PI_FLAGS,
   ManagedPiRpcSupervisor,
+  P1B_VERIFIED_PI,
   PINNED_PI,
   activatePurge,
   assertSandboxRoot,
@@ -111,8 +112,8 @@ function createSandbox(t, manifestOverrides = {}) {
   const fakePath = join(root, 'fake-pi.mjs')
   writeFileSync(fakePath, FAKE_PI_SOURCE)
   const manifest = {
-    piVersion: PINNED_PI.version,
-    treeSha256: PINNED_PI.treeSha256,
+    piVersion: P1B_VERIFIED_PI.version,
+    treeSha256: P1B_VERIFIED_PI.treeSha256,
     extensionSha256: sha256Hex(EXTENSION_SOURCE),
     ...manifestOverrides
   }
@@ -145,13 +146,20 @@ function trySymlink(target, linkPath, type) {
 }
 
 test('verifyManifestPin accepts the pinned bundle and rejects drift', () => {
-  const good = { piVersion: PINNED_PI.version, treeSha256: PINNED_PI.treeSha256, extensionSha256: 'a'.repeat(64) }
+  const good = { piVersion: P1B_VERIFIED_PI.version, treeSha256: P1B_VERIFIED_PI.treeSha256, extensionSha256: 'a'.repeat(64) }
   assert.deepEqual(verifyManifestPin(good), { ok: true })
 
   assert.equal(verifyManifestPin({ ...good, piVersion: '1.0.4' }).ok, false)
   assert.equal(verifyManifestPin({ ...good, treeSha256: 'b'.repeat(64) }).ok, false)
   assert.equal(verifyManifestPin({ ...good, extensionSha256: 'not-a-digest' }).ok, false)
   assert.equal(verifyManifestPin(null).ok, false)
+
+  // Fail-closed on the current 1.8.0 pin: no 1.8.0 tree digest was ever measured, so the
+  // managed supervisor refuses 1.8.0 with ANY digest, including the legacy 0.85.1 one.
+  const current = { piVersion: PINNED_PI.version, extensionSha256: 'a'.repeat(64) }
+  assert.equal(verifyManifestPin({ ...current, treeSha256: 'c'.repeat(64) }).ok, false)
+  assert.equal(verifyManifestPin({ ...current, treeSha256: P1B_VERIFIED_PI.treeSha256 }).ok, false)
+  assert.equal(verifyManifestPin({ ...current, treeSha256: P1B_VERIFIED_PI.treeSha256 }).errors.includes('piVersion_must_match_pinned_bundle'), true)
 })
 
 test('computeTreeSha256 is order-independent and detects tampering', (t) => {
