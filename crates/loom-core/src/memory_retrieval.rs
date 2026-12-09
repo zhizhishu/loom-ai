@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::{
@@ -27,6 +28,7 @@ pub const MEMORY_SEARCH_QUERY_MAX_BYTES: usize = 512;
 pub const MEMORY_SEARCH_MAX_RESULTS: i64 = 6;
 pub const MEMORY_SEARCH_SNIPPET_MAX_BYTES: usize = 256;
 pub const MEMORY_SEARCH_ALL_SNIPPETS_MAX_BYTES: usize = 2_048;
+const MEMORY_SEARCH_SNIPPET_LEAD_CHARS: usize = 24;
 pub const MEMORY_READ_MAX_IDS: usize = 4;
 pub const MEMORY_READ_BODY_MAX_BYTES: usize = 8_192;
 pub const MEMORY_VIEW_OUTPUT_MAX_BYTES: usize = 64 * 1_024;
@@ -257,14 +259,22 @@ impl MemoryRetrievalService {
         attested_run: Option<(&str, i64)>,
     ) -> Result<MemorySearchOutput> {
         let identity = authenticate(database, invocation, attested_run)?;
-        let query = invocation.input.query.trim();
+        Self::search_for_identity(database, &identity, &invocation.input)
+    }
+
+    fn search_for_identity(
+        database: &Database,
+        identity: &ReadIdentity,
+        input: &MemorySearchInput,
+    ) -> Result<MemorySearchOutput> {
+        let query = input.query.trim();
         if query.is_empty() || query.len() > MEMORY_SEARCH_QUERY_MAX_BYTES {
             return Err(tool_error(
                 "memory.invalid_input",
                 "query must contain 1 to 512 UTF-8 bytes",
             ));
         }
-        let limit = invocation.input.limit.unwrap_or(MEMORY_SEARCH_MAX_RESULTS);
+        let limit = input.limit.unwrap_or(MEMORY_SEARCH_MAX_RESULTS);
         if !(1..=MEMORY_SEARCH_MAX_RESULTS).contains(&limit) {
             return Err(tool_error(
                 "memory.invalid_input",
@@ -283,62 +293,54 @@ impl MemoryRetrievalService {
             ));
         }
 
-        let accessible = accessible_active_memory_ids(database, &identity.run)?;
+        let accessible = accessible_active_memories(database, &identity.run)?;
         if accessible.is_empty() {
             return Ok(MemorySearchOutput {
                 results: Vec::new(),
             });
         }
-        let accessible_json = serde_json::to_string(&accessible)?;
-        let fts_query = format!("\"{}\"", query.replace('"', "\"\""));
-        let rows = {
-            let mut statement = database.connection().prepare(
-                r#"
-                SELECT memory_id, revision_id,
-                       snippet(memory_fts, 3, '', '', '…', 32),
-                       bm25(memory_fts, 0.0, 0.0, 6.0, 1.0)
-                FROM memory_fts
-                WHERE memory_fts MATCH ?1
-                  AND memory_id IN (SELECT value FROM json_each(?2))
-                ORDER BY 4, memory_id
-                LIMIT ?3
-                "#,
-            )?;
-            statement
-                .query_map(params![fts_query, accessible_json, limit], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })
-                .map_err(|error| {
-                    tool_error(
-                        "memory.search_unavailable",
-                        &format!("Memory search failed closed: {error}"),
-                    )
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
+        let query_digest = sha256(query.as_bytes());
+        let pair = cjk_pair_query(query);
+        let matches = if let Some(pair) = pair.as_deref() {
+            authorized_pair_matches(accessible, pair, limit)
+        } else {
+            let ids: Vec<_> = accessible.into_iter().map(|memory| memory.id).collect();
+            indexed_matches(database, query, &serde_json::to_string(&ids)?, limit)?
         };
         let mut results = Vec::new();
         let mut snippet_budget = MEMORY_SEARCH_ALL_SNIPPETS_MAX_BYTES;
-        let query_digest = sha256(query.as_bytes());
-        for (memory_id, revision_id, raw_snippet) in rows {
-            let Some(memory) = MemoryService::default().get(database, &memory_id)? else {
-                mark_search_unavailable(database, "memory_fts_orphan")?;
-                return Err(tool_error(
-                    "memory.search_unavailable",
-                    "Memory search index integrity check failed",
-                ));
+        for SearchMatch {
+            memory_id,
+            revision_id,
+            snippet: raw_snippet,
+        } in matches
+        {
+            let memory = match MemoryService::default().get(database, &memory_id)? {
+                Some(memory)
+                    if memory.lifecycle == "active"
+                        && memory.current_revision_id.as_deref() == Some(revision_id.as_str()) =>
+                {
+                    memory
+                }
+                // A concurrent write can invalidate a candidate read from current state.
+                // Only a mismatch from the independent FTS index is an integrity error.
+                _ if pair.is_some() => continue,
+                stale => {
+                    let diagnostic = if stale.is_some() {
+                        "memory_fts_stale_revision"
+                    } else {
+                        "memory_fts_orphan"
+                    };
+                    mark_search_unavailable(database, diagnostic)?;
+                    return Err(tool_error(
+                        "memory.search_unavailable",
+                        "Memory search index integrity check failed",
+                    ));
+                }
             };
-            if memory.current_revision_id.as_deref() != Some(revision_id.as_str())
-                || memory.lifecycle != "active"
-            {
-                mark_search_unavailable(database, "memory_fts_stale_revision")?;
-                return Err(tool_error(
-                    "memory.search_unavailable",
-                    "Memory search index integrity check failed",
-                ));
+            // Membership or assignment can change without changing the revision ID.
+            if !memory_accessible(database, &identity.run, &memory)? {
+                continue;
             }
             let snippet_limit = snippet_budget.min(MEMORY_SEARCH_SNIPPET_MAX_BYTES);
             let snippet = truncate_utf8(&raw_snippet, snippet_limit);
@@ -347,7 +349,7 @@ impl MemoryRetrievalService {
             let scope_identity = authorized_scope_identity(&memory, &identity.run.agent_id)?;
             record_evidence(
                 database.connection(),
-                &identity,
+                identity,
                 "search",
                 Some(&query_digest),
                 &memory_id,
@@ -940,10 +942,10 @@ fn authenticate_on_connection<T>(
     })
 }
 
-fn accessible_active_memory_ids(
+fn accessible_active_memories(
     database: &Database,
     run: &AuthenticatedTeamToolRun,
-) -> Result<Vec<String>> {
+) -> Result<Vec<StoredMemoryView>> {
     Ok(MemoryService::default()
         .list(database)?
         .memories
@@ -952,8 +954,139 @@ fn accessible_active_memory_ids(
             memory.lifecycle == "active"
                 && memory_accessible(database, run, memory).unwrap_or(false)
         })
-        .map(|memory| memory.id)
         .collect())
+}
+
+struct SearchMatch {
+    memory_id: String,
+    revision_id: String,
+    snippet: String,
+}
+
+fn indexed_matches(
+    database: &Database,
+    query: &str,
+    accessible_json: &str,
+    limit: i64,
+) -> Result<Vec<SearchMatch>> {
+    let fts_query = format!("\"{}\"", query.replace('"', "\"\""));
+    let mut statement = database.connection().prepare(
+        r#"
+        SELECT memory_id, revision_id,
+               snippet(memory_fts, 3, '', '', '…', 32),
+               bm25(memory_fts, 0.0, 0.0, 6.0, 1.0)
+        FROM memory_fts
+        WHERE memory_fts MATCH ?1
+          AND memory_id IN (SELECT value FROM json_each(?2))
+        ORDER BY 4, memory_id
+        LIMIT ?3
+        "#,
+    )?;
+    let rows = statement
+        .query_map(params![fts_query, accessible_json, limit], |row| {
+            Ok(SearchMatch {
+                memory_id: row.get(0)?,
+                revision_id: row.get(1)?,
+                snippet: row.get(2)?,
+            })
+        })
+        .map_err(|error| {
+            tool_error(
+                "memory.search_unavailable",
+                &format!("Memory search failed closed: {error}"),
+            )
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Adapted from AgenTeam's KnowledgeSearchTerms.pairs (see THIRD_PARTY_NOTICES.md).
+/// Only a single CJK-containing pair needs this path. Count the original code points
+/// first: a 3+ character FTS phrase must not change paths even if NFC shortens it.
+fn cjk_pair_query(query: &str) -> Option<String> {
+    if query.chars().take(3).count() != 2 {
+        return None;
+    }
+    let pair: String = query.nfc().collect();
+    let mut chars = pair.chars();
+    let first = chars.next()?;
+    let second = chars.next()?;
+    let eligible = |ch: char| ch.is_ascii_alphanumeric() || is_cjk_letter(ch);
+    (chars.next().is_none()
+        && eligible(first)
+        && eligible(second)
+        && (is_cjk_letter(first) || is_cjk_letter(second)))
+    .then_some(pair)
+}
+
+fn is_cjk_letter(ch: char) -> bool {
+    // Han (including the supplementary ideographic planes), kana, Hangul and Bopomofo.
+    // Exclude punctuation and unassigned code points within the block ranges.
+    ch.is_alphabetic()
+        && matches!(ch as u32,
+        0x1100..=0x11ff | 0x3005..=0x3007 | 0x3031..=0x3035 | 0x303b |
+        0x3040..=0x318f | 0x31a0..=0x31bf | 0x31f0..=0x31ff |
+        0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xa960..=0xa97f | 0xac00..=0xd7ff |
+        0xf900..=0xfaff | 0xff66..=0xffdc | 0x1aff0..=0x1afff | 0x1b000..=0x1b16f |
+        0x20000..=0x3ffff)
+}
+
+fn authorized_pair_matches(
+    accessible: Vec<StoredMemoryView>,
+    pair: &str,
+    limit: i64,
+) -> Vec<SearchMatch> {
+    accessible
+        .into_iter()
+        .filter_map(|memory| {
+            // Each field is independent. Never join keys or search historical revisions.
+            let snippet = memory
+                .current_body
+                .as_deref()
+                .and_then(|body| pair_snippet(body, pair))
+                .or_else(|| {
+                    memory
+                        .current_retrieval_keys
+                        .iter()
+                        .find_map(|key| pair_snippet(key, pair))
+                })?;
+            Some(SearchMatch {
+                memory_id: memory.id,
+                revision_id: memory.current_revision_id?,
+                snippet,
+            })
+        })
+        .take(limit as usize)
+        .collect()
+}
+
+fn pair_snippet(text: &str, pair: &str) -> Option<String> {
+    // Stored bodies and keys need not be NFC. Match whole adjacent code points;
+    // ASCII case folding preserves byte offsets and the case of the excerpt.
+    let text: String = text.nfc().collect();
+    let offset = text
+        .as_bytes()
+        .windows(pair.len())
+        .position(|window| window.eq_ignore_ascii_case(pair.as_bytes()))?;
+    let start = text[..offset]
+        .char_indices()
+        .rev()
+        .nth(MEMORY_SEARCH_SNIPPET_LEAD_CHARS - 1)
+        .map_or(0, |(index, _)| index);
+    let mut snippet = if start == 0 {
+        String::new()
+    } else {
+        String::from("…")
+    };
+    let rest = &text[start..];
+    let budget = MEMORY_SEARCH_SNIPPET_MAX_BYTES - snippet.len();
+    if rest.len() > budget {
+        snippet.push_str(&truncate_utf8(rest, budget - '…'.len_utf8()));
+        snippet.push('…');
+    } else {
+        snippet.push_str(rest);
+    }
+    Some(snippet)
 }
 
 fn memory_accessible(
@@ -1152,7 +1285,15 @@ fn sha256(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::{canonicalize_memory_body, normalize_retrieval_keys};
+    use crate::{
+        command::CommandResultStatus,
+        memory::{
+            CreateMemoryCommand, MemoryVersionRef, RetireMemoryCommand, ReviseMemoryCommand,
+            SupersedeMemoriesCommand, SupersessionSuccessor, canonicalize_memory_body,
+            normalize_retrieval_keys,
+        },
+        test_support::seeded_runtime_database_owned,
+    };
 
     fn legal_extreme_view(
         scope: MemoryScopeKind,
@@ -1238,6 +1379,246 @@ mod tests {
             agent_run_id: "run-1".to_string(),
             execution_epoch: 1,
         }
+    }
+
+    fn user_command<P>(payload: P) -> crate::command::CommandEnvelope<P> {
+        crate::command::CommandEnvelope {
+            command_id: Uuid::new_v4().to_string(),
+            actor: crate::command::ActorRef::User {
+                user_id: "local_user".into(),
+            },
+            camp_id: None,
+            expected_versions: Vec::new(),
+            execution_epoch: None,
+            payload,
+        }
+    }
+
+    fn create_companion(
+        db: &mut Database,
+        agent_id: &str,
+        body: &str,
+        keys: &[&str],
+    ) -> Result<(String, String)> {
+        let created = MemoryService::default()
+            .create(
+                db,
+                &user_command(CreateMemoryCommand {
+                    scope: MemoryScopeKind::Companion,
+                    kind: MemoryKind::Agreement,
+                    body: body.into(),
+                    retrieval_keys: keys.iter().map(|key| (*key).into()).collect(),
+                    companion_agent_id: Some(agent_id.into()),
+                    relationship_agent_ids: Vec::new(),
+                    direction: None,
+                    directed_actor_agent_id: None,
+                    review_after: None,
+                }),
+            )?
+            .result;
+        assert_eq!(created.status, CommandResultStatus::Applied);
+        Ok((
+            created.payload["memoryId"].as_str().unwrap().into(),
+            created.payload["revisionId"].as_str().unwrap().into(),
+        ))
+    }
+
+    fn search(
+        db: &Database,
+        agent_id: &str,
+        query: &str,
+        limit: Option<i64>,
+    ) -> Result<Vec<MemorySearchResult>> {
+        let identity = ReadIdentity {
+            run: AuthenticatedTeamToolRun {
+                agent_id: agent_id.into(),
+                ..authenticated_run("camp-w1")
+            },
+            native_binding_id: format!("binding-{agent_id}"),
+            native_binding_generation: 1,
+        };
+        Ok(MemoryRetrievalService::search_for_identity(
+            db,
+            &identity,
+            &MemorySearchInput {
+                query: query.into(),
+                limit,
+            },
+        )?
+        .results)
+    }
+
+    #[test]
+    fn two_character_query_finds_body_and_key_with_bounded_snippets() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(90), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn short_pairs_use_nfc_on_both_sides_without_rerouting_longer_queries() {
+        for (query, text) in [
+            ("がく", "か\u{3099}く"),
+            ("한글", "한글"),
+            ("𠮷野", "𠮷野"),
+            ("神社", "神社"),
+        ] {
+            let pair = cjk_pair_query(query).unwrap();
+            assert!(pair_snippet(text, &pair).is_some(), "{query}");
+        }
+        for query in ["计", "ab", "计!", "计划书", "か\u{3099}く"] {
+            assert!(cjk_pair_query(query).is_none(), "{query}");
+        }
+    }
+
+    #[test]
+    fn short_query_excludes_old_revisions_retired_and_superseded_memories() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let service = MemoryService::default();
+        let (revised, old_rev) = create_companion(&mut db, "agent_1", "旧版说明", &["旧版索引"])?;
+        let (retired, _) = create_companion(&mut db, "agent_1", "退休说明", &["旧版索引"])?;
+        let (predecessor, _) = create_companion(&mut db, "agent_1", "旧版前身", &["前身"])?;
+        let (successor, successor_rev) =
+            create_companion(&mut db, "agent_1", "旧版迁移指南", &["迁移"])?;
+        assert_eq!(search(&db, "agent_1", "旧版", None)?.len(), 4);
+        let revision = service
+            .revise(
+                &mut db,
+                &user_command(ReviseMemoryCommand {
+                    memory_id: revised.clone(),
+                    expected_version: 1,
+                    base_revision_id: old_rev,
+                    body: "新版说明".into(),
+                    retrieval_keys: vec!["新版索引".into()],
+                    review_after: None,
+                }),
+            )?
+            .result;
+        assert_eq!(revision.status, CommandResultStatus::Applied);
+        let retired = service.retire(
+            &mut db,
+            &user_command(RetireMemoryCommand {
+                memory_id: retired,
+                expected_version: 1,
+            }),
+        )?;
+        assert_eq!(retired.result.status, CommandResultStatus::Applied);
+        let superseded = service.supersede(
+            &mut db,
+            &user_command(SupersedeMemoriesCommand {
+                predecessors: vec![MemoryVersionRef {
+                    memory_id: predecessor,
+                    expected_version: 1,
+                }],
+                successor: SupersessionSuccessor::Existing {
+                    memory_id: successor.clone(),
+                    expected_version: 1,
+                },
+            }),
+        )?;
+        assert_eq!(superseded.result.status, CommandResultStatus::Applied);
+
+        let hits = search(&db, "agent_1", "旧版", None)?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].memory_id, successor);
+        assert_eq!(hits[0].revision_id, successor_rev);
+        let hits = search(&db, "agent_1", "新版", None)?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].memory_id, revised);
+        assert_eq!(
+            hits[0].revision_id,
+            revision.payload["revisionId"].as_str().unwrap()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn short_query_scopes_results_and_evidence_to_the_calling_assistant() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let (mine, rev) = create_companion(&mut db, "agent_1", "我的排期", &["日程"])?;
+        let (peer, _) = create_companion(&mut db, "agent_2", "peer private body", &["排期"])?;
+        for (agent, expected) in [("agent_1", &mine), ("agent_2", &peer)] {
+            let hits = search(&db, agent, "排期", None)?;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(&hits[0].memory_id, expected);
+        }
+        let evidence: Vec<(String, String)> = db
+            .connection()
+            .prepare(
+                "SELECT memory_id, observed_revision_id FROM memory_access_evidence
+             WHERE agent_id = 'agent_1' AND evidence_kind = 'search'",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(evidence, vec![(mine, rev)]);
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_cjk_ascii_query_matches_the_whole_phrase() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let (expected, _) = create_companion(&mut db, "agent_1", "排期API", &["接口"])?;
+        create_companion(&mut db, "agent_1", "排期 / API", &["接口说明"])?;
+        for query in ["期a", "排期Api"] {
+            let hits = search(&db, "agent_1", query, None)?;
+            assert_eq!(hits.len(), 1, "{query}");
+            assert_eq!(hits[0].memory_id, expected);
+            assert_eq!(hits[0].snippet, "排期API");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn trigram_search_preserves_key_ranking_quoted_phrases_and_index_guard() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let (key, _) = create_companion(&mut db, "agent_1", "发布计划书", &["sql"])?;
+        let (body, _) = create_companion(&mut db, "agent_1", "SQL 计划 a\"b", &["代码"])?;
+        let hits = search(&db, "agent_1", "sQl", None)?;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].memory_id, key);
+        assert_eq!(hits[0].snippet, "发布计划书");
+        assert_eq!(hits[1].memory_id, body);
+        for (query, expected) in [("计划书", &key), ("a\"b", &body)] {
+            let hits = search(&db, "agent_1", query, Some(1))?;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(&hits[0].memory_id, expected);
+        }
+        db.connection().execute(
+            "UPDATE memory_fts SET revision_id = 'stale' WHERE memory_id = ?1",
+            [&key],
+        )?;
+        let err = search(&db, "agent_1", "计划书", None).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<TeamToolInvocationError>().unwrap().code,
+            "memory.search_unavailable"
+        );
+        let diagnostic: String = db.connection().query_row(
+            "SELECT diagnostic_code FROM memory_search_state WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(diagnostic, "memory_fts_stale_revision");
+        assert!(search(&db, "agent_1", "计划", None).is_err());
+        Ok(())
     }
 
     #[test]
