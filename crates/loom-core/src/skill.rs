@@ -339,6 +339,8 @@ pub struct SkillView {
     pub learned: Option<LearnedSkillView>,
     pub current_revision: SkillRevisionView,
     pub group_assignments: Vec<SkillGroupAssignmentView>,
+    /// Members that an `assigned` Skill is delivered to; empty for every other scope.
+    pub assigned_agent_ids: Vec<String>,
     pub version: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -421,6 +423,9 @@ pub struct LearnedSkillSuggestionInput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SkillMetadataPatch {
     pub visibility_scope: Option<String>,
+    /// Omitting the field keeps the stored assignment set; an empty array revokes it.
+    #[serde(default)]
+    pub assigned_agent_ids: Option<Vec<String>>,
     pub learned_state: Option<String>,
     pub pinned: Option<bool>,
     pub locked: Option<bool>,
@@ -969,6 +974,7 @@ impl SkillLibraryService {
             .map_err(anyhow::Error::from)?;
         for skill in &mut skills {
             skill.group_assignments = load_group_assignments(database.connection(), &skill.id)?;
+            skill.assigned_agent_ids = load_assigned_agent_ids(database.connection(), &skill.id)?;
         }
         Ok(skills)
     }
@@ -1009,6 +1015,7 @@ impl SkillLibraryService {
             .map_err(anyhow::Error::from)?;
         if let Some(skill) = &mut skill {
             skill.group_assignments = load_group_assignments(connection, &skill.id)?;
+            skill.assigned_agent_ids = load_assigned_agent_ids(connection, &skill.id)?;
         }
         Ok(skill)
     }
@@ -1719,6 +1726,30 @@ impl SkillLibraryService {
             if current.learned.is_none() && (patch.learned_state.is_some() || patch.pinned.is_some() || patch.locked.is_some()) {
                 return reject("INVALID_ARGUMENT", "只有习得技能支持这些操作。");
             }
+            // The version check above is this command's CAS; every assignment target must
+            // still be a present Member before the transaction touches any row.
+            let mut assigned_targets: Option<Vec<String>> = None;
+            if let Some(requested) = &patch.assigned_agent_ids {
+                let mut present = HashSet::new();
+                let mut statement = tx.prepare(
+                    "SELECT id FROM agent_profile WHERE profile_status <> 'removed'",
+                )?;
+                for agent_id in statement.query_map([], |row| row.get::<_, String>(0))? {
+                    present.insert(agent_id?);
+                }
+                let mut targets = Vec::new();
+                for agent_id in requested {
+                    if !present.contains(agent_id) {
+                        return reject("INVALID_ARGUMENT", "assigned 只能指派给在场的队员。");
+                    }
+                    if !targets.contains(agent_id) {
+                        targets.push(agent_id.clone());
+                    }
+                }
+                targets.sort();
+                assigned_targets = Some(targets);
+            }
+            let now = Utc::now().to_rfc3339();
             if let Some(scope) = &patch.visibility_scope {
                 let owner: Option<Option<String>> = tx.query_row(
                     "SELECT owner_agent_id FROM member_skill_source WHERE skill_id=?1",
@@ -1733,11 +1764,26 @@ impl SkillLibraryService {
                             params![format!("library:{}",current.id),owner])?;
                     }
                 }
+                // Leaving `assigned` keeps no per-Member exception behind.
+                if scope != "assigned" {
+                    tx.execute("DELETE FROM skill_agent_assignment WHERE skill_id=?1", [&current.id])?;
+                }
+            }
+            if let Some(targets) = &assigned_targets {
+                // One atomic replacement: the omitted field kept the stored set, an
+                // empty array is an explicit revocation.
+                tx.execute("DELETE FROM skill_agent_assignment WHERE skill_id=?1", [&current.id])?;
+                for agent_id in targets {
+                    tx.execute(
+                        "INSERT INTO skill_agent_assignment(skill_id,agent_id) VALUES(?1,?2)",
+                        params![current.id, agent_id],
+                    )?;
+                }
             }
             tx.execute("UPDATE skill SET learned_state=COALESCE(?1,learned_state),
                 learned_pinned=COALESCE(?2,learned_pinned), learned_locked=COALESCE(?3,learned_locked),
                 version=version+1, updated_at=?4 WHERE id=?5",
-                params![patch.learned_state,patch.pinned,patch.locked,Utc::now().to_rfc3339(),current.id])?;
+                params![patch.learned_state,patch.pinned,patch.locked,now,current.id])?;
             append_skill_event(tx,"skill.metadata.set",&current.id,&envelope.actor,json!({"skillId":current.id}))?;
             Ok(CommandHandlerResult::applied("skill_metadata_set",json!({"skillId":current.id,"version":current.version+1}),
                 Some(EntityReference { entity_type:"skill".to_string(),entity_id:current.id })))
@@ -2737,7 +2783,22 @@ fn skill_view_from_row(row: &Row<'_>) -> rusqlite::Result<SkillView> {
             installed_at: row.get(19)?,
         },
         group_assignments: Vec::new(),
+        assigned_agent_ids: Vec::new(),
     })
+}
+
+fn load_assigned_agent_ids(connection: &Connection, skill_id: &str) -> Result<Vec<String>> {
+    let mut statement = connection.prepare(
+        r#"
+        SELECT agent_id
+        FROM skill_agent_assignment
+        WHERE skill_id = ?1
+        ORDER BY agent_id
+        "#,
+    )?;
+    Ok(statement
+        .query_map([skill_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 fn load_group_assignments(
@@ -4530,6 +4591,7 @@ mod slow_tests {
                     expected_version: version,
                     patch: SkillMetadataPatch {
                         visibility_scope: Some(scope.to_string()),
+                        assigned_agent_ids: None,
                         learned_state: None,
                         pinned: None,
                         locked: None,

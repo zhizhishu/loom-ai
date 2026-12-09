@@ -2,6 +2,7 @@ import type { SkillImportInspection, SkillView, StoredCommandResult } from '@con
 // 只借类型：ThreadClient 是已认证的 Core 通道，这里不发任何自制 RPC。
 import type { ThreadClient } from '../camp-client'
 import { readErrorMessage } from '../error-message'
+import { readAgents } from './service'
 import {
   highRiskToConfirm,
   hookDefinitionMissing,
@@ -341,9 +342,19 @@ export async function registerSkill(rpc: CapabilityRpc, skillId: string): Promis
   }).catch((error: unknown) => { throw asCapabilityError(error) })
 }
 
+/** 「指定助手」用的已认证名册；已移除的助手不出现在 members.list 里。 */
+export type SkillAssignmentAgent = { agentId: string; displayName: string }
+export async function listAssignmentAgents(rpc: CapabilityRpc): Promise<readonly SkillAssignmentAgent[]> {
+  const agents = await readAgents(rpc)
+  return agents.map(agent => ({ agentId: agent.agentId, displayName: agent.displayName }))
+}
+
+/** Core 的 skills.list 带按助手分配的名单；packages 还没声明，先在这层局部补上。 */
+export type LibrarySkillView = SkillView & { assignedAgentIds: string[] }
+
 /** 库里已有的导入技能；只用于展示「还没加进目录」，不自动登记。 */
-export function listLibrary(rpc: CapabilityRpc): Promise<readonly SkillView[]> {
-  return rpc.request<SkillView[]>('skills.list')
+export function listLibrary(rpc: CapabilityRpc): Promise<readonly LibrarySkillView[]> {
+  return rpc.request<LibrarySkillView[]>('skills.list')
     .catch((error: unknown) => { throw asCapabilityError(error) })
 }
 
@@ -366,7 +377,7 @@ export type CapabilityPort = {
   inspectSkill(sourcePath: string): Promise<SkillImportInspection>
   commitSkill(inspection: SkillImportInspection, pick: SkillImportPick): Promise<SkillCommitOutcome>
   registerSkill(skillId: string): Promise<CapabilityPutResult>
-  listLibrary(): Promise<readonly SkillView[]>
+  listLibrary(): Promise<readonly LibrarySkillView[]>
   putRule(draft: RuleDraft): Promise<CapabilityPutResult>
   putHook(draft: HookDraft): Promise<CapabilityPutResult>
 }
@@ -388,7 +399,7 @@ export function createCapabilityPort(rpc: CapabilityRpc, localCampId?: string): 
 
 
 export async function setSkillMetadata(rpc: CapabilityRpc, skillId: string, expectedVersion: number,
-  patch: {visibilityScope?: import('@contracts').SkillVisibilityScope; learnedState?: 'active'|'stale'|'archived'; pinned?:boolean;locked?:boolean}): Promise<void> {
+  patch: {visibilityScope?: import('@contracts').SkillVisibilityScope; assignedAgentIds?: string[]; learnedState?: 'active'|'stale'|'archived'; pinned?:boolean;locked?:boolean}): Promise<void> {
   const result = await rpc.request<StoredCommandResult>('skills.metadata.set',{commandId:crypto.randomUUID(),command:{skillId,expectedVersion,patch}})
   if (result.status !== 'applied' && result.status !== 'accepted') throw new CapabilityRequestError(result.code,'技能未保存，请刷新后重试。')
 }
