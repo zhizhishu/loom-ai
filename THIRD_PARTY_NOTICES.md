@@ -448,3 +448,34 @@ retained at `legal/licenses/mikka/LICENSE` also covers this snapshot. LOOM's
 schedule discriminants (`daily`, `weekdays`, `weekly`, `once`, `cron`,
 `manual`), project references and versioned writes are LOOM-specific and not
 transplanted from the reference.
+
+## 21. pi-desktop Workspace Search Reference (MIT)
+
+LOOM's workspace search adapts the page/settings destinations and keyboard
+listbox interaction from [pi-desktop, `apps/desktop/src/components/SearchDialog.tsx`
+(lines 25–30, 205–246, 346–385)](https://github.com/vastsa/PI-Desktop/blob/0844145986a974b04c10631244731f8cfa9aca9d/apps/desktop/src/components/SearchDialog.tsx),
+commit `0844145986a974b04c10631244731f8cfa9aca9d`. No command execution is ported.
+
+```text
+MIT License
+
+Copyright (c) 2026 vastsa and PI-Desktop contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
