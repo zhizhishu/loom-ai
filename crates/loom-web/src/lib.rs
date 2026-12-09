@@ -2239,6 +2239,15 @@ fn scoped_create_aliases_share_only_the_same_user_receipt() {
     );
 }
 
+// This host-network read uses the same non-enumerating gate as Owner-only HTTP
+// routes, before generic /request can select a member's tenant or open its Core.
+fn operation_owner_denial(operation: operations::Operation, role: UserRole) -> Option<Response> {
+    match operation {
+        operations::Operation::McpProbe => owner_route_denial(Some(role)),
+        _ => None,
+    }
+}
+
 async fn request(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -2248,16 +2257,19 @@ async fn request(
     let Ok(Json(mut body)) = body else {
         return error(StatusCode::BAD_REQUEST, "operation_not_admitted");
     };
-    let _permit = match state.requests.clone().try_acquire_owned() {
-        Ok(permit) => permit,
-        Err(_) => return error(StatusCode::TOO_MANY_REQUESTS, "request_capacity"),
-    };
     // Which runtime serves this request is decided by the live identity, not by the
     // Session row alone: a member runs on its own tenant child and never on the
     // Owner's Core, the Owner's event log, a Host node or a Host path.
     let role = match session_role(&state, &session) {
         Some(role) => role,
         None => return error(StatusCode::UNAUTHORIZED, "session_required"),
+    };
+    if let Some(denial) = operation_owner_denial(body.operation, role) {
+        return denial;
+    }
+    let _permit = match state.requests.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => return error(StatusCode::TOO_MANY_REQUESTS, "request_capacity"),
     };
     if role == UserRole::Member {
         // The Owner-side transition gate is not taken for a member: the tenant
@@ -2341,7 +2353,7 @@ async fn request(
             loom_core::draft_client::DraftClient::verified_web(&session.client_id)
                 .expect("Host-created editor identity"),
             // The one owner判定 the Host already makes for a Web Session. Only the
-            // operations that must know it consult it (`push.config.generateVapid`).
+            // operations that require this fact consult it.
             session.is_cloud_owner(),
         ),
     )
@@ -4706,6 +4718,35 @@ mod tests {
             member.contains(r#".route("/nodes", get(nodes::list))"#),
             "/nodes keeps the same handler"
         );
+    }
+
+    #[tokio::test]
+    async fn tenant_parity_mcp_probe_is_owner_only_before_core_dispatch() {
+        let method = "mcp.servers.probe";
+        let params = json!({"serverId":"s","expectedConfigDigest":"d"});
+        let request: super::OperationRequest =
+            serde_json::from_value(json!({"operation":method,"params":params})).unwrap();
+        let operation = request.operation;
+        assert_eq!(operation.method(), method);
+        assert!(super::operation_owner_denial(operation, super::UserRole::Owner).is_none());
+        let denial = super::operation_owner_denial(operation, super::UserRole::Member).unwrap();
+        assert_eq!(denial.status(), axum::http::StatusCode::NOT_FOUND);
+        let body = axum::body::to_bytes(denial.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            json!({"error":{"code":"resource_not_found"}})
+        );
+        assert!(!super::member_operation_allowed(method, &request.params));
+        assert!(!super::tenant_core_operation_allowed(method, &request.params));
+
+        let facts = json!({"status":"auth_required","classification":"bearer",
+            "httpStatus":401,"strategy":"discover","latencyMs":12});
+        let mut future_fields = facts.clone();
+        future_fields["headers"] = json!({"Authorization":"not a wire field"});
+        future_fields["body"] = json!("private");
+        assert_eq!(operation.project(future_fields), facts);
     }
 
     #[tokio::test]

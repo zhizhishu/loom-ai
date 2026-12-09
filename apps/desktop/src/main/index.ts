@@ -278,6 +278,7 @@ const allowedMethods = new Set<CoreMethod>([
   'skills.cleanupLegacyEntries',
   'skills.revealLocation',
   'mcp.config.get',
+  'mcp.servers.probe',
   'mcp.servers.reveal',
   'mcp.servers.setMembers',
   'mcp.config.repairPermissions',

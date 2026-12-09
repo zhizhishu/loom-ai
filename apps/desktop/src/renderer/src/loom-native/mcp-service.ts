@@ -5,6 +5,8 @@ import type {
   McpImportInspection,
   McpImportSelection,
   McpMutationResult,
+  McpProbeParams,
+  McpProbeResult,
   McpServerView
 } from '@contracts'
 // 只借类型：ThreadClient 是已认证的 Core 通道，这里不发任何自制 RPC。
@@ -16,8 +18,8 @@ import { uiAttribute } from '../interface-language'
  * MCP 连接的数据层：只包住既有 Core 的 mcp.* 方法，不含 React、不含样式。
  *
  * 四条硬边界：
- * 1. 只用已存在的方法：mcp.config.get / mcp.servers.create / mcp.servers.setEnabled /
- *    mcp.import.scan / mcp.import.commit。不新增 RPC，也不碰 mcp.servers.reveal：
+ * 1. 只用已登记的方法。检测只传已保存的 serverId 和配置摘要，不传地址或凭据。
+ *    不调用 mcp.servers.reveal：
  *    读出明文存储凭据不属于这个模块的能力。
  * 2. 读模型里 Core 已经用掩码替换了敏感值（`definitionJson` 是脱敏投影），
  *    这里从不把掩码当真实值回写；导入提交原样发送候选自带的 `normalizedDefinitionJson`，
@@ -168,7 +170,9 @@ export type McpImportPick = {
 }
 
 function transportOf(server: McpServerView): McpTransport {
-  return server.transport === 'stdio' ? 'stdio' : 'http'
+  if (server.transport === 'stdio') return 'stdio'
+  if (server.transport === 'streamable_http') return 'http'
+  throw invalidForm('MCP 配置读取结果不完整，请重新读取。')
 }
 
 function authenticationOf(server: McpServerView): McpAuthenticationCapability {
@@ -367,6 +371,70 @@ export async function createMcpConnection(
   return writeOutcome(result)
 }
 
+/** An ephemeral UI receipt. The label is app-owned copy, never endpoint text. */
+export type McpProbeRead = {
+  status: McpProbeResult['status']
+  messageKey: string
+  latencyMs: number
+  httpStatus?: number
+}
+
+type ClassifiedProbe = Extract<McpProbeResult, { classification: string }>
+const probeCopy = {
+  reachable: {
+    mcp_discover: '检测到 MCP JSON 端点（server/discover）。',
+    json_rpc: '初始化请求返回了 JSON-RPC 2.0 响应。',
+    sse: '端点返回了 SSE 事件流。',
+    html: '返回的是普通网页，而不是 MCP 响应。',
+    redirect_refused: '端点返回了重定向，未访问新地址。',
+    server_error: '服务端返回错误，无法判断 MCP 协议。',
+    http_error: '端点返回 HTTP 错误，无法判断 MCP 协议。',
+    unrecognized: '端点有响应，但未识别出 MCP 协议。',
+    body_too_large: '响应超过 64 KiB，已停止检测。'
+  },
+  auth_required: {
+    bearer: '端点要求 Bearer 身份验证，未发送凭据。',
+    unspecified: '端点要求身份验证，但未声明 Bearer 验证。'
+  },
+  unreachable: {
+    timeout: '地址检测超时。',
+    connection_failed: '无法取得完整响应，请检查地址和网络。'
+  },
+  invalid_url: '未检测：地址必须是无内嵌凭据、查询参数或片段的 HTTP(S) 地址。',
+  unsupported_transport: '只检测 HTTP 地址，不启动本机程序。',
+  conflict: '配置已改变，未检测。请重新读取。',
+  not_found: '这条连接已不存在，未检测。',
+  config_unavailable: '无法安全读取连接配置，未检测。'
+} satisfies {
+  [S in ClassifiedProbe['status']]: Record<Extract<ClassifiedProbe, { status: S }>['classification'], string>
+} & Record<Exclude<McpProbeResult, ClassifiedProbe>['status'], string>
+
+export async function probeMcpConnection(rpc: McpRpc, input: McpProbeParams): Promise<McpProbeRead> {
+  const serverId = (input.serverId ?? '').trim()
+  if (!serverId) throw invalidForm('缺少要检测的连接。')
+  const expectedConfigDigest = checkedDigest(input.expectedConfigDigest)
+  const failed = () => new McpRequestError('', uiAttribute('未能从主机获取检测结果。'))
+  let result: McpProbeResult
+  try {
+    // Rebuild the closed selector; never forward a row, draft URL, or header bag.
+    result = await rpc.request<McpProbeResult>('mcp.servers.probe', { serverId, expectedConfigDigest })
+  } catch {
+    throw failed()
+  }
+  if (!result || !Number.isSafeInteger(result.latencyMs) || result.latencyMs < 0) throw failed()
+  const { status, latencyMs } = result
+  const messageKey = status === 'reachable' ? probeCopy.reachable[result.classification]
+    : status === 'auth_required' ? probeCopy.auth_required[result.classification]
+      : status === 'unreachable' ? probeCopy.unreachable[result.classification] : probeCopy[status]
+  if (typeof messageKey !== 'string') throw failed()
+  if (status === 'reachable' || status === 'auth_required') {
+    const { httpStatus } = result
+    if (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599) throw failed()
+    return { status, messageKey, httpStatus, latencyMs }
+  }
+  return { status, messageKey, latencyMs }
+}
+
 /** 启用/停用一条已有连接。必须带精确 configDigest；高风险确认只在用户真的确认过时传。 */
 export async function setMcpConnectionEnabled(
   rpc: McpRpc,
@@ -467,6 +535,7 @@ export async function commitMcpImports(
 
 export type McpPort = {
   read(): Promise<McpConnectionsRead>
+  probe(input: McpProbeParams): Promise<McpProbeRead>
   create(fields: McpConnectionFields, expectedConfigDigest: string): Promise<McpWriteOutcome>
   setEnabled(input: McpEnableInput): Promise<McpWriteOutcome>
   scan(): Promise<McpScanRead>
@@ -477,6 +546,7 @@ export type McpPort = {
 export function createMcpPort(rpc: McpRpc): McpPort {
   return {
     read: () => readMcpConnections(rpc),
+    probe: (input) => probeMcpConnection(rpc, input),
     create: (fields, expectedConfigDigest) => createMcpConnection(rpc, fields, expectedConfigDigest),
     setEnabled: (input) => setMcpConnectionEnabled(rpc, input),
     scan: () => scanMcpImports(rpc),

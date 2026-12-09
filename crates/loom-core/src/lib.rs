@@ -106,6 +106,7 @@ pub mod managed_process;
 pub mod managed_skills;
 pub mod mcp;
 pub mod mcp_import;
+mod mcp_probe;
 pub mod mcp_projection;
 pub mod member_avatar;
 mod member_capability;
