@@ -686,6 +686,7 @@ mod tests {
     fn unpinned_or_foreign_manifests_are_rejected() {
         let fixture = Fixture::new();
         let mut manifest = fixture.build();
+        // A historical pin is deliberately not the current manifest version.
         manifest["piVersion"] = serde_json::json!("0.84.4");
         fixture.write_manifest(&manifest);
         assert!(verify_embedded_pi(&fixture.root).is_err());

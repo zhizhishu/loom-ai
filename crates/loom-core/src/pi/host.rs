@@ -2258,7 +2258,7 @@ impl PiHost {
     ///
     /// The managed extension registers the command at load time (guarded for APIs without
     /// `registerCommand`), so a `/` message is intercepted by the handler instead of being queued.
-    /// Response contract per the INSTALLED Pi 0.85.1 types: a prompt response carries `command` +
+    /// Response contract per the installed Pi types: a prompt response carries `command` +
     /// `success` and NO data; newer builds add `data.disposition` — an existing disposition that is
     /// not `"handled"` proves the text was queued, never applied. The authoritative proof of an
     /// applied rewrite is the guard-ack readback, not this response.

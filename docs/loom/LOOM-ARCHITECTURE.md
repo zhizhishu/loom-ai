@@ -98,7 +98,7 @@ flowchart TB
     ART --> WORK
     ART --> UI
 
-    ENT["未来企业扩展<br/>Tenant · Organization · Role<br/>Quota · Audit · 多用户治理"]
+    ENT["未来企业扩展<br/>多组织治理 · 配额 · 审计"]
     ENT -.-> POLICY
 ```
 
@@ -169,7 +169,7 @@ flowchart TB
 | P11 电脑控制 | 看屏、人类接管、AI 控制、迟到输入作废 | PiBot Shower + Mikka computer |
 | P12 UI 保持 | 只接数据，不重画 | loom-native |
 | P13 云端单用户 | Linux Core、Web 登录、跨端同一 Bot | PiBot Center 部署方式 |
-| P14 多用户 | 以后 | AgenTeam / MOVO |
+| P14 多用户 | 单实例云多用户已落地：Owner、Member、tenant-core、设备共享 ACL 与实例管理台；企业级多组织治理未做 | AgenTeam / MOVO |
 
 ## 7. 每个参考项目借什么
 
@@ -198,4 +198,4 @@ flowchart TB
 1. ~~Claude Code 在 Win11~~：2026-11-18 曾定“禁用”，现行准入代码已改为**默认启用**、按平台准入参与，只有显式关闭才禁用（见 §5 与 `runtime_platform_admission.rs`）；本机 Win11 仍不跑本机 Claude CLI。
 2. **记忆隔离已定（2026-12-03）**：每个助手的长期记忆、个人资料、偏好及经验完全独立，主助手 Pi 也无例外；同项目、同群聊均不共享，派工不附带派工助手的记忆。此规则取代 2026-11-19 的“个人资料全局共享／账号级画像共享”。群内当前消息仍供群成员读取，不等于共享长期记忆。旧 Hearth 及 Relationship Mutual 保留原数据，统一显示为“未分配”，任何助手不可读；用户可删除，或明确选择、确认后通过用户 RPC `memory.assign` 原位交给一个助手，转为 Companion。分配保留 memory ID、revision、来源及 active/retired 状态，仅更新归属与版本；forgotten 不可分配，已归属记忆不提供转交。Companion 仅归 companionAgentId；Directed Relationship 仅归 directedActorAgentId，不因对方入群共享。旧 Hearth 审核候选保留但停止接受，不能再发布公共记忆或自动分给 Pi。
 3. 设备侧补缺顺序：先虚拟屏（PiBot Shower）还是先接管租约（Mikka computer）。
-4. ~~云端是否提前~~：终态就是云端（2026-11-18）；DE-BERO 部署即云端第一版，P13 的“多用户、对外登录”仍按顺序后做。
+4. ~~云端是否提前~~：终态就是云端（2026-11-18）；DE-BERO 部署即云端第一版，单实例云多用户已落地；未来扩展仅指企业级多组织治理。

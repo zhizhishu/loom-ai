@@ -521,7 +521,7 @@ function loomRegistration(pi: any): void {
  * Register the managed share tool (`loom_share_page`) when the grant carries it — the same
  * load-time, grant-gated rule as the workflow tool. The whole user-confirmation contract lives
  * in `managed-share-tool.ts`: Core composes the dialog strings (with the confirm marker) and
- * this Host shows them verbatim through `ctx.ui.confirm`; Core mints only after the human
+ * this Host shows them verbatim via the extension UI confirmation; Core mints only after the human
  * answer arrives through the existing extension-UI channel. There is no confirmed parameter
  * and no owner identity in the tool's closed input schema.
  */
