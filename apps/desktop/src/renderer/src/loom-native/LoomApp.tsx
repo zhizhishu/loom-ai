@@ -446,7 +446,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       <div className="ln-window-actions"><button className="ln-top-work" type="button" title={t('等待你处理的工作')} aria-label={t('等待你处理的工作')} onClick={() => openWork()}><Icon name="chat" size={15}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button></div>
     </header>
     <div className="ln-window-body"><nav className="ln-rail" aria-label="主要页面">
-      <IconButton icon="home" label={railLabel('对话','Threads')} active={!studioOpen && !settingsSection && !automationsOpen} onClick={() => leaveAutomations(() => leaveSettings(() => { setSettingsSection(null); setAutomationsOpen(false); setExpanded(false); setSidebarOpen(true); if (!active) beginConversation() }))}/>
+      <IconButton icon="home" label={railLabel('对话','Threads')} active={!studioOpen && !settingsSection && !automationsOpen} onClick={() => leaveSettings(() => { setSettingsSection(null); leaveAutomations(() => { setAutomationsOpen(false); setExpanded(false); setSidebarOpen(true); if (!active) beginConversation() }) })}/>
       {/* rail 的 ＋ 只开新单聊；label 保持「开始新对话」（scripts/lib/loom-browser-live-mode.mjs 的 newConversation 选择器）。 */}
       <IconButton icon="plus" label={t('开始新对话')} onClick={beginDirectConversation}/>
       <IconButton icon="board" label={t('工作空间')} onClick={() => openWork()}/>
