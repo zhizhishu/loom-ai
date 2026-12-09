@@ -4565,6 +4565,14 @@ CREATE TABLE single_chat_pending_input_edit_session (
                         ON DELETE CASCADE
                 );
 
+CREATE TABLE "skill_agent_assignment" (
+                    skill_id TEXT NOT NULL REFERENCES skill(id) ON DELETE CASCADE,
+                    agent_id TEXT NOT NULL REFERENCES agent_profile(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL
+                        DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    PRIMARY KEY(skill_id, agent_id)
+                );
+
 CREATE TABLE "skill_group_assignment" (
                     group_key TEXT NOT NULL CHECK(group_key IN (
                         'codex', 'opencode', 'copilot', 'claude_compatible',
@@ -5467,6 +5475,9 @@ CREATE UNIQUE INDEX share_token_hash_idx ON share(token_hash);
 CREATE INDEX single_chat_pending_input_queue_idx
                     ON single_chat_pending_input(conversation_id, enqueue_sequence)
                     WHERE state IN ('queued', 'needs_repair');
+
+CREATE INDEX skill_agent_assignment_agent_idx
+                    ON skill_agent_assignment(agent_id, skill_id);
 
 CREATE INDEX skill_group_assignment_skill_idx
                     ON skill_group_assignment(skill_id, group_key);

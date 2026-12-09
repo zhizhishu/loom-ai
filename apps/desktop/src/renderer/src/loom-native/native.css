@@ -325,6 +325,23 @@ a.ln-openui-chip{color:var(--ln-blue);text-decoration:underline;text-underline-o
 
 @media(max-width:520px){.ln-message{gap:6px}.ln-message-avatar{width:24px;height:24px;flex-basis:24px;margin-bottom:17px}.ln-message-body{max-width:calc(100% - 30px)}.ln-message.is-group-start .ln-message-actions,.ln-message.is-group-middle .ln-message-actions{left:30px}.ln-message.is-user.is-group-start .ln-message-actions,.ln-message.is-user.is-group-middle .ln-message-actions{right:30px}.ln-empty-starters{grid-template-columns:1fr}.ln-send-error{position:absolute;z-index:8;left:9px;right:9px;bottom:calc(100% - 4px);max-height:38dvh;overflow:auto;margin-bottom:0!important;box-shadow:0 4px 18px #0002}}
 
+/* In-thread find lives over the transcript, never in its scroll flow. */
+.ln-thread-find-trigger{flex-shrink:0}
+.ln-thread-find-panel{position:absolute;top:calc(100% + 4px);right:8px;width:min(420px,calc(100% - 16px));padding:6px;background:var(--ln-bg);border:1px solid var(--ln-line);border-radius:12px;box-shadow:0 4px 18px #0002;text-align:left}
+.ln-thread-find-controls{display:flex;align-items:center;gap:3px}
+.ln-thread-find-controls input{flex:1;min-width:0;padding:5px 7px;border:1px solid var(--ln-line);border-radius:7px;background:var(--ln-card);color:var(--ln-text)}
+.ln-thread-find-controls .ln-icon-button{width:28px;height:28px;flex:none}
+.ln-thread-find-count,.ln-thread-find-status,.ln-thread-find-context>span{color:var(--ln-muted);font-size:12px}
+.ln-thread-find-count{font-variant-numeric:tabular-nums;white-space:nowrap}
+.ln-thread-find-status:not(:empty),.ln-thread-find-context{padding:6px 7px 2px}
+.ln-thread-find-retry{color:var(--ln-blue)!important;padding:2px 7px}
+.ln-thread-find-context{border-top:1px solid var(--ln-line);margin-top:6px;font-size:12px}
+.ln-thread-find-excerpt{max-height:min(32vh,260px);overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px;font-size:14px}
+::highlight(ln-thread-find-match){background-color:#ffe186;color:#302308;text-decoration:underline}
+.ln-thread-find-excerpt mark{background-color:#ffe186;color:#302308}
+.ln-message[data-thread-find-current]{outline:2px solid var(--ln-blue);outline-offset:2px;border-radius:8px}
+.ln-message[data-thread-find-current] .ln-collapsible-frame.is-folded{max-height:none;overflow:visible;mask-image:none}
+
 @keyframes ln-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}
 @media (prefers-reduced-motion:reduce){.ln-chat-loading i{animation:none}}
 @media (forced-colors:active){.ln-chat-loading i{forced-color-adjust:none;animation:none;background:Canvas;border:1px solid ButtonText}}
@@ -357,3 +374,20 @@ a.ln-openui-chip{color:var(--ln-blue);text-decoration:underline;text-underline-o
 .ln-automation-run{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:8px;background:var(--ln-card);border:1px solid var(--ln-line)}
 .ln-automation-run-state{font-size:12px;font-weight:500}
 @media(max-width:820px){.ln-automation-body{grid-template-columns:1fr}.ln-automation-list{border-right:0;border-bottom:1px solid var(--ln-line);max-height:42vh}}
+
+/* Keep the chain stripe distinct from the blue selection ring and keyboard focus outline. */
+.ln-fact-graph{--ln-chain:#9c5f1c;--ln-chain-fill:color-mix(in srgb,var(--ln-chain) 8%,var(--ln-bg))}
+.ln-app[data-theme=night] .ln-fact-graph{--ln-chain:#e2b184}
+.ln-graph-critical{display:flex;align-items:center;flex-wrap:wrap;gap:3px 7px;margin:0;padding:8px 12px;border-bottom:1px solid var(--ln-line);font-size:12px;line-height:1.65;color:var(--ln-muted)}
+.ln-graph-critical-swatch{flex:0 0 3px;width:3px;height:13px;border-radius:2px;background:var(--ln-chain)}
+.ln-graph-critical strong{font-size:12px;font-weight:600;color:var(--ln-text)}
+.ln-graph-critical-count{font-weight:600;color:var(--ln-chain);font-variant-numeric:tabular-nums}
+.ln-graph-critical-note{min-width:0;overflow-wrap:anywhere}
+.ln-app .ln-graph-node.is-critical{background:var(--ln-chain-fill)!important}
+.ln-app .ln-graph-node.is-critical:not(.is-focused){box-shadow:inset 3px 0 0 var(--ln-chain),0 2px 7px #00000005}
+.ln-app .ln-graph-node.is-focused.is-critical{box-shadow:inset 3px 0 0 var(--ln-chain),0 0 0 2px color-mix(in srgb,var(--ln-blue) 13%,transparent)}
+.ln-graph-edges g.is-critical>path{stroke:var(--ln-chain);stroke-width:2.6}
+.ln-graph-edges marker path{stroke:context-stroke}
+.ln-graph-edges g.is-critical>text{fill:var(--ln-chain);font-weight:600}
+@media(forced-colors:active){.ln-app .ln-graph-node.is-critical{border-inline-start:4px double ButtonText}.ln-graph-edges g.is-critical>path{stroke:CanvasText}}
+@media(max-width:520px){.ln-graph-critical{padding:7px 10px}.ln-graph-critical-note{flex-basis:100%}}
