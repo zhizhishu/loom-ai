@@ -449,7 +449,43 @@ schedule discriminants (`daily`, `weekdays`, `weekly`, `once`, `cron`,
 `manual`), project references and versioned writes are LOOM-specific and not
 transplanted from the reference.
 
-## 21. Rakazo in-thread find (MIT)
+## 21. AgenTeam short CJK memory search (MIT)
+
+The two-character fallback in `crates/loom-core/src/memory_retrieval.rs` adapts
+`KnowledgeSearchTerms.pairs` from the local MIT snapshot of
+[`Stonewuu/agenteam`](https://github.com/Stonewuu/agenteam) at commit
+`e3a5b1373fad76dfdd53613457857020424d117f`, file
+`agenteam-server/src/main/java/com/stonewu/agenteam/mapper/knowledge/KnowledgeSearchTerms.java:37-54`.
+LOOM matches adjacent NFC code points within an authorized current body or a
+single retrieval key, folding ASCII case for mixed pairs. It does not copy the
+Java index, hex encoding or resource-prefix scheme. Longer queries still use
+SQLite FTS5. The snapshot's `LICENSE` follows:
+
+```text
+MIT License
+
+Copyright (c) 2026 AgenTeam contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 22. Rakazo in-thread find (MIT)
 
 `apps/desktop/src/renderer/src/loom-native/{ThreadFindBar.tsx,thread-find.ts}`
 adapt the following files from the `rakazo` reference snapshot at commit
