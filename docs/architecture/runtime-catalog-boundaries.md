@@ -518,7 +518,7 @@ Pi 是独立 `pi-jsonl-rpc-v1` Product Runtime，不进入 ACP initialize/storag
 显式模型来自 `get_available_models`；先完成并核对目标 Session 激活，再用 `get_state` 比较 Provider 与原生模型 ID。
 只有真正切模才调用 `set_model`；显式 thinking_level 在必要选模后设置并严格回读，收窄档位视为配置失败。
 未指定时保留同模型 Session 激活后的原生值，真正切模接受原生默认行为。没有默认值回滚或额外重启。
-Pi 0.84.4 是当前最低兼容版本；
+外部 Pi 的最低兼容版本为 1.8.0；
 这只定义 identity/version gate，不构成平台资格。
 
 正式 Pi Host 只能以 `pi --mode rpc --no-themes --approve --extension <loom-pi-host-v7>` 保留 Pi 原生 Built-in tools、Extensions、

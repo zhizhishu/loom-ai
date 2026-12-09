@@ -1,0 +1,459 @@
+/**
+ * 定时任务主页：列表 + 编辑器 + 运行历史，全部走既有 `automations.*` 命令。
+ *
+ * Ported from Mikka `components/automations/automations-page.tsx` and
+ * `automation-editor.tsx`, commit a7d2d4c8932a09993ccf1daa88065df73b000746.
+ * Copyright (c) 2026 Aspectly Labs and Mikka contributors, MIT.
+ * Mikka's bot / cloud machine / event triggers / webhook fields are not ported.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type {
+  AutomationListPage,
+  AutomationNotifyChannel,
+  AutomationRunListPage,
+  AutomationRunSummary,
+  AutomationView,
+  CoreMethod,
+  CreateAutomationCommand,
+  StoredCommandResult,
+  UpdateAutomationCommand,
+  WorkspaceSelection
+} from '@contracts'
+import type { ThreadClient } from '../camp-client'
+import type { BusinessEnvironment } from '../business-environment'
+import type { AgentProfile } from './types'
+import { displayAgentName } from '../seed-copy'
+import { useUiText } from '../interface-language'
+import { uiAttribute } from '../interface-language'
+import { readErrorMessage } from '../error-message'
+import { Icon, IconButton } from './icons'
+import { UnsavedNotice } from './Controls'
+import {
+  AUTOMATION_WEEKDAYS,
+  definitionFrom,
+  draftFrom,
+  emptyDraft,
+  scheduleSummary,
+  toggleNotifyChannel,
+  type AutomationDraft
+} from './automation-draft'
+
+/** One explicit trigger result; `threadId` is the new run thread when started. */
+export interface AutomationRunLaunch {
+  status: 'started' | 'failed' | 'skipped'
+  threadId: string | null
+  runId: string
+  reason: string | null
+}
+
+export type AutomationStatusFilter = 'all' | 'enabled' | 'closed'
+
+type AutomationMutationMethod =
+  | 'automations.create'
+  | 'automations.update'
+  | 'automations.close'
+  | 'automations.delete'
+  | 'automations.run'
+
+export interface AutomationService {
+  list(query?: { status?: AutomationStatusFilter; query?: string; cursor?: string; limit?: number }): Promise<AutomationListPage>
+  get(id: string): Promise<AutomationView | null>
+  create(command: CreateAutomationCommand): Promise<Record<string, unknown>>
+  update(command: UpdateAutomationCommand): Promise<Record<string, unknown>>
+  close(id: string, expectedVersion: number): Promise<Record<string, unknown>>
+  remove(id: string, expectedVersion: number): Promise<Record<string, unknown>>
+  run(id: string): Promise<AutomationRunLaunch>
+  runs(id: string, cursor?: string): Promise<AutomationRunListPage>
+}
+
+const isEnvelope = (value: StoredCommandResult | { result: StoredCommandResult }): value is { result: StoredCommandResult } =>
+  typeof (value as { result?: unknown }).result === 'object' && (value as { result?: unknown }).result !== null
+
+/** Thin wrapper: transport failures throw, rejected commands throw their Core code. */
+export function createAutomationService(client: Pick<ThreadClient, 'request'>): AutomationService {
+  const request = <T,>(method: CoreMethod, params?: unknown): Promise<T> => client.request<T>(method, params)
+  const mutate = async (method: AutomationMutationMethod, command: unknown): Promise<Record<string, unknown>> => {
+    const response = await request<StoredCommandResult | { result: StoredCommandResult }>(method, {
+      commandId: crypto.randomUUID(),
+      command
+    })
+    const stored = isEnvelope(response) ? response.result : response
+    if (stored.status === 'rejected') throw new Error(stored.code || 'command rejected')
+    return stored.payload
+  }
+  return {
+    list: query => request<AutomationListPage>('automations.list', query ?? {}),
+    get: id => request<AutomationView | null>('automations.get', { automationId: id }),
+    create: command => mutate('automations.create', command),
+    update: command => mutate('automations.update', command),
+    close: (id, expectedVersion) => mutate('automations.close', { automationId: id, expectedVersion }),
+    remove: (id, expectedVersion) => mutate('automations.delete', { automationId: id, expectedVersion }),
+    run: async id => (await mutate('automations.run', { automationId: id })) as unknown as AutomationRunLaunch,
+    runs: (id, cursor) => request<AutomationRunListPage>('automations.runs.list', {
+      automationId: id,
+      ...(cursor === undefined ? {} : { cursor })
+    })
+  }
+}
+
+const CHANNELS: readonly AutomationNotifyChannel[] = ['feishu', 'lark', 'dingtalk']
+const channelLabel = (channel: AutomationNotifyChannel): string => uiAttribute({
+  feishu: '飞书', lark: 'Lark', dingtalk: '钉钉'
+}[channel])
+
+const RUN_STATUS: Record<AutomationRunSummary['status'], string> = {
+  running: '运行中',
+  cancelling: '正在取消',
+  completed: '已完成',
+  failed: '失败',
+  skipped: '已跳过'
+}
+
+export function AutomationWorkspace({ environment, agents, onOpenThread, onDirtyChange }: {
+  environment: Pick<BusinessEnvironment, 'client' | 'selectWorkspaceDirectory'>
+  agents: readonly AgentProfile[]
+  /** Open a run thread through the app's ordinary conversation navigation. */
+  onOpenThread(id: string): void
+  /** Lets the page owner guard other navigation while the form has unsaved edits. */
+  onDirtyChange?(dirty: boolean): void
+}) {
+  const t = useUiText()
+  const service = useMemo(() => createAutomationService(environment.client), [environment.client])
+  const members = useMemo(() => agents.filter(agent => agent.presence !== 'removed'), [agents])
+  const defaultMemberId = members[0]?.agentId ?? ''
+
+  const [status, setStatus] = useState<AutomationStatusFilter>('all')
+  const [query, setQuery] = useState('')
+  const [appliedQuery, setAppliedQuery] = useState('')
+  const [page, setPage] = useState<AutomationListPage | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [missing, setMissing] = useState<string | null>(null)
+  const [runNotice, setRunNotice] = useState<{ status: AutomationRunLaunch['status']; text: string } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [pendingSelection, setPendingSelection] = useState<{ view: AutomationView | null } | null>(null)
+
+  const [selected, setSelected] = useState<AutomationView | null>(null)
+  const [draft, setDraft] = useState<AutomationDraft>(() => emptyDraft(defaultMemberId))
+  const [channels, setChannels] = useState<AutomationNotifyChannel[]>([])
+  const [baseline, setBaseline] = useState(() => JSON.stringify({ draft: emptyDraft(defaultMemberId), channels: [] }))
+  const [runs, setRuns] = useState<AutomationRunSummary[]>([])
+  const [runCursor, setRunCursor] = useState<string | null>(null)
+
+  const dirty = useMemo(() => JSON.stringify({ draft, channels }) !== baseline, [draft, channels, baseline])
+  const reportDirty = useRef(onDirtyChange)
+  reportDirty.current = onDirtyChange
+  useEffect(() => { reportDirty.current?.(dirty) }, [dirty])
+
+  const describe = (failure: unknown) => readErrorMessage(failure, uiAttribute('操作未完成'))
+
+  const loadRuns = async (automationId: string, cursor?: string) => {
+    try {
+      const next = await service.runs(automationId, cursor)
+      setRuns(current => cursor === undefined ? next.runs : [...current, ...next.runs])
+      setRunCursor(next.nextCursor)
+    } catch (failure) {
+      setError(describe(failure))
+    }
+  }
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      setPage(await service.list({ status, ...(appliedQuery ? { query: appliedQuery } : {}) }))
+      setError(null)
+    } catch (failure) {
+      setPage(null)
+      setError(describe(failure))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { void load() }, [service, status, appliedQuery])
+
+  const applySelection = (view: AutomationView | null) => {
+    const nextDraft = view ? draftFrom(view) : emptyDraft(defaultMemberId)
+    const nextChannels = view ? [...view.notifyChannels] : []
+    setSelected(view)
+    setDraft(nextDraft)
+    setChannels(nextChannels)
+    setBaseline(JSON.stringify({ draft: nextDraft, channels: nextChannels }))
+    setMissing(null)
+    setRunNotice(null)
+    setConfirmDelete(false)
+    setRuns([])
+    setRunCursor(null)
+    if (view) void loadRuns(view.automationId)
+  }
+
+  /** Switching rows with unsaved edits asks before the draft is dropped. */
+  const choose = (view: AutomationView | null) => {
+    if (dirty) setPendingSelection({ view })
+    else applySelection(view)
+  }
+
+  const reloadSelected = async () => {
+    if (!selected) return
+    try {
+      const fresh = await service.get(selected.automationId)
+      if (fresh) applySelection(fresh)
+      else { applySelection(null); await load() }
+    } catch (failure) {
+      setError(describe(failure))
+    }
+  }
+
+  const save = async () => {
+    const built = definitionFrom(draft, channels)
+    if ('missing' in built) { setMissing(built.missing); return }
+    setBusy(true)
+    setMissing(null)
+    try {
+      if (selected) {
+        // Only the fields this editor owns: notify channels and thread naming stay as Core holds them.
+        await service.update({
+          automationId: selected.automationId,
+          expectedVersion: selected.version,
+          name: built.definition.name,
+          prompt: built.definition.prompt,
+          memberId: built.definition.memberId,
+          projectRef: built.definition.projectRef,
+          schedule: built.definition.schedule
+        })
+        const fresh = await service.get(selected.automationId)
+        if (fresh) applySelection(fresh)
+        else await load()
+      } else {
+        await service.create(built.definition)
+        applySelection(null)
+      }
+      await load()
+      setError(null)
+    } catch (failure) {
+      setError(describe(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runOnce = async () => {
+    if (!selected) return
+    setBusy(true)
+    try {
+      const launch = await service.run(selected.automationId)
+      const baseText = launch.status === 'started'
+        ? uiAttribute('运行已开始')
+        : launch.status === 'failed' ? uiAttribute('运行未能开始') : uiAttribute('本次触发已跳过')
+      setRunNotice({
+        status: launch.status,
+        text: launch.reason ? `${baseText} · ${launch.reason}` : baseText
+      })
+      await Promise.all([load(), loadRuns(selected.automationId)])
+      if (launch.status === 'started' && launch.threadId) onOpenThread(launch.threadId)
+    } catch (failure) {
+      setError(describe(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const setEnabled = async (enabled: boolean) => {
+    if (!selected) return
+    setBusy(true)
+    try {
+      await service.update({ automationId: selected.automationId, expectedVersion: selected.version, enabled })
+      const fresh = await service.get(selected.automationId)
+      if (fresh) applySelection(fresh)
+      await load()
+    } catch (failure) {
+      setError(describe(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const closeAutomation = async () => {
+    if (!selected) return
+    setBusy(true)
+    try {
+      await service.close(selected.automationId, selected.version)
+      const fresh = await service.get(selected.automationId)
+      if (fresh) applySelection(fresh)
+      await load()
+    } catch (failure) {
+      setError(describe(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeAutomation = async () => {
+    if (!selected) return
+    setBusy(true)
+    try {
+      await service.remove(selected.automationId, selected.version)
+      applySelection(null)
+      await load()
+    } catch (failure) {
+      setError(describe(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const pickDirectory = async () => {
+    try {
+      const picked: WorkspaceSelection | null = await environment.selectWorkspaceDirectory()
+      if (picked) setDraft(current => ({ ...current, projectRef: { kind: 'directory', path: picked.projectPath } }))
+    } catch (failure) {
+      setError(describe(failure))
+    }
+  }
+
+  const missingCopy: Record<string, string> = {
+    name: '请填写定时任务名称。',
+    prompt: '请填写执行内容。',
+    member: '还没有可用的队员',
+    directory: '请选择工作目录。',
+    time: '请填写时间。',
+    date: '请选择日期。',
+    cron: '5 段 Cron 表达式'
+  }
+
+  const rows = page?.automations ?? []
+  const active = selected
+
+  return <section className="ln-automation-workspace" aria-label={t('定时任务')}>
+    <header className="ln-automation-header">
+      <div><h1>{t('定时任务')}</h1><p>{t('安排一次，按时执行。')}</p></div>
+      <button type="button" className="ln-automation-primary" onClick={() => choose(null)}>{t('新建定时任务')}</button>
+    </header>
+    {error && <div className="ln-automation-error" role="alert">
+      <span>{error}</span>
+      {active && <button type="button" className="ln-text-action" onClick={() => { setError(null); void reloadSelected() }}>{t('重新载入')}</button>}
+      <IconButton icon="close" label={t('关闭提示')} onClick={() => setError(null)}/>
+    </div>}
+    <div className="ln-automation-body">
+      <aside className="ln-automation-list" aria-label={t('定时任务列表')}>
+        <form className="ln-automation-search" role="search" onSubmit={event => { event.preventDefault(); setAppliedQuery(query.trim()) }}>
+          <Icon name="search" size={15}/>
+          <input value={query} placeholder={t('搜索定时任务')} aria-label={t('搜索定时任务')} onChange={event => setQuery(event.target.value)}/>
+        </form>
+        <label className="ln-automation-filter">{t('筛选定时任务')}
+          <select value={status} onChange={event => setStatus(event.target.value as AutomationStatusFilter)}>
+            <option value="all">{t('全部')}</option>
+            <option value="enabled">{t('已启用')}</option>
+            <option value="closed">{t('已停用')}</option>
+          </select>
+        </label>
+        {loading && <div className="ln-loading" role="status">{t('正在读取任务…')}</div>}
+        {!loading && rows.length === 0 && <div className="ln-automation-empty">{appliedQuery || status !== 'all'
+          ? t('没有匹配的定时任务')
+          : t('还没有定时任务，创建后会显示在这里。')}</div>}
+        {rows.map(view => <button type="button" key={view.automationId}
+          className={`ln-automation-row${active?.automationId === view.automationId ? ' is-selected' : ''}`}
+          aria-current={active?.automationId === view.automationId ? 'page' : undefined}
+          onClick={() => choose(view)}>
+          <span className="ln-automation-row-head"><strong>{view.name || t('未命名')}</strong><em>{view.enabled ? t('已启用') : t('已停用')}</em></span>
+          <span className="ln-automation-row-meta">{scheduleSummary(view.schedule)}</span>
+          <span className="ln-automation-row-meta">{view.nextRunAt ? `${t('下次')} ${new Date(view.nextRunAt).toLocaleString()}` : t('尚未运行')}</span>
+        </button>)}
+        {page?.truncated && <button type="button" className="ln-text-action" onClick={() => { setStatus('all'); setAppliedQuery('') }}>{t('查看更多')}</button>}
+      </aside>
+      <div className="ln-automation-detail">
+        <h2>{active ? t('定时任务详情') : t('新建定时任务')}</h2>
+        <div className="ln-automation-form">
+          <label className="ln-automation-field">{t('定时任务名称')}
+            <input value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/>
+          </label>
+          <label className="ln-automation-field">{t('队员')}
+            <select value={draft.memberId} onChange={event => setDraft(current => ({ ...current, memberId: event.target.value }))}>
+              {members.length === 0 && <option value="">{t('还没有可用的队员')}</option>}
+              {members.map(agent => <option key={agent.agentId} value={agent.agentId}>{displayAgentName(agent)}</option>)}
+            </select>
+          </label>
+          <label className="ln-automation-field">{t('执行内容')}
+            <textarea value={draft.prompt} placeholder={t('告诉队员需要按时完成什么…')} rows={5}
+              onChange={event => setDraft(current => ({ ...current, prompt: event.target.value }))}/>
+          </label>
+          <fieldset className="ln-automation-field"><legend>{t('运行项目')}</legend>
+            <div className="ln-automation-choices">
+              <button type="button" aria-pressed={draft.projectRef.kind === 'quick_chat'}
+                onClick={() => setDraft(current => ({ ...current, projectRef: { kind: 'quick_chat' } }))}>{t('使用快速对话')}</button>
+              <button type="button" aria-pressed={draft.projectRef.kind === 'directory'} onClick={() => { void pickDirectory() }}>
+                {draft.projectRef.kind === 'directory' ? draft.projectRef.path : t('选择工作目录…')}
+              </button>
+            </div>
+          </fieldset>
+          <fieldset className="ln-automation-field"><legend>{t('运行时间')}</legend>
+            <div className="ln-automation-choices">
+              <select value={draft.scheduleKind} aria-label={t('重复')} onChange={event => setDraft(current => ({ ...current, scheduleKind: event.target.value as AutomationDraft['scheduleKind'] }))}>
+                <option value="daily">{t('每天')}</option>
+                <option value="weekdays">{t('工作日')}</option>
+                <option value="weekly">{t('每周')}</option>
+                <option value="once">{t('仅一次')}</option>
+                <option value="cron">{t('自定义')}</option>
+                <option value="manual">{t('手动触发')}</option>
+              </select>
+              {draft.scheduleKind === 'weekly' && <select value={draft.weekday} aria-label={t('星期')}
+                onChange={event => setDraft(current => ({ ...current, weekday: event.target.value as AutomationDraft['weekday'] }))}>
+                {AUTOMATION_WEEKDAYS.map(weekday => <option key={weekday} value={weekday}>{t({ monday: '周一', tuesday: '周二', wednesday: '周三', thursday: '周四', friday: '周五', saturday: '周六', sunday: '周日' }[weekday])}</option>)}
+              </select>}
+              {draft.scheduleKind === 'once' && <input type="date" value={draft.date} aria-label={t('日期')}
+                onChange={event => setDraft(current => ({ ...current, date: event.target.value }))}/>}
+              {(draft.scheduleKind === 'daily' || draft.scheduleKind === 'weekdays' || draft.scheduleKind === 'weekly' || draft.scheduleKind === 'once') && <input type="time" value={draft.at} aria-label={t('时间')}
+                onChange={event => setDraft(current => ({ ...current, at: event.target.value }))}/>}
+              {draft.scheduleKind === 'cron' && <input value={draft.cron} aria-label={t('5 段 Cron 表达式')}
+                onChange={event => setDraft(current => ({ ...current, cron: event.target.value }))}/>}
+            </div>
+            <small>{draft.scheduleKind === 'cron' ? t('分钟 · 小时 · 日期 · 月份 · 星期') : t('本地时间')}</small>
+          </fieldset>
+          <fieldset className="ln-automation-field"><legend>{t('通知到渠道')}</legend>
+            {selected
+              ? <p className="ln-automation-meta">{channels.length ? channels.map(channelLabel).join('、') : t('无')}</p>
+              : <div className="ln-automation-choices">
+                {CHANNELS.map(channel => <label key={channel} className="ln-automation-channel">
+                  <input type="checkbox" checked={channels.includes(channel)} onChange={() => setChannels(current => toggleNotifyChannel(current, channel))}/>
+                  <span>{channelLabel(channel)}</span>
+                </label>)}
+              </div>}
+            <small>{t('发送到你的 Bot 私聊。通知失败只重试通知，不重新运行任务。')}</small>
+          </fieldset>
+        </div>
+        {missing && <p className="ln-automation-missing" role="alert">{t(missingCopy[missing] ?? '操作未完成')}</p>}
+        {active && <p className="ln-automation-meta">
+          {active.lastRun ? `${t(RUN_STATUS[active.lastRun.status])} · ${new Date(active.lastRun.scheduledFor).toLocaleString()}` : t('尚未运行')}
+          {active.nextRunAt && ` · ${t('下次')} ${new Date(active.nextRunAt).toLocaleString()}`}
+        </p>}
+        <div className="ln-automation-actions">
+          <button type="button" className="ln-automation-primary" disabled={busy} onClick={() => { void save() }}>{busy ? t('正在保存…') : t('保存')}</button>
+          {active && <button type="button" disabled={busy} onClick={() => { void runOnce() }}>{t('运行一次')}</button>}
+          {active && <button type="button" disabled={busy} onClick={() => { void setEnabled(!active.enabled) }}>{active.enabled ? t('停用') : t('启用')}</button>}
+          {active && active.enabled && <button type="button" disabled={busy} onClick={() => { void closeAutomation() }}>{t('关闭')}</button>}
+          {active && (confirmDelete
+            ? <><button type="button" disabled={busy} onClick={() => { void removeAutomation() }}>{t('确认删除')}</button>
+              <button type="button" onClick={() => setConfirmDelete(false)}>{t('取消')}</button></>
+            : <button type="button" title={t('删除定义，保留已有运行与对话。')} onClick={() => setConfirmDelete(true)}>{t('删除')}</button>)}
+        </div>
+        {confirmDelete && <p className="ln-automation-meta">{t('删除定义，保留已有运行与对话。')}</p>}
+        {runNotice && <p className="ln-automation-run-notice" data-run-status={runNotice.status} role="status">{runNotice.text}</p>}
+        {pendingSelection && <div className="ln-automation-guard"><UnsavedNotice
+          onKeep={() => setPendingSelection(null)}
+          onDiscard={() => { const target = pendingSelection.view; setPendingSelection(null); applySelection(target) }}/></div>}
+        {active && <div className="ln-automation-runs">
+          <h3>{t('执行历史')}</h3>
+          {runs.length === 0 && <p className="ln-automation-meta">{t('尚未运行')}</p>}
+          {runs.map(run => <div className="ln-automation-run" data-run-status={run.status} key={run.runId}>
+            <span className={`ln-automation-run-state is-${run.status}`}>{t(RUN_STATUS[run.status])}</span>
+            <span className="ln-automation-row-meta">{new Date(run.scheduledFor).toLocaleString()}</span>
+            {run.reason && <span className="ln-automation-row-meta">{run.reason}</span>}
+            {run.threadId && <button type="button" className="ln-text-action" onClick={() => onOpenThread(run.threadId!)}>{t('打开')}</button>}
+          </div>)}
+          {runCursor && <button type="button" className="ln-text-action" onClick={() => { void loadRuns(active.automationId, runCursor) }}>{t('查看更多')}</button>}
+        </div>}
+      </div>
+    </div>
+  </section>
+}

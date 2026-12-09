@@ -27,7 +27,7 @@ After configuring the agent’s account and models, find it in Settings → Agen
 | [ZCode](https://zcode.z.ai/en/docs/install) | Native application |
 | [Antigravity](https://antigravity.google/) | CLI bundled with the application |
 
-The links lead to official installation guides. Pi requires a compatible version at or above 0.84.4, DSH at or above 0.1.5-rc.2, and Grok at or above 1.0.0. ZCode on Intel Macs remains a preview. See [Platforms and Agents](/docs/compatibility.html) for availability by operating system.
+The links lead to official installation guides. External Pi requires a compatible version at or above 1.8.0, DSH at or above 0.1.5-rc.2, and Grok at or above 1.0.0. ZCode on Intel Macs remains a preview. See [Platforms and Agents](/docs/compatibility.html) for availability by operating system.
 
 ## DSH: custom models and reasoning effort {#dsh}
 

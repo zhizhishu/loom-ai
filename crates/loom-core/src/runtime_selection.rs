@@ -1558,7 +1558,7 @@ mod routing_tests {
     }
 
     fn bundled_pi_evidence() -> DiscoveredRouteEvidence {
-        bundled_evidence("0.85.1", "sha256:tree", 3)
+        bundled_evidence("1.8.0", "sha256:tree", 3)
     }
 
     fn bundled_fallback() -> RuntimeFallbackAvailability {
@@ -1749,7 +1749,7 @@ mod routing_tests {
             // Provenance, not a boolean, is what the receipt pinned.
             let provenance = receipt.route().bundled_pi.as_ref().unwrap();
             assert_eq!(provenance.launcher(), BUNDLED_LAUNCHER);
-            assert_eq!(provenance.pi_version(), "0.85.1");
+            assert_eq!(provenance.pi_version(), "1.8.0");
             assert_eq!(provenance.tree_sha256(), "sha256:tree");
             // The abandoned Runtime's permissions stay recorded next to the
             // permissions that actually launch (distinct for every non-Pi Runtime).
@@ -1944,7 +1944,7 @@ mod routing_tests {
             Some(PiInstallationSource::Bundled),
             Some(BundledPiProvenance::verified(
                 "/usr/local/bin/pi".to_string(),
-                "0.85.1".to_string(),
+                "1.8.0".to_string(),
                 "sha256:tree".to_string(),
             )),
         );
@@ -1990,7 +1990,7 @@ mod routing_tests {
             Err(RuntimeEvidenceDefect::InstallationGenerationInvalid)
         );
 
-        let zero_search_epoch = bundled_evidence("0.85.1", "sha256:tree", 0);
+        let zero_search_epoch = bundled_evidence("1.8.0", "sha256:tree", 0);
         assert_eq!(
             FrozenRuntimeRoute::freeze(
                 &zero_search_epoch,
@@ -2395,13 +2395,13 @@ mod routing_tests {
         assert_eq!(frozen.fence(&frozen), None);
 
         // Another discovery pass alone never fences a frozen launch identity.
-        let rescanned = bundled_evidence("0.85.1", "sha256:tree", 11);
+        let rescanned = bundled_evidence("1.8.0", "sha256:tree", 11);
         let current = freeze(&rescanned, &installation, &pi_permissions);
         assert_eq!(current.search_environment_generation, 11);
         assert_eq!(frozen.fence(&current), None);
 
         // A replaced package does fence, even at the same launcher path.
-        let upgraded = bundled_evidence("0.85.2", "sha256:tree-2", 3);
+        let upgraded = bundled_evidence("1.8.1", "sha256:tree-2", 3);
         let current = freeze(&upgraded, &installation, &pi_permissions);
         assert_eq!(frozen.fence(&current), Some(RuntimeRouteFence::BundledPi));
 
