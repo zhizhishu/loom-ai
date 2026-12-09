@@ -9341,6 +9341,9 @@ impl Core {
                     "epoch": current.as_ref().map(|value| value.epoch),
                 }))
             }
+            "automations.previewSchedule" => Ok(serde_json::to_value(
+                crate::automation::preview_schedule(request.params.clone()),
+            )?),
             "automations.list" => {
                 let params: AutomationListQuery = serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;

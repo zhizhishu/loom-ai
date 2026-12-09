@@ -349,6 +349,10 @@ a.ln-openui-chip{color:var(--ln-blue);text-decoration:underline;text-underline-o
 .ln-automation-primary{padding:7px 14px;border-radius:8px;background:var(--ln-blue);color:#fff;font-weight:500}
 .ln-automation-error{padding:10px 12px;border-radius:8px;border:1px solid #d9302544;color:#d93025;font-size:13px}
 .ln-automation-guard,.ln-automation-run-notice,.ln-automation-missing{padding:10px 12px;border-radius:8px;background:var(--ln-card);border:1px solid var(--ln-line);font-size:13px}
+.ln-automation-preview{display:grid;gap:4px;padding:10px 12px;border-inline-start:2px solid var(--ln-line);background:var(--ln-card);font-size:13px}
+.ln-automation-preview h3{margin:0;font-size:inherit}
+.ln-automation-preview small{color:var(--ln-muted)}
+.ln-automation-preview ol{margin:4px 0 0;padding-inline-start:24px;line-height:1.6;font-variant-numeric:tabular-nums}
 .ln-automation-runs{display:flex;flex-direction:column;gap:8px;max-width:760px;padding-top:12px;border-top:1px solid var(--ln-line)}
 .ln-automation-run{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:8px;background:var(--ln-card);border:1px solid var(--ln-line)}
 .ln-automation-run-state{font-size:12px;font-weight:500}

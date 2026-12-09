@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
-import type { AutomationRunSummary, AutomationView, StoredCommandResult } from '@contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AutomationRunSummary, AutomationSchedulePreview, AutomationView, StoredCommandResult } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import type { AgentProfile } from './types'
 import { AutomationWorkspace, type AutomationRunLaunch } from './AutomationWorkspace'
@@ -100,9 +100,10 @@ function environment(client: ReturnType<typeof fakeClient>): Pick<BusinessEnviro
 let container: HTMLElement | null = null
 let root: Root | null = null
 
-const flush = async (): Promise<void> => {
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+const advance = async (ms: number): Promise<void> => {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 }
+const flush = () => advance(0)
 
 async function mount(element: ReactElement): Promise<HTMLElement> {
   container = document.createElement('div')
@@ -156,8 +157,10 @@ async function submit(form: HTMLFormElement): Promise<void> {
   await flush()
 }
 
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
 afterEach(async () => {
   if (root) await act(async () => { root!.unmount() })
+  vi.useRealTimers()
   container?.remove()
   root = null
   container = null
@@ -193,6 +196,86 @@ describe('the automation draft keeps only the fields this editor owns', () => {
         notifyChannels: []
       }
     })
+  })
+})
+
+describe('previewing an unsaved schedule', () => {
+  const ready = (occurrences: string[]): AutomationSchedulePreview => ({ status: 'ready', timezone: 'local', occurrences })
+
+  async function editor(reply: (params: Record<string, unknown>) => unknown) {
+    const client = fakeClient((method, params) => {
+      if (method === 'automations.list') return { automations: [], nextCursor: null, truncated: false }
+      if (method === 'automations.previewSchedule') return reply(params)
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+    return {
+      client, host,
+      panel: host.querySelector<HTMLElement>('.ln-automation-preview')!,
+      repeat: host.querySelector<HTMLSelectElement>('select[aria-label="重复"]')!
+    }
+  }
+
+  it('debounces schedule edits and shows five scheduler-local runs without any create or run RPC', async () => {
+    const times = [
+      '2026-03-07T09:00:00-05:00', '2026-03-08T09:00:00-04:00', '2026-03-09T09:00:00-04:00',
+      '2026-03-10T09:00:00-04:00', '2026-03-11T09:00:00-04:00'
+    ]
+    const { client, host, panel, repeat } = await editor(() => ready(times))
+    await select(repeat, 'cron')
+    const cron = host.querySelector<HTMLInputElement>('input[aria-label="5 段 Cron 表达式"]')!
+    await type(cron, '0 8 * * *')
+    await advance(200)
+    await type(cron, '0 9 * * *')
+    await advance(249)
+    expect(client.calls.map(call => call.method)).toEqual(['automations.list'])
+    await advance(1)
+
+    expect(client.calls.at(-1)).toEqual({ method: 'automations.previewSchedule', params: {
+      scheduleKind: 'cron', scheduleExpr: '0 9 * * *', timezone: 'local'
+    } })
+    const rendered = Array.from(panel.querySelectorAll('time'))
+    expect(rendered.map(time => time.getAttribute('datetime'))).toEqual(times)
+    expect(rendered[0]!.textContent).toContain('2026-03-07 09:00 UTC-05:00')
+    expect(rendered[1]!.textContent).toContain('2026-03-08 09:00 UTC-04:00')
+    expect(panel.textContent).toContain('调度器本地时间')
+
+    await type(host.querySelector<HTMLTextAreaElement>('textarea')!, '不影响预览')
+    await advance(300)
+    expect(client.calls.map(call => call.method)).toEqual(['automations.list', 'automations.previewSchedule'])
+  })
+
+  it('discards the older in-flight reply even if it completes after the new preview', async () => {
+    let resolveOld!: (result: AutomationSchedulePreview) => void
+    const current = '2026-01-12T09:00:00+01:00'
+    const { client, panel, repeat } = await editor(params => params.scheduleKind === 'daily'
+      ? new Promise<AutomationSchedulePreview>(resolve => { resolveOld = resolve })
+      : ready([current]))
+    await advance(250)
+    await select(repeat, 'weekly')
+    await advance(250)
+    expect(client.calls.at(-1)?.params.scheduleExpr).toBe('monday 09:00')
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
+    await act(async () => { resolveOld(ready(['2026-01-09T09:00:00+01:00'])) })
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
+  })
+
+  it('shows incomplete input and Core validation errors inline instead of stale dates', async () => {
+    const { client, host, panel, repeat } = await editor(params => params.scheduleKind === 'cron'
+      ? { status: 'invalid', code: 'automation.invalid_schedule', message: 'Cron expression has no future occurrence' }
+      : ready(['2026-01-09T09:00:00+00:00']))
+    await advance(250)
+    expect(panel.querySelector('time')).not.toBeNull()
+    await select(repeat, 'cron')
+    const cron = host.querySelector<HTMLInputElement>('input[aria-label="5 段 Cron 表达式"]')!
+    await type(cron, '0 9 *')
+    expect(panel.textContent).toContain('请填写五段')
+    expect(panel.querySelector('time')).toBeNull()
+    await type(cron, '0 9 31 2 *')
+    await advance(250)
+    expect(panel.textContent).toContain('运行时间无效：Cron expression has no future occurrence')
+    expect(panel.querySelector('time')).toBeNull()
+    expect(client.calls.map(call => call.method)).toEqual(['automations.list', 'automations.previewSchedule', 'automations.previewSchedule'])
   })
 })
 

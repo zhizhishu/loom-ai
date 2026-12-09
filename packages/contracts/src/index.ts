@@ -4288,6 +4288,22 @@ export type AutomationSchedule =
   | { kind: 'cron'; expression: string }
   | { kind: 'manual' }
 
+/** Preview uses the same local wall clock as a saved schedule, never the client's zone. */
+export interface AutomationSchedulePreviewQuery {
+  scheduleKind: AutomationSchedule['kind']
+  /** HH:mm, "weekday HH:mm", YYYY-MM-DDTHH:mm, five cron fields, or "" for manual. */
+  scheduleExpr: string
+  timezone?: 'local'
+  nowMs?: number
+  /** Defaults to five; Core caps larger requests at five. */
+  count?: number
+}
+
+/** Each occurrence is RFC 3339 in the scheduler's local time, with its own numeric UTC offset. */
+export type AutomationSchedulePreview =
+  | { status: 'ready'; timezone: 'local'; occurrences: string[] }
+  | { status: 'invalid'; code: 'automation.invalid_schedule'; message: string }
+
 export type AutomationProjectRef =
   | { kind: 'quick_chat' }
   | { kind: 'directory'; path: string }
@@ -4424,6 +4440,7 @@ export type CoreMethod =
   | 'members.executionTarget.save'
   | 'automations.list'
   | 'automations.get'
+  | 'automations.previewSchedule'
   | 'automations.runs.list'
   | 'missions.workspace.cleanup'
   | 'missions.workspace.prepareRemote'

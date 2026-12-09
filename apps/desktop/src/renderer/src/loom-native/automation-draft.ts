@@ -62,7 +62,7 @@ const CRON_BOUNDS: readonly CronBound[] = [
   { min: 0, max: 59 }, { min: 0, max: 23 }, { min: 1, max: 31 }, { min: 1, max: 12 }, { min: 0, max: 7 }
 ]
 
-const CRON_PROBLEM = '运行时间写法无效，请填写五段（分 时 日 月 周），各段在取值范围内。'
+export const CRON_PROBLEM = '运行时间写法无效，请填写五段（分 时 日 月 周），各段在取值范围内。'
 
 function cronTermValid(term: string, bound: CronBound): boolean {
   const [body, step, ...rest] = term.split('/')
@@ -128,6 +128,18 @@ export function scheduleFromDraft(draft: AutomationDraft): { schedule: Automatio
   if (draft.scheduleKind === 'weekly') return { schedule: { kind: 'weekly', weekday: draft.weekday, at: draft.at } }
   if (!isWallDate(draft.date)) return { missing: 'date' }
   return { schedule: { kind: 'once', date: draft.date, at: draft.at } }
+}
+
+/** Encode only the active fields for the read-only Core preview. */
+export function schedulePreviewExpression(schedule: AutomationSchedule): string {
+  switch (schedule.kind) {
+    case 'manual': return ''
+    case 'daily':
+    case 'weekdays': return schedule.at
+    case 'weekly': return `${schedule.weekday} ${schedule.at}`
+    case 'once': return `${schedule.date}T${schedule.at}`
+    case 'cron': return schedule.expression
+  }
 }
 
 /** The definition to save, or the first field that keeps it from saving. */
