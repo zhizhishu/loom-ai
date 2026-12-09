@@ -6,7 +6,7 @@ use crate::{
     member_capability::{FrozenHookReview, ProjectedCapability},
     runtime::AgentRunWorkspace,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -150,30 +150,45 @@ pub(crate) fn current_scope(
         [member_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    ensure!(
-        adapter.as_deref() == Some("deepseek-harness"),
-        "local_hook_runtime_unsupported"
-    );
+    // Two local Runtimes execute reviewed Hooks: DSH through the Codex command
+    // dialect, Pi through its frozen rule file. Every other Runtime stays
+    // unsupported, so no option appears where nothing could enforce it.
+    let adapter_kind = match adapter.as_deref() {
+        Some("deepseek-harness") => AdapterKind::DeepseekHarness,
+        Some("pi") => AdapterKind::Pi,
+        _ => bail!("local_hook_runtime_unsupported"),
+    };
     let permissions: Value =
         serde_json::from_str(&permissions.context("local_hook_permissions_required")?)?;
     ensure!(
-        permissions["adapterKind"] == "deepseek-harness" && permissions["schemaVersion"] == 1,
+        permissions["adapterKind"].as_str() == adapter.as_deref()
+            && permissions["schemaVersion"] == 1,
         "local_hook_permissions_invalid"
     );
-    ensure!(
-        matches!(
-            permissions["values"]["sandbox_mode"].as_str(),
-            Some("read-only" | "workspace-write")
-        ),
-        "local_hook_sandbox_required"
-    );
-    ensure!(
-        matches!(
-            permissions["values"]["approval_policy"].as_str(),
-            Some("ask" | "never")
-        ),
-        "local_hook_permissions_invalid"
-    );
+    if adapter_kind == AdapterKind::Pi {
+        // The managed Pi Host only loads the guard that reads the frozen rules
+        // under a guarded workspace policy; the legacy native policy is never
+        // upgraded into one to keep a reviewed deny.
+        ensure!(
+            crate::pi::mode_from_permissions(&permissions["values"])?.guarded(),
+            "local_hook_sandbox_required"
+        );
+    } else {
+        ensure!(
+            matches!(
+                permissions["values"]["sandbox_mode"].as_str(),
+                Some("read-only" | "workspace-write")
+            ),
+            "local_hook_sandbox_required"
+        );
+        ensure!(
+            matches!(
+                permissions["values"]["approval_policy"].as_str(),
+                Some("ask" | "never")
+            ),
+            "local_hook_permissions_invalid"
+        );
+    }
     let mission: Option<String> = connection
         .query_row("SELECT id FROM mission WHERE camp_id=?1", [camp_id], |r| {
             r.get(0)
@@ -211,7 +226,7 @@ pub(crate) fn current_scope(
         execution_host_id: host_id,
         workspace_root: canonical_root(&root)?,
         workspace_authority,
-        adapter_kind: AdapterKind::DeepseekHarness,
+        adapter_kind,
         permissions_digest: permission_digest(&permissions)?,
         permissions: serde_json::from_value(permissions)?,
     })
@@ -261,6 +276,108 @@ pub(crate) fn settings(hooks: &[ProjectedCapability]) -> Result<Value> {
     )
 }
 
+/// The four Pi callbacks the frozen rules may name. `PreToolUse` is the only
+/// denying one; the other three exist to record an occurrence, never to decide.
+pub(crate) const PI_HOOK_EVENTS: [&str; 4] = ["PreToolUse", "PostToolUse", "SessionStart", "Stop"];
+const PI_ACTION_DENY_TOOL: &str = "deny_tool";
+const PI_ACTION_AUDIT_LOG: &str = "audit_log";
+/// The only tool names a PostToolUse receipt may carry. Anything else is
+/// redacted to `other` by the host, so an unredacted native name is invalid here.
+const PI_REDACTED_TOOL_NAMES: [&str; 8] = [
+    "read", "write", "edit", "bash", "grep", "find", "ls", "other",
+];
+
+/// One reviewed Pi rule. `deny_tool` names the exact native tool to refuse and
+/// may bound it to one normalized workspace-relative prefix; the audit actions
+/// carry no target at all.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PiRule {
+    pub event: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_prefix: Option<String>,
+}
+
+fn valid_pi_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// A prefix is already normalized for direct comparison: workspace-relative, no
+/// root, drive, backslash, empty/`.`/`..` segment and no trailing separator.
+fn normalized_path_prefix(prefix: &str) -> bool {
+    !prefix.is_empty()
+        && prefix.len() <= 256
+        && !prefix.bytes().any(|b| matches!(b, b'\\' | b':' | 0))
+        && !prefix.chars().any(char::is_control)
+        && prefix
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+/// Pi's reviewed body is one object `{"rules":[...]}` holding one to four rules
+/// with distinct events. Unknown keys, a second body shape, a duplicated event
+/// or an action on the wrong callback are errors, never a silently empty rule
+/// set that would claim a Hook exists while enforcing nothing.
+pub(crate) fn pi_rules(hooks: &[ProjectedCapability]) -> Result<Vec<PiRule>> {
+    ensure!(hooks.len() == 1, "local_hook_exactly_one_required");
+    let value: Value = serde_json::from_str(&hooks[0].body).context("local_hook_settings_json")?;
+    let object = value.as_object().context("local_hook_settings_object")?;
+    ensure!(
+        object.len() == 1 && object.contains_key("rules"),
+        "local_hook_settings_keys"
+    );
+    let entries = object["rules"]
+        .as_array()
+        .context("local_hook_rules_required")?;
+    ensure!(
+        (1..=PI_HOOK_EVENTS.len()).contains(&entries.len()),
+        "local_hook_rules_count"
+    );
+    let mut rules: Vec<PiRule> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let rule: PiRule =
+            serde_json::from_value(entry.clone()).context("local_hook_rule_invalid")?;
+        ensure!(
+            PI_HOOK_EVENTS.contains(&rule.event.as_str()),
+            "local_hook_event_unsupported"
+        );
+        ensure!(
+            !rules.iter().any(|prior| prior.event == rule.event),
+            "local_hook_event_duplicate"
+        );
+        match (rule.event.as_str(), rule.action.as_str()) {
+            ("PreToolUse", PI_ACTION_DENY_TOOL) => {
+                let tool = rule
+                    .tool_name
+                    .as_deref()
+                    .context("local_hook_matcher_required")?;
+                ensure!(valid_pi_tool_name(tool), "local_hook_matcher_invalid");
+                if let Some(prefix) = rule.path_prefix.as_deref() {
+                    ensure!(
+                        normalized_path_prefix(prefix),
+                        "local_hook_path_prefix_invalid"
+                    );
+                }
+            }
+            ("PreToolUse", _) => bail!("local_hook_action_invalid"),
+            (_, PI_ACTION_AUDIT_LOG) => ensure!(
+                rule.tool_name.is_none() && rule.path_prefix.is_none(),
+                "local_hook_rule_invalid"
+            ),
+            (_, _) => bail!("local_hook_action_invalid"),
+        }
+        rules.push(rule);
+    }
+    Ok(rules)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FrozenLocalHooks {
@@ -281,7 +398,15 @@ impl FrozenLocalHooks {
         );
         crate::member_capability::validate_frozen_hook_reviews(&self.reviews, &self.hooks)?;
         crate::member_capability::validate_frozen_local_hook_scope(&self.reviews, &self.scope)?;
-        settings(&self.hooks)?;
+        match self.scope.adapter_kind {
+            AdapterKind::Pi => {
+                pi_rules(&self.hooks)?;
+            }
+            AdapterKind::DeepseekHarness => {
+                settings(&self.hooks)?;
+            }
+            _ => bail!("local_hook_runtime_unsupported"),
+        }
         Ok(())
     }
 }
@@ -298,14 +423,43 @@ pub(crate) fn capture(
         !connection.is_autocommit(),
         "local_hook_transaction_required"
     );
-    let selected: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM member_capability_choice c
+    let mut stmt = connection.prepare(
+        "SELECT i.body FROM member_capability_choice c
          JOIN member_capability_item i ON i.item_id=c.item_key AND i.kind='hook'
-         WHERE c.agent_id=?1 AND c.kind='hook' AND c.selected=1)",
-        [member_id],
-        |r| r.get(0),
+         WHERE c.agent_id=?1 AND c.kind='hook' AND c.selected=1",
     )?;
-    if !selected {
+    let bodies = stmt
+        .query_map([member_id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    if bodies.is_empty() {
+        return Ok(None);
+    }
+    // A saved Hook choice survives switching a member between DSH and Pi, so a
+    // retained hook for the other dialect must not hijack or fail ordinary Runs.
+    let foreign_dialect = match runtime.adapter_kind {
+        AdapterKind::Pi => bodies.iter().all(|body| {
+            serde_json::from_str::<Value>(body)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .as_object()
+                        .map(|obj| obj.contains_key("hooks") && !obj.contains_key("rules"))
+                })
+                .unwrap_or(false)
+        }),
+        AdapterKind::DeepseekHarness => bodies.iter().all(|body| {
+            serde_json::from_str::<Value>(body)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .as_object()
+                        .map(|obj| obj.contains_key("rules") && !obj.contains_key("hooks"))
+                })
+                .unwrap_or(false)
+        }),
+        _ => false,
+    };
+    if foreign_dialect {
         return Ok(None);
     }
     let scope = current_scope(connection, member_id, camp_id)?;
@@ -406,6 +560,11 @@ pub(crate) fn prepare_launch(
     let Some(frozen) = load(connection, run_id)? else {
         return Ok(None);
     };
+    // A Pi snapshot must never be turned into a Codex command document.
+    ensure!(
+        frozen.scope.adapter_kind == AdapterKind::DeepseekHarness,
+        "local_hook_runtime_unsupported"
+    );
     revalidate_launch(connection, &frozen, workspace, runtime)?;
     ensure!(epoch >= 0, "local_hook_epoch_invalid");
     Ok(Some(LocalHookLaunch {
@@ -423,9 +582,61 @@ pub(crate) fn prepare_launch(
         settings: settings(&frozen.hooks)?,
     }))
 }
+/// Pi's launch document: the rule file the managed Host writes into its own
+/// private directory. It carries no command, sandbox flag or model, so nothing
+/// here can widen the frozen review.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PiHookLaunch {
+    pub schema_version: u32,
+    pub agent_run_id: String,
+    pub execution_epoch: i64,
+    pub snapshot_digest: String,
+    pub hook_id: String,
+    pub workspace_root: String,
+    pub rules: Vec<PiRule>,
+}
+pub(crate) fn prepare_pi_launch(
+    connection: &Connection,
+    run_id: &str,
+    epoch: i64,
+    workspace: &AgentRunWorkspace,
+    runtime: &FrozenAgentRuntimeConfig,
+) -> Result<Option<PiHookLaunch>> {
+    let Some(frozen) = load(connection, run_id)? else {
+        return Ok(None);
+    };
+    ensure!(
+        frozen.scope.adapter_kind == AdapterKind::Pi,
+        "local_hook_runtime_unsupported"
+    );
+    revalidate_launch(connection, &frozen, workspace, runtime)?;
+    ensure!(epoch >= 0, "local_hook_epoch_invalid");
+    Ok(Some(PiHookLaunch {
+        schema_version: 1,
+        agent_run_id: run_id.to_owned(),
+        execution_epoch: epoch,
+        snapshot_digest: frozen.digest()?,
+        hook_id: frozen.hooks[0].id.clone(),
+        workspace_root: frozen.scope.workspace_root,
+        rules: pi_rules(&frozen.hooks)?,
+    }))
+}
 pub(crate) fn compatibility(
     digest: Option<String>,
     launch: Option<&LocalHookLaunch>,
+) -> Result<Option<String>> {
+    let Some(launch) = launch else {
+        return Ok(digest);
+    };
+    Ok(Some(canonical_json_digest(
+        &json!({"runtime":digest.context("local_hook_host_digest_missing")?,
+        "localHook":launch.snapshot_digest,"runId":launch.agent_run_id,"executionEpoch":launch.execution_epoch}),
+    )?))
+}
+pub(crate) fn pi_compatibility(
+    digest: Option<String>,
+    launch: Option<&PiHookLaunch>,
 ) -> Result<Option<String>> {
     let Some(launch) = launch else {
         return Ok(digest);
@@ -483,12 +694,22 @@ pub(crate) fn record_observations(
     let current: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
         WHERE r.id=?1 AND r.execution_epoch=?2 AND r.status IN ('running','waiting')
-        AND r.runtime_adapter_kind='deepseek-harness' AND c.native_session_id=?3)",
-        params![run_id, epoch, session_id],
+        AND r.runtime_adapter_kind=?4 AND c.native_session_id=?3)",
+        params![
+            run_id,
+            epoch,
+            session_id,
+            frozen.scope.adapter_kind.as_str()
+        ],
         |r| r.get(0),
     )?;
     ensure!(current, "local_hook_stale_event");
     let tx = connection.unchecked_transaction()?;
+    if frozen.scope.adapter_kind == AdapterKind::Pi {
+        record_pi_observations(&tx, &frozen, run_id, epoch, session_id, values)?;
+        tx.commit()?;
+        return Ok(());
+    }
     for value in values {
         let event: HookObservation = serde_json::from_value(value.clone())?;
         ensure!(
@@ -597,6 +818,240 @@ pub(crate) fn record_observations(
     tx.commit()?;
     Ok(())
 }
+/// One Pi receipt row. The wire is closed: identity, the frozen callback it
+/// names and, for the two tool callbacks, the tool name. A result row adds only
+/// its fixed duration, decision, status and summary — never tool input/output.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PiReceipt {
+    schema_version: u32,
+    agent_run_id: String,
+    execution_epoch: i64,
+    snapshot_digest: String,
+    hook_id: String,
+    session_id: String,
+    seq: i64,
+    turn: i64,
+    handler_id: String,
+    point: String,
+    kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tool_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+}
+
+/// One row is admitted only when it names the frozen Run, epoch, Session, Hook
+/// and a frozen callback, and carries exactly what its kind may carry. A denial
+/// is representable only when the frozen rule denies that exact tool.
+fn validate_pi_receipt(
+    receipt: &PiReceipt,
+    rules: &[PiRule],
+    hook_id: &str,
+    run_id: &str,
+    epoch: i64,
+    session_id: &str,
+    snapshot_digest: &str,
+) -> Result<()> {
+    ensure!(
+        receipt.schema_version == 1
+            && receipt.agent_run_id == run_id
+            && receipt.execution_epoch == epoch
+            && receipt.snapshot_digest == snapshot_digest
+            && receipt.hook_id == hook_id
+            && receipt.session_id == session_id
+            && receipt.turn == 0
+            && receipt.seq >= 1
+            && matches!(receipt.kind.as_str(), "invoked" | "result"),
+        "local_hook_event_scope_mismatch"
+    );
+    let rule = rules
+        .iter()
+        .find(|rule| rule.event == receipt.point)
+        .context("local_hook_event_not_frozen")?;
+    match receipt.kind.as_str() {
+        "invoked" => ensure!(
+            receipt.handler_id == format!("pi-{}", receipt.seq)
+                && receipt.duration_ms.is_none()
+                && receipt.decision.is_none()
+                && receipt.status.is_none()
+                && receipt.summary.is_none(),
+            "local_hook_invocation_payload_invalid"
+        ),
+        _ => {
+            ensure!(
+                receipt.duration_ms == Some(0.0)
+                    && receipt.handler_id == format!("pi-{}", receipt.seq - 1),
+                "local_hook_result_incomplete"
+            );
+            let status = receipt
+                .status
+                .as_deref()
+                .context("local_hook_result_incomplete")?;
+            ensure!(
+                matches!(status, "denied" | "ok" | "error"),
+                "local_hook_event_payload_invalid"
+            );
+            match receipt.decision.as_deref() {
+                Some("denied") => ensure!(
+                    status == "denied" && receipt.summary.as_deref() == Some(status),
+                    "local_hook_event_payload_invalid"
+                ),
+                Some("pass") => ensure!(
+                    matches!(status, "ok" | "error"),
+                    "local_hook_event_payload_invalid"
+                ),
+                _ => bail!("local_hook_event_payload_invalid"),
+            }
+            let summary = receipt
+                .summary
+                .as_deref()
+                .context("local_hook_result_incomplete")?;
+            if receipt.point == "PostToolUse" {
+                let parts = summary
+                    .strip_prefix(status)
+                    .and_then(|rest| rest.strip_prefix(":parts="))
+                    .context("local_hook_event_payload_invalid")?;
+                ensure!(
+                    matches!(
+                        parts,
+                        "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "8+"
+                    ),
+                    "local_hook_event_payload_invalid"
+                );
+            } else {
+                ensure!(summary == status, "local_hook_event_payload_invalid");
+            }
+        }
+    }
+    match receipt.point.as_str() {
+        "PreToolUse" | "PostToolUse" => {
+            let tool = receipt
+                .tool_name
+                .as_deref()
+                .context("local_hook_event_payload_invalid")?;
+            if receipt.point == "PostToolUse" {
+                ensure!(
+                    PI_REDACTED_TOOL_NAMES.contains(&tool),
+                    "local_hook_event_payload_invalid"
+                );
+            } else {
+                ensure!(valid_pi_tool_name(tool), "local_hook_event_payload_invalid");
+            }
+        }
+        _ => ensure!(
+            receipt.tool_name.is_none(),
+            "local_hook_event_payload_invalid"
+        ),
+    }
+    if receipt.kind == "result" && receipt.decision.as_deref() == Some("denied") {
+        ensure!(
+            receipt.point == "PreToolUse"
+                && rule.action == PI_ACTION_DENY_TOOL
+                && rule.tool_name.as_deref() == receipt.tool_name.as_deref(),
+            "local_hook_decision_not_frozen"
+        );
+    }
+    Ok(())
+}
+
+/// Pi receipts arrive once per Session in one contiguous sequence, one invoked
+/// row followed by its result. A gap, a reused sequence, a second result for one
+/// invocation or a mismatched pair aborts the whole batch.
+fn record_pi_observations(
+    connection: &Connection,
+    frozen: &FrozenLocalHooks,
+    run_id: &str,
+    epoch: i64,
+    session_id: &str,
+    values: &[Value],
+) -> Result<()> {
+    let rules = pi_rules(&frozen.hooks)?;
+    let digest = frozen.digest()?;
+    let hook_id = &frozen.hooks[0].id;
+    let mut expected: i64 = connection.query_row(
+        "SELECT COALESCE(MAX(sequence),0) FROM agent_run_local_hook_event
+         WHERE agent_run_id=?1 AND execution_epoch=?2 AND native_session_id=?3",
+        params![run_id, epoch, session_id],
+        |r| r.get::<_, i64>(0),
+    )? + 1;
+    for value in values {
+        let receipt: PiReceipt = serde_json::from_value(value.clone())?;
+        validate_pi_receipt(
+            &receipt, &rules, hook_id, run_id, epoch, session_id, &digest,
+        )?;
+        let canonical = serde_json::to_string(&receipt)?;
+        let prior: Option<String> = connection
+            .query_row(
+                "SELECT payload_json FROM agent_run_local_hook_event
+            WHERE agent_run_id=?1 AND execution_epoch=?2 AND native_session_id=?3 AND sequence=?4",
+                params![run_id, epoch, session_id, receipt.seq],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(prior) = prior {
+            ensure!(prior == canonical, "local_hook_event_replay_mismatch");
+            continue;
+        }
+        ensure!(receipt.seq == expected, "local_hook_sequence_gap");
+        if receipt.kind == "result" {
+            let invoked: Option<String> = connection
+                .query_row(
+                    "SELECT payload_json FROM agent_run_local_hook_event
+                     WHERE agent_run_id=?1 AND execution_epoch=?2 AND native_session_id=?3
+                     AND sequence=?4 AND event_kind='invoked' AND handler_id=?5",
+                    params![
+                        run_id,
+                        epoch,
+                        session_id,
+                        receipt.seq - 1,
+                        receipt.handler_id
+                    ],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let invoked: PiReceipt = serde_json::from_str(
+                &invoked.context("local_hook_result_without_unpaired_invocation")?,
+            )?;
+            ensure!(
+                invoked.point == receipt.point && invoked.tool_name == receipt.tool_name,
+                "local_hook_result_without_unpaired_invocation"
+            );
+            let completed: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_run_local_hook_event
+                 WHERE agent_run_id=?1 AND execution_epoch=?2 AND native_session_id=?3
+                 AND handler_id=?4 AND event_kind='result')",
+                params![run_id, epoch, session_id, receipt.handler_id],
+                |r| r.get(0),
+            )?;
+            ensure!(!completed, "local_hook_result_without_unpaired_invocation");
+        }
+        connection.execute(
+            "INSERT INTO agent_run_local_hook_event(agent_run_id,execution_epoch,native_session_id,native_turn,
+            sequence,hook_id,handler_id,event_kind,payload_json,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,datetime('now'))",
+            params![
+                run_id,
+                epoch,
+                session_id,
+                receipt.turn,
+                receipt.seq,
+                receipt.hook_id,
+                receipt.handler_id,
+                receipt.kind,
+                canonical
+            ],
+        )?;
+        expected = receipt.seq + 1;
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct HookRunParams {
@@ -616,28 +1071,57 @@ pub(crate) fn run_view(connection: &Connection, run_id: &str) -> Result<Value> {
         "SELECT payload_json FROM agent_run_local_hook_event
         WHERE agent_run_id=?1 AND execution_epoch=?2 AND native_session_id=?3 ORDER BY sequence",
     )?;
-    let rows = statement.query_map(params![run_id, epoch, session], |r| r.get::<_, String>(0))?;
-    let events = rows
-        .map(|r| Ok(serde_json::from_str::<HookObservation>(&r?)?))
-        .collect::<Result<Vec<_>>>()?;
-    let results: Vec<_> = events.iter().filter(|e| e.kind == "result").collect();
-    let status = if frozen.is_none() {
-        "not_selected"
-    } else if results.iter().any(|e| {
-        e.exit_code != Some(0)
-            || e.sandbox_enforcement.is_none()
-            || e.sandbox_denied != Some(false)
-            || e.aborted != Some(false)
-            || e.timed_out != Some(false)
-            || !matches!(e.decision.as_deref(), Some("pass" | "approve" | "allow"))
-    }) {
-        "failed"
-    } else if !results.is_empty()
-        && events.iter().filter(|e| e.kind == "invoked").count() == results.len()
-    {
-        "observed"
+    let rows = statement
+        .query_map(params![run_id, epoch, session], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    let pi = frozen
+        .as_ref()
+        .is_some_and(|frozen| frozen.scope.adapter_kind == AdapterKind::Pi);
+    let (events, status) = if pi {
+        let receipts = rows
+            .iter()
+            .map(|row| serde_json::from_str::<PiReceipt>(row))
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        let results: Vec<_> = receipts.iter().filter(|e| e.kind == "result").collect();
+        // A denial or an errored audit row is the Run's visible Hook failure; an
+        // invocation still waiting for its result is not observed evidence.
+        let status = if results.iter().any(|e| {
+            e.decision.as_deref() == Some("denied") || e.status.as_deref() == Some("error")
+        }) {
+            "failed"
+        } else if !results.is_empty()
+            && receipts.iter().filter(|e| e.kind == "invoked").count() == results.len()
+        {
+            "observed"
+        } else {
+            "not_observed"
+        };
+        (serde_json::to_value(receipts)?, status)
     } else {
-        "not_observed"
+        let events = rows
+            .iter()
+            .map(|row| serde_json::from_str::<HookObservation>(row))
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        let results: Vec<_> = events.iter().filter(|e| e.kind == "result").collect();
+        let status = if frozen.is_none() {
+            "not_selected"
+        } else if results.iter().any(|e| {
+            e.exit_code != Some(0)
+                || e.sandbox_enforcement.is_none()
+                || e.sandbox_denied != Some(false)
+                || e.aborted != Some(false)
+                || e.timed_out != Some(false)
+                || !matches!(e.decision.as_deref(), Some("pass" | "approve" | "allow"))
+        }) {
+            "failed"
+        } else if !results.is_empty()
+            && events.iter().filter(|e| e.kind == "invoked").count() == results.len()
+        {
+            "observed"
+        } else {
+            "not_observed"
+        };
+        (serde_json::to_value(events)?, status)
     };
     Ok(
         json!({"agentRunId":run_id,"executionEpoch":epoch,"nativeSessionId":session,"status":status,"snapshotDigest":frozen.as_ref().map(FrozenLocalHooks::digest).transpose()?,
@@ -748,4 +1232,425 @@ pub(crate) fn assert_receipt_pairing_and_run_fence(frozen: &FrozenLocalHooks) {
     .unwrap();
     assert_eq!(run_view(&db, run).unwrap()["status"], "not_observed");
     assert!(record_observations(&db, run, 1, "native-one", &current).is_err());
+}
+
+// A Pi frozen selection likewise comes only from real Core review. This seeds the
+// native Run transport: contiguity, pairing, frozen callbacks, denial
+// admissibility, replay and whole-batch rollback.
+#[cfg(test)]
+pub(crate) fn assert_pi_receipt_fence(frozen: &FrozenLocalHooks) {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+        CREATE TABLE conversation(id TEXT PRIMARY KEY,native_session_id TEXT);
+        CREATE TABLE agent_run(id TEXT PRIMARY KEY,conversation_id TEXT REFERENCES conversation(id),
+            execution_epoch INTEGER,status TEXT,runtime_adapter_kind TEXT);
+        INSERT INTO conversation VALUES('conversation','session-1');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO agent_run VALUES(?1,'conversation',0,'running','pi')",
+        [&frozen.agent_run_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO agent_run VALUES('pi-unselected','conversation',0,'running','pi')",
+        [],
+    )
+    .unwrap();
+    db.execute_batch(SCHEMA_SQL).unwrap();
+    let tx = db.unchecked_transaction().unwrap();
+    persist(&tx, frozen, "fixture").unwrap();
+    tx.commit().unwrap();
+    let run = &frozen.agent_run_id;
+    let digest = frozen.digest().unwrap();
+    let hook_id = &frozen.hooks[0].id;
+    let invoked = |point: &str, seq: i64, tool: Option<&str>| {
+        let mut value = json!({"schemaVersion":1,"agentRunId":run,"executionEpoch":0,
+            "snapshotDigest":digest,"hookId":hook_id,"sessionId":"session-1","seq":seq,
+            "turn":0,"handlerId":format!("pi-{seq}"),"point":point,"kind":"invoked"});
+        if let Some(tool) = tool {
+            value["toolName"] = json!(tool);
+        }
+        value
+    };
+    let result = |point: &str, seq: i64, tool: Option<&str>, status: &str, summary: &str| {
+        let mut value = json!({"schemaVersion":1,"agentRunId":run,"executionEpoch":0,
+            "snapshotDigest":digest,"hookId":hook_id,"sessionId":"session-1","seq":seq,
+            "turn":0,"handlerId":format!("pi-{}", seq - 1),"point":point,"kind":"result",
+            "durationMs":0,"decision":if status == "denied" { "denied" } else { "pass" },
+            "status":status,"summary":summary});
+        if let Some(tool) = tool {
+            value["toolName"] = json!(tool);
+        }
+        value
+    };
+    let ok_summary = |point: &str| {
+        if point == "PostToolUse" {
+            "ok:parts=1"
+        } else {
+            "ok"
+        }
+    };
+    let error_summary = |point: &str| {
+        if point == "PostToolUse" {
+            "error:parts=0"
+        } else {
+            "error"
+        }
+    };
+    let rules = pi_rules(&frozen.hooks).unwrap();
+    let mut good = Vec::new();
+    let mut seq = 0;
+    for rule in &rules {
+        let tool = match rule.event.as_str() {
+            "PostToolUse" => Some("read"),
+            "PreToolUse" => rule.tool_name.as_deref(),
+            _ => None,
+        };
+        seq += 1;
+        good.push(invoked(&rule.event, seq, tool));
+        seq += 1;
+        good.push(result(
+            &rule.event,
+            seq,
+            tool,
+            "ok",
+            ok_summary(&rule.event),
+        ));
+    }
+    record_observations(&db, run, 0, "session-1", &json!(good.clone())).unwrap();
+    assert_eq!(run_view(&db, run).unwrap()["status"], "observed");
+    // A replayed batch is the same evidence, never a second invocation.
+    record_observations(&db, run, 0, "session-1", &json!(good.clone())).unwrap();
+    assert_eq!(
+        run_view(&db, run).unwrap()["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        good.len()
+    );
+
+    // Stale identity: epoch, Session, Run and snapshot digest all fence the batch.
+    let before = db.total_changes();
+    let mut stale = good.clone();
+    stale[0]["executionEpoch"] = json!(1);
+    assert!(record_observations(&db, run, 1, "session-1", &json!(stale)).is_err());
+    assert!(record_observations(&db, run, 0, "session-2", &json!(good.clone())).is_err());
+    let mut wrong_digest = good.clone();
+    wrong_digest[0]["snapshotDigest"] = json!("0".repeat(64));
+    assert!(record_observations(&db, run, 0, "session-1", &json!(wrong_digest)).is_err());
+    assert!(record_observations(&db, "pi-unselected", 0, "session-1", &json!(good)).is_err());
+    assert_eq!(db.total_changes(), before);
+
+    let point = rules[0].event.clone();
+    let tool = match point.as_str() {
+        "PostToolUse" => Some("read".to_string()),
+        "PreToolUse" => rules[0].tool_name.clone(),
+        _ => None,
+    };
+    let mut next = seq + 1;
+    // A gap, an unpaired result and a pair that names different callbacks all
+    // abort the batch without leaving a partial row behind.
+    let event_count = |conn: &Connection| -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM agent_run_local_hook_event", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    let before = event_count(&db);
+    let gap = json!(vec![
+        invoked(&point, next + 1, tool.as_deref()),
+        result(&point, next + 2, tool.as_deref(), "ok", ok_summary(&point)),
+    ]);
+    assert!(record_observations(&db, run, 0, "session-1", &gap).is_err());
+    let unpaired = json!(vec![result(
+        &point,
+        next,
+        tool.as_deref(),
+        "ok",
+        ok_summary(&point)
+    )]);
+    assert!(record_observations(&db, run, 0, "session-1", &unpaired).is_err());
+    if rules.len() > 1 {
+        let other = rules[1].event.clone();
+        let other_tool = match other.as_str() {
+            "PostToolUse" => Some("read"),
+            "PreToolUse" => rules[1].tool_name.as_deref(),
+            _ => None,
+        };
+        let mixed = json!(vec![
+            invoked(&point, next, tool.as_deref()),
+            result(&other, next + 1, other_tool, "ok", ok_summary(&other)),
+        ]);
+        assert!(record_observations(&db, run, 0, "session-1", &mixed).is_err());
+    }
+    assert_eq!(event_count(&db), before);
+    record_observations(
+        &db,
+        run,
+        0,
+        "session-1",
+        &json!(vec![
+            invoked(&point, next, tool.as_deref()),
+            result(&point, next + 1, tool.as_deref(), "ok", ok_summary(&point)),
+        ]),
+    )
+    .unwrap();
+    next += 2;
+
+    // An errored audit row is a visible Hook failure, never silent evidence.
+    record_observations(
+        &db,
+        run,
+        0,
+        "session-1",
+        &json!(vec![
+            invoked(&point, next, tool.as_deref()),
+            result(
+                &point,
+                next + 1,
+                tool.as_deref(),
+                "error",
+                error_summary(&point)
+            ),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(run_view(&db, run).unwrap()["status"], "failed");
+    next += 2;
+
+    // A denial is representable only through a frozen deny_tool rule and the
+    // exact tool it names; an identical batch naming another tool is refused.
+    if let Some(rule) = rules.iter().find(|rule| rule.action == PI_ACTION_DENY_TOOL) {
+        let denied_tool = rule.tool_name.clone().unwrap();
+        let other_tool = if denied_tool == "bash" {
+            "grep"
+        } else {
+            "bash"
+        };
+        let before = event_count(&db);
+        let forged = json!(vec![
+            invoked(&rule.event, next, Some(other_tool)),
+            result(&rule.event, next + 1, Some(other_tool), "denied", "denied"),
+        ]);
+        assert!(record_observations(&db, run, 0, "session-1", &forged).is_err());
+        assert_eq!(event_count(&db), before);
+        record_observations(
+            &db,
+            run,
+            0,
+            "session-1",
+            &json!(vec![
+                invoked(&rule.event, next, Some(denied_tool.as_str())),
+                result(
+                    &rule.event,
+                    next + 1,
+                    Some(denied_tool.as_str()),
+                    "denied",
+                    "denied"
+                ),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(run_view(&db, run).unwrap()["status"], "failed");
+    }
+}
+
+#[cfg(test)]
+mod pi_contract_tests {
+    use super::*;
+
+    fn catalog(body: Value) -> Vec<ProjectedCapability> {
+        vec![ProjectedCapability {
+            id: "hook-pi-audit".into(),
+            name: "Pi audit".into(),
+            body: body.to_string(),
+            origin: "explicit".into(),
+        }]
+    }
+
+    #[test]
+    fn reviewed_rules_keep_only_the_four_frozen_callbacks() {
+        let rules = pi_rules(&catalog(json!({"rules":[
+            {"event":"PreToolUse","action":"deny_tool","toolName":"bash",
+             "pathPrefix":"crates/loom-core"},
+            {"event":"PostToolUse","action":"audit_log"},
+            {"event":"SessionStart","action":"audit_log"},
+            {"event":"Stop","action":"audit_log"}]})))
+        .unwrap();
+        assert_eq!(rules.len(), 4);
+        assert_eq!(rules[0].tool_name.as_deref(), Some("bash"));
+        assert_eq!(rules[0].path_prefix.as_deref(), Some("crates/loom-core"));
+        // The frozen document keeps the reviewed spelling, so the Host and the
+        // receipt validator compare the same bytes.
+        assert_eq!(
+            serde_json::to_value(&rules[1]).unwrap(),
+            json!({"event":"PostToolUse","action":"audit_log"})
+        );
+    }
+
+    #[test]
+    fn widening_or_unnormalized_rules_are_rejected() {
+        for body in [
+            json!({"rules":[]}),
+            json!({"rules":[
+                {"event":"PreToolUse","action":"deny_tool","toolName":"bash"},
+                {"event":"PostToolUse","action":"audit_log"},
+                {"event":"SessionStart","action":"audit_log"},
+                {"event":"Stop","action":"audit_log"},
+                {"event":"Stop","action":"audit_log"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"audit_log"}]}),
+            json!({"rules":[{"event":"PostToolUse","action":"deny_tool","toolName":"bash"}]}),
+            json!({"rules":[{"event":"Stop","action":"audit_log","toolName":"bash"}]}),
+            json!({"rules":[{"event":"SessionStart","action":"audit_log","pathPrefix":"src"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash x"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"../etc"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"/abs"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"src/./x"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"src/"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"src\\x"}]}),
+            json!({"rules":[{"event":"SessionEnd","action":"audit_log"}]}),
+            json!({"rules":[{"event":"PostToolUse","action":"audit_log","extra":true}]}),
+            json!({"hooks":{"PostToolUse":[]}}),
+            json!({"rules":[{"event":"PostToolUse","action":"audit_log"}],"extra":1}),
+        ] {
+            assert!(pi_rules(&catalog(body.clone())).is_err(), "{body}");
+        }
+    }
+
+    fn receipt(point: &str, kind: &str, seq: i64) -> PiReceipt {
+        PiReceipt {
+            schema_version: 1,
+            agent_run_id: "run-pi".into(),
+            execution_epoch: 2,
+            snapshot_digest: "a".repeat(64),
+            hook_id: "hook-pi-audit".into(),
+            session_id: "session-1".into(),
+            seq,
+            turn: 0,
+            handler_id: if kind == "result" {
+                format!("pi-{}", seq - 1)
+            } else {
+                format!("pi-{seq}")
+            },
+            point: point.into(),
+            kind: kind.into(),
+            tool_name: None,
+            duration_ms: None,
+            decision: None,
+            status: None,
+            summary: None,
+        }
+    }
+
+    fn validate(receipt: &PiReceipt, rules: &[PiRule]) -> Result<()> {
+        validate_pi_receipt(
+            receipt,
+            rules,
+            "hook-pi-audit",
+            "run-pi",
+            2,
+            "session-1",
+            &"a".repeat(64),
+        )
+    }
+
+    fn two_rules() -> Vec<PiRule> {
+        pi_rules(&catalog(json!({"rules":[
+            {"event":"PreToolUse","action":"deny_tool","toolName":"bash"},
+            {"event":"SessionStart","action":"audit_log"}]})))
+        .unwrap()
+    }
+
+    #[test]
+    fn receipts_carry_only_the_fields_their_kind_allows() {
+        let rules = two_rules();
+        let mut invoked = receipt("PreToolUse", "invoked", 1);
+        invoked.tool_name = Some("bash".into());
+        validate(&invoked, &rules).unwrap();
+        let mut result = receipt("PreToolUse", "result", 2);
+        result.tool_name = Some("bash".into());
+        result.duration_ms = Some(0.0);
+        result.decision = Some("denied".into());
+        result.status = Some("denied".into());
+        result.summary = Some("denied".into());
+        validate(&result, &rules).unwrap();
+        // An invoked row never carries an outcome, and a result never omits it.
+        let mut with_outcome = invoked.clone();
+        with_outcome.status = Some("ok".into());
+        assert!(validate(&with_outcome, &rules).is_err());
+        let mut without_outcome = result.clone();
+        without_outcome.summary = None;
+        assert!(validate(&without_outcome, &rules).is_err());
+        // A denial only exists for the tool the frozen rule names.
+        let mut other_tool = result.clone();
+        other_tool.tool_name = Some("grep".into());
+        assert!(validate(&other_tool, &rules).is_err());
+        // The two audit callbacks carry no tool name at all.
+        let mut session = receipt("SessionStart", "result", 2);
+        session.duration_ms = Some(0.0);
+        session.decision = Some("pass".into());
+        session.status = Some("ok".into());
+        session.summary = Some("ok".into());
+        validate(&session, &rules).unwrap();
+        session.tool_name = Some("read".into());
+        assert!(validate(&session, &rules).is_err());
+        // PostToolUse names a redacted tool and counts parts; nothing else fits.
+        let post = [{
+            let mut rule = rules[0].clone();
+            rule.event = "PostToolUse".into();
+            rule.action = PI_ACTION_AUDIT_LOG.into();
+            rule.tool_name = None;
+            rule
+        }];
+        let mut redacted = receipt("PostToolUse", "result", 2);
+        redacted.tool_name = Some("read".into());
+        redacted.duration_ms = Some(0.0);
+        redacted.decision = Some("pass".into());
+        redacted.status = Some("ok".into());
+        redacted.summary = Some("ok:parts=8+".into());
+        validate(&redacted, &post).unwrap();
+        let mut unredacted = redacted.clone();
+        unredacted.tool_name = Some("native_tool".into());
+        assert!(validate(&unredacted, &post).is_err());
+        let mut wrong_summary = redacted.clone();
+        wrong_summary.summary = Some("ok:parts=9".into());
+        assert!(validate(&wrong_summary, &post).is_err());
+        // Identity, turn and sequence are part of the fence.
+        for stale in [
+            {
+                let mut value = redacted.clone();
+                value.execution_epoch = 3;
+                value
+            },
+            {
+                let mut value = redacted.clone();
+                value.session_id = "session-2".into();
+                value
+            },
+            {
+                let mut value = redacted.clone();
+                value.turn = 1;
+                value
+            },
+            {
+                let mut value = redacted.clone();
+                value.snapshot_digest = "b".repeat(64);
+                value
+            },
+            {
+                let mut value = redacted.clone();
+                value.handler_id = "pi-9".into();
+                value
+            },
+        ] {
+            assert!(validate(&stale, &post).is_err());
+        }
+        // An unlisted callback can never be invented.
+        let mut invented = redacted.clone();
+        invented.point = "SessionEnd".into();
+        assert!(validate(&invented, &post).is_err());
+    }
 }
