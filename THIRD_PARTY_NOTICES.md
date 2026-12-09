@@ -424,3 +424,43 @@ Wave III adapts patterns from the project owner's local MIT reference snapshots:
 - **Mikka** (`reference/mikka-current` commit `1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`, MIT; full license at `legal/licenses/mikka/LICENSE`): mobile Pi pending-question polling and answer submission state handling adapted from `hooks/use-factory-questions.ts:48-63,123` into `apps/mobile/app/thread/[id].tsx` and `apps/mobile/src/loom/client.mjs`.
 
 Future reuse must record its exact snapshot commit and `path:line` here.
+
+## 20. Codeg compact diff (MIT)
+
+The inline chat diff adapts two files from the project owner's local `codeg`
+snapshot at commit `fdf843a9418110e5f7c3064d2f9e7813f3338604`:
+
+- `src/components/diff/unified-diff-preview.tsx:548-620` — positional pairing
+  of deletion/addition runs, adapted in `apps/desktop/src/renderer/src/split-diff-rows.ts`.
+- `src/components/diff/compact-diff.tsx:17-21,112-140,240-270` — the 400-row
+  preview and compact old/new columns, adapted in
+  `apps/desktop/src/renderer/src/CompactSplitDiff.tsx` and `loom-native/product.css`
+  in the same renderer directory. LOOM caps rows in the selected layout, after
+  pairing in split mode. It uses its existing patch reader and evidence loader;
+  no upstream parser or dependency is included.
+
+Original MIT license:
+
+```text
+MIT License
+
+Copyright (c) 2026 xintaofei and Codeg contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
