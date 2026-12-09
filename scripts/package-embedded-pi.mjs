@@ -357,13 +357,31 @@ function matchesAllowEntry(portablePath, entry) {
   return new RegExp(`^${source}(?:/|$)`).test(portablePath)
 }
 
-function keepPackageFile(portablePath, allowList) {
+const PREBUILD_TARGET_PATTERN =
+  /(?:^|\/)prebuilds\/(darwin|linux|win32)-(arm64|x64|ia32|arm|ppc64|s390x)(?:-(glibc|musl))?(?:\/|$)/
+
+/**
+ * Multi-platform packages (for example `@earendil-works/pi-tui`) bundle native
+ * addons for every OS/arch under `prebuilds/<os>-<cpu>/`. Keep only the slice
+ * matching this bundle's target so foreign ELF/Mach-O/PE binaries never ship.
+ */
+function isForeignPrebuild(portablePath, target) {
+  const match = PREBUILD_TARGET_PATTERN.exec(portablePath)
+  if (!match) return false
+  const [, os, cpu, libc] = match
+  if (os !== target.os || cpu !== target.cpu) return true
+  if (libc && target.libc && libc !== target.libc) return true
+  return false
+}
+
+function keepPackageFile(portablePath, allowList, platformTarget) {
   for (const entry of ALWAYS_INCLUDED_ROOTS) if (entry.test(portablePath)) return true
   const firstSegment = portablePath.split('/')[0]
   if (firstSegment === 'node_modules' || firstSegment === '.bin') return false
   // Tests, docs and examples are never needed at runtime, even when the upstream
   // package lists them, so they are dropped before the allowlist is consulted.
   if (NON_RUNTIME_DIRECTORIES.has(firstSegment)) return false
+  if (platformTarget && isForeignPrebuild(portablePath, platformTarget)) return false
   if (allowList) {
     if (allowList.exclude.some((entry) => matchesAllowEntry(portablePath, entry))) return false
     return allowList.include.some((entry) => matchesAllowEntry(portablePath, entry))
@@ -481,7 +499,7 @@ export async function copyDependencyClosure(source, nodeModulesDestination, { pl
     const files = walkFiles(canonical, { skipDirectories: new Set(['node_modules', '.bin']) })
     let copied = 0
     for (const portable of files) {
-      if (!keepPackageFile(portable, allowList)) continue
+      if (!keepPackageFile(portable, allowList, platformTarget)) continue
       const absolute = join(canonical, ...portable.split('/'))
       // An executable bit in the install is the only signal that the copied file
       // must stay executable; anything else keeps the platform-default mode.

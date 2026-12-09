@@ -843,6 +843,42 @@ test('files allowlists accept globs without letting * cross a directory', async 
   }
 })
 
+test('multi-platform prebuild directories keep only binaries matching the bundle target', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files: [
+        'dist',
+        'native/linux/prebuilds/**/*.node',
+        'native/darwin/prebuilds/**/*.node',
+        'native/win32/prebuilds/**/*.node'
+      ]
+    })
+    for (const relative of [
+      'dist/bundle/cli.js',
+      'native/linux/prebuilds/linux-x64/linux-platform-x11.node',
+      'native/linux/prebuilds/linux-arm64/linux-platform-x11.node',
+      'native/darwin/prebuilds/darwin-arm64/darwin-platform.node',
+      'native/win32/prebuilds/win32-x64/win32-platform.node'
+    ]) {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, relative)
+    }
+    await copyDependencyClosure(packageRoot, join(root, 'linux-x64'), { platform: 'linux', arch: 'x86_64' })
+    assert.deepEqual(
+      listFiles(join(root, 'linux-x64', 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))).sort(),
+      ['dist/bundle/cli.js', 'native/linux/prebuilds/linux-x64/linux-platform-x11.node', 'package.json']
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('staging refuses a source whose bin.pi is not the packaged entry', async () => {
   const root = workspace()
   try {
