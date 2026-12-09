@@ -6704,5 +6704,16 @@
   "标签页": "Tabs",
   "按{0}排序": "Sort by {0}",
   "没有数据": "No data.",
-  "分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。": "The assignment outcome is not confirmed yet. Refresh to check, or retry the same request; the target and request ID will not change."
+  "分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。": "The assignment outcome is not confirmed yet. Refresh to check, or retry the same request; the target and request ID will not change.",
+  "{0} 的指定助手": "Assigned assistants for {0}",
+  "仅此助手": "This assistant only",
+  "全部可见范围": "All visibility scopes",
+  "公共技能": "Public skill",
+  "助手名单读取失败，暂时不能保存指定助手。": "Failed to load assistants; cannot save assigned assistants yet.",
+  "所有助手": "All assistants",
+  "指定助手": "Assigned assistants",
+  "正在读取助手名单…": "Loading assistants…",
+  "还没有可指定的助手。先创建助手，再回来指定。": "No assistants available to assign yet. Create an assistant first.",
+  "还没读到已保存的指定助手名单，先刷新再改，避免把已有助手清空。": "Saved assistant assignments have not loaded yet. Refresh before editing to avoid clearing them.",
+  "指定助手已保存。": "Assigned assistants saved."
 }

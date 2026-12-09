@@ -8,7 +8,8 @@ import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
 import { McpConnections } from './McpConnections'
 import { sourceStateLabel, sourceExplanation, sourceTotals, discoveryExplanation } from './native-source-presentation'
 import { Icon, type IconName } from './icons'
-import { matchesVisibility, scopeChoicesFor, scopeLabel, visibilityChoices } from './capability-scope'
+import { loadedSkillAssignments, matchesVisibility, scopeChoicesFor, scopeLabel, skillScopePatch, visibilityChoices, type SkillAssignments } from './capability-scope'
+import { SkillAssignmentEditor, useSkillAssignmentAgents } from './SkillAssignmentEditor'
 import { UiText, uiAttribute } from '../interface-language'
 
 const KINDS: { id: CapabilityKind; label: string; icon: IconName; hint: string }[] = [
@@ -41,6 +42,8 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
   const [review,setReview] = useState<NativeImportReview | null>(null)
   const [connections,setConnections] = useState(false)
   const [skillVersions,setSkillVersions] = useState<Record<string,number>>({})
+  const [skillAssignments,setSkillAssignments] = useState<Record<string,SkillAssignments>>({})
+  const { agents: assignmentAgents, error: assignmentAgentsError } = useSkillAssignmentAgents(environment.client)
   const generation = useRef(0)
   const catalogueCallback = useRef(onCatalogue)
   catalogueCallback.current = onCatalogue
@@ -59,11 +62,21 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
     setLoading(false)
   },[catalogAgentId,environment.workbench,port,threadId])
   useEffect(()=>{void load();return()=>{generation.current++}},[load])
-  useEffect(()=>{void port.listLibrary().then(rows=>{
-    const versions:Record<string,number>={}
-    for(const row of rows){versions[row.id]=row.version;versions[`library:${row.id}`]=row.version}
+  const refreshLibraryMetadata = useCallback(async () => {
+    const rows = await port.listLibrary()
+    const versions: Record<string, number> = {}
+    const assignments: Record<string, SkillAssignments> = {}
+    for (const row of rows) {
+      versions[row.id] = row.version
+      versions[`library:${row.id}`] = row.version
+      const loaded = loadedSkillAssignments(row.assignedAgentIds)
+      assignments[row.id] = loaded
+      assignments[`library:${row.id}`] = loaded
+    }
     setSkillVersions(versions)
-  }).catch(()=>{})},[port])
+    setSkillAssignments(assignments)
+  }, [port])
+  useEffect(() => { void refreshLibraryMetadata().catch(() => {}) }, [refreshLibraryMetadata])
   useEffect(()=>{onBusyChange?.(busy);return()=>onBusyChange?.(false)},[busy,onBusyChange])
   const selected = new Set(selectedKeys)
   const needle=query.trim().toLocaleLowerCase()
@@ -75,11 +88,25 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
     const version=skillVersions[item.id]
     const skillId=item.id.startsWith('library:')?item.id.slice('library:'.length):item.id
     if(version===undefined||busy||disabled)return
+    const scope=value as import('@contracts').SkillVisibilityScope
+    const patch=skillScopePatch(scope,skillAssignments[item.id]??null)
+    if(!patch){setError(uiAttribute('还没读到已保存的指定助手名单，先刷新再改，避免把已有助手清空。'));return}
     setBusy(true);setError('');setNotice('')
     try{
-      await setSkillMetadata(environment.client,skillId,version,{visibilityScope:value as import('@contracts').SkillVisibilityScope})
-      await load()
+      await setSkillMetadata(environment.client,skillId,version,patch)
+      await Promise.all([load(),refreshLibraryMetadata()])
       setNotice('可见范围已保存。')
+    }catch(cause){setError(hostFeatureError(cause))}finally{setBusy(false)}
+  }
+  const changeAssignments=async(item:import('../member-catalog-model').CapabilityItem,next:readonly string[])=>{
+    const version=skillVersions[item.id]
+    const skillId=item.id.startsWith('library:')?item.id.slice('library:'.length):item.id
+    if(version===undefined||busy||disabled)return
+    setBusy(true);setError('');setNotice('')
+    try{
+      await setSkillMetadata(environment.client,skillId,version,{visibilityScope:'assigned',assignedAgentIds:[...next]})
+      await Promise.all([load(),refreshLibraryMetadata()])
+      setNotice(uiAttribute('指定助手已保存。'))
     }catch(cause){setError(hostFeatureError(cause))}finally{setBusy(false)}
   }
   const inspect=async(item:NativeCapability)=>{
@@ -114,7 +141,8 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
     <div className="ln-onboarding-section-head"><div><h3>{<UiText zh={"把合适的能力交给它"} />}</h3><p>{<UiText zh={"从这台主机发现，也可以直接导入。先选择，最后一起保存。"} />}</p></div><button type="button" className="ln-action" disabled={busy||loading||disabled} onClick={()=>{void load()}}><Icon name="refresh" size={14}/>{<UiText zh={"刷新"} />}</button></div>
     <nav className="ln-cap-kind-tabs" aria-label={uiAttribute("四类助手能力")}>{KINDS.map(entry=><button type="button" key={entry.id} className={kind===entry.id?'is-selected':''} aria-pressed={kind===entry.id} onClick={()=>{setKind(entry.id);setConnections(false)}}><Icon name={entry.icon} size={17}/><span>{entry.id==='rule'?uiAttribute('规则'):entry.label}</span><small>{selectedKeys.filter(key=>key.startsWith(entry.id+':')).length}</small></button>)}</nav>
     <div className="ln-picker-filter"><label className="ln-cap-search"><Icon name="search" size={14}/><input value={query} onChange={event=>setQuery(event.target.value)} placeholder={uiAttribute("搜索能力名称或来源…")} aria-label={uiAttribute("搜索可选能力")}/></label><ChoiceMenu label={uiAttribute("能力来源")} value={source} onChange={setSource} theme={theme} choices={[...(runtime?[{value:'runtime',label:`${RUNTIME_NAMES[runtime]||runtime} 的来源`}]:[]),{value:'all',label:uiAttribute('全部来源（推荐）')},{value:'claude',label:uiAttribute('Claude 原生主来源')},{value:'library',label:uiAttribute('LOOM 能力库')},{value:'native',label:uiAttribute('全部本机客户端')}]}/></div>
-    {kind==='skill'&&<ChoiceMenu label={uiAttribute("技能可见范围")} value={visibility} onChange={setVisibility} theme={theme} choices={visibilityChoices}/>}
+    {kind==='skill'&&<ChoiceMenu label={uiAttribute("技能可见范围")} value={visibility} onChange={setVisibility} theme={theme} choices={visibilityChoices()}/>}
+    {kind==='skill'&&assignmentAgentsError&&<FormMessage error>{assignmentAgentsError}</FormMessage>}
     <p className="ln-native-help">{<UiText zh={"Claude 作为原生配置主来源；Codex / DSH / Pi 的兼容来源会分别标注。发现不等于已导入、已保存或在本次运行生效。"} />}</p>
     <div className="ln-picker-source-line"><Icon name="computer" size={14}/><span>{native?.home?.root?'本机来源已确认':'当前连接主机'}{native?` · ${uiAttribute("发现 {0} 项", native.items.length)}`:''}</span><details><summary>{<UiText zh={"扫描范围"} />}</summary><p>{native?.home?.root||'读取主机允许的原生客户端配置；不扫描浏览器设备。'}</p><p>{<UiText zh={"显示真实来源与兼容限制。勾选不复制账号、不执行自动动作。"} />}</p>{native?.sources?.filter(item=>item.kind===kind||item.kind==='config').map((item,index)=><p key={index}><strong>{RUNTIME_NAMES[item.runtime]||item.runtime} · {sourceStateLabel(item)}</strong><br/>{sourceExplanation(item)}{item.path!=='<declared>'&&<><br/><span>{item.path}</span></>}</p>)}{native?.errors.map((item,index)=><p key={'error-'+index}>{item.runtime?RUNTIME_NAMES[item.runtime]||item.runtime:'主机'} · {discoveryExplanation(item.code)}</p>)}</details></div>
     {error&&<FormMessage error>{error}</FormMessage>}{scanError&&<FormMessage error>{scanError}</FormMessage>}{notice&&<FormMessage>{notice}</FormMessage>}
@@ -124,7 +152,7 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
         const key=itemKey(item), isSelected=selected.has(key)
         const missingScope=!draftAssistant&&selectRefusal({...item,selected:isSelected})==='hook-scope'
         const unsupported=!draftAssistant&&item.kind==='hook'&&runtime!==null&&!!item.hookDefinition&&item.hookDefinition.reviewScope.adapterKind!==runtime
-        return <label className={`ln-picker-row${isSelected?' is-selected':''}`} key={key}><input type="checkbox" checked={isSelected} disabled={disabled||busy||!isSelected&&((!!item.sourceError&&!(draftAssistant&&item.kind==='hook'))||unsupported||missingScope)} onChange={()=>toggle(key)}/><span><strong>{item.name}{item.risk==='high'&&<i>{<UiText zh={"需确认"} />}</i>}</strong><small>{draftAssistant&&item.kind==='hook'?uiAttribute('创建时会按新助手的实际 AI 引擎、正文和工作范围重新校验及确认；此处只作选择。'):item.sourceError|| (missingScope?'请先打开这个助手的对话，确认工作目录后再启用。':unsupported?'此 Hook 属于另一运行方式，需要重新确认范围。':item.note||item.source||uiAttribute(KINDS.find(row=>row.id===kind)?.hint??''))}</small></span><span className="ln-picker-state" onClick={event=>event.stopPropagation()}>{item.kind==='skill'&&skillVersions[item.id]!==undefined?<ChoiceMenu label={item.name+'的可见范围'} value={item.visibilityScope??'private'} theme={theme} choices={scopeChoicesFor(item.visibilityScope)} onChange={value=>{void changeScope(item,value)}}/>:scopeLabel(item.visibilityScope)} · {isSelected?'已选':'库内'}</span></label>
+        return <div key={key}><label className={`ln-picker-row${isSelected?' is-selected':''}`}><input type="checkbox" checked={isSelected} disabled={disabled||busy||!isSelected&&((!!item.sourceError&&!(draftAssistant&&item.kind==='hook'))||unsupported||missingScope)} onChange={()=>toggle(key)}/><span><strong>{item.name}{item.risk==='high'&&<i>{<UiText zh={"需确认"} />}</i>}</strong><small>{draftAssistant&&item.kind==='hook'?uiAttribute('创建时会按新助手的实际 AI 引擎、正文和工作范围重新校验及确认；此处只作选择。'):item.sourceError|| (missingScope?'请先打开这个助手的对话，确认工作目录后再启用。':unsupported?'此 Hook 属于另一运行方式，需要重新确认范围。':item.note||item.source||uiAttribute(KINDS.find(row=>row.id===kind)?.hint??''))}</small></span><span className="ln-picker-state" onClick={event=>event.stopPropagation()}>{item.kind==='skill'&&skillVersions[item.id]!==undefined?<ChoiceMenu label={item.name+'的可见范围'} value={item.visibilityScope??'private'} theme={theme} choices={scopeChoicesFor(item.visibilityScope)} onChange={value=>{void changeScope(item,value)}}/>:scopeLabel(item.visibilityScope)} · {isSelected?'已选':'库内'}</span></label>{item.kind==='skill'&&item.visibilityScope==='assigned'&&skillVersions[item.id]!==undefined&&<SkillAssignmentEditor skillName={item.name} agents={assignmentAgents} selected={skillAssignments[item.id]??null} disabled={disabled||busy} onChange={next=>{void changeAssignments(item,next)}}/>}</div>
       })}{!library.length&&<p className="ln-picker-empty">{needle?'没有匹配的库内能力。':'还没有这一类可选能力，可从下方本机来源检查并导入。'}</p>}</div>}
       {source!=='library'&&<div className="ln-picker-group"><h4>{source==='runtime'&&runtime?`从 ${RUNTIME_NAMES[runtime]||runtime} 发现`:source==='claude'?'从 Claude 原生主来源发现':'从本机客户端发现'} <span>{found.length}</span></h4>{found.map(item=><article className="ln-picker-row is-native" key={item.sourceId}><Icon name={KINDS.find(row=>row.id===kind)!.icon} size={18}/><span><strong>{item.name}</strong><small>{RUNTIME_NAMES[item.runtime]||item.runtime}{item.aliasSource?' · 继承 Claude 来源':''} · {item.sourceScope==='project'?'当前项目':'用户配置'}</small><details><summary>{<UiText zh={"来源与兼容"} />}</summary><p>{item.sourcePath}</p><p>{item.import?.reason||'保存到 LOOM 目录后，可独立选择给助手；原客户端配置不变。'}</p></details></span><button type="button" className="ln-action" disabled={busy||disabled||!item.importable} onClick={()=>{void inspect(item)}}>{item.importable?'检查并导入':'仅原生使用'}</button></article>)}{!found.length&&!scanError&&<p className="ln-picker-empty">{needle?'没有匹配的本机资源。':'这个来源尚未发现此类资源。查看扫描范围，或手动选择主机上的文件夹。'}</p>}</div>}
       {native && <p className="ln-native-help" aria-live="polite">{<UiText zh={"扫描结果：Skills"} />} {native.items.filter(item=>item.kind==='skill').length} · MCP {native.items.filter(item=>item.kind==='mcp').length} · Rules {native.items.filter(item=>item.kind==='rule').length} · Hooks {native.items.filter(item=>item.kind==='hook').length}{<UiText zh={"。各端可能引用同一原生来源，数字不代表互不重复。"} />}</p>}
