@@ -4156,7 +4156,7 @@ mod tests {
                 execution_epoch: 1,
             },
             runtime_kind: AdapterKind::Pi,
-            runtime_version: Some("0.84.4".to_string()),
+            runtime_version: Some("1.8.0".to_string()),
             provider_key: Some("minimax".to_string()),
             model_key: Some("MiniMax-M2.1".to_string()),
             service_tier: None,
@@ -4217,7 +4217,7 @@ mod tests {
             .is_empty()
         );
         assert_eq!(
-            eligible_mask(AdapterKind::Pi, Some("0.84.4")) & ELIGIBLE_COST,
+            eligible_mask(AdapterKind::Pi, Some("1.8.0")) & ELIGIBLE_COST,
             0
         );
         assert_eq!(

@@ -4751,14 +4751,14 @@ mod tests {
             &mut payload,
             Some(&json!({"executionRoot": absolute_test_path("/repo")}).to_string()),
             Some("pi"),
-            Some("0.84.4"),
+            Some("1.8.0"),
             None,
         );
         normalize_runtime_diff_evidence(
             &mut payload,
             Some(&json!({"executionRoot": absolute_test_path("/repo")}).to_string()),
             Some("pi"),
-            Some("0.84.4"),
+            Some("1.8.0"),
             None,
         );
 

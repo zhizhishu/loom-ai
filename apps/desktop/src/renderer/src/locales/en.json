@@ -6710,5 +6710,13 @@
   "标签页": "Tabs",
   "按{0}排序": "Sort by {0}",
   "没有数据": "No data.",
-  "分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。": "The assignment outcome is not confirmed yet. Refresh to check, or retry the same request; the target and request ID will not change."
+  "分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。": "The assignment outcome is not confirmed yet. Refresh to check, or retry the same request; the target and request ID will not change.",
+  "定时任务没有保存。": "Scheduled task was not saved.",
+  "定时任务版本未知，请重新载入后再试。": "Scheduled task version is unknown. Reload and try again.",
+  "定时任务的回执暂时无法确认，请重新载入后核对。": "Could not confirm the scheduled task response. Reload to verify.",
+  "未命名": "Untitled",
+  "本次触发已跳过": "Run skipped",
+  "运行已开始": "Run started",
+  "运行未能开始": "Run failed to start",
+  "这个定时任务还没有标识。": "This scheduled task does not have an ID yet."
 }
