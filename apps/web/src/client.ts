@@ -144,6 +144,7 @@ export const WEB_OPERATIONS = [
   'mcp.servers.setMembers',
   'mcp.servers.setEnabled',
   'mcp.servers.delete',
+  'mcp.servers.probe',
   'mcp.servers.reveal',
   'mcp.config.repairPermissions',
   'mcp.import.scan',

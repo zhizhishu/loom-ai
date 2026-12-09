@@ -1,4 +1,9 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
+import type { ThreadClient } from '../camp-client'
+import { McpConnections } from './McpConnections'
 import type {
   McpConfigView,
   McpImportCandidate,
@@ -418,6 +423,98 @@ describe('scanMcpImports and commitMcpImports', () => {
       { candidateId: 'candidate-synthetic', action: 'create' }
     ])
     expect(outcome).toEqual({ status: 'conflict', actualConfigDigest: NEXT_DIGEST })
+  })
+})
+
+describe('saved endpoint pre-flight', () => {
+  it('sends only the saved identity and revision, even if a UI row has additional keys', async () => {
+    const input = {
+      serverId: 'server-synthetic', expectedConfigDigest: DIGEST,
+      url: 'http://127.0.0.1/ignored', headers: { Authorization: 'fixture-secret' }
+    }
+    const request = vi.fn().mockResolvedValue({
+      status: 'auth_required', classification: 'bearer', strategy: 'discover',
+      httpStatus: 401, latencyMs: 12, serverInfo: 'fixture-secret'
+    })
+    const result = await createMcpPort(rpc(request)).probe(input)
+    expect(request.mock.calls).toEqual([['mcp.servers.probe', {
+      serverId: 'server-synthetic', expectedConfigDigest: DIGEST
+    }]])
+    expect(result).toEqual({
+      status: 'auth_required', messageKey: '端点要求 Bearer 身份验证，未发送凭据。', httpStatus: 401, latencyMs: 12
+    })
+  })
+
+  it('keeps stale configuration, an HTML response, and a timeout distinct', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce({ status: 'conflict', latencyMs: 0 })
+      .mockResolvedValueOnce({ status: 'reachable', classification: 'html', httpStatus: 200, strategy: 'discover', latencyMs: 5 })
+      .mockResolvedValueOnce({ status: 'unreachable', classification: 'timeout', latencyMs: 5000 })
+    const port = createMcpPort(rpc(request))
+    const input = { serverId: 'server-synthetic', expectedConfigDigest: DIGEST }
+    expect(await port.probe(input)).toMatchObject({ status: 'conflict' })
+    expect(await port.probe(input)).toMatchObject({ messageKey: '返回的是普通网页，而不是 MCP 响应。', httpStatus: 200 })
+    expect(await port.probe(input)).toMatchObject({ messageKey: '地址检测超时。' })
+    expect(request.mock.calls.map(call => call[0])).toEqual(Array(3).fill('mcp.servers.probe'))
+  })
+
+  it('rejects empty selectors locally and never exposes transport errors or unknown response text', async () => {
+    const request = vi.fn()
+    const port = createMcpPort(rpc(request))
+    const input = { serverId: 'server-synthetic', expectedConfigDigest: DIGEST }
+    expect(await codeOf(() => port.probe({ ...input, serverId: ' ' }))).toBe('local.mcp_invalid_form')
+    expect(await codeOf(() => port.probe({ ...input, expectedConfigDigest: '' }))).toBe('local.mcp_digest_required')
+    expect(request).not.toHaveBeenCalled()
+    request.mockRejectedValueOnce(new Error('fixture-secret'))
+      .mockResolvedValueOnce({ status: 'reachable', classification: 'fixture-secret', httpStatus: 200, latencyMs: 1 })
+    for (let i = 0; i < 2; i++) {
+      await expect(port.probe(input)).rejects.toMatchObject({
+        name: 'McpRequestError', message: expect.not.stringContaining('fixture-secret')
+      })
+    }
+  })
+})
+
+describe('McpConnections pre-flight control', () => {
+  it('checks only a saved HTTP row on click, shows the verdict inline, and leaves a draft alone', async () => {
+    const view = config({ servers: [server(), server({
+      serverId: 'http-saved', name: 'http-saved', transport: 'streamable_http',
+      endpoint: 'http://127.0.0.1/mcp', definitionJson: '{"url":"http://127.0.0.1/mcp"}'
+    })] })
+    const request = vi.fn().mockResolvedValueOnce(view).mockResolvedValueOnce({
+      status: 'reachable', classification: 'html', httpStatus: 200, strategy: 'discover', latencyMs: 8
+    })
+    const host = document.createElement('div')
+    document.body.append(host)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const root = createRoot(host)
+    const onChanged = vi.fn()
+    const button = (scope: ParentNode, text: string) =>
+      Array.from(scope.querySelectorAll('button')).find(b => b.textContent === text)
+    try {
+      await act(async () => {
+        root.render(createElement(McpConnections, { client: rpc(request) as ThreadClient, theme: 'day', onChanged }))
+      })
+      const [stdio, http] = host.querySelectorAll('article')
+      expect(button(stdio, '检测地址')).toBeUndefined()
+      await act(async () => { button(host, '添加 MCP')!.click() })
+      const draft = host.querySelector('form')!
+      expect(button(draft, '检测地址')).toBeUndefined()
+      expect(request.mock.calls).toEqual([['mcp.config.get']])
+
+      await act(async () => { button(http, '检测地址')!.click() })
+      expect(request.mock.calls).toEqual([
+        ['mcp.config.get'], ['mcp.servers.probe', { serverId: 'http-saved', expectedConfigDigest: DIGEST }]
+      ])
+      expect(http.querySelector('[role="status"]')?.textContent).toContain('返回的是普通网页，而不是 MCP 响应。')
+      expect(http.textContent).toContain('HTTP 200')
+      expect(onChanged).not.toHaveBeenCalled()
+      expect(host.querySelector('form')).toBe(draft)
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+      vi.unstubAllGlobals()
+    }
   })
 })
 

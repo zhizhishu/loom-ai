@@ -572,8 +572,7 @@ struct Request {
     /// Whether this caller is the local owner. `serde(skip)`, exactly like
     /// `client`: the trusted transport sets it after verifying the Session, so a
     /// network caller can never deserialize ownership onto its own request. It is
-    /// only consulted by the operations that mint or replace the Host's own
-    /// secrets (`push.config.generateVapid`).
+    /// consulted by operations reserved for the Host owner.
     #[serde(skip)]
     is_owner: bool,
     id: Value,
@@ -1002,6 +1001,7 @@ fn request_runs_outside_main_queue(method: &str) -> bool {
             | "runtime.networkRecovery.wake"
             | "runtimeInputs.reconcile"
             | "runtime.modelCatalog.open"
+            | "mcp.servers.probe"
             | "workspaces.inspect"
             | "camp.messages.send"
             | "host.upload.removePastedText"
@@ -11923,6 +11923,17 @@ impl Core {
                 Ok(serde_json::to_value(
                     self.mcp_config()?.get(&known_agents)?,
                 )?)
+            }
+            "mcp.servers.probe" => {
+                anyhow::ensure!(request.is_owner, "owner_only");
+                anyhow::ensure!(request.params.is_object(), "invalid MCP probe parameters");
+                let params = serde_json::from_value(request.params.clone())
+                    .map_err(|_| anyhow::anyhow!("invalid MCP probe parameters"))?;
+                let store = self
+                    .mcp_config()
+                    .map_err(|_| anyhow::anyhow!("MCP configuration unavailable"))?;
+                let report = crate::mcp_probe::probe_saved_server(store, params).await;
+                Ok(serde_json::to_value(report)?)
             }
             "mcp.servers.reveal" => {
                 let params: RevealMcpServerParams = serde_json::from_value(request.params.clone())?;

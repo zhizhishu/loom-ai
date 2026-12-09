@@ -221,6 +221,8 @@ pub enum Operation {
     McpEnable,
     #[serde(rename = "mcp.servers.delete")]
     McpDelete,
+    #[serde(rename = "mcp.servers.probe")]
+    McpProbe,
     #[serde(rename = "mcp.servers.reveal")]
     McpReveal,
     #[serde(rename = "mcp.config.repairPermissions")]
@@ -553,6 +555,16 @@ impl Operation {
             // Core owns credential redaction and digest-CAS. These projections
             // admit the fields used by the shared editor, never future fields.
             Self::Mcp | Self::McpRepair => project_mcp_config(value),
+            Self::McpProbe => select_fields(
+                &value,
+                &[
+                    "status",
+                    "classification",
+                    "httpStatus",
+                    "strategy",
+                    "latencyMs",
+                ],
+            ),
             Self::McpCreate
             | Self::McpUpdate
             | Self::McpMembers
@@ -750,6 +762,7 @@ impl Operation {
             Self::McpMembers => "mcp.servers.setMembers",
             Self::McpEnable => "mcp.servers.setEnabled",
             Self::McpDelete => "mcp.servers.delete",
+            Self::McpProbe => "mcp.servers.probe",
             Self::McpReveal => "mcp.servers.reveal",
             Self::McpRepair => "mcp.config.repairPermissions",
             Self::McpScan => "mcp.import.scan",

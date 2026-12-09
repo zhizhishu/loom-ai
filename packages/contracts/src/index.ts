@@ -4041,6 +4041,26 @@ export type McpRevealResult =
   | { status: 'conflict'; actualConfigDigest: string }
   | { status: 'invalid'; issues: McpConfigIssue[] }
 
+/** The target comes exclusively from this revision of the saved host config. */
+export interface McpProbeParams {
+  serverId: string
+  expectedConfigDigest: string
+}
+
+type McpProbeHttp = { httpStatus: number; strategy: 'discover' | 'initialize' | 'sse' }
+
+/** Reachability describes a response, not login, tool availability, or permission. */
+export type McpProbeResult = { latencyMs: number } & (
+  | (McpProbeHttp & {
+    status: 'reachable'
+    classification: 'mcp_discover' | 'json_rpc' | 'sse' | 'html' | 'redirect_refused'
+      | 'server_error' | 'http_error' | 'unrecognized' | 'body_too_large'
+  })
+  | (McpProbeHttp & { status: 'auth_required'; classification: 'bearer' | 'unspecified' })
+  | { status: 'unreachable'; classification: 'timeout' | 'connection_failed' }
+  | { status: 'invalid_url' | 'unsupported_transport' | 'conflict' | 'not_found' | 'config_unavailable' }
+)
+
 export interface CreateMcpServerParams {
   expectedConfigDigest: string
   definitionJson: string
@@ -4512,6 +4532,7 @@ export type CoreMethod =
   | 'skills.projectAccess.restore'
   | 'skills.revealLocation'
   | 'mcp.config.get'
+  | 'mcp.servers.probe'
   | 'mcp.servers.reveal'
   | 'mcp.servers.setMembers'
   | 'mcp.config.repairPermissions'
