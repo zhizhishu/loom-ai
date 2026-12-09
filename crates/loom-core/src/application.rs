@@ -19730,6 +19730,38 @@ impl Core {
         launch_result
     }
 
+    async fn persist_pi_hook_receipts(
+        &self,
+        runtime: &PiRuntime,
+        agent_run_id: &str,
+        execution_epoch: i64,
+    ) {
+        let receipts = match runtime.drain_pi_hook_receipts() {
+            Ok(receipts) if !receipts.is_empty() => receipts,
+            Ok(_) => return,
+            Err(error) => {
+                eprintln!(
+                    "failed to read Pi local Hook receipts for Run {agent_run_id}: {error:#}"
+                );
+                return;
+            }
+        };
+        let database = self.database.lock().await;
+        // `record_observations` enforces a 256-item batch budget and replays idempotently.
+        for chunk in receipts.chunks(256) {
+            if let Err(error) = crate::local_hook::record_observations(
+                database.connection(),
+                agent_run_id,
+                execution_epoch,
+                runtime.session_id(),
+                &Value::Array(chunk.to_vec()),
+            ) {
+                eprintln!("Pi local Hook receipt rejected for Run {agent_run_id}: {error:#}");
+                break;
+            }
+        }
+    }
+
     async fn launch_pi_agent_run(&self, launch: PreparedPiRuntimeLaunch<'_>) -> Result<()> {
         let PreparedPiRuntimeLaunch {
             execution,
@@ -19786,16 +19818,30 @@ impl Core {
             let digest = pi::managed_mcp_document_digest(&document)?;
             Some(pi::PiMcpProjection { document, digest })
         };
+        let pi_local_hooks = if remote_target.is_none() {
+            let database = self.database.lock().await;
+            crate::local_hook::prepare_pi_launch(
+                database.connection(),
+                &execution.agent_run_id,
+                execution.execution_epoch,
+                &execution.workspace,
+                &execution.runtime,
+            )?
+        } else {
+            None
+        };
         let runtime_compatibility_digest = if let Some(target) = &remote_target {
             canonical_json_digest(&json!({"runtime":execution.runtime,"target":target.target,
                 "source":target.bundle_source_digest,"run":execution.agent_run_id,"epoch":execution.execution_epoch}))?
         } else {
-            pi::runtime_compatibility_digest_with_mcp(
+            let base_digest = pi::runtime_compatibility_digest_with_mcp(
                 &execution.runtime,
                 &execution_root,
                 attachment_authorization,
                 managed_mcp.as_ref().map(|mcp| &mcp.document),
-            )?
+            )?;
+            crate::local_hook::pi_compatibility(Some(base_digest), pi_local_hooks.as_ref())?
+                .context("local_hook_host_digest_missing")?
         };
         self.persist_runtime_compatibility_digest(execution, &runtime_compatibility_digest)
             .await?;
@@ -19893,6 +19939,7 @@ impl Core {
                     // `attachmentOutputRoot` RUN_FACTS already publishes) instead of into the
                     // process-private run-tmp tree, which is retired when this Run ends.
                     attachment_output_root: &attachment_authorization.output_root,
+                    pi_hook: pi_local_hooks.as_ref(),
                 })
                 .await
         }
@@ -19978,6 +20025,7 @@ impl Core {
                         live_claim: loom_binding.claim.as_ref(),
                         requires_claim: loom_binding.requires_claim,
                         attachment_output_root: &attachment_authorization.output_root,
+                        pi_hook: pi_local_hooks.as_ref(),
                     })
                     .await
                     .with_context(|| {
@@ -20000,6 +20048,8 @@ impl Core {
             .await?;
         self.bind_prepared_native_session(execution, &binding_credential, runtime.session_id())
             .await?;
+        self.persist_pi_hook_receipts(&runtime, &execution.agent_run_id, execution.execution_epoch)
+            .await;
         let prepared = self
             .materialize_and_prepare_agent_run_input(
                 execution,
@@ -25629,6 +25679,8 @@ async fn process_agent_run_pi_message(
         .await?;
     }
     if message_type == "agent_settled" {
+        core.persist_pi_hook_receipts(runtime.as_ref(), agent_run_id, execution_epoch)
+            .await;
         finish_runtime_monitoring_run(core, agent_run_id, execution_epoch).await;
         persist_pi_prompt_completion(
             core,
@@ -25934,14 +25986,15 @@ async fn process_pi_agent_run_exit(
         return;
     }
     finish_runtime_monitoring_run(core, agent_run_id, execution_epoch).await;
-    if core
+    let Some(runtime) = core
         .pi
         .get_agent_run_on_host(host_instance_id, agent_run_id, execution_epoch)
         .await
-        .is_none()
-    {
+    else {
         return;
-    }
+    };
+    core.persist_pi_hook_receipts(runtime.as_ref(), agent_run_id, execution_epoch)
+        .await;
     core.pi
         .forget_agent_run(agent_run_id, execution_epoch)
         .await;
