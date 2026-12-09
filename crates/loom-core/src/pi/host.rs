@@ -75,6 +75,98 @@ const MANAGED_PURGE_ADAPTER: &str =
     include_str!("../../../../scripts/loom-v2-pi-purge-extension.ts");
 const PI_PURGE_SOURCE_SHA256: &str =
     "983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d";
+const MANAGED_PI_HOOK_EXTENSION: &str = include_str!("managed-pi-hook.ts");
+const MAX_PI_HOOK_RECEIPTS_BYTES: u64 = 8 * 1024 * 1024;
+
+struct PreparedPiHook {
+    extension_path: PathBuf,
+    snapshot_path: PathBuf,
+    snapshot_sha256: String,
+    receipts_path: PathBuf,
+}
+
+struct StagedPiHook {
+    agent_run_id: String,
+    execution_epoch: i64,
+    snapshot_digest: String,
+    receipts_path: PathBuf,
+}
+
+/// Materialise only the frozen Run's reviewed Pi Hook rule file into a fresh
+/// Host-private subdirectory. Never touches the workspace or global Pi config.
+fn stage_pi_hook(
+    launch: &PiHostLaunch<'_>,
+    config_root: &Path,
+    grant_present: bool,
+) -> Result<Option<PreparedPiHook>> {
+    let Some(pi_hook) = launch.pi_hook else {
+        return Ok(None);
+    };
+    anyhow::ensure!(grant_present, "pi_hook_requires_core_file_grant");
+    anyhow::ensure!(
+        pi_hook.agent_run_id == launch.initial_binding.agent_run_id
+            && pi_hook.execution_epoch == launch.initial_binding.execution_epoch,
+        "pi_hook_run_binding_mismatch"
+    );
+    let hook_dir = config_root.join("pi-hook");
+    create_private_directory(&hook_dir)?;
+    let extension_path = hook_dir.join("managed-pi-hook.ts");
+    let snapshot_path = hook_dir.join("snapshot.json");
+    let receipts_path = hook_dir.join("receipts.jsonl");
+    write_private_file(&extension_path, MANAGED_PI_HOOK_EXTENSION.as_bytes())?;
+    let snapshot_bytes = serde_json::to_vec(pi_hook)?;
+    let snapshot_sha256 = format!("{:x}", Sha256::digest(&snapshot_bytes));
+    write_private_file(&snapshot_path, &snapshot_bytes)?;
+    Ok(Some(PreparedPiHook {
+        extension_path,
+        snapshot_path,
+        snapshot_sha256,
+        receipts_path,
+    }))
+}
+
+fn read_pi_hook_receipts(hook: &StagedPiHook, expected_session_id: &str) -> Result<Vec<Value>> {
+    let metadata = match std::fs::symlink_metadata(&hook.receipts_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    anyhow::ensure!(
+        metadata.is_file() && !metadata.file_type().is_symlink(),
+        "pi_hook_receipt_invalid_file"
+    );
+    anyhow::ensure!(
+        metadata.len() <= MAX_PI_HOOK_RECEIPTS_BYTES,
+        "pi_hook_receipt_oversized"
+    );
+    let content = std::fs::read_to_string(&hook.receipts_path)?;
+    let mut receipts = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let record: Value =
+            serde_json::from_str(trimmed).context("pi_hook_receipt_json_invalid")?;
+        if record.get("kind").and_then(Value::as_str) == Some("ready") {
+            let object = record.as_object().context("pi_hook_ready_not_object")?;
+            anyhow::ensure!(
+                object.len() == 5
+                    && record.get("sessionId").and_then(Value::as_str) == Some(expected_session_id)
+                    && record.get("agentRunId").and_then(Value::as_str)
+                        == Some(hook.agent_run_id.as_str())
+                    && record.get("executionEpoch").and_then(Value::as_i64)
+                        == Some(hook.execution_epoch)
+                    && record.get("snapshotDigest").and_then(Value::as_str)
+                        == Some(hook.snapshot_digest.as_str()),
+                "pi_hook_ready_receipt_mismatch"
+            );
+            continue;
+        }
+        receipts.push(record);
+    }
+    Ok(receipts)
+}
 
 struct PreparedPiPurge {
     adapter_path: PathBuf,
@@ -443,6 +535,7 @@ pub(crate) struct PiHost {
     /// Core-issued per-Run file grant. `None` = the unchanged legacy native policy (no guard).
     file_grant: Option<PiFileGrant>,
     purge_receipt_path: Option<PathBuf>,
+    pi_hook: Option<StagedPiHook>,
     /// Binding-side guard acknowledgement published by the managed extension.
     guard_state: RwLock<Option<PiManagedGuardState>>,
     session_id: RwLock<String>,
@@ -481,6 +574,8 @@ struct PiHostLaunch<'a> {
     file_grant: Option<&'a PiFileGrant>,
     /// Explicit Core-frozen Pi-only Persona intent; never inherited from Pi globals.
     pi_purge: Option<&'a PiPurgeSelection>,
+    /// Explicit Core-frozen local Pi Hook rule snapshot; `None` keeps argv byte-identical.
+    pi_hook: Option<&'a crate::local_hook::PiHookLaunch>,
     /// `true` only for `workspace_workflow`: the managed business tool needs the Core-injected CLI
     /// context, so a Host without it must fail closed instead of loading an unusable tool.
     require_builtin_tools: bool,
@@ -679,13 +774,14 @@ fn append_host_arguments(
     extension_path: &Path,
     file_access: Option<(&Path, &str)>,
     purge_extension: Option<&Path>,
+    hook_extension: Option<&Path>,
 ) {
     command.args(["--mode", "rpc"]);
     command.args(["--no-themes", "--approve", "--no-extensions", "--no-mcp"]);
     // Pi CLI semantics: `--no-extensions` disables user/project extension discovery while explicit
     // `--extension` paths still load; `--no-mcp` disables Pi's own built-in MCP configuration
     // discovery, so no ambient/configured MCP server can start. Only the managed
-    // guard/host/question/purge files below are admitted, and the managed MCP entry remains the
+    // guard/host/question/purge/hook files below are admitted, and the managed MCP entry remains the
     // only MCP source: its frozen per-Run selection arrives through that extension, never through
     // Pi's built-in MCP loader. `--tools` carries the comma-joined tool list Core derived from the
     // frozen access mode, never a caller-composed list.
@@ -704,6 +800,9 @@ fn append_host_arguments(
         .args(["--extension"])
         .arg(extension_path.with_file_name(QUESTION_EXTENSION_NAME));
     if let Some(path) = purge_extension {
+        command.args(["--extension"]).arg(path);
+    }
+    if let Some(path) = hook_extension {
         command.args(["--extension"]).arg(path);
     }
 }
@@ -828,6 +927,10 @@ impl PiHost {
             None => None,
         };
         let prepared_purge = stage_pi_purge(&launch, &config_root, file_access.is_some())?;
+        let prepared_hook = stage_pi_hook(&launch, &config_root, file_access.is_some())?;
+        let hook_extension_arg = prepared_hook
+            .as_ref()
+            .map(|h| PathBuf::from(node_path(&h.extension_path)));
 
         let mut command = Command::new(launch.executable);
         loom_core::runtime_discovery::configure_runtime_command(AdapterKind::Pi, &mut command);
@@ -852,6 +955,7 @@ impl PiHost {
                 .as_ref()
                 .map(|(guard_path, tools, _)| (guard_path.as_path(), tools.as_str())),
             prepared_purge.as_ref().map(|p| p.adapter_path.as_path()),
+            hook_extension_arg.as_deref(),
         );
         append_session_directory_argument(&mut command, launch.session_dir);
         append_initial_session_argument(&mut command, launch.initial_session_file);
@@ -863,6 +967,11 @@ impl PiHost {
         }
         if let Some(purge) = &prepared_purge {
             command.env("LOOM_PI_PURGE_BINDING_FILE", node_path(&purge.binding_path));
+        }
+        if let Some(hook) = &prepared_hook {
+            command
+                .env("LOOM_PI_HOOK_SNAPSHOT", node_path(&hook.snapshot_path))
+                .env("LOOM_PI_HOOK_SHA256", &hook.snapshot_sha256);
         }
         if let Some((document_path, digest, _)) = &managed_mcp {
             command.envs(pi_mcp_environment(
@@ -912,6 +1021,14 @@ impl PiHost {
             managed_session_state: RwLock::new(None),
             file_grant: launch.file_grant.cloned(),
             purge_receipt_path: prepared_purge.map(|p| p.receipt_path),
+            pi_hook: prepared_hook
+                .zip(launch.pi_hook)
+                .map(|(prepared, hook)| StagedPiHook {
+                    agent_run_id: hook.agent_run_id.clone(),
+                    execution_epoch: hook.execution_epoch,
+                    snapshot_digest: hook.snapshot_digest.clone(),
+                    receipts_path: prepared.receipts_path,
+                }),
             guard_state: RwLock::new(None),
             session_id: RwLock::new(String::new()),
             session_file: RwLock::new(PathBuf::new()),
@@ -1002,6 +1119,7 @@ impl PiHost {
             managed_session_state: RwLock::new(None),
             file_grant: None,
             purge_receipt_path: None,
+            pi_hook: None,
             guard_state: RwLock::new(None),
             session_id: RwLock::new(String::new()),
             session_file: RwLock::new(PathBuf::new()),
@@ -1454,6 +1572,16 @@ impl PiHost {
                 ));
             }
         }
+        if let Some(hook) = self.pi_hook.as_ref() {
+            if hook.agent_run_id != seed.agent_run_id
+                || hook.execution_epoch != seed.execution_epoch
+            {
+                return Err(activation_failure(
+                    PiActivationFailureKind::ActivationFailed,
+                    "Pi Host local hook is bound to another AgentRun",
+                ));
+            }
+        }
         let document = seed.document(&self.host_instance_id, generation);
         write_private_json(&self.binding_path, &document).map_err(|error| {
             activation_failure(PiActivationFailureKind::ActivationFailed, error)
@@ -1468,6 +1596,11 @@ impl PiHost {
             .purge_receipt_path
             .as_ref()
             .map(|path| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0));
+        let hook_receipt_offset = self.pi_hook.as_ref().map(|hook| {
+            std::fs::metadata(&hook.receipts_path)
+                .map(|meta| meta.len())
+                .unwrap_or(0)
+        });
 
         if let Some(expected_session_id) = seed.expected_native_session_id.as_deref() {
             let locator = read_session_locator(locator_root, expected_session_id, &self.cwd)
@@ -1561,6 +1694,13 @@ impl PiHost {
         .map_err(|error| activation_failure(PiActivationFailureKind::ActivationFailed, error))?;
         if let Some(offset) = purge_receipt_offset {
             self.await_purge_receipt(seed, offset)
+                .await
+                .map_err(|error| {
+                    activation_failure(PiActivationFailureKind::ActivationFailed, error)
+                })?;
+        }
+        if let Some(offset) = hook_receipt_offset {
+            self.await_hook_ready(seed, &activated_session_id, offset)
                 .await
                 .map_err(|error| {
                     activation_failure(PiActivationFailureKind::ActivationFailed, error)
@@ -1994,6 +2134,64 @@ impl PiHost {
         }
     }
 
+    async fn await_hook_ready(
+        &self,
+        seed: &PiBindingSeed,
+        expected_session_id: &str,
+        previous_size: u64,
+    ) -> Result<()> {
+        let hook = self.pi_hook.as_ref().context("pi_hook_not_staged")?;
+        let until = tokio::time::Instant::now() + Duration::from_secs(4);
+        loop {
+            if let Ok(metadata) = std::fs::symlink_metadata(&hook.receipts_path) {
+                anyhow::ensure!(
+                    metadata.is_file() && !metadata.file_type().is_symlink(),
+                    "pi_hook_receipt_invalid_file"
+                );
+                anyhow::ensure!(
+                    metadata.len() <= MAX_PI_HOOK_RECEIPTS_BYTES,
+                    "pi_hook_receipt_oversized"
+                );
+                if metadata.len() > previous_size {
+                    let content = std::fs::read(&hook.receipts_path)?;
+                    let offset = usize::try_from(previous_size)?;
+                    anyhow::ensure!(offset <= content.len(), "pi_hook_receipt_truncated");
+                    for line in String::from_utf8_lossy(&content[offset..]).lines() {
+                        let Ok(record) = serde_json::from_str::<Value>(line) else {
+                            continue;
+                        };
+                        if record.get("kind").and_then(Value::as_str) != Some("ready") {
+                            continue;
+                        }
+                        anyhow::ensure!(
+                            record.get("sessionId").and_then(Value::as_str)
+                                == Some(expected_session_id)
+                                && record.get("agentRunId").and_then(Value::as_str)
+                                    == Some(seed.agent_run_id.as_str())
+                                && record.get("executionEpoch").and_then(Value::as_i64)
+                                    == Some(seed.execution_epoch)
+                                && record.get("snapshotDigest").and_then(Value::as_str)
+                                    == Some(hook.snapshot_digest.as_str()),
+                            "pi_hook_ready_receipt_mismatch"
+                        );
+                        return Ok(());
+                    }
+                }
+            }
+            if tokio::time::Instant::now() >= until {
+                bail!("pi_hook_ready_receipt_missing");
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    }
+
+    fn drain_pi_hook_receipts(&self, expected_session_id: &str) -> Result<Vec<Value>> {
+        let Some(hook) = self.pi_hook.as_ref() else {
+            return Ok(Vec::new());
+        };
+        read_pi_hook_receipts(hook, expected_session_id)
+    }
+
     async fn bind(&self, owner: PiRuntimeOwner) -> Result<()> {
         let mut current = self.owner.write().await;
         if current.is_some() {
@@ -2258,7 +2456,7 @@ impl PiHost {
     ///
     /// The managed extension registers the command at load time (guarded for APIs without
     /// `registerCommand`), so a `/` message is intercepted by the handler instead of being queued.
-    /// Response contract per the INSTALLED Pi 0.85.1 types: a prompt response carries `command` +
+    /// Response contract per the installed Pi types: a prompt response carries `command` +
     /// `success` and NO data; newer builds add `data.disposition` — an existing disposition that is
     /// not `"handled"` proves the text was queued, never applied. The authoritative proof of an
     /// applied rewrite is the guard-ack readback, not this response.
@@ -3041,6 +3239,10 @@ impl PiRuntime {
 
     pub(crate) async fn normalize_events(&self, message: &Value) -> Vec<(&'static str, Value)> {
         self.text_state.lock().await.normalize(message)
+    }
+
+    pub(crate) fn drain_pi_hook_receipts(&self) -> Result<Vec<Value>> {
+        self.host.drain_pi_hook_receipts(&self.session_id)
     }
 
     pub(crate) async fn steer(&self, text: &str, images: &[PiPromptImage]) -> Result<String> {
@@ -3876,6 +4078,7 @@ pub struct PiAgentRunRuntimeRequest<'a> {
     /// attachment's `sourcePath` dangling. It is handed to the Host as one environment value; it is
     /// not a new grant, a new record field or a wire change.
     pub attachment_output_root: &'a Path,
+    pub(crate) pi_hook: Option<&'a crate::local_hook::PiHookLaunch>,
     pub(crate) remote_launch: Option<RemoteRuntimeLaunch>,
 }
 
@@ -4049,6 +4252,7 @@ impl PiRpcRuntimeAdapter {
         let spawn_environment_source = loom_core::member_environment::launch_source();
         let spawn_mcp = request.mcp.cloned();
         let spawn_purge = request.frozen_runtime.pi_purge.clone();
+        let spawn_pi_hook = request.pi_hook.cloned();
         let spawn_agent_id = request.agent_id.to_string();
         // The managed bridge's write root, owned by this closure like every other spawned value.
         let spawn_attachment_output_root = request.attachment_output_root.to_path_buf();
@@ -4137,6 +4341,7 @@ impl PiRpcRuntimeAdapter {
                         },
                         file_grant: spawn_file_grant.as_ref(),
                         pi_purge: spawn_purge.as_ref(),
+                        pi_hook: spawn_pi_hook.as_ref(),
                         require_builtin_tools,
                         subagents: subagent_gate,
                         attachment_output_root: Some(&spawn_attachment_output_root),
@@ -4240,6 +4445,7 @@ impl PiRpcRuntimeAdapter {
                 && request.frozen_runtime.custom_api.is_none(),
             "remote_pi_A_environment_refused"
         );
+        anyhow::ensure!(request.pi_hook.is_none(), "remote_pi_local_hook_refused");
         let remote = request
             .remote_launch
             .clone()
@@ -4658,6 +4864,7 @@ async fn spawn_probe_host(executable: &Path) -> Result<(Arc<PiHost>, PiProbeRoot
         mcp: None,
         file_grant: None,
         pi_purge: None,
+        pi_hook: None,
         require_builtin_tools: false,
         subagents: SubagentGate::new(),
         attachment_output_root: None,
@@ -6089,6 +6296,7 @@ done
             mcp: None,
             file_grant: None,
             pi_purge: None,
+            pi_hook: None,
             require_builtin_tools: false,
             subagents: SubagentGate::new(),
             attachment_output_root: None,
@@ -6343,6 +6551,7 @@ done
                 mcp: None,
                 file_grant: None,
                 pi_purge: None,
+                pi_hook: None,
                 require_builtin_tools: false,
                 subagents: SubagentGate::new(),
                 attachment_output_root: None,
@@ -6484,7 +6693,7 @@ done
     fn production_host_launch_preserves_pi_native_resources() {
         let extension = Path::new("/private/loom-pi-host-v13.ts");
         let mut production = Command::new("pi");
-        append_host_arguments(&mut production, extension, None, None);
+        append_host_arguments(&mut production, extension, None, None, None);
         let production_args = production
             .as_std()
             .get_args()
@@ -6529,7 +6738,7 @@ done
             "read,write,edit,loom_loom,loom_share_page",
         ] {
             let mut production = Command::new("pi");
-            append_host_arguments(&mut production, extension, Some((guard, tools)), None);
+            append_host_arguments(&mut production, extension, Some((guard, tools)), None, None);
             let production_args = production
                 .as_std()
                 .get_args()
@@ -6573,6 +6782,129 @@ done
                 assert!(!production_args.iter().any(|argument| argument == forbidden));
             }
         }
+    }
+
+    #[test]
+    fn pi_hook_extension_is_appended_only_when_staged_and_requires_file_grant() {
+        let extension = Path::new("/private/loom-pi-host-v13.ts");
+        let guard = Path::new("/private/loom-pi-file-guard.ts");
+        let hook_ext = Path::new("/private/pi-hook/managed-pi-hook.ts");
+        let mut command = Command::new("pi");
+        append_host_arguments(
+            &mut command,
+            extension,
+            Some((guard, "read,write,edit")),
+            None,
+            Some(hook_ext),
+        );
+        let args = command
+            .as_std()
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            args.last_chunk::<2>().unwrap(),
+            ["--extension", "/private/pi-hook/managed-pi-hook.ts"]
+        );
+
+        let root =
+            std::env::temp_dir().join(format!("loom-pi-hook-stage-test-{}", uuid::Uuid::new_v4()));
+        let workspace = root.join("workspace");
+        let config_root = root.join("host-config");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&config_root).unwrap();
+        let hook_launch = crate::local_hook::PiHookLaunch {
+            schema_version: 1,
+            agent_run_id: "run-pi-hook-1".into(),
+            execution_epoch: 2,
+            snapshot_digest: "a".repeat(64),
+            hook_id: "hook-pi-1".into(),
+            workspace_root: workspace.to_string_lossy().into_owned(),
+            rules: vec![crate::local_hook::PiRule {
+                event: "PreToolUse".into(),
+                action: "deny_tool".into(),
+                tool_name: Some("bash".into()),
+                path_prefix: None,
+            }],
+        };
+        let seed = PiBindingSeed {
+            agent_run_id: "run-pi-hook-1".into(),
+            execution_epoch: 2,
+            native_binding_id: "binding-1".into(),
+            native_binding_generation: 1,
+            expected_native_session_id: None,
+            bootstrap: "bootstrap".into(),
+            bootstrap_payload_digest: "b".repeat(64),
+        };
+        let (incoming, _receiver) = mpsc::unbounded_channel();
+        let launch = PiHostLaunch {
+            environment: None,
+            executable: Path::new("pi"),
+            cwd: &workspace,
+            private_runtime_dir: &root,
+            session_dir: None,
+            initial_session_file: None,
+            initial_binding: &seed,
+            agent_id: "agent-1",
+            incoming,
+            builtin_tools: None,
+            mcp: None,
+            file_grant: None,
+            pi_purge: None,
+            pi_hook: Some(&hook_launch),
+            require_builtin_tools: false,
+            attachment_output_root: None,
+            subagents: SubagentGate::new(),
+        };
+        assert!(stage_pi_hook(&launch, &config_root, false).is_err());
+        let prepared = stage_pi_hook(&launch, &config_root, true).unwrap().unwrap();
+        assert!(prepared.extension_path.is_file());
+        let snapshot_bytes = std::fs::read(&prepared.snapshot_path).unwrap();
+        assert_eq!(
+            prepared.snapshot_sha256,
+            format!("{:x}", Sha256::digest(&snapshot_bytes))
+        );
+        let staged = StagedPiHook {
+            agent_run_id: hook_launch.agent_run_id.clone(),
+            execution_epoch: hook_launch.execution_epoch,
+            snapshot_digest: hook_launch.snapshot_digest.clone(),
+            receipts_path: prepared.receipts_path.clone(),
+        };
+        assert!(
+            read_pi_hook_receipts(&staged, "session-1")
+                .unwrap()
+                .is_empty()
+        );
+        let ready_line = json!({
+            "kind": "ready",
+            "sessionId": "session-1",
+            "agentRunId": "run-pi-hook-1",
+            "executionEpoch": 2,
+            "snapshotDigest": "a".repeat(64),
+        });
+        let receipt_line = json!({
+            "schemaVersion": 1,
+            "agentRunId": "run-pi-hook-1",
+            "executionEpoch": 2,
+            "snapshotDigest": "a".repeat(64),
+            "hookId": "hook-pi-1",
+            "sessionId": "session-1",
+            "seq": 1,
+            "turn": 0,
+            "handlerId": "pi-1",
+            "point": "PreToolUse",
+            "kind": "invoked",
+            "toolName": "bash",
+        });
+        std::fs::write(
+            &staged.receipts_path,
+            format!("{ready_line}\n{receipt_line}\n"),
+        )
+        .unwrap();
+        let drained = read_pi_hook_receipts(&staged, "session-1").unwrap();
+        assert_eq!(drained, vec![receipt_line]);
+        assert!(read_pi_hook_receipts(&staged, "session-other").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -6711,6 +7043,7 @@ done
                 mcp: None,
                 file_grant: None,
                 pi_purge: None,
+                pi_hook: None,
                 require_builtin_tools: false,
                 subagents: SubagentGate::new(),
                 attachment_output_root: None,
@@ -7102,6 +7435,7 @@ done
             managed_session_state: RwLock::new(None),
             file_grant: None,
             purge_receipt_path: None,
+            pi_hook: None,
             guard_state: RwLock::new(None),
             session_id: RwLock::new(String::new()),
             session_file: RwLock::new(PathBuf::new()),
@@ -7964,6 +8298,7 @@ done
             mcp: None,
             file_grant: Some(&grant),
             pi_purge: None,
+            pi_hook: None,
             require_builtin_tools: false,
             subagents: SubagentGate::new(),
             attachment_output_root: None,

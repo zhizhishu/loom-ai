@@ -22,7 +22,6 @@ import { join } from 'node:path'
 import {
   MANAGED_PI_FLAGS,
   ManagedPiRpcSupervisor,
-  P1B_VERIFIED_PI,
   PINNED_PI,
   activatePurge,
   assertSandboxRoot,
@@ -68,7 +67,7 @@ const FAKE_PI_SOURCE = [
   "  const wrong = control.FAKE_PI_WRONG_COMMAND && control.FAKE_PI_WRONG_COMMAND === type",
   "  if (type === 'get_commands') { send({ type: 'response', id: id, command: wrong ? 'not_get_commands' : 'get_commands', success: true, data: { commands: [ { name: 'purge', description: 'purge', sourceInfo: { path: extensionPath } } ] } }); return }",
   "  if (type === 'get_state') { send({ type: 'response', id: id, command: wrong ? 'not_get_state' : 'get_state', success: true, data: { sessionId: sessionId, messageCount: 0 } }); return }",
-  // Real Pi 0.85.1 has no run_command; a client that sends it is wrong. Echo a
+  // Pi 0.85.1 had no run_command; a client that sends it is wrong. Echo a
   // rejection so the supervisor's own guard is what a real run would hit.
   "  if (type === 'run_command') { send({ type: 'response', id: id, command: 'run_command', success: false, error: 'unknown_command' }); return }",
   "  if (type === 'prompt') {",
@@ -89,6 +88,10 @@ const FAKE_PI_SOURCE = [
   "process.stdin.on('data', (chunk) => { buffer += chunk; let idx; while ((idx = buffer.indexOf('\\n')) !== -1) { const line = buffer.slice(0, idx).trim(); buffer = buffer.slice(idx + 1); if (line) handle(line) } })",
   "process.stdin.on('end', () => process.exit(0))"
 ].join('\n')
+
+// A synthetic, well-formed tree digest for fake fixtures: this repo has no measured
+// 1.8.0 release digest, and these tests never execute a real Pi.
+const TEST_TREE_SHA256 = 'a'.repeat(64)
 
 function createSandbox(t, manifestOverrides = {}) {
   const root = mkdtempSync(join(tmpdir(), 'loom-pi-rpc-'))
@@ -112,8 +115,8 @@ function createSandbox(t, manifestOverrides = {}) {
   const fakePath = join(root, 'fake-pi.mjs')
   writeFileSync(fakePath, FAKE_PI_SOURCE)
   const manifest = {
-    piVersion: P1B_VERIFIED_PI.version,
-    treeSha256: P1B_VERIFIED_PI.treeSha256,
+    piVersion: PINNED_PI.version,
+    treeSha256: TEST_TREE_SHA256,
     extensionSha256: sha256Hex(EXTENSION_SOURCE),
     ...manifestOverrides
   }
@@ -146,20 +149,28 @@ function trySymlink(target, linkPath, type) {
 }
 
 test('verifyManifestPin accepts the pinned bundle and rejects drift', () => {
-  const good = { piVersion: P1B_VERIFIED_PI.version, treeSha256: P1B_VERIFIED_PI.treeSha256, extensionSha256: 'a'.repeat(64) }
+  const good = { piVersion: PINNED_PI.version, treeSha256: TEST_TREE_SHA256, extensionSha256: 'a'.repeat(64) }
   assert.deepEqual(verifyManifestPin(good), { ok: true })
 
-  assert.equal(verifyManifestPin({ ...good, piVersion: '1.0.4' }).ok, false)
-  assert.equal(verifyManifestPin({ ...good, treeSha256: 'b'.repeat(64) }).ok, false)
-  assert.equal(verifyManifestPin({ ...good, extensionSha256: 'not-a-digest' }).ok, false)
+  assert.equal(verifyManifestPin({ ...good, piVersion: '0.85.1' }).ok, false)
   assert.equal(verifyManifestPin(null).ok, false)
 
-  // Fail-closed on the current 1.8.0 pin: no 1.8.0 tree digest was ever measured, so the
-  // managed supervisor refuses 1.8.0 with ANY digest, including the legacy 0.85.1 one.
-  const current = { piVersion: PINNED_PI.version, extensionSha256: 'a'.repeat(64) }
-  assert.equal(verifyManifestPin({ ...current, treeSha256: 'c'.repeat(64) }).ok, false)
-  assert.equal(verifyManifestPin({ ...current, treeSha256: P1B_VERIFIED_PI.treeSha256 }).ok, false)
-  assert.equal(verifyManifestPin({ ...current, treeSha256: P1B_VERIFIED_PI.treeSha256 }).errors.includes('piVersion_must_match_pinned_bundle'), true)
+  // Both digest fields must be present, lower-case hex of exactly 64 characters.
+  for (const treeSha256 of [undefined, 'not-a-digest', 'b'.repeat(63), 'B'.repeat(64), 42]) {
+    assert.equal(verifyManifestPin({ ...good, treeSha256 }).ok, false)
+  }
+  for (const extensionSha256 of [undefined, 'not-a-digest', 'c'.repeat(63), 'C'.repeat(64), 42]) {
+    assert.equal(verifyManifestPin({ ...good, extensionSha256 }).ok, false)
+  }
+
+  // No tree digest is pinned repo-wide, so an arbitrary but well-formed manifest tree is accepted.
+  assert.deepEqual(verifyManifestPin({ ...good, treeSha256: 'b'.repeat(64) }), { ok: true })
+
+  // A caller-supplied trusted tree is honored: matching passes, mismatch is refused.
+  assert.deepEqual(verifyManifestPin(good, { treeSha256: TEST_TREE_SHA256 }), { ok: true })
+  const mismatched = verifyManifestPin(good, { treeSha256: 'b'.repeat(64) })
+  assert.equal(mismatched.ok, false)
+  assert.equal(mismatched.errors.includes('treeSha256_must_match_pinned_bundle'), true)
 })
 
 test('computeTreeSha256 is order-independent and detects tampering', (t) => {
@@ -273,11 +284,19 @@ test('buildIsolatedEnv forces the private agent dir and disables telemetry', () 
   assert.throws(() => buildIsolatedEnv({ agentDir: 'relative', baseEnv }), (error) => error.code === 'agentDir_must_be_absolute')
 })
 
-test('start refuses a manifest that does not pin the verified bundle (no process spawned)', async (t) => {
-  const sandbox = createSandbox(t, { treeSha256: 'c'.repeat(64) })
-  const supervisor = makeSupervisor(sandbox)
+test('start refuses a manifest that drifts from the trusted tree pin (no process spawned)', async (t) => {
+  const sandbox = createSandbox(t)
+  const supervisor = makeSupervisor(sandbox, {}, { treeSha256: 'c'.repeat(64) })
   await assert.rejects(supervisor.start(), (error) => error.code === 'manifest_pin_mismatch')
   assert.equal(supervisor.child, null)
+})
+
+test('start honors an explicit matching tree pin', async (t) => {
+  const sandbox = createSandbox(t)
+  const supervisor = makeSupervisor(sandbox, {}, { treeSha256: TEST_TREE_SHA256 })
+  t.after(() => supervisor.stop())
+  await supervisor.start()
+  assert.ok(supervisor.child)
 })
 
 test('start refuses an extension whose bytes drift from the manifest', async (t) => {
@@ -409,7 +428,7 @@ test('a response carrying the wrong command is rejected and fails closed', async
   await assert.rejects(supervisor.getState(), (error) => error.code === 'supervisor_failed')
 })
 
-test('supervisor refuses RPC type=run_command (Pi 0.85.1 has no such command)', async (t) => {
+test('supervisor refuses RPC type=run_command', async (t) => {
   const sandbox = createSandbox(t)
   const supervisor = makeSupervisor(sandbox, {}, { instanceLabel: 'bot-nc' })
   t.after(() => supervisor.stop())

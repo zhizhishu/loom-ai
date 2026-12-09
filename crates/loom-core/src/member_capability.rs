@@ -409,12 +409,35 @@ pub(crate) fn set_member_capability_catalog(
         ));
     }
     if !local_hooks.is_empty() {
-        crate::local_hook::settings(&local_hooks).map_err(|_| {
-            MemberCapabilityError::new(
-                "capability.local_hook_definition_unsupported",
-                "本地 Hook 需要使用 PostToolUse、填写一个具体工具名，并把超时设在 5 秒以内。",
-            )
-        })?;
+        let local_adapter = next
+            .iter()
+            .find(|piece| {
+                piece.kind == "hook"
+                    && piece.selected
+                    && piece
+                        .hook_scope
+                        .as_ref()
+                        .is_some_and(|scope| scope.is_local())
+            })
+            .and_then(|piece| piece.hook_scope.as_ref()?.local_adapter_kind());
+        match local_adapter {
+            Some(crate::agent_profile::AdapterKind::Pi) => {
+                crate::local_hook::pi_rules(&local_hooks).map_err(|_| {
+                    MemberCapabilityError::new(
+                        "capability.local_hook_definition_unsupported",
+                        "内置 Pi 本地 Hook 需要使用 rules 数组（1–4 条不重复事件：PreToolUse 仅支持 deny_tool，PostToolUse/SessionStart/Stop 仅支持 audit_log）。",
+                    )
+                })?;
+            }
+            _ => {
+                crate::local_hook::settings(&local_hooks).map_err(|_| {
+                    MemberCapabilityError::new(
+                        "capability.local_hook_definition_unsupported",
+                        "本地 Hook 需要使用 PostToolUse、填写一个具体工具名，并把超时设在 5 秒以内。",
+                    )
+                })?;
+            }
+        }
     }
     // Exact reviews are checked before the existing external Skill/MCP writes.
     let approved_hooks = hook_review::validate_request(&next, &params.reviewed_hooks)?;
@@ -2998,6 +3021,164 @@ mod tests {
             )
             .is_err()
         );
+
+        drop(database);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn pi_local_hook_requires_guarded_policy_exact_review_and_fences_receipts() {
+        let directory =
+            std::env::temp_dir().join(format!("loom-pi-hook-review-{}", Uuid::new_v4()));
+        let directory =
+            crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
+        let mut database = Database::open(&directory).unwrap();
+        let store = McpConfigStore::new(directory.join("mcp.json"));
+        let library = SkillLibraryService::new(directory.join("skill-library")).unwrap();
+        crate::test_support::seed_test_members(&database).unwrap();
+        let agent = AgentProfileService::default()
+            .list_profiles(&database)
+            .unwrap()[0]
+            .agent_id
+            .clone();
+        let native = json!({
+            "adapterKind": "pi",
+            "schemaVersion": 1,
+            "values": {
+                "loom_file_access": "native"
+            }
+        });
+        let guarded = json!({
+            "adapterKind": "pi",
+            "schemaVersion": 1,
+            "values": {
+                "loom_file_access": "workspace_read_write"
+            }
+        });
+        database
+            .connection()
+            .execute(
+                "INSERT INTO adapter_installation(id,adapter_kind,executable_path,command_name,
+             installation_class,source,auth_scope,enabled,version,created_at,updated_at)
+             VALUES('local-hook-fixture-pi','pi',?1,'pi','managed_default','custom',
+             'test-user',1,1,'fixture','fixture')",
+                [std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string()],
+            )
+            .unwrap();
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_profile SET selected_runtime_adapter_kind='pi',
+             default_runtime_installation_id='local-hook-fixture-pi',
+             default_model_selection_json=?1,
+             default_permission_config_json=?2 WHERE id=?3",
+                params![
+                    json!({"mode":"explicit","modelId":"local-hook-fixture","options":{}})
+                        .to_string(),
+                    native.to_string(),
+                    agent
+                ],
+            )
+            .unwrap();
+        let created = crate::collaboration::CollaborationService::default()
+            .create_camp(
+                &mut database,
+                &user_envelope(
+                    crate::collaboration::CreateThreadCommand::for_test_with_members(
+                        directory.to_string_lossy().into_owned(),
+                        &[agent.as_str()],
+                        &agent,
+                    ),
+                ),
+            )
+            .unwrap();
+        let camp = created.result.payload["threadId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let definition = MemberCapabilityPutParams {
+            item_id: Some("pi_review_hook".into()),
+            kind: "hook".into(),
+            name: Some("Pi guarded hook".into()),
+            note: Some("Managed Pi rule hook".into()),
+            source_label: Some("Fixture catalog".into()),
+            scope: Some("project".into()),
+            tool_names: vec![],
+            body: Some(
+                json!({"rules":[
+                    {"event":"PreToolUse","action":"deny_tool","toolName":"bash"},
+                    {"event":"PostToolUse","action":"audit_log"},
+                    {"event":"SessionStart","action":"audit_log"},
+                    {"event":"Stop","action":"audit_log"}
+                ]})
+                .to_string(),
+            ),
+        };
+        put_capability_item(&database, &store, &library, &definition).unwrap();
+
+        // Legacy native Pi policy must never admit a local Hook.
+        let unguarded =
+            get_member_capability_catalog_scoped(&database, &store, &agent, Some(&camp)).unwrap();
+        assert!(
+            unguarded
+                .items
+                .iter()
+                .find(|i| i.id == "pi_review_hook")
+                .unwrap()
+                .hook_definition
+                .is_none()
+        );
+
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_profile SET default_permission_config_json=?1 WHERE id=?2",
+                params![guarded.to_string(), agent],
+            )
+            .unwrap();
+        let local =
+            get_member_capability_catalog_scoped(&database, &store, &agent, Some(&camp)).unwrap();
+        let mut req = MemberCapabilitySetParams {
+            agent_id: agent.clone(),
+            expected_revision: local.revision.clone(),
+            acknowledge_high_risk: true,
+            local_camp_id: Some(camp.clone()),
+            selections: vec![MemberCapabilitySelection {
+                kind: "hook".into(),
+                id: "pi_review_hook".into(),
+                selected: true,
+            }],
+            reviewed_hooks: vec![],
+        };
+        assert_eq!(
+            capability_code(
+                set_member_capability_catalog(&mut database, &store, &library, &req).unwrap_err()
+            ),
+            "capability.hook_review_required"
+        );
+        req.reviewed_hooks = vec![exact_review(&local, "pi_review_hook")];
+        set_member_capability_catalog(&mut database, &store, &library, &req).unwrap();
+
+        let authority =
+            crate::local_hook::current_scope(database.connection(), &agent, &camp).unwrap();
+        assert_eq!(
+            authority.adapter_kind,
+            crate::agent_profile::AdapterKind::Pi
+        );
+        let (hooks, reviews) =
+            freeze_local_hooks(database.connection(), &agent, &authority).unwrap();
+        let frozen = crate::local_hook::FrozenLocalHooks {
+            version: 1,
+            agent_run_id: "queued-pi-hook-run".into(),
+            scope: authority,
+            hooks,
+            reviews,
+        };
+        frozen.validate().unwrap();
+        crate::local_hook::assert_pi_receipt_fence(&frozen);
 
         drop(database);
         fs::remove_dir_all(directory).unwrap();

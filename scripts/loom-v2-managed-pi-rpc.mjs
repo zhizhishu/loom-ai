@@ -3,7 +3,7 @@
 // Contract: docs/loom/LOOM-V2-P1B-PI-RUNTIME-INTEGRATION-2026-11-15.md and
 // docs/loom/LOOM-V2-P1B-ACCEPTANCE-HANDOFF-2026-11-15.md. This supervisor owns
 // the *managed*, *per-Bot*, *offline* Pi JSONL RPC process that Root validated
-// empirically against the pinned pi.exe 0.85.1 bundle:
+// empirically against the then-pinned pi.exe 0.85.1 bundle:
 //
 //   pi --mode rpc --offline --no-tools --no-session --no-context-files
 //      --no-skills --no-extensions --extension <staged pi-purge.ts>
@@ -16,7 +16,7 @@
 // - It NEVER sends a model prompt. The only outbound commands are
 //   get_commands / get_state / prompt (message strictly one of the allowlisted
 //   `/purge on|off|status|mode append|mode strict` slash commands). Pi 0.85.1
-//   RPC has no run_command; /purge is reachable only through those prompts.
+//   RPC had no run_command; /purge is reachable only through those prompts.
 //   providerPromptSeen is therefore always false: loading the extension and
 //   toggling /purge is not a Provider Prompt, and must never be reported as one.
 // - It is fail-closed: a request timeout or a mid-request process exit rejects
@@ -39,25 +39,21 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 export const PI_RPC_API_VERSION = 'loom.v2alpha1'
 
 // Current embedded Pi pin (repo-wide). Production runtime-execution consumes only `version`.
+// This supervisor does not claim a measured tree digest for the pinned version: a manifest
+// treeSha256 must be well formed and match any explicit caller pin, but it is not checked
+// against a repo-wide release digest.
 export const PINNED_PI = Object.freeze({
   packageName: '@earendil-works/pi',
   version: '1.8.0'
 })
 
-// The only bundle whose tree digest was measured here. The managed P1-B supervisor may
-// launch exactly this version+digest pair and nothing else: no 1.8.0 tree digest exists.
-export const P1B_VERIFIED_PI = Object.freeze({
-  version: '0.85.1',
-  treeSha256: '5692cc77a900ec7fccc8b6e9dcc6648b8ec42d81e83b627cd06c21fd0707c871'
-})
-
 export const PURGE_EXTENSION_ID = 'pi-purge'
 export const PURGE_COMMAND_NAME = 'purge'
 
-// Pi 0.85.1 JSONL RPC has no `run_command`; the ONLY way to drive the /purge
+// Pi 0.85.1 JSONL RPC had no `run_command`; the ONLY way to drive the /purge
 // extension is `type:"prompt"` whose message is a slash command. We therefore
-// allowlist the exact /purge subcommands Root validated on the bundled Pi, so a
-// normal model prompt can never be sent through this supervisor.
+// allowlist the exact /purge subcommands Root historically validated on the
+// bundled Pi, so a normal model prompt can never be sent through this supervisor.
 export const PURGE_COMMAND_ALLOWLIST = Object.freeze([
   '/purge on',
   '/purge off',
@@ -67,10 +63,10 @@ export const PURGE_COMMAND_ALLOWLIST = Object.freeze([
 ])
 
 // Outbound request types the supervisor may emit. `run_command` is deliberately
-// absent: it does not exist in Pi 0.85.1 and must be refused, not silently sent.
+// absent: it was not observed in Pi 0.85.1 and must be refused, not silently sent.
 const REQUEST_TYPE_ALLOWLIST = Object.freeze(['get_commands', 'get_state', 'prompt'])
 
-// Exact managed argv Root validated against pi.exe 0.85.1. `--no-extensions`
+// Managed argv Root validated against pi.exe 0.85.1. `--no-extensions`
 // disables auto-discovery; the single `--extension <path>` we append is the only
 // extension the process loads.
 export const MANAGED_PI_FLAGS = Object.freeze([
@@ -114,17 +110,27 @@ export function sha256Hex(data) {
 // ---------------------------------------------------------------------------
 
 // A managed manifest declares which Pi bundle and which staged extension the
-// supervisor is allowed to launch. Anything other than the pinned bundle is
-// refused before a process is ever spawned.
-export function verifyManifestPin(manifest) {
+// supervisor is allowed to launch. The Pi version must match the repo-wide pin and
+// both digests must be well-formed; any explicit caller tree pin must match too.
+export function verifyManifestPin(manifest, expected = {}) {
   if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
     return { ok: false, errors: ['manifest_must_be_object'] }
   }
   const errors = []
-  if (manifest.piVersion !== P1B_VERIFIED_PI.version) errors.push('piVersion_must_match_pinned_bundle')
-  if (manifest.treeSha256 !== P1B_VERIFIED_PI.treeSha256) errors.push('treeSha256_must_match_pinned_bundle')
+  if (manifest.piVersion !== PINNED_PI.version) errors.push('piVersion_must_match_pinned_bundle')
+  if (typeof manifest.treeSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.treeSha256)) {
+    errors.push('treeSha256_invalid')
+  }
   if (typeof manifest.extensionSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.extensionSha256)) {
     errors.push('extensionSha256_invalid')
+  }
+  // A trusted tree pin is compared independently: an explicit caller pin and any
+  // PINNED_PI treeSha256 must both agree with the manifest.
+  if (expected.treeSha256 !== undefined && manifest.treeSha256 !== expected.treeSha256) {
+    errors.push('treeSha256_must_match_pinned_bundle')
+  }
+  if (PINNED_PI.treeSha256 !== undefined && manifest.treeSha256 !== PINNED_PI.treeSha256) {
+    errors.push('treeSha256_must_match_pinned_bundle')
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true }
 }
@@ -305,7 +311,7 @@ export class ManagedPiRpcSupervisor {
   async start() {
     if (this.child) throw new PiRpcError('already_started')
 
-    const pin = verifyManifestPin(this.config.manifest)
+    const pin = verifyManifestPin(this.config.manifest, this.config)
     if (!pin.ok) throw new PiRpcError('manifest_pin_mismatch', pin.errors.join(','))
 
     const digest = verifyExtensionDigest(this.config.extensionPath, this.config.manifest.extensionSha256)
@@ -469,7 +475,7 @@ export class ManagedPiRpcSupervisor {
     // Protocol guards run first: they are pure and fire before any process or
     // health check, so a bad type or a normal model prompt is refused loudly.
     if (type === 'run_command') {
-      throw new PiRpcError('run_command_not_supported', 'Pi 0.85.1 RPC has no run_command; drive /purge via type=prompt')
+      throw new PiRpcError('run_command_not_supported', 'Pi RPC has no supported run_command; drive /purge via type=prompt')
     }
     if (!REQUEST_TYPE_ALLOWLIST.includes(type)) {
       throw new PiRpcError('unsupported_rpc_type', `unsupported RPC type: ${type}`)

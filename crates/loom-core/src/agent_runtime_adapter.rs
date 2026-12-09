@@ -62,8 +62,8 @@ pub trait AgentRuntimeAdapter {
 
 pub const GROK_BUILD_MINIMUM_VERSION: [u64; 3] = [1, 0, 0];
 pub const GROK_BUILD_MINIMUM_VERSION_LABEL: &str = "1.0.0";
-pub const PI_MINIMUM_VERSION: [u64; 3] = [0, 84, 4];
-pub const PI_MINIMUM_VERSION_LABEL: &str = "0.84.4";
+pub const PI_MINIMUM_VERSION: [u64; 3] = [1, 8, 0];
+pub const PI_MINIMUM_VERSION_LABEL: &str = "1.8.0";
 
 pub fn grok_build_minimum_version_satisfied(reported_version: Option<&str>) -> bool {
     reported_version
@@ -5158,18 +5158,18 @@ mod tests {
     }
 
     #[test]
-    fn pi_minimum_version_gate_excludes_the_historical_probe_version() {
-        assert!(!pi_minimum_version_satisfied(Some("0.84.2")));
-        assert!(!pi_minimum_version_satisfied(Some("pi 0.84.4-beta.1")));
-        assert!(pi_minimum_version_satisfied(Some("0.84.4")));
-        assert!(pi_minimum_version_satisfied(Some("pi v0.85.0 (build)")));
+    fn pi_minimum_version_gate_is_release_aware() {
+        assert!(!pi_minimum_version_satisfied(Some("0.85.1")));
+        assert!(!pi_minimum_version_satisfied(Some("pi 1.8.0-beta.1")));
+        assert!(pi_minimum_version_satisfied(Some("1.8.0")));
+        assert!(pi_minimum_version_satisfied(Some("pi v1.8.1 (build)")));
         assert!(!pi_minimum_version_satisfied(Some("pi development")));
         assert!(!pi_minimum_version_satisfied(None));
 
         let old = AgentRuntimeAdapterRegistry::default()
             .light_ready_snapshot(
                 AdapterKind::Pi,
-                Some("0.84.2".to_string()),
+                Some("0.85.1".to_string()),
                 "sha256:pi-old".to_string(),
                 "2026-09-02T00:00:00Z".to_string(),
             )
@@ -5197,7 +5197,7 @@ mod tests {
         .collect::<Vec<_>>();
         let snapshot = AgentRuntimeAdapterRegistry::default()
             .pi_capability_snapshot(PiProbeObservation {
-                reported_version: Some("pi 0.84.4".to_string()),
+                reported_version: Some("pi 1.8.0".to_string()),
                 executable_fingerprint: Some("sha256:pi-ready".to_string()),
                 authentication_status: "authenticated".to_string(),
                 probe_status: "ready".to_string(),
@@ -5974,7 +5974,7 @@ mod routing_tests {
         let bundled_pi = (pi_source == PiInstallationSource::Bundled).then(|| {
             BundledPiProvenance::verified(
                 path.to_string(),
-                "0.85.1".to_string(),
+                "1.8.0".to_string(),
                 "sha256:tree".to_string(),
             )
         });
@@ -6006,7 +6006,7 @@ mod routing_tests {
             installation_id: &route.installation_id,
             executable_path: &route.executable_path,
             auth_scope: "local_user",
-            reported_version: Some("0.85.1"),
+            reported_version: Some("1.8.0"),
             executable_fingerprint: &route.executable_fingerprint,
             protocols,
             native_session_compatibility_key: None,
@@ -6186,7 +6186,7 @@ mod routing_tests {
         );
         foreign_provenance.bundled_pi = Some(BundledPiProvenance::verified(
             "/usr/local/bin/pi".to_string(),
-            "0.85.1".to_string(),
+            "1.8.0".to_string(),
             "sha256:tree".to_string(),
         ));
         let foreign_input = pi_input(&foreign_provenance, &permissions, &protocols);
@@ -6202,7 +6202,7 @@ mod routing_tests {
         );
         missing_digest.bundled_pi = Some(BundledPiProvenance::verified(
             "/opt/loom/resources/runtime/pi/pi".to_string(),
-            "0.85.1".to_string(),
+            "1.8.0".to_string(),
             String::new(),
         ));
         let missing_digest_input = pi_input(&missing_digest, &permissions, &protocols);
@@ -6228,7 +6228,7 @@ mod routing_tests {
         let mut provenance_only_codex = codex_route(&codex_permissions);
         provenance_only_codex.bundled_pi = Some(BundledPiProvenance::verified(
             "/usr/local/bin/codex".to_string(),
-            "0.85.1".to_string(),
+            "1.8.0".to_string(),
             "sha256:tree".to_string(),
         ));
         let provenance_only_input = codex_input(&provenance_only_codex, &codex_permissions);
