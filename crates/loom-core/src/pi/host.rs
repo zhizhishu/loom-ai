@@ -6803,7 +6803,7 @@ done
             .map(|argument| argument.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
         assert_eq!(
-            args.last_chunk::<2>().unwrap(),
+            args.last_chunk::<2>().unwrap().as_slice(),
             ["--extension", "/private/pi-hook/managed-pi-hook.ts"]
         );
 
