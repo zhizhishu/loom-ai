@@ -374,10 +374,11 @@ describe('phone flow hooks: approval and sent attachments', () => {
   })
 })
 
-// 思考气泡：正文是 Core 遮蔽后的原文，Renderer 一个字符都不解释；原生 details 不写 open 就是默认折叠。
+// 思考气泡：正文是 Core 遮蔽后的原文，Renderer 一个字符都不解释；摘要按钮默认 aria-expanded=false，
+// 正文以 hidden 收在折叠体内。
 // 位置：思考属于**助手消息**——回复落地就长在那条 article 里（作者行之后、正文之前）；回复还没落地
 // （运行中 / 回复缺失或被撤回）才用同款助手气泡壳占位。任何位置都不裸放成状态行，也绝不出两份。
-// 静态契约用 renderToStaticMarkup 钉住，展开/折叠交互归浏览器原生 details，这里不写交互测试。
+// 静态契约用 renderToStaticMarkup 钉住，展开/折叠交互归 ThinkingBubble.test.tsx，这里不写交互测试。
 const thinkingRun = (over: Record<string, unknown> = {}) => ({
   id: 'run-1', threadId: 'th-1', agentId: 'a1', status: 'running', version: 1, executionEpoch: 1,
   cancelRequestedAt: null, createdAt: '2026-11-27T10:00:00.000Z', startedAt: '2026-11-27T10:00:00.000Z',
@@ -417,17 +418,23 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
   }
   const shellMarkup = (html: string): string => articleMarkup(html, 'data-slot="thinking-shell"')
 
-  it('回复已落地：收尾后折叠，summary 带段数与运行耗时，正文原文进 pre，且在那条助手消息里、正文之前', () => {
+  it('回复已落地：收尾后折叠成「已思考」，正文 hidden 进 pre，且在那条助手消息里、正文之前', () => {
     const html = view(threadWith({
       agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
       messages: [reply()],
       executionEvidence: [thoughtRow()]
     }))
-    // 收尾后：不展开，summary 同时报段数、字数与该 run 的真实耗时（标注「运行耗时」，不谎称思考时长）。
-    expect(html).toContain('<details class="ln-thinking-bubble" data-slot="thinking-bubble" data-state="done"><summary><span class="ln-thinking-title">思考过程</span><span class="ln-thinking-count">· 第 1/1 段</span><span class="ln-thinking-chars">· 10 字</span><span class="ln-thinking-elapsed">· 运行耗时 1 分 0 秒</span></summary><pre>这是一段已遮蔽的思考</pre></details>')
-    expect(html).toContain('class="ln-message-content ln-message-with-thinking"><details class="ln-thinking-bubble"')
-    // 任何形式的 open 属性都会让气泡默认展开，这里一个都不许有。
-    expect(html).not.toMatch(/<details[^>]*ln-thinking-bubble[^>]*\bopen\b/)
+    // 历史快照一挂载就已收尾：没有可信起点，摘要只写「已思考」，不编造秒数。
+    expect(html).toContain('data-slot="thinking-bubble" data-state="done"')
+    expect(html).toContain('<span class="ln-thinking-title">已思考</span>')
+    expect(html).not.toMatch(/ln-thinking-title">已思考 \d+ 秒/)
+    expect(html).toContain('class="ln-message-content ln-message-with-thinking"><div class="ln-thinking-bubble"')
+    // 按钮 aria-expanded=false，aria-controls 指向收在 hidden 里的那段正文。
+    const toggle = html.match(/<button[^>]*class="ln-thinking-toggle"[^>]*>/)?.[0] ?? ''
+    expect(toggle).toContain('aria-expanded="false"')
+    const controlled = toggle.match(/aria-controls="([^"]+)"/)?.[1] ?? ''
+    expect(controlled).not.toBe('')
+    expect(html).toContain(`<pre id="${controlled}" hidden="">这是一段已遮蔽的思考</pre>`)
     const article = html.indexOf('class="ln-message is-assistant')
     const bubble = html.indexOf('ln-thinking-bubble')
     const body = html.indexOf('助手回复正文')
@@ -443,22 +450,24 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
 
   it('运行中自动展开并出状态脉冲（不再等用户点开）', () => {
     const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()] }))
-    expect(html).toMatch(/<details[^>]*ln-thinking-bubble[^>]*\bopen\b/)
+    expect(html).toMatch(/<button[^>]*class="ln-thinking-toggle"[^>]*aria-expanded="true"/)
     expect(html).toContain('data-state="thinking"')
     expect(html).toContain('ln-thinking-pulse')
-    expect(html).toContain('· 第 1/1 段')
-    expect(html).toContain('· 10 字')
-    // 还在跑就没有「运行耗时」这个事实。
-    expect(html).not.toContain('运行耗时')
+    expect(html).toContain('思考中…')
+    // 运行中正文直接可见（没有 hidden），且还没有「已思考」这个收尾事实。
+    const thinkingPre = html.match(/<pre[^>]*>这是一段已遮蔽的思考<\/pre>/)?.[0] ?? ''
+    expect(thinkingPre).not.toBe('')
+    expect(thinkingPre).not.toContain('hidden')
+    expect(html).not.toContain('已思考')
   })
 
-  it('字数按码位数：代理对算一个字（不是两个 UTF-16 单元）', () => {
+  it('正文按原样保留代理对：emoji 不被拆成两个 UTF-16 单元', () => {
     const html = view(threadWith({
       agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
       messages: [reply()],
       executionEvidence: [thoughtRow({ payload: { itemId: 'item-1', text: '😀思考' } })]
     }))
-    expect(html).toContain('<span class="ln-thinking-chars">· 3 字</span>')
+    expect(html).toMatch(/<pre[^>]* hidden="">😀思考<\/pre>/)
   })
 
   it('运行中尚无回复：出同款助手气泡壳，位于「正在处理」之前，且不伪造消息操作行', () => {
@@ -619,12 +628,13 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
     }))
     const bubbleStart = html.indexOf('class="ln-thinking-bubble"')
     expect(bubbleStart).toBeGreaterThan(-1)
-    const bubble = html.slice(bubbleStart, html.indexOf('</details>', bubbleStart) + '</details>'.length)
-    expect(bubble).toContain('内容已按上限截断')
+    const bubble = html.slice(bubbleStart, html.indexOf('</div>', bubbleStart) + '</div>'.length)
+    expect(bubble).toContain('<p class="ln-thinking-truncated">内容已按上限截断</p>')
     expect(bubble.indexOf('</pre>')).toBeLessThan(bubble.indexOf('内容已按上限截断'))
-    // 只报事实：不是按钮、不是链接，全文也没有「查看完整内容」类承诺。
-    expect(bubble).not.toContain('<button')
-    expect(bubble).not.toContain('<a ')
+    // 只报事实：通知本身不是按钮、不是链接，全文也没有「查看完整内容」类承诺。
+    const notice = bubble.slice(bubble.indexOf('内容已按上限截断'))
+    expect(notice).not.toContain('<button')
+    expect(notice).not.toContain('<a ')
     expect(html).not.toContain('查看完整内容')
   })
 
@@ -641,8 +651,7 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
       executionEvidence: [thoughtRow({ payload: { itemId: 'item-1', text: '<b>*不是加粗*</b>' } })]
     }))
     // 正文整块只许是 pre 里的一段转义文本（页头还有正常的 <strong>，所以只看 pre 这一块）。
-    const pre = html.slice(html.indexOf('<pre>'), html.indexOf('</pre>') + '</pre>'.length)
-    expect(pre).toBe('<pre>&lt;b&gt;*不是加粗*&lt;/b&gt;</pre>')
+    expect(html).toMatch(/<pre[^>]*>&lt;b&gt;\*不是加粗\*&lt;\/b&gt;<\/pre>/)
   })
 
   it('每个 run 只拿到自己的思考块', () => {
@@ -693,7 +702,7 @@ describe('live thinking: 运行中的整段正文按稳定 key 并回思考块',
     }))
     expect(bubbles(html)).toBe(1)
     expect(html).toContain('这是一段已遮蔽的思考，还在继续写')
-    expect(html).not.toContain('><pre>这是一段已遮蔽的思考</pre>')
+    expect(html).not.toContain('>这是一段已遮蔽的思考</pre>')
   })
 
   it('还没有封口行的新 block 接在这个 run 的末尾（跨执行轮次也不串）', () => {
@@ -703,7 +712,9 @@ describe('live thinking: 运行中的整段正文按稳定 key 并回思考块',
     }))
     expect(bubbles(html)).toBe(2)
     expect(html.indexOf('这是一段已遮蔽的思考')).toBeLessThan(html.indexOf('第二块还在写'))
-    expect(html).toContain('· 第 2/2 段')
+    // 两块都在运行中展开：各自的开关都是 aria-expanded=true。
+    const expandedToggles = html.match(/<button[^>]*class="ln-thinking-toggle"[^>]*aria-expanded="true"/g) ?? []
+    expect(expandedToggles).toHaveLength(2)
   })
 
   it('更短的一段绝不盖掉已有正文（运行期快照不乱改历史）', () => {
@@ -713,7 +724,7 @@ describe('live thinking: 运行中的整段正文按稳定 key 并回思考块',
       liveThinking: [liveUpdate({ text: '短' })]
     }))
     expect(html).toContain('已经很长的一段正文')
-    expect(html).not.toContain('><pre>短</pre>')
+    expect(html).not.toContain('>短</pre>')
   })
 
   it('已收尾的 run 一律以 Core 封口行为准（运行期正文不再生效）', () => {
@@ -923,16 +934,21 @@ describe('subagent activity: 审计行 → 一行紧凑聊天活动行', () => {
 })
 
 // 工具行宿主（SSR 侧）：运行中的 run 自动挂载（分页读取在浏览器里发生，静态渲染不出内容）；
-// 终态 run 收成一行折叠，只有展开才去读既有分页 API。没有证据计数的旧快照不出任何折叠行。
+// 终态 run 收成一行「工具调用 · 时长」（真按钮 + aria-expanded/aria-controls），
+// 展开才去读既有分页 API。没证据计数的旧快照不出任何折叠行。
 describe('tool activity host: 不画空的工具折叠行', () => {
-  it('终态 run 有证据计数：出「工具调用」折叠且默认不展开', () => {
+  it('终态 run 有证据计数：收成一行（按钮 + 总耗时）且默认收起', () => {
     const html = view(optionalThread({
       agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 2 })],
       executionEvidence: []
     }))
     expect(html).toContain('data-slot="run-tools-shell"')
-    expect(html).toContain('<summary>工具调用</summary>')
-    expect(html).not.toMatch(/<details[^>]*run-tools-shell[^>]*\bopen\b/)
+    // 标题行是**真的按钮**：aria-expanded=false，aria-controls 指向正文，正文此刻是隐藏的。
+    expect(html).toContain('ln-chat-tools-toggle')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('aria-controls=')
+    expect(html).toMatch(/class="ln-chat-tools-body"[^>]*hidden/)
+    expect(html).toContain('工具调用 · 1 分 0 秒')
     // 没展开就没有分页读取，也没有工具卡。
     expect(html).not.toContain('data-slot="run-tools"')
     expect(html).not.toContain('tool-activity-group')

@@ -603,6 +603,7 @@ impl Operation {
                     "keyConfigured",
                     "keyLast4",
                     "keyRevision",
+                    "reasoning",
                 ],
             ),
             // This response is requested by the explicit reveal control. It is

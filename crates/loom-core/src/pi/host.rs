@@ -5295,21 +5295,92 @@ fn write_session_locator(
     )
 }
 
+/// Create a Pi Session parent that Pi has allocated but not yet materialized.
+///
+/// Pi 1.8.0 reports the absolute Session filename before the per-workspace directory exists.
+/// Only `<PI_CODING_AGENT_DIR>/sessions/...` is creatable, and every existing component below
+/// the agent directory must already be a real directory: a symlink can never redirect the
+/// Session write. Each missing component is created private.
+fn create_missing_pi_session_parent(parent: &Path) -> Result<()> {
+    let agent_dir = crate::runtime_discovery::runtime_environment_variable(
+        AdapterKind::Pi,
+        "PI_CODING_AGENT_DIR",
+    )
+    .map(PathBuf::from)
+    .context("Pi sessions directory is unavailable")?;
+    let sessions_root = agent_dir.join("sessions");
+    let normalized = |path: &Path| {
+        path.is_absolute()
+            && !path.components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::CurDir | std::path::Component::ParentDir
+                )
+            })
+    };
+    if !normalized(&sessions_root) || !normalized(parent) || !parent.starts_with(&sessions_root) {
+        bail!("Pi Session file parent is outside the Pi sessions directory");
+    }
+    let relative = parent
+        .strip_prefix(&agent_dir)
+        .context("Pi Session file parent is outside the Pi sessions directory")?;
+    let mut current = agent_dir;
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            bail!("Pi Session file parent is outside the Pi sessions directory");
+        };
+        current.push(name);
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                bail!("Pi Session file parent is not a regular directory")
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                create_private_directory(&current)?;
+                let metadata = std::fs::symlink_metadata(&current)
+                    .context("Pi Session file parent is unavailable")?;
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    bail!("Pi Session file parent is not a regular directory");
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if metadata.uid() != unsafe { libc::geteuid() } {
+                        bail!("Pi Session file parent is owned by another user");
+                    }
+                }
+            }
+            Err(error) => {
+                return Err(anyhow::Error::new(error)
+                    .context("Pi Session file parent is unavailable"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_native_session_file(path: &Path, id: &str, cwd: &Path, must_exist: bool) -> Result<()> {
     if !path.is_absolute() {
         bail!("Pi Session file path is not absolute");
     }
     let parent = path.parent().context("Pi Session file has no parent")?;
-    let parent_metadata = std::fs::symlink_metadata(parent)
-        .map_err(|error| {
-            if must_exist && error.kind() == std::io::ErrorKind::NotFound {
-                anyhow::Error::new(error)
-                    .context(loom_core::runtime::NativeSessionResumeFailure::Incompatible)
-            } else {
-                anyhow::Error::new(error)
-            }
-        })
-        .context("Pi Session file parent is unavailable")?;
+    let parent_metadata = match std::fs::symlink_metadata(parent) {
+        Ok(metadata) => Ok(metadata),
+        Err(error) if !must_exist && error.kind() == std::io::ErrorKind::NotFound => {
+            create_missing_pi_session_parent(parent)?;
+            std::fs::symlink_metadata(parent)
+        }
+        Err(error) => Err(error),
+    }
+    .map_err(|error| {
+        if must_exist && error.kind() == std::io::ErrorKind::NotFound {
+            anyhow::Error::new(error)
+                .context(loom_core::runtime::NativeSessionResumeFailure::Incompatible)
+        } else {
+            anyhow::Error::new(error)
+        }
+    })
+    .context("Pi Session file parent is unavailable")?;
     if parent_metadata.file_type().is_symlink() || !parent_metadata.is_dir() {
         bail!("Pi Session file parent is not a regular directory");
     }
@@ -7168,6 +7239,109 @@ done
         assert!(switch_target_is_explicitly_unavailable(
             &read_session_locator(&locator_root, id, &root).unwrap_err()
         ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn pi_agent_environment(agent_dir: &Path) -> crate::member_environment::LaunchEnvironment {
+        crate::member_environment::LaunchEnvironment {
+            values: Some(std::collections::BTreeMap::from([(
+                "PI_CODING_AGENT_DIR".to_string(),
+                agent_dir.to_string_lossy().into_owned(),
+            )])),
+            overlay: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_session_parent_is_created_privately_before_a_new_session_validates() {
+        let root = std::env::temp_dir().join(format!(
+            "loom-pi-missing-session-parent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let agent_dir = root.join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let sessions = agent_dir.join("sessions");
+        let parent = sessions.join("workspace-key").join("nested");
+        let session = parent.join("session.jsonl");
+        crate::runtime_discovery::with_launch_environment(
+            Some(pi_agent_environment(&agent_dir)),
+            async {
+                validate_native_session_file(
+                    &session,
+                    "00000000-0000-4000-8000-000000000001",
+                    &root,
+                    false,
+                )
+            },
+        )
+        .await
+        .unwrap();
+        assert!(parent.is_dir());
+        assert!(!session.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for created in [&sessions, &parent] {
+                assert_eq!(
+                    std::fs::metadata(created).unwrap().permissions().mode() & 0o777,
+                    0o700,
+                    "{}",
+                    created.display()
+                );
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlinked_session_parent_is_refused_instead_of_created() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "loom-pi-symlinked-session-parent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let agent_dir = root.join("agent");
+        let sessions = agent_dir.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let target = root.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        let linked = sessions.join("linked-workspace");
+        symlink(&target, &linked).unwrap();
+        let error = crate::runtime_discovery::with_launch_environment(
+            Some(pi_agent_environment(&agent_dir)),
+            async {
+                validate_native_session_file(
+                    &linked.join("session.jsonl"),
+                    "00000000-0000-4000-8000-000000000002",
+                    &root,
+                    false,
+                )
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not a regular directory"), "{error}");
+        assert!(!target.join("session.jsonl").exists());
+        // A symlinked intermediate directory cannot hide a missing leaf parent either.
+        let alias = sessions.join("alias");
+        symlink(&target, &alias).unwrap();
+        let error = crate::runtime_discovery::with_launch_environment(
+            Some(pi_agent_environment(&agent_dir)),
+            async {
+                validate_native_session_file(
+                    &alias.join("nested").join("session.jsonl"),
+                    "00000000-0000-4000-8000-000000000003",
+                    &root,
+                    false,
+                )
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not a regular directory"), "{error}");
+        assert!(!target.join("nested").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 

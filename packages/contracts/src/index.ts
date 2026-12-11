@@ -455,6 +455,8 @@ export interface PiModelProviderSettings {
   keyConfigured: boolean
   keyLast4: string | null
   keyRevision: number
+  /** The stored model's Pi `reasoning` flag; absent when the model predates the field. */
+  reasoning?: boolean
 }
 
 export type RuntimeDiscoveryStatus = 'detecting' | 'found' | 'missing'

@@ -192,7 +192,7 @@ describe('chat tool rows reuse the existing paged execution API', () => {
     unmount()
   })
 
-  it('终态 run 只出「工具调用」折叠行，展开前一次分页读取都不发生', async () => {
+  it('终态 run 只出「工具调用」一行，展开前一次分页读取都不发生', async () => {
     const { client, request } = fakeClient()
     const { host, unmount } = await render(view(client, snapshot({
       agentRuns: [run({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 2 })]
@@ -200,11 +200,92 @@ describe('chat tool rows reuse the existing paged execution API', () => {
 
     const shell = host.querySelector('[data-slot="run-tools-shell"]')
     expect(shell).not.toBeNull()
-    expect(shell?.hasAttribute('open')).toBe(false)
-    expect(shell?.querySelector('summary')?.textContent).toBe('工具调用')
+    const toggle = shell?.querySelector<HTMLButtonElement>('button.ln-chat-tools-toggle')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    // 收起的一行就是全部事实：状态字形 + 「工具调用」 + 总耗时。
+    expect(toggle?.textContent).toContain('工具调用')
+    expect(toggle?.textContent).toContain('1 分 0 秒')
+    // aria-controls 指向的正文此刻是隐藏的（也就没有读过分页 API）。
+    const bodyId = toggle?.getAttribute('aria-controls') ?? ''
+    expect(bodyId).not.toBe('')
+    expect(document.getElementById(bodyId)?.hasAttribute('hidden')).toBe(true)
     expect(executionReads(request)).toHaveLength(0)
     expect(host.querySelector('.tool-activity-group')).toBeNull()
     unmount()
+  })
+
+  it('点开这一行才读分页 API 并挂既有工具组（组自己仍是一行、默认收起），再点收起', async () => {
+    const { client, request } = fakeClient()
+    const { host, unmount } = await render(view(client, snapshot({
+      agentRuns: [run({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 2 })]
+    })))
+    const toggle = host.querySelector<HTMLButtonElement>('button.ln-chat-tools-toggle')
+    expect(toggle).not.toBeNull()
+    await act(async () => { toggle?.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 120)) })
+
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    expect(document.getElementById(toggle?.getAttribute('aria-controls') ?? '')?.hasAttribute('hidden')).toBe(false)
+    expect(executionReads(request).length).toBeGreaterThan(0)
+    // 工具组还是既有组件：一行「已完成 1 个步骤」，默认收起，点它才展开逐条工具行。
+    const group = host.querySelector<HTMLDetailsElement>('details.tool-activity-group')
+    expect(group).not.toBeNull()
+    expect(group?.hasAttribute('open')).toBe(false)
+    expect(group?.querySelector('summary')?.textContent).toContain('已完成 1 个步骤')
+
+    await act(async () => { toggle?.click() })
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('.tool-activity-group')).toBeNull()
+    unmount()
+  })
+
+  it('组仍由既有上下文开合：展开后逐条工具行出现，收起后消失', async () => {
+    const { client } = fakeClient()
+    const thread = snapshot({
+      agentRuns: [run({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 2 })]
+    })
+    const mounted = await render(view(client, thread, ['run-1:block:block-1']))
+    // 宿主自己还是收起的（读者没点过），先点开它。
+    await act(async () => { mounted.host.querySelector<HTMLButtonElement>('button.ln-chat-tools-toggle')?.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 120)) })
+    expect(mounted.host.querySelector('.tool-group-items')).not.toBeNull()
+
+    await mounted.rerender(view(client, thread, []))
+    expect(mounted.host.querySelector('.tool-group-items')).toBeNull()
+    mounted.unmount()
+  })
+
+  it('运行中自动展开，run 收尾后自动收起成一行（读者没动过这一行）', async () => {
+    const { client } = fakeClient()
+    const mounted = await render(view(client, snapshot({ agentRuns: [run()], messages: [reply()] })))
+    const toggle = mounted.host.querySelector<HTMLButtonElement>('button.ln-chat-tools-toggle')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    expect(mounted.host.querySelector('.tool-activity-group')).not.toBeNull()
+
+    await mounted.rerender(view(client, snapshot({
+      agentRuns: [run({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 1 })],
+      messages: [reply()]
+    })))
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    expect(mounted.host.querySelector('.tool-activity-group')).toBeNull()
+    mounted.unmount()
+  })
+
+  it('读者自己点过之后就以读者的选择为准：收尾也不抢回去', async () => {
+    const { client } = fakeClient()
+    const mounted = await render(view(client, snapshot({ agentRuns: [run()], messages: [reply()] })))
+    const toggle = mounted.host.querySelector<HTMLButtonElement>('button.ln-chat-tools-toggle')
+    // 先收起、再展开：从此展开成了读者的选择，不再是运行中的默认值。
+    await act(async () => { toggle?.click() })
+    await act(async () => { toggle?.click() })
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+
+    await mounted.rerender(view(client, snapshot({
+      agentRuns: [run({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z', executionEvidenceCount: 1 })],
+      messages: [reply()]
+    })))
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    mounted.unmount()
   })
 
   it('旧快照没有证据计数：不出工具宿主也不读分页 API', async () => {

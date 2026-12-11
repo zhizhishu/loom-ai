@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { uiAttribute } from '../interface-language'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
@@ -23,6 +23,8 @@ import { formatExecutionDuration } from '../execution-run-summary'
 import { agentRunPresentation, buildLiveExecutionProgress, liveRuntimeEventFromExecutionEvidence } from '../../../shared/execution-presentation'
 import type { ToolProgressItem } from '../execution-tool-grouping'
 import { selectCompletePresentableExecutionEvidence, ToolActivityGroup } from '../ExecutionToolGroup'
+import { ExecutionStatusGlyph } from '../ExecutionStatusGlyph'
+import { useFollowedDisclosure } from '../execution-disclosure'
 import { useExecutionWindow } from '../useExecutionWindow'
 import { wakeRestoreLines } from './wake-restore'
 import { approvalAging, approvalAgingText } from './approval-aging'
@@ -46,6 +48,7 @@ import type { ComputerAgentMode, ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
 import type { SendRecipients } from './service'
+import './run-status.css'
 
 /** 群成员系统行（验收 C2）：由 timeline 的群成员变更事件生成，是聊天流条目，不写库、不进「会话记录」。 */
 export type MemberSystemLine = {
@@ -401,22 +404,47 @@ function RunChatTools({ threadId, run, live, liveRevision }: {
 }
 
 /**
- * 一次 run 在聊天里的活动区：**运行中自动出现**（工具行跟着最新一块走，无需点击）；
- * 收尾后收成一行「工具调用」折叠，展开才第一次读分页 API（历史 run 不做零成本预读）。
+ * run 状态落到共享状态字形上的一对一形状：只借既有词表，不新增状态语义。
+ * 聊天里的工具行收成一行时，那一行上只靠这个字形说话。
+ */
+function runActivityStatusShape(status: AgentRunView['status']): 'running' | 'waiting' | 'completed' | 'failed' | 'stopped' | 'queued' {
+  if (status === 'succeeded') return 'completed'
+  if (status === 'failed') return 'failed'
+  if (status === 'cancelled') return 'stopped'
+  if (status === 'waiting') return 'waiting'
+  if (status === 'queued') return 'queued'
+  return 'running'
+}
+
+/**
+ * 一次 run 在聊天里的活动区：**运行中自动展开**（既有工具组自己显示当前在跑的那一步），
+ * 收尾后自动收成一行（状态字形 + 「工具调用」+ 总耗时），展开才第一次读分页 API
+ * （历史 run 不做零成本预读）。读者一旦自己点过这一行，就一直以读者的选择为准
+ * （Mikka `reply-activity.tsx:38-48` 的 useFollowedOpen）。
  * 与思考块同位置（该 run 自己的助手回复，或同款气泡壳），一个 run 只挂一处，绝不双份。
  */
 export function RunChatActivity({ threadId, run, live, liveRevision }: {
   threadId: string; run: AgentRunView; live: boolean; liveRevision: unknown
 }) {
-  const [opened, setOpened] = useState(false)
-  if (live) return <RunChatTools threadId={threadId} run={run} live liveRevision={liveRevision}/>
+  const t = useUiText()
+  const bodyId = useId()
+  const [expanded, chooseExpanded] = useFollowedDisclosure(live)
   // 旧快照没有证据计数：不画一个恒空的折叠行。
-  if (!run.executionEvidenceCount || run.executionEvidenceCount <= 0) return null
-  return <details className="ln-chat-tools-shell" data-slot="run-tools-shell" data-run-id={run.id} open={opened}
-    onToggle={event => { if (event.target === event.currentTarget) setOpened(event.currentTarget.open) }}>
-    <summary>工具调用</summary>
-    {opened && <RunChatTools threadId={threadId} run={run} live={false} liveRevision={liveRevision}/>}
-  </details>
+  if (!live && (!run.executionEvidenceCount || run.executionEvidenceCount <= 0)) return null
+  const status = runActivityStatusShape(run.status)
+  const duration = run.endedAt ? formatExecutionDuration(run.startedAt ?? run.createdAt, run.endedAt) : null
+  const label = [t('工具调用'), duration].filter(Boolean).join(' · ')
+  return <section className="ln-chat-tools-shell" data-slot="run-tools-shell" data-run-id={run.id} data-state={status}>
+    <button type="button" className="ln-chat-tools-toggle" aria-expanded={expanded} aria-controls={bodyId}
+      aria-label={t('{0}：{1}', agentRunPresentation(run).label, label)} onClick={() => chooseExpanded(!expanded)}>
+      <span className="ln-chat-tools-glyph" data-state={status} aria-hidden="true"><ExecutionStatusGlyph status={status}/></span>
+      <span className="ln-chat-tools-label">{label}</span>
+      <span className="ln-chat-tools-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="m4.75 6.25 3.25 3.5 3.25-3.5"/></svg></span>
+    </button>
+    <div className="ln-chat-tools-body" id={bodyId} hidden={!expanded}>
+      {expanded && <RunChatTools threadId={threadId} run={run} live={live} liveRevision={liveRevision}/>}
+    </div>
+  </section>
 }
 
 /**

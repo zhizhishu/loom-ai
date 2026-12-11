@@ -12,6 +12,8 @@ export type PiModelProviderDraft = {
   api: string
   /** Empty keeps the key already stored in the shared runtime environment. */
   apiKey: string
+  /** Whether this model exposes Pi thinking levels. */
+  reasoning: boolean
   keyRevision: number
 }
 
@@ -86,6 +88,23 @@ export function piProviderStatusText({ busy, errorSource, completed, dirty, save
 }
 
 /**
+ * Pi thinking levels are decided per model. The backend runs this exact rule when it first saves a
+ * model (`pi_provider_settings::model_id_suggests_reasoning`); this copy is the form's default when
+ * nothing is stored yet. A stored flag, true or false, is the user's choice and always wins.
+ */
+export function piModelReasoningSupported(modelId: string): boolean {
+  const id = modelId.toLowerCase()
+  if (['deepseek', 'reasoner', 'thinking', 'qwq', 'qwen3', 'gpt-5', 'claude'].some((marker) => id.includes(marker))) return true
+  return id.split(/[^a-z0-9]+/).some((token) => token === 'r1' || token === 'o1' || token === 'o3' || token === 'o4')
+}
+
+/** A stored model's flag; models saved before this field existed report nothing and stay unknown. */
+function storedPiModelReasoning(settings: PiModelProviderSettings | null): boolean | null {
+  const value = (settings as { reasoning?: unknown } | null)?.reasoning
+  return typeof value === 'boolean' ? value : null
+}
+
+/**
  * Saves the one Pi provider section with its shared environment key, then asks the existing
  * runtime check to revalidate Pi. The key never comes back: only its name and last four
  * characters are read, so this form cannot show or re-send a stored key.
@@ -95,7 +114,8 @@ export async function savePiModelProvider(client: Pick<ThreadClient, 'request'>,
   if (!baseUrl) throw new Error(uiAttribute('请填写网关地址。'))
   if (!modelId) throw new Error(uiAttribute('请填写模型 ID。'))
   const saved = await client.request<PiModelProviderSettings>('pi.modelProvider.save', {
-    baseUrl, modelId, api: draft.api, keyRevision: draft.keyRevision, ...(apiKey ? { apiKey } : {})
+    baseUrl, modelId, api: draft.api, keyRevision: draft.keyRevision, reasoning: draft.reasoning,
+    ...(apiKey ? { apiKey } : {})
   })
   await client.request('runtime.product.check', { runtimeKind: 'pi' })
   return saved
@@ -106,13 +126,20 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   const id = useId()
   const [saved, setSaved] = useState<PiModelProviderSettings | null>(null)
   const [baseUrl, setBaseUrl] = useState(''), [modelId, setModelId] = useState(''), [api, setApi] = useState<string>(DEFAULT_PI_PROVIDER_API), [apiKey, setApiKey] = useState('')
+  // null = 用户还没点过开关：显示按模型名判断/后端已存的默认值；点过之后一直听用户的。
+  const [reasoningChoice, setReasoningChoice] = useState<boolean | null>(null)
   const [busy, setBusy] = useState<'load' | 'save' | null>('load')
   const [errorState, setErrorState] = useState<{ message: string; source: 'load' | 'save' } | null>(null)
   const error = errorState?.message ?? null
   const [completed, setCompleted] = useState(false)
   const sequence = useRef(0)
-  const state = useRef({ saved, baseUrl, modelId, api, apiKey, busy })
-  state.current = { saved, baseUrl, modelId, api, apiKey, busy }
+  // 已存的旗标（true 或 false）就是用户的选择；没存过才按模型名判断。用户点过开关就始终听用户的。
+  const storedReasoning = storedPiModelReasoning(saved)
+  const savedReasoning = saved === null ? false : storedReasoning ?? piModelReasoningSupported(saved.modelId)
+  // 后端已存的旗标只属于它保存的那个模型；用户改了模型 ID 就回到按名字判断（手动改过则保持）。
+  const reasoning = reasoningChoice ?? (saved !== null && modelId === saved.modelId ? savedReasoning : piModelReasoningSupported(modelId))
+  const state = useRef({ saved, baseUrl, modelId, api, apiKey, reasoning, busy })
+  state.current = { saved, baseUrl, modelId, api, apiKey, reasoning, busy }
   const accept = (next: PiModelProviderSettings): void => {
     // A stored protocol the selector does not know is kept verbatim; only a truly absent one
     // falls back to the default, so a Key-only save never rewrites the protocol.
@@ -140,7 +167,8 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
     setBusy('save'); setCompleted(false); setErrorState(null)
     try {
       const next = await savePiModelProvider(client, {
-        baseUrl: current.baseUrl, modelId: current.modelId, api: current.api, apiKey: current.apiKey, keyRevision: current.saved.keyRevision
+        baseUrl: current.baseUrl, modelId: current.modelId, api: current.api, apiKey: current.apiKey,
+        keyRevision: current.saved.keyRevision, reasoning: current.reasoning
       })
       if (sequence.current === request) { accept(next); setCompleted(true) }
     } catch (nextError) {
@@ -151,8 +179,11 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   }
 
   const locked = disabled || busy !== null
+  // 生效的 reasoning 与已存（或按名字推出）的值不同才算未保存。
+  const reasoningDirty = reasoning !== savedReasoning
   const dirty = saved !== null && (
     baseUrl !== saved.baseUrl || modelId !== saved.modelId || api !== (saved.api || DEFAULT_PI_PROVIDER_API) || apiKey.trim() !== ''
+    || reasoningDirty
   )
   const hint = saved?.keyConfigured
     ? saved.keyLast4 ? uiAttribute('已保存 Key（末尾 {0}）；留空表示不修改。', saved.keyLast4) : uiAttribute('已保存 Key；留空表示不修改。')
@@ -211,6 +242,12 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
         </label>
       </div>
       <p id={`${id}-key-hint`} className="pi-provider-key-hint">{hint}</p>
+      <label>
+        <input type="checkbox" checked={reasoning} disabled={locked} aria-label={uiAttribute('支持思考')}
+          onChange={(event) => { setCompleted(false); setReasoningChoice(event.target.checked) }}/>
+        <span><UiText zh={"支持思考"}/></span>
+      </label>
+      <p className="pi-provider-key-hint"><UiText zh={"开启后可以在对话里选思考深度。按模型名自动判断，可以手动改"}/></p>
     </div>
 
     <footer className="pi-provider-footer">

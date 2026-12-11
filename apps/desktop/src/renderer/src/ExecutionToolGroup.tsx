@@ -29,6 +29,7 @@ import {
   toolActivityGroupPresentation,
   type ToolProgressItem
 } from './execution-tool-grouping'
+import { followedDisclosureOpen } from './execution-disclosure'
 import { UiText, uiAttribute, useUiText } from './interface-language'
 import { fileOperationVerb, localizedExecutionStepTitle } from './execution-step-language'
 
@@ -136,6 +137,7 @@ function ToolCallDetail({
   resultKey,
   title,
   summaryRef,
+  id,
   inputOnly = false
 }: {
   threadId: string
@@ -145,6 +147,8 @@ function ToolCallDetail({
   resultKey: string
   title: string
   summaryRef: RefObject<HTMLElement | null>
+  /** Target of the row summary's `aria-controls`. */
+  id?: string
   inputOnly?: boolean
 }): JSX.Element {
   const t = useUiText()
@@ -268,7 +272,7 @@ function ToolCallDetail({
     : t('结果区域获得焦点后，可使用方向键、Page Up、Page Down、空格、Home 和 End 滚动；按 Escape 返回对应指令行。')
 
   return (
-    <div className="tool-call-detail" aria-busy={result.status === 'loading'}>
+    <div className="tool-call-detail" id={id} aria-busy={result.status === 'loading'}>
       {result.status === 'ready' && (
         <>
           <span className="sr-only" id={scrollHelpId}>{scrollHelp}</span>
@@ -500,10 +504,15 @@ export function ToolCallRow({
 }): JSX.Element {
   const t = useUiText()
   const filePreview = useOptionalFilePreview()
-  const [expanded, setExpanded] = useExecutionRetainedState(`tool-expanded:${runId}:${step.id}`, false)
+  // 读者自己点过之后以读者的选择为准；没点过就跟着这次调用自己的状态：跑着时展开
+  // （看得见参数与实时输出），一结束自动收起成一行（Mikka `reply-activity.tsx:38-48`）。
+  const [expandedChoice, setExpandedChoice] = useExecutionRetainedState<boolean | null>(`tool-expanded:${runId}:${step.id}`, null)
   const [activated, setActivated] = useExecutionRetainedState(`tool-activated:${runId}:${step.id}`, false)
   const summaryRef = useRef<HTMLElement>(null)
+  const detailId = useId()
   const status = activityStatusForAgentRun(step.status, runStatus)
+  const followActive = status === 'running' || status === 'waiting'
+  const expanded = followedDisclosureOpen(expandedChoice, followActive)
   const publicTitle = localizedExecutionStepTitle(step, false, t)
   const inputOnly = step.builtinOperation !== undefined && step.detailOperationId === undefined
   const hasDetail = Boolean(step.detail) || (!inputOnly && completeEvidence !== undefined)
@@ -581,13 +590,16 @@ export function ToolCallRow({
       data-activity-domain={step.activityDomain}
       onToggle={(event) => {
         const nextExpanded = event.currentTarget.open
-        setExpanded(nextExpanded)
+        // 跟着默认值自动开合不是读者的选择，不能写成选择记下来。
+        if (expandedChoice === null && nextExpanded === followActive) return
+        setExpandedChoice(nextExpanded)
         if (nextExpanded) setActivated(true)
       }}
     >
-      <summary ref={summaryRef} aria-expanded={expanded} className={`tool-call-summary${readSummary ? ' has-shell-read-summary' : ''}`}>{summary}</summary>
-      {activated && (
+      <summary ref={summaryRef} aria-expanded={expanded} aria-controls={detailId} className={`tool-call-summary${readSummary ? ' has-shell-read-summary' : ''}`}>{summary}</summary>
+      {(expanded || activated) && (
         <ToolCallDetail
+          id={detailId}
           threadId={threadId}
           detail={step.detail}
           completeEvidence={inputOnly ? undefined : completeEvidence}

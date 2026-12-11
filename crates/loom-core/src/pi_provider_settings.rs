@@ -83,6 +83,9 @@ pub struct SaveParams {
     /// Omitted when the user keeps the stored key.
     #[serde(default)]
     pub api_key: Option<String>,
+    /// Whether this model supports Pi thinking levels. Omitted, a new model follows its ID.
+    #[serde(default)]
+    pub reasoning: Option<bool>,
     /// Shared environment revision the form was rendered from; a concurrent edit is refused.
     pub key_revision: i64,
 }
@@ -472,6 +475,18 @@ fn snapshot(
         .map(str::to_owned)
         .or_else(|| model_ids.first().and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_default();
+    // Only the value actually stored for the reported model is echoed; a model saved before
+    // this field existed keeps reporting nothing instead of a guessed capability.
+    let reasoning = section
+        .and_then(|section| section.get("models"))
+        .and_then(Value::as_array)
+        .and_then(|models| {
+            models
+                .iter()
+                .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
+        })
+        .and_then(|model| model.get("reasoning"))
+        .and_then(Value::as_bool);
     let stored = common::get(connection, AdapterKind::Pi)?;
     let environment = stored
         .get("environment")
@@ -487,7 +502,7 @@ fn snapshot(
         .or_else(|| process_environment_key(key_name));
     // The reported protocol is the one the reported model would actually use.
     let api = effective_api(section, &model_id);
-    Ok(json!({
+    let mut snapshot = json!({
         "status": "ready",
         "providerId": PROVIDER_ID,
         "baseUrl": text(section, "baseUrl"),
@@ -498,18 +513,36 @@ fn snapshot(
         "keyConfigured": key.is_some(),
         "keyLast4": key.map(|value| last4(&value)),
         "keyRevision": stored.get("revision").and_then(Value::as_i64).unwrap_or_default(),
-    }))
+    });
+    if let Some(reasoning) = reasoning {
+        snapshot["reasoning"] = json!(reasoning);
+    }
+    Ok(snapshot)
 }
 
-fn default_model(model_id: &str) -> Value {
+fn default_model(model_id: &str, reasoning: Option<bool>) -> Value {
     json!({
         "id": model_id,
         "name": model_id,
-        "reasoning": false,
+        "reasoning": reasoning.unwrap_or_else(|| model_id_suggests_reasoning(model_id)),
         "input": ["text"],
         "contextWindow": DEFAULT_CONTEXT_WINDOW,
         "maxTokens": DEFAULT_MAX_TOKENS,
     })
+}
+
+/// The model IDs Pi's built-in catalog marks as reasoning-capable; a custom ID that matches none
+/// of these markers starts without thinking levels until the settings form says otherwise.
+/// The settings form mirrors this exact rule, so it lives here as one list and one token set.
+pub(crate) fn model_id_suggests_reasoning(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    for marker in ["deepseek", "reasoner", "thinking", "qwq", "qwen3", "gpt-5", "claude"] {
+        if id.contains(marker) {
+            return true;
+        }
+    }
+    id.split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|token| matches!(token, "r1" | "o1" | "o3" | "o4"))
 }
 
 /// Stores the same key through both independent encrypted shared environments.
@@ -611,6 +644,7 @@ pub fn rotate_retired_managed_model(database: &mut Database, data_dir: &Path) ->
             model_id: DSH_MODEL_ID.to_owned(),
             api: Some(api),
             api_key: None,
+            reasoning: None,
             key_revision,
         },
     )?;
@@ -709,11 +743,16 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
                 .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
         })
         .cloned()
-        .unwrap_or_else(|| default_model(model_id));
+        .unwrap_or_else(|| default_model(model_id, params.reasoning));
     // A model-level `api` would win over the section's (provider-composer.js:49) and silently
-    // override the protocol this form shows, so the save clears that override.
+    // override the protocol this form shows, so the save clears that override. An explicit
+    // reasoning choice is the only thing that rewrites a stored model's flag; omitting it keeps
+    // exactly the fields that model already had.
     if let Some(model) = model.as_object_mut() {
         model.remove("api");
+        if let Some(reasoning) = params.reasoning {
+            model.insert("reasoning".into(), json!(reasoning));
+        }
     }
     let providers = models
         .entry("providers")
