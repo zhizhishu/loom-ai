@@ -467,7 +467,7 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
       messages: [reply()],
       executionEvidence: [thoughtRow({ payload: { itemId: 'item-1', text: '😀思考' } })]
     }))
-    expect(html).toMatch(/<div class="ln-thinking-body"[^>]* hidden=""><div class="ln-collapse-inner"><pre>😀思考<\/pre>/)
+    expect(html).toMatch(/<div class="ln-thinking-body"[^>]* hidden=""[^>]*><div class="ln-collapse-inner"><pre>😀思考<\/pre>/)
   })
 
   it('运行中尚无回复：出同款助手气泡壳，位于「正在处理」之前，且不伪造消息操作行', () => {

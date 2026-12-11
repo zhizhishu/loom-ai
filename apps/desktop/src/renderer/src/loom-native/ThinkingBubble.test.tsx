@@ -56,7 +56,7 @@ describe('history shape: 没有新字段时默认折叠、时长未知', () => {
     expect(html).toContain('<span class="ln-thinking-chevron" aria-hidden="true">')
     expect(html).toMatch(/aria-controls="[^"]+"/)
     expect(html).toContain('<span class="ln-thinking-title">已思考</span>')
-    expect(html).toMatch(/<div class="ln-thinking-body"[^>]* hidden=""><div class="ln-collapse-inner"><pre>只有正文<\/pre>/)
+    expect(html).toMatch(/<div class="ln-thinking-body"[^>]* hidden=""[^>]*><div class="ln-collapse-inner"><pre>只有正文<\/pre>/)
     expect(html).not.toMatch(/ln-thinking-title">已思考 \d+ 秒/)
   })
 

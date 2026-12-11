@@ -83,7 +83,8 @@ const TOOL_EVIDENCE_EVENT_TYPES: &str = "'activity.started','activity.completed'
 /// Evidence kinds that remain a tool row after classification. Narration, plan, private
 /// reasoning and generic `step` rows never contribute a tool count; an execution block
 /// without a recognized item type keeps the `runtime_activity` fallback kind.
-const TOOL_EVIDENCE_KINDS: &str = "'command','file_change','tool_call','tool_result','runtime_activity'";
+const TOOL_EVIDENCE_KINDS: &str =
+    "'command','file_change','tool_call','tool_result','runtime_activity'";
 
 const FIND_NAVIGATION_CAMP_SQL: &str = r#"
     SELECT camp.id, camp.title, camp.activation_state, camp.project_binding_kind, camp.project_path,
