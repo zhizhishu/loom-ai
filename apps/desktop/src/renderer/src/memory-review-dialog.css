@@ -20,13 +20,13 @@ html[data-loom-platform="win32"] .dialog-content.app-dialog.memory-review-dialog
 .memory-review-overlay { -webkit-app-region: no-drag; }
 :root .memory-review-dialog > .app-dialog-header { flex: none; padding: 22px 24px 20px; border-bottom: 1px solid var(--memory-line); }
 .memory-review-dialog .app-dialog-title-row { align-items: center; gap: 24px; }
-:root .memory-review-dialog .app-dialog-title { font-size: 18px; font-weight: 550; }
+:root .memory-review-dialog .app-dialog-title { font-size: 18px; font-weight: 550; letter-spacing: -.01em; }
 :root .memory-review-dialog .app-dialog-description { margin-top: 6px; font-size: 12px; line-height: 1.6; }
 :root .memory-review-dialog .app-dialog-close { position: static; flex: none; width: 36px; height: 36px; border: 0; border-radius: 7px; background: var(--memory-surface); color: var(--memory-muted); }
 .memory-review-dialog .app-dialog-close:hover { color: var(--memory-ink); background: var(--memory-selected); }
 .memory-review-workbench { display: grid; grid-template-columns: 300px minmax(0, 1fr); flex: 1; min-height: 0; }
 .memory-review-catalog { min-height: 0; padding: 16px 12px; overflow-y: auto; border-right: 1px solid var(--memory-line); }
-.memory-review-queue-title { display: flex; min-height: 28px; align-items: center; gap: 8px; padding: 0 10px; margin-bottom: 4px; color: var(--memory-muted); font-size: 11px; }
+.memory-review-queue-title { display: flex; min-height: 28px; align-items: center; gap: 8px; padding: 0 10px; margin-bottom: 4px; color: var(--memory-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .memory-review-selection { display: grid; width: 100%; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 10px; margin-bottom: 4px; padding: 12px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--memory-ink); font: inherit; cursor: pointer; }
 .memory-review-selection:hover { background: var(--memory-hover); }
 .memory-review-selection.selected { background: var(--memory-selected); }
@@ -56,7 +56,7 @@ html[data-loom-platform="win32"] .dialog-content.app-dialog.memory-review-dialog
 .memory-review-dialog :is(button, summary):focus-visible { outline: 2px solid var(--memory-muted); outline-offset: 2px; }
 .memory-review-error { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; max-height: 25%; padding: 12px 24px; overflow-y: auto; border-bottom: 1px solid var(--memory-line); color: var(--danger); font-size: 12px; line-height: 1.6; }
 .memory-review-error button { flex: none; }
-.memory-review-history { margin: 18px 10px 0; padding-top: 8px; border-top: 1px solid var(--memory-line); color: var(--memory-muted); font-size: 11px; }
+.memory-review-history { margin: 18px 10px 0; padding-top: 8px; border-top: 1px solid var(--memory-line); color: var(--memory-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .memory-review-history summary { display: flex; min-height: 36px; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
 .memory-review-history summary::-webkit-details-marker { display: none; }
 .memory-review-history > summary svg { width: 12px; height: 12px; margin-left: auto; }
@@ -66,7 +66,7 @@ html[data-loom-platform="win32"] .dialog-content.app-dialog.memory-review-dialog
 .memory-review-history-item p { margin: 8px 0; overflow-wrap: anywhere; line-height: 1.7; }
 .memory-review-history-item time { font-size: 10.5px; }
 .memory-review-complete { display: flex; flex: 1; min-height: 0; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow-y: auto; padding: 24px; }
-.memory-review-complete h3 { margin: 0; font-size: 18px; font-weight: 500; }
+.memory-review-complete h3 { margin: 0; font-size: 18px; font-weight: 500; letter-spacing: -.01em; }
 .memory-review-complete p { margin: 0; color: var(--memory-muted); font-size: 12px; }
 .memory-review-mobile-nav, .memory-review-mobile-history { display: none; }
 @media (min-width: 1920px) {

@@ -22,7 +22,7 @@
   --workspace-surface-hover: var(--memory-hover);
   --info: var(--memory-muted);
   --info-soft: var(--memory-surface);
-  --shadow-float: 0 18px 56px rgba(0, 0, 0, .14);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, .06), 0 10px 26px -6px rgba(0, 0, 0, .12);
   --shadow-dialog: var(--shadow-float);
   --neutral-selected: var(--memory-selected);
   --neutral-hover: var(--memory-hover);
@@ -73,7 +73,7 @@
 .memory-catalog-copy > strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; font-size: 12.5px; font-weight: 400; line-height: 1.6; -webkit-line-clamp: 1; }
 .memory-catalog-context { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 11px; }
 .memory-catalog-context > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.memory-review-due { color: var(--attention); white-space: nowrap; }
+.memory-review-due { color: var(--attention); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .memory-stopped { color: var(--muted); white-space: nowrap; }
 .memory-workspace .memory-detail { display: flex; flex-direction: column; gap: 0; min-height: 0; overflow: hidden; padding: 0; border-radius: 0; background: transparent; }
 .memory-workspace .memory-detail-top { display: flex; flex: none; align-items: center; gap: 12px; padding: 16px 0 0 var(--memory-detail-inset); }
@@ -110,7 +110,7 @@
 .memory-revision { border-top: 1px solid var(--line); }
 .memory-revision summary { justify-content: flex-start; font-size: 11px; }
 .memory-revision summary small { margin-left: 8px; font-size: 10.5px; }
-.memory-revision time { margin-left: auto; font-size: 10.5px; }
+.memory-revision time { margin-left: auto; font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .memory-revision p { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.7; }
 .memory-revision > small { display: block; margin-bottom: 12px; color: var(--muted); font-size: 11px; }
 :root .dialog-content.app-dialog.memory-editor-dialog { width: min(600px, calc(100vw - 32px)); }

@@ -1,0 +1,92 @@
+/* Motion layer for the reference-native tree: easing tokens, entrance keyframes
+   and the interaction feedback shared by every .ln-app / .ln-portal surface.
+   native.css imports this file before its own rules, so layout keeps the last
+   word. Only transform and opacity are animated here, plus the grid-row
+   collapse helper. */
+
+:root{
+  --ease-out:cubic-bezier(0.22,1,0.36,1);
+  --ease-enter:cubic-bezier(0.32,0.72,0,1);
+  --ease-exit:cubic-bezier(0.4,0,1,1);
+  --ease-spring:cubic-bezier(0.34,1.45,0.64,1);
+  --dur-fast:150ms;
+  --dur-base:220ms;
+  --dur-slow:320ms;
+  --dur-press:80ms;
+  --press-scale:.97;
+}
+
+/* 进场统一 220ms 减速曲线；位移只交代方向（4-8px），不做弹跳。 */
+@keyframes ln-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+/* 锚定浮层：从自身中心 0.96 放大落位。 */
+@keyframes ln-pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:scale(1)}}
+/* 居中固定弹窗保留 translate(-50%,-50%) 定位，只叠加缩放。 */
+@keyframes ln-pop-center{from{opacity:0;transform:translate(-50%,-50%) scale(.97)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+/* 顶部锚定的搜索弹窗：left:50% + translateX(-50%) 居中。 */
+@keyframes ln-dialog-top{from{opacity:0;transform:translateX(-50%) translateY(8px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+/* 顶部居中的浮条：准备清单同样靠 translateX(-50%) 居中。 */
+@keyframes ln-drop-center{from{opacity:0;transform:translateX(-50%) translateY(-6px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+/* 右侧抽屉。 */
+@keyframes ln-drawer-right{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:translateX(0)}}
+/* 底部面板，以及贴着输入区出现的授权卡。 */
+@keyframes ln-sheet-up{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}
+/* 遮罩与菜单：只淡入，不位移（Radix 会在同一元素上写 transform）。 */
+@keyframes ln-fade{from{opacity:0}to{opacity:1}}
+/* 底部居中的提示条保留 translateX(-50%)。 */
+@keyframes ln-toast-in{from{opacity:0;transform:translateX(-50%) translateY(8px) scale(.98)}to{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}}
+
+/* 按压：80ms、缩 3%。transition 只列颜色与 transform，不写 all。
+   通用反馈一律用 :where() 归零特异性：组件自己的定位与按压规则永远压得住它。 */
+:where(.ln-app,.ln-portal) button{transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out),transform var(--dur-press) var(--ease-out)}
+:where(.ln-app,.ln-portal) button:where(:active:not(:disabled)){transform:scale(var(--press-scale))}
+/* 非按钮的行（菜单项、能力行）只过渡底色与描边。 */
+:where(.ln-app,.ln-portal) :where(.ln-choice-item,.ln-picker-row,.ln-cap-item,.ln-native-resource,.ln-workspace-registered-row){transition:background-color var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out)}
+:where(.ln-app,.ln-portal) a{transition:color var(--dur-fast) var(--ease-out)}
+
+/* 面板切换：对话是原位交叉淡化（0px），成果/设置/运行端页签各一次 6px 淡入上移。 */
+.ln-app .ln-transcript{animation:ln-fade var(--dur-base) var(--ease-out)}
+.ln-app .ln-results,.ln-app .ln-settings-body,.ln-app .ln-native-body,.ln-app .ln-automation-detail,.ln-portal .ln-settings-body,.ln-portal .ln-native-body,.ln-portal .ln-automation-detail{animation:ln-rise var(--dur-base) var(--ease-out)}
+/* 消息气泡随行出现；已在列表里的行不重播。 */
+.ln-app .ln-transcript>.ln-message{animation:ln-rise var(--dur-base) var(--ease-out)}
+/* 首屏会话列表：最多 6 项错峰，每项 30ms，总延迟 150ms 封顶。 */
+.ln-app .ln-conversations>.ln-conversation-row{animation:ln-rise var(--dur-base) var(--ease-out) backwards}
+.ln-app .ln-conversations>.ln-conversation-row:nth-child(2){animation-delay:30ms}
+.ln-app .ln-conversations>.ln-conversation-row:nth-child(3){animation-delay:60ms}
+.ln-app .ln-conversations>.ln-conversation-row:nth-child(4){animation-delay:90ms}
+.ln-app .ln-conversations>.ln-conversation-row:nth-child(5){animation-delay:120ms}
+.ln-app .ln-conversations>.ln-conversation-row:nth-child(6){animation-delay:150ms}
+
+/* 弹窗、菜单、抽屉进场。退场由组件卸载决定，CSS 不假装能等到它。 */
+.ln-app .ln-modal-backdrop,.ln-portal .ln-modal-backdrop,.ln-app .ln-artifact-overlay,.ln-portal .ln-artifact-overlay{animation:ln-fade var(--dur-fast) var(--ease-out)}
+.ln-portal .ln-dialog,.ln-app .ln-dialog{animation:ln-dialog-top var(--dur-base) var(--ease-enter)}
+.ln-portal .ln-surface-dialog,.ln-app .ln-surface-dialog{animation:ln-pop-center var(--dur-base) var(--ease-enter)}
+.ln-portal .ln-surface-dialog.ln-page-dialog,.ln-app .ln-surface-dialog.ln-page-dialog{animation:ln-fade var(--dur-fast) var(--ease-out)}
+.ln-portal .ln-artifact-dialog,.ln-app .ln-artifact-dialog{animation:ln-pop-center var(--dur-base) var(--ease-enter)}
+.ln-portal .ln-choice-menu,.ln-app .ln-choice-menu{animation:ln-fade var(--dur-fast) var(--ease-out)}
+.ln-app .ln-recipient-menu{animation:ln-pop var(--dur-fast) var(--ease-out);transform-origin:bottom left}
+.ln-app .ln-thread-find-panel{animation:ln-rise var(--dur-fast) var(--ease-out)}
+.ln-app .ln-setup-checklist{animation:ln-drop-center var(--dur-base) var(--ease-enter)}
+.ln-app .ln-notice{animation:ln-toast-in var(--dur-base) var(--ease-enter)}
+.ln-app .ln-approval-request{animation:ln-sheet-up var(--dur-base) var(--ease-enter)}
+.ln-app .ln-unread-pill{animation:ln-rise var(--dur-fast) var(--ease-out)}
+/* 两个覆盖式侧栏在 800px 以下才是抽屉。 */
+@media(max-width:800px){
+  .ln-app .ln-sidebar{animation:ln-fade var(--dur-fast) var(--ease-out)}
+  .ln-app .ln-inspector{animation:ln-drawer-right var(--dur-slow) var(--ease-enter)}
+}
+
+/* 通用折叠：外层必须是 grid 且只有一个直接子元素。现有 <details> 面板要先在
+   TSX 里包一层，才接得上这套 0fr -> 1fr。 */
+.ln-collapse{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows var(--dur-base) var(--ease-out),opacity var(--dur-fast) var(--ease-out)}
+.ln-collapse[data-open="true"]{grid-template-rows:1fr;opacity:1}
+.ln-collapse>*{min-height:0;overflow:hidden}
+
+/* 减少动画：位移、缩放、错峰全部取消，只保留就地换状态。原生树已有的
+   `.ln-app *` 全局降级继续负责把 keyframe 动画与 transition 关掉。 */
+@media (prefers-reduced-motion: reduce){
+  :root{--dur-press:1ms;--press-scale:1}
+  :where(.ln-app,.ln-portal) button:where(:active:not(:disabled)){transform:none}
+  .ln-app .ln-send-button:active:not(:disabled),.ln-app .ln-composer .ln-icon-button:active,.ln-app .ln-message.is-user:active .ln-message-content{transform:none}
+  .ln-app .ln-conversations>.ln-conversation-row{animation-delay:0ms!important}
+  .ln-collapse,.ln-collapse[data-open="true"]{transition:opacity 120ms var(--ease-out)}
+}
