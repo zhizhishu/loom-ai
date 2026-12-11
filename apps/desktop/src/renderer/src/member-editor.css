@@ -76,6 +76,7 @@
 .member-editor-member-header .member-detail-heading h1 {
   font-size: 24px;
   font-weight: 600;
+  letter-spacing: -.02em;
 }
 .member-editor-member-header .member-detail-heading p {
   font-size: 11.5px;
@@ -480,7 +481,7 @@
 .runtime-model-picker-menu {
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  box-shadow: var(--shadow-float);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 10px 26px -6px rgb(0 0 0 / 12%);
 }
 .runtime-model-picker-copy strong {
   font-weight: 500;
@@ -624,7 +625,7 @@
   border-radius: 8px;
   color: var(--ink);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-float);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 10px 26px -6px rgb(0 0 0 / 12%);
 }
 .member-editor-menu-item {
   display: flex;
@@ -856,11 +857,6 @@
 .member-editor-roster-shell .member-sidebar-copy small {
   font-size: 11px;
   line-height: 1.4;
-}
-.member-editor-roster-shell .member-sidebar-row::before {
-  top: 13px;
-  bottom: 13px;
-  width: 2px;
 }
 .member-editor-roster-shell .member-sidebar-row .member-avatar::after {
   border-color: var(--home-surface);
@@ -1181,7 +1177,7 @@
 .member-avatar-trigger:hover { opacity: .86; }
 .member-profile-copy { min-width: 0; }
 .member-profile-title { display: flex; min-height: 30px; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
-.member-profile-title h1 { margin: 0; font-size: 23px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.member-profile-title h1 { margin: 0; font-size: 23px; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .member-presence-label { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--muted); font-size: 11px; font-weight: 400; }
 .member-presence-label::before { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); content: ''; }
 .member-presence-label.presence-present::before { background: var(--success); }

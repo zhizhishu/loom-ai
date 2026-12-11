@@ -36,5 +36,5 @@
 .ln-share-kind{font-size:11px;color:var(--ln-muted);flex-shrink:0}
 .ln-share-badge{font-size:11px;border-radius:999px;padding:2px 8px;background:var(--ln-soft-fill);color:var(--ln-muted);flex-shrink:0}
 .ln-share-badge[data-state="active"]{color:var(--ln-blue)}
-.ln-share-row-meta{font-size:12px;color:var(--ln-muted);display:flex;gap:8px;flex-wrap:wrap;min-width:0}
+.ln-share-row-meta{font-size:12px;color:var(--ln-muted);display:flex;gap:8px;flex-wrap:wrap;min-width:0;font-variant-numeric:tabular-nums}
 .ln-share-row-actions{display:flex;justify-content:flex-end}

@@ -4,7 +4,7 @@
 .ln-settings .ln-memory-library.memory-library>.ln-settings-section,.ln-settings .ln-memory-library.memory-library>.ln-native-filter,.ln-memory-isolation-note{flex:none}
 .ln-memory-isolation-note{margin:14px 0 0;color:var(--ln-muted);font-size:12px;line-height:1.6}
 .ln-memory-library .ln-memory-group-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 3px 0;color:var(--ln-text);font-size:13px;font-weight:600;overflow-wrap:anywhere}
-.ln-memory-group-title>span{flex:none;color:var(--ln-muted);font-size:11px;font-weight:400}
+.ln-memory-group-title>span{flex:none;color:var(--ln-muted);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
 .ln-memory-library .ln-memory-group-note{margin:0 3px 5px;color:var(--ln-muted);font-size:12px;line-height:1.5}
 .ln-memory-library .ln-native-filter{display:flex;align-items:center;gap:10px;margin:18px 0 16px}
 .ln-memory-library .ln-segment-tabs{padding:3px;border-radius:999px;background:var(--ln-soft-fill)}
@@ -33,10 +33,8 @@
 .ln-app[data-theme="night"] .ln-memory-library .ln-settings-section-description{color:#adadad}
 .ln-memory-library[data-mobile="true"] .ln-native-layout{grid-template-columns:minmax(0,1fr);max-height:none;border-radius:0;border-inline:0}
 
-/* PiBot 式档案：左列选中只用一条安静蓝色标记；右侧把归属/维护分成两组。 */
-.ln-memory-library .ln-native-nav>button{position:relative;padding-left:15px}
-.ln-memory-library .ln-native-nav>button::before{content:'';position:absolute;top:13px;bottom:13px;left:5px;width:3px;border-radius:999px;background:transparent;transition:background-color 140ms ease}
-.ln-memory-library .ln-native-nav>button.is-active::before{background:var(--ln-blue)}
+/* PiBot 式档案：左列选中用柔底与细边（文字加重），不画左侧竖条；右侧把归属/维护分成两组。 */
+.ln-memory-library .ln-native-nav>button.is-active .ln-row-copy>strong{font-weight:600}
 .ln-memory-detail{display:flex;min-width:0;flex-direction:column;gap:18px}
 .ln-memory-profile-head{display:flex;align-items:center;gap:13px;min-width:0;padding:2px 0 16px;border-bottom:1px solid color-mix(in srgb,var(--ln-line) 72%,transparent)}
 .ln-memory-profile-copy{display:grid;min-width:0;flex:1;gap:4px}
