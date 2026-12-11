@@ -756,3 +756,29 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## 29. Chat Activity, Engine Picker and Capability Layout (MIT)
+
+The 2026-12-10 interface pass adapts the following MIT-licensed reference code.
+The license texts are reproduced in §12 (Mikka) and §28 (PiBot); copyright
+remains with Aspectly Labs and the Mikka contributors, and with FireSpoonYZ and
+the PiBot contributors.
+
+- [Mikka](https://github.com/alexj11324/Mikka), commit
+  `a7d2d4c8932a09993ccf1daa88065df73b000746`:
+  `components/coordinator/reply-activity.tsx:42-48,213-217` (a disclosure that
+  follows run state until the reader chooses), `components/ai-elements/tool.tsx:76-100,107-118`
+  (tool call header and detail panel), `components/ai-elements/reasoning.tsx:62-112,136-145`
+  (thinking duration and auto-close), `hooks/use-bot-model-picker.ts:32-41,66-90`,
+  `components/slots/model-picker.tsx:67`, `components/settings/subscription-settings.tsx:79-84`
+  and `components/ui/why-disabled.tsx` (built-in then external engine groups, disabled
+  rows with a reason), `app/globals.css:99-102,274` (radius scale).
+- [PiBot](https://github.com/FireSpoonYZ/PiBot), commit
+  `790d566291ad95c94bc42b6463063a9d98eef97b`:
+  `web/src/ToolCallCard.tsx:98-104` (one-line tool summary),
+  `desktop/web/src/BotSettings.tsx:62-69` (skills and tools as sibling toggle lists),
+  `web/src/bot-settings/primitives.tsx:288-313` and
+  `web/src/bot-settings/ModelSettingsPage.tsx:258-262` (collapsed run details).
+
+LOOM re-implements these patterns in its own React components and plain CSS;
+neither project is a runtime dependency.
