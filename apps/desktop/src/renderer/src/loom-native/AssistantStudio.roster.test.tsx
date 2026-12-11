@@ -217,7 +217,7 @@ const renderStudio = () => renderToStaticMarkup(createElement(AssistantStudio, {
   open: true, environment, agents, theme: 'day', onClose: () => {}, onRefresh: async () => {}
 }))
 
-/** 只截助手名单那一块，避免与创建向导里的模板文案混在一起。 */
+/** 只截助手名单那一块，避免与主面板里的模板文案混在一起。 */
 const rosterMarkup = (html: string): string => {
   const start = html.indexOf('ln-studio-roster')
   const end = html.indexOf('ln-studio-main')

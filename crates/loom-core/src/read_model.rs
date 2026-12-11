@@ -76,6 +76,15 @@ const CAMP_OPEN_THOUGHT_BLOCK_LIMIT: i64 = 240;
 const PRIVATE_THOUGHT_EVENT_TYPES: &str = "'agent.thought.delta','agent.thought.started','agent.thought.completed','agent.thought.block','agent.thinking.title','agent.reasoning.summary.delta','agent.reasoning.summary.block'";
 const SEALED_THOUGHT_BLOCK_EVENT_TYPES: &str =
     "'agent.thought.block','agent.reasoning.summary.block'";
+/// Evidence event types that can become a visible `toolGroup` row in the chat execution
+/// view. `activity.*` rows count only for a tool kind; `runtime.action` is always
+/// classified as a tool call or tool result.
+const TOOL_EVIDENCE_EVENT_TYPES: &str = "'activity.started','activity.completed','runtime.action'";
+/// Evidence kinds that remain a tool row after classification. Narration, plan, private
+/// reasoning and generic `step` rows never contribute a tool count; an execution block
+/// without a recognized item type keeps the `runtime_activity` fallback kind.
+const TOOL_EVIDENCE_KINDS: &str =
+    "'command','file_change','tool_call','tool_result','runtime_activity'";
 
 const FIND_NAVIGATION_CAMP_SQL: &str = r#"
     SELECT camp.id, camp.title, camp.activation_state, camp.project_binding_kind, camp.project_path,
@@ -418,6 +427,9 @@ pub struct AgentRunView {
     pub a2a_root_agent_run_id: Option<String>,
     pub a2a_depth: i64,
     pub execution_evidence_count: i64,
+    /// Evidence rows that can become a visible tool row; private reasoning, narration,
+    /// plan, diagnostic, compaction and input rows never count.
+    pub execution_tool_count: i64,
     pub execution_evidence_change_sequence: i64,
     pub has_unsettled_external_effects: bool,
     pub workspace: Option<RunWorkspaceView>,
@@ -3204,7 +3216,7 @@ fn load_agent_runs(
     camp_id: &str,
     limit: Option<i64>,
 ) -> Result<Vec<AgentRunView>> {
-    let mut statement = transaction.prepare(
+    let mut statement = transaction.prepare(&format!(
         r#"
         SELECT agent_run.id, agent_run.camp_turn_id,
                agent_run.conversation_id, conversation.agent_id,
@@ -3257,6 +3269,18 @@ fn load_agent_runs(
                (SELECT COUNT(*)
                 FROM agent_run_execution_evidence
                 WHERE agent_run_execution_evidence.agent_run_id = agent_run.id),
+               -- Tool shell gate: count only Evidence that can become a visible tool row.
+               -- Private reasoning, narration, plan, diagnostic, compaction, fast-state
+               -- and input Evidence are excluded by these event-type and kind lists.
+               -- Payload-level hidden rows (for example a fileChange without a diff)
+               -- still approximate as tool evidence; the live view filters them after
+               -- its own bounded read.
+               (SELECT COUNT(*)
+                FROM agent_run_execution_evidence AS tool_evidence
+                WHERE tool_evidence.agent_run_id = agent_run.id
+                  AND tool_evidence.event_type IN ({})
+                  AND tool_evidence.event_type NOT IN ({})
+                  AND tool_evidence.kind IN ({})),
                agent_run.execution_evidence_change_sequence,
                CASE
                  WHEN agent_run.cancel_requested_at IS NOT NULL
@@ -3409,7 +3433,10 @@ fn load_agent_runs(
           agent_run.created_at DESC, agent_run.id
         LIMIT COALESCE(?2, -1)
         "#,
-    )?;
+        TOOL_EVIDENCE_EVENT_TYPES,
+        PRIVATE_THOUGHT_EVENT_TYPES,
+        TOOL_EVIDENCE_KINDS,
+    ))?;
     let rows = statement
         .query_map(params![camp_id, limit], |row| {
             Ok((
@@ -3438,35 +3465,36 @@ fn load_agent_runs(
                 row.get::<_, i64>(22)?,
                 row.get::<_, i64>(23)?,
                 row.get::<_, i64>(24)?,
-                row.get::<_, i64>(25)? != 0,
-                row.get::<_, Option<String>>(26)?,
+                row.get::<_, i64>(25)?,
+                row.get::<_, i64>(26)? != 0,
                 row.get::<_, Option<String>>(27)?,
                 row.get::<_, Option<String>>(28)?,
-                row.get::<_, String>(29)?,
-                row.get::<_, i64>(30)?,
-                row.get::<_, String>(31)?,
-                row.get::<_, Option<String>>(32)?,
+                row.get::<_, Option<String>>(29)?,
+                row.get::<_, String>(30)?,
+                row.get::<_, i64>(31)?,
+                row.get::<_, String>(32)?,
                 row.get::<_, Option<String>>(33)?,
-                row.get::<_, String>(34)?,
-                row.get::<_, Option<String>>(35)?,
+                row.get::<_, Option<String>>(34)?,
+                row.get::<_, String>(35)?,
                 row.get::<_, Option<String>>(36)?,
                 row.get::<_, Option<String>>(37)?,
-                row.get::<_, String>(38)?,
-                row.get::<_, Option<String>>(39)?,
+                row.get::<_, Option<String>>(38)?,
+                row.get::<_, String>(39)?,
                 row.get::<_, Option<String>>(40)?,
-                row.get::<_, bool>(41)?,
-                row.get::<_, Option<i64>>(42)?,
-                row.get::<_, Option<String>>(43)?,
+                row.get::<_, Option<String>>(41)?,
+                row.get::<_, bool>(42)?,
+                row.get::<_, Option<i64>>(43)?,
                 row.get::<_, Option<String>>(44)?,
-                row.get::<_, i64>(45)?,
-                row.get::<_, Option<String>>(46)?,
+                row.get::<_, Option<String>>(45)?,
+                row.get::<_, i64>(46)?,
                 row.get::<_, Option<String>>(47)?,
+                row.get::<_, Option<String>>(48)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let message_ids = rows
         .iter()
-        .filter_map(|row| row.40.as_deref())
+        .filter_map(|row| row.41.as_deref())
         .collect::<BTreeSet<_>>();
     let summaries = load_run_input_summaries(transaction, camp_id, &message_ids)?;
     rows.into_iter()
@@ -3496,6 +3524,7 @@ fn load_agent_runs(
                 a2a_root_agent_run_id,
                 a2a_depth,
                 execution_evidence_count,
+                execution_tool_count,
                 execution_evidence_change_sequence,
                 has_unsettled_external_effects,
                 workspace,
@@ -3589,6 +3618,7 @@ fn load_agent_runs(
                     a2a_root_agent_run_id,
                     a2a_depth,
                     execution_evidence_count,
+                    execution_tool_count,
                     execution_evidence_change_sequence,
                     has_unsettled_external_effects,
                     workspace: Some(match workspace {
@@ -6593,6 +6623,8 @@ mod slow_tests {
         let read_model = ReadModelService;
         let snapshot = read_model.camp_snapshot(&mut database, camp_id).unwrap();
         assert_eq!(snapshot.agent_runs[0].execution_evidence_count, 4);
+        // Only the two activity rows are tool evidence; the two narration rows are not.
+        assert_eq!(snapshot.agent_runs[0].execution_tool_count, 2);
         assert_eq!(
             snapshot
                 .execution_evidence

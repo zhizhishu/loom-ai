@@ -1,5 +1,5 @@
 import { createTrackedWork, newWorkAttempt, WorkCommandUnknown, WorkCommandRejected, WorkStartFailed, type ResumableWorkAttempt, type TrackedWorkDraft } from './work-service'
-import { uiAttribute } from '../interface-language'
+import { UiText, uiAttribute } from '../interface-language'
 import { displayAgentName, displayAgentRole } from '../seed-copy'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BusinessEnvironment, CloudUser } from '../business-environment'
@@ -10,11 +10,15 @@ import { Icon } from './icons'
 import { readWorkspaceDefault,validateWorkspaceDefault } from './workspace-defaults'
 import { FormMessage, SurfaceDialog, UnsavedNotice } from './Controls'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
+import { QuickNewBotForm } from './QuickNewBotForm'
+import { composeGroupName } from './group-name'
+import { assistantRuntimePort } from './assistant-service'
 import {
-  roomPort, emptyRoomDraft, roomSubmitProblem, createRoom, chooseRoomWorkspace,
+  roomPort, emptyRoomDraft, roomSubmitProblem, createRoom, chooseRoomWorkspace, normalizeRoomName,
   readRoomCreationPreflight, addRoomMembers, changeRoomLead, removeRoomMembers, setRoomHidden,
   roomWorkspaceChoices, applyKnownWorkspace, type RoomWorkspaceChoice, type RoomDraft
 } from './room-service'
+import './quick-create.css'
 
 /**
  * 「选择助手 / 邀请助手」列的是 Core 交来的名册，前端只排除已移除成员。
@@ -22,6 +26,13 @@ import {
  */
 export function roomPickerAgents(agents: readonly AgentProfile[]): AgentProfile[] {
   return agents.filter(agent => !agent.removedAt && agent.presence !== 'removed')
+}
+
+/** 弹窗内新建的助手先并进当前名册；父级快照包含同一位后以父级为准。 */
+function mergedPeople(agents: readonly AgentProfile[], extra: readonly AgentProfile[]): AgentProfile[] {
+  const base = roomPickerAgents(agents)
+  const known = new Set(base.map(agent => agent.agentId))
+  return [...base, ...roomPickerAgents(extra).filter(agent => !known.has(agent.agentId))]
 }
 
 /**
@@ -51,16 +62,23 @@ const MEMBER_RUNTIME_META: Record<string, { mark: string; label: string }> = {
 
 /** Existing member facts only: runtime kind plus Core readiness/presence. Missing facts stay missing. */
 function memberRuntimeFacts(agent: AgentProfile | undefined): { kind: string | null; runtimeLabel: string; state: string; stateLabel: string } {
-  if (!agent) return { kind: null, runtimeLabel: '状态未确认', state: 'unknown', stateLabel: '状态未确认' }
+  if (!agent) return { kind: null, runtimeLabel: uiAttribute('状态未确认'), state: 'unknown', stateLabel: uiAttribute('状态未确认') }
   const kind = agent.runtimeConfiguration?.adapterKind ?? null
-  const runtimeLabel = kind ? MEMBER_RUNTIME_META[kind]?.label ?? kind : uiAttribute('未配置 AI 引擎')
-  if (agent.presence === 'away') return { kind, runtimeLabel, state: 'away', stateLabel: '离开' }
+  const runtimeLabel = kind
+    ? MEMBER_RUNTIME_META[kind]?.label ?? assistantRuntimePort(kind)?.label ?? kind
+    : uiAttribute('未配置 AI 引擎')
+  if (agent.presence === 'away') return { kind, runtimeLabel, state: 'away', stateLabel: uiAttribute('离开') }
   const readiness = agent.runtimeReadiness?.status
-  if (readiness === 'ready' || readiness === 'light_ready') return { kind, runtimeLabel, state: 'ready', stateLabel: '在线' }
-  if (readiness === 'installed_unverified') return { kind, runtimeLabel, state: 'unverified', stateLabel: '已安装未验证' }
-  if (readiness === 'needs_attention') return { kind, runtimeLabel, state: 'attention', stateLabel: '需处理' }
-  if (readiness === 'runtime_not_configured' || !kind) return { kind, runtimeLabel, state: 'missing', stateLabel: '待配置' }
-  return { kind, runtimeLabel, state: 'unknown', stateLabel: '状态未确认' }
+  // 内置 Pi 是随 LOOM 交付的主助手引擎：就绪与已安装都只报「内置 · 就绪」，不出现「未验证」。
+  const builtinPi = kind === 'pi' && (agent.isBuiltinPiPrimary === true || assistantRuntimePort('pi')?.builtinPrimary === true)
+  if (builtinPi && (readiness === 'ready' || readiness === 'installed_unverified')) {
+    return { kind, runtimeLabel, state: 'ready', stateLabel: uiAttribute('内置 · 就绪') }
+  }
+  if (readiness === 'installed_unverified') return { kind, runtimeLabel, state: 'neutral', stateLabel: uiAttribute('已安装') }
+  if (readiness === 'ready' || readiness === 'light_ready') return { kind, runtimeLabel, state: 'ready', stateLabel: uiAttribute('在线') }
+  if (readiness === 'needs_attention') return { kind, runtimeLabel, state: 'attention', stateLabel: uiAttribute('需处理') }
+  if (readiness === 'runtime_not_configured' || !kind) return { kind, runtimeLabel, state: 'missing', stateLabel: uiAttribute('待配置') }
+  return { kind, runtimeLabel, state: 'unknown', stateLabel: uiAttribute('状态未确认') }
 }
 
 function MemberRuntimeLine({ agent }: { agent: AgentProfile | undefined }) {
@@ -80,42 +98,43 @@ export function GroupNameField({ name, disabled, onChange }: {
 }) {
   const counter = groupNameCounter(name)
   return <>
-    <input aria-label="群聊名称" placeholder="例如：网站改版小队" maxLength={GROUP_NAME_MAX_LENGTH}
+    <input aria-label={uiAttribute('群聊名称')} placeholder={uiAttribute('留空则用成员名字')} maxLength={GROUP_NAME_MAX_LENGTH}
       disabled={disabled} value={name ?? ''} onChange={event => onChange(event.target.value)}/>
     <small className="ln-name-count" style={{ display: 'block' }}>{counter.shown}</small>
     <small className="ln-name-limit" style={{ display: 'block' }} aria-live="polite">{counter.atLimit ? GROUP_NAME_LIMIT_NOTICE : ''}</small>
   </>
 }
 
-export function RoomDialog({ open, environment, agents, initialAgentId, initialMode = 'group', initialWorkspace, theme = 'day', onClose, onCreated, onNewAssistant }: {
+export function RoomDialog({ open, environment, agents, initialAgentId, initialMode = 'group', initialWorkspace, theme = 'day', onClose, onCreated }: {
   open: boolean; environment: BusinessEnvironment; agents: AgentProfile[]; initialAgentId?: string
-  initialMode?: 'direct' | 'group' | 'work'; initialWorkspace?: WorkspaceSelection | null
+  initialMode?: 'assistant' | 'group' | 'work'; initialWorkspace?: WorkspaceSelection | null
   theme?: 'day' | 'night'; onClose(): void; onCreated(threadId: string): Promise<void>
-  /** 一个可选助手都没有时就地引导新建助手，不把人赶出弹窗。 */
-  onNewAssistant?(): void
 }) {
   const port = useMemo(() => roomPort(environment), [environment])
   const [draft, setDraft] = useState<RoomDraft>(() => emptyRoomDraft())
-  const [mode, setMode] = useState<'direct' | 'group' | 'work'>(initialMode)
+  const [mode, setMode] = useState<'assistant' | 'group' | 'work'>(initialMode)
+  const [returnToGroup, setReturnToGroup] = useState(false)
+  const [localAgents, setLocalAgents] = useState<AgentProfile[]>([])
   const [goal, setGoal] = useState('')
   const [startNow, setStartNow] = useState(false)
   const workAttempt = useRef<ResumableWorkAttempt | undefined>(undefined)
   const workStartId = useRef<string | undefined>(undefined)
   const [createdWorkThread, setCreatedWorkThread] = useState<string | null>(null)
+  const [openFailed, setOpenFailed] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [assistantBusy, setAssistantBusy] = useState(false)
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState('')
   const [preflight, setPreflight] = useState<ThreadCreationPreflight | null>(null)
   const [knownWorkspaces, setKnownWorkspaces] = useState<RoomWorkspaceChoice[]>([])
-  const [workspaceReadError, setWorkspaceReadError] = useState(false)
-  const [defaultRootError, setDefaultRootError] = useState(false)
+  const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [discard, setDiscard] = useState(false)
   const [changed, setChanged] = useState(false)
+  const [assistantDirty, setAssistantDirty] = useState(false)
   const [creationUnknown, setCreationUnknown] = useState(false)
   const ticket = useRef(0)
   const command = useRef<{ id: string; signature: string } | null>(null)
-  const liveAgents = useMemo(() => agents.filter(agent => !agent.removedAt && agent.presence !== 'removed'), [agents])
-  const people = liveAgents
+  const people = useMemo(() => mergedPeople(agents, localAgents), [agents, localAgents])
   // 默认首位助手：显式 initialAgentId 优先，否则取 Core 名单里第一个可选的成员。
   const firstSelectable = useMemo(() => roomPickerAgents(agents)[0], [agents])
   const firstVisibleRef = useRef<AgentProfile | undefined>(undefined)
@@ -127,46 +146,74 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
     // Reopening resumes the same draft/attempt, rather than silently duplicating it.
     if (creationUnknown) return () => { ticket.current++ }
     setMode(initialMode)
+    setReturnToGroup(false)
     const first = agents.find(agent => agent.agentId === initialAgentId && !agent.removedAt) ?? firstVisibleRef.current
-    setDraft({ ...emptyRoomDraft(), name: initialMode === 'direct' ? first?.displayName ?? null : null, memberAgentIds: first ? [first.agentId] : [], leadAgentId: first?.agentId ?? '' })
-    setDefaultRootError(false)
-    const preferred=initialWorkspace??readWorkspaceDefault(localStorage)
-    setError(''); setCreationUnknown(false); setChanged(false); setDiscard(false); command.current = null
-    setGoal(''); setStartNow(false); workAttempt.current = undefined; workStartId.current = undefined; setCreatedWorkThread(null)
+    setDraft({ ...emptyRoomDraft(), memberAgentIds: first ? [first.agentId] : [], leadAgentId: first?.agentId ?? '' })
+    const preferred = initialWorkspace ?? readWorkspaceDefault(localStorage)
+    setError(''); setCreationUnknown(false); setChanged(false); setAssistantDirty(false); setDiscard(false); command.current = null; setWorkspaceOpen(false)
+    setGoal(''); setStartNow(false); workAttempt.current = undefined; workStartId.current = undefined; setCreatedWorkThread(null); setOpenFailed(false)
     void readRoomCreationPreflight(port).then(value => { if (generation === ticket.current) setPreflight(value) })
-      .catch(cause => { if (generation === ticket.current) setError(cause instanceof Error ? cause.message : '暂时无法读取助手状态。') })
-    setKnownWorkspaces([]);setWorkspaceReadError(false)
+      .catch(cause => { if (generation === ticket.current) setError(cause instanceof Error ? cause.message : uiAttribute('暂时无法读取助手状态，请重试。')) })
+    setKnownWorkspaces([])
     void port.request<NavigationSnapshot>('navigation.snapshot',{}).then(value => {
       if (generation !== ticket.current) return
-      setKnownWorkspaces(roomWorkspaceChoices(value))
+      const known = roomWorkspaceChoices(value)
+      setKnownWorkspaces(known)
       if (!preferred) return
-      // Local storage is a preference, not an authorization. The root must
-      // still be registered with this Host, then pass a fresh Core validation.
-      if (!value.projects?.some(project => project.projectPath === preferred.projectPath)) {
-        setDefaultRootError(true)
-        return
-      }
+      // 本机保存的只是偏好，不是授权：先确认它仍是已登记项目，再由 Core 重新验证。
+      if (initialWorkspace == null && !known.some(choice => choice.kind === 'project' && choice.projectPath === preferred.projectPath)) return
       void validateWorkspaceDefault(<T,>(method:'workspaces.validate',params:{path:string})=>port.request<T>(method,params),preferred)
         .then(checked=>{ if(generation===ticket.current) setDraft(current=>current.workspace ? current : {...current,workspace:checked}) })
-        .catch(()=>{if(generation===ticket.current)setDefaultRootError(true)})
-    }).catch(() => { if(generation === ticket.current){setWorkspaceReadError(true);if(preferred)setDefaultRootError(true)} })
+        .catch(()=>undefined)
+    }).catch(() => { if (generation === ticket.current) setKnownWorkspaces([]) })
     return () => { ticket.current++ }
   }, [open, initialAgentId, initialMode, initialWorkspace?.projectPath, port])
-  const groupBlocker = mode === 'group' ? roomSubmitProblem(draft, agents, preflight, 'group') : null
-  const blockerHint = groupBlocker !== null && !creationUnknown && (preflight === null || preflight.admissible)
-    ? groupBlocker
-    : null
+  const selectedNames = draft.memberAgentIds.map(id => people.find(agent => agent.agentId === id)?.displayName ?? '').filter(name => name !== '')
+  const distinctMembers = new Set(draft.memberAgentIds).size
+  // 一位助手就是 1:1 对话，两位以上才走群聊规则；名字留空时按成员自动拼。
+  const createMode = distinctMembers > 1 ? 'group' as const : 'direct' as const
+  const autoName = distinctMembers > 1 ? composeGroupName(selectedNames) : selectedNames[0] ?? null
+  const submission: RoomDraft = { ...draft, name: normalizeRoomName(draft.name) ?? autoName }
+  const blocker = mode === 'assistant' ? null : roomSubmitProblem(submission, people, preflight, createMode)
+  const blockerHint = blocker !== null && !creationUnknown ? blocker : null
+  const projectChoices = useMemo(() => knownWorkspaces.filter((choice): choice is Extract<RoomWorkspaceChoice, { kind: 'project' }> => choice.kind === 'project'), [knownWorkspaces])
   const patch = (next: Partial<RoomDraft>) => { if (creationUnknown) return; if (!workAttempt.current?.missionId) workAttempt.current = undefined; setChanged(true); setError(''); setDraft(value => ({ ...value, ...next })) }
   const toggle = (id: string) => {
-    const members = mode === 'direct' ? [id] : draft.memberAgentIds.includes(id) ? draft.memberAgentIds.filter(value => value !== id) : [...draft.memberAgentIds, id]
-    patch({ name: mode === 'direct' ? agents.find(agent => agent.agentId === id)?.displayName ?? null : draft.name, memberAgentIds: members, leadAgentId: members.includes(draft.leadAgentId) ? draft.leadAgentId : members[0] ?? '' })
+    const members = draft.memberAgentIds.includes(id) ? draft.memberAgentIds.filter(value => value !== id) : [...draft.memberAgentIds, id]
+    patch({ memberAgentIds: members, leadAgentId: members.includes(draft.leadAgentId) ? draft.leadAgentId : members[0] ?? '' })
   }
   const selectWorkspace = async () => {
     setPicking(true); setError('')
     const generation = ticket.current
     try { const value = await chooseRoomWorkspace(port, draft); if (generation === ticket.current) { setDraft(value); setChanged(true) } }
-    catch (cause) { if (generation === ticket.current) setError(cause instanceof Error ? cause.message : '未能选择工作区。') }
+    catch (cause) { if (generation === ticket.current) setError(cause instanceof Error ? cause.message : uiAttribute('未能选择工作区，请重试。')) }
     finally { if (generation === ticket.current) setPicking(false) }
+  }
+  const openCreatedWork = async () => {
+    if (!createdWorkThread || busy) return
+    setBusy(true); setError(''); setOpenFailed(false)
+    try { await onCreated(createdWorkThread); setChanged(false); onClose() }
+    catch { setOpenFailed(true) }
+    finally { setBusy(false) }
+  }
+  const selectMode = (next: 'assistant' | 'group' | 'work') => {
+    if (creationUnknown || busy || assistantBusy) return
+    setMode(next); setReturnToGroup(false); setError('')
+  }
+  const assistantCreated = async (agent: AgentProfile, threadId: string | null) => {
+    if (returnToGroup) {
+      setLocalAgents(current => current.some(item => item.agentId === agent.agentId) ? current : [...current, agent])
+      setDraft(current => {
+        const memberAgentIds = current.memberAgentIds.includes(agent.agentId) ? current.memberAgentIds : [...current.memberAgentIds, agent.agentId]
+        return { ...current, memberAgentIds, leadAgentId: current.leadAgentId || agent.agentId }
+      })
+      setReturnToGroup(false); setMode('group'); setChanged(true); setAssistantDirty(false)
+      // 新建后主机名册有了新成员，创建前检查要重新读一次，不能继续用打开弹窗时的旧结果。
+      void readRoomCreationPreflight(port).then(setPreflight).catch(() => undefined)
+      return
+    }
+    if (threadId !== null) await onCreated(threadId)
+    setChanged(false); setAssistantDirty(false); onClose()
   }
   const submit = async () => {
     if (busy) return
@@ -186,7 +233,10 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
         workAttempt.current = result.attempt
         if (generation !== ticket.current) return
         setCreatedWorkThread(result.result.threadId)
-        await onCreated(result.result.threadId)
+        let opened = true
+        try { await onCreated(result.result.threadId) } catch { opened = false }
+        if (generation !== ticket.current) return
+        if (!opened) { setOpenFailed(true); return }
         setChanged(false); onClose()
       } catch (cause) {
         if (generation !== ticket.current) return
@@ -195,71 +245,100 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
           setCreatedWorkThread(cause.attempt.threadId)
           if (cause instanceof WorkStartFailed) workStartId.current = cause.startCommandId
           setCreationUnknown(true)
+          setError(uiAttribute('连接超时，请重试'))
         } else if (cause instanceof WorkCommandRejected) {
           workAttempt.current = undefined; workStartId.current = undefined; setCreationUnknown(false)
+          setError(cause.message)
         } else if (!workAttempt.current?.missionId) {
           // Validation did not submit a command. The user can correct the draft.
           workAttempt.current = undefined; setCreationUnknown(false)
+          setError(cause instanceof Error ? cause.message : uiAttribute('工作尚未确认，内容已保留。'))
         } else {
           setCreatedWorkThread(workAttempt.current.threadId); setCreationUnknown(true)
+          setError(uiAttribute('连接超时，请重试'))
         }
-        setError(cause instanceof Error ? cause.message : '工作尚未确认，内容已保留。')
       } finally { if (generation === ticket.current) setBusy(false) }
       return
     }
-    const blocker = mode === 'group' ? groupBlocker : roomSubmitProblem(draft, agents, preflight)
-    if (blocker !== null && !creationUnknown) { setError(blocker); return }
-    const signature = JSON.stringify(draft)
+    const problem = roomSubmitProblem(submission, people, preflight, createMode)
+    if (problem !== null && !creationUnknown) { setError(problem); return }
+    const signature = JSON.stringify(submission)
     if (command.current && command.current.signature !== signature) command.current = null
     command.current ??= { id: crypto.randomUUID(), signature }
     const generation = ticket.current
     setBusy(true); setError('')
     try {
-      const result = await createRoom(port, draft, agents, command.current.id, mode)
+      const result = await createRoom(port, submission, people, command.current.id, createMode)
       if (generation !== ticket.current) return
       await onCreated(result.threadId)
       setChanged(false); onClose()
-    } catch (cause) { if (generation === ticket.current) { const rejected = cause instanceof Error && cause.name === 'LoomCommandRejected'; setCreationUnknown(!rejected); setError(cause instanceof Error ? cause.message : '创建未完成，选择已保留。') } }
+    } catch (cause) {
+      if (generation !== ticket.current) return
+      const rejected = cause instanceof Error && cause.name === 'LoomCommandRejected'
+      setCreationUnknown(!rejected)
+      setError(rejected && cause instanceof Error ? cause.message : uiAttribute('连接超时，请重试'))
+    }
     finally { if (generation === ticket.current) setBusy(false) }
   }
-  const close = () => { if (busy || picking) return; if (changed) setDiscard(true); else onClose() }
-  return <SurfaceDialog open={open} title="开始一段新协作" description="告诉助手要做什么，把合适的队友拉进来。" theme={theme} onClose={close} className="ln-room-dialog">
+  const close = () => { if (busy || picking || assistantBusy) return; if (changed || assistantDirty) setDiscard(true); else onClose() }
+  return <SurfaceDialog open={open} title={uiAttribute('新建')} theme={theme} onClose={close} className="ln-room-dialog">
     <div className="ln-room-content">
-      <nav className="ln-segment-tabs" aria-label="对话类型" style={{ marginBottom: 20 }}><button type="button" data-testid="room-mode-direct" disabled={creationUnknown || busy} className={mode === 'direct' ? 'is-selected' : ''} onClick={() => { setMode('direct'); const id = draft.leadAgentId || draft.memberAgentIds[0]; patch({ name: agents.find(agent => agent.agentId === id)?.displayName ?? null, memberAgentIds: id ? [id] : [], leadAgentId: id || '' }) }}>单聊</button><button type="button" data-testid="room-mode-group" disabled={creationUnknown || busy} className={mode === 'group' ? 'is-selected' : ''} onClick={() => setMode('group')}>群聊协作</button><button type="button" data-testid="room-mode-work" disabled={creationUnknown || busy} className={mode === 'work' ? 'is-selected' : ''} onClick={() => setMode('work')}>共同完成工作</button></nav>
-      {mode !== 'direct' && <label className="ln-field"><span>{mode === 'work' ? '工作名称' : '群聊名称'}</span>{mode === 'group'
-        ? <GroupNameField name={draft.name} disabled={busy || creationUnknown} onChange={value => patch({ name: value || null })}/>
-        : <input data-testid="room-work-name" aria-label="工作名称" placeholder="例如：做一个可以使用的网站" maxLength={200} disabled={busy || creationUnknown} value={draft.name ?? ''} onChange={event => patch({ name: event.target.value || null })}/>}</label>}
-      {mode === 'work' && <label className="ln-field"><span>想要什么结果？</span><textarea data-testid="room-work-goal" aria-label="工作目标" rows={4} maxLength={12000} placeholder="描述目标、约束和你希望交付的成果。协调助手会组织队友，进度与成果显示在右侧。" disabled={busy || creationUnknown} value={goal} onChange={event => { setGoal(event.target.value); setChanged(true); setError(''); if (!creationUnknown) workAttempt.current = undefined }}/><small>工作会保留目标、任务进展和成果；不是只建一个空群。</small></label>}
-      <div className="ln-panel-title"><h3>{mode === 'direct' ? '选择助手' : '邀请助手'}</h3><small>{uiAttribute("{0} 位已选", draft.memberAgentIds.length)}</small></div>
-      {people.length > 0 ? <div className="ln-room-people">{people.map(agent => <label className="ln-room-person" key={agent.agentId}><input type={mode === 'direct' ? 'radio' : 'checkbox'} name="room-members" checked={draft.memberAgentIds.includes(agent.agentId)} onChange={() => toggle(agent.agentId)} disabled={busy || creationUnknown}/><Avatar agent={agent} size={32}/><span className="ln-member-copy"><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || '助手'}</small><MemberRuntimeLine agent={agent}/></span>{mode !== 'direct' && draft.leadAgentId === agent.agentId && <span className="ln-room-lead-badge">负责回复</span>}</label>)}</div>
-        : <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>还没有可选的助手</EmptyTitle><EmptyDescription>先建立一位助手，再开始单聊、群聊或共同工作。</EmptyDescription></EmptyHeader>{onNewAssistant && <EmptyContent><button type="button" className="ln-action" onClick={onNewAssistant}>新建助手</button></EmptyContent>}</Empty>}
-      {mode !== 'direct' && draft.memberAgentIds.length > 0 && <p className="ln-native-help">第一个勾选的助手负责回复；群里写 @名字 时由被点名的助手先答。</p>}
-      <div className="ln-panel-title"><h3>工作区 · 默认运行目录</h3></div>
-      <p className="ln-native-help">助手开始执行文件任务时的项目根目录，不是聊天附件位置。</p>
-      <div className="ln-workspace-choice"><Icon name="files" size={23}/><span><strong>{draft.workspace?.name || '快速对话 · 主机默认目录'}</strong><small>{draft.workspace?.projectPath || '未指定项目根；默认目录由已连接的 LOOM 主机管理'}</small></span><button type="button" className="ln-action" data-testid="room-browse-workspace" disabled={picking || busy || creationUnknown} onClick={() => { void selectWorkspace() }}>{picking ? '选择中…' : '浏览目录'}</button></div>
-      {knownWorkspaces.length > 1 && <div className="ln-workspace-presets" aria-label="选择已有工作区">
-        <small>已登记的项目</small>
-        {knownWorkspaces.filter(choice => choice.kind === 'project').map(choice => <button type="button" key={choice.projectKey}
-          aria-pressed={draft.workspace?.projectPath === choice.projectPath}
-          className={draft.workspace?.projectPath === choice.projectPath ? 'is-selected' : ''}
-          disabled={busy || creationUnknown || picking}
-          onClick={() => patch({ workspace: applyKnownWorkspace(draft,choice).workspace })}>
-          <Icon name="files" size={14}/><span><strong>{choice.name}</strong><small>{choice.projectPath}</small></span>
-        </button>)}
-      </div>}
-      {workspaceReadError && <p className="ln-native-help">{uiAttribute('已有项目暂时读取失败，仍可用“浏览目录”从当前连接的电脑显式选择。')}</p>}
-      {defaultRootError&&<p className="ln-native-help" role="status">已保存的默认项目目录未通过主机重新验证，未自动授权。请重新从主机选择目录。</p>}
-      {draft.workspace && <button type="button" className="ln-text-action" disabled={busy || creationUnknown} onClick={() => patch({ workspace: null })}>改用快速对话目录</button>}
-      <details className="ln-room-help"><summary>目录权限说明</summary><p>选择已有项目或通过主机挑选新目录；不会自动开放磁盘上的其他目录。</p><p>跨目录任务需要目标工具与主机另外授权，不会因为设定默认工作区就获得跨目录写入权限。</p></details>
-      {error && <FormMessage error>{error}</FormMessage>}
-      {mode === 'work' && <label className="ln-work-start-choice"><input type="checkbox" checked={startNow} disabled={busy || creationUnknown} onChange={event => { setStartNow(event.target.checked); setChanged(true) }}/><span><strong>创建后开始执行</strong><small>协调助手会接收工作目标。运行可能使用所选模型，工具仍按权限请求授权。</small></span></label>}
-      {creationUnknown && <FormMessage>{createdWorkThread ? '工作已创建；开始或打开结果未确认。重试不会重复创建。' : '创建结果尚未确认。当前选择已锁定；重试沿用原请求编号，不会创建第二份。'}</FormMessage>}
-      {createdWorkThread && error && <button type="button" className="ln-action" disabled={busy} onClick={() => { void onCreated(createdWorkThread).then(() => { setChanged(false); onClose() }).catch(cause => setError(cause instanceof Error ? cause.message : '未能打开已创建工作。')) }}>打开已创建的工作</button>}
-      {preflight && !preflight.admissible && <FormMessage>当前主机的创建检查尚未通过。请先配置或启用至少一位助手。</FormMessage>}
-      {blockerHint !== null && <p className="ln-native-help" id="ln-room-blocker">{blockerHint}</p>}
-      <footer className="ln-form-actions"><small>{mode === 'work' ? (startNow ? '将创建可追踪工作并向协调助手提交目标。' : '仅创建工作，不启动模型；可随后开始。') : '创建群聊不会自动派工，未配置的助手可稍后配置。'}</small><button type="button" className="ln-action is-primary" data-testid="room-submit" disabled={busy || picking || (groupBlocker !== null && !creationUnknown)} aria-describedby={blockerHint !== null ? 'ln-room-blocker' : undefined} onClick={() => { void submit() }}>{busy ? '创建中…' : creationUnknown ? '核对上次创建' : mode === 'work' ? (startNow ? '创建并开始' : '创建工作') : mode === 'group' ? '创建群聊' : '开始对话'}</button></footer>
+      <nav className="ln-segment-tabs" aria-label={uiAttribute('对话类型')} style={{ marginBottom: 20 }}>
+        <button type="button" data-testid="room-mode-assistant" disabled={creationUnknown || busy || assistantBusy} className={mode === 'assistant' ? 'is-selected' : ''} onClick={() => selectMode('assistant')}>{<UiText zh={"新建助手"} />}</button>
+        <button type="button" data-testid="room-mode-group" disabled={creationUnknown || busy || assistantBusy} className={mode === 'group' ? 'is-selected' : ''} onClick={() => selectMode('group')}>{<UiText zh={"新建群聊"} />}</button>
+        <button type="button" data-testid="room-mode-work" disabled={creationUnknown || busy || assistantBusy} className={mode === 'work' ? 'is-selected' : ''} onClick={() => selectMode('work')}>{<UiText zh={"共同完成工作"} />}</button>
+      </nav>
+      {mode === 'assistant' && <QuickNewBotForm environment={environment} agents={people} theme={theme}
+        openConversation={!returnToGroup}
+        submitLabel={returnToGroup ? uiAttribute('创建助手') : undefined}
+        onCreated={assistantCreated}
+        onCancel={() => { if (returnToGroup) { setReturnToGroup(false); setMode('group') } else close() }}
+        onDirtyChange={setAssistantDirty} onBusyChange={setAssistantBusy}/>}
+      {mode !== 'assistant' && <>
+        {mode === 'group'
+          ? <label className="ln-field"><span>{<UiText zh={"群名称（可选）"} />}</span><GroupNameField name={draft.name} disabled={busy || creationUnknown} onChange={value => patch({ name: value || null })}/></label>
+          : <>
+            <label className="ln-field"><span>{<UiText zh={"工作名称"} />}</span><input data-testid="room-work-name" aria-label={uiAttribute('工作名称')} placeholder={uiAttribute('例如：做一个可以使用的网站')} maxLength={200} disabled={busy || creationUnknown} value={draft.name ?? ''} onChange={event => patch({ name: event.target.value || null })}/></label>
+            <label className="ln-field"><span>{<UiText zh={"想要什么结果？"} />}</span><textarea data-testid="room-work-goal" aria-label={uiAttribute('工作目标')} rows={4} maxLength={12000} placeholder={uiAttribute('写清目标、约束和交付物')} disabled={busy || creationUnknown} value={goal} onChange={event => { setGoal(event.target.value); setChanged(true); setError(''); if (!creationUnknown) workAttempt.current = undefined }}/></label>
+          </>}
+        <div className="ln-panel-title"><h3>{<UiText zh={"邀请助手"} />}</h3><small>{uiAttribute('{0} 位已选', draft.memberAgentIds.length)}</small></div>
+        {people.length > 0
+          ? <div className="ln-room-people">{people.map(agent => <label className="ln-room-person" key={agent.agentId}><input type="checkbox" name="room-members" checked={draft.memberAgentIds.includes(agent.agentId)} onChange={() => toggle(agent.agentId)} disabled={busy || creationUnknown}/><Avatar agent={agent} size={32}/><span className="ln-member-copy"><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || uiAttribute('助手')}</small><MemberRuntimeLine agent={agent}/></span>{draft.leadAgentId === agent.agentId && <span className="ln-room-lead-badge">{<UiText zh={"主答"} />}</span>}</label>)}</div>
+          : <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{<UiText zh={"还没有可选的助手"} />}</EmptyTitle><EmptyDescription>{<UiText zh={"先建立一位助手，再开始协作。"} />}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" className="ln-action" onClick={() => { setReturnToGroup(true); setMode('assistant'); setError('') }}>{<UiText zh={"新建助手"} />}</button></EmptyContent></Empty>}
+        {people.length > 0 && <button type="button" className="ln-qc-add" disabled={busy || creationUnknown} onClick={() => { setReturnToGroup(true); setMode('assistant'); setError('') }}><Icon name="plus" size={14}/><span>{<UiText zh={"新建助手"} />}</span></button>}
+        {blockerHint === null && distinctMembers > 1 && <p className="ln-native-help">{<UiText zh={"第一个勾选的助手主答，@名字 可点名"} />}</p>}
+        <div className="ln-qc-workspace">
+          <p className="ln-qc-workspace-line"><span>{uiAttribute('工作目录：{0}', draft.workspace?.name || uiAttribute('LOOM 自带目录'))}</span>
+            <button type="button" className="ln-text-action" disabled={picking || busy || creationUnknown} onClick={() => setWorkspaceOpen(value => !value)}>{picking ? <UiText zh={"选择中…"} /> : <UiText zh={"更换"} />}</button>
+          </p>
+          {workspaceOpen && <div className="ln-qc-workspace-menu">
+            {projectChoices.length > 0 && <div className="ln-qc-projects" role="group" aria-label={uiAttribute('已登记的项目')}>
+              {projectChoices.map(choice => <button type="button" key={choice.projectKey}
+                aria-pressed={draft.workspace?.projectPath === choice.projectPath}
+                className={`ln-qc-project${draft.workspace?.projectPath === choice.projectPath ? ' is-selected' : ''}`}
+                disabled={busy || creationUnknown || picking}
+                onClick={() => { patch({ workspace: applyKnownWorkspace(draft, choice).workspace }); setWorkspaceOpen(false) }}>
+                <Icon name="files" size={14}/><span>{choice.name}</span>
+              </button>)}
+            </div>}
+            <div className="ln-qc-workspace-menu-actions">
+              <button type="button" className="ln-action" data-testid="room-browse-workspace" disabled={picking || busy || creationUnknown} onClick={() => { void selectWorkspace() }}>{picking ? <UiText zh={"选择中…"} /> : <UiText zh={"浏览目录"} />}</button>
+              {draft.workspace && <button type="button" className="ln-text-action" disabled={busy || creationUnknown} onClick={() => { patch({ workspace: null }); setWorkspaceOpen(false) }}>{<UiText zh={"恢复默认"} />}</button>}
+            </div>
+          </div>}
+        </div>
+        {error && <FormMessage error>{error}</FormMessage>}
+        {mode === 'work' && <label className="ln-work-start-choice"><input type="checkbox" checked={startNow} disabled={busy || creationUnknown} onChange={event => { setStartNow(event.target.checked); setChanged(true) }}/><span><strong>{<UiText zh={"创建后开始执行"} />}</strong></span></label>}
+        {creationUnknown && <FormMessage>{<UiText zh={"连接超时，请重试"} />}</FormMessage>}
+        {openFailed && <FormMessage error>{<UiText zh={"工作已创建，打开失败，请重试"} />}</FormMessage>}
+        {createdWorkThread && <button type="button" className="ln-action" disabled={busy} onClick={() => { void openCreatedWork() }}>{<UiText zh={"打开这项工作"} />}</button>}
+        {blockerHint !== null && <p className="ln-native-help" id="ln-room-blocker">{blockerHint}</p>}
+        <footer className="ln-form-actions">
+          <button type="button" className="ln-action is-primary" data-testid="room-submit" disabled={busy || picking || (blocker !== null && !creationUnknown)} aria-describedby={blockerHint !== null ? 'ln-room-blocker' : undefined} onClick={() => { void submit() }}>{busy ? <UiText zh={"创建中…"} /> : creationUnknown ? <UiText zh={"重试"} /> : mode === 'work' ? (startNow ? <UiText zh={"创建并开始"} /> : <UiText zh={"创建工作"} />) : createMode === 'group' ? <UiText zh={"创建群聊"} /> : <UiText zh={"开始对话"} />}</button>
+        </footer>
+      </>}
     </div>
-    {discard && <UnsavedNotice onKeep={() => setDiscard(false)} onDiscard={() => { setChanged(false); onClose() }}/>}
+    {discard && <UnsavedNotice onKeep={() => setDiscard(false)} onDiscard={() => { setChanged(false); setAssistantDirty(false); onClose() }}/>}
   </SurfaceDialog>
 }
 

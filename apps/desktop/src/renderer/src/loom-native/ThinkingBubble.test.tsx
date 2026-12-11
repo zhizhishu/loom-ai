@@ -53,9 +53,10 @@ describe('history shape: 没有新字段时默认折叠、时长未知', () => {
     expect(html).toContain('data-slot="thinking-bubble"')
     expect(html).toContain('data-state="done"')
     expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('<span class="ln-thinking-chevron" aria-hidden="true">')
     expect(html).toMatch(/aria-controls="[^"]+"/)
     expect(html).toContain('<span class="ln-thinking-title">已思考</span>')
-    expect(html).toMatch(/<pre[^>]* hidden="">只有正文<\/pre>/)
+    expect(html).toMatch(/<div class="ln-thinking-body"[^>]* hidden=""[^>]*><div class="ln-collapse-inner"><pre>只有正文<\/pre>/)
     expect(html).not.toMatch(/ln-thinking-title">已思考 \d+ 秒/)
   })
 
@@ -100,7 +101,7 @@ describe('live lifecycle: 运行中展开，收尾自动折叠成「已思考 n 
     expect(button?.getAttribute('aria-expanded')).toBe('false')
     expect(button?.textContent).toContain('已思考 4 秒')
     expect(view.host.querySelector('.ln-thinking-pulse')).toBeNull()
-    expect(view.host.querySelector('pre')?.hasAttribute('hidden')).toBe(true)
+    expect(view.host.querySelector('.ln-thinking-body')?.hasAttribute('hidden')).toBe(true)
     view.unmount()
   })
 
@@ -115,7 +116,7 @@ describe('live lifecycle: 运行中展开，收尾自动折叠成「已思考 n 
 
     act(() => button.click())
     expect(button.getAttribute('aria-expanded')).toBe('true')
-    expect(view.host.querySelector('pre')?.hasAttribute('hidden')).toBe(false)
+    expect(view.host.querySelector('.ln-thinking-body')?.hasAttribute('hidden')).toBe(false)
     expect(view.host.querySelector('pre')?.textContent).toBe('第一段思考')
 
     // 同一个收尾阶段再渲染（父组件刷新）不能把用户刚点开的那一块又收回去。

@@ -361,36 +361,35 @@ export function subagentActivityLines(
 
 // ---------------------------------------------------------------- 工具行（复用既有组件/分页 API）
 
+/** 已按既有 presentation 折好的工具组：分页读取在外层，这里只负责画。 */
+type ChatToolGroup = {
+  block: AgentRunExecutionBlock
+  items: ToolProgressItem[]
+  complete: ReturnType<typeof selectCompletePresentableExecutionEvidence>
+}
+
 /**
  * 当前 run 的真实工具行：读的是**既有分页 API**（`agentRunExecution.page|changes`，`projection:'blocks'`），
  * 渲染仍然交给既有 `ToolActivityGroup`（工具卡一个字都不重写），证据行折成 `ToolProgressItem`
  * 也走既有 `shared/execution-presentation`。`tailOnly` 只取最后一块：聊天里要的是「现在在做什么」，
  * 展开某一块时 `ToolActivityGroup` 继续用同一个读取窗口分页。
  *
+ * 读取窗口由外层 `RunChatActivity` 持有：运行中常读，终态 run 首次展开后才读；正文收起后
+ * 仍然挂着，折叠动画才有东西可动。这里只负责画：错误行、工具组与文件预览错误。
+ *
  * 刷新驱动：`liveRevision` 是**当前会话快照对象本身**（`unknown`，只用作依赖值），所以即使 run 的
  * 标量（version / updatedAt / evidence change sequence）与全局事件序号都没变，只要会话重读出新的
  * 快照对象（正文/工具/动作带回来的内存更新），这个尾部窗口也会去拉 `agentRunExecution.changes`。
  * 浏览器端另有现成的 `client.onInvalidated` resync 通道（tailOnly 分支）作为第二条。
  */
-function RunChatTools({ threadId, run, live, liveRevision }: {
-  threadId: string; run: AgentRunView; live: boolean; liveRevision: unknown
+function RunChatTools({ threadId, run, live, visible, reading }: {
+  threadId: string; run: AgentRunView; live: boolean
+  visible: ChatToolGroup[]; reading: ReturnType<typeof useExecutionWindow>
 }) {
-  // 变量名不叫 `window`：本文件其它地方用浏览器 `window`，不在这里遮住它。
-  const reading = useExecutionWindow(true, threadId, run, liveRevision, run.executionEvidenceChangeSequence, true)
   // 文件预览失败是真实错误：留下可见的一行，不允许被 `() => undefined` 吃掩。
   const [fileError, setFileError] = useState<string | null>(null)
-  const groups = useMemo(() => reading.blocks.filter(
-    (block): block is AgentRunExecutionBlock => block.kind === 'toolGroup' && block.toolCount > 0
-  ), [reading.blocks])
-  const prepared = useMemo(() => groups.map(block => ({
-    block,
-    items: buildLiveExecutionProgress(block.evidence.map(liveRuntimeEventFromExecutionEvidence), run.id, { includePublicResults: false })
-      .items.filter((item): item is ToolProgressItem => item.kind === 'tool'),
-    complete: selectCompletePresentableExecutionEvidence(block.evidence)
-  })), [groups, run.id])
   if (reading.error) return <p className="ln-chat-tools-state" data-slot="run-tools-error" role="alert">执行记录暂时没有加载
     <button type="button" onClick={() => { void reading.move('retry') }}>重试</button></p>
-  const visible = prepared.filter(entry => entry.items.length > 0)
   if (visible.length === 0 && !fileError) return null
   return <div className="ln-chat-tools" data-slot="run-tools" data-run-id={run.id} ref={reading.root}>
     {visible.map((entry, index) => <ToolActivityGroup key={entry.block.key} threadId={threadId} runId={run.id}
@@ -429,8 +428,27 @@ export function RunChatActivity({ threadId, run, live, liveRevision }: {
   const t = useUiText()
   const bodyId = useId()
   const [expanded, chooseExpanded] = useFollowedDisclosure(live)
-  // 旧快照没有证据计数：不画一个恒空的折叠行。
-  if (!live && (!run.executionEvidenceCount || run.executionEvidenceCount <= 0)) return null
+  // 展开过一次就把正文常驻：收起时只改 `hidden`，折叠动画才有内容可动。
+  const [openedOnce, setOpenedOnce] = useState(live)
+  useEffect(() => { if (expanded) setOpenedOnce(true) }, [expanded])
+  // 终态 run 收起时 enabled=false：一次分页读取都不发生；运行中与展开过的窗口才读。
+  const reading = useExecutionWindow(live || expanded || openedOnce, threadId, run, liveRevision, run.executionEvidenceChangeSequence, true)
+  const groups = useMemo(() => reading.blocks.filter(
+    (block): block is AgentRunExecutionBlock => block.kind === 'toolGroup' && block.toolCount > 0
+  ), [reading.blocks])
+  const visible = useMemo(() => groups.map(block => ({
+    block,
+    items: buildLiveExecutionProgress(block.evidence.map(liveRuntimeEventFromExecutionEvidence), run.id, { includePublicResults: false })
+      .items.filter((item): item is ToolProgressItem => item.kind === 'tool'),
+    complete: selectCompletePresentableExecutionEvidence(block.evidence)
+  })).filter(entry => entry.items.length > 0), [groups, run.id])
+  // 旧快照没有新字段：退回证据总数，保持原来保守的判断。
+  const toolCount = typeof run.executionToolCount === 'number' ? run.executionToolCount : run.executionEvidenceCount ?? 0
+  // 终态 run 只有真的工具证据才出这一行；纯聊天证据（思考/正文/计划）不画空盒子。
+  if (!live && toolCount <= 0) return null
+  // 运行中只有看到真实工具行才出壳；读取失败时保留错误行。
+  if (live && visible.length === 0 && !reading.error) return null
+  const bodyMounted = expanded || openedOnce
   const status = runActivityStatusShape(run.status)
   const duration = run.endedAt ? formatExecutionDuration(run.startedAt ?? run.createdAt, run.endedAt) : null
   const label = [t('工具调用'), duration].filter(Boolean).join(' · ')
@@ -439,10 +457,12 @@ export function RunChatActivity({ threadId, run, live, liveRevision }: {
       aria-label={t('{0}：{1}', agentRunPresentation(run).label, label)} onClick={() => chooseExpanded(!expanded)}>
       <span className="ln-chat-tools-glyph" data-state={status} aria-hidden="true"><ExecutionStatusGlyph status={status}/></span>
       <span className="ln-chat-tools-label">{label}</span>
-      <span className="ln-chat-tools-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="m4.75 6.25 3.25 3.5 3.25-3.5"/></svg></span>
+      <span className="ln-chat-tools-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="m4.75 6.25 3.25 3.5 3.25-3.5"/></svg></span>
     </button>
-    <div className="ln-chat-tools-body" id={bodyId} hidden={!expanded}>
-      {expanded && <RunChatTools threadId={threadId} run={run} live={live} liveRevision={liveRevision}/>}
+    <div className="ln-chat-tools-body" id={bodyId} hidden={!expanded} data-open={expanded ? 'true' : 'false'}>
+      <div className="ln-collapse-inner">
+        {bodyMounted && <RunChatTools threadId={threadId} run={run} live={live} visible={visible} reading={reading}/>}
+      </div>
     </div>
   </section>
 }
@@ -674,9 +694,10 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   // 依赖数组（类型 `unknown`），同一份快照对象身份稳定，不会在无关重渲染里反复拉取。
   const snapshotLiveRevision: unknown = snapshot
   const runIsLive = (run: AgentRunView): boolean => CHAT_LIVE_RUN_STATUSES.has(run.status)
-  // 「这个 run 在聊天里有东西可画」：思考块，或 Core 已经记账的工具证据。
-  // 两样都没有就不出壳/不加气泡样式——绝不用一个空助手气泡占位。
-  const runHasChatSurface = (run: AgentRunView): boolean => thinkingByRun.has(run.id) || (run.executionEvidenceCount ?? 0) > 0
+  // 「这个 run 在聊天里有东西可画」：思考块，或 Core 已经记账的工具证据计数。
+  // 只有非工具证据的收尾 run 不出壳/不加气泡样式——绝不用一个空助手气泡占位。
+  // 旧快照没有 executionToolCount 时退回证据总数。
+  const runHasChatSurface = (run: AgentRunView): boolean => thinkingByRun.has(run.id) || (typeof run.executionToolCount === 'number' ? run.executionToolCount : run.executionEvidenceCount ?? 0) > 0
   // 运行耗时用既有 formatter；结束时间缺失（还在跑）就不出这一事实。
   const runDurationText = (run: AgentRunView): string | null => run.endedAt
     ? formatExecutionDuration(run.startedAt ?? run.createdAt, run.endedAt)

@@ -5,8 +5,11 @@
 // 分区关键词、跨语言别名——在这一个函数里算，侧栏与将来任何搜索结果都不会各算一套。
 import type { SettingsSectionId } from './settings-sections'
 
-/** 分区名之外的跨语言别名：英文界面下也能用 mcp / model 这类词找到中文标题的分区。 */
+/** 分区名之外的跨语言别名：英文界面下也能用 mcp / model 这类词找到中文标题的分区，
+ *  旧的分区名（notification / shortcut）并进偏好设置后仍然能找到原来那一页。 */
 export const SETTINGS_SECTION_KEYWORDS: Partial<Record<SettingsSectionId, readonly string[]>> = {
+  users: ['member', 'invite', 'permission', 'admin', 'role', 'audit', 'mail', 'login'],
+  preferences: ['notification', 'notify', 'shortcut', 'keyboard', 'language', 'theme'],
   connections: ['mcp', 'skill', 'tool', 'hook', 'rule', 'import'],
   runtime: ['claude', 'codex', 'dsh', 'pi', 'model'],
   devices: ['node', 'pair', 'device'],

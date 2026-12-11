@@ -434,7 +434,7 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
     expect(toggle).toContain('aria-expanded="false"')
     const controlled = toggle.match(/aria-controls="([^"]+)"/)?.[1] ?? ''
     expect(controlled).not.toBe('')
-    expect(html).toContain(`<pre id="${controlled}" hidden="">这是一段已遮蔽的思考</pre>`)
+    expect(html).toContain(`<div class="ln-thinking-body" id="${controlled}" hidden="" data-open="false"><div class="ln-collapse-inner"><pre>这是一段已遮蔽的思考</pre>`)
     const article = html.indexOf('class="ln-message is-assistant')
     const bubble = html.indexOf('ln-thinking-bubble')
     const body = html.indexOf('助手回复正文')
@@ -467,7 +467,7 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
       messages: [reply()],
       executionEvidence: [thoughtRow({ payload: { itemId: 'item-1', text: '😀思考' } })]
     }))
-    expect(html).toMatch(/<pre[^>]* hidden="">😀思考<\/pre>/)
+    expect(html).toMatch(/<div class="ln-thinking-body"[^>]* hidden=""[^>]*><div class="ln-collapse-inner"><pre>😀思考<\/pre>/)
   })
 
   it('运行中尚无回复：出同款助手气泡壳，位于「正在处理」之前，且不伪造消息操作行', () => {
@@ -961,6 +961,31 @@ describe('tool activity host: 不画空的工具折叠行', () => {
     }))
     expect(html).not.toContain('data-slot="run-tools-shell"')
     expect(html).not.toContain('thinking-shell')
+  })
+
+  it('终态 run 只有非工具证据：不出「工具调用」折叠行', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({
+        status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z',
+        executionEvidenceCount: 2, executionToolCount: 0
+      })],
+      executionEvidence: []
+    }))
+    expect(html).not.toContain('data-slot="run-tools-shell"')
+    expect(html).not.toContain('工具调用')
+    expect(html).not.toContain('thinking-shell')
+  })
+
+  it('终态 run 有工具证据：收成一行', () => {
+    const html = view(optionalThread({
+      agentRuns: [thinkingRun({
+        status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z',
+        executionEvidenceCount: 2, executionToolCount: 1
+      })],
+      executionEvidence: []
+    }))
+    expect(html).toContain('data-slot="run-tools-shell"')
+    expect(html).toContain('工具调用 · 1 分 0 秒')
   })
 
   it('锚进助手回复的 run 只在消息里挂一次工具宿主（不另出壳）', () => {

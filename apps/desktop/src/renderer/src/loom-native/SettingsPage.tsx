@@ -3,8 +3,9 @@
 // （连接草稿与个人资料草稿）的离开 guard 借给宿主（轨道/会话等离开路径都要先问过）、为每个分区画全页唯一的 h1 并套上
 // 只重载本区的错误边界、把「运行端」里点开的引擎带进「连接」分区。分区内容一律由
 // SettingsPersonal / SettingsMachine 及其引用的业务模块提供，本页不自己读写 Host。
-// 「账户」里额外挂两块 Web 专属区（我的账号 / 实例管理台）：它们只在 Web 接线注入
-// `account` / `admin` 端口时出现，桌面端不注入就整块不渲染；旧的云账号区（发成员 Token）已退役、不再挂载。
+// 「账户」里额外挂一块 Web 专属区（我的账号）：只在 Web 接线注入 `account` 端口时出现；
+// 「用户与权限」整区只在注入 `admin` 端口（Web 的所有者）时进导航，桌面端与成员看不到，
+// 拿着 `?section=users` 深链接进来也会落回偏好设置。旧的云账号区（发成员 Token）已退役、不再挂载。
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment, CloudPeopleApi, CloudUser, CloudUserCreation } from '../business-environment'
@@ -15,9 +16,9 @@ import { Avatar } from './Avatar'
 import { Icon } from './icons'
 import { writeClipboardText } from '../clipboard'
 import { SettingsSidebar } from './SettingsSidebar'
-import { settingsSectionDef, writeStoredSettingsSection, SETTINGS_SECTIONS, type SettingsSectionId } from './settings-sections'
+import { availableSettingsSection, DEFAULT_SETTINGS_SECTION, settingsSectionDef, visibleSettingsSections, writeStoredSettingsSection, type SettingsSectionId } from './settings-sections'
 import {
-  AboutSection, AccountSection, DiagnosticsSection, MemorySection, NotificationsSection, PreferencesSection, ShortcutsSection,
+  AboutSection, AccountSection, DiagnosticsSection, MemorySection, PreferencesSection,
   type AccountDraftState, type SettingsPersonalProps
 } from './SettingsPersonal'
 import { ConnectionsSection, DeviceSection, RuntimeSection, WorkspaceDirectorySection, type SettingsMachineProps } from './SettingsMachine'
@@ -85,9 +86,11 @@ export function chooseSettingsSection({ dirty, current, next, close, switchTo, a
 /**
  * 窗口内的设置页：窗口栏与图标轨道保持不动，分区列表是框架的第一列，分区正文在第二列
  * 里滚动。两个宽度档共用同一份 DOM：≥761px 恒两栏；≤760px 时分区列表收起成一行
- * 「当前分区 + 展开按钮」，搜索和全部 11 个分区都在可展开的面板里（`SettingsSidebar` 与
+ * 「当前分区 + 展开按钮」，搜索和全部分区都在可展开的面板里（`SettingsSidebar` 与
  * `settings-page.css` 的手机分支）。面板的开合状态由本页持有，这样收起永远能和
  * `guardSettingsLeave` 走同一条路径。
+ *
+ * 导航里画哪些分区由部署决定：桌面端 9 个，注入了管理端口的 Web 所有者 10 个（多一个「用户与权限」）。
  */
 export function SettingsPage({
   section, onSection, environment, agents, theme, onTheme, threadId,
@@ -108,7 +111,13 @@ export function SettingsPage({
   const [retryEpoch, setRetryEpoch] = useState(0)
   // 「运行端 › 查看能力」点开的引擎，带进「连接」分区当初始筛选。
   const [connectionRuntime, setConnectionRuntime] = useState<ProductRuntimeKind | null>(null)
-  const definition = settingsSectionDef(section)
+  // 管理端口只在 Web 的所有者那里注入；没有它就没有「用户与权限」这一区。
+  const adminPort = environment.admin
+  const sections = useMemo(() => visibleSettingsSections({ admin: adminPort !== undefined }), [adminPort])
+  // 桌面端或成员拿着 `?section=users` 深链接进来：正文与导航都落回默认分区。
+  const active = availableSettingsSection(section, { admin: adminPort !== undefined })
+  const droppedSection = active !== section
+  const definition = settingsSectionDef(active)
 
   const resetLeaveState = useCallback(() => {
     setDirty(false)
@@ -144,12 +153,20 @@ export function SettingsPage({
   }
   useEffect(() => () => { pendingLeaveRef.current?.keep?.() }, [])
 
-  useRememberedSection(section)
+  useRememberedSection(active)
+  // 落回默认分区只报告一次，地址栏与宿主看到的就是真正打开的那一页；离开后重新计数。
+  const reportedFallback = useRef(false)
+  useEffect(() => {
+    if (!droppedSection) { reportedFallback.current = false; return }
+    if (reportedFallback.current) return
+    reportedFallback.current = true
+    onSection(DEFAULT_SETTINGS_SECTION)
+  }, [droppedSection, onSection])
   // 换到新分区时清掉脏标记：能走到这里说明离开已经被确认（草稿已放弃）或本来就没有。
   useEffect(() => {
     resetLeaveState()
-    if (section !== 'connections') setConnectionRuntime(null)
-  }, [section, resetLeaveState])
+    if (active !== 'connections') setConnectionRuntime(null)
+  }, [active, resetLeaveState])
 
   const askLeave = useCallback((leave: () => void, keep?: () => void) => {
     pendingLeaveRef.current?.keep?.()
@@ -166,7 +183,7 @@ export function SettingsPage({
   }
   const machine: SettingsMachineProps = { environment, theme, threadId, onChanged }
   // 分区正文的唯一出口：一张按分区 id 分派的表，页面只补 h1 与错误边界。
-  const body = sectionBody(section, {
+  const body = sectionBody(active, {
     personal,
     machine,
     connectionRuntime,
@@ -177,19 +194,19 @@ export function SettingsPage({
   })
   const go = (next: SettingsSectionId) => {
     chooseSettingsSection({
-      dirty: unsaved, current: section, next,
+      dirty: unsaved, current: active, next,
       close: () => setNavOpen(false),
       switchTo: () => onSection(next),
       ask: askLeave
     })
   }
   return <div className="ln-settings">
-    <SettingsSidebar sections={SETTINGS_SECTIONS} current={section} query={query} onQuery={setQuery} onSelect={go} open={navOpen} onOpenChange={setNavOpen}/>
+    <SettingsSidebar sections={sections} current={active} query={query} onQuery={setQuery} onSelect={go} open={navOpen} onOpenChange={setNavOpen}/>
     <main className="ln-settings-body" aria-label={t('设置：{0}', t(definition.title))}>
       <div className="ln-settings-content">
         {/* 每个分区自带页头的时代已经结束：全页只有这里一个 h1，分区内部从 h2 往下排。 */}
         <h1 className="ln-settings-title">{t(definition.title)}</h1>
-        <SectionErrorBoundary key={`${section}:${retryEpoch}`} title={definition.title} onRetry={() => setRetryEpoch(value => value + 1)}>
+        <SectionErrorBoundary key={`${active}:${retryEpoch}`} title={definition.title} onRetry={() => setRetryEpoch(value => value + 1)}>
           {body}
         </SectionErrorBoundary>
       </div>
@@ -218,20 +235,22 @@ type SectionSlot = {
   startWorkspace(value: WorkspaceSelection): void
 }
 
-/** 11 个分区 → 分区组件的一张分派表。每个 case 只做装配，不读页面其余状态。 */
+/** 10 个分区 → 分区组件的一张分派表。每个 case 只做装配，不读页面其余状态。 */
 function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
   switch (section) {
+    case 'users': {
+      // 管理台只在 Web 所有者那里有端口；没有端口时这一区本来也到不了（见 availableSettingsSection）。
+      const admin = slot.personal.environment.admin
+      return admin ? <AdminConsole port={admin}/> : null
+    }
     case 'account': return <>
       <AccountSection {...slot.personal}/>
       {/* Web 账号区（需在 Host 上登录的账号）：Desktop 不注入端口，所以桌面版仍然只有个人资料区。*/}
       {slot.personal.environment.account && <AuthAccountSection port={slot.personal.environment.account}/>}
-      {slot.personal.environment.admin && <AdminConsole port={slot.personal.environment.admin}/>}
       {/* 我的分享（线 S）：分享端口只在 Web 注入时出现，桌面版不出现这一块。*/}
       {slot.personal.environment.shares && <MySharesSection port={slot.personal.environment.shares}/>}
     </>
     case 'preferences': return <PreferencesSection {...slot.personal}/>
-    case 'notifications': return <NotificationsSection {...slot.personal}/>
-    case 'shortcuts': return <ShortcutsSection {...slot.personal}/>
     case 'memory': return <MemorySection {...slot.personal}/>
     case 'diagnostics': return <DiagnosticsSection {...slot.personal}/>
     case 'about': return <AboutSection {...slot.personal}/>

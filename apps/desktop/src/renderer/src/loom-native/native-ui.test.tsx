@@ -61,6 +61,13 @@ describe('native reference frontend boundaries', () => {
     expect(html).toContain('aria-current="page"');expect(html).toContain('ln-unread-dot')
     expect(html).not.toMatch(/unified-sidebar|camp-nav|mission-rail|使命板|项目目录/)
   })
+  it('offers one group-chat entry and an assistant-first empty state', () => {
+    const html = renderToStaticMarkup(createElement(Sidebar,{agents:[],items:[],selectedId:null,loading:false,onSelect:()=>{},onCreate:()=>{},onCollapse:()=>{}}))
+    expect(html).toContain('aria-label="新建群聊"')
+    expect(html).toContain('还没有对话')
+    expect(html).toContain('先新建一个助手或群聊')
+    expect(html).not.toContain('开始单聊')
+  })
   it('keeps rich table/code/list structure instead of flattening messages', () => {
     const html=renderToStaticMarkup(createElement(AgentMarkdown,{text:'| PR | Status |\n|---|---|\n| #1 | Review |\n\n1. First\n2. Next\n\n```ts\nconst a = 1\n```'}))
     expect(html).toContain('<table>');expect(html).toContain('<ol>');expect(html).toContain('data-agent-code-pre')

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentProfile } from './types'
 import { addMemberChoices, roomPickerAgents } from './RoomDialog'
+import { composeGroupName } from './group-name'
 
 // 群成员候选直接使用调用方给的当前成员；已移除成员不进入名册。
 const agents = [
@@ -30,5 +31,22 @@ describe('添加协作助手：先取名册，再排除已在群里的成员', (
 
   it('空名单也能安全返回', () => {
     expect(addMemberChoices([], [])).toEqual([])
+  })
+})
+
+describe('空群名按成员自动拼', () => {
+  it('最多三个名字，用、连接', () => {
+    expect(composeGroupName(['Nova', 'Iris'])).toBe('Nova、Iris')
+    expect(composeGroupName(['Nova', 'Iris', 'Kai'])).toBe('Nova、Iris、Kai')
+  })
+
+  it('超过三人只报总数', () => {
+    expect(composeGroupName(['Nova', 'Iris', 'Kai', 'Mika', 'Ren'])).toBe('Nova、Iris、Kai等5位')
+  })
+
+  it('按 80 字上限截断，空名单返回空串', () => {
+    expect(composeGroupName([])).toBe('')
+    expect(composeGroupName(['  '])).toBe('')
+    expect(Array.from(composeGroupName(['x'.repeat(90)])).length).toBe(80)
   })
 })

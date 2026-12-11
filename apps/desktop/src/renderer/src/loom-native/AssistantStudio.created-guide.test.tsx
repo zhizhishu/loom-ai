@@ -134,4 +134,33 @@ describe('Studio 的独立记忆分区', () => {
     expect(request.mock.calls.some(([method]) => method === 'memory.list')).toBe(true)
     expect(host.textContent).toContain('这个助手自己的偏好')
   })
+
+  it('合并后只留五个分区：人格在资料里、工作位置在引擎里', async () => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
+      if (method === 'runtime.installations.list') return []
+      return null
+    })
+    const environment = { client: { request } } as unknown as BusinessEnvironment
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    mounted.push({ root, host })
+    await act(async () => {
+      root.render(createElement(AssistantStudio, {
+        open: true, environment, agents: [bot], theme: 'day', onClose: () => {}, onRefresh: async () => {}
+      }))
+      await flush()
+    })
+    const tabs = [...host.querySelectorAll<HTMLElement>('[data-testid^="assistant-tab-"]')]
+      .map(tab => [tab.dataset.testid, tab.textContent])
+    expect(tabs).toEqual([
+      ['assistant-tab-identity', '资料'],
+      ['assistant-tab-capabilities', '能力'],
+      ['assistant-tab-memory', '记忆'],
+      ['assistant-tab-runtime', '引擎'],
+      ['assistant-tab-learned', '学到']
+    ])
+    expect(host.querySelector('[data-testid="assistant-tab-persona"]')).toBeNull()
+    expect(host.querySelector('[data-testid="assistant-tab-location"]')).toBeNull()
+  })
 })

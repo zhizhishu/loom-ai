@@ -336,10 +336,12 @@ test('official loom-host + two real guarded Pi writes -> production Web LoomApp 
       + `.then(response => response.status)`), 401,
       'the browser has no cookie-backed session; every call needs an explicit Bearer')
 
-    // Production navigation: rail workspace -> assets tab -> the exact Pi artifact row.
+    // Production navigation: workspace inspector (or top-bar work button) -> assets tab -> the exact Pi artifact row.
     const rowSelector = `[...document.querySelectorAll('.ln-asset-row')].find(row => row.textContent.includes(${JSON.stringify(WORKERS[0].relativePath)}))`
-    await browser.wait(`document.querySelector('.ln-rail button[data-icon="board"]') !== null`, 30_000)
-    await browser.click(`document.querySelector('.ln-rail button[data-icon="board"]')`)
+    await browser.wait(`document.querySelector('#workspace-tab-assets, button.ln-top-work') !== null`, 30_000)
+    if (await browser.evaluate(`document.querySelector('#workspace-tab-assets') === null`)) {
+      await browser.click(`document.querySelector('button.ln-top-work')`)
+    }
     await browser.wait(`document.querySelector('#workspace-tab-assets') !== null`, 30_000)
     await browser.click(`document.querySelector('#workspace-tab-assets')`)
     await browser.wait(`Boolean(${rowSelector})`, 60_000)

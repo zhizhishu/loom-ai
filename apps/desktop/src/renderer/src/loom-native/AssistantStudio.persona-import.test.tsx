@@ -69,7 +69,6 @@ async function openStudio(persona: string) {
   const select = async (id: string) => {
     await act(async () => root.render(<AssistantStudio open agents={agents} initialAgentId={id}
       environment={environment} onClose={() => {}} onRefresh={async () => {}}/>))
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="assistant-tab-persona"]')!.click())
   }
   await select('first')
   request.mockClear() // From here on, even a single RPC during import is unexpected.

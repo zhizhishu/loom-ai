@@ -1,4 +1,4 @@
-// LOOM 设置工作台「本机与运行」的四个分区：工作目录、运行端、连接、设备。
+// LOOM 设置工作台「本机与运行」的四个分区：运行端、外部工具、工作目录、设备。
 //
 // 本文件只有装配与展示，没有第二套业务状态：
 // - 运行端读取走 `runtime-setup-service`（只读 `runtime.status.get` + `runtime.installations.list`），

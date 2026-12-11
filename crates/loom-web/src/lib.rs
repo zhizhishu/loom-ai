@@ -4432,13 +4432,41 @@ async fn auth_oauth_callback(
     }
 }
 
+fn auth_me_user(
+    identities: &IdentityStore,
+    deployment: Deployment,
+    session: &Session,
+) -> Option<identity_store::UserRecord> {
+    if let Some(user) = identities.get_user(&session.cloud_user_id) {
+        return Some(user);
+    }
+    // Personal mode allows the local Owner to sign in with the Administrator Token
+    // before claiming a GitHub/password account (matching `live_role` and `admin.rs`).
+    // Never synthesize an Owner in Server mode or for non-owner sessions.
+    if deployment.is_personal() && session.is_cloud_owner() {
+        return Some(identity_store::UserRecord {
+            id: auth::CLOUD_OWNER_ID.to_owned(),
+            role: UserRole::Owner,
+            status: identity_store::UserStatus::Active,
+            display_name: "Owner".to_owned(),
+            avatar_url: None,
+            email: None,
+            created_at: 0,
+            updated_at: 0,
+            last_login_at: None,
+            last_login_ip: None,
+        });
+    }
+    None
+}
+
 /// The caller's own account. It is read from the verified Session and nowhere else,
 /// so one identity can never inspect another through this route.
 async fn auth_me(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
 ) -> Response {
-    let Some(user) = state.identities.get_user(&session.cloud_user_id) else {
+    let Some(user) = auth_me_user(&state.identities, state.deployment, &session) else {
         return error(StatusCode::NOT_FOUND, "resource_not_found");
     };
     let (github, google) = state.oauth.providers_enabled();
@@ -5414,5 +5442,32 @@ mod tests {
             password_failure_subject("owner"),
             PASSWORD_FAILURE_INVALID_SUBJECT
         );
+    }
+
+    #[test]
+    fn auth_me_user_synthesizes_unclaimed_owner_only_in_personal_mode() {
+        let dir = std::env::temp_dir().join(format!(
+            "loom-auth-me-personal-{}",
+            super::new_token().unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (identities, _) = super::IdentityStore::open(&dir, false, None, None).unwrap();
+        let admin_token = super::new_token().unwrap();
+        let sessions = super::Sessions::new(&admin_token).unwrap();
+        let (_, owner_session) = sessions.login(&admin_token).unwrap();
+        assert!(identities.get_user(&owner_session.cloud_user_id).is_none());
+
+        let personal =
+            super::auth_me_user(&identities, super::Deployment::Personal, &owner_session)
+                .expect("personal mode owner session must resolve via /auth/me");
+        assert_eq!(personal.id, super::auth::CLOUD_OWNER_ID);
+        assert_eq!(personal.role, super::UserRole::Owner);
+        assert_eq!(personal.status, super::identity_store::UserStatus::Active);
+
+        assert!(
+            super::auth_me_user(&identities, super::Deployment::Server, &owner_session).is_none(),
+            "server mode must never synthesize an unclaimed owner"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
