@@ -31,7 +31,7 @@
 .ln-qc-more[open]>summary .ln-qc-chevron,.ln-qc-avatar[open]>summary .ln-qc-chevron{transform:rotate(0deg)}
 .ln-qc-more[open]>summary,.ln-qc-avatar[open]>summary{margin-bottom:12px}
 .ln-qc-more .ln-field{margin:0 0 12px}
-.ln-qc-form>.ln-form-actions{position:sticky;bottom:-24px;z-index:2;background:var(--ln-bg);padding:14px 0 24px;margin-bottom:-24px}
+.ln-qc-form>.ln-form-actions{position:sticky;bottom:-24px;z-index:2;background:var(--ln-bg);padding:14px 25px 24px;margin:18px -25px -24px}
 /* 头像卡片收进「头像」折叠项：这里自带一套紧凑尺寸，不依赖向导样式表。 */
 .ln-qc-avatar .ln-assistant-avatar{display:flex;align-items:flex-start;gap:16px;margin:0;padding:0;border:0;background:none}
 .ln-qc-avatar .ln-assistant-avatar-preview{flex:0 0 64px;width:64px;height:64px;display:grid;place-items:center;border-radius:var(--ln-radius-md,8px);background:var(--ln-soft-fill)}
