@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentProfile, MemberRuntimeConfiguration, WorkspaceSelection } from '@contracts'
+import type { AgentProfile, MemberRuntimeConfiguration } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import type { HookReviewSnapshot } from '../member-catalog-model'
 import { Avatar } from './Avatar'
 import { Icon } from './icons'
 import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
-import { AssistantCreateRejected, assistantRuntimeAvailabilityLabel, assistantRuntimeSetupDefaults, piPurgeNeedsFileGrant, readAssistant, readAssistantRuntimeOptions, withPiPurgeFileGrant, type AssistantRuntimeOption } from './assistant-service'
+import { AssistantCreateRejected, assistantRuntimeAvailabilityLabel, assistantRuntimeSetupDefaults, assistantRuntimeZones, piPurgeNeedsFileGrant, readAssistant, readAssistantRuntimeOptions, withPiPurgeFileGrant, type AssistantRuntimeOption } from './assistant-service'
 import { ASSISTANT_ROLE_STARTERS, type AssistantRoleStarter } from './assistant-starters'
 import { AssistantCapabilityPicker } from './AssistantCapabilityPicker'
 import { AssistantAvatarPicker } from './AssistantAvatarPicker'
@@ -77,6 +77,7 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
   const focusedStep = useRef(step)
   const catalogAgentId = agents.find(agent=>agent.presence==='present'&&!agent.removedAt)?.agentId??null
   const selectedOption=options.find(option=>option.kind===draft.runtime?.adapterKind)
+  const zones=assistantRuntimeZones(options)
   // Pi is LOOM's built-in primary assistant. Its absence is a connection problem the
   // user can act on, not a silently greyed-out row nobody can explain.
   const piMissing=!loading&&options.some(option=>option.kind==='pi'&&!option.usable)
@@ -173,6 +174,8 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
     finally{setBusy(false)}
   }
   const avatarAgent=useMemo(()=>({agentId:'assistant-draft',displayName:draft.identity.name.trim()||uiAttribute('新'),avatarRef:draft.avatarRef,runtimeConfiguration:draft.runtime}) as AgentProfile,[draft.identity.name,draft.avatarRef,draft.runtime,interfaceLanguage])
+  // Same two zones as the Studio: what ships with LOOM first, then programs this computer must already have.
+  const runtimeOptionButton=(option:AssistantRuntimeOption)=><button type="button" className={draft.runtime?.adapterKind===option.kind?'is-selected':''} key={option.kind} disabled={!option.usable||pending||locked} onClick={()=>chooseRuntime(option)}><span className={`ln-runtime-mark is-${option.kind}`}>{RUNTIME_MARKS[option.kind]}</span><span><strong>{option.label}</strong><small>{assistantRuntimeAvailabilityLabel(option)}</small></span>{draft.runtime?.adapterKind===option.kind&&<Icon name="check" size={15}/>}</button>
   const count=(kind:string)=>draft.capabilityKeys.filter(key=>key.startsWith(kind+':')).length
   return <div className={`ln-assistant-wizard ${step===0?'is-name-step':''}`}>
     <header className="ln-wizard-heading">{step>0&&<Avatar agent={avatarAgent} name={draft.identity.name} size={44}/>}<div><h3>{<UiText zh={"创建你的助手"} />}</h3><p>{<UiText zh={"先起个名字，其余稍后。"} />}</p></div><span>{step+1} / {STEPS.length}</span></header>
@@ -186,7 +189,16 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
         <details className="ln-wizard-optional"><summary>{<UiText zh={"补充角色与沟通方式（可选）"} />}</summary>        <section className="ln-settings-card ln-wizard-persona-open" aria-label={uiAttribute("角色与人格")}><div className="ln-settings-card-head"><div><h3>{<UiText zh={"角色与人格"} />}</h3><p>{<UiText zh={"可选，之后也能改"} />}</p></div></div><div className="ln-starter-grid" role="group" aria-label={uiAttribute("辅助职业起点")}>{ASSISTANT_ROLE_STARTERS.map(item=><button type="button" className={starter===item.id?'is-selected':''} key={item.id} disabled={locked} onClick={()=>chooseStarter(item)}><span><strong>{uiAttribute(item.name)}</strong><small>{item.style.map(value=>uiAttribute(value)).join(' · ')}</small></span>{starter===item.id&&<Icon name="check" size={14}/>}</button>)}</div>
           <div className="ln-field-grid"><label className="ln-field"><span>{<UiText zh={"职责"} />}</span><input aria-label={uiAttribute("新助手职责")} value={draft.identity.role} disabled={locked} onChange={event=>patch({identity:{...draft.identity,role:event.target.value}})}/></label><label className="ln-field"><span>{<UiText zh={"沟通方式"} />}</span><input aria-label={uiAttribute("新助手沟通方式")} value={draft.identity.style.join(uiAttribute('、'))} disabled={locked} onChange={event=>patch({identity:{...draft.identity,style:event.target.value.split(/[、,，]/).map(value=>value.trim()).filter(Boolean)}})}/></label></div><label className="ln-field"><span>{<UiText zh={"它主要帮你做什么"} />}</span><textarea aria-label={uiAttribute("新助手用途")} rows={3} value={draft.identity.purpose} disabled={locked} onChange={event=>patch({identity:{...draft.identity,purpose:event.target.value}})}/></label></section></details></>}
       {step===2&&<><div className="ln-onboarding-section-head"><div><h3>{<UiText zh={"选择 AI 引擎"} />}</h3><p>{<UiText zh={"助手身份保持不变，AI 引擎可以以后更换。"} />}</p></div><button type="button" className="ln-action" disabled={loading} onClick={()=>{void readOptions()}}><Icon name="refresh" size={14}/>{<UiText zh={"重新读取"} />}</button></div>
-        <div className="ln-wizard-runtimes">{options.map(option=><button type="button" className={draft.runtime?.adapterKind===option.kind?'is-selected':''} key={option.kind} disabled={!option.usable||pending||locked} onClick={()=>chooseRuntime(option)}><span className={`ln-runtime-mark is-${option.kind}`}>{RUNTIME_MARKS[option.kind]}</span><span><strong>{option.label}</strong><small>{assistantRuntimeAvailabilityLabel(option)}</small></span>{draft.runtime?.adapterKind===option.kind&&<Icon name="check" size={15}/>}</button>)}</div>
+        <div className="ln-runtime-zones">
+          <div className="ln-runtime-zone is-builtin">
+            <div className="ln-runtime-zone-head"><strong>{<UiText zh={"内置"} />}</strong><small>{<UiText zh={"开箱即用，主助手默认使用"} />}</small></div>
+            <div className="ln-runtime-select-grid" role="group" aria-label={uiAttribute("内置")}>{zones.builtin.map(runtimeOptionButton)}</div>
+          </div>
+          <div className="ln-runtime-zone">
+            <div className="ln-runtime-zone-head"><strong>{<UiText zh={"外接"} />}</strong></div>
+            <div className="ln-runtime-select-grid" role="group" aria-label={uiAttribute("外接")}>{zones.external.map(runtimeOptionButton)}</div>
+          </div>
+        </div>
         {piMissing&&<p className="ln-native-help" role="status">{<UiText zh={"内置主助手需要连接本机 Pi。"} />}<button type="button" className="ln-text-action" onClick={onOpenConnections}>{<UiText zh={"到「设置 › AI 引擎」检查 Pi"} />}</button></p>}
         {loading&&<p className="ln-picker-empty">{<UiText zh={"正在读取当前连接电脑的安装信息…"} />}</p>}
         {runtimeError&&<><FormMessage error>{uiAttribute(presentErrorMessage(runtimeError))}</FormMessage>{presentErrorMessage(runtimeError)!==runtimeError&&<details><summary>{uiAttribute('诊断详情')}</summary><pre>{runtimeError}</pre></details>}</>}

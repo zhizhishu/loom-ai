@@ -335,19 +335,34 @@ export function assistantRuntimeSetupDefaults(
 }
 
 /**
+ * The two zones a Runtime picker shows: Pi ships with LOOM (the built-in primary
+ * assistant's default brain), the other three are programs this computer must
+ * already have. Order inside a zone follows `ASSISTANT_RUNTIME_KINDS`.
+ */
+export function assistantRuntimeZones(options: readonly AssistantRuntimeOption[]): {
+  builtin: AssistantRuntimeOption[]
+  external: AssistantRuntimeOption[]
+} {
+  const builtinPrimary = (option: AssistantRuntimeOption) => ASSISTANT_RUNTIME_REGISTRY[option.kind].builtinPrimary
+  return {
+    builtin: options.filter(builtinPrimary),
+    external: options.filter(option => !builtinPrimary(option))
+  }
+}
+
+/**
  * The one-line Runtime fact a Runtime picker shows under each Runtime name.
- * Pi is the built-in primary assistant, so an unusable Pi says what to connect
- * instead of the generic 「主机尚未发现」 nobody can act on.
+ * Pi is the built-in primary assistant, so it states only how many models it can
+ * run. A Runtime without an installation names the program to install on this
+ * computer instead of a 「尚未发现」 nobody can act on.
  */
 export function assistantRuntimeAvailabilityLabel(option: AssistantRuntimeOption): string {
-  const builtinPrimary = ASSISTANT_RUNTIME_REGISTRY[option.kind].builtinPrimary
+  const port = ASSISTANT_RUNTIME_REGISTRY[option.kind]
   if (!option.usable) {
-    return builtinPrimary
-      ? uiAttribute('内置主助手需要连接本机 Pi')
-      : option.installation ? uiAttribute('需要检查配置') : uiAttribute('主机尚未发现')
+    if (port.builtinPrimary) return uiAttribute('内置主助手需要连接本机 Pi')
+    return option.installation ? uiAttribute('需要检查配置') : uiAttribute('在这台主机安装 {0} 后自动出现', port.label)
   }
-  const models = uiAttribute('{0} 个可选模型', option.models.length) + (option.models.length === 0 ? uiAttribute(' · 默认模型需运行验证') : '')
-  return builtinPrimary ? uiAttribute('内置 · 主助手默认大脑 · {0}', models) : models
+  return uiAttribute('{0} 个可选模型', option.models.length) + (option.models.length === 0 ? uiAttribute(' · 默认模型需运行验证') : '')
 }
 
 /** Save one exact-version Runtime choice; returns the receipt's new profile version. */
