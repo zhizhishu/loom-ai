@@ -46,7 +46,7 @@ describe('runtime cards after a successful read', () => {
     const missing = { deploymentSelected: true, setupState: 'missing' } as CardFacts
     expect(runtimeNeedsInstall(missing)).toBe(true)
     expect(runtimeStateLabel(missing, true, false)).toBe('已启用·未安装')
-    expect(runtimeStateLabel({ deploymentSelected: false, setupState: 'missing' } as CardFacts, true, false)).toBe('尚未发现')
+    expect(runtimeStateLabel({ deploymentSelected: false, setupState: 'missing' } as CardFacts, true, false)).toBe('未安装')
     expect(runtimeStateLabel({ deploymentSelected: true, setupState: 'verified' } as CardFacts, true, false)).toBe('检查通过')
     expect(runtimeNeedsInstall({ deploymentSelected: false, setupState: 'missing' } as CardFacts)).toBe(false)
   })

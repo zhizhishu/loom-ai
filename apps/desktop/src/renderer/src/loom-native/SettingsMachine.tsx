@@ -67,7 +67,7 @@ const STATUS: Record<RuntimeSetupState, string> = {
   verified: '检查通过',
   check_pending: '正在检查',
   found_unverified: '已发现 · 待检查',
-  missing: '尚未发现',
+  missing: '未安装',
   authentication_required: '需要登录',
   incompatible: '版本待处理',
   needs_attention: '需要处理',

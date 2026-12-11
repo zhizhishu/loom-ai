@@ -18,6 +18,7 @@ import {
   assistantIdentityOf,
   assistantRuntimeAvailabilityLabel,
   assistantRuntimeChoice,
+  assistantRuntimeZones,
   assistantRuntimePort,
   assistantRuntimeSetupDefaults,
   createAssistant,
@@ -246,7 +247,7 @@ describe('assistant Runtime catalogue', () => {
     await expect(readAssistantRuntimeOptions(client(vi.fn(async () => null)))).rejects.toThrow('AI 引擎安装列表暂时无法读取。')
   })
 
-  it('names Pi as the built-in primary brain in every installation state', async () => {
+  it('says how many models a Runtime can run, or what to install on this computer', async () => {
     const piDefaults: MemberRuntimeConfiguration = {
       adapterKind: 'pi', model: { mode: 'runtime_default' },
       permissions: { adapterKind: 'pi', schemaVersion: 1, values: {} }
@@ -256,7 +257,8 @@ describe('assistant Runtime catalogue', () => {
     ])))
     const live = installedPi.find(option => option.kind === 'pi')!
     expect(live.usable).toBe(true)
-    expect(assistantRuntimeAvailabilityLabel(live)).toBe('内置 · 主助手默认大脑 · 1 个可选模型')
+    // Pi's placement is the card's 内置 zone, not part of its one-line status.
+    expect(assistantRuntimeAvailabilityLabel(live)).toBe('1 个可选模型')
 
     const noModels = await readAssistantRuntimeOptions(client(vi.fn(async () => [
       installation({
@@ -266,16 +268,22 @@ describe('assistant Runtime catalogue', () => {
       })
     ])))
     expect(assistantRuntimeAvailabilityLabel(noModels.find(option => option.kind === 'pi')!))
-      .toBe('内置 · 主助手默认大脑 · 0 个可选模型 · 默认模型需运行验证')
+      .toBe('0 个可选模型 · 默认模型需运行验证')
 
-    // A machine without Pi gets an instruction, not a grey row that never explains itself.
+    // A computer without Pi gets an instruction, and each external program names
+    // itself instead of reporting a discovery state nobody can act on.
     const absent = await readAssistantRuntimeOptions(client(vi.fn(async () => [])))
     expect(assistantRuntimeAvailabilityLabel(absent.find(option => option.kind === 'pi')!))
       .toBe('内置主助手需要连接本机 Pi')
     expect(assistantRuntimeAvailabilityLabel(absent.find(option => option.kind === 'claude-code-cli')!))
-      .toBe('主机尚未发现')
+      .toBe('在这台主机安装 Claude Code 后自动出现')
+    expect(assistantRuntimeAvailabilityLabel(absent.find(option => option.kind === 'codex-cli')!))
+      .toBe('在这台主机安装 Codex CLI 后自动出现')
+    expect(assistantRuntimeAvailabilityLabel(absent.find(option => option.kind === 'deepseek-harness')!))
+      .toBe('在这台主机安装 DSH 后自动出现')
+    expect(absent.map(assistantRuntimeAvailabilityLabel).filter(label => label.includes('尚未发现'))).toEqual([])
 
-    // Every other Runtime keeps its existing wording: found but not ready, then ready.
+    // A found Runtime keeps the existing wording: needs checking, then ready.
     const notReady = await readAssistantRuntimeOptions(client(vi.fn(async () => [
       installation({ enabled: false })
     ])))
@@ -284,6 +292,13 @@ describe('assistant Runtime catalogue', () => {
     const ready = await readAssistantRuntimeOptions(client(vi.fn(async () => [installation()])))
     expect(assistantRuntimeAvailabilityLabel(ready.find(option => option.kind === 'claude-code-cli')!))
       .toBe('1 个可选模型')
+  })
+
+  it('splits the picker into the built-in Runtime and the external programs', async () => {
+    const options = await readAssistantRuntimeOptions(client(vi.fn(async () => [installation()])))
+    const zones = assistantRuntimeZones(options)
+    expect(zones.builtin.map(option => option.kind)).toEqual(['pi'])
+    expect(zones.external.map(option => option.kind)).toEqual(['claude-code-cli', 'codex-cli', 'deepseek-harness'])
   })
 })
 

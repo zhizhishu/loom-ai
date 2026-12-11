@@ -35,3 +35,16 @@
 .ln-control-budgets{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
 .ln-control-problems{display:flex;flex-direction:column;gap:3px;margin:0;padding:0;list-style:none;font-size:11px;color:var(--ln-danger)}
 .ln-control-empty{font-size:12px;line-height:1.6;color:var(--ln-muted);margin:0}
+
+/* 助手能力：技能与工具两块，每行一个开关；运行详情默认收起。 */
+.ln-cap-block{margin:0 0 20px}
+.ln-cap-block>.ln-panel-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 2px}
+.ln-cap-block>.ln-panel-title h3{font-size:13px;font-weight:600}
+.ln-cap-block>.ln-native-help{margin:0 0 6px;font-size:11px;line-height:1.55;color:var(--ln-muted)}
+.ln-cap-block>.ln-picker-empty{margin:8px 0 0;font-size:11px;line-height:1.55;color:var(--ln-muted)}
+.ln-cap-run-details{margin:16px 0;padding:10px 12px;border-radius:12px;background:var(--ln-soft-fill)}
+.ln-cap-run-details>summary{font-size:12px;color:var(--ln-muted);cursor:pointer}
+.ln-cap-run-details>p{margin:8px 0 0}
+.ln-cap-run-details>.ln-action{margin-top:8px}
+.ln-cap-run-issues{display:flex;flex-direction:column;gap:4px;margin:8px 0 0;padding:0;list-style:none;font-size:11px;line-height:1.6;color:var(--ln-muted)}
+.ln-cap-run-issues strong{font-weight:550;color:var(--ln-text);margin-right:8px}

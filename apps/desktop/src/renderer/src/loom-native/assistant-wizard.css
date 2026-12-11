@@ -38,8 +38,23 @@
 .ln-assistant-wizard .ln-picker-row>input[type="checkbox"]:checked{background:var(--ln-blue)}
 .ln-assistant-wizard .ln-picker-row>input[type="checkbox"]:checked::after{transform:translateX(17px)}
 .ln-assistant-wizard .ln-picker-row>input[type="checkbox"]:disabled{opacity:.4;cursor:not-allowed}
-.ln-assistant-wizard .ln-wizard-runtimes>button{min-height:68px;border-radius:15px;background:var(--ln-card)}
-.ln-assistant-wizard .ln-wizard-runtimes .ln-runtime-mark{display:grid;place-items:center;width:36px;height:36px;flex:0 0 36px;border-radius:11px;background:var(--ln-soft-fill);font-weight:700;color:var(--ln-blue)}
+/* 引擎分两区：LOOM 自带的内置引擎在前，本机已安装的外接引擎在后。与助手资料页共用
+ * .ln-runtime-zones / .ln-runtime-zone-head / .ln-runtime-select-grid，这里只补向导自己的尺寸。 */
+.ln-assistant-wizard .ln-runtime-zones{display:flex;flex-direction:column;gap:16px;margin:0 0 20px}
+.ln-assistant-wizard .ln-runtime-zone+.ln-runtime-zone{padding-top:16px;border-top:1px solid var(--ln-soft-line)}
+.ln-assistant-wizard .ln-runtime-zone-head{display:flex;align-items:baseline;gap:8px;margin:0 0 9px}
+.ln-assistant-wizard .ln-runtime-zone-head strong{font-size:12px;font-weight:650}
+.ln-assistant-wizard .ln-runtime-zone-head small{font-size:11.5px;line-height:1.5;color:var(--ln-muted)}
+.ln-assistant-wizard .ln-runtime-select-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ln-assistant-wizard .ln-runtime-zone.is-builtin>.ln-runtime-select-grid{grid-template-columns:minmax(0,1fr)}
+.ln-assistant-wizard .ln-runtime-select-grid>button{display:flex;align-items:center;gap:12px;min-width:0;min-height:68px;padding:15px;text-align:left;border:1px solid var(--ln-soft-line);border-radius:15px;background:var(--ln-card)}
+.ln-assistant-wizard .ln-runtime-select-grid>button>span:nth-child(2){display:flex;flex:1;flex-direction:column;gap:5px;min-width:0}
+.ln-assistant-wizard .ln-runtime-select-grid strong{font-size:14px}
+.ln-assistant-wizard .ln-runtime-select-grid small{font-size:12px;line-height:1.45;color:var(--ln-muted)}
+.ln-assistant-wizard .ln-runtime-select-grid>button.is-selected{border-color:color-mix(in srgb,var(--ln-blue) 42%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--ln-blue) 18%,transparent)}
+.ln-assistant-wizard .ln-runtime-select-grid>button:disabled{opacity:.52;cursor:not-allowed}
+.ln-assistant-wizard .ln-runtime-select-grid .ln-runtime-mark{display:grid;place-items:center;width:36px;height:36px;flex:0 0 36px;border-radius:11px;background:var(--ln-soft-fill);font-weight:700;color:var(--ln-blue)}
+@media(max-width:700px){.ln-assistant-wizard .ln-runtime-select-grid{grid-template-columns:1fr}}
 
 /* Mikka-style stepper: progress is visible, but it is not a row of extra decisions. */
 .ln-wizard-steps{padding:0;list-style:none}

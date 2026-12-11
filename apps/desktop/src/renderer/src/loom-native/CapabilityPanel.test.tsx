@@ -2,21 +2,23 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { AgentRunDiagnosticView, McpExposureEntry, SkillExposureEntry } from '@contracts'
-import type { CapabilityItem, HookReviewScope } from '../member-catalog-model'
+import type { CapabilityItem, LocalHookReviewScope } from '../member-catalog-model'
 import { selectRefusal } from '../member-catalog-model'
-import { CapabilityRow, RunDeliveryLine, capabilityDeliveryProof, hookScopeHint, refusalMessage } from './CapabilityPanel'
+import { CapabilityRow, RunDetails, hookRunSupport, hookScopeHint, refusalMessage, runLoadSummary } from './CapabilityPanel'
 import type { RunDeliveryEvidence } from './CapabilityPanel'
 
-const scope: HookReviewScope = {
+// A reviewed Local Hook belongs to the machine it runs on; a remote Pi scope could
+// never be enabled (`remote_pi_local_hook_refused`), so the fixture is local Pi.
+const scope: LocalHookReviewScope = {
+  scopeKind: 'local',
   memberId: 'agent_1',
-  missionId: 'mission_1',
   campId: 'camp_1',
-  workspaceId: 'ws_1',
-  nodeId: 'node_1',
+  executionHostId: 'host_1',
   workspaceRoot: '/srv/repo',
-  workspaceGeneration: 3,
-  workspaceTokenDigest: 'sha256:token',
-  adapterKind: 'pi'
+  workspaceAuthority: { kind: 'camp', campId: 'camp_1' },
+  adapterKind: 'pi',
+  permissionsDigest: 'sha256:permissions',
+  permissions: { adapterKind: 'pi', schemaVersion: 1, values: { loom_file_access: 'workspace_workflow' } }
 }
 
 function hook(over: Partial<CapabilityItem> = {}): CapabilityItem {
@@ -155,69 +157,51 @@ function mcpEntry(over: Partial<McpExposureEntry> = {}): McpExposureEntry {
   }
 }
 
-describe('this-run delivery proof', () => {
-  it('keeps everything unproven until one concrete run has a receipt', () => {
-    expect(capabilityDeliveryProof('skill', null)).toMatchObject({ state: 'unread' })
-    const html = renderToStaticMarkup(createElement(RunDeliveryLine, { kind: 'skill', evidence: null }))
-    expect(html).toContain('本次运行还没有可读的交付回执')
-    expect(html).not.toMatch(/交付了|已加载/)
+describe('hook support per run scope', () => {
+  it('keeps local Pi and DSH hooks real, and says so plainly elsewhere', () => {
+    expect(hookRunSupport('pi')).toBe('local')
+    expect(hookRunSupport('pi', 'local')).toBe('local')
+    expect(hookRunSupport('deepseek-harness')).toBe('local')
+    expect(hookRunSupport('pi', 'remote')).toBe('remote')
+    expect(hookRunSupport('claude-code-cli')).toBe('unsupported')
+    expect(hookRunSupport('codex-cli')).toBe('unsupported')
+  })
+})
+
+describe('collapsed run details', () => {
+  it('renders nothing when the assistant has never run', () => {
+    expect(renderToStaticMarkup(createElement(RunDetails, { runId: null, evidence: null }))).toBe('')
   })
 
-  it('proves only the skills the run really delivered, one entry at a time', () => {
-    const proof = capabilityDeliveryProof('skill', delivered({ skills: [skillEntry(), skillEntry({ name: 'deploy', status: 'shadowed' })] }))
-    expect(proof.state).toBe('delivered')
-    expect(proof.headline).toContain('1 项技能')
-    expect(proof.detail).toContain('deploy（shadowed）')
+  it('renders one plain sentence with the skills and tools the last run loaded', () => {
+    const summary = runLoadSummary(delivered({ skills: [skillEntry(), skillEntry({ name: 'deploy', status: 'shadowed' })], mcp: [mcpEntry()] }))
+    expect(summary.skills).toBe(1)
+    expect(summary.tools).toBe(1)
+    const html = renderToStaticMarkup(createElement(RunDetails, { runId: 'run_1', evidence: delivered({ skills: [skillEntry()], mcp: [mcpEntry()] }) }))
+    expect(html).toContain('运行详情')
+    expect(html).toContain('上次运行加载了 1 个技能、1 个工具')
+    expect(html).not.toContain('<details open')
+    expect(html).not.toContain('交付')
   })
 
-  it('never lets a manifest digest stand in for a loaded skill', () => {
-    const proof = capabilityDeliveryProof('skill', delivered({ manifest: manifest({ skillExposureDigest: 'sha256:0123456789abcdef' }) }))
-    expect(proof.state).toBe('unproven')
-    expect(proof.detail).toContain('sha256:01234')
-    expect(proof.detail).toContain('不能证明某个技能被加载')
+  it('lists each item that did not load with a plain reason', () => {
+    const summary = runLoadSummary(delivered({
+      skills: [skillEntry({ name: 'deploy', status: 'shadowed' })],
+      mcp: [mcpEntry({ name: 'browser', status: 'unassigned' }), mcpEntry({ name: 'db', status: 'disabled' })]
+    }))
+    expect(summary.issues).toEqual([
+      { name: 'deploy', reason: '被同名技能覆盖' },
+      { name: 'browser', reason: '没有分配给这个助手' },
+      { name: 'db', reason: '已停用' }
+    ])
+    const html = renderToStaticMarkup(createElement(RunDetails, { runId: 'run_1', evidence: delivered({ skills: [skillEntry({ name: 'deploy', status: 'shadowed' })] }) }))
+    expect(html).toContain('deploy')
+    expect(html).toContain('被同名技能覆盖')
   })
 
-  it('never reports a hook as loaded, even with a complete accepted receipt', () => {
-    const receipt = delivered({ manifest: manifest({ skillExposureDigest: 'sha256:skills', mcpExposureDigest: 'sha256:mcp', mcpProjectionDigest: 'sha256:projection', charterDeliveryMode: 'native_append' }) })
-    expect(capabilityDeliveryProof('hook', receipt).state).toBe('unproven')
-    const html = renderToStaticMarkup(createElement(RunDeliveryLine, { kind: 'hook', evidence: receipt }))
-    expect(html).toContain('data-capability-delivery="unproven"')
-    expect(html).toContain('不能当作它已经加载或执行')
-    expect(html).not.toContain('is-saved')
-  })
-
-  it('separates a failed or refused delivery from an unknown one', () => {
-    expect(capabilityDeliveryProof('mcp', delivered({ status: 'failed' })).state).toBe('not-delivered')
-    expect(capabilityDeliveryProof('mcp', delivered({ status: 'cancelled' })).state).toBe('not-delivered')
-    expect(capabilityDeliveryProof('mcp', delivered({ delivery: 'not_accepted' })).state).toBe('not-delivered')
-    expect(capabilityDeliveryProof('mcp', delivered({ delivery: 'delivery_unknown' })).state).toBe('unproven')
-    expect(capabilityDeliveryProof('mcp', delivered({ delivery: 'prepared' })).state).toBe('unproven')
-    expect(capabilityDeliveryProof('mcp', delivered({ delivery: null })).state).toBe('unproven')
-    expect(capabilityDeliveryProof('mcp', delivered({ status: 'queued' })).state).toBe('unproven')
-  })
-
-  it('names the real reason a connection did not load', () => {
-    const proof = capabilityDeliveryProof('mcp', delivered({ mcp: [mcpEntry({ status: 'unassigned' })] }))
-    expect(proof.state).toBe('not-delivered')
-    expect(proof.detail).toContain('browser（未分配给这个助手）')
-    expect(capabilityDeliveryProof('mcp', delivered({ mcp: [mcpEntry()] })).state).toBe('delivered')
-    expect(capabilityDeliveryProof('mcp', delivered({ mcp: [mcpEntry()] })).detail).toContain('不代表已连接')
-  })
-
-  it('proves rules through the receipt channel and says there is no per-rule list', () => {
-    const proof = capabilityDeliveryProof('rule', delivered({ manifest: manifest({ charterDeliveryMode: 'native_append' }) }))
-    expect(proof.state).toBe('delivered')
-    expect(proof.detail).toContain('不是逐条规则的交付清单')
-    expect(capabilityDeliveryProof('rule', delivered({ manifest: manifest({ charterDeliveryMode: null, renderedPayloadDigest: null }) })).state).toBe('not-delivered')
-    expect(capabilityDeliveryProof('rule', delivered({ manifest: manifest({ charterDeliveryMode: null, renderedPayloadDigest: 'sha256:rendered' }) })).state).toBe('unproven')
-  })
-
-  it('shows exactly the run the receipt belongs to, never another one', () => {
-    const first = renderToStaticMarkup(createElement(RunDeliveryLine, { kind: 'rule', evidence: delivered({ agentRunId: 'run_aaaaaaaa1111' }) }))
-    const second = renderToStaticMarkup(createElement(RunDeliveryLine, { kind: 'rule', evidence: delivered({ agentRunId: 'run_bbbbbbbb2222' }) }))
-    expect(first).toContain('run_aaaa')
-    expect(first).not.toContain('run_bbbb')
-    expect(second).toContain('run_bbbb')
-    expect(second).not.toContain('run_aaaa')
+  it('says when the last run left no load record instead of inventing one', () => {
+    const html = renderToStaticMarkup(createElement(RunDetails, { runId: 'run_1', evidence: null }))
+    expect(html).toContain('这次运行的加载情况没有记录。')
+    expect(html).not.toContain('加载了')
   })
 })

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ContextManifestView, ThreadSnapshot } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import type { AgentProfile } from './types'
-import { conflictTools, highRiskToConfirm, hookReviewSnapshot, itemKey, pendingHookReview, sameSelection, selectionsOf,
-  type CapabilityCatalog, type HookReviewSnapshot } from '../member-catalog-model'
+import { conflictTools, highRiskToConfirm, hookReviewSnapshot, itemKey, pendingHookReview, sameSelection, selectionsOf, selectRefusal,
+  type CapabilityCatalog, type CapabilityItem, type HookReviewSnapshot } from '../member-catalog-model'
 import { createCapabilityPort } from './capability-service'
-import { RunDeliveryLine, type RunDeliveryEvidence } from './CapabilityPanel'
+import { CapabilityRow, RunDetails, hookRunSupport, type RunDeliveryEvidence } from './CapabilityPanel'
 import { readThreadDeliverySnapshot } from './service'
 import { AssistantCapabilityPicker } from './AssistantCapabilityPicker'
 import { FormMessage, SurfaceDialog } from './Controls'
@@ -13,14 +13,12 @@ import { Icon } from './icons'
 import { HookScopeSummary } from './HookScopeSummary'
 import { UiText, uiAttribute } from '../interface-language'
 
-/** 只取投影里本次证据需要的两类条目；来源是 threads.snapshot（经 readThreadDeliverySnapshot）。 */
+/** 只取投影里这次运行需要的两类条目；来源是 threads.snapshot（经 readThreadDeliverySnapshot）。 */
 export type DeliveryReading = Pick<ThreadSnapshot, 'agentRuns' | 'contextManifests'>
-const DELIVERY_KINDS = ['skill', 'mcp', 'rule', 'hook'] as const
-const DELIVERY_LABEL: Record<(typeof DELIVERY_KINDS)[number], string> = { skill: 'Skills', mcp: 'MCP', rule: '规则', hook: 'Hooks' }
 
 /**
  * 先选这位助手最新的一次 Run，再只认同一个 agentRunId 的清单。
- * 这个 Run 没有清单时只返回 runId + 空证据（界面说 unproven），绝不回退旧 Run 的清单。
+ * 这个 Run 没有清单时只返回 runId + 空记录，绝不回退旧 Run 的清单。
  */
 export function deliveryEvidenceFor(agentId: string, reading: DeliveryReading): { runId: string | null; evidence: RunDeliveryEvidence | null } {
   const runs = reading.agentRuns.filter(run => run.agentId === agentId)
@@ -31,7 +29,7 @@ export function deliveryEvidenceFor(agentId: string, reading: DeliveryReading): 
   return { runId: latest.id, evidence: runDeliveryEvidence(agentId, latest.id, latest.status, manifest) }
 }
 
-/** 清单字段原样映射到既有 AgentRunDiagnosticView.contextManifest 形状；不吃摘要以外的东西。 */
+/** 清单字段原样映射到既有诊断形状；只读本文件需要的事实。 */
 function runDeliveryEvidence(agentId: string, agentRunId: string, status: RunDeliveryEvidence['status'], manifest: ContextManifestView): RunDeliveryEvidence {
   return {
     agentId,
@@ -60,6 +58,7 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
 }) {
   const port=useMemo(()=>createCapabilityPort(environment.client,threadId),[environment.client,threadId])
   const [catalog,setCatalog]=useState<CapabilityCatalog|null>(null)
+  const [loading,setLoading]=useState(true)
   const catalogRef=useRef<CapabilityCatalog|null>(null)
   const catalogScope=useRef(threadId)
   const [keys,setKeys]=useState<string[]>([])
@@ -69,12 +68,14 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
   const [saved,setSaved]=useState(false)
   const [conflict,setConflict]=useState(false)
   const [epoch,setEpoch]=useState(0)
+  const [addKind,setAddKind]=useState<'skill'|'mcp'|'hook'|null>(null)
   const reviewGeneration=useRef(0)
   const saveGeneration=useRef(0)
+  const loadGeneration=useRef(0)
   useEffect(()=>{saveGeneration.current++;setSaving(false);return()=>{saveGeneration.current++}},[port])
   const [review,setReview]=useState<HookReviewSnapshot|null>(null)
   const [preview,setPreview]=useState<'idle'|'reading'|'ready'|'unsupported'|'error'>('idle')
-  // 本次运行交付证据：只从这份 thread 的 threads.snapshot 读取，身份/世代一变就作废。
+  // 这次运行加载了什么：只从这份 thread 的 threads.snapshot 读取，身份/世代一变就作废。
   const [delivery,setDelivery]=useState<{identity:string;runId:string|null;evidence:RunDeliveryEvidence|null;failed:boolean}|null>(null)
   const [deliveryEpoch,setDeliveryEpoch]=useState(0)
   const deliveryGeneration=useRef(0)
@@ -108,8 +109,21 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
     catalogScope.current=threadId;catalogRef.current=next;setCatalog(next);reviewGeneration.current++;setReview(null)
     if(!before)setKeys(next.items.filter(item=>item.selected&&!(item.kind==='skill'&&item.source==='工具箱')).map(itemKey))
   },[threadId])
+  const load=useCallback(async()=>{
+    const ticket=++loadGeneration.current
+    setLoading(true);setError('')
+    try{const next=await port.read(agent.agentId);if(ticket===loadGeneration.current)readCatalog(next)}
+    catch(cause){if(ticket===loadGeneration.current){setError(cause instanceof Error?cause.message:'能力暂时读取失败。');setCatalog(null)}}
+    finally{if(ticket===loadGeneration.current)setLoading(false)}
+  },[agent.agentId,port,readCatalog])
+  useEffect(()=>{void load();return()=>{loadGeneration.current++}},[load])
   const select=(next:string[])=>{setKeys(next);setSaved(false);setError('');setPreview('idle')}
-  const reload=()=>{catalogRef.current=null;setCatalog(null);setKeys([]);setConflict(false);setError('');setReview(null);setEpoch(value=>value+1)}
+  const toggleItem=(item:CapabilityItem)=>{
+    if(saving||conflict)return
+    const key=itemKey(item)
+    select(keys.includes(key)?keys.filter(value=>value!==key):[...keys,key])
+  }
+  const reload=()=>{catalogRef.current=null;setCatalog(null);setKeys([]);setConflict(false);setError('');setReview(null);setEpoch(value=>value+1);void load()}
   const submit=async(snapshot?:HookReviewSnapshot)=>{
     if(!catalog||saving||importing||conflict)return
     if(catalogScope.current!==threadId){setReview(null);setConflict(true);setError('工作位置已改变，请重新读取后确认。');return}
@@ -139,21 +153,44 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
     const result=await port.preview(agent.agentId,catalog.runtime)
     setPreview(result.status)
   }
+  const skills=items.filter(item=>item.kind==='skill'&&item.source!=='工具箱')
+  const tools=items.filter(item=>item.kind==='mcp')
+  const hooks=items.filter(item=>item.kind==='hook')
+  // Remote Pi does not run local Hooks; Claude Code and Codex do not support them.
+  const hookSupport=hookRunSupport(agent.runtimeConfiguration?.adapterKind??null,agent.executionAvailability?.location)
   return <section className="ln-capability-editor" aria-label={`${agent.displayName}的能力`}>
-    <AssistantCapabilityPicker key={`${agent.agentId}:${epoch}`} environment={environment} threadId={threadId} catalogAgentId={agent.agentId} runtime={agent.runtimeConfiguration?.adapterKind??null} selectedKeys={keys} onSelection={select} theme={theme} disabled={saving||conflict} onBusyChange={setImporting} onCatalogue={readCatalog}/>
-    {error&&<FormMessage error>{error}</FormMessage>}{conflict&&<button type="button" className="ln-action" onClick={reload}>{<UiText zh={"放弃本地修改并重新读取"} />}</button>}
-    {saved&&!dirty&&<FormMessage>{<UiText zh={"能力选择已保存，下一次运行采用新配置。是否真正加载以执行记录为准。"} />}</FormMessage>}
-    {preview==='ready'&&<FormMessage>{<UiText zh={"下一次配置已生成。该检查不代表模型或工具已经实际执行。"} />}</FormMessage>}
-    {preview==='unsupported'&&<FormMessage>{<UiText zh={"当前 AI 引擎不提供统一配置预览；没有将它标为已生效。"} />}</FormMessage>}
-    {preview==='error'&&<FormMessage error>{<UiText zh={"预览未完成，已保存的选择没有改变。"} />}</FormMessage>}
-    {threadId&&<section className="ln-cap-delivery" aria-label="本次运行交付证据">
-      <div className="ln-panel-title"><small>{currentDelivery?.runId?`本次运行证据 · 运行 ${currentDelivery.runId.slice(0,8)}`:'本次运行证据 · 还没有读到这个助手的运行'}</small><button type="button" className="ln-action" disabled={saving||importing} onClick={()=>setDeliveryEpoch(value=>value+1)}>{<UiText zh={"刷新"} />}</button></div>
-      {currentDelivery?.failed&&<FormMessage error>这次运行的交付证据暂时读不到，不会拿旧运行或预览代替。</FormMessage>}
-      {currentDelivery?.runId&&!currentDelivery.evidence&&!currentDelivery.failed&&<p className="ln-native-help">这个运行还没有可读的输入清单回执，因此只能说不知道，不回退到更早的运行。</p>}
-      {DELIVERY_KINDS.map(kind=><div key={kind} data-delivery-kind={kind}><small>{DELIVERY_LABEL[kind]}</small><RunDeliveryLine kind={kind} evidence={currentDelivery?.evidence??null}/></div>)}
-      <p className="ln-native-help">证据来自这次运行的输入清单：技能/MCP 按逐项状态，规则只到引导通道，Hook 没有交付通道。已保存和下次配置都不算加载。</p>
-    </section>}
-    <footer className="ln-cap-editor-footer"><span><Icon name={dirty?'clock':'check'} size={13}/>{dirty?'修改尚未保存':uiAttribute("{0} 项已选", keys.length)}</span><button type="button" className="ln-action" disabled={!catalog||dirty||saving||importing||preview==='reading'} onClick={()=>{void inspect()}}>{<UiText zh={"检查下次配置"} />}</button><button type="button" className="ln-action is-primary" disabled={!dirty||saving||importing||conflict} onClick={save}>{saving?'保存中…':'保存能力'}</button></footer>
+    {loading?<p className="ln-inspector-empty" role="status">{<UiText zh={"正在读取能力…"} />}</p>
+      :!catalog?<><FormMessage error>{error||'能力读取失败。'}</FormMessage><button type="button" className="ln-action" onClick={()=>{void load()}}>{<UiText zh={"重新读取"} />}</button></>
+      :<>
+        <section className="ln-cap-block" aria-label={uiAttribute('技能')}>
+          <div className="ln-panel-title"><h3>{<UiText zh={"技能"} />}</h3><button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('skill')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button></div>
+          <div className="ln-cap-list">{skills.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="bulb" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
+          {!skills.length&&<p className="ln-picker-empty">{<UiText zh={"还没有技能"} />}</p>}
+        </section>
+        <section className="ln-cap-block" aria-label={uiAttribute('工具（MCP）')}>
+          <div className="ln-panel-title"><h3>{<UiText zh={"工具（MCP）"} />}</h3><button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('mcp')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button></div>
+          <p className="ln-native-help">{<UiText zh={"让助手连上外部工具，比如 GitHub、浏览器、数据库"} />}</p>
+          <div className="ln-cap-list">{tools.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="globe" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
+          {!tools.length&&<p className="ln-picker-empty">{<UiText zh={"还没有工具"} />}</p>}
+        </section>
+        <section className="ln-cap-block" aria-label={uiAttribute('Hooks')}>
+          <div className="ln-panel-title"><h3>{<UiText zh={"Hooks"} />}</h3>{hookSupport==='local'&&<button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('hook')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button>}</div>
+          {hookSupport==='local'
+            ? <><div className="ln-cap-list">{hooks.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="branch" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
+              {!hooks.length&&<p className="ln-picker-empty">{<UiText zh={"还没有 Hook"} />}</p>}</>
+            : <p className="ln-native-help">{hookSupport==='remote'?<UiText zh={"远程主机暂不支持"} />:<UiText zh={"暂不支持"} />}</p>}
+        </section>
+        {error&&<FormMessage error>{error}</FormMessage>}{conflict&&<button type="button" className="ln-action" onClick={reload}>{<UiText zh={"放弃本地修改并重新读取"} />}</button>}
+        {saved&&!dirty&&<FormMessage>{<UiText zh={"已保存，下次运行生效"} />}</FormMessage>}
+        {preview==='ready'&&<FormMessage>{<UiText zh={"检查通过，下次运行会用这份配置"} />}</FormMessage>}
+        {preview==='unsupported'&&<FormMessage>{<UiText zh={"这个 AI 引擎不支持提前检查"} />}</FormMessage>}
+        {preview==='error'&&<FormMessage error>{<UiText zh={"检查没完成，已保存的选择没变"} />}</FormMessage>}
+        <RunDetails runId={currentDelivery?.runId??null} evidence={currentDelivery?.evidence??null} failed={!!currentDelivery?.failed} onRefresh={()=>setDeliveryEpoch(value=>value+1)}/>
+        <footer className="ln-cap-editor-footer"><span><Icon name={dirty?'clock':'check'} size={13}/>{dirty?<UiText zh={"修改尚未保存"} />:uiAttribute("{0} 项已选", keys.length)}</span><button type="button" className="ln-action" disabled={!catalog||dirty||saving||importing||preview==='reading'} onClick={()=>{void inspect()}}>{<UiText zh={"检查下次配置"} />}</button><button type="button" className="ln-action is-primary" disabled={!dirty||saving||importing||conflict} onClick={save}>{saving?<UiText zh={"保存中…"} />:<UiText zh={"保存能力"} />}</button></footer>
+      </>}
+    <SurfaceDialog open={addKind!==null} title={addKind==='mcp'?uiAttribute('工具（MCP）'):addKind==='hook'?uiAttribute('Hooks'):uiAttribute('技能')} theme={theme} onClose={()=>{if(!importing)setAddKind(null)}} className="ln-room-dialog">
+      <div className="ln-room-content">{addKind&&<AssistantCapabilityPicker key={`${agent.agentId}:${addKind}:${epoch}`} embedded initialKind={addKind} environment={environment} threadId={threadId} catalogAgentId={agent.agentId} runtime={agent.runtimeConfiguration?.adapterKind??null} remote={agent.executionAvailability?.location==='remote'} selectedKeys={keys} onSelection={select} theme={theme} disabled={saving||conflict} onBusyChange={setImporting} onCatalogue={readCatalog}/>}</div>
+    </SurfaceDialog>
     <SurfaceDialog open={review!==null} title={uiAttribute("确认能力权限")} description={uiAttribute("仅授权列出的助手、内容和工作范围。")} theme={theme} onClose={()=>{if(!saving)setReview(null)}} className="ln-room-dialog"><div className="ln-room-content">{review&&<>{highRiskToConfirm(items,catalog?.items??[]).map(item=><div className="ln-review-card" key={itemKey(item)}><h3>{item.name}</h3><p>{item.note||'可能执行命令或访问外部资源。'}</p></div>)}{review.entries.map(entry=><div className="ln-review-card" key={entry.id}><h3>{entry.name}</h3><HookScopeSummary scope={entry.scope}/><pre>{entry.body}</pre></div>)}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={saving} onClick={()=>setReview(null)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" disabled={saving} onClick={()=>{void submit(review)}}>{<UiText zh={"确认并保存"} />}</button></footer></>}</div></SurfaceDialog>
   </section>
 }

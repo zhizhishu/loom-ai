@@ -6,17 +6,24 @@ import type { SettingsSectionId } from './settings-sections'
 import {
   SETUP_CHECKLIST_DISMISSED_KEY,
   SETUP_CHECKLIST_ITEMS,
+  SETUP_CHECKLIST_OPTIONAL_ITEMS,
   SETUP_ITEM_ACTIONS,
   setupChecklistRemaining,
   setupChecklistStates,
   type SetupChecklistItem
 } from './setup-checklist'
+import './first-run.css'
 
 const ITEM_LABELS: Record<SetupChecklistItem, string> = {
   assistant: '建立一位助手',
   runtime: '给助手配置 AI 引擎',
-  mcp: '连接一个 MCP 工具',
+  mcp: '连接外部工具',
   workspace: '选择默认工作目录'
+}
+
+const ITEM_DESCRIPTIONS: Partial<Record<SetupChecklistItem, string>> = {
+  mcp: '比如 GitHub、浏览器，让助手能操作它们',
+  workspace: '助手读写文件的默认位置'
 }
 
 /** Mikka setup-checklist 的首启引导：只读现有投影/本地工作区偏好，不发明后端事实；
@@ -43,11 +50,17 @@ export function SetupChecklist({ agents, hasWorkspaceDefault, hasMcpConnection, 
   return <section className="ln-setup-checklist" aria-label={t('开始前的准备')}>
     <header><strong>{t('先把 LOOM 准备好')}</strong><span>{t('还剩 {0} 项', remaining)}</span><IconButton icon="close" label={t('关闭引导')} onClick={dismiss}/></header>
     <ol>{SETUP_CHECKLIST_ITEMS.map(item => {
-      const done = states[item] === 'done'
+      const state = states[item]
+      const done = state === 'done'
+      const optional = SETUP_CHECKLIST_OPTIONAL_ITEMS.includes(item)
       const section = SETUP_ITEM_ACTIONS[item]
-      return <li key={item} data-state={done ? 'done' : 'todo'}>
-        <Icon name={done ? 'check' : 'progress'} size={16}/>
-        <span>{t(ITEM_LABELS[item])}</span>
+      const description = ITEM_DESCRIPTIONS[item]
+      return <li key={item} data-state={state}>
+        <Icon name={done ? 'check' : optional ? 'minus' : 'progress'} size={16}/>
+        <span className="ln-setup-item">
+          <strong>{t(ITEM_LABELS[item])}{optional && <em className="ln-setup-optional">{t('可选')}</em>}</strong>
+          {description && <small>{t(description)}</small>}
+        </span>
         {!done && (item === 'assistant'
           ? <button type="button" onClick={onCreateAssistant}>{t('新建助手')}</button>
           : section ? <button type="button" data-section={section} onClick={() => onOpenSettings(section)}>{t('去设置')}</button> : null)}
