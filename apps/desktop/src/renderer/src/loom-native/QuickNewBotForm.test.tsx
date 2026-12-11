@@ -119,4 +119,23 @@ describe('AI 引擎预选', () => {
     }
     expect(host.querySelector('.ln-qc-form')?.textContent).not.toContain('暂无可用 AI 引擎')
   })
+
+  it('内置 Pi 的 elevated 权限选项不额外拦截一键创建', async () => {
+    const elevatedPi = {
+      ...piInstallation,
+      permissionOptions: [{ key: 'loom_file_access', label: '文件权限', description: '', valueType: 'enum', choices: [], recommendedValue: 'workspace_workflow', scope: 'session', risk: 'elevated', supported: true, required: false, unsupportedReason: null }],
+      snapshot: { permissionSchemaVersion: 4, models: [], permissionOptions: [{ key: 'loom_file_access', label: '文件权限', description: '', valueType: 'enum', choices: [], recommendedValue: 'workspace_workflow', scope: 'session', risk: 'elevated', supported: true, required: false, unsupportedReason: null }] }
+    } as unknown as AdapterInstallation
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    mounted.push({ root, host })
+    await act(async () => {
+      root.render(createElement(QuickNewBotForm, {
+        environment: environment([elevatedPi]), agents: [], theme: 'day', onCreated: () => {}
+      }))
+      await flush()
+    })
+    expect(host.querySelector('.ln-qc-check')).toBeNull()
+  })
 })

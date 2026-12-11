@@ -111,7 +111,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
   useEffect(() => { onDirtyChange?.(touched); return () => onDirtyChange?.(false) }, [touched, onDirtyChange])
 
   const engine = options.find(option => option.kind === engineKind && option.usable) ?? null
-  const risky = engine ? engine.permissionOptions.filter(option => option.risk !== 'normal') : []
+  const risky = engine ? engine.permissionOptions.filter(option => option.risk === 'dangerous') : []
   const cards = engineCards(options)
   const anyUsable = cards.some(option => option.usable)
 

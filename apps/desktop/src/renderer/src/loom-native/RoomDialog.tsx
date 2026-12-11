@@ -290,6 +290,7 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
       </nav>
       {mode === 'assistant' && <QuickNewBotForm environment={environment} agents={people} theme={theme}
         openConversation={!returnToGroup}
+        submitLabel={returnToGroup ? uiAttribute('创建助手') : undefined}
         onCreated={assistantCreated}
         onCancel={() => { if (returnToGroup) { setReturnToGroup(false); setMode('group') } else close() }}
         onDirtyChange={setAssistantDirty} onBusyChange={setAssistantBusy}/>}
