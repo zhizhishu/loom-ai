@@ -110,7 +110,7 @@ describe('live lifecycle: 运行中展开，收尾自动折叠成「已思考 n 
     const view = mount(createElement(ThinkingBubbles, { entries: [entry()], live: true }))
     vi.setSystemTime(new Date('2026-11-27T10:00:03.000Z'))
     view.render(createElement(ThinkingBubbles, { entries: [entry()], live: false }))
-    const button = view.host.querySelector('button.ln-thinking-toggle')!
+    const button = view.host.querySelector<HTMLButtonElement>('button.ln-thinking-toggle')!
     expect(button.getAttribute('aria-expanded')).toBe('false')
 
     act(() => button.click())
@@ -126,7 +126,7 @@ describe('live lifecycle: 运行中展开，收尾自动折叠成「已思考 n 
 
   it('运行中手动收起后，同阶段正文变长仍保持收起；下一次运行阶段重新自动展开', () => {
     const view = mount(createElement(ThinkingBubbles, { entries: [entry()], live: true }))
-    const button = view.host.querySelector('button.ln-thinking-toggle')!
+    const button = view.host.querySelector<HTMLButtonElement>('button.ln-thinking-toggle')!
     act(() => button.click())
     expect(button.getAttribute('aria-expanded')).toBe('false')
 
