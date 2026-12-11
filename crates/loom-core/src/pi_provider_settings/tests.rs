@@ -264,7 +264,11 @@ fn model_ids_suggest_reasoning_only_for_known_reasoning_families() {
         ("O3-mini", true),
         ("deepseek-v4.1-flash", true),
     ] {
-        assert_eq!(model_id_suggests_reasoning(model_id), expected, "{model_id}");
+        assert_eq!(
+            model_id_suggests_reasoning(model_id),
+            expected,
+            "{model_id}"
+        );
     }
 }
 
@@ -280,8 +284,14 @@ fn a_new_reasoning_model_is_written_with_a_suggested_reasoning_flag() {
         &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
     )
     .unwrap();
-    assert_eq!(models["providers"][PROVIDER_ID]["models"][0]["reasoning"], true);
-    assert_eq!(get(database.connection(), &data).unwrap()["reasoning"], true);
+    assert_eq!(
+        models["providers"][PROVIDER_ID]["models"][0]["reasoning"],
+        true
+    );
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["reasoning"],
+        true
+    );
 }
 
 #[test]
@@ -297,7 +307,10 @@ fn an_explicit_reasoning_choice_overrides_the_model_id_suggestion() {
         &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
     )
     .unwrap();
-    assert_eq!(models["providers"][PROVIDER_ID]["models"][0]["reasoning"], false);
+    assert_eq!(
+        models["providers"][PROVIDER_ID]["models"][0]["reasoning"],
+        false
+    );
     // An already stored model follows the form's current choice on a later save.
     let mut params = saved_params(None, 0);
     params.model_id = "deepseek-chat".into();
@@ -329,12 +342,21 @@ fn a_stored_model_without_reasoning_is_neither_reinterpreted_nor_rewritten() {
         r#"{"providers":{"loom":{"name":"LOOM","baseUrl":"https://gateway.example/v1","api":"openai-completions","models":[{"id":"oct-model"}]}}}"#,
     );
     // A persisted model without the field reports nothing; it is not guessed from its ID.
-    assert!(get(database.connection(), &data).unwrap().get("reasoning").is_none());
+    assert!(
+        get(database.connection(), &data)
+            .unwrap()
+            .get("reasoning")
+            .is_none()
+    );
     // A save that does not carry an explicit choice preserves the stored shape.
     save(&mut database, &data, saved_params(None, 0)).unwrap();
     let models: Value =
         serde_json::from_str(&std::fs::read_to_string(&models_path).unwrap()).unwrap();
-    assert!(models["providers"][PROVIDER_ID]["models"][0].get("reasoning").is_none());
+    assert!(
+        models["providers"][PROVIDER_ID]["models"][0]
+            .get("reasoning")
+            .is_none()
+    );
 }
 
 #[test]

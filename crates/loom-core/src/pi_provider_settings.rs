@@ -536,7 +536,9 @@ fn default_model(model_id: &str, reasoning: Option<bool>) -> Value {
 /// The settings form mirrors this exact rule, so it lives here as one list and one token set.
 pub(crate) fn model_id_suggests_reasoning(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
-    for marker in ["deepseek", "reasoner", "thinking", "qwq", "qwen3", "gpt-5", "claude"] {
+    for marker in [
+        "deepseek", "reasoner", "thinking", "qwq", "qwen3", "gpt-5", "claude",
+    ] {
         if id.contains(marker) {
             return true;
         }

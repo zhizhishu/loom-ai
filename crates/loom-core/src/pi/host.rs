@@ -5351,8 +5351,9 @@ fn create_missing_pi_session_parent(parent: &Path) -> Result<()> {
                 }
             }
             Err(error) => {
-                return Err(anyhow::Error::new(error)
-                    .context("Pi Session file parent is unavailable"));
+                return Err(
+                    anyhow::Error::new(error).context("Pi Session file parent is unavailable")
+                );
             }
         }
     }
@@ -7322,7 +7323,10 @@ done
         )
         .await
         .unwrap_err();
-        assert!(error.to_string().contains("not a regular directory"), "{error}");
+        assert!(
+            error.to_string().contains("not a regular directory"),
+            "{error}"
+        );
         assert!(!target.join("session.jsonl").exists());
         // A symlinked intermediate directory cannot hide a missing leaf parent either.
         let alias = sessions.join("alias");
@@ -7340,7 +7344,10 @@ done
         )
         .await
         .unwrap_err();
-        assert!(error.to_string().contains("not a regular directory"), "{error}");
+        assert!(
+            error.to_string().contains("not a regular directory"),
+            "{error}"
+        );
         assert!(!target.join("nested").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
