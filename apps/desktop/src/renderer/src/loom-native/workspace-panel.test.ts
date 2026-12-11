@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { moveConversation, movePanel, panelFor, modeFor, readPanelPreference, scopedBundles, type PanelRoute } from './workspace-panel'
 import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
-import { AssistantCreateWizard } from './AssistantCreateWizard'
+import { QuickNewBotForm } from './QuickNewBotForm'
 import type { BusinessEnvironment } from '../business-environment'
 import type { WorkBundle } from './types'
 
@@ -52,16 +52,16 @@ describe('nameless assistant starting points',()=>{
   it('applies a starting point to role, purpose and style only, never to the name',()=>{
     const starter=ASSISTANT_ROLE_STARTERS[0]
     const typed={ name:'周小北', role:'', purpose:'', style:[] as string[] }
-    // 与向导的起点选择同一种写法：只把 role/purpose/style 铺上去，名称保持用户写下的内容。
+    // 与助手页的起点选择同一种写法：只把 role/purpose/style 铺上去，名称保持用户写下的内容。
     const applied={ ...typed, role:starter.role, purpose:starter.purpose, style:[...starter.style] }
     expect(applied.name).toBe('周小北')
     expect(Object.keys(applied).sort()).toEqual(['name','purpose','role','style'])
     expect(JSON.stringify(applied)).not.toMatch(/model|permission|runtime/i)
   })
   it('starts a new assistant with an empty name that the user has to write',()=>{
-    const html=renderToStaticMarkup(createElement(AssistantCreateWizard,{
+    const html=renderToStaticMarkup(createElement(QuickNewBotForm,{
       environment:{ client:{} } as BusinessEnvironment, agents:[], theme:'day',
-      onCreated:()=>{}, onDirtyChange:()=>{}, onBusyChange:()=>{}
+      onCreated:()=>{}
     }))
     expect(html).toContain('aria-label="新助手名称"')
     expect(html).not.toMatch(/aria-label="新助手名称"[^>]*value="[^"]/)

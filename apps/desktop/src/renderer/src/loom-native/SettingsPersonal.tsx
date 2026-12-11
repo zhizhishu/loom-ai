@@ -1,4 +1,4 @@
-// 设置 › 个人：账户、偏好设置、通知、快捷键、记忆、数据与诊断、关于这七个分区。
+// 设置 › 个人：账户、偏好设置（含通知与快捷键）、记忆、数据与诊断、关于这五个分区。
 //
 // 这一层是 LOOM 自己的装配代码：全页唯一的 h1 由 SettingsPage 画，这里只排分组（h2）与设置行；
 // 账户与偏好的读写一律经 BusinessEnvironment 暴露的真实业务端口完成（个人信息来自
@@ -71,6 +71,17 @@ function rendererPlatform(): NodeJS.Platform | undefined {
 /** 分区里挂一整块既有业务面板：只在进入该分区时加载，加载期间保留行骨架而不是空白。 */
 function LazyPanel({ label, rows, children }: { label: string; rows: number; children: ReactNode }) {
   return <Suspense fallback={<SettingsLoading label={label} rows={rows}/>}>{children}</Suspense>
+}
+
+/** 偏好设置里的子分区：嵌进来的整块面板自带卡片，所以这里只重复 `SettingsSection` 的 h2 标题
+ *  与 4px 的标题/内容间距，不再套一层行卡片（两层卡片会互相描边）。 */
+function SettingsSubsection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return <section className="ln-settings-section" aria-labelledby={id}>
+    <header className="ln-settings-section-head">
+      <div className="ln-settings-section-copy"><h2 id={id} className="ln-settings-section-title">{title}</h2></div>
+    </header>
+    {children}
+  </section>
 }
 
 /** Host 调用也可能同步抛出（端口缺失、桥接被裁剪）：统一转成 rejection，让「读不到」与
@@ -150,13 +161,15 @@ export function AccountSection({ theme, onLogout, onRefreshWorkspace, onAccountD
 
 /**
  * 偏好设置: appearance, interface language, this machine owner's administrator permissions,
- * the window's close behavior where the platform has one, and the composer's Enter behavior.
+ * the window's close behavior where the platform has one, the composer's Enter behavior,
+ * and the notification and shortcut blocks merged in from their retired sections.
  *
  * 主题与语言都是「选中即生效」：主题由宿主直接应用，语言由 `interface-language` 的本地快照
  * 统一发布，本文件不改这两条通道，只补界面必须如实说明的部分——语言写入失败时快照停在原值、
  * 行里保留失败的这一次选择并给出重试。管理员权限是逐个键的 Host 写入，见下方 port。
  */
-export function PreferencesSection({ environment, theme, onTheme }: SettingsPersonalProps) {
+export function PreferencesSection(props: SettingsPersonalProps) {
+  const { environment, theme, onTheme } = props
   const t = useUiText()
   const generalPreferences = environment.preferences.generalPreferences
   const language = useInterfaceLanguageSnapshot()
@@ -186,6 +199,9 @@ export function PreferencesSection({ environment, theme, onTheme }: SettingsPers
       <div className="ln-settings-surface"><WindowCloseSettings api={windowClose}/></div>
     </SettingsSection>}
     <ComposerSendPreference/>
+    {/* 通知与快捷键并进偏好设置：各自带一条子分区标题，全页仍然只有 SettingsPage 画的那一个 h1。 */}
+    <NotificationsSection {...props}/>
+    <ShortcutsSection {...props}/>
   </>
 }
 
@@ -373,16 +389,21 @@ function useLanguagePreferenceWrite(api: GeneralPreferencesApi): LanguageWriteSt
 }
 
 /** 通知: the existing notification preference surface — in-app switches only, no push timing
- * and no external channel in this build. Its own read/save/rollback states stay inside it. */
+ * and no external channel in this build. Its own read/save/rollback states stay inside it.
+ * 现在作为偏好设置的子分区；标题由本函数自己画，不另起页头。 */
 export function NotificationsSection(_props: SettingsPersonalProps) {
   const t = useUiText()
-  return <LazyPanel label={t('正在打开通知设置…')} rows={6}><NotificationSettingsLazy/></LazyPanel>
+  return <SettingsSubsection id="settings-notifications" title={t('通知')}>
+    <LazyPanel label={t('正在打开通知设置…')} rows={6}><NotificationSettingsLazy/></LazyPanel>
+  </SettingsSubsection>
 }
 
-/** 快捷键: the existing binding table (record, validate, save, restore). */
+/** 快捷键: the existing binding table (record, validate, save, restore). 同样作为偏好设置的子分区。 */
 export function ShortcutsSection(_props: SettingsPersonalProps) {
   const t = useUiText()
-  return <LazyPanel label={t('正在打开快捷键设置…')} rows={6}><ShortcutSettingsLazy/></LazyPanel>
+  return <SettingsSubsection id="settings-shortcuts" title={t('快捷键')}>
+    <LazyPanel label={t('正在打开快捷键设置…')} rows={6}><ShortcutSettingsLazy/></LazyPanel>
+  </SettingsSubsection>
 }
 
 /** 记忆: the existing library view with the full teammate roster, so its own scope filter and

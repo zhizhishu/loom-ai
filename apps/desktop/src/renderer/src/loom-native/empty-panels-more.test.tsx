@@ -27,8 +27,7 @@ it('uses the shared empty pattern when creating a room without assistants', () =
     environment,
     agents: [],
     onClose: () => {},
-    onCreated: async () => {},
-    onNewAssistant: () => {}
+    onCreated: async () => {}
   }))
   expect(html).toContain('data-slot="empty"')
   expect(html).toContain('data-slot="empty-icon"')

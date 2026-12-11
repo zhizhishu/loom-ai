@@ -35,7 +35,7 @@ function assistantStatus(agent: AgentProfile): string {
 export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null, automationsOpen = false, onOpenAutomations }: {
   agents: AgentProfile[]; items: ConversationItem[]; selectedId: string | null; loading: boolean
   onSelect(item: ConversationItem): void
-  /** 列表头的 ＋ 只开新群聊；新单聊是左侧 rail 那一个 ＋。 */
+  /** 列表头的 ＋ 只开新群聊；新助手是左侧 rail 那一个 ＋。 */
   onCreate(): void; onCollapse(): void; onEditAssistant?(agentId: string): void
   /** 已经读过的群成员名单（threadId → agentId）。只读缓存，挂一行不会发请求。 */
   groupRosters?: Readonly<Record<string, readonly string[]>>
@@ -126,7 +126,7 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
             <Icon name="settings" size={14}/></button>}
         </div>
       })}
-      {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('还没有对话')}</EmptyTitle><EmptyDescription>{uiAttribute('先建一个群聊，或从左侧 ＋ 开始单聊。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{uiAttribute('新建群聊')}</button></EmptyContent></Empty>}
+      {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('还没有对话')}</EmptyTitle><EmptyDescription>{uiAttribute('先新建一个助手或群聊')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{uiAttribute('新建群聊')}</button></EmptyContent></Empty>}
     </div>
     {onOpenAutomations && <div className="ln-sidebar-pages">
       <button type="button" className={`ln-sidebar-page${automationsOpen ? ' is-active' : ''}`} aria-current={automationsOpen ? 'page' : undefined} onClick={() => onOpenAutomations?.()}>
