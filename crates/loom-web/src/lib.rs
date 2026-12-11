@@ -5451,17 +5451,21 @@ mod tests {
             super::new_token().unwrap()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let (identities, _) =
-            super::IdentityStore::open(&dir, false, None, None).unwrap();
+        let (identities, _) = super::IdentityStore::open(&dir, false, None, None).unwrap();
         let admin_token = super::new_token().unwrap();
         let sessions = super::Sessions::new(&admin_token).unwrap();
         let (_, owner_session) = sessions
-            .login(&admin_token, "personal-browser".to_owned(), super::new_token().unwrap())
+            .login(
+                &admin_token,
+                "personal-browser".to_owned(),
+                super::new_token().unwrap(),
+            )
             .unwrap();
         assert!(identities.get_user(&owner_session.cloud_user_id).is_none());
 
-        let personal = super::auth_me_user(&identities, super::Deployment::Personal, &owner_session)
-            .expect("personal mode owner session must resolve via /auth/me");
+        let personal =
+            super::auth_me_user(&identities, super::Deployment::Personal, &owner_session)
+                .expect("personal mode owner session must resolve via /auth/me");
         assert_eq!(personal.id, super::auth::CLOUD_OWNER_ID);
         assert_eq!(personal.role, super::UserRole::Owner);
         assert_eq!(personal.status, super::identity_store::UserStatus::Active);
