@@ -5454,13 +5454,7 @@ mod tests {
         let (identities, _) = super::IdentityStore::open(&dir, false, None, None).unwrap();
         let admin_token = super::new_token().unwrap();
         let sessions = super::Sessions::new(&admin_token).unwrap();
-        let (_, owner_session) = sessions
-            .login(
-                &admin_token,
-                "personal-browser".to_owned(),
-                super::new_token().unwrap(),
-            )
-            .unwrap();
+        let (_, owner_session) = sessions.login(&admin_token).unwrap();
         assert!(identities.get_user(&owner_session.cloud_user_id).is_none());
 
         let personal =
