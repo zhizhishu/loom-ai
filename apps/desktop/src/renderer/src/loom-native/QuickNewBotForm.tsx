@@ -209,7 +209,11 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
     </label>
     {touched && problems.length > 0 && <FormMessage error>{problems.map(problem => uiAttribute(problem.message)).join(' ')}</FormMessage>}
     <details className="ln-qc-avatar" onToggle={event => setAvatarOpen(event.currentTarget.open)}>
-      <summary>{<UiText zh={"头像"} />}</summary>
+      <summary>
+        <span>{<UiText zh={"头像"} />}</span>
+        <small className="ln-qc-summary-meta">{avatarRef ? <UiText zh={"已设为自定义头像"} /> : <UiText zh={"正在使用自动头像"} />}</small>
+        <Icon name="down" size={14} className="ln-qc-chevron"/>
+      </summary>
       {avatarOpen && <AssistantAvatarPicker client={environment.client} value={avatarRef} disabled={busy}
         onBusyChange={setAvatarBusy} onChange={value => { setAvatarRef(value); edited() }}/>}
     </details>
@@ -236,7 +240,11 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
       </div>
       {!loading && !optionsError && !anyUsable && <p className="ln-qc-muted">{<UiText zh={"暂无可用 AI 引擎，可稍后在助手管理里设置"} />}</p>}
     </section>
-    <details className="ln-qc-more"><summary>{<UiText zh={"更多选项（人设 / 工作目录）"} />}</summary>
+    <details className="ln-qc-more">
+      <summary>
+        <span>{<UiText zh={"更多选项（人设 / 工作目录）"} />}</span>
+        <Icon name="down" size={14} className="ln-qc-chevron"/>
+      </summary>
       <label className="ln-field"><span>{<UiText zh={"人设"} />}</span>
         <textarea aria-label={uiAttribute('人设')} rows={3} value={persona} disabled={busy}
           placeholder={uiAttribute('可选，写清这个助手负责什么')} onChange={event => { setPersona(event.target.value); edited() }}/>

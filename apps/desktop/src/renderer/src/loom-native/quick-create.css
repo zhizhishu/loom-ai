@@ -22,10 +22,16 @@
 .ln-qc-engine-tag{flex:0 0 auto;padding:4px 8px;border-radius:999px;background:color-mix(in srgb,var(--ln-success) 10%,transparent);color:var(--ln-success);font-size:11px;font-style:normal;white-space:nowrap}
 .ln-qc-check{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.6}
 .ln-qc-check input{margin:4px 0 0;accent-color:var(--ln-blue);width:16px;height:16px;flex:0 0 16px}
-.ln-qc-more,.ln-qc-avatar{border-top:1px solid var(--ln-soft-line);padding-top:16px}
-.ln-qc-more>summary,.ln-qc-avatar>summary{cursor:pointer;color:var(--ln-text);font-size:12px;padding:4px 0}
+.ln-qc-more,.ln-qc-avatar{border-top:1px solid var(--ln-soft-line);padding-top:12px}
+.ln-qc-more>summary,.ln-qc-avatar>summary{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--ln-text);font-size:12px;font-weight:500;padding:8px 10px;margin:0 -10px;border-radius:var(--ln-radius-md,8px);transition:background-color 150ms ease}
+.ln-qc-more>summary:hover,.ln-qc-avatar>summary:hover{background:var(--ln-hover)}
+.ln-qc-more>summary>span,.ln-qc-avatar>summary>span{flex:1;min-width:0}
+.ln-qc-summary-meta{color:var(--ln-muted);font-size:11px;font-weight:400}
+.ln-qc-chevron{flex:0 0 auto;color:var(--ln-muted);transform:rotate(-90deg);transition:transform 160ms var(--ease-out,ease)}
+.ln-qc-more[open]>summary .ln-qc-chevron,.ln-qc-avatar[open]>summary .ln-qc-chevron{transform:rotate(0deg)}
 .ln-qc-more[open]>summary,.ln-qc-avatar[open]>summary{margin-bottom:12px}
 .ln-qc-more .ln-field{margin:0 0 12px}
+.ln-qc-form>.ln-form-actions{position:sticky;bottom:-24px;z-index:2;background:var(--ln-bg);padding:14px 0 24px;margin-bottom:-24px}
 /* 头像卡片收进「头像」折叠项：这里自带一套紧凑尺寸，不依赖向导样式表。 */
 .ln-qc-avatar .ln-assistant-avatar{display:flex;align-items:flex-start;gap:16px;margin:0;padding:0;border:0;background:none}
 .ln-qc-avatar .ln-assistant-avatar-preview{flex:0 0 64px;width:64px;height:64px;display:grid;place-items:center;border-radius:var(--ln-radius-md,8px);background:var(--ln-soft-fill)}
