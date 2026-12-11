@@ -12,7 +12,7 @@
 .ln-bot-board-search input { width: 100%; min-width: 0; min-height: 40px; border: 0; background: transparent; color: var(--ln-text); font: inherit; font-size: 13px; }
 .ln-bot-board-search input::placeholder { color: var(--ln-muted); }
 .ln-board-filter { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; max-width: 100%; padding: 3px; border-radius: 999px; background: var(--ln-soft-fill); overflow-x: auto; }
-.ln-board-filter label { position: relative; display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 38px; padding: 0 12px; border-radius: 999px; color: var(--ln-muted); font-size: 12px; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.ln-board-filter label { position: relative; display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 38px; padding: 0 12px; border-radius: 999px; color: var(--ln-muted); font-size: 12px; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .ln-board-filter label:hover { color: var(--ln-text); }
 .ln-board-filter label.is-selected { color: var(--ln-text); background: var(--ln-glass-raised); box-shadow: 0 1px 3px rgb(0 0 0 / .07); }
 .ln-board-filter input { position: absolute; inset: 0; opacity: 0; pointer-events: none; }

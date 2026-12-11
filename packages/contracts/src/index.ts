@@ -2098,6 +2098,8 @@ export interface AgentRunView {
   a2aRootAgentRunId: string | null
   a2aDepth: number
   executionEvidenceCount: number
+  /** Evidence rows that can become a visible tool row; absent on older Hosts. */
+  executionToolCount?: number
   executionEvidenceChangeSequence: number
   hasUnsettledExternalEffects: boolean
   workspace: {

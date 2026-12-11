@@ -11,11 +11,11 @@ export function ChoiceMenu({ value, choices, onChange, label, theme = 'day', dis
   theme?: 'day' | 'night'; disabled?: boolean; className?: string; testId?: string
 }) {
   const selected = choices.find(item => item.value === value)
-  return <Menu.Root><Menu.Trigger asChild><button type="button" className={`ln-choice ${className}`} data-testid={testId} aria-label={label} disabled={disabled}>
+  return <Menu.Root><Menu.Trigger asChild><button type="button" className={`ln-choice ${className}`} data-testid={testId} data-slot="choice-trigger" aria-label={label} disabled={disabled}>
     {selected?.icon}<span>{selected?.label ?? '请选择'}</span><Icon name="down" size={13}/>
   </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
-    <Menu.Content className="ln-choice-menu" align="end" sideOffset={7} collisionPadding={12}>
-      <Menu.RadioGroup value={value} onValueChange={onChange}>{choices.map(choice => <Menu.RadioItem key={choice.value} value={choice.value} className="ln-choice-item" disabled={choice.disabled}>
+    <Menu.Content className="ln-choice-menu" data-slot="choice-menu" align="end" sideOffset={8} collisionPadding={12}>
+      <Menu.RadioGroup value={value} onValueChange={onChange}>{choices.map(choice => <Menu.RadioItem key={choice.value} value={choice.value} className="ln-choice-item" data-slot="choice-item" disabled={choice.disabled}>
         {choice.icon}<span><strong>{choice.label}</strong>{choice.description && <small>{choice.description}</small>}</span>
         <Menu.ItemIndicator className="ln-choice-check"><Icon name="check" size={15}/></Menu.ItemIndicator>
       </Menu.RadioItem>)}</Menu.RadioGroup>
@@ -38,11 +38,11 @@ export function SurfaceDialog({ open, title, description, theme = 'day', onClose
     }
   }
   return <Dialog.Root open={open} onOpenChange={value => { if (!value) onClose() }}><Dialog.Portal>
-    <div className="ln-portal" data-theme={theme}>{!page && <Dialog.Overlay className="ln-modal-backdrop"/>}
-      <Dialog.Content className={`ln-surface-dialog ${page ? 'ln-page-dialog' : ''} ${className}`} onOpenAutoFocus={openFocus} onCloseAutoFocus={onCloseAutoFocus} {...(!description ? { 'aria-describedby': undefined } : {})}>
+    <div className="ln-portal" data-theme={theme}>{!page && <Dialog.Overlay className="ln-modal-backdrop" data-slot="dialog-backdrop"/>}
+      <Dialog.Content className={`ln-surface-dialog ${page ? 'ln-page-dialog' : ''} ${className}`} data-slot="dialog" onOpenAutoFocus={openFocus} onCloseAutoFocus={onCloseAutoFocus} {...(!description ? { 'aria-describedby': undefined } : {})}>
         <header className={`ln-surface-title ${page ? 'is-page' : ''}`}><div className={page ? 'ln-page-titlebar' : ''}>
           {page && <button type="button" className="ln-page-back" data-testid="surface-dialog-back" aria-label={closeLabel} onClick={onClose}><Icon name="left" size={16}/><span>{closeLabel}</span></button>}
-          <div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>
+          <div><Dialog.Title data-slot="dialog-title">{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>
         </div>
           {!page && <button type="button" className="ln-icon-button" data-testid="surface-dialog-close" aria-label={closeLabel} onClick={onClose}><Icon name="close"/></button>}</header>
         {children}

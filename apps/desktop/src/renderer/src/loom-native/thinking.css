@@ -29,94 +29,186 @@
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  margin: 0 0 8px;
+  margin: 0 0 var(--ln-space-2);
   border: 0;
   border-radius: 0;
   background: transparent;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ln-muted);
   /* 不在这里裁切：overflow:hidden 会把按钮的 focus-visible 焦点环一起裁掉（键盘可达性）。
      溢出裁切只落在正文 pre（max-height + overflow-y:auto）上。 */
 }
 
+/* 工具卡自己带 margin-top：思考块紧贴它时不要再叠一份间距。 */
+.ln-thinking-bubble:has(+ .ln-chat-tools-shell) {
+  margin-bottom: 0;
+}
+
 .ln-thinking-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  box-sizing: border-box;
-  width: 100%;
+  display: grid;
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
-  padding: 0 0 4px;
-  border-radius: 8px;
+  min-height: 32px;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ln-space-2);
+  box-sizing: border-box;
+  padding: 0 var(--ln-space-2);
+  border: 0;
+  border-radius: var(--ln-radius-md);
+  background: transparent;
   color: var(--ln-muted);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  line-height: 20px;
   text-align: left;
   user-select: none;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .ln-thinking-toggle:hover {
+  background: var(--ln-state-hover);
   color: var(--ln-text);
+}
+
+.ln-thinking-toggle:active {
+  background: var(--ln-state-press);
+}
+
+.ln-thinking-toggle:focus-visible {
+  outline: 2px solid var(--ln-focus);
+  outline-offset: 2px;
+}
+
+/* 折叠指示是内联 svg chevron：收起朝右（-90deg），展开朝下（0）。 */
+.ln-thinking-bubble svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  max-width: 14px;
+  max-height: 14px;
+  flex: none;
+}
+
+.ln-thinking-chevron {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  color: var(--ln-muted);
+}
+
+.ln-thinking-chevron svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  transform: rotate(-90deg);
+  transition: transform 200ms var(--ease-out);
+}
+
+.ln-thinking-toggle:hover .ln-thinking-chevron,
+.ln-thinking-toggle:focus-visible .ln-thinking-chevron {
+  color: var(--ln-text);
+}
+
+.ln-thinking-toggle[aria-expanded="true"] .ln-thinking-chevron svg {
+  transform: rotate(0);
+}
+
+.ln-thinking-pulse {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ln-thinking-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ln-message-with-thinking > .ln-thinking-bubble:last-child {
   margin-bottom: 0;
 }
 
-/* 折叠指示：去掉原生 marker 后只留自己的 ▸，展开时转向下。 */
-.ln-thinking-toggle::before {
-  content: '▸';
-  display: inline-block;
-  flex: none;
-  transition: transform 0.15s ease;
+/* 折叠体：外层 grid 0fr -> 1fr，hidden 时仍保持 grid，退出动画能跑完再切 visibility。 */
+.ln-thinking-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 240ms var(--ease-out), opacity 180ms var(--ease-out), visibility 0s linear 0s;
 }
 
-.ln-thinking-toggle[aria-expanded="true"]::before {
-  transform: rotate(90deg);
+.ln-app .ln-thinking-body[hidden] {
+  display: grid !important;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 240ms var(--ease-out), opacity 180ms var(--ease-out), visibility 0s linear 240ms;
 }
 
-.ln-thinking-title {
-  min-width: 0;
+.ln-thinking-body > .ln-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* 正文是 Core 已遮蔽的纯文本：保留原始换行，长行（390px 手机宽也一样）折行不横向溢出。 */
-.ln-thinking-bubble > pre {
+.ln-thinking-body pre {
   box-sizing: border-box;
   max-width: 100%;
-  margin: 0;
-  padding: 8px 0 10px;
-  border-top: 1px solid var(--ln-line);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12.5px;
-  line-height: 1.55;
+  max-height: 320px;
+  margin: var(--ln-space-1) 0 0;
+  padding: var(--ln-space-2) var(--ln-space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--ln-line);
+  border-radius: var(--ln-radius-lg);
+  background: none;
   color: var(--ln-muted);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  max-height: 320px;
-  overflow-y: auto;
 }
 
 /* 截断只报事实，不给「查看完整内容」之类出口（Core 不再提供按需读取完整证据）。 */
-.ln-thinking-bubble > .ln-thinking-truncated {
+.ln-thinking-truncated {
   margin: 0;
-  padding: 0 0 9px;
-  font-size: 11.5px;
-  line-height: 1.5;
+  padding: var(--ln-space-1) 0 0 var(--ln-space-3);
   color: var(--ln-muted);
-  opacity: 0.85;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-@media (max-width: 480px) {
-  /* 手机窄栏内部收紧一点，气泡本身仍占满可用宽度，不额外撑宽。 */
-  .ln-thinking-bubble > pre { padding: 7px 0 9px; }
-  .ln-thinking-bubble > .ln-thinking-truncated { padding: 0 0 8px; }
-}
-
+/* 减少动画：折叠退化为就地淡入淡出，chevron 立即到位；ThinkingLoader 的脉冲继续跑。 */
 @media (prefers-reduced-motion: reduce) {
-  /* 脉冲动画由 ThinkingLoader 自己处理；这里只关掉折叠箭头的过渡。 */
-  .ln-thinking-toggle::before {
+  .ln-app .ln-thinking-body {
+    transition: opacity 140ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  .ln-app .ln-thinking-body[hidden] {
+    transition: opacity 140ms var(--ease-out), visibility 0s linear 140ms;
+  }
+
+  .ln-thinking-chevron svg {
     transition: none;
   }
+}
+
+:root[data-motion-preference="reduce"] .ln-app .ln-thinking-body {
+  transition: opacity 140ms var(--ease-out), visibility 0s linear 0s;
+}
+
+:root[data-motion-preference="reduce"] .ln-app .ln-thinking-body[hidden] {
+  transition: opacity 140ms var(--ease-out), visibility 0s linear 140ms;
+}
+
+:root[data-motion-preference="reduce"] .ln-thinking-chevron svg {
+  transition: none;
 }
