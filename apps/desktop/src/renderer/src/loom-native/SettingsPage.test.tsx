@@ -123,7 +123,7 @@ const renderPage = (section: SettingsSectionId, environment: BusinessEnvironment
   section, onSection() {}, environment, agents: [], theme: 'day', onTheme() {},
   onManageAssistants() {}, onStartWorkspace() {}, onChanged() {}
 } satisfies SettingsPageProps))
-const page = (section: SettingsSectionId) => renderPage(section)
+const page = (section: SettingsSectionId, environment?: BusinessEnvironment) => renderPage(section, environment)
 const h1 = (html: string) => (html.match(/<h1[\s>]/g) ?? []).length
 /** 只在 Web 所有者那里注入的管理端口：有它才有第 10 个分区「用户与权限」。 */
 const adminEnvironment = (): BusinessEnvironment => ({
