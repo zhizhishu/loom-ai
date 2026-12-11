@@ -111,7 +111,7 @@ describe('workspace search', () => {
     await press('ArrowDown')
     await press('ArrowDown')
     await type(combobox(), 'mcp')
-    expect(selected()[0].querySelector('strong')?.textContent).toBe('连接')
+    expect(selected()[0].querySelector('strong')?.textContent).toBe('外部工具')
     expect((await press('Enter', { isComposing: true })).defaultPrevented).toBe(false)
     expect((await press('Enter', { keyCode: 229 })).defaultPrevented).toBe(false)
     expect(handlers.onClose).not.toHaveBeenCalled()

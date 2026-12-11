@@ -5,18 +5,18 @@
 // 「导航里有、页面里没有」的第二份清单。
 //
 // 三条长期约束：
-// 1. 表的顺序就是导航顺序；分组只有 个人 与 本机与运行 两组。
+// 1. 表的顺序就是导航顺序；分组只有 管理、个人、本机与运行 三组。
 // 2. id 同时是本地存储值（`loom.settings.section`）与深链接值（`?section=<id>`），
 //    改名等于换地址，只能靠下面的旧 id 映射兜住。
 // 3. 分区标题是中文源键，画的时候才过界面语言目录；表里不存译文。
 import type { IconName } from './icons'
 
-/** LOOM 设置页的 11 个分区：7 个个人 + 4 个本机与运行。 */
+/** LOOM 设置页的 10 个分区：1 个管理 + 5 个个人 + 4 个本机与运行。
+ *  `users` 只在注入了管理端口的 Web 所有者那里出现，桌面端默认看不到（见 `visibleSettingsSections`）。 */
 export type SettingsSectionId =
+  | 'users'
   | 'account'
   | 'preferences'
-  | 'notifications'
-  | 'shortcuts'
   | 'memory'
   | 'diagnostics'
   | 'about'
@@ -25,8 +25,9 @@ export type SettingsSectionId =
   | 'connections'
   | 'devices'
 
-/** `personal` 是个人（账号与偏好），`machine` 是本机与运行（这台机器和它的运行端）。 */
-export type SettingsSectionGroup = 'personal' | 'machine'
+/** `admin` 是管理（多用户实例的成员与登录），`personal` 是个人（账号与偏好），
+ *  `machine` 是本机与运行（这台机器和它的运行端）。 */
+export type SettingsSectionGroup = 'admin' | 'personal' | 'machine'
 
 export interface SettingsSectionDef {
   id: SettingsSectionId
@@ -39,32 +40,32 @@ export interface SettingsSectionDef {
 }
 
 /** 分组标题同样参与搜索：中文界面按中文组名找，英文界面按英文组名找。 */
-export const SETTINGS_GROUP_TITLES: Record<SettingsSectionGroup, string> = { personal: 'Account', machine: 'Machine' }
+export const SETTINGS_GROUP_TITLES: Record<SettingsSectionGroup, string> = { admin: 'Admin', personal: 'Account', machine: 'Machine' }
 /** 中文源键，规则与 `title` 相同：画的时候才翻译。 */
-export const SETTINGS_GROUP_LABELS: Record<SettingsSectionGroup, string> = { personal: '个人', machine: '电脑与引擎' }
-/** 分组顺序：与页面读完的先后一致，个人在前。 */
-export const SETTINGS_GROUPS: readonly SettingsSectionGroup[] = ['personal', 'machine']
+export const SETTINGS_GROUP_LABELS: Record<SettingsSectionGroup, string> = { admin: '管理', personal: '个人', machine: '电脑与引擎' }
+/** 分组顺序：与页面读完的先后一致，管理在前，其次个人，最后本机与运行。 */
+export const SETTINGS_GROUPS: readonly SettingsSectionGroup[] = ['admin', 'personal', 'machine']
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
-  // 个人（7）：这台电脑上的账号、偏好、快捷键、记忆、诊断与版本。
+  // 管理（1）：多用户实例的成员、邀请与登录。桌面端不注入管理端口，整组不出现。
+  { id: 'users', group: 'admin', title: '用户与权限', icon: 'lock', keywords: '成员 邀请 登录 停用 启用 删除 权限 邮件 审计' },
+  // 个人（5）：这台电脑上的账号、偏好（含通知与快捷键）、记忆、诊断与版本。
   { id: 'account', group: 'personal', title: '账户', icon: 'user', keywords: '个人资料 显示名 头像 账号 连接 退出' },
-  { id: 'preferences', group: 'personal', title: '偏好设置', icon: 'settings', keywords: '外观 主题 浅色 深色 语言 中文 English 窗口关闭' },
-  { id: 'notifications', group: 'personal', title: '通知', icon: 'bell', keywords: '提醒 通知 开关 审批 完成 失败' },
-  { id: 'shortcuts', group: 'personal', title: '快捷键', icon: 'command', keywords: '键盘 按键 组合键 恢复默认' },
+  { id: 'preferences', group: 'personal', title: '偏好设置', icon: 'settings', keywords: '外观 主题 浅色 深色 语言 中文 English 窗口关闭 通知 提醒 快捷键 键盘 按键 组合键 恢复默认' },
   { id: 'memory', group: 'personal', title: '记忆', icon: 'bulb', keywords: '记忆条目 待确认 建议' },
   { id: 'diagnostics', group: 'personal', title: '数据与诊断', icon: 'file', keywords: '诊断 日志 导出 数据目录 数据库 修复' },
   { id: 'about', group: 'personal', title: '关于', icon: 'info', keywords: '版本 更新 检查更新 安装 说明' },
-  // 本机与运行（4）：这台机器的目录、运行端、连接与设备。
-  { id: 'workspace', group: 'machine', title: '工作目录', icon: 'files', keywords: '项目 目录 默认运行根 工作区 收藏' },
+  // 本机与运行（4）：这台机器的运行端、外部工具、工作目录与设备。
   { id: 'runtime', group: 'machine', title: 'AI 引擎', icon: 'branch', keywords: 'claude codex dsh pi 引擎 模型 安装 检查' },
-  // 连接：MCP 与技能共用一页，页内分段由 McpConnections 自己的面板标题给出，页面仍画分区标题。
-  { id: 'connections', group: 'machine', title: '连接', icon: 'globe', keywords: 'mcp skill 技能 规则 hook 能力 导入 工具连接' },
+  // 外部工具：MCP 与技能共用一页，页内分段由 McpConnections 自己的面板标题给出，页面仍画分区标题。
+  { id: 'connections', group: 'machine', title: '外部工具', icon: 'globe', keywords: 'mcp skill 技能 规则 hook 能力 导入 工具连接 外部工具' },
+  { id: 'workspace', group: 'machine', title: '工作目录', icon: 'files', keywords: '项目 目录 默认运行根 工作区 收藏' },
   { id: 'devices', group: 'machine', title: '设备', icon: 'computer', keywords: '节点 配对 执行 电脑 撤销 屏控 手机 登录设备' }
 ]
 
 /** 打开设置页但没有任何当前分区（或值不可用）时落到哪一页。 */
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionId = 'preferences'
-/** 当前分区只记在本机：Core 的 `SettingsSection` 枚举还没有账户/工作目录/设备/连接这些 id。 */
+/** 当前分区只记在本机：Core 的 `SettingsSection` 枚举还没有用户与权限/账户/工作目录/设备/连接这些 id。 */
 export const SETTINGS_SECTION_STORAGE_KEY = 'loom.settings.section'
 /** 设置页唯一的地址栏键：`?section=<id>`。 */
 export const SETTINGS_SECTION_QUERY = 'section'
@@ -74,8 +75,11 @@ const sectionsById = new Map<string, SettingsSectionDef>(
 )
 const defaultSectionDef = SETTINGS_SECTIONS.find(section => section.id === DEFAULT_SETTINGS_SECTION) ?? SETTINGS_SECTIONS[1]
 
-/** 旧壳时期的 section id：存储值或别人的书签仍旧落在现在承接这些内容的页面上。 */
+/** 旧壳时期的 section id：存储值或别人的书签仍旧落在现在承接这些内容的页面上。
+ *  `notifications` / `shortcuts` 已并进偏好设置，旧链接与记住的位置都落到那一页。 */
 const LEGACY_SECTION_IDS: Readonly<Record<string, SettingsSectionId>> = {
+  notifications: 'preferences',
+  shortcuts: 'preferences',
   general: 'workspace',
   nodes: 'devices',
   mcp: 'connections',
@@ -91,9 +95,17 @@ const LEGACY_SECTION_IDS: Readonly<Record<string, SettingsSectionId>> = {
 /** 一个分区链接的取值：有界标识符。允许空串，好让“键在、值为空”落回默认页而不是变成无链接。 */
 const SETTINGS_SECTION_VALUE = /^[A-Za-z0-9-]{0,32}$/
 
-/** 这台机器要显示的全部分区：个人构建没有管理员/计费之类的隐藏行，整张表都可见。 */
-export function visibleSettingsSections(): readonly SettingsSectionDef[] {
-  return SETTINGS_SECTIONS
+/** 这次部署要显示的分区：`admin` 只在注入了管理端口（Web 的所有者）时为 true，
+ *  桌面端与成员看不到管理分组，所以桌面是 9 个分区、所有者是 10 个。 */
+export type VisibleSettingsOptions = { admin?: boolean }
+export function visibleSettingsSections({ admin = false }: VisibleSettingsOptions = {}): readonly SettingsSectionDef[] {
+  return admin ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.filter(section => section.group !== 'admin')
+}
+
+/** 一个分区在当前部署里实际打开的页面：没有管理端口的「用户与权限」
+ *  （桌面端、成员拿着深链接）落回默认分区，导航与正文都按这个结果画。 */
+export function availableSettingsSection(id: SettingsSectionId, options: VisibleSettingsOptions = {}): SettingsSectionId {
+  return id === 'users' && !(options.admin ?? false) ? DEFAULT_SETTINGS_SECTION : id
 }
 
 /** 一个存储值或链接值落到的页面：现有 id 优先，其次旧 id，最后默认页。 */

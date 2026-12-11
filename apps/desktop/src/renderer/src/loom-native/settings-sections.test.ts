@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { SETTINGS_SECTIONS, SETTINGS_GROUP_LABELS, SETTINGS_GROUP_TITLES, readSettingsSectionLink, resolveSettingsSection, settingsSectionHref } from './settings-sections'
+import {
+  availableSettingsSection,
+  DEFAULT_SETTINGS_SECTION,
+  SETTINGS_GROUPS,
+  SETTINGS_GROUP_LABELS,
+  SETTINGS_GROUP_TITLES,
+  SETTINGS_SECTIONS,
+  readSettingsSectionLink,
+  resolveSettingsSection,
+  settingsSectionHref,
+  visibleSettingsSections,
+  type SettingsSectionGroup
+} from './settings-sections'
 import { settingsItemVisible } from './settings-sidebar-search'
 import { ICON_NAMES } from './icons'
 
@@ -8,40 +20,75 @@ const visible = (query: string) => SETTINGS_SECTIONS.filter(section => settingsI
   itemTitle: section.title, label: section.title, keywords: section.keywords, section: section.id
 })).map(section => section.id)
 
+const idsIn = (group: SettingsSectionGroup) => SETTINGS_SECTIONS.filter(row => row.group === group).map(row => row.id)
+
 describe('settings sections table', () => {
-  it('has 7 personal and 4 machine sections in sidebar order', () => {
-    expect(SETTINGS_SECTIONS).toHaveLength(11)
-    expect(SETTINGS_SECTIONS.filter(row => row.group === 'personal').map(row => row.id)).toEqual(['account', 'preferences', 'notifications', 'shortcuts', 'memory', 'diagnostics', 'about'])
-    expect(SETTINGS_SECTIONS.filter(row => row.group === 'machine').map(row => row.id)).toEqual(['workspace', 'runtime', 'connections', 'devices'])
+  it('has 1 admin, 5 personal and 4 machine sections in sidebar order', () => {
+    expect(SETTINGS_SECTIONS).toHaveLength(10)
+    expect(SETTINGS_GROUPS).toEqual(['admin', 'personal', 'machine'])
+    expect(idsIn('admin')).toEqual(['users'])
+    expect(idsIn('personal')).toEqual(['account', 'preferences', 'memory', 'diagnostics', 'about'])
+    expect(idsIn('machine')).toEqual(['runtime', 'connections', 'workspace', 'devices'])
   })
-  it('names the tenth section 连接 and draws every title on the page, not in a body', () => {
-    expect(SETTINGS_SECTIONS.find(row => row.id === 'connections')?.title).toBe('连接')
+  it('hides the admin group unless an admin port is available', () => {
+    const desktop = ['account', 'preferences', 'memory', 'diagnostics', 'about', 'runtime', 'connections', 'workspace', 'devices']
+    expect(visibleSettingsSections().map(row => row.id)).toEqual(desktop)
+    expect(visibleSettingsSections({ admin: false }).map(row => row.id)).toEqual(desktop)
+    expect(visibleSettingsSections({ admin: true }).map(row => row.id)).toEqual(['users', ...desktop])
+    expect(visibleSettingsSections({ admin: true })).toHaveLength(10)
+  })
+  it('lands a users section on the default page when no admin port is available', () => {
+    expect(availableSettingsSection('users')).toBe(DEFAULT_SETTINGS_SECTION)
+    expect(availableSettingsSection('users', { admin: false })).toBe('preferences')
+    expect(availableSettingsSection('users', { admin: true })).toBe('users')
+    // 其它分区不受部署影响。
+    expect(availableSettingsSection('preferences', { admin: true })).toBe('preferences')
+    expect(availableSettingsSection('devices', { admin: false })).toBe('devices')
+  })
+  it('titles the admin section 用户与权限 and the tool section 外部工具', () => {
+    expect(SETTINGS_SECTIONS.find(row => row.id === 'users')?.title).toBe('用户与权限')
+    expect(SETTINGS_SECTIONS.find(row => row.id === 'connections')?.title).toBe('外部工具')
     for (const row of SETTINGS_SECTIONS) { expect(row.title).not.toBe(''); expect(ICON_NAMES).toContain(row.icon) }
+    // 每个分区一个不同的图标：管理区不能和别的行共用一个记号。
+    expect(new Set(SETTINGS_SECTIONS.map(row => row.icon)).size).toBe(SETTINGS_SECTIONS.length)
     // 2026-11-25: 五个重建的分区不再自带页头，页面统一为每个分区画一个 h1。
     expect(SETTINGS_SECTIONS.filter(row => 'selfTitled' in row)).toEqual([])
   })
-  it('resolves stored and legacy ids', () => {
+  it('resolves stored and legacy ids, with notifications and shortcuts merged into preferences', () => {
     expect(resolveSettingsSection(null)).toBe('preferences')
     expect(resolveSettingsSection('nope')).toBe('preferences')
     expect(resolveSettingsSection('devices')).toBe('devices')
+    expect(resolveSettingsSection('notifications')).toBe('preferences')
+    expect(resolveSettingsSection('shortcuts')).toBe('preferences')
     const legacy = { general: 'workspace', nodes: 'devices', mcp: 'connections', skills: 'connections', appearance: 'preferences', monitoring: 'diagnostics' } as const
     for (const [from, to] of Object.entries(legacy)) expect(resolveSettingsSection(from)).toBe(to)
   })
   it('filters the sidebar by title, group label and keywords', () => {
     expect(visible('设备')).toEqual(['devices'])
-    expect(visible('电脑与引擎')).toEqual(['workspace', 'runtime', 'connections', 'devices'])
+    expect(visible('电脑与引擎')).toEqual(['runtime', 'connections', 'workspace', 'devices'])
+    expect(visible('外部工具')).toEqual(['connections'])
     expect(visible('mcp')).toContain('connections')
+    expect(visible('用户与权限')).toEqual(['users'])
+    expect(visible('管理')).toEqual(['users'])
+    expect(visible('Admin')).toEqual(['users'])
+    // 通知与快捷键并进偏好设置后，旧词仍然定位到同一页（中英文都要能找到）。
+    for (const query of ['通知', '快捷键', 'notification', 'shortcut']) expect(visible(query)).toEqual(['preferences'])
     expect(visible('zzzz')).toEqual([])
   })
 })
 
 describe('settings address-bar links', () => {
-  it('opens each of the eleven current sections from a link', () => {
+  it('opens each of the ten current sections from a link', () => {
     for (const section of SETTINGS_SECTIONS) expect(readSettingsSectionLink(`?section=${section.id}`)).toBe(section.id)
   })
   it('reads back the link it writes, so a refresh keeps the section', () => {
     for (const section of SETTINGS_SECTIONS) expect(readSettingsSectionLink(settingsSectionHref(section.id))).toBe(section.id)
+    expect(settingsSectionHref('users')).toBe('?section=users')
     expect(readSettingsSectionLink(settingsSectionHref(null))).toBeNull()
+  })
+  it('sends the retired notifications and shortcuts links to preferences', () => {
+    expect(readSettingsSectionLink('?section=notifications')).toBe('preferences')
+    expect(readSettingsSectionLink('?section=shortcuts')).toBe('preferences')
   })
   it('falls back to preferences for an unknown name and defaults an empty selection', () => {
     expect(readSettingsSectionLink('?section=not-a-section')).toBe('preferences')

@@ -8,12 +8,13 @@ import { changeInterfaceLanguage } from '../interface-language'
 import { languageTestApi } from '../interface-language-test-api'
 import { SETTINGS_NAV_PANEL_ID, SettingsSidebar, settingsNavEscape } from './SettingsSidebar'
 import { SettingRow, SettingsSection } from './SettingsPrimitives'
-import { SETTINGS_SECTIONS } from './settings-sections'
+import { visibleSettingsSections } from './settings-sections'
 import { formatDeviceTime, PairedDeviceRow, pairedDevicesPort, type PairedDeviceView } from './PairedDevicesSection'
 
-/** 手机分区导航：默认收起（当前分区 + 切换按钮），`open: true` 时展开面板（搜索 + 11 分区）。 */
+/** 手机分区导航：默认收起（当前分区 + 切换按钮），`open: true` 时展开面板（搜索 + 全部分区）。
+ *  侧栏只管条目的渲染，所以这里传“所有者能看到的那一份”（带管理区的 10 个）。 */
 const sidebar = (query: string, extra: { open?: boolean; onSelect?(id: string): void } = {}) => renderToStaticMarkup(createElement(SettingsSidebar, {
-  sections: SETTINGS_SECTIONS, current: 'devices', query, onQuery() {}, onSelect() {}, ...extra
+  sections: visibleSettingsSections({ admin: true }), current: 'devices', query, onQuery() {}, onSelect() {}, ...extra
 }))
 
 describe('settings page parts', () => {
@@ -41,7 +42,7 @@ describe('settings page parts', () => {
     expect(html).toContain('aria-label="展开设置分区"')
     expect(html).toContain('data-open="false"')
   })
-  it('expands into the search and all eleven sections', () => {
+  it('expands into the search and all ten sections', () => {
     const html = sidebar('', { open: true })
     expect(html).toContain('aria-expanded="true"')
     expect(html).toContain('aria-label="收起设置分区"')
@@ -49,16 +50,16 @@ describe('settings page parts', () => {
     // 展开态当前分区由面板里的条目声明，收起栏不再抢 aria-current。
     expect(html).toContain('<span class="ln-settings-current-item">')
     expect(html).toContain('aria-label="搜索设置"')
-    expect(html.match(/class="ln-settings-item/g)).toHaveLength(11)
+    expect(html.match(/class="ln-settings-item/g)).toHaveLength(10)
     expect(html.match(/class="ln-settings-item is-active"[^>]*aria-current="page"/g)).toHaveLength(1)
   })
   it('keeps the panel as one DOM for both layouts and hides it only on phones', () => {
     const html = sidebar('')
-    // 收起态下搜索与 11 个分区仍在同一块面板里（桌面 ≥761px 仍要看得见）；
+    // 收起态下搜索与全部分区仍在同一块面板里（桌面 ≥761px 仍要看得见）；
     // 手机上由 `hidden` + settings-page.css 的 `[data-open="false"]{display:none}` 挡住，因此不可聚焦。
     const panel = html.slice(html.indexOf(`id="${SETTINGS_NAV_PANEL_ID}"`), html.indexOf('</nav>'))
     expect(panel).toContain('aria-label="搜索设置"')
-    expect(panel.match(/class="ln-settings-item/g)).toHaveLength(11)
+    expect(panel.match(/class="ln-settings-item/g)).toHaveLength(10)
     expect(sidebar('', { open: true })).toContain(`id="${SETTINGS_NAV_PANEL_ID}"`)
     // SSR/首帧的宽度快照按桌面算（phone=false），所以这里不能先写 hidden；
     // 手机上的 hidden 来自挂载后的媒体查询，因此断言接线存在。
@@ -84,8 +85,9 @@ describe('settings page parts', () => {
     // 收起态也还是同一份过滤结果（面板只是被 CSS 挡住）。
     expect(sidebar('设备').match(/class="ln-settings-item/g)).toHaveLength(1)
   })
-  it('still renders the two groups inside the panel', () => {
+  it('still renders the three groups inside the panel', () => {
     const html = sidebar('', { open: true })
+    expect(html).toContain('管理')
     expect(html).toContain('个人')
     expect(html).toContain('电脑与引擎')
     expect(html).toContain('class="ln-settings-nav"')
@@ -106,18 +108,27 @@ import { chooseSettingsSection, guardSettingsLeave, SectionErrorBoundary, Settin
 import type { SettingsSectionId } from './settings-sections'
 
 // SSR runs render only (no effects), so the Host is a stub whose every call resolves.
-function stub(): unknown {
+// `absent` 列出的属性名返回 undefined：桌面接线里管理端口就是这样缺省的。
+function stub(absent: readonly string[] = []): unknown {
   return new Proxy(function host() {}, {
-    get: (_target, key) => key === 'then' ? undefined : key === Symbol.toPrimitive ? () => '' : stub(),
+    get: (_target, key) => key === 'then' || absent.includes(String(key)) ? undefined : key === Symbol.toPrimitive ? () => '' : stub(),
     apply: () => Promise.resolve(undefined)
   })
 }
-const renderPage = (section: SettingsSectionId, environment: BusinessEnvironment = stub() as BusinessEnvironment) => renderToStaticMarkup(createElement(SettingsPage, {
+/** 桌面接线：Host stub + 显式缺省的管理端口（stub 的任意属性都会返回函数，不写这一行就会把桌面当成注入了管理端口）。 */
+function desktopEnvironment(): BusinessEnvironment {
+  return stub(['admin']) as BusinessEnvironment
+}
+const renderPage = (section: SettingsSectionId, environment: BusinessEnvironment = desktopEnvironment()) => renderToStaticMarkup(createElement(SettingsPage, {
   section, onSection() {}, environment, agents: [], theme: 'day', onTheme() {},
   onManageAssistants() {}, onStartWorkspace() {}, onChanged() {}
 } satisfies SettingsPageProps))
 const page = (section: SettingsSectionId) => renderPage(section)
 const h1 = (html: string) => (html.match(/<h1[\s>]/g) ?? []).length
+/** 只在 Web 所有者那里注入的管理端口：有它才有第 10 个分区「用户与权限」。 */
+const adminEnvironment = (): BusinessEnvironment => ({
+  admin: { viewer: { userId: 'owner', role: 'owner' } }
+}) as unknown as BusinessEnvironment
 
 describe('personal backup guidance', () => {
   afterEach(async () => { await changeInterfaceLanguage(languageTestApi, 'zh-CN') })
@@ -139,7 +150,7 @@ describe('personal backup guidance', () => {
 // SSR does not run effects and `renderToStaticMarkup` stops at Suspense, so the
 // lazy section screens need the streaming renderer: it waits for the real imports
 // and lets a test fail when a section is replaced by an empty stand-in.
-function renderPageStreamed(section: SettingsSectionId, environment: BusinessEnvironment = stub() as BusinessEnvironment): Promise<string> {
+function renderPageStreamed(section: SettingsSectionId, environment: BusinessEnvironment = desktopEnvironment()): Promise<string> {
   return new Promise((resolve, reject) => {
     let html = '', settled = false
     const fail = (error: unknown) => { if (!settled) { settled = true; reject(error) } }
@@ -165,47 +176,48 @@ describe('settings page', () => {
     expect(html).toContain('<h1 class="ln-settings-title">设备</h1>')
     expect(html).toContain('aria-label="设置：设备"')
     expect(html).toContain('aria-label="执行设备"')
-    expect(html.match(/class="ln-settings-item/g)).toHaveLength(11)
+    // 桌面没有管理端口：导航里只有个人与本机与运行的 9 个分区。
+    expect(html.match(/class="ln-settings-item/g)).toHaveLength(9)
   })
-  it('draws one page title for the five rebuilt sections too', () => {
-    // 通知/快捷键/记忆/诊断/关于 已不再自带页头，页面统一画唯一 h1。
-    for (const section of ['account', 'preferences', 'notifications', 'shortcuts', 'memory', 'diagnostics', 'about', 'workspace', 'connections', 'devices'] as const) {
+  it('draws one page title for every rebuilt section', () => {
+    // 记忆/诊断/关于/外部工具等分区不再自带页头，页面统一画唯一 h1。
+    for (const section of ['account', 'preferences', 'memory', 'diagnostics', 'about', 'workspace', 'runtime', 'connections', 'devices'] as const) {
       expect(h1(page(section))).toBe(1)
     }
-    expect(page('notifications')).toContain('<h1 class="ln-settings-title">通知</h1>')
-    expect(page('notifications')).toContain('正在打开通知设置')
+    expect(page('preferences')).toContain('<h1 class="ln-settings-title">偏好设置</h1>')
+    expect(page('preferences')).toContain('正在打开通知设置')
   })
-  it('reaches notifications and shortcuts through the native page instead of the retired shell', () => {
-    for (const [section, title, loading] of [
-      ['notifications', '通知', '正在打开通知设置'],
-      ['shortcuts', '快捷键', '正在打开快捷键设置']
-    ] as const) {
-      // 侧栏搜索能定位到同一个现行分区，页面主体用当前设置的骨架，不是旧壳整页。
-      const nav = sidebar(title)
+  it('finds the merged notification and shortcut blocks under preferences', () => {
+    // 侧栏搜索用旧词也能定位到偏好设置（中英文都是）。
+    for (const query of ['通知', '快捷键', 'notification', 'shortcut']) {
+      const nav = sidebar(query)
       expect(nav.match(/class="ln-settings-item/g)).toHaveLength(1)
-      expect(nav).toContain(`<span>${title}</span>`)
-      const html = page(section)
-      expect(html).toContain('class="ln-settings-list"')
-      expect(html).toContain('class="ln-settings-body"')
-      // 页面给正文的读屏名是「设置：{0}」，不是旧壳的「{0}设置」。
-      expect(html).toContain(`aria-label="设置：${title}"`)
-      expect(html).toContain(loading)
-      expect(html).not.toMatch(/class="(?:app-shell|business-shell|mobile-settings-workspace|settings-workbench)/)
+      expect(nav).toContain('<span>偏好设置</span>')
     }
+    const html = page('preferences')
+    expect(html).toContain('class="ln-settings-list"')
+    expect(html).toContain('class="ln-settings-body"')
+    // 页面给正文的读屏名是「设置：{0}」，不是旧壳的「{0}设置」。
+    expect(html).toContain('aria-label="设置：偏好设置"')
+    // 两块都是偏好设置的子分区：自带 h2 标题与加载骨架，不再各自占一个导航条目。
+    expect(html).toContain('id="settings-notifications"')
+    expect(html).toContain('id="settings-shortcuts"')
+    expect(html).toContain('正在打开通知设置')
+    expect(html).toContain('正在打开快捷键设置')
+    expect(html).not.toMatch(/class="(?:app-shell|business-shell|mobile-settings-workspace|settings-workbench)/)
     const source = readFileSync(new URL('./SettingsPage.tsx', import.meta.url), 'utf8')
     // 分区正文走同一张 sectionBody 分派表（case 装配），不再是页面里的内联 JSX。
-    expect(source).toContain('const body = sectionBody(section, {')
-    expect(source).toContain("case 'notifications': return <NotificationsSection {...slot.personal}/>")
-    expect(source).toContain("case 'shortcuts': return <ShortcutsSection {...slot.personal}/>")
+    expect(source).toContain('const body = sectionBody(active, {')
+    expect(source).not.toContain("case 'notifications'")
+    expect(source).not.toContain("case 'shortcuts'")
     // 旧壳的设置路由已经退役；现行页面不再把整页交给它。
     expect(source).not.toMatch(/\b(?:BusinessApp|GeneralSettings|MobileSettingsLayout)\b/)
   })
   it('mounts the real notification and shortcut screens, not only the sidebar or source text', async () => {
-    const notifications = await renderPageStreamed('notifications')
+    const preferences = await renderPageStreamed('preferences')
     // These strings exist inside the lazy production screens, not in their Suspense fallbacks.
-    expect(notifications).toContain('正在读取提醒设置…')
-    const shortcuts = await renderPageStreamed('shortcuts')
-    expect(shortcuts).toContain('此环境暂无快捷键')
+    expect(preferences).toContain('正在读取提醒设置…')
+    expect(preferences).toContain('此环境暂无快捷键')
   })
   it('moves runtimes, MCP and the workspace manager in', () => {
     const runtime = page('runtime')
@@ -216,7 +228,34 @@ describe('settings page', () => {
     expect(workspace).toContain('已登记项目')
   })
   it('is never a dialog', () => {
-    for (const section of ['account', 'preferences', 'notifications', 'workspace', 'runtime', 'connections', 'devices'] as const) expect(page(section)).not.toContain('ln-dialog')
+    for (const section of ['account', 'preferences', 'workspace', 'runtime', 'connections', 'devices'] as const) expect(page(section)).not.toContain('ln-dialog')
+  })
+  it('shows nine sections on desktop and falls back from a users deep link', () => {
+    const desktop = page('preferences')
+    expect(desktop.match(/class="ln-settings-item/g)).toHaveLength(9)
+    expect(desktop).not.toContain('用户与权限')
+    const html = page('users')
+    expect(h1(html)).toBe(1)
+    expect(html).toContain('<h1 class="ln-settings-title">偏好设置</h1>')
+    expect(html).toContain('aria-label="设置：偏好设置"')
+    expect(html).not.toContain('用户与权限')
+    expect(html.match(/class="ln-settings-item/g)).toHaveLength(9)
+    // 落回是在 effect 里报告给宿主的（SSR 不跑 effect，这里断言接线存在）。
+    const source = readFileSync(new URL('./SettingsPage.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('const active = availableSettingsSection(section, { admin: adminPort !== undefined })')
+    expect(source).toContain('onSection(DEFAULT_SETTINGS_SECTION)')
+  })
+  it('renders the admin console on its own page for an owner with an admin port', () => {
+    const html = page('users', adminEnvironment())
+    expect(h1(html)).toBe(1)
+    expect(html).toContain('<h1 class="ln-settings-title">用户与权限</h1>')
+    expect(html).toContain('aria-label="设置：用户与权限"')
+    expect(html.match(/class="ln-settings-item/g)).toHaveLength(10)
+    // 管理台自己的分区标题从 h2 起：页面只有一个 h1。
+    expect(html).toContain('成员登录')
+    expect(html).toContain('允许成员登录')
+    expect(html).toContain('数据可访问范围')
+    expect(html).not.toContain('实例管理台')
   })
 })
 

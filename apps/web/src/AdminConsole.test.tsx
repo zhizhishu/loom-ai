@@ -61,6 +61,7 @@ vi.mock('../../desktop/src/renderer/src/loom-native/SettingsPrimitives', () => (
 vi.mock('../../desktop/src/renderer/src/loom-native/PairedDevicesSection', () => ({ formatDeviceTime: (value: number) => String(value) }))
 
 import { AdminConsole, type AdminConsolePort } from './AdminConsole'
+import { SettingsSection } from '../../desktop/src/renderer/src/loom-native/SettingsPrimitives'
 
 type Element = { type: unknown; props: Record<string, unknown> }
 
@@ -148,5 +149,27 @@ describe('管理台错误展示：原因 + 下一步进正文，原始 code 进�
     expect(bodyText(description)).not.toContain('account_unavailable')
     expect(diagnostics(description)).toContain('account_unavailable')
     expect(walk(tree).some(element => element.type === 'button' && directText(element).includes('重新读取'))).toBe(true)
+  })
+})
+
+describe('用户与权限的页面顺序', () => {
+  it('先名册与选中成员，再邀请，最后才是总闸、测试邮件与审计', async () => {
+    shell.reset()
+    const port: AdminConsolePort = {
+      viewer: owner,
+      users: async () => [member],
+      testMail: async () => undefined,
+      listAudit: async () => []
+    }
+    render(port)
+    await shell.flush()
+    const tree = render(port)
+    // 两种分区写法（普通 section + SettingsSection）按 DOM 出现顺序取标题。
+    const order = walk(tree).flatMap(element => {
+      if (element.type === SettingsSection) return [String(element.props.title ?? '')]
+      return element.type === 'section' && typeof element.props['aria-label'] === 'string' ? [element.props['aria-label']] : []
+    })
+    expect(order).toEqual(['用户', '邀请', '成员登录', '发一封测试邮件', '审计日志'])
+    expect(order).not.toContain('实例管理台')
   })
 })

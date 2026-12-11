@@ -158,39 +158,44 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
   const hooks=items.filter(item=>item.kind==='hook')
   // Remote Pi does not run local Hooks; Claude Code and Codex do not support them.
   const hookSupport=hookRunSupport(agent.runtimeConfiguration?.adapterKind??null,agent.executionAvailability?.location)
+  const addTitle=addKind==='mcp'?<UiText zh={"添加工具（MCP）"} />:addKind==='hook'?<UiText zh={"添加 Hooks"} />:<UiText zh={"添加技能"} />
   return <section className="ln-capability-editor" aria-label={`${agent.displayName}的能力`}>
     {loading?<p className="ln-inspector-empty" role="status">{<UiText zh={"正在读取能力…"} />}</p>
       :!catalog?<><FormMessage error>{error||'能力读取失败。'}</FormMessage><button type="button" className="ln-action" onClick={()=>{void load()}}>{<UiText zh={"重新读取"} />}</button></>
       :<>
-        <section className="ln-cap-block" aria-label={uiAttribute('技能')}>
-          <div className="ln-panel-title"><h3>{<UiText zh={"技能"} />}</h3><button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('skill')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button></div>
-          <div className="ln-cap-list">{skills.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="bulb" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
-          {!skills.length&&<p className="ln-picker-empty">{<UiText zh={"还没有技能"} />}</p>}
-        </section>
-        <section className="ln-cap-block" aria-label={uiAttribute('工具（MCP）')}>
-          <div className="ln-panel-title"><h3>{<UiText zh={"工具（MCP）"} />}</h3><button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('mcp')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button></div>
-          <p className="ln-native-help">{<UiText zh={"让助手连上外部工具，比如 GitHub、浏览器、数据库"} />}</p>
-          <div className="ln-cap-list">{tools.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="globe" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
-          {!tools.length&&<p className="ln-picker-empty">{<UiText zh={"还没有工具"} />}</p>}
-        </section>
-        <section className="ln-cap-block" aria-label={uiAttribute('Hooks')}>
-          <div className="ln-panel-title"><h3>{<UiText zh={"Hooks"} />}</h3>{hookSupport==='local'&&<button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('hook')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button>}</div>
-          {hookSupport==='local'
-            ? <><div className="ln-cap-list">{hooks.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="branch" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
-              {!hooks.length&&<p className="ln-picker-empty">{<UiText zh={"还没有 Hook"} />}</p>}</>
-            : <p className="ln-native-help">{hookSupport==='remote'?<UiText zh={"远程主机暂不支持"} />:<UiText zh={"暂不支持"} />}</p>}
-        </section>
+        {addKind!==null
+          ? <>
+              <div className="ln-onboarding-section-head"><h3>{addTitle}</h3><button type="button" className="ln-action" disabled={saving||importing} onClick={()=>setAddKind(null)}><Icon name="left" size={14}/>{<UiText zh={"返回"} />}</button></div>
+              <AssistantCapabilityPicker key={`${agent.agentId}:${addKind}:${epoch}`} embedded initialKind={addKind} environment={environment} threadId={threadId} catalogAgentId={agent.agentId} runtime={agent.runtimeConfiguration?.adapterKind??null} remote={agent.executionAvailability?.location==='remote'} selectedKeys={keys} onSelection={select} theme={theme} disabled={saving||conflict} onBusyChange={setImporting} onCatalogue={readCatalog}/>
+            </>
+          : <>
+              <section className="ln-cap-block" aria-label={uiAttribute('技能')}>
+                <div className="ln-panel-title"><h3>{<UiText zh={"技能"} />}</h3><button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('skill')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button></div>
+                <div className="ln-cap-list">{skills.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="bulb" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
+                {!skills.length&&<p className="ln-picker-empty">{<UiText zh={"还没有技能"} />}</p>}
+              </section>
+              <section className="ln-cap-block" aria-label={uiAttribute('工具（MCP）')}>
+                <div className="ln-panel-title"><h3>{<UiText zh={"工具（MCP）"} />}</h3><button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('mcp')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button></div>
+                <p className="ln-native-help">{<UiText zh={"让助手连上外部工具，比如 GitHub、浏览器、数据库"} />}</p>
+                <div className="ln-cap-list">{tools.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="globe" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
+                {!tools.length&&<p className="ln-picker-empty">{<UiText zh={"还没有工具"} />}</p>}
+              </section>
+              <section className="ln-cap-block" aria-label={uiAttribute('Hooks')}>
+                <div className="ln-panel-title"><h3>{<UiText zh={"Hooks"} />}</h3>{hookSupport==='local'&&<button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('hook')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button>}</div>
+                {hookSupport==='local'
+                  ? <><div className="ln-cap-list">{hooks.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="branch" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
+                    {!hooks.length&&<p className="ln-picker-empty">{<UiText zh={"还没有 Hook"} />}</p>}</>
+                  : <p className="ln-native-help">{hookSupport==='remote'?<UiText zh={"远程主机暂不支持"} />:<UiText zh={"暂不支持"} />}</p>}
+              </section>
+            </>}
         {error&&<FormMessage error>{error}</FormMessage>}{conflict&&<button type="button" className="ln-action" onClick={reload}>{<UiText zh={"放弃本地修改并重新读取"} />}</button>}
         {saved&&!dirty&&<FormMessage>{<UiText zh={"已保存，下次运行生效"} />}</FormMessage>}
         {preview==='ready'&&<FormMessage>{<UiText zh={"检查通过，下次运行会用这份配置"} />}</FormMessage>}
         {preview==='unsupported'&&<FormMessage>{<UiText zh={"这个 AI 引擎不支持提前检查"} />}</FormMessage>}
         {preview==='error'&&<FormMessage error>{<UiText zh={"检查没完成，已保存的选择没变"} />}</FormMessage>}
-        <RunDetails runId={currentDelivery?.runId??null} evidence={currentDelivery?.evidence??null} failed={!!currentDelivery?.failed} onRefresh={()=>setDeliveryEpoch(value=>value+1)}/>
+        {addKind===null&&<RunDetails runId={currentDelivery?.runId??null} evidence={currentDelivery?.evidence??null} failed={!!currentDelivery?.failed} onRefresh={()=>setDeliveryEpoch(value=>value+1)}/>}
         <footer className="ln-cap-editor-footer"><span><Icon name={dirty?'clock':'check'} size={13}/>{dirty?<UiText zh={"修改尚未保存"} />:uiAttribute("{0} 项已选", keys.length)}</span><button type="button" className="ln-action" disabled={!catalog||dirty||saving||importing||preview==='reading'} onClick={()=>{void inspect()}}>{<UiText zh={"检查下次配置"} />}</button><button type="button" className="ln-action is-primary" disabled={!dirty||saving||importing||conflict} onClick={save}>{saving?<UiText zh={"保存中…"} />:<UiText zh={"保存能力"} />}</button></footer>
       </>}
-    <SurfaceDialog open={addKind!==null} title={addKind==='mcp'?uiAttribute('工具（MCP）'):addKind==='hook'?uiAttribute('Hooks'):uiAttribute('技能')} theme={theme} onClose={()=>{if(!importing)setAddKind(null)}} className="ln-room-dialog">
-      <div className="ln-room-content">{addKind&&<AssistantCapabilityPicker key={`${agent.agentId}:${addKind}:${epoch}`} embedded initialKind={addKind} environment={environment} threadId={threadId} catalogAgentId={agent.agentId} runtime={agent.runtimeConfiguration?.adapterKind??null} remote={agent.executionAvailability?.location==='remote'} selectedKeys={keys} onSelection={select} theme={theme} disabled={saving||conflict} onBusyChange={setImporting} onCatalogue={readCatalog}/>}</div>
-    </SurfaceDialog>
     <SurfaceDialog open={review!==null} title={uiAttribute("确认能力权限")} description={uiAttribute("仅授权列出的助手、内容和工作范围。")} theme={theme} onClose={()=>{if(!saving)setReview(null)}} className="ln-room-dialog"><div className="ln-room-content">{review&&<>{highRiskToConfirm(items,catalog?.items??[]).map(item=><div className="ln-review-card" key={itemKey(item)}><h3>{item.name}</h3><p>{item.note||'可能执行命令或访问外部资源。'}</p></div>)}{review.entries.map(entry=><div className="ln-review-card" key={entry.id}><h3>{entry.name}</h3><HookScopeSummary scope={entry.scope}/><pre>{entry.body}</pre></div>)}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={saving} onClick={()=>setReview(null)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" disabled={saving} onClick={()=>{void submit(review)}}>{<UiText zh={"确认并保存"} />}</button></footer></>}</div></SurfaceDialog>
   </section>
 }

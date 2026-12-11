@@ -6,7 +6,7 @@ import english from '../locales/en.json'
 import { translateUi } from '../interface-language'
 
 const han = /[\u3000-\u303f\uff00-\uffef\u3400-\u9fff]/u
-const componentFiles = ['AssistantStudio.tsx', 'AssistantCreateWizard.tsx', 'AssistantAvatarPicker.tsx'] as const
+const componentFiles = ['AssistantStudio.tsx', 'QuickNewBotForm.tsx', 'AssistantAvatarPicker.tsx'] as const
 const keyFiles = ['assistant-onboarding.ts', 'assistant-avatar.ts', 'assistant-starters.ts'] as const
 const sourceText = (file: string): string => readFileSync(fileURLToPath(new URL(`./${file}`, import.meta.url)), 'utf8')
 
@@ -30,21 +30,12 @@ function localizedAncestor(node: ts.Node, source: ts.SourceFile): boolean {
   return false
 }
 
-function wizardStepKey(node: ts.Node): boolean {
-  let current: ts.Node | undefined = node.parent
-  while (current) {
-    if (ts.isVariableDeclaration(current) && current.name.getText() === 'STEPS') return true
-    current = current.parent
-  }
-  return false
-}
-
 function unlocalizedCopy(file: string): string[] {
   const text = sourceText(file)
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const violations: string[] = []
   const visit = (node: ts.Node): void => {
-    if (ts.isStringLiteralLike(node) && han.test(node.text) && !localizedAncestor(node, source) && !wizardStepKey(node)) {
+    if (ts.isStringLiteralLike(node) && han.test(node.text) && !localizedAncestor(node, source)) {
       const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1
       violations.push(`${file}:${line} string ${JSON.stringify(node.text)}`)
     }
@@ -88,28 +79,14 @@ function placeholders(value: string): string {
   return [...value.matchAll(/\{\d+\}/gu)].map(([match]) => match).sort().join('|')
 }
 
-function wizardStepKeys(): string[] {
-  const file = 'AssistantCreateWizard.tsx'
-  const source = ts.createSourceFile(file, sourceText(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const keys: string[] = []
-  const visit = (node: ts.Node): void => {
-    if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'STEPS' && node.initializer && ts.isArrayLiteralExpression(node.initializer)) {
-      for (const item of node.initializer.elements) if (ts.isStringLiteralLike(item)) keys.push(item.text)
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(source)
-  return keys
-}
-
 describe('assistant studio localization gate', () => {
-  it('has no unlocalized hard-coded CJK copy in the Studio, wizard, or avatar picker', () => {
+  it('has no unlocalized hard-coded CJK copy in the Studio, new-bot form, or avatar picker', () => {
     expect(componentFiles.flatMap(unlocalizedCopy)).toEqual([])
   })
 
   it('keeps helper and starter Chinese keys complete in the English catalog', () => {
     const entries: Record<string, string> = english
-    const keys = [...new Set([...keyFiles.flatMap(chineseKeysInFile), ...wizardStepKeys()])]
+    const keys = [...new Set(keyFiles.flatMap(chineseKeysInFile))]
     expect(keys.length).toBeGreaterThan(0)
     expect(keys.filter(key => key !== key.trim())).toEqual([])
     expect(keys.filter(key => !Object.hasOwn(entries, key))).toEqual([])
@@ -125,15 +102,9 @@ describe('assistant studio localization gate', () => {
     expect(keys.filter(key => han.test(translateUi('en', key)))).toEqual([])
   })
 
-  it('translates starter display and form writes at the wizard and Studio render sites', () => {
-    const wizard = sourceText('AssistantCreateWizard.tsx')
+  it('translates starter display and form writes at the Studio render site', () => {
     const studio = sourceText('AssistantStudio.tsx')
-    for (const source of [wizard, studio]) {
-      expect(source).toMatch(/\.style\.map\(value\s*=>\s*uiAttribute\(value\)\)/u)
-    }
-    expect(wizard).toMatch(/uiAttribute\(\s*item\.name\s*\)/u)
-    expect(wizard).toMatch(/role\s*:\s*uiAttribute\(\s*item\.role\s*\)/u)
-    expect(wizard).toMatch(/purpose\s*:\s*uiAttribute\(\s*item\.purpose\s*\)/u)
+    expect(studio).toMatch(/\.style\.map\(value\s*=>\s*uiAttribute\(value\)\)/u)
     expect(studio).toMatch(/uiAttribute\(\s*template\.label\s*\)/u)
     expect(studio).toMatch(/template\.description\s*\?\s*uiAttribute\(\s*template\.description\s*\)/u)
     expect(studio).toMatch(/role\s*:\s*uiAttribute\(\s*template\.role\s*\)/u)
@@ -141,12 +112,34 @@ describe('assistant studio localization gate', () => {
   })
 
   it('translates setup and avatar error keys where they are displayed', () => {
-    const wizard = sourceText('AssistantCreateWizard.tsx')
+    const form = sourceText('QuickNewBotForm.tsx')
     const picker = sourceText('AssistantAvatarPicker.tsx')
-    expect(wizard).toContain('assistantSetupErrorParts(cause)')
-    expect(wizard).toMatch(/uiAttribute\(\s*part\.key\s*,\s*\.\.\.part\.params\s*\)/u)
-    expect(wizard).toMatch(/uiAttribute\(\s*issue\.message\s*\)/u)
+    expect(form).toContain('assistantSetupErrorParts(cause)')
+    expect(form).toMatch(/uiAttribute\(\s*part\.key\s*,\s*\.\.\.part\.params\s*\)/u)
+    expect(form).toMatch(/uiAttribute\(\s*problem\.message\s*\)/u)
     expect(picker).toContain('assistantAvatarErrorKey(cause)')
     expect(picker).toMatch(/uiAttribute\(\s*key\s*\)/u)
+  })
+})
+
+describe('approved page English terminology', () => {
+  it('keeps active catalog values free of internal execution terms', () => {
+    const files = ['QuickNewBotForm.tsx', 'AssistantStudio.tsx', 'assistant-onboarding.ts', 'assistant-service.ts', 'assistant-starters.ts', 'BotBoard.tsx', 'ComputerPanel.tsx', 'ComputerWorkspace.tsx', 'ComputerUnavailableHint.tsx', 'ComputerAgentAccess.tsx', 'Sidebar.tsx', 'SettingsMachine.tsx', 'settings-sections.ts', 'PairedDevicesSection.tsx']
+    const entries: Record<string, string> = english
+    const violations: string[] = []
+    for (const file of files) {
+      const source = ts.createSourceFile(file, sourceText(file), ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+      const visit = (node: ts.Node): void => {
+        if (ts.isStringLiteralLike(node)) {
+          const value = entries[node.text.trim()]
+          if (value && /\b(?:host|core|node|runtimes?)\b/i.test(value)) {
+            violations.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${value}`)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
+    expect(violations).toEqual([])
   })
 })
