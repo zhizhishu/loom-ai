@@ -75,6 +75,19 @@ const toolBlock = (): AgentRunExecutionBlock => ({
   }]
 } as unknown as AgentRunExecutionBlock)
 
+/** 一条非工具（正文/思考）块：真实 paged 读取里它只是 item，不被折成工具行。 */
+const textBlock = (): AgentRunExecutionBlock => ({
+  key: 'item:1', kind: 'item', sequence: 1, lastSequence: 1, changeSequence: 1, toolCount: 0,
+  counts: { completed: 0, failed: 0, stopped: 0, recorded: 0, running: 0, waiting: 0 },
+  evidence: [{
+    id: 'ev-text-1', agentRunId: 'run-1', executionEpoch: 1, sequence: 1,
+    eventType: 'agent.text.block', kind: 'narration', phase: 'completed',
+    payload: { text: '正文', status: 'completed' },
+    contentBlobId: null, contentByteCount: 0, isTruncated: false, occurredAt: '2026-11-27T10:00:05.000Z',
+    canonical: null
+  }]
+} as unknown as AgentRunExecutionBlock)
+
 /** 同一块但读的是文件：聊天里点文件名会走既有预览入口（没有预览端口时必须报错，不能吞）。 */
 const fileBlock = (): AgentRunExecutionBlock => ({
   key: 'block-1', kind: 'toolGroup', sequence: 1, lastSequence: 2, changeSequence: 1, toolCount: 1,
@@ -235,7 +248,9 @@ describe('chat tool rows reuse the existing paged execution API', () => {
 
     await act(async () => { toggle?.click() })
     expect(toggle?.getAttribute('aria-expanded')).toBe('false')
-    expect(host.querySelector('.tool-activity-group')).toBeNull()
+    // 展开过一次后正文常驻（收起动画要内容），但再次隐藏并保持已有读取。
+    expect(document.getElementById(toggle?.getAttribute('aria-controls') ?? '')?.hasAttribute('hidden')).toBe(true)
+    expect(host.querySelector('.tool-activity-group')).not.toBeNull()
     unmount()
   })
 
@@ -267,7 +282,8 @@ describe('chat tool rows reuse the existing paged execution API', () => {
       messages: [reply()]
     })))
     expect(toggle?.getAttribute('aria-expanded')).toBe('false')
-    expect(mounted.host.querySelector('.tool-activity-group')).toBeNull()
+    expect(document.getElementById(toggle?.getAttribute('aria-controls') ?? '')?.hasAttribute('hidden')).toBe(true)
+    expect(mounted.host.querySelector('.tool-activity-group')).not.toBeNull()
     mounted.unmount()
   })
 
@@ -298,6 +314,17 @@ describe('chat tool rows reuse the existing paged execution API', () => {
     expect(host.querySelector('[data-slot="run-tools"]')).toBeNull()
     expect(host.querySelector('[data-slot="thinking-shell"]')).toBeNull()
     expect(executionReads(request)).toHaveLength(0)
+    unmount()
+  })
+
+  it('运行中读到的只有非工具（正文/思考）块：不出壳，也不出现「工具调用」', async () => {
+    const { client, request } = fakeClient([textBlock()])
+    const { host, unmount } = await render(view(client, snapshot({ agentRuns: [run()], messages: [reply()] })))
+
+    expect(executionReads(request).filter(call => call[0] === 'agentRunExecution.page')).toHaveLength(1)
+    expect(host.querySelector('[data-slot="run-tools-shell"]')).toBeNull()
+    expect(host.querySelector('[data-slot="run-tools"]')).toBeNull()
+    expect(host.textContent).not.toContain('工具调用')
     unmount()
   })
 

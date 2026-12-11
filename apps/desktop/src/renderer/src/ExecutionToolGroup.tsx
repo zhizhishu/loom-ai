@@ -416,7 +416,7 @@ export function ModifiedFileRow({ threadId, change, semanticKind, completeEviden
           aria-hidden="true"
           title={uiAttribute("{0}文件差异", String(expanded ? uiAttribute("收起") : uiAttribute("展开")))}
         >
-          <svg viewBox="0 0 16 16" focusable="false">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" focusable="false">
             <path d="m4.75 6.25 3.25 3.5 3.25-3.5" />
           </svg>
         </span>
@@ -616,14 +616,14 @@ export function ToolCallRow({
 
 export function CommandExpandCue(): JSX.Element {
   return <span className="command-expand-cue" aria-hidden="true">
-    <svg viewBox="0 0 16 16" focusable="false"><path d="m6 4 4 4-4 4" /></svg>
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" focusable="false"><path d="m6 4 4 4-4 4" /></svg>
   </span>
 }
 
 function CompactionEventIcon(): JSX.Element {
   return (
     <span className="tool-call-icon" data-icon-domain="compaction" aria-hidden="true">
-      <svg viewBox="0 0 16 16" focusable="false">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" focusable="false">
         <path d="M3 2.5h10M3 13.5h10" />
         <path d="M8 3.75v3M6.25 5.25 8 7l1.75-1.75" />
         <path d="M8 12.25v-3M6.25 10.75 8 9l1.75 1.75" />
@@ -702,7 +702,7 @@ export function CompactionEventRow({
 function ToolActivityGroupIcon(): JSX.Element {
   return (
     <span className="tool-group-icon" aria-hidden="true">
-      <svg viewBox="0 0 16 16" focusable="false">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" focusable="false">
         <circle cx="2.25" cy="4" r="0.65" />
         <circle cx="2.25" cy="8" r="0.65" />
         <circle cx="2.25" cy="12" r="0.65" />
@@ -826,7 +826,7 @@ export function ToolActivityGroup({
         {active
           ? <ToolActivityGroupState status={presentation.status} label={presentation.statusLabel} />
           : <span className="tool-group-disclosure" aria-hidden="true">
-          <svg viewBox="0 0 16 16" focusable="false">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" focusable="false">
             <path d="m4.75 6.25 3.25 3.5 3.25-3.5" />
           </svg>
         </span>}
@@ -987,7 +987,7 @@ export function ToolCallIcon({ iconKind }: { iconKind: ActivityIconKind }): JSX.
   } satisfies Record<ActivityIconKind, JSX.Element>)[iconKind]
   return (
     <span className="tool-call-icon" data-icon-domain={iconKind} aria-hidden="true">
-      <svg viewBox="0 0 16 16" focusable="false">{icon}</svg>
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" focusable="false">{icon}</svg>
     </span>
   )
 }
