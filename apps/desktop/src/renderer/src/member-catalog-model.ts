@@ -14,6 +14,14 @@ export type RemoteHookReviewScope = {
   adapterKind: string
 }
 
+/** The local Runtimes Core executes reviewed Hooks on; the review scope follows the current one. */
+const LOCAL_HOOK_ADAPTER_KINDS = ['deepseek-harness', 'pi'] as const
+export type LocalHookAdapterKind = (typeof LOCAL_HOOK_ADAPTER_KINDS)[number]
+
+function isLocalHookAdapterKind(value: unknown): value is LocalHookAdapterKind {
+  return typeof value === 'string' && (LOCAL_HOOK_ADAPTER_KINDS as readonly string[]).includes(value)
+}
+
 export type LocalHookReviewScope = {
   scopeKind: 'local'
   memberId: string
@@ -23,9 +31,9 @@ export type LocalHookReviewScope = {
   workspaceAuthority:
     | { kind: 'camp'; campId: string }
     | { kind: 'mission'; missionId: string; workspaceId: string; workspaceGeneration: number; workspaceTokenDigest: string }
-  adapterKind: 'deepseek-harness'
+  adapterKind: LocalHookAdapterKind
   permissionsDigest: string
-  permissions: { adapterKind: 'deepseek-harness'; schemaVersion: number; values: Record<string, unknown> }
+  permissions: { adapterKind: LocalHookAdapterKind; schemaVersion: number; values: Record<string, unknown> }
 }
 
 export type HookReviewScope = RemoteHookReviewScope | LocalHookReviewScope
@@ -238,13 +246,19 @@ export function hookDefinitionMissing(item: Pick<CapabilityItem, 'kind' | 'hookD
   if (!scope) return true
   if (isLocalHookScope(scope)) {
     if ([scope.memberId, scope.campId, scope.executionHostId, scope.workspaceRoot, scope.permissionsDigest].some(value => !value?.trim())) return true
-    if (scope.adapterKind !== 'deepseek-harness' || !scope.workspaceAuthority || scope.permissions?.adapterKind !== 'deepseek-harness') return true
+    // The scope must belong to a supported local Hook Runtime and its frozen permissions
+    // must be that same current Runtime, never another adapter's rule file.
+    if (!isLocalHookAdapterKind(scope.adapterKind) || !scope.workspaceAuthority
+      || scope.permissions?.adapterKind !== scope.adapterKind) return true
     const authority = scope.workspaceAuthority
     if (authority.kind === 'camp') return authority.campId !== scope.campId
     return authority.kind !== 'mission' || !authority.missionId?.trim() || !authority.workspaceId?.trim()
       || !Number.isSafeInteger(authority.workspaceGeneration) || authority.workspaceGeneration < 0 || !authority.workspaceTokenDigest?.trim()
   }
   if (!Number.isFinite(scope.workspaceGeneration)) return true
+  // Remote Pi refuses local Hooks (`remote_pi_local_hook_refused`), so a remote Pi
+  // scope never gets an enable toggle; its own target checks still apply otherwise.
+  if (scope.adapterKind === 'pi') return true
   return HOOK_SCOPE_KEYS.some((key) => !String(scope[key] ?? '').trim())
 }
 

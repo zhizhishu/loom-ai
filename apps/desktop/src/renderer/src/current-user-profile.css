@@ -28,7 +28,7 @@
 .profile-text-button:disabled { opacity: .5; cursor: default; }
 .dialog-content.app-dialog.profile-crop-dialog { width: min(560px, calc(100vw - 64px)); max-height: calc(100vh - 48px); overflow: auto; padding: 22px 24px 20px; --brand: var(--conversation-action); --brand-hover: var(--conversation-action-hover); --brand-contrast: var(--conversation-action-contrast); }
 .profile-crop-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-.profile-crop-heading h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.profile-crop-heading h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .profile-icon-close { width: 28px; height: 28px; }
 .profile-icon-close svg { width: 17px; height: 17px; }
 .profile-crop-dialog>p { margin: 7px 0 20px; color: var(--muted); font-size: 12px; }
@@ -53,7 +53,7 @@
 .member-sidebar.is-collapsed .personal-roster-copy { display: none; }
 .personal-detail-header { margin-bottom: 24px; }
 .personal-detail-header .member-detail-heading { gap: 13px; }
-.personal-detail-header .member-detail-heading h1 { font-size: 24px; }
+.personal-detail-header .member-detail-heading h1 { font-size: 24px; letter-spacing: -.02em; }
 .personal-detail-header .member-detail-heading p { margin: 8px 0 0; color: var(--muted); }
 .personal-editor-page .profile-section { padding: 0; }
 .personal-editor-page .profile-field-label { font-size: 12px; font-weight: 400; color: var(--dialog-field-label); }

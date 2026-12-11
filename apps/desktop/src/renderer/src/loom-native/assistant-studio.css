@@ -18,6 +18,13 @@
 .ln-runtime-select-grid>button.is-selected{border-color:color-mix(in srgb,var(--ln-blue) 42%,transparent);background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-soft-fill));box-shadow:0 0 0 1px color-mix(in srgb,var(--ln-blue) 18%,transparent)}
 .ln-runtime-select-grid>button:disabled{opacity:.52;cursor:not-allowed}
 .ln-runtime-select-grid .ln-runtime-mark{display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;border-radius:10px;background:var(--ln-bg);font-weight:700;color:var(--ln-blue)}
+/* Two zones instead of four equal choices: what ships with LOOM, then what this computer must already have. */
+.ln-runtime-zones{display:flex;flex-direction:column;gap:16px}
+.ln-runtime-zone+.ln-runtime-zone{padding-top:16px;border-top:1px solid var(--ln-soft-line)}
+.ln-runtime-zone-head{display:flex;align-items:baseline;gap:8px;margin:0 0 9px}
+.ln-runtime-zone-head strong{font-size:12px;font-weight:650}
+.ln-runtime-zone-head small{font-size:11.5px;line-height:1.5;color:var(--ln-muted)}
+.ln-runtime-zone.is-builtin>.ln-runtime-select-grid{grid-template-columns:minmax(0,1fr)}
 .ln-studio-content .ln-settings-card .ln-field input,.ln-studio-content .ln-settings-card .ln-field textarea,.ln-assistant-wizard .ln-settings-card .ln-field input,.ln-assistant-wizard .ln-settings-card .ln-field textarea{background:var(--ln-soft-fill)}
 @media(max-width:700px){.ln-runtime-select-grid{grid-template-columns:1fr}}
 

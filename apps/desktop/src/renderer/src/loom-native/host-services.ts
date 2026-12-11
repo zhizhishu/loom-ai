@@ -161,8 +161,8 @@ export function hostFeatureError(error: unknown): string {
     computer_input_failed: '主机未确认输入结果，控制已停止，未自动重放。',
     computer_input_unknown: '主机未确认输入结果，控制已撤销，没有自动重放。',
     computer_unavailable: '电脑服务暂时不可用；输入已停止。',
-    discovery_home_required: '这台主机尚未设置原生客户端发现范围。',
-    discovery_home_invalid: '主机的原生客户端目录不可用。',
+    discovery_home_required: '还没选择要读取的本机文件夹。请到设置里选择一个。',
+    discovery_home_invalid: '这个本机文件夹读不到。请到设置里换一个。',
     share_invalid: '这次共享操作的答复无效，没有显示任何默认值。',
     session_required: '连接已失效，请重新登录。'
   }

@@ -1,15 +1,27 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
 import type { PiModelProviderSettings } from '@contracts'
-import type { ThreadClient } from './camp-client'
+import { ThreadClientProvider, type ThreadClient } from './camp-client'
 import {
-  PI_PROVIDER_API_OPTIONS, PiModelProviderSection, piProviderApiChoices, piProviderBaseUrlPlaceholder, piProviderStatusText, savePiModelProvider
+  PI_PROVIDER_API_OPTIONS, PiModelProviderSection, piModelReasoningSupported,
+  piProviderApiChoices, piProviderBaseUrlPlaceholder, piProviderStatusText, savePiModelProvider
 } from './PiModelProviderSection'
+
+// React 19 的 `act` 需要这个全局声明（与其它 happy-dom 测试同一做法）。
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+// 静态形状测试不挂 Provider；`useThreadClient` 只需全局桥存在（服务端渲染不会发请求）。
+;(window as unknown as { loom?: unknown }).loom = {}
 
 const snapshot: PiModelProviderSettings = {
   status: 'ready', providerId: 'loom', baseUrl: 'https://gateway.example/v1', api: 'openai-completions',
   modelIds: ['oct-model'], modelId: 'oct-model', apiKeyEnv: 'OCT_API_KEY', keyConfigured: true, keyLast4: '1234', keyRevision: 3
 }
+
+/** The optional field the backend echoes once a model carries a stored flag. */
+type StoredSettings = PiModelProviderSettings & { reasoning?: boolean }
 
 function requester() {
   const calls: Array<[string, unknown]> = []
@@ -20,6 +32,41 @@ function requester() {
     }
   } as unknown as Pick<ThreadClient, 'request'>
   return { calls, client }
+}
+
+function textInput(host: HTMLElement, label: string): HTMLInputElement {
+  return host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+}
+
+function setValue(input: HTMLInputElement, value: string): void {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+async function mountSection(initial: StoredSettings) {
+  const calls: Array<[string, unknown]> = []
+  const client = {
+    request: async (method: string, params?: unknown) => {
+      calls.push([method, params])
+      if (method === 'pi.modelProvider.get') return initial
+      if (method === 'pi.modelProvider.save') {
+        const draft = params as { baseUrl: string; modelId: string; api: string; reasoning: boolean }
+        return { ...initial, baseUrl: draft.baseUrl, modelId: draft.modelId, api: draft.api, reasoning: draft.reasoning }
+      }
+      if (method === 'preferences.tasks.get') return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
+      if (method === 'runtime.product.check') return { ready: true, outcome: 'ready' }
+      throw new Error('Unexpected request: ' + method)
+    }
+  } as unknown as ThreadClient
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root: Root = createRoot(host)
+  await act(async () => {
+    root.render(<ThreadClientProvider client={client}><PiModelProviderSection disabled={false}/></ThreadClientProvider>)
+  })
+  // 让 get 的 .then / finally（加载完成）和 TaskCapability 的读取都落地。
+  await act(async () => {})
+  return { host, calls, unmount: () => { act(() => root.unmount()); host.remove() } }
 }
 
 describe('Pi provider settings form', () => {
@@ -33,6 +80,8 @@ describe('Pi provider settings form', () => {
     expect(markup).toContain('placeholder="deepseek-v4.1-flash"')
     expect(markup).toContain('aria-label="Key"')
     expect(markup).toContain('type="password"')
+    expect(markup).toContain('aria-label="支持思考"')
+    expect(markup).toContain('开启后可以在对话里选思考深度。按模型名自动判断，可以手动改')
     expect(markup).toContain('保存连接')
     // Nothing renders a stored key back into the form.
     expect(markup).not.toMatch(/value="sk-/)
@@ -79,23 +128,24 @@ describe('Pi provider settings form', () => {
     // The save the form issues when only the Key changed sends the stored protocol back unchanged.
     const { calls, client } = requester()
     await savePiModelProvider(client, {
-      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'google-vertex', apiKey: 'sk-live-1234', keyRevision: 3
+      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'google-vertex', apiKey: 'sk-live-1234', keyRevision: 3, reasoning: false
     })
     expect(calls[0]).toEqual(['pi.modelProvider.save', {
-      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'google-vertex', keyRevision: 3, apiKey: 'sk-live-1234'
+      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'google-vertex', keyRevision: 3, reasoning: false, apiKey: 'sk-live-1234'
     }])
   })
 
-  it('saves the provider with its environment key and then revalidates Pi', async () => {
+  it('saves the provider with its environment key, thinking flag and then revalidates Pi', async () => {
     const { calls, client } = requester()
     const saved = await savePiModelProvider(client, {
-      baseUrl: ' https://gateway.example/v1 ', modelId: ' oct-model ', api: 'openai-completions', apiKey: ' sk-live-1234 ', keyRevision: 3
+      baseUrl: ' https://gateway.example/v1 ', modelId: ' oct-model ', api: 'openai-completions', apiKey: ' sk-live-1234 ', keyRevision: 3,
+      reasoning: true
     })
     expect(saved).toEqual(snapshot)
     expect(calls).toEqual([
       ['pi.modelProvider.save', {
         baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'openai-completions',
-        keyRevision: 3, apiKey: 'sk-live-1234'
+        keyRevision: 3, reasoning: true, apiKey: 'sk-live-1234'
       }],
       ['runtime.product.check', { runtimeKind: 'pi' }]
     ])
@@ -105,10 +155,10 @@ describe('Pi provider settings form', () => {
     for (const option of PI_PROVIDER_API_OPTIONS) {
       const { calls, client } = requester()
       await savePiModelProvider(client, {
-        baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: option.value, apiKey: '', keyRevision: 3
+        baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: option.value, apiKey: '', keyRevision: 3, reasoning: false
       })
       expect(calls[0]).toEqual(['pi.modelProvider.save', {
-        baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: option.value, keyRevision: 3
+        baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: option.value, keyRevision: 3, reasoning: false
       }])
     }
   })
@@ -122,18 +172,90 @@ describe('Pi provider settings form', () => {
   it('keeps the stored key when the key field is empty and refuses an incomplete form', async () => {
     const { calls, client } = requester()
     await savePiModelProvider(client, {
-      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'openai-completions', apiKey: '  ', keyRevision: 3
+      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'openai-completions', apiKey: '  ', keyRevision: 3, reasoning: false
     })
     expect(calls[0]).toEqual(['pi.modelProvider.save', {
-      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'openai-completions', keyRevision: 3
+      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'openai-completions', keyRevision: 3, reasoning: false
     }])
     const invalid = requester()
     await expect(savePiModelProvider(invalid.client, {
-      baseUrl: ' ', modelId: 'oct-model', api: 'openai-completions', apiKey: 'sk-live-1234', keyRevision: 3
+      baseUrl: ' ', modelId: 'oct-model', api: 'openai-completions', apiKey: 'sk-live-1234', keyRevision: 3, reasoning: false
     })).rejects.toThrow('请填写网关地址。')
     await expect(savePiModelProvider(invalid.client, {
-      baseUrl: 'https://gateway.example/v1', modelId: '', api: 'openai-completions', apiKey: '', keyRevision: 3
+      baseUrl: 'https://gateway.example/v1', modelId: '', api: 'openai-completions', apiKey: '', keyRevision: 3, reasoning: false
     })).rejects.toThrow('请填写模型 ID。')
     expect(invalid.calls).toEqual([])
+  })
+})
+
+describe('Pi thinking flag: 模型名默认值与用户手动选择', () => {
+  it('按模型名判断（与 Rust 的 model_id_suggests_reasoning 同一张表）', () => {
+    expect(piModelReasoningSupported('deepseek-chat')).toBe(true)
+    expect(piModelReasoningSupported('o3-mini')).toBe(true)
+    expect(piModelReasoningSupported('gpt-4o-mini')).toBe(false)
+    expect(piModelReasoningSupported('llama-3.1-8b')).toBe(false)
+  })
+
+  it('含关键词的大小写不敏感；r1/o1/o3/o4 只按 token 命中', () => {
+    expect(piModelReasoningSupported('DeepSeek-V4')).toBe(true)
+    expect(piModelReasoningSupported('my-QwQ-model')).toBe(true)
+    expect(piModelReasoningSupported('gpt-5-codex')).toBe(true)
+    expect(piModelReasoningSupported('claude-sonnet')).toBe(true)
+    expect(piModelReasoningSupported('deepseek-r1:7b')).toBe(true)
+    expect(piModelReasoningSupported('o1-preview')).toBe(true)
+    expect(piModelReasoningSupported('o4')).toBe(true)
+    expect(piModelReasoningSupported('foo-r10')).toBe(false)
+    expect(piModelReasoningSupported('')).toBe(false)
+  })
+
+  it('没有已存旗标时按模型名默认；用户改过开关后换模型 ID 也保持用户选择，保存带上 reasoning', async () => {
+    const view = await mountSection({ ...snapshot, modelId: 'deepseek-chat' })
+    const toggle = view.host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="支持思考"]')!
+    // 没有已存旗标：按模型名判断，deepseek-chat 默认打开。
+    expect(toggle.checked).toBe(true)
+
+    const model = textInput(view.host, '模型 ID')
+    act(() => setValue(model, 'llama-3.1-8b'))
+    // 用户还没点过开关：默认值跟着模型名走。
+    expect(toggle.checked).toBe(false)
+
+    act(() => toggle.click())
+    expect(toggle.checked).toBe(true)
+
+    act(() => setValue(model, 'gpt-4o-mini'))
+    // 用户手动改过：换模型 ID 不再覆盖用户选择。
+    expect(toggle.checked).toBe(true)
+
+    const save = [...view.host.querySelectorAll('button')].find((button) => button.textContent === '保存连接')!
+    expect(save.disabled).toBe(false)
+    await act(async () => { save.click() })
+    const payload = view.calls.find(([method]) => method === 'pi.modelProvider.save')?.[1]
+    expect(payload).toMatchObject({ modelId: 'gpt-4o-mini', reasoning: true })
+    view.unmount()
+  })
+
+  it('存下的 true 让模型名不支持的模型也默认打开，手动关掉仍然算数', async () => {
+    const view = await mountSection({ ...snapshot, modelId: 'gpt-4o-mini', reasoning: true })
+    const toggle = view.host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="支持思考"]')!
+    expect(toggle.checked).toBe(true)
+    act(() => toggle.click())
+    // 手动选择优先于已存的 true。
+    expect(toggle.checked).toBe(false)
+    view.unmount()
+  })
+
+  it('存下的 false 也是用户选择：deepseek 关掉后保持关闭，没有未保存改动', async () => {
+    const off = await mountSection({ ...snapshot, modelId: 'deepseek-chat', reasoning: false })
+    const toggle = off.host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="支持思考"]')!
+    expect(toggle.checked).toBe(false)
+    expect(off.host.textContent).not.toContain('有未保存更改')
+    act(() => toggle.click())
+    expect(toggle.checked).toBe(true)
+    expect(off.host.textContent).toContain('有未保存更改')
+    const save = [...off.host.querySelectorAll('button')].find((button) => button.textContent === '保存连接')!
+    await act(async () => { save.click() })
+    expect(off.calls.find(([method]) => method === 'pi.modelProvider.save')?.[1])
+      .toMatchObject({ modelId: 'deepseek-chat', reasoning: true })
+    off.unmount()
   })
 })

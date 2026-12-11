@@ -19,6 +19,7 @@ fn saved_params_with_api(api: &str, api_key: Option<&str>, key_revision: i64) ->
         model_id: "oct-model".into(),
         api: Some(api.to_owned()),
         api_key: api_key.map(str::to_owned),
+        reasoning: None,
         key_revision,
     }
 }
@@ -29,6 +30,7 @@ fn saved_params_without_api(api_key: Option<&str>, key_revision: i64) -> SavePar
         model_id: "oct-model".into(),
         api: None,
         api_key: api_key.map(str::to_owned),
+        reasoning: None,
         key_revision,
     }
 }
@@ -244,6 +246,116 @@ fn a_valid_reference_roundtrip_redacts_the_key_and_preserves_other_configuration
     assert_eq!(
         common::current(database.connection(), AdapterKind::Pi).unwrap()[API_KEY_ENV],
         "sk-live-secret-1234"
+    );
+}
+
+#[test]
+fn model_ids_suggest_reasoning_only_for_known_reasoning_families() {
+    for (model_id, expected) in [
+        ("deepseek-chat", true),
+        ("deepseek-r1", true),
+        ("o3-mini", true),
+        ("gpt-5", true),
+        ("claude-sonnet-4", true),
+        ("qwen3-32b", true),
+        ("gpt-4o-mini", false),
+        ("llama-3.1-8b", false),
+        ("glm-4", false),
+        ("O3-mini", true),
+        ("deepseek-v4.1-flash", true),
+    ] {
+        assert_eq!(
+            model_id_suggests_reasoning(model_id),
+            expected,
+            "{model_id}"
+        );
+    }
+}
+
+#[test]
+fn a_new_reasoning_model_is_written_with_a_suggested_reasoning_flag() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let mut params = saved_params(None, 0);
+    params.model_id = "deepseek-chat".into();
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], true);
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        models["providers"][PROVIDER_ID]["models"][0]["reasoning"],
+        true
+    );
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["reasoning"],
+        true
+    );
+}
+
+#[test]
+fn an_explicit_reasoning_choice_overrides_the_model_id_suggestion() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let mut params = saved_params(None, 0);
+    params.model_id = "deepseek-chat".into();
+    params.reasoning = Some(false);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], false);
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        models["providers"][PROVIDER_ID]["models"][0]["reasoning"],
+        false
+    );
+    // An already stored model follows the form's current choice on a later save.
+    let mut params = saved_params(None, 0);
+    params.model_id = "deepseek-chat".into();
+    params.reasoning = Some(true);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], true);
+}
+
+#[test]
+fn a_save_request_without_reasoning_still_deserializes() {
+    let params: SaveParams = serde_json::from_value(json!({
+        "baseUrl": "https://gateway.example/v1",
+        "modelId": "custom-model",
+        "keyRevision": 0,
+    }))
+    .unwrap();
+    assert_eq!(params.reasoning, None);
+    assert_eq!(params.api, None);
+    assert_eq!(params.api_key, None);
+}
+
+#[test]
+fn a_stored_model_without_reasoning_is_neither_reinterpreted_nor_rewritten() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let models_path = runtime_home(&data).join(MODELS_FILE);
+    write(
+        &models_path,
+        r#"{"providers":{"loom":{"name":"LOOM","baseUrl":"https://gateway.example/v1","api":"openai-completions","models":[{"id":"oct-model"}]}}}"#,
+    );
+    // A persisted model without the field reports nothing; it is not guessed from its ID.
+    assert!(
+        get(database.connection(), &data)
+            .unwrap()
+            .get("reasoning")
+            .is_none()
+    );
+    // A save that does not carry an explicit choice preserves the stored shape.
+    save(&mut database, &data, saved_params(None, 0)).unwrap();
+    let models: Value =
+        serde_json::from_str(&std::fs::read_to_string(&models_path).unwrap()).unwrap();
+    assert!(
+        models["providers"][PROVIDER_ID]["models"][0]
+            .get("reasoning")
+            .is_none()
     );
 }
 
@@ -741,6 +853,7 @@ fn retired_managed_glm_catalog_rotates_to_deepseek_without_touching_the_key() {
             model_id: "glm-5.3".into(),
             api: Some(DEFAULT_API.into()),
             api_key: Some("sk-live-secret-1234".into()),
+            reasoning: None,
             key_revision: 0,
         },
     )

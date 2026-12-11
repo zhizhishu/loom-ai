@@ -96,7 +96,7 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
       const failure = outcomeError(result)
       if (failure) { setError(failure); return }
       setRisk(null); await load(); onChanged()
-      setNotice(connection.enabled ? t('连接已停用。正在执行的操作以运行时撤权结果为准。') : t('连接已启用。实际连接状态以助手运行时回执为准。'))
+      setNotice(connection.enabled ? t('连接已停用。正在执行的操作以运行时撤权结果为准。') : t('连接已启用。实际连接情况以助手实际运行为准。'))
     } catch (cause) { setError(cause instanceof Error ? cause.message : t('修改未完成。')) }
     finally { setBusy(false) }
   }

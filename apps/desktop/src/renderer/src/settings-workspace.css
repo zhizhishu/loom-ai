@@ -429,7 +429,7 @@
   box-sizing: border-box;
   width: var(--radix-popover-trigger-width);
   max-height: min(340px,var(--radix-popover-content-available-height));
-  box-shadow: var(--shadow-float);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 10px 26px -6px rgb(0 0 0 / 12%);
 }
 .general-lead-options {
   overflow-y: auto;
@@ -571,8 +571,8 @@
   background: transparent;
 }
 :root .settings-panel-notifications .notification-scenario+.notification-scenario {
-  padding-left: 28px;
-  border-left: 1px solid var(--line);
+  padding-left: 12px;
+  border-left: 0;
 }
 :root .settings-panel-notifications .notification-scenario-heading {
   padding: 0 0 4px;
@@ -843,6 +843,8 @@
   font-size: 26px;
   font-weight: 570;
   line-height: 1.2;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
 }
 :root .settings-panel:not(.settings-panel-mcp,.settings-panel-skills) .monitoring-keyline>div:nth-child(n+5) .monitoring-metric-value {
   font-size: 18px;
@@ -963,7 +965,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--home-surface);
-  box-shadow: var(--shadow-float);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 6px 18px -4px rgb(0 0 0 / 14%);
   pointer-events: none;
 }
 .monitoring-chart-tooltip>strong {
@@ -1055,6 +1057,7 @@
   font-size: 22px;
   font-weight: 550;
   line-height: 1.2;
+  letter-spacing: -.02em;
   font-variant-numeric: tabular-nums;
 }
 :root .settings-panel:not(.settings-panel-mcp,.settings-panel-skills) .diagnostics-summary-counts .is-ok dd {
@@ -1450,7 +1453,7 @@
 .runtime-startup-back { display: inline-flex; align-items: center; gap: 7px; padding: 5px 0; color: var(--muted); }
 .runtime-startup-back svg { width: 15px; height: 15px; }
 .runtime-startup-heading { display: flex; align-items: center; gap: 13px; margin: 25px 0 32px; }
-.runtime-startup-heading h1 { margin: 0; color: var(--ink); font-size: 20px; font-weight: 550; line-height: 1.4; }
+.runtime-startup-heading h1 { margin: 0; color: var(--ink); font-size: 20px; font-weight: 550; line-height: 1.4; letter-spacing: -.01em; }
 .runtime-startup-heading p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
 .runtime-startup-form { max-width: 800px; }
 .runtime-startup-section + .runtime-startup-section { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
@@ -1495,7 +1498,7 @@
 }
 
 .runtime-startup-read-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--danger); font-size: 13px; }
-.runtime-save-conflict { margin-top: 18px; border-left: 2px solid var(--attention); padding-left: 12px; font-size: 12px; }
+.runtime-save-conflict { margin-top: 18px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--attention) 32%, var(--line)); border-radius: 7px; background: var(--attention-soft); font-size: 12px; }
 .runtime-save-conflict p { margin: 0 0 6px; }
 .runtime-conflict-value { color: var(--muted); overflow-wrap: anywhere; }
 .runtime-conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; }

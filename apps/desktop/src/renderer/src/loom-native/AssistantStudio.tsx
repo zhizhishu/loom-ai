@@ -18,7 +18,7 @@ import { lineDiff } from './persona-import-diff'
 import { importPersonaMarkdownFile } from './persona-markdown'
 import { ExecutionPanel } from './ExecutionPanel'
 import {
-  ASSISTANT_RUNTIME_REGISTRY, assistantIdentityOf, assistantRuntimeAvailabilityLabel, assistantRuntimeChoice, editedAssistantIdentityPatch,
+  ASSISTANT_RUNTIME_REGISTRY, assistantIdentityOf, assistantRuntimeAvailabilityLabel, assistantRuntimeChoice, assistantRuntimeZones, editedAssistantIdentityPatch,
   createAssistant, piPurgeNeedsFileGrant, readAssistantRuntimeOptions, saveAssistantAvatar, saveAssistantIdentity,
   saveAssistantRuntime, withPiPurgeFileGrant,
   type AssistantIdentity, type AssistantRuntimeKind, type AssistantRuntimeOption
@@ -216,6 +216,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     finally { if (ticket === generation.current) setBusy(false) }
   }
   const option = options.find(value => value.kind === runtime?.adapterKind) ?? null
+  const zones = assistantRuntimeZones(options)
   // The avatar has its own Core command and version, so choosing one never
   // touches the identity draft or the Runtime document the user is editing.
   const saveAvatar = async (avatarRef: string | null) => {
@@ -240,6 +241,13 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     if (!value?.installation || !value.usable) return
     setRuntime(assistantRuntimeChoice(local, kind as AssistantRuntimeKind, value.installation)); setError(''); setMessage('')
   }
+  // One row per Runtime; the zones only decide where a row sits, never what it can do.
+  const runtimeOptionButton = (row: AssistantRuntimeOption) => <button type="button" aria-pressed={runtime?.adapterKind === row.kind} key={row.kind} data-testid={`assistant-runtime-${row.kind}`}
+    className={runtime?.adapterKind === row.kind ? 'is-selected' : ''} disabled={busy || loadingRuntime || !row.usable} onClick={() => switchRuntime(row.kind)}>
+    <span className={`ln-runtime-mark is-${row.kind}`}>{row.kind === 'pi' ? 'π' : row.kind === 'claude-code-cli' ? 'C' : row.kind === 'codex-cli' ? '◧' : 'D'}</span>
+    <span><strong>{row.label}</strong><small>{assistantRuntimeAvailabilityLabel(row)}</small></span>
+    {runtime?.adapterKind === row.kind && <Icon name="check" size={15}/>}
+  </button>
   const updatePermission = (key: string, value: unknown) => setRuntime(current => current ? {
     ...current, permissions: { ...current.permissions, values: { ...current.permissions.values, [key]: value } }
   } : current)
@@ -335,14 +343,16 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
         {tab === 'runtime' && local && <>
           <section className="ln-settings-card-stack">
           <section className="ln-settings-card" aria-label={uiAttribute("AI 引擎")}>
-            <div className="ln-settings-card-head"><div><h3>{<UiText zh={"AI 引擎"} />}</h3><p>{<UiText zh={"仅支持 Claude、Codex、DSH 和 Pi。配置跟随当前助手，不改全局默认。"} />}</p></div>{loadingRuntime && <span className="ln-status-pill">{<UiText zh={"读取中"} />}</span>}</div>
-            <div className="ln-runtime-select-grid" aria-label={uiAttribute("助手的 AI 引擎")}>
-              {options.map(row => <button type="button" aria-pressed={runtime?.adapterKind === row.kind} key={row.kind} data-testid={`assistant-runtime-${row.kind}`}
-                className={runtime?.adapterKind === row.kind ? 'is-selected' : ''} disabled={busy || loadingRuntime || !row.usable} onClick={() => switchRuntime(row.kind)}>
-                <span className={`ln-runtime-mark is-${row.kind}`}>{row.kind === 'pi' ? 'π' : row.kind === 'claude-code-cli' ? 'C' : row.kind === 'codex-cli' ? '◧' : 'D'}</span>
-                <span><strong>{row.label}</strong><small>{assistantRuntimeAvailabilityLabel(row)}</small></span>
-                {runtime?.adapterKind === row.kind && <Icon name="check" size={15}/>}
-              </button>)}
+            <div className="ln-settings-card-head"><div><h3>{<UiText zh={"AI 引擎"} />}</h3></div>{loadingRuntime && <span className="ln-status-pill">{<UiText zh={"读取中"} />}</span>}</div>
+            <div className="ln-runtime-zones">
+              <div className="ln-runtime-zone is-builtin">
+                <div className="ln-runtime-zone-head"><strong>{<UiText zh={"内置"} />}</strong><small>{<UiText zh={"开箱即用，主助手默认使用"} />}</small></div>
+                <div className="ln-runtime-select-grid" role="group" aria-label={uiAttribute("内置")}>{zones.builtin.map(runtimeOptionButton)}</div>
+              </div>
+              <div className="ln-runtime-zone">
+                <div className="ln-runtime-zone-head"><strong>{<UiText zh={"外接"} />}</strong></div>
+                <div className="ln-runtime-select-grid" role="group" aria-label={uiAttribute("外接")}>{zones.external.map(runtimeOptionButton)}</div>
+              </div>
             </div>
           </section>
           {runtime && !Object.hasOwn(ASSISTANT_RUNTIME_REGISTRY,runtime.adapterKind) && <FormMessage>{<UiText zh={"此助手使用的既有 AI 引擎不在本期四种选项中，原配置已保留。"} />}</FormMessage>}

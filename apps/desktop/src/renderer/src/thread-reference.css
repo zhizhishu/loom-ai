@@ -35,13 +35,13 @@
 .ref-message-link.is-unavailable,.structured-mention-token.thread-reference.is-unavailable { color:var(--muted); text-decoration:none; }
 .ref-unavailable-mark { margin-left:3px; color:var(--danger); }
 .ref-inline-error { margin:3px 0 7px; font-size:12px; line-height:1.6; color:var(--danger); }
-.ref-popover { z-index:90; width:322px; max-width:calc(100vw - 24px); padding:14px; background:var(--surface-raised); border:1px solid var(--line-strong); border-radius:10px; box-shadow:var(--shadow-float); }
+.ref-popover { z-index:90; width:322px; max-width:calc(100vw - 24px); padding:14px; background:var(--surface-raised); border:1px solid var(--line-strong); border-radius:10px; box-shadow:0 1px 2px rgb(0 0 0 / 6%), 0 10px 26px -6px rgb(0 0 0 / 12%); }
 .ref-popover { max-block-size:min(28rem,var(--radix-popover-content-available-height,calc(100dvh - 1.5rem))); overflow-y:auto; overscroll-behavior:contain; }
 .ref-popover-title { display:flex; align-items:center; gap:7px; min-width:0; }
 .ref-popover-title > svg { width:17px; height:17px; flex:none; color:var(--muted); }
 .ref-popover-title strong { flex:1; min-width:0; font-size:13px; font-weight:600; overflow-wrap:anywhere; }
 .ref-close { flex:none; border:0; background:transparent; width:24px; height:24px; color:var(--muted); font-size:20px; cursor:pointer; }
-.ref-meta { color:var(--muted); font-size:11.5px; line-height:1.8; margin:6px 0; }
+.ref-meta { color:var(--muted); font-size:11.5px; line-height:1.8; margin:6px 0; font-variant-numeric:tabular-nums; }
 .ref-popover-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; }
 .ref-popover-actions button { font-size:12px; }
 .ref-text-button { border:0; background:transparent; padding:5px 0; color:var(--muted); cursor:pointer; }

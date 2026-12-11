@@ -8,7 +8,8 @@ import {
   selectRefusal,
   snapshotApplies,
   type CapabilityItem,
-  type HookReviewScope
+  type HookReviewScope,
+  type LocalHookReviewScope
 } from './member-catalog-model'
 
 const scope: HookReviewScope = {
@@ -136,6 +137,30 @@ describe('hook review snapshot', () => {
     expect(previewRuntime(null)).toBeNull()
     expect(previewRuntime('  ')).toBeNull()
     expect(previewRuntime('some-new-runtime')).toBe('some-new-runtime')
+  })
+
+  it('accepts the current Pi local runtime and never enables a remote Pi hook', () => {
+    const piScope: LocalHookReviewScope = {
+      scopeKind: 'local', memberId: 'agent_1', campId: 'camp_1', executionHostId: 'host_1',
+      workspaceRoot: '/work', workspaceAuthority: { kind: 'camp', campId: 'camp_1' },
+      adapterKind: 'pi', permissionsDigest: 'sha256:permissions',
+      permissions: { adapterKind: 'pi', schemaVersion: 1, values: { loom_file_access: 'workspace_read_write' } }
+    }
+    const piHook = hook('rules', false, {
+      selected: false,
+      hookDefinition: { body: 'rules', definitionDigest: 'sha256:def-pi', reviewed: false, reviewScope: piScope, scopeDigest: 'sha256:scope-pi' }
+    })
+    expect(hookDefinitionMissing(piHook)).toBe(false)
+    expect(selectRefusal(piHook)).toBe('')
+    // Permissions frozen for another runtime are not this scope's current runtime.
+    const foreign = { ...piHook, hookDefinition: {
+      ...piHook.hookDefinition!,
+      reviewScope: { ...piScope, permissions: { ...piScope.permissions, adapterKind: 'deepseek-harness' as const } }
+    } }
+    expect(selectRefusal(foreign)).toBe('hook-scope')
+    // Remote Pi refuses local hooks (`remote_pi_local_hook_refused`), so it stays unenableable.
+    const remotePi = { ...piHook, hookDefinition: { ...piHook.hookDefinition!, reviewScope: { ...scope, adapterKind: 'pi' } } }
+    expect(selectRefusal(remotePi)).toBe('hook-scope')
   })
 
   it('leaves a fully defined hook selectable and a non-hook untouched', () => {

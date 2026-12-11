@@ -1,8 +1,8 @@
 /* 思考块与其助手气泡的局部样式（per-feature CSS，先例 ArtifactView.tsx 引 './artifact-ux.css'）。
- * 取舍照 pibot desktop/web/src/ChatTranscript.css:161-190：summary 带 ▸ 展开指示、去掉原生 marker，
- * pre 保留换行并在窄屏折行；颜色一律用 --ln-* 令牌，不新增主题、不改 native.css / product.css。 */
+ * 展开/收起照 Mikka components/ai-elements/reasoning.tsx：一行按钮（`aria-expanded`）控制正文，
+ * 运行中展开、收尾自动折叠；颜色一律用 --ln-* 令牌，不新增主题、不改 native.css / product.css。 */
 
-.ln-message.is-assistant > .ln-message-content.ln-message-with-thinking {
+.ln-message.is-assistant .ln-message-content.ln-message-with-thinking {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
@@ -13,7 +13,7 @@
 }
 
 /* 原助手背景画在各段 p 上；含思考时改由外层一次绘制，避免两张独立卡片。 */
-.ln-message.is-assistant > .ln-message-content.ln-message-with-thinking .ln-markdown > p {
+.ln-message.is-assistant .ln-message-content.ln-message-with-thinking .ln-markdown > p {
   width: auto;
   margin: 0 0 10px;
   padding: 0;
@@ -21,7 +21,7 @@
   background: transparent;
 }
 
-.ln-message.is-assistant > .ln-message-content.ln-message-with-thinking .ln-markdown > p:last-child {
+.ln-message.is-assistant .ln-message-content.ln-message-with-thinking .ln-markdown > p:last-child {
   margin-bottom: 0;
 }
 
@@ -35,48 +35,49 @@
   background: transparent;
   font-size: 12px;
   color: var(--ln-muted);
-  /* 不在这里裁切：overflow:hidden 会把 summary 的 focus-visible 焦点环一起裁掉（键盘可达性）。
+  /* 不在这里裁切：overflow:hidden 会把按钮的 focus-visible 焦点环一起裁掉（键盘可达性）。
      溢出裁切只落在正文 pre（max-height + overflow-y:auto）上。 */
 }
 
-.ln-thinking-bubble > summary {
+.ln-thinking-toggle {
   display: flex;
   align-items: center;
   gap: 6px;
-  cursor: pointer;
-  list-style: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   padding: 0 0 4px;
   border-radius: 8px;
+  color: var(--ln-muted);
+  font: inherit;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ln-muted);
+  text-align: left;
   user-select: none;
+}
+
+.ln-thinking-toggle:hover {
+  color: var(--ln-text);
 }
 
 .ln-message-with-thinking > .ln-thinking-bubble:last-child {
   margin-bottom: 0;
 }
 
-/* 键盘可达：焦点环要看得见（native.css 只统管 button/input，summary 得自己声明）。 */
-.ln-thinking-bubble > summary:focus-visible {
-  outline: 2px solid var(--ln-blue);
-  outline-offset: 3px;
-}
-
-/* 去掉原生三角（Chrome/Safari 的 ::-webkit-details-marker）后只留自己的 ▸。 */
-.ln-thinking-bubble > summary::-webkit-details-marker {
-  display: none;
-}
-
-.ln-thinking-bubble > summary::before {
+/* 折叠指示：去掉原生 marker 后只留自己的 ▸，展开时转向下。 */
+.ln-thinking-toggle::before {
   content: '▸';
   display: inline-block;
   flex: none;
   transition: transform 0.15s ease;
 }
 
-.ln-thinking-bubble[open] > summary::before {
+.ln-thinking-toggle[aria-expanded="true"]::before {
   transform: rotate(90deg);
+}
+
+.ln-thinking-title {
+  min-width: 0;
 }
 
 /* 正文是 Core 已遮蔽的纯文本：保留原始换行，长行（390px 手机宽也一样）折行不横向溢出。 */
@@ -114,7 +115,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ln-thinking-bubble > summary::before {
+  /* 脉冲动画由 ThinkingLoader 自己处理；这里只关掉折叠箭头的过渡。 */
+  .ln-thinking-toggle::before {
     transition: none;
   }
 }
