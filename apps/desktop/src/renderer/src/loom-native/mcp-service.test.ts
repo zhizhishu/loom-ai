@@ -86,6 +86,7 @@ function inspection(over: Partial<McpImportInspection> = {}): McpImportInspectio
 }
 
 const stdioFields: McpStdioFields = {
+  executionLocation: 'node',
   transport: 'stdio',
   name: 'docs',
   command: 'npx',
@@ -114,6 +115,7 @@ describe('readMcpConnections', () => {
     expect(read.connections[0]).toMatchObject({
       serverId: 'server-synthetic',
       transport: 'stdio',
+      executionLocation: 'node',
       enabled: false,
       assignedAgentIds: [],
       risk: { level: 'standard', acknowledged: false },
@@ -121,6 +123,12 @@ describe('readMcpConnections', () => {
     })
     // 读模型只有掩码，没有真实凭据。
     expect(read.connections[0].definitionJson).toContain(MASK)
+  })
+
+  it('keeps the selected location even when it differs from the transport default', async () => {
+    const servers = [server({ source: 'marketplace', catalogId: 'mcp:demo', executionLocation: 'host' })]
+    const read = await readMcpConnections(rpc(vi.fn().mockResolvedValue(config({ servers }))))
+    expect(read).toMatchObject({ connections: [{ executionLocation: 'host', source: 'marketplace', catalogId: 'mcp:demo' }] })
   })
 
   it('never asks Core to reveal plaintext credentials', async () => {
@@ -155,6 +163,7 @@ describe('readMcpConnections', () => {
     const read = await readMcpConnections(rpc(request))
     if (read.status !== 'ready') throw new Error('expected ready')
     expect(read.connections[0].authentication.credential).toBe('none')
+    expect(read.connections[0].executionLocation).toBe('host')
   })
 })
 
@@ -171,6 +180,7 @@ describe('buildMcpDefinitionJson', () => {
   it('writes an http entry with headers', () => {
     const text = buildMcpDefinitionJson({
       transport: 'http',
+      executionLocation: 'host',
       name: 'remote',
       url: 'https://example.invalid/mcp',
       headers: [{ key: 'Authorization', value: 'Bearer synthetic' }]
@@ -188,15 +198,15 @@ describe('buildMcpDefinitionJson', () => {
       [{ ...stdioFields, env: [{ key: '1BAD', value: 'x' }] }, 'local.mcp_invalid_form'],
       [{ ...stdioFields, env: [{ key: 'A', value: '1' }, { key: 'A', value: '2' }] }, 'local.mcp_invalid_form'],
       [
-        { transport: 'http', name: 'remote', url: 'ftp://example.invalid/mcp', headers: [] },
+        { transport: 'http', executionLocation: 'host', name: 'remote', url: 'ftp://example.invalid/mcp', headers: [] },
         'local.mcp_invalid_form'
       ],
       [
-        { transport: 'http', name: 'remote', url: 'not a url', headers: [] },
+        { transport: 'http', executionLocation: 'host', name: 'remote', url: 'not a url', headers: [] },
         'local.mcp_invalid_form'
       ],
       [
-        { transport: 'http', name: 'remote', url: 'https://example.invalid/mcp', headers: [{ key: 'Bad Key', value: 'x' }] },
+        { transport: 'http', executionLocation: 'host', name: 'remote', url: 'https://example.invalid/mcp', headers: [{ key: 'Bad Key', value: 'x' }] },
         'local.mcp_invalid_form'
       ]
     ]
@@ -235,10 +245,11 @@ describe('createMcpConnection', () => {
     expect(method).toBe('mcp.servers.create')
     expect(params).toEqual({
       expectedConfigDigest: DIGEST,
+      executionLocation: 'node',
       definitionJson: buildMcpDefinitionJson(stdioFields)
     })
-    // 建连接不启用、不分配：请求里只有这两项。
-    expect(Object.keys(params).sort()).toEqual(['definitionJson', 'expectedConfigDigest'])
+    // 运行位置在定义之外，不自动启用或分配。
+    expect(Object.keys(params).sort()).toEqual(['definitionJson', 'executionLocation', 'expectedConfigDigest'])
     expect(outcome).toEqual({ status: 'applied', configDigest: NEXT_DIGEST, config: expect.objectContaining({ configDigest: NEXT_DIGEST }) })
   })
 
@@ -441,7 +452,7 @@ describe('saved endpoint pre-flight', () => {
       serverId: 'server-synthetic', expectedConfigDigest: DIGEST
     }]])
     expect(result).toEqual({
-      status: 'auth_required', messageKey: '端点要求 Bearer 身份验证，未发送凭据。', httpStatus: 401, latencyMs: 12
+      status: 'auth_required', messageKey: '服务需要 Bearer 令牌。检测时没有发送密钥。', httpStatus: 401, latencyMs: 12
     })
   })
 
@@ -496,9 +507,12 @@ describe('McpConnections pre-flight control', () => {
         root.render(createElement(McpConnections, { client: rpc(request) as ThreadClient, theme: 'day', onChanged }))
       })
       const [stdio, http] = host.querySelectorAll('article')
+      expect(stdio.textContent).toContain('本机与设备')
+      expect(http.textContent).toContain('云端主机')
       expect(button(stdio, '检测地址')).toBeUndefined()
       await act(async () => { button(host, '添加 MCP')!.click() })
       const draft = host.querySelector('form')!
+      expect(draft.querySelector('[aria-label="运行位置"]')?.textContent).toContain('云端主机')
       expect(button(draft, '检测地址')).toBeUndefined()
       expect(request.mock.calls).toEqual([['mcp.config.get']])
 

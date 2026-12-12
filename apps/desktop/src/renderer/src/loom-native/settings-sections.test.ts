@@ -45,9 +45,9 @@ describe('settings sections table', () => {
     expect(availableSettingsSection('preferences', { admin: true })).toBe('preferences')
     expect(availableSettingsSection('devices', { admin: false })).toBe('devices')
   })
-  it('titles the admin section 用户与权限 and the tool section 外部工具', () => {
+  it('titles the admin section 用户与权限 and the tool section 插件与扩展', () => {
     expect(SETTINGS_SECTIONS.find(row => row.id === 'users')?.title).toBe('用户与权限')
-    expect(SETTINGS_SECTIONS.find(row => row.id === 'connections')?.title).toBe('外部工具')
+    expect(SETTINGS_SECTIONS.find(row => row.id === 'connections')?.title).toBe('插件与扩展')
     for (const row of SETTINGS_SECTIONS) { expect(row.title).not.toBe(''); expect(ICON_NAMES).toContain(row.icon) }
     // 每个分区一个不同的图标：管理区不能和别的行共用一个记号。
     expect(new Set(SETTINGS_SECTIONS.map(row => row.icon)).size).toBe(SETTINGS_SECTIONS.length)
@@ -60,13 +60,15 @@ describe('settings sections table', () => {
     expect(resolveSettingsSection('devices')).toBe('devices')
     expect(resolveSettingsSection('notifications')).toBe('preferences')
     expect(resolveSettingsSection('shortcuts')).toBe('preferences')
-    const legacy = { general: 'workspace', nodes: 'devices', mcp: 'connections', skills: 'connections', appearance: 'preferences', monitoring: 'diagnostics' } as const
+    const legacy = { general: 'workspace', nodes: 'devices', mcp: 'connections', skills: 'connections', toolbox: 'connections', appearance: 'preferences', monitoring: 'diagnostics' } as const
     for (const [from, to] of Object.entries(legacy)) expect(resolveSettingsSection(from)).toBe(to)
   })
   it('filters the sidebar by title, group label and keywords', () => {
     expect(visible('设备')).toEqual(['devices'])
     expect(visible('电脑与引擎')).toEqual(['runtime', 'connections', 'workspace', 'devices'])
-    expect(visible('外部工具')).toEqual(['connections'])
+    for (const keyword of ['外部工具', '插件与扩展', '插件', '市场', '扩展', 'plugin', 'marketplace']) {
+      expect(visible(keyword)).toContain('connections')
+    }
     expect(visible('mcp')).toContain('connections')
     expect(visible('用户与权限')).toEqual(['users'])
     expect(visible('管理')).toEqual(['users'])

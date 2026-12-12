@@ -1,6 +1,7 @@
 import type {
   McpConfigIssue,
   McpConfigView,
+  McpExecutionLocation,
   McpImportCandidate,
   McpImportInspection,
   McpImportSelection,
@@ -15,7 +16,7 @@ import { readErrorMessage } from '../error-message'
 import { uiAttribute } from '../interface-language'
 
 /**
- * MCP 连接的数据层：只包住既有 Core 的 mcp.* 方法，不含 React、不含样式。
+ * MCP 连接的数据层：只包住 Core 的 mcp.* 方法，不含 React、不含样式。
  *
  * 四条硬边界：
  * 1. 只用已登记的方法。检测只传已保存的 serverId 和配置摘要，不传地址或凭据。
@@ -82,7 +83,12 @@ export type McpTransport = 'stdio' | 'http'
 /** 一条用户填的键值（env 或 header）。值是用户自己输入的，或读模型里的掩码。 */
 export type McpFieldEntry = { key: string, value: string }
 
+export function mcpLocationLabel(location: McpExecutionLocation): string {
+  return location === 'host' ? uiAttribute('云端主机') : uiAttribute('本机与设备')
+}
+
 export type McpStdioFields = {
+  executionLocation: McpExecutionLocation
   transport: 'stdio'
   name: string
   command: string
@@ -91,6 +97,7 @@ export type McpStdioFields = {
 }
 
 export type McpHttpFields = {
+  executionLocation: McpExecutionLocation
   transport: 'http'
   name: string
   url: string
@@ -118,7 +125,9 @@ export type McpConnectionRead = {
   endpoint: string
   enabled: boolean
   assignedAgentIds: string[]
-  source: 'user' | 'import'
+  source: McpServerView['source']
+  executionLocation: McpExecutionLocation
+  catalogId: string | null
   risk: { level: 'standard' | 'high', acknowledged: boolean }
   /** Core 返回的脱敏定义，含掩码；只用于展示与编辑基线，不是凭据。 */
   definitionJson: string
@@ -172,7 +181,7 @@ export type McpImportPick = {
 function transportOf(server: McpServerView): McpTransport {
   if (server.transport === 'stdio') return 'stdio'
   if (server.transport === 'streamable_http') return 'http'
-  throw invalidForm('MCP 配置读取结果不完整，请重新读取。')
+  throw invalidForm('连接信息不完整，请刷新列表。')
 }
 
 function authenticationOf(server: McpServerView): McpAuthenticationCapability {
@@ -196,6 +205,8 @@ function toConnectionRead(server: McpServerView): McpConnectionRead {
     enabled: server.enabled,
     assignedAgentIds: [...server.assignedAgentIds],
     source: server.source,
+    executionLocation: server.executionLocation ?? (server.transport === 'stdio' ? 'node' : 'host'),
+    catalogId: server.catalogId ?? null,
     risk: { level: server.riskLevel, acknowledged: server.riskAcknowledged },
     definitionJson: server.definitionJson,
     configurationIssues: [...(server.configurationIssues ?? [])],
@@ -209,7 +220,7 @@ export async function readMcpConnections(rpc: McpRpc): Promise<McpConnectionsRea
     const view = await rpc.request<McpConfigView>('mcp.config.get')
     // 响应不是一份真实配置就报错：空数组会被界面读成「用户没有 MCP」。
     if (!view || !Array.isArray(view.servers) || typeof view.configDigest !== 'string') {
-      return { status: 'error', code: 'local.mcp_invalid_form', message: uiAttribute('MCP 配置读取结果不完整，请重新读取。') }
+      return { status: 'error', code: 'local.mcp_invalid_form', message: uiAttribute('连接信息不完整，请刷新列表。') }
     }
     return {
       status: 'ready',
@@ -237,7 +248,7 @@ function invalidForm(message: string): McpRequestError {
 function checkedName(raw: string): string {
   const name = raw.trim()
   if (!NAME_PATTERN.test(name) || name.length > MAX_NAME_LENGTH) {
-    throw invalidForm('名称只能是 1–64 位字母、数字、下划线或连字符，并以字母或数字开头。')
+    throw invalidForm('名称请用字母或数字开头，可以加下划线和短横线，最多 64 个字符。')
   }
   return name
 }
@@ -265,7 +276,7 @@ function checkedPairs(
     }
     // 掩码是「服务端还有值」的占位，不是可以新写入的凭据。
     if (isPreservationMarker(value)) {
-      throw localError('local.mcp_masked_value', '掩码不能当新值提交，请重新输入真实内容。')
+      throw localError('local.mcp_masked_value', '星号只是用来隐藏原值的，请输入新的内容。')
     }
     values.set(key, value)
   }
@@ -279,7 +290,7 @@ function checkedUrl(raw: string): string {
   try {
     parsed = new URL(url)
   } catch {
-    throw invalidForm('地址必须是完整的 http(s) URL。')
+    throw invalidForm('请填写完整地址，例如 https://example.com/mcp。')
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw invalidForm('地址只支持 http 或 https。')
@@ -295,11 +306,11 @@ export function buildMcpDefinitionJson(fields: McpConnectionFields): string {
   const name = checkedName(fields.name)
   if (fields.transport === 'stdio') {
     const command = checkedText(fields.command.trim(), '命令太长。')
-    if (!command) throw invalidForm('stdio 连接需要一个命令。')
+    if (!command) throw invalidForm('请填写启动程序的命令或路径。')
     if (fields.args.length > MAX_ARGUMENTS) throw invalidForm('参数太多了。')
     const args = fields.args.map((arg) => checkedText(arg, '参数太长。'))
     for (const arg of args) {
-      if (isPreservationMarker(arg)) throw localError('local.mcp_masked_value', '掩码不能当新参数提交，请重新输入真实内容。')
+      if (isPreservationMarker(arg)) throw localError('local.mcp_masked_value', '请填写完整的启动参数，不能用隐藏原值的星号代替。')
     }
     const env = checkedPairs(fields.env, 'env')
     return JSON.stringify(
@@ -337,13 +348,13 @@ function writeOutcome(result: McpMutationResult): McpWriteOutcome {
       return { status: 'risk_acknowledgement_required', serverId: result.serverId }
     default:
       // 形状不认识就报未知，不冒充任何一种结果。
-      throw new McpRequestError('', uiAttribute('MCP 配置返回了无法识别的结果，请重新读取后再试。'))
+      throw new McpRequestError('', uiAttribute('无法确认是否已保存，请刷新连接列表再试。'))
   }
 }
 
 function checkedDigest(expected: string): string {
   const digest = (expected ?? '').trim()
-  if (!digest) throw localError('local.mcp_digest_required', '缺少配置版本，请重新读取 MCP 后再试。')
+  if (!digest) throw localError('local.mcp_digest_required', '请先刷新连接列表，再试一次。')
   return digest
 }
 
@@ -358,11 +369,14 @@ export async function createMcpConnection(
   expectedConfigDigest: string
 ): Promise<McpWriteOutcome> {
   const digest = checkedDigest(expectedConfigDigest)
+  const { executionLocation } = fields
+  if (executionLocation !== 'host' && executionLocation !== 'node') throw invalidForm('请选择运行位置。')
   const definitionJson = buildMcpDefinitionJson(fields)
   let result: McpMutationResult
   try {
     result = await rpc.request<McpMutationResult>('mcp.servers.create', {
       expectedConfigDigest: digest,
+      executionLocation,
       definitionJson
     })
   } catch (error: unknown) {
@@ -382,27 +396,27 @@ export type McpProbeRead = {
 type ClassifiedProbe = Extract<McpProbeResult, { classification: string }>
 const probeCopy = {
   reachable: {
-    mcp_discover: '检测到 MCP JSON 端点（server/discover）。',
-    json_rpc: '初始化请求返回了 JSON-RPC 2.0 响应。',
-    sse: '端点返回了 SSE 事件流。',
+    mcp_discover: '已识别出 MCP 服务。',
+    json_rpc: '服务支持 JSON-RPC 2.0。',
+    sse: '服务返回了 SSE 事件流。',
     html: '返回的是普通网页，而不是 MCP 响应。',
-    redirect_refused: '端点返回了重定向，未访问新地址。',
-    server_error: '服务端返回错误，无法判断 MCP 协议。',
-    http_error: '端点返回 HTTP 错误，无法判断 MCP 协议。',
-    unrecognized: '端点有响应，但未识别出 MCP 协议。',
+    redirect_refused: '服务要求跳转，未访问新地址。',
+    server_error: '服务出错了，暂时无法确认是否支持 MCP。',
+    http_error: '请求失败，无法确认这个地址是否支持 MCP。',
+    unrecognized: '地址可以访问，但未识别出 MCP 服务。',
     body_too_large: '响应超过 64 KiB，已停止检测。'
   },
   auth_required: {
-    bearer: '端点要求 Bearer 身份验证，未发送凭据。',
-    unspecified: '端点要求身份验证，但未声明 Bearer 验证。'
+    bearer: '服务需要 Bearer 令牌。检测时没有发送密钥。',
+    unspecified: '服务需要登录，未说明是否支持 Bearer 令牌。'
   },
   unreachable: {
     timeout: '地址检测超时。',
     connection_failed: '无法取得完整响应，请检查地址和网络。'
   },
-  invalid_url: '未检测：地址必须是无内嵌凭据、查询参数或片段的 HTTP(S) 地址。',
+  invalid_url: '只检测 HTTP(S) 地址，请先移除地址中的账号、密码、查询参数和 # 片段。',
   unsupported_transport: '只检测 HTTP 地址，不启动本机程序。',
-  conflict: '配置已改变，未检测。请重新读取。',
+  conflict: '连接有变动，请刷新后再检测。',
   not_found: '这条连接已不存在，未检测。',
   config_unavailable: '无法安全读取连接配置，未检测。'
 } satisfies {
@@ -441,7 +455,7 @@ export async function setMcpConnectionEnabled(
   input: McpEnableInput
 ): Promise<McpWriteOutcome> {
   const serverId = (input.serverId ?? '').trim()
-  if (!serverId) throw localError('local.mcp_invalid_form', '缺少要启停的连接。')
+  if (!serverId) throw localError('local.mcp_invalid_form', '请先选择一条连接。')
   const digest = checkedDigest(input.expectedConfigDigest)
   let result: McpMutationResult
   try {
@@ -473,9 +487,9 @@ export async function scanMcpImports(rpc: McpRpc): Promise<McpScanRead> {
 
 function primaryCandidate(inspection: McpImportInspection, candidateId: string): McpImportCandidate {
   const candidate = inspection.candidates.find((entry) => entry.candidateId === candidateId)
-  if (!candidate) throw localError('local.mcp_candidate_mismatch', '这次扫描里没有这个候选，请重新扫描。')
+  if (!candidate) throw localError('local.mcp_candidate_mismatch', '没有找到这条连接，请重新扫描。')
   if (candidate.duplicateOfCandidateId) {
-    throw localError('local.mcp_candidate_mismatch', '这个候选是同一次扫描里的重复项，请选择主候选。')
+    throw localError('local.mcp_candidate_mismatch', '发现重复的连接，请选择列表里最先出现的那一条。')
   }
   if (candidate.compatibility === 'unsupported' || candidate.normalizedDefinitionJson === null) {
     throw localError('local.mcp_candidate_unusable', '这个配置暂不支持自动导入。')
@@ -501,8 +515,8 @@ export async function commitMcpImports(
   const seen = new Set<string>()
   const selections: McpImportSelection[] = picks.map((pick) => {
     const candidateId = (pick.candidateId ?? '').trim()
-    if (!candidateId) throw localError('local.mcp_candidate_mismatch', '导入项缺少候选标识，请重新扫描。')
-    if (seen.has(candidateId)) throw localError('local.mcp_candidate_duplicate', '同一个候选被选了两次。')
+    if (!candidateId) throw localError('local.mcp_candidate_mismatch', '这条连接的信息不完整，请重新扫描。')
+    if (seen.has(candidateId)) throw localError('local.mcp_candidate_duplicate', '同一条连接只需要选一次。')
     seen.add(candidateId)
     const candidate = primaryCandidate(inspection, candidateId)
     // 运行时值来自界面和存储，不靠类型收窄当校验。
@@ -511,7 +525,7 @@ export async function commitMcpImports(
     if (!action) throw localError('local.mcp_invalid_form', '请选择创建或覆盖。')
     const replaceServerId = (pick.replaceServerId ?? '').trim()
     if (action === 'replace' && !replaceServerId) {
-      throw localError('local.mcp_replace_target_missing', '覆盖需要一个已有连接的标识。')
+      throw localError('local.mcp_replace_target_missing', '请选择要替换的连接。')
     }
     return {
       candidateId: candidate.candidateId,
