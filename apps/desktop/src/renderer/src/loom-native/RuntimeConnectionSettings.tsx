@@ -34,7 +34,7 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
     if (!leaveGuard.current) return
     if (await leaveGuard.current() && alive.current) onClose()
   }
-  return <SurfaceDialog open title={t('{0} 连接设置', ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label)} description={runtimeKind === 'pi' ? t('配置 Pi 的模型服务和连接信息。') : t('设置程序路径和供助手共用的连接变量。')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings">
+  return <SurfaceDialog open title={t('{0} 连接设置', ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label)} description={runtimeKind === 'pi' ? t('在这里连接模型服务。想改用外部 Pi，可在「高级选项」里选择程序路径。') : t('为 LOOM 选择程序路径和环境变量，不会修改客户端配置。')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings">
     <div className="ln-room-content">
       {readError && <FormMessage error>{t('暂时无法读取 AI 引擎状态，仍可查看连接设置。')}</FormMessage>}
       <ThreadClientProvider client={environment.client}>

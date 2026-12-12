@@ -55,8 +55,8 @@ function engineCards(options: readonly AssistantRuntimeOption[]): AssistantRunti
 
 function engineHint(option: AssistantRuntimeOption): string | null {
   if (option.usable) return option.kind === 'pi' ? null : assistantRuntimeAvailabilityLabel(option)
-  if (option.kind === 'pi') return uiAttribute('内置主助手需要连接本机 Pi')
-  return option.installation ? uiAttribute('需要检查配置') : uiAttribute('未安装，可在「设置 › AI 引擎」中安装')
+  if (option.kind === 'pi') return uiAttribute('请在「设置 › AI 引擎」中检查 Pi 连接')
+  return option.installation ? uiAttribute('请检查连接设置') : uiAttribute('未安装，可在「设置 › AI 引擎」中安装')
 }
 
 /**
