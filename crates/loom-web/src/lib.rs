@@ -2239,11 +2239,15 @@ fn scoped_create_aliases_share_only_the_same_user_receipt() {
     );
 }
 
-// This host-network read uses the same non-enumerating gate as Owner-only HTTP
+// These host operations use the same non-enumerating gate as Owner-only HTTP
 // routes, before generic /request can select a member's tenant or open its Core.
 fn operation_owner_denial(operation: operations::Operation, role: UserRole) -> Option<Response> {
     match operation {
-        operations::Operation::McpProbe => owner_route_denial(Some(role)),
+        operations::Operation::McpProbe
+        | operations::Operation::McpGet
+        | operations::Operation::MarketplaceCatalog
+        | operations::Operation::MarketplaceSkillInstall
+        | operations::Operation::MarketplaceMcpInstall => owner_route_denial(Some(role)),
         _ => None,
     }
 }
@@ -4746,6 +4750,27 @@ mod tests {
             member.contains(r#".route("/nodes", get(nodes::list))"#),
             "/nodes keeps the same handler"
         );
+    }
+
+    #[test]
+    fn marketplace_and_server_lookup_never_reach_a_member_core() {
+        for method in [
+            "marketplace.catalog.list",
+            "marketplace.skill.install",
+            "marketplace.mcp.install",
+            "mcp.servers.get",
+        ] {
+            let params = json!({"isOwner":true});
+            let request: super::OperationRequest =
+                serde_json::from_value(json!({"operation":method,"params":params})).unwrap();
+            let operation = request.operation;
+            assert_eq!(operation.method(), method);
+            assert!(super::operation_owner_denial(operation, super::UserRole::Owner).is_none());
+            let denied = super::operation_owner_denial(operation, super::UserRole::Member).unwrap();
+            assert_eq!(denied.status(), axum::http::StatusCode::NOT_FOUND);
+            assert!(!super::member_operation_allowed(method, &params));
+            assert!(!super::tenant_core_operation_allowed(method, &params));
+        }
     }
 
     #[tokio::test]

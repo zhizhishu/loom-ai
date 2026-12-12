@@ -211,6 +211,14 @@ pub enum Operation {
     SkillGroupsSet,
     #[serde(rename = "skills.delete")]
     SkillDelete,
+    #[serde(rename = "marketplace.catalog.list")]
+    MarketplaceCatalog,
+    #[serde(rename = "marketplace.skill.install")]
+    MarketplaceSkillInstall,
+    #[serde(rename = "marketplace.mcp.install")]
+    MarketplaceMcpInstall,
+    #[serde(rename = "mcp.servers.get")]
+    McpGet,
     #[serde(rename = "mcp.servers.create")]
     McpCreate,
     #[serde(rename = "mcp.servers.update")]
@@ -556,6 +564,11 @@ impl Operation {
             ),
             // Core owns credential redaction and digest-CAS. These projections
             // admit the fields used by the shared editor, never future fields.
+            Self::MarketplaceCatalog => project_marketplace(&value),
+            Self::MarketplaceSkillInstall => {
+                select_fields(&value, &["status", "skillId", "slug", "message"])
+            }
+            Self::McpGet => project_mcp_server(&value),
             Self::Mcp | Self::McpRepair => project_mcp_config(value),
             Self::McpProbe => select_fields(
                 &value,
@@ -567,7 +580,8 @@ impl Operation {
                     "latencyMs",
                 ],
             ),
-            Self::McpCreate
+            Self::MarketplaceMcpInstall
+            | Self::McpCreate
             | Self::McpUpdate
             | Self::McpMembers
             | Self::McpEnable
@@ -760,6 +774,10 @@ impl Operation {
             Self::SkillEnable => "skills.setEnabled",
             Self::SkillGroupsSet => "skills.setGroupAssignments",
             Self::SkillDelete => "skills.delete",
+            Self::MarketplaceCatalog => "marketplace.catalog.list",
+            Self::MarketplaceSkillInstall => "marketplace.skill.install",
+            Self::MarketplaceMcpInstall => "marketplace.mcp.install",
+            Self::McpGet => "mcp.servers.get",
             Self::McpCreate => "mcp.servers.create",
             Self::McpUpdate => "mcp.servers.update",
             Self::McpMembers => "mcp.servers.setMembers",
@@ -912,6 +930,70 @@ fn select_fields(value: &serde_json::Value, fields: &[&str]) -> serde_json::Valu
     }
     serde_json::Value::Object(object)
 }
+fn project_marketplace(value: &serde_json::Value) -> serde_json::Value {
+    let mut result = select_fields(value, &["source", "fetchedAt", "fallbackReason"]);
+    let mut items = Vec::new();
+    for item in value["items"].as_array().into_iter().flatten() {
+        let mut entry = select_fields(
+            item,
+            &[
+                "id",
+                "kind",
+                "name",
+                "slug",
+                "summary",
+                "sourceLabel",
+                "sourceUrl",
+                "installCount",
+                "riskLevel",
+                "defaultLocation",
+                "transport",
+                "defaultEndpoint",
+                "defaultArgs",
+                "requiredEnvKeys",
+                "requiredHeaderKeys",
+                "markdownPreview",
+                "installed",
+            ],
+        );
+        entry["disclosure"] = select_fields(
+            &item["disclosure"],
+            &[
+                "writesMarkdownOnly",
+                "runsLocalCommand",
+                "accessesRemoteNetwork",
+                "requiresCredentials",
+                "touchesExternalCliConfig",
+                "summary",
+            ],
+        );
+        items.push(entry);
+    }
+    result["items"] = serde_json::Value::Array(items);
+    result
+}
+
+fn project_mcp_server(server: &serde_json::Value) -> serde_json::Value {
+    select_fields(
+        server,
+        &[
+            "serverId",
+            "name",
+            "transport",
+            "endpoint",
+            "enabled",
+            "assignedAgentIds",
+            "source",
+            "executionLocation",
+            "catalogId",
+            "riskLevel",
+            "riskAcknowledged",
+            "definitionJson",
+            "configurationIssues",
+        ],
+    )
+}
+
 fn project_mcp_config(value: serde_json::Value) -> serde_json::Value {
     let mut projected = select_fields(
         &value,
@@ -927,25 +1009,7 @@ fn project_mcp_config(value: serde_json::Value) -> serde_json::Value {
     projected["servers"] = serde_json::json!(
         value["servers"]
             .as_array()
-            .map(|servers| servers
-                .iter()
-                .map(|server| select_fields(
-                    server,
-                    &[
-                        "serverId",
-                        "name",
-                        "transport",
-                        "endpoint",
-                        "enabled",
-                        "assignedAgentIds",
-                        "source",
-                        "riskLevel",
-                        "riskAcknowledged",
-                        "definitionJson",
-                        "configurationIssues"
-                    ]
-                ))
-                .collect::<Vec<_>>())
+            .map(|servers| servers.iter().map(project_mcp_server).collect::<Vec<_>>())
             .unwrap_or_default()
     );
     projected
@@ -1142,6 +1206,24 @@ fn filter_actions(value: &mut serde_json::Value, task_updates: bool) {
 mod tests {
     use super::Operation;
     use serde_json::json;
+
+    #[test]
+    fn marketplace_projection_limits_template_and_server_data() {
+        let item = json!({"id":"mcp:github", "headers":"secret",
+            "disclosure":{"requiresCredentials":true, "private":"secret"}});
+        let catalog = Operation::MarketplaceCatalog.project(json!({"items":[item]}));
+        assert_eq!(
+            catalog["items"][0],
+            json!({"id":"mcp:github",
+            "disclosure":{"requiresCredentials":true}})
+        );
+        let server = json!({"executionLocation":"host","catalogId":"mcp:github","env":"secret"});
+        let actual =
+            Operation::MarketplaceMcpInstall.project(json!({"config":{"servers":[server]}}));
+        let expected = json!({"executionLocation":"host","catalogId":"mcp:github"});
+        assert_eq!(actual["config"]["servers"][0], expected);
+        assert_eq!(Operation::McpGet.project(server), expected);
+    }
 
     // Owns the network projection boundary, not Core's internal MCP model.
     #[test]

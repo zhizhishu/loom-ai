@@ -28,7 +28,9 @@ pub struct RuntimeStartupConfiguration {
 
 impl PartialEq for RuntimeStartupConfiguration {
     fn eq(&self, other: &Self) -> bool {
-        self.program_path == other.program_path && self.environment == other.environment
+        self.program_path == other.program_path
+            && self.environment == other.environment
+            && self.common_environment_unavailable == other.common_environment_unavailable
     }
 }
 

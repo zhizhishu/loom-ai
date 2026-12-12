@@ -33,6 +33,20 @@ export type MemberRuntimeConfigurationPresentation = {
   summary: string
 }
 
+// DSH identifies a model by a JSON pair. Keep both parts visible when the
+// catalog is unavailable, without changing the id used to select or run it.
+function modelLabel(kind: string, id: string, name?: string): string {
+  const label = name?.trim() || id
+  if (kind !== 'deepseek-harness' || label !== id || !id.startsWith('[')) return label
+  try {
+    const pair: unknown = JSON.parse(id)
+    if (Array.isArray(pair) && pair.length === 2 && pair.every(value => typeof value === 'string' && value.trim())) {
+      return pair.join(' / ')
+    }
+  } catch { /* Older model ids may be plain text. */ }
+  return label
+}
+
 export function memberRuntimeConfigurationPresentation(
   configuration: NonNullable<AgentProfile['runtimeConfiguration']>,
   installation: AdapterInstallation | null
@@ -47,10 +61,10 @@ export function memberRuntimeConfigurationPresentation(
     }
   }
 
-  const modelDescriptor = installation?.snapshot?.models.find(
-    (model) => model.id === modelSelection.modelId
-  ) ?? null
-  const model = modelDescriptor?.displayName.trim() || modelSelection.modelId
+  const modelDescriptor = installation?.adapterKind === configuration.adapterKind
+    ? installation.snapshot?.models.find(model => model.id === modelSelection.modelId)
+    : null
+  const model = modelLabel(configuration.adapterKind, modelSelection.modelId, modelDescriptor?.displayName)
   const effortKey = configuration.adapterKind === 'claude-code-cli'
     ? 'effort'
     : configuration.adapterKind === 'pi' ? 'thinking_level' : 'reasoning_effort'
@@ -95,7 +109,7 @@ export function messageRuntimeModelPresentation(
     : model.adapterKind === 'pi' ? 'thinking_level' : 'reasoning_effort'
   const choices = descriptor?.options.find(option => option.key === effortKey)?.values ?? []
   return {
-    model: descriptor?.displayName.trim() || model.modelId || uiAttribute('智能体默认'),
+    model: model.modelId ? modelLabel(model.adapterKind, model.modelId, descriptor?.displayName) : uiAttribute('智能体默认'),
     effort: model.reasoningEffort ? {
       label: model.adapterKind === 'claude-code-cli' || model.adapterKind === 'pi' ? uiAttribute('思考强度') : uiAttribute('推理强度'),
       value: runtimeEffortValueLabel(model.reasoningEffort, choices)

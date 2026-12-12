@@ -5823,6 +5823,8 @@ mod tests {
                 enabled: true,
                 assigned_agent_ids: vec!["assistant-1".to_owned()],
                 source: loom_core::mcp::McpServerSource::User,
+                execution_location: None,
+                catalog_id: None,
                 risk_level: loom_core::mcp::McpRiskLevel::Standard,
                 risk_acknowledged: false,
                 definition_json: masked.clone(),

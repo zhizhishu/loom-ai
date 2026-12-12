@@ -104,6 +104,8 @@ describe('settings page parts', () => {
 })
 
 import type { BusinessEnvironment } from '../business-environment'
+import { ConnectionsSection, RUNTIMES } from './SettingsMachine'
+import { McpBadges } from './CapabilityLibrary'
 import { chooseSettingsSection, guardSettingsLeave, SectionErrorBoundary, SettingsPage, type SettingsPageProps } from './SettingsPage'
 import type { SettingsSectionId } from './settings-sections'
 
@@ -180,7 +182,7 @@ describe('settings page', () => {
     expect(html.match(/class="ln-settings-item/g)).toHaveLength(9)
   })
   it('draws one page title for every rebuilt section', () => {
-    // 记忆/诊断/关于/外部工具等分区不再自带页头，页面统一画唯一 h1。
+    // 记忆/诊断/关于/插件与扩展等分区不再自带页头，页面统一画唯一 h1。
     for (const section of ['account', 'preferences', 'memory', 'diagnostics', 'about', 'workspace', 'runtime', 'connections', 'devices'] as const) {
       expect(h1(page(section))).toBe(1)
     }
@@ -219,10 +221,37 @@ describe('settings page', () => {
     expect(preferences).toContain('正在读取提醒设置…')
     expect(preferences).toContain('此环境暂无快捷键')
   })
-  it('moves runtimes, MCP and the workspace manager in', () => {
+  it('keeps current Pi apart from the optional CLIs, with DSH setup available', () => {
     const runtime = page('runtime')
-    for (const name of ['Claude Code', 'Codex', 'DSH', 'Pi']) expect(runtime).toContain(name)
-    expect(page('connections')).toContain('aria-label="MCP 连接管理"')
+    const builtin = runtime.slice(runtime.indexOf('data-testid="runtime-builtin"'), runtime.indexOf('data-testid="runtime-external"'))
+    expect(builtin).toContain('LOOM 自带 Pi · 开箱即用')
+    expect(builtin).not.toMatch(/不内置该引擎|原生客户端|runtime-install-hint/)
+    for (const entry of RUNTIMES) expect(runtime).toContain(`data-runtime="${entry.value}"`)
+    expect(runtime).toContain('外部 Pi')
+    expect(runtime).toContain('data-testid="runtime-check-deepseek-harness"')
+    expect(runtime.match(/data-testid="runtime-check-pi"/g)).toHaveLength(1)
+  })
+  it('opens the market by default and local imports when the engine is specified', () => {
+    const plugins = page('connections')
+    for (const name of ['发现市场', '已连接 MCP', '从本机导入']) expect(plugins).toContain(name)
+    expect(plugins).toContain('aria-label="发现市场"')
+    expect(plugins).not.toContain('aria-label="MCP 连接管理"')
+    const local = renderToStaticMarkup(createElement(ConnectionsSection, {
+      environment: desktopEnvironment(), theme: 'day', initialRuntime: 'codex-cli', onChanged() {}, onDirtyChange() {}
+    }))
+    expect(local).toContain('aria-label="从本机导入"')
+    expect(local).not.toContain('aria-label="发现市场"')
+  })
+  it('shows managed MCP location separately from its enabled state', () => {
+    for (const executionLocation of ['host', 'node'] as const) {
+      const html = renderToStaticMarkup(createElement(McpBadges, { connection: { serverId: 'demo', name: 'Demo', executionLocation, enabled: false } }))
+      expect(html).toContain(executionLocation === 'host' ? '云端主机' : '本机与设备')
+      expect(html).toContain('LOOM 托管')
+      expect(html).toContain('已停用')
+    }
+    expect(renderToStaticMarkup(createElement(McpBadges, {}))).toBe('')
+  })
+  it('moves the workspace manager in', () => {
     const workspace = page('workspace')
     expect(workspace).toContain('默认运行目录')
     expect(workspace).toContain('已登记项目')

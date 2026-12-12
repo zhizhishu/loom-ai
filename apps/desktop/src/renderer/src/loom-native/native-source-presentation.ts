@@ -1,6 +1,10 @@
 import type { NativeCatalog } from './host-services'
 import { uiAttribute } from '../interface-language'
 
+export function hookRiskWarning(): string {
+  return uiAttribute('高风险：含钩子命令，仅建议在信任来源下手工审阅后使用。Hook 启用后会执行系统命令。')
+}
+
 export type NativeSource = {
   runtime: string; scope: string; kind: string; path: string
   status: 'read' | 'absent' | 'refused' | 'unreadable' | 'skipped' | 'truncated'
@@ -11,12 +15,12 @@ const REASONS: Record<string,string> = {
   native_root_unreadable:'读不到这个能力目录。',
   native_config_unreadable:'配置文件读不到，或者超过了大小限制。',
   native_config_invalid:'配置文件格式不对，没有自动修改。',
-  native_declared_root_refused:'客户端给的路径格式不支持。',
-  native_declared_root_unresolved:'客户端给的目录不存在，或者确认不了。',
+  native_declared_root_refused:'暂不支持这个客户端使用的路径格式。',
+  native_declared_root_unresolved:'找不到客户端指定的目录，请检查路径。',
   native_declared_root_outside_home:'声明的目录超出了允许读取的范围。',
-  native_home_unverifiable:'确认不了要读取的根目录，已经停止。',
+  native_home_unverifiable:'无法确认目录位置，已停止读取。',
   native_source_already_visited:'这个目录已经读过，没有重复导入。',
-  native_budget_limit:'到了本次读取上限，结果可能不完整。',
+  native_budget_limit:'文件较多，这次只显示部分结果。',
   discovery_home_required:'还没选择要读取的本机文件夹。请到设置里选择一个。',
   discovery_home_invalid:'这个本机文件夹读不到。请到设置里换一个。'
 }

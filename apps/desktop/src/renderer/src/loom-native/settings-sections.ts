@@ -55,10 +55,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   { id: 'memory', group: 'personal', title: '记忆', icon: 'bulb', keywords: '记忆条目 待确认 建议' },
   { id: 'diagnostics', group: 'personal', title: '数据与诊断', icon: 'file', keywords: '诊断 日志 导出 数据目录 数据库 修复' },
   { id: 'about', group: 'personal', title: '关于', icon: 'info', keywords: '版本 更新 检查更新 安装 说明' },
-  // 本机与运行（4）：这台机器的运行端、外部工具、工作目录与设备。
+  // 本机与运行（4）：这台机器的运行端、插件与扩展、工作目录与设备。
   { id: 'runtime', group: 'machine', title: 'AI 引擎', icon: 'branch', keywords: 'claude codex dsh pi 引擎 模型 安装 检查' },
-  // 外部工具：MCP 与技能共用一页，页内分段由 McpConnections 自己的面板标题给出，页面仍画分区标题。
-  { id: 'connections', group: 'machine', title: '外部工具', icon: 'globe', keywords: 'mcp skill 技能 规则 hook 能力 导入 工具连接 外部工具' },
+  // 保留原入口与旧关键词，让旧链接和搜索都能找到插件与扩展。
+  { id: 'connections', group: 'machine', title: '插件与扩展', icon: 'globe', keywords: 'mcp skill 技能 规则 hook 能力 导入 工具连接 外部工具 插件 市场 扩展 plugin marketplace' },
   { id: 'workspace', group: 'machine', title: '工作目录', icon: 'files', keywords: '项目 目录 默认运行根 工作区 收藏' },
   { id: 'devices', group: 'machine', title: '设备', icon: 'computer', keywords: '节点 配对 执行 电脑 撤销 屏控 手机 登录设备' }
 ]

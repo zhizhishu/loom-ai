@@ -11,6 +11,7 @@ import {
   runtimePlatformAdmissionFor,
   runtimePlatformAdmissionAllowsUse,
   runtimeAvailabilityPresentation,
+  runtimeStartupStatus,
   runtimeProductPresentation,
   runtimeReadinessLabel
 } from './runtime-status'
@@ -23,7 +24,7 @@ describe('Runtime user status projection', () => {
     ['installed_unverified', '可用'],
     ['checking', '正在检查…'],
     ['ready', '可用'],
-    ['authentication_required', '认证未通过'],
+    ['authentication_required', '请检查登录或密钥'],
     ['needs_attention', '需要处理'],
     ['missing', '未检测到'],
     ['path_missing', '未检测到'],
@@ -56,7 +57,7 @@ describe('Runtime user status projection', () => {
     expect(result).toEqual({
       status: 'available',
       label: '可用',
-      detail: '正在后台刷新最近一次检查结果。'
+      detail: '正在重新检查，暂时沿用上次的结果。'
     })
   })
 
@@ -105,8 +106,21 @@ describe('Runtime user status projection', () => {
     expect(result).toEqual({
       status: 'version_unsupported',
       label: '版本不支持',
-      detail: '当前版本 0.1.5-rc.1 不受支持，请更新后重试。\nDeepSeek Harness 需要 0.2.0-rc.2 或更高版本。'
+      detail: '这个版本（0.1.5-rc.1）暂不支持，请更新后再试。\nDSH 需要 0.2.0-rc.2 或更高版本。'
     })
+  })
+
+  it('shows the Pi minimum even if the prerelease has the same version number', () => {
+    const result = runtimeAvailabilityPresentation({ ...availability('incompatible', 'pi'), reportedVersion: '1.8.0-rc.1' })
+    expect(result.detail).toContain('请使用 Pi 1.8.0 或更高版本。')
+  })
+
+  it.each(['light_ready', 'installed_unverified'] as const)('does not let %s mask a newer failure', status => {
+    const agent = profile({ status, blockers: [] })
+    for (const failure of ['authentication_required', 'path_missing', 'incompatible', 'disabled'] as const) {
+      const current = availability(failure)
+      expect(memberRuntimePresentation(agent, 'kiro-cli', current)).toEqual(runtimeAvailabilityPresentation(current))
+    }
   })
 
   it('keeps an unsaved editor selection in product availability state', () => {
@@ -135,6 +149,12 @@ describe('Runtime user status projection', () => {
     expect(runtimeReadinessLabel('needs_attention')).toBe('不可用')
     expect(runtimeReadinessLabel('light_ready')).toBeNull()
     expect(runtimeReadinessLabel('installed_unverified')).toBeNull()
+  })
+
+  it('does not reduce an incompatible, failed or ready program to a recognized path', () => {
+    expect(runtimeStartupStatus(availability('incompatible', 'pi'))).toBe('check_failed')
+    expect(runtimeStartupStatus(availability('needs_attention', 'deepseek-harness'))).toBe('check_failed')
+    expect(runtimeStartupStatus(availability('ready', 'codex-cli'))).toBe('ready')
   })
 
   it('allows installed entries to attempt real initialization', () => {
@@ -171,7 +191,7 @@ describe('Runtime user status projection', () => {
     expect(runtimeProductPresentation(admission, null)).toEqual({
       status: 'not_qualified',
       label: 'Windows 尚未验证',
-      detail: '该智能体尚未完成 Windows 资格验证；这不是本机安装、登录或扫描故障。'
+      detail: '这个引擎在 Windows 上还没验证完，不用重新安装或登录。'
     })
     expect(runtimePlatformAdmissionFor(
       'windows-x64',
@@ -190,7 +210,7 @@ describe('Runtime user status projection', () => {
     }, null)).toEqual({
       status: 'not_qualified',
       label: '当前平台尚未验证',
-      detail: '该智能体尚未完成当前平台资格验证；这不是本机安装、登录或扫描故障。'
+      detail: '这个引擎在当前系统上还没验证完，不用重新安装或登录。'
     })
   })
 
@@ -208,8 +228,13 @@ describe('Runtime user status projection', () => {
     expect(result.label).toBe('Windows 尚未验证')
   })
 
-  // LOOM 自有决定（Claude 禁用，2026-11-18）：产品策略禁用与平台支持无关，
-  // 必须显示「已禁用」，且不得被 ready 可用性覆盖成可用。
+  it('preserves a platform refusal before offering login for a saved profile', () => {
+    const agent = profile({ status: 'needs_attention', blockers: [{ code: 'runtime_authentication_required', detail: null }] })
+    const admission = windowsAdmission('kiro-cli')
+    expect(memberRuntimePresentation(agent, 'kiro-cli', null, false, admission).status).toBe('not_qualified')
+    expect(memberRuntimePresentation(agent, 'kiro-cli', null, false, null, true).status).toBe('unknown')
+  })
+
   it('reports a policy-disabled admission as 已禁用 on every platform', () => {
     for (const platform of ['macos-arm64', 'macos-x64', 'windows-x64', 'linux-x64'] as const) {
       const admission: RuntimePlatformAdmission = {
@@ -223,7 +248,7 @@ describe('Runtime user status projection', () => {
       expect(runtimeProductPresentation(admission, availability('ready', 'claude-code-cli'))).toEqual({
         status: 'disabled',
         label: '已禁用',
-        detail: '该智能体已按产品策略禁用：只识别，不启动。'
+        detail: '这台电脑已禁用这个引擎。LOOM 可以找到它，但不会启动它。'
       })
       const member = memberRuntimePresentation(
         profile({ status: 'ready', blockers: [] }),
@@ -251,7 +276,7 @@ describe('Runtime user status projection', () => {
     expect(runtimeProductPresentation(admission, availability('ready', 'pi'))).toEqual({
       status: 'available',
       label: '可用',
-      detail: '当前平台已开放使用，完整的平台资格验证记录尚未齐备。'
+      detail: '这个引擎和当前系统的兼容性还在验证中。'
     })
     for (const platform of ['macos-arm64', 'macos-x64', 'windows-x64'] as const) {
       for (const status of ['preview', 'qualified'] as const) {

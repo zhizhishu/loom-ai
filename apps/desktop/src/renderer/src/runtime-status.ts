@@ -4,7 +4,8 @@ import type {
   AgentProfile,
   HostPlatformKey,
   ProductRuntimeAvailability,
-  RuntimePlatformAdmission
+  RuntimePlatformAdmission,
+  RuntimeStartupInspection
 } from '@contracts'
 
 export type RuntimeUserStatus =
@@ -17,7 +18,7 @@ export type RuntimeUserStatus =
   | 'unavailable'
   | 'not_qualified'
   | 'unsupported'
-  /** LOOM 自有决定（Claude 禁用，2026-11-18）：产品策略禁用，只识别不启动。 */
+  /** Explicit operator policy: detect only, never launch. */
   | 'disabled'
   | 'unknown'
 
@@ -41,20 +42,23 @@ function publicFailureDetail(
 
 function incompatibleRuntimeDetail(availability: ProductRuntimeAvailability): string {
   const fallback = availability.reportedVersion
-    ? uiAttribute('当前版本 {0} 不受支持，请更新后重试。', availability.reportedVersion)
-    : uiAttribute('当前版本或必要能力不受支持，请更新后重试。')
+    ? uiAttribute('这个版本（{0}）暂不支持，请更新后再试。', availability.reportedVersion)
+    : uiAttribute('当前版本缺少需要的功能，请更新后再试。')
   const detail = publicFailureDetail(availability, fallback)
-  if (availability.runtimeKind !== 'deepseek-harness' || detail.includes('0.2.0-rc.2')) {
-    return detail
+  if (availability.runtimeKind === 'pi' && !detail.includes('Pi 1.8.0 或更高版本')) {
+    return `${detail}\n${uiAttribute('请使用 Pi 1.8.0 或更高版本。')}`
   }
-  return `${detail}\n${uiAttribute('DeepSeek Harness 需要 0.2.0-rc.2 或更高版本。')}`
+  if (availability.runtimeKind === 'deepseek-harness' && !detail.includes('0.2.0-rc.2')) {
+    return `${detail}\n${uiAttribute('DSH 需要 0.2.0-rc.2 或更高版本。')}`
+  }
+  return detail
 }
 
 const STATUS_LABELS: Record<RuntimeUserStatus, string> = {
   unconfigured: '未配置智能体',
   checking: '正在检查…',
   available: '可用',
-  authentication_required: '认证未通过',
+  authentication_required: '请检查登录或密钥',
   not_installed: '未检测到',
   version_unsupported: '版本不支持',
   unavailable: '不可用',
@@ -78,7 +82,7 @@ export function runtimeAvailabilityPresentation(
   if (!availability) {
     return pending
       ? presentation('checking')
-      : presentation('unknown', uiAttribute('尚未检测到可执行入口。'))
+      : presentation('unknown', uiAttribute('还没找到启动程序。'))
   }
 
   switch (availability.status) {
@@ -98,17 +102,17 @@ export function runtimeAvailabilityPresentation(
       }
       return presentation(
         'available',
-        availability.checking ? uiAttribute('正在后台刷新最近一次检查结果。') : null
+        availability.checking ? uiAttribute('正在重新检查，暂时沿用上次的结果。') : null
       )
     case 'refresh_failed_using_last_success':
       return presentation(
         'available',
-        uiAttribute('后台刷新失败，当前继续使用最近一次可用结果。')
+        uiAttribute('刷新失败，暂时沿用上次的结果。')
       )
     case 'authentication_required':
       return presentation(
         'authentication_required',
-        publicFailureDetail(availability, uiAttribute('请检查该智能体的登录状态或凭据配置。'))
+        publicFailureDetail(availability, uiAttribute('请重新登录，或检查模型服务的 API 密钥。'))
       )
     case 'needs_attention':
       return {
@@ -116,14 +120,14 @@ export function runtimeAvailabilityPresentation(
         label: uiAttribute('需要处理'),
         detail: publicFailureDetail(
           availability,
-          uiAttribute('最近一次智能体验证未完成，请重试扫描或检查，并按诊断提示处理。')
+          uiAttribute('上次检查未完成。请点「重新发现」，再检查一次。')
         )
       }
     case 'missing':
     case 'path_missing':
       return presentation(
         'not_installed',
-        publicFailureDetail(availability, uiAttribute('本机未找到可用的智能体入口。'))
+        publicFailureDetail(availability, uiAttribute('没找到程序。请确认已安装，或在连接设置里指定程序路径。'))
       )
     case 'incompatible':
       return presentation(
@@ -131,7 +135,25 @@ export function runtimeAvailabilityPresentation(
         incompatibleRuntimeDetail(availability)
       )
     case 'disabled':
-      return presentation('unavailable', uiAttribute('该智能体已停用。'))
+      return presentation('unavailable', uiAttribute('这个引擎已停用。'))
+  }
+}
+
+// Finding a file is not evidence that its version or connection works.
+export function runtimeStartupStatus(item: ProductRuntimeAvailability): RuntimeStartupInspection['status'] | null {
+  switch (item.status) {
+    case 'ready':
+    case 'authentication_required':
+    case 'missing':
+      return item.status
+    case 'path_missing':
+      return 'missing'
+    case 'needs_attention':
+    case 'incompatible':
+    case 'disabled':
+      return 'check_failed'
+    default:
+      return item.discovery.executablePath ? 'recognized' : null
   }
 }
 
@@ -160,7 +182,7 @@ export function runtimeProductPresentation(
   if (!admission) {
     return pending
       ? presentation('checking')
-      : presentation('unknown', uiAttribute('尚无当前平台的智能体准入信息。'))
+      : presentation('unknown', uiAttribute('还不能确定这台电脑能否使用这个引擎。'))
   }
   if (admission.status === 'not_qualified') {
     const windows = admission.platform === 'windows-x64'
@@ -168,23 +190,22 @@ export function runtimeProductPresentation(
       status: 'not_qualified',
       label: windows ? uiAttribute('Windows 尚未验证') : uiAttribute('当前平台尚未验证'),
       detail: windows
-        ? uiAttribute('该智能体尚未完成 Windows 资格验证；这不是本机安装、登录或扫描故障。')
-        : uiAttribute('该智能体尚未完成当前平台资格验证；这不是本机安装、登录或扫描故障。')
+        ? uiAttribute('这个引擎在 Windows 上还没验证完，不用重新安装或登录。')
+        : uiAttribute('这个引擎在当前系统上还没验证完，不用重新安装或登录。')
     }
   }
   if (admission.status === 'unsupported') {
-    return presentation('unsupported', uiAttribute('该智能体不支持当前平台。'))
+    return presentation('unsupported', uiAttribute('这个引擎不支持当前系统。'))
   }
   if (admission.status === 'disabled') {
-    // LOOM 自有决定（Claude 禁用，2026-11-18）：产品策略禁用，与平台支持/资格无关。
     return presentation(
       'disabled',
-      uiAttribute('该智能体已按产品策略禁用：只识别，不启动。')
+      uiAttribute('这台电脑已禁用这个引擎。LOOM 可以找到它，但不会启动它。')
     )
   }
   const availabilityPresentation = runtimeAvailabilityPresentation(availability, pending)
   if (admission.status !== 'preview') return availabilityPresentation
-  const previewDetail = uiAttribute('当前平台已开放使用，完整的平台资格验证记录尚未齐备。')
+  const previewDetail = uiAttribute('这个引擎和当前系统的兼容性还在验证中。')
   return {
     ...availabilityPresentation,
     detail: availabilityPresentation.detail
@@ -209,36 +230,24 @@ export function memberRuntimePresentation(
   const isPersistedSelection =
     selectedRuntimeKind === agent.runtimeConfiguration?.adapterKind
 
-  if (!isPersistedSelection) return availabilityStatus
+  if (!isPersistedSelection || ((admission || platformAdmissionKnown) && !runtimePlatformAdmissionAllowsUse(admission))) {
+    return availabilityStatus
+  }
 
-  if (agent.runtimeReadiness.status === 'ready') {
-    if (
-      availabilityStatus.status === 'authentication_required'
-      || availabilityStatus.status === 'not_installed'
-      || availabilityStatus.status === 'version_unsupported'
-      || availabilityStatus.status === 'unavailable'
-      || availabilityStatus.status === 'not_qualified'
-      || availabilityStatus.status === 'unsupported'
-      || availabilityStatus.status === 'disabled'
-    ) {
-      return availabilityStatus
-    }
+  const readiness = agent.runtimeReadiness.status
+  if (readiness === 'ready' || readiness === 'light_ready' || readiness === 'installed_unverified') {
+    if (availabilityStatus.status !== 'checking' && availabilityStatus.status !== 'unknown') return availabilityStatus
     return presentation(
       'available',
       availabilityStatus.status === 'checking'
-        ? uiAttribute('正在后台刷新最近一次检查结果。')
-        : availabilityStatus.detail
+        ? uiAttribute('正在重新检查，暂时沿用上次的结果。')
+        : null
     )
-  }
-
-  if (agent.runtimeReadiness.status === 'light_ready' || agent.runtimeReadiness.status === 'installed_unverified') {
-    if (availabilityStatus.status === 'not_qualified' || availabilityStatus.status === 'unsupported' || availabilityStatus.status === 'disabled') return availabilityStatus
-    return presentation('available')
   }
 
   const blockerCodes = new Set(agent.runtimeReadiness.blockers.map((blocker) => blocker.code))
   if (blockerCodes.has('runtime_authentication_required')) {
-    return presentation('authentication_required', uiAttribute('请检查该智能体的登录状态或凭据配置。'))
+    return presentation('authentication_required', uiAttribute('请重新登录，或检查模型服务的 API 密钥。'))
   }
 
   if (agent.runtimeReadiness.status === 'needs_attention') {
@@ -251,7 +260,7 @@ export function memberRuntimePresentation(
     if (!environmentBlocker) {
       return presentation(
         'unavailable',
-        uiAttribute('当前配置已失效，请检查模型、参数或权限后重新保存。')
+        uiAttribute('请检查模型、参数和权限，然后重新保存。')
       )
     }
   }
@@ -266,7 +275,7 @@ export function memberRuntimePresentation(
   if (agent.runtimeReadiness.status === 'needs_attention') {
     return presentation(
       'unavailable',
-      uiAttribute('当前配置已失效，请检查模型、参数或权限后重新保存。')
+      uiAttribute('请检查模型、参数和权限，然后重新保存。')
     )
   }
   return presentation('unavailable')

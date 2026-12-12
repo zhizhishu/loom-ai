@@ -219,7 +219,7 @@ pub fn public_codex_terminal_failure(
     if let Some(info) = info {
         // A structured, non-authentication error wins over misleading text.
         let (code, summary) = match (info.as_str(), status) {
-            (Some("usageLimitExceeded"), _) => ("runtime_quota_exceeded", "运行时额度不足"),
+            (Some("usageLimitExceeded"), _) => ("runtime_quota_exceeded", "Codex 可用额度已用完。"),
             (_, Some(402)) => ("runtime_quota_exceeded", "账户额度不足，请检查账单或余额。"),
             (_, Some(403)) => (
                 "runtime_permission_denied",
@@ -237,7 +237,7 @@ pub fn public_codex_terminal_failure(
             code,
             summary,
             detail.and_then(|text| sanitize_public_runtime_error(text, sensitive_paths)),
-            true,
+            !matches!(code, "runtime_quota_exceeded" | "runtime_permission_denied"),
         );
     }
     let mut failure = public_runtime_failure_from_output(
@@ -287,7 +287,7 @@ fn classify_high_value_runtime_error(
         )),
         Some(402) => Some((
             "runtime_quota_exceeded",
-            "账户额度不足，请检查订阅、账单或 Provider 余额。",
+            "账户额度不足，请检查订阅、账单或模型服务余额。",
             false,
         )),
         Some(429) => Some((
@@ -353,7 +353,7 @@ fn classify_high_value_runtime_error(
             RuntimeFailureOrigin::Runtime,
             RuntimeFailurePhase::Authentication,
             "runtime_authentication_required".to_string(),
-            "DeepSeek Harness 需要配置 Provider 凭据".to_string(),
+            "DSH 没有找到这个模型的 API 密钥。".to_string(),
             false,
         );
     }
@@ -491,6 +491,10 @@ fn classify_high_value_runtime_error(
 
 fn runtime_http_status(text: &str) -> Option<u16> {
     for marker in [
+        "http/1.0 ",
+        "http/1.1 ",
+        "http/2 ",
+        "http/3 ",
         "http status code",
         "http status",
         "status code",
@@ -747,6 +751,40 @@ mod tests {
             assert!(detail.contains("https://example.com/v1"));
             assert!(detail.contains("src/main.rs:42"));
             assert!(!detail.contains("1234567890123456"));
+        }
+    }
+
+    #[test]
+    fn versioned_http_status_precedes_generic_model_errors() {
+        for (line, expected) in [
+            ("HTTP/1.1 401", "runtime_authentication_required"),
+            ("HTTP/2 429", "runtime_rate_limited"),
+        ] {
+            let failure = public_runtime_failure_from_output(
+                AdapterKind::ClaudeCodeCli,
+                RuntimeFailureOrigin::Runtime,
+                RuntimeFailurePhase::ModelCatalog,
+                "runtime_turn_failed",
+                "读取模型失败",
+                Some(&format!("{line} model unavailable")),
+                &[],
+                false,
+            );
+            assert_eq!(failure.code, expected);
+        }
+    }
+
+    #[test]
+    fn codex_billing_and_permission_errors_require_action_before_retry() {
+        use serde_json::json;
+        for info in [
+            json!("usageLimitExceeded"),
+            json!({"httpConnectionFailed":{"httpStatusCode":402}}),
+            json!({"httpConnectionFailed":{"httpStatusCode":403}}),
+        ] {
+            let error = json!({"codexErrorInfo":info});
+            let failure = public_codex_terminal_failure("runtime_turn_failed", Some(&error), &[]);
+            assert!(!failure.retryable);
         }
     }
 

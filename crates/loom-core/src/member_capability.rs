@@ -3229,6 +3229,8 @@ mod tests {
                 server_id: "6f0b6b1e-7c2a-4f1d-9a55-2b0e4d8c9a11".to_string(),
                 enabled: false,
                 source: McpServerSource::User,
+                execution_location: None,
+                catalog_id: None,
                 risk_level: McpRiskLevel::High,
                 risk_acknowledged: false,
             },

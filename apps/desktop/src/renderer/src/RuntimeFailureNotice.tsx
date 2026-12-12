@@ -62,6 +62,14 @@ type RuntimeFailureGuidance = { headline: string; nextStep: string }
  * under the collapsed diagnostics.
  */
 const RUNTIME_FAILURE_GUIDANCE: Partial<Record<string, (runtimeLabel: string) => RuntimeFailureGuidance>> = {
+  runtime_executable_unavailable: runtimeLabel => ({
+    headline: uiAttribute('找不到可用的 {0} 程序', runtimeLabel),
+    nextStep: uiAttribute('请在「AI 引擎」里重新发现程序，或在连接设置里指定路径。')
+  }),
+  runtime_executable_fingerprint_changed: runtimeLabel => ({
+    headline: uiAttribute('{0} 的程序文件变了', runtimeLabel),
+    nextStep: uiAttribute('如果刚刚更新过，请在「AI 引擎」里重新检查。否则请先确认程序来源。')
+  }),
   runtime_authentication_required: runtimeLabel => ({
     headline: uiAttribute('{0} 的账号认证未通过', runtimeLabel),
     nextStep: uiAttribute('请重新登录 {0}，或更新它的访问凭据后重试。', runtimeLabel)
@@ -184,6 +192,16 @@ function RuntimeFailureDiagnostics({
 }
 
 function runtimeFailureGuidance(failure: RuntimeFailureView): RuntimeFailureGuidance | null {
+  if (failure.code === 'runtime_authentication_required') {
+    if (failure.runtimeKind === 'deepseek-harness') return {
+      headline: uiAttribute('DSH 无法验证模型服务的密钥'),
+      nextStep: uiAttribute('请在运行 DSH 的电脑上打开 dsh web，检查所选模型和 API 密钥。')
+    }
+    if (failure.runtimeKind === 'pi') return {
+      headline: uiAttribute('Pi 需要重新连接模型服务'),
+      nextStep: uiAttribute('请在「AI 引擎」里检查 Pi 的连接设置。使用外部 Pi 时，也可以在 Pi 里输入 /login。')
+    }
+  }
   if (!Object.hasOwn(RUNTIME_FAILURE_GUIDANCE, failure.code)) return null
   const build = RUNTIME_FAILURE_GUIDANCE[failure.code]
   return typeof build === 'function' ? build(publicRuntimeLabel(failure.runtimeKind)) : null
