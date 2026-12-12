@@ -782,3 +782,34 @@ the PiBot contributors.
 
 LOOM re-implements these patterns in its own React components and plain CSS;
 neither project is a runtime dependency.
+
+## 30. Plugin Marketplace and MCP Setup (MIT)
+
+The marketplace in `crates/loom-core/src/marketplace.rs` and the desktop
+`PluginMarketplace.tsx` and `McpConnections.tsx` use design patterns from
+the following local MIT snapshots. These projects are not bundled or
+required at runtime.
+
+- [Mikka](https://github.com/alexj11324/Mikka) at
+  `a7d2d4c8932a09993ccf1daa88065df73b000746`:
+  `lib/skills-search.ts` (skills.sh ranking and search) and
+  `lib/plugins/skill-source.ts` (reading only Markdown at a pinned commit).
+  Copyright (c) 2026 Aspectly Labs and Mikka contributors.
+  MIT text: `legal/licenses/mikka/LICENSE` (§12).
+- [PiBot](https://github.com/FireSpoonYZ/PiBot) at
+  `790d566291ad95c94bc42b6463063a9d98eef97b`:
+  `web/src/center-admin/CapabilitiesTab.tsx` (execution location selector
+  and per-connection badge). Copyright (c) 2026 FireSpoonYZ and PiBot
+  contributors. MIT text: §28.
+- [Codeg](https://github.com/xintaofei/codeg) at
+  `fdf843a9418110e5f7c3064d2f9e7813f3338604`:
+  `src/components/harness/discover/discover-card.tsx` and
+  `src/components/harness/discover/discover-toolbar.tsx` (risk badges and
+  independent filters), `src/components/harness/install/install-parts.tsx`
+  (permission disclosure before installation). Copyright (c) 2026 xintaofei
+  and Codeg contributors. MIT text: §23.
+- [PI-Desktop](https://github.com/vastsa/PI-Desktop) at
+  `0844145986a974b04c10631244731f8cfa9aca9d`:
+  `apps/desktop/src/components/settings/SkillMarketPanel.tsx` (live results,
+  dated snapshots and built-in picks when offline). Copyright (c) 2026
+  vastsa and PI-Desktop contributors. MIT text: §25.

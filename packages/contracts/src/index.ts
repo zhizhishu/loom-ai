@@ -4001,6 +4001,76 @@ export interface DeleteSkillCommand {
   expectedVersion: number
 }
 
+export type McpExecutionLocation = 'host' | 'node'
+export type McpServerSource = 'user' | 'import' | 'marketplace'
+
+export interface MarketplaceCatalogParams {
+  query?: string
+  kind?: 'all' | 'skill' | 'mcp'
+  forceRefresh?: boolean
+}
+
+export interface MarketplaceDisclosure {
+  writesMarkdownOnly: boolean
+  runsLocalCommand: boolean
+  accessesRemoteNetwork: boolean
+  requiresCredentials: boolean
+  touchesExternalCliConfig: false
+  summary: string
+}
+
+export interface MarketplaceCatalogItem {
+  id: string
+  kind: 'skill' | 'mcp'
+  name: string
+  slug: string
+  summary: string
+  sourceLabel: string
+  sourceUrl?: string | null
+  installCount?: number | null
+  riskLevel: 'low' | 'medium' | 'high'
+  defaultLocation: McpExecutionLocation
+  transport?: 'http' | 'stdio' | null
+  defaultEndpoint?: string | null
+  defaultArgs?: string[]
+  requiredEnvKeys?: string[]
+  requiredHeaderKeys?: string[]
+  markdownPreview?: string | null
+  disclosure: MarketplaceDisclosure
+  installed: boolean
+}
+
+export interface MarketplaceCatalogResponse {
+  source: 'online' | 'cache' | 'curated'
+  fetchedAt: string | null
+  fallbackReason: string | null
+  items: MarketplaceCatalogItem[]
+}
+
+export interface MarketplaceSkillInstallParams {
+  itemId: string
+  sourceUrl?: string | null
+}
+
+export interface MarketplaceSkillInstallResult {
+  status: 'installed' | 'already_installed' | 'rejected'
+  skillId?: string | null
+  slug: string
+  message: string
+}
+
+/** Returns McpMutationResult, just like mcp.servers.create. */
+export interface MarketplaceMcpInstallParams {
+  itemId: string
+  expectedConfigDigest: string
+  name?: string
+  executionLocation: McpExecutionLocation
+  endpoint?: string
+  args?: string[]
+  env?: { key: string; value: string }[]
+  headers?: { key: string; value: string }[]
+}
+
 export interface McpConfigIssue {
   code: string
   message: string
@@ -4016,7 +4086,9 @@ export interface McpServerView {
   endpoint: string
   enabled: boolean
   assignedAgentIds: string[]
-  source: 'user' | 'import'
+  source: McpServerSource
+  executionLocation?: McpExecutionLocation
+  catalogId?: string | null
   riskLevel: 'standard' | 'high'
   riskAcknowledged: boolean
   definitionJson: string
@@ -4065,15 +4137,23 @@ export type McpProbeResult = { latencyMs: number } & (
   | { status: 'invalid_url' | 'unsupported_transport' | 'conflict' | 'not_found' | 'config_unavailable' }
 )
 
+export interface GetMcpServerParams {
+  serverId: string
+}
+
 export interface CreateMcpServerParams {
   expectedConfigDigest: string
   definitionJson: string
+  executionLocation?: McpExecutionLocation
+  catalogId?: string | null
 }
 
 export interface UpdateMcpServerParams {
   expectedConfigDigest: string
   serverId: string
   definitionJson: string
+  executionLocation?: McpExecutionLocation
+  catalogId?: string | null
 }
 
 export interface SetMcpServerEnabledParams {
@@ -4552,7 +4632,11 @@ export type CoreMethod =
   | 'skills.projectAccess.remove'
   | 'skills.projectAccess.restore'
   | 'skills.revealLocation'
+  | 'marketplace.catalog.list'
+  | 'marketplace.skill.install'
+  | 'marketplace.mcp.install'
   | 'mcp.config.get'
+  | 'mcp.servers.get'
   | 'mcp.servers.probe'
   | 'mcp.servers.reveal'
   | 'mcp.servers.setMembers'
