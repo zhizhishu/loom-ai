@@ -2017,18 +2017,31 @@ pub fn runtime_visible_path(path: PathBuf) -> PathBuf {
     path
 }
 
-fn push_candidates(
+fn push_candidates_for_kind(
     candidates: &mut Vec<RuntimeExecutableCandidate>,
     path_or_directory: PathBuf,
     source: InstallationSource,
     search_path_source: Option<SearchPathSource>,
-    command_name: &str,
     kind: AdapterKind,
     executable_suffixes: &[OsString],
 ) {
-    if path_or_directory.is_dir() {
+    if !path_or_directory.is_dir() {
+        // Only an explicit program can name a file. A malformed PATH entry
+        // must not become the same executable for every adapter.
+        if search_path_source.is_none() {
+            push_candidate_for_kind(
+                candidates,
+                path_or_directory,
+                source,
+                search_path_source,
+                kind,
+            );
+        }
+        return;
+    }
+    for command_name in kind.command_names() {
         for suffix in executable_suffixes {
-            let mut executable_name = OsString::from(command_name);
+            let mut executable_name = OsString::from(*command_name);
             executable_name.push(suffix);
             push_candidate_for_kind(
                 candidates,
@@ -2038,46 +2051,7 @@ fn push_candidates(
                 kind,
             );
         }
-        return;
     }
-    push_candidate_for_kind(
-        candidates,
-        path_or_directory,
-        source,
-        search_path_source,
-        kind,
-    );
-}
-
-fn push_candidates_for_kind(
-    candidates: &mut Vec<RuntimeExecutableCandidate>,
-    path_or_directory: PathBuf,
-    source: InstallationSource,
-    search_path_source: Option<SearchPathSource>,
-    kind: AdapterKind,
-    executable_suffixes: &[OsString],
-) {
-    if path_or_directory.is_dir() {
-        for command_name in kind.command_names() {
-            push_candidates(
-                candidates,
-                path_or_directory.clone(),
-                source,
-                search_path_source,
-                command_name,
-                kind,
-                executable_suffixes,
-            );
-        }
-        return;
-    }
-    push_candidate_for_kind(
-        candidates,
-        path_or_directory,
-        source,
-        search_path_source,
-        kind,
-    );
 }
 
 /// Cursor's current CLI reports a date-based build such as
@@ -2404,6 +2378,21 @@ pub fn catalog_entries() -> Vec<BTreeMap<&'static str, &'static str>> {
 #[cfg(test)]
 mod version_timeout_tests {
     use super::*;
+
+    #[test]
+    fn shared_environment_failure_and_recovery_invalidate_check_results() {
+        let search = |unavailable| {
+            RuntimeSearchEnvironment::for_test_paths(1, Vec::new()).with_startup_configuration(
+                AdapterKind::CodexCli,
+                crate::runtime_startup::RuntimeStartupConfiguration {
+                    common_environment_unavailable: unavailable,
+                    ..Default::default()
+                },
+            )
+        };
+        assert!(!search(false).same_inputs(&search(true)));
+        assert!(!search(true).same_inputs(&search(false)));
+    }
 
     #[test]
     fn pi_version_probe_allows_js_cold_start() {
@@ -2779,6 +2768,22 @@ mod tests {
                 SearchPathSource::LoginShell
             ]
         );
+    }
+
+    #[test]
+    fn a_program_in_path_does_not_replace_the_requested_cli() {
+        let bin = env::temp_dir().join(format!("loom-file-in-path-{}", Uuid::new_v4()));
+        fs::create_dir_all(&bin).unwrap();
+        let wrong = bin.join("codex");
+        executable(&wrong, "#!/bin/sh\nexit 0\n");
+        executable(&bin.join("claude"), "#!/bin/sh\nexit 0\n");
+        let search = RuntimeSearchEnvironment::for_test_paths(1, vec![wrong, bin.clone()]);
+        let found = discover_runtime_path(AdapterKind::ClaudeCodeCli, &search);
+        assert_eq!(
+            PathBuf::from(found.executable_path.unwrap()),
+            bin.join("claude").canonicalize().unwrap()
+        );
+        fs::remove_dir_all(bin).unwrap();
     }
 
     #[test]

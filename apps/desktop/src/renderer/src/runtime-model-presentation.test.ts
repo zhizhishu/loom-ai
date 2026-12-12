@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AdapterInstallation } from '@contracts'
-import { messageRuntimeModelPresentation, modelSummary } from './runtime-model-presentation'
+import { memberRuntimeConfigurationPresentation, messageRuntimeModelPresentation, modelSummary } from './runtime-model-presentation'
 
 describe('message model identity', () => {
   const record = { adapterKind: 'codex-cli', modelId: 'old-model', reasoningEffort: 'high' }
@@ -17,6 +17,20 @@ describe('message model identity', () => {
     expect(messageRuntimeModelPresentation(record, null)).toEqual(fallback)
     expect(messageRuntimeModelPresentation(record, { ...installation, adapterKind: 'claude-code-cli' })).toEqual(fallback)
     expect(modelSummary(fallback)).toBe('old-model · high')
+  })
+
+  it('retains the provider and model when the DSH catalog is offline', () => {
+    const id = '["web","same-model"]'
+    const config = memberRuntimeConfigurationPresentation({
+      adapterKind: 'deepseek-harness',
+      model: { mode: 'explicit', modelId: id, options: {} },
+      permissions: { adapterKind: 'deepseek-harness', schemaVersion: 1, values: {} }
+    }, null)
+    expect(config.model).toBe('web / same-model')
+    const dsh = { ...record, adapterKind: 'deepseek-harness', modelId: id }
+    expect(messageRuntimeModelPresentation(dsh, null)?.model).toBe(config.model)
+    expect(messageRuntimeModelPresentation({ ...dsh, modelId: '[old' }, null)?.model).toBe('[old')
+    expect(messageRuntimeModelPresentation({ ...record, modelId: id }, null)?.model).toBe(id)
   })
 
   it('keeps an unknown record, Agent defaults and an unspecified effort distinct', () => {

@@ -8,14 +8,15 @@ import { configurationFromSnapshot, conflictValue, editableSnapshot, withSnapsho
 import { AppDialogContent, AppDialogFooter, AppDialogHeader, DialogControlIcon } from './AppDialog'
 import { adapterLabel, PRODUCT_RUNTIME_LOGOS } from './runtime-products'
 import { normalizedStartupConfiguration, runtimeStartupKey, startupEdits } from './runtime-startup-draft'
+import { runtimeAvailabilityPresentation, runtimeStartupStatus } from './runtime-status'
 import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
 import { SurfaceDialog } from './loom-native/Controls'
 
 const EMPTY: RuntimeStartupConfiguration = { programPath: null, environment: [] }
 const INSPECTION_LABELS: Record<RuntimeStartupInspection['status'], string> = {
-  missing: '未检测到程序', recognized: '已识别程序', version_unverified: '已识别程序，版本检查未完成',
-  authentication_required: '认证未通过，请检查登录状态或凭据配置', ready: '检查通过', check_failed: '检查未通过，请检查运行环境'
+  missing: '没找到程序，请检查路径', recognized: '已找到程序，点「检查状态」确认能否使用', version_unverified: '已找到程序，但无法读取版本',
+  authentication_required: '请重新登录，或检查模型服务的 API 密钥', ready: '检查通过', check_failed: '无法连接，请检查程序路径和连接设置'
 }
 
 export type RuntimeStartupLeaveGuard = () => Promise<boolean>
@@ -169,7 +170,7 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
       setSaveCompleted(true)
     } catch (nextError) {
       const message = readErrorMessage(nextError)
-      if (message.includes('Common environment changed')) common.fail(uiAttribute('通用配置已在其他位置更新，请重新读取。'))
+      if (message.includes('Common environment changed')) common.fail(uiAttribute('共用设置已在别处修改，请重新打开后再编辑。'))
       else setError(message)
     }
     finally { setBusy(null) }
@@ -212,11 +213,12 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
     setError(null)
   }
 
-  const status = error ? null : inspection?.status ?? (!dirty && !saved?.reconnectRequired
-    ? item?.status === 'authentication_required' ? 'authentication_required'
-      : initialPath ? 'recognized' : item?.discovery.discoveryStatus === 'missing' ? 'missing' : null
-    : null)
-  const statusLabel = busy === 'inspect' ? uiAttribute('正在验证程序…') : busy === 'check' ? uiAttribute('正在检查状态…') : status ? uiAttribute(INSPECTION_LABELS[status]) : null
+  const current = !dirty && !saved?.reconnectRequired && !error && !inspection ? item : null
+  const status = inspection?.status ?? (current && runtimeStartupStatus(current))
+  const statusLabel = busy === 'inspect' ? uiAttribute('正在查找程序…')
+    : busy === 'check' ? uiAttribute('正在检查状态…')
+      : current?.status === 'incompatible' ? runtimeAvailabilityPresentation(current).detail
+        : status ? uiAttribute(INSPECTION_LABELS[status]) : null
   const locked = busy !== null || saved === null || loadError !== null
   const displayedPath = draft.programPath ?? (inspection ? inspection.executablePath :
     !startupDirty && !saved?.reconnectRequired && !error && busy !== 'inspect' && busy !== 'check' ? initialPath : null)
@@ -225,9 +227,9 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
   const programPathSection = <section className="runtime-startup-section">
         <div className="runtime-startup-section-heading"><label htmlFor={`${id}-path`}><UiText zh={"程序路径"} /></label>
           <button className="quiet-button" type="button" disabled={locked || draft.programPath === null}
-            onClick={() => { const next = { ...draft, programPath: null }; change(next); void inspect(next) }}><UiText zh={"恢复自动"} /></button></div>
+            onClick={() => { const next = { ...draft, programPath: null }; change(next); void inspect(next) }}><UiText zh={"自动查找"} /></button></div>
         <div className="runtime-startup-path">
-          <input id={`${id}-path`} value={displayedPath ?? ''} placeholder={client.selectRuntimeExecutable ? uiAttribute("自动检测") : uiAttribute("本机程序的绝对路径")} readOnly={Boolean(client.selectRuntimeExecutable)} disabled={locked} onChange={(event) => change({ ...draft, programPath: event.target.value || null })} title={displayedPath ?? undefined} />
+          <input id={`${id}-path`} value={displayedPath ?? ''} placeholder={client.selectRuntimeExecutable ? uiAttribute("自动检测") : uiAttribute("请输入程序的完整路径")} readOnly={Boolean(client.selectRuntimeExecutable)} disabled={locked} onChange={(event) => change({ ...draft, programPath: event.target.value || null })} title={displayedPath ?? undefined} />
           {client.selectRuntimeExecutable && <button className="quiet-button" type="button" disabled={locked} onClick={() => void choose()}><UiText zh={"选择文件"} /><DialogControlIcon name="folder" /></button>}
         </div>
         <div className="runtime-startup-inspection">
@@ -236,7 +238,7 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
           </span>
           <button className="quiet-button" type="button" disabled={locked} onClick={() => void inspect(draft, true)}><UiText zh={"检查状态"} /><DialogControlIcon name="refresh" /></button>
         </div>
-        {environmentIncomplete && <p className="runtime-startup-result is-warning" role="status"><UiText zh={"部分查找来源不可用，本次结果使用已读取的可用环境。"} /></p>}
+        {environmentIncomplete && <p className="runtime-startup-result is-warning" role="status"><UiText zh={"有些位置无法检查。如果没找到程序，请手动指定路径。"} /></p>}
       </section>
 
   const piAdvancedProgramPath = <details className="runtime-startup-advanced">
@@ -266,11 +268,11 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
       {runtimeKind === 'pi' && piAdvancedProgramPath}
       {saved && error && <p className="inline-error" role="alert">{error}</p>}
       {conflicts.map((conflict) => <div className="runtime-save-conflict" role="alert" key={JSON.stringify(conflict.path)}>
-        <p>{conflict.label}<UiText zh={"也在外部修改过，请选择保留哪一项。其他编辑已保留。"} /></p>
-        <p className="runtime-conflict-value"><UiText zh={"外部值："} />{conflictValue(conflict)}</p>
+        <p>{conflict.label}<UiText zh={"也在别处修改过。请选择要保留的版本，其他更改不会丢失。"} /></p>
+        <p className="runtime-conflict-value"><UiText zh={"另一处的修改："} />{conflictValue(conflict)}</p>
         <div className="runtime-conflict-actions">
           <button className="quiet-button runtime-conflict-use-mine" type="button" disabled={locked} onClick={() => resolveConflict(conflict, true)}><UiText zh={"保留我的修改"} /></button>
-          <button className="quiet-button runtime-conflict-use-external" type="button" disabled={locked} onClick={() => resolveConflict(conflict, false)}><UiText zh={"采用外部修改"} /></button>
+          <button className="quiet-button runtime-conflict-use-external" type="button" disabled={locked} onClick={() => resolveConflict(conflict, false)}><UiText zh={"采用另一处的修改"} /></button>
         </div>
       </div>)}
       <footer className="runtime-startup-actions member-editor-save-row">
@@ -282,8 +284,8 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
       </footer>
     </form>
   </section></Activity>
-    {nativeTheme ? <SurfaceDialog open={confirmLeave} title="放弃更改？" description="连接设置还未保存。" theme={nativeTheme} onClose={() => finishLeave(false)} className="ln-room-dialog"><div className="ln-room-content"><footer className="ln-form-actions"><button type="button" className="ln-action" onClick={() => finishLeave(false)}>继续编辑</button><button type="button" className="ln-action is-primary" onClick={() => finishLeave(true)}>放弃更改</button></footer></div></SurfaceDialog> : <Dialog.Root open={confirmLeave} onOpenChange={(open) => { if (!open) finishLeave(false) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay app-dialog-overlay" /><AppDialogContent width="compact" tone="attention">
-      <AppDialogHeader title={uiAttribute("放弃更改？")} description={uiAttribute("当前编辑的启动设置尚未保存。")} />
+    {nativeTheme ? <SurfaceDialog open={confirmLeave} title={uiAttribute('放弃更改？')} description={uiAttribute('连接设置还未保存。')} theme={nativeTheme} onClose={() => finishLeave(false)} className="ln-room-dialog"><div className="ln-room-content"><footer className="ln-form-actions"><button type="button" className="ln-action" onClick={() => finishLeave(false)}>{uiAttribute('继续编辑')}</button><button type="button" className="ln-action is-primary" onClick={() => finishLeave(true)}>{uiAttribute('放弃更改')}</button></footer></div></SurfaceDialog> : <Dialog.Root open={confirmLeave} onOpenChange={(open) => { if (!open) finishLeave(false) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay app-dialog-overlay" /><AppDialogContent width="compact" tone="attention">
+      <AppDialogHeader title={uiAttribute("放弃更改？")} description={uiAttribute("启动设置还没保存。")} />
       <AppDialogFooter><button className="quiet-button" data-dialog-autofocus onClick={() => finishLeave(false)}><UiText zh={"继续编辑"} /></button><button className="danger-button" onClick={() => finishLeave(true)}><UiText zh={"放弃更改"} /></button></AppDialogFooter>
     </AppDialogContent></Dialog.Portal></Dialog.Root>}
   </>
