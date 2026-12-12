@@ -104,6 +104,7 @@ pub mod managed_attachment;
 pub mod managed_blob;
 pub mod managed_process;
 pub mod managed_skills;
+mod marketplace;
 pub mod mcp;
 pub mod mcp_import;
 mod mcp_probe;

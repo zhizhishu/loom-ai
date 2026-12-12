@@ -99,6 +99,10 @@ pub struct McpServerMetadata {
     pub server_id: String,
     pub enabled: bool,
     pub source: McpServerSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_location: Option<McpExecutionLocation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<String>,
     pub risk_level: McpRiskLevel,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub risk_acknowledged: bool,
@@ -109,6 +113,15 @@ pub struct McpServerMetadata {
 pub enum McpServerSource {
     User,
     Import,
+    Marketplace,
+}
+
+/// Configuration intent only: this grants no runner, device or workspace access.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum McpExecutionLocation {
+    Host,
+    Node,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -116,6 +129,17 @@ pub enum McpServerSource {
 pub enum McpRiskLevel {
     Standard,
     High,
+}
+
+impl McpServerMetadata {
+    fn reset_marketplace_approval(&mut self, definition: &McpServerDefinition) {
+        self.enabled = false;
+        self.risk_acknowledged = false;
+        self.risk_level = match definition {
+            McpServerDefinition::Stdio { .. } => McpRiskLevel::High,
+            McpServerDefinition::StreamableHttp { .. } => McpRiskLevel::Standard,
+        };
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -145,6 +169,13 @@ pub enum McpServerDefinition {
 }
 
 impl McpServerDefinition {
+    fn default_location(&self) -> McpExecutionLocation {
+        match self {
+            Self::Stdio { .. } => McpExecutionLocation::Node,
+            Self::StreamableHttp { .. } => McpExecutionLocation::Host,
+        }
+    }
+
     pub fn transport_name(&self) -> &'static str {
         match self {
             Self::Stdio { .. } => "stdio",
@@ -173,6 +204,10 @@ pub struct McpServerView {
     pub enabled: bool,
     pub assigned_agent_ids: Vec<String>,
     pub source: McpServerSource,
+    #[serde(default)]
+    pub execution_location: Option<McpExecutionLocation>,
+    #[serde(default)]
+    pub catalog_id: Option<String>,
     pub risk_level: McpRiskLevel,
     pub risk_acknowledged: bool,
     pub definition_json: String,
@@ -298,6 +333,35 @@ pub struct UpdateMcpServerParams {
     pub expected_config_digest: String,
     pub server_id: String,
     pub definition_json: String,
+}
+
+/// Keep the existing in-process create/update API, including its strict field checks.
+#[derive(Default)]
+pub(crate) struct McpPlacement {
+    pub location: Option<McpExecutionLocation>,
+    // Absent leaves the link unchanged on edit; explicit null removes it.
+    pub catalog_id: Option<Option<String>>,
+}
+
+impl McpPlacement {
+    pub(crate) fn split<T: DeserializeOwned>(mut value: Value) -> Result<(T, Self)> {
+        let object = value.as_object_mut().context("expected MCP parameters")?;
+        let location = object
+            .remove("executionLocation")
+            .map(serde_json::from_value)
+            .transpose()?;
+        let catalog_id = object
+            .remove("catalogId")
+            .map(serde_json::from_value)
+            .transpose()?;
+        Ok((
+            serde_json::from_value(value)?,
+            Self {
+                location,
+                catalog_id,
+            },
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -688,6 +752,21 @@ impl McpConfigStore {
         params: CreateMcpServerParams,
         known_agent_ids: &BTreeSet<String>,
     ) -> Result<McpMutationResult> {
+        self.create_placed(
+            params,
+            known_agent_ids,
+            McpPlacement::default(),
+            McpServerSource::User,
+        )
+    }
+
+    pub(crate) fn create_placed(
+        &self,
+        params: CreateMcpServerParams,
+        known_agent_ids: &BTreeSet<String>,
+        placement: McpPlacement,
+        source: McpServerSource,
+    ) -> Result<McpMutationResult> {
         self.mutate(&params.expected_config_digest, known_agent_ids, |config| {
             let (name, definition) = parse_single_public_entry(
                 &params.definition_json,
@@ -706,17 +785,23 @@ impl McpConfigStore {
                     Some("mcpServers".to_string()),
                 )]));
             }
+            let location = placement
+                .location
+                .unwrap_or_else(|| definition.default_location());
+            let mut metadata = McpServerMetadata {
+                server_id: Uuid::new_v4().to_string(),
+                enabled: false,
+                source,
+                execution_location: Some(location),
+                catalog_id: placement.catalog_id.flatten(),
+                risk_level: McpRiskLevel::Standard,
+                risk_acknowledged: false,
+            };
+            if source == McpServerSource::Marketplace {
+                metadata.reset_marketplace_approval(&definition);
+            }
             config.mcp_servers.insert(name.clone(), definition);
-            config.loom.servers.insert(
-                name,
-                McpServerMetadata {
-                    server_id: Uuid::new_v4().to_string(),
-                    enabled: false,
-                    source: McpServerSource::User,
-                    risk_level: McpRiskLevel::Standard,
-                    risk_acknowledged: false,
-                },
-            );
+            config.loom.servers.insert(name, metadata);
             Ok(Some(BTreeSet::new()))
         })
     }
@@ -725,6 +810,15 @@ impl McpConfigStore {
         &self,
         params: UpdateMcpServerParams,
         known_agent_ids: &BTreeSet<String>,
+    ) -> Result<McpMutationResult> {
+        self.update_placed(params, known_agent_ids, McpPlacement::default())
+    }
+
+    pub(crate) fn update_placed(
+        &self,
+        params: UpdateMcpServerParams,
+        known_agent_ids: &BTreeSet<String>,
+        placement: McpPlacement,
     ) -> Result<McpMutationResult> {
         self.mutate(&params.expected_config_digest, known_agent_ids, |config| {
             let Some((old_name, metadata)) = config
@@ -761,7 +855,27 @@ impl McpConfigStore {
                     Some("mcpServers".to_string()),
                 )]));
             }
-            if old_name == new_name && config.mcp_servers.get(&old_name) == Some(&definition) {
+            let mut revised = metadata.clone();
+            if placement.location.is_some()
+                || old_definition.transport_name() != definition.transport_name()
+            {
+                revised.execution_location = Some(
+                    placement
+                        .location
+                        .unwrap_or_else(|| definition.default_location()),
+                );
+            }
+            if let Some(id) = placement.catalog_id {
+                revised.catalog_id = id;
+            }
+            if metadata.source == McpServerSource::Marketplace
+                && (old_definition != &definition
+                    || revised.execution_location != metadata.execution_location)
+            {
+                // Consent to one template launch must not follow a different command or device.
+                revised.reset_marketplace_approval(&definition);
+            }
+            if old_name == new_name && old_definition == &definition && revised == metadata {
                 return Ok(None);
             }
             let affected = if metadata.enabled {
@@ -775,7 +889,7 @@ impl McpConfigStore {
             config.mcp_servers.remove(&old_name);
             config.loom.servers.remove(&old_name);
             config.mcp_servers.insert(new_name.clone(), definition);
-            config.loom.servers.insert(new_name, metadata);
+            config.loom.servers.insert(new_name, revised);
             Ok(Some(affected))
         })
     }
@@ -967,6 +1081,8 @@ impl McpConfigStore {
                                 server_id: Uuid::new_v4().to_string(),
                                 enabled: false,
                                 source: McpServerSource::Import,
+                                execution_location: None,
+                                catalog_id: None,
                                 risk_level: McpRiskLevel::Standard,
                                 risk_acknowledged: false,
                             },
@@ -1007,6 +1123,14 @@ impl McpConfigStore {
                         }
                         if metadata.enabled {
                             affected.extend(config.assignment_ids(&server_id));
+                        }
+                        let mut metadata = metadata;
+                        if metadata.source == McpServerSource::Marketplace
+                            && config.mcp_servers.get(&old_name) != Some(&definition)
+                        {
+                            metadata.reset_marketplace_approval(&definition);
+                            metadata.source = McpServerSource::Import;
+                            metadata.catalog_id = None;
                         }
                         config.mcp_servers.remove(&old_name);
                         config.loom.servers.remove(&old_name);
@@ -1219,6 +1343,12 @@ impl McpConfigStore {
                         enabled: metadata.enabled,
                         assigned_agent_ids,
                         source: metadata.source,
+                        execution_location: Some(
+                            metadata
+                                .execution_location
+                                .unwrap_or_else(|| definition.default_location()),
+                        ),
+                        catalog_id: metadata.catalog_id.clone(),
                         risk_level: metadata.risk_level,
                         risk_acknowledged: metadata.risk_acknowledged,
                         definition_json: single_public_json(name, definition, true)?,
@@ -2003,6 +2133,46 @@ impl<'de> Deserialize<'de> for NoDuplicateValue {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn old_mcp_metadata_gets_transport_defaults_and_edits_round_trip() {
+    let root = std::env::temp_dir().join(format!("loom-mcp-location-{}", Uuid::new_v4()));
+    let store = McpConfigStore::new(root.join("mcp.json"));
+    let id = Uuid::new_v4().to_string();
+    let original = serde_json::json!({
+        "mcpServers":{"docs":{"url":"https://example.org/mcp"},"tool":{"command":"example"}},
+        "_loom":{"schemaVersion":2,"servers":{
+            "docs":{"serverId":id,"enabled":false,"source":"user","riskLevel":"standard"},
+            "tool":{"serverId":Uuid::new_v4().to_string(),"enabled":false,"source":"import","riskLevel":"standard"}
+        }}
+    });
+    crate::platform::private_storage::atomic_write_private_json(store.path(), &original).unwrap();
+    let agents = BTreeSet::new();
+    let view = store.get(&agents).unwrap();
+    assert_eq!(
+        view.servers[0].execution_location,
+        Some(McpExecutionLocation::Host)
+    );
+    assert_eq!(
+        view.servers[1].execution_location,
+        Some(McpExecutionLocation::Node)
+    );
+    let (params, placement) = McpPlacement::split(serde_json::json!({
+        "expectedConfigDigest":view.config_digest,"serverId":id,"executionLocation":"node",
+        "definitionJson":r#"{"mcpServers":{"docs":{"url":"https://example.org/mcp"}}}"#
+    }))
+    .unwrap();
+    assert!(matches!(
+        store.update_placed(params, &agents, placement).unwrap(),
+        McpMutationResult::Ok { .. }
+    ));
+    assert_eq!(
+        store.get(&agents).unwrap().servers[0].execution_location,
+        Some(McpExecutionLocation::Node)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(all(test, feature = "slow-tests"))]
 mod slow_tests {
     use super::*;
@@ -2054,6 +2224,8 @@ mod slow_tests {
                 server_id: Uuid::new_v4().to_string(),
                 enabled: false,
                 source,
+                execution_location: None,
+                catalog_id: None,
                 risk_level,
                 risk_acknowledged: false,
             },

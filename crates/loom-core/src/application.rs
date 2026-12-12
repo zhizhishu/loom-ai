@@ -1002,6 +1002,8 @@ fn request_runs_outside_main_queue(method: &str) -> bool {
             | "runtimeInputs.reconcile"
             | "runtime.modelCatalog.open"
             | "mcp.servers.probe"
+            | "marketplace.catalog.list"
+            | "marketplace.skill.install"
             | "workspaces.inspect"
             | "camp.messages.send"
             | "host.upload.removePastedText"
@@ -9123,6 +9125,49 @@ impl Core {
         Ok(Some(value))
     }
 
+    async fn marketplace(&self, request: &Request) -> Result<Value> {
+        use crate::marketplace::{Catalog, McpInstall, SkillInstall};
+        anyhow::ensure!(request.is_owner, "owner_only");
+        self.subsystems.require("mcp")?;
+        match request.method.as_str() {
+            "marketplace.catalog.list" => {
+                let params = if request.params.is_null() {
+                    json!({})
+                } else {
+                    request.params.clone()
+                };
+                let catalog =
+                    Catalog::load(&self.data_dir, serde_json::from_value(params)?).await?;
+                let database = self.database.lock().await;
+                catalog.present(
+                    &database,
+                    self.mcp_config()?,
+                    &Self::known_agent_ids(&database)?,
+                )
+            }
+            "marketplace.skill.install" => {
+                self.subsystems.require("skills")?;
+                let params: SkillInstall = serde_json::from_value(request.params.clone())?;
+                // Never hold the database mutex while waiting for the network.
+                let skill = match params.prepare(&self.data_dir).await {
+                    Ok(skill) => skill,
+                    Err(rejected) => return Ok(rejected),
+                };
+                let mut database = self.database.lock().await;
+                skill.install(&mut database, &self.skill_library, self.mcp_config()?)
+            }
+            "marketplace.mcp.install" => {
+                let params: McpInstall = serde_json::from_value(request.params.clone())
+                    .map_err(|_| anyhow::anyhow!("invalid MCP installation parameters"))?;
+                let database = self.database.lock().await;
+                let result =
+                    params.install(self.mcp_config()?, &Self::known_agent_ids(&database)?)?;
+                Ok(serde_json::to_value(result)?)
+            }
+            _ => anyhow::bail!("unknown marketplace request"),
+        }
+    }
+
     async fn handle(self: &Arc<Self>, request: &Request) -> Result<Value> {
         self.latch_attachment_source_policy(request);
         validate_lark_request_actor(&request.method, &request.params)?;
@@ -11920,6 +11965,29 @@ impl Core {
                     "path": path.to_string_lossy(),
                 }))
             }
+            "marketplace.catalog.list"
+            | "marketplace.skill.install"
+            | "marketplace.mcp.install" => self.marketplace(request).await,
+            "mcp.servers.get" => {
+                anyhow::ensure!(request.is_owner, "owner_only");
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase", deny_unknown_fields)]
+                struct GetServer {
+                    server_id: String,
+                }
+                let params: GetServer = serde_json::from_value(request.params.clone())?;
+                let database = self.database.lock().await;
+                let view = self
+                    .mcp_config()?
+                    .get_with_raw_readonly(&Self::known_agent_ids(&database)?)?
+                    .0;
+                let server = view
+                    .servers
+                    .into_iter()
+                    .find(|s| s.server_id == params.server_id)
+                    .context("mcp.not_found")?;
+                Ok(serde_json::to_value(server)?)
+            }
             "mcp.config.get" => {
                 let database = self.database.lock().await;
                 let known_agents = Self::known_agent_ids(&database)?;
@@ -11951,12 +12019,17 @@ impl Core {
                 )?)
             }
             "mcp.servers.create" => {
-                let params: CreateMcpServerParams = serde_json::from_value(request.params.clone())?;
+                let (params, placement) = crate::mcp::McpPlacement::split::<CreateMcpServerParams>(
+                    request.params.clone(),
+                )?;
                 let database = self.database.lock().await;
                 let known_agents = Self::known_agent_ids(&database)?;
-                Ok(serde_json::to_value(
-                    self.mcp_config()?.create(params, &known_agents)?,
-                )?)
+                Ok(serde_json::to_value(self.mcp_config()?.create_placed(
+                    params,
+                    &known_agents,
+                    placement,
+                    crate::mcp::McpServerSource::User,
+                )?)?)
             }
             "mcp.servers.setMembers"
             | "mcp.servers.update"
@@ -11974,9 +12047,10 @@ impl Core {
                         store.set_members(params, &known_agents)?
                     }
                     "mcp.servers.update" => {
-                        let params: UpdateMcpServerParams =
-                            serde_json::from_value(request.params.clone())?;
-                        store.update(params, &known_agents)?
+                        let (params, placement) = crate::mcp::McpPlacement::split::<
+                            UpdateMcpServerParams,
+                        >(request.params.clone())?;
+                        store.update_placed(params, &known_agents, placement)?
                     }
                     "mcp.servers.setEnabled" => {
                         let params: SetMcpServerEnabledParams =
@@ -22696,7 +22770,7 @@ impl Core {
     }
 }
 
-fn user_command_envelope<P>(command_id: String, payload: P) -> CommandEnvelope<P> {
+pub(crate) fn user_command_envelope<P>(command_id: String, payload: P) -> CommandEnvelope<P> {
     CommandEnvelope {
         command_id,
         actor: ActorRef::User {

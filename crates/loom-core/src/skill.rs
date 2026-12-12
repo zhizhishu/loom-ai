@@ -1476,6 +1476,16 @@ impl SkillLibraryService {
         database: &mut Database,
         envelope: &CommandEnvelope<CommitSkillImportCommand>,
     ) -> Result<CommandExecution> {
+        self.commit_import_from(database, envelope, None)
+    }
+
+    // Marketplace provenance is trusted Core data, never a caller-supplied import field.
+    pub(crate) fn commit_import_from(
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<CommitSkillImportCommand>,
+        marketplace: Option<&Value>,
+    ) -> Result<CommandExecution> {
         if let Some(replay) = self.gateway.replay_if_recorded(database, envelope)? {
             return Ok(replay);
         }
@@ -1593,11 +1603,14 @@ impl SkillLibraryService {
         let revision_id = Uuid::new_v4().to_string();
         let final_content = self.revision_content_path(&skill_id, &revision_id);
         publish_directory(&verification_path, &final_content)?;
-        let source_metadata = json!({
+        let mut source_metadata = json!({
             "source": manifest.source_metadata,
             "candidateSourcePath": staged.source_path,
             "importedAt": Utc::now().to_rfc3339(),
         });
+        if let Some(origin) = marketplace {
+            source_metadata["marketplace"] = origin.clone();
+        }
         let source_type = manifest.source_type;
         let now = Utc::now().to_rfc3339();
         let existing_id = existing.as_ref().map(|value| value.id.clone());
@@ -1661,12 +1674,15 @@ impl SkillLibraryService {
                     "UPDATE skill SET current_revision_id = ?1 WHERE id = ?2",
                     params![revision_id_for_handler, skill_id_for_handler],
                 )?;
-                insert_default_group_assignments(
-                    transaction,
-                    &skill_id_for_handler,
-                    &revision_id_for_handler,
-                    &now,
-                )?;
+                // Installing from the market must not grant access even briefly.
+                if marketplace.is_none() {
+                    insert_default_group_assignments(
+                        transaction,
+                        &skill_id_for_handler,
+                        &revision_id_for_handler,
+                        &now,
+                    )?;
+                }
             }
             append_skill_event(
                 transaction,
