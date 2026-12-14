@@ -1013,7 +1013,7 @@ impl IdentityStore {
     ) -> std::result::Result<AuthSettings, IdentityError> {
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
-        authorize_owner(&next, actor)?;
+        authorize_owner(&next, actor, self.owner_github_required)?;
         if next.allow_member_login != allow_member_login {
             next.allow_member_login = allow_member_login;
             push_audit(
@@ -1127,7 +1127,7 @@ impl IdentityStore {
         actor: &str,
     ) -> std::result::Result<Option<u64>, IdentityError> {
         let document = self.state.lock().expect("identity store poisoned");
-        authorize_owner(&document, actor)?;
+        authorize_owner(&document, actor, self.owner_github_required)?;
         Ok(document
             .tombstones
             .iter()
@@ -1526,7 +1526,7 @@ impl IdentityStore {
             hash_password(password).map_err(|error| storage_error("密码无法哈希", &error))?;
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
-        authorize_self_or_owner(&next, actor, user_id)?;
+        authorize_self_or_owner(&next, actor, user_id, self.owner_github_required)?;
         let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
         if subject_taken(&next, CredentialKind::Password, &identifier) {
             let owned = next.credentials.iter().any(|credential| {
@@ -1712,7 +1712,7 @@ impl IdentityStore {
         let token_digest = digest(INVITE_DIGEST_DOMAIN, &token);
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
-        authorize_owner(&next, created_by)?;
+        authorize_owner(&next, created_by, self.owner_github_required)?;
         let live = next
             .invites
             .iter()
@@ -1777,7 +1777,7 @@ impl IdentityStore {
     ) -> std::result::Result<(), IdentityError> {
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
-        authorize_owner(&next, actor)?;
+        authorize_owner(&next, actor, self.owner_github_required)?;
         let position = next
             .invites
             .iter()
@@ -1988,7 +1988,7 @@ impl IdentityStore {
     ) -> std::result::Result<UserRecord, IdentityError> {
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
-        authorize_owner(&next, actor)?;
+        authorize_owner(&next, actor, self.owner_github_required)?;
         let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
         if next.users[position].role == UserRole::Owner {
             return Err(IdentityError::CannotModifyOwner);
@@ -2027,7 +2027,7 @@ impl IdentityStore {
     ) -> std::result::Result<(), IdentityError> {
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
-        authorize_owner(&next, actor)?;
+        authorize_owner(&next, actor, self.owner_github_required)?;
         if next
             .tombstones
             .iter()
@@ -2509,33 +2509,40 @@ fn validate_document(document: &StoredIdentityDocument) -> anyhow::Result<()> {
 fn authorize_owner(
     document: &StoredIdentityDocument,
     actor: &str,
+    owner_github_required: bool,
 ) -> std::result::Result<(), IdentityError> {
-    let actor_user = document
-        .users
-        .iter()
-        .find(|user| user.id == actor)
-        .ok_or(IdentityError::UserNotFound)?;
-    if actor_user.role != UserRole::Owner || actor_user.status != UserStatus::Active {
-        // A member actor is deliberately indistinguishable from an unknown one.
-        return Err(IdentityError::UserNotFound);
+    if let Some(actor_user) = document.users.iter().find(|user| user.id == actor) {
+        if actor_user.role != UserRole::Owner || actor_user.status != UserStatus::Active {
+            // A member actor is deliberately indistinguishable from an unknown one.
+            return Err(IdentityError::UserNotFound);
+        }
+        return Ok(());
     }
-    Ok(())
+    // Personal deployments allow the Administrator Token Owner to manage
+    // invites, login policy and members before claiming a GitHub owner row
+    // (matching `auth_me_user` and `admin.rs`). Server mode stays locked.
+    if !owner_github_required && actor == OWNER_USER_ID {
+        return Ok(());
+    }
+    Err(IdentityError::UserNotFound)
 }
 
 fn authorize_self_or_owner(
     document: &StoredIdentityDocument,
     actor: &str,
     user_id: &str,
+    owner_github_required: bool,
 ) -> std::result::Result<(), IdentityError> {
-    let actor_user = document
-        .users
-        .iter()
-        .find(|user| user.id == actor)
-        .ok_or(IdentityError::UserNotFound)?;
-    if actor_user.status != UserStatus::Active {
-        return Err(IdentityError::UserDisabled);
+    if let Some(actor_user) = document.users.iter().find(|user| user.id == actor) {
+        if actor_user.status != UserStatus::Active {
+            return Err(IdentityError::UserDisabled);
+        }
+        if actor_user.role == UserRole::Owner || actor == user_id {
+            return Ok(());
+        }
+        return Err(IdentityError::UserNotFound);
     }
-    if actor_user.role == UserRole::Owner || actor == user_id {
+    if !owner_github_required && actor == OWNER_USER_ID {
         return Ok(());
     }
     Err(IdentityError::UserNotFound)
@@ -4326,5 +4333,49 @@ mod tests {
         let encoded = serde_json::to_value(&page).unwrap().to_string();
         assert!(!encoded.contains("13900139000"));
         assert!(!encoded.contains("13800138000"));
+    }
+
+    #[test]
+    fn unclaimed_owner_token_can_manage_personal_mode_only() {
+        let suffix = new_code().unwrap();
+        let dir = std::env::temp_dir().join(format!("loom-personal-owner-admin-{suffix}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let personal_dir = dir.join("personal");
+        let server_dir = dir.join("server");
+        std::fs::create_dir_all(&personal_dir).unwrap();
+        std::fs::create_dir_all(&server_dir).unwrap();
+
+        let (personal, _) = IdentityStore::open(&personal_dir, false, None, None).unwrap();
+        let updated = personal.update_settings(true, OWNER_USER_ID).unwrap();
+        assert!(updated.allow_member_login);
+        let created = personal
+            .create_invite(
+                OWNER_USER_ID,
+                String::from("teammate"),
+                72 * 3600,
+                Some(String::from("teammate@example.com")),
+                None,
+            )
+            .unwrap();
+        personal
+            .revoke_invite(&created.invite.id, OWNER_USER_ID)
+            .unwrap();
+        assert_eq!(
+            personal.update_settings(false, "u-stranger"),
+            Err(IdentityError::UserNotFound)
+        );
+
+        let (server, _) = IdentityStore::open(&server_dir, true, None, None).unwrap();
+        assert_eq!(
+            server.update_settings(true, OWNER_USER_ID),
+            Err(IdentityError::UserNotFound)
+        );
+        assert_eq!(
+            server
+                .create_invite(OWNER_USER_ID, String::from("x"), 3600, None, None)
+                .unwrap_err(),
+            IdentityError::UserNotFound
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
