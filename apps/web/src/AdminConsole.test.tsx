@@ -61,7 +61,7 @@ vi.mock('../../desktop/src/renderer/src/loom-native/SettingsPrimitives', () => (
 vi.mock('../../desktop/src/renderer/src/loom-native/PairedDevicesSection', () => ({ formatDeviceTime: (value: number) => String(value) }))
 
 import { AdminConsole, type AdminConsolePort } from './AdminConsole'
-import { SettingsSection } from '../../desktop/src/renderer/src/loom-native/SettingsPrimitives'
+import { MailSettings, type AdminMailConfig } from './MailSettings'
 
 type Element = { type: unknown; props: Record<string, unknown> }
 
@@ -152,24 +152,88 @@ describe('管理台错误展示：原因 + 下一步进正文，原始 code 进�
   })
 })
 
-describe('用户与权限的页面顺序', () => {
-  it('先名册与选中成员，再邀请，最后才是总闸、测试邮件与审计', async () => {
+describe('多用户管理', () => {
+  it('先读登录开关与成员，按页读取邀请与审计，某页失败不挡其他页', async () => {
     shell.reset()
     const port: AdminConsolePort = {
-      viewer: owner,
-      users: async () => [member],
-      testMail: async () => undefined,
-      listAudit: async () => []
+      viewer: owner, settings: async () => ({ allowMemberLogin: false }), users: async () => [member],
+      invites: vi.fn(async () => { throw new Error('offline') }), listAudit: vi.fn(async () => []),
     }
     render(port)
     await shell.flush()
-    const tree = render(port)
-    // 两种分区写法（普通 section + SettingsSection）按 DOM 出现顺序取标题。
-    const order = walk(tree).flatMap(element => {
-      if (element.type === SettingsSection) return [String(element.props.title ?? '')]
-      return element.type === 'section' && typeof element.props['aria-label'] === 'string' ? [element.props['aria-label']] : []
-    })
-    expect(order).toEqual(['用户', '邀请', '成员登录', '发一封测试邮件', '审计日志'])
-    expect(order).not.toContain('实例管理台')
+    let tree = render(port)
+    expect(bodyText(tree)).toContain('允许成员登录')
+    expect(walk(tree).filter(item => item.props.role === 'tab').map(directText)).toEqual(['成员', '邀请链接', '发信邮箱', '审计日志'])
+    expect(port.invites).not.toHaveBeenCalled()
+    expect(port.listAudit).not.toHaveBeenCalled()
+    click(walk(tree).find(item => item.props.role === 'switch')!)
+    expect(bodyText(render(port))).toContain('开启后')
+    click(button(tree, '邀请链接'))
+    render(port)
+    await shell.flush()
+    tree = render(port)
+    expect(port.invites).toHaveBeenCalled()
+    expect(walk(tree).some(item => item.props.title === '管理数据读取失败')).toBe(true)
+    click(button(tree, '审计日志'))
+    render(port)
+    await shell.flush()
+    expect(port.listAudit).toHaveBeenCalled()
+    expect(walk(render(port)).some(item => item.props.title === '管理数据读取失败')).toBe(false)
+  })
+
+  it('只允许撤销待使用的链接；生成链接不带设置页参数，切页清除', async () => {
+    shell.reset()
+    const invite = { inviteId: 'pending', note: 'design', createdAt: 1, expiresAt: null, usedAt: null, revokedAt: null }
+    const port: AdminConsolePort = {
+      viewer: owner, revokeInvite: vi.fn(async () => undefined),
+      invites: async () => [invite, { ...invite, inviteId: 'a', revokedAt: 1 },
+        { ...invite, inviteId: 'b', usedAt: 3 }, { ...invite, inviteId: 'c', expiresAt: 4 }],
+      createInvite: vi.fn(async () => ({ invite, inviteToken: 'test+/=' }))
+    }
+    vi.stubGlobal('location', new URL('https://loom.example/?section=users'))
+    try {
+      click(button(render(port), '邀请链接'))
+      render(port)
+      await shell.flush()
+      const tree = render(port)
+      for (const status of ['已撤销', '已使用', '已过期', '待使用']) expect(bodyText(tree)).toContain(status)
+      expect(walk(tree).filter(item => item.type === 'button' && directText(item) === '撤销邀请')).toHaveLength(1)
+      const fields = walk(tree).filter(item => item.type === 'input')
+      expect(fields[1]!.props.value).toBe('72')
+      const change = (index: number, value: string) => {
+        const handler = fields[index]!.props.onChange as (event: { target: { value: string } }) => void
+        handler({ target: { value } })
+      }
+      change(0, 'design'); change(2, 'designer')
+      const submit = walk(render(port)).find(item => item.type === 'form')!.props.onSubmit as (event: { preventDefault(): void }) => void
+      submit({ preventDefault() {} })
+      await shell.flush()
+      expect(port.createInvite).toHaveBeenCalledWith({ note: 'design', expiresInHours: 72, allowedGithubLogin: 'designer' })
+      const issued = render(port)
+      expect(walk(issued).find(item => item.type === 'a')?.props.href).toBe('https://loom.example/#invite=test%2B%2F%3D')
+      click(button(issued, '审计日志'))
+      click(button(render(port), '邀请链接'))
+      expect(bodyText(render(port))).not.toContain('#invite=')
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('只有已保存并启用的发信配置能发测试邮件，编辑后隐藏发送入口', async () => {
+    const config: AdminMailConfig = { source: 'stored', from: 'me@example.test', transport: 'smtp',
+      smtp: { host: 'smtp.example.test', port: 587, user: 'me', security: 'starttls', passwordSet: true },
+      mailEnabled: true, originReady: true }
+    const port: AdminConsolePort = { viewer: owner, testMail: vi.fn(), adminMailConfig: async () => config, saveAdminMailConfig: vi.fn() }
+    shell.reset()
+    MailSettings({ port })
+    await shell.flush()
+    shell.begin()
+    const form = MailSettings({ port }) as unknown as Element
+    shell.reset()
+    const draw = () => { shell.begin(); return (form.type as (props: unknown) => unknown)(form.props) }
+    const tree = draw()
+    expect(bodyText(tree)).toContain('发一封测试邮件')
+    const change = walk(tree).find(item => item.type === 'input')!.props.onChange as (event: { target: { value: string } }) => void
+    change({ target: { value: 'other@example.test' } })
+    expect(bodyText(draw())).toContain('先保存发信配置后再测试')
+    expect(bodyText(draw())).not.toContain('发一封测试邮件')
   })
 })

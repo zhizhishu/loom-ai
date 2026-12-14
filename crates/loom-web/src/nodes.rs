@@ -6684,6 +6684,7 @@ mod tests {
             events,
             identities: Arc::new(identities),
             mail_jobs: Arc::new(tokio::sync::Semaphore::new(1)),
+            mail_config: Arc::new(crate::mail_config::MailConfigStore::open(&fixture.root)),
             oauth: Arc::new(crate::oauth::OAuthManager::new(
                 crate::oauth::OAuthConfig::from_env(),
             )),

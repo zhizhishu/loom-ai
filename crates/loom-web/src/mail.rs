@@ -2,6 +2,8 @@
 //! Source record, original copyright and MIT text: THIRD_PARTY_NOTICES.md §12.
 use std::{fmt, time::Duration};
 
+use crate::mail_config::MailConfigStore;
+
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Mailbox, SinglePart},
@@ -35,27 +37,28 @@ impl fmt::Display for MailError {
 }
 impl std::error::Error for MailError {}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Mode {
     Smtp,
     Http,
     Auto,
 }
-struct Smtp {
-    host: String,
-    port: u16,
-    ssl: bool,
-    credentials: Option<(String, String)>,
+pub(super) struct Smtp {
+    pub(super) host: String,
+    pub(super) port: u16,
+    pub(super) ssl: bool,
+    pub(super) credentials: Option<(String, String)>,
 }
-struct Http {
-    url: url::Url,
-    key: String,
+pub(super) struct Http {
+    pub(super) url: url::Url,
+    pub(super) key: String,
 }
-struct Config {
-    from: Mailbox,
-    mode: Mode,
-    smtp: Option<Smtp>,
-    http: Option<Http>,
+pub(super) struct Config {
+    pub(super) from: Mailbox,
+    pub(super) mode: Mode,
+    pub(super) smtp: Option<Smtp>,
+    pub(super) http: Option<Http>,
 }
 
 fn header_safe(value: &str) -> bool {
@@ -63,7 +66,7 @@ fn header_safe(value: &str) -> bool {
 }
 
 impl Config {
-    fn load(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
+    pub(super) fn load(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let value = |key| get(key).filter(|s| !s.trim().is_empty());
         let mode = match value("LOOM_MAIL_TRANSPORT")
             .as_deref()
@@ -147,13 +150,16 @@ impl Config {
 }
 
 /// Configuration availability only; does not contact a provider or disclose configuration.
-pub(crate) fn mail_available() -> bool {
-    Config::load(|key| std::env::var(key).ok()).is_some()
+pub(crate) fn mail_available(store: &MailConfigStore) -> bool {
+    store.current().is_some()
 }
 
 /// Returns only after provider acceptance. Never log the message or provider error.
-pub(crate) async fn send_mail(message: MailMessage<'_>) -> Result<(), MailError> {
-    let config = Config::load(|key| std::env::var(key).ok()).ok_or(MailError::Unavailable)?;
+pub(crate) async fn send_mail(
+    store: &MailConfigStore,
+    message: MailMessage<'_>,
+) -> Result<(), MailError> {
+    let config = store.current().ok_or(MailError::Unavailable)?;
     deliver(&config, message).await
 }
 
@@ -337,6 +343,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn auto_accepts_one_whole_channel_but_never_borrows_credentials() {
+        let mut pairs = vec![
+            ("LOOM_MAIL_FROM", "sender@example.test"),
+            ("LOOM_SMTP_HOST", "smtp.example.test"),
+            ("LOOM_SMTP_USER", "sender"),
+            ("LOOM_MAIL_API_URL", "https://api.example.test/send"),
+            ("LOOM_MAIL_API_KEY", "dummy"),
+        ];
+        let c = config(&pairs).unwrap();
+        assert!(c.smtp.is_none() && c.http.is_some());
+        pairs.push(("LOOM_MAIL_TRANSPORT", "smtp"));
+        assert!(config(&pairs).is_none());
+    }
+
     /// Colab-only: Python acceptance runner supplies isolated environment and TLS sink.
     #[tokio::test]
     #[ignore = "requires disposable Colab mail sink"]
@@ -345,8 +366,9 @@ mod tests {
         let to =
             std::env::var("LOOM_MAIL_TEST_TO").unwrap_or_else(|_| "recipient@example.test".into());
         let expected = std::env::var("LOOM_MAIL_TEST_EXPECT").unwrap();
-        assert_eq!(mail_available(), expected != "unavailable");
-        let result = send_mail(MailMessage {
+        let store = MailConfigStore::open(&std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        assert_eq!(mail_available(&store), expected != "unavailable");
+        let result = send_mail(&store, MailMessage {
             to: &to,
             subject: &subject,
             text: "Disposable acceptance message",

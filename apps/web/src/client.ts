@@ -1,10 +1,11 @@
+import type { AdminMailConfig, AdminMailConfigInput } from './MailSettings'
 // rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
 import type { HostWorkbench, ComputerPort, ComputerFrame, NativeCatalog, NativePreview, ComputerShareCreation, ComputerShareGrant, ComputerShareListing, ComputerSharedNode } from '../../desktop/src/renderer/src/loom-native/host-services'
 import { readComputerShareGrant, readComputerShareListing, readComputerSharedNodes } from '../../desktop/src/renderer/src/loom-native/host-services'
 import type { CloudUser, CloudUserCreation } from '../../desktop/src/renderer/src/business-environment'
 // 账号区 / 管理台的展示类型直接取组件里的那一份：端口的形状只有一处权威，接线层不再抄一套。
 import type { AccountCredential, AccountCredentialKind, AccountDevice, AccountRole, AccountSnapshot, AccountStatus, AccountUser } from './AuthAccountSection'
-import type { AdminAuditEntry, AdminCredentialKind, AdminDownloadTicket, AdminExportKind, AdminInspect, AdminInspectCredential, AdminInspectFile, AdminInspectTable, AdminInvite, AdminInviteCreation, AdminSettings, AdminUser } from './AdminConsole'
+import type { AdminAuditEntry, AdminCredentialKind, AdminDownloadTicket, AdminExportKind, AdminInspect, AdminInspectCredential, AdminInspectFile, AdminInspectTable, AdminInvite, AdminInviteCreation, AdminInviteInput, AdminSettings, AdminUser } from './AdminConsole'
 import { TAB_AUTH_KEY, type AuthStorage, type BrowserSession } from './auth-storage'
 import { browserDeviceLabel, browserDeviceStorage, validDeviceId, validDeviceLabel, type DeviceStorage } from './device-storage'
 import { browserEditingRecovery } from './editing-recovery'
@@ -562,7 +563,7 @@ function readPairedDevice(value: unknown): PairedDeviceRecord | null {
 /** `/api/v1/auth/status` 里登录页要用的可用能力。
  *
  * 五项全由 Host 给：`providers` 只报已配置好的第三方登录，`bootstrapLocked` 是“首次认领窗口已关闭”，
- * `allowMemberLogin` 是闭关总闸。缺一项就不猜——本层抛错，界面按“读不到”画，不拿默认值冒充。 */
+ * `allowMemberLogin` 是成员登录开关。缺一项就不猜——本层抛错，界面按“读不到”画，不拿默认值冒充。 */
 export type WebAuthStatus = {
   providers: { github: boolean; google: boolean }
   hasBootstrapCode?: boolean
@@ -638,13 +639,13 @@ function readAccountDevice(value: unknown): AccountDevice | null {
   }
 }
 
-/** 总闸：Host 的 `GET /admin/settings` 是 `{settings, lockdownActive}`，写入口也回同一层信封。 */
+/** 成员登录：Host 的 `GET /admin/settings` 是 `{settings, lockdownActive}`，写入口也回同一层信封。 */
 function readAdminSettings(value: unknown): AdminSettings {
   const body = value && typeof value === 'object' ? value as { settings?: unknown; allowMemberLogin?: unknown; updatedAt?: unknown } : null
   const source = body?.settings && typeof body.settings === 'object'
     ? body.settings as { allowMemberLogin?: unknown; updatedAt?: unknown }
     : body
-  if (!source || typeof source.allowMemberLogin !== 'boolean') throw new HttpRequestError(0, 'admin_unavailable', '总闸响应无效，未显示任何默认值。')
+  if (!source || typeof source.allowMemberLogin !== 'boolean') throw new HttpRequestError(0, 'admin_unavailable', '未能读取成员登录设置，请重试。')
   return { allowMemberLogin: source.allowMemberLogin, ...(typeof source.updatedAt === 'number' && Number.isSafeInteger(source.updatedAt) ? { updatedAt: source.updatedAt } : {}) }
 }
 
@@ -661,6 +662,7 @@ function readAdminInvite(value: unknown): AdminInvite | null {
     createdAt: time(row.createdAt),
     expiresAt: stamp(row.expiresAt),
     usedAt: stamp(row.usedAt),
+    revokedAt: stamp(row.revokedAt),
     ...(typeof row.usedByUserId === 'string' ? { usedByUserId: row.usedByUserId } : {})
   }
 }
@@ -1846,8 +1848,17 @@ export class ConsoleClient {
     return body.status
   }
 
+  async adminMailConfig(): Promise<AdminMailConfig> {
+    return this.#accountJson<AdminMailConfig>('admin/mail/config', 'GET')
+  }
+
+  async saveAdminMailConfig(input: AdminMailConfigInput): Promise<AdminMailConfig> {
+    return this.#accountJson<AdminMailConfig>('admin/mail/config', 'PATCH', input)
+  }
+
   async testMail(email: string): Promise<void> {
-    const body = await this.#accountJson<{ status?: unknown }>('admin/mail/test', 'POST', { email })
+    const response = await this.#accountResponse('admin/mail/test', 'POST', { email }, 25_000)
+    const body = await response.json().catch(() => ({})) as { status?: unknown }
     if (body.status !== 'accepted') throw new HttpRequestError(0, 'auth_mail_invalid')
   }
 
@@ -1968,10 +1979,14 @@ export class ConsoleClient {
     return invites
   }
 
-  /** Host 的邀请必须有 1..720 小时的有效期；「不过期」在这里无法表达，所以如实拒绝。 */
-  async adminCreateInvite(input: { note: string; expiresInHours: number | null }): Promise<AdminInviteCreation> {
-    if (input.expiresInHours === null) throw new HttpRequestError(0, 'invite_ttl_required', '这个实例的邀请必须填写有效时长（1 到 720 小时）。')
-    const body = await this.#accountJson<{ invite?: unknown; token?: unknown }>('admin/invites', 'POST', { note: input.note, ttlSecs: Math.round(input.expiresInHours * 3600) })
+  async adminCreateInvite(input: AdminInviteInput): Promise<AdminInviteCreation> {
+    const { note, expiresInHours, allowedEmail, allowedGithubLogin } = input
+    if (expiresInHours === null || !Number.isSafeInteger(expiresInHours) || expiresInHours < 1 || expiresInHours > 720) {
+      throw new HttpRequestError(0, 'invite_ttl_required', '有效期请填 1 到 720 之间的整数小时。')
+    }
+    const body = await this.#accountJson<{ invite?: unknown; token?: unknown }>('admin/invites', 'POST', {
+      note, ttlSecs: expiresInHours * 3600, allowedEmail, allowedGithubLogin
+    })
     const invite = readAdminInvite(body.invite)
     const inviteToken = typeof body.token === 'string' ? body.token : ''
     // 半份回执（有邀请没 token，或有 token 没邀请）不算成功。
