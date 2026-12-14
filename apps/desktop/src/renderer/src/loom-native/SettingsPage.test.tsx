@@ -35,7 +35,7 @@ describe('settings page parts', () => {
     // 默认收起：一行是当前分区（图标 + 标题，aria-current 也只在这时给）和一个真 button。
     expect(html).toContain('class="ln-settings-current"')
     expect(html).toContain('<span class="ln-settings-current-item" aria-current="page"><svg')
-    expect(html).toContain('设备')
+    expect(html).toContain('被控端')
     expect(html).toContain('class="ln-settings-toggle"')
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain(`aria-controls="${SETTINGS_NAV_PANEL_ID}"`)
@@ -127,7 +127,7 @@ const renderPage = (section: SettingsSectionId, environment: BusinessEnvironment
 } satisfies SettingsPageProps))
 const page = (section: SettingsSectionId, environment?: BusinessEnvironment) => renderPage(section, environment)
 const h1 = (html: string) => (html.match(/<h1[\s>]/g) ?? []).length
-/** 只在 Web 所有者那里注入的管理端口：有它才有第 10 个分区「用户与权限」。 */
+/** 只在 Web 所有者那里注入的管理端口：有它才有第 10 个分区「多用户管理」。 */
 const adminEnvironment = (): BusinessEnvironment => ({
   admin: { viewer: { userId: 'owner', role: 'owner' } }
 }) as unknown as BusinessEnvironment
@@ -135,17 +135,27 @@ const adminEnvironment = (): BusinessEnvironment => ({
 describe('personal backup guidance', () => {
   afterEach(async () => { await changeInterfaceLanguage(languageTestApi, 'zh-CN') })
 
-  it('separates business export, diagnostics and offline full backups', async () => {
+  it('keeps the three backup instructions in a collapsed section', async () => {
     await changeInterfaceLanguage(languageTestApi, 'zh-CN')
     const html = page('diagnostics')
-    for (const copy of ['业务数据导出（非全量备份）', '导出诊断', '不能用于恢复数据', '完整数据目录备份', '备份与全新重装指引', '%LOCALAPPDATA%\\LOOM', 'Core 与 Electron', '停止对应服务', '目录身份', '不是原地升级或跨版本迁移']) expect(html).toContain(copy)
+    expect(html).toMatch(/<details[^>]*id="settings-data-backup"[^>]*>/)
+    expect(html).not.toMatch(/<details(?=[^>]*id="settings-data-backup")[^>]*\sopen\b/)
+    for (const copy of [
+      '手动备份与重装说明', '业务导出只包含所选内容，诊断包不能用来恢复数据。',
+      '退出应用并停止服务后，复制整个数据目录，另存目录外的项目和附件。',
+      '重装兼容版本后，先停止服务，再按原路径和权限恢复备份。'
+    ]) expect(html).toContain(copy)
   })
 
-  it('also shows the actual directory and restore boundary in English', async () => {
+  it('shows the same backup instructions in English', async () => {
     await changeInterfaceLanguage(languageTestApi, 'en')
     const html = page('diagnostics')
-    for (const copy of ['Business data export (not a full backup)', 'cannot restore your data', 'Full data directory backup', 'Backup &amp; fresh reinstall guide', '%LOCALAPPDATA%\\LOOM', 'including Core and Electron', 'all writers stopped', 'same data contract', 'not in-place upgrade or cross-version migration']) expect(html).toContain(copy)
-    expect(html).not.toContain('业务数据导出')
+    for (const copy of [
+      'Manual backup and reinstall', 'A diagnostics package cannot restore your data.',
+      'Quit the app and stop the service before copying the full data directory.',
+      'After reinstalling a compatible version, stop the service and restore the backup with its original paths and permissions.'
+    ]) expect(html).toContain(copy)
+    expect(html).not.toContain('手动备份与重装说明')
   })
 })
 
@@ -175,9 +185,9 @@ describe('settings page', () => {
   it('draws one page title for devices and keeps the sidebar', () => {
     const html = page('devices')
     expect(h1(html)).toBe(1)
-    expect(html).toContain('<h1 class="ln-settings-title">设备</h1>')
-    expect(html).toContain('aria-label="设置：设备"')
-    expect(html).toContain('aria-label="执行设备"')
+    expect(html).toContain('<h1 class="ln-settings-title">被控端</h1>')
+    expect(html).toContain('aria-label="设置：被控端"')
+    expect(html).toContain('aria-label="远程电脑"')
     // 桌面没有管理端口：导航里只有个人与本机与运行的 9 个分区。
     expect(html.match(/class="ln-settings-item/g)).toHaveLength(9)
   })
@@ -262,12 +272,12 @@ describe('settings page', () => {
   it('shows nine sections on desktop and falls back from a users deep link', () => {
     const desktop = page('preferences')
     expect(desktop.match(/class="ln-settings-item/g)).toHaveLength(9)
-    expect(desktop).not.toContain('用户与权限')
+    expect(desktop).not.toContain('多用户管理')
     const html = page('users')
     expect(h1(html)).toBe(1)
     expect(html).toContain('<h1 class="ln-settings-title">偏好设置</h1>')
     expect(html).toContain('aria-label="设置：偏好设置"')
-    expect(html).not.toContain('用户与权限')
+    expect(html).not.toContain('多用户管理')
     expect(html.match(/class="ln-settings-item/g)).toHaveLength(9)
     // 落回是在 effect 里报告给宿主的（SSR 不跑 effect，这里断言接线存在）。
     const source = readFileSync(new URL('./SettingsPage.tsx', import.meta.url), 'utf8')
@@ -277,13 +287,11 @@ describe('settings page', () => {
   it('renders the admin console on its own page for an owner with an admin port', () => {
     const html = page('users', adminEnvironment())
     expect(h1(html)).toBe(1)
-    expect(html).toContain('<h1 class="ln-settings-title">用户与权限</h1>')
-    expect(html).toContain('aria-label="设置：用户与权限"')
+    expect(html).toContain('<h1 class="ln-settings-title">多用户管理</h1>')
+    expect(html).toContain('aria-label="设置：多用户管理"')
     expect(html.match(/class="ln-settings-item/g)).toHaveLength(10)
     // 管理台自己的分区标题从 h2 起：页面只有一个 h1。
-    expect(html).toContain('成员登录')
-    expect(html).toContain('允许成员登录')
-    expect(html).toContain('数据可访问范围')
+    for (const label of ['允许成员登录', '成员', '邀请链接', '发信邮箱', '审计日志']) expect(html).toContain(label)
     expect(html).not.toContain('实例管理台')
   })
 })
@@ -299,16 +307,20 @@ const devicesEnvironment = (devices: PairedDeviceView[] = [phoneDevice]) => ({
 }) as unknown as BusinessEnvironment
 
 describe('paired login devices', () => {
-  it('mounts the login-device block before the execution-node block', () => {
+  it('opens remote computers first and defers the login list to its own tab', () => {
     const html = renderPage('devices', devicesEnvironment())
-    expect(html).toContain('aria-label="执行设备"')
-    expect(html).toContain('aria-label="登录设备"')
-    expect(html.indexOf('aria-label="登录设备"')).toBeLessThan(html.indexOf('aria-label="执行设备"'))
-    expect(html).toContain('正在读取登录设备')
+    expect(html).toContain('aria-label="远程电脑"')
+    expect(html).toContain('aria-pressed="true">远程电脑</button>')
+    expect(html).toContain('aria-pressed="false">登录会话</button>')
+    expect(html).not.toContain('aria-label="登录设备"')
+    expect(html).not.toContain('正在读取登录设备')
+    expect(html).not.toContain('配对码')
     expect(h1(html)).toBe(1)
   })
-  it('hides the login-device block when the environment injects no provider', () => {
-    expect(page('devices')).not.toContain('aria-label="登录设备"')
+  it('omits the session switch when the host has no login device API', () => {
+    const html = page('devices')
+    expect(html).not.toContain('aria-label="登录设备"')
+    expect(html).not.toContain('>登录会话</button>')
   })
   it('renders a device row with its label, last use and revoke action', () => {
     const html = renderToStaticMarkup(createElement(PairedDeviceRow, { device: phoneDevice, busy: false, onRevoke() {} }))

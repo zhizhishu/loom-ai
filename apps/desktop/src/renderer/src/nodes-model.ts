@@ -38,14 +38,13 @@ export function relativeAge(iso: string | null, now: number): string | null {
 }
 
 export function roleLabel(node: ExecutionNodeRecord): string {
-  return isLocalNode(node) ? uiAttribute('本机') : uiAttribute('拨入')
+  return isLocalNode(node) ? uiAttribute('当前主机') : uiAttribute('远程电脑')
 }
 
 export function statusLabel(node: ExecutionNodeRecord): { kind: 'ok' | 'stale'; text: string } {
-  if (node.revokedAt) return { kind: 'stale', text: uiAttribute('已作废') }
+  if (node.revokedAt) return { kind: 'stale', text: uiAttribute('已撤销') }
   if (node.status === 'online') return { kind: 'ok', text: uiAttribute('在线') }
-  if (isLocalNode(node)) return { kind: 'stale', text: uiAttribute('离线') }
-  return { kind: 'stale', text: uiAttribute('离线 · 上次见到') }
+  return { kind: 'stale', text: uiAttribute('离线') }
 }
 
 export function nodeMeta(node: ExecutionNodeRecord, now: number): string {
@@ -60,15 +59,10 @@ export function nodeMeta(node: ExecutionNodeRecord, now: number): string {
 }
 
 export function runSummary(node: ExecutionNodeRecord): string {
-  const count = node.activeRunCount
-  const detail = node.activeRuns.map(run => run.runtime).filter(Boolean).join('、')
-  if (node.status !== 'online' && count > 0) {
-    return detail
-      ? uiAttribute('在途 {0} · {1} · 不改派', count, detail)
-      : uiAttribute('在途 {0} · 不改派', count)
-  }
-  if (count > 0 && detail) return uiAttribute('在跑 {0} · {1}', count, detail)
-  return uiAttribute('在跑 {0}', count)
+  if (!node.activeRunCount) return uiAttribute('空闲')
+  return node.status === 'online'
+    ? uiAttribute('{0} 个任务运行中', node.activeRunCount)
+    : uiAttribute('上次有 {0} 个任务运行中', node.activeRunCount)
 }
 
 export type CliTone = 'ok' | 'stale' | 'warn'
@@ -94,12 +88,23 @@ export function offlineRunBanner(nodes: ExecutionNodeRecord[]): string | null {
   return uiAttribute('{0} 已离线。在途的 Run 留在那台机器上，不改派。新 Run 不会派给它。上次上报的 CLI 还留着。', names.join('、'))
 }
 
-export function pairingCommand(ticket: ExecutionNodePairing): string {
-  return [
-    'loom-node --data-dir ~/.loom-node \\',
-    `  --server ${ticket.connectUrl} \\`,
-    `  --pair-code ${ticket.pairingCode}`
-  ].join('\n')
+export type NodePlatform = 'windows' | 'macos' | 'linux'
+
+/** 启动脚本会另行提示输入配对码，命令历史里只留连接地址。 */
+export function pairingCommand({ connectUrl }: ExecutionNodePairing, platform: NodePlatform = 'linux'): string {
+  const windows = platform === 'windows'
+  // IPv6 地址的方括号等字符在 shell 中有特殊含义。
+  const address = /^[a-z0-9.:/_-]+$/i.test(connectUrl)
+    ? connectUrl
+    : "'" + connectUrl.replaceAll("'", windows ? "''" : "'\\''") + "'"
+  return (windows ? '.\\Connect-LoomNode.ps1 -Server ' : './Connect-LoomNode.sh -s ') + address
+}
+
+/** 配对票不带 nodeId，只报告新上线的候选，不把旧设备重连当成配对成功。 */
+export function newOnlineNodes(nodes: ExecutionNodeRecord[], known: ReadonlySet<string>): ExecutionNodeRecord[] {
+  return remoteNodes(nodes).filter(node =>
+    node.status === 'online' && !node.revokedAt && !known.has(node.nodeId)
+  )
 }
 
 export function formatRemaining(deadlineMs: number, now: number): string {
@@ -110,8 +115,8 @@ export function formatRemaining(deadlineMs: number, now: number): string {
 }
 
 export function pairLifetimeCopy(deadlineMs: number, now: number): string {
-  if (deadlineMs <= now) return uiAttribute('配对码已过期。关闭后重新打开会生成新的。')
-  return uiAttribute('剩余 {0}，用过即废。这里不显示节点令牌。', formatRemaining(deadlineMs, now))
+  if (deadlineMs <= now) return uiAttribute('配对码已过期')
+  return uiAttribute('剩余 {0}', formatRemaining(deadlineMs, now))
 }
 
 /** Idle nodes confirm immediately. A node with active runs must match its display name. */
@@ -122,21 +127,21 @@ export function canConfirmRevoke(node: ExecutionNodeRecord, typed: string): bool
 }
 
 export function listFailureDetail(code: string): string {
-  if (code === 'nodes_unavailable') return uiAttribute('这份 Core 的节点服务还没开。请先在远程连接里开启 Web 服务，然后重新读取。')
-  if (code === 'session_required') return uiAttribute('登录已失效，请重新登录后再读取节点。')
-  return uiAttribute('请重新读取。失败时若已有上次成功的列表，会保留那份列表。')
+  if (code === 'nodes_unavailable') return uiAttribute('请先在「远程连接」中开启 Web 服务。')
+  if (code === 'session_required') return uiAttribute('登录已失效，请重新登录。')
+  return uiAttribute('暂时无法获取电脑列表，请重试。')
 }
 
 export function pairFailure(code: string): string {
-  if (code === 'node_channel_requires_https') return uiAttribute('远程节点通道需要回环监听或已配置的 https 公网地址。')
-  if (code === 'node_pair_owner_only') return uiAttribute('只有 Owner 能生成配对码。')
-  if (code === 'nodes_unavailable') return uiAttribute('这份 Core 的节点服务还没开。请先在远程连接里开启 Web 服务，然后重新读取。')
-  if (code === 'session_required') return uiAttribute('登录已失效，请重新登录后再读取节点。')
+  if (code === 'node_channel_requires_https') return uiAttribute('请先为 LOOM 设置可访问的 HTTPS 地址。')
+  if (code === 'node_pair_owner_only') return uiAttribute('仅所有者可以获取配对码。')
+  if (code === 'nodes_unavailable') return uiAttribute('请先在「远程连接」中开启 Web 服务。')
+  if (code === 'session_required') return uiAttribute('登录已失效，请重新登录。')
   return uiAttribute('配对码暂时无法生成，请重试。')
 }
 
 export function revokeFailure(code: string): string {
-  if (code === 'node_not_revocable') return uiAttribute('本机节点不能作废。')
-  if (code === 'node_not_found') return uiAttribute('没有找到这台节点。')
-  return uiAttribute('作废未完成，请重试。')
+  if (code === 'node_not_revocable') return uiAttribute('当前主机不能撤销配对。')
+  if (code === 'node_not_found') return uiAttribute('未找到这台电脑。')
+  return uiAttribute('未能撤销配对，请重试。')
 }
