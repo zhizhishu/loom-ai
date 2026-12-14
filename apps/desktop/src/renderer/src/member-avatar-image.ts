@@ -171,6 +171,34 @@ export async function normalizeMemberAvatarSource(
   }
 }
 
+/** Always rotate the original normalized raster, never an already resampled preview. */
+export async function rotateNormalizedAvatarSource(
+  source: NormalizedMemberAvatarSource,
+  quarterTurns: number
+): Promise<NormalizedMemberAvatarSource> {
+  const turns = ((quarterTurns % 4) + 4) % 4
+  if (source.kind === 'gif' || !turns) return source
+  const bitmap = await createImageBitmap(normalizedMemberAvatarBlob(source))
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = turns % 2 ? source.height : source.width
+    canvas.height = turns % 2 ? source.width : source.height
+    const ctx = canvas.getContext('2d', { alpha: true })
+    if (!ctx) throw new Error(uiAttribute('无法创建头像画布'))
+    if (turns === 1) ctx.setTransform(0, 1, -1, 0, canvas.width, 0)
+    else if (turns === 2) ctx.setTransform(-1, 0, 0, -1, canvas.width, canvas.height)
+    else ctx.setTransform(0, -1, 1, 0, 0, canvas.height)
+    ctx.drawImage(bitmap, 0, 0)
+    const sourcePng = await canvasToPngBytes(canvas)
+    if (sourcePng.byteLength > MEMBER_AVATAR_LIMITS.normalizedSourceBytes) {
+      throw new Error(uiAttribute('规范化头像超过 16 MiB'))
+    }
+    return { kind: 'raster', sourcePng, width: canvas.width, height: canvas.height }
+  } finally {
+    bitmap.close()
+  }
+}
+
 export async function deriveMemberAvatarIcon(
   source: Extract<NormalizedMemberAvatarSource, { kind: 'raster' }>,
   crop: MemberAvatarCrop

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ThreadClient } from '../camp-client'
 import { OpenBotAvatar } from '../OpenBotAvatar'
+import { AvatarCropDialog } from '../AvatarCropDialog'
+import { normalizeMemberAvatarSource, type NormalizedMemberAvatarSource } from '../member-avatar-image'
+import { avatarDisplayStyle } from '../member-avatar-crop'
+import { useManagedAvatarUrl } from '../use-managed-avatar'
 import { openBotAvatarShape } from '../open-bot-avatar-catalog'
 import {
   ASSISTANT_AVATAR_COLORS,
@@ -41,20 +45,25 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
   const [shapeId, setShapeId] = useState(saved?.shapeId ?? fallback?.id ?? '')
   const [color, setColor] = useState(saved?.color ?? fallback?.defaultColor ?? '#f97316')
   const [busy, setBusy] = useState(false)
+  const [cropSource, setCropSource] = useState<NormalizedMemberAvatarSource | null>(null)
+  const [previewShape, setPreviewShape] = useState(false)
+  const picture = value && !saved && !previewShape ? value : null
+  const { url, image, loading } = useManagedAvatarUrl(picture, 'icon')
   const [error, setError] = useState('')
   const attempt = useRef(0)
   const shape = openBotAvatarShape(shapeId) ?? fallback
 
   useEffect(() => () => { attempt.current++ }, [])
   useEffect(() => {
+    setPreviewShape(false)
     if (!saved) return
     setShapeId(saved.shapeId)
     setColor(saved.color)
-  }, [saved?.shapeId, saved?.color])
+  }, [value, saved?.shapeId, saved?.color])
   useEffect(() => {
-    onBusyChange?.(busy)
+    onBusyChange?.(busy || Boolean(cropSource))
     return () => onBusyChange?.(false)
-  }, [busy, onBusyChange])
+  }, [busy, cropSource, onBusyChange])
 
   const apply = async (): Promise<void> => {
     if (!shape || busy || disabled) return
@@ -81,11 +90,11 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
     try {
       const selection = await client.memberAvatars.selectSource()
       if (!selection) return
-      const ref = await saveAssistantUploadedAvatar(client, selection)
-      if (attempt.current === current) onChange(ref)
+      const normalized = await normalizeMemberAvatarSource(selection)
+      if (attempt.current === current) setCropSource(normalized)
     } catch (cause) {
       if (attempt.current === current) {
-        setError(avatarErrorText(cause, uiAttribute('图片暂时无法保存。')))
+        setError(avatarErrorText(cause, uiAttribute('暂时无法读取图片。')))
       }
     } finally {
       if (attempt.current === current) setBusy(false)
@@ -95,24 +104,29 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
   if (!shape) return <p className="ln-native-help" role="status">{<UiText zh={"暂时没有可用的头像外形。"} />}</p>
   return <div className="ln-assistant-avatar" aria-label={uiAttribute("助手头像")}>
     <div className="ln-assistant-avatar-preview" aria-hidden="true">
-      <OpenBotAvatar definition={shape.definition} color={color} label="" followPointer className="ln-assistant-avatar-stage"/>
+      {picture
+        ? url
+          ? <img className="ln-avatar-picture" src={url} alt="" draggable={false}
+              style={image?.displayCrop ? avatarDisplayStyle(image.displayCrop, image.width, image.height) : undefined} />
+          : loading ? <span className="ln-spinner" /> : <small>{uiAttribute('无法加载')}</small>
+        : <OpenBotAvatar definition={shape.definition} color={color} label="" followPointer className="ln-assistant-avatar-stage"/>}
     </div>
     <div className="ln-assistant-avatar-body">
       <div className="ln-assistant-avatar-shapes" role="group" aria-label={uiAttribute("头像外形")}>
         {ASSISTANT_AVATAR_SHAPES.map(item => <button key={item.id} type="button" className="ln-assistant-avatar-shape"
-          aria-pressed={item.id === shape.id} aria-label={item.name} title={item.name} disabled={disabled || busy}
-          onClick={() => setShapeId(item.id)}>
+          aria-pressed={!picture && item.id === shape.id} aria-label={item.name} title={item.name} disabled={disabled || busy}
+          onClick={() => { setShapeId(item.id); setPreviewShape(true) }}>
           <OpenBotAvatar definition={item.definition} color={color} label="" followPointer={false}/>
         </button>)}
       </div>
       <div className="ln-assistant-avatar-colors" role="group" aria-label={uiAttribute("头像颜色")}>
         {ASSISTANT_AVATAR_COLORS.map(item => <button key={item} type="button" className="ln-assistant-avatar-color"
-          aria-pressed={item === color} aria-label={item} title={item}
+          aria-pressed={!picture && item === color} aria-label={item} title={item}
           style={{ '--ln-assistant-avatar-color': item } as React.CSSProperties}
-          disabled={disabled || busy} onClick={() => setColor(item)}/>)}
+          disabled={disabled || busy} onClick={() => { setColor(item); setPreviewShape(true) }}/>)}
       </div>
       <div className="ln-assistant-avatar-actions">
-        <button type="button" className="ln-action" disabled={disabled || busy} onClick={() => { void apply() }}>
+        <button type="button" className="ln-action" disabled={disabled || busy || Boolean(picture)} onClick={() => { void apply() }}>
           {busy ? uiAttribute('正在保存…') : uiAttribute('使用这个外形')}
         </button>
         <button type="button" className="ln-action" disabled={disabled || busy} onClick={() => { void upload() }}>
@@ -122,9 +136,18 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
           onClick={() => onChange(null)}>{<UiText zh={"恢复自动头像"} />}</button>}
       </div>
       <small className="ln-assistant-avatar-help">
-        {<UiText zh={"PNG、JPG 或动图 GIF，最大 10 MB。不选外形时，这个助手会按它的 ID 自动佩戴一个会动的头像。"} />}
+        {<UiText zh={"PNG、JPG 或动图 GIF，最大 10 MB。"} />}
       </small>
       {error && <p className="ln-native-help" role="alert">{error}</p>}
     </div>
+    {cropSource && <AvatarCropDialog source={cropSource} onClose={() => setCropSource(null)}
+      onConfirm={async (source, crop) => {
+        const current = ++attempt.current
+        const ref = await saveAssistantUploadedAvatar(client, source, crop)
+        if (attempt.current === current) {
+          setPreviewShape(false)
+          onChange(ref)
+        }
+      }} />}
   </div>
 }

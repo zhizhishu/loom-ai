@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   botMemberAvatarRef,
-  type MemberAvatarSourceSelection,
+  type MemberAvatarCrop,
   type SaveMemberAvatarAssetInput
 } from '@contracts'
 import type { ThreadClient } from '../camp-client'
@@ -20,15 +20,10 @@ const MANAGED_REF = `loom://member-avatar/managed/${ASSET_ID}`
 // Canvas/Image are browser-only; the saves themselves are what these tests prove.
 vi.mock('../member-avatar-image', () => ({
   rasterizeMemberAvatarSvg: vi.fn(async () => new Uint8Array([1, 2, 3])),
-  normalizeMemberAvatarSource: vi.fn(async (selection: MemberAvatarSourceSelection) => (
-    selection.mediaType === 'image/gif'
-      ? { kind: 'gif', sourceGif: new Uint8Array([9, 9]), width: 300, height: 300 }
-      : { kind: 'raster', sourcePng: new Uint8Array([4, 5, 6]), width: 640, height: 480 }
-  )),
-  deriveMemberAvatarIcon: vi.fn(async (source: { sourcePng: Uint8Array; width: number; height: number }) => ({
+  deriveMemberAvatarIcon: vi.fn(async (source: { sourcePng: Uint8Array; width: number; height: number }, crop: MemberAvatarCrop) => ({
     ...source,
     iconPng: new Uint8Array([7, 8]),
-    crop: { centerX: 0.5, centerY: 0.38, size: 0.72 }
+    crop
   }))
 }))
 
@@ -57,15 +52,9 @@ function store(avatarRef = MANAGED_REF): {
   }
 }
 
-const selection = (mediaType: 'image/png' | 'image/gif'): MemberAvatarSourceSelection => ({
-  displayName: 'avatar.png',
-  mediaType,
-  bytes: new Uint8Array([1]),
-  inspectedWidth: 640,
-  inspectedHeight: 480,
-  byteLength: 1,
-  ...(mediaType === 'image/gif' ? { frameCount: 4, loopCount: 1 } : {})
-})
+const still = { kind: 'raster' as const, sourcePng: new Uint8Array([4, 5, 6]), width: 480, height: 640 }
+const animated = { kind: 'gif' as const, sourceGif: new Uint8Array([9, 9]), width: 300, height: 300 }
+const crop = { centerX: 0.62, centerY: 0.35, size: 0.48 }
 
 describe('assistant avatar library', () => {
   it('offers the whole curated shape library and its palette', () => {
@@ -123,36 +112,37 @@ describe('assistant avatar saving', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
-  it('saves an uploaded still through the existing raster member avatar path', async () => {
+  it('saves the confirmed portrait source, matching icon and exact crop once', async () => {
     const { client, save } = store()
-    const ref = await saveAssistantUploadedAvatar(client, selection('image/png'))
+    const ref = await saveAssistantUploadedAvatar(client, still, crop)
     expect(ref).toBe(MANAGED_REF)
     expect(save).toHaveBeenCalledTimes(1)
     expect(save.mock.calls[0][0]).toEqual({
       kind: 'raster',
       sourcePng: new Uint8Array([4, 5, 6]),
       iconPng: new Uint8Array([7, 8]),
-      sourceWidth: 640,
-      sourceHeight: 480,
-      crop: { centerX: 0.5, centerY: 0.38, size: 0.72 }
+      sourceWidth: 480,
+      sourceHeight: 640,
+      crop
     })
   })
 
   it('keeps an uploaded GIF animated instead of flattening it', async () => {
     const { client, save } = store()
-    const ref = await saveAssistantUploadedAvatar(client, selection('image/gif'))
+    const ref = await saveAssistantUploadedAvatar(client, animated, crop)
     expect(ref).toBe(MANAGED_REF)
     expect(save).toHaveBeenCalledTimes(1)
     expect(save.mock.calls[0][0]).toMatchObject({
       kind: 'gif',
       sourceGif: new Uint8Array([9, 9]),
       sourceWidth: 300,
-      sourceHeight: 300
+      sourceHeight: 300,
+      crop
     })
   })
 
   it('refuses a receipt that is not a managed asset', async () => {
     const { client } = store(botMemberAvatarRef('cat', '#f4c026', ASSET_ID))
-    await expect(saveAssistantUploadedAvatar(client, selection('image/png'))).rejects.toThrow('图片资产')
+    await expect(saveAssistantUploadedAvatar(client, still, crop)).rejects.toThrow('图片资产')
   })
 })

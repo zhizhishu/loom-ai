@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 import type { DiagnosticCheck } from '@contracts'
 import {
   DiagnosticsCenter,
+  DiagnosticsOverview,
+  diagnosticClipboardText,
   diagnosticActionForCheck,
   diagnosticCheckDetail,
   diagnosticChecksForFilter,
@@ -37,20 +39,46 @@ describe('DiagnosticsCenter projections', () => {
     expect(markup).not.toContain('<h1')
     expect(markup).toContain('class="ln-settings-section" aria-labelledby="diagnostics-summary"')
     expect(markup).toContain('class="ln-settings-section-title"')
-    expect(markup).toContain('自检摘要')
-    expect(markup).toContain('检查运行环境并处理可安全修复的问题。')
-    // 重新检查 / 导出诊断 在分区的 action 槽里，且主操作保留 primary 语义。
+    expect(markup).toContain('健康总览')
     expect(markup).toContain('class="ln-settings-section-action"')
-    expect(markup).toMatch(/class="ln-action is-primary" type="button"[^>]*>重新检查</)
-    expect(markup).toMatch(/class="ln-action" type="button"[^>]*>导出诊断</)
-    // 加载态用 SettingsLoading（原语骨架 + 角色），不再自造 diagnostics-state。
-    expect(markup).toContain('data-loading-placeholder="" role="status" aria-label="正在读取诊断事实"')
-    expect(markup).toContain('正在读取诊断事实')
-    expect(markup).toContain('ln-native-source diagnostics-policy')
-    expect(markup).toContain('诊断会包含哪些内容')
-    // 旧的裸列表容器与自造页头都已退场。
-    expect(markup).not.toContain('diagnostics-body')
-    expect(markup).not.toContain('diagnostics-state')
+    expect(markup).toMatch(/class="ln-action is-primary" type="button"[^>]*>重新检测</)
+    expect(markup).toMatch(/disabled[^>]*>复制排障摘要</)
+    expect(markup).toContain('导出诊断包')
+    expect(markup).toContain('data-loading-placeholder="" role="status" aria-label="正在读取诊断结果"')
+  })
+
+  it('shows measured disk space, never invents capacity, and distinguishes low space from read-only', () => {
+    function render(facts: DiagnosticCheck['facts']) {
+      return renderToStaticMarkup(createElement(DiagnosticsOverview, { report: {
+        schemaVersion: 1, checkedAt: observedAt, summary: { ok: 0, attention: 1, unknown: 0 },
+        checks: [check({ id: 'data-directory', code: 'data_directory_low_space', status: 'attention', facts })]
+      } }))
+    }
+    const html = render([{ key: 'freeBytes', value: '5000000000' }, { key: 'totalBytes', value: '100000000000' }])
+    for (const label of ['服务核心状态', '数据库完整性', '数据目录与磁盘空间', 'AI 引擎与扩展']) expect(html).toContain(label)
+    expect(html).toContain('可用 5 GB / 共 100 GB')
+    expect(html).toContain('可用空间不足 10%')
+    expect(html).toContain('<progress')
+    expect(render([])).not.toContain('<progress')
+  })
+
+  it('copies every check, original detail and all facts including paths verbatim', () => {
+    const checks = [
+      check({ facts: [{ key: 'version', value: '0.4.1' }] }),
+      check({ id: 'data-directory', label: '数据目录', status: 'unknown', code: 'not_ready',
+        detail: 'line one\nline two', facts: [
+          { key: 'path', value: 'C:\\Users\\example\\LOOM' }, { key: 'freeBytes', value: '1234567890' }
+        ] })
+    ]
+    const text = diagnosticClipboardText({
+      schemaVersion: 1, checkedAt: observedAt, summary: { ok: 1, attention: 0, unknown: 1 }, checks
+    })
+    expect(text).toContain(observedAt)
+    expect(text).toContain('1 项正常，0 项需要处理，1 项暂时无法确认。')
+    for (const check of checks) {
+      for (const raw of [check.label, check.status, check.code, check.detail]) expect(text).toContain(raw)
+      for (const fact of check.facts) expect(text).toContain(`${fact.key}: ${fact.value}`)
+    }
   })
 
   it('offers only explicitly supported next steps', () => {
@@ -60,7 +88,7 @@ describe('DiagnosticsCenter projections', () => {
       status: 'attention',
       code: 'legacy_skill_entries_recorded',
       facts: [{ key: 'entryCount', value: '24' }]
-    }))).toEqual({ kind: 'cleanup_legacy_skill', label: '清理旧版受管入口' })
+    }))).toEqual({ kind: 'cleanup_legacy_skill', label: '清理旧版残留技能入口' })
 
     expect(diagnosticIssueCopy(check({
       id: 'legacy-skill-entries',
@@ -69,9 +97,9 @@ describe('DiagnosticsCenter projections', () => {
       code: 'legacy_skill_entries_recorded',
       facts: [{ key: 'entryCount', value: '24' }]
     }))).toEqual({
-      title: '旧版受管入口待清理',
-      reason: '项目目录中留有旧版受管入口，可以统一清理。',
-      impact: '仅清理确认归属的旧版受管入口；运行中或无法确认的入口会自动跳过。'
+      title: '旧版残留技能入口待清理',
+      reason: '项目中还留有旧版技能入口。',
+      impact: '会跳过使用中或来源不明的入口。'
     })
 
     expect(diagnosticActionForCheck(check({
@@ -92,12 +120,12 @@ describe('DiagnosticsCenter projections', () => {
       id: 'database',
       status: 'attention',
       code: 'database_integrity_issue'
-    }))).toEqual({ kind: 'export', label: '导出诊断 JSON' })
+    }))).toEqual({ kind: 'export', label: '导出诊断包' })
     expect(diagnosticActionForCheck(check({
       id: 'database',
       status: 'unknown',
       code: 'database_quick_check_failed'
-    }))).toEqual({ kind: 'export', label: '导出诊断 JSON' })
+    }))).toEqual({ kind: 'export', label: '导出诊断包' })
   })
 
   it('separates unavailable and inconclusive Runtime actions', () => {
@@ -114,7 +142,7 @@ describe('DiagnosticsCenter projections', () => {
       code: 'runtime_missing'
     }))).toEqual({
       kind: 'open_runtime',
-      label: '前往智能体',
+      label: '前往 AI 引擎',
       runtimeKind: 'codex-cli'
     })
     expect(diagnosticActionForCheck(check({
@@ -140,7 +168,7 @@ describe('DiagnosticsCenter projections', () => {
       facts: [{ key: 'availabilityStatus', value: 'missing' }]
     })
     expect(diagnosticActionForCheck(unused)).toBeNull()
-    expect(diagnosticCheckDetail(unused)).toBe('当前未使用 · missing')
+    expect(diagnosticCheckDetail(unused)).toBe('暂未使用')
   })
 
   it('filters unknown separately from actionable issues', () => {

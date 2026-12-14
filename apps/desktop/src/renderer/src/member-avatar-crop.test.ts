@@ -8,10 +8,23 @@ import {
   avatarCropZoomPercent,
   clampAvatarCrop,
   defaultAvatarCrop,
-  moveAvatarCropFromStageDrag
+  moveAvatarCropFromStageDrag,
+  rotateAvatarCropQuarterTurns
 } from './member-avatar-crop'
 
 describe('member avatar crop model', () => {
+  it('keeps a cropped point through clockwise, counterclockwise and four rotations', () => {
+    const start = { centerX: 0.2, centerY: 0.63, size: 0.56 }
+    expect(rotateAvatarCropQuarterTurns(start, 1)).toEqual({ centerX: 0.37, centerY: 0.2, size: 0.56 })
+    expect(rotateAvatarCropQuarterTurns(start, -1)).toEqual({ centerX: 0.63, centerY: 0.8, size: 0.56 })
+    let crop = start
+    for (let n = 0; n < 4; n++) {
+      const [w, h] = n % 2 ? [1600, 800] : [800, 1600]
+      crop = clampAvatarCrop(rotateAvatarCropQuarterTurns(crop, 1), w, h)
+    }
+    expect(crop).toEqual(start)
+  })
+
   it('clamps square, landscape and portrait crops into source bounds', () => {
     for (const [width, height] of [
       [1024, 1024],

@@ -6,6 +6,10 @@ import type { ThreadClient } from '../camp-client'
 import { AssistantAvatarPicker } from './AssistantAvatarPicker'
 import { ASSISTANT_AVATAR_COLORS, ASSISTANT_AVATAR_SHAPES } from './assistant-avatar'
 
+vi.mock('../use-managed-avatar', () => ({
+  useManagedAvatarUrl: (ref: string | null) => ({ url: ref ? 'blob:managed-icon' : null, image: null, loading: false })
+}))
+
 const ASSET_ID = '00000000-0000-4000-8000-000000000001'
 
 const client = {
@@ -41,6 +45,13 @@ describe('assistant avatar picker', () => {
     // 已保存头像时可以退回自动头像，未保存时不出现这个动作。
     expect(html).toContain('恢复自动头像')
     expect(picker(null)).not.toContain('恢复自动头像')
+  })
+
+  it('previews the uploaded icon instead of implying a selected shape', () => {
+    const html = picker(`loom://member-avatar/managed/${ASSET_ID}`)
+    expect(html).toContain('src="blob:managed-icon"')
+    expect(html).not.toContain('aria-pressed="true"')
+    expect(client.memberAvatars.save).not.toHaveBeenCalled()
   })
 
   it('disables every control while the caller is saving', () => {

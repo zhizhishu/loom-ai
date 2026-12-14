@@ -4,6 +4,7 @@
 //   「页头 + 裸列表」重排成 摘要事实行 → 问题 → 结果分组；诊断/修复的领域规则仍由 diagnostic* 助手推导
 //   （上游无对应实现，本仓自定）。
 // - 行内按钮改用 product.css 的 .ln-action（主操作 .is-primary），不再用旧壳 primary/quiet-button。
+import './diagnostics-avatar.css'
 import { LegacyEnvironmentIssue } from './LegacyEnvironmentIssue'
 import { useThreadClient, type ThreadClient } from './camp-client'
 import { newCommandId } from '../../shared/command-id'
@@ -66,7 +67,59 @@ function legacyCleanupMessage(result: LegacyCleanupResult): string {
     result.retainedInaccessible ? uiAttribute("不可访问 {0} 个", String(result.retainedInaccessible)) : null,
     result.retainedUnverified ? uiAttribute("归属无法确认 {0} 个", String(result.retainedUnverified)) : null
   ].filter(Boolean)
-  return uiAttribute("已清理 {0} 个旧版受管入口{1}。{2}", String(result.removed), result.alreadyMissing ? uiAttribute('，移除 {0} 条失效记录', result.alreadyMissing) : '', retained.length ? uiAttribute('已保留：{0}。', retained.join(uiAttribute('、'))) : '')
+  return uiAttribute("已清理 {0} 个旧版残留技能入口{1}。{2}", String(result.removed), result.alreadyMissing ? uiAttribute('，移除 {0} 条失效记录', result.alreadyMissing) : '', retained.length ? uiAttribute('已保留：{0}。', retained.join(uiAttribute('、'))) : '')
+}
+
+/** Use the complete check response, not the separately redacted export or a filtered view. */
+export function diagnosticClipboardText(report: DiagnosticsReport): string {
+  return [
+    `LOOM · ${report.checkedAt} · v${report.schemaVersion}`,
+    summarySentence(report),
+    ...report.checks.map(check => [
+      '',
+      `[${check.status}] ${check.label} (${check.id})`,
+      `${check.code} · ${check.observedAt} · stale=${check.stale}`,
+      [check.group, check.subjectKind, check.subjectId].filter(value => value !== null).join(' / '),
+      check.detail,
+      ...check.facts.map(({ key, value }) => `  ${key}: ${value}`)
+    ].join('\n'))
+  ].join('\n')
+}
+
+export function DiagnosticsOverview({ report }: { report: DiagnosticsReport }): React.JSX.Element {
+  const byId = (id: string) => report.checks.find(check => check.id === id)
+  const directory = byId('data-directory')
+  const free = Number(directory && (factValue(directory, 'freeBytes') || NaN))
+  const total = Number(directory && (factValue(directory, 'totalBytes') || NaN))
+  const hasSpace = Number.isFinite(total) && total > 0 && free >= 0 && free <= total
+  const gb = (bytes: number) => (bytes / 1e9).toLocaleString(getInterfaceLanguage() === 'en' ? 'en-US' : 'zh-CN', { maximumFractionDigits: 2 })
+  const extensions = report.checks.filter(check => check.group === 'agent_runtimes' || check.group === 'managed_content')
+  const attention = extensions.filter(check => check.status === 'attention').length
+  const unknown = extensions.filter(check => check.status === 'unknown').length
+  const state = attention ? 'attention' : unknown || !extensions.length ? 'unknown' : 'ok'
+  const cards = [
+    { key: 'core', title: uiAttribute('服务核心状态') },
+    { key: 'database', title: uiAttribute('数据库完整性') },
+    { key: 'data-directory', title: uiAttribute('数据目录与磁盘空间') },
+    { key: 'extensions', title: uiAttribute('AI 引擎与扩展') }
+  ]
+  return <div className="ln-health-grid">
+    {cards.map(({ key, title }) => {
+      const check = byId(key)
+      const status = key === 'extensions' ? state : check?.status ?? 'unknown'
+      const description = key === 'extensions' && extensions.length
+        ? uiAttribute('{0} 项正常，{1} 项需要处理，{2} 项暂时无法确认。', extensions.length - attention - unknown, attention, unknown)
+        : check ? diagnosticCheckDetail(check) : uiAttribute('暂时无法确认')
+      return <article key={key} className="ln-health-card" data-status={status}>
+        <h3><i aria-hidden="true" />{title}</h3>
+        <span>{description}</span>
+        {key === 'data-directory' && hasSpace && <>
+          <progress aria-label={uiAttribute('磁盘已用空间')} max={total} value={total - free} />
+          <small>{uiAttribute('可用 {0} GB / 共 {1} GB', gb(free), gb(total))}</small>
+        </>}
+      </article>
+    })}
+  </div>
 }
 
 export function DiagnosticsCenter({
@@ -82,6 +135,13 @@ export function DiagnosticsCenter({
   const [running, setRunning] = useState(false)
   const [repairingId, setRepairingId] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1800)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
   const [filter, setFilter] = useState<DiagnosticFilter>('all')
   const [initialError, setInitialError] = useState<string | null>(null)
   const [recoveryError, setRecoveryError] = useState<string | null>(null)
@@ -90,6 +150,11 @@ export function DiagnosticsCenter({
 
   useEffect(() => {
     let cancelled = false
+    setReport(null)
+    setLoading(true)
+    setCopied(false)
+    setNotice(null)
+    setRecoveryError(null)
     void readReport(client)
       .then((next) => {
         if (!cancelled) {
@@ -110,10 +175,21 @@ export function DiagnosticsCenter({
     () => report?.checks.filter((check) => check.status === 'attention') ?? [],
     [report]
   )
-  const disabled = running || repairingId !== null || exporting
+  const disabled = loading || running || repairingId !== null || exporting
+
+  const copyReport = async (): Promise<void> => {
+    if (disabled || !report) return
+    try {
+      await navigator.clipboard.writeText(diagnosticClipboardText(report))
+      setCopied(true)
+    } catch {
+      setNotice({ tone: 'attention', title: uiAttribute('无法复制'), detail: uiAttribute('请允许访问剪贴板后重试。') })
+    }
+  }
 
   const runFullCheck = async (): Promise<void> => {
     if (disabled) return
+    setCopied(false)
     setRunning(true)
     setRecoveryError(null)
     setNotice(null)
@@ -123,7 +199,7 @@ export function DiagnosticsCenter({
       setInitialError(null)
       setNotice({
         tone: next.summary.attention > 0 || next.summary.unknown > 0 ? 'info' : 'success',
-        title:uiAttribute("完整自检已完成"),
+        title:uiAttribute("检测完成"),
         detail: summarySentence(next)
       })
     } catch (error) {
@@ -144,8 +220,8 @@ export function DiagnosticsCenter({
       if (exported) {
         setNotice({
           tone: 'success',
-          title:uiAttribute("诊断 JSON 已导出"),
-          detail:uiAttribute("已生成结构化、集中脱敏的 v5 诊断文件。"),
+          title:uiAttribute("诊断包已导出"),
+          detail:uiAttribute("导出的文件已隐藏敏感信息。"),
           exportPath: path
         })
       }
@@ -200,24 +276,24 @@ export function DiagnosticsCenter({
       if (rechecked?.status === 'ok') {
         setNotice({
           tone: 'success',
-          title: action.kind === 'cleanup_legacy_skill' ?uiAttribute("旧版受管入口已清理") : action.kind === 'repair_mcp' ?uiAttribute("MCP 权限已修复") :uiAttribute("智能体重新检测完成"),
+          title: action.kind === 'cleanup_legacy_skill' ?uiAttribute("旧版残留技能入口已清理") : action.kind === 'repair_mcp' ?uiAttribute("MCP 权限已修复") :uiAttribute("AI 引擎重新检测完成"),
           detail: action.kind === 'cleanup_legacy_skill' && cleanupResult
             ? legacyCleanupMessage(cleanupResult)
-            :uiAttribute("复检已确认该项目恢复正常；摘要和完整结果已同步更新。")
+            :uiAttribute("这一项已恢复正常。")
         })
       } else if (rechecked?.status === 'unknown') {
         setNotice({
           tone: 'info',
           title:uiAttribute("复检暂时无法确认"),
-          detail:uiAttribute("最近一次成功证据已保留；当前结果没有被冒充为成功。")
+          detail:uiAttribute("稍后再试一次。")
         })
       } else {
         setNotice({
           tone: 'attention',
           title:uiAttribute("操作完成，但问题仍然存在"),
           detail: action.kind === 'cleanup_legacy_skill'
-            ?uiAttribute("未确认的旧版受管入口已保留；处理状态显示在同一问题中。")
-            :uiAttribute("复检没有确认恢复正常。诊断详情已更新，请按新的原因继续处理。")
+            ?uiAttribute("使用中或来源不明的入口已保留。")
+            :uiAttribute("请查看更新后的检查结果。")
         })
       }
     } catch (error) {
@@ -236,39 +312,26 @@ export function DiagnosticsCenter({
   }
 
   return <>
-    {/* 分区标题/说明/动作都走 SettingsSection 的槽位，摘要事实各占一行：层级、动作、加载、
-        失败态由原生原语给出，不再靠旧 .diagnostics-* 桥接选择器撑版式。 */}
-    <SettingsSection id="diagnostics-summary" title={uiAttribute("自检摘要")}
-      description={uiAttribute("检查运行环境并处理可安全修复的问题。检查只读，修复需逐项点击确认。")}
+    <SettingsSection id="diagnostics-summary" title={uiAttribute("健康总览")}
+      description={report ? `${diagnosticsSummaryTitle(report, recoveryError !== null)} · ${formatTimestamp(report.checkedAt)}` : undefined}
       action={<>
         <button className="ln-action is-primary" type="button" onClick={() => void runFullCheck()} disabled={disabled}>
-          {running ? <><span className="ln-spinner" aria-hidden="true" /><UiText zh={"正在检查…"} /></> : uiAttribute("重新检查")}
+          {running ? uiAttribute("正在检测…") : uiAttribute("重新检测")}
+        </button>
+        <button className="ln-action" type="button" onClick={() => void copyReport()} disabled={disabled || !report} aria-live="polite">
+          {copied ? uiAttribute("✓ 已复制") : uiAttribute("复制排障摘要")}
         </button>
         <button className="ln-action" type="button" onClick={() => void exportDiagnostics()} disabled={disabled}>
-          {exporting ? uiAttribute("正在导出…") : uiAttribute("导出诊断")}
+          {exporting ? uiAttribute("正在导出…") : uiAttribute("导出诊断包")}
         </button>
       </>}>
-      {loading && <SettingsLoading label={uiAttribute("正在读取诊断事实")} rows={4} />}
+      {loading && <SettingsLoading label={uiAttribute("正在读取诊断结果")} rows={4} />}
       {!loading && initialError && !report && <FormMessage error>
-        <UiText zh={"无法读取诊断结果"} />：{initialError}{' '}
-        <button className="ln-action" type="button" onClick={() => void runFullCheck()} disabled={running}><UiText zh={"重试"} /></button>
+        <UiText zh={"无法读取诊断结果"} />：{initialError}
       </FormMessage>}
-      {report && <>
-        <SettingRow title={uiAttribute("最近一次完整自检")} description={diagnosticsSummaryTitle(report, recoveryError !== null)}>
-          <span className="ln-settings-value">{formatTimestamp(report.checkedAt)}</span>
-        </SettingRow>
-        <SettingRow title={uiAttribute("正常")}><strong>{report.summary.ok}</strong></SettingRow>
-        <SettingRow title={uiAttribute("需要处理")}><strong>{report.summary.attention}</strong></SettingRow>
-        <SettingRow title={uiAttribute("暂时无法确认")}><strong>{report.summary.unknown}</strong></SettingRow>
-        <SettingRow title={uiAttribute("修复边界")} description={uiAttribute("LOOM 只在你明确点击单项操作后修复可安全重建的受管状态；不会自动修改 SQLite、覆盖损坏的 MCP 配置、登录或替换智能体。")} />
-      </>}
-      {running && report && <FormMessage>
-        <span className="ln-spinner" aria-hidden="true" /> <strong><UiText zh={"正在运行严格只读的完整自检"} /></strong>
-        <UiText zh={"读取当前 Core、SQLite、Skill、MCP 与智能体缓存事实；不会触发同步、修复或智能体重检。"} />
-      </FormMessage>}
+      {report && <DiagnosticsOverview report={report} />}
       {recoveryError && <FormMessage error>
-        <strong><UiText zh={"本次检查未完成"} /></strong>：<UiText zh={"已保留 "} />{report ? formatTimestamp(report.checkedAt) : ''}<UiText zh={" 的最近成功结果。失败原因："} />{recoveryError}{' '}
-        <button className="ln-action" type="button" onClick={() => void runFullCheck()} disabled={disabled}><UiText zh={"重新检查"} /></button>
+        <strong><UiText zh={"本次检查未完成，仍显示上次结果。"} /></strong>{recoveryError}
       </FormMessage>}
       {notice && <FormMessage error={notice.tone === 'attention'}>
         <strong>{notice.title}</strong>
@@ -278,24 +341,16 @@ export function DiagnosticsCenter({
         </>}
         {' '}<button className="ln-icon-button" type="button" aria-label={uiAttribute("关闭提示")} onClick={() => setNotice(null)}><DiagnosticGlyph name="close" /></button>
       </FormMessage>}
-      <details className="ln-native-source diagnostics-policy">
-        <summary><DiagnosticGlyph name="shield" /> <UiText zh={"诊断会包含哪些内容？"} /></summary>
-        <p><UiText zh={"只包含检查状态与必要的诊断信息，敏感内容已排除。"} /></p>
-        <p><UiText zh={"不包含 Token、Cookie、登录信息、消息与记忆正文、附件内容、工具输出或本机绝对路径。"} /></p>
-        <p><UiText zh={"检查只读；修复需逐项点击，不会自动登录或替换智能体。"} /></p>
-      </details>
     </SettingsSection>
 
-    {report && <SettingsSection id="diagnostics-issues" title={uiAttribute("需要处理的问题")}
-      description={uiAttribute("逐项处理，修复后会重新检查。")}
-      action={<span className="ln-settings-value">{issues.length === 0 ? uiAttribute("无需修复") : uiAttribute("{0} 项", String(issues.length))}</span>}>
-      {issues.length === 0
-        ? <SettingRow title={uiAttribute("当前没有需要处理的问题")} description={uiAttribute("暂时无法确认的项目仍保留在摘要和完整检查结果中。")}>
-            <DiagnosticStatusIcon status="ok" />
-          </SettingRow>
-        : issues.map((check) => (
+    {report && (issues.length > 0 || report.checks.some(check => check.subjectKind === 'legacy_runtime_environment' && check.status === 'ok')) &&
+      <SettingsSection id="diagnostics-issues" title={issues.length ? uiAttribute("需要处理的问题") : uiAttribute("历史配置")}>
+        {issues.map((check) => (
             check.subjectKind === 'legacy_runtime_environment'
-              ? <LegacyEnvironmentIssue key={check.id} check={check} disabled={disabled} onHandled={async () => setReport(await readReport(client))} />
+              ? <div key={check.id} className="ln-env-migration">
+                  <p>{diagnosticCheckDetail(check)}</p>
+                  <LegacyEnvironmentIssue check={check} disabled={disabled} onHandled={async () => setReport(await readReport(client))} />
+                </div>
               : <DiagnosticIssue
                   key={check.id}
                   check={check}
@@ -354,13 +409,12 @@ function DiagnosticIssue({
   const copy = diagnosticIssueCopy(check)
   const repair = action?.kind.startsWith('repair_') || action?.kind === 'cleanup_legacy_skill'
   return <SettingRow title={copy.title} description={<>
-    {repair ? uiAttribute("安全修复") : uiAttribute("用户操作")} · {copy.reason}{' '}
-    {check.id === 'legacy-skill-entries' ? copy.impact : uiAttribute("影响：{0}", String(copy.impact))}
+    {copy.reason} {copy.impact}
     {legacyCleanupResult && <> · {legacyCleanupMessage(legacyCleanupResult)}</>}
   </>}>
     <DiagnosticStatusIcon status="attention" />
     {action && <button className={repair ? 'ln-action is-primary' : 'ln-action'} type="button" onClick={onAction} disabled={disabled}>{busy ? uiAttribute("正在处理…") : action.label}</button>}
-    {check.id !== 'legacy-skill-entries' && <DiagnosticDetails check={check} compact />}
+    {check.id !== 'legacy-skill-entries' && <DiagnosticDetails check={check} />}
   </SettingRow>
 }
 
@@ -380,7 +434,7 @@ function DiagnosticsResults({
   onAction(check: DiagnosticCheck): void
 }): React.JSX.Element {
   const visible = diagnosticChecksForFilter(report.checks, filter)
-  return <SettingsSection id="diagnostics-results" title={uiAttribute("完整检查结果")} description={uiAttribute("展开单项查看诊断详情。")}>
+  return <SettingsSection id="diagnostics-results" title={uiAttribute("完整检查结果")}>
     <div className="ln-native-filter">
       <div className="ln-segment-tabs" role="group" aria-label={uiAttribute("筛选检查结果")}>
         {([['all', '全部'], ['attention', '需要处理'], ['ok', '正常'], ['unknown', '暂时无法确认']] as const).map(([value, label]) => (
@@ -399,7 +453,7 @@ function DiagnosticsResults({
           return <SettingRow key={check.id} title={uiAttribute(check.label)} description={<>{uiAttribute(STATUS_META[check.status].label)} · {diagnosticCheckDetail(check)}</>}>
             <DiagnosticStatusIcon status={check.status} />
             {action && <button className="ln-action" type="button" disabled={disabled} onClick={() => onAction(check)}>{repairingId === check.id ? uiAttribute("正在处理…") : action.label}</button>}
-            <DiagnosticDetails check={check} compact />
+            <DiagnosticDetails check={check} />
           </SettingRow>
         })}
       </Fragment>
@@ -408,16 +462,16 @@ function DiagnosticsResults({
   </SettingsSection>
 }
 
-function DiagnosticDetails({ check, compact = false }: { check: DiagnosticCheck; compact?: boolean }): React.JSX.Element {
+function DiagnosticDetails({ check }: { check: DiagnosticCheck }): React.JSX.Element {
   return (
     <details className="ln-native-source diagnostics-details">
-      <summary><span>{compact ? uiAttribute("详情") : uiAttribute("诊断详情")}</span><DiagnosticGlyph name="chevron" /></summary>
+      <summary><span>{uiAttribute("技术细节")}</span><DiagnosticGlyph name="chevron" /></summary>
       <dl>
         <div><dt><UiText zh={"状态代码"} /></dt><dd><code>{check.code}</code></dd></div>
-        {check.facts.map((fact) => <div key={fact.key}><dt>{factLabel(fact.key)}</dt><dd><code>{fact.value || '—'}</code></dd></div>)}
+        {check.facts.map((fact, index) => <div key={index}><dt>{fact.key}</dt><dd><code>{fact.value}</code></dd></div>)}
         <div><dt><UiText zh={"检查时间"} /></dt><dd><code>{formatTimestamp(check.observedAt)}</code></dd></div>
       </dl>
-      <p><strong><UiText zh={"检查证据："} /></strong>{check.detail}{check.stale ? uiAttribute("；这是最近成功证据，本次刷新未能确认。") : ''}</p>
+      <p><strong><UiText zh={"检查详情："} /></strong>{check.detail}{check.stale ? uiAttribute("（上次检查结果）") : ''}</p>
     </details>
   )
 }
@@ -432,27 +486,21 @@ function DiagnosticStatusIcon({ status }: { status: DiagnosticStatus }): React.J
   return <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9.8 9a2.4 2.4 0 0 1 4.65.8c0 1.8-2.45 2.05-2.45 3.7" /><path d="M12 17h.01" /></svg>
 }
 
-function DiagnosticGlyph({ name }: { name: 'shield' | 'close' | 'refresh' | 'chevron' }): React.JSX.Element {
-  if (name === 'shield') {
-    return <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.6 2.8 8 7 10 4.2-2 7-5.4 7-10V6l-7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
-  }
+function DiagnosticGlyph({ name }: { name: 'close' | 'chevron' }): React.JSX.Element {
   if (name === 'close') {
     return <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
-  }
-  if (name === 'refresh') {
-    return <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5" /><path d="M4 17v-5h5" /><path d="M6.1 8.5A7 7 0 0 1 18.8 7L20 12M4 12l1.2 5a7 7 0 0 0 12.7-1.5" /></svg>
   }
   return <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9.5 5 5 5-5" /></svg>
 }
 
 export function diagnosticActionForCheck(check: DiagnosticCheck): DiagnosticAction | null {
-  if (check.id === 'legacy-skill-entries' && check.status === 'attention') return { kind: 'cleanup_legacy_skill', label:uiAttribute("清理旧版受管入口") }
+  if (check.id === 'legacy-skill-entries' && check.status === 'attention') return { kind: 'cleanup_legacy_skill', label:uiAttribute("清理旧版残留技能入口") }
   if (check.id === 'mcp-config' && check.code === 'mcp_config_permissions_too_broad') return { kind: 'repair_mcp', label:uiAttribute("修复权限") }
   if (check.id === 'mcp-config' && check.status === 'attention') return { kind: 'open_mcp', label:uiAttribute("前往 MCP 设置") }
-  if (check.subjectKind === 'runtime' && check.subjectId && check.status === 'attention') return { kind: 'open_runtime', label:uiAttribute("前往智能体"), runtimeKind: check.subjectId as AdapterKind }
+  if (check.subjectKind === 'runtime' && check.subjectId && check.status === 'attention') return { kind: 'open_runtime', label:uiAttribute("前往 AI 引擎"), runtimeKind: check.subjectId as AdapterKind }
   if (check.subjectKind === 'runtime' && check.subjectId && check.status === 'unknown') return { kind: 'retry_runtime', label:uiAttribute("重新检测"), runtimeKind: check.subjectId as AdapterKind }
-  if ((check.id === 'database' || check.id === 'data-directory') && check.status !== 'ok') return { kind: 'export', label:uiAttribute("导出诊断 JSON") }
-  if (check.status === 'attention') return { kind: 'export', label:uiAttribute("导出诊断 JSON") }
+  if ((check.id === 'database' || check.id === 'data-directory') && check.status !== 'ok') return { kind: 'export', label:uiAttribute("导出诊断包") }
+  if (check.status === 'attention') return { kind: 'export', label:uiAttribute("导出诊断包") }
   return null
 }
 
@@ -470,90 +518,78 @@ export function diagnosticChecksForFilter(
 
 export function diagnosticIssueCopy(check: DiagnosticCheck): { title: string; reason: string; impact: string } {
   if (check.id === 'legacy-skill-entries') return {
-    title:uiAttribute("旧版受管入口待清理"),
-    reason:uiAttribute("项目目录中留有旧版受管入口，可以统一清理。"),
-    impact:uiAttribute("仅清理确认归属的旧版受管入口；运行中或无法确认的入口会自动跳过。")
+    title:uiAttribute("旧版残留技能入口待清理"),
+    reason:uiAttribute("项目中还留有旧版技能入口。"),
+    impact:uiAttribute("会跳过使用中或来源不明的入口。")
   }
   if (check.id === 'mcp-config' && check.code === 'mcp_config_permissions_too_broad') return {
     title:uiAttribute("MCP 配置权限不安全"),
     reason:uiAttribute("MCP 配置的访问权限过宽。"),
-    impact:uiAttribute("新执行可能无法使用外部 MCP；修复只收紧文件权限，不改配置内容。")
+    impact:uiAttribute("修复会收紧文件权限，保留原配置。")
   }
   if (check.id === 'mcp-config') return {
-    title:uiAttribute("MCP 配置需要人工处理"),
-    reason:uiAttribute("配置无法安全解析或不是普通文件；原始内容已保留。"),
-    impact:uiAttribute("后续新执行不会投影外部 MCP；现有 AgentRun 继续使用冻结的 Exposure Snapshot。")
+    title:uiAttribute("MCP 配置需要检查"),
+    reason:uiAttribute("无法读取配置，新任务可能无法使用 MCP。"),
+    impact:uiAttribute("正在运行的任务仍按原配置执行。")
   }
   if (check.id === 'database') return {
-    title:uiAttribute("SQLite 数据需要人工检查"),
-    reason: check.code === 'database_integrity_issue' ?uiAttribute("只读 quick_check 报告了完整性问题。") :uiAttribute("本次无法完成 SQLite 完整性确认。"),
-    impact:uiAttribute("LOOM 不会自动修改或重建权威数据；请先导出诊断信息再进行人工处置。")
+    title:uiAttribute("数据库需要检查"),
+    reason: check.code === 'database_integrity_issue' ?uiAttribute("数据库完整性检查未通过。") :uiAttribute("本次无法确认数据库是否完整。"),
+    impact:uiAttribute("请先导出诊断包。")
   }
   if (check.subjectKind === 'runtime') return {
     title: uiAttribute("{0} 当前不可用", String(check.label)),
     reason: runtimeReason(check.code),
-    impact: uiAttribute("当前有 {0} 位未移除队员使用它，新的执行可能无法开始。", String(factValue(check, 'usedByMemberCount') ?? uiAttribute('至少一')))
+    impact: uiAttribute("当前有 {0} 位助手使用它，新任务可能无法开始。", String(factValue(check, 'usedByMemberCount') ?? uiAttribute('至少一')))
   }
   return {
     title: uiAttribute("{0} 需要处理", String(check.label)),
     reason: diagnosticCheckDetail(check),
-    impact:uiAttribute("相关本机能力可能无法用于后续执行；LOOM 不会自动修改外部状态。")
+    impact:uiAttribute("请查看技术细节。")
   }
 }
 
 export function diagnosticCheckDetail(check: DiagnosticCheck): string {
   if (check.subjectKind === 'legacy_runtime_environment') return check.status === 'ok'
     ? uiAttribute('{0} 项旧配置仍保留，可按需查阅。', String(factValue(check, 'variableCount') ?? '0'))
-    : uiAttribute('环境变量配置已从“智能体”页移至“队员”页。保留的 {0} 项旧配置已停用，请将仍需使用的变量手动复制到相应队员的“环境变量”中并保存。', String(factValue(check, 'variableCount') ?? '0'))
-  if (check.id === 'core') return uiAttribute("Core {0} 可用", String(factValue(check, 'version') ?? '')).replace('  ', ' ')
-  if (check.id === 'data-directory') return check.status === 'ok' ?uiAttribute("当前 Core 可访问且可写") : check.status === 'attention' ?uiAttribute("数据目录不可写") :uiAttribute("本次无法确认")
-  if (check.code === 'runtime_not_in_use') return uiAttribute("当前未使用 · {0}", String(factValue(check, 'availabilityStatus') ?? uiAttribute('未检测')))
+    : uiAttribute('{0} 项旧配置已停用，请将需要的变量复制到相应助手的环境变量中。', String(factValue(check, 'variableCount') ?? '0'))
+  if (check.id === 'core' && check.status !== 'ok') return uiAttribute(STATUS_META[check.status].label)
+  if (check.id === 'core') return uiAttribute("服务 {0} 可用", String(factValue(check, 'version') ?? '')).replace('  ', ' ')
+  if (check.code === 'data_directory_low_space') return uiAttribute("可用空间不足 10%，建议清理磁盘。")
+  if (check.id === 'data-directory') return check.status === 'ok' ?uiAttribute("可正常读写") : check.status === 'attention' ?uiAttribute("数据目录不可写") :uiAttribute("本次无法确认")
+  if (check.code === 'runtime_not_in_use') return uiAttribute("暂未使用")
   if (check.subjectKind === 'runtime') {
     const version = factValue(check, 'reportedVersion')
-    return `${uiAttribute(STATUS_META[check.status].label)}${version ? ` · ${version}` : ''}${check.stale ?uiAttribute(" · 保留最近成功证据") : ''}`
+    return `${uiAttribute(STATUS_META[check.status].label)}${version ? ` · ${version}` : ''}${check.stale ?uiAttribute(" · 上次结果") : ''}`
   }
-  if (check.id === 'legacy-skill-entries') return check.status === 'ok' ?uiAttribute("旧版受管入口已清理") : uiAttribute("发现 {0} 个旧版受管入口或记录", String(factValue(check, 'entryCount') ?? '—'))
-  if (check.id === 'mcp-config') return check.code === 'mcp_config_not_initialized' ?uiAttribute("尚未初始化 · 无外部 MCP") : check.status === 'ok' ? uiAttribute("配置有效 · {0} 个 Server", String(factValue(check, 'serverCount') ?? '0')) : uiAttribute(STATUS_META[check.status].label)
-  if (check.id === 'database') return check.status === 'ok' ?uiAttribute("WAL · quick_check 通过") : uiAttribute(STATUS_META[check.status].label)
-  if (check.id === 'git') return check.status === 'ok' ? factValue(check, 'version') ?? uiAttribute('可用') :uiAttribute("当前 PATH 中不可用")
+  if (check.id === 'legacy-skill-entries') {
+    if (check.status === 'ok') return uiAttribute("旧版残留技能入口已清理")
+    const count = factValue(check, 'entryCount')
+    return count ? uiAttribute("发现 {0} 个旧版残留技能入口", count) : uiAttribute("暂时无法确认")
+  }
+  if (check.id === 'mcp-config') return check.code === 'mcp_config_not_initialized' ?uiAttribute("尚未配置 MCP") : check.status === 'ok' ? uiAttribute("配置有效 · {0} 个服务", String(factValue(check, 'serverCount') ?? '0')) : uiAttribute(STATUS_META[check.status].label)
+  if (check.id === 'database') return check.status === 'ok' ?uiAttribute("数据库完整性检查通过") : uiAttribute(STATUS_META[check.status].label)
+  if (check.id === 'git') return check.status === 'ok' ? factValue(check, 'version') ?? uiAttribute('可用') : uiAttribute(STATUS_META[check.status].label)
   return check.detail
 }
 
 function runtimeReason(code: string): string {
   if (code === 'runtime_authentication_required') return uiAttribute("认证未通过，请检查登录状态或凭据配置。")
-  if (code === 'runtime_missing') return uiAttribute("当前未找到已选择的智能体。")
+  if (code === 'runtime_missing') return uiAttribute("找不到所选的 AI 引擎。")
   if (code === 'runtime_incompatible') return uiAttribute("已安装版本不在支持范围内。")
   if (code === 'runtime_path_missing') return uiAttribute("已配置的可执行入口不再存在。")
-  if (code === 'runtime_disabled') return uiAttribute("智能体已停用，但仍被队员选择。")
-  return uiAttribute("目前的检查结果表明，这个智能体无法用于新执行。")
+  if (code === 'runtime_disabled') return uiAttribute("有助手仍在使用已停用的 AI 引擎。")
+  return uiAttribute("这个 AI 引擎暂时无法启动新任务。")
 }
 
 function groupLabel(group: DiagnosticGroup): string {
   if (group === 'local_dependencies') return uiAttribute("本地依赖")
-  if (group === 'managed_content') return uiAttribute("受管内容")
-  return uiAttribute("智能体")
+  if (group === 'managed_content') return uiAttribute("扩展与配置")
+  return uiAttribute("AI 引擎")
 }
 
 function factValue(check: DiagnosticCheck, key: string): string | null {
   return check.facts.find((fact) => fact.key === key)?.value ?? null
-}
-
-function factLabel(key: string): string {
-  const labels: Record<string, string> = {
-    version: '版本',
-    quickCheck: 'quick_check',
-    quickCheckResultCount: '异常结果数',
-    issueCount: '问题数',
-    entryCount: '旧版受管入口数',
-    serverCount: 'Server 数',
-    expectedMode: '期望权限',
-    usedByMemberCount: '使用队员数',
-    availabilityStatus: '智能体状态',
-    reportedVersion: '报告版本',
-    diagnosticCode: '诊断代码',
-    lastSuccessfulProbeAt: '最近成功检查'
-  }
-  return labels[key] ? uiAttribute(labels[key]) : key
 }
 
 function summarySentence(report: DiagnosticsReport): string {

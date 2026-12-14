@@ -2,14 +2,14 @@ import {
   MEMBER_AVATAR_BOT_COLOR_PATTERN,
   botMemberAvatarRef,
   parseControlledMemberAvatarRef,
-  type MemberAvatarSourceSelection
+  type MemberAvatarCrop
 } from '@contracts'
 import { renderAvatarSvg } from 'open-bot-avatar'
 import type { ThreadClient } from '../camp-client'
-import { defaultAvatarCrop } from '../member-avatar-crop'
+import { clampAvatarCrop } from '../member-avatar-crop'
 import {
   deriveMemberAvatarIcon,
-  normalizeMemberAvatarSource,
+  type NormalizedMemberAvatarSource,
   rasterizeMemberAvatarSvg
 } from '../member-avatar-image'
 import {
@@ -101,10 +101,10 @@ export async function saveAssistantBotAvatar(
  */
 export async function saveAssistantUploadedAvatar(
   client: AvatarStore,
-  selection: MemberAvatarSourceSelection
+  normalized: NormalizedMemberAvatarSource,
+  selection: MemberAvatarCrop
 ): Promise<string> {
-  const normalized = await normalizeMemberAvatarSource(selection)
-  const crop = defaultAvatarCrop(normalized.width, normalized.height)
+  const crop = clampAvatarCrop(selection, normalized.width, normalized.height)
   if (normalized.kind === 'gif') {
     const saved = await client.memberAvatars.save({
       kind: 'gif',

@@ -2979,19 +2979,71 @@ enum AgentRunRuntime {
     },
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn data_volume_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: path is NUL-terminated and stats is initialized only on success.
+    let stats = unsafe {
+        if libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) != 0 {
+            return None;
+        }
+        stats.assume_init()
+    };
+    let unit = stats.f_frsize as u64;
+    Some((
+        (stats.f_bavail as u64).checked_mul(unit)?,
+        (stats.f_blocks as u64).checked_mul(unit)?,
+    ))
+}
+
+#[cfg(windows)]
+fn data_volume_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: the path and both outputs live through this synchronous call.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, std::ptr::null_mut())
+    };
+    (ok != 0).then_some((free, total))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn data_volume_space(_: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+fn data_directory_ready(observed_at: &str, space: Option<(u64, u64)>) -> DiagnosticCheck {
+    let mut check = DiagnosticCheck::new(
+        "data-directory",
+        DiagnosticGroup::LocalDependencies,
+        "data_directory",
+        "应用数据目录",
+        DiagnosticStatus::Ok,
+        "data_directory_ready",
+        "Application data directory is available to the running Core",
+    )
+    .with_observed_at(observed_at);
+    if let Some((free, total)) = space.filter(|&(free, total)| total > 0 && free <= total) {
+        check = check
+            .with_fact("freeBytes", free.to_string())
+            .with_fact("totalBytes", total.to_string());
+        if u128::from(free) * 10 < u128::from(total) {
+            check.status = DiagnosticStatus::Attention;
+            check.code = "data_directory_low_space".into();
+            check.detail = "Less than 10% free space remains on the data volume".into();
+        }
+    }
+    check
+}
+
 fn data_directory_check(data_dir: &Path, observed_at: &str) -> DiagnosticCheck {
     match std::fs::metadata(data_dir) {
         Ok(metadata) if metadata.is_dir() && !metadata.permissions().readonly() => {
-            DiagnosticCheck::new(
-                "data-directory",
-                DiagnosticGroup::LocalDependencies,
-                "data_directory",
-                "应用数据目录",
-                DiagnosticStatus::Ok,
-                "data_directory_ready",
-                "Application data directory is available to the running Core",
-            )
-            .with_observed_at(observed_at)
+            data_directory_ready(observed_at, data_volume_space(data_dir))
         }
         Ok(_) => DiagnosticCheck::new(
             "data-directory",
@@ -5538,7 +5590,7 @@ impl Core {
                         "legacy-skill-entries",
                         DiagnosticGroup::ManagedContent,
                         "legacy_skill_entries",
-                        "旧版受管入口",
+                        "旧版残留技能入口",
                         DiagnosticStatus::Ok,
                         "legacy_skill_entries_clear",
                         "No legacy Skill dispatch entries remain",
@@ -5552,7 +5604,7 @@ impl Core {
                             "legacy-skill-entries",
                             DiagnosticGroup::ManagedContent,
                             "legacy_skill_entries",
-                            "旧版受管入口",
+                            "旧版残留技能入口",
                             DiagnosticStatus::Attention,
                             "legacy_skill_entries_recorded",
                             "Legacy LOOM Skill dispatch entries await explicit cleanup",
@@ -5566,7 +5618,7 @@ impl Core {
                         "legacy-skill-entries",
                         DiagnosticGroup::ManagedContent,
                         "legacy_skill_entries",
-                        "旧版受管入口",
+                        "旧版残留技能入口",
                         DiagnosticStatus::Unknown,
                         "legacy_skill_entries_unavailable",
                         "Legacy Skill dispatch records could not be read",
@@ -37150,6 +37202,26 @@ done
             "runtime_authentication_required"
         );
         assert_eq!(diagnostic.priority, 4);
+    }
+
+    #[test]
+    fn data_directory_space_uses_available_bytes_and_a_strict_ten_percent_threshold() {
+        let low = data_directory_ready("now", Some((10, 101)));
+        assert_eq!(low.status, DiagnosticStatus::Attention);
+        assert_eq!(low.code, "data_directory_low_space");
+        assert_eq!(low.facts[0].key, "freeBytes");
+        assert_eq!(low.facts[0].value, "10");
+        assert_eq!(low.facts[1].key, "totalBytes");
+        assert_eq!(low.facts[1].value, "101");
+        assert_eq!(
+            data_directory_ready("now", Some((10, 100))).status,
+            DiagnosticStatus::Ok
+        );
+        for space in [None, Some((0, 0)), Some((101, 100))] {
+            let check = data_directory_ready("now", space);
+            assert_eq!(check.status, DiagnosticStatus::Ok);
+            assert!(check.facts.is_empty());
+        }
     }
 
     #[test]
