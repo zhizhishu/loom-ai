@@ -185,6 +185,14 @@
   border-top: 1px solid var(--ln-soft-line);
 }
 
+.ln-diag-status-icon { flex-shrink: 0; color: var(--ln-muted); }
+.ln-diag-status-icon[data-status="ok"] { color: var(--ln-success); }
+.ln-diag-status-icon[data-status="attention"] { color: var(--ln-danger); }
+
+@media (max-width: 540px) {
+  .ln-health-grid { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 700px) {
   [aria-labelledby^="diagnostics-"] :is(.ln-native-filter, .ln-segment-tabs, .ln-settings-row) {
     max-width: 100%;
