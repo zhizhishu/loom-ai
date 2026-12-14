@@ -711,7 +711,10 @@ fn routes(state: WebState) -> Router {
     // handlers prove Owner-ness themselves; the wiring additionally requires a live
     // Session and the Owner role before any handler runs.
     let admin: Router<WebState> = admin::routes()
-        .route("/mail/config", get(admin_mail_config).patch(admin_mail_config_save))
+        .route(
+            "/mail/config",
+            get(admin_mail_config).patch(admin_mail_config_save),
+        )
         .route("/mail/test", post(auth_admin_mail_test))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_owner))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
@@ -3808,13 +3811,20 @@ async fn admin_mail_config_save(
         return error(StatusCode::BAD_REQUEST, "mail_config_invalid");
     };
     let user = Some(session.cloud_user_id.as_str());
-    if let Err(failure) = mail_audit(&state.identities, "admin.mail_config", user, None, "attempt") {
+    if let Err(failure) = mail_audit(
+        &state.identities,
+        "admin.mail_config",
+        user,
+        None,
+        "attempt",
+    ) {
         return identity_failure(failure);
     }
     let origin_ready = auth_mail_origin(&state).is_some();
     let store = state.mail_config.clone();
     let result = tokio::task::spawn_blocking(move || store.save(input, origin_ready))
-        .await.unwrap_or(Err("mail_config_storage"));
+        .await
+        .unwrap_or(Err("mail_config_storage"));
     let outcome = if result.is_ok() { "saved" } else { "failed" };
     let _ = mail_audit(&state.identities, "admin.mail_config", user, None, outcome);
     mail_config_response(result)

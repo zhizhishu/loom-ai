@@ -63,12 +63,18 @@ export function ThreadClientProvider({ client, children }: {
   return <ThreadClientContext.Provider value={client}><TaskCapabilityProvider client={client}>{children}</TaskCapabilityProvider></ThreadClientContext.Provider>
 }
 
-export function useThreadClient(): ThreadClient {
-  // Existing Desktop mounts retain their real bridge. Browser/review mounts must
-  // inject a client; no global window.loom shim or empty-result fallback is created.
+export function useOptionalThreadClient(): ThreadClient | null {
   const client = useContext(ThreadClientContext)
   if (client) return client
   if (typeof window === 'undefined' || window.loom) return desktopThreadClient
+  return null
+}
+
+export function useThreadClient(): ThreadClient {
+  // Existing Desktop mounts retain their real bridge. Browser/review mounts must
+  // inject a client; no global window.loom shim or empty-result fallback is created.
+  const client = useOptionalThreadClient()
+  if (client) return client
   throw new Error(uiAttribute('共享页面缺少 ThreadClientProvider；浏览器不能使用 Desktop 默认适配。'))
 }
 

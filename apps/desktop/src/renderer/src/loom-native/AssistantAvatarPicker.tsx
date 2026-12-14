@@ -48,7 +48,7 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
   const [cropSource, setCropSource] = useState<NormalizedMemberAvatarSource | null>(null)
   const [previewShape, setPreviewShape] = useState(false)
   const picture = value && !saved && !previewShape ? value : null
-  const { url, image, loading } = useManagedAvatarUrl(picture, 'icon')
+  const { url, image, loading } = useManagedAvatarUrl(picture, 'icon', client?.memberAvatars?.read ?? null)
   const [error, setError] = useState('')
   const attempt = useRef(0)
   const shape = openBotAvatarShape(shapeId) ?? fallback

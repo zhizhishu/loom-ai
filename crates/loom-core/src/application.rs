@@ -3005,9 +3005,8 @@ fn data_volume_space(path: &Path) -> Option<(u64, u64)> {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let (mut free, mut total) = (0, 0);
     // SAFETY: the path and both outputs live through this synchronous call.
-    let ok = unsafe {
-        GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, std::ptr::null_mut())
-    };
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
     (ok != 0).then_some((free, total))
 }
 

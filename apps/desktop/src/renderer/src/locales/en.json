@@ -7234,7 +7234,7 @@
   "只把这份说明保存到 LOOM 技能库。不会运行程序，也不会自动分配给助手。": "Only the instructions are saved to the LOOM skill library. No program runs, and no assistant gets the skill automatically.",
   "来自社区的技能说明，分配给助手前请先阅读正文。": "Read these community skill instructions before assigning them to an assistant.",
   "安装时只从对应仓库的固定提交读取 SKILL.md，不下载配套脚本。说明可能影响助手的操作，请先审阅。": "Installation reads only SKILL.md from a pinned commit. No scripts are downloaded. Review the instructions first, as they can affect what your assistant does.",
-  " · 上次结果": " · Previous result",
+  "· 上次结果": "· Previous result",
   "AI 引擎与扩展": "AI engines & extensions",
   "AI 引擎重新检测完成": "AI engine recheck complete",
   "API 地址": "API URL",

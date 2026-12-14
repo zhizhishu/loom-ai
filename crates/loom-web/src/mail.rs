@@ -366,13 +366,17 @@ mod tests {
         let to =
             std::env::var("LOOM_MAIL_TEST_TO").unwrap_or_else(|_| "recipient@example.test".into());
         let expected = std::env::var("LOOM_MAIL_TEST_EXPECT").unwrap();
-        let store = MailConfigStore::open(&std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let store =
+            MailConfigStore::open(&std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
         assert_eq!(mail_available(&store), expected != "unavailable");
-        let result = send_mail(&store, MailMessage {
-            to: &to,
-            subject: &subject,
-            text: "Disposable acceptance message",
-        })
+        let result = send_mail(
+            &store,
+            MailMessage {
+                to: &to,
+                subject: &subject,
+                text: "Disposable acceptance message",
+            },
+        )
         .await;
         match expected.as_str() {
             "sent" => assert_eq!(result, Ok(())),

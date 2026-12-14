@@ -7,8 +7,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use base64::{Engine, engine::general_purpose::{STANDARD, STANDARD_NO_PAD}};
-use loom_private_storage::{atomic_write_private_bytes, open_private_read_file, publish_private_new_temporary_file};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+};
+use loom_private_storage::{
+    atomic_write_private_bytes, open_private_read_file, publish_private_new_temporary_file,
+};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -101,9 +106,17 @@ impl MailPatch {
             next.insert("LOOM_SMTP_PORT".into(), smtp.port.to_string());
             next.insert("LOOM_SMTP_SECURITY".into(), smtp.security);
             next.insert("LOOM_SMTP_USER".into(), smtp.user.trim().into());
-            smtp.password.apply(&mut next, old, "LOOM_SMTP_PASSWORD", &[
-                "LOOM_SMTP_HOST", "LOOM_SMTP_PORT", "LOOM_SMTP_SECURITY", "LOOM_SMTP_USER",
-            ])?;
+            smtp.password.apply(
+                &mut next,
+                old,
+                "LOOM_SMTP_PASSWORD",
+                &[
+                    "LOOM_SMTP_HOST",
+                    "LOOM_SMTP_PORT",
+                    "LOOM_SMTP_SECURITY",
+                    "LOOM_SMTP_USER",
+                ],
+            )?;
         }
         if let Some(http) = self.http {
             let url = url::Url::parse(http.url.trim()).map_err(|_| INVALID)?;
@@ -111,7 +124,8 @@ impl MailPatch {
                 return Err(INVALID);
             }
             next.insert("LOOM_MAIL_API_URL".into(), url.to_string());
-            http.key.apply(&mut next, old, "LOOM_MAIL_API_KEY", &["LOOM_MAIL_API_URL"])?;
+            http.key
+                .apply(&mut next, old, "LOOM_MAIL_API_KEY", &["LOOM_MAIL_API_URL"])?;
         }
         let config = parse(&next)?;
         Ok((next, config))
@@ -131,11 +145,13 @@ fn parse(profile: &Profile) -> Result<Config> {
 }
 
 fn projection(config: Option<&Config>, source: &str, origin_ready: bool) -> Value {
-    let smtp = config.and_then(|c| c.smtp.as_ref()).map(|s| json!({
-        "host": s.host, "port": s.port, "security": if s.ssl { "ssl" } else { "starttls" },
-        "user": s.credentials.as_ref().map_or("", |(u, _)| u.as_str()),
-        "passwordSet": s.credentials.is_some(),
-    }));
+    let smtp = config.and_then(|c| c.smtp.as_ref()).map(|s| {
+        json!({
+            "host": s.host, "port": s.port, "security": if s.ssl { "ssl" } else { "starttls" },
+            "user": s.credentials.as_ref().map_or("", |(u, _)| u.as_str()),
+            "passwordSet": s.credentials.is_some(),
+        })
+    });
     let http = config.and_then(|c| c.http.as_ref()).map(|h| {
         let mut url = h.url.clone();
         url.set_query(None);
@@ -171,14 +187,23 @@ impl MailConfigStore {
             Ok(None)
         } else {
             key.and_then(|k| read_profile(root, k)).and_then(|profile| {
-                profile.map(|p| parse(&p).map(Arc::new).map_err(|_| STORAGE)).transpose()
+                profile
+                    .map(|p| parse(&p).map(Arc::new).map_err(|_| STORAGE))
+                    .transpose()
             })
         };
-        Self { root: root.to_owned(), key, env: env.map(Arc::new), stored: Mutex::new(stored) }
+        Self {
+            root: root.to_owned(),
+            key,
+            env: env.map(Arc::new),
+            stored: Mutex::new(stored),
+        }
     }
 
     pub(super) fn current(&self) -> Option<Arc<Config>> {
-        self.env.clone().or_else(|| self.stored.lock().ok()?.as_ref().ok()?.clone())
+        self.env
+            .clone()
+            .or_else(|| self.stored.lock().ok()?.as_ref().ok()?.clone())
     }
 
     pub(super) fn view(&self, origin_ready: bool) -> Result<Value> {
@@ -187,7 +212,11 @@ impl MailConfigStore {
         }
         let guard = self.stored.lock().map_err(|_| STORAGE)?;
         let stored = guard.as_ref().map_err(|_| STORAGE)?;
-        Ok(projection(stored.as_deref(), if stored.is_some() { "stored" } else { "none" }, origin_ready))
+        Ok(projection(
+            stored.as_deref(),
+            if stored.is_some() { "stored" } else { "none" },
+            origin_ready,
+        ))
     }
 
     pub(super) fn save(&self, input: MailPatch, origin_ready: bool) -> Result<Value> {
@@ -209,11 +238,16 @@ impl MailConfigStore {
         let key = encryption_key(&self.root, self.key?, first)?;
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut nonce).map_err(|_| STORAGE)?;
-        key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(AAD), &mut data)
-            .map_err(|_| STORAGE)?;
+        key.seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(AAD),
+            &mut data,
+        )
+        .map_err(|_| STORAGE)?;
         let mut bytes = nonce.to_vec();
         bytes.extend(data);
-        atomic_write_private_bytes(&self.root.join("mail-config.enc"), &bytes).map_err(|_| STORAGE)?;
+        atomic_write_private_bytes(&self.root.join("mail-config.enc"), &bytes)
+            .map_err(|_| STORAGE)?;
         let view = projection(Some(&config), "stored", origin_ready);
         *guard = Ok(Some(Arc::new(config)));
         Ok(view)
@@ -222,21 +256,34 @@ impl MailConfigStore {
 
 fn read_private(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
-    open_private_read_file(path).map_err(|_| STORAGE)?
-        .take(limit as u64 + 1).read_to_end(&mut data).map_err(|_| STORAGE)?;
-    if data.len() > limit { return Err(STORAGE); }
+    open_private_read_file(path)
+        .map_err(|_| STORAGE)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| STORAGE)?;
+    if data.len() > limit {
+        return Err(STORAGE);
+    }
     Ok(data)
 }
 
 fn read_profile(root: &Path, key: Option<[u8; 32]>) -> Result<Option<Profile>> {
     let path = root.join("mail-config.enc");
-    if !path.try_exists().map_err(|_| STORAGE)? { return Ok(None); }
+    if !path.try_exists().map_err(|_| STORAGE)? {
+        return Ok(None);
+    }
     let mut data = read_private(&path, MAX_BYTES)?;
-    if data.len() < 12 + AES_256_GCM.tag_len() { return Err(STORAGE); }
+    if data.len() < 12 + AES_256_GCM.tag_len() {
+        return Err(STORAGE);
+    }
     let (nonce, sealed) = data.split_at_mut(12);
-    let body = encryption_key(root, key, false)?.open_in_place(
-        Nonce::try_assume_unique_for_key(nonce).map_err(|_| STORAGE)?, Aad::from(AAD), sealed,
-    ).map_err(|_| STORAGE)?;
+    let body = encryption_key(root, key, false)?
+        .open_in_place(
+            Nonce::try_assume_unique_for_key(nonce).map_err(|_| STORAGE)?,
+            Aad::from(AAD),
+            sealed,
+        )
+        .map_err(|_| STORAGE)?;
     serde_json::from_slice(body).map(Some).map_err(|_| STORAGE)
 }
 
@@ -245,12 +292,16 @@ fn decode_key(text: &str) -> Result<[u8; 32]> {
     if text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
         let mut key = [0; 32];
         for (i, byte) in key.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&text[2*i..2*i+2], 16).map_err(|_| STORAGE)?;
+            *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| STORAGE)?;
         }
         return Ok(key);
     }
-    STANDARD.decode(text).or_else(|_| STANDARD_NO_PAD.decode(text))
-        .map_err(|_| STORAGE)?.try_into().map_err(|_| STORAGE)
+    STANDARD
+        .decode(text)
+        .or_else(|_| STANDARD_NO_PAD.decode(text))
+        .map_err(|_| STORAGE)?
+        .try_into()
+        .map_err(|_| STORAGE)
 }
 
 fn encryption_key(root: &Path, key: Option<[u8; 32]>, create: bool) -> Result<LessSafeKey> {
@@ -258,7 +309,9 @@ fn encryption_key(root: &Path, key: Option<[u8; 32]>, create: bool) -> Result<Le
         Some(bytes) => bytes,
         None => local_key(root, create)?,
     };
-    Ok(LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| STORAGE)?))
+    Ok(LessSafeKey::new(
+        UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| STORAGE)?,
+    ))
 }
 
 fn local_key(root: &Path, create: bool) -> Result<[u8; 32]> {
@@ -334,8 +387,12 @@ mod tests {
         let mut v = smtp();
         v["smtp"]["password"] = json!({"action":"retain"});
         assert!(patch(v.clone()).resolve(&old).is_ok());
-        for (k, value) in [("host", json!("other.example")), ("port", json!(465)),
-            ("security", json!("ssl")), ("user", json!("bob"))] {
+        for (k, value) in [
+            ("host", json!("other.example")),
+            ("port", json!(465)),
+            ("security", json!("ssl")),
+            ("user", json!("bob")),
+        ] {
             let mut changed = v.clone();
             changed["smtp"][k] = value;
             assert!(patch(changed).resolve(&old).is_err());
