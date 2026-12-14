@@ -9,6 +9,7 @@ mod computer;
 mod computer_agent;
 mod identity_store;
 mod mail;
+mod mail_config;
 mod member_export;
 mod native_discovery;
 mod nodes;
@@ -363,6 +364,7 @@ pub(crate) struct WebState {
     pub(crate) identities: Arc<IdentityStore>,
     /// Bound background authentication mail work; no unbounded spawn-per-request.
     mail_jobs: Arc<Semaphore>,
+    mail_config: Arc<mail_config::MailConfigStore>,
     /// Provider code exchange. Only verified profile data leaves it.
     pub(crate) oauth: Arc<OAuthManager>,
     /// Per-User Core children. A member's business never runs on the Owner's Core.
@@ -525,6 +527,7 @@ impl WebServer {
             events,
             identities,
             mail_jobs: Arc::new(Semaphore::new(8)),
+            mail_config: Arc::new(mail_config::MailConfigStore::open(data_dir)),
             oauth,
             tenants,
             deployment,
@@ -708,6 +711,10 @@ fn routes(state: WebState) -> Router {
     // handlers prove Owner-ness themselves; the wiring additionally requires a live
     // Session and the Owner role before any handler runs.
     let admin: Router<WebState> = admin::routes()
+        .route(
+            "/mail/config",
+            get(admin_mail_config).patch(admin_mail_config_save),
+        )
         .route("/mail/test", post(auth_admin_mail_test))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_owner))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
@@ -3389,7 +3396,7 @@ fn fixed_mail_origin(origin: &str) -> Option<String> {
 }
 
 fn auth_mail_enabled(state: &WebState) -> bool {
-    auth_mail_origin(state).is_some() && mail::mail_available()
+    auth_mail_origin(state).is_some() && mail::mail_available(&state.mail_config)
 }
 
 fn mail_audit(
@@ -3420,6 +3427,7 @@ fn spawn_auth_mail(
     permit: tokio::sync::OwnedSemaphorePermit,
 ) {
     let store = state.identities.clone();
+    let mail_config = state.mail_config.clone();
     tokio::spawn(async move {
         let _permit = permit;
         let (subject, fragment) = match purpose {
@@ -3442,11 +3450,14 @@ fn spawn_auth_mail(
         {
             return;
         }
-        let result = mail::send_mail(mail::MailMessage {
-            to: &issued.email,
-            subject,
-            text: &text,
-        })
+        let result = mail::send_mail(
+            &mail_config,
+            mail::MailMessage {
+                to: &issued.email,
+                subject,
+                text: &text,
+            },
+        )
         .await;
         let _ = mail_audit(
             &store,
@@ -3778,6 +3789,47 @@ async fn auth_me_email_verification(
     Json(json!({"status": status})).into_response()
 }
 
+fn mail_config_response(result: std::result::Result<Value, &'static str>) -> Response {
+    match result {
+        Ok(view) => Json(view).into_response(),
+        Err("mail_config_env") => error(StatusCode::CONFLICT, "mail_config_env"),
+        Err("mail_config_storage") => error(StatusCode::SERVICE_UNAVAILABLE, "mail_config_storage"),
+        Err(code) => error(StatusCode::BAD_REQUEST, code),
+    }
+}
+
+async fn admin_mail_config(State(state): State<WebState>) -> Response {
+    mail_config_response(state.mail_config.view(auth_mail_origin(&state).is_some()))
+}
+
+async fn admin_mail_config_save(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    body: Result<Json<mail_config::MailPatch>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = body else {
+        return error(StatusCode::BAD_REQUEST, "mail_config_invalid");
+    };
+    let user = Some(session.cloud_user_id.as_str());
+    if let Err(failure) = mail_audit(
+        &state.identities,
+        "admin.mail_config",
+        user,
+        None,
+        "attempt",
+    ) {
+        return identity_failure(failure);
+    }
+    let origin_ready = auth_mail_origin(&state).is_some();
+    let store = state.mail_config.clone();
+    let result = tokio::task::spawn_blocking(move || store.save(input, origin_ready))
+        .await
+        .unwrap_or(Err("mail_config_storage"));
+    let outcome = if result.is_ok() { "saved" } else { "failed" };
+    let _ = mail_audit(&state.identities, "admin.mail_config", user, None, outcome);
+    mail_config_response(result)
+}
+
 async fn auth_admin_mail_test(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -3837,11 +3889,14 @@ async fn auth_admin_mail_test(
         );
         return error(StatusCode::SERVICE_UNAVAILABLE, "mail_delivery_failed");
     };
-    let result = mail::send_mail(mail::MailMessage {
-        to: &email,
-        subject: "LOOM 测试邮件",
-        text: "这是一封 LOOM 发信配置测试邮件。",
-    })
+    let result = mail::send_mail(
+        &state.mail_config,
+        mail::MailMessage {
+            to: &email,
+            subject: "LOOM 测试邮件",
+            text: "这是一封 LOOM 发信配置测试邮件。",
+        },
+    )
     .await;
     if let Err(failure) = mail_audit(
         &state.identities,

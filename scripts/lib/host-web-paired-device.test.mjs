@@ -190,9 +190,15 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     await owner.wait(`document.querySelector('.web-login-overlay') === null && document.querySelector('.ln-app') !== null`)
     assert.equal(await owner.evaluate('document.documentElement.lang'), 'zh-CN')
 
-    stage = 'owner opens 登录设备'
-    await owner.send('Page.navigate', { url: `${service.origin}/?section=devices` })
-    await owner.wait(`document.querySelector('.ln-app') !== null && document.querySelector('.ln-paired-devices') !== null`)
+    const openLoginSessions = async (client) => {
+      await client.send('Page.navigate', { url: `${service.origin}/?section=devices` })
+      await client.wait(`document.querySelector('.ln-app') !== null && document.querySelector('.ln-device-tabs') !== null`)
+      await client.click(`[...document.querySelectorAll('.ln-device-tabs button')].find(button => button.textContent.includes('登录会话'))`)
+      await client.wait(`document.querySelector('.ln-settings .ln-paired-devices') !== null`)
+    }
+
+    stage = 'owner opens 登录会话'
+    await openLoginSessions(owner)
     await owner.wait(`document.querySelectorAll('.ln-paired-device').length >= 1`)
 
     stage = 'phone ticket pairing'
@@ -236,8 +242,8 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     assert.equal(row.action, '撤销登录')
 
     stage = 'phone settings geometry at 390x844'
-    await phone.send('Page.navigate', { url: `${service.origin}/?section=devices` })
-    await phone.wait(`document.querySelector('.ln-settings .ln-paired-devices') !== null`)
+    await openLoginSessions(phone)
+    await phone.wait(`document.querySelectorAll('.ln-paired-device').length >= 1`)
     const layout = await phone.evaluate(`(() => {
       const rect = node => { const r = node.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } }
       const section = document.querySelector('.ln-paired-devices')
@@ -290,8 +296,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     })`)
     assert.match(phoneDeviceIdAfter, HEX_DEVICE, 'the phone persists a fresh Host-issued device id after one relogin')
     assert.notEqual(phoneDeviceIdAfter, phoneDeviceId, 'one relogin does not resurrect the revoked device id')
-    await phone.send('Page.navigate', { url: `${service.origin}/?section=devices` })
-    await phone.wait(`document.querySelector('.ln-settings .ln-paired-devices') !== null`)
+    await openLoginSessions(phone)
     await phone.capture(join(output, 'phone-390x844-relogin-devices.png'))
     await owner.wait(`[...document.querySelectorAll('.ln-paired-device')].some(row => row.dataset.deviceId === ${JSON.stringify(phoneDeviceIdAfter)} && row.dataset.deviceState === 'active')`, 25_000)
     await owner.capture(join(output, 'desktop-owner-after-relogin.png'))

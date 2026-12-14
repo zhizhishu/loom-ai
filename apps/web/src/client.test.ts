@@ -1335,6 +1335,37 @@ describe('account and admin console wire contracts', () => {
   }
   const member = { id: 'u-1', role: 'member', status: 'active', displayName: '阿明', email: 'm@example.com', createdAt: 1, updatedAt: 2 }
 
+  it('sends a scoped invite, reads revocation and rejects invalid lifetimes before sending', async () => {
+    const invite = { id: 'i-1', note: 'design', createdAt: 1, revokedAt: 42 }
+    const { client, calls } = await signIn(() => Response.json({ invite, invites: [invite], token: 'test-only' }))
+    for (const expiresInHours of [null, 0, 2.5, 721]) {
+      await expect(client.adminCreateInvite({ note: 'design', expiresInHours })).rejects.toMatchObject({ code: 'invite_ttl_required' })
+    }
+    for (const limit of [{ allowedEmail: 'me@example.test' }, { allowedGithubLogin: 'designer' }]) {
+      await client.adminCreateInvite({ note: 'design', expiresInHours: 72, ...limit })
+      expect(calls.at(-1)?.body).toEqual({ note: 'design', ttlSecs: 259200, ...limit })
+    }
+    expect(calls).toHaveLength(2)
+    expect(await client.adminInvites()).toMatchObject([{ inviteId: 'i-1', revokedAt: 42 }])
+  })
+
+  it('reserves 25 seconds only for the SMTP + HTTP send test', async () => {
+    const { client, calls } = await signIn(() => Response.json({ source: 'stored', status: 'accepted', mailEnabled: true }))
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    try {
+      expect(await client.adminMailConfig()).toMatchObject({ source: 'stored' })
+      const input = { transport: 'http' as const, from: 'sender@example.test', http: { url: 'https://example.test', key: { action: 'retain' as const } } }
+      await client.saveAdminMailConfig(input)
+      await client.testMail('me@example.test')
+      expect(calls).toEqual([
+        { method: 'GET', url: origin + '/api/v1/admin/mail/config', body: undefined },
+        { method: 'PATCH', url: origin + '/api/v1/admin/mail/config', body: input },
+        { method: 'POST', url: origin + '/api/v1/admin/mail/test', body: { email: 'me@example.test' } }
+      ])
+      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([10_000, 10_000, 25_000])
+    } finally { timeout.mockRestore() }
+  })
+
   it('reads the nine-table inspect payload into the console model, including camp titles and message bodies', async () => {
     const { client, calls } = await signIn(() => Response.json({
       user: member,

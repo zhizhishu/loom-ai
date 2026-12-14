@@ -45,8 +45,9 @@ describe('settings sections table', () => {
     expect(availableSettingsSection('preferences', { admin: true })).toBe('preferences')
     expect(availableSettingsSection('devices', { admin: false })).toBe('devices')
   })
-  it('titles the admin section 用户与权限 and the tool section 插件与扩展', () => {
-    expect(SETTINGS_SECTIONS.find(row => row.id === 'users')?.title).toBe('用户与权限')
+  it('names the admin, device and plugin sections without changing their ids', () => {
+    expect(SETTINGS_SECTIONS.find(row => row.id === 'users')?.title).toBe('多用户管理')
+    expect(SETTINGS_SECTIONS.find(row => row.id === 'devices')?.title).toBe('被控端')
     expect(SETTINGS_SECTIONS.find(row => row.id === 'connections')?.title).toBe('插件与扩展')
     for (const row of SETTINGS_SECTIONS) { expect(row.title).not.toBe(''); expect(ICON_NAMES).toContain(row.icon) }
     // 每个分区一个不同的图标：管理区不能和别的行共用一个记号。
@@ -64,13 +65,13 @@ describe('settings sections table', () => {
     for (const [from, to] of Object.entries(legacy)) expect(resolveSettingsSection(from)).toBe(to)
   })
   it('filters the sidebar by title, group label and keywords', () => {
-    expect(visible('设备')).toEqual(['devices'])
+    for (const term of ['设备', '登录会话', '远程电脑', '被控端']) expect(visible(term)).toEqual(['devices'])
     expect(visible('电脑与引擎')).toEqual(['runtime', 'connections', 'workspace', 'devices'])
     for (const keyword of ['外部工具', '插件与扩展', '插件', '市场', '扩展', 'plugin', 'marketplace']) {
       expect(visible(keyword)).toContain('connections')
     }
     expect(visible('mcp')).toContain('connections')
-    expect(visible('用户与权限')).toEqual(['users'])
+    for (const term of ['用户与权限', '多用户', '多用户管理']) expect(visible(term)).toEqual(['users'])
     expect(visible('管理')).toEqual(['users'])
     expect(visible('Admin')).toEqual(['users'])
     // 通知与快捷键并进偏好设置后，旧词仍然定位到同一页（中英文都要能找到）。

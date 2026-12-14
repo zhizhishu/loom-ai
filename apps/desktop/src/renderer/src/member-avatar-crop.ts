@@ -51,6 +51,23 @@ export function clampAvatarCrop(
   return clampControlledMemberAvatarCrop(input, sourceWidth, sourceHeight)
 }
 
+/** Rotate a normalized square's center; apply pixel-edge bounds using the rotated dimensions. */
+export function rotateAvatarCropQuarterTurns(
+  crop: MemberAvatarCrop,
+  deltaQuarterTurns: number
+): MemberAvatarCrop {
+  validateAvatarCrop(crop)
+  const turns = ((deltaQuarterTurns % 4) + 4) % 4
+  const flip = (n: number) => Number((1 - n).toFixed(14))
+  let { centerX, centerY } = crop
+  for (let n = 0; n < turns; n++) [centerX, centerY] = [flip(centerY), centerX]
+  return {
+    centerX: clampNumber(centerX, 0, 1),
+    centerY: clampNumber(centerY, 0, 1),
+    size: clampNumber(crop.size, MIN_AVATAR_CROP_SIZE, MAX_AVATAR_CROP_SIZE)
+  }
+}
+
 export function defaultAvatarCrop(
   sourceWidth: number,
   sourceHeight: number

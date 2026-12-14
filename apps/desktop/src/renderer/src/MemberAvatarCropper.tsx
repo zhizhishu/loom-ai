@@ -32,9 +32,13 @@ export type MemberAvatarCropperProps = {
   onChange(next: MemberAvatarCrop): void
   disabled?: boolean
   compact?: boolean
+  onRotateLeft?(): void
+  onRotateRight?(): void
+  onReset?(): void
+  canRotate?: boolean
 }
 
-const PREVIEW_SIZES = [28, 32, 34, 44] as const
+const PREVIEW_SIZES = [32, 44, 64] as const
 const INITIAL_STAGE_SIZE = 320
 
 export function MemberAvatarCropper({
@@ -44,10 +48,15 @@ export function MemberAvatarCropper({
   value,
   onChange,
   disabled = false,
+  onRotateLeft,
+  onRotateRight,
+  onReset,
+  canRotate = true,
   compact = false
 }: MemberAvatarCropperProps): React.JSX.Element {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+  const [dragging, setDragging] = useState(false)
   const instructionsId = useId()
   const [stageSize, setStageSize] = useState(INITIAL_STAGE_SIZE)
   const crop = useMemo(
@@ -83,6 +92,7 @@ export function MemberAvatarCropper({
   useEffect(() => {
     const cancelDrag = (): void => {
       drag.current = null
+      setDragging(false)
     }
     window.addEventListener('blur', cancelDrag)
     return () => window.removeEventListener('blur', cancelDrag)
@@ -92,6 +102,7 @@ export function MemberAvatarCropper({
     if (disabled) return
     event.currentTarget.focus()
     event.currentTarget.setPointerCapture(event.pointerId)
+    setDragging(true)
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
   }
 
@@ -114,7 +125,10 @@ export function MemberAvatarCropper({
   }
 
   const finishDrag = (event: PointerEvent<HTMLDivElement>): void => {
-    if (drag.current?.pointerId === event.pointerId) drag.current = null
+    if (drag.current?.pointerId === event.pointerId) {
+      drag.current = null
+      setDragging(false)
+    }
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
@@ -166,6 +180,7 @@ export function MemberAvatarCropper({
       <div
         ref={stageRef}
         className="avatar-crop-stage"
+        data-dragging={dragging || undefined}
         tabIndex={disabled ? -1 : 0}
         aria-label={uiAttribute("头像裁切。拖动图片调整位置，使用方向键微调；按住 Shift 可加速。")}
         aria-describedby={instructionsId}
@@ -176,6 +191,7 @@ export function MemberAvatarCropper({
         onPointerCancel={finishDrag}
         onLostPointerCapture={() => {
           drag.current = null
+          setDragging(false)
         }}
         onWheel={wheelZoom}
         onKeyDown={handleKeyDown}
@@ -193,8 +209,9 @@ export function MemberAvatarCropper({
         />
         <span className="avatar-crop-safe-area" aria-hidden="true" />
         <span className="avatar-crop-frame" aria-hidden="true" />
+        <span className="ln-crop-thirds" aria-hidden="true" />
       </div>
-      <p id={instructionsId} className="avatar-crop-instructions"><UiText zh={"拖动图片定位；方向键微调 1%，Shift + 方向键微调 4%。"} /></p>
+      <p id={instructionsId} className="avatar-crop-instructions"><UiText zh={"拖动调整位置，方向键微调。"} /></p>
 
       <div className="avatar-crop-controls">
         <label className="avatar-crop-zoom">
@@ -211,11 +228,19 @@ export function MemberAvatarCropper({
           />
           <output>{displayedZoomPercent}%</output>
         </label>
+        {onRotateLeft && onRotateRight && <>
+          <button className="ln-action" type="button" disabled={disabled || !canRotate} onClick={onRotateLeft}>
+            <UiText zh="左转 90°" />
+          </button>
+          <button className="ln-action" type="button" disabled={disabled || !canRotate} onClick={onRotateRight}>
+            <UiText zh="右转 90°" />
+          </button>
+        </>}
         <button
-          className="quiet-button compact"
+          className={onReset ? 'ln-action' : 'quiet-button compact'}
           type="button"
           disabled={disabled}
-          onClick={() => onChange(compact ? clampAvatarCrop({ centerX: .5, centerY: .5, size: 1 }, sourceWidth, sourceHeight) : defaultAvatarCrop(sourceWidth, sourceHeight))}
+          onClick={onReset ?? (() => onChange(compact ? clampAvatarCrop({ centerX: .5, centerY: .5, size: 1 }, sourceWidth, sourceHeight) : defaultAvatarCrop(sourceWidth, sourceHeight)))}
         ><UiText zh={"重置"} /></button>
       </div>
 
@@ -245,13 +270,9 @@ export function MemberAvatarCropper({
         ))}
       </div>
 
-      <p
-        className={lowResolution ? 'avatar-crop-quality attention' : 'avatar-crop-quality'}
-      ><UiText zh={"取景源分辨率约 "} />{cropResolution}×{cropResolution}px。
-        {lowResolution
-          ? uiAttribute(" 小尺寸头像可能模糊，建议降低放大倍率或换用更清晰的图片。")
-          : uiAttribute(" 适合生成紧凑头像。")}
-      </p>
+      {lowResolution && <p className="avatar-crop-quality attention">
+        {uiAttribute('当前选区只有 {0}px，缩小一点更清晰。', cropResolution)}
+      </p>}
       </>}
 
     </section>

@@ -21,15 +21,18 @@ import {
   canConfirmRevoke,
   cliPresentation,
   listFailureDetail,
+  newOnlineNodes,
   nodeMeta,
   pairFailure,
+  pairLifetimeCopy,
   pairingCommand,
   remoteNodes,
   revokeFailure,
   roleLabel,
   runSummary,
   statusLabel,
-  type NodeListState
+  type NodeListState,
+  type NodePlatform
 } from '../nodes-model'
 import { runtimeInstallGuide } from '../runtime-install-guide'
 import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
@@ -39,7 +42,7 @@ import { hostFeatureError, type NativeCapability, type NativeCatalog, type Nativ
 import { McpConnections } from './McpConnections'
 import { PluginMarketplace } from './PluginMarketplace'
 import { hookRiskWarning, sourceExplanation, sourceStateLabel } from './native-source-presentation'
-import { PairedDevicesSection } from './PairedDevicesSection'
+import { PairedDevicesSection, pairedDevicesPort } from './PairedDevicesSection'
 import { readMcpConnections } from './mcp-service'
 import { RuntimeConnectionSettings } from './RuntimeConnectionSettings'
 import {
@@ -50,6 +53,7 @@ import {
   type RuntimeSetupState
 } from './runtime-setup-service'
 import { WorkspaceManager } from './WorkspaceManager'
+import './plan-a-devices.css'
 
 /** 四个 CLI 对应四种 Core 引擎；内置和外部 Pi 共用一个连接。
  * installable 只表示提供接入指引，是否可用仍以部署选择和平台策略为准。 */
@@ -749,66 +753,247 @@ function canConfirmRevokeWith(node: ExecutionNodeRecord, typed: string): boolean
   return target.usable && typed === target.expected
 }
 
-/** 设备：登录设备（Host 的 Web 登录登记）+ 这份 Core 的执行节点。
- * 节点表只来自 `environment.nodes.list()`：第一次读不到就不画节点，之后刷新失败保留上次的列表；
- * 本机行由 Core 自己的 `role` 判定，不猜硬件、在线或「当前设备」。
- * 撤销沿用既有契约：本机不可撤销，空闲节点普通确认，有在途执行时必须输入节点名。 */
+function DevicePlatformIcon({ os }: { os: string | null }) {
+  const system = os?.toLowerCase()
+  if (system === 'macos' || system === 'darwin') return <Icon name="command" size={20}/>
+  if (system !== 'windows' && system !== 'linux') return <Icon name="computer" size={20}/>
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2"/>
+    <path d={system === 'windows' ? 'M12 4v16M3 12h18' : 'm7 9 3 3-3 3m6 0h4'}/>
+  </svg>
+}
+
+function DeviceCard({ node, busy, onRevoke }: { node: ExecutionNodeRecord; busy: boolean; onRevoke(): void }) {
+  const t = useUiText()
+  const state = statusLabel(node)
+  const online = state.kind === 'ok'
+  const now = Date.now()
+  const engines = new Set(node.clis.filter(cli =>
+    cli.pathPresent && cli.availability !== 'path_missing' && !(online && cli.availability === 'last_seen')
+  ).map(cli => cli.adapterKind))
+  const engineCount = online ? t('已装 {0} 个 AI 引擎', engines.size) : t('上次检测到 {0} 个 AI 引擎', engines.size)
+  return <article className="ln-device-card" data-node-id={node.nodeId} data-node-status={node.status} data-node-role={node.role}>
+    <header>
+      <span className="ln-device-platform" title={node.os ?? undefined}>
+        <DevicePlatformIcon os={node.os}/>
+        <span className="ln-device-dot" data-online={online}/>
+      </span>
+      <div className="ln-device-name">
+        <strong>{node.displayName || node.nodeId}</strong>
+        <small><span>{roleLabel(node)}</span>{node.os && ' · ' + node.os}</small>
+      </div>
+      <button type="button" className="ln-action"
+        disabled={busy || node.role === 'local' || !node.revocable || !!node.revokedAt}
+        onClick={onRevoke}>{node.revokedAt ? t('已撤销') : t('撤销配对')}</button>
+    </header>
+    <div className="ln-device-caps">
+      <span data-online={online}>{state.text}</span>
+      <span>{runSummary(node)}</span>
+      {node.clis.length ? <details>
+        <summary>{engineCount}</summary>
+        {node.clis.map(cli => <p key={cli.adapterKind + ':' + cli.path}>
+          {cli.adapterKind} · {cli.version || t('版本未上报')} · {cliPresentation(node, cli, now).status}
+          <small>{cli.path}</small>
+        </p>)}
+      </details> : <span>{t('未检测到 AI 引擎')}</span>}
+      <span>{node.computer?.advertised ? t('支持远程屏幕') : t('仅任务执行')}</span>
+    </div>
+    <details className="ln-device-meta"><summary>{t('连接详情')}</summary><small>{nodeMeta(node, now)}</small></details>
+  </article>
+}
+
+type PairingSession = { ticket: ExecutionNodePairing; deadline: number; known: Set<string> }
+const NODE_KITS = { windows: 'Windows', macos: 'macOS', linux: 'Linux' } as const
+
+function PairValue({ value, label, code, deadline, expired }: {
+  value: string; label: string; code?: boolean; deadline: number; expired: boolean
+}) {
+  const t = useUiText()
+  const field = useRef<HTMLElement>(null)
+  const [feedback, setFeedback] = useState<'copied' | 'manual' | null>(null)
+  useEffect(() => {
+    if (feedback !== 'copied') return
+    const timeout = setTimeout(() => setFeedback(null), 1600)
+    return () => clearTimeout(timeout)
+  }, [feedback])
+  const copy = async () => {
+    if (Date.now() >= deadline) return
+    try {
+      await navigator.clipboard.writeText(value)
+      setFeedback('copied')
+    } catch {
+      if (field.current) window.getSelection()?.selectAllChildren(field.current)
+      setFeedback('manual')
+    }
+  }
+  return <div className="ln-device-value">
+    <code ref={field} className={code ? 'is-code' : undefined}>{value}</code>
+    <button type="button" className="ln-action" aria-live="polite" disabled={expired} onClick={() => { void copy() }}>
+      {feedback === 'copied' ? <><Icon name="check" size={14}/>{t('已复制')}</> : label}
+    </button>
+    {feedback === 'manual' && !expired && <small role="status">{t('请选中文本手动复制。')}</small>}
+  </div>
+}
+
+function PairingWizard({ session, list, issue, refresh, busy, error, onClose }: {
+  session: PairingSession | null; list: NodeListState; issue(): void; refresh(): void
+  busy: boolean; error: string; onClose(): void
+}) {
+  const t = useUiText()
+  const [platform, setPlatform] = useState<NodePlatform>('windows')
+  const [checking, setChecking] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const deadline = session?.deadline
+  const expired = deadline !== undefined && now >= deadline
+  const arrivals = session && !list.refreshError ? newOnlineNodes(list.nodes ?? [], session.known) : []
+  const found = arrivals.length > 0
+  useEffect(() => {
+    if (!deadline || expired) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [deadline, expired])
+  useEffect(() => { if (found) setChecking(true) }, [found])
+  const step = !session ? 1 : checking ? 3 : 2
+  return <div className="ln-room-content ln-device-steps">
+    <div className="ln-device-progress">
+      <span>{step} / 3</span>
+      <strong>{step === 1 ? t('选择目标系统') : step === 2 ? t('复制命令与配对码') : t('检测电脑上线')}</strong>
+      {session && (!checking || !found) && <span className="ln-device-time" data-expired={expired}>
+        {pairLifetimeCopy(session.deadline, now)}
+      </span>}
+    </div>
+    {!session ? <>
+      <div className="ln-segment-tabs" role="group" aria-label={t('目标电脑系统')}>
+        {(Object.keys(NODE_KITS) as NodePlatform[]).map(os => <button type="button" key={os}
+          className={platform === os ? 'is-selected' : ''} disabled={busy}
+          aria-pressed={platform === os} onClick={() => setPlatform(os)}>{NODE_KITS[os]}</button>)}
+      </div>
+      <p>{t('下载与 LOOM 同版本的 {0} 独立 Node kit（{1}）。', NODE_KITS[platform], platform === 'windows' ? 'zip' : 'tar.gz')}<br/>
+        {platform === 'windows' ? t('在目标电脑解压整个包，在解压目录打开 PowerShell。') : t('在目标电脑解压整个包，在终端进入解压目录。')}</p>
+    </> : !checking ? <>
+      <p>{t('在目标电脑运行命令，按提示粘贴配对码。')}</p>
+      <div key={session.deadline} className="ln-device-credentials">
+        <PairValue value={pairingCommand(session.ticket, platform)} label={t('复制启动命令')} deadline={session.deadline} expired={expired}/>
+        <PairValue code value={session.ticket.pairingCode} label={t('复制配对码')} deadline={session.deadline} expired={expired}/>
+      </div>
+      {session.ticket.reachabilityWarning && <FormMessage>{t('请确认目标电脑能访问这个服务地址。')}</FormMessage>}
+    </> : <div aria-live="polite">
+      {found ? arrivals.map(node => <div className="ln-device-arrival" key={node.nodeId}>
+        <strong>{t('发现新上线电脑：{0}', node.displayName || node.nodeId)}</strong>
+        <small>{nodeMeta(node, now)}</small>
+      </div>) : <p>{expired ? t('还没有发现新电脑。') : t('等待目标电脑上线…')}</p>}
+      {list.refreshError && <FormMessage error>{listFailureDetail(list.refreshError)}</FormMessage>}
+    </div>}
+    {error && <FormMessage error>{error}</FormMessage>}
+    <footer className="ln-form-actions">
+      {checking && session && <>
+        {!expired && <button type="button" className="ln-action" onClick={() => setChecking(false)}>{t('查看配对码')}</button>}
+        <button type="button" className="ln-action" disabled={busy} onClick={refresh}><Icon name="refresh" size={14}/>{t('立即刷新')}</button>
+      </>}
+      {!session || (expired && (!found || !checking))
+        ? <button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { setChecking(false); issue() }}>
+          {busy ? t('正在获取…') : session ? t('重新生成配对码') : t('下一步：获取配对码')}
+        </button>
+        : checking
+          ? found && <button type="button" className="ln-action is-primary" onClick={onClose}>{t('完成')}</button>
+          : <button type="button" className="ln-action is-primary" onClick={() => { setChecking(true); refresh() }}>{t('下一步：检测上线')}</button>}
+    </footer>
+  </div>
+}
+
 export function DeviceSection({ environment, theme }: SettingsMachineProps) {
+  const t = useUiText()
+  const [sessions, setSessions] = useState(false)
+  const hasSessions = pairedDevicesPort(environment) !== null
+  return <>
+    {hasSessions && <nav className="ln-segment-tabs ln-device-tabs" aria-label={t('被控端')}>
+      <button type="button" className={!sessions ? 'is-selected' : ''} onClick={() => setSessions(false)} aria-pressed={!sessions}>{t('远程电脑')}</button>
+      <button type="button" className={sessions ? 'is-selected' : ''} onClick={() => setSessions(true)} aria-pressed={sessions}>{t('登录会话')}</button>
+    </nav>}
+    {sessions && hasSessions
+      ? <PairedDevicesSection environment={environment} theme={theme}/>
+      : <RemoteComputers environment={environment} theme={theme}/>}
+  </>
+}
+
+function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'environment' | 'theme'>) {
   const t = useUiText()
   const nodeApi = environment.nodes
   const [list, setList] = useState<NodeListState>(EMPTY_NODE_LIST)
   const [pairOpen, setPairOpen] = useState(false)
-  const [pairing, setPairing] = useState<ExecutionNodePairing | null>(null)
+  const [pairing, setPairing] = useState<PairingSession | null>(null)
   const [pairError, setPairError] = useState('')
   const [revoking, setRevoking] = useState<ExecutionNodeRecord | null>(null)
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const alive = useRef(true)
-  // 配对与撤销都是真实的主机写入：同一个互斥位保证不会并发发两次。
   const acting = useRef(false)
+  const reading = useRef(false)
+  const sequence = useRef(0)
 
   const read = useCallback(async () => {
+    const request = ++sequence.current
+    reading.current = true
     try {
       const value = await nodeApi.list()
-      if (!alive.current) return
-      if (!value || !Array.isArray(value.nodes)) {
+      if (request !== sequence.current || !alive.current) return null
+      if (!Array.isArray(value?.nodes)) {
         setList(current => applyListResult(current, { ok: false, code: 'nodes_unreadable' }))
-        return
+        return null
       }
       setList(current => applyListResult(current, { ok: true, nodes: value.nodes }))
+      return value.nodes
     } catch (cause) {
-      if (alive.current) setList(current => applyListResult(current, { ok: false, code: nodeErrorCode(cause) }))
+      if (request === sequence.current && alive.current) {
+        setList(current => applyListResult(current, { ok: false, code: nodeErrorCode(cause) }))
+      }
+      return null
+    } finally {
+      if (request === sequence.current) reading.current = false
     }
   }, [nodeApi])
 
   useEffect(() => {
     alive.current = true
     void read()
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return
-      void read()
-    }, NODE_LIST_POLL_MS)
-    const wake = () => { if (typeof document === 'undefined' || !document.hidden) void read() }
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake)
+    const refresh = () => {
+      if ((typeof document === 'undefined' || !document.hidden) && !acting.current && !reading.current) void read()
+    }
+    const timer = setInterval(refresh, NODE_LIST_POLL_MS)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refresh)
     return () => {
       alive.current = false
+      sequence.current++
       clearInterval(timer)
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refresh)
     }
   }, [read])
 
-  const openPairing = async () => {
+  const closePairing = () => {
+    if (acting.current) return
+    setPairOpen(false); setPairError(''); setPairing(null)
+  }
+
+  const issue = async () => {
     if (acting.current) return
     acting.current = true
-    setBusy(true); setPairing(null); setPairError(''); setError('')
+    setBusy(true); setPairError('')
     try {
+      // 先拿包含离线电脑的最新名单；刷新失败时不在旧名单上发码。
+      const before = await read()
+      if (!alive.current) return
+      if (!before) {
+        setPairError(t('无法刷新电脑列表，请重试。'))
+        return
+      }
+      const known = new Set(remoteNodes(before).map(node => node.nodeId))
+      const issuedAt = Date.now()
       const ticket = await nodeApi.pair()
-      if (alive.current) setPairing(ticket)
+      if (alive.current) setPairing({ ticket, known, deadline: issuedAt + ticket.expiresInSeconds * 1000 })
     } catch (cause) {
-      if (alive.current) setPairError(nodeErrorCode(cause) === 'nodes_unavailable'
-        ? t('LOOM 服务的设备连接尚未开启，请在远程连接里开启 Web 服务后重新读取。')
-        : pairFailure(nodeErrorCode(cause)))
+      if (alive.current) setPairError(pairFailure(nodeErrorCode(cause)))
     } finally {
       acting.current = false
       if (alive.current) setBusy(false)
@@ -834,102 +1019,39 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
     }
   }
 
-  const nodes = list.nodes
-  const readError = list.readError
-  const refreshError = list.refreshError
-  // 提示、placeholder、按钮 disabled 与提交 handler 读同一个 expected。
   const revokeTarget = revoking ? revokeConfirmTarget(revoking) : null
-  const rows = nodes ?? []
-  const now = Date.now()
-  const empty = nodes !== null && remoteNodes(nodes).length === 0
+  const empty = list.nodes !== null && !remoteNodes(list.nodes).some(node => !node.revokedAt)
+  const connect = <button type="button" className="ln-action is-primary" disabled={busy} onClick={() => setPairOpen(true)}>
+    <Icon name="plus" size={15}/>{t('连接新电脑')}
+  </button>
   return <>
-    <PairedDevicesSection environment={environment} theme={theme}/>
-    <section className="ln-settings-block" aria-label={t('执行设备')}>
-      <div className="ln-panel-title">
-        <div><h3>{t('执行设备')}</h3><small>{t('本机与配对电脑都连接到这份 LOOM 服务，任务各自在自己的工作区里执行。')}</small></div>
-        <button type="button" className="ln-action" disabled={busy} onClick={() => { setPairOpen(true); void openPairing() }}><Icon name="plus" size={14}/>{t('连接另一台电脑')}</button>
-      </div>
-      {refreshError && <FormMessage error>{t('执行设备列表暂时无法刷新，已保留上次读到的列表。')}</FormMessage>}
-      {readError
-        ? <div className="ln-native-empty" role="alert">
-          <Icon name="computer" size={28}/>
-          <strong>{t('执行设备列表读取失败')}</strong>
-          <p>{readError === 'nodes_unavailable'
-            ? t('LOOM 服务的设备连接尚未开启，请在远程连接里开启 Web 服务后重新读取。')
-            : listFailureDetail(readError)}</p>
+    <section className="ln-device-list" aria-label={t('远程电脑')}>
+      {!empty && <div className="ln-device-tools">{connect}</div>}
+      {list.refreshError && <FormMessage error>{t('暂时无法刷新，正在显示上次的电脑列表。')}</FormMessage>}
+      {list.readError
+        ? <div className="ln-device-card ln-device-empty" role="alert">
+          <strong>{listFailureDetail(list.readError)}</strong>
           <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
         </div>
-        : <>
-          {rows.map(node => {
-            const state = statusLabel(node)
-            const local = node.role === 'local'
-            const revoked = node.revokedAt !== null
-            const blockedReason = local
-              ? t('本机执行设备随 LOOM 服务运行，不能单独撤销。')
-              : !node.revocable ? t('LOOM 服务未允许撤销这台执行设备。') : undefined
-            return <article className="ln-native-resource" key={node.nodeId} data-node-id={node.nodeId} data-node-status={node.status} data-node-role={node.role}>
-              <span className="ln-native-type"><Icon name="computer" size={19}/></span>
-              <div className="ln-native-resource-copy">
-                <strong>{node.displayName || node.nodeId}</strong>
-                <p>{roleLabel(node)} · {state.text} · {runSummary(node)}</p>
-                <details><summary>{t('诊断详情')}</summary><small>{nodeMeta(node, now)}</small></details>
-                {node.clis.length > 0 ? <details className="ln-native-source">
-                  <summary>{t('这台设备报告的 AI 引擎 · {0} 项', node.clis.length)}</summary>
-                  {node.clis.map(cli => <p key={`${cli.adapterKind}:${cli.path}`}>
-                    {cli.adapterKind} · {cli.version || t('版本未上报')} · {cliPresentation(node, cli, now).status}
-                    <br/><small>{cli.path}</small>
-                  </p>)}
-                </details> : !local && <p className="ln-native-source">{t('AI 引擎')}：{t('未安装')}</p>}
-              </div>
-              <button
-                type="button"
-                className="ln-action"
-                disabled={busy || revoked || blockedReason !== undefined}
-                title={blockedReason}
-                onClick={() => { setError(''); setTyped(''); setRevoking(node) }}>
-                {revoked ? t('已撤销') : t('撤销配对')}
-              </button>
-            </article>
-          })}
-          {empty && <div className="ln-native-empty">
-            <Icon name="computer" size={28}/>
-            <strong>{t('还没有连接的执行设备')}</strong>
-            <p>{t('在另一台电脑运行配对命令即可连接；本机执行设备由 LOOM 服务报告。')}</p>
-          </div>}
-        </>}
-      <p className="ln-native-help">{t('配对执行设备不会自动开放远程屏幕。要控制的电脑必须提供屏控并单独授权；工作位置还需要为助手选择已准备好的工作区。')}</p>
+        : list.nodes === null && <p role="status">{t('正在读取电脑列表…')}</p>}
+      {list.nodes?.map(node => <DeviceCard key={node.nodeId} node={node} busy={busy}
+        onRevoke={() => { setError(''); setTyped(''); setRevoking(node) }}/>)}
+      {empty && <div className="ln-device-card ln-device-empty">
+        <Icon name="computer" size={26}/>
+        <strong>{t('还没有连接远程电脑')}</strong>
+        {connect}
+      </div>}
     </section>
-    <SurfaceDialog
-      open={pairOpen}
-      title={t('连接执行设备')}
-      description={t('配对码只交给你信任的机器；这个页面不会替你安装软件，也不会复制账号。')}
-      theme={theme}
-      className="ln-room-dialog"
-      onClose={() => { if (!busy) { setPairOpen(false); setPairError('') } }}>
-      <div className="ln-room-content">
-        {!pairing && !pairError && <p className="ln-native-help" aria-busy="true">{t('正在生成配对码…')}</p>}
-        {pairError && <FormMessage error>{pairError}</FormMessage>}
-        {pairing && <>
-          <div className="ln-pair-code">{pairing.pairingCode}</div>
-          <p className="ln-native-help">{t('有效期 {0} 秒。执行设备必须能够访问下面的 LOOM 服务地址。', pairing.expiresInSeconds)}</p>
-          <code className="ln-pair-origin">{pairing.connectUrl}</code>
-          <div className="ln-review-card">
-            <h3>{t('在另一台电脑上运行')}</h3>
-            <pre>{pairingCommand(pairing)}</pre>
-          </div>
-          {pairing.reachabilityWarning && <FormMessage>{t('当前地址来自本机监听设置，其他电脑可能无法访问。请先配置可到达、受认证的 LOOM 服务地址，不要关闭认证。')}</FormMessage>}
-        </>}
-        <footer className="ln-form-actions">
-          <button type="button" className="ln-action" disabled={busy} onClick={() => { setPairOpen(false); setPairError('') }}>{t('关闭')}</button>
-        </footer>
-      </div>
+    <SurfaceDialog open={pairOpen} title={t('连接新电脑')} theme={theme} className="ln-room-dialog ln-device-dialog" onClose={closePairing}>
+      {pairOpen && <PairingWizard session={pairing} list={list} busy={busy} error={pairError}
+        issue={() => { void issue() }} refresh={() => { void read() }} onClose={closePairing}/>}
     </SurfaceDialog>
     <SurfaceDialog
       open={revoking !== null}
-      title={t('撤销这台执行设备的配对？')}
+      title={t('撤销这台电脑的配对？')}
       description={revoking && revoking.activeRunCount > 0
-        ? t('这台设备还有进行中的任务。输入设备名才能继续：配对凭据立即失效，进行中的进程由设备自行结束并报告；磁盘上的文件仍然保留。')
-        : t('令牌立即失效，不能再领新任务。磁盘上的文件仍然保留。')}
+        ? t('这台电脑还有任务在运行。请输入电脑名确认撤销，已有文件会保留。')
+        : t('这台电脑将不再接收任务，已有文件会保留。')}
       theme={theme}
       className="ln-room-dialog"
       onClose={() => { if (!busy) { setRevoking(null); setTyped('') } }}>
@@ -937,7 +1059,7 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
         <div className="ln-review-card">
           <h3>{revokeTarget?.expected ?? revoking.nodeId}</h3>
           <p>{roleLabel(revoking)} · {statusLabel(revoking).text} · {runSummary(revoking)}</p>
-          <details><summary>{t('诊断详情')}</summary><small>{nodeMeta(revoking, now)}</small></details>
+          <details><summary>{t('诊断详情')}</summary><small>{nodeMeta(revoking, Date.now())}</small></details>
         </div>
         {revoking.activeRunCount > 0 && <label className="ln-field">
           <span>{t('输入 {0} 以确认', revokeTarget?.expected ?? '')}</span>

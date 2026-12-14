@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   isMemberAvatarSourceLowQuality,
   normalizedMemberAvatarDimensions,
+  rotateNormalizedAvatarSource,
   validateDecodedMemberAvatarDimensions,
   validateGifMemberAvatarSource
 } from './member-avatar-image'
@@ -54,5 +55,37 @@ describe('member avatar image limits', () => {
     expect(() => validateGifMemberAvatarSource(255, 256, 1)).not.toThrow()
     expect(() => validateGifMemberAvatarSource(4096, 4096, 10)).toThrow('显示预算')
     expect(() => validateGifMemberAvatarSource(256, 256, 0)).toThrow('帧数无效')
+  })
+})
+
+describe('avatar pixel rotation', () => {
+  const still = { kind: 'raster' as const, sourcePng: new Uint8Array([1]), width: 640, height: 480 }
+
+  it('rotates pixels onto a transposed canvas and returns the encoded source', async () => {
+    const bitmap = { close: vi.fn() }
+    const ctx = { setTransform: vi.fn(), drawImage: vi.fn() }
+    const canvas = {
+      width: 0, height: 0, getContext: () => ctx,
+      toBlob: (done: (blob: Blob) => void) => done(new Blob([new Uint8Array([8])]))
+    }
+    vi.stubGlobal('createImageBitmap', async () => bitmap)
+    vi.stubGlobal('document', { createElement: () => canvas })
+    try {
+      const rotated = await rotateNormalizedAvatarSource(still, 1)
+      expect(ctx.setTransform).toHaveBeenCalledWith(0, 1, -1, 0, 480, 0)
+      expect(ctx.drawImage).toHaveBeenCalledWith(bitmap, 0, 0)
+      expect(rotated).toEqual({ ...still, width: 480, height: 640, sourcePng: new Uint8Array([8]) })
+      await rotateNormalizedAvatarSource(still, -1)
+      expect(ctx.setTransform).toHaveBeenLastCalledWith(0, -1, 1, 0, 0, 640)
+      expect(bitmap.close).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('retains original bytes on a full turn and never flattens GIFs', async () => {
+    const gif = { kind: 'gif' as const, sourceGif: new Uint8Array([7]), width: 128, height: 128 }
+    expect(await rotateNormalizedAvatarSource(still, 4)).toBe(still)
+    expect(await rotateNormalizedAvatarSource(gif, 1)).toBe(gif)
   })
 })

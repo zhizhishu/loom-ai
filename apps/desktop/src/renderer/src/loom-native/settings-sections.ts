@@ -48,7 +48,7 @@ export const SETTINGS_GROUPS: readonly SettingsSectionGroup[] = ['admin', 'perso
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   // 管理（1）：多用户实例的成员、邀请与登录。桌面端不注入管理端口，整组不出现。
-  { id: 'users', group: 'admin', title: '用户与权限', icon: 'lock', keywords: '成员 邀请 登录 停用 启用 删除 权限 邮件 审计' },
+  { id: 'users', group: 'admin', title: '多用户管理', icon: 'lock', keywords: '多用户 用户与权限 成员 邀请 登录 停用 启用 删除 权限 邮件 审计' },
   // 个人（5）：这台电脑上的账号、偏好（含通知与快捷键）、记忆、诊断与版本。
   { id: 'account', group: 'personal', title: '账户', icon: 'user', keywords: '个人资料 显示名 头像 账号 连接 退出' },
   { id: 'preferences', group: 'personal', title: '偏好设置', icon: 'settings', keywords: '外观 主题 浅色 深色 语言 中文 English 窗口关闭 通知 提醒 快捷键 键盘 按键 组合键 恢复默认' },
@@ -60,12 +60,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   // 保留原入口与旧关键词，让旧链接和搜索都能找到插件与扩展。
   { id: 'connections', group: 'machine', title: '插件与扩展', icon: 'globe', keywords: 'mcp skill 技能 规则 hook 能力 导入 工具连接 外部工具 插件 市场 扩展 plugin marketplace' },
   { id: 'workspace', group: 'machine', title: '工作目录', icon: 'files', keywords: '项目 目录 默认运行根 工作区 收藏' },
-  { id: 'devices', group: 'machine', title: '设备', icon: 'computer', keywords: '节点 配对 执行 电脑 撤销 屏控 手机 登录设备' }
+  { id: 'devices', group: 'machine', title: '被控端', icon: 'computer', keywords: '被控端 远程电脑 登录会话 设备 节点 配对 执行 电脑 撤销 屏控 手机 登录设备' }
 ]
 
 /** 打开设置页但没有任何当前分区（或值不可用）时落到哪一页。 */
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionId = 'preferences'
-/** 当前分区只记在本机：Core 的 `SettingsSection` 枚举还没有用户与权限/账户/工作目录/设备/连接这些 id。 */
+/** 当前分区只记在本机：Core 的 `SettingsSection` 枚举还没有多用户管理/账户/工作目录/被控端/连接这些 id。 */
 export const SETTINGS_SECTION_STORAGE_KEY = 'loom.settings.section'
 /** 设置页唯一的地址栏键：`?section=<id>`。 */
 export const SETTINGS_SECTION_QUERY = 'section'
@@ -102,7 +102,7 @@ export function visibleSettingsSections({ admin = false }: VisibleSettingsOption
   return admin ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.filter(section => section.group !== 'admin')
 }
 
-/** 一个分区在当前部署里实际打开的页面：没有管理端口的「用户与权限」
+/** 一个分区在当前部署里实际打开的页面：没有管理端口的「多用户管理」
  *  （桌面端、成员拿着深链接）落回默认分区，导航与正文都按这个结果画。 */
 export function availableSettingsSection(id: SettingsSectionId, options: VisibleSettingsOptions = {}): SettingsSectionId {
   return id === 'users' && !(options.admin ?? false) ? DEFAULT_SETTINGS_SECTION : id

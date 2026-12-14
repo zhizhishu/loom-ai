@@ -39,7 +39,28 @@ const english: Readonly<Record<string, string>> = {
   '发送过于频繁，请稍后重试。': 'Too many requests. Try again later.',
   '发一封测试邮件': 'Send a test email',
   '测试收件邮箱': 'Test recipient email',
-  '测试邮件已由发信服务接受；请检查收件箱。': 'The mail service accepted the test email. Check your inbox.',
+  '已提交，请检查收件箱。': 'Accepted. Please check your inbox.',
+  '当前版本不支持配置发信邮箱。': 'Mail settings are not available in this version.',
+  '发信方式': 'Delivery method',
+  'SMTP 邮箱': 'SMTP',
+  '自动': 'Automatic',
+  '由服务器环境变量管理，仅可查看。': 'Managed by server environment variables. Read only.',
+  '优先使用 SMTP，发送失败后改用 HTTP API。': 'Use SMTP first, then HTTP API if sending fails.',
+  '发件人': 'From',
+  'SMTP 服务器': 'SMTP server',
+  '加密方式': 'Encryption',
+  '端口': 'Port',
+  '用户名': 'Username',
+  '密码或授权码': 'Password or app password',
+  '已设置，留空保留': 'Saved. Leave blank to keep it',
+  'API 地址': 'API URL',
+  'API 密钥': 'API key',
+  '保存发信配置': 'Save mail settings',
+  '先保存发信配置后再测试': 'Save your mail settings before testing.',
+  '请先在服务器设置公开访问地址。': 'Set a public address on the server first.',
+  '发信配置不完整，请检查发件人、服务器和凭据。': 'Check the sender, server and credentials.',
+  '请重新填写新服务器的密码或密钥。': 'Enter the password or API key for the new server.',
+  '无法读写发信配置，请检查服务器密钥和文件权限。': 'Check the server encryption key and file permissions.',
 }
 
 export function useAuthMailText() {
@@ -51,6 +72,10 @@ export function useAuthMailText() {
 
 export function authMailError(cause: unknown): string {
   const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined
+  if (code === 'mail_config_invalid') return '发信配置不完整，请检查发件人、服务器和凭据。'
+  if (code === 'mail_config_reenter') return '请重新填写新服务器的密码或密钥。'
+  if (code === 'mail_config_env') return '由服务器环境变量管理，仅可查看。'
+  if (code === 'mail_config_storage') return '无法读写发信配置，请检查服务器密钥和文件权限。'
   if (code === 'identity_link_invalid') return '链接无效、已过期或已使用，请重新获取。'
   if (code === 'identity_invalid_input') return '输入无效，请检查后重试。'
   if (code === 'identity_rate_limited') return '发送过于频繁，请稍后重试。'

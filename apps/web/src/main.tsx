@@ -195,6 +195,8 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
     prepareExport: input => transport.adminPrepareExport(input),
     listAudit: () => transport.adminAudit(),
     resetPassword: input => transport.adminResetPassword({userId: input.userId, identifier: input.identifier, nextPassword: input.password}),
+    adminMailConfig: () => transport.adminMailConfig(),
+    saveAdminMailConfig: input => transport.saveAdminMailConfig(input),
     testMail: email => transport.testMail(email),
   }
 }

@@ -1,13 +1,11 @@
 import { useThreadClient } from './camp-client'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
 import { currentUserDisplayName, currentUserNameError, type CurrentUserProfile, type MemberAvatarCrop } from '@contracts'
 import { CurrentUserAvatar, useCurrentUserProfile } from './CurrentUserProfile'
 import { useMemberRosterLayout } from './MemberRosterLayout'
-import { AppDialogContent, DialogControlIcon } from './AppDialog'
-import { MemberAvatarCropper } from './MemberAvatarCropper'
-import { defaultAvatarCrop } from './member-avatar-crop'
-import { normalizeMemberAvatarSource, deriveMemberAvatarIcon, normalizedMemberAvatarBlob, type NormalizedMemberAvatarSource } from './member-avatar-image'
+import { DialogControlIcon } from './AppDialog'
+import { AvatarCropDialog } from './AvatarCropDialog'
+import { normalizeMemberAvatarSource, deriveMemberAvatarIcon, type NormalizedMemberAvatarSource } from './member-avatar-image'
 import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
 
@@ -30,12 +28,10 @@ export const CurrentUserProfileEditor = forwardRef<CurrentUserProfileEditorHandl
   const [fieldError, setFieldError] = useState('')
   const [imageError, setImageError] = useState('')
   const [readingImage, setReadingImage] = useState(false)
-  const [cropBusy, setCropBusy] = useState(false)
-  const [cropSource, setCropSource] = useState<(NormalizedMemberAvatarSource & { sourceUrl: string }) | null>(null)
-  const [crop, setCrop] = useState<MemberAvatarCrop | null>(null)
+  const [cropSource, setCropSource] = useState<NormalizedMemberAvatarSource | null>(null)
   const nameInput = useRef<HTMLInputElement>(null)
   const dirty = draft.displayName !== saved.displayName || draft.avatarDataUrl !== saved.avatarDataUrl
-  const busy = status === 'saving' || readingImage || cropBusy
+  const busy = status === 'saving' || readingImage || Boolean(cropSource)
   const disabled = busy || !ready
   const initialized = useRef(false)
   useEffect(() => {
@@ -45,9 +41,6 @@ export const CurrentUserProfileEditor = forwardRef<CurrentUserProfileEditorHandl
     }
   }, [ready, saved])
   useEffect(() => { onStateChange(dirty, busy) }, [dirty, busy, onStateChange])
-  useEffect(() => () => {
-    if (cropSource) URL.revokeObjectURL(cropSource.sourceUrl)
-  }, [cropSource])
   const discard = () => {
     setDraft(saved)
     setStatus('idle')
@@ -92,37 +85,21 @@ export const CurrentUserProfileEditor = forwardRef<CurrentUserProfileEditorHandl
         // survive that storage and is rejected up front instead of flattening.
         throw new Error(uiAttribute('当前用户头像不支持 GIF，请选择 PNG 或 JPEG 图片。'))
       }
-      const normalized = await normalizeMemberAvatarSource(selection)
-      const sourceUrl = URL.createObjectURL(normalizedMemberAvatarBlob(normalized))
-      setCrop(defaultAvatarCrop(normalized.width, normalized.height))
-      setCropSource({ ...normalized, sourceUrl })
+      setCropSource(await normalizeMemberAvatarSource(selection))
     } catch (failure) {
       setImageError(readErrorMessage(failure).replaceAll(uiAttribute('角色图片'), uiAttribute('图片')))
     } finally { setReadingImage(false) }
   }
-  function closeCrop() {
-    if (cropBusy) return
-    setCropSource(null)
-  }
-  async function applyCrop() {
-    if (!cropSource || !crop || cropBusy) return
-    if (cropSource.kind === 'gif') {
-      setImageError(uiAttribute('当前用户头像不支持 GIF，请选择 PNG 或 JPEG 图片。'))
-      return
-    }
-    setCropBusy(true)
-    try {
-      const asset = await deriveMemberAvatarIcon(cropSource, crop)
-      const reader = new FileReader()
-      const data = await new Promise<string>((resolve, reject) => {
-        reader.onload = () => resolve(reader.result as string)
-        reader.onerror = reject
-        reader.readAsDataURL(new Blob([Uint8Array.from(asset.iconPng).buffer], { type: 'image/png' }))
-      })
-      changeDraft({ avatarDataUrl: data })
-      setCropSource(null)
-    } catch { setImageError(uiAttribute('暂时无法处理图片，请重新选择。')) }
-    finally { setCropBusy(false) }
+  async function applyCrop(image: NormalizedMemberAvatarSource, crop: MemberAvatarCrop) {
+    if (image.kind === 'gif') throw new Error(uiAttribute('当前用户头像不支持 GIF，请选择 PNG 或 JPEG 图片。'))
+    const asset = await deriveMemberAvatarIcon(image, crop)
+    const reader = new FileReader()
+    const avatarDataUrl = await new Promise<string>((resolve, reject) => {
+      reader.onload = () => resolve(reader.result as string)
+      reader.onerror = () => reject(new Error(uiAttribute('暂时无法处理图片，请重新选择。')))
+      reader.readAsDataURL(new Blob([Uint8Array.from(asset.iconPng).buffer], { type: 'image/png' }))
+    })
+    changeDraft({ avatarDataUrl })
   }
   return <div className="member-detail-scroll personal-detail-scroll"><div className="member-detail-page">
     {!embedded && <header className="member-detail-header member-editor-member-header personal-detail-header"><div className="member-detail-heading"><CurrentUserAvatar profile={saved} size={50}/><div><h1><UiText zh={"个人资料"} /></h1><p><UiText zh={"设置你在对话中的头像和名称。"} /></p></div></div></header>}
@@ -165,17 +142,7 @@ export const CurrentUserProfileEditor = forwardRef<CurrentUserProfileEditorHandl
         <button className="member-editor-primary member-editor-save" aria-label={status === 'error' ? uiAttribute("重试保存个人资料") : uiAttribute("保存个人资料")} type="submit" disabled={!dirty || disabled || Boolean(fieldError)}><DialogControlIcon name="save"/>{status === 'saving' ? uiAttribute("正在保存…") : status === 'error' ? uiAttribute("重试保存") : uiAttribute("保存")}</button>
       </div>
     </form>
-    <Dialog.Root open={Boolean(cropSource)} onOpenChange={open => !open && closeCrop()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay app-dialog-overlay"/>
-        <AppDialogContent className="profile-crop-dialog" tone="neutral" aria-describedby="profile-crop-description">
-          <div className="profile-crop-heading"><Dialog.Title><UiText zh={"调整头像"} /></Dialog.Title><Dialog.Close asChild><button className="profile-text-button profile-icon-close" aria-label={uiAttribute("关闭头像裁剪")} disabled={cropBusy}><DialogControlIcon name="close"/></button></Dialog.Close></div>
-          <Dialog.Description id="profile-crop-description"><UiText zh={"调整图片位置，让主体落在圆形区域内。"} /></Dialog.Description>
-          {cropSource && crop && <MemberAvatarCropper sourceUrl={cropSource.sourceUrl} sourceWidth={cropSource.width} sourceHeight={cropSource.height} value={crop} onChange={setCrop} disabled={cropBusy}/>}
-          <div className="profile-crop-footer"><Dialog.Close asChild><button className="quiet-button" type="button" disabled={cropBusy}><UiText zh={"取消"} /></button></Dialog.Close><button className="primary-button" type="button" disabled={cropBusy} onClick={() => void applyCrop()}>{cropBusy ? uiAttribute("正在处理…") : uiAttribute("使用此头像")}</button></div>
-        </AppDialogContent>
-      </Dialog.Portal>
-    </Dialog.Root>
+    {cropSource && <AvatarCropDialog source={cropSource} onClose={() => setCropSource(null)} onConfirm={applyCrop} />}
   </section></div></div>
 })
 
