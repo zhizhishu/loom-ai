@@ -29,6 +29,11 @@ use loom_core::{
         ManagedProcessLaunchSpec, ManagedProcessPurpose, ManagedStdinPolicy,
         ManagedWindowsArgvDialect,
     },
+    runtime_compaction_display::{
+        RUNTIME_COMPACTION_DISPLAY_EVENT, RuntimeCompactionCompletionEvidence,
+        RuntimeCompactionDisplayEvent, RuntimeCompactionDisplayPhase,
+        RuntimeCompactionTokenSnapshot,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -429,6 +434,88 @@ impl PiManagedContextUsage {
             message: json!({"type":"loom.context_usage", "usedTokens":self.used_tokens,
                 "windowTokens":self.window_tokens, "provider":self.provider, "modelId":self.model_id}),
         }
+    }
+}
+
+// The stdout reader sees managed usage and native RPC boundaries in order, before
+// loom.context_usage is consumed by monitoring. Never reuse samples across warm runs.
+#[derive(Default)]
+struct PiCompaction {
+    owner: Option<PiRuntimeOwner>,
+    window: Option<u64>,
+    used: Option<u64>,
+    pending: Option<(u64, Option<u64>)>,
+}
+
+fn compaction_phase(message: &Value) -> Option<RuntimeCompactionDisplayPhase> {
+    match message["type"].as_str()? {
+        "auto_compaction_start" | "compaction_start" => {
+            Some(RuntimeCompactionDisplayPhase::Started)
+        }
+        "auto_compaction_end" | "compaction_end" => Some(RuntimeCompactionDisplayPhase::Completed),
+        _ => None,
+    }
+}
+
+impl PiCompaction {
+    fn bind(&mut self, owner: &PiRuntimeOwner) {
+        if self.owner.as_ref() != Some(owner) {
+            *self = Self {
+                owner: Some(owner.clone()),
+                ..Self::default()
+            };
+        }
+    }
+
+    fn display(&mut self, owner: &PiRuntimeOwner, sequence: u64, message: &Value) -> Option<Value> {
+        let phase = compaction_phase(message)?;
+        if !crate::runtime::is_root_output(message) {
+            return None;
+        }
+        self.bind(owner);
+        let field = |key: &str| message.get(key).or_else(|| message["result"].get(key));
+        let count = |key: &str| field(key)?.as_u64().filter(|n| *n <= 9_007_199_254_740_991);
+        let completed = phase == RuntimeCompactionDisplayPhase::Completed;
+        self.window = count("contextWindow").filter(|n| *n > 0).or(self.window);
+        let used = self.used.take();
+        let (id, before, after) = if completed {
+            let pending = self.pending.take();
+            if message["aborted"] == true
+                || message["success"] == false
+                || message.get("result").is_some_and(Value::is_null)
+                || message["errorMessage"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+                || !(message["error"].is_null() || message["error"] == false)
+            {
+                return None;
+            }
+            // Only a sample between start and end can be the post-compaction count.
+            let after = count("tokensAfter").or(pending.and(used));
+            let (id, before) = pending.unwrap_or((sequence, None));
+            (id, count("tokensBefore").or(before), after)
+        } else {
+            let before = count("tokensBefore").or(used);
+            self.pending = Some((sequence, before));
+            (sequence, before, None)
+        };
+        let current = if completed { after } else { before };
+        let usage_percent = field("usagePercent")
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .or_else(|| Some(current? as f64 * 100.0 / self.window? as f64));
+        let mut event = RuntimeCompactionDisplayEvent::new(format!("pi-{id}"), "pi", phase)?;
+        if completed {
+            event.completion_evidence = Some(RuntimeCompactionCompletionEvidence::NativeTerminal);
+        }
+        event.tokens = Some(RuntimeCompactionTokenSnapshot {
+            before,
+            after,
+            context_window: self.window,
+            usage_percent,
+            ..Default::default()
+        });
+        Some(event.payload())
     }
 }
 
@@ -1140,6 +1227,7 @@ impl PiHost {
     fn spawn_stdout_reader(host: Arc<Self>, stdout: RuntimeStdout) {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
+            let mut compaction = PiCompaction::default();
             let mut protocol_started = false;
             let mut startup_prelude_lines = 0usize;
             let mut startup_prelude_bytes = 0usize;
@@ -1269,7 +1357,7 @@ impl PiHost {
                     }
                     _ => {}
                 }
-                host.route_message(message).await;
+                host.route_message(message, &mut compaction).await;
             }
             host.alive.store(false, Ordering::Release);
             host.abort_subagents(SubagentAbortReason::ParentExited);
@@ -1337,7 +1425,7 @@ impl PiHost {
             .map_or_else(|| text.to_owned(), |redactor| redactor.text(text))
     }
 
-    async fn route_message(&self, message: Value) {
+    async fn route_message(&self, mut message: Value, compaction: &mut PiCompaction) {
         // Native RPC exposes extension registration failures separately from a
         // successful get_available_models response. Only this typed event is
         // catalog evidence; generic stderr and unrelated extension errors aren't.
@@ -1388,6 +1476,11 @@ impl PiHost {
             {
                 return;
             }
+            compaction.bind(&owner);
+            compaction.used = value.used_tokens.map(|n| n as u64);
+            if let Some(window) = value.window_tokens.filter(|n| *n > 0) {
+                compaction.window = Some(window as u64);
+            }
             let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
             let _ = self.incoming.send(value.into_incoming(
                 self.host_instance_id.clone(),
@@ -1436,6 +1529,13 @@ impl PiHost {
         };
         let native_session_id = self.session_id.read().await.clone();
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+        if compaction_phase(&message).is_some() {
+            let Some(display) = compaction.display(&owner, sequence, &message) else {
+                return;
+            };
+            // Keep the native method, but never forward a summary or raw RPC payload.
+            message = json!({"type": message["type"], "display": display});
+        }
         let _ = self.incoming.send(PiIncoming::Message {
             host_instance_id: self.host_instance_id.clone(),
             agent_run_id: owner.agent_run_id,
@@ -3238,6 +3338,9 @@ impl PiRuntime {
     }
 
     pub(crate) async fn normalize_events(&self, message: &Value) -> Vec<(&'static str, Value)> {
+        if compaction_phase(message).is_some() {
+            return vec![(RUNTIME_COMPACTION_DISPLAY_EVENT, message["display"].clone())];
+        }
         self.text_state.lock().await.normalize(message)
     }
 
@@ -5590,6 +5693,71 @@ fn redact_pi_diagnostic(message: &str) -> String {
         "[redacted Pi diagnostic: sensitive marker detected]".to_string()
     } else {
         truncated
+    }
+}
+
+#[cfg(test)]
+mod compaction_tests {
+    use super::*;
+
+    fn owner(run: &str) -> PiRuntimeOwner {
+        PiRuntimeOwner {
+            agent_run_id: run.into(),
+            execution_epoch: 1,
+            native_prompt_id: "prompt".into(),
+            delivery_id: "delivery".into(),
+        }
+    }
+
+    #[test]
+    fn native_compaction_pairs_boundaries_and_keeps_only_numeric_evidence() {
+        let run = owner("one");
+        let mut state = PiCompaction::default();
+        state.bind(&run);
+        state.used = Some(96_000);
+        state.window = Some(128_000);
+        let start = json!({"type":"auto_compaction_start"});
+        let started = state.display(&run, 4, &start).unwrap();
+        assert_eq!(started["phase"], "started");
+        assert_eq!(started["tokens"]["before"], 96_000);
+        assert_eq!(started["tokens"]["usagePercent"], 75.0);
+        let end = json!({"type":"auto_compaction_end","result":{
+            "tokensBefore":97000,"tokensAfter":32000,"summary":"private"
+        }});
+        let done = state.display(&run, 7, &end).unwrap();
+        assert_eq!(done["compactionId"], started["compactionId"]);
+        assert_eq!(done["phase"], "completed");
+        assert_eq!(done["completionEvidence"], "native_terminal");
+        assert_eq!(
+            done["tokens"],
+            json!({"before":97000,"after":32000,"contextWindow":128000,"usagePercent":25.0})
+        );
+        assert!(!done.to_string().contains("private"));
+    }
+
+    #[test]
+    fn post_compaction_usage_must_be_new_and_from_this_run() {
+        let mut state = PiCompaction::default();
+        let run = owner("one");
+        let start = json!({"type":"compaction_start","tokensBefore":8000,"contextWindow":10000});
+        let end = json!({"type":"compaction_end","result":{}});
+        state.display(&run, 1, &start).unwrap();
+        state.used = Some(2_000);
+        let done = state.display(&run, 2, &end).unwrap();
+        assert_eq!(done["tokens"]["after"], 2_000);
+        assert_eq!(done["tokens"]["usagePercent"], 20.0);
+        state.display(&run, 3, &start).unwrap();
+        let no_sample = state.display(&run, 4, &end).unwrap();
+        assert!(no_sample["tokens"].get("after").is_none());
+        state.display(&run, 5, &start).unwrap();
+        let aborted = json!({"type":"compaction_end","aborted":true});
+        assert!(state.display(&run, 6, &aborted).is_none());
+        state.display(&run, 7, &start).unwrap();
+        state.used = Some(3_000);
+        let other = state.display(&owner("two"), 8, &end).unwrap();
+        assert_eq!(other["tokens"], json!({}));
+        let replay = json!({"type":"auto_compaction_start","replay":true});
+        assert!(state.display(&run, 9, &replay).is_none());
     }
 }
 

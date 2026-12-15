@@ -50,8 +50,8 @@ async function mountSection(initial: StoredSettings) {
       calls.push([method, params])
       if (method === 'pi.modelProvider.get') return initial
       if (method === 'pi.modelProvider.save') {
-        const draft = params as { baseUrl: string; modelId: string; api: string; reasoning: boolean }
-        return { ...initial, baseUrl: draft.baseUrl, modelId: draft.modelId, api: draft.api, reasoning: draft.reasoning }
+        const { apiKey: _key, ...fields } = params as Partial<StoredSettings> & { apiKey?: string }
+        return { ...initial, ...fields }
       }
       if (method === 'preferences.tasks.get') return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
       if (method === 'runtime.product.check') return { ready: true, outcome: 'ready' }
@@ -185,6 +185,84 @@ describe('Pi provider settings form', () => {
       baseUrl: 'https://gateway.example/v1', modelId: '', api: 'openai-completions', apiKey: '', keyRevision: 3, reasoning: false
     })).rejects.toThrow('请填写模型 ID。')
     expect(invalid.calls).toEqual([])
+  })
+})
+
+describe('Pi 高级设置', () => {
+  const advanced = {
+    ...snapshot, contextWindow: 200_000, maxTokens: 40_000, compactionEnabled: true,
+    compactionReserveTokens: 32_768, compactionKeepRecentTokens: 21_001
+  }
+  const button = (host: HTMLElement, label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)!
+  const open = (host: HTMLElement) => act(() => button(host, '高级设置（上下文与压缩）').click())
+
+  it('默认收起，展开和仅改密钥不回写预览值或覆盖已关闭的自动压缩', async () => {
+    const { host, calls, unmount } = await mountSection({ ...advanced, compactionEnabled: false })
+    const trigger = button(host, '高级设置（上下文与压缩）')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(textInput(host, '上下文窗口（tokens）').disabled).toBe(true)
+    open(host)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(textInput(host, '自动压缩').checked).toBe(false)
+    expect(host.textContent).toContain('已关闭自动压缩')
+    expect(host.textContent).not.toContain('有未保存更改')
+    act(() => setValue(textInput(host, 'Key'), 'fixture-key'))
+    await act(async () => button(host, '保存连接').click())
+    expect(calls.find(([method]) => method === 'pi.modelProvider.save')?.[1]).toEqual({
+      baseUrl: snapshot.baseUrl, modelId: snapshot.modelId, api: snapshot.api,
+      apiKey: 'fixture-key', reasoning: false, keyRevision: 3
+    })
+    unmount()
+  })
+
+  it('一键回填只改窗口和输出，按实际 token 数预览、保存并读回', async () => {
+    const { host, calls, unmount } = await mountSection(advanced)
+    open(host)
+    for (const [label, window, output] of [['128K / 32K', 128000, 32768], ['200K / 64K', 200000, 65536], ['1M / 64K', 1000000, 65536]] as const) {
+      act(() => button(host, label).click())
+      expect(textInput(host, '上下文窗口（tokens）').value).toBe(String(window))
+      expect(textInput(host, '最大输出长度（tokens）').value).toBe(String(output))
+    }
+    expect(host.textContent).toContain('967,232 / 1,000,000（96.72%）')
+    expect(host.textContent).toContain('21,001 tokens')
+    act(() => setValue(textInput(host, '触发预留（tokens）'), '30001'))
+    act(() => setValue(textInput(host, '保留近期对话（tokens）'), '15360'))
+    expect(host.textContent).toContain('969,999 / 1,000,000')
+    expect(host.textContent).toContain('有未保存更改')
+    await act(async () => button(host, '保存连接').click())
+    expect(calls.find(([method]) => method === 'pi.modelProvider.save')?.[1]).toMatchObject({
+      contextWindow: 1_000_000, maxTokens: 65_536, compactionReserveTokens: 30_001, compactionKeepRecentTokens: 15_360
+    })
+    expect(textInput(host, '保留近期对话（tokens）').value).toBe('15360')
+    expect(host.textContent).not.toContain('有未保存更改')
+    unmount()
+  })
+
+  it('小窗口自动收窄默认值，不把越界输入或隐藏值发给后端', async () => {
+    const { host, calls, unmount } = await mountSection(snapshot)
+    open(host)
+    const context = textInput(host, '上下文窗口（tokens）')
+    const save = button(host, '保存连接')
+    act(() => setValue(context, '4095'))
+    expect(save.disabled).toBe(true)
+    act(() => setValue(context, '4097'))
+    expect(textInput(host, '最大输出长度（tokens）').value).toBe('4097')
+    expect(textInput(host, '保留近期对话（tokens）').value).toBe('2048')
+    expect(save.disabled).toBe(false)
+    act(() => setValue(textInput(host, '最大输出长度（tokens）'), '256.5'))
+    expect(save.disabled).toBe(true)
+    act(() => setValue(textInput(host, '最大输出长度（tokens）'), '256'))
+    act(() => setValue(textInput(host, '触发预留（tokens）'), '2049'))
+    expect(save.disabled).toBe(true)
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('2,048')
+    act(() => textInput(host, '自动压缩').click())
+    expect(save.disabled).toBe(false)
+    await act(async () => save.click())
+    const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1]
+    expect(payload).toMatchObject({ contextWindow: 4097, maxTokens: 256, compactionEnabled: false })
+    expect(payload).not.toHaveProperty('compactionReserveTokens')
+    expect(textInput(host, '自动压缩').checked).toBe(false)
+    unmount()
   })
 })
 

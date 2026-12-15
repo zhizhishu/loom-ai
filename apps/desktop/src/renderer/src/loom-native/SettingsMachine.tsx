@@ -41,7 +41,7 @@ import { createCapabilityPort } from './capability-service'
 import { hostFeatureError, type NativeCapability, type NativeCatalog, type NativeKind, type NativePreview } from './host-services'
 import { McpConnections } from './McpConnections'
 import { PluginMarketplace } from './PluginMarketplace'
-import { hookRiskWarning, sourceExplanation, sourceStateLabel } from './native-source-presentation'
+import { discoveryExplanation, hookRiskWarning, sourceExplanation, sourceStateLabel } from './native-source-presentation'
 import { PairedDevicesSection, pairedDevicesPort } from './PairedDevicesSection'
 import { readMcpConnections } from './mcp-service'
 import { RuntimeConnectionSettings } from './RuntimeConnectionSettings'
@@ -498,9 +498,9 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       let next: ImportReview = { item, id: importRequestId() }
       if (item.kind === 'skill') {
         const folder = skillFolder(item.sourcePath)
-        if (!folder) throw new Error(t('这条技能没有可检查的来源目录。'))
+        if (!folder) throw new Error(t('找不到这个技能的文件夹。'))
         const inspection = await capabilityPort.inspectSkill(folder)
-        if (!sameSource(inspection.sourcePath, folder)) throw new Error(t('检查结果不属于这条来源，请重新读取后再试。'))
+        if (!sameSource(inspection.sourcePath, folder)) throw new Error(t('技能目录变了，请刷新后再试。'))
         if (!inspection.candidates.length) {
           throw new Error(inspection.rejectedCandidates[0]?.message || t('没有找到能导入的技能。'))
         }
@@ -512,7 +512,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       } else {
         const preview = await workbench.preview(item.sourceId, item.digest, threadId)
         // 预览必须对应这条来源与这个摘要；对不上宁可拒绝，也不保存别处的正文。
-        if (preview.sourceId !== item.sourceId || preview.digest !== item.digest) throw new Error(t('预览不属于这条来源，请重新读取后再试。'))
+        if (preview.sourceId !== item.sourceId || preview.digest !== item.digest) throw new Error(t('预览和原文件不一致，请刷新后再试。'))
         next = { ...next, preview }
       }
       if (ticket === mutationEpoch.current) setReview(next)
@@ -552,11 +552,11 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
         }
         await capabilityPort.registerSkill(skillId)
       } else if (frozen.item.kind === 'mcp') {
-        if (!frozen.configDigest) throw new Error(t('连接版本还没有读取，请重新检查。'))
+        if (!frozen.configDigest) throw new Error(t('还没读到连接设置，请重新检查。'))
         const result = await workbench.importMcp(frozen.item.sourceId, frozen.item.digest, frozen.configDigest, threadId)
-        if (result.status === 'conflict') throw new Error(t('来源或连接版本已改变，请重新检查后再导入。'))
+        if (result.status === 'conflict') throw new Error(t('原文件或连接设置变了，请重新检查后再导入。'))
         if (result.status !== 'ok' || !result.serverId || result.enabled !== false || result.assignedAgentIds?.length) {
-          throw new Error(t('暂时无法确认连接是否已停用且未分配，请刷新后核对。'))
+          throw new Error(t('请刷新列表，确认连接已停用，也没分配给助手。'))
         }
       } else {
         const preview = frozen.preview
@@ -567,7 +567,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
           body: preview.content.text,
           scope: 'cloud' as const,
           // 这行 note 写进 Core 的条目里，不是界面文案：固定中文模板，不随界面语言改写数据。
-          note: `来自 ${RUNTIMES.find(row => row.value === frozen.item.runtime)?.label ?? frozen.item.runtime} · 显式导入`
+          note: `来自 ${RUNTIMES.find(row => row.value === frozen.item.runtime)?.label ?? frozen.item.runtime}`
         }
         if (frozen.item.kind === 'rule') await capabilityPort.putRule(snippet)
         else await capabilityPort.putHook(snippet)
@@ -590,6 +590,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
 
   const items = catalog?.items ?? []
   const needle = query.trim().toLocaleLowerCase()
+  const sources = catalog?.sources?.filter(item => runtimeFilter === 'all' || item.runtime === runtimeFilter)
   const filtered = items.filter(item => item.kind === kind
     && (runtimeFilter === 'all' || item.runtime === runtimeFilter)
     && `${item.name} ${item.sourcePath}`.toLocaleLowerCase().includes(needle))
@@ -597,6 +598,14 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     ? items.filter(row => row.kind === value && (runtimeFilter === 'all' || row.runtime === runtimeFilter)).length
     : '—'
   const runtimeLabel = (value: string) => RUNTIMES.find(row => row.value === value)?.label ?? value
+  const importHint = (item: NativeCapability): string => {
+    if (item.kind === 'mcp') return t('导入后连接默认停用。请先在「已连接 MCP」启用，再分配给助手。')
+    if (item.kind !== 'hook') return t('导入不会自动启用。请到助手的能力页勾选。')
+    if (item.importable) return t('导入不会运行命令。启用前请核对命令和生效范围。')
+    return item.import?.reason === 'native_hook_contains_sensitive_fields'
+      ? t('命令可能含有敏感信息，只能在原客户端使用。')
+      : t('这种 Hook 暂时只能在原客户端使用。')
+  }
 
   return <>
     <nav className="ln-segment-tabs" aria-label={t('插件与扩展')}>
@@ -642,9 +651,9 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
             <strong>{item.name}</strong>
             <p>{runtimeLabel(item.runtime)} · {item.sourceScope === 'project' ? t('当前项目') : t('用户配置')}</p>
             <details className="ln-native-source">
-              <summary>{t('来源与兼容')}</summary>
+              <summary>{t('原文件与导入说明')}</summary>
               <p>{item.sourcePath}</p>
-              <p>{item.import?.reason || t('导入不会自动启用。请到助手的能力页勾选。')}</p>
+              <p>{importHint(item)}</p>
             </details>
           </div>
           <button
@@ -660,19 +669,19 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
           <strong>{t('没有发现这一类能力')}</strong>
           <p>{t('试试切换引擎，或到连接的电脑上检查客户端配置。')}</p>
         </div>}
-        {catalog?.sources && <details className="ln-native-source ln-source-diagnostics">
-          <summary>{t('扫描了哪些来源 · {0} 项', catalog.sources.length)}</summary>
-          {catalog.sources.filter(item => runtimeFilter === 'all' || item.runtime === runtimeFilter).map((item, index) => <div key={index}>
+        {sources && <details className="ln-native-source ln-source-diagnostics">
+          <summary>{t('扫描了哪些来源 · {0} 项', sources.length)}</summary>
+          {sources.map((item, index) => <div key={index}>
             <strong>{runtimeLabel(item.runtime)} · {sourceStateLabel(item)}</strong>
             <p>{sourceExplanation(item)}</p>
             {item.path !== '<declared>' && <small>{item.path}</small>}
           </div>)}
         </details>}
         {!!catalog?.errors.length && <details className="ln-native-source">
-          <summary>{t('{0} 项来源读取提示', catalog.errors.length)}</summary>
-          {catalog.errors.map((row, index) => <p key={index}>{runtimeLabel(row.runtime ?? '')} · {row.code}</p>)}
+          <summary>{t('读取时遇到 {0} 个问题', catalog.errors.length)}</summary>
+          {catalog.errors.map((row, index) => <p key={index}>{runtimeLabel(row.runtime ?? '')} · {discoveryExplanation(row.code)} <small>{row.code}</small></p>)}
         </details>}
-        {catalog?.truncated.limitHit && <FormMessage>{t('已达到本次扫描边界，结果是部分列表；没有扩大到未声明目录。')}</FormMessage>}
+        {catalog?.truncated.limitHit && <FormMessage>{t('文件较多，这次只显示部分结果。')}</FormMessage>}
       </>}
     </section>}
     <SurfaceDialog open={pendingTab !== null} title={t('放弃未保存的连接？')}
@@ -695,7 +704,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
           <h3>{review.item.name}</h3>
           <p>{review.item.sourcePath}</p>
           <p>{t('来源 AI 引擎：{0}', runtimeLabel(review.item.runtime))}</p>
-          {review.inspection && <p>{t('检查入口：{0}', review.inspection.sourcePath)}</p>}
+          {review.inspection && <p>{t('技能目录：{0}', review.inspection.sourcePath)}</p>}
           {review.item.kind === 'mcp' && review.item.masked && maskedSummary(review.item.masked) && <p>{t('连接信息（已隐藏密钥）：{0}', maskedSummary(review.item.masked))}</p>}
           {review.item.kind === 'mcp'
             ? <p>{t('密钥留在连接的电脑上。导入后默认停用，不会分配给助手。')}</p>

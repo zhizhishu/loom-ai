@@ -424,6 +424,12 @@ fn run(
     let environment = Arc::new(RuntimeSearchEnvironment::capture_initial());
     environment.activate_for_runtime_commands();
     let data_dir = config.data_dir.clone();
+    let component = if console.is_some() {
+        "loom-server"
+    } else {
+        "loom-host"
+    };
+    loom_core::crash_log::install_panic_hook(data_dir.clone(), component);
     let (core, runner) = embedded(config, environment)?;
     let control = web_control::WebControl::new(
         core.clone(),

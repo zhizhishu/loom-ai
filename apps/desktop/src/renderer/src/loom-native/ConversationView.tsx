@@ -958,9 +958,11 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         const senderName = user ? uiAttribute(CURRENT_USER_LABEL) : author?.displayName || message.authorDisplayName || uiAttribute('助手')
         const timeText = new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
         return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}${groupClass}`} key={message.id} data-message-id={message.id} aria-label={`${senderName}，${timeText}`}>
-          <span className={`ln-message-avatar${groupedWithNext ? ' is-placeholder' : ''}`} aria-hidden="true">{user
-            ? <span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span>
-            : <Avatar agent={author} name={senderName} size={28}/>}</span>
+          {groupedWithNext
+            ? <span className="ln-message-avatar is-placeholder" aria-hidden="true" />
+            : <span className="ln-message-avatar" aria-hidden="true">{user
+              ? <span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span>
+              : <Avatar agent={author} name={senderName} size={28}/>}</span>}
           <div className="ln-message-body">
             {!groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
             {/* 思考、工具行与回复共用一个气泡背景；只有该 run 自己的封口块才能进入这个容器。 */}

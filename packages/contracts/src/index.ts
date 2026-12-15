@@ -457,6 +457,11 @@ export interface PiModelProviderSettings {
   keyRevision: number
   /** The stored model's Pi `reasoning` flag; absent when the model predates the field. */
   reasoning?: boolean
+  contextWindow?: number
+  maxTokens?: number
+  compactionEnabled?: boolean
+  compactionReserveTokens?: number
+  compactionKeepRecentTokens?: number
 }
 
 export type RuntimeDiscoveryStatus = 'detecting' | 'found' | 'missing'

@@ -200,6 +200,15 @@ pub fn diagnostics_export_v5(
     report: &DiagnosticsReport,
     aggregate: Value,
 ) -> Value {
+    // A crash can contain arbitrary stack paths or stderr. The export is
+    // shareable; retain the status but keep all raw log text on this device.
+    let mut report = report.clone();
+    for check in &mut report.checks {
+        if check.subject_kind == "crash_log" {
+            check.detail.clear();
+            check.facts.clear();
+        }
+    }
     let value = json!({
         "format": "loom-diagnostics-v5",
         "exportedAt": Utc::now().to_rfc3339(),
@@ -382,6 +391,16 @@ mod tests {
             )
             .with_fact("entryPath", "/Users/example/project/.codex/skills/demo")
             .with_fact("reportedVersion", "1.2.3"),
+            DiagnosticCheck::new(
+                "recent-errors",
+                DiagnosticGroup::LocalDependencies,
+                "crash_log",
+                "Errors",
+                DiagnosticStatus::Attention,
+                "recent_errors",
+                "panic in /Users/example/source.rs:10:2",
+            )
+            .with_fact("now", "private stderr"),
         ]);
         let exported = diagnostics_export_v5(
             "0.0.1",
@@ -395,6 +414,8 @@ mod tests {
         let serialized = serde_json::to_string(&exported).unwrap();
         assert!(serialized.contains("loom-diagnostics-v5"));
         assert!(serialized.contains("1.2.3"));
+        assert!(serialized.contains("recent-errors"));
+        assert!(!serialized.contains("private stderr"));
         assert!(!serialized.contains("/Users/example"));
         assert!(!serialized.contains("secret"));
     }

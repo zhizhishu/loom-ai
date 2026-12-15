@@ -143,3 +143,64 @@
   .ln-device-dot[data-online="true"]::after { animation: none; opacity: 0 }
   .ln-device-card { transition: none }
 }
+
+/* Account and paired sessions share the same disclosure and controls. */
+.ln-account-tabs, .ln-account-tabs > [role="tabpanel"]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+.ln-account-tabs .ln-segment-tabs { width: 100% }
+.ln-account-tabs .ln-segment-tabs button {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ln-account-tabs .ln-segment-tabs button[aria-selected="true"] {
+  background: var(--ln-glass-raised);
+  color: var(--ln-text);
+  box-shadow: 0 1px 3px #0000000b;
+}
+.ln-settings .ln-login-fold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 15px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ln-settings .ln-login-fold:focus-visible { outline-offset: -3px }
+.ln-login-fold::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(-45deg);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.ln-login-fold[aria-expanded="true"]::before { transform: rotate(45deg) }
+.ln-login-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0 10px }
+.ln-settings-rows .ln-login-tools, .ln-settings-rows .ln-login-result { padding-inline: 15px }
+.ln-login-tools .ln-text-action { margin-left: auto; color: var(--ln-danger); font-size: 12px }
+.ln-login-check { display: grid; place-items: center; flex: 0 0 32px; min-height: 32px; cursor: pointer }
+.ln-login-check input { margin: 0; width: 17px; height: 17px; accent-color: var(--ln-blue); cursor: pointer }
+.ln-login-result, .ln-login-targets { padding-block: 8px; overflow-wrap: anywhere; font-size: 13px }
+.ln-login-result strong { color: var(--ln-danger); font-weight: 500 }
+[aria-labelledby="settings-auth-devices"] .ln-settings-row-title { overflow-wrap: anywhere }
+@media (max-width: 700px) {
+  .ln-account-tabs .ln-segment-tabs button, .ln-login-tools button, .ln-login-check,
+  [aria-labelledby="settings-auth-devices"] .ln-action { min-height: 44px }
+  .ln-paired-device .ln-login-check { grid-area: 1 / 1; margin-inline: -6px }
+  [aria-labelledby="settings-auth-devices"] .ln-settings-row { flex-wrap: wrap }
+  [aria-labelledby="settings-auth-devices"] .ln-settings-row-control { margin-left: auto }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ln-login-fold::before { transition: none }
+}
+:root[data-motion-preference="reduce"] .ln-login-fold::before { transition: none }

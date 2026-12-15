@@ -119,7 +119,7 @@ function stub(absent: readonly string[] = []): unknown {
 }
 /** 桌面接线：Host stub + 显式缺省的管理端口（stub 的任意属性都会返回函数，不写这一行就会把桌面当成注入了管理端口）。 */
 function desktopEnvironment(): BusinessEnvironment {
-  return stub(['admin']) as BusinessEnvironment
+  return stub(['admin', 'account', 'shares']) as BusinessEnvironment
 }
 const renderPage = (section: SettingsSectionId, environment: BusinessEnvironment = desktopEnvironment()) => renderToStaticMarkup(createElement(SettingsPage, {
   section, onSection() {}, environment, agents: [], theme: 'day', onTheme() {},
@@ -182,6 +182,23 @@ function renderPageStreamed(section: SettingsSectionId, environment: BusinessEnv
 }
 
 describe('settings page', () => {
+  it('keeps local profiles on one page and only offers web tabs for available ports', () => {
+    const local = page('account')
+    expect(local).toContain('id="settings-profile"')
+    expect(local).not.toContain('ln-account-tabs')
+    const web = page('account', stub(['admin', 'shares']) as BusinessEnvironment)
+    expect(web.match(/role="tab"/g)).toHaveLength(3)
+    expect(web).toMatch(/<button(?=[^>]*role="tab")(?=[^>]*aria-selected="true")[^>]*>个人资料<\/button>/)
+    expect(web).toContain('>账号与安全</button>')
+    expect(web).toContain('>登录设备</button>')
+    expect(web).toContain('id="settings-connection"')
+    expect(web).not.toContain('settings-auth-account')
+    const shared = page('account', stub(['admin']) as BusinessEnvironment)
+    expect(shared.match(/role="tab"/g)).toHaveLength(4)
+    expect(shared).toContain('>我的分享</button>')
+    expect(h1(shared)).toBe(1)
+  })
+
   it('draws one page title for devices and keeps the sidebar', () => {
     const html = page('devices')
     expect(h1(html)).toBe(1)

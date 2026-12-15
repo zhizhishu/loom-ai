@@ -3150,6 +3150,9 @@ fn runtime_diagnostic_checks(
     AdapterKind::ALL
         .into_iter()
         .filter(|kind| {
+            if !crate::runtime_selection::SELECTABLE_RUNTIMES.contains(kind) {
+                return used_runtime_counts.get(kind).is_some_and(|count| *count > 0);
+            }
             enabled_runtime_kinds
                 .as_ref()
                 .is_none_or(|enabled| enabled.contains(kind.as_str()))
@@ -3173,7 +3176,14 @@ fn runtime_diagnostic_checks(
                 .and_then(Value::as_str)
                 .unwrap_or(checked_at);
 
-            let (status, code, detail, stale) = if !runtime_usage_known {
+            let (status, code, detail, stale) = if runtime_health.is_null() {
+                (
+                    DiagnosticStatus::Unknown,
+                    "runtime_snapshot_unavailable",
+                    "Current Runtime evidence could not be read",
+                    false,
+                )
+            } else if !runtime_usage_known {
                 (
                     DiagnosticStatus::Unknown,
                     "runtime_usage_unavailable",
@@ -3187,8 +3197,26 @@ fn runtime_diagnostic_checks(
                     "Runtime is not selected by any current member",
                     false,
                 )
+            } else if enabled_runtime_kinds.as_ref().is_some_and(|set| !set.contains(kind.as_str())) {
+                (
+                    DiagnosticStatus::Attention,
+                    "runtime_disabled",
+                    "A member still selects a legacy Runtime unavailable on this platform",
+                    false,
+                )
             } else {
                 match runtime_status {
+                    "found_uninspected" if kind == AdapterKind::Pi && current.is_some_and(|row| {
+                        row["verifiedBundledPi"] == true && row["checking"] == false
+                            && row["failure"].is_null() && row["diagnosticCode"].is_null()
+                            && row["discovery"]["versionProbeSucceeded"] != false
+                            && row["reportedVersion"] == crate::embedded_pi::EMBEDDED_PI_VERSION
+                    }) => (
+                        DiagnosticStatus::Ok,
+                        "runtime_bundled_ready",
+                        "Packaged Pi launcher verified; provider access is checked on use",
+                        false,
+                    ),
                     "ready" => (
                         DiagnosticStatus::Ok,
                         "runtime_ready",
@@ -5536,7 +5564,7 @@ impl Core {
                     "detail": "git health serialization failed"
                 })
             });
-        let runtime_health = self.runtime_health_payload().await;
+        let mut runtime_health = self.runtime_health_payload().await;
 
         let mut checks = vec![
             DiagnosticCheck::new(
@@ -5551,6 +5579,7 @@ impl Core {
             .with_observed_at(&checked_at)
             .with_fact("version", env!("CARGO_PKG_VERSION")),
             data_directory_check(&self.data_dir, &checked_at),
+            crate::crash_log::crash_log_diagnostic_check(&self.data_dir, &checked_at),
             git_diagnostic_check(&git_health, &checked_at),
         ];
 
@@ -5691,6 +5720,28 @@ impl Core {
                 },
             );
 
+            // Product discovery deliberately reports found_uninspected even for
+            // the packaged launcher. Prove identity here, never by version alone.
+            if let Ok(health) = &mut runtime_health
+                && let Some(pi) = health["runtimeAvailability"]
+                    .as_array_mut()
+                    .and_then(|rows| rows.iter_mut().find(|row| row["runtimeKind"] == "pi"))
+                && pi["status"] == "found_uninspected"
+                && let Ok(Some(installation)) = AgentProfileService::default().managed_installation(
+                    &database,
+                    AdapterKind::Pi,
+                    "default",
+                )
+                && pi["installationId"] == installation.id.as_str()
+                && pi["discovery"]["executablePath"] == installation.executable_path.as_str()
+                && matches!(
+                    Self::startup_pi_binding_refusal(&database, &installation),
+                    Ok(None)
+                )
+            {
+                pi["verifiedBundledPi"] = json!(true);
+            }
+
             match AgentProfileService::default().selected_runtime_counts(&database) {
                 Ok(counts) => {
                     used_runtime_counts = counts;
@@ -5700,37 +5751,12 @@ impl Core {
             }
         }
 
-        match runtime_health {
-            Ok(runtime_health) => checks.extend(runtime_diagnostic_checks(
-                &runtime_health,
-                &used_runtime_counts,
-                runtime_usage_known,
-                &checked_at,
-            )),
-            Err(_) => checks.extend(current_platform_enabled_runtime_kinds().into_iter().map(
-                |kind| {
-                    DiagnosticCheck::new(
-                        format!("runtime:{}", kind.as_str()),
-                        DiagnosticGroup::AgentRuntimes,
-                        "runtime",
-                        runtime_display_name(kind),
-                        DiagnosticStatus::Unknown,
-                        "runtime_snapshot_unavailable",
-                        "Current Runtime evidence could not be read",
-                    )
-                    .with_subject_id(kind.as_str())
-                    .with_observed_at(&checked_at)
-                    .with_fact(
-                        "usedByMemberCount",
-                        used_runtime_counts
-                            .get(&kind)
-                            .copied()
-                            .unwrap_or_default()
-                            .to_string(),
-                    )
-                },
-            )),
-        }
+        checks.extend(runtime_diagnostic_checks(
+            &runtime_health.unwrap_or(Value::Null),
+            &used_runtime_counts,
+            runtime_usage_known,
+            &checked_at,
+        ));
 
         DiagnosticsReport::new(checks)
     }
@@ -16017,10 +16043,8 @@ impl Core {
                 return;
             }
             if let Err(error) = launch_result {
-                eprintln!(
-                    "failed to launch AgentRun {}: {error:#}",
-                    execution.agent_run_id
-                );
+                // Do not mirror the raw error chain into the captured server log.
+                eprintln!("failed to launch AgentRun {}", execution.agent_run_id);
                 let delivered_one_shot_failure = error
                     .downcast_ref::<AntigravityDeliveredFailure>()
                     .map(|failure| {
@@ -16281,6 +16305,11 @@ impl Core {
         error: &anyhow::Error,
     ) {
         let public_failure = dispatch_public_failure(candidate, error_code, error);
+        if error_code.starts_with("runtime_")
+            && let Some(failure) = &public_failure
+        {
+            crate::crash_log::record_runtime_failure(&self.data_dir, failure);
+        }
         let rejection = {
             let mut database = self.database.lock().await;
             ExecutionRuntimeService::default().reject_agent_run_dispatch(
@@ -19199,6 +19228,22 @@ impl Core {
             json!({"agentRunId":current.agent_run_id,"executionEpoch":current.execution_epoch,
             "result":result.result,"replayed":result.replayed})
         };
+        if let Some(code) = settled.error_code
+            && terminal_admission.planned_permit().is_none()
+            && terminal_payload["replayed"] == false
+        {
+            let exit = terminal.map(|t| match t.exit_code {
+                Some(code) => format!("exitCode={code}"),
+                None => format!("signal={}", t.signal.as_deref().unwrap_or("unknown")),
+            });
+            crate::crash_log::record_error_event(
+                &self.data_dir,
+                current.runtime.adapter_kind.as_str(),
+                code,
+                "托管进程异常结束",
+                exit.as_deref(),
+            );
+        }
         self.planned_shutdown
             .remove_active(&ActiveExecutionKey::new(
                 &current.agent_run_id,
@@ -22396,6 +22441,15 @@ impl Core {
                     "reason": reason,
                     "result": recovery.result,
                 });
+                if recovery.result.code == "agent_run.failed" && !recovery.replayed {
+                    crate::crash_log::record_error_event(
+                        &self.data_dir,
+                        execution.runtime.adapter_kind.as_str(),
+                        "runtime_exit",
+                        "引擎意外退出",
+                        Some(reason),
+                    );
+                }
                 if matches!(
                     recovery.result.code.as_str(),
                     "agent_run.failed" | "agent_run.cancelled"
@@ -22504,6 +22558,32 @@ impl Core {
         public_failure: Option<RuntimeFailureView>,
         ending_git_observation: Option<git::GitObservation>,
     ) -> bool {
+        if let Some(mut failure) = public_failure.clone() {
+            // One-shot adapters keep exit status in the error chain, separate
+            // from the public stderr. Extract only the number, not raw output.
+            if let Some(code) = error.chain().find_map(|cause| {
+                let text = cause.to_string();
+                let (_, status) = text
+                    .split_once("exit status: ")
+                    .or_else(|| text.split_once("exit code: "))?;
+                status.split_whitespace().next()?.parse::<i32>().ok()
+            }) {
+                failure.summary.push_str(&format!(" · exitCode={code}"));
+            }
+            crate::crash_log::record_runtime_failure(&self.data_dir, &failure);
+        } else {
+            let detail = crate::runtime_failure::sanitize_public_runtime_error(
+                &error.to_string(),
+                &[(&self.data_dir, "<data-dir>")],
+            );
+            crate::crash_log::record_error_event(
+                &self.data_dir,
+                execution.runtime.adapter_kind.as_str(),
+                error_code,
+                "引擎启动失败",
+                detail.as_deref(),
+            );
+        }
         let failure = {
             let mut database = self.database.lock().await;
             let service = ExecutionRuntimeService::default();
@@ -22685,6 +22765,9 @@ impl Core {
     ) {
         let public_failure =
             dispatch_public_failure(candidate, "runtime_configuration_invalid", error);
+        if let Some(failure) = &public_failure {
+            crate::crash_log::record_runtime_failure(&self.data_dir, failure);
+        }
         let ending_git_observation = self
             .observe_run_git(&candidate.project_binding_kind, &candidate.project_path)
             .await;
@@ -26041,6 +26124,11 @@ async fn persist_pi_prompt_completion(
         };
         match terminal {
             Ok(terminal) if terminal.result.status != CommandResultStatus::Rejected => {
+                if !terminal.replayed
+                    && let Some(failure) = &public_failure
+                {
+                    crate::crash_log::record_runtime_failure(&core.data_dir, failure);
+                }
                 core.planned_shutdown
                     .remove_active(&ActiveExecutionKey::new(agent_run_id, execution_epoch))
                     .await;
@@ -29096,6 +29184,11 @@ async fn persist_acp_prompt_completion(
         };
         match terminal {
             Ok(terminal) if terminal.result.status != CommandResultStatus::Rejected => {
+                if !terminal.replayed
+                    && let Some(failure) = &public_failure
+                {
+                    crate::crash_log::record_runtime_failure(&core.data_dir, failure);
+                }
                 core.planned_shutdown
                     .remove_active(&ActiveExecutionKey::new(agent_run_id, execution_epoch))
                     .await;
@@ -30299,6 +30392,11 @@ async fn process_agent_run_codex_message(
         };
         match terminal {
             Ok(terminal) if terminal.result.status != CommandResultStatus::Rejected => {
+                if !terminal.replayed
+                    && let Some(failure) = &public_failure
+                {
+                    crate::crash_log::record_runtime_failure(&core.data_dir, failure);
+                }
                 core.planned_shutdown
                     .remove_active(&ActiveExecutionKey::new(agent_run_id, execution_epoch))
                     .await;
@@ -37221,6 +37319,58 @@ done
             assert_eq!(check.status, DiagnosticStatus::Ok);
             assert!(check.facts.is_empty());
         }
+    }
+
+    #[test]
+    fn diagnostics_show_product_runtimes_plus_only_active_legacy_selections() {
+        let selected = BTreeMap::from([(AdapterKind::TraeCnCli, 1), (AdapterKind::CopilotCli, 0)]);
+        for health in [json!({}), Value::Null] {
+            let checks = runtime_diagnostic_checks(&health, &selected, true, "now");
+            let ids = checks
+                .iter()
+                .filter_map(|c| c.subject_id.as_deref())
+                .collect::<BTreeSet<_>>();
+            assert_eq!(
+                ids,
+                BTreeSet::from([
+                    "pi",
+                    "codex-cli",
+                    "claude-code-cli",
+                    "deepseek-harness",
+                    "trae-cn-cli",
+                ])
+            );
+            if health.is_null() {
+                assert!(
+                    checks
+                        .iter()
+                        .all(|c| c.code == "runtime_snapshot_unavailable")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn diagnostics_never_promote_pi_by_version_alone_or_over_a_failed_check() {
+        let mut health = json!({"runtimeAvailability": [{
+            "runtimeKind": "pi", "status": "found_uninspected", "checking": false,
+            "reportedVersion": crate::embedded_pi::EMBEDDED_PI_VERSION,
+        }]});
+        let status = |health: &Value| {
+            runtime_diagnostic_checks(health, &BTreeMap::from([(AdapterKind::Pi, 1)]), true, "now")
+                .into_iter()
+                .find(|row| row.id == "runtime:pi")
+                .unwrap()
+                .status
+        };
+        assert_eq!(status(&health), DiagnosticStatus::Unknown);
+        health["runtimeAvailability"][0]["verifiedBundledPi"] = json!(true);
+        assert_eq!(status(&health), DiagnosticStatus::Ok);
+        health["runtimeAvailability"][0]["checking"] = json!(true);
+        assert_eq!(status(&health), DiagnosticStatus::Unknown);
+        health["runtimeAvailability"][0]["checking"] = json!(false);
+        health["runtimeAvailability"][0]["diagnosticCode"] = json!("runtime_probe_timed_out");
+        assert_eq!(status(&health), DiagnosticStatus::Unknown);
     }
 
     #[test]

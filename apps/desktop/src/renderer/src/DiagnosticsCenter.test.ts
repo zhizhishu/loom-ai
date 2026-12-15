@@ -2,9 +2,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { DiagnosticCheck } from '@contracts'
+import { safeErrorText } from './runtime-error-log'
 import {
   DiagnosticsCenter,
   DiagnosticsOverview,
+  RecentErrors,
   diagnosticClipboardText,
   diagnosticActionForCheck,
   diagnosticCheckDetail,
@@ -169,6 +171,65 @@ describe('DiagnosticsCenter projections', () => {
     })
     expect(diagnosticActionForCheck(unused)).toBeNull()
     expect(diagnosticCheckDetail(unused)).toBe('暂未使用')
+  })
+
+  it('shows a single runtime status followed by the version or an actionable reason', () => {
+    const pi = check({
+      id: 'runtime:pi', group: 'agent_runtimes', subjectKind: 'runtime', subjectId: 'pi',
+      status: 'unknown', code: 'runtime_check_incomplete',
+      facts: [{ key: 'reportedVersion', value: '1.8.0' }]
+    })
+    expect(diagnosticCheckDetail(pi)).toBe('版本 1.8.0')
+    expect(diagnosticCheckDetail({ ...pi, facts: [] })).toContain('重新检测')
+    expect(diagnosticCheckDetail({ ...pi, status: 'attention', code: 'runtime_missing' }))
+      .toContain('找不到所选的 AI 引擎。 · 版本 1.8.0')
+    expect(diagnosticCheckDetail({ ...pi, status: 'ok', code: 'runtime_bundled_ready' }))
+      .toBe('内置引擎已就绪 · 版本 1.8.0')
+  })
+
+  it('counts the four product engines, extensions and only selected legacy engines', () => {
+    const checks = ['pi', 'claude-code-cli', 'codex-cli', 'deepseek-harness', 'copilot-cli', 'opencode-cli']
+      .map(subjectId => check({
+        id: 'runtime:' + subjectId, subjectKind: 'runtime', group: 'agent_runtimes', subjectId,
+        facts: [{ key: 'usedByMemberCount', value: '0' }]
+      }))
+    const render = () => renderToStaticMarkup(createElement(DiagnosticsOverview, { report: {
+      schemaVersion: 1, checkedAt: observedAt, checks, summary: { ok: 6, attention: 0, unknown: 0 }
+    } }))
+    expect(render()).toContain('4 项正常，0 项需要处理，0 项暂时无法确认。')
+    checks.push(check({
+      id: 'runtime:trae-cn-cli', subjectKind: 'runtime', group: 'agent_runtimes', subjectId: 'trae-cn-cli',
+      status: 'attention', facts: [{ key: 'usedByMemberCount', value: '1' }]
+    }), check({ id: 'mcp-config', group: 'managed_content', status: 'unknown' }))
+    expect(render()).toContain('4 项正常，1 项需要处理，1 项暂时无法确认。')
+  })
+
+  it('expands recent errors and copies both local sources without leaking credentials', () => {
+    const crash = check({
+      id: 'recent-errors', subjectKind: 'crash_log', status: 'attention', code: 'recent_errors',
+      facts: [{ key: observedAt, value: 'loom-host · panic · main.rs:7:2\nworker' }]
+    })
+    const errors = [{
+      time: observedAt, kind: 'error' as const,
+      message: safeErrorText('failed: Bearer tiny'), stack: safeErrorText('view.ts:4:2\ntoken=hidden')
+    }]
+    const html = renderToStaticMarkup(createElement(RecentErrors, { check: crash, errors }))
+    expect(html).toContain('最近错误与崩溃日志')
+    expect(html).toMatch(/<details[^>]*open/)
+    const text = diagnosticClipboardText({
+      schemaVersion: 1, checkedAt: observedAt, checks: [crash], summary: { ok: 0, attention: 1, unknown: 0 }
+    }, errors)
+    for (const result of [html, text]) {
+      expect(result).toContain('main.rs:7:2')
+      expect(result).toContain('view.ts:4:2')
+      expect(result).toContain('[REDACTED]')
+      expect(result).not.toMatch(/tiny|hidden/)
+    }
+    const clear = renderToStaticMarkup(createElement(RecentErrors, {
+      check: { ...crash, status: 'ok', facts: [] }, errors: []
+    }))
+    expect(clear).toContain('近期无崩溃或致命错误')
+    expect(clear).not.toContain('<details')
   })
 
   it('filters unknown separately from actionable issues', () => {

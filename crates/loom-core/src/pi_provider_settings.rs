@@ -16,8 +16,7 @@
 //! `$NAME` through dist/core/resolve-config-value.js, the contract mirrored by
 //! scripts/loom-v2-runtime-execution.mjs:333-376) and the value lives in the existing encrypted
 //! shared runtime environment (`member_environment::common`) for both Pi and DeepSeek Harness.
-//! Only that one provider section and `defaultProvider`/`defaultModel` are written; every other
-//! key of both files is preserved.
+//! Only the selected model, its connection, Pi defaults and native compaction limits are edited.
 use crate::{agent_profile::AdapterKind, db::Database, member_environment::common};
 use anyhow::{Context, Result, ensure};
 use rusqlite::Connection;
@@ -60,8 +59,7 @@ pub const SUPPORTED_APIS: [&str; 5] = [
     "google-generative-ai",
 ];
 
-/// Numbers a model created through the settings form carries; a profile written by
-/// scripts/loom-v2-runtime-execution.mjs:333-376 always keeps the Run's own values instead.
+/// Conservative fallback for custom IDs without declared model limits.
 const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 const DEFAULT_MAX_TOKENS: u64 = 32_768;
 const MODELS_FILE: &str = "models.json";
@@ -71,7 +69,7 @@ const MODELS_LABEL: &str = "Pi 的 models.json";
 const SETTINGS_LABEL: &str = "Pi 的 settings.json";
 const DSH_PATCH_LABEL: &str = "DSH 的 profiles/acp/cordis.patch.yml";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SaveParams {
     pub base_url: String,
@@ -86,6 +84,11 @@ pub struct SaveParams {
     /// Whether this model supports Pi thinking levels. Omitted, a new model follows its ID.
     #[serde(default)]
     pub reasoning: Option<bool>,
+    pub context_window: Option<u64>,
+    pub max_tokens: Option<u64>,
+    pub compaction_enabled: Option<bool>,
+    pub compaction_reserve_tokens: Option<u64>,
+    pub compaction_keep_recent_tokens: Option<u64>,
     /// Shared environment revision the form was rendered from; a concurrent edit is refused.
     pub key_revision: i64,
 }
@@ -475,16 +478,17 @@ fn snapshot(
         .map(str::to_owned)
         .or_else(|| model_ids.first().and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_default();
-    // Only the value actually stored for the reported model is echoed; a model saved before
-    // this field existed keeps reporting nothing instead of a guessed capability.
-    let reasoning = section
+    let model = section
         .and_then(|section| section.get("models"))
         .and_then(Value::as_array)
         .and_then(|models| {
             models
                 .iter()
                 .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
-        })
+        });
+    let limits = PiLimits::resolve(&model_id, model, settings, &SaveParams::default())?;
+    // Models saved before reasoning was introduced still report no flag.
+    let reasoning = model
         .and_then(|model| model.get("reasoning"))
         .and_then(Value::as_bool);
     let stored = common::get(connection, AdapterKind::Pi)?;
@@ -509,6 +513,11 @@ fn snapshot(
         "api": api,
         "modelIds": model_ids,
         "modelId": model_id,
+        "contextWindow": limits.window,
+        "maxTokens": limits.output,
+        "compactionEnabled": limits.enabled,
+        "compactionReserveTokens": limits.reserve,
+        "compactionKeepRecentTokens": limits.keep,
         "apiKeyEnv": api_key_env,
         "keyConfigured": key.is_some(),
         "keyLast4": key.map(|value| last4(&value)),
@@ -520,14 +529,89 @@ fn snapshot(
     Ok(snapshot)
 }
 
+struct PiLimits {
+    window: u64,
+    output: u64,
+    enabled: bool,
+    reserve: u64,
+    keep: u64,
+}
+
+impl PiLimits {
+    fn resolve(
+        model_id: &str,
+        model: Option<&Value>,
+        settings: &Map<String, Value>,
+        edits: &SaveParams,
+    ) -> Result<Self> {
+        // Only inherited values may be capped when a smaller window is chosen.
+        // Explicit values must fit even if compaction is currently disabled.
+        let tokens = |edit: Option<u64>, stored: Option<&Value>, fallback: u64, min, max, name| {
+            let inherited = stored.and_then(Value::as_u64).unwrap_or(fallback);
+            let value = edit.unwrap_or_else(|| inherited.clamp(min, max));
+            ensure!(
+                (min..=max).contains(&value),
+                "{name}须在 {min} 到 {max} 之间。"
+            );
+            Ok(value)
+        };
+        let id = model_id.to_ascii_lowercase();
+        let (window, output) = if id.contains("deepseek-v4") || id.contains("gemini") {
+            (1_000_000, 65_536)
+        } else if id.contains("claude") {
+            (200_000, 65_536)
+        } else {
+            (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS)
+        };
+        let window = tokens(
+            edits.context_window,
+            model.and_then(|m| m.get("contextWindow")),
+            window,
+            4_096,
+            2_000_000,
+            "上下文窗口",
+        )?;
+        let compaction = settings.get("compaction");
+        Ok(Self {
+            window,
+            output: tokens(
+                edits.max_tokens,
+                model.and_then(|m| m.get("maxTokens")),
+                output,
+                256,
+                window,
+                "最大输出长度",
+            )?,
+            enabled: edits
+                .compaction_enabled
+                .or_else(|| compaction?.get("enabled")?.as_bool())
+                .unwrap_or(true),
+            reserve: tokens(
+                edits.compaction_reserve_tokens,
+                compaction.and_then(|c| c.get("reserveTokens")),
+                16_384,
+                1_024,
+                window / 2,
+                "触发预留",
+            )?,
+            keep: tokens(
+                edits.compaction_keep_recent_tokens,
+                compaction.and_then(|c| c.get("keepRecentTokens")),
+                20_000,
+                1_024,
+                window / 2,
+                "保留近期对话",
+            )?,
+        })
+    }
+}
+
 fn default_model(model_id: &str, reasoning: Option<bool>) -> Value {
     json!({
         "id": model_id,
         "name": model_id,
         "reasoning": reasoning.unwrap_or_else(|| model_id_suggests_reasoning(model_id)),
         "input": ["text"],
-        "contextWindow": DEFAULT_CONTEXT_WINDOW,
-        "maxTokens": DEFAULT_MAX_TOKENS,
     })
 }
 
@@ -638,22 +722,31 @@ pub fn rotate_retired_managed_model(database: &mut Database, data_dir: &Path) ->
         .filter(|value| SUPPORTED_APIS.contains(value))
         .unwrap_or(DEFAULT_API)
         .to_owned();
-    save(
+    save_provider(
         database,
         data_dir,
         SaveParams {
             base_url,
             model_id: DSH_MODEL_ID.to_owned(),
             api: Some(api),
-            api_key: None,
-            reasoning: None,
             key_revision,
+            ..SaveParams::default()
         },
+        true,
     )?;
     Ok(true)
 }
 
 pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Result<Value> {
+    save_provider(database, data_dir, params, false)
+}
+
+fn save_provider(
+    database: &mut Database,
+    data_dir: &Path,
+    params: SaveParams,
+    retire_managed_glm: bool,
+) -> Result<Value> {
     let home = runtime_home(data_dir);
     let models_path = confined_file(&home, MODELS_FILE)?;
     let settings_path = confined_file(&home, SETTINGS_FILE)?;
@@ -697,12 +790,12 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
     // Corrupt JSON stops here, before the encrypted key or either file is touched.
     let mut models = read_json(&models_path, MODELS_LABEL)?;
     let mut settings = read_json(&settings_path, SETTINGS_LABEL)?;
-    let existing = section(&models)?.cloned();
+    let existing = section(&models)?;
     // Omitting the protocol keeps the one in force for the selected model, so a Key-only save of
     // an anthropic or unknown stored protocol never falls back to Chat Completions. An explicit
     // value must be selectable, or exactly the unknown value already in force: a stray `api`
     // left on some other old model does not make a new unknown protocol acceptable.
-    let current_api = effective_api(existing.as_ref(), model_id);
+    let current_api = effective_api(existing, model_id);
     let api = match requested_api {
         Some(requested) => {
             ensure!(
@@ -728,34 +821,7 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
         patch = read_patch(&patch_path)?;
         update_patch(&mut patch, base_url)?;
     }
-    let name = existing
-        .as_ref()
-        .and_then(|section| section.get("name"))
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("LOOM");
-    // A model edited earlier keeps its own numbers; a new id gets the documented fallback.
-    let mut model = existing
-        .as_ref()
-        .and_then(|section| section.get("models"))
-        .and_then(Value::as_array)
-        .and_then(|models| {
-            models
-                .iter()
-                .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
-        })
-        .cloned()
-        .unwrap_or_else(|| default_model(model_id, params.reasoning));
-    // A model-level `api` would win over the section's (provider-composer.js:49) and silently
-    // override the protocol this form shows, so the save clears that override. An explicit
-    // reasoning choice is the only thing that rewrites a stored model's flag; omitting it keeps
-    // exactly the fields that model already had.
-    if let Some(model) = model.as_object_mut() {
-        model.remove("api");
-        if let Some(reasoning) = params.reasoning {
-            model.insert("reasoning".into(), json!(reasoning));
-        }
-    }
+    let api = api.to_owned();
     let providers = models
         .entry("providers")
         .or_insert_with(|| json!({}))
@@ -763,16 +829,52 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
         .with_context(|| {
             format!("{MODELS_LABEL} 中的 providers 必须是一个对象；未写入任何修改。")
         })?;
-    providers.insert(
-        PROVIDER_ID.to_owned(),
-        json!({
-            "name": name,
-            "baseUrl": base_url,
-            "apiKey": format!("${API_KEY_ENV}"),
-            "api": api,
-            "models": [model],
-        }),
-    );
+    let provider = providers
+        .entry(PROVIDER_ID)
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("Pi 连接必须是一个对象。")?;
+    if text(Some(provider), "name").is_empty() {
+        provider.insert("name".into(), json!("LOOM"));
+    }
+    provider.insert("baseUrl".into(), json!(base_url));
+    provider.insert("apiKey".into(), json!(format!("${API_KEY_ENV}")));
+    provider.insert("api".into(), json!(api));
+    let catalog = provider
+        .entry("models")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .context("Pi 模型列表必须是数组。")?;
+    // An editor save never removes another model, even when switching to the managed default.
+    if retire_managed_glm {
+        catalog.retain(|m| m["id"] != "glm-5.3");
+    }
+    let index = match catalog.iter().position(|m| m["id"] == model_id) {
+        Some(index) => index,
+        None => {
+            catalog.push(default_model(model_id, params.reasoning));
+            catalog.len() - 1
+        }
+    };
+    let model = &mut catalog[index];
+    let limits = PiLimits::resolve(model_id, Some(model), &settings, &params)?;
+    // A model-level api would override the selected protocol in Pi.
+    if let Some(fields) = model.as_object_mut() {
+        fields.remove("api");
+        if let Some(reasoning) = params.reasoning {
+            fields.insert("reasoning".into(), json!(reasoning));
+        }
+        fields.insert("contextWindow".into(), json!(limits.window));
+        fields.insert("maxTokens".into(), json!(limits.output));
+    }
+    let compaction = settings
+        .entry("compaction")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("Pi 的 compaction 必须是一个对象；未写入任何修改。")?;
+    compaction.insert("enabled".into(), json!(limits.enabled));
+    compaction.insert("reserveTokens".into(), json!(limits.reserve));
+    compaction.insert("keepRecentTokens".into(), json!(limits.keep));
     settings.insert("defaultProvider".into(), json!(PROVIDER_ID));
     settings.insert("defaultModel".into(), json!(model_id));
     // The key is committed first: a later file failure leaves the previous configuration intact.

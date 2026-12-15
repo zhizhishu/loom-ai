@@ -5,7 +5,10 @@ import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
 import { Icon, type IconName } from './loom-native/icons'
 
-export type PiModelProviderDraft = {
+type PiLimits = Pick<PiModelProviderSettings,
+  'contextWindow' | 'maxTokens' | 'compactionEnabled' | 'compactionReserveTokens' | 'compactionKeepRecentTokens'>
+
+export type PiModelProviderDraft = PiLimits & {
   baseUrl: string
   modelId: string
   /** Exact Pi protocol string written to models.json; a stored protocol is echoed back as it is. */
@@ -104,6 +107,51 @@ function storedPiModelReasoning(settings: PiModelProviderSettings | null): boole
   return typeof value === 'boolean' ? value : null
 }
 
+const PI_PRESETS = [
+  { label: '128K / 32K', contextWindow: 128_000, maxTokens: 32_768 },
+  { label: '200K / 64K', contextWindow: 200_000, maxTokens: 65_536 },
+  { label: '1M / 64K', contextWindow: 1_000_000, maxTokens: 65_536 }
+] as const
+
+// Mirror PiLimits::resolve for unsaved IDs. Model limits belong to one ID; compaction is shared.
+function piLimits(saved: PiModelProviderSettings | null, modelId: string, edits: PiLimits = {}): Required<PiLimits> {
+  const id = modelId.trim()
+  const model = saved?.modelId === id ? saved : null
+  const preset = /deepseek-v4|gemini/i.test(id) ? PI_PRESETS[2] : /claude/i.test(id) ? PI_PRESETS[1] : PI_PRESETS[0]
+  const contextWindow = edits.contextWindow ?? model?.contextWindow ?? preset.contextWindow
+  const half = Math.floor(contextWindow / 2)
+  return {
+    contextWindow,
+    maxTokens: edits.maxTokens ?? Math.min(contextWindow, model?.maxTokens ?? preset.maxTokens),
+    compactionEnabled: edits.compactionEnabled ?? saved?.compactionEnabled ?? true,
+    compactionReserveTokens: edits.compactionReserveTokens ?? Math.min(half, saved?.compactionReserveTokens ?? 16_384),
+    compactionKeepRecentTokens: edits.compactionKeepRecentTokens ?? Math.min(half, saved?.compactionKeepRecentTokens ?? 20_000)
+  }
+}
+
+function inRange(value: number, min: number, max: number): boolean {
+  return Number.isInteger(value) && value >= min && value <= max
+}
+
+function limitError(limits: Required<PiLimits>): string | null {
+  const { contextWindow, maxTokens, compactionEnabled, compactionReserveTokens, compactionKeepRecentTokens } = limits
+  const half = Math.floor(contextWindow / 2)
+  if (!inRange(contextWindow, 4096, 2_000_000)) return uiAttribute('上下文窗口请填 4,096 到 2,000,000 之间的整数。')
+  if (!inRange(maxTokens, 256, contextWindow)) return uiAttribute('最大输出长度请填 256 到 {0} 之间的整数。', contextWindow.toLocaleString('en-US'))
+  if (compactionEnabled && (!inRange(compactionReserveTokens, 1024, half) || !inRange(compactionKeepRecentTokens, 1024, half))) {
+    return uiAttribute('预留和保留的数量都请填 1,024 到 {0} 之间的整数。', half.toLocaleString('en-US'))
+  }
+  return null
+}
+
+function compactionPreview(limits: Required<PiLimits>): string {
+  if (!limits.compactionEnabled) return uiAttribute('已关闭自动压缩，上下文超限时模型将直接报错。')
+  const trigger = limits.contextWindow - limits.compactionReserveTokens
+  return uiAttribute('上下文用到约 {0} / {1}（{2}%）时自动压缩，压缩后保留约 {3} tokens 的近期对话。',
+    trigger.toLocaleString('en-US'), limits.contextWindow.toLocaleString('en-US'),
+    (100 * trigger / limits.contextWindow).toFixed(2), limits.compactionKeepRecentTokens.toLocaleString('en-US'))
+}
+
 /**
  * Saves the one Pi provider section with its shared environment key, then asks the existing
  * runtime check to revalidate Pi. The key never comes back: only its name and last four
@@ -111,10 +159,16 @@ function storedPiModelReasoning(settings: PiModelProviderSettings | null): boole
  */
 export async function savePiModelProvider(client: Pick<ThreadClient, 'request'>, draft: PiModelProviderDraft): Promise<PiModelProviderSettings> {
   const baseUrl = draft.baseUrl.trim(), modelId = draft.modelId.trim(), apiKey = draft.apiKey.trim()
+  const { contextWindow, maxTokens, compactionEnabled, compactionReserveTokens, compactionKeepRecentTokens } = draft
   if (!baseUrl) throw new Error(uiAttribute('请填写网关地址。'))
   if (!modelId) throw new Error(uiAttribute('请填写模型 ID。'))
   const saved = await client.request<PiModelProviderSettings>('pi.modelProvider.save', {
     baseUrl, modelId, api: draft.api, keyRevision: draft.keyRevision, reasoning: draft.reasoning,
+    ...(contextWindow !== undefined ? { contextWindow } : {}),
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(compactionEnabled !== undefined ? { compactionEnabled } : {}),
+    ...(compactionReserveTokens !== undefined ? { compactionReserveTokens } : {}),
+    ...(compactionKeepRecentTokens !== undefined ? { compactionKeepRecentTokens } : {}),
     ...(apiKey ? { apiKey } : {})
   })
   await client.request('runtime.product.check', { runtimeKind: 'pi' })
@@ -128,6 +182,8 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   const [baseUrl, setBaseUrl] = useState(''), [modelId, setModelId] = useState(''), [api, setApi] = useState<string>(DEFAULT_PI_PROVIDER_API), [apiKey, setApiKey] = useState('')
   // null = 用户还没点过开关：显示按模型名判断/后端已存的默认值；点过之后一直听用户的。
   const [reasoningChoice, setReasoningChoice] = useState<boolean | null>(null)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [edits, setEdits] = useState<PiLimits>({})
   const [busy, setBusy] = useState<'load' | 'save' | null>('load')
   const [errorState, setErrorState] = useState<{ message: string; source: 'load' | 'save' } | null>(null)
   const error = errorState?.message ?? null
@@ -138,12 +194,26 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   const savedReasoning = saved === null ? false : storedReasoning ?? piModelReasoningSupported(saved.modelId)
   // 后端已存的旗标只属于它保存的那个模型；用户改了模型 ID 就回到按名字判断（手动改过则保持）。
   const reasoning = reasoningChoice ?? (saved !== null && modelId === saved.modelId ? savedReasoning : piModelReasoningSupported(modelId))
-  const state = useRef({ saved, baseUrl, modelId, api, apiKey, reasoning, busy })
-  state.current = { saved, baseUrl, modelId, api, apiKey, reasoning, busy }
+  const limits = piLimits(saved, modelId, edits)
+  const invalid = limitError(limits)
+  // Submit only explicit changes, not preview defaults or hidden inputs. Key-only saves
+  // keep the native values even when an older server didn't include them in its snapshot.
+  const changes = { ...edits }
+  if (!limits.compactionEnabled) {
+    delete changes.compactionReserveTokens
+    delete changes.compactionKeepRecentTokens
+  }
+  for (const field of Object.keys(changes) as (keyof PiLimits)[]) {
+    const modelLimit = field === 'contextWindow' || field === 'maxTokens'
+    if ((!modelLimit || saved?.modelId === modelId.trim()) && changes[field] === saved?.[field]) delete changes[field]
+  }
+  const state = useRef({ saved, baseUrl, modelId, api, apiKey, reasoning, changes, invalid, busy })
+  state.current = { saved, baseUrl, modelId, api, apiKey, reasoning, changes, invalid, busy }
   const accept = (next: PiModelProviderSettings): void => {
     // A stored protocol the selector does not know is kept verbatim; only a truly absent one
     // falls back to the default, so a Key-only save never rewrites the protocol.
     setSaved(next); setBaseUrl(next.baseUrl); setModelId(next.modelId); setApi(next.api || DEFAULT_PI_PROVIDER_API); setApiKey(''); setErrorState(null)
+    setEdits({})
   }
 
   useEffect(() => {
@@ -162,13 +232,13 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
 
   const save = async (): Promise<void> => {
     const current = state.current
-    if (current.busy || !current.saved) return
+    if (current.busy || !current.saved || current.invalid) return
     const request = ++sequence.current
     setBusy('save'); setCompleted(false); setErrorState(null)
     try {
       const next = await savePiModelProvider(client, {
         baseUrl: current.baseUrl, modelId: current.modelId, api: current.api, apiKey: current.apiKey,
-        keyRevision: current.saved.keyRevision, reasoning: current.reasoning
+        keyRevision: current.saved.keyRevision, reasoning: current.reasoning, ...current.changes
       })
       if (sequence.current === request) { accept(next); setCompleted(true) }
     } catch (nextError) {
@@ -183,7 +253,7 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   const reasoningDirty = reasoning !== savedReasoning
   const dirty = saved !== null && (
     baseUrl !== saved.baseUrl || modelId !== saved.modelId || api !== (saved.api || DEFAULT_PI_PROVIDER_API) || apiKey.trim() !== ''
-    || reasoningDirty
+    || reasoningDirty || Object.keys(changes).length > 0
   )
   const hint = saved?.keyConfigured
     ? saved.keyLast4 ? uiAttribute('已保存 Key（末尾 {0}）；留空表示不修改。', saved.keyLast4) : uiAttribute('已保存 Key；留空表示不修改。')
@@ -191,6 +261,20 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   const statusText = piProviderStatusText({ busy, errorSource: errorState?.source ?? null, completed, dirty, saved: saved !== null })
   const statusTone = error ? 'is-error' : busy === 'save' || dirty ? 'is-dirty' : completed || saved ? 'is-ok' : ''
   const radioName = `${id}-api`
+  const changeLimits = (next: PiLimits): void => {
+    setCompleted(false)
+    setEdits(previous => ({ ...previous, ...next }))
+  }
+  const tokenInput = (field: Exclude<keyof PiLimits, 'compactionEnabled'>, label: string, min: number, max: number) => {
+    const value = limits[field]
+    return <label className="pi-provider-field">
+      <span>{label}</span>
+      <input aria-label={label} type="number" inputMode="numeric" step={1} min={min} max={Number.isFinite(max) ? max : undefined}
+        value={Number.isFinite(value) ? value : ''} disabled={locked || !advancedOpen}
+        aria-invalid={!inRange(value, min, max)} onChange={event => changeLimits({ [field]: event.target.valueAsNumber })}/>
+    </label>
+  }
+  const half = Math.floor(limits.contextWindow / 2)
   return <section className="runtime-startup-section pi-provider-panel" aria-labelledby={`${id}-title`}>
     <header className="pi-provider-heading">
       <div>
@@ -250,9 +334,44 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
       <p className="pi-provider-key-hint"><UiText zh={"开启后可以在对话里选思考深度。按模型名自动判断，可以手动改"}/></p>
     </div>
 
+    <div>
+      <button className="quiet-button" type="button" aria-expanded={advancedOpen} aria-controls={`${id}-advanced`}
+        onClick={() => setAdvancedOpen(open => !open)}>
+        <Icon name={advancedOpen ? 'down' : 'right'} size={15}/>
+        <UiText zh={"高级设置（上下文与压缩）"}/>
+      </button>
+      <div id={`${id}-advanced`} className="ln-collapse" data-open={advancedOpen} aria-hidden={!advancedOpen}>
+        <div>
+          <div className="pi-provider-secret-card">
+            <div className="runtime-startup-inspection">
+              {PI_PRESETS.map(({ label, contextWindow, maxTokens }) => <button key={label} className="quiet-button" type="button"
+                disabled={locked || !advancedOpen} aria-pressed={limits.contextWindow === contextWindow && limits.maxTokens === maxTokens}
+                onClick={() => changeLimits({ contextWindow, maxTokens })}>{label}</button>)}
+            </div>
+            <div className="pi-provider-secret-grid">
+              {tokenInput('contextWindow', uiAttribute('上下文窗口（tokens）'), 4096, 2_000_000)}
+              {tokenInput('maxTokens', uiAttribute('最大输出长度（tokens）'), 256, limits.contextWindow)}
+            </div>
+            <p className="pi-provider-key-hint"><UiText zh={"填模型实际支持的上下文长度，用于计算用量和何时自动压缩。"}/></p>
+            <label>
+              <input type="checkbox" checked={limits.compactionEnabled} disabled={locked || !advancedOpen}
+                aria-label={uiAttribute('自动压缩')} onChange={event => changeLimits({ compactionEnabled: event.target.checked })}/>
+              <span><UiText zh={"自动压缩"}/></span>
+            </label>
+            {limits.compactionEnabled && <div className="pi-provider-secret-grid">
+              {tokenInput('compactionReserveTokens', uiAttribute('触发预留（tokens）'), 1024, half)}
+              {tokenInput('compactionKeepRecentTokens', uiAttribute('保留近期对话（tokens）'), 1024, half)}
+            </div>}
+            {!invalid && <p className="pi-provider-key-hint" aria-live="polite">{compactionPreview(limits)}</p>}
+          </div>
+        </div>
+      </div>
+      {invalid && <p className="inline-error" role="alert">{invalid}</p>}
+    </div>
+
     <footer className="pi-provider-footer">
       <span className={`pi-provider-footer-state ${statusTone}`}>{statusText}</span>
-      <button className="quiet-button pi-provider-save" type="button" disabled={locked || !saved} onClick={() => void save()}>
+      <button className="quiet-button pi-provider-save" type="button" disabled={locked || !saved || !!invalid} onClick={() => void save()}>
         {busy === 'save' ? uiAttribute('正在保存…') : uiAttribute('保存连接')}
       </button>
     </footer>

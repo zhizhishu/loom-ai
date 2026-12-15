@@ -1,5 +1,5 @@
 import {
-  useEffect,
+  useCallback,
   useId,
   useLayoutEffect,
   useMemo,
@@ -55,7 +55,9 @@ export function MemberAvatarCropper({
   compact = false
 }: MemberAvatarCropperProps): React.JSX.Element {
   const stageRef = useRef<HTMLDivElement | null>(null)
-  const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+  const drag = useRef<{ pointerId: number; x: number; y: number; crop: MemberAvatarCrop } | null>(null)
+  const frame = useRef<number | null>(null)
+  const commit = useRef(onChange)
   const [dragging, setDragging] = useState(false)
   const instructionsId = useId()
   const [stageSize, setStageSize] = useState(INITIAL_STAGE_SIZE)
@@ -89,21 +91,40 @@ export function MemberAvatarCropper({
     return () => observer.disconnect()
   }, [])
 
-  useEffect(() => {
-    const cancelDrag = (): void => {
-      drag.current = null
-      setDragging(false)
-    }
-    window.addEventListener('blur', cancelDrag)
-    return () => window.removeEventListener('blur', cancelDrag)
+  // Keep every pointer delta but publish at most one crop per frame.
+  useLayoutEffect(() => {
+    commit.current = onChange
+    if (drag.current && frame.current === null) drag.current.crop = crop
+  }, [crop, onChange])
+
+  const flushDrag = useCallback(() => {
+    if (frame.current === null) return
+    cancelAnimationFrame(frame.current)
+    frame.current = null
+    if (drag.current) commit.current(drag.current.crop)
   }, [])
 
+  const endDrag = useCallback(() => {
+    flushDrag()
+    drag.current = null
+    setDragging(false)
+  }, [flushDrag])
+
+  useLayoutEffect(() => {
+    window.addEventListener('blur', endDrag)
+    return () => {
+      window.removeEventListener('blur', endDrag)
+      flushDrag()
+      drag.current = null
+    }
+  }, [endDrag, flushDrag])
+
   const beginDrag = (event: PointerEvent<HTMLDivElement>): void => {
-    if (disabled) return
+    if (disabled || drag.current) return
     event.currentTarget.focus()
     event.currentTarget.setPointerCapture(event.pointerId)
     setDragging(true)
-    drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+    drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, crop }
   }
 
   const continueDrag = (event: PointerEvent<HTMLDivElement>): void => {
@@ -111,24 +132,14 @@ export function MemberAvatarCropper({
     if (disabled || !current || current.pointerId !== event.pointerId) return
     const deltaX = event.clientX - current.x
     const deltaY = event.clientY - current.y
-    drag.current = { ...current, x: event.clientX, y: event.clientY }
-    onChange(
-      moveAvatarCropFromStageDrag(
-        crop,
-        deltaX,
-        deltaY,
-        sourceWidth,
-        sourceHeight,
-        stageSize
-      )
-    )
+    current.x = event.clientX
+    current.y = event.clientY
+    current.crop = moveAvatarCropFromStageDrag(current.crop, deltaX, deltaY, sourceWidth, sourceHeight, stageSize)
+    frame.current ??= requestAnimationFrame(flushDrag)
   }
 
   const finishDrag = (event: PointerEvent<HTMLDivElement>): void => {
-    if (drag.current?.pointerId === event.pointerId) {
-      drag.current = null
-      setDragging(false)
-    }
+    if (drag.current?.pointerId === event.pointerId) endDrag()
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
@@ -149,10 +160,12 @@ export function MemberAvatarCropper({
     if (disabled) return
     event.preventDefault()
     const multiplier = Math.exp(event.deltaY * 0.0012)
+    const base = drag.current?.crop ?? crop
+    flushDrag()
     onChange(
       resizeAvatarCrop(
-        crop,
-        crop.size * multiplier,
+        base,
+        base.size * multiplier,
         sourceWidth,
         sourceHeight
       )
@@ -170,8 +183,9 @@ export function MemberAvatarCropper({
     else if (event.key === 'ArrowDown') deltaY = step
     else return
     event.preventDefault()
+    flushDrag()
     onChange(
-      nudgeAvatarCrop(crop, deltaX, deltaY, sourceWidth, sourceHeight)
+      nudgeAvatarCrop(drag.current?.crop ?? crop, deltaX, deltaY, sourceWidth, sourceHeight)
     )
   }
 
@@ -189,10 +203,7 @@ export function MemberAvatarCropper({
         onPointerMove={continueDrag}
         onPointerUp={finishDrag}
         onPointerCancel={finishDrag}
-        onLostPointerCapture={() => {
-          drag.current = null
-          setDragging(false)
-        }}
+        onLostPointerCapture={finishDrag}
         onWheel={wheelZoom}
         onKeyDown={handleKeyDown}
       >

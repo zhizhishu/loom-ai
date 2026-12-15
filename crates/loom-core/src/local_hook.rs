@@ -313,6 +313,8 @@ fn valid_pi_tool_name(name: &str) -> bool {
 /// root, drive, backslash, empty/`.`/`..` segment and no trailing separator.
 fn normalized_path_prefix(prefix: &str) -> bool {
     !prefix.is_empty()
+        // The Pi bridge trims before matching. Never let that change a reviewed path.
+        && prefix.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') == prefix
         && prefix.len() <= 256
         && !prefix.bytes().any(|b| matches!(b, b'\\' | b':' | 0))
         && !prefix.chars().any(char::is_control)
@@ -1510,6 +1512,9 @@ mod pi_contract_tests {
             json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"/abs"}]}),
             json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"src/./x"}]}),
             json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"src/"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"read","pathPrefix":" src"}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"read","pathPrefix":"src "}]}),
+            json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"read","pathPrefix":"\u{feff}src"}]}),
             json!({"rules":[{"event":"PreToolUse","action":"deny_tool","toolName":"bash","pathPrefix":"src\\x"}]}),
             json!({"rules":[{"event":"SessionEnd","action":"audit_log"}]}),
             json!({"rules":[{"event":"PostToolUse","action":"audit_log","extra":true}]}),

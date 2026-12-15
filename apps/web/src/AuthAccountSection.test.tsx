@@ -42,6 +42,7 @@ const shell = vi.hoisted(() => {
           effects.push(action)
         }
       },
+      useId: () => 'device-group',
       useCallback: (callback: unknown) => callback
     }
   }
@@ -53,16 +54,17 @@ vi.mock('./auth-mail-copy', () => ({
   authMailError: () => '请求未完成，请稍后重试。'
 }))
 vi.mock('../../desktop/src/renderer/src/interface-language', () => ({
+  uiAttribute: (text: string, ...values: unknown[]) => shell.interpolate(text, values),
   useUiText: () => (text: string, ...values: unknown[]) => shell.interpolate(text, values)
 }))
-vi.mock('../../desktop/src/renderer/src/loom-native/Controls', () => ({ FormMessage: () => null }))
+vi.mock('../../desktop/src/renderer/src/loom-native/Controls', () => ({ FormMessage: () => null, SurfaceDialog: () => null }))
 vi.mock('../../desktop/src/renderer/src/loom-native/SettingsPrimitives', () => ({
   SettingRow: () => null, SettingsLoading: () => null, SettingsSection: () => null
 }))
-vi.mock('../../desktop/src/renderer/src/loom-native/PairedDevicesSection', () => ({ formatDeviceTime: (value: number) => String(value) }))
 vi.mock('../../desktop/src/renderer/src/loom-native/Avatar', () => ({ LoomMark: () => null }))
 
-import { AuthAccountSection, type AccountSnapshot, type AuthAccountPort } from './AuthAccountSection'
+import { LoginDeviceList } from '../../desktop/src/renderer/src/loom-native/PairedDevicesSection'
+import { AuthAccountSection, type AccountDevice, type AccountSnapshot, type AuthAccountPort } from './AuthAccountSection'
 
 type Element = { type: unknown; props: Record<string, unknown> }
 
@@ -100,9 +102,9 @@ const snapshot = (credentials: AccountSnapshot['credentials'], account = ''): Ac
   devices: []
 })
 
-function render(port: AuthAccountPort): unknown {
+function render(port: AuthAccountPort, view?: 'security' | 'devices'): unknown {
   shell.begin()
-  return AuthAccountSection({ port })
+  return AuthAccountSection(view ? { port, view } : { port })
 }
 
 const diagnostics = (tree: unknown): string =>
@@ -134,6 +136,81 @@ const submit = async (tree: unknown): Promise<void> => {
   await (form!.props.onSubmit as (event: { preventDefault(): void }) => Promise<void>)({ preventDefault: () => {} })
   await shell.flush()
 }
+
+describe('account views', () => {
+  const devices = [
+    { deviceId: 'b'.repeat(64), label: 'Phone', pairedAt: 1, lastUsedAt: 2, revokedAt: null },
+    { deviceId: 'a'.repeat(64), label: 'Local', pairedAt: 1, lastUsedAt: 2, revokedAt: null, current: true }
+  ]
+  const port: AuthAccountPort = {
+    load: async () => ({ ...snapshot([]), devices }), beginBind() {}, unbind: async () => {},
+    setPassword: async () => {}, revokeDevice: async () => {}
+  }
+  const sections = (tree: unknown) => walk(tree).map(row => row.props.id).filter(Boolean)
+
+  it('keeps the port-only view and separates security from the device list', async () => {
+    shell.reset()
+    render(port)
+    await shell.flush()
+    expect(sections(render(port))).toEqual(['settings-auth-account', 'settings-auth-devices'])
+    const security = render(port, 'security')
+    expect(sections(security)).toEqual(['settings-auth-account'])
+    expect(walk(security).find(row => row.props.id === 'settings-auth-account')?.props.description).toContain('头像与显示名请在「个人资料」中修改')
+    expect(button(security, '导出我的数据')).toBeDefined()
+    const list = render(port, 'devices')
+    expect(sections(list)).toEqual(['settings-auth-devices'])
+    expect(walk(list).find(row => row.props.rows === devices)?.props.currentId).toBe(devices[1].deviceId)
+    expect(allText(list)).not.toContain('设置密码')
+  })
+
+  it('confirms before signing out other devices and keeps only failures selected after refresh', async () => {
+    shell.reset()
+    const tablet = { ...devices[0], deviceId: 'c'.repeat(64), label: 'Tablet' }
+    const writes: string[] = []
+    const revoked = new Set<string>()
+    const api: AuthAccountPort = {
+      ...port,
+      load: async () => ({ ...snapshot([]), devices: [...devices, tablet].map(row =>
+        revoked.has(row.deviceId) ? { ...row, revokedAt: 3 } : row) }),
+      revokeDevice: async id => {
+        writes.push(id)
+        if (id === tablet.deviceId && writes.length === 2) throw new Error('offline')
+        revoked.add(id)
+      }
+    }
+    const list = () => {
+      const group = walk(render(api, 'devices')).find(element => element.type === LoginDeviceList)!
+      return LoginDeviceList(group.props as Parameters<typeof LoginDeviceList<AccountDevice>>[0])
+    }
+    const dialog = () => walk(list()).find(element => element.props.open === true)!
+    render(api, 'devices')
+    await shell.flush()
+    click(button(list(), '其他登录设备'))
+    click(button(list(), '退出其他全部设备'))
+    expect(writes).toEqual([])
+    click(button(dialog(), '撤销登录'))
+    await shell.flush()
+    const result = list()
+    expect(writes).toEqual([devices[0].deviceId, tablet.deviceId])
+    expect(allText(result)).toContain('已撤销 1 台设备的登录。')
+    expect(allText(result)).toContain('未能撤销：Tablet')
+    expect(walk(result).filter(element => element.props.checked).map(element => element.props['aria-label'])).toEqual(['选择设备：Tablet'])
+    click(button(result, '撤销已选（1）'))
+    click(button(dialog(), '撤销登录'))
+    await shell.flush()
+    expect(writes).toEqual([devices[0].deviceId, tablet.deviceId, tablet.deviceId])
+    expect(walk(list()).filter(element => element.props.checked)).toEqual([])
+  })
+
+  it('does not mistake an unavailable device list for an empty one', async () => {
+    shell.reset()
+    const legacy = { ...port, load: async () => ({ user: snapshot([]).user, credentials: [] }) }
+    render(legacy, 'devices')
+    await shell.flush()
+    expect(walk(render(legacy, 'devices')).some(row => row.props.title === '暂时无法查看登录设备。')).toBe(true)
+    expect(sections(render(legacy))).toEqual(['settings-auth-account'])
+  })
+})
 
 describe('账号页表单：登录账号、凭据 id 与提交体', () => {
   it('以已有密码凭据的登录名预填，提交 {identifier, password} 且不送旧密码', async () => {
