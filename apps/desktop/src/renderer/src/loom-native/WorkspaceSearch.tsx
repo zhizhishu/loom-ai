@@ -32,7 +32,7 @@ export function WorkspaceSearch({ inputRef, results, query, onQuery, onClose, on
       leading: glyph('chat'), open: () => onConversation(item)
     })) },
     { label: t('助手'), rows: results.assistants.map(agent => ({
-      key: 'assistant:' + agent.agentId, title: agent.displayName, detail: t('查看资料、运行方式和能力'),
+      key: 'assistant:' + agent.agentId, title: agent.displayName, detail: t('查看助手资料和能力'),
       leading: <Avatar agent={agent} size={32}/>, open: () => onAssistant(agent.agentId)
     })) },
     { label: t('工作'), rows: results.work.map(item => ({
@@ -77,14 +77,14 @@ export function WorkspaceSearch({ inputRef, results, query, onQuery, onClose, on
   }
 
   return <>
-    <div className="ln-search-field"><Icon name="search"/><input ref={inputRef} autoFocus role="combobox" aria-label={t('全局搜索')}
+    <div className="ln-search-field"><Icon name="search"/><input ref={inputRef} type="search" autoFocus role="combobox" aria-label={t('全局搜索')}
       aria-autocomplete="list" aria-expanded={true} aria-controls={listId} aria-activedescendant={active && optionId(active.key)}
-      placeholder={t('搜索页面、设置、对话、助手、工作或成果…')} value={query} onKeyDown={onKeyDown}
+      placeholder={t('搜对话、助手、设置或文件…')} value={query} onKeyDown={onKeyDown}
       onChange={event => { setCursor(null); onQuery(event.target.value) }}/></div>
     <div className="ln-global-search-results">
       <p className="ln-search-summary" role="status">{query.trim()
-        ? total ? t('找到 {0} 项相关内容', total) : t('没有找到匹配的内容')
-        : t('最近的对话、助手、工作和成果')}</p>
+        ? total ? t('找到 {0} 项', total) : t('没找到相关内容')
+        : t('最近使用')}</p>
       <div role="listbox" id={listId} aria-label={t('搜索结果')}>
         {groups.map(group => group.rows.length > 0 && <section key={group.label} role="group" aria-label={group.label} className="ln-global-search-group">
           <h3 aria-hidden="true">{group.label}</h3>
@@ -96,7 +96,7 @@ export function WorkspaceSearch({ inputRef, results, query, onQuery, onClose, on
           </button>)}
         </section>)}
       </div>
-      {!rows.length && <div className="ln-search-empty"><Icon name="search" size={28}/><p>{t('试试页面名称、设置关键词或文件名。')}</p></div>}
+      {!rows.length && <div className="ln-search-empty"><Icon name="search" size={28}/><p>{t('试试页面名称、设置或文件名')}</p></div>}
     </div>
   </>
 }

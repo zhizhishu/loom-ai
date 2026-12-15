@@ -55,8 +55,8 @@ function engineCards(options: readonly AssistantRuntimeOption[]): AssistantRunti
 
 function engineHint(option: AssistantRuntimeOption): string | null {
   if (option.usable) return option.kind === 'pi' ? null : assistantRuntimeAvailabilityLabel(option)
-  if (option.kind === 'pi') return uiAttribute('请在「设置 › AI 引擎」中检查 Pi 连接')
-  return option.installation ? uiAttribute('请检查连接设置') : uiAttribute('未安装，可在「设置 › AI 引擎」中安装')
+  if (option.kind === 'pi') return uiAttribute('去「设置 › AI 引擎」检查 Pi 连接')
+  return option.installation ? uiAttribute('检查连接设置') : uiAttribute('未安装，可在「设置 › AI 引擎」中安装')
 }
 
 /**
@@ -159,7 +159,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
       const value = await chooseRoomWorkspace(port, emptyRoomDraft())
       if (value.workspace) { setWorkspace(value.workspace); edited() }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : uiAttribute('未能选择工作区，请重试。'))
+      setError(cause instanceof Error ? cause.message : uiAttribute('没能选中工作目录，请重试'))
     } finally {
       setPicking(false)
     }
@@ -203,7 +203,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
   return <form className="ln-qc-form" onSubmit={event => { event.preventDefault(); void submit() }}>
     <label className="ln-field ln-qc-name"><span>{<UiText zh={"名字"} />}</span>
       <input autoFocus aria-label={uiAttribute('新助手名称')} value={name} maxLength={40} disabled={busy}
-        placeholder={uiAttribute('给这个助手起个名字')}
+        placeholder={uiAttribute('例如：小禾')}
         onBlur={() => setTouched(true)}
         onChange={event => { setName(event.target.value); edited() }}/>
     </label>
@@ -211,7 +211,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
     <details className="ln-qc-avatar" onToggle={event => setAvatarOpen(event.currentTarget.open)}>
       <summary>
         <span>{<UiText zh={"头像"} />}</span>
-        <small className="ln-qc-summary-meta">{avatarRef ? <UiText zh={"已设为自定义头像"} /> : <UiText zh={"正在使用自动头像"} />}</small>
+        <small className="ln-qc-summary-meta">{avatarRef ? <UiText zh={"自定义头像"} /> : <UiText zh={"自动头像"} />}</small>
         <Icon name="down" size={14} className="ln-qc-chevron"/>
       </summary>
       {avatarOpen && <AssistantAvatarPicker client={environment.client} value={avatarRef} disabled={busy}
@@ -221,7 +221,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
       <div className="ln-qc-section-head"><strong>{<UiText zh={"AI 引擎"} />}</strong></div>
       {loading && <p className="ln-qc-muted" role="status">{<UiText zh={"正在读取 AI 引擎…"} />}</p>}
       {optionsError && <div className="ln-qc-error-line">
-        <span>{<UiText zh={"读取 AI 引擎失败"} />}</span>
+        <span>{<UiText zh={"没能加载 AI 引擎列表"} />}</span>
         <button type="button" className="ln-text-action" onClick={() => { void readOptions() }}>{<UiText zh={"重试"} />}</button>
       </div>}
       <div className="ln-qc-engines" role="radiogroup" aria-label={uiAttribute('AI 引擎')}>
@@ -238,7 +238,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
           </button>
         })}
       </div>
-      {!loading && !optionsError && !anyUsable && <p className="ln-qc-muted">{<UiText zh={"暂无可用 AI 引擎，可稍后在助手管理里设置"} />}</p>}
+      {!loading && !optionsError && !anyUsable && <p className="ln-qc-muted">{<UiText zh={"还没有可用的 AI 引擎，可以先创建助手，稍后在「助手管理」里设置"} />}</p>}
     </section>
     <details className="ln-qc-more">
       <summary>
@@ -247,7 +247,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
       </summary>
       <label className="ln-field"><span>{<UiText zh={"人设"} />}</span>
         <textarea aria-label={uiAttribute('人设')} rows={3} value={persona} disabled={busy}
-          placeholder={uiAttribute('可选，写清这个助手负责什么')} onChange={event => { setPersona(event.target.value); edited() }}/>
+          placeholder={uiAttribute('例如：帮我整理会议记录，先列待办，再写摘要')} onChange={event => { setPersona(event.target.value); edited() }}/>
       </label>
       <div className="ln-qc-workspace">
         <p className="ln-qc-workspace-line"><span>{uiAttribute('工作目录：{0}', workspace?.name || uiAttribute('LOOM 自带目录'))}</span>
@@ -258,7 +258,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
     </details>
     {risky.length > 0 && <label className="ln-qc-check">
       <input type="checkbox" checked={acknowledged} disabled={busy} onChange={event => { setAcknowledged(event.target.checked); edited() }}/>
-      <span>{<UiText zh={"我知道这个引擎的默认权限较高"} />}</span>
+      <span>{<UiText zh={"我已了解这个引擎默认拥有较高权限"} />}</span>
     </label>}
     {error && <FormMessage error>{error}</FormMessage>}
     <footer className="ln-form-actions">

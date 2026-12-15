@@ -117,9 +117,9 @@ export function RuntimeInstallHint({ runtimeKind, platform }: { runtimeKind: Pro
   const guide = runtimeInstallGuide(runtimeKind, platform)
   return <div className="ln-runtime-install-hint" data-runtime-install-hint={runtimeKind}>
     <p>{runtimeKind === 'pi'
-      ? t('想用外部 Pi？按官方指南安装 1.8.0 或更新版本，再到连接设置里选择程序路径。')
+      ? t('按官方指南安装 Pi 1.8.0 或更高版本，再在「连接设置」里选择程序路径')
       : runtimeKind === 'deepseek-harness'
-        ? t('按官方指南安装 DSH，完成后点「重新发现」。')
+        ? t('按官方指南安装 DSH，完成后点「重新发现」')
         : t('按官方指南安装。LOOM 不代为下载，也不内置该引擎；完成后点「重新发现」。')}</p>
     {guide && <a className="ln-runtime-install-guide-link" href={guide.docs} target="_blank" rel="noopener noreferrer">{t('打开官方安装指南')}<span aria-hidden="true">↗</span></a>}
     {guide?.command && <div className="ln-runtime-install-command"><span aria-hidden="true">$</span><code>{guide.command}</code></div>}
@@ -172,7 +172,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
       runtimePort.read(),
       workbench
         ? workbench.catalog(threadId)
-        : Promise.reject(new Error(uiAttribute('这台电脑暂时无法列出客户端里的工具和技能。')))
+        : Promise.reject(new Error(uiAttribute('暂时读不到这台电脑上的工具和技能')))
     ])
     if (ticket !== generation.current) return
     setRuntime(runtimeRead.status === 'fulfilled'
@@ -214,8 +214,8 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
       if (result.status === 'rejected') throw new Error(result.message)
       setPendingCheck(null)
       setNotice(current === 'rescan'
-        ? t('已请这台电脑重新查找引擎。')
-        : t('检查结束。你的助手和模型没有改变。'))
+        ? t('已让这台电脑重新查找引擎')
+        : t('检查完成，助手和模型未更改'))
       await load()
     } catch (cause) {
       // 失败留在对话框里，用户可以直接重试或取消，不丢这次动作的身份。
@@ -241,7 +241,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
         <div><h3>{t('当前 Pi')}</h3><span className="ln-runtime-state">{runtimeNeedsInstall(pi) ? t('暂时找不到程序路径') : runtimeStateLabel(pi, piFound, loading)}</span></div>
         {pi?.setupState === 'verified' && <Icon name="check" size={17}/>}
       </div>
-      <p className="ln-native-help">{t('用自带的 Pi 不用另装程序。接入外部 Pi 后，这里显示的是你选用的那一个。')}</p>
+      <p className="ln-native-help">{t('切换到外部 Pi 后，这里会显示它的状态')}</p>
       <details className="ln-native-source">
         <summary>{t('版本、模型与程序路径')}</summary>
         <p>{t('版本')} · {pi?.reportedVersion ?? t('尚未核验')} · {t('模型')} · {pi?.modelCatalog.modelCount ?? '—'}</p>
@@ -249,13 +249,13 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
         {piDetail && <p>{piDetail}</p>}
       </details>
       {!piBlocked && <div className="ln-runtime-actions">
-        <button type="button" className="ln-action" disabled={busy} aria-label={t('{0} 连接设置', 'Pi')} onClick={() => setConnectionRuntime('pi')}>{t('连接设置')}</button>
+        <button type="button" className="ln-action is-primary" disabled={busy} aria-label={t('{0} 连接设置', 'Pi')} onClick={() => setConnectionRuntime('pi')}>{t('连接设置')}</button>
         <button type="button" className="ln-action" data-testid="runtime-check-pi" disabled={busy || !piFound} onClick={() => { setError(''); setPendingCheck('pi') }}>{t('检查当前 Pi')}</button>
       </div>}
     </section>}
-    <section className="ln-settings-block" data-testid="runtime-external" aria-label={t('外置 CLI 引擎')}>
+    <section className="ln-settings-block" data-testid="runtime-external" aria-label={t('外部引擎')}>
     <div className="ln-panel-title">
-      <div><h3>{t('外置 CLI 引擎')}</h3><small>{t('Claude Code、Codex、DSH 和外部 Pi 都可选。查找程序时只读，不改本机配置。')}</small></div>
+      <div><h3>{t('外部引擎')}</h3><small>{t('查找已安装的程序，不改动原有设置')}</small></div>
       <button type="button" className="ln-action" disabled={busy || loading} onClick={() => { setError(''); setPendingCheck('rescan') }}><Icon name="refresh" size={14}/>{t('重新发现')}</button>
     </div>
     {runtime?.status === 'error' && <FormMessage error>{runtime.message}</FormMessage>}
@@ -271,7 +271,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
           <div><h3>{t('外部 Pi')}</h3><span className="ln-runtime-state">{piBlocked ? runtimeStateLabel(pi, piFound, loading) : t('可选')}</span></div>
         </div>
         {!piBlocked && <>
-          <p>{t('已有自己的 Pi？在「连接设置 › 高级选项」里选择程序路径。内置和外部 Pi 共用一套设置。')}</p>
+          <p>{t('在「高级选项」里选择程序路径。外部 Pi 与内置 Pi 共用设置。')}</p>
           <details className="ln-native-source">
             <summary>{t('外部 Pi 安装指南')}</summary>
             <RuntimeInstallHint runtimeKind="pi" platform={platform}/>
@@ -298,7 +298,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
           <div><h3>{entry.label}</h3><span className="ln-runtime-state">{runtimeStateLabel(card, detected, loading)}</span></div>
           {ready && <Icon name="check" size={17}/>}
         </div>
-        <p>{t('使用电脑上已有的 {0}，保留原来的设置。', entry.label)}</p>
+        <p>{t('沿用这台电脑上 {0} 的设置', entry.label)}</p>
         {runtimeNeedsInstall(card) && entry.installable && <RuntimeInstallHint runtimeKind={entry.value} platform={platform}/>}
         <div className="ln-runtime-facts">
           <span>{t('版本')} <b>{card?.reportedVersion ?? t('尚未核验')}</b></span>
@@ -308,9 +308,9 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
         <details className="ln-native-source">
           <summary>{t('安装与检查详情')}</summary>
           <p>{card?.discovery.executablePath || program?.executablePath || t('暂时找不到程序路径')}</p>
-          <p>{card?.check.failure?.summary || card?.discovery.diagnosticCode || (actions && detected && t('点「检查可用性」确认登录和模型状态。'))}</p>
+          <p>{card?.check.failure?.summary || card?.discovery.diagnosticCode || (actions && detected && t('点「检查可用性」查看登录和模型状态'))}</p>
         </details>
-        {actions && <div className="ln-runtime-actions" style={{flexWrap:'wrap'}}>
+        {actions && <div className="ln-runtime-actions">
           <button type="button" className="ln-action" data-testid={`runtime-check-${entry.value}`} disabled={busy || !detected} title={detected ? undefined : t('还没找到这个程序。装好后点「重新发现」。')} onClick={() => { setError(''); setPendingCheck(entry.value) }}>{t('检查可用性')}</button>
           <button type="button" className="ln-action" aria-label={t('{0} 连接设置', entry.label)} disabled={busy} onClick={() => setConnectionRuntime(entry.value)}>{t('连接设置')}</button>
           <button type="button" className="ln-action" onClick={() => onConnections(entry.value)}>{t('查看能力')}</button>
@@ -318,21 +318,21 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
       </article>
     })}</div>
     <div className="ln-native-next">
-      <div><strong>{t('给助手选择 AI 引擎和模型')}</strong><p>{t('每位助手都可以单独选择引擎和模型。')}</p></div>
+      <strong>{t('每位助手都能单独选择引擎和模型')}</strong>
       <button type="button" className="ln-action is-primary" onClick={onManageAssistants}>{t('管理助手')}</button>
     </div>
     </section>
     <SurfaceDialog
       open={pendingCheck !== null}
       title={pendingCheck === 'rescan' ? t('重新发现 AI 引擎？') : t('检查这个引擎？')}
-      description={t('检查会在连接的电脑上进行，不会发送任务或更换模型。')}
+      description={t('只在已连接的电脑上检查，不会发送任务或更换模型')}
       theme={theme}
       onClose={() => { if (!busy) setPendingCheck(null) }}
       className="ln-room-dialog">
       <div className="ln-room-content">
         <p className="ln-native-help">{pendingCheck === 'rescan'
-          ? t('查找程序时可能会读取终端环境变量，不会改动客户端配置。')
-          : t('这会启动当前程序，可能用到已登录的账号，也可能加载扩展或执行已有的 Hook 命令。')}</p>
+          ? t('查找程序可能会读取终端环境变量，不会修改客户端设置')
+          : t('检查会启动程序，可能使用已登录的账号、加载扩展或运行已有的 Hook 命令')}</p>
         {error && <FormMessage error>{error}</FormMessage>}
         <footer className="ln-form-actions">
           <button type="button" className="ln-action" disabled={busy} onClick={() => setPendingCheck(null)}>{t('取消')}</button>
@@ -471,7 +471,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     const ticket = ++generation.current
     setLoading(true); setDiscoveryError('')
     try {
-      if (!workbench) throw new Error(uiAttribute('这台电脑暂时无法列出客户端里的工具和技能。'))
+      if (!workbench) throw new Error(uiAttribute('暂时读不到这台电脑上的工具和技能'))
       const resources = await workbench.catalog(threadId)
       if (ticket !== generation.current) return
       setCatalog(resources)
@@ -498,11 +498,11 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       let next: ImportReview = { item, id: importRequestId() }
       if (item.kind === 'skill') {
         const folder = skillFolder(item.sourcePath)
-        if (!folder) throw new Error(t('找不到这个技能的文件夹。'))
+        if (!folder) throw new Error(t('找不到这个技能的文件夹'))
         const inspection = await capabilityPort.inspectSkill(folder)
-        if (!sameSource(inspection.sourcePath, folder)) throw new Error(t('技能目录变了，请刷新后再试。'))
+        if (!sameSource(inspection.sourcePath, folder)) throw new Error(t('技能文件夹已更改，请刷新后重试'))
         if (!inspection.candidates.length) {
-          throw new Error(inspection.rejectedCandidates[0]?.message || t('没有找到能导入的技能。'))
+          throw new Error(inspection.rejectedCandidates[0]?.message || t('没找到可导入的技能'))
         }
         next = { ...next, inspection }
       } else if (item.kind === 'mcp') {
@@ -512,7 +512,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       } else {
         const preview = await workbench.preview(item.sourceId, item.digest, threadId)
         // 预览必须对应这条来源与这个摘要；对不上宁可拒绝，也不保存别处的正文。
-        if (preview.sourceId !== item.sourceId || preview.digest !== item.digest) throw new Error(t('预览和原文件不一致，请刷新后再试。'))
+        if (preview.sourceId !== item.sourceId || preview.digest !== item.digest) throw new Error(t('预览和原文件不一致，请刷新后重试'))
         next = { ...next, preview }
       }
       if (ticket === mutationEpoch.current) setReview(next)
@@ -532,9 +532,9 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     setBusy(true); setError(''); setNotice('')
     try {
       if (frozen.item.kind === 'skill') {
-        if (!frozen.inspection) throw new Error(t('缺少检查结果，请重新检查。'))
+        if (!frozen.inspection) throw new Error(t('没找到上次的结果，请重新检查'))
         const candidate = frozen.inspection.candidates.find(row => row.name === candidateName)
-        if (!candidate) throw new Error(t('列表里找不到这个技能，请重新检查。'))
+        if (!candidate) throw new Error(t('列表里找不到这个技能，请重新检查'))
         if (candidate.importAction === 'official_conflict') throw new Error(t(OFFICIAL_CONFLICT_MESSAGE))
         const key = `${frozen.id}:${candidate.name}`
         let skillId = registered.current.get(key) ?? null
@@ -545,22 +545,22 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
             confirmUpdate: candidate.importAction === 'update',
             commandId: frozen.id
           })
-          if (result.status !== 'applied') throw new Error(result.message || t('还不能确认导入是否成功，请刷新列表查看。'))
-          if (!result.skillId) throw new Error(t('导入后没拿到技能编号。请先刷新能力库，别重复导入。'))
+          if (result.status !== 'applied') throw new Error(result.message || t('暂时无法确认是否导入成功，请刷新列表查看'))
+          if (!result.skillId) throw new Error(t('导入后未返回技能编号，请先刷新能力库，避免重复导入'))
           skillId = result.skillId
           registered.current.set(key, skillId)
         }
         await capabilityPort.registerSkill(skillId)
       } else if (frozen.item.kind === 'mcp') {
-        if (!frozen.configDigest) throw new Error(t('还没读到连接设置，请重新检查。'))
+        if (!frozen.configDigest) throw new Error(t('没能读取连接设置，请重新检查'))
         const result = await workbench.importMcp(frozen.item.sourceId, frozen.item.digest, frozen.configDigest, threadId)
-        if (result.status === 'conflict') throw new Error(t('原文件或连接设置变了，请重新检查后再导入。'))
+        if (result.status === 'conflict') throw new Error(t('原文件或连接设置已更改，请重新检查后再导入'))
         if (result.status !== 'ok' || !result.serverId || result.enabled !== false || result.assignedAgentIds?.length) {
-          throw new Error(t('请刷新列表，确认连接已停用，也没分配给助手。'))
+          throw new Error(t('请刷新列表，确认连接已停用且未分配给助手'))
         }
       } else {
         const preview = frozen.preview
-        if (!preview?.available || preview.truncated || !preview.content?.text) throw new Error(t('内容不完整，无法导入。'))
+        if (!preview?.available || preview.truncated || !preview.content?.text) throw new Error(t('内容不完整，无法导入'))
         const snippet = {
           id: `native-${frozen.id}`,
           name: frozen.item.name,
@@ -577,8 +577,8 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       setReview(null)
       onChanged()
       setNotice(frozen.item.kind === 'mcp'
-        ? t('连接已保存，默认停用。到「已连接 MCP」启用后，再为助手勾选。')
-        : t('已加入能力库。到「管理助手 › 能力」勾选后才能使用。'))
+        ? t('连接已保存，默认停用。请先在「已连接 MCP」启用，再分配给助手。')
+        : t('已加入能力库，可在「管理助手 › 能力」里勾选'))
     } catch (cause) {
       // 失败保留这次检查与身份：可以按同一份检查重试，或取消。
       if (ticket === mutationEpoch.current) setError(hostFeatureError(cause))
@@ -599,12 +599,12 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     : '—'
   const runtimeLabel = (value: string) => RUNTIMES.find(row => row.value === value)?.label ?? value
   const importHint = (item: NativeCapability): string => {
-    if (item.kind === 'mcp') return t('导入后连接默认停用。请先在「已连接 MCP」启用，再分配给助手。')
-    if (item.kind !== 'hook') return t('导入不会自动启用。请到助手的能力页勾选。')
+    if (item.kind === 'mcp') return t('导入后默认停用，请先在「已连接 MCP」启用再分配给助手')
+    if (item.kind !== 'hook') return t('导入后默认停用，可在助手的「能力」里勾选')
     if (item.importable) return t('导入不会运行命令。启用前请核对命令和生效范围。')
     return item.import?.reason === 'native_hook_contains_sensitive_fields'
-      ? t('命令可能含有敏感信息，只能在原客户端使用。')
-      : t('这种 Hook 暂时只能在原客户端使用。')
+      ? t('命令可能包含敏感信息，只能在原客户端使用')
+      : t('这种 Hook 暂时只能在原客户端使用')
   }
 
   return <>
@@ -621,7 +621,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     </section>}
     {tab === 'import' && <section className="ln-settings-block" aria-label={t('从本机导入')}>
       <div className="ln-panel-title">
-        <div><h3>{t('从客户端选择')}</h3><small>{t('只读查看连接电脑上的客户端配置。确认导入后，只保存到 LOOM，不改原文件。')}</small></div>
+        <div><h3>{t('从客户端选择')}</h3><small>{t('从已连接的电脑导入到 LOOM，不改动原文件')}</small></div>
         <IconButton icon="refresh" label={t('刷新客户端列表')} disabled={busy || loading} onClick={() => { void load() }}/>
       </div>
       <div className="ln-native-filter">
@@ -666,11 +666,11 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
         </article>)}
         {!filtered.length && !discoveryError && !loading && <div className="ln-native-empty">
           <Icon name={KIND_ICON[kind]} size={28}/>
-          <strong>{t('没有发现这一类能力')}</strong>
-          <p>{t('试试切换引擎，或到连接的电脑上检查客户端配置。')}</p>
+          <strong>{t('没找到这类能力')}</strong>
+          <p>{t('换个引擎试试，或检查已连接电脑上的客户端设置')}</p>
         </div>}
         {sources && <details className="ln-native-source ln-source-diagnostics">
-          <summary>{t('扫描了哪些来源 · {0} 项', sources.length)}</summary>
+          <summary>{t('已检查的来源 · {0} 项', sources.length)}</summary>
           {sources.map((item, index) => <div key={index}>
             <strong>{runtimeLabel(item.runtime)} · {sourceStateLabel(item)}</strong>
             <p>{sourceExplanation(item)}</p>
@@ -681,20 +681,20 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
           <summary>{t('读取时遇到 {0} 个问题', catalog.errors.length)}</summary>
           {catalog.errors.map((row, index) => <p key={index}>{runtimeLabel(row.runtime ?? '')} · {discoveryExplanation(row.code)} <small>{row.code}</small></p>)}
         </details>}
-        {catalog?.truncated.limitHit && <FormMessage>{t('文件较多，这次只显示部分结果。')}</FormMessage>}
+        {catalog?.truncated.limitHit && <FormMessage>{t('文件较多，只显示了部分结果')}</FormMessage>}
       </>}
     </section>}
     <SurfaceDialog open={pendingTab !== null} title={t('放弃未保存的连接？')}
-      description={t('切换后，刚填写的连接信息会丢失。')} theme={theme} onClose={() => setPendingTab(null)} className="ln-room-dialog">
+      description={t('切换后会丢失刚填的连接信息')} theme={theme} onClose={() => setPendingTab(null)} className="ln-room-dialog">
       <footer className="ln-form-actions">
         <button type="button" className="ln-action" onClick={() => setPendingTab(null)}>{t('继续编辑')}</button>
-        <button type="button" className="ln-action" onClick={() => { if (pendingTab) setTab(pendingTab); setPendingTab(null) }}>{t('放弃并切换')}</button>
+        <button type="button" className="ln-action is-danger" onClick={() => { if (pendingTab) setTab(pendingTab); setPendingTab(null) }}>{t('放弃并切换')}</button>
       </footer>
     </SurfaceDialog>
     <SurfaceDialog
       open={review !== null}
       title={t('确认导入这项能力')}
-      description={t('只保存到 LOOM。原文件不会变，也不会自动启用。')}
+      description={t('只保存到 LOOM，不修改原文件，也不自动启用')}
       theme={theme}
       onClose={() => { if (!busy) setReview(null) }}
       className="ln-room-dialog">
@@ -710,7 +710,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
             ? <p>{t('密钥留在连接的电脑上。导入后默认停用，不会分配给助手。')}</p>
             : review.preview?.available
               ? <pre>{review.preview.content?.text}</pre>
-              : review.preview ? <p>{review.preview.reason?.message || t('这项配置无法直接导入。')}</p> : null}
+              : review.preview ? <p>{review.preview.reason?.message || t('这项设置无法直接导入')}</p> : null}
         </div>
         {review.inspection?.candidates.map((candidate, index) => <CapabilityImportCandidate
           key={candidate.name}
@@ -720,7 +720,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
           onCommit={name => { void commit(name) }}
         />)}
         {review.inspection?.rejectedCandidates.map((row, index) => <FormMessage error key={index}>{row.message}</FormMessage>)}
-        {review.preview?.truncated && <FormMessage error>{t('正文超过预览范围，不能导入不完整内容。')}</FormMessage>}
+        {review.preview?.truncated && <FormMessage error>{t('预览只显示了部分内容，无法导入')}</FormMessage>}
         {error && <FormMessage error>{error}</FormMessage>}
         <footer className="ln-form-actions">
           <button type="button" className="ln-action" disabled={busy} onClick={() => setReview(null)}>{t('取消')}</button>
@@ -798,14 +798,14 @@ function DeviceCard({ node, busy, onRevoke }: { node: ExecutionNodeRecord; busy:
     <div className="ln-device-caps">
       <span data-online={online}>{state.text}</span>
       <span>{runSummary(node)}</span>
-      {node.clis.length ? <details>
+      {node.clis.length ? <details className="ln-device-cap-detail">
         <summary>{engineCount}</summary>
         {node.clis.map(cli => <p key={cli.adapterKind + ':' + cli.path}>
           {cli.adapterKind} · {cli.version || t('版本未上报')} · {cliPresentation(node, cli, now).status}
           <small>{cli.path}</small>
         </p>)}
       </details> : <span>{t('未检测到 AI 引擎')}</span>}
-      <span>{node.computer?.advertised ? t('支持远程屏幕') : t('仅任务执行')}</span>
+      <span>{node.computer?.advertised ? t('支持远程屏幕') : t('仅可运行任务')}</span>
     </div>
     <details className="ln-device-meta"><summary>{t('连接详情')}</summary><small>{nodeMeta(node, now)}</small></details>
   </article>
@@ -840,7 +840,7 @@ function PairValue({ value, label, code, deadline, expired }: {
     <button type="button" className="ln-action" aria-live="polite" disabled={expired} onClick={() => { void copy() }}>
       {feedback === 'copied' ? <><Icon name="check" size={14}/>{t('已复制')}</> : label}
     </button>
-    {feedback === 'manual' && !expired && <small role="status">{t('请选中文本手动复制。')}</small>}
+    {feedback === 'manual' && !expired && <small role="status">{t('请选中文本手动复制')}</small>}
   </div>
 }
 
@@ -867,7 +867,7 @@ function PairingWizard({ session, list, issue, refresh, busy, error, onClose }: 
   return <div className="ln-room-content ln-device-steps">
     <div className="ln-device-progress">
       <span>{step} / 3</span>
-      <strong>{step === 1 ? t('选择目标系统') : step === 2 ? t('复制命令与配对码') : t('检测电脑上线')}</strong>
+      <strong>{step === 1 ? t('选择电脑系统') : step === 2 ? t('复制命令与配对码') : t('查看电脑是否上线')}</strong>
       {session && (!checking || !found) && <span className="ln-device-time" data-expired={expired}>
         {pairLifetimeCopy(session.deadline, now)}
       </span>}
@@ -878,20 +878,20 @@ function PairingWizard({ session, list, issue, refresh, busy, error, onClose }: 
           className={platform === os ? 'is-selected' : ''} disabled={busy}
           aria-pressed={platform === os} onClick={() => setPlatform(os)}>{NODE_KITS[os]}</button>)}
       </div>
-      <p>{t('下载与 LOOM 同版本的 {0} 独立 Node kit（{1}）。', NODE_KITS[platform], platform === 'windows' ? 'zip' : 'tar.gz')}<br/>
-        {platform === 'windows' ? t('在目标电脑解压整个包，在解压目录打开 PowerShell。') : t('在目标电脑解压整个包，在终端进入解压目录。')}</p>
+      <p>{t('下载与 LOOM 版本一致的 {0} 远程连接工具包（{1}）', NODE_KITS[platform], platform === 'windows' ? 'zip' : 'tar.gz')}<br/>
+        {platform === 'windows' ? t('在要连接的电脑上完整解压，再从解压后的文件夹打开 PowerShell') : t('在要连接的电脑上完整解压，再用终端进入解压后的文件夹')}</p>
     </> : !checking ? <>
-      <p>{t('在目标电脑运行命令，按提示粘贴配对码。')}</p>
+      <p>{t('在要连接的电脑上运行命令，按提示粘贴配对码')}</p>
       <div key={session.deadline} className="ln-device-credentials">
         <PairValue value={pairingCommand(session.ticket, platform)} label={t('复制启动命令')} deadline={session.deadline} expired={expired}/>
         <PairValue code value={session.ticket.pairingCode} label={t('复制配对码')} deadline={session.deadline} expired={expired}/>
       </div>
-      {session.ticket.reachabilityWarning && <FormMessage>{t('请确认目标电脑能访问这个服务地址。')}</FormMessage>}
+      {session.ticket.reachabilityWarning && <FormMessage>{t('请确认要连接的电脑能访问这个地址')}</FormMessage>}
     </> : <div aria-live="polite">
       {found ? arrivals.map(node => <div className="ln-device-arrival" key={node.nodeId}>
-        <strong>{t('发现新上线电脑：{0}', node.displayName || node.nodeId)}</strong>
+        <strong>{t('新电脑已上线：{0}', node.displayName || node.nodeId)}</strong>
         <small>{nodeMeta(node, now)}</small>
-      </div>) : <p>{expired ? t('还没有发现新电脑。') : t('等待目标电脑上线…')}</p>}
+      </div>) : <p>{expired ? t('还没发现新电脑') : t('正在等待电脑上线…')}</p>}
       {list.refreshError && <FormMessage error>{listFailureDetail(list.refreshError)}</FormMessage>}
     </div>}
     {error && <FormMessage error>{error}</FormMessage>}
@@ -906,7 +906,7 @@ function PairingWizard({ session, list, issue, refresh, busy, error, onClose }: 
         </button>
         : checking
           ? found && <button type="button" className="ln-action is-primary" onClick={onClose}>{t('完成')}</button>
-          : <button type="button" className="ln-action is-primary" onClick={() => { setChecking(true); refresh() }}>{t('下一步：检测上线')}</button>}
+          : <button type="button" className="ln-action is-primary" onClick={() => { setChecking(true); refresh() }}>{t('下一步：查看连接')}</button>}
     </footer>
   </div>
 }
@@ -994,7 +994,7 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
       const before = await read()
       if (!alive.current) return
       if (!before) {
-        setPairError(t('无法刷新电脑列表，请重试。'))
+        setPairError(t('电脑列表刷新失败，请重试'))
         return
       }
       const known = new Set(remoteNodes(before).map(node => node.nodeId))
@@ -1036,7 +1036,7 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
   return <>
     <section className="ln-device-list" aria-label={t('远程电脑')}>
       {!empty && <div className="ln-device-tools">{connect}</div>}
-      {list.refreshError && <FormMessage error>{t('暂时无法刷新，正在显示上次的电脑列表。')}</FormMessage>}
+      {list.refreshError && <FormMessage error>{t('刷新失败，暂时显示上次的电脑列表')}</FormMessage>}
       {list.readError
         ? <div className="ln-device-card ln-device-empty" role="alert">
           <strong>{listFailureDetail(list.readError)}</strong>
@@ -1059,8 +1059,8 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
       open={revoking !== null}
       title={t('撤销这台电脑的配对？')}
       description={revoking && revoking.activeRunCount > 0
-        ? t('这台电脑还有任务在运行。请输入电脑名确认撤销，已有文件会保留。')
-        : t('这台电脑将不再接收任务，已有文件会保留。')}
+        ? t('这台电脑还有任务在运行。输入下方名称确认撤销，已有文件会保留。')
+        : t('撤销后，这台电脑不再接收任务，已有文件会保留')}
       theme={theme}
       className="ln-room-dialog"
       onClose={() => { if (!busy) { setRevoking(null); setTyped('') } }}>
@@ -1068,7 +1068,7 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
         <div className="ln-review-card">
           <h3>{revokeTarget?.expected ?? revoking.nodeId}</h3>
           <p>{roleLabel(revoking)} · {statusLabel(revoking).text} · {runSummary(revoking)}</p>
-          <details><summary>{t('诊断详情')}</summary><small>{nodeMeta(revoking, Date.now())}</small></details>
+          <details className="ln-cap-detail" style={{ marginLeft: 0 }}><summary>{t('诊断详情')}</summary><small>{nodeMeta(revoking, Date.now())}</small></details>
         </div>
         {revoking.activeRunCount > 0 && <label className="ln-field">
           <span>{t('输入 {0} 以确认', revokeTarget?.expected ?? '')}</span>

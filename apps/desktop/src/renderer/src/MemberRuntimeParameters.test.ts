@@ -152,13 +152,13 @@ describe('member runtime parameters', () => {
       refreshFailed: false,
       servingCachedModels: true,
       refreshStatus: 'deferred'
-    })).toBe('运行环境正在更新，继续显示上次成功结果')
+    })).toBe('AI 引擎正在更新，暂时显示上次的模型列表')
     expect(modelCatalogStatusCopy(cache, {
       loading: false,
       refreshFailed: false,
       servingCachedModels: false,
       refreshStatus: 'deferred'
-    })).toBe('运行环境正在更新，稍后重新获取')
+    })).toBe('AI 引擎正在更新，请稍后再试')
   })
 
   it('keeps onboarding limited to model fields while permissions come from adapter defaults', () => {
@@ -225,7 +225,7 @@ describe('member runtime parameters', () => {
     expect(markup).toContain('aria-label="sandbox_mode，workspace-write，允许写入当前工作区"')
     expect(markup).toContain('>approval_policy</label>')
     expect(markup).toContain('>ask</strong>')
-    expect(markup).toContain('需要确认时由 DSH 发起询问')
+    expect(markup).toContain('需要确认时，DSH 会先询问你')
     expect(markup).not.toContain('文件系统访问')
     expect(markup).not.toContain('审批策略')
   })
@@ -319,7 +319,7 @@ describe('member runtime parameters', () => {
     expect(markup).toContain('Runtime Model')
     expect(modelCatalogStatusCopy(installation.modelCatalog, {
       loading: false, refreshFailed: true, servingCachedModels: true, refreshStatus: 'failed'
-    })).toBe('暂时无法更新模型列表，已保留上次结果。')
+    })).toBe('模型列表更新失败，暂时显示上次的列表')
   })
 
   it.each([
@@ -357,17 +357,17 @@ describe('member runtime parameters', () => {
       onChange: () => undefined
     }))
 
-    expect(markup).toContain('模型、模型参数与智能体原生权限。')
+    expect(markup).toContain('选择模型，设置参数和操作权限')
     expect(markup).toContain('<span>模型</span>')
     expect(markup).not.toContain('审批模式')
     expect(markup).not.toContain('partial_managed')
     for (const [state, values, value, expected] of [
-      ['known', ['off', 'high'], '', '跟随 Pi 原生设置'],
+      ['known', ['off', 'high'], '', '使用 Pi 的设置'],
       ['known', ['off'], '', null],
       ['known', [], '', null],
       ['unknown', [], '', null],
-      ['unknown', [], 'max', '尚未核对 · max'],
-      ['known', ['off'], 'high', '当前目录未提供 · high'],
+      ['unknown', [], 'max', '暂未确认 · max'],
+      ['known', ['off'], 'high', '当前模型不支持 · high'],
     ] as const) {
       const model = installation.snapshot!.models[0]
       model.runtimeMetadata = { piThinkingSchemaVersion: 1, piThinkingState: state }
@@ -393,8 +393,9 @@ describe('member runtime parameters', () => {
         disabled: false,
         onChange: () => undefined
       }))
-      expect(markup).toContain('type="checkbox"')
-      expect(markup).toContain('checked=""')
+      expect(markup).toContain('class="ln-toggle" role="switch"')
+      expect(markup).toContain('aria-checked="true"')
+      expect(markup).not.toContain('type="checkbox"')
       expect(markup).toContain('field-label runtime-parameter-switch-field')
       expect(markup).toContain('class="runtime-parameter-switch-state" aria-hidden="true">开启')
       if (kind === 'cline-cli') {
@@ -404,11 +405,12 @@ describe('member runtime parameters', () => {
           adapterKind: kind, installation, draft, disabled: false, onChange: () => undefined
         }))
         expect(disabledMarkup).toContain('aria-label="自动通过权限请求"')
-        expect(disabledMarkup).not.toContain('checked=""')
+        expect(disabledMarkup).toContain('aria-checked="false"')
       }
     }
-    expect(styles).toContain('.runtime-parameter-switch input:checked { border-color: var(--conversation-action); background: var(--conversation-action); }')
-    expect(styles).toContain('.runtime-parameter-switch input:checked::after { background: var(--conversation-action-contrast);')
+    const controls = readFileSync(new URL('./loom-native/product.css', import.meta.url), 'utf8')
+    expect(controls).toMatch(/\.ln-toggle\[aria-checked=["']?true["']?\]\s*(?:,[^{]+)?\{[^}]*background:\s*var\(--ln-blue[,)]/)
+    expect(controls).toMatch(/\.ln-toggle\[aria-checked=["']?true["']?\]\s*>\s*i\s*(?:,[^{]+)?\{[^}]*transform:\s*translateX\(/)
   })
 
   it('keeps model, select, and switch control faces on one 44px height contract', () => {
@@ -438,7 +440,8 @@ describe('member runtime parameters', () => {
     expect(markup).toContain('Runtime Model')
     expect(markup).not.toContain('推理强度')
     expect(markup).toContain('自动允许全部工具')
-    expect(markup).toContain('checked=""')
+    expect(markup).toContain('role="switch"')
+    expect(markup).toContain('aria-checked="true"')
   })
 
   it('prefers saved member values until the user switches Runtime', () => {

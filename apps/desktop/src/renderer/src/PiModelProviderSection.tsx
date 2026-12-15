@@ -4,6 +4,7 @@ import { useThreadClient, type ThreadClient } from './camp-client'
 import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
 import { Icon, type IconName } from './loom-native/icons'
+import { SettingRow } from './loom-native/SettingsPrimitives'
 
 type PiLimits = Pick<PiModelProviderSettings,
   'contextWindow' | 'maxTokens' | 'compactionEnabled' | 'compactionReserveTokens' | 'compactionKeepRecentTokens'>
@@ -85,7 +86,7 @@ export function piProviderStatusText({ busy, errorSource, completed, dirty, save
     : busy === 'save' ? uiAttribute('正在保存…')
       : errorSource === 'load' ? uiAttribute('读取失败')
         : errorSource === 'save' ? uiAttribute('保存失败')
-          : completed ? uiAttribute('已保存，下次运行使用')
+          : completed ? uiAttribute('已保存，下次运行 Pi 时生效')
             : dirty ? uiAttribute('有未保存更改')
               : saved ? uiAttribute('配置已保存') : ''
 }
@@ -136,18 +137,18 @@ function inRange(value: number, min: number, max: number): boolean {
 function limitError(limits: Required<PiLimits>): string | null {
   const { contextWindow, maxTokens, compactionEnabled, compactionReserveTokens, compactionKeepRecentTokens } = limits
   const half = Math.floor(contextWindow / 2)
-  if (!inRange(contextWindow, 4096, 2_000_000)) return uiAttribute('上下文窗口请填 4,096 到 2,000,000 之间的整数。')
-  if (!inRange(maxTokens, 256, contextWindow)) return uiAttribute('最大输出长度请填 256 到 {0} 之间的整数。', contextWindow.toLocaleString('en-US'))
+  if (!inRange(contextWindow, 4096, 2_000_000)) return uiAttribute('上下文窗口需为 4,096 到 2,000,000 之间的整数')
+  if (!inRange(maxTokens, 256, contextWindow)) return uiAttribute('最大输出长度需为 256 到 {0} 之间的整数', contextWindow.toLocaleString('en-US'))
   if (compactionEnabled && (!inRange(compactionReserveTokens, 1024, half) || !inRange(compactionKeepRecentTokens, 1024, half))) {
-    return uiAttribute('预留和保留的数量都请填 1,024 到 {0} 之间的整数。', half.toLocaleString('en-US'))
+    return uiAttribute('预留空间和保留的对话长度都需为 1,024 到 {0} 之间的整数', half.toLocaleString('en-US'))
   }
   return null
 }
 
 function compactionPreview(limits: Required<PiLimits>): string {
-  if (!limits.compactionEnabled) return uiAttribute('已关闭自动压缩，上下文超限时模型将直接报错。')
+  if (!limits.compactionEnabled) return uiAttribute('已关闭自动压缩，超过上下文上限后模型会报错')
   const trigger = limits.contextWindow - limits.compactionReserveTokens
-  return uiAttribute('上下文用到约 {0} / {1}（{2}%）时自动压缩，压缩后保留约 {3} tokens 的近期对话。',
+  return uiAttribute('用到约 {0} / {1}（{2}%）时压缩，保留最近约 {3} tokens 的对话',
     trigger.toLocaleString('en-US'), limits.contextWindow.toLocaleString('en-US'),
     (100 * trigger / limits.contextWindow).toFixed(2), limits.compactionKeepRecentTokens.toLocaleString('en-US'))
 }
@@ -160,8 +161,8 @@ function compactionPreview(limits: Required<PiLimits>): string {
 export async function savePiModelProvider(client: Pick<ThreadClient, 'request'>, draft: PiModelProviderDraft): Promise<PiModelProviderSettings> {
   const baseUrl = draft.baseUrl.trim(), modelId = draft.modelId.trim(), apiKey = draft.apiKey.trim()
   const { contextWindow, maxTokens, compactionEnabled, compactionReserveTokens, compactionKeepRecentTokens } = draft
-  if (!baseUrl) throw new Error(uiAttribute('请填写网关地址。'))
-  if (!modelId) throw new Error(uiAttribute('请填写模型 ID。'))
+  if (!baseUrl) throw new Error(uiAttribute('请填写网关地址'))
+  if (!modelId) throw new Error(uiAttribute('请填写模型 ID'))
   const saved = await client.request<PiModelProviderSettings>('pi.modelProvider.save', {
     baseUrl, modelId, api: draft.api, keyRevision: draft.keyRevision, reasoning: draft.reasoning,
     ...(contextWindow !== undefined ? { contextWindow } : {}),
@@ -256,8 +257,8 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
     || reasoningDirty || Object.keys(changes).length > 0
   )
   const hint = saved?.keyConfigured
-    ? saved.keyLast4 ? uiAttribute('已保存 Key（末尾 {0}）；留空表示不修改。', saved.keyLast4) : uiAttribute('已保存 Key；留空表示不修改。')
-    : uiAttribute('Key 只以环境变量引用写入 models.json，明文保存在本机加密存储中。')
+    ? saved.keyLast4 ? uiAttribute('当前 Key 尾号为 {0}，留空沿用', saved.keyLast4) : uiAttribute('留空沿用已保存的 Key')
+    : uiAttribute('Key 在本机加密保存，models.json 只记录变量名')
   const statusText = piProviderStatusText({ busy, errorSource: errorState?.source ?? null, completed, dirty, saved: saved !== null })
   const statusTone = error ? 'is-error' : busy === 'save' || dirty ? 'is-dirty' : completed || saved ? 'is-ok' : ''
   const radioName = `${id}-api`
@@ -275,14 +276,9 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
     </label>
   }
   const half = Math.floor(limits.contextWindow / 2)
-  return <section className="runtime-startup-section pi-provider-panel" aria-labelledby={`${id}-title`}>
-    <header className="pi-provider-heading">
-      <div>
-        <span className="pi-provider-kicker"><UiText zh={"Pi 连接"}/></span>
-        <p id={`${id}-title`}><UiText zh={"选择协议、模型和密钥；保存后从下次 Pi 运行开始使用。"}/></p>
-      </div>
-      <span role="status" className={`pi-provider-status ${statusTone}`}>{statusText}</span>
-    </header>
+  const preset = PI_PRESETS.find(option => option.contextWindow === limits.contextWindow && option.maxTokens === limits.maxTokens)
+  return <section className="runtime-startup-section pi-provider-panel" aria-label={uiAttribute('Pi 连接')}>
+    <h3 className="pi-provider-kicker"><UiText zh={"接口协议"}/></h3>
 
     <div className="pi-provider-group" role="radiogroup" aria-label={uiAttribute('接口协议')}>
       {piProviderApiChoices(api).map((choice) => {
@@ -306,7 +302,7 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
       <input id={`${id}-base-url`} value={baseUrl} disabled={locked} spellCheck={false} autoComplete="off"
         aria-label={uiAttribute('网关地址')} placeholder={piProviderBaseUrlPlaceholder(api)} aria-describedby={`${id}-base-url-hint`}
         onChange={(event) => { setCompleted(false); setBaseUrl(event.target.value) }}/>
-      <small id={`${id}-base-url-hint`}><UiText zh={"按所选协议填写服务基础地址；示例只作格式提示，不会自动填入。"}/></small>
+      <small id={`${id}-base-url-hint`}><UiText zh={"填写服务商提供的基础地址，不含具体接口路径"}/></small>
     </label>
 
     <div className="pi-provider-secret-card">
@@ -321,48 +317,52 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
         <label className="pi-provider-field" htmlFor={`${id}-key`}>
           <span><UiText zh={"Key"}/></span>
           <input id={`${id}-key`} type="password" value={apiKey} disabled={locked} spellCheck={false} autoComplete="off"
-            aria-label={uiAttribute('Key')} placeholder={saved?.keyConfigured ? uiAttribute('输入新 Key 以替换') : uiAttribute('粘贴服务 Key')} aria-describedby={`${id}-key-hint`}
+            aria-label={uiAttribute('Key')} placeholder={saved?.keyConfigured ? uiAttribute('输入新 Key') : uiAttribute('粘贴 API Key')} aria-describedby={`${id}-key-hint`}
             onChange={(event) => { setCompleted(false); setApiKey(event.target.value) }}/>
         </label>
       </div>
       <p id={`${id}-key-hint`} className="pi-provider-key-hint">{hint}</p>
-      <label>
-        <input type="checkbox" checked={reasoning} disabled={locked} aria-label={uiAttribute('支持思考')}
-          onChange={(event) => { setCompleted(false); setReasoningChoice(event.target.checked) }}/>
-        <span><UiText zh={"支持思考"}/></span>
-      </label>
-      <p className="pi-provider-key-hint"><UiText zh={"开启后可以在对话里选思考深度。按模型名自动判断，可以手动改"}/></p>
+      <SettingRow title={uiAttribute('支持思考')} description={
+        <span id={`${id}-reasoning-hint`}><UiText zh={"按模型名预选，打开后可在对话里调整思考深度"}/></span>
+      }>
+        <button type="button" className="ln-toggle" role="switch" aria-checked={reasoning} aria-label={uiAttribute('支持思考')}
+          aria-describedby={`${id}-reasoning-hint`} disabled={locked}
+          onClick={() => { setCompleted(false); setReasoningChoice(!reasoning) }}><i/></button>
+      </SettingRow>
     </div>
 
-    <div>
-      <button className="quiet-button" type="button" aria-expanded={advancedOpen} aria-controls={`${id}-advanced`}
+    <div className="pi-advanced">
+      <button className="pi-advanced-trigger" type="button" aria-expanded={advancedOpen} aria-controls={`${id}-advanced`}
+        aria-label={uiAttribute('高级设置（上下文与压缩）')} aria-describedby={`${id}-summary`}
         onClick={() => setAdvancedOpen(open => !open)}>
-        <Icon name={advancedOpen ? 'down' : 'right'} size={15}/>
-        <UiText zh={"高级设置（上下文与压缩）"}/>
+        <span><strong><UiText zh={"高级设置（上下文与压缩）"}/></strong>
+          <small id={`${id}-summary`}>{preset?.label ?? uiAttribute('自定义')} · {limits.compactionEnabled ? uiAttribute('自动压缩已开启') : uiAttribute('自动压缩已关闭')}</small>
+        </span>
+        <Icon name="right" size={16}/>
       </button>
       <div id={`${id}-advanced`} className="ln-collapse" data-open={advancedOpen} aria-hidden={!advancedOpen}>
         <div>
           <div className="pi-provider-secret-card">
-            <div className="runtime-startup-inspection">
-              {PI_PRESETS.map(({ label, contextWindow, maxTokens }) => <button key={label} className="quiet-button" type="button"
-                disabled={locked || !advancedOpen} aria-pressed={limits.contextWindow === contextWindow && limits.maxTokens === maxTokens}
+            <div className="pi-preset-group" role="group" aria-label={uiAttribute('上下文与输出预设')}>
+              {PI_PRESETS.map(({ label, contextWindow, maxTokens }) => <button key={label} type="button"
+                disabled={locked || !advancedOpen} aria-pressed={preset?.label === label}
                 onClick={() => changeLimits({ contextWindow, maxTokens })}>{label}</button>)}
             </div>
             <div className="pi-provider-secret-grid">
               {tokenInput('contextWindow', uiAttribute('上下文窗口（tokens）'), 4096, 2_000_000)}
               {tokenInput('maxTokens', uiAttribute('最大输出长度（tokens）'), 256, limits.contextWindow)}
             </div>
-            <p className="pi-provider-key-hint"><UiText zh={"填模型实际支持的上下文长度，用于计算用量和何时自动压缩。"}/></p>
-            <label>
-              <input type="checkbox" checked={limits.compactionEnabled} disabled={locked || !advancedOpen}
-                aria-label={uiAttribute('自动压缩')} onChange={event => changeLimits({ compactionEnabled: event.target.checked })}/>
-              <span><UiText zh={"自动压缩"}/></span>
-            </label>
+            <SettingRow title={uiAttribute('自动压缩')} description={
+              <span id={`${id}-compaction-hint`} aria-live="polite">{invalid ? null : compactionPreview(limits)}</span>
+            }>
+              <button type="button" className="ln-toggle" role="switch" aria-checked={limits.compactionEnabled}
+                aria-label={uiAttribute('自动压缩')} aria-describedby={`${id}-compaction-hint`} disabled={locked || !advancedOpen}
+                onClick={() => changeLimits({ compactionEnabled: !limits.compactionEnabled })}><i/></button>
+            </SettingRow>
             {limits.compactionEnabled && <div className="pi-provider-secret-grid">
-              {tokenInput('compactionReserveTokens', uiAttribute('触发预留（tokens）'), 1024, half)}
+              {tokenInput('compactionReserveTokens', uiAttribute('预留空间（tokens）'), 1024, half)}
               {tokenInput('compactionKeepRecentTokens', uiAttribute('保留近期对话（tokens）'), 1024, half)}
             </div>}
-            {!invalid && <p className="pi-provider-key-hint" aria-live="polite">{compactionPreview(limits)}</p>}
           </div>
         </div>
       </div>
@@ -370,7 +370,7 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
     </div>
 
     <footer className="pi-provider-footer">
-      <span className={`pi-provider-footer-state ${statusTone}`}>{statusText}</span>
+      <span role="status" className={`pi-provider-status ${statusTone}`}>{statusText}</span>
       <button className="quiet-button pi-provider-save" type="button" disabled={locked || !saved || !!invalid} onClick={() => void save()}>
         {busy === 'save' ? uiAttribute('正在保存…') : uiAttribute('保存连接')}
       </button>

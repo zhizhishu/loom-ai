@@ -267,7 +267,11 @@ export function FileFindScope({ id, children }: { id: string; children: ReactNod
         ] as const).map(([key, glyph, label]) => <button key={key} type="button" aria-pressed={options[key]} onClick={() => update({ [key]: !options[key] })}><span>{glyph}</span>{uiAttribute(label)}</button>)}</div>}
         {(adapter?.changes || adapter?.scopeLabel) && <div className="file-find-scope-row">{adapter?.changes ? <>
           <select aria-label={uiAttribute("差异查找范围")} value={options.allChanges ? 'all' : 'file'} onChange={event => update({ allChanges: event.target.value === 'all' })}><option value="file"><UiText zh={"当前文件"} /></option><option value="all"><UiText zh={"本次全部变更"} /></option></select>
-          <label><input type="checkbox" checked={options.changesOnly} onChange={event => update({ changesOnly: event.target.checked })} /><UiText zh={"仅增删行"} /></label>
+          <label>
+            <UiText zh={"仅增删行"} />
+            <button type="button" className="ln-toggle" role="switch" aria-checked={options.changesOnly}
+              aria-label={uiAttribute("仅增删行")} onClick={() => update({ changesOnly: !options.changesOnly })}><i/></button>
+          </label>
         </> : <span>{adapter?.scopeLabel}</span>}</div>}
         {result.error && <div className="file-find-error" role="alert">{result.error}</div>}
         <span className="sr-only" role="status" aria-live="polite">{busy ? uiAttribute("正在查找") : result.error ?? (result.limited ? uiAttribute("已显示前 {0} 处匹配，请缩小查找范围", String(result.matches.length)) : uiAttribute("当前第 {0} 处，共 {1} 处匹配", String(result.matches.length ? index + 1 : 0), String(result.matches.length)))}</span>

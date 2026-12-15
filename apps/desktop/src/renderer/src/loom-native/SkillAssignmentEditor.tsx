@@ -12,7 +12,7 @@ export function useSkillAssignmentAgents(client: Pick<ThreadClient, 'request'>):
     setAgents(null); setError('')
     void listAssignmentAgents(client)
       .then(rows => { if (current) setAgents(rows) })
-      .catch(cause => { if (current) setError(cause instanceof Error ? cause.message : uiAttribute('助手名单读取失败，暂时不能保存指定助手。')) })
+      .catch(cause => { if (current) setError(cause instanceof Error ? cause.message : uiAttribute('没能加载助手列表，暂时无法保存选择')) })
     return () => { current = false }
   }, [client])
   return { agents, error }
@@ -23,9 +23,9 @@ export function SkillAssignmentEditor({ skillName, agents, selected, disabled = 
   skillName: string; agents: readonly SkillAssignmentAgent[] | null; selected: readonly string[] | null; disabled?: boolean
   onChange(next: readonly string[]): void
 }) {
-  if (agents === null) return <p className="ln-native-help">{<UiText zh={"正在读取助手名单…"} />}</p>
-  if (selected === null) return <p className="ln-native-help">{<UiText zh={"还没读到已保存的指定助手名单，先刷新再改，避免把已有助手清空。"} />}</p>
-  if (!agents.length) return <p className="ln-native-help">{<UiText zh={"还没有可指定的助手。先创建助手，再回来指定。"} />}</p>
+  if (agents === null) return <p className="ln-native-help"><UiText zh={"正在加载助手…"} /></p>
+  if (selected === null) return <p className="ln-native-help"><UiText zh={"暂时看不到已选助手，请刷新后再改"} /></p>
+  if (!agents.length) return <p className="ln-native-help"><UiText zh={"先创建助手，再为它分配技能"} /></p>
   return <div className="ln-skill-assignments" role="group" aria-label={uiAttribute('{0} 的指定助手', skillName)}>
     {agents.map(agent => {
       const checked = selected.includes(agent.agentId)

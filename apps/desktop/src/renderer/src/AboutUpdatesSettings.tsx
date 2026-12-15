@@ -87,7 +87,7 @@ export function AboutUpdatesSettingsView({
   const availableTabRef = useRef<HTMLButtonElement>(null)
   const currentTabRef = useRef<HTMLButtonElement>(null)
   const presentation = product === 'server' && snapshot?.failureReason === 'restart_unconfirmed'
-    ? { tone: 'error', title:uiAttribute("尚未确认 Server 恢复连接"), detail:uiAttribute("可以重试连接；如果持续无法连接，请检查运行 Server 的电脑。") }
+    ? { tone: 'error', title:uiAttribute("还没确认服务器是否已重新连接"), detail:uiAttribute("请重试连接，仍然连不上时检查服务器所在的电脑") }
     : updatePresentation(snapshot, loading, loadError, actionError, canUpdate)
   const primaryAction = updatePrimaryAction(snapshot, loading, canUpdate)
   const availableRelease = snapshot?.availableRelease ?? null
@@ -100,7 +100,7 @@ export function AboutUpdatesSettingsView({
   const release = showCurrent ? currentRelease : availableRelease
   const busy = isOperationBusy(snapshot?.status)
   const detail = presentation.tone !== 'error' && product === 'server' && snapshot?.status === 'installing'
-    ? uiAttribute('Server 正在重启，页面会自动恢复连接。')
+    ? uiAttribute('服务器正在重启，页面会自动重连')
     : presentation.detail
   const downloading = snapshot?.status === 'downloading'
   const progress = downloading ? snapshot.downloadPercent ?? 0 : 0
@@ -224,7 +224,7 @@ export function AboutUpdatesSettingsView({
             )}
             {showFallback && (
               <div className="about-update-fallback">
-                <a href={officialReleasesUrl} target="_blank" rel="noreferrer noopener"><UiText zh={"官方 Releases"} /></a>
+                <a href={officialReleasesUrl} target="_blank" rel="noreferrer noopener"><UiText zh={"官方下载页"} /></a>
                 <a href="https://github.com/zhizhishu/loom-ai/issues" target="_blank" rel="noreferrer noopener"><UiText zh={"获取支持"} /></a>
               </div>
             )}
@@ -238,7 +238,7 @@ export function AboutUpdatesSettingsView({
               busy={saving}
               checkDisabled={!canUpdate || busy} onSetAutoCheck={changeAutoCheck} onCheck={onCheck}/>
           </SettingRow>
-          {(saveError || actionError === 'save') && <FormMessage error><UiText zh="自动检查更新设置保存失败，请重试。" /></FormMessage>}
+          {(saveError || actionError === 'save') && <FormMessage error><UiText zh="自动检查设置保存失败，请重试" /></FormMessage>}
         </SettingsSection>}
 
         {release && (
@@ -281,11 +281,11 @@ export function AboutUpdatesSettingsView({
 
         {!readOnly && snapshot && (snapshot.checkedAt || snapshot.lastSuccessfulCheckAt) && (
           <details className="ln-native-source about-history">
-            <summary><span><UiText zh={"检查记录"} /></span><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></summary>
+            <summary><UiText zh={"检查记录"} /></summary>
             <dl className="about-facts" aria-label={uiAttribute("更新检查记录")}>
               <div><dt><UiText zh={"本次检查"} /></dt><dd>{formatCheckAttempt(snapshot)}</dd></div>
               <div><dt><UiText zh={"上次成功"} /></dt><dd>{formatTimestamp(snapshot.lastSuccessfulCheckAt)}</dd></div>
-              <div><dt><UiText zh={"更新来源"} /></dt><dd><UiText zh={"LOOM 正式 GitHub Releases"} /></dd></div>
+              <div><dt><UiText zh={"更新来源"} /></dt><dd><UiText zh={"LOOM 的 GitHub 发布页"} /></dd></div>
             </dl>
           </details>
         )}
@@ -303,7 +303,7 @@ export function AboutUpdatesSettingsView({
  */
 export function AboutReadError({ onRetry }: { onRetry?: () => void }): React.JSX.Element {
   return <div role="alert" data-update-read-error="true">
-    <SettingRow title={uiAttribute("版本信息读取失败")} description={uiAttribute("这台主机没有返回版本信息；可以重试读取。")}>
+    <SettingRow title={uiAttribute("版本信息读取失败")} description={uiAttribute("暂时查不到当前版本，请重试")}>
       {onRetry && <button className="ln-action" type="button" onClick={onRetry}><UiText zh={"重试"} /></button>}
     </SettingRow>
   </div>
@@ -327,8 +327,8 @@ function ReleaseNotesBody({ release, installed }: {
     {notes
       ? <SafeMarkdown className="about-release-notes" rawHtmlPolicy="drop">{notes}</SafeMarkdown>
       : <p className="about-release-empty">{installed
-        ? uiAttribute("此版本暂无内置更新日志。")
-        : uiAttribute("此版本没有提供更新日志。版本号与下载操作仍以正式发布信息为准。")}</p>}
+        ? uiAttribute("这个版本没有附带更新日志")
+        : uiAttribute("这个版本没有提供更新日志")}</p>}
   </div>
 }
 
@@ -397,23 +397,23 @@ function updatePresentation(
   detail: string
 } {
   if (loading) return {
-    tone: 'neutral', pageLabel:uiAttribute("读取中"), title:uiAttribute("正在读取当前版本"), detail:uiAttribute("更新检查尚未开始。")
+    tone: 'neutral', pageLabel:uiAttribute("读取中"), title:uiAttribute("正在读取当前版本"), detail:uiAttribute("还没开始检查更新")
   }
   if (loadError || !snapshot) return {
     tone: 'error',
     pageLabel:uiAttribute("读取失败"),
     title:uiAttribute("无法读取更新状态"),
-    detail: canUpdate ?uiAttribute("可以直接重试检查。") :uiAttribute("请重新打开此页面后再试。")
+    detail: canUpdate ?uiAttribute("请重试检查更新") :uiAttribute("请重新打开这个页面再试")
   }
   if (actionError) return {
     tone: 'error',
     pageLabel:uiAttribute("操作未完成"),
     title: actionError === 'download'
-      ?uiAttribute("下载请求未完成")
+      ?uiAttribute("还没确认下载是否开始")
       : actionError === 'install'
-        ?uiAttribute("安装请求未完成")
+        ?uiAttribute("还没确认安装是否开始")
         :uiAttribute("更新操作未完成"),
-    detail:uiAttribute("已知版本信息和当前 App 状态没有被清除，请重试。")
+    detail:uiAttribute("版本信息和应用状态已保留，请重试")
   }
   switch (snapshot.status) {
     case 'idle':
@@ -424,7 +424,7 @@ function updatePresentation(
     case 'checking':
       return {
         tone: 'info', pageLabel:uiAttribute("检查中"), title: snapshot.availableRelease
-          ? uiAttribute("正在检查更新 · 已知 {0}", displayRelease(snapshot))
+          ? uiAttribute("正在检查更新 · 上次发现 {0}", displayRelease(snapshot))
           : uiAttribute("正在检查更新"),
         detail: ''
       }
@@ -446,7 +446,7 @@ function updatePresentation(
     case 'installing':
       return {
         tone: 'info', pageLabel:uiAttribute("正在重启"), title:uiAttribute("正在准备安装更新"),
-        detail:uiAttribute("正在结束当前执行，随后安装并重新启动。")
+        detail:uiAttribute("正在停止当前任务，随后安装更新并重启")
       }
     case 'up_to_date':
       return {
@@ -458,12 +458,12 @@ function updatePresentation(
     case 'download_failed':
       return {
         tone: 'error', pageLabel:uiAttribute("下载失败"), title:uiAttribute("更新下载中断"),
-        detail:uiAttribute("已知的新版本信息仍然保留；可以直接重试下载。")
+        detail:uiAttribute("新版本信息已保留，可以重新下载")
       }
     case 'install_failed':
       return {
         tone: 'error', pageLabel:uiAttribute("安装失败"), title:uiAttribute("更新未能开始安装"),
-        detail:uiAttribute("当前应用仍可使用，可重试安装。")
+        detail:uiAttribute("仍可使用当前版本，也可以重试安装")
       }
   }
 }
@@ -475,31 +475,31 @@ function checkFailure(snapshot: AppUpdateSnapshot): {
   detail: string
 } {
   if (snapshot.failureReason === 'release_unpublished') return {
-    tone: 'error', pageLabel:uiAttribute("尚未发布"), title:uiAttribute("尚无正式 Server 更新"),
-    detail:uiAttribute("Server 发布通道尚未提供安装包，发布后可重新检查。")
+    tone: 'error', pageLabel:uiAttribute("尚未发布"), title:uiAttribute("服务器版暂无正式更新"),
+    detail:uiAttribute("安装包还没发布，请稍后再检查")
   }
   if (snapshot.failureReason === 'install_failed') return {
     tone: 'error', pageLabel:uiAttribute("安装未完成"), title:uiAttribute("上次更新未完成"),
-    detail: uiAttribute("当前仍运行 {0}，可以重新检查更新。", String(displayVersion(snapshot.currentVersion)))
+    detail: uiAttribute("仍在使用 {0}，可以重新检查更新", String(displayVersion(snapshot.currentVersion)))
   }
   const retained = snapshot.availableRelease
-    ? uiAttribute(" 已知的 {0} 信息仍然保留。", String(displayRelease(snapshot)))
+    ? uiAttribute("已保留 {0} 的版本信息", String(displayRelease(snapshot)))
     : ''
   if (snapshot.failureReason === 'network') {
     return {
       tone: 'error', pageLabel:uiAttribute("检查失败"), title:uiAttribute("无法连接更新服务"),
-      detail: uiAttribute("请检查网络连接后重试。{0}", String(retained)).trim()
+      detail: [uiAttribute("请检查网络后重试"), retained].filter(Boolean).join(' · ')
     }
   }
   if (snapshot.failureReason === 'invalid_release') {
     return {
       tone: 'error', pageLabel:uiAttribute("信息无效"), title:uiAttribute("发布信息暂不可用"),
-      detail: uiAttribute("请稍后重新检查；LOOM 不会引导安装未经验证的包。{0}", String(retained)).trim()
+      detail: [uiAttribute("LOOM 不会安装未经验证的更新，请稍后再检查"), retained].filter(Boolean).join(' · ')
     }
   }
   return {
     tone: 'error', pageLabel:uiAttribute("自动更新不可用"), title:uiAttribute("此版本无法使用自动更新"),
-    detail: uiAttribute("可以从官方 Releases 手动获取更新。{0}", String(retained)).trim()
+    detail: [uiAttribute("请到官方下载页手动更新"), retained].filter(Boolean).join(' · ')
   }
 }
 
@@ -540,7 +540,7 @@ function formatTransfer(transferred: number | null, total: number | null): strin
 }
 
 function formatSpeed(bytesPerSecond: number | null): string {
-  return bytesPerSecond === null ?uiAttribute("速度计算中") : `${formatBytes(bytesPerSecond)}/s`
+  return bytesPerSecond === null ?uiAttribute("正在计算速度…") : `${formatBytes(bytesPerSecond)}/s`
 }
 
 function formatBytes(bytes: number): string {
@@ -570,9 +570,9 @@ function formatTimestamp(value: string | null): string {
 
 function formatCheckAttempt(snapshot: AppUpdateSnapshot): string {
   const source = snapshot.lastCheckSource === 'startup'
-    ?uiAttribute("启动自动")
+    ?uiAttribute("启动时检查")
     : snapshot.lastCheckSource === 'interval'
-      ?uiAttribute("定时自动")
+      ?uiAttribute("定时检查")
       : snapshot.lastCheckSource === 'manual'
         ?uiAttribute("手动")
         :uiAttribute("来源未知")

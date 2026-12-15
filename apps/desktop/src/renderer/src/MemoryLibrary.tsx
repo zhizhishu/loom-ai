@@ -295,9 +295,9 @@ export function MemoryLibrary({
         try {
           const snapshot = await load()
           setEditor((current) => refreshEditorAuthority(current, snapshot))
-          setError(uiAttribute('审核状态或记忆版本已经变化。已刷新权威状态并保留当前草稿，请核对后明确重试。'))
+          setError(uiAttribute('审核状态或记忆有更新。已保留草稿，请核对最新内容后重试。'))
         } catch (refreshError) {
-          setError(uiAttribute("状态冲突，且刷新失败：{0}", String(errorMessage(refreshError))))
+          setError(uiAttribute("内容有变化，刷新失败：{0}", String(errorMessage(refreshError))))
         }
       } else {
         setError(errorMessage(nextError))
@@ -362,7 +362,7 @@ export function MemoryLibrary({
           command: createCommand()
         })
       } else {
-        if (!editor.memory.currentRevisionId) throw new Error(uiAttribute('当前记忆没有可修订的版本。'))
+        if (!editor.memory.currentRevisionId) throw new Error(uiAttribute('这条记忆暂时无法修订'))
         result = await client.request('memory.revise', {
           commandId: newCommandId(),
           command: {
@@ -379,7 +379,7 @@ export function MemoryLibrary({
       editorDrafts.current.delete(editorKey(editor))
       if (editor.kind === 'create' && typeof result.payload.memoryId === 'string') createdMemoryId = result.payload.memoryId
       setEditor(null)
-      setFeedback(uiAttribute('记忆已保存。'))
+      setFeedback(uiAttribute('记忆已保存'))
     })
     // Select after the refreshed library contains the new identity.
     if (createdMemoryId) navigateMemory({ scope: draft.scope, search: '', memoryId: createdMemoryId }, 'replace')
@@ -394,7 +394,7 @@ export function MemoryLibrary({
       setReviewNeedsRefresh(false)
       setReviewError(null)
     } catch (nextError) {
-      setReviewError(uiAttribute('无法确认最新审核状态，请刷新后再处理。{0}', errorMessage(nextError)))
+      setReviewError(uiAttribute('暂时无法确认审核状态，请先刷新：{0}', errorMessage(nextError)))
     } finally {
       reviewActionPending.current = false
       setBusy(null)
@@ -422,24 +422,24 @@ export function MemoryLibrary({
       reviewGeneration.current++
       setReviewItems((items) => items.filter((item) => item.reviewItemId !== reviewItem.reviewItemId))
       await load()
-      setFeedback(uiAttribute('已拒绝这条审核项；候选内容已清除。'))
+      setFeedback(uiAttribute('已拒绝并清除这条待审核内容'))
     } catch (nextError) {
       if (applied) {
         setReviewNeedsRefresh(true)
-        setReviewError(uiAttribute('处理已完成，但列表刷新失败。请刷新列表，无需再次提交。'))
+        setReviewError(uiAttribute('已处理，但列表刷新失败。请刷新列表，不用重新提交。'))
       } else if (nextError instanceof CommandRejectedError && isMemoryConflict(nextError.code)) {
         try {
           await load()
-          setReviewError(uiAttribute('审核状态或记忆版本已经变化。已刷新权威状态并保留当前草稿，请核对后明确重试。'))
+          setReviewError(uiAttribute('审核状态或记忆有更新。已保留草稿，请核对最新内容后重试。'))
         } catch {
           setReviewNeedsRefresh(true)
-          setReviewError(uiAttribute('无法确认最新审核状态，请刷新后再处理。{0}', errorMessage(nextError)))
+          setReviewError(uiAttribute('暂时无法确认审核状态，请先刷新：{0}', errorMessage(nextError)))
         }
       } else {
         // A lost response may already have committed. Read authority before
         // allowing another explicit command; closing never resubmits it.
         setReviewNeedsRefresh(true)
-        setReviewError(uiAttribute('无法确认最新审核状态，请刷新后再处理。{0}', errorMessage(nextError)))
+        setReviewError(uiAttribute('暂时无法确认审核状态，请先刷新：{0}', errorMessage(nextError)))
       }
     } finally {
       reviewActionPending.current = false
@@ -476,17 +476,17 @@ export function MemoryLibrary({
       const latest = (await loadMemoryLibrary()).memories.find(memory => memory.id === assignment.memory.id)
       if (memoryAssignmentUnresolved(assignment.memory, latest, assignment.commandId)) {
         // An unchanged read cannot settle an in-flight command. Keep its exact identity and target.
-        setError(uiAttribute('分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。{0}', ''))
+        setError(uiAttribute('还没确认记忆是否已交给助手。请刷新列表，或重试这次分配。'))
         return
       }
       if (!latest || !isUnassignedMemory(latest)) {
         setAssignment(null)
         setError(null)
         setFeedback(latest && memoryOwnerId(latest) === assignment.agentId
-          ? uiAttribute('记忆已交给所选助手。') : uiAttribute('记忆归属已变化，请查看最新列表。'))
+          ? uiAttribute('记忆已交给所选助手') : uiAttribute('记忆归属有变化，请查看最新列表'))
       } else {
         setAssignment({ ...assignment, memory: latest, commandId: latest.version === assignment.memory.version ? assignment.commandId : null })
-        setError(uiAttribute('已刷新记忆状态，请核对后明确重试。'))
+        setError(uiAttribute('记忆已刷新，请核对后再试'))
       }
       setAssignmentNeedsRefresh(false)
     } catch (nextError) {
@@ -513,14 +513,14 @@ export function MemoryLibrary({
       assertApplied(result)
       await loadMemoryLibrary()
       setAssignment(null)
-      setFeedback(uiAttribute('记忆已交给所选助手。'))
+      setFeedback(uiAttribute('记忆已交给所选助手'))
     } catch (nextError) {
       // A lost reply keeps the exact envelope for explicit retry or read-only reconciliation.
       if (nextError instanceof CommandRejectedError) setAssignment(current => current && { ...current, commandId: null })
       setAssignmentNeedsRefresh(true)
       setError(nextError instanceof CommandRejectedError && isMemoryConflict(nextError.code)
-        ? uiAttribute('记忆版本或归属已变化，请先刷新再确认。')
-        : uiAttribute('分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。{0}', errorMessage(nextError)))
+        ? uiAttribute('记忆版本或归属有变化，请刷新后再确认')
+        : uiAttribute('还没确认记忆是否已交给助手：{0}。请刷新列表，或重试这次分配。', errorMessage(nextError)))
     } finally {
       assignmentPending.current = false
       setBusy(null)
@@ -553,7 +553,7 @@ export function MemoryLibrary({
           ...editorState,
           notice: validation.code === 'unchanged'
             ? editorState.notice
-            : { tone: 'error', message: validation.message ?? uiAttribute('请选择有效的下次复核时间。') }
+            : { tone: 'error', message: validation.message ?? uiAttribute('请选择有效的复核时间') }
         })
         return
       }
@@ -590,7 +590,7 @@ export function MemoryLibrary({
           attemptedAction: null,
           notice: {
             tone: 'error',
-            message: uiAttribute("{0}，但列表刷新失败：{1}。请只重试刷新，不要重复提交设置。", String(completion), String(errorMessage(refreshError)))
+            message: uiAttribute("{0}，不用重复保存。请重试刷新列表：{1}", String(completion), String(errorMessage(refreshError)))
           }
         })
         return
@@ -611,7 +611,7 @@ export function MemoryLibrary({
               attemptedAction: action,
               notice: {
                 tone: 'error',
-                message:uiAttribute("记忆版本已变化，但最新列表中找不到这条记忆。当前选择仍保留；请重新获取最新状态后再决定。")
+                message:uiAttribute("记忆版本已变化，列表里找不到这条记忆。已保留你的选择，请先刷新。")
               }
             })
             return
@@ -635,7 +635,7 @@ export function MemoryLibrary({
             attemptedAction: action,
             notice: {
               tone: 'error',
-              message: uiAttribute("记忆版本已变化，但无法刷新最新状态：{0}。当前选择仍保留；请先重新获取最新状态，不要在版本未知时重试提交。", String(errorMessage(refreshError)))
+              message: uiAttribute("记忆版本已变化，刷新失败：{0}。已保留你的选择，请先刷新再保存。", String(errorMessage(refreshError)))
             }
           })
         }
@@ -647,7 +647,7 @@ export function MemoryLibrary({
           attemptedAction: null,
           notice: {
             tone: 'error',
-            message: uiAttribute("设置未完成：{0}。当前选择已保留，请核对后重试。", String(errorMessage(nextError)))
+            message: uiAttribute("提醒设置失败：{0}。已保留你的选择，请核对后重试。", String(errorMessage(nextError)))
           }
         })
       }
@@ -671,7 +671,7 @@ export function MemoryLibrary({
       }
 
       const latest = nextLibrary.memories.find((memory) => memory.id === current.memory.id)
-      if (!latest) throw new Error(uiAttribute('最新列表中找不到这条记忆。'))
+      if (!latest) throw new Error(uiAttribute('最新列表里没有这条记忆'))
       const attemptedAction = current.attemptedAction ?? 'save'
       const selectedDate = attemptedAction === 'clear' ? null : selectedReviewScheduleDate(current)
       const desiredAlreadyApplied = reviewScheduleMatchesValue(selectedDate, latest.reviewAfter)
@@ -688,7 +688,9 @@ export function MemoryLibrary({
         ...editorState,
         notice: {
           tone: 'error',
-          message: uiAttribute("{0}仍无法刷新最新状态：{1}。请稍后只重试刷新。", String(editorState.phase === 'applied-refresh-failed' ? uiAttribute('设置已经生效，但') : ''), String(errorMessage(refreshError)))
+          message: editorState.phase === 'applied-refresh-failed'
+            ? uiAttribute('设置已生效，列表刷新失败。请稍后再刷新：{0}', errorMessage(refreshError))
+            : uiAttribute('列表刷新失败，请稍后再刷新：{0}', errorMessage(refreshError))
         }
       })
     } finally {
@@ -712,7 +714,7 @@ export function MemoryLibrary({
 
       {/* 分区标题由页面画；概览/复查入口/新增 都在原生分区的槽位里，事实行用 SettingRow。 */}
       <SettingsSection id="memory-overview" title={uiAttribute("概览")}
-        description={uiAttribute("查看、搜索和管理长期记忆。")}
+        description={uiAttribute("查看和管理助手的长期记忆")}
         action={<>
           <button className="ln-action" data-memory-review-entry="" data-pending={pending.length > 0} type="button" onClick={(event) => { reviewTrigger.current = event.currentTarget; setReviewDialogOpen(true) }} disabled={!library}>
             {pending.length > 0 ? <><UiText zh="待审核" /><span>{pending.length}</span></> : <UiText zh="审核记录" />}
@@ -721,7 +723,7 @@ export function MemoryLibrary({
           <button className="ln-action is-primary" type="button" onClick={openCreate} disabled={!library}><DialogControlIcon name="plus" /><UiText zh="新增" /></button>
         </>}>
         <SettingRow title={uiAttribute("记忆概览")} description={<>
-          {library ? activeCount : '—'} <UiText zh="正在沿用" /> · {library ? agentCount : '—'} <UiText zh="队员形成" /> · {library ? reviewCount : '—'} <UiText zh="待复核" />
+          {library ? activeCount : '—'} <UiText zh="正在沿用" /> · {library ? agentCount : '—'} <UiText zh="由助手创建" /> · {library ? reviewCount : '—'} <UiText zh="待复核" />
         </>} />
         {topNotices && <div className="memory-page-notices">{topNotices}</div>}
         {error && <FormMessage error>
@@ -730,7 +732,7 @@ export function MemoryLibrary({
         {feedback && <FormMessage>{feedback}</FormMessage>}
       </SettingsSection>
 
-      <p className="ln-memory-isolation-note"><UiText zh="每个助手只记得自己的事，包括 Pi。同群消息可见，个人资料和长期记忆不共享。" /></p>
+      <p className="ln-memory-isolation-note"><UiText zh="包括 Pi 在内，助手能看到同群消息，但不共享个人资料和长期记忆" /></p>
       <div className="ln-native-filter">
         <label className="ln-cap-search">
           <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
@@ -740,15 +742,15 @@ export function MemoryLibrary({
       </div>
 
       {loading
-        ? <SettingsLoading label={uiAttribute("正在读取记忆…")} rows={4} />
+        ? <SettingsLoading label={uiAttribute("正在加载记忆…")} rows={4} />
         : <div className="ln-native-layout">
             <div className="ln-native-nav" role="group" aria-label={uiAttribute("记忆列表")}>
-              {!library && <p className="ln-native-help"><UiText zh={"暂时无法读取记忆。"} /></p>}
-              {library && visibleMemories.length === 0 && <p className="ln-native-help">{search ? uiAttribute("没有找到匹配的记忆。") : uiAttribute("还没有记忆，可以新增一条。")}</p>}
+              {!library && <p className="ln-native-help"><UiText zh={"暂时无法加载记忆"} /></p>}
+              {library && visibleMemories.length === 0 && <p className="ln-native-help">{search ? uiAttribute("没找到相关记忆") : uiAttribute("还没有记忆")}</p>}
               {ownershipGroups.map(group => <Fragment key={group.key}>
-                <h3 className="ln-memory-group-title" data-memory-owner={group.agentId ?? group.key}>{group.agentId ? assistantChoiceLabel(group.agentId, agents) : group.key === 'unassigned' ? uiAttribute('未分配') : uiAttribute('归属待核对')} <span>{group.memories.length}</span></h3>
-                {group.key === 'unassigned' && <p className="ln-memory-group-note"><UiText zh="任何助手都不能读取；你可以交给一个助手，或删除。" /></p>}
-                {group.agentId && !search.trim() && group.memories.length === 0 && <p className="ln-memory-group-note"><UiText zh="这个助手还没有记忆。" /></p>}
+                <h3 className="ln-memory-group-title" data-memory-owner={group.agentId ?? group.key}>{group.agentId ? assistantChoiceLabel(group.agentId, agents) : group.key === 'unassigned' ? uiAttribute('未分配') : uiAttribute('归属待确认')} <span>{group.memories.length}</span></h3>
+                {group.key === 'unassigned' && <p className="ln-memory-group-note"><UiText zh="分配前，所有助手都看不到这条记忆。你可以把它交给一个助手，也可以删除。" /></p>}
+                {group.agentId && !search.trim() && group.memories.length === 0 && <p className="ln-memory-group-note"><UiText zh="这个助手还没有记忆" /></p>}
                 {group.memories.map((memory) => (
                 <button key={memory.id} type="button" className={selectedMemoryId === memory.id ? 'is-active' : ''} aria-pressed={selectedMemoryId === memory.id} onClick={() => setSelectedMemoryId(memory.id)}>
                   <MemoryAvatar memory={memory} agents={agents} />
@@ -776,8 +778,8 @@ export function MemoryLibrary({
                 : <Empty className="ln-empty--inline ln-memory-empty" data-empty="true">
                     <EmptyHeader>
                       <EmptyMedia variant="icon"><AppDialogGlyph name="brain" /></EmptyMedia>
-                      <EmptyTitle>{uiAttribute("暂无记忆条目")}</EmptyTitle>
-                      <EmptyDescription>{uiAttribute("选择左侧条目查看详情，或新增一条记忆。")}</EmptyDescription>
+                      <EmptyTitle>{uiAttribute("还没选择记忆")}</EmptyTitle>
+                      <EmptyDescription>{uiAttribute("选择一条记忆查看详情，或新增记忆")}</EmptyDescription>
                     </EmptyHeader>
                     <EmptyContent><button className="ln-action is-primary" type="button" onClick={openCreate} disabled={!library}><DialogControlIcon name="plus" /><UiText zh="新增记忆" /></button></EmptyContent>
                   </Empty>}
@@ -818,10 +820,10 @@ export function MemoryLibrary({
         <Dialog.Portal>
           <Dialog.Overlay className="dialog-overlay app-dialog-overlay memory-dialog-overlay" />
           <AppDialogContent className="memory-confirm-dialog" onCloseAutoFocus={event => { event.preventDefault(); if (assignmentTrigger.current?.isConnected) assignmentTrigger.current.focus() }}>
-            <AppDialogHeader title={uiAttribute('交给某个助手')} description={uiAttribute('只有你选择的助手能读取这条记忆，不会复制给其他助手。原有版本、来源和沿用状态保留。')} icon="brain" closeDisabled={busy !== null || assignmentNeedsRefresh || Boolean(assignment?.commandId)} />
+            <AppDialogHeader title={uiAttribute('交给某个助手')} description={uiAttribute('只有选中的助手能读取这条记忆。版本、来源和沿用状态不变。')} icon="brain" closeDisabled={busy !== null || assignmentNeedsRefresh || Boolean(assignment?.commandId)} />
             <AppDialogBody>
               <AgentSelect label={uiAttribute('选择助手')} value={assignment?.agentId ?? ''} agents={agents} disabled={busy !== null || assignment?.commandId !== null || assignmentNeedsRefresh} onChange={agentId => setAssignment(current => current && { ...current, agentId })} />
-              {assignment?.agentId && <p>{uiAttribute('将交给{0}。', assistantChoiceLabel(assignment.agentId, agents))}</p>}
+              {assignment?.agentId && <p>{uiAttribute('将交给{0}', assistantChoiceLabel(assignment.agentId, agents))}</p>}
               {error && <FormMessage error>{error}</FormMessage>}
             </AppDialogBody>
             <AppDialogFooter>
@@ -829,7 +831,7 @@ export function MemoryLibrary({
               {assignmentNeedsRefresh
                 ? <>
                     <button className="ln-action" type="button" disabled={busy !== null} onClick={() => void refreshAssignment()}><UiText zh="刷新列表" /></button>
-                    {assignment?.commandId && <button className="ln-action is-primary" type="button" disabled={busy !== null} onClick={() => void assign(true)}><UiText zh="重试同一请求" /></button>}
+                    {assignment?.commandId && <button className="ln-action is-primary" type="button" disabled={busy !== null} onClick={() => void assign(true)}><UiText zh="重试这次分配" /></button>}
                   </>
                 : <button className="ln-action is-primary" type="button" disabled={busy !== null || !assignment?.agentId || !agents.some(agent => agent.agentId === assignment.agentId)} onClick={() => void assign()}><UiText zh="确认交给这个助手" /></button>}
             </AppDialogFooter>
@@ -843,7 +845,7 @@ export function MemoryLibrary({
           <AppDialogContent className="memory-confirm-dialog" tone="danger">
             <AppDialogHeader
               title={uiAttribute("永久遗忘这条记忆？")}
-              description={uiAttribute("将清除正文、检索词与受控候选内容，且无法恢复。")}
+              description={uiAttribute("正文、检索词和相关候选内容都将清除，无法恢复")}
               icon="brain"
               kicker={uiAttribute("不可撤销")}
               closeDisabled={busy !== null}
@@ -891,7 +893,6 @@ function MemoryDetail({
         <em data-state={lifecycleState}>{isUnassignedMemory(memory) ? uiAttribute('未分配') : memory.lifecycle === 'retired' ? uiAttribute("已停止") : memory.reviewDue ? uiAttribute("待复核") : uiAttribute("正在沿用")}</em>
       </div>
       <div className="ln-memory-profile-actions">
-        {isUnassignedMemory(memory) && <button className="ln-action is-primary" type="button" disabled={busy !== null} onClick={() => onAssign(memory)}><UiText zh="交给某个助手" /></button>}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><button type="button" className="ln-icon-button memory-more-button" aria-label={uiAttribute("更多记忆操作")} disabled={busy !== null}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><circle cx="4" cy="10" r="1.4" /><circle cx="10" cy="10" r="1.4" /><circle cx="16" cy="10" r="1.4" /></svg></button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="memory-actions-menu" align="end" sideOffset={5} onCloseAutoFocus={(event) => { if (openingDialog.current) { event.preventDefault(); openingDialog.current = false } }}>
@@ -902,20 +903,21 @@ function MemoryDetail({
             <DropdownMenu.Item className="memory-danger-action" onSelect={() => { openingDialog.current = true; onForget(memory) }}><UiText zh="永久遗忘" /></DropdownMenu.Item>
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>
+        {isUnassignedMemory(memory) && <button className="ln-action is-primary" type="button" disabled={busy !== null} onClick={() => onAssign(memory)}><UiText zh="交给某个助手" /></button>}
         {memory.lifecycle === 'active' && !isUnassignedMemory(memory) && <button className="ln-action is-primary" data-memory-revise type="button" onClick={() => onRevise(memory)} disabled={busy !== null}><AppDialogGlyph name="pencil" /><UiText zh="修订" /></button>}
         {memory.lifecycle === 'retired' && !isUnassignedMemory(memory) && memory.outgoingSuccessorIds.length === 0 && <button className="ln-action is-primary" type="button" onClick={() => void onReactivate(memory)} disabled={busy !== null}><UiText zh="重新沿用" /></button>}
       </div>
     </header>
 
     <div className="ln-memory-meta-groups">
-      <SettingsSection id={`memory-detail-${memory.id}`} title={uiAttribute("归属")} description={isUnassignedMemory(memory) ? uiAttribute('任何助手都不能读取；你可以交给一个助手，或删除。') : undefined}>
+      <SettingsSection id={`memory-detail-${memory.id}`} title={uiAttribute("归属")} description={isUnassignedMemory(memory) ? uiAttribute('分配前，所有助手都看不到这条记忆。你可以把它交给一个助手，也可以删除。') : undefined}>
         <SettingRow title={uiAttribute("对象")}><span className="ln-settings-value">{memoryPeopleLabel(memory, agents)}</span></SettingRow>
         <SettingRow title={uiAttribute("范围")}><span className="ln-settings-value">{isUnassignedMemory(memory) ? uiAttribute('未分配') : scopeLabel(memory.scope)}</span></SettingRow>
         <SettingRow title={uiAttribute("类型")}><span className="ln-settings-value">{kindLabel(memory.kind)}</span></SettingRow>
         <SettingRow title={uiAttribute("方向")}><span className="ln-settings-value">{memory.direction ? directionLabel(memory, agents) : '—'}</span></SettingRow>
       </SettingsSection>
       <SettingsSection id={`memory-maintenance-${memory.id}`} title={uiAttribute("维护")}>
-        <SettingRow title={uiAttribute("形成来源")}><span className="ln-settings-value">{originLabel(memory.creationOrigin)}</span></SettingRow>
+        <SettingRow title={uiAttribute("记忆来源")}><span className="ln-settings-value">{originLabel(memory.creationOrigin)}</span></SettingRow>
         <SettingRow title={uiAttribute("最近更新")}><span className="ln-settings-value">{formatTime(memory.updatedAt)}</span></SettingRow>
         <SettingRow title={uiAttribute("下次复核")}>
           <button type="button" className="ln-action" disabled={memory.lifecycle !== 'active' || isUnassignedMemory(memory) || busy !== null} onClick={() => onReview(memory)}>{memory.reviewAfter ? formatTime(memory.reviewAfter) : uiAttribute("未设置")}</button>
@@ -931,7 +933,7 @@ function MemoryDetail({
 
     <SettingsSection id={`memory-revisions-${memory.id}`} title={uiAttribute("版本记录")} description={uiAttribute("{0} 个版本", String(memory.revisions.length))}>
       {memory.revisions.map((revision) => <SettingRow key={revision.id}
-        title={revision.actorKind === 'agent' ? uiAttribute("队员修订") : revision.actorKind === 'user' ? uiAttribute("用户修订") : uiAttribute("已清除")}
+        title={revision.actorKind === 'agent' ? uiAttribute("助手修订") : revision.actorKind === 'user' ? uiAttribute("用户修订") : uiAttribute("已清除")}
         description={<>{revision.body ?? uiAttribute('正文已清除')}{revision.retrievalKeys.length > 0 && <> · {revision.retrievalKeys.join(' · ')}</>}</>}>
         {revision.id === memory.currentRevisionId && <span className="ln-settings-value"><UiText zh="当前版本" /></span>}
         <time className="ln-settings-value">{formatTime(revision.createdAt)}</time>
@@ -1013,9 +1015,9 @@ function ReviewScheduleDialog({
   }
 
   const lifecycleMessage = renderedEditor.memory.lifecycle === 'forgotten'
-    ? uiAttribute('这条记忆已被永久遗忘，不能再设置复核提醒。请关闭弹窗查看最新列表。')
+    ? uiAttribute('这条记忆已永久遗忘，无法再设置复核提醒')
     : renderedEditor.memory.lifecycle === 'retired'
-      ? uiAttribute('这条记忆已停止沿用，不能设置复核提醒。请关闭弹窗，重新沿用后再设置。')
+      ? uiAttribute('这条记忆已停止沿用，重新沿用后才能设置复核提醒')
       : null
 
   return (
@@ -1043,9 +1045,9 @@ function ReviewScheduleDialog({
         >
           <AppDialogHeader
             title={uiAttribute("设置下次复核")}
-            description={uiAttribute("到期后进入“待复核”，记忆仍会继续沿用。")}
+            description={uiAttribute("到时会将这条记忆标为“待复核”")}
             icon="clock"
-            closeLabel={uiAttribute("关闭设置下次复核弹窗")}
+            closeLabel={uiAttribute("关闭复核设置")}
             closeDisabled={busy}
           />
           <form className="app-dialog-form" onSubmit={(event) => {
@@ -1055,7 +1057,7 @@ function ReviewScheduleDialog({
             <AppDialogBody>
               <div className="memory-review-schedule-heading">
                 <strong><UiText zh={"选择下次复核"} /></strong>
-                <span><UiText zh={"快捷日期按当前设备的本地日历计算。"} /></span>
+                <span><UiText zh={"日期按这台设备的当地时间计算"} /></span>
               </div>
 
               <div
@@ -1156,7 +1158,7 @@ function ReviewScheduleDialog({
                       : lifecycleMessage
                         ? uiAttribute("无法设置复核提醒")
                         : renderedEditor.notice?.tone === 'info'
-                          ? uiAttribute("已刷新权威状态")
+                          ? uiAttribute("记忆已刷新")
                           : uiAttribute("操作未完成")}</strong>
                     <p>{lifecycleMessage ?? renderedEditor.notice?.message}</p>
                     {renderedEditor.phase !== 'ready' && (
@@ -1169,8 +1171,8 @@ function ReviewScheduleDialog({
                         {busyAction === 'refresh'
                           ? uiAttribute("正在刷新…")
                           : renderedEditor.phase === 'applied-refresh-failed'
-                            ? uiAttribute("只重试刷新")
-                            : uiAttribute("重新获取最新状态")}
+                            ? uiAttribute("刷新列表")
+                            : uiAttribute("重新加载")}
                       </button>
                     )}
                   </div>
@@ -1181,7 +1183,7 @@ function ReviewScheduleDialog({
                 <AppDialogGlyph name="info" />
                 <div>
                   <strong><UiText zh={"到期后仍会继续沿用"} /></strong>
-                  <p><UiText zh={"保存只更新复核提醒，不会修改记忆正文、沿用状态或适用范围。"} /></p>
+                  <p><UiText zh={"只更新复核提醒，不会修改记忆正文、沿用状态或适用范围"} /></p>
                 </div>
               </div>
             </AppDialogBody>
@@ -1198,7 +1200,7 @@ function ReviewScheduleDialog({
                       {busyAction === 'clear' ? uiAttribute("正在清除…") : uiAttribute("清除提醒")}
                     </button>
                   )}
-                  <span><UiText zh={"时间精确到分钟，且必须晚于当前时间。"} /></span>
+                  <span><UiText zh={"请选择未来的时间，精确到分钟"} /></span>
                 </div>
               )}
             >
@@ -1247,7 +1249,7 @@ function MemoryEditorDialog({
         <AppDialogContent className="memory-editor-dialog" onEscapeKeyDown={(event) => { if (busy) event.preventDefault() }} onPointerDownOutside={(event) => { if (busy) event.preventDefault() }}>
           <AppDialogHeader
             title={editor?.kind === 'create' ? uiAttribute("新增记忆") : uiAttribute("修订记忆")}
-            description={uiAttribute("正文应面向未来、可独立理解且不包含秘密。检索词只用于检索，不代替正文。")}
+            description={uiAttribute("写清楚希望助手记住的事，不要填写密码等敏感信息。检索词只用来帮你查找。")}
             icon="brain"
             closeDisabled={busy}
             hideDescription
@@ -1332,26 +1334,26 @@ function reviewScheduleConflictNotice(
   if (memory.lifecycle === 'forgotten') {
     return {
       tone: 'error',
-      message:uiAttribute("这条记忆已被永久遗忘，不能再设置复核提醒。当前选择仍保留，请关闭弹窗查看最新列表。")
+      message:uiAttribute("这条记忆已永久遗忘，无法再设置复核提醒")
     }
   }
   if (memory.lifecycle === 'retired') {
     return {
       tone: 'error',
-      message:uiAttribute("这条记忆已停止沿用，不能设置复核提醒。当前选择仍保留，请关闭弹窗或重新沿用后再设置。")
+      message:uiAttribute("这条记忆已停止沿用，重新沿用后才能设置复核提醒")
     }
   }
   if (desiredAlreadyApplied) {
     return {
       tone: 'info',
       message: action === 'clear'
-        ? uiAttribute('复核提醒已经由另一项操作清除，无需再次提交。')
-        : uiAttribute('下次复核已经是你选择的时间，无需重复保存。')
+        ? uiAttribute('复核提醒已清除，不用再操作')
+        : uiAttribute('下次复核已经是你选择的时间，无需重复保存')
     }
   }
   return {
     tone: 'info',
-    message:uiAttribute("记忆版本已变化。已刷新到最新版本并保留当前选择，请核对后再次保存。")
+    message:uiAttribute("记忆版本已变化，已保留你的选择。请核对最新内容后再保存。")
   }
 }
 

@@ -377,7 +377,7 @@ describe('AboutUpdatesSettingsView', () => {
     expect(markup).toContain('发布日期：<time dateTime="2026-08-22T08:00:00.000Z">2026年8月22日</time>')
     expect(markup).toContain('<span class="about-release-version">v0.0.2</span>')
     expect(markup).not.toContain('role="tablist"')
-    expect(markup).not.toContain('官方 Releases')
+    expect(markup).not.toContain('官方下载页')
   })
 
   it('shows an available release without starting the download', () => {
@@ -398,9 +398,9 @@ describe('AboutUpdatesSettingsView', () => {
     expect(markup).toContain('id="about-release-panel-current" role="tabpanel"')
     expect(markup).toContain('v0.0.3')
     expect(markup).toContain('2026年8月24日')
-    expect(markup).toContain('启动自动')
+    expect(markup).toContain('启动时检查')
     expect(markup.indexOf('检查记录')).toBeGreaterThan(markup.indexOf('更新日志</h2>'))
-    expect(markup).not.toContain('官方 Releases')
+    expect(markup).not.toContain('官方下载页')
   })
 
   it('retains known release facts while a new check is in progress', () => {
@@ -411,7 +411,7 @@ describe('AboutUpdatesSettingsView', () => {
       checkedAt: '2026-08-25T08:00:00.000Z',
       lastSuccessfulCheckAt: '2026-08-24T08:00:00.000Z'
     }))
-    expect(markup).toContain('正在检查更新 · 已知 v0.0.3')
+    expect(markup).toContain('正在检查更新 · 上次发现 v0.0.3')
     expect(markup).toContain('disabled="" aria-busy="true"')
     expect(markup).toContain('手动')
     expect(markup).toContain('data-app-update-release-version="0.0.3"')
@@ -452,7 +452,7 @@ describe('AboutUpdatesSettingsView', () => {
 
     const installing = render(snapshot({ status: 'installing', availableRelease: release }))
     expect(installing).toContain('正在安装…')
-    expect(installing).toContain('正在结束当前执行')
+    expect(installing).toContain('正在停止当前任务')
   })
 
   it('distinguishes current, check, download, and install failure recovery', () => {
@@ -466,19 +466,19 @@ describe('AboutUpdatesSettingsView', () => {
       failureReason: 'network'
     }))
     expect(retainedCheckFailure).toContain('无法连接更新服务')
-    expect(retainedCheckFailure).toContain('已知的 v0.0.3 信息仍然保留')
-    expect(retainedCheckFailure).not.toContain('官方 Releases')
+    expect(retainedCheckFailure).toContain('已保留 v0.0.3 的版本信息')
+    expect(retainedCheckFailure).not.toContain('官方下载页')
 
     const unavailable = render(snapshot({
       status: 'check_failed',
       failureReason: 'updater_unavailable'
     }))
-    expect(unavailable).toContain('官方 Releases')
+    expect(unavailable).toContain('官方下载页')
     expect(unavailable).toContain('获取支持')
 
     const invalid = render(snapshot({ status: 'check_failed', failureReason: 'invalid_release' }))
-    expect(invalid).toContain('不会引导安装未经验证的包')
-    expect(invalid).not.toContain('官方 Releases')
+    expect(invalid).toContain('不会安装未经验证的更新')
+    expect(invalid).not.toContain('官方下载页')
 
     const downloadFailed = render(snapshot({
       status: 'download_failed',
@@ -486,7 +486,7 @@ describe('AboutUpdatesSettingsView', () => {
       failureReason: 'download_failed'
     }))
     expect(downloadFailed).toContain('>重试下载</button>')
-    expect(downloadFailed).toContain('官方 Releases')
+    expect(downloadFailed).toContain('官方下载页')
 
     const installFailed = render(snapshot({
       status: 'install_failed',
@@ -494,22 +494,22 @@ describe('AboutUpdatesSettingsView', () => {
       failureReason: 'install_failed'
     }))
     expect(installFailed).toContain('>重试安装</button>')
-    expect(installFailed).toContain('当前应用仍可使用，可重试安装')
-    expect(installFailed).not.toContain('官方 Releases')
+    expect(installFailed).toContain('仍可使用当前版本，也可以重试安装')
+    expect(installFailed).not.toContain('官方下载页')
   })
 
   it('retains Server restart recovery and disables mutations when the bridge is unavailable', () => {
     const installing = render(snapshot({ status: 'installing', availableRelease: release }), { product: 'server' })
     expect(installing).toContain('LOOM Server')
-    expect(installing).toContain('Server 正在重启，页面会自动恢复连接。')
+    expect(installing).toContain('服务器正在重启，页面会自动重连')
     const requestFailed = render(snapshot({ status: 'installing', availableRelease: release }), { product: 'server', actionError: 'install' })
-    expect(requestFailed).toContain('安装请求未完成')
-    expect(requestFailed).toContain('已知版本信息和当前 App 状态没有被清除')
-    expect(requestFailed).not.toContain('Server 正在重启')
+    expect(requestFailed).toContain('还没确认安装是否开始')
+    expect(requestFailed).toContain('版本信息和应用状态已保留')
+    expect(requestFailed).not.toContain('服务器正在重启')
     const failed = render(snapshot({ status: 'check_failed', failureReason: 'restart_unconfirmed' }), { product: 'server' })
-    expect(failed).toContain('尚未确认 Server 恢复连接')
+    expect(failed).toContain('还没确认服务器是否已重新连接')
     expect(failed).toContain('>重试连接</button>')
-    expect(failed).not.toContain('官方 Releases')
+    expect(failed).not.toContain('官方下载页')
     for (const status of ['available', 'ready_to_install', 'check_failed'] as const) {
       const markup = render(snapshot({ status, availableRelease: release }), { canUpdate: false })
       // 主操作保留 primary 语义，但用原生 .ln-action is-primary，而不是旧壳 primary-button。
@@ -522,7 +522,7 @@ describe('AboutUpdatesSettingsView', () => {
       status: 'available',
       availableRelease: { ...release, releaseNotes: null }
     }))
-    expect(empty).toContain('此版本没有提供更新日志')
+    expect(empty).toContain('这个版本没有提供更新日志')
 
     const unsafe = render(snapshot({
       status: 'available',
@@ -632,7 +632,7 @@ describe('AboutUpdatesSettingsView', () => {
     const value = { ...release, releaseNotes: source }
     expect(displayReleaseNotes(value, 'zh-CN')).toBeNull()
     const markup = render(snapshot({ status: 'available', availableRelease: value }))
-    expect(markup).toContain('此版本没有提供更新日志')
+    expect(markup).toContain('这个版本没有提供更新日志')
   })
 
   it.each([
@@ -696,14 +696,14 @@ describe('AboutUpdatesSettingsView', () => {
     const markup = render(snapshot({ status: 'available', availableRelease: release }), {
       actionError: 'download'
     })
-    expect(markup).toContain('下载请求未完成')
-    expect(markup).toContain('已知版本信息和当前 App 状态没有被清除')
+    expect(markup).toContain('还没确认下载是否开始')
+    expect(markup).toContain('版本信息和应用状态已保留')
     expect(markup).toContain('data-app-update-release-version="0.0.3"')
   })
 
   it('allows an in-page retry when the initial snapshot read fails', () => {
     const markup = render(null, { loadError: true })
-    expect(markup).toContain('可以直接重试检查')
+    expect(markup).toContain('请重试检查更新')
     expect(markup).toContain('>重试</button>')
   })
 })

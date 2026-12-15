@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { DiagnosticCheck } from '@contracts'
+import { LegacyEnvironmentIssue } from './LegacyEnvironmentIssue'
 import { safeErrorText } from './runtime-error-log'
 import {
   DiagnosticsCenter,
@@ -45,7 +46,7 @@ describe('DiagnosticsCenter projections', () => {
     expect(markup).toContain('class="ln-settings-section-action"')
     expect(markup).toMatch(/class="ln-action is-primary" type="button"[^>]*>重新检测</)
     expect(markup).toMatch(/disabled[^>]*>复制排障摘要</)
-    expect(markup).toContain('导出诊断包')
+    expect(markup).toMatch(/>导出诊断包<.*>复制排障摘要<.*>重新检测</)
     expect(markup).toContain('data-loading-placeholder="" role="status" aria-label="正在读取诊断结果"')
   })
 
@@ -57,10 +58,12 @@ describe('DiagnosticsCenter projections', () => {
       } }))
     }
     const html = render([{ key: 'freeBytes', value: '5000000000' }, { key: 'totalBytes', value: '100000000000' }])
-    for (const label of ['服务核心状态', '数据库完整性', '数据目录与磁盘空间', 'AI 引擎与扩展']) expect(html).toContain(label)
+    for (const label of ['LOOM 服务', '数据库完整性', '数据目录与磁盘', 'AI 引擎与扩展']) expect(html).toContain(label)
     expect(html).toContain('可用 5 GB / 共 100 GB')
     expect(html).toContain('可用空间不足 10%')
-    expect(html).toContain('<progress')
+    expect(html).toMatch(/<progress[^>]*aria-label="磁盘已用空间"/)
+    expect(html).toContain('value="95000000000"')
+    expect(html).toContain('max="100000000000"')
     expect(render([])).not.toContain('<progress')
   })
 
@@ -90,7 +93,7 @@ describe('DiagnosticsCenter projections', () => {
       status: 'attention',
       code: 'legacy_skill_entries_recorded',
       facts: [{ key: 'entryCount', value: '24' }]
-    }))).toEqual({ kind: 'cleanup_legacy_skill', label: '清理旧版残留技能入口' })
+    }))).toEqual({ kind: 'cleanup_legacy_skill', label: '清理旧入口' })
 
     expect(diagnosticIssueCopy(check({
       id: 'legacy-skill-entries',
@@ -99,9 +102,9 @@ describe('DiagnosticsCenter projections', () => {
       code: 'legacy_skill_entries_recorded',
       facts: [{ key: 'entryCount', value: '24' }]
     }))).toEqual({
-      title: '旧版残留技能入口待清理',
-      reason: '项目中还留有旧版技能入口。',
-      impact: '会跳过使用中或来源不明的入口。'
+      title: '有旧技能入口可清理',
+      reason: '这些入口来自旧版 LOOM',
+      impact: '正在使用或来源不明的入口会保留'
     })
 
     expect(diagnosticActionForCheck(check({
@@ -182,7 +185,7 @@ describe('DiagnosticsCenter projections', () => {
     expect(diagnosticCheckDetail(pi)).toBe('版本 1.8.0')
     expect(diagnosticCheckDetail({ ...pi, facts: [] })).toContain('重新检测')
     expect(diagnosticCheckDetail({ ...pi, status: 'attention', code: 'runtime_missing' }))
-      .toContain('找不到所选的 AI 引擎。 · 版本 1.8.0')
+      .toContain('找不到所选的 AI 引擎 · 版本 1.8.0')
     expect(diagnosticCheckDetail({ ...pi, status: 'ok', code: 'runtime_bundled_ready' }))
       .toBe('内置引擎已就绪 · 版本 1.8.0')
   })
@@ -196,12 +199,12 @@ describe('DiagnosticsCenter projections', () => {
     const render = () => renderToStaticMarkup(createElement(DiagnosticsOverview, { report: {
       schemaVersion: 1, checkedAt: observedAt, checks, summary: { ok: 6, attention: 0, unknown: 0 }
     } }))
-    expect(render()).toContain('4 项正常，0 项需要处理，0 项暂时无法确认。')
+    expect(render()).toContain('4 项正常，0 项需要处理，0 项暂时无法确认')
     checks.push(check({
       id: 'runtime:trae-cn-cli', subjectKind: 'runtime', group: 'agent_runtimes', subjectId: 'trae-cn-cli',
       status: 'attention', facts: [{ key: 'usedByMemberCount', value: '1' }]
     }), check({ id: 'mcp-config', group: 'managed_content', status: 'unknown' }))
-    expect(render()).toContain('4 项正常，1 项需要处理，1 项暂时无法确认。')
+    expect(render()).toContain('4 项正常，1 项需要处理，1 项暂时无法确认')
   })
 
   it('expands recent errors and copies both local sources without leaking credentials', () => {
@@ -216,6 +219,11 @@ describe('DiagnosticsCenter projections', () => {
     const html = renderToStaticMarkup(createElement(RecentErrors, { check: crash, errors }))
     expect(html).toContain('最近错误与崩溃日志')
     expect(html).toMatch(/<details[^>]*open/)
+    expect(html).toContain('<span class="ln-error-count">2</span>')
+    expect(html).toContain('<strong>loom-host</strong>')
+    expect(html).toContain('<strong>界面</strong>')
+    expect(html).toContain('<p>panic · main.rs:7:2</p>')
+    expect(html).toContain('<details class="ln-error-trace"><summary>技术细节</summary><code>worker</code>')
     const text = diagnosticClipboardText({
       schemaVersion: 1, checkedAt: observedAt, checks: [crash], summary: { ok: 0, attention: 1, unknown: 0 }
     }, errors)
@@ -228,8 +236,37 @@ describe('DiagnosticsCenter projections', () => {
     const clear = renderToStaticMarkup(createElement(RecentErrors, {
       check: { ...crash, status: 'ok', facts: [] }, errors: []
     }))
-    expect(clear).toContain('近期无崩溃或致命错误')
+    expect(clear).toContain('最近没有崩溃或致命错误')
     expect(clear).not.toContain('<details')
+  })
+
+  it('keeps separators in interface messages and only offers a disclosure for a trace', () => {
+    const html = renderToStaticMarkup(createElement(RecentErrors, {
+      check: check({ id: 'recent-errors', facts: [{ key: observedAt, value: 'Older message' }] }),
+      errors: [{ time: '2026-08-09T09:00:00Z', kind: 'error' as const, message: 'Save · disconnected', stack: '' }]
+    }))
+    expect(html).toContain('<p>Save · disconnected</p>')
+    expect(html).toContain('<p>Older message</p>')
+    expect(html.indexOf('Save · disconnected')).toBeLessThan(html.indexOf('Older message'))
+    expect(html).not.toContain('技术细节')
+  })
+
+  it('explains what marking old variables does and keeps their values closed by default', () => {
+    const render = (status: DiagnosticCheck['status']) => renderToStaticMarkup(createElement(LegacyEnvironmentIssue, {
+      check: check({ subjectKind: 'legacy_runtime_environment', subjectId: 'codex-cli', status,
+        facts: [{ key: 'variableCount', value: '3' }] }),
+      disabled: false,
+      onHandled: async () => {}
+    }))
+    const pending = render('attention')
+    expect(pending).toContain('已停用 3 个旧变量')
+    expect(pending).toContain('标记已处理不会自动迁移变量，也不会删除原值')
+    expect(pending).toContain('>标记已处理</button>')
+    expect(pending).not.toContain('<textarea')
+    const reviewed = render('ok')
+    expect(reviewed).toContain('已保留 3 个旧变量，随时可以查看')
+    expect(reviewed).not.toContain('>标记已处理</button>')
+    expect(reviewed).not.toContain('<textarea')
   })
 
   it('filters unknown separately from actionable issues', () => {

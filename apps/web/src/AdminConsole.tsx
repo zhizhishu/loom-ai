@@ -76,9 +76,7 @@ export type AdminExportKind = 'export' | 'sqlite'
 /** Host 签发的短期下载票据：界面不自己拼路径，也不缓存 url。 */
 export type AdminDownloadTicket = { url: string; filename: string; expiresAt: number }
 
-/**
- * 全部由接线层实现。缺哪个方法，那一段就明确写“这个实例没有提供”，而不是画一个点了必然失败的按钮。
- */
+/** 以下操作由接线层提供，缺少对应方法时明确提示或禁用入口。 */
 export type AdminConsolePort = {
   /** 当前登录者；只有 `role === 'owner'` 才渲染管理台。 */
   viewer: { userId: string; role: AdminUserRole }
@@ -187,7 +185,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
         if (current()) setGlobalAudit(next)
       }
     } catch (cause) {
-      if (current()) setReadError(errorNotice(cause, '读取管理数据失败。'))
+      if (current()) setReadError(errorNotice(cause, '无法加载管理数据'))
     }
   }, [owner, port, tab])
 
@@ -243,15 +241,15 @@ export function AdminConsole({ port }: AdminConsoleProps) {
 
   const createInvite = async (): Promise<void> => {
     const expiresInHours = Number(hours)
-    const problem = !note.trim() ? '请填写备注，方便之后认出这个邀请。'
+    const problem = !note.trim() ? '请填写邀请备注'
       : !Number.isSafeInteger(expiresInHours) || expiresInHours < 1 || expiresInHours > 720
-        ? '有效期请填 1 到 720 之间的整数小时。' : ''
+        ? '有效期为 1 到 720 小时，请填整数' : ''
     setInviteError(problem)
     if (problem || !port.createInvite) return
     setIssued(''); setCopied('idle')
     const recipient = limit.trim()
     const scope = !recipient ? {} : recipient.includes('@') ? { allowedEmail: recipient } : { allowedGithubLogin: recipient }
-    const result = await perform('invite:create', () => port.createInvite!({ note: note.trim(), expiresInHours, ...scope }), '邀请没有创建成功，请重试。')
+    const result = await perform('invite:create', () => port.createInvite!({ note: note.trim(), expiresInHours, ...scope }), '邀请链接生成失败，请重试')
     if (!result.ok || !alive.current) return
     setIssued(inviteUrl(result.value.inviteToken)); setNote(''); setLimit(''); setHours('72'); setInviteError('')
     await read()
@@ -260,7 +258,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const inspect = async (user: AdminUser): Promise<void> => {
     if (!port.inspect) return
     setDownload(null)
-    const result = await perform('inspect', () => port.inspect!(user.userId), '读取这个成员的内容失败。')
+    const result = await perform('inspect', () => port.inspect!(user.userId), '无法加载这位成员的内容')
     if (!result.ok || !alive.current) return
     setInspected(result.value)
   }
@@ -271,22 +269,23 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   }
 
   if (!owner) return null
-
   const enabled = settings?.allowMemberLogin
+  const destructive = confirm?.kind === 'delete' || confirm?.kind === 'invite'
+    || (confirm?.kind === 'status' && confirm.user.status === 'active') || (confirm?.kind === 'gate' && enabled)
   return <div className="ln-admin">
     <section className="ln-admin-panel ln-admin-hero">
       <div>
         <h3><i className="ln-admin-dot" data-on={enabled === true}/>{t('允许成员登录')}</h3>
-        <small>{settingsFailed ? t('未能读取登录设置。') : enabled === undefined ? t('正在读取登录设置…')
-          : enabled ? t('已受邀的成员可以登录。') : t('现在只有管理员可以登录。')}</small>
+        <small>{!port.settings ? t('暂时无法查看登录设置') : settingsFailed ? t('无法加载登录设置') : enabled === undefined ? t('正在加载登录设置…')
+          : enabled ? t('受邀成员可以登录') : t('仅管理员可以登录')}</small>
       </div>
       {settingsFailed
         ? <button type="button" className="ln-action" onClick={() => setRetry(value => value + 1)}>{t('重新读取')}</button>
-        : <button type="button" role="switch" className="ln-admin-switch" aria-checked={enabled === true}
+        : <button type="button" role="switch" className="ln-admin-switch ln-toggle" aria-checked={enabled === true}
           aria-label={t('允许成员登录')} disabled={!port.saveSettings || writing !== null || enabled === undefined}
-          onClick={() => { setActionError(null); setConfirm({ kind: 'gate' }) }}/>}
+          onClick={() => { setActionError(null); setConfirm({ kind: 'gate' }) }}><i/></button>}
     </section>
-    <div className="ln-admin-tabs" role="tablist" aria-label={t('多用户管理')}>
+    <div className="ln-admin-tabs ln-segment-tabs" role="tablist" aria-label={t('多用户管理')}>
       {tabs.map(item => <button type="button" role="tab" key={item} aria-selected={tab === item}
         disabled={writing !== null} onClick={() => select(item)}>{t(item)}</button>)}
     </div>
@@ -295,10 +294,10 @@ export function AdminConsole({ port }: AdminConsoleProps) {
       <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
     </SettingRow>}
     {tab === '成员' && !readError && <>
-    <section className="ln-settings-block" aria-label={t('成员')}>
+    <section className="ln-settings-block ln-admin-members" aria-label={t('成员')}>
       {users === null
-        ? port.users ? <SettingsLoading label={t('正在读取用户…')} rows={3}/> : <FormMessage>{t('这个实例没有提供用户列表。')}</FormMessage>
-        : users.length === 0 ? <div className="ln-native-empty"><Icon name="people" size={28}/><strong>{t('还没有其他用户。')}</strong></div>
+        ? port.users ? <SettingsLoading label={t('正在加载成员…')} rows={3}/> : <FormMessage>{t('暂时无法查看成员列表')}</FormMessage>
+        : users.length === 0 ? <div className="ln-native-empty"><Icon name="people" size={28}/><strong>{t('还没有其他成员')}</strong></div>
           : users.map(user => <article className="ln-native-resource" key={user.userId} data-user-status={user.status}>
             <span className="ln-native-type"><Icon name={user.role === 'owner' ? 'user' : 'people'} size={19}/></span>
             <div className="ln-native-resource-copy">
@@ -306,23 +305,25 @@ export function AdminConsole({ port }: AdminConsoleProps) {
               <p>{user.role === 'owner' ? t('管理员') : t('成员')} · {user.status === 'active' ? t('正常') : t('已停用')} · {user.account}</p>
               <small>{t('创建于')} {formatDeviceTime(user.createdAt)}</small>
             </div>
-            <button type="button" className="ln-action" disabled={!port.inspect || writing !== null}
-              onClick={() => { void inspect(user) }}>{t('查看成员内容')}</button>
-            {user.role !== 'owner' && <>
-              <button type="button" className="ln-action" disabled={!port.setUserStatus || writing !== null}
-                onClick={() => { setTyped(''); setConfirm({ kind: 'status', user }) }}>
-                {user.status === 'active' ? t('停用') : t('启用')}</button>
-              <button type="button" className="ln-action" disabled={!port.resetPassword || writing !== null}
-                onClick={() => { setTyped(user.account); setNewPassword(''); setConfirm({ kind: 'reset', user }) }}>{t('重置密码')}</button>
-              <button type="button" className="ln-action is-danger" disabled={!port.deleteUser || writing !== null}
-                onClick={() => { setTyped(''); setConfirm({ kind: 'delete', user }) }}>{t('删除')}</button>
-            </>}
+            <div className="ln-admin-actions">
+              {user.role !== 'owner' && <>
+                <button type="button" className="ln-action is-danger" disabled={!port.deleteUser || writing !== null}
+                  onClick={() => { setTyped(''); setConfirm({ kind: 'delete', user }) }}>{t('删除')}</button>
+                <button type="button" className="ln-action" disabled={!port.setUserStatus || writing !== null}
+                  onClick={() => { setTyped(''); setConfirm({ kind: 'status', user }) }}>
+                  {user.status === 'active' ? t('停用') : t('启用')}</button>
+                <button type="button" className="ln-action" disabled={!port.resetPassword || writing !== null}
+                  onClick={() => { setTyped(user.account); setNewPassword(''); setConfirm({ kind: 'reset', user }) }}>{t('重置密码')}</button>
+              </>}
+              <button type="button" className="ln-action" disabled={!port.inspect || writing !== null}
+                onClick={() => { void inspect(user) }}>{t('查看成员内容')}</button>
+            </div>
           </article>)}
     </section>
-    {inspected && <section className="ln-settings-block" aria-label={t('查看成员内容')}>
+    {inspected && <section className="ln-settings-block ln-admin-inspect" aria-label={t('查看成员内容')}>
       <div className="ln-panel-title">
         <h3>{t('查看成员内容')}</h3>
-        <button type="button" className="ln-action" onClick={() => { setInspected(null); setDownload(null) }}>{t('关闭检查')}</button>
+        <button type="button" className="ln-action" onClick={() => { setInspected(null); setDownload(null) }}>{t('关闭详情')}</button>
       </div>
       <div className="ln-review-card">
         <h3>{inspected.user.displayName || inspected.user.account}</h3>
@@ -331,7 +332,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
       </div>
       <SettingsSection id="settings-admin-credentials" title={t('登录方式')}>
         {inspected.credentials.length === 0
-          ? <SettingRow title={t('没有可显示的登录方式。')}/>
+          ? <SettingRow title={t('暂无登录方式')}/>
           : inspected.credentials.map(credential => <SettingRow key={credential.kind}
             title={credential.kind === 'github' ? 'GitHub' : credential.kind === 'google' ? 'Google' : t('密码')}
             description={<>{credential.identifier ?? t('未绑定')}
@@ -339,57 +340,57 @@ export function AdminConsole({ port }: AdminConsoleProps) {
       </SettingsSection>
       <SettingsSection id="settings-admin-audit" title={t('审计')}>
         {inspected.audit.length === 0
-          ? <SettingRow title={t('没有审计记录。')}/>
+          ? <SettingRow title={t('暂无审计记录')}/>
           : inspected.audit.map((entry, index) => <SettingRow key={`${entry.at}:${index}`}
             title={entry.action}
             description={<>{formatDeviceTime(entry.at)} · {entry.actorUserId}{entry.detail ? ` · ${entry.detail}` : ''}</>}/>)}
       </SettingsSection>
       <SettingsSection id="settings-admin-tables" title={t('内容明细')}>
         {inspected.tables.length === 0
-          ? <SettingRow title={t('没有可显示的内容明细。')}/>
-          : inspected.tables.map(table => <details className="ln-review-card" key={table.name}>
+          ? <SettingRow title={t('暂无内容')}/>
+          : inspected.tables.map(table => <details className="ln-review-card ln-native-source" key={table.name}>
             <summary>{table.name} · {t('{0} 行', table.rowCount)}</summary>
             <pre>{JSON.stringify(table.rows, null, 2)}</pre>
           </details>)}
       </SettingsSection>
       <SettingsSection id="settings-admin-files" title={t('文件清单')}
-        description={port.prepareFile ? t('清单只列路径与大小；原件要单独下载。') : t('这个实例没有提供原件下载，这里只列清单。')}>
+        description={port.prepareFile ? t('可按文件路径和大小查找，原件需单独下载') : t('只能查看文件清单，暂不支持下载原件')}>
         {inspected.files.length === 0
-          ? <SettingRow title={t('没有登记的文件。')}/>
+          ? <SettingRow title={t('暂无文件')}/>
           : inspected.files.map(file => <SettingRow key={file.path} title={file.path}
             description={<>{t('{0} 字节', file.byteSize)} · {formatDeviceTime(file.updatedAt)}</>}>
             <button type="button" className="ln-action" disabled={!port.prepareFile || writing !== null}
               onClick={() => {
                 if (!port.prepareFile || !inspected) return
                 const userId = inspected.user.userId
-                void ticketFor('file', () => port.prepareFile!({ userId, path: file.path }), '原件下载地址没有准备好，请重试。')
+                void ticketFor('file', () => port.prepareFile!({ userId, path: file.path }), '无法获取原件下载链接，请重试')
               }}>{t('下载原件')}</button>
           </SettingRow>)}
       </SettingsSection>
-      <footer className="ln-form-actions">
-        <small>{t('导出覆盖这个成员的内容、文件清单和可内联的附件；超过 4 MiB 的文件只列在清单里。')}</small>
+      <footer className="ln-form-actions ln-admin-exports">
+        <small>{t('导出成员的内容、文件清单和附件。超过 4 MiB 的文件只列在清单里。')}</small>
         <button type="button" className="ln-action" disabled={!port.prepareExport || writing !== null}
           onClick={() => {
             if (!port.prepareExport || !inspected) return
             const userId = inspected.user.userId
-            void ticketFor('export', () => port.prepareExport!({ userId, kind: 'export' }), '导出没有准备好，请重试。')
+            void ticketFor('export', () => port.prepareExport!({ userId, kind: 'export' }), '导出失败，请重试')
           }}>{t('导出成员数据')}</button>
-        <small>{t('数据备份不含附件。')}</small>
+        <small>{t('备份不含附件')}</small>
         <button type="button" className="ln-action" disabled={!port.prepareExport || writing !== null}
           onClick={() => {
             if (!port.prepareExport || !inspected) return
             const userId = inspected.user.userId
-            void ticketFor('sqlite', () => port.prepareExport!({ userId, kind: 'sqlite' }), '数据备份没有准备好，请重试。')
+            void ticketFor('sqlite', () => port.prepareExport!({ userId, kind: 'sqlite' }), '备份失败，请重试')
           }}>{t('导出数据备份')}</button>
       </footer>
       {download && <div className="ln-review-card">
         <h3>{download.filename}</h3>
-        <p>{t('下载地址在 {0} 前有效。', formatDeviceTime(download.expiresAt))}</p>
+        <p>{t('下载链接有效期至 {0}', formatDeviceTime(download.expiresAt))}</p>
         <a className="ln-action" href={download.url} download={download.filename}>{t('下载 {0}', download.filename)}</a>
       </div>}
     </section>}
     </>}
-    {tab === '邀请链接' && <section className="ln-settings-block" aria-label={t('邀请链接')}>
+    {tab === '邀请链接' && <section className="ln-settings-block ln-admin-invites" aria-label={t('邀请链接')}>
       {port.createInvite && <form className="ln-admin-panel ln-admin-form" onSubmit={event => { event.preventDefault(); void createInvite() }}>
         <label className="ln-field">
           <span>{t('备注')}</span>
@@ -401,8 +402,8 @@ export function AdminConsole({ port }: AdminConsoleProps) {
             onChange={event => setHours(event.target.value)}/>
         </label>
         <label className="ln-field ln-admin-wide">
-          <span>{t('限定受邀人（选填：邮箱或 GitHub 用户名）')}</span>
-          <input value={limit} disabled={writing !== null} autoComplete="off" onChange={event => setLimit(event.target.value)}/>
+          <span>{t('限定受邀人（选填）')}</span>
+          <input placeholder={t('邮箱或 GitHub 用户名')} value={limit} disabled={writing !== null} autoComplete="off" onChange={event => setLimit(event.target.value)}/>
         </label>
         {inviteError && <FormMessage error>{t(inviteError)}</FormMessage>}
         <footer className="ln-form-actions ln-admin-wide">
@@ -411,18 +412,18 @@ export function AdminConsole({ port }: AdminConsoleProps) {
         </footer>
       </form>}
       {issued && <div className="ln-admin-panel ln-admin-issued">
-        <h3>{t('邀请链接已就绪')}</h3>
+        <h3>{t('邀请链接已生成')}</h3>
         <a href={issued} target="_blank" rel="noopener noreferrer">{issued}</a>
         <footer className="ln-form-actions">
-          <button type="button" className="ln-action is-primary" onClick={() => { void copy(issued) }}>
-            {copied === 'done' ? t('✓ 已复制') : t('复制邀请链接')}</button>
+          {copied === 'failed' && <small role="alert">{t('复制失败，请手动复制链接')}</small>}
           <button type="button" className="ln-action" onClick={() => { setIssued(''); setCopied('idle') }}>{t('关闭')}</button>
-          {copied === 'failed' && <small>{t('复制失败，请手动选中链接。')}</small>}
+          <button type="button" className="ln-action is-primary" onClick={() => { void copy(issued) }}>
+            {copied === 'done' ? t('已复制') : t('复制邀请链接')}</button>
         </footer>
       </div>}
       {!readError && (invites === null
-        ? port.invites ? <SettingsLoading label={t('正在读取邀请…')} rows={2}/> : <FormMessage>{t('无法读取邀请列表。')}</FormMessage>
-        : invites.length === 0 ? <div className="ln-native-empty"><Icon name="plus" size={28}/><strong>{t('还没有邀请。')}</strong></div>
+        ? port.invites ? <SettingsLoading label={t('正在加载邀请…')} rows={2}/> : <FormMessage>{t('暂时无法查看邀请列表')}</FormMessage>
+        : invites.length === 0 ? <div className="ln-native-empty"><Icon name="plus" size={28}/><strong>{t('还没有邀请链接')}</strong></div>
           : invites.map(invite => {
             const status = inviteState(invite)
             return <article className="ln-native-resource" key={invite.inviteId}>
@@ -440,8 +441,8 @@ export function AdminConsole({ port }: AdminConsoleProps) {
     </section>}
     {tab === '发信邮箱' && <MailSettings port={port}/>}
     {tab === '审计日志' && !readError && port.listAudit && <SettingsSection id="settings-admin-global-audit" title={t('审计日志')}>
-      {globalAudit === null ? <SettingsLoading label={t('正在读取审计日志…')} rows={3}/>
-        : globalAudit.length === 0 ? <SettingRow title={t('没有审计记录。')}/>
+      {globalAudit === null ? <SettingsLoading label={t('正在加载审计日志…')} rows={3}/>
+        : globalAudit.length === 0 ? <SettingRow title={t('暂无审计记录')}/>
           : globalAudit.map((entry, index) => <SettingRow key={`${entry.at}:${index}`}
             title={entry.action}
             description={<>{formatDeviceTime(entry.at)} · {entry.actorUserId}{entry.detail ? ` · ${entry.detail}` : ''}</>}/>)}
@@ -452,44 +453,45 @@ export function AdminConsole({ port }: AdminConsoleProps) {
     </>}
     {confirm && <div className="ln-unsaved-notice" role="alertdialog" aria-label={t('确认管理操作')}>
       <span>{confirm.kind === 'gate'
-        ? enabled ? t('关闭后所有成员会立即退出，管理员不受影响。') : t('开启后，已受邀的成员可以登录。')
+        ? enabled ? t('关闭后，所有成员会立即退出，管理员不受影响') : t('开启后，受邀成员就能登录')
         : confirm.kind === 'status'
-          ? confirm.user.status === 'active' ? t('停用「{0}」后 Ta 不能登录，数据保留，可以再启用。', confirm.user.displayName || confirm.user.account) : t('重新启用「{0}」？', confirm.user.displayName || confirm.user.account)
+          ? confirm.user.status === 'active' ? t('停用后，「{0}」将无法登录。数据会保留，之后可以重新启用。', confirm.user.displayName || confirm.user.account) : t('重新启用「{0}」？', confirm.user.displayName || confirm.user.account)
           : confirm.kind === 'reset'
-            ? t('为「{0}」设置新的登录密码。旧密码将失效。', confirm.user.displayName || confirm.user.account)
+            ? t('重置「{0}」的密码后，旧密码会立即失效', confirm.user.displayName || confirm.user.account)
             : confirm.kind === 'delete'
-              ? t('删除「{0}」的账号会撤销其登录权限，业务数据保留。输入用户 ID 以确认。', confirm.user.displayName || confirm.user.account)
-              : t('撤销这个邀请后，链接立刻失效。')}</span>
+              ? t('删除账号后，「{0}」将无法登录，已有数据会保留', confirm.user.displayName || confirm.user.account)
+              : t('撤销后，邀请链接立即失效')}</span>
       {confirm.kind === 'reset' && <>
-        <label>{t('登录账号')}<input value={typed} autoComplete="off" onChange={event => setTyped(event.target.value)}/></label>
-        <label>{t('新密码')}<input type="password" value={newPassword} autoComplete="new-password" onChange={event => setNewPassword(event.target.value)}/></label>
+        <label className="ln-field"><span>{t('登录账号')}</span><input value={typed} autoComplete="off" onChange={event => setTyped(event.target.value)}/></label>
+        <label className="ln-field"><span>{t('新密码')}</span><input type="password" value={newPassword} autoComplete="new-password" onChange={event => setNewPassword(event.target.value)}/></label>
       </>}
       {confirm.kind === 'delete' && <label className="ln-field">
         <span>{t('输入用户 ID 以确认删除')}</span>
         <input value={typed} disabled={writing !== null} autoComplete="off" spellCheck={false}
           placeholder={confirm.user.userId} onChange={event => setTyped(event.target.value)}/>
       </label>}
-      <button type="button" disabled={writing !== null} onClick={() => { setConfirm(null); setTyped(''); setNewPassword('') }}>{t('取消')}</button>
-      <button type="button" disabled={writing !== null || (confirm.kind === 'delete' && typed.trim() !== confirm.user.userId) || (confirm.kind === 'reset' && (!typed.trim() || !newPassword))}
+      <button type="button" className="ln-action" disabled={writing !== null} onClick={() => { setConfirm(null); setTyped(''); setNewPassword('') }}>{t('取消')}</button>
+      <button type="button" className={destructive ? 'ln-action is-danger' : 'ln-action is-primary'}
+        disabled={writing !== null || (confirm.kind === 'delete' && typed.trim() !== confirm.user.userId) || (confirm.kind === 'reset' && (!typed.trim() || !newPassword))}
         onClick={() => {
           const current = confirm
           if (!current) return
           setConfirm(null)
           if (current.kind === 'gate' && port.saveSettings && enabled !== undefined) {
-            void perform('settings', () => port.saveSettings!({ allowMemberLogin: !enabled }), '登录设置没有保存成功，请重试。')
+            void perform('settings', () => port.saveSettings!({ allowMemberLogin: !enabled }), '登录设置未保存，请重试')
               .then(result => { if (result.ok && alive.current) { setSettings(result.value); void read() } })
           }
-          else if (current.kind === 'status' && port.setUserStatus) void mutate('status', () => port.setUserStatus!({ userId: current.user.userId, status: current.user.status === 'active' ? 'disabled' : 'active' }), '用户状态没有改成功，请重试。')
+          else if (current.kind === 'status' && port.setUserStatus) void mutate('status', () => port.setUserStatus!({ userId: current.user.userId, status: current.user.status === 'active' ? 'disabled' : 'active' }), '成员状态未更新，请重试')
           else if (current.kind === 'reset' && port.resetPassword) {
             const input = { userId: current.user.userId, identifier: typed.trim(), password: newPassword }
             setNewPassword('')
-            void mutate('reset', () => port.resetPassword!(input), '密码没有重置成功，请重试。')
+            void mutate('reset', () => port.resetPassword!(input), '重置密码失败，请重试')
           } else if (current.kind === 'delete' && port.deleteUser) {
-            void mutate('delete', () => port.deleteUser!({ userId: current.user.userId, confirmUserId: current.user.userId }), '删除没有完成，请重试。')
+            void mutate('delete', () => port.deleteUser!({ userId: current.user.userId, confirmUserId: current.user.userId }), '账号未删除，请重试')
               .then(done => { if (done && alive.current && inspected?.user.userId === current.user.userId) setInspected(null) })
           } else if (current.kind === 'invite' && port.revokeInvite) {
             setIssued(''); setCopied('idle')
-            void mutate('invite:revoke', () => port.revokeInvite!(current.invite.inviteId), '邀请没有撤销成功，请重试。')
+            void mutate('invite:revoke', () => port.revokeInvite!(current.invite.inviteId), '邀请未撤销，请重试')
           }
           setTyped('')
         }}>{t('确认')}</button>

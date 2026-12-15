@@ -154,33 +154,33 @@ export function AccountSection({ theme, onLogout, onRefreshWorkspace, onAccountD
   }, [collapse, draft.busy, draft.dirty])
   const savedName = profile.displayName.trim()
   const fallbackName = currentUserDisplayName(profile)
-  const nameState = error ?? (ready ? (savedName || t('尚未设置，默认显示「{0}」', fallbackName)) : t('正在读取…'))
+  const nameState = error ?? (ready ? (savedName || t('默认显示「{0}」', fallbackName)) : t('正在读取…'))
   return <>
-    <SettingsSection id="settings-profile" title={t('个人资料')} description={t('只用于这台电脑上的显示，不进入模型上下文。')}>
+    <SettingsSection id="settings-profile" title={t('个人资料')} description={t('个人资料只在本机显示，不会发给 AI')}>
       <SettingRow title={t('显示名')} description={nameState}>
         {error
-          ? <button type="button" className="ln-action" onClick={reload}>{t('重新读取')}</button>
+          ? <button type="button" className="ln-action" onClick={reload}>{t('重试')}</button>
           : <button type="button" className="ln-action" aria-expanded={editing} aria-disabled={editing && draft.busy ? true : undefined}
             onClick={() => { if (editing) requestCollapse(); else setEditing(true) }}>{editing ? t('收起') : t('编辑')}</button>}
       </SettingRow>
     </SettingsSection>
-    {editing && <LazyPanel label={t('正在打开个人资料编辑…')} rows={2}>
+    {editing && <LazyPanel label={t('正在打开个人资料…')} rows={2}>
       {/* 嵌在「账户」分区里：页头 h1 由设置页画，编辑器不再重复画整页标题。 */}
       <CurrentUserProfileEditorLazy embedded onStateChange={reportDraft}/>
     </LazyPanel>}
     <SettingsSection id="settings-connection" title={t('当前连接')}>
-      <SettingRow icon="globe" title={t('当前主机')} description={t('本机执行、文件、AI 引擎与助手配置都来自当前连接的 LOOM；刷新只重新读取，不修改任何数据。')}>
+      <SettingRow icon="globe" title={t('当前工作空间')} description={t('本机任务、文件、AI 引擎和助手设置来自当前连接的 LOOM。刷新不会改动数据。')}>
         {onRefreshWorkspace
           ? <button type="button" className="ln-action" onClick={() => onRefreshWorkspace()}>{t('刷新工作空间')}</button>
-          : <span className="ln-settings-value">{t('此连接没有提供刷新入口。')}</span>}
+          : <span className="ln-settings-value">{t('当前连接不支持刷新')}</span>}
       </SettingRow>
     </SettingsSection>
     {onLogout && <SettingsSection id="settings-signout" title={t('退出')}>
-      <SettingRow title={t('退出当前连接')} description={t('退出后回到登录；这台电脑上的文件与 AI 引擎配置不会被删除。')}>
+      <SettingRow title={t('退出当前连接')} description={t('退出后会回到登录页，电脑上的文件和 AI 引擎设置都会保留')}>
         <button type="button" className="ln-action is-danger" onClick={onLogout}>{t('退出当前连接')}</button>
       </SettingRow>
     </SettingsSection>}
-    <SurfaceDialog open={asksToCollapse} title={t('放弃未保存的个人资料修改？')} theme={theme}
+    <SurfaceDialog open={asksToCollapse} title={t('放弃对个人资料的修改？')} theme={theme}
       onClose={() => setAsksToCollapse(false)} className="ln-room-dialog">
       <UnsavedNotice onKeep={() => setAsksToCollapse(false)} onDiscard={() => { setAsksToCollapse(false); collapse() }}/>
     </SurfaceDialog>
@@ -205,11 +205,11 @@ export function PreferencesSection(props: SettingsPersonalProps) {
   const permissions = useOwnerPermissions(generalPreferences)
   const windowClose = environment.desktop?.windowClose
   const languageNote = language.readError
-    ? t('语言偏好暂时无法读取，原记录已保留。')
-    : languageWrite.saving ? t('正在保存…') : t('跟随系统，或固定为一种语言。')
+    ? t('无法加载语言设置，原设置已保留')
+    : languageWrite.saving ? t('正在保存…') : t('跟随系统或选择一种语言')
   return <>
     <SettingsSection id="settings-appearance" title={t('外观')}>
-      <SettingRow title={t('主题')} description={t('浅色或深色；只影响这个窗口的界面。')}>
+      <SettingRow title={t('主题')} description={t('只对当前窗口生效')}>
         <ChoiceMenu value={theme} choices={[{ value: 'day', label: t('浅色') }, { value: 'night', label: t('深色') }]}
           label={t('外观主题')} theme={theme} onChange={next => onTheme(next === 'night' ? 'night' : 'day')}/>
       </SettingRow>
@@ -219,7 +219,7 @@ export function PreferencesSection(props: SettingsPersonalProps) {
         <LanguagePreferenceOptions name="ln-settings-language" className="ln-settings-language"
           disabled={language.readError !== null} onChange={languageWrite.save}/>
       </SettingRow>
-      {languageWrite.failure && <SettingsSaveError message={t('语言偏好没有保存成功：{0}', languageWrite.failure.message)}
+      {languageWrite.failure && <SettingsSaveError message={t('未能保存语言设置：{0}', languageWrite.failure.message)}
         retryLabel={t('重试')} onRetry={languageWrite.retry}/>}
     </SettingsSection>
     <OwnerPermissionsSection theme={theme} permissions={permissions}/>
@@ -246,11 +246,11 @@ type OwnerPermissionRow = {
 }
 
 const OWNER_PERMISSION_ROWS: readonly OwnerPermissionRow[] = [
-  { key: 'computer_use', label: '电脑操作', description: '截图、点击、键盘和文字输入', fallback: 'allow', choices: ['allow', 'deny'] },
-  { key: 'install_dependency', label: '依赖安装', description: '安装或新增项目依赖', fallback: 'allow', choices: ['allow', 'ask', 'deny'] },
-  { key: 'write_outside_repo', label: '写出工作区', description: '写入或删除工作区外文件、授权额外文件权限', fallback: 'ask', choices: ['ask', 'deny'] },
-  { key: 'network', label: '联网', description: '网络访问与网络写入', fallback: 'allow', choices: ['allow', 'ask', 'deny'] },
-  { key: 'git_push', label: 'Git 推送', description: '推送 Git 引用到远端', fallback: 'deny', choices: ['allow', 'deny'] }
+  { key: 'computer_use', label: '电脑操作', description: '截屏、点击、按键和输入文字', fallback: 'allow', choices: ['allow', 'deny'] },
+  { key: 'install_dependency', label: '依赖安装', description: '为项目添加或安装依赖', fallback: 'allow', choices: ['allow', 'ask', 'deny'] },
+  { key: 'write_outside_repo', label: '写出工作区', description: '在工作区外写入或删除文件，或授予额外的文件权限', fallback: 'ask', choices: ['ask', 'deny'] },
+  { key: 'network', label: '联网', description: '访问网络或向外发送数据', fallback: 'allow', choices: ['allow', 'ask', 'deny'] },
+  { key: 'git_push', label: 'Git 推送', description: '将分支或标签等推送到远程仓库', fallback: 'deny', choices: ['allow', 'deny'] }
 ]
 
 const OWNER_PERMISSION_LABELS: Record<OwnerPermissionValue, string> = { allow: '允许', ask: '询问', deny: '拒绝' }
@@ -343,7 +343,7 @@ function ownerPermissionChoices(t: Translate, row: OwnerPermissionRow, confirmed
 function OwnerPermissionsSection({ theme, permissions }: { theme: 'day' | 'night'; permissions: OwnerPermissionStore }) {
   const t = useUiText()
   const readable = permissions.status === 'ready'
-  return <SettingsSection id="settings-owner-permissions" title={t('管理员')} description={t('本机主人的操作权限；人格文字和外部内容不能修改')}>
+  return <SettingsSection id="settings-owner-permissions" title={t('管理员')} description={t('这些权限由本机管理员决定，助手设定和外部内容都不能更改')}>
     {OWNER_PERMISSION_ROWS.map(row => {
       const confirmed = permissions.confirmed[row.key]
       const busy = permissions.pendingKey === row.key
@@ -358,11 +358,11 @@ function OwnerPermissionsSection({ theme, permissions }: { theme: 'day' | 'night
       </SettingRow>
     })}
     {permissions.failure && <SettingsSaveError
-      message={t('{0}没有保存成功：{1}', t(ownerPermissionLabel(permissions.failure.key)), permissions.failure.message)}
+      message={t('未能保存「{0}」：{1}', t(ownerPermissionLabel(permissions.failure.key)), permissions.failure.message)}
       retryLabel={t('重试')}
       onRetry={permissions.retry}/>}
     {permissions.readError && <SettingRow title={t('管理员权限')} description={permissions.readError}>
-      <button type="button" className="ln-action" onClick={permissions.reload}>{t('重新读取')}</button>
+      <button type="button" className="ln-action" onClick={permissions.reload}>{t('重试')}</button>
     </SettingRow>}
   </SettingsSection>
 }

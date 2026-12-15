@@ -90,8 +90,9 @@ export function ThinkingBubble({ text, truncated = false, live = false, startedA
       ? <span className="ln-thinking-title"><UiText zh={"已思考"}/></span>
       : <span className="ln-thinking-title">{uiAttribute('已思考 {0} 秒', durationSeconds)}</span>
   return <div className="ln-thinking-bubble" data-slot="thinking-bubble" data-state={live ? 'thinking' : 'done'}>
-    <button type="button" className="ln-thinking-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setChoice(!open)}>
-      <span className="ln-thinking-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="m4.75 6.25 3.25 3.5 3.25-3.5"/></svg></span>
+    <button type="button" className="ln-thinking-toggle" aria-expanded={open} aria-controls={bodyId}
+      title={open ? uiAttribute('收起思考过程') : uiAttribute('展开思考过程')} onClick={() => setChoice(!open)}>
+      <span className="ln-thinking-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="m4 6 4 4 4-4"/></svg></span>
       {live && <ThinkingLoader className="ln-thinking-pulse" size="sm" variant="plain" phases={[uiAttribute('思考中…')]}/>}
       {title}
     </button>
