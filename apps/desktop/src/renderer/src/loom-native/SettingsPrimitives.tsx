@@ -45,11 +45,13 @@ export function SettingsSection({
 /** 一行的左半边：可选图标 + 标题 + 可选说明。图标只是被命名事物的附属标记（`Icon`
  * 自带 `aria-hidden`），语义全靠标题与说明承载。 */
 function SettingRowCopy({ icon, title, description }: { icon?: IconName; title: string; description?: ReactNode }) {
+  // 诊断详情等可展开的内容不能嵌在段落中。
+  const Description = typeof description === 'string' ? 'p' : 'div'
   return <div className="ln-settings-row-copy">
     {icon && <Icon name={icon} size={17}/>}
     <div>
       <span className="ln-settings-row-title">{title}</span>
-      {description && <p className="ln-settings-row-description">{description}</p>}
+      {description && <Description className="ln-settings-row-description">{description}</Description>}
     </div>
   </div>
 }

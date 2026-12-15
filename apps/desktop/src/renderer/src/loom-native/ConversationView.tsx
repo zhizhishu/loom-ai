@@ -8,7 +8,7 @@ import { PiQuestionCard } from './PiQuestionCard'
 import { questionKey, type PiAnswer, type PiQuestion } from './pi-questions'
 import { Avatar } from './Avatar'
 import { GroupAvatar } from './GroupAvatar'
-import { composerRecipients, mentionRecipient } from './group-mentions'
+import { ALL_MEMBERS_MENTION, composerRecipients, mentionRecipient } from './group-mentions'
 import { MentionPopup } from './MentionPopup'
 import { completeMention, liveMentionQuery, mentionOptions, mentionQuery, mentionScope, type MentionMember, type MentionQuery } from './mention-completion'
 import { useComposerSendPreference } from './ComposerSendPreference'
@@ -388,8 +388,8 @@ function RunChatTools({ threadId, run, live, visible, reading }: {
 }) {
   // 文件预览失败是真实错误：留下可见的一行，不允许被 `() => undefined` 吃掩。
   const [fileError, setFileError] = useState<string | null>(null)
-  if (reading.error) return <p className="ln-chat-tools-state" data-slot="run-tools-error" role="alert">执行记录暂时没有加载
-    <button type="button" onClick={() => { void reading.move('retry') }}>重试</button></p>
+  if (reading.error) return <p className="ln-chat-tools-state" data-slot="run-tools-error" role="alert">{uiAttribute('暂时加载不了工具记录')}
+    <button type="button" onClick={() => { void reading.move('retry') }}>{uiAttribute('重试')}</button></p>
   if (visible.length === 0 && !fileError) return null
   return <div className="ln-chat-tools" data-slot="run-tools" data-run-id={run.id} ref={reading.root}>
     {visible.map((entry, index) => <ToolActivityGroup key={entry.block.key} threadId={threadId} runId={run.id}
@@ -398,7 +398,7 @@ function RunChatTools({ threadId, run, live, visible, reading }: {
       cancelling={run.cancelRequestedAt !== null}
       completeEvidence={entry.complete} onFileOpenError={message => setFileError(message)}/>)}
     {fileError && <p className="ln-chat-tools-state" data-slot="run-tools-file-error" role="alert">{fileError}
-      <button type="button" onClick={() => setFileError(null)}>关闭</button></p>}
+      <button type="button" onClick={() => setFileError(null)}>{uiAttribute('关闭')}</button></p>}
   </div>
 }
 
@@ -519,12 +519,12 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
   busy: boolean
   onResolve(approvalId: string, optionId: string): void
 }) {
-  return <section className="ln-approval-request" aria-label="等待你的授权" data-state={approval.status} aria-busy={busy}>
-    <strong><Icon name="hand" size={16}/>需要你确认<span className="ln-approval-state" data-state={approval.status}>{approvalStatusLabel(approval.status)}</span></strong>
+  return <section className="ln-approval-request" aria-label={uiAttribute('等待你的授权')} data-state={approval.status} aria-busy={busy}>
+    <strong><Icon name="hand" size={16}/>{uiAttribute('是否允许这项操作？')}<span className="ln-approval-state" data-state={approval.status}>{approvalStatusLabel(approval.status)}</span></strong>
     <p>{approval.actionSummary}</p>
     {approval.reason && <small>{approval.reason}</small>}
     <ApprovalAge requestedAt={approval.requestedAt}/>
-    <p className="ln-approval-scope">{agentName} · {approval.options.some(option => option.kind === 'allow_session') ? '持续授权仅限此原生会话，具体范围见选项。' : uiAttribute('本次请求按 AI 引擎提供的范围授权。')}</p>
+    <p className="ln-approval-scope">{agentName} · {approval.options.some(option => option.kind === 'allow_session') ? uiAttribute('持续授权只在当前会话里有效，具体范围见各选项') : uiAttribute('授权范围以引擎提供的选项为准')}</p>
     <div>{approval.options.map(option => <button type="button" disabled={busy} key={option.optionId} title={option.consequence} className={option.kind === 'allow_once' ? 'is-once' : option.kind === 'allow_session' ? 'is-persistent' : ''} onClick={() => onResolve(approval.id, option.optionId)}>{option.label}</button>)}</div>
   </section>
 }
@@ -867,26 +867,26 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   }
   return <AgentOpenUiProvider value={openUiHost}>
   <AgentCitationContext.Provider value={citationContext}>
-  <main className="ln-conversation" aria-label={`与${title}的对话`}>
+  <main className="ln-conversation" aria-label={t('与{0}的对话', title)}>
     <header className="ln-chat-header">
-      {sidebarHidden && <IconButton icon="panel" label="展开会话列表" onClick={onShowSidebar} className="ln-chat-sidebar-toggle"/>}
+      {sidebarHidden && <IconButton icon="panel" label={t('展开会话列表')} onClick={onShowSidebar} className="ln-chat-sidebar-toggle"/>}
       <button type="button" className="ln-identity-pill" onClick={onProfile}>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={23}/> : <Avatar agent={activeAgent} name={title} size={23}/>}<strong>{title}</strong></button>
       {snapshot && onWorkspaceManager && <button type="button" className="ln-chat-root"
-        title={'当前工作根：'+snapshot.thread.projectPath+'。点击管理其他项目'}
-        aria-label="管理工作根目录" onClick={onWorkspaceManager}><Icon name="files" size={13}/>
+        title={t('当前工作目录：{0}，点此管理项目', snapshot.thread.projectPath || t(HOST_DEFAULT_ROOT_LABEL))}
+        aria-label={t('管理工作目录')} onClick={onWorkspaceManager}><Icon name="files" size={13}/>
         <span>{snapshot.thread.projectBindingKind==='directory'
           ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||uiAttribute('当前项目'))
           : uiAttribute(HOST_DEFAULT_ROOT_LABEL)}</span></button>}
       {onMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={onMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
       {segment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
         threadId={threadId} messages={snapshot.messages} transcript={scroll} pauseFollowing={pauseFollowing}/>}
-      {inspectorHidden && <IconButton icon="board" label="打开工作面板" onClick={onShowWork} className="ln-chat-work-toggle"/>}
+      {inspectorHidden && <IconButton icon="board" label={t('打开工作面板')} onClick={onShowWork} className="ln-chat-work-toggle"/>}
     </header>
     {/* 聊天 | 成果（Mikka ThreadSegments）：线程产出过什么才出现，否则顶栏保持原样。 */}
     {hasResults && <div className="ln-thread-tabs-row">
-      <div className="ln-segment-tabs ln-thread-tabs" role="tablist" aria-label="对话或成果">
-        <button type="button" role="tab" aria-selected={segment === 'chat'} className={segment === 'chat' ? 'is-selected' : ''} onClick={() => { pinned.current = true; setSegment('chat') }}>聊天</button>
-        <button type="button" role="tab" aria-selected={segment === 'results'} className={segment === 'results' ? 'is-selected' : ''} onClick={() => setSegment('results')}>成果</button>
+      <div className="ln-segment-tabs ln-thread-tabs" role="tablist" aria-label={t('聊天与成果')}>
+        <button type="button" role="tab" aria-selected={segment === 'chat'} className={segment === 'chat' ? 'is-selected' : ''} onClick={() => { pinned.current = true; setSegment('chat') }}>{t('聊天')}</button>
+        <button type="button" role="tab" aria-selected={segment === 'results'} className={segment === 'results' ? 'is-selected' : ''} onClick={() => setSegment('results')}>{t('成果')}</button>
       </div>
     </div>}
     {segment === 'chat' ? <div className="ln-transcript" ref={scroll} onScroll={event => {
@@ -901,11 +901,11 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       }
     }}>
       {loading && !flowEntries.length && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
-      {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('从一条消息开始。') : t('聊聊想法，或交给我一件事。')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试从这些事情开始')}>{[
-        { icon:'board' as const, title:t('拆解项目计划'), detail:t('把想法拆成清晰的阶段和可执行任务'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
-        { icon:'files' as const, title:t('整理任务清单'), detail:t('梳理待办事项，明确下一步优先级'), prompt:t('帮我整理接下来要做的事，按优先级生成一份任务清单。') },
-        { icon:'file' as const, title:t('起草项目周报'), detail:t('整理进展、风险和下周计划'), prompt:t('帮我起草一份项目周报，包含本周进展、风险和下周计划。') },
-        { icon:'branch' as const, title:t('比较实施方案'), detail:t('从成本、复杂度和可维护性比较'), prompt:t('帮我从成本、复杂度和可维护性三个方面比较实施方案。') }
+      {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
+        { icon:'board' as const, title:t('制定项目计划'), detail:t('列出每个阶段要做的事'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
+        { icon:'files' as const, title:t('整理任务清单'), detail:t('排一排哪些事要先做'), prompt:t('帮我整理接下来要做的事，按优先级生成一份任务清单。') },
+        { icon:'file' as const, title:t('起草项目周报'), detail:t('汇总进展、风险和下周计划'), prompt:t('帮我起草一份项目周报，包含本周进展、风险和下周计划。') },
+        { icon:'branch' as const, title:t('比较实施方案'), detail:t('比一比成本、难度和后续维护'), prompt:t('帮我从成本、复杂度和可维护性三个方面比较实施方案。') }
       ].map(starter => <button type="button" className="ln-empty-starter" key={starter.title} onClick={() => { onDraft(starter.prompt); input.current?.focus() }}><Icon name={starter.icon} size={16}/><span><strong>{starter.title}</strong><small>{starter.detail}</small></span></button>)}</div></EmptyContent></Empty>}
       {flowEntries.map((entry, entryIndex) => {
         if (entry.kind === 'member-line') {
@@ -942,7 +942,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
           .filter(run => runHasChatSurface(run) || runIsLive(run))
         const messageThinking = messageRuns.filter(run => thinkingByRun.has(run.id))
         const messageContent = handoff
-          ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>执行记录</strong><small>查看派发与工具过程</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
+          ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>{t('执行记录')}</strong><small>{t('查看分工和工具使用情况')}</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
           : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>
         const neighborMessage = (offset: number): ThreadMessageView | null => {
           const neighbor = flowEntries[entryIndex + offset]
@@ -991,13 +991,13 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       </Fragment>)}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={onRetryRun} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
-      {systemMessages.length > 0 && <details className="ln-system-records"><summary>会话记录 <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}
+      {systemMessages.length > 0 && <details className="ln-system-records"><summary>{t('会话记录')} <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}
     </div> : <ThreadResults entries={resultEntries} onArtifact={onArtifact}/>}
     <div className="ln-composer-area">
       {segment === 'chat' && showLatest && (showUnreadPill
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
-        : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title="回到最新消息" aria-label="回到最新消息" onClick={jump}><Icon name="down" size={18}/></button>)}
-      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(addressedRecipients)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
+        : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title={t('回到最新消息')} aria-label={t('回到最新消息')} onClick={jump}><Icon name="down" size={18}/></button>)}
+      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(addressedRecipients)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
       {snapshot?.approvals.filter(approval => approval.status === 'pending').map(approval => <ApprovalRequestCard
         key={approval.id}
         approval={approval}
@@ -1043,8 +1043,8 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
               event.currentTarget.form?.requestSubmit()
             }
           }}/>
-        {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">写 <strong>@名字</strong> 指定谁回复（可 @ 多个），<strong>@所有人</strong> 通知全群，不 @ 时由主理人回答。可 @ {activeMembers.map(agent => agent.displayName).join('、')}</p>}
-        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && composerAgent && <button type="button" className={fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullMode === 'full'} disabled={!fullModeReady || fullModeBusy} title={`${composerAgent.displayName} 的全权限运行只影响这个助手`} onClick={() => chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={insertMention}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label="添加图片或附件（也可直接粘贴图片）" onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">{t('用 @名字 指定一位或多位助手，{0} 通知全群。不点名时由主答助手回复。', ALL_MEMBERS_MENTION)} {t('可以提及：{0}', activeMembers.map(agent => agent.displayName).join(t('、')))}</p>}
+        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && composerAgent && <button type="button" className={fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullMode === 'full'} disabled={!fullModeReady || fullModeBusy} title={t('全权限仅对 {0} 生效', composerAgent.displayName)} onClick={() => chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={insertMention}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
   </main>
@@ -1114,7 +1114,7 @@ export function RunFailure({ run, runs = [run], agent, sending, onRetry, onConfi
         onCheck={() => onOpenRuntimeSetup?.()}/>
     </details>}
     <div className="ln-run-failure-actions">
-      {retryUx !== 'hidden' && <button type="button" className="ln-action" disabled={sending || !onRetry || retryUx === 'automatic'} title={retryUx === 'automatic' ? '自动重试最多 3 次，全部失败后才需要手动重试。' : '重试前先检查已有成果，不重复外部操作。'} onClick={onRetry}>{sending ? '正在重试…' : retryUx === 'automatic' ? '自动重试中' : '重试'}</button>}
+      {retryUx !== 'hidden' && <button type="button" className="ln-action" disabled={sending || !onRetry || retryUx === 'automatic'} title={retryUx === 'automatic' ? '自动重试最多 3 次，全部失败后才需要手动重试。' : uiAttribute('重试前先核对已有成果，避免重复操作')} onClick={onRetry}>{sending ? '正在重试…' : retryUx === 'automatic' ? '自动重试中' : '重试'}</button>}
       <button type="button" className="ln-action is-primary" disabled={!onConfigure} onClick={onConfigure}>{uiAttribute('去配置 AI 引擎')}</button>
     </div>
   </section>

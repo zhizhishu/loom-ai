@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Menu from '@radix-ui/react-dropdown-menu'
+import { useUiText } from '../interface-language'
 import { Icon } from './icons'
 
 export type Choice = { value: string; label: string; description?: string; icon?: ReactNode; disabled?: boolean }
@@ -10,9 +11,10 @@ export function ChoiceMenu({ value, choices, onChange, label, theme = 'day', dis
   value: string; choices: readonly Choice[]; onChange(value: string): void; label: string
   theme?: 'day' | 'night'; disabled?: boolean; className?: string; testId?: string
 }) {
+  const t = useUiText()
   const selected = choices.find(item => item.value === value)
   return <Menu.Root><Menu.Trigger asChild><button type="button" className={`ln-choice ${className}`} data-testid={testId} data-slot="choice-trigger" aria-label={label} disabled={disabled}>
-    {selected?.icon}<span>{selected?.label ?? '请选择'}</span><Icon name="down" size={13}/>
+    {selected?.icon}<span>{selected?.label ?? t('选择…')}</span><Icon name="down" size={13}/>
   </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
     <Menu.Content className="ln-choice-menu" data-slot="choice-menu" align="end" sideOffset={8} collisionPadding={12}>
       <Menu.RadioGroup value={value} onValueChange={onChange}>{choices.map(choice => <Menu.RadioItem key={choice.value} value={choice.value} className="ln-choice-item" data-slot="choice-item" disabled={choice.disabled}>
@@ -23,12 +25,14 @@ export function ChoiceMenu({ value, choices, onChange, label, theme = 'day', dis
   </div></Menu.Portal></Menu.Root>
 }
 
-export function SurfaceDialog({ open, title, description, theme = 'day', onClose, children, className = '', onOpenAutoFocus, onCloseAutoFocus, presentation = 'modal', closeLabel = '关闭窗口' }: {
+export function SurfaceDialog({ open, title, description, theme = 'day', onClose, children, className = '', onOpenAutoFocus, onCloseAutoFocus, presentation = 'modal', closeLabel, closeButtonClassName }: {
   open: boolean; title: string; description?: string; theme?: 'day' | 'night'; onClose(): void; children: ReactNode; className?: string
   onOpenAutoFocus?(event: Event): void; onCloseAutoFocus?(event: Event): void
-  presentation?: 'modal' | 'page'; closeLabel?: string
+  presentation?: 'modal' | 'page'; closeLabel?: string; closeButtonClassName?: string
 }) {
+  const t = useUiText()
   const page = presentation === 'page'
+  const dismissLabel = closeLabel ?? (page ? t('返回') : t('关闭窗口'))
   const openFocus = (event: Event) => {
     if (onOpenAutoFocus) return onOpenAutoFocus(event)
     if (page) {
@@ -41,10 +45,10 @@ export function SurfaceDialog({ open, title, description, theme = 'day', onClose
     <div className="ln-portal" data-theme={theme}>{!page && <Dialog.Overlay className="ln-modal-backdrop" data-slot="dialog-backdrop"/>}
       <Dialog.Content className={`ln-surface-dialog ${page ? 'ln-page-dialog' : ''} ${className}`} data-slot="dialog" onOpenAutoFocus={openFocus} onCloseAutoFocus={onCloseAutoFocus} {...(!description ? { 'aria-describedby': undefined } : {})}>
         <header className={`ln-surface-title ${page ? 'is-page' : ''}`}><div className={page ? 'ln-page-titlebar' : ''}>
-          {page && <button type="button" className="ln-page-back" data-testid="surface-dialog-back" aria-label={closeLabel} onClick={onClose}><Icon name="left" size={16}/><span>{closeLabel}</span></button>}
+          {page && <button type="button" className="ln-page-back" data-testid="surface-dialog-back" aria-label={dismissLabel} onClick={onClose}><Icon name="left" size={16}/><span>{dismissLabel}</span></button>}
           <div><Dialog.Title data-slot="dialog-title">{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>
         </div>
-          {!page && <button type="button" className="ln-icon-button" data-testid="surface-dialog-close" aria-label={closeLabel} onClick={onClose}><Icon name="close"/></button>}</header>
+          {!page && <button type="button" className={closeButtonClassName ? `ln-icon-button ${closeButtonClassName}` : 'ln-icon-button'} data-testid="surface-dialog-close" aria-label={dismissLabel} onClick={onClose}><Icon name="close"/></button>}</header>
         {children}
       </Dialog.Content>
     </div>
@@ -56,5 +60,10 @@ export function FormMessage({ error, children }: { error?: boolean; children: Re
 }
 
 export function UnsavedNotice({ onDiscard, onKeep }: { onDiscard(): void; onKeep(): void }) {
-  return <div className="ln-unsaved-notice" role="alert"><span>还有未保存的修改。</span><button type="button" onClick={onKeep}>继续编辑</button><button type="button" onClick={onDiscard}>放弃修改并关闭</button></div>
+  const t = useUiText()
+  return <div className="ln-unsaved-notice" role="alert">
+    <span>{t('改动还没保存')}</span>
+    <button type="button" className="ln-action is-danger" onClick={onDiscard}>{t('放弃修改并关闭')}</button>
+    <button type="button" className="ln-action is-primary" onClick={onKeep}>{t('继续编辑')}</button>
+  </div>
 }

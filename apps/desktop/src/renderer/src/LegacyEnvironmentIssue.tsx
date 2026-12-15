@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { AdapterKind, DiagnosticCheck } from '@contracts'
 import { useThreadClient } from './camp-client'
-import { DialogControlIcon } from './AppDialog'
+import { Icon } from './loom-native/icons'
 import { adapterLabel } from './runtime-products'
 import { readErrorMessage } from './error-message'
 import { useUiText } from './interface-language'
@@ -31,18 +31,21 @@ export function LegacyEnvironmentIssue({ check, disabled, onHandled }: { check: 
     catch (error) { setError(readErrorMessage(error)) } finally { setBusy(false) }
   }
   return <article className="diagnostics-issue legacy-environment-issue">
-    <span className="diagnostics-issue-mark" aria-label={handled ? t('已标记处理') : t('需要处理')}><DialogControlIcon name="settings"/></span>
-    <div className="diagnostics-issue-copy"><div><h3>{handled ? t('{0} 的旧环境变量配置', adapterLabel(kind)) : t('{0} 的环境变量需要迁移', adapterLabel(kind))}</h3><span>{handled ? t('已标记处理') : t('用户操作')}</span></div>
-      <p>{handled ? t('{0} 项旧配置仍保留，可按需查阅。', count) : t('环境变量配置已从“智能体”页移至“队员”页。保留的 {0} 项旧配置已停用，请将仍需使用的变量手动复制到相应队员的“环境变量”中并保存。', count)}</p>
-      {!handled && <small>{t('标记已处理不会迁移配置或删除旧值。')}</small>}
+    <span className="diagnostics-issue-mark" aria-hidden="true"><Icon name="settings" /></span>
+    <div className="diagnostics-issue-copy">
+      <div><h3>{t('{0} 的旧环境变量', adapterLabel(kind))}</h3><span>{handled ? t('已处理') : t('待迁移')}</span></div>
+      <p>{handled ? t('已保留 {0} 个旧变量，随时可以查看', count) : t('已停用 {0} 个旧变量，请把还要用的复制到对应助手的配置中并保存', count)}</p>
+      {!handled && <small>{t('标记已处理不会自动迁移变量，也不会删除原值')}</small>}
     </div>
-    <div className="diagnostics-issue-action">{!handled && <button type="button" className="quiet-button compact" disabled={disabled || busy} onClick={() => void acknowledge()}>{busy ? t('正在记录…') : t('标记已处理')}</button>}</div>
+    {!handled && <div className="diagnostics-issue-action">
+      <button type="button" className="ln-action" disabled={disabled || busy} onClick={() => void acknowledge()}>{busy ? t('正在标记…') : t('标记已处理')}</button>
+    </div>}
     <details className="diagnostics-details legacy-environment-details" open={open} onToggle={event => {
       const expanded = event.currentTarget.open; setOpen(expanded)
       if (expanded) void read()
       else { sequence.current++; setValues(null) }
-    }}><summary><span>{t('查看旧配置')}</span><DialogControlIcon name="chevron"/></summary>
-      {open && <div className="legacy-json-view"><textarea readOnly aria-label={t('{0} 旧环境配置 JSON', adapterLabel(kind))} rows={Math.min(Number(count) + 2, 12)} value={values ? JSON.stringify(values, null, 2) : ''} spellCheck={false}/><div><span>{t('只读配置')}</span></div></div>}
+    }}><summary><span>{t('查看旧配置')}</span></summary>
+      {open && <div className="legacy-json-view"><textarea readOnly aria-label={t('{0} 的旧环境变量（只读 JSON）', adapterLabel(kind))} rows={Math.min(Number(count) + 2, 12)} value={values ? JSON.stringify(values, null, 2) : ''} spellCheck={false}/><div><span>{t('只读')}</span></div></div>}
     </details>
     {error && <p className="environment-error legacy-error" role="alert">{error}</p>}
   </article>

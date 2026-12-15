@@ -93,7 +93,7 @@ type Confirm = { kind: 'unbind'; provider: 'github' | 'google'; credentialId: st
 
 const NOTHING_READ: AccountState = { snapshot: null, readError: null, refreshError: null }
 const GITHUB_OR_GOOGLE: ReadonlyArray<'github' | 'google'> = ['github', 'google']
-const DATA_NOTICE = '此实例为私有云端部署，实例管理员可审阅并导出你的空间数据。'
+const DATA_NOTICE = '你使用的是私有云服务，管理员可以查看和导出你的空间数据'
 
 function applyRead(current: AccountState, result: AccountRead): AccountState {
   if (result.ok) return { snapshot: result.snapshot, readError: null, refreshError: null }
@@ -130,7 +130,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
       setState(current => applyRead(current, { ok: true, snapshot }))
     } catch (cause) {
       if (!alive.current || mine !== ticket.current) return
-      setState(current => applyRead(current, { ok: false, message: errorNotice(cause, '读取账号信息失败。') }))
+      setState(current => applyRead(current, { ok: false, message: errorNotice(cause, '无法加载账号信息') }))
     }
   }, [port])
 
@@ -167,7 +167,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
       const result = await port.prepareMyExport()
       if (alive.current) setDownload(result)
     } catch (cause) {
-      if (alive.current) setWriteError(errorNotice(cause, '导出没有准备好，请重试。'))
+      if (alive.current) setWriteError(errorNotice(cause, '导出失败，请重试'))
     } finally {
       acting.current = false
       if (alive.current) setWriting(null)
@@ -179,12 +179,12 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
     if (acting.current) return
     // 登录账号由人确认：只在已有密码凭据时预填它的 subject，其余一律留空手填。
     const account = identifier.trim()
-    if (!account) { setPasswordError('登录账号不能为空。'); return }
+    if (!account) { setPasswordError('请输入登录账号'); return }
     const problem = newPasswordProblem(nextPassword, confirmation)
     if (problem) { setPasswordError(problem); return }
     setPasswordError('')
     // 服务只收 {identifier, password}：旧密码不由这个接口校验，所以不先问输入。
-    const done = await run('password', () => port.setPassword({ identifier: account, password: nextPassword }), '密码没有保存成功，请重试。')
+    const done = await run('password', () => port.setPassword({ identifier: account, password: nextPassword }), '密码未保存，请重试')
     if (!done || !alive.current) return
     // 成功后立刻清掉三份输入；它们从来只在这一个状态里存在。
     setEditingPassword(false); setIdentifier(''); setNextPassword(''); setConfirmation('')
@@ -203,25 +203,25 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
     let failed: string[] = []
     const done = await run('devices', async () => {
       failed = await revokeOtherDevices(targets, () => alive.current ? currentId : null, id => port.revokeDevice!(id))
-    }, '撤销没有完成，请重试。')
+    }, '撤销登录失败，请重试')
     return done ? failed : undefined
   }
   const readStatus = state.readError
-    ? <SettingRow title={t('账号信息读取失败')}
+    ? <SettingRow title={t('账号信息加载失败')}
       description={<>{t(state.readError.text)}{state.readError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{state.readError.diagnostic}</pre></details>}</>}>
-      <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
+      <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重试')}</button>
     </SettingRow>
-    : <SettingsLoading label={t('正在读取账号信息…')} rows={3}/>
+    : <SettingsLoading label={t('正在加载账号信息…')} rows={3}/>
 
   return <>
-    {view !== 'devices' && <SettingsSection id="settings-auth-account" title={t('我的账号')} description={t('这台实例上的身份和登录方式；头像与显示名请在「个人资料」中修改。')}>
+    {view !== 'devices' && <SettingsSection id="settings-auth-account" title={t('我的账号')} description={t('在这里管理登录方式，头像和显示名可在「个人资料」中修改')}>
       {!snapshot ? readStatus : <>
             <SettingRow title={t('登录账号')} description={snapshot.user.account}>
               <span className="ln-settings-value">{snapshot.user.role === 'owner' ? t('管理员') : t('成员')} · {snapshot.user.status === 'active' ? t('正常') : t('已停用')}</span>
             </SettingRow>
             {snapshot.emailVerification && <SettingRow title={mailText('验证邮箱')}
               description={snapshot.emailVerification.email ?? mailText('没有可验证的邮箱')}>
-              <span className="ln-settings-value">{mailText(snapshot.emailVerification.verified ? '已验证' : '尚未验证')}</span>
+              <span className="ln-settings-value">{mailText(snapshot.emailVerification.verified ? '已验证' : '未验证')}</span>
               {!snapshot.emailVerification.verified && snapshot.emailVerification.email && port.resendEmailVerification && <button type="button" className="ln-action"
                 disabled={writing !== null || !snapshot.emailVerification.available} onClick={() => {
                   setEmailMessage('')
@@ -234,12 +234,12 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
                       if (cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string') failure.code = cause.code
                       throw failure
                     }
-                    if (alive.current) setEmailMessage(result === 'sent' ? '验证邮件已发送；此提示不代表邮件已送达。'
-                      : result === 'throttled' ? '发送过于频繁，请稍后重试。'
-                        : result === 'not_applicable' ? '没有可验证的邮箱' : '邮件服务暂不可用，请联系管理员。')
-                  }, mailText('请求未完成，请稍后重试。'))
-                }}>{mailText(writing === 'email:verify' ? '正在提交…' : '重新发送验证邮件')}</button>}
-              {!snapshot.emailVerification.available && <span>{mailText('邮件服务暂不可用，请联系管理员。')}</span>}
+                    if (alive.current) setEmailMessage(result === 'sent' ? '验证邮件已发送，请留意收件箱和垃圾邮件'
+                      : result === 'throttled' ? '发送过于频繁，请稍后再试'
+                        : result === 'not_applicable' ? '没有可验证的邮箱' : '邮件服务暂不可用，请联系管理员')
+                  }, mailText('发送失败，请稍后再试'))
+                }}>{mailText(writing === 'email:verify' ? '正在发送…' : '重新发送验证邮件')}</button>}
+              {!snapshot.emailVerification.available && <span>{mailText('邮件服务暂不可用，请联系管理员')}</span>}
               {emailMessage && <span role="status">{mailText(emailMessage)}</span>}
             </SettingRow>}
             {GITHUB_OR_GOOGLE.map(provider => {
@@ -250,7 +250,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
               return <SettingRow key={provider} title={t('绑定 {0}', name)}
                 description={isBound
                   ? (credential?.identifier ? t('已绑定：{0}', credential.identifier) : t('已绑定'))
-                    + (credentialId ? '' : ` · ${t('这个服务没有提供解绑入口。')}`)
+                    + (credentialId ? '' : ` · ${t('暂不支持解绑')}`)
                   : t('未绑定')}>
                 <button type="button" className="ln-action" disabled={writing !== null || (isBound && !credentialId)}
                   onClick={() => {
@@ -261,7 +261,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
               </SettingRow>
             })}
             <SettingRow title={t('密码')}
-              description={hasPassword ? t('已设置密码。') : t('还没有设置密码。')}>
+              description={hasPassword ? t('已设置') : t('未设置')}>
               <button type="button" className="ln-action" disabled={writing !== null} aria-expanded={editingPassword}
                 onClick={() => {
                   setPasswordError('')
@@ -274,38 +274,37 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
                 }}>
                 {editingPassword ? t('收起') : hasPassword ? t('修改密码') : t('设置密码')}</button>
             </SettingRow>
-            <SettingRow title={t('数据范围')} description={notice ?? t(DATA_NOTICE)}>
-              <span className="ln-settings-value">{snapshot.user.role === 'owner' ? t('管理员') : t('成员')}</span>
-            </SettingRow>
+            <SettingRow title={t('谁能查看我的数据')} description={notice ?? t(DATA_NOTICE)}/>
             {snapshot.user.role === 'member' && <SettingRow title={t('导出我的数据')}
               description={port.prepareMyExport
-                ? t('导出范围与管理员的成员导出一致：9 张业务表和文件清单。超过 4 MiB 的文件不内联，这不是完整文件备份。')
-                : t('此页面尚未接通数据导出。')}>
+                ? t('和管理员导出的范围相同，包含 9 张数据表和文件清单。超过 4 MiB 的文件只列在清单里，不能用它做完整备份。')
+                : t('暂不支持导出数据')}>
               <button type="button" className="ln-action" disabled={!port.prepareMyExport || writing !== null}
                 onClick={() => { if (!port.prepareMyExport) return; setWriteError(null); setConfirm({ kind: 'export' }) }}>
                 {writing === 'export' ? t('正在准备导出…') : t('导出我的数据')}</button>
             </SettingRow>}
             {download && <SettingRow title={download.filename}
-              description={t('下载地址在 {0} 前有效。', formatDeviceTime(download.expiresAt))}>
+              description={t('下载链接有效期至 {0}', formatDeviceTime(download.expiresAt))}>
               <a className="ln-action" href={download.url} download={download.filename}>{t('下载 {0}', download.filename)}</a>
             </SettingRow>}
           </>}
     </SettingsSection>}
-    {view !== 'devices' && editingPassword && <SettingsSection id="settings-auth-password" title={t('设置新密码')} description={t('密码只交给这台 LOOM 服务；本页不保存、不回显。')}>
+    {view !== 'devices' && editingPassword && <SettingsSection id="settings-auth-password" title={t('设置新密码')} description={t('密码只发给当前连接的 LOOM，页面不会保存或显示密码')}>
       <form onSubmit={event => { void submitPassword(event) }}>
         <label className="ln-field">
           <span>{t('登录账号')}</span>
           <input autoComplete="username" spellCheck={false} autoCapitalize="off" value={identifier} disabled={writing !== null}
             onChange={event => setIdentifier(event.target.value)}/>
-          <small>{t('改动后会按新账号登录；原邮箱的验证状态会失效。')}</small>
+          <small>{t('更改登录账号后，请用新账号登录。原邮箱的验证将失效。')}</small>
         </label>
         <label className="ln-field">
           <span>{t('新密码')}</span>
           <input type="password" autoComplete="new-password" value={nextPassword} disabled={writing !== null}
             onChange={event => setNextPassword(event.target.value)}/>
+          <small>{t('至少 12 个字符，最多 256 个 UTF-8 字节')}</small>
         </label>
         <label className="ln-field">
-          <span>{t('再输一次新密码')}</span>
+          <span>{t('确认新密码')}</span>
           <input type="password" autoComplete="new-password" value={confirmation} disabled={writing !== null}
             onChange={event => setConfirmation(event.target.value)}/>
         </label>
@@ -319,22 +318,22 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
       </form>
     </SettingsSection>}
     {view !== 'security' && (devices !== null || view === 'devices') && <SettingsSection id="settings-auth-devices" title={t('登录设备')}
-      description={devices === null ? undefined : port.revokeDevice ? t('这些设备可以打开你的空间；撤销后需要重新登录。') : t('这台实例没有提供设备撤销，这里只展示登录设备。')}>
-      {!snapshot ? readStatus : !devices ? <SettingRow title={t('暂时无法查看登录设备。')}/>
-        : devices.length === 0 ? <SettingRow title={t('还没有登录设备。')}/>
+      description={devices === null ? undefined : port.revokeDevice ? t('撤销登录后，设备需要重新登录才能访问你的空间') : t('这里只能查看设备，不能撤销登录')}>
+      {!snapshot ? readStatus : !devices ? <SettingRow title={t('暂时无法查看登录设备')}/>
+        : devices.length === 0 ? <SettingRow title={t('暂无登录记录')}/>
         : <LoginDeviceList rows={devices} currentId={currentId} busy={writing !== null || confirm !== null} theme={theme}
           onBatch={port.revokeDevice ? revokeBatch : undefined} renderRow={(device, current, checkbox) =>
             <SettingRow key={device.deviceId} title={deviceDisplayLabel(device, devices)}
-              description={<>{current ? t('本机') : t('已登记')} · {t('最近使用')} {formatDeviceTime(device.lastUsedAt)}
-                {device.revokedAt !== null && <> · {t('已撤销')}</>}</>}>
+              description={<>{current ? t('本机') : device.revokedAt !== null ? t('已撤销') : t('已登记')} · {t('最近使用')} {formatDeviceTime(device.lastUsedAt)}</>}>
               {checkbox}
               <button type="button" className="ln-action" disabled={!port.revokeDevice || writing !== null || device.revokedAt !== null}
+                aria-label={device.revokedAt !== null ? t('已撤销') : t('撤销 {0} 的登录', deviceDisplayLabel(device, devices))}
                 onClick={() => { if (!port.revokeDevice) return; setWriteError(null); setConfirm({ kind: 'device', deviceId: device.deviceId }) }}>
                 {device.revokedAt !== null ? t('已撤销') : t('撤销登录')}</button>
             </SettingRow>}/>}
     </SettingsSection>}
     {state.refreshError && <>
-      <FormMessage error>{t(state.refreshError.text)} {t('上次读到的内容还留着。')}</FormMessage>
+      <FormMessage error>{t(state.refreshError.text)} {t('仍显示上次的账号信息')}</FormMessage>
       {state.refreshError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{state.refreshError.diagnostic}</pre></details>}
     </>}
     {writeError && <>
@@ -343,18 +342,18 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
     </>}
     {confirm && <div className="ln-unsaved-notice" role="alertdialog" aria-label={t('确认操作')}>
       <span>{confirm.kind === 'unbind'
-        ? t('解绑后不能再用这个方式登录；已经绑定的身份不会自动转成别的账号。')
+        ? t('解绑后，这种登录方式将无法使用，也不会自动关联到其他账号')
         : confirm.kind === 'export'
-          ? t('导出包含你的 9 张业务表和文件清单，不包含密码或登录凭据。确认开始导出？')
-          : t('撤销后这台设备需要重新登录。')}</span>
-      <button type="button" disabled={writing !== null} onClick={() => setConfirm(null)}>{t('取消')}</button>
-      <button type="button" disabled={writing !== null} onClick={() => {
+          ? t('导出内容包括你的 9 张数据表和文件清单，不含密码或登录凭据。开始导出？')
+          : t('撤销后，这台设备需要重新登录')}</span>
+      <button type="button" className="ln-action" disabled={writing !== null} onClick={() => setConfirm(null)}>{t('取消')}</button>
+      <button type="button" className={confirm.kind === 'export' ? 'ln-action is-primary' : 'ln-action is-danger'} disabled={writing !== null} onClick={() => {
         const current = confirm
         if (!current) return
         setConfirm(null)
-        if (current.kind === 'unbind') void run('unbind', () => port.unbind(current.credentialId), '解绑没有完成，请重试。')
+        if (current.kind === 'unbind') void run('unbind', () => port.unbind(current.credentialId), '解绑失败，请重试')
         else if (current.kind === 'export') void prepareExport()
-        else if (port.revokeDevice) { const revoke = port.revokeDevice; void run('device', () => revoke(current.deviceId), '撤销没有完成，请重试。') }
+        else if (port.revokeDevice) { const revoke = port.revokeDevice; void run('device', () => revoke(current.deviceId), '撤销登录失败，请重试') }
       }}>{t('确认')}</button>
     </div>}
   </>

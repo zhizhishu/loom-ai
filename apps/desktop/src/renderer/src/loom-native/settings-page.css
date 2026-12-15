@@ -72,7 +72,7 @@
   flex-direction:column;
   gap:6px;
   padding:14px 10px 16px;
-  border-right:1px solid var(--ln-line);
+  border-right:1px solid var(--ln-soft-line);
   overflow:auto;
 }
 
@@ -177,7 +177,7 @@
 .ln-settings-section{
   display:flex;
   flex-direction:column;
-  gap:4px;
+  gap:8px;
   min-width:0;
 }
 .ln-settings-section-head{
@@ -212,27 +212,47 @@
 
 /* 行组：PiBot bot-settings 的 Section/Card 口径——一张安静卡片装连续行；
  * 行本身不再各自带底色，分隔只留在行与行之间。 */
+.ln-settings-rows,
+.ln-settings-block,
+.ln-settings .about-updates-overview,
+.ln-settings .about-release-section,
+.ln-settings .member-detail-page{
+  border:1px solid var(--ln-soft-line);
+  border-radius:var(--ln-radius-xl);
+  background:color-mix(in srgb,var(--ln-card) 60%,var(--ln-bg));
+  box-shadow:0 1px 2px #00000005;
+}
+.ln-settings :is(.ln-settings-rows,.ln-settings-block) :is(.ln-settings-rows,.ln-settings-block,.member-detail-page){
+  border:0;
+  border-radius:var(--ln-radius-lg);
+  background:transparent;
+  box-shadow:none;
+}
 .ln-settings-rows{
   display:flex;
   flex-direction:column;
   min-width:0;
   overflow:hidden;
-  border:1px solid var(--ln-soft-line);
-  border-radius:15px;
-  background:var(--ln-glass-raised);
-  box-shadow:0 8px 24px #23303b07;
 }
 .ln-settings-row{
+  position:relative;
   display:flex;
   align-items:center;
   justify-content:space-between;
   gap:18px;
   min-height:54px;
   padding:13px 15px;
-  border-bottom:1px solid var(--ln-soft-line);
 }
-.ln-settings-rows>.ln-settings-row:last-child{
-  border-bottom:0;
+.ln-settings-rows>.ln-settings-block:has(>.notification-status-filter){
+  position:relative;
+  padding:0;
+}
+.ln-settings-rows>:is(.ln-settings-row,.ln-settings-block)+:is(.ln-settings-row,.ln-settings-block:has(>.notification-status-filter))::before{
+  content:"";
+  position:absolute;
+  inset:0 15px auto;
+  height:1px;
+  background:var(--ln-soft-line);
 }
 .ln-settings-row-copy{
   display:flex;
@@ -251,6 +271,7 @@
   gap:3px;
 }
 .ln-settings-row-title{
+  overflow-wrap:anywhere;
   font-size:13px;
   font-weight:500;
   line-height:1.5;
@@ -264,6 +285,7 @@
   overflow-wrap:anywhere;
 }
 .ln-settings-row-control{
+  font-variant-numeric:tabular-nums;
   flex:0 0 auto;
   display:flex;
   align-items:center;
@@ -288,6 +310,7 @@
 
 /* 只读值（“正在读取…”、“保存中…”、“此连接没有提供刷新入口。”）。 */
 .ln-settings-value{
+  font-variant-numeric:tabular-nums;
   font-size:12px;
   color:var(--ln-muted);
 }
@@ -308,7 +331,7 @@
 
 /* 开关的“这次保存还在飞”（SettingSwitch 的 busy）：aria-disabled 不移出 Tab 顺序，
  * 视觉上用降透明 + progress 光标说明“仍可聚焦、不再收第二次点击”，不只是变灰。 */
-.ln-settings .ln-toggle[aria-disabled="true"]{
+.ln-settings .ln-toggle[aria-disabled="true"]:not(:disabled){
   opacity:.6;
   cursor:progress;
 }
@@ -321,16 +344,12 @@
   padding:12px 14px;
 }
 /* 机器/运行分区的成品卡片：与 runtime-settings.css 的 Pi 连接设置同一族，
- * 外层是一张玻璃卡片，内部列表/动作保持连续行而不是孤立按钮墙。 */
+ * 外层用浅底，内部列表/动作保持连续行。 */
 .ln-settings-block{
   display:flex;
   flex-direction:column;
   min-width:0;
   padding:17px;
-  border:1px solid var(--ln-soft-line);
-  border-radius:16px;
-  background:var(--ln-glass-raised);
-  box-shadow:0 8px 24px #23303b08;
 }
 
 /* 分区级错误边界：一个分区抛错只影响这一区；“重试”按钮是 .ln-action。 */
@@ -365,30 +384,55 @@
 }
 
 /* ───────────────────────── 界面语言单选 ─────────────────────────
- * 旧组件 LanguagePreferenceOptions 的 radio 组：安静填色的胶囊，选中用 --ln-selected。 */
+ * 保留原生单选与键盘切换，选中态由胶囊底色显示。 */
 .ln-settings-language{
   display:inline-flex;
   flex-wrap:wrap;
+  max-width:100%;
   gap:4px;
+  padding:4px;
+  border-radius:var(--ln-radius-lg);
+  background:var(--ln-soft-fill);
 }
 .ln-settings-language label{
+  position:relative;
   display:inline-flex;
   align-items:center;
-  gap:6px;
+  justify-content:center;
   padding:6px 10px;
-  border-radius:9px;
-  background:var(--ln-soft-fill);
+  border-radius:var(--ln-radius-md);
+  color:var(--ln-muted);
   font-size:12px;
-  color:var(--ln-text);
   cursor:pointer;
 }
+.ln-settings-language label:not(.selected):hover:not(:has(input:disabled)){
+  background:var(--ln-state-hover);
+}
 .ln-settings-language label.selected{
-  background:var(--ln-selected);
+  background:var(--ln-bg);
+  color:var(--ln-text);
   font-weight:500;
+  box-shadow:0 1px 2px #00000010;
+}
+.ln-settings-language label:has(input:focus-visible){
+  outline:2px solid var(--ln-focus);
+  outline-offset:1px;
+}
+.ln-settings-language label:has(input:disabled){
+  opacity:.55;
+  cursor:not-allowed;
 }
 .ln-settings-language input{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
   margin:0;
-  accent-color:var(--ln-blue);
+  opacity:0;
+  cursor:inherit;
+}
+@media (forced-colors:active){
+  .ln-settings-language label.selected{border:1px solid Highlight}
 }
 
 /* ───────────────────────── 头像菜单（设置的唯一入口） ─────────────────────────
@@ -402,8 +446,8 @@
   border:1px solid var(--ln-glass-line);
   border-radius:13px;
   background:var(--ln-glass-raised);
-  backdrop-filter:blur(26px);
-  -webkit-backdrop-filter:blur(26px);
+  backdrop-filter:blur(var(--ln-material-blur));
+  -webkit-backdrop-filter:blur(var(--ln-material-blur));
   box-shadow:var(--ln-elevation);
 }
 .ln-profile-menu-label{
@@ -509,7 +553,7 @@
     gap:0;
     padding:0;
     border-right:0;
-    border-bottom:1px solid var(--ln-line);
+    border-bottom:1px solid var(--ln-soft-line);
     overflow:visible;
   }
   /* 正文 h1 已经是当前分区名，手机上不再重复一行“设置”标题。 */
@@ -557,7 +601,7 @@
     background:var(--ln-hover);
   }
   .ln-settings-toggle>svg{
-    transition:transform var(--dur-fast) var(--ease-out);
+    transition:transform var(--ln-control-motion) var(--ease-out);
   }
   .ln-settings-toggle[aria-expanded="true"]>svg{
     transform:rotate(180deg);
@@ -645,6 +689,12 @@
   .ln-settings-row{
     gap:12px;
   }
+  .ln-settings-language label{
+    min-height:44px;
+  }
+  .ln-settings-row:has(.ln-settings-language){
+    flex-wrap:wrap;
+  }
   .ln-settings-row-control{
     flex-wrap:wrap;
     justify-content:flex-end;
@@ -720,7 +770,7 @@
 .ln-settings :is(.primary-button,.quiet-button){
   min-height:34px;
   padding:7px 12px;
-  border:1px solid var(--ln-line);
+  border:1px solid var(--ln-soft-line);
   border-radius:9px;
   background:var(--ln-bg);
   color:var(--ln-text);
@@ -760,18 +810,6 @@
   background:color-mix(in srgb,var(--ln-blue) 90%,var(--ln-bg))!important;
 }
 
-/* 折叠块与勾选框：细节沿用本页 token。 */
-.ln-settings details>summary{
-  cursor:pointer;
-  color:var(--ln-text);
-}
-.ln-settings details>summary::marker{
-  font-size:.8em;
-  color:var(--ln-muted);
-}
-.ln-settings input[type="checkbox"]{
-  accent-color:var(--ln-blue);
-}
 /* 旧组件自己的读屏专用类：压过全局同名类的边缘情况。 */
 .ln-settings .sr-only{
   position:absolute!important;
@@ -788,6 +826,9 @@
 /* 通知：分区/行/开关已由本页原语接管，这里只补“选择状态”过滤行的安静形态。 */
 .ln-settings .notification-status-filter{
   display:grid;
+  padding:0 15px 8px;
+  min-width:0;
+  max-width:100%;
   justify-items:end;
   gap:5px;
 }
@@ -814,6 +855,7 @@
 }
 .ln-settings .notification-filter-options{
   display:flex;
+  min-width:0;
   flex-wrap:wrap;
   justify-content:flex-end;
   gap:4px 10px;
@@ -824,13 +866,15 @@
 .ln-settings .notification-filter-options label{
   display:inline-flex;
   align-items:center;
-  gap:4px;
+  gap:7px;
+  min-height:44px;
+  padding-inline:12px;
+  border-radius:var(--ln-radius-md);
+  cursor:pointer;
   white-space:nowrap;
 }
-.ln-settings .notification-filter-options input{
-  width:12px;
-  height:12px;
-  margin:0;
+.ln-settings .notification-filter-options label:hover{
+  background:var(--ln-state-hover);
 }
 
 /* 关于与更新：版本事实行 + 更新日志。更新日志保持有界滚动（brief：long notes scroll
@@ -850,10 +894,6 @@
 }
 .ln-settings .about-updates-overview{
   padding:17px;
-  border:1px solid var(--ln-soft-line);
-  border-radius:16px;
-  background:var(--ln-glass-raised);
-  box-shadow:0 8px 24px #23303b08;
 }
 .ln-settings .about-updates-topline{
   display:flex;
@@ -916,10 +956,6 @@
 .ln-settings .about-release-section{
   margin-top:0;
   padding:17px;
-  border:1px solid var(--ln-soft-line);
-  border-radius:16px;
-  background:var(--ln-glass-raised);
-  box-shadow:0 8px 24px #23303b08;
 }
 .ln-settings .about-release-heading{
   margin-bottom:10px;
@@ -931,6 +967,7 @@
 }
 .ln-settings .about-release-version,
 .ln-settings .about-release-tabs button{
+  font-variant-numeric:tabular-nums;
   font-size:11px;
   color:var(--ln-muted);
 }
@@ -999,6 +1036,8 @@
   color:var(--ln-muted);
 }
 .ln-settings .about-facts dd{
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
   margin:0;
   text-align:right;
 }
@@ -1093,9 +1132,9 @@
 .ln-settings .profile-name-control input{
   width:100%;
   padding:8px 10px;
-  border:1px solid var(--ln-line);
+  border:1px solid transparent;
   border-radius:9px;
-  background:var(--ln-bg);
+  background:var(--ln-soft-fill);
   font-size:13px;
   color:var(--ln-text);
 }
@@ -1124,8 +1163,8 @@
   gap:12px;
 }
 .ln-settings .ln-runtime-card{
-  border-color:var(--ln-soft-line);
-  border-radius:14px;
+  border-color:transparent;
+  border-radius:var(--ln-radius-lg);
   background:var(--ln-soft-fill);
   box-shadow:none;
 }
@@ -1145,16 +1184,8 @@
 /* 账户编辑器嵌入卡片后的内部节奏：头像/输入/保存条仍在同一容器，不再额外套卡。 */
 .ln-settings .member-detail-page{
   padding:15px;
-  border:1px solid var(--ln-soft-line);
-  border-radius:15px;
-  background:var(--ln-glass-raised);
-  box-shadow:0 8px 24px #23303b07;
 }
 .ln-settings .profile-avatar-button{
-  background:var(--ln-soft-fill);
-}
-.ln-settings .profile-name-control input{
-  border-color:transparent;
   background:var(--ln-soft-fill);
 }
 .ln-settings .profile-name-control input:focus-visible{
@@ -1173,12 +1204,15 @@
   }
   .ln-settings .about-update-actions{
     align-self:stretch;
-    justify-content:flex-start;
-    flex-wrap:wrap;
+    flex-direction:column;
+    align-items:stretch;
   }
   .ln-settings .about-update-actions>.ln-action{
     min-width:44px;
     min-height:44px;
+  }
+  .ln-settings .about-update-actions>.ln-action.is-primary{
+    order:-1;
   }
 }
 

@@ -52,12 +52,12 @@ export function MailSettings({ port }: { port: AdminConsolePort }) {
     }).catch(cause => { if (current) setFailure(authMailError(cause)) })
     return () => { current = false }
   }, [port, retry])
-  if (!port.adminMailConfig) return <FormMessage>{t('当前版本不支持配置发信邮箱。')}</FormMessage>
+  if (!port.adminMailConfig) return <FormMessage>{t('当前版本不支持设置发信邮箱')}</FormMessage>
   if (failure) return <div className="ln-admin-panel">
     <FormMessage error>{t(failure)}</FormMessage>
-    <button className="ln-action" type="button" onClick={() => setRetry(value => value + 1)}>{t('重新读取')}</button>
+    <button className="ln-action" type="button" onClick={() => setRetry(value => value + 1)}>{t('重试')}</button>
   </div>
-  if (!config) return <SettingsLoading label={t('正在读取邮件服务…')} rows={3}/>
+  if (!config) return <SettingsLoading label={t('正在加载发信设置…')} rows={3}/>
   return <MailForm port={port} initial={config}/>
 }
 
@@ -104,7 +104,7 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
     setBusy('test'); setError(''); setMessage('')
     try {
       await port.testMail(recipient.trim())
-      setMessage('已提交，请检查收件箱。')
+      setMessage('已提交测试邮件，请查看收件箱')
     } catch (cause) { setError(authMailError(cause)) }
     finally { setBusy(null) }
   }
@@ -112,15 +112,15 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
   return <>
     <form className="ln-admin-panel" onSubmit={event => { event.preventDefault(); void save() }}>
       <fieldset className="ln-admin-form" disabled={managed || !!busy || !port.saveAdminMailConfig}>
-        <div className="ln-admin-tabs ln-admin-wide" role="group" aria-label={t('发信方式')}>
+        <div className="ln-admin-tabs ln-admin-wide ln-segment-tabs" role="group" aria-label={t('发信方式')}>
           {(['smtp', 'http', 'auto'] as const).map(mode =>
             <button type="button" key={mode} aria-pressed={draft.transport === mode}
               onClick={() => { if (mode !== draft.transport) update({ transport: mode, password: '', key: '' }) }}>
               {mode === 'smtp' ? t('SMTP 邮箱') : mode === 'http' ? 'HTTP API' : t('自动')}
             </button>)}
         </div>
-        {managed && <p className="ln-admin-wide">{t('由服务器环境变量管理，仅可查看。')}</p>}
-        {draft.transport === 'auto' && <small className="ln-admin-wide">{t('优先使用 SMTP，发送失败后改用 HTTP API。')}</small>}
+        {managed && <p className="ln-admin-wide">{t('发信设置由服务器管理，只能在这里查看')}</p>}
+        {draft.transport === 'auto' && <small className="ln-admin-wide">{t('先用 SMTP 发送，失败后改用 HTTP API')}</small>}
         <label className="ln-field ln-admin-wide"><span>{t('发件人')}</span>
           <input required value={draft.from} placeholder="LOOM <mail@example.com>" onChange={e => update({ from: e.target.value })}/>
         </label>
@@ -147,7 +147,7 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
           </label>
           <label className="ln-field"><span>{t('密码或授权码')}</span>
             <input type="password" autoComplete="new-password" value={draft.password}
-              required={!!draft.user.trim() && !keepPassword} placeholder={keepPassword ? t('已设置，留空保留') : ''}
+              required={!!draft.user.trim() && !keepPassword} placeholder={keepPassword ? t('留空则不更改') : ''}
               onChange={e => update({ password: e.target.value })}/>
           </label>
         </>}
@@ -158,26 +158,27 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
           </label>
           <label className="ln-field ln-admin-wide"><span>{t('API 密钥')}</span>
             <input type="password" autoComplete="new-password" value={draft.key}
-              required={!!draft.url.trim() && !keepKey} placeholder={keepKey ? t('已设置，留空保留') : ''}
+              required={!!draft.url.trim() && !keepKey} placeholder={keepKey ? t('留空则不更改') : ''}
               onChange={e => update({ key: e.target.value })}/>
           </label>
         </>}
         {!managed && <footer className="ln-form-actions ln-admin-wide">
-          <button className="ln-action is-primary" type="submit" disabled={!dirty}>{busy === 'save' ? t('正在提交…') : t('保存发信配置')}</button>
           {message === '已保存' && <small role="status">{t(message)}</small>}
+          <button className="ln-action is-primary" type="submit" disabled={!dirty}>{busy === 'save' ? t('正在保存…') : t('保存发信设置')}</button>
         </footer>}
       </fieldset>
-      {(!ready || !port.testMail) && <small>{!saved.originReady && !dirty && saved.source !== 'none'
-        ? t('请先在服务器设置公开访问地址。') : t('先保存发信配置后再测试')}</small>}
+      {(!ready || !port.testMail) && <small>{!port.testMail ? t('暂不支持发送测试邮件')
+        : dirty || saved.source === 'none' ? t('先保存发信配置后再测试')
+          : !saved.originReady ? t('请先在服务器上设置公开访问地址') : t('发信服务尚未启用')}</small>}
     </form>
     {ready && port.testMail && <form className="ln-admin-panel ln-admin-test"
       onSubmit={event => { event.preventDefault(); void send() }}>
-      <label className="ln-field"><span>{t('测试收件邮箱')}</span>
+      <label className="ln-field"><span>{t('收件邮箱')}</span>
         <input type="email" autoComplete="email" required value={recipient} disabled={!!busy}
           onChange={e => { setRecipient(e.target.value); setMessage(''); setError('') }}/>
       </label>
       <button type="submit" className="ln-action" disabled={!!busy}>
-        {busy === 'test' ? t('正在提交…') : t('发一封测试邮件')}</button>
+        {busy === 'test' ? t('正在发送…') : t('发一封测试邮件')}</button>
       {message && message !== '已保存' && <p className="ln-admin-wide" role="status">{t(message)}</p>}
     </form>}
     {error && <FormMessage error>{t(error)}</FormMessage>}

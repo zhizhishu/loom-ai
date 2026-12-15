@@ -84,6 +84,12 @@ describe('login device groups', () => {
     expect(html).toContain('其他登录设备（2 台）')
     expect(html.match(/type="checkbox"/g)).toHaveLength(1)
     expect(html).toContain('选择设备：Phone')
+    expect(html).toContain('class="ln-login-tools" data-selected="false"')
+    expect(html).toContain('撤销已选（0）')
+    const remote = html.split(`data-device-id="${phone.deviceId}"`)[1]!.split('</article>')[0]!
+    expect(remote).toMatch(/class="ln-login-check".*class="ln-paired-device-name".*class="ln-action"/)
+    expect(remote).toContain('最近使用')
+    expect(remote).toContain('配对时间')
     expect(html).toContain('退出其他全部设备')
     expect(list([local], local.deviceId)).not.toContain('ln-login-fold')
     expect(list([local, phone], local.deviceId, true)).toContain('data-open="true"')

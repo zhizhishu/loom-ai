@@ -138,13 +138,13 @@ export function MemberRuntimeParameters({
         onChange
       })
     : (
-        <p className="runtime-parameter-empty"><UiText zh={"请先选择已安装的智能体。运行时会验证模型和权限设置。"} /></p>
+        <p className="runtime-parameter-empty"><UiText zh={"先选择已安装的 AI 引擎，再设置模型和权限"} /></p>
       )
   return (
     <section className={inline ? 'member-runtime-parameters member-editor-runtime-fields' : 'member-runtime-parameters'} aria-label={inline ? uiAttribute("运行参数") : undefined} aria-labelledby={inline ? undefined : titleId}>
       {!inline && <header className="member-runtime-parameters-heading">
         <strong id={titleId}><UiText zh={"运行参数"} /></strong>
-        <small><UiText zh={"模型、模型参数与智能体原生权限。"} /></small>
+        <small><UiText zh={"选择模型，设置参数和操作权限"} /></small>
       </header>}
       <div className="member-runtime-parameters-body" aria-labelledby={inline ? undefined : titleId}>
         {content}
@@ -172,7 +172,7 @@ export function MemberModelParameters({
   const defaults = installation?.memberRuntimeDefaults ?? null
   if (!installation || !defaults || !model) {
     return (
-      <p className="runtime-parameter-empty"><UiText zh={"当前没有可编辑的模型目录；如果智能体已准备好，将使用它的默认模型。"} /></p>
+      <p className="runtime-parameter-empty"><UiText zh={"暂时无法选择模型，AI 引擎就绪后会使用默认模型"} /></p>
     )
   }
   const draft: MemberRuntimeDraft = {
@@ -267,8 +267,8 @@ function DeepseekHarnessRuntimeParameters(props: RuntimeParameterProps): React.J
         fieldKey="approval_policy"
         label="approval_policy"
         choiceDescriptions={{
-          ask: '需要确认时由 DSH 发起询问',
-          never: '不询问；需要升级权限时由 DSH 拒绝'
+          ask: '需要确认时，DSH 会先询问你',
+          never: '不询问，DSH 会拒绝需要额外权限的操作'
         }}
       />
     </div>
@@ -611,13 +611,13 @@ function ModelFields({
           disabled={disabled}
           onChange={setOption}
           loadingLabel={isDsh && pageActive && !disabled && readStatus === 'loading' && optionLoadingKey === targetKey
-            ? uiAttribute('正在读取可选思考强度，当前选择仍可保存') : undefined}
-          defaultChoice={{ value: '', label: isPi ? uiAttribute('跟随 Pi 原生设置')
-            : isDsh ? uiAttribute('模型默认') : uiAttribute("跟随模型默认值") }}
+            ? uiAttribute('正在加载思考强度选项，仍可保存当前选择') : undefined}
+          defaultChoice={{ value: '', label: isPi ? uiAttribute('使用 Pi 的设置')
+            : isDsh ? uiAttribute('模型默认') : uiAttribute("使用模型默认值") }}
           choices={[
             ...(optionInvalid ? [{ value: optionValue, label: optionsKnown
-              ? uiAttribute("当前目录未提供 · {0}", String(optionValue))
-              : uiAttribute('尚未核对 · {0}', optionValue), disabled: true }] : []),
+              ? uiAttribute("当前模型不支持 · {0}", String(optionValue))
+              : uiAttribute('暂未确认 · {0}', optionValue), disabled: true }] : []),
             ...(option?.values ?? []).filter(choice => adapterKind !== 'hermes-cli' || choice.value !== 'runtime_default')
               .map(choice => ({ ...choice, disabled: isDsh && !optionsKnown }))
           ]}
@@ -625,7 +625,7 @@ function ModelFields({
       )}
       {isDsh && explicit && !disabled && readStatus === 'failed' && (
         <div className="runtime-parameter-unavailable" role="status">
-          <UiText zh="暂时无法读取思考强度，已保留当前选择。" />
+          <UiText zh="暂时无法加载思考强度，已保留你的选择" />
           <button type="button" className="quiet-button" onClick={() => setOptionRetry((value) => value + 1)}><UiText zh="重试" /></button>
         </div>
       )}
@@ -841,16 +841,16 @@ export function modelCatalogStatusCopy(
   if (state.loading) return uiAttribute("正在获取模型列表…")
   if (state.refreshFailed) {
     return state.servingCachedModels
-      ?uiAttribute("暂时无法更新模型列表，已保留上次结果。")
-      :uiAttribute("暂时无法获取模型列表，请重试。")
+      ?uiAttribute("模型列表更新失败，暂时显示上次的列表")
+      :uiAttribute("模型列表加载失败，请重试")
   }
   if (state.refreshStatus === 'scheduled' || state.refreshStatus === 'joined') {
     return uiAttribute("正在更新模型列表…")
   }
   if (state.refreshStatus === 'deferred') {
     return state.servingCachedModels
-      ?uiAttribute("运行环境正在更新，继续显示上次成功结果")
-      :uiAttribute("运行环境正在更新，稍后重新获取")
+      ?uiAttribute("AI 引擎正在更新，暂时显示上次的模型列表")
+      :uiAttribute("AI 引擎正在更新，请稍后再试")
   }
   return ''
 }
@@ -916,7 +916,7 @@ export function PermissionSelectField({
 }): React.JSX.Element {
   const descriptor = permissionDescriptor(permissionOptions, fieldKey)
   if (!descriptor) {
-    return <p className="runtime-parameter-unavailable"><UiText zh={"当前能力快照未提供“"} />{label}”。</p>
+    return <p className="runtime-parameter-unavailable">{uiAttribute('暂时无法设置“{0}”', label)}</p>
   }
   const currentValue = stringValue(values[fieldKey])
   const invalid = Boolean(currentValue)
@@ -925,7 +925,7 @@ export function PermissionSelectField({
     <RuntimeParameterSelect
       label={label}
       recommendedValue={stringValue(recommendedValues?.[fieldKey]) || undefined}
-      menuGuidance={uiAttribute("建议使用最高权限，体验更顺畅。")}
+      menuGuidance={uiAttribute("只授予完成任务所需的权限")}
       value={currentValue}
       disabled={disabled}
       onChange={(value) => onChange(fieldKey, value)}
@@ -976,16 +976,15 @@ export function PermissionSwitchField({
         <span className="runtime-parameter-switch-state" aria-hidden="true">
           {checked ? uiAttribute("开启") : uiAttribute(language === 'en' ? "已关闭" : "关闭")}
         </span>
-        <input
-          type="checkbox"
+        <button type="button" className="ln-toggle" role="switch"
           aria-label={label}
           aria-describedby={recommendEnabling ? hintId : undefined}
-          checked={checked}
+          aria-checked={checked}
           disabled={disabled || !descriptor}
-          onChange={(event) => onChange(fieldKey, event.target.checked ? enabledValue : disabledValue)}
-        />
+          onClick={() => onChange(fieldKey, checked ? disabledValue : enabledValue)}
+        ><i/></button>
       </span>
-      {recommendEnabling && <span id={hintId} className="permission-switch-guidance"><UiText zh={"建议开启，体验更顺畅。"} /></span>}
+      {recommendEnabling && <span id={hintId} className="permission-switch-guidance"><UiText zh={"开启后，这些操作不再逐次询问"} /></span>}
     </label>
   )
 }

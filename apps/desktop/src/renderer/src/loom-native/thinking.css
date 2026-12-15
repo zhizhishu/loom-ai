@@ -49,14 +49,14 @@
   width: fit-content;
   max-width: 100%;
   min-width: 0;
-  min-height: 32px;
+  min-height: 34px;
   grid-template-columns: 14px minmax(0, 1fr);
   align-items: center;
   gap: var(--ln-space-2);
   box-sizing: border-box;
   padding: 0 var(--ln-space-2);
   border: 0;
-  border-radius: var(--ln-radius-md);
+  border-radius: 999px;
   background: transparent;
   color: var(--ln-muted);
   font: inherit;
@@ -66,6 +66,10 @@
   user-select: none;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.ln-thinking-toggle[aria-expanded="true"] {
+  color: var(--ln-text);
 }
 
 .ln-thinking-toggle:hover {
@@ -98,6 +102,7 @@
   height: 14px;
   place-items: center;
   color: var(--ln-muted);
+  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .ln-thinking-chevron svg {
@@ -106,9 +111,10 @@
   height: 14px;
   flex: none;
   transform: rotate(-90deg);
-  transition: transform 200ms var(--ease-out);
+  transition: transform 180ms var(--ease-enter);
 }
 
+.ln-thinking-toggle[aria-expanded="true"] .ln-thinking-chevron,
 .ln-thinking-toggle:hover .ln-thinking-chevron,
 .ln-thinking-toggle:focus-visible .ln-thinking-chevron {
   color: var(--ln-text);
@@ -125,6 +131,7 @@
 
 .ln-thinking-title {
   min-width: 0;
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -137,10 +144,11 @@
 /* 折叠体：外层 grid 0fr -> 1fr，hidden 时仍保持 grid，退出动画能跑完再切 visibility。 */
 .ln-thinking-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
   opacity: 1;
   visibility: visible;
-  transition: grid-template-rows 240ms var(--ease-out), opacity 180ms var(--ease-out), visibility 0s linear 0s;
+  transition: grid-template-rows 200ms var(--ease-enter), opacity 160ms var(--ease-out), visibility 0s;
 }
 
 .ln-app .ln-thinking-body[hidden] {
@@ -148,7 +156,8 @@
   grid-template-rows: 0fr;
   opacity: 0;
   visibility: hidden;
-  transition: grid-template-rows 240ms var(--ease-out), opacity 180ms var(--ease-out), visibility 0s linear 240ms;
+  pointer-events: none;
+  transition: grid-template-rows 180ms var(--ease-out), opacity 140ms var(--ease-out), visibility 0s linear 180ms;
 }
 
 .ln-thinking-body > .ln-collapse-inner {
@@ -165,10 +174,10 @@
   padding: var(--ln-space-2) var(--ln-space-3);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-left: 1px solid var(--ln-line);
-  border-radius: var(--ln-radius-lg);
-  background: none;
-  color: var(--ln-muted);
+  border: 1px solid color-mix(in srgb, var(--ln-text) 7%, transparent);
+  border-radius: var(--ln-radius-md);
+  background: color-mix(in srgb, var(--ln-bg) 52%, transparent);
+  color: color-mix(in srgb, var(--ln-text) 38%, var(--ln-muted));
   font-family: inherit;
   font-size: 13px;
   line-height: 1.6;
@@ -184,6 +193,9 @@
   color: var(--ln-muted);
   font-size: 12px;
   line-height: 1.5;
+}
+@media (hover: none), (pointer: coarse) {
+  .ln-thinking-toggle { min-height: 44px; }
 }
 
 /* 减少动画：折叠退化为就地淡入淡出，chevron 立即到位；ThinkingLoader 的脉冲继续跑。 */

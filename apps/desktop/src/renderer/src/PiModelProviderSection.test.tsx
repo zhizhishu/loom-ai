@@ -38,6 +38,10 @@ function textInput(host: HTMLElement, label: string): HTMLInputElement {
   return host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
 }
 
+function switchButton(host: HTMLElement, label: string): HTMLButtonElement {
+  return host.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${label}"]`)!
+}
+
 function setValue(input: HTMLInputElement, value: string): void {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
   input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -81,7 +85,9 @@ describe('Pi provider settings form', () => {
     expect(markup).toContain('aria-label="Key"')
     expect(markup).toContain('type="password"')
     expect(markup).toContain('aria-label="支持思考"')
-    expect(markup).toContain('开启后可以在对话里选思考深度。按模型名自动判断，可以手动改')
+    expect(markup).toContain('按模型名预选，打开后可在对话里调整思考深度')
+    expect(markup.match(/role="switch"/g)).toHaveLength(2)
+    expect(markup).not.toContain('type="checkbox"')
     expect(markup).toContain('保存连接')
     // Nothing renders a stored key back into the form.
     expect(markup).not.toMatch(/value="sk-/)
@@ -180,10 +186,10 @@ describe('Pi provider settings form', () => {
     const invalid = requester()
     await expect(savePiModelProvider(invalid.client, {
       baseUrl: ' ', modelId: 'oct-model', api: 'openai-completions', apiKey: 'sk-live-1234', keyRevision: 3, reasoning: false
-    })).rejects.toThrow('请填写网关地址。')
+    })).rejects.toThrow('请填写网关地址')
     await expect(savePiModelProvider(invalid.client, {
       baseUrl: 'https://gateway.example/v1', modelId: '', api: 'openai-completions', apiKey: '', keyRevision: 3, reasoning: false
-    })).rejects.toThrow('请填写模型 ID。')
+    })).rejects.toThrow('请填写模型 ID')
     expect(invalid.calls).toEqual([])
   })
 })
@@ -194,16 +200,20 @@ describe('Pi 高级设置', () => {
     compactionReserveTokens: 32_768, compactionKeepRecentTokens: 21_001
   }
   const button = (host: HTMLElement, label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)!
-  const open = (host: HTMLElement) => act(() => button(host, '高级设置（上下文与压缩）').click())
+  const disclosure = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('button[aria-label="高级设置（上下文与压缩）"]')!
+  const open = (host: HTMLElement) => act(() => disclosure(host).click())
 
   it('默认收起，展开和仅改密钥不回写预览值或覆盖已关闭的自动压缩', async () => {
     const { host, calls, unmount } = await mountSection({ ...advanced, compactionEnabled: false })
-    const trigger = button(host, '高级设置（上下文与压缩）')
+    const trigger = disclosure(host)
+    expect(trigger.textContent).toContain('自动压缩已关闭')
+    expect(switchButton(host, '自动压缩').disabled).toBe(true)
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(textInput(host, '上下文窗口（tokens）').disabled).toBe(true)
     open(host)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    expect(textInput(host, '自动压缩').checked).toBe(false)
+    expect(switchButton(host, '自动压缩').disabled).toBe(false)
+    expect(switchButton(host, '自动压缩').getAttribute('aria-checked')).toBe('false')
     expect(host.textContent).toContain('已关闭自动压缩')
     expect(host.textContent).not.toContain('有未保存更改')
     act(() => setValue(textInput(host, 'Key'), 'fixture-key'))
@@ -220,12 +230,16 @@ describe('Pi 高级设置', () => {
     open(host)
     for (const [label, window, output] of [['128K / 32K', 128000, 32768], ['200K / 64K', 200000, 65536], ['1M / 64K', 1000000, 65536]] as const) {
       act(() => button(host, label).click())
+      const active = host.querySelectorAll('.pi-preset-group button[aria-pressed="true"]')
+      expect(active).toHaveLength(1)
+      expect(active[0].textContent).toBe(label)
+      expect(disclosure(host).textContent).toContain(label)
       expect(textInput(host, '上下文窗口（tokens）').value).toBe(String(window))
       expect(textInput(host, '最大输出长度（tokens）').value).toBe(String(output))
     }
     expect(host.textContent).toContain('967,232 / 1,000,000（96.72%）')
     expect(host.textContent).toContain('21,001 tokens')
-    act(() => setValue(textInput(host, '触发预留（tokens）'), '30001'))
+    act(() => setValue(textInput(host, '预留空间（tokens）'), '30001'))
     act(() => setValue(textInput(host, '保留近期对话（tokens）'), '15360'))
     expect(host.textContent).toContain('969,999 / 1,000,000')
     expect(host.textContent).toContain('有未保存更改')
@@ -252,16 +266,16 @@ describe('Pi 高级设置', () => {
     act(() => setValue(textInput(host, '最大输出长度（tokens）'), '256.5'))
     expect(save.disabled).toBe(true)
     act(() => setValue(textInput(host, '最大输出长度（tokens）'), '256'))
-    act(() => setValue(textInput(host, '触发预留（tokens）'), '2049'))
+    act(() => setValue(textInput(host, '预留空间（tokens）'), '2049'))
     expect(save.disabled).toBe(true)
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('2,048')
-    act(() => textInput(host, '自动压缩').click())
+    act(() => switchButton(host, '自动压缩').click())
     expect(save.disabled).toBe(false)
     await act(async () => save.click())
     const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1]
     expect(payload).toMatchObject({ contextWindow: 4097, maxTokens: 256, compactionEnabled: false })
     expect(payload).not.toHaveProperty('compactionReserveTokens')
-    expect(textInput(host, '自动压缩').checked).toBe(false)
+    expect(switchButton(host, '自动压缩').getAttribute('aria-checked')).toBe('false')
     unmount()
   })
 })
@@ -288,21 +302,21 @@ describe('Pi thinking flag: 模型名默认值与用户手动选择', () => {
 
   it('没有已存旗标时按模型名默认；用户改过开关后换模型 ID 也保持用户选择，保存带上 reasoning', async () => {
     const view = await mountSection({ ...snapshot, modelId: 'deepseek-chat' })
-    const toggle = view.host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="支持思考"]')!
+    const toggle = switchButton(view.host, '支持思考')
     // 没有已存旗标：按模型名判断，deepseek-chat 默认打开。
-    expect(toggle.checked).toBe(true)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
 
     const model = textInput(view.host, '模型 ID')
     act(() => setValue(model, 'llama-3.1-8b'))
     // 用户还没点过开关：默认值跟着模型名走。
-    expect(toggle.checked).toBe(false)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
 
     act(() => toggle.click())
-    expect(toggle.checked).toBe(true)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
 
     act(() => setValue(model, 'gpt-4o-mini'))
     // 用户手动改过：换模型 ID 不再覆盖用户选择。
-    expect(toggle.checked).toBe(true)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
 
     const save = [...view.host.querySelectorAll('button')].find((button) => button.textContent === '保存连接')!
     expect(save.disabled).toBe(false)
@@ -314,21 +328,21 @@ describe('Pi thinking flag: 模型名默认值与用户手动选择', () => {
 
   it('存下的 true 让模型名不支持的模型也默认打开，手动关掉仍然算数', async () => {
     const view = await mountSection({ ...snapshot, modelId: 'gpt-4o-mini', reasoning: true })
-    const toggle = view.host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="支持思考"]')!
-    expect(toggle.checked).toBe(true)
+    const toggle = switchButton(view.host, '支持思考')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
     act(() => toggle.click())
     // 手动选择优先于已存的 true。
-    expect(toggle.checked).toBe(false)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
     view.unmount()
   })
 
   it('存下的 false 也是用户选择：deepseek 关掉后保持关闭，没有未保存改动', async () => {
     const off = await mountSection({ ...snapshot, modelId: 'deepseek-chat', reasoning: false })
-    const toggle = off.host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="支持思考"]')!
-    expect(toggle.checked).toBe(false)
+    const toggle = switchButton(off.host, '支持思考')
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(off.host.textContent).not.toContain('有未保存更改')
     act(() => toggle.click())
-    expect(toggle.checked).toBe(true)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(off.host.textContent).toContain('有未保存更改')
     const save = [...off.host.querySelectorAll('button')].find((button) => button.textContent === '保存连接')!
     await act(async () => { save.click() })

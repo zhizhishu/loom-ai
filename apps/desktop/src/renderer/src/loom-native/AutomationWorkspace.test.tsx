@@ -238,7 +238,7 @@ describe('previewing an unsaved schedule', () => {
     expect(rendered.map(time => time.getAttribute('datetime'))).toEqual(times)
     expect(rendered[0]!.textContent).toContain('2026-03-07 09:00 UTC-05:00')
     expect(rendered[1]!.textContent).toContain('2026-03-08 09:00 UTC-04:00')
-    expect(panel.textContent).toContain('调度器本地时间')
+    expect(panel.textContent).toContain('按运行任务的设备时间显示')
 
     await type(host.querySelector<HTMLTextAreaElement>('textarea')!, '不影响预览')
     await advance(300)
@@ -273,7 +273,7 @@ describe('previewing an unsaved schedule', () => {
     expect(panel.querySelector('time')).toBeNull()
     await type(cron, '0 9 31 2 *')
     await advance(250)
-    expect(panel.textContent).toContain('运行时间无效：Cron expression has no future occurrence')
+    expect(panel.textContent).toContain('这个时间无法运行：Cron expression has no future occurrence')
     expect(panel.querySelector('time')).toBeNull()
     expect(client.calls.map(call => call.method)).toEqual(['automations.list', 'automations.previewSchedule', 'automations.previewSchedule'])
   })
@@ -398,7 +398,7 @@ describe('the 定时任务 workspace reads Core and sends the shared command pay
 
     await click(button(host, '运行一次'))
     expect(client.calls.find((entry) => entry.method === 'automations.run')!.params.command).toEqual({ automationId: 'atm_1' })
-    expect(host.querySelector('[data-run-status="started"]')?.textContent).toContain('运行已开始')
+    expect(host.querySelector('[data-run-status="started"]')?.textContent).toContain('任务已开始')
     expect(opened).toEqual(['thread_run_1'])
   })
 
@@ -415,7 +415,7 @@ describe('the 定时任务 workspace reads Core and sends the shared command pay
 
     await click(button(host, '运行一次'))
     const notice = host.querySelector('[data-run-status="failed"]')!
-    expect(notice.textContent).toContain('运行未能开始')
+    expect(notice.textContent).toContain('任务启动失败')
     expect(notice.textContent).toContain('队员当前不可用')
     expect(opened).toEqual([])
   })
@@ -432,7 +432,7 @@ describe('the 定时任务 workspace reads Core and sends the shared command pay
 
     await click(button(host, '删除'))
     expect(client.calls.some((entry) => entry.method === 'automations.delete')).toBe(false)
-    expect(host.textContent).toContain('删除定义，保留已有运行与对话。')
+    expect(host.textContent).toContain('只删除定时任务，保留运行记录和对话')
 
     await click(button(host, '取消'))
     expect(client.calls.some((entry) => entry.method === 'automations.delete')).toBe(false)

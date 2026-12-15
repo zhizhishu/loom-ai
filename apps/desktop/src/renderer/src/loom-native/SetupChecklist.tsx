@@ -16,9 +16,9 @@ import './first-run.css'
 
 const ITEM_LABELS: Record<SetupChecklistItem, string> = {
   assistant: '建立一位助手',
-  runtime: '给助手配置 AI 引擎',
+  runtime: '为助手选择 AI 引擎',
   mcp: '连接外部工具',
-  workspace: '选择默认工作目录'
+  workspace: '设置默认工作目录'
 }
 
 const ITEM_DESCRIPTIONS: Partial<Record<SetupChecklistItem, string>> = {
@@ -48,7 +48,7 @@ export function SetupChecklist({ agents, hasWorkspaceDefault, hasMcpConnection, 
     setDismissed(true)
   }
   return <section className="ln-setup-checklist" aria-label={t('开始前的准备')}>
-    <header><strong>{t('先把 LOOM 准备好')}</strong><span>{t('还剩 {0} 项', remaining)}</span><IconButton icon="close" label={t('关闭引导')} onClick={dismiss}/></header>
+    <header><strong>{t('开始使用 LOOM')}</strong><span>{t('还剩 {0} 项', remaining)}</span><IconButton icon="close" label={t('关闭引导')} onClick={dismiss}/></header>
     <ol>{SETUP_CHECKLIST_ITEMS.map(item => {
       const state = states[item]
       const done = state === 'done'
@@ -63,7 +63,7 @@ export function SetupChecklist({ agents, hasWorkspaceDefault, hasMcpConnection, 
         </span>
         {!done && (item === 'assistant'
           ? <button type="button" onClick={onCreateAssistant}>{t('新建助手')}</button>
-          : section ? <button type="button" data-section={section} onClick={() => onOpenSettings(section)}>{t('去设置')}</button> : null)}
+          : section ? <button type="button" data-section={section} onClick={() => onOpenSettings(section)}>{item === 'runtime' ? t('选引擎') : item === 'mcp' ? t('连接') : t('选目录')}</button> : null)}
       </li>
     })}</ol>
   </section>

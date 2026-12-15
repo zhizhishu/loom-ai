@@ -34,11 +34,11 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
     if (!leaveGuard.current) return
     if (await leaveGuard.current() && alive.current) onClose()
   }
-  return <SurfaceDialog open title={t('{0} 连接设置', ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label)} description={runtimeKind === 'pi' ? t('在这里连接模型服务。想改用外部 Pi，可在「高级选项」里选择程序路径。') : t('为 LOOM 选择程序路径和环境变量，不会修改客户端配置。')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings">
+  return <SurfaceDialog open title={t('{0} 连接设置', ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label)} description={runtimeKind === 'pi' ? t('要用自己的 Pi，可在「高级选项」里选择程序路径') : t('程序路径和环境变量只在 LOOM 中生效，不改客户端设置')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings" closeButtonClassName="runtime-startup-back">
     <div className="ln-room-content">
-      {readError && <FormMessage error>{t('暂时无法读取 AI 引擎状态，仍可查看连接设置。')}</FormMessage>}
+      {readError && <FormMessage error>{t('暂时读不到引擎状态，仍可查看连接设置')}</FormMessage>}
       <ThreadClientProvider client={environment.client}>
-        <RuntimeStartupSettings key={runtimeKind} runtimeKind={runtimeKind} health={health} nativeTheme={theme} backLabel={t('返回 AI 引擎')} onBack={onClose} onLeaveGuardChange={registerGuard}/>
+        <RuntimeStartupSettings key={runtimeKind} runtimeKind={runtimeKind} health={health} nativeTheme={theme} onLeaveGuardChange={registerGuard}/>
       </ThreadClientProvider>
     </div>
   </SurfaceDialog>

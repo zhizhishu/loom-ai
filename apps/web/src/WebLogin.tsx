@@ -63,7 +63,7 @@ export function normalizeAccount(value: string): string { return value.trim().to
 /** 只挡 Host 一定会拒的输入；密码策略、账号是否被占、邀请是否过期都交给 Host 裁决。 */
 export function accountProblem(value: string): string {
   const length = normalizeAccount(value).length
-  return length < 3 || length > 128 ? '账号请填 3 到 128 个字符。' : ''
+  return length < 3 || length > 128 ? '账号长度应为 3 到 128 个字符' : ''
 }
 
 type LoginNotice = { text: string; diagnostic?: string }
@@ -162,22 +162,22 @@ export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, la
     const normalized = normalizeAccount(account)
     const problem = accountProblem(normalized)
     if (problem) { setLocalError({ text: problem }); return }
-    if (!password) { setLocalError({ text: '请填写密码。' }); return }
+    if (!password) { setLocalError({ text: '请输入密码' }); return }
     if (mode === 'register') {
       const token = inviteToken?.trim() ?? ''
-      if (confirmation !== password) { setLocalError({ text: '两次输入的密码不一致。' }); return }
-      if (!token) { setLocalError({ text: '没有可用的邀请链接，请让管理员重新生成。' }); return }
-      if (!onRedeemInvite) { setLocalError({ text: '这个实例没有开放邀请注册。' }); return }
+      if (confirmation !== password) { setLocalError({ text: '两次输入的密码不一致' }); return }
+      if (!token) { setLocalError({ text: '邀请链接不可用，请联系管理员重新发送' }); return }
+      if (!onRedeemInvite) { setLocalError({ text: '暂未开放邀请注册' }); return }
       setLocalError(null); setPending('invite')
       try { await onRedeemInvite({ inviteToken: token, account: normalized, password }) }
-      catch (cause) { setLocalError(noticeOf(cause, '注册未完成，请重试。')) }
+      catch (cause) { setLocalError(noticeOf(cause, '注册失败，请重试')) }
       finally { setPending(null) }
       return
     }
-    if (!onPasswordLogin) { setLocalError({ text: '这个实例没有开放账号密码登录。' }); return }
+    if (!onPasswordLogin) { setLocalError({ text: '暂不支持密码登录' }); return }
     setLocalError(null); setPending('password')
     try { await onPasswordLogin({ account: normalized, password }) }
-    catch (cause) { setLocalError(noticeOf(cause, '登录未完成，请重试。')) }
+    catch (cause) { setLocalError(noticeOf(cause, '登录失败，请重试')) }
     finally { setPending(null) }
   }
 
@@ -192,26 +192,26 @@ export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, la
         setLanguageError(false)
         void changeInterfaceLanguage(languageApi, preference).catch(() => { if (request === languageRequest.current) setLanguageError(true) })
       }} />
-      {languageError && <p className="web-login-error" role="alert">{t('语言偏好未能保存，请重试。')}</p>}
+      {languageError && <p className="web-login-error" role="alert">{t('语言设置保存失败，请重试')}</p>}
     </div>
     <div className="web-login-stage">
       <section className="web-login" aria-labelledby="web-login-title">
         <header className="web-login-identity">
           <div className="web-login-mark"><LoomMark/></div>
           <h1 id="web-login-title">LOOM</h1>
-          <p className="web-login-description">{t('继续你的协作。')}</p>
+          {!claimOwner && <p className="web-login-description">{mode === 'register' ? t('加入工作空间') : t('登录工作空间')}</p>}
         </header>
         {pendingRestore ? <div className="web-login-pending" role="status">
           <span className="web-login-spinner" aria-hidden="true" />
           <span>{status === 'scanning' ? t('正在扫码登录…') : t('正在恢复登录…')}</span>
         </div> : reading ? <div className="web-login-pending" role="status">
           <span className="web-login-spinner" aria-hidden="true" />
-          <span>{t('正在读取登录方式…')}</span>
+          <span>{t('正在加载登录方式…')}</span>
         </div> : !wired ? <form onSubmit={submitToken}>
           <label className="web-login-label" htmlFor="administrator-token">{t('登录 Token')}</label>
           <div className="web-login-field">
             <input ref={input} id="administrator-token" name="password" type={revealed ? 'text' : 'password'}
-              placeholder={t('输入 64 位的 Token')} value={credential} autoComplete="current-password"
+              placeholder={t('64 个字符')} value={credential} autoComplete="current-password"
               spellCheck={false} autoCapitalize="off" aria-invalid={!!error}
               aria-describedby={error ? 'web-login-error web-login-help' : 'web-login-help'}
               onChange={event => setCredential(event.target.value)} required disabled={status !== null} />
@@ -223,32 +223,32 @@ export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, la
             {status === 'submitting' ? t('正在登录…') : t('登录')}
           </button>
           <p id="web-login-help" className="web-login-help">{hostKind === 'desktop'
-            ? t('在 Desktop「设置 → 能力 → 远程连接」中查看。')
-            : hostKind === 'server' ? t('在 Server 启动终端中查看。') : t('请输入此服务的登录 Token。')}</p>
+            ? t('在桌面端的「设置 → 能力 → 远程连接」中查看')
+            : hostKind === 'server' ? t('在启动服务器的终端中查看') : t('请使用这台服务器的登录 Token')}</p>
         </form> : <>
           {claimOwner && <>
-            <p className="web-login-label">{t('首次认领：把 GitHub 绑定为实例管理员')}</p>
-            <p className="web-login-help" id="web-login-claim-help">{t('这个实例还没有管理员。用 GitHub 登录会把当前 GitHub 账号绑定为管理员；绑定之后只有管理员能打开管理台，普通成员不能。')}</p>
-            {configured?.hasBootstrapCode && <label className="web-login-label">{t('首次绑定码（来自服务器终端）')}<input type="password" autoComplete="off" value={claimCode} onChange={e => setClaimCode(e.target.value)}/></label>}
+            <p className="web-login-label">{t('设置首位管理员')}</p>
+            <p className="web-login-help" id="web-login-claim-help">{t('用 GitHub 登录后，该账号将成为管理员。只有管理员能打开管理台。')}</p>
+            {configured?.hasBootstrapCode && <label className="web-login-label">{t('首次绑定码（见服务器终端）')}<input className="web-login-code" type="password" autoComplete="off" value={claimCode} onChange={e => setClaimCode(e.target.value)}/></label>}
             <button type="button" className="web-login-submit" disabled={busy || !githubReady || !onOAuthLogin || (!!configured?.hasBootstrapCode && !claimCode.trim())}
               aria-describedby={githubReady ? 'web-login-claim-help' : 'web-login-claim-help web-login-claim-blocked'}
               onClick={() => {onOAuthLogin?.('github', 'claim-owner', claimCode.trim() || undefined); setClaimCode('')}}>{t('使用 GitHub 认领并绑定管理员')}</button>
-            {!githubReady && <p className="web-login-help" id="web-login-claim-blocked">{t('管理员还没有配置 GitHub 登录，首次认领暂时无法完成，请联系部署者。')}</p>}
+            {!githubReady && <p className="web-login-help" id="web-login-claim-blocked">{t('GitHub 登录尚未启用，请联系服务器维护人员')}</p>}
           </>}
           {!claimOwner && <>
-            <button type="button" className="web-login-submit" disabled={busy || !githubReady || !onOAuthLogin}
+            <button type="button" className="web-login-submit web-login-provider" disabled={busy || !githubReady || !onOAuthLogin}
               onClick={() => onOAuthLogin?.('github', 'login')}>{t('使用 GitHub 登录')}</button>
-            <button type="button" className="web-login-submit" disabled={busy || !googleReady || !onOAuthLogin}
+            <button type="button" className="web-login-submit web-login-provider" disabled={busy || !googleReady || !onOAuthLogin}
               onClick={() => onOAuthLogin?.('google', 'login')}>{t('使用 Google 登录')}</button>
           </>}
           {!onOAuthLogin
-            ? <p className="web-login-help">{t('这个实例没有提供第三方登录入口。')}</p>
-            : unconfigured.length > 0 && <p className="web-login-help">{t('{0} 登录还没有配置，对应按钮暂不可用。', unconfigured.join(' / '))}</p>}
+            ? <p className="web-login-help">{t('暂不支持第三方登录')}</p>
+            : !claimOwner && unconfigured.length > 0 && <p className="web-login-help">{t('暂未启用 {0} 登录', unconfigured.join(' / '))}</p>}
           {!claimOwner && <form onSubmit={event => { void submitAccount(event) }}>
             <label className="web-login-label" htmlFor="web-login-account">{t('账号或邮箱')}</label>
             <div className="web-login-field">
               <input ref={firstField} id="web-login-account" name="username" type="text" value={account}
-                placeholder={t('用户名或邮箱')} autoComplete="username" spellCheck={false} autoCapitalize="off"
+                autoComplete="username" spellCheck={false} autoCapitalize="off"
                 aria-invalid={!!message} aria-describedby={message ? 'web-login-error web-login-account-help' : 'web-login-account-help'}
                 onChange={event => setAccount(event.target.value)} disabled={busy} />
             </div>
@@ -276,17 +276,17 @@ export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, la
               ? <button type="button" disabled={busy} onClick={onForgotPassword}>{mailText('忘记密码？')}</button>
               : mailText('请联系管理员重置密码')}</p>}
             <p id="web-login-account-help" className="web-login-help">{mode === 'register'
-              ? t('用这个邀请链接创建一个新账号；注册完成后就用这个账号登录。')
-              : t('没有公开注册；新成员只能通过管理员发出的邀请链接加入。')}</p>
+              ? t('通过邀请注册，完成后会自动登录')
+              : t('新成员需要管理员的邀请链接才能加入')}</p>
             {mode === 'register' && <p className="web-login-help">
-              <button type="button" disabled={busy} onClick={() => { setMode('signin'); setLocalError(null) }}>{t('已有账号？改用密码登录')}</button>
+              <button type="button" disabled={busy} onClick={() => { setMode('signin'); setLocalError(null) }}>{t('已有账号？用密码登录')}</button>
             </p>}
-            {configured !== null && !configured.allowMemberLogin && <p className="web-login-help">{t('这个实例当前只允许管理员登录，成员登录已关闭。')}</p>}
-            <p className="web-login-help">{t('此实例为私有云端部署，实例管理员可审阅并导出你的空间数据。')}</p>
+            {configured !== null && !configured.allowMemberLogin && <p className="web-login-help">{t('目前仅管理员可以登录')}</p>}
+            <p className="web-login-help">{t('这是私有云工作空间，管理员可以查看和导出你的空间数据')}</p>
           </form>}
           {notice && <div id="web-login-error" className="web-login-error" role="alert">
             <p>{t(notice.text)}</p>
-            {notice.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{notice.diagnostic}</pre></details>}
+            {notice.diagnostic && <details className="web-login-diagnostics"><summary>{t('诊断详情')}</summary><pre>{notice.diagnostic}</pre></details>}
           </div>}
           <details className="web-login-help">
             <summary>{hostKind === 'desktop' && !claimOwner ? t('使用登录 Token（个人 Desktop 兼容）') : t('使用旧版管理员令牌')}</summary>
@@ -294,7 +294,7 @@ export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, la
               <label className="web-login-label" htmlFor="administrator-token">{t('登录 Token')}</label>
               <div className="web-login-field">
                 <input ref={input} id="administrator-token" name="password" type={revealed ? 'text' : 'password'}
-                  placeholder={t('输入 64 位的 Token')} value={credential} autoComplete="current-password"
+                  placeholder={t('64 个字符')} value={credential} autoComplete="current-password"
                   spellCheck={false} autoCapitalize="off" aria-invalid={!!error}
                   aria-describedby={error ? 'web-login-error web-login-help' : 'web-login-help'}
                   onChange={event => setCredential(event.target.value)} required disabled={status !== null} />
@@ -305,8 +305,8 @@ export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, la
                 {status === 'submitting' ? t('正在登录…') : t('登录')}
               </button>
               <p id="web-login-help" className="web-login-help">{hostKind === 'desktop'
-                ? t('在 Desktop「设置 → 能力 → 远程连接」中查看。')
-                : hostKind === 'server' ? t('在 Server 启动终端中查看。') : t('请输入此服务的登录 Token。')}</p>
+                ? t('在桌面端的「设置 → 能力 → 远程连接」中查看')
+                : hostKind === 'server' ? t('在启动服务器的终端中查看') : t('请使用这台服务器的登录 Token')}</p>
             </form>
           </details>
         </>}
