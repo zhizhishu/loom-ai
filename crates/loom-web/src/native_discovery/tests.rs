@@ -998,6 +998,23 @@ fn preview_returns_rule_and_skill_markdown_and_withholds_mcp_and_secret_hooks() 
 }
 
 #[test]
+fn preview_keeps_the_selected_hook_group_under_its_original_event_only() {
+    let root = fixture();
+    let group = json!({"matcher": "read", "hooks": [{"type": "command", "command": "true"}]});
+    let other = json!({"hooks": [{"type": "command", "command": "audit --dry-run"}]});
+    write(
+        &root.join(".claude/settings.json"),
+        &json!({"hooks": {"PostToolUse": [other, group], "Stop": [other]}}).to_string(),
+    );
+    let outcome = scan_home(&root, Limits::default());
+    let view = preview(item(&outcome, scan::KIND_HOOK, "PostToolUse#1"));
+    assert!(view.available && !view.truncated);
+    let body: serde_json::Value = serde_json::from_str(&view.content.unwrap().text).unwrap();
+    assert_eq!(body, json!({"hooks": {"PostToolUse": [group]}}));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn preview_digest_mismatch_and_source_validators_refuse() {
     let root = fixture();
     write(&root.join(".codex/AGENTS.md"), "# rules");

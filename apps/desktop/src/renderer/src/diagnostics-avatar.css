@@ -66,6 +66,22 @@
 .ln-health-card progress::-webkit-progress-bar { background: var(--ln-soft-fill); }
 .ln-health-card progress::-webkit-progress-value { background: var(--health-tone); border-radius: 4px; }
 .ln-health-card small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.ln-recent-errors {
+  min-width: 0;
+  padding: 12px 16px;
+  border-radius: var(--ln-radius-xl);
+  color: var(--ln-muted);
+  background: var(--ln-glass-raised);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+details.ln-recent-errors { border: 1px solid var(--ln-danger); color: var(--ln-text); }
+.ln-recent-errors > summary { color: var(--ln-danger); font-weight: 600; }
+.ln-recent-errors summary { cursor: pointer; }
+.ln-recent-errors > div { padding-block: 8px; border-top: 1px solid var(--ln-soft-line); }
+.ln-recent-errors time { color: var(--ln-muted); font-variant-numeric: tabular-nums; }
+.ln-recent-errors code { display: block; white-space: pre-wrap; max-height: 14em; overflow: auto; }
 .ln-env-migration > p { margin: 12px 15px 0; color: var(--ln-muted); font-size: 12px; }
 .ln-env-migration .legacy-environment-issue .diagnostics-issue-copy > p { display: none; }
 #settings-data-backup {

@@ -3,7 +3,7 @@
 // （连接草稿与个人资料草稿）的离开 guard 借给宿主（轨道/会话等离开路径都要先问过）、为每个分区画全页唯一的 h1 并套上
 // 只重载本区的错误边界、把「运行端」里点开的引擎带进「连接」分区。分区内容一律由
 // SettingsPersonal / SettingsMachine 及其引用的业务模块提供，本页不自己读写 Host。
-// 「账户」里额外挂一块 Web 专属区（我的账号）：只在 Web 接线注入 `account` 端口时出现；
+// 「账户」仅在 Web 接线注入 `account` 端口时分栏；
 // 「用户与权限」整区只在注入 `admin` 端口（Web 的所有者）时进导航，桌面端与成员看不到，
 // 拿着 `?section=users` 深链接进来也会落回偏好设置。旧的云账号区（发成员 Token）已退役、不再挂载。
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -18,14 +18,11 @@ import { writeClipboardText } from '../clipboard'
 import { SettingsSidebar } from './SettingsSidebar'
 import { availableSettingsSection, DEFAULT_SETTINGS_SECTION, settingsSectionDef, visibleSettingsSections, writeStoredSettingsSection, type SettingsSectionId } from './settings-sections'
 import {
-  AboutSection, AccountSection, DiagnosticsSection, MemorySection, PreferencesSection,
+  AboutSection, AccountSection, AccountTabs, DiagnosticsSection, MemorySection, PreferencesSection,
   type AccountDraftState, type SettingsPersonalProps
 } from './SettingsPersonal'
 import { ConnectionsSection, DeviceSection, RuntimeSection, WorkspaceDirectorySection, type SettingsMachineProps } from './SettingsMachine'
-// Web 账号区：两个组件由 `apps/web` 提供，Desktop 不注入端口时整块不渲染（见 business-environment.ts）。
-import { AuthAccountSection } from '../../../../../web/src/AuthAccountSection'
 import { AdminConsole } from '../../../../../web/src/AdminConsole'
-import { MySharesSection } from './my-shares'
 import type { ProductRuntimeKind } from './runtime-setup-service'
 import type { SettingsLeaveGuard } from './settings-navigation'
 export type { SettingsLeaveGuard } from './settings-navigation'
@@ -188,6 +185,7 @@ export function SettingsPage({
     machine,
     connectionRuntime,
     reportDirty: setDirty,
+    switchAccountTab: leave => guardSettingsLeave(unsaved, leave, askLeave),
     manageAssistants: onManageAssistants,
     openRuntimeConnections: runtime => { setConnectionRuntime(runtime ?? null); onSection('connections') },
     startWorkspace: onStartWorkspace
@@ -230,6 +228,7 @@ type SectionSlot = {
   /** 「运行端 › 查看能力」选中的引擎，作为「连接」分区的初始筛选。 */
   connectionRuntime: ProductRuntimeKind | null
   reportDirty(dirty: boolean): void
+  switchAccountTab(leave: () => void): void
   manageAssistants(): void
   openRuntimeConnections(runtime: ProductRuntimeKind | undefined): void
   startWorkspace(value: WorkspaceSelection): void
@@ -243,13 +242,9 @@ function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
       const admin = slot.personal.environment.admin
       return admin ? <AdminConsole port={admin}/> : null
     }
-    case 'account': return <>
-      <AccountSection {...slot.personal}/>
-      {/* Web 账号区（需在 Host 上登录的账号）：Desktop 不注入端口，所以桌面版仍然只有个人资料区。*/}
-      {slot.personal.environment.account && <AuthAccountSection port={slot.personal.environment.account}/>}
-      {/* 我的分享（线 S）：分享端口只在 Web 注入时出现，桌面版不出现这一块。*/}
-      {slot.personal.environment.shares && <MySharesSection port={slot.personal.environment.shares}/>}
-    </>
+    case 'account': return slot.personal.environment.account
+      ? <AccountTabs personal={slot.personal} port={slot.personal.environment.account} onSwitch={slot.switchAccountTab}/>
+      : <AccountSection {...slot.personal}/>
     case 'preferences': return <PreferencesSection {...slot.personal}/>
     case 'memory': return <MemorySection {...slot.personal}/>
     case 'diagnostics': return <DiagnosticsSection {...slot.personal}/>

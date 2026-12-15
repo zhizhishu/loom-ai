@@ -723,8 +723,8 @@ fn render_preview(item: &CatalogItem) -> std::result::Result<PreviewResponse, Pr
                     ..base(false)
                 });
             }
-            let text =
-                serde_json::to_string_pretty(&hook).map_err(|_| PreviewFailure::Unreadable)?;
+            let text = serde_json::to_string_pretty(&json!({"hooks": {(event.as_str()): [hook]}}))
+                .map_err(|_| PreviewFailure::Unreadable)?;
             let (text, truncated) = parse::truncate_chars(&text, PREVIEW_CHARS);
             Ok(PreviewResponse {
                 content: Some(PreviewContent {

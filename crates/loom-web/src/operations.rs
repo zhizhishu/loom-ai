@@ -618,6 +618,11 @@ impl Operation {
                     "keyLast4",
                     "keyRevision",
                     "reasoning",
+                    "contextWindow",
+                    "maxTokens",
+                    "compactionEnabled",
+                    "compactionReserveTokens",
+                    "compactionKeepRecentTokens",
                 ],
             ),
             // This response is requested by the explicit reveal control. It is
@@ -1206,6 +1211,24 @@ fn filter_actions(value: &mut serde_json::Value, task_updates: bool) {
 mod tests {
     use super::Operation;
     use serde_json::json;
+
+    #[test]
+    fn pi_projection_keeps_limits_but_never_the_key() {
+        let expected = json!({
+            "contextWindow": 1_000_000, "maxTokens": 65_536, "compactionEnabled": false,
+            "compactionReserveTokens": 32_768, "compactionKeepRecentTokens": 20_000,
+            "apiKeyEnv": "OCT_API_KEY", "keyLast4": "1234",
+        });
+        let mut private = expected.clone();
+        private["apiKey"] = json!("fixture-secret");
+        private["unknown"] = json!("unreviewed");
+        for op in [
+            Operation::PiModelProviderGet,
+            Operation::PiModelProviderSave,
+        ] {
+            assert_eq!(op.project(private.clone()), expected);
+        }
+    }
 
     #[test]
     fn marketplace_projection_limits_template_and_server_data() {

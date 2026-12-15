@@ -3,7 +3,7 @@ import { authMailError, useAuthMailText } from './auth-mail-copy'
 import { useUiText } from '../../desktop/src/renderer/src/interface-language'
 import { FormMessage } from '../../desktop/src/renderer/src/loom-native/Controls'
 import { SettingRow, SettingsLoading, SettingsSection } from '../../desktop/src/renderer/src/loom-native/SettingsPrimitives'
-import { formatDeviceTime } from '../../desktop/src/renderer/src/loom-native/PairedDevicesSection'
+import { deviceDisplayLabel, formatDeviceTime, LoginDeviceList, revokeOtherDevices } from '../../desktop/src/renderer/src/loom-native/PairedDevicesSection'
 // 新密码的长度/确认规则与重置页共用一条：服务端只认 12 字符起、256 字节内。
 import { newPasswordProblem } from './ResetPasswordPage'
 import { errorNotice, type ErrorNotice } from './error-notice'
@@ -81,6 +81,8 @@ export type AuthAccountPort = {
 
 export type AuthAccountSectionProps = {
   port: AuthAccountPort
+  view?: 'all' | 'security' | 'devices'
+  theme?: 'day' | 'night'
   /** 覆盖默认的数据可被管理员审阅说明。 */
   notice?: string
 }
@@ -99,7 +101,7 @@ function applyRead(current: AccountState, result: AccountRead): AccountState {
   return { snapshot: null, readError: result.message, refreshError: null }
 }
 
-export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
+export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAccountSectionProps) {
   const t = useUiText()
   const mailText = useAuthMailText()
   const [emailMessage, setEmailMessage] = useState('')
@@ -195,15 +197,25 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
   const credentialOf = (kind: AccountCredentialKind): AccountCredential | undefined =>
     credentials.find(item => item.kind === kind)
 
+  const currentId = devices?.find(device => device.current && device.revokedAt === null)?.deviceId ?? null
+  const revokeBatch = async (targets: AccountDevice[]) => {
+    if (!port.revokeDevice) return
+    let failed: string[] = []
+    const done = await run('devices', async () => {
+      failed = await revokeOtherDevices(targets, () => alive.current ? currentId : null, id => port.revokeDevice!(id))
+    }, '撤销没有完成，请重试。')
+    return done ? failed : undefined
+  }
+  const readStatus = state.readError
+    ? <SettingRow title={t('账号信息读取失败')}
+      description={<>{t(state.readError.text)}{state.readError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{state.readError.diagnostic}</pre></details>}</>}>
+      <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
+    </SettingRow>
+    : <SettingsLoading label={t('正在读取账号信息…')} rows={3}/>
+
   return <>
-    <SettingsSection id="settings-auth-account" title={t('我的账号')} description={t('这台实例上的身份和登录方式；显示名在下面的个人资料里改。')}>
-      {state.readError
-        ? <SettingRow title={t('账号信息读取失败')}
-          description={<>{t(state.readError.text)}{state.readError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{state.readError.diagnostic}</pre></details>}</>}>
-          <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
-        </SettingRow>
-        : !snapshot ? <SettingsLoading label={t('正在读取账号信息…')} rows={3}/>
-          : <>
+    {view !== 'devices' && <SettingsSection id="settings-auth-account" title={t('我的账号')} description={t('这台实例上的身份和登录方式；头像与显示名请在「个人资料」中修改。')}>
+      {!snapshot ? readStatus : <>
             <SettingRow title={t('登录账号')} description={snapshot.user.account}>
               <span className="ln-settings-value">{snapshot.user.role === 'owner' ? t('管理员') : t('成员')} · {snapshot.user.status === 'active' ? t('正常') : t('已停用')}</span>
             </SettingRow>
@@ -278,8 +290,8 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
               <a className="ln-action" href={download.url} download={download.filename}>{t('下载 {0}', download.filename)}</a>
             </SettingRow>}
           </>}
-    </SettingsSection>
-    {editingPassword && <SettingsSection id="settings-auth-password" title={t('设置新密码')} description={t('密码只交给这台 LOOM 服务；本页不保存、不回显。')}>
+    </SettingsSection>}
+    {view !== 'devices' && editingPassword && <SettingsSection id="settings-auth-password" title={t('设置新密码')} description={t('密码只交给这台 LOOM 服务；本页不保存、不回显。')}>
       <form onSubmit={event => { void submitPassword(event) }}>
         <label className="ln-field">
           <span>{t('登录账号')}</span>
@@ -306,18 +318,20 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
         </footer>
       </form>
     </SettingsSection>}
-    {devices !== null && <SettingsSection id="settings-auth-devices" title={t('登录设备')}
-      description={port.revokeDevice ? t('这些设备可以打开你的空间；撤销后需要重新登录。') : t('这台实例没有提供设备撤销，这里只展示登录设备。')}>
-      {devices.length === 0
-        ? <SettingRow title={t('还没有登录设备。')}/>
-        : devices.map(device => <SettingRow key={device.deviceId}
-          title={device.label || device.deviceId.slice(-4)}
-          description={<>{device.current ? t('本机') : t('已登记')} · {t('最近使用')} {formatDeviceTime(device.lastUsedAt)}
-            {device.revokedAt !== null && <> · {t('已撤销')}</>}</>}>
-          <button type="button" className="ln-action" disabled={!port.revokeDevice || writing !== null || device.revokedAt !== null}
-            onClick={() => { if (!port.revokeDevice) return; setWriteError(null); setConfirm({ kind: 'device', deviceId: device.deviceId }) }}>
-            {device.revokedAt !== null ? t('已撤销') : t('撤销登录')}</button>
-        </SettingRow>)}
+    {view !== 'security' && (devices !== null || view === 'devices') && <SettingsSection id="settings-auth-devices" title={t('登录设备')}
+      description={devices === null ? undefined : port.revokeDevice ? t('这些设备可以打开你的空间；撤销后需要重新登录。') : t('这台实例没有提供设备撤销，这里只展示登录设备。')}>
+      {!snapshot ? readStatus : !devices ? <SettingRow title={t('暂时无法查看登录设备。')}/>
+        : devices.length === 0 ? <SettingRow title={t('还没有登录设备。')}/>
+        : <LoginDeviceList rows={devices} currentId={currentId} busy={writing !== null || confirm !== null} theme={theme}
+          onBatch={port.revokeDevice ? revokeBatch : undefined} renderRow={(device, current, checkbox) =>
+            <SettingRow key={device.deviceId} title={deviceDisplayLabel(device, devices)}
+              description={<>{current ? t('本机') : t('已登记')} · {t('最近使用')} {formatDeviceTime(device.lastUsedAt)}
+                {device.revokedAt !== null && <> · {t('已撤销')}</>}</>}>
+              {checkbox}
+              <button type="button" className="ln-action" disabled={!port.revokeDevice || writing !== null || device.revokedAt !== null}
+                onClick={() => { if (!port.revokeDevice) return; setWriteError(null); setConfirm({ kind: 'device', deviceId: device.deviceId }) }}>
+                {device.revokedAt !== null ? t('已撤销') : t('撤销登录')}</button>
+            </SettingRow>}/>}
     </SettingsSection>}
     {state.refreshError && <>
       <FormMessage error>{t(state.refreshError.text)} {t('上次读到的内容还留着。')}</FormMessage>

@@ -162,22 +162,32 @@ pub(crate) fn redact_run_mcp_document(document: &Value) -> Value {
             continue;
         };
         for server in servers.values_mut() {
-            for field in ["env", "headers", "http_headers"] {
-                let Some(entries) = server.get_mut(field).and_then(Value::as_object_mut) else {
-                    continue;
-                };
-                for value in entries.values_mut() {
-                    if value.is_string() {
-                        *value = json!(SECRET_MASK);
-                    }
-                }
-            }
-            if let Some(args) = server.get_mut("args").and_then(Value::as_array_mut) {
-                redact_token_like_args(args);
-            }
+            redact_mcp_server(server);
+        }
+    }
+    // Managed Pi uses an array instead of a name-keyed map.
+    if let Some(servers) = root.get_mut("servers").and_then(Value::as_array_mut) {
+        for server in servers {
+            redact_mcp_server(server);
         }
     }
     document
+}
+
+fn redact_mcp_server(server: &mut Value) {
+    for field in ["env", "headers", "http_headers"] {
+        let Some(entries) = server.get_mut(field).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for value in entries.values_mut() {
+            if value.is_string() {
+                *value = json!(SECRET_MASK);
+            }
+        }
+    }
+    if let Some(args) = server.get_mut("args").and_then(Value::as_array_mut) {
+        redact_token_like_args(args);
+    }
 }
 
 fn redact_token_like_args(args: &mut [Value]) {
@@ -352,6 +362,26 @@ mod tests {
             .downcast_ref::<MemberRunProjectionError>()
             .unwrap_or_else(|| panic!("{error:#}"))
             .code()
+    }
+
+    #[test]
+    fn pi_preview_masks_server_values_without_changing_the_run_document() {
+        let document = json!({
+            "schemaVersion": 1,
+            "servers": [
+                {"name":"local","transport":"stdio","command":"fixture",
+                 "args":["serve","--token","fixture-value"],"env":{"NAME":"fixture-env"}},
+                {"name":"remote","transport":"streamable_http","url":"https://example.invalid",
+                 "headers":{"Authorization":"fixture-header"}}
+            ]
+        });
+        let preview = redact_run_mcp_document(&document);
+        let servers = &preview["servers"];
+        assert_eq!(servers[0]["name"], "local");
+        assert_eq!(servers[0]["args"], json!(["serve", "--token", SECRET_MASK]));
+        assert_eq!(servers[0]["env"]["NAME"], SECRET_MASK);
+        assert_eq!(servers[1]["headers"]["Authorization"], SECRET_MASK);
+        assert_eq!(document["servers"][0]["args"][2], "fixture-value");
     }
 
     #[test]

@@ -52,6 +52,19 @@ describe('OpenBotAvatar lifecycle', () => {
     expect(mountAvatar).toHaveBeenCalledTimes(1)
   })
 
+  it('stops pointer work for reduced motion and still previews, including live updates', () => {
+    const handle = createOpenBotAvatarHandle()
+    const live = { definition, color: '#1f7cf2', label: '', followPointer: true, reducedMotion: false }
+    handle.mount({} as HTMLElement, { ...live, still: true })
+    expect(mountAvatar.mock.calls[0][1]).toMatchObject({ still: true, followPointer: false })
+    const { update } = mountAvatar.mock.results[0].value
+    handle.update(live)
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ still: false, followPointer: true }))
+    handle.update({ ...live, reducedMotion: true })
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ reducedMotion: true, followPointer: false }))
+    handle.destroy()
+  })
+
   it('re-mounts on a new host and leaves no stale avatar behind', () => {
     const handle = createOpenBotAvatarHandle()
     handle.mount({} as HTMLElement, { definition, color: '#1f7cf2', label: 'Star' })

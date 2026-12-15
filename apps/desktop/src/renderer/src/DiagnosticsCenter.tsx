@@ -9,7 +9,9 @@ import { LegacyEnvironmentIssue } from './LegacyEnvironmentIssue'
 import { useThreadClient, type ThreadClient } from './camp-client'
 import { newCommandId } from '../../shared/command-id'
 import { readErrorMessage } from './error-message'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { ASSISTANT_RUNTIME_KINDS } from './loom-native/assistant-service'
+import { readRuntimeErrors, subscribeRuntimeErrors, type RuntimeErrorEntry } from './runtime-error-log'
 import type {
   AdapterKind,
   DiagnosticCheck,
@@ -70,8 +72,14 @@ function legacyCleanupMessage(result: LegacyCleanupResult): string {
   return uiAttribute("已清理 {0} 个旧版残留技能入口{1}。{2}", String(result.removed), result.alreadyMissing ? uiAttribute('，移除 {0} 条失效记录', result.alreadyMissing) : '', retained.length ? uiAttribute('已保留：{0}。', retained.join(uiAttribute('、'))) : '')
 }
 
-/** Use the complete check response, not the separately redacted export or a filtered view. */
-export function diagnosticClipboardText(report: DiagnosticsReport): string {
+function includedCheck(check: DiagnosticCheck): boolean {
+  return check.group !== 'agent_runtimes' ||
+    ASSISTANT_RUNTIME_KINDS.some(kind => kind === check.subjectId) ||
+    Number(factValue(check, 'usedByMemberCount')) > 0
+}
+
+/** Keep the complete report, not a status-filtered view or the shareable export. */
+export function diagnosticClipboardText(report: DiagnosticsReport, errors = readRuntimeErrors()): string {
   return [
     `LOOM · ${report.checkedAt} · v${report.schemaVersion}`,
     summarySentence(report),
@@ -82,8 +90,41 @@ export function diagnosticClipboardText(report: DiagnosticsReport): string {
       [check.group, check.subjectKind, check.subjectId].filter(value => value !== null).join(' / '),
       check.detail,
       ...check.facts.map(({ key, value }) => `  ${key}: ${value}`)
+    ].join('\n')),
+    ...errors.map(error => [
+      '', `[renderer] ${error.time} · ${error.kind}`, error.message, error.stack
     ].join('\n'))
   ].join('\n')
+}
+
+export function RecentErrors({ check, errors }: {
+  check?: DiagnosticCheck
+  errors: readonly RuntimeErrorEntry[]
+}): React.JSX.Element | null {
+  if (!check && !errors.length) return null
+  const events = [
+    ...(check?.facts ?? []).map(({ key, value }) => ({ time: key, text: value })),
+    ...errors.map(({ time, message, stack }) => ({
+      time, text: [uiAttribute('界面 · {0}', message), stack].filter(Boolean).join('\n')
+    }))
+  ].sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+  const warning = events.length > 0 || check?.status === 'attention'
+  const title = uiAttribute('最近错误与崩溃日志')
+  if (!warning) return <div className="ln-recent-errors">{title} · {check && diagnosticCheckDetail(check)}</div>
+  return <details key={events[0]?.time} className="ln-recent-errors" open>
+    <summary>{title} · {events.length || uiAttribute('需要处理')}</summary>
+    {!events.length && <p>{check?.detail}</p>}
+    {events.map(({ time, text }, index) => {
+      const [message, ...lines] = text.split('\n')
+      return <div key={index}>
+        <time dateTime={time}>{formatTimestamp(time)}</time> {message}
+        {lines.length > 0 && <details>
+          <summary>{uiAttribute('技术细节')}</summary>
+          <code>{lines.join('\n')}</code>
+        </details>}
+      </div>
+    })}
+  </details>
 }
 
 export function DiagnosticsOverview({ report }: { report: DiagnosticsReport }): React.JSX.Element {
@@ -93,7 +134,9 @@ export function DiagnosticsOverview({ report }: { report: DiagnosticsReport }): 
   const total = Number(directory && (factValue(directory, 'totalBytes') || NaN))
   const hasSpace = Number.isFinite(total) && total > 0 && free >= 0 && free <= total
   const gb = (bytes: number) => (bytes / 1e9).toLocaleString(getInterfaceLanguage() === 'en' ? 'en-US' : 'zh-CN', { maximumFractionDigits: 2 })
-  const extensions = report.checks.filter(check => check.group === 'agent_runtimes' || check.group === 'managed_content')
+  const extensions = report.checks.filter(check =>
+    (check.group === 'agent_runtimes' && includedCheck(check)) || check.group === 'managed_content'
+  )
   const attention = extensions.filter(check => check.status === 'attention').length
   const unknown = extensions.filter(check => check.status === 'unknown').length
   const state = attention ? 'attention' : unknown || !extensions.length ? 'unknown' : 'ok'
@@ -130,6 +173,7 @@ export function DiagnosticsCenter({
   platform?: NodeJS.Platform
 }): React.JSX.Element {
   const client = useThreadClient()
+  const errors = useSyncExternalStore(subscribeRuntimeErrors, readRuntimeErrors, readRuntimeErrors)
   const [report, setReport] = useState<DiagnosticsReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [running, setRunning] = useState(false)
@@ -172,7 +216,7 @@ export function DiagnosticsCenter({
   }, [client])
 
   const issues = useMemo(
-    () => report?.checks.filter((check) => check.status === 'attention') ?? [],
+    () => report?.checks.filter((check) => check.status === 'attention' && check.id !== 'recent-errors') ?? [],
     [report]
   )
   const disabled = loading || running || repairingId !== null || exporting
@@ -330,6 +374,7 @@ export function DiagnosticsCenter({
         <UiText zh={"无法读取诊断结果"} />：{initialError}
       </FormMessage>}
       {report && <DiagnosticsOverview report={report} />}
+      <RecentErrors check={report?.checks.find(check => check.id === 'recent-errors')} errors={errors} />
       {recoveryError && <FormMessage error>
         <strong><UiText zh={"本次检查未完成，仍显示上次结果。"} /></strong>{recoveryError}
       </FormMessage>}
@@ -450,10 +495,12 @@ function DiagnosticsResults({
         <div className="ln-panel-title"><div><h3>{groupLabel(group)}</h3><small>{checks.length}<UiText zh={" 项"} /></small></div></div>
         {checks.map((check) => {
           const action = resultActionForCheck(check)
-          return <SettingRow key={check.id} title={uiAttribute(check.label)} description={<>{uiAttribute(STATUS_META[check.status].label)} · {diagnosticCheckDetail(check)}</>}>
+          const label = uiAttribute(STATUS_META[check.status].label)
+          const detail = diagnosticCheckDetail(check)
+          return <SettingRow key={check.id} title={uiAttribute(check.label)} description={detail && detail !== label ? `${label} · ${detail}` : label}>
             <DiagnosticStatusIcon status={check.status} />
             {action && <button className="ln-action" type="button" disabled={disabled} onClick={() => onAction(check)}>{repairingId === check.id ? uiAttribute("正在处理…") : action.label}</button>}
-            <DiagnosticDetails check={check} />
+            {check.id !== 'recent-errors' && <DiagnosticDetails check={check} />}
           </SettingRow>
         })}
       </Fragment>
@@ -518,7 +565,7 @@ export function diagnosticActionForCheck(check: DiagnosticCheck): DiagnosticActi
 }
 
 function resultActionForCheck(check: DiagnosticCheck): DiagnosticAction | null {
-  if (check.id === 'legacy-skill-entries') return null
+  if (check.id === 'legacy-skill-entries' || check.id === 'recent-errors') return null
   return check.status === 'ok' ? null : diagnosticActionForCheck(check)
 }
 
@@ -571,9 +618,25 @@ export function diagnosticCheckDetail(check: DiagnosticCheck): string {
   if (check.code === 'data_directory_low_space') return uiAttribute("可用空间不足 10%，建议清理磁盘。")
   if (check.id === 'data-directory') return check.status === 'ok' ?uiAttribute("可正常读写") : check.status === 'attention' ?uiAttribute("数据目录不可写") :uiAttribute("本次无法确认")
   if (check.code === 'runtime_not_in_use') return uiAttribute("暂未使用")
+  if (check.id === 'recent-errors') {
+    if (check.status === 'unknown') return uiAttribute('暂时无法读取错误日志')
+    return check.status === 'ok' ? uiAttribute('近期无崩溃或致命错误') : uiAttribute('请查看上方的错误日志')
+  }
   if (check.subjectKind === 'runtime') {
-    const version = factValue(check, 'reportedVersion')
-    return `${uiAttribute(STATUS_META[check.status].label)}${version ? ` · ${version}` : ''}${check.stale ?uiAttribute(" · 上次结果") : ''}`
+    const version = factValue(check, 'reportedVersion')?.trim()
+    const diagnostic = factValue(check, 'diagnosticCode')
+    let reason = ''
+    if (check.status === 'attention') reason = runtimeReason(check.code)
+    else if (check.code === 'runtime_bundled_ready') reason = uiAttribute('内置引擎已就绪')
+    else if (check.stale) reason = uiAttribute('本次检测失败，显示上次结果')
+    else if (check.status === 'unknown') {
+      if (diagnostic === 'runtime_authentication_required') reason = runtimeReason(diagnostic)
+      else if (diagnostic?.includes('timed_out')) reason = uiAttribute('检测超时，请重新检测')
+      else if (diagnostic) reason = uiAttribute('检测未通过，请查看技术细节')
+      else if (check.code === 'runtime_verification_deferred') reason = uiAttribute('首次运行时会检查登录状态')
+      else if (!version) reason = uiAttribute('尚未完成检测，可点击重新检测')
+    }
+    return [reason, version && uiAttribute('版本 {0}', version)].filter(Boolean).join(' · ') || uiAttribute('可用')
   }
   if (check.id === 'legacy-skill-entries') {
     if (check.status === 'ok') return uiAttribute("旧版残留技能入口已清理")
@@ -627,7 +690,12 @@ function formatTimestamp(value: string | null | undefined): string {
 async function readReport(client: ThreadClient): Promise<DiagnosticsReport> {
   const report = await client.request<DiagnosticsReport>('diagnostics.check')
   if (report.schemaVersion !== 1) throw new Error(uiAttribute('诊断报告版本不兼容。'))
-  return report
+  // Older hosts still send every adapter. Keep counts and filters consistent.
+  const checks = report.checks.filter(includedCheck)
+  if (checks.length === report.checks.length) return report
+  const summary = { ok: 0, attention: 0, unknown: 0 }
+  for (const check of checks) summary[check.status]++
+  return { ...report, checks, summary }
 }
 
 async function waitForRuntimeResult(checkId: string, client: ThreadClient): Promise<DiagnosticsReport> {

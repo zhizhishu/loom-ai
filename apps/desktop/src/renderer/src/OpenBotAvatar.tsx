@@ -90,6 +90,8 @@ export interface OpenBotAvatarOptions {
   label: string
   /** Eyes and body follow the real pointer. Defaults to on in the component. */
   followPointer?: boolean
+  /** Use the engine's static SVG for thumbnails instead of a live canvas. */
+  still?: boolean
   /** Effective motion permission, resolved by the caller from the hook above. */
   reducedMotion?: boolean
 }
@@ -101,14 +103,15 @@ export interface OpenBotAvatarHandle {
 }
 
 function avatarOptions(options: OpenBotAvatarOptions): AvatarOptions {
+  const reducedMotion = options.reducedMotion ?? true
   return {
     definition: options.definition,
     color: options.color,
     mood: options.motion ?? 'idle',
     label: options.label,
-    followPointer: options.followPointer ?? false,
-    // Blinking, the shared frame clock and reduced-motion handling stay upstream.
-    reducedMotion: options.reducedMotion ?? true
+    still: options.still ?? false,
+    followPointer: !options.still && !reducedMotion && (options.followPointer ?? false),
+    reducedMotion
   }
 }
 
@@ -145,9 +148,11 @@ export function OpenBotAvatar({
   motion = 'idle',
   label,
   followPointer = true,
+  still = false,
+  reducedMotion,
   className
 }: OpenBotAvatarProps): React.JSX.Element {
-  const animate = useAvatarMotionEnabled()
+  const animate = useAvatarMotionEnabled() && !reducedMotion && !still
   const host = useRef<HTMLSpanElement>(null)
   const handle = useRef<OpenBotAvatarHandle | null>(null)
   const current = useCallback(
@@ -158,7 +163,7 @@ export function OpenBotAvatar({
     const element = host.current
     if (!element) return
     const avatar = current()
-    avatar.mount(element, { definition, color, motion, label, followPointer, reducedMotion: !animate })
+    avatar.mount(element, { definition, color, motion, label, followPointer, still, reducedMotion: !animate })
     return () => avatar.destroy()
     // Mount once per host: later option changes go through `update` below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -170,9 +175,10 @@ export function OpenBotAvatar({
       motion,
       label,
       followPointer,
+      still,
       reducedMotion: !animate
     })
-  }, [definition, color, motion, label, followPointer, animate])
+  }, [definition, color, motion, label, followPointer, still, animate])
   return (
     <span
       ref={host}

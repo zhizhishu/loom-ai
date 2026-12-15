@@ -116,7 +116,7 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
         {ASSISTANT_AVATAR_SHAPES.map(item => <button key={item.id} type="button" className="ln-assistant-avatar-shape"
           aria-pressed={!picture && item.id === shape.id} aria-label={item.name} title={item.name} disabled={disabled || busy}
           onClick={() => { setShapeId(item.id); setPreviewShape(true) }}>
-          <OpenBotAvatar definition={item.definition} color={color} label="" followPointer={false}/>
+          <OpenBotAvatar definition={item.definition} color={color} label="" still/>
         </button>)}
       </div>
       <div className="ln-assistant-avatar-colors" role="group" aria-label={uiAttribute("头像颜色")}>

@@ -13,14 +13,13 @@
  *   3. 读写状态机（PairedDevicesSection）：一个 list 状态 + 一个写入互斥。第一次读不到只报错误
  *      并给重试，不画成空列表；之后的刷新失败保留上一批真值并单独说明；撤销成功后先按回执把
  *      这一行标成已撤销，再重新读 Host 自己的结果。卸载、StrictMode 重挂、迟到的响应都不写回。
- *   4. 确认（PairedDeviceRow + SurfaceDialog）：撤销只有一条入口——行 → 确认框 → 端口
- *      revoke。取消只关掉确认框，不改变读取循环、列表和任何后台状态。
+ *   4. 确认（LoginDeviceList + SurfaceDialog）：单台与批量撤销都先确认，再逐台调用 revoke。
  *
  * 边界：不新增 RPC、字段、存储、迁移或权限模型，不猜硬件与版本；端口缺失时整块不渲染。
  * Host 侧的 Owner/Member 可见性与撤销准入由凭据登记表判定（成员只看到并能撤销自己的设备，
  * 越权与不存在返回同一个 NotFound），这里只如实显示失败并允许重试，不自行假设调用者权限。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { BusinessEnvironment } from '../business-environment'
 import { uiAttribute } from '../interface-language'
 import { FormMessage, SurfaceDialog } from './Controls'
@@ -217,9 +216,107 @@ function applyRevocation(current: PairedDeviceListState, deviceId: string, revok
   }
 }
 
+type LoginDevice = Pick<PairedDeviceView, 'deviceId' | 'label' | 'revokedAt'>
+
+/** Never guess the local session. Recheck it before each write; keep failed IDs for retry. */
+export async function revokeOtherDevices(targets: readonly LoginDevice[], currentId: () => string | null,
+  revoke: (deviceId: string) => Promise<void>): Promise<string[]> {
+  const failed: string[] = []
+  for (const { deviceId, revokedAt } of targets) {
+    const local = currentId()
+    if (!local || deviceId === local || revokedAt !== null) { failed.push(deviceId); continue }
+    try { await revoke(deviceId) } catch { failed.push(deviceId) }
+  }
+  return failed
+}
+
+/** Shared fold, selection and confirmation. Each port retains its own write lock and refresh path. */
+export function LoginDeviceList<T extends LoginDevice>({ rows, currentId, busy: locked, theme, defaultOpen = false, onBatch, renderRow }: {
+  rows: readonly T[]
+  currentId: string | null
+  busy: boolean
+  theme?: 'day' | 'night'
+  defaultOpen?: boolean
+  onBatch?(targets: T[]): Promise<string[] | undefined>
+  renderRow(device: T, current: boolean, checkbox: ReactNode): ReactNode
+}) {
+  const id = useId()
+  const [expanded, setExpanded] = useState<boolean | null>(null)
+  const [selected, setSelected] = useState<string[]>([])
+  const [pending, setPending] = useState<string[]>([])
+  const [batching, setBatching] = useState(false)
+  const busy = locked || batching
+  const [report, setReport] = useState<{ count: number; failed: string[] } | null>(null)
+  const open = expanded ?? defaultOpen
+  const local = rows.find(row => deviceIsCurrent(row, currentId))
+  const others = rows.filter(row => !deviceIsCurrent(row, currentId))
+  const eligible = currentId && onBatch ? others.filter(row => row.revokedAt === null) : []
+  const chosen = eligible.filter(row => selected.includes(row.deviceId))
+  const all = chosen.length === eligible.length
+  // Polling may remove targets while the dialog is open. Never add newly arrived devices.
+  const targets = eligible.filter(row => pending.includes(row.deviceId))
+  const submit = async () => {
+    if (!onBatch || !targets.length || busy) return
+    setPending([])
+    setReport(null)
+    setBatching(true)
+    const failed = await onBatch(targets).finally(() => setBatching(false))
+    if (!failed) return
+    setSelected(failed)
+    setReport({ count: targets.length - failed.length,
+      failed: targets.filter(row => failed.includes(row.deviceId)).map(row => deviceDisplayLabel(row, rows)) })
+  }
+  return <>
+    {local && renderRow(local, true, null)}
+    {batching && <p className="ln-login-result" role="status">{uiAttribute('撤销中…')}</p>}
+    {report && <p className="ln-login-result" role="status">
+      {uiAttribute('已撤销 {0} 台设备的登录。', report.count)}
+      {report.failed.length > 0 && <strong> {uiAttribute('未能撤销：{0}', report.failed.join(' / '))}</strong>}
+    </p>}
+    {others.length > 0 && <>
+      <button type="button" className="ln-login-fold" aria-expanded={open} aria-controls={id} onClick={() => setExpanded(!open)}>
+        {currentId ? uiAttribute('其他登录设备（{0} 台）', others.length) : uiAttribute('登录设备（{0} 台）', others.length)}
+      </button>
+      <div id={id} className="ln-collapse" data-open={open} inert={!open}>
+        <div>
+          {!currentId && onBatch && <p className="ln-native-help">{uiAttribute('无法确认哪台是本机，请逐台撤销。')}</p>}
+          {eligible.length > 0 && <div className="ln-login-tools">
+            <button type="button" className="ln-action" disabled={busy}
+              onClick={() => setSelected(all ? [] : eligible.map(row => row.deviceId))}>{all ? uiAttribute('取消全选') : uiAttribute('全选')}</button>
+            <button type="button" className="ln-action" disabled={busy || !chosen.length}
+              onClick={() => setPending(chosen.map(row => row.deviceId))}>{uiAttribute('撤销已选（{0}）', chosen.length)}</button>
+            <button type="button" className="ln-text-action" disabled={busy}
+              onClick={() => setPending(eligible.map(row => row.deviceId))}>{uiAttribute('退出其他全部设备')}</button>
+          </div>}
+          {others.map(row => renderRow(row, false, eligible.includes(row) ? <label className="ln-login-check">
+            <input type="checkbox" aria-label={uiAttribute('选择设备：{0}', deviceDisplayLabel(row, rows))}
+              disabled={busy} checked={selected.includes(row.deviceId)}
+              onChange={event => {
+                const checked = event.currentTarget.checked
+                setSelected(ids => checked ? [...ids, row.deviceId] : ids.filter(value => value !== row.deviceId))
+              }}/>
+          </label> : null))}
+        </div>
+      </div>
+    </>}
+    <SurfaceDialog open={targets.length > 0} theme={theme} className="ln-room-dialog" onClose={() => setPending([])}
+      title={uiAttribute('退出这 {0} 台设备？', targets.length)} description={uiAttribute('这些设备需要重新登录，本机不受影响。')}>
+      <div className="ln-room-content">
+        <p className="ln-login-targets">{targets.map(row => deviceDisplayLabel(row, rows)).join(' / ')}</p>
+        <footer className="ln-form-actions">
+          <button type="button" className="ln-action" onClick={() => setPending([])}>{uiAttribute('取消')}</button>
+          <button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void submit() }}>{uiAttribute('撤销登录')}</button>
+        </footer>
+      </div>
+    </SurfaceDialog>
+  </>
+}
+
 /** 一行是纯的：手机版式与“已撤销”呈现都能在没有 Host 的情况下读出来。
  * `data-device-state` 是既有脚本钩子；`data-device-current` 只在 Host 说这台设备就是本页时出现。 */
-export function PairedDeviceRow({ device, busy, current = false, peers = [], onRevoke }: {
+export function PairedDeviceRow({ device, busy, locked = false, current = false, peers = [], checkbox, onRevoke }: {
+  checkbox?: ReactNode
+  locked?: boolean
   device: PairedDeviceView
   busy: boolean
   /** 只有 `port.currentDeviceId()` 回的正是这一行的 id 时才为 true。 */
@@ -233,7 +330,7 @@ export function PairedDeviceRow({ device, busy, current = false, peers = [], onR
   const revoked = device.revokedAt !== null
   const state = deviceStateLabel(device)
   return <article className="ln-native-resource ln-paired-device" data-device-id={device.deviceId} data-device-state={revoked ? 'revoked' : 'active'} data-device-current={current ? 'true' : undefined}>
-    <span className="ln-native-type"><Icon name="globe" size={19}/></span>
+    {checkbox ?? <span className="ln-native-type"><Icon name="globe" size={19}/></span>}
     <div className="ln-native-resource-copy">
       <div className="ln-paired-device-name">
         <strong>{label}{tail && <span className="ln-paired-device-tail">{tail}</span>}</strong>
@@ -244,8 +341,8 @@ export function PairedDeviceRow({ device, busy, current = false, peers = [], onR
     </div>
     {/* 已撤销是真的不能再撤销（原生 disabled）；正在撤销只是这一次请求还在飞，用 aria-disabled
         保住焦点和 Tab 顺序，点击由组件外的互斥位丢弃。 */}
-    <button type="button" className="ln-action" disabled={revoked} aria-disabled={busy || undefined} aria-label={uiAttribute('撤销 {0} 的登录', name)}
-      onClick={() => { if (revoked || busy) return; onRevoke(device) }}>{revoked ? uiAttribute('已撤销') : busy ? uiAttribute('撤销中…') : uiAttribute('撤销登录')}</button>
+    <button type="button" className="ln-action" disabled={revoked} aria-disabled={busy || locked || undefined} aria-label={uiAttribute('撤销 {0} 的登录', name)}
+      onClick={() => { if (revoked || busy || locked) return; onRevoke(device) }}>{revoked ? uiAttribute('已撤销') : busy ? uiAttribute('撤销中…') : uiAttribute('撤销登录')}</button>
   </article>
 }
 
@@ -335,10 +432,26 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
   const hostDeviceId = portCurrentDeviceId(port)
   const rows = list.devices ?? []
   const busy = revoking !== null
+  const revokeBatch = async (targets: PairedDeviceView[]) => {
+    if (writing.current) return
+    writing.current = true
+    epoch.current++
+    try {
+      return await revokeOtherDevices(targets, () => alive.current ? portCurrentDeviceId(port) : null, async id => {
+        setRevoking(id)
+        const result = await port.revoke(id)
+        if (result.deviceId !== id) throw new Error('device_id_mismatch')
+        if (alive.current) setList(current => applyRevocation(current, id, hostRevokedAt(result)))
+      })
+    } finally {
+      writing.current = false
+      if (alive.current) { setRevoking(null); void read() }
+    }
+  }
   // 确认框跟最新的 Host 行走（标签、时间可能刚被刷新），找不到就退回开框时的快照。
   const target = confirm ? (rows.find(row => row.deviceId === confirm.deviceId) ?? confirm) : null
   return <section className="ln-settings-block ln-paired-devices" aria-label={uiAttribute('登录设备')}>
-    <div className="ln-panel-title"><div><h3>{uiAttribute('登录设备')}</h3><small>{uiAttribute('这些浏览器或手机使用你的账号登录过当前连接的 LOOM。撤销只停止这台设备的登录，不影响其他设备。')}</small></div></div>
+    <div className="ln-panel-title"><div><h3>{uiAttribute('登录设备')}</h3><small>{uiAttribute('撤销后，所选设备需要重新登录。')}</small></div></div>
     {list.refreshError && <FormMessage error>{uiAttribute('刷新失败，保留上次结果。')} {list.refreshError}</FormMessage>}
     {list.devices === null
       ? list.readError
@@ -351,7 +464,10 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
         : <p className="ln-native-help" aria-busy="true">{uiAttribute('正在读取登录设备…')}</p>
       : rows.length === 0
         ? <div className="ln-native-empty"><Icon name="globe" size={28}/><strong>{uiAttribute('还没有登录设备记录')}</strong><p>{uiAttribute('用手机扫码配对，或用浏览器登录后，这里会显示每台设备最近使用的时间。')}</p></div>
-        : rows.map(device => <PairedDeviceRow key={device.deviceId} device={device} peers={rows} current={deviceIsCurrent(device, hostDeviceId)} busy={revoking === device.deviceId} onRevoke={choose}/>)}
+        : <LoginDeviceList rows={rows} currentId={hostDeviceId} busy={busy} theme={theme} defaultOpen={rows.length <= 2}
+          onBatch={revokeBatch} renderRow={(device, current, checkbox) =>
+            <PairedDeviceRow key={device.deviceId} device={device} peers={rows} current={current} checkbox={checkbox}
+              busy={revoking === device.deviceId} locked={busy} onRevoke={choose}/>}/>}
     {revokeError && target === null && <FormMessage error>{revokeError}</FormMessage>}
     <p className="ln-native-help">{uiAttribute('设备列表来自登录记录，不是物理设备指纹。清空浏览器存储后重新登录会登记为新设备，旧行保留“已撤销”或最近使用记录。')}</p>
     <SurfaceDialog open={target !== null} title={uiAttribute('撤销这台设备的登录？')} description={uiAttribute('该设备上的会话会立即失效；它需要重新登录，或在 Desktop 重新扫码配对。这个操作不能恢复原来的登录。')} theme={theme} className="ln-room-dialog" onClose={() => { if (!writing.current) setConfirm(null) }}>

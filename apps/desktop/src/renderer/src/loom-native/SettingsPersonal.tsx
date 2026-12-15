@@ -13,7 +13,10 @@ import {
   type OwnerPermissionKey,
   type OwnerPermissionValue
 } from '@contracts'
+import * as Tabs from '@radix-ui/react-tabs'
 import type { BusinessEnvironment } from '../business-environment'
+import { AuthAccountSection, type AuthAccountPort } from '../../../../../web/src/AuthAccountSection'
+import { MySharesSection } from './my-shares'
 import { readErrorMessage } from '../error-message'
 import { RENDERER_PLATFORM_ATTRIBUTE } from '../renderer-platform'
 import { useCurrentUserProfile } from '../CurrentUserProfile'
@@ -88,6 +91,31 @@ function SettingsSubsection({ id, title, children }: { id: string; title: string
  * 「没保存成功」都落到各自的失败分支，而不是让整个分区直接崩掉。 */
 function hostCall<T>(call: () => Promise<T>): Promise<T> {
   try { return Promise.resolve(call()) } catch (error) { return Promise.reject(error) }
+}
+
+/** Radix owns focus and arrow keys. Switching away from the editor uses the page's draft guard. */
+export function AccountTabs({ personal, port, onSwitch }: {
+  personal: SettingsPersonalProps
+  port: AuthAccountPort
+  onSwitch(leave: () => void): void
+}) {
+  const t = useUiText()
+  const [tab, setTab] = useState('profile')
+  const shares = personal.environment.shares
+  const active = tab === 'shares' && !shares ? 'profile' : tab
+  return <Tabs.Root className="ln-account-tabs" value={active} activationMode="manual"
+    onValueChange={next => onSwitch(() => setTab(next))}>
+    <Tabs.List className="ln-segment-tabs" aria-label={t('账户')}>
+      <Tabs.Trigger value="profile">{t('个人资料')}</Tabs.Trigger>
+      <Tabs.Trigger value="security">{t('账号与安全')}</Tabs.Trigger>
+      <Tabs.Trigger value="devices">{t('登录设备')}</Tabs.Trigger>
+      {shares && <Tabs.Trigger value="shares">{t('我的分享')}</Tabs.Trigger>}
+    </Tabs.List>
+    <Tabs.Content value="profile"><AccountSection {...personal}/></Tabs.Content>
+    <Tabs.Content value="security"><AuthAccountSection port={port} view="security"/></Tabs.Content>
+    <Tabs.Content value="devices"><AuthAccountSection port={port} view="devices" theme={personal.theme}/></Tabs.Content>
+    {shares && <Tabs.Content value="shares"><MySharesSection port={shares}/></Tabs.Content>}
+  </Tabs.Root>
 }
 
 /**

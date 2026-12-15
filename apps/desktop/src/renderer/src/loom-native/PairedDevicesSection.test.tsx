@@ -13,8 +13,10 @@ import {
   deviceIsCurrent,
   deviceLabelNeedsTail,
   deviceLabelParts,
+  LoginDeviceList,
   PairedDeviceRow,
   portCurrentDeviceId,
+  revokeOtherDevices,
   type PairedDeviceView,
   type PairedDevicesPort
 } from './PairedDevicesSection'
@@ -62,6 +64,56 @@ describe('login device labels', () => {
     // 唯一的手写标签不出现短尾。
     const phone = device('0003', 'iPhone 浏览器')
     expect(row(phone, { peers: [phone] })).not.toContain('ln-paired-device-tail')
+  })
+})
+
+describe('login device groups', () => {
+  const local = device('aaaa', 'This browser')
+  const phone = device('bbbb', 'Phone')
+  const old = device('cccc', 'Old', { revokedAt: 1 })
+  const tablet = device('dddd', 'Tablet')
+  const list = (rows: PairedDeviceView[], currentId: string | null, defaultOpen = false) =>
+    renderToStaticMarkup(<LoginDeviceList rows={rows} currentId={currentId} busy={false} defaultOpen={defaultOpen}
+      onBatch={async () => []} renderRow={(row, current, checkbox) =>
+        <PairedDeviceRow key={row.deviceId} device={row} current={current} checkbox={checkbox} busy={false} onRevoke={() => {}}/>}/>)
+
+  it('pins this device and only offers checkboxes on active remote rows', () => {
+    const html = list([phone, old, local], local.deviceId)
+    expect(html.indexOf('This browser')).toBeLessThan(html.indexOf('ln-login-fold'))
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('其他登录设备（2 台）')
+    expect(html.match(/type="checkbox"/g)).toHaveLength(1)
+    expect(html).toContain('选择设备：Phone')
+    expect(html).toContain('退出其他全部设备')
+    expect(list([local], local.deviceId)).not.toContain('ln-login-fold')
+    expect(list([local, phone], local.deviceId, true)).toContain('data-open="true"')
+  })
+
+  it('does not offer bulk actions without a confirmed session ID', () => {
+    const html = list([phone, local], null, true)
+    expect(html).not.toContain('type="checkbox"')
+    expect(html).not.toContain('退出其他全部设备')
+    expect(html).toContain('撤销登录')
+  })
+
+  it('runs writes one at a time, retaining failed IDs and continuing the batch', async () => {
+    const events: string[] = []
+    const failed = await revokeOtherDevices([phone, tablet], () => local.deviceId, async id => {
+      events.push('start:' + id)
+      await Promise.resolve()
+      events.push('end:' + id)
+      if (id === phone.deviceId) throw new Error('failed')
+    })
+    expect(events).toEqual([phone.deviceId, tablet.deviceId].flatMap(id => ['start:' + id, 'end:' + id]))
+    expect(failed).toEqual([phone.deviceId])
+  })
+
+  it('checks for self, revoked rows and a changed session before each write', async () => {
+    const writes: string[] = []
+    await revokeOtherDevices([local, old, phone, tablet], () => writes.length ? tablet.deviceId : local.deviceId,
+      async id => { writes.push(id) })
+    await revokeOtherDevices([phone], () => null, async id => { writes.push(id) })
+    expect(writes).toEqual([phone.deviceId])
   })
 })
 

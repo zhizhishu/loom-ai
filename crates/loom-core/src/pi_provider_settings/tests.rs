@@ -21,6 +21,7 @@ fn saved_params_with_api(api: &str, api_key: Option<&str>, key_revision: i64) ->
         api_key: api_key.map(str::to_owned),
         reasoning: None,
         key_revision,
+        ..SaveParams::default()
     }
 }
 
@@ -32,6 +33,7 @@ fn saved_params_without_api(api_key: Option<&str>, key_revision: i64) -> SavePar
         api_key: api_key.map(str::to_owned),
         reasoning: None,
         key_revision,
+        ..SaveParams::default()
     }
 }
 
@@ -247,6 +249,125 @@ fn a_valid_reference_roundtrip_redacts_the_key_and_preserves_other_configuration
         common::current(database.connection(), AdapterKind::Pi).unwrap()[API_KEY_ENV],
         "sk-live-secret-1234"
     );
+}
+
+#[test]
+fn advanced_limits_round_trip_without_replacing_other_native_settings() {
+    let data = data_dir();
+    let mut db = crate::test_support::fresh_schema_database_fast_at(&data);
+    let home = runtime_home(&data);
+    write(
+        &home.join(MODELS_FILE),
+        r#"{"providers":{"loom":{"headers":{"x-test":"ok"},"models":[{"id":"sibling"},{"id":"oct-model","input":["text","image"]}]}}}"#,
+    );
+    write(
+        &home.join(SETTINGS_FILE),
+        r#"{"theme":"dark","compaction":{"custom":42}}"#,
+    );
+    let edits: SaveParams = serde_json::from_value(json!({
+        "baseUrl": "https://gateway.example/v1", "modelId": "oct-model", "keyRevision": 0,
+        "contextWindow": 1_000_000, "maxTokens": 65_536, "compactionEnabled": false,
+        "compactionReserveTokens": 32_768, "compactionKeepRecentTokens": 24_000,
+    }))
+    .unwrap();
+    let saved = save(&mut db, &data, edits).unwrap();
+    assert_eq!(saved, get(db.connection(), &data).unwrap());
+    assert_eq!(saved["contextWindow"], 1_000_000);
+    assert_eq!(saved["maxTokens"], 65_536);
+    assert_eq!(saved["compactionEnabled"], false);
+    assert_eq!(saved["compactionReserveTokens"], 32_768);
+    assert_eq!(saved["compactionKeepRecentTokens"], 24_000);
+    assert_eq!(save(&mut db, &data, saved_params(None, 0)).unwrap(), saved);
+    let mut partial = saved_params(None, 0);
+    partial.max_tokens = Some(50_000);
+    save(&mut db, &data, partial).unwrap();
+    let models = read_json(&home.join(MODELS_FILE), MODELS_LABEL).unwrap();
+    let provider = &models["providers"][PROVIDER_ID];
+    assert_eq!(provider["headers"]["x-test"], "ok");
+    assert_eq!(provider["models"][0], json!({"id": "sibling"}));
+    let selected = &provider["models"][1];
+    assert_eq!(selected["input"], json!(["text", "image"]));
+    assert_eq!(selected["contextWindow"], 1_000_000);
+    assert_eq!(selected["maxTokens"], 50_000);
+    let settings = read_json(&home.join(SETTINGS_FILE), SETTINGS_LABEL).unwrap();
+    assert_eq!(settings["theme"], "dark");
+    assert_eq!(
+        settings["compaction"],
+        json!({"custom":42, "enabled":false, "reserveTokens":32768, "keepRecentTokens":24000})
+    );
+    assert!(dsh_patch_file(&data).unwrap().is_file());
+}
+
+#[test]
+fn token_limits_accept_exact_bounds_and_cap_only_inherited_values() {
+    let data = data_dir();
+    let mut db = crate::test_support::fresh_schema_database_fast_at(&data);
+    write(
+        &runtime_home(&data).join(MODELS_FILE),
+        r#"{"providers":{"loom":{"models":[{"id":"glm-5.3"}]}}}"#,
+    );
+    let mut edits = saved_params(None, 0);
+    edits.model_id = DEFAULT_MODEL_ID.into();
+    let defaults = save(&mut db, &data, edits).unwrap();
+    // Only the startup migration, not a manual selection, may retire a sibling.
+    assert_eq!(defaults["modelIds"], json!(["glm-5.3", DEFAULT_MODEL_ID]));
+    assert_eq!(defaults["contextWindow"], 1_000_000);
+    assert_eq!(defaults["maxTokens"], 65_536);
+    assert_eq!(defaults["compactionEnabled"], true);
+    assert_eq!(defaults["compactionReserveTokens"], 16_384);
+    assert_eq!(defaults["compactionKeepRecentTokens"], 20_000);
+
+    let mut small = saved_params(None, 0);
+    small.context_window = Some(4_096);
+    let saved = save(&mut db, &data, small).unwrap();
+    assert_eq!(saved["maxTokens"], 4_096);
+    assert_eq!(saved["compactionReserveTokens"], 2_048);
+    assert_eq!(saved["compactionKeepRecentTokens"], 2_048);
+
+    for (window, output, limit) in [(4_097, 256, 1_024), (2_000_000, 2_000_000, 1_000_000)] {
+        let mut edits = saved_params(None, 0);
+        edits.context_window = Some(window);
+        edits.max_tokens = Some(output);
+        edits.compaction_reserve_tokens = Some(limit);
+        edits.compaction_keep_recent_tokens = Some(limit);
+        let saved = save(&mut db, &data, edits).unwrap();
+        assert_eq!(saved["contextWindow"], window);
+        assert_eq!(saved["maxTokens"], output);
+        assert_eq!(saved["compactionReserveTokens"], limit);
+        assert_eq!(saved["compactionKeepRecentTokens"], limit);
+    }
+}
+
+#[test]
+fn invalid_token_limits_are_rejected_before_the_key_or_files_change() {
+    let data = data_dir();
+    let mut db = crate::test_support::fresh_schema_database_fast_at(&data);
+    for (field, value) in [
+        ("contextWindow", 4_095),
+        ("contextWindow", 2_000_001),
+        ("maxTokens", 255),
+        ("maxTokens", 4_098),
+        ("compactionReserveTokens", 1_023),
+        ("compactionReserveTokens", 2_049),
+        ("compactionKeepRecentTokens", 1_023),
+        ("compactionKeepRecentTokens", 2_049),
+    ] {
+        let mut request = json!({
+            "baseUrl": "https://gateway.example/v1", "modelId": "oct-model", "keyRevision": 0,
+            "apiKey": "fixture-key", "contextWindow": 4_097, "compactionEnabled": false,
+        });
+        request[field] = json!(value);
+        let edits = serde_json::from_value(request).unwrap();
+        assert!(save(&mut db, &data, edits).is_err(), "{field}={value}");
+    }
+    assert!(
+        common::current(db.connection(), AdapterKind::Pi)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!runtime_home(&data).join(MODELS_FILE).exists());
+    assert!(!runtime_home(&data).join(SETTINGS_FILE).exists());
+    assert!(!dsh_patch_file(&data).unwrap().exists());
 }
 
 #[test]
@@ -855,6 +976,7 @@ fn retired_managed_glm_catalog_rotates_to_deepseek_without_touching_the_key() {
             api_key: Some("sk-live-secret-1234".into()),
             reasoning: None,
             key_revision: 0,
+            ..SaveParams::default()
         },
     )
     .unwrap();

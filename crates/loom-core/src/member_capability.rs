@@ -1043,10 +1043,15 @@ fn catalog_from_pieces(
     let revision = canonical_json_digest(&json!(
         items
             .iter()
-            .map(|item| {
+            .zip(&pieces)
+            .map(|(item, piece)| {
                 let mut state = json!({
                     "id":item.id, "kind":item.kind, "origin":item.origin, "selected":item.selected,
                 });
+                // A rule can be edited in place without changing its id or any checkbox.
+                if piece.kind == "rule" {
+                    state["ruleDefinition"] = json!([piece.name, piece.scope, piece.body]);
+                }
                 if let Some(stamp) = &item.library {
                     state["libraryRevision"] = json!(stamp.revision_id);
                     state["libraryDigest"] = json!(stamp.content_digest);
@@ -1541,7 +1546,7 @@ mod tests {
             std::env::temp_dir().join(format!("loom-selected-rules-{}", Uuid::new_v4()));
         let directory =
             crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
-        let database = Database::open(&directory).unwrap();
+        let mut database = Database::open(&directory).unwrap();
         let store = McpConfigStore::new(directory.join("mcp.json"));
         let library = SkillLibraryService::new(directory.join("skill-library")).unwrap();
         crate::test_support::seed_test_members(&database).unwrap();
@@ -1597,6 +1602,34 @@ mod tests {
                 .iter()
                 .map(|rule| (rule.id.clone(), rule.body.clone(), rule.origin.clone()))
                 .collect::<Vec<_>>(),
+        );
+        // A saved draft must not silently select a different rule under the same id.
+        let before = get_member_capability_catalog(&database, &store, &agent_id).unwrap();
+        database
+            .connection()
+            .execute(
+                "UPDATE member_capability_item SET body='Check sources.' WHERE item_id='rule_cloud'",
+                [],
+            )
+            .unwrap();
+        let stale = MemberCapabilitySetParams {
+            agent_id: agent_id.clone(),
+            local_camp_id: None,
+            expected_revision: before.revision,
+            selections: vec![MemberCapabilitySelection {
+                kind: "rule".into(),
+                id: "rule_cloud".into(),
+                selected: true,
+            }],
+            acknowledge_high_risk: false,
+            reviewed_hooks: Vec::new(),
+        };
+        let error =
+            set_member_capability_catalog(&mut database, &store, &library, &stale).unwrap_err();
+        assert_eq!(capability_code(error), "capability.revision_conflict");
+        assert_eq!(
+            selected_rules(database.connection(), &agent_id).unwrap(),
+            rules
         );
         drop(database);
         std::fs::remove_dir_all(directory).unwrap();

@@ -1,3 +1,4 @@
+import '../../desktop/src/renderer/src/runtime-error-log'
 import { browserAuthStorage } from './auth-storage'
 import { acquireTabRecovery } from './tab-recovery'
 import { takeLoginTicket } from './login-ticket'
