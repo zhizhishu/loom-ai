@@ -19,7 +19,8 @@ import { MemberAvatar } from '../MemberAvatar'
 // 弹窗在 SSR 里没有 portal；只留 children，好让名单直接进静态 HTML（先例 empty-panels-more.test.tsx）。
 vi.mock('./Controls', async original => ({
   ...await original<typeof import('./Controls')>(),
-  SurfaceDialog: ({ children }: { children: ReactNode }) => children
+  SurfaceDialog: ({ children, presentation = 'modal', title }: { children: ReactNode; presentation?: string; title: string }) =>
+    createElement('section', { 'data-presentation': presentation, 'aria-label': title }, children)
 }))
 // 头像走真实 MemberAvatar 会去读浏览器能力；这里只验证 Studio 传下去的真实头像字段。
 vi.mock('../MemberAvatar', async () => {
@@ -242,6 +243,15 @@ describe('助手页直接使用传入的名单', () => {
     const roster = rosterMarkup(renderStudio())
     expect(roster).not.toContain('Retired')
     expect(roster.match(/ln-studio-person/g)).toHaveLength(3)
+  })
+
+  it('opens as a modal and binds sorting and menus only to live assistants, never the create entry', () => {
+    const html = renderStudio()
+    expect(html).toContain('data-presentation="modal" aria-label="助手管理"')
+    const roster = rosterMarkup(html)
+    expect(roster.match(/data-sortable-id="[^"]+"/g)).toEqual(['data-sortable-id="a-nova"', 'data-sortable-id="a-iris"'])
+    expect(roster.match(/aria-haspopup="menu"/g)).toHaveLength(2)
+    expect(roster.match(/aria-expanded="false"/g)).toHaveLength(2)
   })
 
   it('回显已保存头像，但不提供头像选择或编辑入口', () => {

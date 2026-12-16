@@ -8107,5 +8107,9 @@
   "还没确认记忆是否已交给助手。请刷新列表，或重试这次分配。": "Assignment not yet confirmed. Refresh the list or retry the assignment.",
   "还没确认记忆是否已交给助手：{0}。请刷新列表，或重试这次分配。": "Assignment not yet confirmed: {0}. Refresh the list or retry the assignment.",
   "设置已生效，列表刷新失败。请稍后再刷新：{0}": "Settings saved. Try refreshing the list later: {0}",
-  "列表刷新失败，请稍后再刷新：{0}": "Couldn’t refresh the list. Try refreshing later: {0}"
+  "列表刷新失败，请稍后再刷新：{0}": "Couldn’t refresh the list. Try refreshing later: {0}",
+  "没能保存助手顺序，请稍后重试": "Could not save the assistant order. Try again later.",
+  "编辑资料": "Edit profile",
+  "能力配置": "Configure capabilities",
+  "内置已就绪 · 使用已配置默认模型": "Built-in ready · Using configured default model"
 }

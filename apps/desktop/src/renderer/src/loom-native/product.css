@@ -25,12 +25,9 @@
 .ln-surface-title>div{min-width:0;overflow-wrap:anywhere}
 .ln-surface-title h2{font-size:16px;font-weight:650;margin:0;letter-spacing:-.01em}.ln-surface-title p{font-size:12px;color:var(--ln-muted);margin-top:4px}
 .ln-form-message{font-size:12px!important;line-height:1.6!important;padding:12px;border-radius:var(--ln-radius-lg);background:var(--ln-soft-fill);overflow-wrap:anywhere}.ln-form-message.is-error{color:var(--ln-danger);background:color-mix(in srgb,var(--ln-danger) 7%,transparent)}
-.ln-unsaved-notice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 20px;border-top:1px solid var(--ln-soft-line);font-size:13px;background:var(--ln-bg)}
-.ln-unsaved-notice>span{flex-basis:100%}
-.ln-unsaved-notice[role=alert]>.ln-action.is-danger{background:transparent!important}
-.ln-unsaved-notice[role=alert]>button:not(.ln-action){padding:8px 13px;border-radius:var(--ln-radius-md);font-size:12px;color:var(--ln-danger)}
-.ln-unsaved-notice[role=alert]>button:not(.ln-action):first-of-type{order:1;background:var(--ln-blue);color:#fff}
-.ln-unsaved-notice[role=alert]>.ln-action.is-danger:hover{background:color-mix(in srgb,var(--ln-danger) 7%,transparent)!important}
+.ln-surface-dialog.ln-rename-dialog{width:min(400px,calc(100vw - 32px))}
+.ln-rename-dialog>form{padding:18px 22px;overflow:auto}
+.ln-rename-dialog .ln-form-actions{border-top:0;padding-top:0}
 .ln-studio{height:min(720px,calc(100dvh - 70px))}.ln-studio-layout{display:grid;grid-template-columns:200px minmax(0,1fr);flex:1;min-height:0}
 .ln-studio-roster{padding:15px 10px;overflow:auto;border-right:1px solid var(--ln-soft-line);background:var(--ln-soft-fill)}
 .ln-studio-person{display:flex;align-items:center;gap:10px;padding:10px!important;width:100%;text-align:left;border-radius:11px!important;min-width:0}
@@ -69,7 +66,7 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 .ln-review-card{padding:13px;background:var(--ln-soft-fill);border-radius:12px;margin:12px 0}.ln-review-card h3{font-size:13px;margin-bottom:6px}.ln-review-card p{font-size:12px;color:var(--ln-muted);overflow-wrap:anywhere}.ln-review-card pre{font:11px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:170px;overflow:auto;margin-top:10px}
 .ln-room-dialog{width:min(650px,calc(100vw - 36px))}.ln-room-content{overflow:auto;padding:20px 25px 24px}.ln-room-people{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:18px}.ln-room-person{display:flex;gap:10px;cursor:pointer;min-width:0}.ln-room-person>span:not(.ln-avatar){min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}.ln-room-person strong{font-size:12px;font-weight:550}.ln-room-person small{font-size:10px;color:var(--ln-muted)}
 .ln-workspace-choice{display:flex;align-items:center;gap:10px;background:var(--ln-soft-fill);padding:13px;border-radius:12px;margin-bottom:16px}.ln-workspace-choice>span{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}.ln-workspace-choice strong{font-size:12px;font-weight:550}.ln-workspace-choice small{font-size:11px;color:var(--ln-muted);overflow-wrap:anywhere}.ln-workspace-choice .ln-action{background:var(--ln-bg)!important;flex-shrink:0}
-.ln-chat-members-trigger{position:absolute;right:12px;display:flex;align-items:center;gap:6px;border-radius:9px;padding:5px 7px;font-size:11px;color:var(--ln-muted);background:var(--ln-soft-fill)!important}
+.ln-chat-members-trigger{flex:none;display:flex;align-items:center;gap:6px;border-radius:9px;padding:5px 7px;font-size:11px;color:var(--ln-muted);background:var(--ln-soft-fill)!important}
 .ln-room-summary{padding:13px 0;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--ln-soft-line);margin-bottom:16px}.ln-room-summary>div{display:flex;gap:8px;align-items:center;font-size:12px}.ln-room-summary small{margin-left:auto;font-size:10px;color:var(--ln-muted)}
 /* 第一个勾选的成员负责回复：徽标放在选项上，而不是另给一个下拉（Mikka new-group-dialog.tsx:143-145）。 */
 .ln-room-person>span.ln-room-lead-badge{flex:0 0 auto;display:inline-flex;flex-direction:row;font-size:10px;color:var(--ln-muted);background:var(--ln-bg);border-radius:9px;padding:2px 6px;white-space:nowrap}
@@ -323,13 +320,9 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
   .ln-choice-menu{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
   .ln-surface-title>.ln-icon-button,.ln-surface-title .ln-page-back,.ln-choice-item,.ln-form-actions>.ln-action{min-height:44px}
   .ln-surface-title>.ln-icon-button{width:44px}
-  .ln-unsaved-notice{padding:12px 16px}
-  .ln-unsaved-notice>button{flex-basis:100%;min-height:44px}
-  .ln-unsaved-notice:has(>.is-primary)>button:not(.is-primary){order:1}
-  .ln-unsaved-notice[role=alert]>button:not(.ln-action):first-of-type{order:0}
-  :is(.ln-room-content,.ln-qc-form)>.ln-form-actions:has(>.ln-action.is-primary)>button{flex-basis:100%}
-  :is(.ln-room-content,.ln-qc-form)>.ln-form-actions:has(>.ln-action.is-primary)>button:not(.is-primary){order:1}
-  .ln-room-content>.ln-form-actions:has(>.ln-action.is-primary)>button.ln-text-action{order:2;min-height:44px}
+  :is(.ln-room-content,.ln-qc-form)>.ln-form-actions:not(.ln-room-actions):has(>.ln-action.is-primary)>button{flex-basis:100%}
+  :is(.ln-room-content,.ln-qc-form)>.ln-form-actions:not(.ln-room-actions):has(>.ln-action.is-primary)>button:not(.is-primary){order:1}
+  .ln-room-content>.ln-form-actions:not(.ln-room-actions):has(>.ln-action.is-primary)>button.ln-text-action{order:2;min-height:44px}
 }
 
 /* Members polish: Mikka 成员页 / PiBot 成员列表的行结构——头像、名字、运行端徽标、
@@ -360,8 +353,11 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 .ln-member-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex:0 0 auto}
 .ln-member-row-actions .ln-action{min-height:32px;padding:5px 9px;font-size:11px}
 .ln-room-person>span.ln-room-lead-badge,.ln-member-row-actions>.ln-room-lead-badge{display:inline-flex;flex-direction:row;align-items:center;flex:0 0 auto;font-size:10px;line-height:16px;color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 9%,transparent);border-radius:999px;padding:2px 7px;white-space:nowrap}
-.ln-members-empty{margin:4px 0 18px;border:1px dashed var(--ln-soft-line);border-radius:14px;background:var(--ln-soft-fill)}
-@media(max-width:520px){.ln-member-row{align-items:flex-start;flex-wrap:wrap}.ln-member-row-actions{width:100%;justify-content:flex-start;padding-left:45px}.ln-room-person{min-height:72px}.ln-member-runtime-badge{max-width:96px}}
+.ln-member-row-actions:empty{display:none}
+.ln-member-row-actions .ln-room-more{flex:none;width:34px;height:34px;color:var(--ln-muted)}
+.ln-member-row-actions .ln-room-more:is(:hover,[aria-expanded=true]){background:var(--ln-soft-fill);color:var(--ln-text)}
+.ln-members-quick-add{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;color:var(--ln-muted)}
+.ln-room-actions>.ln-text-action{margin-right:auto}
 
 /* Inline evidence diff: fit the chat column rather than imposing the drawer's
    520px line width. A wrapped replacement still occupies one comparison row. */

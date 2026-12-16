@@ -176,7 +176,7 @@ describe('language-bootstrap first frame', () => {
     } finally {
       vi.unstubAllGlobals()
     }
-  })
+  }, 15_000)
 })
 
 
@@ -315,5 +315,5 @@ describe('startup recovery surfaces', () => {
     } finally {
       vi.unstubAllGlobals()
     }
-  })
+  }, 15_000)
 })

@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactElement, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useUiText } from '../interface-language'
 import { Icon } from './icons'
+import './confirm-dialog.css'
 
 export type Choice = { value: string; label: string; description?: string; icon?: ReactNode; disabled?: boolean }
 
@@ -59,11 +60,53 @@ export function FormMessage({ error, children }: { error?: boolean; children: Re
   return <p className={`ln-form-message ${error ? 'is-error' : ''}`} role={error ? 'alert' : 'status'}>{children}</p>
 }
 
-export function UnsavedNotice({ onDiscard, onKeep }: { onDiscard(): void; onKeep(): void }) {
+export interface ConfirmDialogProps {
+  open: boolean
+  title: string
+  description?: string
+  theme?: 'day' | 'night'
+  confirmLabel?: string
+  cancelLabel?: string
+  danger?: boolean
+  busy?: boolean
+  onConfirm(): void
+  onCancel(): void
+}
+
+export function ConfirmDialog(props: ConfirmDialogProps): ReactElement {
+  const { open, title, description, theme = 'day', confirmLabel, cancelLabel, danger, busy, onConfirm, onCancel } = props
   const t = useUiText()
-  return <div className="ln-unsaved-notice" role="alert">
-    <span>{t('改动还没保存')}</span>
-    <button type="button" className="ln-action is-danger" onClick={onDiscard}>{t('放弃修改并关闭')}</button>
-    <button type="button" className="ln-action is-primary" onClick={onKeep}>{t('继续编辑')}</button>
-  </div>
+  const opener = useRef<HTMLElement | null>(null)
+  return <Dialog.Root open={open} onOpenChange={next => { if (!next && !busy) onCancel() }}>
+    <Dialog.Portal>
+      <div className="ln-portal" data-theme={theme}>
+        <Dialog.Overlay className="ln-modal-backdrop ln-confirm-backdrop" data-slot="dialog-backdrop"/>
+        <Dialog.Content className="ln-surface-dialog ln-confirm-dialog ln-unsaved-notice" role="alertdialog"
+          aria-busy={busy} {...(!description ? { 'aria-describedby': undefined } : {})}
+          onOpenAutoFocus={() => { opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }}
+          onCloseAutoFocus={() => { if (document.activeElement === document.body) opener.current?.focus({ preventScroll: true }) }}>
+          <Dialog.Title>{title}</Dialog.Title>
+          {description && <Dialog.Description>{description}</Dialog.Description>}
+          <div className="ln-confirm-actions">
+            <button type="button" className={danger ? 'ln-action is-primary' : 'ln-action'} disabled={busy} onClick={onCancel}>{cancelLabel ?? t('取消')}</button>
+            <button type="button" className={danger ? 'ln-action is-danger' : 'ln-action is-primary'} disabled={busy} onClick={onConfirm}>{confirmLabel ?? t('确认')}</button>
+          </div>
+        </Dialog.Content>
+      </div>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
+export function UnsavedNotice(props: {
+  onDiscard(): void
+  onKeep(): void
+  open?: boolean
+  theme?: 'day' | 'night'
+  title?: string
+  description?: string
+}): ReactElement {
+  const t = useUiText()
+  const { open, theme, title, description, onKeep, onDiscard } = props
+  return <ConfirmDialog open={open ?? true} theme={theme} title={title ?? t('改动还没保存')} description={description}
+    danger cancelLabel={t('继续编辑')} confirmLabel={t('放弃修改并关闭')} onCancel={onKeep} onConfirm={onDiscard}/>
 }

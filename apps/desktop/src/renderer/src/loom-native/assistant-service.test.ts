@@ -24,6 +24,7 @@ import {
   createAssistant,
   piPurgeNeedsFileGrant,
   readAssistantRuntimeOptions,
+  reorderAssistants,
   saveAssistantAvatar,
   saveAssistantIdentity,
   saveAssistantRuntime,
@@ -161,6 +162,24 @@ function client(request: unknown): ThreadClient {
   return { request } as unknown as ThreadClient
 }
 
+describe('reorderAssistants', () => {
+  it('sends one ordered roster with a fresh command ID', async () => {
+    const ids = ['b', 'a', 'c'] as const
+    const request = vi.fn(async () => ({ ...applied({ orderedAgentIds: ids }), commandType: 'members.reorder' }))
+    await expect(reorderAssistants(client(request), ids)).resolves.toBeUndefined()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith('members.reorder', {
+      commandId: expect.any(String), command: { orderedAgentIds: ['b', 'a', 'c'] }
+    })
+  })
+
+  it('surfaces stale rosters and missing receipts so the optimistic list can roll back', async () => {
+    const request = vi.fn().mockResolvedValueOnce({ status: 'rejected', code: 'agent_profile.invalid_order' }).mockResolvedValueOnce(null)
+    await expect(reorderAssistants(client(request), ['a'])).rejects.toThrow('助手名单变了')
+    await expect(reorderAssistants(client(request), ['a'])).rejects.toThrow('没能保存助手顺序')
+  })
+})
+
 describe('assistant Runtime registry', () => {
   it('lists Pi first as the built-in primary brain and still claims nothing about installation', () => {
     expect([...ASSISTANT_RUNTIME_KINDS]).toEqual(['pi', 'claude-code-cli', 'codex-cli', 'deepseek-harness'])
@@ -267,8 +286,14 @@ describe('assistant Runtime catalogue', () => {
         snapshot: { ...installation().snapshot!, models: [] }
       })
     ])))
-    expect(assistantRuntimeAvailabilityLabel(noModels.find(option => option.kind === 'pi')!))
-      .toBe('0 个可选模型 · 默认模型需运行验证')
+    const configured = noModels.find(option => option.kind === 'pi')!
+    expect(assistantRuntimeAvailabilityLabel(configured)).toBe('内置已就绪 · 使用已配置默认模型')
+    await changeInterfaceLanguage(languageTestApi, 'en')
+    try {
+      expect(assistantRuntimeAvailabilityLabel(configured)).toBe('Built-in engine ready · Using the configured default model')
+    } finally {
+      await changeInterfaceLanguage(languageTestApi, 'zh-CN')
+    }
 
     // A computer without Pi gets an instruction, and each external program names
     // itself instead of reporting a discovery state nobody can act on.
@@ -290,8 +315,10 @@ describe('assistant Runtime catalogue', () => {
     expect(assistantRuntimeAvailabilityLabel(notReady.find(option => option.kind === 'claude-code-cli')!))
       .toBe('需要检查配置')
     const ready = await readAssistantRuntimeOptions(client(vi.fn(async () => [installation()])))
-    expect(assistantRuntimeAvailabilityLabel(ready.find(option => option.kind === 'claude-code-cli')!))
-      .toBe('1 个可选模型')
+    const external = ready.find(option => option.kind === 'claude-code-cli')!
+    expect(assistantRuntimeAvailabilityLabel(external)).toBe('1 个可选模型')
+    expect(assistantRuntimeAvailabilityLabel({ ...external, models: [] }))
+      .toBe('0 个可选模型 · 默认模型需运行验证')
   })
 
   it('splits the picker into the built-in Runtime and the external programs', async () => {

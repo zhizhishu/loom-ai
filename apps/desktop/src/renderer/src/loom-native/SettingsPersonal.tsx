@@ -27,7 +27,7 @@ import { useInterfaceLanguage, useInterfaceLanguageSnapshot, useUiText } from '.
 import { useAppUpdates } from '../useAppUpdates'
 import { WindowCloseSettings } from '../WindowCloseSettings'
 import type { AgentProfile } from './types'
-import { ChoiceMenu, SurfaceDialog, UnsavedNotice, type Choice } from './Controls'
+import { ChoiceMenu, UnsavedNotice, type Choice } from './Controls'
 import { SettingRow, SettingsLoading, SettingsSaveError, SettingsSection } from './SettingsPrimitives'
 import { ComposerSendPreference } from './ComposerSendPreference'
 
@@ -180,10 +180,8 @@ export function AccountSection({ theme, onLogout, onRefreshWorkspace, onAccountD
         <button type="button" className="ln-action is-danger" onClick={onLogout}>{t('退出当前连接')}</button>
       </SettingRow>
     </SettingsSection>}
-    <SurfaceDialog open={asksToCollapse} title={t('放弃对个人资料的修改？')} theme={theme}
-      onClose={() => setAsksToCollapse(false)} className="ln-room-dialog">
-      <UnsavedNotice onKeep={() => setAsksToCollapse(false)} onDiscard={() => { setAsksToCollapse(false); collapse() }}/>
-    </SurfaceDialog>
+    <UnsavedNotice open={asksToCollapse} theme={theme} title={t('放弃对个人资料的修改？')}
+      onKeep={() => setAsksToCollapse(false)} onDiscard={() => { setAsksToCollapse(false); collapse() }}/>
   </>
 }
 

@@ -171,7 +171,8 @@ function NextRunsPreview({ draft, service, paused }: {
   </section>
 }
 
-export function AutomationWorkspace({ environment, agents, onOpenThread, onDirtyChange }: {
+export function AutomationWorkspace({ environment, agents, theme, onOpenThread, onDirtyChange }: {
+  theme?: 'day' | 'night'
   environment: Pick<BusinessEnvironment, 'client' | 'selectWorkspaceDirectory'>
   agents: readonly AgentProfile[]
   /** Open a run thread through the app's ordinary conversation navigation. */
@@ -505,9 +506,9 @@ export function AutomationWorkspace({ environment, agents, onOpenThread, onDirty
             title={t('只删除定时任务，保留运行记录和对话')} onClick={() => setConfirmDelete(true)}>{t('删除')}</button>}
         </div>}
         {runNotice && <p className="ln-automation-run-notice" data-run-status={runNotice.status} role="status">{runNotice.text}</p>}
-        {pendingSelection && <div className="ln-automation-guard"><UnsavedNotice
+        {pendingSelection && <UnsavedNotice theme={theme}
           onKeep={() => setPendingSelection(null)}
-          onDiscard={() => { const target = pendingSelection.view; setPendingSelection(null); applySelection(target) }}/></div>}
+          onDiscard={() => { const target = pendingSelection.view; setPendingSelection(null); applySelection(target) }}/>}
         {active && <div className="ln-automation-runs">
           <h3>{t('运行记录')}</h3>
           {runs.length === 0 && <p className="ln-automation-meta">{t('尚未运行')}</p>}

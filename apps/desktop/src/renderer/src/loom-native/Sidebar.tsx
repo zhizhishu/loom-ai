@@ -3,7 +3,9 @@ import type { HiddenThreadItem, AgentProfile, ConversationItem } from './types'
 import { Avatar, LoomMark } from './Avatar'
 import { GroupAvatar } from './GroupAvatar'
 import { Icon, IconButton } from './icons'
+import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { sortConversationItems } from './conversation-order'
+import { useSortableList } from './useSortableList'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { formatThreadTitle } from '../camp-title'
 import { displayAgentName, displayAgentRole } from '../seed-copy'
@@ -32,7 +34,9 @@ function assistantStatus(agent: AgentProfile): string {
   return agent.presence === 'present' ? uiAttribute('在线') : ''
 }
 
-export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null, automationsOpen = false, onOpenAutomations }: {
+export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null, automationsOpen = false, onOpenAutomations,
+  theme, onManageMembers, onRenameConversation, onHideConversation, onDeleteConversation, onReorder
+}: {
   agents: AgentProfile[]; items: ConversationItem[]; selectedId: string | null; loading: boolean
   onSelect(item: ConversationItem): void
   /** 列表头的 ＋ 只开新群聊；新助手是左侧 rail 那一个 ＋。 */
@@ -48,16 +52,23 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   /** 定时任务 is a first-class page beside conversations, not a thread. */
   automationsOpen?: boolean
   onOpenAutomations?(): void
+  theme?: 'day' | 'night'
+  onManageMembers?(item: ConversationItem): void
+  onRenameConversation?(item: ConversationItem): void
+  onHideConversation?(item: ConversationItem): void
+  onDeleteConversation?(item: ConversationItem): void
+  onReorder?(orderedIds: string[]): void
 }) {
   // 副标题在渲染时才本地化（`uiAttribute` 读实时语言），所以语言切换必须重画这一层。
-  useInterfaceLanguage()
+  const english = useInterfaceLanguage() === 'en'
+  const [menu, setMenu] = useState<{ id: string; anchor: { x: number; y: number } } | null>(null)
   const [showHidden, setShowHidden] = useState(false)
   // 隐藏 = 从我的列表拿出去（Mikka 群行的 hidden，bot-list.tsx:54-55）：群还在，
   // 只是主列表不再列它，恢复后重新出现。
   const hiddenIds = new Set(hidden.map(row => row.id))
   const visible = items.filter(item => item.threadId === null || !hiddenIds.has(item.threadId))
-  // 置顶 → 时间 → 名字；没有置顶事实时就是「最新在上，同一时间按名字」。
-  const rows = sortConversationItems(visible)
+  // 接入排序时，数据层已经把新对话和手动顺序合并好了。
+  const rows = onReorder ? visible : sortConversationItems(visible)
   // PiBot hero：主助手先从普通列表里拿出来。身份只认 Core 投影的
   // `isBuiltinPiPrimary` 和既有会话行；没有标志就不猜首位、不显示 hero。
   const primaryAgent = agents.find(agent =>
@@ -65,6 +76,11 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   )
   const primaryItem = primaryAgent ? rows.find(item => item.agentId === primaryAgent.agentId && item.missionId === null && item.threadId === null) : undefined
   const listRows = primaryItem ? rows.filter(item => item.id !== primaryItem.id) : rows
+  const sortable = useSortableList({
+    ids: onReorder ? listRows.map(item => item.id) : [],
+    onReorder: ids => onReorder?.(ids),
+    onLongPressMenu: (id, anchor) => setMenu({ id, anchor })
+  })
   const compact = rows.length > 8
   const groupMembers = (item: ConversationItem): AgentProfile[] | null => {
     const roster = item.threadId === null ? undefined : groupRosters?.[item.threadId]
@@ -87,20 +103,45 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
     return item.subtitle || uiAttribute('开始对话')
   }
 
+  const menuRow = menu && rows.find(row => row.id === menu.id)
+  const actions: ContextActionItem[] = []
+  if (menuRow) {
+    const { agentId, threadId } = menuRow
+    if (agentId && onEditAssistant) actions.push({
+      id: 'edit', label: english ? 'Assistant settings' : '打开助手设置', icon: 'settings', onSelect: () => onEditAssistant(agentId)
+    })
+    if (threadId) {
+      if (onManageMembers) actions.push({ id: 'members', label: english ? 'Manage group members' : '管理群成员', icon: 'people', onSelect: () => onManageMembers(menuRow) })
+      if (onRenameConversation) actions.push({ id: 'rename', label: uiAttribute('重命名对话'), onSelect: () => onRenameConversation(menuRow) })
+      if (onHideConversation) actions.push({ id: 'hide', label: english ? 'Hide thread' : '隐藏对话', icon: 'archive', onSelect: () => onHideConversation(menuRow) })
+      if (onDeleteConversation) actions.push({ id: 'delete', label: english ? 'Delete thread' : '删除对话', separatorBefore: true, danger: true, onSelect: () => onDeleteConversation(menuRow) })
+    }
+  }
+  const moreButton = (item: ConversationItem, title: string) => {
+    if (!(item.agentId && onEditAssistant) && !(item.threadId && (onManageMembers || onRenameConversation || onHideConversation || onDeleteConversation))) return null
+    return <button type="button" className="ln-conversation-more" aria-haspopup="menu"
+      aria-expanded={menuRow?.id === item.id} aria-label={`${uiAttribute('更多操作')}：${title}`} title={uiAttribute('更多操作')}
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        setMenu({ id: item.id, anchor: { x: rect.left, y: rect.bottom + 4 } })
+      }}>
+      <Icon name="more" size={16}/>
+    </button>
+  }
+
   return <aside className="ln-sidebar" aria-label={uiAttribute('会话列表')}>
     <header className="ln-sidebar-head"><LoomMark/><div className="ln-sidebar-tools"><IconButton icon="panel" label={uiAttribute('收起会话列表')} onClick={onCollapse}/><IconButton icon="plus" label={uiAttribute('新建群聊')} onClick={onCreate}/></div></header>
-    <div className="ln-conversations">
+    <div className="ln-conversations" onDragStart={event => event.preventDefault()}>
       {loading && items.length === 0 && <div className="ln-loading" role="status">{uiAttribute('正在加载对话…')}</div>}
-      {primaryAgent && primaryItem && <div className={`ln-primary-hero ${selectedId === primaryItem.id ? 'is-selected' : ''}`}>
+      {primaryAgent && primaryItem && <div {...sortable.bindItem(primaryItem.id)} className={`ln-primary-hero ${selectedId === primaryItem.id ? 'is-selected' : ''}`}>
         <button type="button" className="ln-primary-hero-main" onClick={() => onSelect(primaryItem)} aria-current={selectedId === primaryItem.id ? 'page' : undefined}
           aria-label={`${displayAgentName(primaryAgent)}，${assistantStatus(primaryAgent) || uiAttribute('助手')}${primaryItem.unread ? `，${uiAttribute('有未读消息')}` : ''}`}>
           <Avatar agent={primaryAgent} size={48}/>
           <span className="ln-primary-copy"><strong>{displayAgentName(primaryAgent)}<em>{uiAttribute('主助手')}</em></strong><span>{displayAgentRole(primaryAgent) || (primaryItem.subtitleOrigin === 'lead-name' ? displayAgentName(primaryAgent) : primaryItem.subtitle) || assistantStatus(primaryAgent) || uiAttribute('开始对话')}</span></span>
           {primaryItem.unread && <i className="ln-unread-dot" aria-label={uiAttribute('有未读消息')}/>}
         </button>
-        {onEditAssistant && <button type="button" className="ln-conversation-edit ln-primary-edit" aria-label={`${uiAttribute('编辑助手')}：${displayAgentName(primaryAgent)}`}
-          title={uiAttribute('编辑资料、能力和 AI 引擎')} onClick={() => onEditAssistant(primaryAgent.agentId)}>
-          <Icon name="settings" size={14}/></button>}
+        {moreButton(primaryItem, displayAgentName(primaryAgent))}
       </div>}
       {listRows.map(item => {
         const members = groupMembers(item)
@@ -108,6 +149,7 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
         const time = formatConversationTime(item.updatedAt)
         const status = item.connectionLabel || (agent ? assistantStatus(agent) : '')
         return <div className={`ln-conversation-row${selectedId === item.id ? ' is-selected' : ''} ${compact ? 'is-compact' : 'is-detailed'}`} key={item.id}
+          data-sortable-id={item.id} {...sortable.bindItem(item.id)}
           data-unread={item.unread || undefined} data-pinned={item.pinned || undefined} data-working={item.working || undefined}>
           <button type="button" className="ln-conversation-main" onClick={() => onSelect(item)}
             aria-current={selectedId === item.id ? 'page' : undefined} title={rowTitle(item, agent)}
@@ -120,10 +162,7 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
               {item.unread && <i className="ln-unread-dot"/>}
             </span>
           </button>
-          {onEditAssistant && item.agentId && agent && <button type="button"
-            className="ln-conversation-edit" aria-label={`${uiAttribute('编辑助手')}：${agent ? displayAgentName(agent) : rowTitle(item, agent)}`}
-            title={uiAttribute('编辑资料、能力和 AI 引擎')} onClick={() => onEditAssistant(item.agentId!)}>
-            <Icon name="settings" size={14}/></button>}
+          {moreButton(item, rowTitle(item, agent))}
         </div>
       })}
       {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('还没有对话')}</EmptyTitle><EmptyDescription>{uiAttribute('先新建一个助手或群聊')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{uiAttribute('新建群聊')}</button></EmptyContent></Empty>}
@@ -144,5 +183,8 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
         </div>)}
       </div>}
     </div>}
+    {menu && menuRow && <ContextActionMenu open anchor={menu.anchor} items={actions} theme={theme}
+      title={rowTitle(menuRow, agents.find(agent => agent.agentId === menuRow.agentId))}
+      onClose={() => setMenu(null)}/>}
   </aside>
 }
