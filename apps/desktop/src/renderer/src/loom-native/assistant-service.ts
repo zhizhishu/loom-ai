@@ -20,7 +20,7 @@ import {
   type IdentityDraft
 } from '../member-identity-draft'
 import { assertApplied } from '../member-runtime-commands'
-import { uiAttribute } from '../interface-language'
+import { getInterfaceLanguage, uiAttribute } from '../interface-language'
 import { displayAgentName, displayAgentPurpose, displayAgentRole } from '../seed-copy'
 
 /**
@@ -33,6 +33,20 @@ import { displayAgentName, displayAgentPurpose, displayAgentRole } from '../seed
  */
 
 type Reader = Pick<ThreadClient, 'request'>
+
+export async function reorderAssistants(client: Reader, orderedAgentIds: readonly string[]): Promise<void> {
+  const result = await client.request<StoredCommandResult | null>('members.reorder', {
+    commandId: newCommandId(),
+    command: { orderedAgentIds: [...orderedAgentIds] }
+  })
+  if (result?.status !== 'applied') {
+    const english = getInterfaceLanguage() === 'en'
+    if (result?.code === 'agent_profile.invalid_order') {
+      throw new Error(english ? 'The assistant list changed. Refresh it and try reordering again.' : '助手名单变了，请刷新后重新排序')
+    }
+    throw new Error(english ? 'Could not save the assistant order. Try again later.' : '没能保存助手顺序，请稍后重试')
+  }
+}
 
 // ------------------------------------------------------------- runtime registry
 
@@ -352,8 +366,8 @@ export function assistantRuntimeZones(options: readonly AssistantRuntimeOption[]
 
 /**
  * The one-line Runtime fact a Runtime picker shows under each Runtime name.
- * Pi is the built-in primary assistant, so it states only how many models it can
- * run. A Runtime without an installation names the program to install on this
+ * Pi can use its configured default even without a catalogue. A Runtime
+ * without an installation names the program to install on this
  * computer instead of a 「尚未发现」 nobody can act on.
  */
 export function assistantRuntimeAvailabilityLabel(option: AssistantRuntimeOption): string {
@@ -361,6 +375,9 @@ export function assistantRuntimeAvailabilityLabel(option: AssistantRuntimeOption
   if (!option.usable) {
     if (port.builtinPrimary) return uiAttribute('内置主助手需要连接本机 Pi')
     return option.installation ? uiAttribute('需要检查配置') : uiAttribute('在这台主机安装 {0} 后自动出现', port.label)
+  }
+  if (port.builtinPrimary && option.models.length === 0) {
+    return getInterfaceLanguage() === 'en' ? 'Built-in engine ready · Using the configured default model' : '内置已就绪 · 使用已配置默认模型'
   }
   return uiAttribute('{0} 个可选模型', option.models.length) + (option.models.length === 0 ? uiAttribute(' · 默认模型需运行验证') : '')
 }

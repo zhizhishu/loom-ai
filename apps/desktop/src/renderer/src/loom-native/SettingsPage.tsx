@@ -11,7 +11,7 @@ import type { WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment, CloudPeopleApi, CloudUser, CloudUserCreation } from '../business-environment'
 import { uiAttribute, useUiText } from '../interface-language'
 import type { AgentProfile } from './types'
-import { FormMessage, SurfaceDialog } from './Controls'
+import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
 import { Avatar } from './Avatar'
 import { Icon } from './icons'
 import { writeClipboardText } from '../clipboard'
@@ -209,15 +209,12 @@ export function SettingsPage({
         </SectionErrorBoundary>
       </div>
     </main>
-    <SurfaceDialog open={pendingLeave !== null} title={leaveTitle} theme={theme} onClose={keepEditing} className="ln-room-dialog">
-      <div className="ln-unsaved-notice" role="alert">
-        <span>{busyOnly
-          ? t('个人资料里还有操作在进行中；离开后这次操作的结果不会再显示。')
-          : t('还有未保存的修改。')}</span>
-        <button type="button" onClick={keepEditing}>{t('继续编辑')}</button>
-        <button type="button" onClick={confirmLeave}>{busyOnly ? t('仍然离开') : t('放弃修改并关闭')}</button>
-      </div>
-    </SurfaceDialog>
+    <ConfirmDialog open={pendingLeave !== null} title={leaveTitle} theme={theme} danger
+      description={busyOnly
+        ? t('个人资料里还有操作在进行中；离开后这次操作的结果不会再显示。')
+        : t('还有未保存的修改。')}
+      cancelLabel={t('继续编辑')} confirmLabel={busyOnly ? t('仍然离开') : t('放弃修改并关闭')}
+      onCancel={keepEditing} onConfirm={confirmLeave}/>
   </div>
 }
 

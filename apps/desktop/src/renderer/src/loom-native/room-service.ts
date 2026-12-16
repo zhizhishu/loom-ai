@@ -10,6 +10,7 @@ import type {
   StoredCommandResult,
   ThreadCreationPreflight,
   ThreadMemberRemovalPreview,
+  ThreadOpenProjection,
   ThreadSnapshot,
   WorkspaceInspection,
   WorkspaceSelection
@@ -494,6 +495,42 @@ export async function changeRoomLead(port: RoomPort, input: RoomLeadChangeInput)
   if (outcome.kind === 'rejected') throw new LoomCommandRejected(outcome.result)
 }
 
+async function submitRoomChange(
+  port: RoomPort,
+  method: 'threads.rename' | 'threads.delete',
+  command: { threadId: string; expectedVersion: number; title?: string; force?: boolean }
+): Promise<void> {
+  if (!command.threadId) throw new Error(uiAttribute('当前会话尚未准备好。'))
+  if (!Number.isInteger(command.expectedVersion) || command.expectedVersion < 1) {
+    throw new Error(uiAttribute('会话版本未知，请重新读取会话后再试。'))
+  }
+  const outcome = classifyRoomCommand(await port.request(method, { commandId: newCommandId(), command }))
+  if (outcome.kind === 'unknown') throw new Error(outcome.message)
+  if (outcome.kind === 'rejected') throw new LoomCommandRejected(outcome.result)
+  if (outcome.result.payload.threadId !== command.threadId) throw new Error(UNKNOWN_COMMAND_RESULT)
+}
+
+export async function renameRoom(port: RoomPort, input: {
+  threadId: string
+  title: string
+  expectedVersion: number
+}): Promise<void> {
+  const title = normalizeRoomName(input.title)
+  if (!title) throw new Error(uiAttribute('请填写群聊名称。'))
+  if (Array.from(title).length > ROOM_NAME_MAX_LENGTH) throw new Error(uiAttribute('对话名称最多 80 个字符。'))
+  await submitRoomChange(port, 'threads.rename', { threadId: input.threadId.trim(), title, expectedVersion: input.expectedVersion })
+}
+
+export async function deleteRoom(port: RoomPort, input: {
+  threadId: string
+  expectedVersion: number
+  force?: boolean
+}): Promise<void> {
+  await submitRoomChange(port, 'threads.delete', {
+    threadId: input.threadId.trim(), expectedVersion: input.expectedVersion, force: input.force ?? false
+  })
+}
+
 // --------------------------------------------------------------- removal
 
 /**
@@ -523,7 +560,10 @@ export async function readRoomMemberRemovalPreview(
   if (value.threadId !== threadId || value.agentId !== agentId) throw new Error(REMOVAL_PREVIEW_UNREADABLE)
   if (!Number.isInteger(value.membershipGeneration) || value.membershipGeneration < 1) throw new Error(REMOVAL_PREVIEW_UNREADABLE)
   if (!Number.isInteger(value.membershipVersion) || value.membershipVersion < 1) throw new Error(REMOVAL_PREVIEW_UNREADABLE)
-  if (typeof value.removable !== 'boolean') throw new Error(REMOVAL_PREVIEW_UNREADABLE)
+  if (typeof value.removable !== 'boolean' || typeof value.isDefaultLead !== 'boolean' ||
+    !Number.isInteger(value.remainingMemberCount) || value.remainingMemberCount < 0) {
+    throw new Error(REMOVAL_PREVIEW_UNREADABLE)
+  }
   return value
 }
 
@@ -536,9 +576,11 @@ export interface RoomMemberRemoveInput {
   /** 批内允许主助手在没有继任者时也移出。M9-1c 后「退出群聊」不再走这里：它只隐藏，
    * 移出助手始终是逐个人的显式动作，所以这条路径默认关闭，也只有显式调用者才打开。 */
   allowLeadWithoutSuccessor?: boolean
+  autoHandoverLead?: boolean
+  activeAgentIds?: readonly string[]
 }
 
-/** No replacement is ever invented here: `changeRoomLead` hands the group over first. */
+/** The removal carries only Core's latest membership revisions, not the thread version. */
 export function roomMemberRemoveParams(commandId: string, preview: RoomMemberRemovalPreview): unknown {
   return {
     commandId,
@@ -583,6 +625,44 @@ export async function removeRoomMembers(
   port: RoomPort,
   input: RoomMemberRemoveInput
 ): Promise<RoomMemberRemoveOutcome> {
+  return removeMembers(port, input)
+}
+
+export async function removeRoomMemberDirect(port: RoomPort, input: {
+  threadId: string
+  agentId: string
+  expectedVersion: number
+  successorAgentId?: string | null
+}): Promise<RoomMemberRemoveOutcome> {
+  const threadId = input.threadId.trim()
+  const successorAgentId = input.successorAgentId?.trim()
+  return removeMembers(port, { threadId, agentIds: [input.agentId] },
+    successorAgentId ? { threadId, successorAgentId, expectedVersion: input.expectedVersion } : undefined)
+}
+
+// A removal preview has membership revisions but no thread version. Resolve the latter from
+// the live roster only for batch handovers. A direct confirmation already pins both values.
+async function batchHandover(
+  port: RoomPort, input: RoomMemberRemoveInput, preview: RoomMemberRemovalPreview
+): Promise<RoomLeadChangeInput> {
+  const { threadId, agentId } = preview
+  const room = await port.request<ThreadOpenProjection>('threads.open', { threadId, traceId: newCommandId() })
+  if (room?.thread?.id !== threadId || room.thread.defaultLeadAgentId !== agentId ||
+    room.thread.membershipGeneration !== preview.membershipGeneration) {
+    throw new Error(uiAttribute('名册已发生变化，请在刷新后重试。'))
+  }
+  const eligible = room.members.filter(m => m.membershipStatus === 'active' && !m.leaveRequestedAt &&
+    m.profilePresence === 'present' && !input.agentIds.includes(m.agentId))
+  const order = input.activeAgentIds ?? room.members.map(m => m.agentId)
+  const after = order.indexOf(agentId) + 1
+  const successorAgentId = [...order.slice(after), ...order.slice(0, after)].find(id => eligible.some(m => m.agentId === id))
+  if (!successorAgentId) throw new Error(ROOM_LEAD_REMOVAL_BLOCKED)
+  return { threadId, successorAgentId, expectedVersion: room.thread.version }
+}
+
+async function removeMembers(
+  port: RoomPort, input: RoomMemberRemoveInput, confirmedLead?: RoomLeadChangeInput
+): Promise<RoomMemberRemoveOutcome> {
   const threadId = input.threadId.trim()
   if (threadId === '') throw new Error(uiAttribute('当前会话尚未准备好。'))
   const agentIds = [...new Set(input.agentIds.filter(agentId => typeof agentId === 'string' && agentId !== ''))]
@@ -593,24 +673,41 @@ export async function removeRoomMembers(
       outcome.failures.push({ agentId, message })
       for (const remaining of agentIds.slice(index + 1)) outcome.failures.push({ agentId: remaining, message })
     }
-    // Every removal advances the Camp generation, so the CAS values come from a fresh preview;
-    // an unreadable preview stops the batch instead of guessing the roster.
-    const read: { preview: RoomMemberRemovalPreview } | { failure: string } =
-      await readRoomMemberRemovalPreview(port, threadId, agentId).then(
-        value => ({ preview: value }),
-        error => ({ failure: readErrorMessage(error) })
-      )
-    if ('failure' in read) {
-      stop(read.failure)
-      break
-    }
-    const preview = read.preview
-    if (!preview.removable) {
-      outcome.failures.push({ agentId, message: uiAttribute('该助手已不在群里，请刷新后重试。') })
-      continue
-    }
-    if (preview.isDefaultLead && input.allowLeadWithoutSuccessor !== true) {
-      stop(ROOM_LEAD_REMOVAL_BLOCKED)
+    let preview: RoomMemberRemovalPreview
+    try {
+      preview = await readRoomMemberRemovalPreview(port, threadId, agentId)
+      if (!preview.removable) {
+        outcome.failures.push({ agentId, message: uiAttribute('该助手已不在群里，请刷新后重试。') })
+        continue
+      }
+      if (confirmedLead && !preview.isDefaultLead) {
+        stop(uiAttribute('名册已发生变化，请在刷新后重试。'))
+        break
+      }
+      if (!preview.remainingMemberCount && (confirmedLead || input.autoHandoverLead || !input.allowLeadWithoutSuccessor)) {
+        stop(ROOM_LEAD_REMOVAL_BLOCKED)
+        break
+      }
+      if (preview.isDefaultLead && (confirmedLead || input.autoHandoverLead)) {
+        const handover = confirmedLead ?? await batchHandover(port, input, preview)
+        if (handover.successorAgentId === agentId) {
+          stop(ROOM_LEAD_REMOVAL_BLOCKED)
+          break
+        }
+        await changeRoomLead(port, handover)
+        outcome.nextDefaultLeadAgentId = handover.successorAgentId
+        const fresh = await readRoomMemberRemovalPreview(port, threadId, agentId)
+        if (!fresh.removable || fresh.isDefaultLead || fresh.remainingMemberCount < 1) {
+          stop(uiAttribute('名册已发生变化，请在刷新后重试。'))
+          break
+        }
+        preview = fresh
+      } else if (preview.isDefaultLead && input.allowLeadWithoutSuccessor !== true) {
+        stop(ROOM_LEAD_REMOVAL_BLOCKED)
+        break
+      }
+    } catch (error) {
+      stop(readErrorMessage(error))
       break
     }
     let step: RoomCommandOutcome

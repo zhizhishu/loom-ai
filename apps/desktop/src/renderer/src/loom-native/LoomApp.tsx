@@ -20,7 +20,8 @@ import { Avatar } from './Avatar'
 import { Icon, IconButton } from './icons'
 import './native.css'
 import './product.css'
-import { SurfaceDialog, UnsavedNotice } from './Controls'
+import './mobile-polish-wave8.css'
+import { ConfirmDialog, FormMessage, SurfaceDialog, UnsavedNotice } from './Controls'
 import { panelFor, modeFor, readPanelPreference } from './workspace-panel'
 import { searchWorkspace } from './workspace-search'
 import { WorkspaceSearch } from './WorkspaceSearch'
@@ -37,13 +38,13 @@ import { storedPanelWidth, fittedPanelWidths, type PanelSide, type PanelWidths }
 import { SetupChecklist } from './SetupChecklist'
 import { readWorkspaceDefault } from './workspace-defaults'
 import { readMcpConnections } from './mcp-service'
-import { resolveRoomPermission, roomPort, type RoomPort } from './room-service'
+import { normalizeRoomName, resolveRoomPermission, ROOM_NAME_MAX_LENGTH, roomPort, type RoomPort } from './room-service'
 import { useInterfaceLanguage, useUiText } from '../interface-language'
 import { formatThreadTitle } from '../camp-title'
 import { displayAgentCopy } from '../seed-copy'
 import { useAppUpdates } from '../useAppUpdates'
 import { UpdateRailBadge, updateApiForShell } from './UpdateRailBadge'
-import type { SendRecipients } from './service'
+import { readThreadSnapshot, type SendRecipients } from './service'
 import { composerRecipients } from './group-mentions'
 
 // Load optional editors only when opened; keep them mounted after first use so
@@ -57,6 +58,9 @@ type Props = { environment: BusinessEnvironment; remoteConnection?: ReactNode; o
   /** Web only: the linked section and the hook that keeps `?section=` in step; Desktop passes neither. */
   initialSettingsSection?: SettingsSectionId | null; onSettingsSectionChange?(section: SettingsSectionId | null): void }
 type Draft = { text: string; files: File[]; quote?: ArtifactQuote | null }
+type ThreadAction = { threadId: string; title: string } & (
+  { kind: 'hide' } | { kind: 'rename' | 'delete'; expectedVersion: number }
+)
 
 /** PiBot-style React/Vite application frame with a new Mikka-reference component
  * tree. Only the authenticated adapter, domain types and animated avatar are shared. */
@@ -175,7 +179,17 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const beginConversation = () => { setRoomInitialWorkspace(null);setRoomMode('group'); setNewRoom(true) }
   const beginWork = () => { setRoomInitialWorkspace(null);setRoomMode('work'); setNewRoom(true) }
   const beginWorkIn = (root:WorkspaceSelection) => {setRoomInitialWorkspace(root);setRoomMode('work');setNewRoom(true)}
-  const [membersOpen, setMembersOpen] = useState(false)
+  const [membersThreadId, setMembersThreadId] = useState<string | null>(null)
+  const membersOpen = membersThreadId !== null && membersThreadId === data.snapshot?.thread.id
+  useEffect(() => {
+    if (membersThreadId && !membersOpen && !data.loading) setMembersThreadId(null)
+  }, [membersThreadId, membersOpen, data.loading])
+  const [threadAction, setThreadAction] = useState<ThreadAction | null>(null)
+  const [threadBusy, setThreadBusy] = useState(false)
+  const [threadError, setThreadError] = useState('')
+  const [renameTitle, setRenameTitle] = useState('')
+  const renameInput = useRef<HTMLInputElement>(null)
+  const actionTicket = useRef(0)
   const [studioOpen, setStudioOpen] = useState(false)
   const [studioAgent, setStudioAgent] = useState<string | undefined>()
   const [studioCreate, setStudioCreate] = useState(false)
@@ -239,9 +253,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     const snapshot = data.snapshot
     if (!snapshot) return
     const ids = snapshot.members.filter(member => member.membershipStatus === 'active').map(member => member.agentId)
-    if (ids.length < 2) return
     setGroupRosters(current => {
       const previous = current[snapshot.thread.id]
+      if (!previous && ids.length < 2) return current
       if (previous && previous.length === ids.length && previous.every((id, index) => id === ids[index])) return current
       return { ...current, [snapshot.thread.id]: ids }
     })
@@ -280,6 +294,56 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const openThread = (item: ConversationItem) => leaveAutomations(() => safeInspectorAction(() => {
     setAutomationsOpen(false); setCapabilityDirty(false); select(item)
   }))
+  const manageMembers = (item: ConversationItem) => leaveAutomations(() => safeInspectorAction(() => {
+    if (!item.threadId) return
+    setAutomationsOpen(false)
+    setMembersThreadId(item.threadId)
+    if (item.threadId !== data.snapshot?.thread.id) select(item)
+    else if (window.innerWidth <= 800) setSidebarOpen(false)
+  }))
+  const showMembers = () => { if (active?.threadId) setMembersThreadId(active.threadId) }
+  const prepareThreadAction = async (kind: ThreadAction['kind'], item: ConversationItem) => {
+    const { threadId } = item
+    if (!threadId) return
+    const ticket = ++actionTicket.current
+    setThreadError('')
+    if (kind === 'hide') {
+      setThreadAction({ kind, threadId, title: item.title })
+      return
+    }
+    try {
+      // 会话行没有版本号。只在选中操作时读取目标，不切换当前会话，也不借用其它会话的版本。
+      const thread = data.snapshot?.thread.id === threadId
+        ? data.snapshot.thread : (await readThreadSnapshot(environment.client, threadId)).thread
+      if (ticket !== actionTicket.current) return
+      setRenameTitle(thread.title)
+      setThreadAction({ kind, threadId, title: thread.title, expectedVersion: thread.version })
+    } catch (error) { if (ticket === actionTicket.current) report(error) }
+  }
+  const deleteConversation = async (threadId: string, expectedVersion: number) => {
+    await data.deleteThread(threadId, expectedVersion)
+    setDockSelection(previous => previous?.threadId === threadId ? null : previous)
+    if (active?.threadId === threadId) { setSendError(null); setSendErrorDiagnostic(null) }
+    // 前进、后退不能重新打开已删对话。
+    const history = selectionHistory.current
+    historyIndex.current -= history.slice(0, historyIndex.current + 1).filter(item => item.threadId === threadId).length
+    selectionHistory.current = history.filter(item => item.threadId !== threadId)
+    updateHistory(value => value + 1)
+  }
+  const newTitle = normalizeRoomName(renameTitle)
+  const submitThreadAction = async () => {
+    if (!threadAction || threadBusy) return
+    const { threadId } = threadAction
+    setThreadBusy(true); setThreadError('')
+    try {
+      if (threadAction.kind === 'hide') await data.setHidden(threadId, true)
+      else if (threadAction.kind === 'delete') await deleteConversation(threadId, threadAction.expectedVersion)
+      else if (newTitle) await data.renameThread(threadId, newTitle, threadAction.expectedVersion)
+      setThreadAction(null)
+    } catch (error) { setThreadError(error instanceof Error ? error.message : String(error)) }
+    finally { setThreadBusy(false) }
+  }
+  const closeThreadAction = () => { if (!threadBusy) setThreadAction(null) }
   const navigate = (direction: number) => {
     const next = historyIndex.current + direction
     const item = selectionHistory.current[next]
@@ -486,20 +550,57 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     </nav>
       <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')} style={{ '--ln-sidebar-width': `${panelWidths.sidebar}px`, '--ln-inspector-width': `${panelWidths.inspector}px` } as React.CSSProperties}>
         {settingsSection ? <SettingsPage section={settingsSection} onLeaveGuard={registerSettingsLeave} onSection={setSettingsSection} environment={environment} agents={data.agents} theme={theme} onTheme={setTheme} threadId={active?.threadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }} onManageAssistants={() => manageAssistant(activeAgent?.agentId)} onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={() => { setCapabilityEpoch(value => value + 1); void data.refresh().catch(report) }}/>
-        : <>{sidebarOpen && <Sidebar firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={openThread} onCreate={() => leaveAutomations(beginConversation)} onCollapse={() => setSidebarOpen(false)} onEditAssistant={agentId => manageAssistant(agentId)} automationsOpen={automationsOpen} onOpenAutomations={openAutomations}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
+        : <>{sidebarOpen && <Sidebar firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={openThread} onCreate={() => leaveAutomations(beginConversation)} onCollapse={() => setSidebarOpen(false)} onEditAssistant={manageAssistant}
+          theme={theme} onManageMembers={manageMembers} onReorder={data.reorderConversations}
+          onRenameConversation={item => void prepareThreadAction('rename', item)}
+          onHideConversation={item => void prepareThreadAction('hide', item)}
+          onDeleteConversation={item => void prepareThreadAction('delete', item)}
+          automationsOpen={automationsOpen} onOpenAutomations={openAutomations}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
         {!automationsOpen && <SetupChecklist agents={data.agents} hasWorkspaceDefault={typeof localStorage !== 'undefined' && readWorkspaceDefault(localStorage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
-        {automationsOpen ? <AutomationWorkspace environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => { setAutomationsOpen(false); setAutomationDirty(false); void data.openConversation(id).catch(report) }}/> : <>
-        <ConversationView firstRunThreadId={data.firstRunThreadId} item={active} agents={data.agents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={sendError ?? piQuestions.error} errorDiagnostic={sendError ? sendErrorDiagnostic : null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} onSend={recipients => { void send(recipients) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} onMembers={() => setMembersOpen(true)} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
+        {automationsOpen ? <AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => { setAutomationsOpen(false); setAutomationDirty(false); void data.openConversation(id).catch(report) }}/> : <>
+        <ConversationView firstRunThreadId={data.firstRunThreadId} item={active} agents={data.agents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={sendError ?? piQuestions.error} errorDiagnostic={sendError ? sendErrorDiagnostic : null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} onSend={recipients => { void send(recipients) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
         {inspectorOpen && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {inspectorOpen && <Inspector key={capabilityEpoch} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(() => { setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false) })} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={setArtifact} loading={data.loading} onOpenConversation={threadId => { const item = data.conversations.find(item => item.threadId === threadId); if (item) void select(item) }}/>}</>}</>}</section>
     </div>
     {(notice || data.error) && <div className="ln-notice" role="alert"><span>{notice || data.error}</span><IconButton icon="refresh" label="重试读取" onClick={() => { setNotice(null); void data.refresh().catch(report) }}/><IconButton icon="close" label="关闭提示" onClick={() => setNotice(null)}/></div>}
     {visitedPanels.studio&&<Suspense fallback={<span role="status" className="ln-loading">正在打开助手编辑…</span>}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={data.agents} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)} onCreateRoom={() => { setStudioOpen(false); setRoomMode('group'); setNewRoom(true) }}/></Suspense>}
     {visitedPanels.room&&<Suspense fallback={<span role="status" className="ln-loading">正在打开新工作…</span>}><RoomDialog open={newRoom} initialMode={roomMode} initialWorkspace={roomInitialWorkspace} environment={environment} agents={data.agents} initialAgentId={activeAgent?.agentId} theme={theme} onClose={() => setNewRoom(false)} onCreated={openCreatedConversation}/></Suspense>}
-    {visitedPanels.members&&<Suspense fallback={null}><RoomMembersDialog open={membersOpen} environment={environment} agents={data.agents} snapshot={data.snapshot} theme={theme} onClose={() => setMembersOpen(false)} onRefresh={data.refresh}/></Suspense>}
+    {visitedPanels.members && <Suspense fallback={null}><RoomMembersDialog open={membersOpen} environment={environment} agents={data.agents}
+      snapshot={data.snapshot} theme={theme} onClose={() => setMembersThreadId(null)} onRefresh={data.refresh}
+      onEditAssistant={agentId => { setMembersThreadId(null); manageAssistant(agentId) }}
+      onQuickCreateAssistant={() => { setMembersThreadId(null); manageAssistant(undefined, true) }}
+      onDeleteRoom={deleteConversation}/></Suspense>}
     {visitedPanels.library&&<Suspense fallback={<span role="status" className="ln-loading">正在打开能力库…</span>}><CapabilityLibrary open={libraryOpen} environment={environment} theme={theme} onClose={() => setLibraryOpen(false)} onChanged={() => { setCapabilityEpoch(value => value + 1); void data.refresh() }}/></Suspense>}
-    <SurfaceDialog open={pendingInspectorAction !== null} title="保留能力修改？" theme={theme} onClose={() => setPendingInspectorAction(null)} className="ln-room-dialog"><UnsavedNotice onKeep={() => setPendingInspectorAction(null)} onDiscard={() => { const action = pendingInspectorAction; setPendingInspectorAction(null); setCapabilityDirty(false); action?.() }}/></SurfaceDialog>
-    <SurfaceDialog open={pendingAutomationLeave !== null} title="定时任务修改尚未保存" theme={theme} onClose={() => setPendingAutomationLeave(null)} className="ln-room-dialog"><UnsavedNotice onKeep={() => setPendingAutomationLeave(null)} onDiscard={() => { const action = pendingAutomationLeave; setPendingAutomationLeave(null); setAutomationDirty(false); action?.() }}/></SurfaceDialog>
+    {pendingInspectorAction && <UnsavedNotice theme={theme} onKeep={() => setPendingInspectorAction(null)}
+      onDiscard={() => { setPendingInspectorAction(null); setCapabilityDirty(false); pendingInspectorAction() }}/>}
+    {pendingAutomationLeave && <UnsavedNotice theme={theme} onKeep={() => setPendingAutomationLeave(null)}
+      onDiscard={() => { setPendingAutomationLeave(null); setAutomationDirty(false); pendingAutomationLeave() }}/>}
+    {threadAction?.kind === 'rename' && <SurfaceDialog open theme={theme} title={railLabel('重命名对话', 'Rename conversation')}
+      className="ln-rename-dialog" onClose={closeThreadAction} onOpenAutoFocus={event => {
+        event.preventDefault()
+        renameInput.current?.focus()
+        renameInput.current?.select()
+      }}>
+      <form onSubmit={event => { event.preventDefault(); if (newTitle && newTitle !== threadAction.title) void submitThreadAction() }}>
+        <label className="ln-field"><span>{railLabel('对话名称', 'Conversation name')}</span>
+          <input ref={renameInput} value={renameTitle} required maxLength={ROOM_NAME_MAX_LENGTH} disabled={threadBusy}
+            onChange={event => { setRenameTitle(event.target.value); setThreadError('') }}/>
+        </label>
+        {threadError && <FormMessage error>{threadError}</FormMessage>}
+        <div className="ln-form-actions">
+          <button type="button" className="ln-action" onClick={closeThreadAction} disabled={threadBusy}>{t('取消')}</button>
+          <button type="submit" className="ln-action is-primary" disabled={threadBusy || !newTitle || newTitle === threadAction.title}>{t('保存')}</button>
+        </div>
+      </form>
+    </SurfaceDialog>}
+    {threadAction && threadAction.kind !== 'rename' && <ConfirmDialog open theme={theme} busy={threadBusy}
+      title={threadAction.kind === 'delete' ? railLabel('删除对话？', 'Delete conversation?') : railLabel('隐藏对话？', 'Hide conversation?')}
+      description={threadError || (threadAction.kind === 'delete'
+        ? railLabel(`「${threadAction.title}」删除后无法恢复。`, `“${threadAction.title}” cannot be restored once deleted.`)
+        : railLabel(`「${threadAction.title}」会移到「已隐藏」，随时可以恢复。`, `You can restore “${threadAction.title}” from Hidden at any time.`))}
+      danger={threadAction.kind === 'delete'}
+      confirmLabel={threadAction.kind === 'delete' ? railLabel('删除对话', 'Delete conversation') : railLabel('隐藏对话', 'Hide conversation')}
+      onCancel={closeThreadAction} onConfirm={() => void submitThreadAction()}/>}
     <RunStatusDialog open={runSurfaceOpen} port={environment.client} bundle={selectedRunBundle} thread={data.snapshot} agents={data.agents} theme={theme}
       onRefreshWork={data.refresh}
       onClose={() => setRunSurfaceOpen(false)} onCreateWork={() => { setRunSurfaceOpen(false); beginWork() }}

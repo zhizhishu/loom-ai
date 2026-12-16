@@ -19,12 +19,15 @@ import {
   changeRoomLead,
   chooseRoomWorkspace,
   createRoom,
+  deleteRoom,
   emptyRoomDraft,
   initialRoomDraft,
   QUICK_CHAT_CHOICE,
   readHiddenRooms,
   readRoomMemberRemovalPreview,
+  removeRoomMemberDirect,
   removeRoomMembers,
+  renameRoom,
   resolveRoomPermission,
   ROOM_LEAD_REMOVAL_BLOCKED,
   roomDraftProblems,
@@ -275,6 +278,90 @@ describe('addRoomMembers', () => {
     const { port, calls } = fakePort({ 'threads.members.add': () => applied({ membershipGeneration: 3 }) })
     await expect(addRoomMembers(port, { threadId: 't', agentIds: ['a'], membershipGeneration: 0 })).rejects.toThrow()
     expect(calls).toEqual([])
+  })
+})
+
+describe('room rename and deletion', () => {
+  it('uses versioned command envelopes, normalizes the title, and never forces by default', async () => {
+    const { port, calls } = fakePort({
+      'threads.rename': () => applied({ threadId: 't', title: 'April plans' }),
+      'threads.delete': () => applied({ threadId: 't' })
+    })
+    await renameRoom(port, { threadId: 't', expectedVersion: 3, title: ' April   plans ' })
+    await deleteRoom(port, { threadId: 't', expectedVersion: 4 })
+    expect(calls).toEqual([
+      { method: 'threads.rename', params: { commandId: expect.any(String), command: { threadId: 't', title: 'April plans', expectedVersion: 3 } } },
+      { method: 'threads.delete', params: { commandId: expect.any(String), command: { threadId: 't', expectedVersion: 4, force: false } } }
+    ])
+  })
+
+  it('blocks invalid drafts and never treats a conflict or a different thread as success', async () => {
+    const { port, calls } = fakePort({
+      'threads.rename': () => applied({ threadId: 'other' }),
+      'threads.delete': () => rejected('camp.delete_blocked')
+    })
+    const room = { threadId: 't', expectedVersion: 2 }
+    await expect(renameRoom(port, { ...room, title: '   ' })).rejects.toThrow()
+    await expect(deleteRoom(port, { ...room, expectedVersion: 0 })).rejects.toThrow()
+    expect(calls).toEqual([])
+    await expect(renameRoom(port, { ...room, title: 'A' })).rejects.toThrow()
+    await expect(deleteRoom(port, room)).rejects.toBeInstanceOf(LoomCommandRejected)
+    expect(calls).toHaveLength(2)
+  })
+})
+
+describe('lead handover before removal', () => {
+  const direct = { threadId: 't', agentId: 'a', expectedVersion: 12, successorAgentId: 'b' }
+
+  it('checks the lead, confirms the chosen successor, then removes with the new preview', async () => {
+    let reads = 0
+    const { port, calls } = fakePort({
+      'threads.members.removalPreview': () => ++reads === 1
+        ? previewOf('a', { isDefaultLead: true }) : previewOf('a', { membershipGeneration: 6, membershipVersion: 2 }),
+      'threads.changeDefaultLead': () => applied({ defaultLeadAgentId: 'b' }),
+      'threads.members.remove': () => applied({ membershipGeneration: 7 })
+    })
+    await expect(removeRoomMemberDirect(port, direct)).resolves.toEqual({
+      removedAgentIds: ['a'], failures: [], nextDefaultLeadAgentId: 'b'
+    })
+    expect(calls.map(c => c.method)).toEqual([
+      'threads.members.removalPreview', 'threads.changeDefaultLead', 'threads.members.removalPreview', 'threads.members.remove'
+    ])
+    expect(calls[1].params?.command).toEqual({ threadId: 't', expectedVersion: 12, successorAgentId: 'b' })
+    expect(calls[3].params?.command).toEqual({ threadId: 't', agentId: 'a', expectedMembershipGeneration: 6, expectedMembershipVersion: 2 })
+  })
+
+  it('stops before removal for the last assistant, a rejected handover or a still-leading preview', async () => {
+    for (const problem of ['last', 'conflict', 'stale']) {
+      const { port, calls } = fakePort({
+        'threads.members.removalPreview': () => previewOf('a', { isDefaultLead: true, remainingMemberCount: problem === 'last' ? 0 : 1 }),
+        'threads.changeDefaultLead': () => problem === 'conflict' ? rejected('command.version_conflict') : applied()
+      })
+      const outcome = await removeRoomMemberDirect(port, direct)
+      expect(outcome.failures).toHaveLength(1)
+      expect(calls.some(c => c.method === 'threads.members.remove')).toBe(false)
+      if (problem === 'last') expect(calls).toHaveLength(1)
+    }
+  })
+
+  it('selects the next eligible assistant in supplied order, using the real thread version', async () => {
+    let lead = true
+    const { port, calls } = fakePort({
+      'threads.members.removalPreview': () => previewOf('a', { isDefaultLead: lead }),
+      'threads.open': () => ({
+        thread: { id: 't', version: 11, defaultLeadAgentId: 'a', membershipGeneration: 3 },
+        members: ['a', 'b', 'c', 'd'].map(agentId => ({
+          agentId, membershipStatus: 'active', profilePresence: agentId === 'c' ? 'away' : 'present'
+        }))
+      }),
+      'threads.changeDefaultLead': () => { lead = false; return applied() },
+      'threads.members.remove': () => applied({ membershipGeneration: 4 })
+    })
+    const result = await removeRoomMembers(port, {
+      threadId: 't', agentIds: ['a'], autoHandoverLead: true, activeAgentIds: ['b', 'a', 'c', 'd']
+    })
+    expect(calls[2].params?.command).toEqual({ threadId: 't', successorAgentId: 'd', expectedVersion: 11 })
+    expect(result.removedAgentIds).toEqual(['a'])
   })
 })
 

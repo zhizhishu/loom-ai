@@ -155,7 +155,7 @@ export function CapabilityLibrary({ open, environment, theme = 'day', onClose, o
       <footer className="ln-form-actions"><small>{<UiText zh={"保存后不会自动分配"} />}</small><button type="button" className="ln-action is-primary" disabled={busy || !name.trim() || !(tab === 'hook' ? hookCommand.trim() : body.trim())} onClick={() => { if (tab === 'hook') setReviewHook(true); else void create() }}>{<UiText zh={"添加到能力库"} />}</button></footer>
     </>}
     {error && <FormMessage error>{error}</FormMessage>}{notice && <FormMessage>{notice}</FormMessage>}
-  </div>{discard && <UnsavedNotice onKeep={() => setDiscard(false)} onDiscard={() => { setName(''); setBody(''); setHookCommand(''); setDiscard(false); onClose() }}/>}
+  </div>{discard && <UnsavedNotice theme={theme} onKeep={() => setDiscard(false)} onDiscard={() => { setName(''); setBody(''); setHookCommand(''); setDiscard(false); onClose() }}/>}
   <SurfaceDialog open={reviewHook} title={uiAttribute("核对 Hook 命令")} description={uiAttribute("只保存命令，不运行，也不授权给助手")} theme={theme} onClose={() => { if (!busy) setReviewHook(false) }} className="ln-room-dialog"><div className="ln-room-content"><FormMessage error>{hookRiskWarning()}</FormMessage><div className="ln-review-card"><h3>{name}</h3><pre>{hookBody}</pre></div>{error && <FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" onClick={() => setReviewHook(false)} disabled={busy}>{<UiText zh={"返回修改"} />}</button><button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void create() }}>{<UiText zh={"仅保存命令"} />}</button></footer></div></SurfaceDialog>
   </SurfaceDialog>
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentProfile, HiddenThreadItem, CoreEvent, CoreMethod, MissionRecord, ThreadSnapshot } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import type { BusinessEnvironment } from '../business-environment'
@@ -19,7 +19,9 @@ import {
   sendThreadMessage,
   type SendRecipients
 } from './service'
-import { readHiddenRooms, roomPort, setRoomHidden } from './room-service'
+import { deleteRoom, readHiddenRooms, renameRoom, roomPort, setRoomHidden } from './room-service'
+import { applyCustomConversationOrder, readConversationOrder, writeConversationOrder } from './conversation-order'
+import { mergeWithRemainder } from './drag-gesture'
 import type { ConversationItem, WorkBundle } from './types'
 
 /** Thread-scoped Core events: the open conversation re-reads itself, nothing else moves. */
@@ -163,6 +165,9 @@ export interface LoomData {
   openConversation(threadId: string): Promise<void>
   /** 隐藏（从我的列表拿出去）或恢复一个群；恢复后它重新出现在会话列表里。 */
   setHidden(threadId: string, hidden: boolean): Promise<void>
+  reorderConversations(orderedIds: string[]): void
+  renameThread(threadId: string, title: string, expectedVersion: number): Promise<void>
+  deleteThread(threadId: string, expectedVersion: number): Promise<void>
 }
 
 /** Sole adapter between the authenticated ThreadClient and the native UI. Every read is
@@ -170,7 +175,9 @@ export interface LoomData {
 export function useLoomData(environment: BusinessEnvironment): LoomData {
   const client = environment.client
   const [agents, setAgents] = useState<AgentProfile[]>([])
-  const [conversations, setConversations] = useState<ConversationItem[]>([])
+  const [rows, setConversations] = useState<ConversationItem[]>([])
+  const [customOrder, setCustomOrder] = useState(readConversationOrder)
+  const conversations = useMemo(() => applyCustomConversationOrder(rows, customOrder), [rows, customOrder])
   const [hidden, setHiddenList] = useState<HiddenThreadItem[]>([])
   const [missions, setMissions] = useState<MissionRecord[]>([])
   const [bundles, setBundles] = useState<WorkBundle[]>([])
@@ -354,6 +361,37 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   }, [client, commit])
 
   const refresh = useCallback((): Promise<void> => loadAll('explicit'), [loadAll])
+
+  const reorderConversations = useCallback((orderedIds: string[]) => {
+    // 侧栏只拖动可见行，不能把主助手和暂时隐藏的对话从排序里抹掉。
+    const next = mergeWithRemainder(live.current.conversations.map(item => item.id), orderedIds)
+    setCustomOrder(next)
+    writeConversationOrder(next)
+  }, [])
+
+  const renameThread = useCallback(async (threadId: string, title: string, expectedVersion: number) => {
+    await renameRoom(roomPort(environment), { threadId, title, expectedVersion })
+    // 已收到写入回执；读取失败由刷新入口处理，不要重复提交。
+    await refresh().catch(() => undefined)
+  }, [environment, refresh])
+
+  const deleteThread = useCallback(async (threadId: string, expectedVersion: number) => {
+    const current = live.current
+    const selection = selectionGeneration.current
+    const hiddenIds = new Set(hidden.map(row => row.id))
+    const visible = current.conversations.filter(item => !item.threadId || !hiddenIds.has(item.threadId))
+    const index = visible.findIndex(item => item.threadId === threadId)
+    const next = index < 0 ? null : visible[index + 1] ?? visible[index - 1]
+    await deleteRoom(roomPort(environment), { threadId, expectedVersion })
+    // 先清掉旧消息，按用户看到的顺序选邻行。等待删除期间用户切换了对话则不抢焦点。
+    if (current.selectedThreadId === threadId && selection === selectionGeneration.current) {
+      ++snapshotGeneration.current
+      requestedThread.current = next?.threadId ?? null
+      commit({ selectedId: next?.id ?? null, selectedThreadId: requestedThread.current, snapshot: null })
+    }
+    commit({ conversations: live.current.conversations.filter(item => item.threadId !== threadId) })
+    await refresh().catch(() => undefined)
+  }, [environment, hidden, commit, refresh])
 
   const send = useCallback(async (text: string, files: File[], recipients?: SendRecipients): Promise<void> => {
     const current = live.current
@@ -564,6 +602,9 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     send,
     createConversation,
     openConversation: reloadThread,
-    setHidden
+    setHidden,
+    reorderConversations,
+    renameThread,
+    deleteThread
   }
 }

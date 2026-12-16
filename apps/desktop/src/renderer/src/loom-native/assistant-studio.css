@@ -1,10 +1,4 @@
-/* Tabs keep their own scroll area inside the narrow assistant editor.
-   The shared 100% cap does not include the editor's two 18px margins. */
-@media (max-width: 800px) {
-  .ln-studio .ln-studio-tabs { max-width: calc(100% - 36px); }
-}
-
-/* Assistant Studio polish: PiBot bot-settings section/card/row grammar. */
+/* Studio and setup share these setting cards and runtime options. */
 .ln-settings-card-stack{display:flex;flex-direction:column;gap:16px}
 .ln-settings-card{padding:16px;border:1px solid var(--ln-soft-line);border-radius:16px;background:var(--ln-card);box-shadow:0 1px 2px #00000004}
 .ln-settings-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
@@ -28,30 +22,106 @@
 .ln-studio-content .ln-settings-card .ln-field input,.ln-studio-content .ln-settings-card .ln-field textarea,.ln-assistant-wizard .ln-settings-card .ln-field input,.ln-assistant-wizard .ln-settings-card .ln-field textarea{background:var(--ln-soft-fill)}
 @media(max-width:700px){.ln-runtime-select-grid{grid-template-columns:1fr}}
 
-/* PiBot-style full-page management console: the Studio still uses the accessible dialog
- * focus trap, but visually it is the page rather than a floating conversation modal. */
-.ln-surface-dialog.ln-studio{background:var(--ln-bg)}
-.ln-studio .ln-surface-title{min-height:58px;padding:10px 22px;border-bottom:1px solid var(--ln-soft-line);background:var(--ln-bg)}
-.ln-studio .ln-surface-title p{display:none}
+.ln-portal .ln-surface-dialog.ln-studio {
+  width: min(920px, calc(100vw - 36px));
+  height: min(740px, calc(100dvh - 48px));
+  max-height: calc(100dvh - 48px);
+  border-radius: 20px;
+  box-shadow: 0 24px 64px -16px rgba(15,23,42,.22);
+  --studio-pad: 22px;
+}
+.ln-studio .ln-surface-title { min-height: 56px; padding: 8px var(--studio-pad); }
+.ln-studio .ln-surface-title > .ln-icon-button { min-width: 40px; min-height: 40px; }
 
 .ln-page-titlebar{display:flex;align-items:center;gap:14px;min-width:0}
 .ln-page-back{display:inline-flex;align-items:center;gap:4px;min-height:34px;padding:5px 9px 5px 4px;border:0;border-radius:9px;background:transparent;color:var(--ln-muted);font-size:12px;cursor:pointer}
 .ln-page-back:hover{background:var(--ln-soft-fill);color:var(--ln-text)}
-.ln-studio .ln-surface-title h2{font-size:15px}
-.ln-studio-roster{display:flex;flex-direction:column;gap:3px}
-.ln-studio-person{border:0;background:transparent}
-.ln-studio-person strong{font-weight:550}
-.ln-studio .ln-segment-tabs{background:transparent;padding:0;gap:8px}
-.ln-studio .ln-segment-tabs button{border-radius:999px;padding:7px 13px}
-.ln-studio .ln-segment-tabs button.is-selected{background:var(--ln-soft-fill);box-shadow:none}
-.ln-studio-layout{flex:1;min-height:0;display:grid;grid-template-columns:236px minmax(0,1fr);background:var(--ln-bg)}
-.ln-studio-roster{border-right:1px solid var(--ln-soft-line);background:var(--ln-side);padding:14px 10px}
-.ln-studio-main{min-width:0;display:flex;flex-direction:column}
-.ln-studio-identity{padding:18px 30px 12px;border-bottom:1px solid var(--ln-soft-line)}
-.ln-studio-tabs{margin:0 30px}
-.ln-studio-content{box-sizing:border-box;width:min(980px,100%);margin:0 auto;padding:20px 30px 42px}
-.ln-studio .ln-settings-card{border-color:transparent;background:var(--ln-soft-fill);box-shadow:none}
-.ln-studio .ln-settings-card-stack{gap:12px}
-@media(max-width:700px){.ln-studio .ln-studio-layout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.ln-studio .ln-studio-roster{flex-direction:row;align-items:center;overflow-x:auto;overflow-y:hidden;border-right:0;border-bottom:1px solid var(--ln-soft-line);padding:8px}.ln-studio .ln-studio-person{flex:0 0 auto;width:auto;min-width:0;max-width:220px}.ln-studio .ln-studio-identity{padding:14px 16px 10px}.ln-studio .ln-studio-tabs{margin:0 16px}.ln-studio .ln-studio-content{padding:16px}}
+.ln-studio .ln-studio-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.ln-studio .ln-studio-roster { display: flex; flex-direction: column; gap: 6px; padding: 12px 10px; }
+.ln-studio .ln-studio-person { position: relative; flex: 0 0 auto; min-height: 48px; }
+.ln-studio .ln-studio-person[data-sortable-id] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: grab; }
+.ln-studio-person[data-sortable-id] img { -webkit-user-drag: none; }
+.ln-studio .ln-studio-person:is([data-dragging], [data-long-press-armed]) {
+  cursor: grabbing;
+  box-shadow: var(--ln-elevation);
+  color: var(--ln-blue);
+}
+.ln-studio-person[data-drag-over]::before {
+  content: "";
+  position: absolute;
+  inset: -4px 4px auto;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ln-blue);
+}
+.ln-studio-person[data-drag-over="after"]::before { top: auto; bottom: -4px; }
+.ln-studio .ln-studio-person > span:last-child { flex: 1 1 auto; min-width: 0; }
+.ln-studio .ln-studio-identity { padding: 16px var(--studio-pad) 10px; }
+.ln-studio-identity > div { min-width: 0; }
+.ln-studio .ln-studio-person :is(strong, small), .ln-studio-identity :is(h3, p) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ln-studio .ln-segment-tabs { padding: 4px 2px; }
+.ln-studio .ln-studio-tabs {
+  max-width: calc(100% - 2 * var(--studio-pad));
+  margin: 0 var(--studio-pad);
+  background: transparent;
+  gap: 6px;
+}
+.ln-studio .ln-studio-tabs button { border-radius: 999px; padding: 7px 12px; }
+.ln-studio .ln-studio-tabs button.is-selected { background: var(--ln-soft-fill); box-shadow: none; }
+.ln-portal .ln-studio .ln-segment-tabs button:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--ln-focus);
+}
+.ln-studio .ln-studio-main > :is(.ln-studio-content, .ln-qc-form) {
+  width: 100%;
+  max-width: 660px;
+  min-height: 0;
+  margin: 0 auto;
+  padding: 14px var(--studio-pad) 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ln-studio .ln-qc-form > .ln-form-actions { margin-inline: calc(-1 * var(--studio-pad)); padding-inline: var(--studio-pad); }
+.ln-studio .ln-studio-main > .ln-form-message { margin-inline: var(--studio-pad); }
+.ln-studio .ln-runtime-zone.is-builtin > .ln-runtime-select-grid { grid-template-columns: minmax(0, 326px); }
+.ln-studio .ln-settings-card { border-color: transparent; background: var(--ln-soft-fill); box-shadow: none; }
+.ln-studio .ln-settings-card-stack { gap: 12px; }
 
-.ln-surface-dialog.ln-studio:has(.ln-assistant-wizard){width:100vw!important;height:100dvh!important;max-width:none;max-height:none}
+@media (max-width: 800px) {
+  .ln-studio .ln-runtime-select-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .ln-portal .ln-surface-dialog.ln-studio {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 20px);
+    height: min(740px, calc(100dvh - 20px));
+    --studio-pad: 14px;
+  }
+  .ln-studio .ln-studio-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .ln-studio .ln-studio-roster {
+    flex-direction: row;
+    overflow: auto hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--ln-soft-line);
+    padding: 6px 8px;
+    scrollbar-width: none;
+  }
+  .ln-studio .ln-surface-title > .ln-icon-button { min-width: 44px; min-height: 44px; }
+  .ln-studio .ln-studio-person { width: auto; max-width: 168px; }
+  .ln-studio .ln-studio-person small { display: none; }
+  .ln-studio .ln-studio-person[data-drag-over]::before { inset: 4px auto 4px -4px; width: 2px; height: auto; }
+  .ln-studio .ln-studio-person[data-drag-over="after"]::before { left: auto; right: -4px; }
+  .ln-studio .ln-studio-identity { padding-block: 10px 4px; }
+  .ln-studio .ln-studio-tabs { gap: 2px; scrollbar-width: none; }
+  .ln-studio .ln-studio-tabs button { min-height: 44px; padding-inline: 9px; }
+  .ln-studio .ln-runtime-zone.is-builtin > .ln-runtime-select-grid { grid-template-columns: minmax(0, 1fr); }
+  .ln-studio .ln-settings-card { min-width: 0; padding: 12px; }
+}

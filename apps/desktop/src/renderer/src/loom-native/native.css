@@ -6,7 +6,11 @@
 .ln-app button,.ln-portal button,.ln-app input,.ln-portal input,.ln-app textarea,.ln-portal textarea,.ln-app select,.ln-portal select{font:inherit;letter-spacing:inherit;line-height:inherit;color:inherit;text-transform:none}
 .ln-app button,.ln-portal button{appearance:none;border:0;margin:0;background:none;box-shadow:none;cursor:pointer}
 .ln-app button:disabled,.ln-portal button:disabled{cursor:default;opacity:.48}
-.ln-app :is(button,a,summary,select,[role=tab],[role=menuitem],[role=menuitemradio],[role=option],[tabindex]):focus-visible,.ln-portal :is(button,a,summary,select,[role=tab],[role=menuitem],[role=menuitemradio],[role=option],[tabindex]):focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
+:is(.ln-app,.ln-portal) :is(a,summary,select,[role=tab],[role=menuitem],[role=menuitemradio],[role=option],[tabindex]):not(:where(button)):focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
+:where(.ln-app,.ln-portal) button{border-radius:var(--ln-radius-md)}
+:is(.ln-app,.ln-portal) button:focus:not(:focus-visible){outline:none;box-shadow:none}
+:is(.ln-app,.ln-portal) button:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ln-bg),0 0 0 4px color-mix(in srgb,var(--ln-blue) 55%,transparent)}
+@media (forced-colors:active){:is(.ln-app,.ln-portal) button:focus-visible{outline:2px solid Highlight;outline-offset:2px}}
 .ln-app :is(input,textarea):focus-visible,.ln-portal :is(input,textarea):focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
 .ln-app :is(.ln-choice-item,.ln-task-card,.ln-native-resource,.ln-asset-row,.ln-workspace-registered-row,.ln-paired-device,.ln-settings-item):focus-visible,.ln-portal :is(.ln-choice-item,.ln-native-resource,.ln-profile-menu-item):focus-visible{outline-offset:-2px}
 :is(.ln-app,.ln-portal,.ln-settings) summary{list-style:none;cursor:pointer}
@@ -105,20 +109,19 @@
 .ln-sidebar-tools{display:flex;gap:3px}.ln-sidebar-head .ln-icon-button{width:28px;height:28px}.ln-sidebar-head .ln-icon-button:first-child{background:#00000005}
 .ln-brand-mark{color:var(--ln-text)}
 .ln-conversations{overflow:auto;min-height:0;padding:0 8px 16px;scrollbar-width:thin}
-.ln-conversation-row{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;min-width:0;border-radius:10px!important;padding:0!important;text-align:left;position:relative;transition:background-color var(--dur-fast) var(--ease-out)}
+.ln-conversation-row{display:flex;align-items:center;width:100%;min-height:44px;min-width:0;border-radius:10px!important;padding:0!important;text-align:left;position:relative;transition:background-color var(--dur-fast) var(--ease-out)}
 .ln-conversation-row:hover{background:color-mix(in srgb,var(--ln-hover) 78%,transparent)!important}.ln-conversation-row.is-selected{background:color-mix(in srgb,var(--ln-blue) 10%,var(--ln-hover))!important}
 .ln-row-copy{display:flex;flex-direction:column;min-width:0;flex:1;gap:2px}.ln-row-copy strong{font-size:14px;line-height:20px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ln-row-copy>span{font-size:12px;line-height:16px;color:#646464;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ln-app[data-theme=night] .ln-row-copy>span{color:var(--ln-muted)}
-.ln-unread-dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--ln-blue);position:absolute;right:9px;top:24px}.ln-conversation-row:has(.ln-unread-dot){padding-right:24px!important}
-.ln-primary-hero{position:relative;margin:2px 0 8px;border-radius:14px;background:transparent}
-.ln-primary-hero-main{display:flex;align-items:center;gap:12px;width:100%;min-height:66px;padding:8px 48px 8px 11px!important;border-radius:14px;text-align:left;position:relative}
+.ln-unread-dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--ln-blue)}
+.ln-primary-hero{display:flex;align-items:center;position:relative;margin:2px 0 8px;border-radius:14px;background:transparent}
+.ln-primary-hero-main{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:66px;padding:8px 4px 8px 11px!important;border-radius:14px;text-align:left;position:relative}
 .ln-primary-hero:hover,.ln-primary-hero.is-selected{background:var(--ln-hover)}
 .ln-primary-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}.ln-primary-copy strong{display:flex;align-items:center;gap:6px;font-size:15px;line-height:20px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ln-primary-copy strong em{flex:0 0 auto;font-style:normal;font-size:10px;line-height:15px;padding:0 5px;border-radius:7px;background:color-mix(in srgb,var(--ln-blue) 13%,transparent);color:var(--ln-blue);font-weight:600}.ln-primary-copy span{font-size:12.5px;line-height:17px;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-primary-hero .ln-unread-dot{position:absolute;right:34px;top:50%;transform:translateY(-50%)}.ln-primary-edit{right:8px}.ln-primary-hero .ln-primary-edit{top:50%}
 .ln-row-head{display:flex;align-items:baseline;gap:7px;min-width:0}.ln-row-head strong{min-width:0;flex:1}.ln-row-head time{flex:0 0 auto;font-size:11px;line-height:15px;color:var(--ln-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-.ln-row-status{display:flex;align-items:center;gap:5px;flex:0 0 auto;min-width:7px;min-height:12px}.ln-row-status .ln-unread-dot{position:static;width:7px;height:7px}.ln-working-dot{width:7px;height:7px;border-radius:50%;background:var(--ln-green,#38a169)}.ln-row-status em{font-style:normal;font-size:10px;line-height:14px;min-width:16px;padding:0 4px;border-radius:8px;background:var(--ln-blue);color:white;text-align:center;font-variant-numeric:tabular-nums}
+.ln-row-status{display:flex;align-items:center;gap:5px;flex:0 0 auto;min-width:7px;min-height:12px}.ln-working-dot{width:7px;height:7px;border-radius:50%;background:var(--ln-green,#38a169)}.ln-row-status em{font-style:normal;font-size:10px;line-height:14px;min-width:16px;padding:0 4px;border-radius:8px;background:var(--ln-blue);color:white;text-align:center;font-variant-numeric:tabular-nums}
 .ln-conversation-row.is-compact{height:44px;min-height:44px}.ln-conversation-row.is-compact .ln-conversation-main{gap:8px;padding-top:4px!important;padding-bottom:4px!important}.ln-conversation-row.is-compact .ln-row-copy>span{font-size:12px;line-height:16px}.ln-conversation-row.is-compact .ln-row-head strong{font-size:13px;line-height:17px}
-@media(max-width:1200px){.ln-row-head time{display:none}.ln-conversation-main{padding-right:25px!important}.ln-conversation-row:has(.ln-unread-dot) .ln-conversation-main{padding-right:25px!important}}
+@media(max-width:1200px){.ln-row-head time{display:none}}
 
 .ln-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 var(--ln-avatar-size);width:var(--ln-avatar-size);height:var(--ln-avatar-size);vertical-align:middle;isolation:isolate}
 .ln-avatar .member-avatar{width:100%;height:100%;min-width:0;display:inline-flex;align-items:center;justify-content:center;border:0;background:none;padding:0;box-shadow:none;border-radius:0;overflow:visible}
@@ -127,8 +130,8 @@
 /* Initials are a resource failure, not the default look: use the member's own palette color, never black. */
 .ln-avatar .member-avatar-fallback{width:100%;height:100%;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--member-avatar-fallback,#4a4a4a);color:var(--member-avatar-fallback-ink,#fff);font-size:calc(var(--ln-avatar-size)*.39);font-weight:600}
 .ln-conversation{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;position:relative;background:var(--ln-bg);overflow:hidden}
-.ln-chat-header{position:relative;display:flex;align-items:center;justify-content:center;height:58px;flex:0 0 58px;padding:0 56px;z-index:3;border-bottom:1px solid color-mix(in srgb,var(--ln-line) 46%,transparent);background:color-mix(in srgb,var(--ln-bg) 88%,transparent)}
-.ln-identity-pill{display:inline-flex;align-items:center;gap:7px;padding:4px 13px 4px 7px!important;max-width:min(100%,340px);height:36px;min-height:36px;border-radius:22px!important;background:var(--ln-bg)!important;box-shadow:0 1px 4px #00000023!important;border:1px solid #00000005!important;white-space:nowrap}
+.ln-chat-header{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;height:58px;flex:0 0 58px;padding:0 56px;z-index:3;border-bottom:1px solid color-mix(in srgb,var(--ln-line) 46%,transparent);background:color-mix(in srgb,var(--ln-bg) 88%,transparent)}
+.ln-identity-pill{display:inline-flex;align-items:center;gap:7px;padding:4px 13px 4px 7px!important;max-width:min(100%,340px);height:36px;min-height:36px;border-radius:22px!important;background:var(--ln-bg)!important;border:1px solid #00000005!important;white-space:nowrap}
 .ln-identity-pill strong{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis}.ln-chat-sidebar-toggle{position:absolute;left:14px}.ln-chat-work-toggle{position:absolute;right:14px}
 .ln-transcript{flex:1;overflow:auto;min-height:0;padding:8px 24px 24px;scrollbar-width:thin;scrollbar-color:#c5c5c5 transparent;display:flex;flex-direction:column;gap:20px;overscroll-behavior:contain}
 /* 聊天 | 成果（Mikka ThreadSegments）：细分段条照用 .ln-segment-tabs，这里只负责占一行居中。 */
@@ -156,6 +159,9 @@
 .ln-message{display:flex;flex:0 0 auto;width:100%;max-width:100%;align-items:flex-start;min-width:0;position:relative;margin:0;padding:0;gap:8px}
 .ln-message.is-user{flex-direction:row-reverse}.ln-message.is-group-middle,.ln-message.is-group-end{margin-top:-12px}
 .ln-message-avatar{width:28px;height:28px;flex:0 0 28px;align-self:flex-end;display:flex;align-items:flex-end;justify-content:center;margin-bottom:20px;border-radius:50%;overflow:visible}.ln-message-avatar.is-placeholder{visibility:hidden}.ln-message-user-avatar{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--ln-bubble);color:var(--ln-muted);font-size:11px;font-weight:600}
+.ln-app button.ln-message-avatar{position:relative;margin-bottom:20px;padding:0}
+.ln-app .ln-identity-pill:not(:focus){box-shadow:0 1px 4px var(--ln-soft-line)}
+.ln-app button:is(.ln-message-avatar,.ln-identity-pill){user-select:none;-webkit-touch-callout:none}
 .ln-message-body{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;max-width:calc(100% - 36px)}.ln-message.is-assistant .ln-message-body{align-items:flex-start;max-width:min(44rem,calc(100% - 36px))}.ln-message.is-user .ln-message-body{align-items:flex-end}
 .ln-message-content{max-width:100%;min-width:0}.ln-message.is-user .ln-message-content{max-width:min(26rem,80%);padding:12px 16px;border-radius:16px;border-bottom-right-radius:6px;background:var(--ln-blue);color:#fff;box-shadow:0 1px 2px #00000010;transition:filter var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}.ln-message.is-user:hover .ln-message-content{filter:brightness(.985)}.ln-message.is-user:active .ln-message-content{transform:scale(.995)}
 /* 长消息折叠（Mikka collapsible-message）：只按真实内容高度折叠，短消息没有按钮。 */
@@ -263,19 +269,14 @@
 }
 @media (max-width:800px){.ln-panel-resize{display:none}}
 @media (prefers-reduced-motion:reduce){.ln-panel-resize::after{transition:none}}
-/* Real input responsiveness: reserve translucent blur for floating surfaces;
-   a full-height glass filter repaints on each list scroll and panel drag. */
-.ln-conversation-row{padding:0!important;gap:0;position:relative}
-.ln-conversation-main{display:flex;align-items:center;gap:9px;min-width:0;min-height:44px;flex:1;text-align:left;padding:6px 30px 6px 8px!important}
-.ln-conversation-row:has(.ln-unread-dot) .ln-conversation-main{padding-right:31px!important}
-.ln-conversation-edit{position:absolute;right:11px;top:50%;transform:translateY(-50%);height:25px;width:25px;border-radius:7px!important;display:flex;align-items:center;justify-content:center;opacity:0;color:var(--ln-muted)!important;background:var(--ln-card)!important}
-.ln-conversation-row:hover .ln-conversation-edit,.ln-conversation-row:focus-within .ln-conversation-edit,.ln-primary-hero:hover .ln-conversation-edit,.ln-primary-hero:focus-within .ln-conversation-edit{opacity:1}
-.ln-conversation-row .ln-unread-dot{right:3px;top:23px;width:5px;height:5px}
-.ln-conversation-edit:hover{color:var(--ln-blue)!important;background:var(--ln-bg)!important}
-@media (pointer:coarse){.ln-conversation-edit{opacity:1}}
+.ln-conversation-main{display:flex;align-items:center;gap:9px;min-width:0;min-height:44px;flex:1;text-align:left;padding:6px 4px 6px 8px!important;border-radius:inherit}
+.ln-app .ln-conversation-more{flex:none;display:grid;place-items:center;width:32px;height:32px;margin-inline-end:4px;padding:0;border-radius:var(--ln-radius-md);color:var(--ln-muted);opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out),background-color var(--dur-fast) var(--ease-out)}
+:is(.ln-conversation-row,.ln-primary-hero):is(:hover,:focus-within,.is-selected) .ln-conversation-more,.ln-app .ln-conversation-more[aria-expanded=true]{opacity:1;pointer-events:auto}
+.ln-app .ln-conversation-more:is(:hover,[aria-expanded=true]){color:var(--ln-text);background:var(--ln-soft-fill)}
+@media (pointer:coarse){.ln-app .ln-conversation-more{opacity:1;pointer-events:auto}}
 
 /* Skip costly layout/paint for long offscreen navigation histories. */
-.ln-conversation-row{content-visibility:auto;contain-intrinsic-size:auto 52px}
+.ln-conversation-row:not(:focus-within,[data-drag-over],[data-dragging]){content-visibility:auto;contain-intrinsic-size:auto 52px}
 .ln-task-card{content-visibility:auto;contain-intrinsic-size:auto 60px}
 
 /* AgentMarkdown / AgentMermaid (Mikka components/workspace/agent-markdown.tsx, agent-mermaid.tsx): the diagram
@@ -391,7 +392,7 @@ a.ln-openui-chip{color:var(--ln-blue);text-decoration:underline;text-underline-o
   .ln-frame:has(.ln-sidebar) .ln-setup-checklist,.ln-frame:has(.ln-inspector) .ln-setup-checklist{display:none}
 }
 
-@media(max-width:520px){.ln-message{gap:6px}.ln-message-avatar{width:24px;height:24px;flex-basis:24px;margin-bottom:16px}.ln-message-body{max-width:calc(100% - 30px)}.ln-message.is-group-start .ln-message-actions,.ln-message.is-group-middle .ln-message-actions{left:30px}.ln-message.is-user.is-group-start .ln-message-actions,.ln-message.is-user.is-group-middle .ln-message-actions{right:30px}.ln-empty-starters{grid-template-columns:1fr}.ln-send-error{position:absolute;z-index:8;left:9px;right:9px;bottom:calc(100% - 4px);max-height:38dvh;overflow:auto;margin-bottom:0!important;box-shadow:0 4px 18px #0002}}
+@media(max-width:520px){.ln-message{gap:6px}.ln-app .ln-message-avatar{width:24px;height:24px;flex-basis:24px;margin-bottom:16px}.ln-message-body{max-width:calc(100% - 30px)}.ln-message.is-group-start .ln-message-actions,.ln-message.is-group-middle .ln-message-actions{left:30px}.ln-message.is-user.is-group-start .ln-message-actions,.ln-message.is-user.is-group-middle .ln-message-actions{right:30px}.ln-empty-starters{grid-template-columns:1fr}.ln-send-error{position:absolute;z-index:8;left:9px;right:9px;bottom:calc(100% - 4px);max-height:38dvh;overflow:auto;margin-bottom:0!important;box-shadow:0 4px 18px #0002}}
 
 /* In-thread find lives over the transcript, never in its scroll flow. */
 .ln-thread-find-trigger{flex-shrink:0}

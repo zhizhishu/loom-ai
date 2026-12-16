@@ -1,21 +1,22 @@
 import { createTrackedWork, newWorkAttempt, WorkCommandUnknown, WorkCommandRejected, WorkStartFailed, type ResumableWorkAttempt, type TrackedWorkDraft } from './work-service'
-import { UiText, uiAttribute } from '../interface-language'
+import { UiText, uiAttribute, useInterfaceLanguage } from '../interface-language'
 import { displayAgentName, displayAgentRole } from '../seed-copy'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { BusinessEnvironment, CloudUser } from '../business-environment'
 import type { AgentProfile, ThreadSnapshot } from './types'
 import type { NavigationSnapshot, ThreadCreationPreflight, WorkspaceSelection } from '@contracts'
 import { Avatar } from './Avatar'
 import { Icon } from './icons'
 import { readWorkspaceDefault,validateWorkspaceDefault } from './workspace-defaults'
-import { FormMessage, SurfaceDialog, UnsavedNotice } from './Controls'
+import { ConfirmDialog, FormMessage, SurfaceDialog, UnsavedNotice, type ConfirmDialogProps } from './Controls'
+import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { QuickNewBotForm } from './QuickNewBotForm'
 import { composeGroupName } from './group-name'
 import { assistantRuntimePort } from './assistant-service'
 import {
   roomPort, emptyRoomDraft, roomSubmitProblem, createRoom, chooseRoomWorkspace, normalizeRoomName,
-  readRoomCreationPreflight, addRoomMembers, changeRoomLead, removeRoomMembers, setRoomHidden,
+  readRoomCreationPreflight, addRoomMembers, changeRoomLead, deleteRoom, removeRoomMemberDirect, setRoomHidden,
   roomWorkspaceChoices, applyKnownWorkspace, type RoomWorkspaceChoice, type RoomDraft
 } from './room-service'
 import './quick-create.css'
@@ -347,7 +348,7 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
         </footer>
       </>}
     </div>
-    {discard && <UnsavedNotice onKeep={() => setDiscard(false)} onDiscard={() => { setChanged(false); setAssistantDirty(false); onClose() }}/>}
+    {discard && <UnsavedNotice theme={theme} onKeep={() => setDiscard(false)} onDiscard={() => { setChanged(false); setAssistantDirty(false); onClose() }}/>}
   </SurfaceDialog>
 }
 
@@ -359,52 +360,85 @@ export function cloudPeopleRows(users: readonly CloudUser[], memberUserIds: read
   return users.map(user => ({ user, inCamp: members.has(user.id) }))
 }
 
-/** 人类成员区：与「添加协作助手」分区分文案；成员关系只按服务端返回显示，拉入与移出也由服务端裁决。
- * 「移出」只在调用方真的给出 `onRemove` 时出现，并且从不为所有者留这个入口：谁能动谁由 Host 判，
- * 前端不提供必然被拒的按钮。 */
-export function CloudPeopleSection({ users, memberUserIds, busyUserId, disabled, error, onPullIn, onRemove }: {
+function RoomMemberRow({ className, name, theme, items, disabled, children, actions }: {
+  className: string; name: string; theme: 'day' | 'night'; items: ContextActionItem[]
+  disabled: boolean; children: ReactNode; actions: ReactNode
+}) {
+  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null)
+  const showMenu = items.length > 0
+  return <div className={className} onContextMenu={event => {
+    if (event.defaultPrevented || !showMenu || disabled) return
+    event.preventDefault()
+    setAnchor({ x: event.clientX, y: event.clientY })
+  }}>
+    {children}
+    <div className="ln-member-row-actions">
+      {actions}
+      {showMenu && <button type="button" className="ln-icon-button ln-room-more" disabled={disabled}
+        aria-label={uiAttribute('更多操作') + ' · ' + name} aria-haspopup="menu" aria-expanded={!!anchor}
+        onClick={event => {
+          const rect = event.currentTarget.getBoundingClientRect()
+          setAnchor({ x: rect.left, y: rect.bottom })
+        }}><Icon name="more"/></button>}
+    </div>
+    {showMenu && anchor && <ContextActionMenu open={!disabled} anchor={anchor} theme={theme} title={name}
+      items={items} onClose={() => setAnchor(null)}/>}
+  </div>
+}
+
+/** Host 返回的成员列表是唯一依据，不给所有者提供移出入口。 */
+export function CloudPeopleSection({ users, memberUserIds, busyUserId, disabled, error, onPullIn, onRemove, theme = 'day' }: {
   users: readonly CloudUser[]; memberUserIds: readonly string[]; busyUserId: string | null
   disabled?: boolean; error?: string; onPullIn(userId: string): void
-  onRemove?(userId: string): void
+  onRemove?(userId: string): void; theme?: 'day' | 'night'
 }) {
   const rows = cloudPeopleRows(users, memberUserIds)
+  const locked = !!disabled || busyUserId !== null
   return <section className="ln-cloud-people" aria-label={uiAttribute('人员')}>
     <div className="ln-panel-title"><h3>{uiAttribute('人员')}</h3><small>{uiAttribute('来自服务端，不参与助手分工')}</small></div>
     <div className="ln-room-people">
-      {rows.map(({ user, inCamp }) => <div className="ln-room-person" key={user.id}>
-        <Avatar name={user.displayName} size={28}/>
-        <span className="ln-member-copy"><strong>{user.displayName}</strong><small>{uiAttribute(inCamp ? '已在群聊' : user.role === 'owner' ? '所有者' : '成员')}</small></span>
-        {!inCamp && <button type="button" className="ln-action" disabled={disabled || busyUserId !== null} onClick={() => onPullIn(user.id)}>{uiAttribute(busyUserId === user.id ? '拉入中…' : '拉入群聊')}</button>}
-        {inCamp && onRemove && user.role !== 'owner' && <button type="button" className="ln-action" aria-label={uiAttribute('把 {0} 移出群聊', user.displayName)} disabled={disabled || busyUserId !== null} onClick={() => onRemove(user.id)}>{uiAttribute(busyUserId === user.id ? '移出中…' : '移出群聊')}</button>}
-      </div>)}
+      {rows.map(({ user, inCamp }) => {
+        const remove = inCamp && onRemove && user.role !== 'owner' ? () => onRemove(user.id) : null
+        return <RoomMemberRow className="ln-room-person" key={user.id} theme={theme} name={user.displayName}
+          disabled={locked} items={remove ? [{ id: 'remove', label: uiAttribute('移出群聊'), danger: true, onSelect: remove }] : []}
+          actions={!inCamp && <button type="button" className="ln-action" disabled={locked}
+            onClick={() => onPullIn(user.id)}>{uiAttribute(busyUserId === user.id ? '拉入中…' : '拉入群聊')}</button>}>
+          <Avatar name={user.displayName} size={28}/>
+          <span className="ln-member-copy"><strong>{user.displayName}</strong><small>{uiAttribute(inCamp ? '已在群聊' : user.role === 'owner' ? '所有者' : '成员')}</small></span>
+        </RoomMemberRow>
+      })}
     </div>
     {error && <FormMessage error>{error}</FormMessage>}
   </section>
 }
 
-export function RoomMembersDialog({ open, environment, agents, snapshot, theme = 'day', onClose, onRefresh }: {
+type RoomConfirmation = Pick<ConfirmDialogProps, 'title' | 'description' | 'danger' | 'confirmLabel' | 'onConfirm'>
+
+export function RoomMembersDialog({
+  open, environment, agents, snapshot, theme = 'day', onClose, onRefresh, onEditAssistant, onDeleteRoom, onQuickCreateAssistant
+}: {
   open: boolean; environment: BusinessEnvironment; agents: AgentProfile[]; snapshot: ThreadSnapshot | null
   theme?: 'day' | 'night'; onClose(): void; onRefresh(): Promise<void>
+  onEditAssistant?(agentId: string): void
+  onDeleteRoom?(threadId: string, expectedVersion: number): Promise<void>
+  onQuickCreateAssistant?(): void
 }) {
   const port = useMemo(() => roomPort(environment), [environment])
+  const english = useInterfaceLanguage() === 'en'
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  /** 移出先问一句：它结束的是一条成员关系，不是一次开关。 */
-  const [removing, setRemoving] = useState<string | null>(null)
-  const [hiding, setHiding] = useState(false)
-  /** 人员区只在 Host 声明当前用户是 owner 且接口可用时出现；拉取失败就静默不显示。 */
+  const [confirmation, setConfirmation] = useState<RoomConfirmation | null>(null)
   const cloud = environment.cloudPeople ?? null
   const cloudOwner = cloud?.current?.role === 'owner'
   const [cloudPeople, setCloudPeople] = useState<CloudUser[] | null>(null)
   const [cloudMemberIds, setCloudMemberIds] = useState<string[] | null>(null)
   const [cloudBusy, setCloudBusy] = useState<string | null>(null)
   const [cloudError, setCloudError] = useState('')
-  /** 人员移出同样先问一句：账号会留下，结束的只是这个群的成员关系。 */
-  const [cloudRemoving, setCloudRemoving] = useState<string | null>(null)
   const cloudTicket = useRef(0)
-  useEffect(() => { setSelected([]); setError(''); setNotice(''); setRemoving(null); setHiding(false); setCloudRemoving(null) }, [open, snapshot?.thread.id])
+  useEffect(() => { setSelected([]); setError(''); setNotice('') }, [open, snapshot?.thread.id])
+  useEffect(() => { setConfirmation(null) }, [open, snapshot?.thread.id, snapshot?.thread.membershipGeneration, snapshot?.thread.defaultLeadAgentId])
   useEffect(() => {
     if (!open || !cloudOwner || !cloud) return
     const generation = ++cloudTicket.current
@@ -420,100 +454,158 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
   if (!snapshot) return null
   const active = snapshot.members.filter(member => member.membershipStatus === 'active')
   const available = addMemberChoices(agents, active.map(member => member.agentId))
-  const lead = async (agentId: string) => {
-    if (busy) return
+  const { id: threadId, version: expectedVersion, title } = snapshot.thread
+  const locked = busy || cloudBusy !== null
+  const run = async (action: () => Promise<void>, fallback: string) => {
+    if (locked) return
     setBusy(true); setError(''); setNotice('')
-    try { await changeRoomLead(port, { threadId: snapshot.thread.id, successorAgentId: agentId, expectedVersion: snapshot.thread.version }); await onRefresh() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : uiAttribute('还不能确认是否已更换协调助手，请刷新后查看')) } finally { setBusy(false) }
+    try { await action() }
+    catch (cause) { setError(cause instanceof Error ? cause.message : fallback) }
+    finally { setBusy(false); setConfirmation(null) }
   }
-  const add = async () => {
-    if (busy || !selected.length) return
-    setBusy(true); setError(''); setNotice('')
-    try {
-      const outcome = await addRoomMembers(port, { threadId: snapshot.thread.id, agentIds: selected, membershipGeneration: snapshot.thread.membershipGeneration })
-      await onRefresh(); setSelected([])
-      if (outcome.failures.length) setError(outcome.failures.map(item => `${agents.find(agent => agent.agentId === item.agentId)?.displayName || item.agentId}：${item.message}`).join('；'))
-      else if (outcome.addedAgentIds.length) setNotice(uiAttribute('助手已加入群聊，不会自动接手任务'))
-    } catch (cause) { setError(cause instanceof Error ? cause.message : uiAttribute('还不能确认是否已加入，请刷新成员列表')) } finally { setBusy(false) }
-  }
-  const remove = async (agentId: string) => {
-    if (busy) return
-    setBusy(true); setError(''); setNotice('')
-    try {
-      const outcome = await removeRoomMembers(port, { threadId: snapshot.thread.id, agentIds: [agentId] })
-      await onRefresh(); setRemoving(null)
-      if (outcome.removedAgentIds.length) setNotice(uiAttribute('已移出群聊，之后可以重新邀请'))
-      if (outcome.failures.length) setError(outcome.failures.map(item => item.message).join('；'))
-    } catch (cause) { setError(cause instanceof Error ? cause.message : uiAttribute('还不能确认是否已移出，请刷新成员列表')) } finally { setBusy(false) }
-  }
-  /** 退出群聊 = 把这个群从我的列表隐藏；群、成员和历史都保留，可在「已隐藏」里恢复。 */
-  const hide = async () => {
-    if (busy) return
-    setBusy(true); setError(''); setNotice('')
-    try {
-      await setRoomHidden(port, { threadId: snapshot.thread.id, hidden: true })
-      setHiding(false)
+  const lead = (successorAgentId: string) => run(async () => {
+    await changeRoomLead(port, { threadId, successorAgentId, expectedVersion })
+    await onRefresh()
+  }, uiAttribute('还不能确认是否已更换协调助手，请刷新后查看'))
+  const add = () => run(async () => {
+    const outcome = await addRoomMembers(port, { threadId, agentIds: selected, membershipGeneration: snapshot.thread.membershipGeneration })
+    await onRefresh(); setSelected([])
+    if (outcome.failures.length) setError(outcome.failures.map(item => `${agents.find(agent => agent.agentId === item.agentId)?.displayName || item.agentId}：${item.message}`).join('；'))
+    else if (outcome.addedAgentIds.length) setNotice(uiAttribute('助手已加入群聊，不会自动接手任务'))
+  }, uiAttribute('还不能确认是否已加入，请刷新成员列表'))
+  const remove = (agentId: string, successorAgentId?: string) => run(async () => {
+    const outcome = await removeRoomMemberDirect(port, { threadId, agentId, expectedVersion, successorAgentId })
+    await onRefresh()
+    if (outcome.removedAgentIds.length) setNotice(uiAttribute('已移出群聊，之后可以重新邀请'))
+    if (outcome.failures.length) setError(outcome.failures.map(item => item.message).join('；'))
+  }, uiAttribute('还不能确认是否已移出，请刷新成员列表'))
+  const hideLabel = english ? 'Hide conversation' : '隐藏对话'
+  const deleteLabel = english ? 'Delete conversation' : '删除对话'
+  const askHide = () => setConfirmation({
+    title: hideLabel, confirmLabel: uiAttribute('确认隐藏'),
+    description: uiAttribute('隐藏群聊「{0}」？成员和消息都会保留，之后可以在「已隐藏」里恢复。', title),
+    onConfirm: () => void run(async () => {
+      await setRoomHidden(port, { threadId, hidden: true })
       await onRefresh()
       onClose()
-    } catch (cause) { setError(cause instanceof Error ? cause.message : uiAttribute('还不能确认是否已隐藏，请刷新会话列表')) } finally { setBusy(false) }
-  }
-  /** Owner 直接拉人：不加邀请、不做移除；结果只按服务端返回的成员列表刷新。 */
-  const pullInCloudUser = async (userId: string) => {
-    if (!cloud || !snapshot || busy || cloudBusy !== null) return
-    setCloudBusy(userId); setCloudError('')
-    try { setCloudMemberIds(await cloud.addCampMember(snapshot.thread.id, userId)) }
-    catch (cause) { setCloudError(cause instanceof Error ? cause.message : uiAttribute('没能把成员加入群聊，请重试')) }
-    finally { setCloudBusy(null) }
-  }
-  /** Owner 移出人员：与拉入同一条写入互斥，成员列表仍只认 Host 回的整份结果。 */
-  const removeCloudUser = async (userId: string) => {
-    if (!cloud || !snapshot || busy || cloudBusy !== null) return
+    }, uiAttribute('还不能确认是否已隐藏，请刷新会话列表'))
+  })
+  const askDelete = () => setConfirmation({
+    title: uiAttribute('删除对话？'), confirmLabel: deleteLabel, danger: true,
+    description: english ? `Delete “${title}” and its messages? This can’t be undone.` : `「${title}」和聊天记录会一起删除，无法恢复。`,
+    onConfirm: () => void run(async () => {
+      if (onDeleteRoom) await onDeleteRoom(threadId, expectedVersion)
+      else {
+        await deleteRoom(port, { threadId, expectedVersion })
+        await onRefresh()
+      }
+      onClose()
+    }, uiAttribute('删除未完成，请重试。'))
+  })
+  const changeCloudMember = async (userId: string, addPerson: boolean) => {
+    if (!cloud || !cloudOwner || locked) return
+    const ticket = cloudTicket.current
     setCloudBusy(userId); setCloudError('')
     try {
-      setCloudMemberIds(await cloud.removeCampMember(snapshot.thread.id, userId))
-      setCloudRemoving(null)
-    } catch (cause) { setCloudError(cause instanceof Error ? cause.message : uiAttribute('没能把成员移出群聊，请重试')) }
-    finally { setCloudBusy(null) }
+      const ids = addPerson ? await cloud.addCampMember(threadId, userId) : await cloud.removeCampMember(threadId, userId)
+      if (ticket === cloudTicket.current) setCloudMemberIds(ids)
+    } catch (cause) {
+      if (ticket === cloudTicket.current) setCloudError(cause instanceof Error ? cause.message :
+        addPerson ? uiAttribute('没能把成员加入群聊，请重试') : uiAttribute('没能把成员移出群聊，请重试'))
+    } finally {
+      if (ticket === cloudTicket.current) { setCloudBusy(null); setConfirmation(null) }
+    }
   }
-  const cloudRemovingName = cloudRemoving === null ? '' : cloudPeople?.find(user => user.id === cloudRemoving)?.displayName || cloudRemoving
-  const removingName = removing === null ? '' : active.find(member => member.agentId === removing)?.displayName || removing
-  const leadMember = active.find(member => member.agentId === snapshot.thread.defaultLeadAgentId) ?? null
-  const collaboratorMembers = active.filter(member => member.agentId !== snapshot.thread.defaultLeadAgentId)
-  const activeRow = (member: (typeof active)[number]) => {
-    const agent = agents.find(row => row.agentId === member.agentId)
-    const isLead = member.agentId === snapshot.thread.defaultLeadAgentId
-    return <div className="ln-member-row" key={member.agentId}>
-      <Avatar agent={agent} name={member.displayName} size={34}/>
-      <span className="ln-member-copy"><strong>{agent ? displayAgentName(agent) : member.displayName}</strong><small>{(agent ? displayAgentRole(agent) : '') || uiAttribute(isLead ? '协调助手' : '协作助手')}</small><MemberRuntimeLine agent={agent}/></span>
-      <span className="ln-member-row-actions">
+  const askRemovePerson = (userId: string) => {
+    const user = cloudPeople?.find(person => person.id === userId)
+    if (!user || user.role === 'owner') return
+    setConfirmation({
+      title: uiAttribute('移出人员'), confirmLabel: uiAttribute('确认移出'), danger: true,
+      description: uiAttribute('将「{0}」移出群聊？账号会保留，但不再收到群消息，之后可以重新加入。', user.displayName),
+      onConfirm: () => void changeCloudMember(userId, false)
+    })
+  }
+
+  const leadMember = active.find(member => member.agentId === snapshot.thread.defaultLeadAgentId)
+  const collaborators = active.filter(member => member !== leadMember)
+  type Member = (typeof active)[number]
+  const canLead = (member: Member) => member.profilePresence === 'present' && !member.leaveRequestedAt
+  const nextLead = collaborators.find(canLead)
+  const noLeadHint = english ? 'No other assistant can take over yet.' : '暂时没有其他助手能接任'
+  const lastHint = english ? 'Keep at least one assistant. You can hide or delete the conversation instead.' : '群里至少留 1 位助手，想结束可隐藏或删除对话'
+  const activeRow = (member: Member) => {
+    const { agentId } = member
+    const agent = agents.find(row => row.agentId === agentId)
+    const name = displayAgentName(agent) || member.displayName
+    const isLead = member === leadMember
+    const successor = isLead ? nextLead : undefined
+    const successorName = successor && (displayAgentName(agents.find(a => a.agentId === successor.agentId)) || successor.displayName)
+    const blocked = active.length === 1 || (isLead && !successor)
+    const askRemove = () => setConfirmation({
+      title: uiAttribute('移出成员'), confirmLabel: uiAttribute('确认移出'), danger: true,
+      description: successorName
+        ? english ? `Remove “${name}” from this chat? “${successorName}” will take over as lead.` :
+          `将「${name}」移出群聊？移出后将由「${successorName}」自动接任协调助手。`
+        : uiAttribute('将「{0}」移出群聊？这位助手将不再收到群消息，之后可以重新邀请。', name),
+      onConfirm: () => void remove(agentId, successor?.agentId)
+    })
+    const items: ContextActionItem[] = []
+    if (onEditAssistant) items.push({ id: 'edit', icon: 'settings', label: english ? 'Open assistant settings' : '打开助手设置', onSelect: () => onEditAssistant(agentId) })
+    if (!isLead) items.push({ id: 'lead', icon: 'user', label: uiAttribute('设为协调助手'), disabled: !canLead(member), onSelect: () => void lead(agentId) })
+    items.push({ id: 'remove', icon: 'minus', label: uiAttribute('移出群聊'), danger: true, disabled: blocked, separatorBefore: items.length > 0, onSelect: askRemove })
+    return <RoomMemberRow key={agentId} className="ln-member-row" name={name} theme={theme} items={items} disabled={locked}
+      actions={<>
         {isLead && <span className="ln-room-lead-badge">{uiAttribute('协调助手')}</span>}
-        {!isLead && <button type="button" className="ln-action" disabled={busy} onClick={() => { void lead(member.agentId) }}>{uiAttribute('设为协调助手')}</button>}
-        <button type="button" className="ln-text-action" disabled={busy} onClick={() => { setRemoving(member.agentId); setError(''); setNotice('') }}>{uiAttribute('移出')}</button>
-      </span>
-    </div>
+        <button type="button" className="ln-text-action" disabled={locked || blocked}
+          title={blocked ? (active.length === 1 ? lastHint : noLeadHint) : undefined}
+          onClick={askRemove}>{uiAttribute('移出')}</button>
+      </>}>
+      <Avatar agent={agent} name={member.displayName} size={34}/>
+      <span className="ln-member-copy"><strong>{name}</strong><small>{displayAgentRole(agent) || uiAttribute(isLead ? '协调助手' : '协作助手')}</small><MemberRuntimeLine agent={agent}/></span>
+    </RoomMemberRow>
   }
-  return <SurfaceDialog open={open} title={uiAttribute('群聊成员')} description={uiAttribute('协调助手负责主答，也可以用 @名字 请其他助手回复')} theme={theme} onClose={() => { if (!busy) onClose() }} className="ln-room-dialog"><div className="ln-room-content">
-    <section className="ln-member-group" aria-label={uiAttribute('当前成员')}>
-      <div className="ln-panel-title"><h3>{uiAttribute('当前成员')}</h3><small>{uiAttribute("{0} 位助手", active.length)}</small></div>
-      <div className="ln-room-summary">
-        {leadMember && activeRow(leadMember)}
-        {collaboratorMembers.length > 0 && <div className="ln-member-subhead">{uiAttribute('协作助手')}</div>}
-        {collaboratorMembers.map(activeRow)}
-      </div>
-    </section>
-    <div className="ln-workspace-choice"><Icon name="files" size={22}/><span><strong>{uiAttribute('工作目录')}</strong><small>{snapshot.thread.projectPath || uiAttribute('LOOM 自带目录')}</small></span></div>
-    {available.length > 0 && <><div className="ln-panel-title"><h3>{uiAttribute('添加协作助手')}</h3><small>{uiAttribute('加入后不会自动发消息')}</small></div><div className="ln-room-people" role="group" aria-label={uiAttribute('添加协作助手')}>{available.map(agent => <label className="ln-room-person" key={agent.agentId}><input type="checkbox" checked={selected.includes(agent.agentId)} disabled={busy} onChange={() => setSelected(current => current.includes(agent.agentId) ? current.filter(id => id !== agent.agentId) : [...current, agent.agentId])}/><Avatar agent={agent} size={28}/><span className="ln-member-copy"><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || uiAttribute('助手')}</small><MemberRuntimeLine agent={agent}/></span></label>)}</div></>}
-    {available.length === 0 && <Empty className="ln-empty--inline ln-members-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="people" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('没有其他助手可添加')}</EmptyTitle><EmptyDescription>{uiAttribute('可用的助手都在群里了')}</EmptyDescription></EmptyHeader></Empty>}
-    {cloudOwner && cloudPeople !== null && cloudMemberIds !== null && <CloudPeopleSection users={cloudPeople} memberUserIds={cloudMemberIds} busyUserId={cloudBusy} disabled={busy} error={cloudError} onPullIn={userId => { void pullInCloudUser(userId) }} onRemove={userId => { setCloudError(''); setCloudRemoving(userId) }}/>}
-    {cloudRemoving !== null && <div className="ln-unsaved-notice" role="alertdialog" aria-label={uiAttribute('移出人员')}><span>{uiAttribute('将「{0}」移出群聊？账号会保留，但不再收到群消息，之后可以重新加入。', cloudRemovingName)}</span><button type="button" className="ln-action" disabled={busy || cloudBusy !== null} onClick={() => setCloudRemoving(null)}>{uiAttribute('取消')}</button><button type="button" className="ln-action is-danger" disabled={busy || cloudBusy !== null} onClick={() => { void removeCloudUser(cloudRemoving) }}>{uiAttribute(cloudBusy === cloudRemoving ? '移出中…' : '确认移出')}</button></div>}
-    {removing !== null && <div className="ln-unsaved-notice" role="alertdialog" aria-label={uiAttribute('移出成员')}><span>{uiAttribute('将「{0}」移出群聊？这位助手将不再收到群消息，之后可以重新邀请。', removingName)}</span><button type="button" className="ln-action" disabled={busy} onClick={() => setRemoving(null)}>{uiAttribute('取消')}</button><button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void remove(removing) }}>{uiAttribute('确认移出')}</button></div>}
-    {hiding && <div className="ln-unsaved-notice" role="alertdialog" aria-label={uiAttribute('隐藏群聊')}><span>{uiAttribute('隐藏群聊「{0}」？成员和消息都会保留，之后可以在「已隐藏」里恢复。', snapshot.thread.title)}</span><button type="button" className="ln-action" disabled={busy} onClick={() => setHiding(false)}>{uiAttribute('取消')}</button><button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void hide() }}>{uiAttribute('确认隐藏')}</button></div>}
-    {notice && <FormMessage>{notice}</FormMessage>}
-    {error && <FormMessage error>{error}</FormMessage>}
-    <footer className="ln-form-actions">
-      <button type="button" className="ln-text-action" style={{ marginInlineEnd: 'auto' }} disabled={busy || cloudBusy !== null} onClick={() => { setHiding(true); setRemoving(null); setError(''); setNotice('') }}>{uiAttribute('隐藏群聊')}</button>
-      <button type="button" className="ln-action" disabled={busy || cloudBusy !== null} onClick={onClose}>{uiAttribute('取消')}</button>
-      <button type="button" className="ln-action is-primary" disabled={busy || !selected.length} onClick={() => { void add() }}>{busy ? uiAttribute('更新中…') : uiAttribute('添加到群聊')}</button>
-    </footer>
-  </div></SurfaceDialog>
+  return <SurfaceDialog open={open} title={uiAttribute('群聊成员')} description={uiAttribute('协调助手负责主答，也可以用 @名字 请其他助手回复')}
+    theme={theme} onClose={() => { if (!locked && !confirmation) onClose() }} className="ln-room-dialog">
+    <div className="ln-room-content">
+      <section className="ln-member-group" aria-label={uiAttribute('当前成员')}>
+        <div className="ln-panel-title"><h3>{uiAttribute('当前成员')}</h3><small>{uiAttribute("{0} 位助手", active.length)}</small></div>
+        <div className="ln-room-summary">
+          {leadMember && activeRow(leadMember)}
+          {collaborators.length > 0 && <div className="ln-member-subhead">{uiAttribute('协作助手')}</div>}
+          {collaborators.map(activeRow)}
+        </div>
+        {active.length === 1 && <p className="ln-native-help">{lastHint}</p>}
+      </section>
+      <div className="ln-workspace-choice"><Icon name="files" size={22}/><span><strong>{uiAttribute('工作目录')}</strong><small>{snapshot.thread.projectPath || uiAttribute('LOOM 自带目录')}</small></span></div>
+      {available.length > 0 ? <>
+        <div className="ln-panel-title"><h3>{uiAttribute('添加协作助手')}</h3><small>{uiAttribute('加入后不会自动发消息')}</small></div>
+        <div className="ln-room-people" role="group" aria-label={uiAttribute('添加协作助手')}>
+          {available.map(agent => <label className="ln-room-person" key={agent.agentId}>
+            <input type="checkbox" checked={selected.includes(agent.agentId)} disabled={locked}
+              onChange={() => setSelected(current => current.includes(agent.agentId) ? current.filter(id => id !== agent.agentId) : [...current, agent.agentId])}/>
+            <Avatar agent={agent} size={28}/>
+            <span className="ln-member-copy"><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || uiAttribute('助手')}</small><MemberRuntimeLine agent={agent}/></span>
+          </label>)}
+        </div>
+      </> : <div className="ln-members-quick-add">
+        <small>{uiAttribute('可用的助手都在群里了')}</small>
+        {onQuickCreateAssistant && <button type="button" className="ln-text-action" disabled={locked} onClick={onQuickCreateAssistant}>
+          <Icon name="plus" size={14}/>{uiAttribute('新建助手')}
+        </button>}
+      </div>}
+      {cloudOwner && cloudPeople !== null && cloudMemberIds !== null && <CloudPeopleSection theme={theme} users={cloudPeople}
+        memberUserIds={cloudMemberIds} busyUserId={cloudBusy} disabled={busy} error={cloudError}
+        onPullIn={userId => void changeCloudMember(userId, true)} onRemove={askRemovePerson}/>}
+      {notice && <FormMessage>{notice}</FormMessage>}
+      {error && <FormMessage error>{error}</FormMessage>}
+      <footer className="ln-form-actions ln-room-actions">
+        <button type="button" className="ln-text-action" disabled={locked} onClick={askHide}>{hideLabel}</button>
+        <button type="button" className="ln-action is-danger" disabled={locked} onClick={askDelete}>{deleteLabel}</button>
+        <button type="button" className="ln-action" disabled={locked} onClick={onClose}>{uiAttribute('取消')}</button>
+        {available.length > 0 && <button type="button" className="ln-action is-primary" disabled={locked || !selected.length}
+          onClick={() => void add()}>{busy ? uiAttribute('更新中…') : uiAttribute('添加到群聊')}</button>}
+      </footer>
+    </div>
+    {confirmation && <ConfirmDialog {...confirmation} open={open} theme={theme} busy={locked} onCancel={() => setConfirmation(null)}/>}
+  </SurfaceDialog>
 }

@@ -8,6 +8,8 @@ import { PiQuestionCard } from './PiQuestionCard'
 import { questionKey, type PiAnswer, type PiQuestion } from './pi-questions'
 import { Avatar } from './Avatar'
 import { GroupAvatar } from './GroupAvatar'
+import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
+import { useSortableList } from './useSortableList'
 import { ALL_MEMBERS_MENTION, composerRecipients, mentionRecipient } from './group-mentions'
 import { MentionPopup } from './MentionPopup'
 import { completeMention, liveMentionQuery, mentionOptions, mentionQuery, mentionScope, type MentionMember, type MentionQuery } from './mention-completion'
@@ -529,7 +531,7 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
   </section>
 }
 
-export function ConversationView({ item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
+export function ConversationView({ item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
   /** 成果里选中的文字：在输入框上方等待随下一条消息发出。 */
@@ -541,6 +543,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   /** Image thumbnails for a sent attachment read back through Core; absent when the connection cannot preview. */
   onPreviewAttachment?: AttachmentPreviewLoader
   onResolveApproval(approvalId: string, optionId: string): void; approvalBusy: boolean; onMembers?(): void; onWorkspaceManager?(): void
+  theme?: 'day' | 'night'; onEditAssistant?(agentId: string): void; onManageMembers?(): void
   questions?: PiQuestion[]; onAnswerQuestion?(question: PiQuestion, answer: PiAnswer): Promise<void>
   onRetryRun?(): void; onConfigureRuntime?(): void; onOpenRuntimeSetup?(): void; hostPlatform?: HostPlatformKey | null
   onStopRun?(run: AgentRunView): void; stoppingRunIds?: readonly string[]
@@ -739,6 +742,13 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun
   // 换会话就是换候选范围：上一轮的候选和光标区间一律丢掉。
   useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat') }, [item?.id, snapshot?.thread.id])
+  const [chatMenu, setChatMenu] = useState<{ id: string; point: { x: number; y: number } } | null>(null)
+  const headerMenuId = useId()
+  const { bindItem } = useSortableList({
+    ids: [], onReorder: () => {},
+    onLongPressMenu: (id, point) => setChatMenu({ id, point })
+  })
+  useEffect(() => { setChatMenu(null) }, [item?.id, snapshot?.thread.id, segment])
   useEffect(() => {
     if (!computerAgents?.modeStatus || !composerAgentId) { setFullMode('ask'); setFullModeReady(false); return }
     let stale = false
@@ -849,11 +859,13 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
     mentionToken.current = null
     setMention(null); setMentionIndex(0)
   }
-  const insertMention = (): void => {
+  const insertMention = (member?: MentionMember): void => {
     const element = input.current
     const start = element?.selectionStart ?? draft.length
     const end = element?.selectionEnd ?? start
-    const insertion = start > 0 && !/\s/.test(draft[start - 1]) ? ' @' : '@'
+    const prefix = start > 0 && !/\s/.test(draft[start - 1]) ? ' @' : '@'
+    // 菜单显示本地化名字，输入框沿用群聊补全的真实名字，保证路由与手动输入一致。
+    const insertion = member ? `${prefix}${(member.storageName ?? member.displayName).trim()} ` : prefix
     const next = `${draft.slice(0, start)}${insertion}${draft.slice(end)}`
     onDraft(next)
     window.setTimeout(() => {
@@ -865,19 +877,33 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       syncMention(target)
     }, 0)
   }
+  const manageMembers = onManageMembers ?? onMembers
+  const menuItems: ContextActionItem[] = []
+  const menuAgent = chatMenu?.id === headerMenuId ? activeAgent : displayAgents.find(agent => agent.agentId === chatMenu?.id)
+  if (chatMenu && menuAgent) {
+    if (onEditAssistant) menuItems.push({
+      id: 'edit', icon: 'settings', label: interfaceLanguage === 'en' ? 'Assistant settings' : '打开助手设置',
+      onSelect: () => onEditAssistant(menuAgent.agentId)
+    })
+    const member = scope && segment === 'chat' && mentionMembers.find(candidate => candidate.agentId === menuAgent.agentId)
+    if (member) menuItems.push({ id: 'mention', icon: 'at', label: `@${member.displayName}`, onSelect: () => insertMention(member) })
+  }
+  if (chatMenu && snapshot && manageMembers) menuItems.push({
+    id: 'members', icon: 'people', label: uiAttribute('管理群聊成员'), onSelect: manageMembers
+  })
   return <AgentOpenUiProvider value={openUiHost}>
   <AgentCitationContext.Provider value={citationContext}>
   <main className="ln-conversation" aria-label={t('与{0}的对话', title)}>
     <header className="ln-chat-header">
       {sidebarHidden && <IconButton icon="panel" label={t('展开会话列表')} onClick={onShowSidebar} className="ln-chat-sidebar-toggle"/>}
-      <button type="button" className="ln-identity-pill" onClick={onProfile}>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={23}/> : <Avatar agent={activeAgent} name={title} size={23}/>}<strong>{title}</strong></button>
+      <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} onClick={onProfile}>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={23}/> : <Avatar agent={activeAgent} name={title} size={23}/>}<strong>{title}</strong></button>
       {snapshot && onWorkspaceManager && <button type="button" className="ln-chat-root"
         title={t('当前工作目录：{0}，点此管理项目', snapshot.thread.projectPath || t(HOST_DEFAULT_ROOT_LABEL))}
         aria-label={t('管理工作目录')} onClick={onWorkspaceManager}><Icon name="files" size={13}/>
         <span>{snapshot.thread.projectBindingKind==='directory'
           ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||uiAttribute('当前项目'))
           : uiAttribute(HOST_DEFAULT_ROOT_LABEL)}</span></button>}
-      {onMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={onMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
+      {manageMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={manageMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
       {segment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
         threadId={threadId} messages={snapshot.messages} transcript={scroll} pauseFollowing={pauseFollowing}/>}
       {inspectorHidden && <IconButton icon="board" label={t('打开工作面板')} onClick={onShowWork} className="ln-chat-work-toggle"/>}
@@ -960,9 +986,15 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}${groupClass}`} key={message.id} data-message-id={message.id} aria-label={`${senderName}，${timeText}`}>
           {groupedWithNext
             ? <span className="ln-message-avatar is-placeholder" aria-hidden="true" />
-            : <span className="ln-message-avatar" aria-hidden="true">{user
-              ? <span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span>
-              : <Avatar agent={author} name={senderName} size={28}/>}</span>}
+            : !user && author && onEditAssistant
+              ? <button className="ln-message-avatar" type="button" aria-label={senderName} aria-haspopup="menu"
+                  {...bindItem(author.agentId)} onClick={event => {
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    setChatMenu({ id: author.agentId, point: { x: rect.right, y: rect.bottom } })
+                  }}><Avatar agent={author} name={senderName} size={28}/></button>
+              : <span className="ln-message-avatar" aria-hidden="true">{user
+                ? <span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span>
+                : <Avatar agent={author} name={senderName} size={28}/>}</span>}
           <div className="ln-message-body">
             {!groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
             {/* 思考、工具行与回复共用一个气泡背景；只有该 run 自己的封口块才能进入这个容器。 */}
@@ -1044,9 +1076,12 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
             }
           }}/>
         {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">{t('用 @名字 指定一位或多位助手，{0} 通知全群。不点名时由主答助手回复。', ALL_MEMBERS_MENTION)} {t('可以提及：{0}', activeMembers.map(agent => agent.displayName).join(t('、')))}</p>}
-        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && composerAgent && <button type="button" className={fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullMode === 'full'} disabled={!fullModeReady || fullModeBusy} title={t('全权限仅对 {0} 生效', composerAgent.displayName)} onClick={() => chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={insertMention}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && composerAgent && <button type="button" className={fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullMode === 'full'} disabled={!fullModeReady || fullModeBusy} title={t('全权限仅对 {0} 生效', composerAgent.displayName)} onClick={() => chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
+    <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}
+      title={chatMenu?.id === headerMenuId ? title : menuAgent?.displayName} items={menuItems}
+      theme={theme} onClose={() => setChatMenu(null)}/>
   </main>
   </AgentCitationContext.Provider>
   </AgentOpenUiProvider>
