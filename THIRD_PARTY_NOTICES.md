@@ -813,3 +813,31 @@ required at runtime.
   `apps/desktop/src/components/settings/SkillMarketPanel.tsx` (live results,
   dated snapshots and built-in picks when offline). Copyright (c) 2026
   vastsa and PI-Desktop contributors. MIT text: §25.
+
+## 31. Infinite Canvas Model and OpenAI-Compatible Image Adapter (MIT)
+
+The infinite canvas workspace adapts the node alignment and lattice snapping
+logic from the project owner's local `codeg` snapshot at commit
+`fdf843a9418110e5f7c3064d2f9e7813f3338604`:
+
+- `canvas-model.ts` — `computeAlignment` and `snapToLattice` alignment guides
+  and lattice snapping, reimplemented in LOOM's own TypeScript state.
+- `use-canvas-right-drag-pan.ts` — the pointer-driven pan gesture,
+  reimplemented in `InfiniteCanvasWorkspace.tsx`.
+- `add-node-menu.tsx` — a tool-dock action reference only. LOOM does not port
+  its anchored add-node menu; the canvas action dock uses LOOM's own markup.
+
+Copyright (c) 2026 xintaofei and Codeg contributors. MIT text: §23.
+
+The browser image adapter in
+`apps/desktop/src/renderer/src/loom-native/canvas-image-gen.ts` adapts the
+OpenAI-compatible Images request and bounded download rules from
+[pi-desktop, `packages/agent-runtime/src/image-generation/openai-images.ts`
+and `download.ts`](https://github.com/vastsa/PI-Desktop/tree/0844145986a974b04c10631244731f8cfa9aca9d/packages/agent-runtime/src/image-generation),
+commit `0844145986a974b04c10631244731f8cfa9aca9d`. LOOM keeps a JSON
+`/images/generations` request, a multipart `/images/edits` request with a
+reference image, `n=1`, the first `data[]` item, PNG/JPEG/WebP magic checks,
+a 16 MiB download cap and no API key on provider-supplied result URLs. Node
+`Buffer`, DNS pinning, `undici` and the provider SDK are not ported; the
+renderer uses `fetch`, `Blob`, `FormData` and `AbortSignal` only. Copyright
+(c) 2026 vastsa and PI-Desktop contributors. MIT text: §25.

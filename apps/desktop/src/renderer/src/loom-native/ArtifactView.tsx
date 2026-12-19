@@ -9,7 +9,6 @@ import { useOptionalFilePreview } from '../FilePreviewContext'
 import { AgentMarkdown } from './AgentMarkdown'
 import { ArtifactPdfPreview } from './ArtifactPdfPreview'
 import { ArtifactPptxPreview } from './ArtifactPptxPreview'
-import { ArtifactSelectionActions } from './ArtifactSelectionActions'
 import type { ArtifactQuote } from './artifact-quote'
 import { markdownDiff, remarkDiff } from './artifact-diff'
 import { Icon } from './icons'
@@ -269,27 +268,30 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   // 触发浮层的那个元素：关闭后焦点必须回到它，找不到就交给浏览器默认处理。
   const opener = useRef<HTMLElement | null>(typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
   // The app supplies the live theme across this portal; legacy callers use the initial app theme.
-  const [initialTheme] = useState(() => document.querySelector('.ln-app')?.getAttribute('data-theme') ?? undefined)
+  const [initialTheme] = useState(() => typeof document === 'undefined' ? undefined : document.querySelector('.ln-app')?.getAttribute('data-theme') ?? document.documentElement.dataset.theme)
   const theme = suppliedTheme ?? initialTheme
 
   const facts = useMemo(
     () => artifactCandidateFacts(bundle, artifact, selection.candidate),
     [bundle, artifact, selection.candidate])
   const documentText = useRef<HTMLDivElement>(null)
-  const [textSelection, setTextSelection] = useState<{ text: string; range: Range } | null>(null)
-  const readSelection = (): void => {
-    const current = window.getSelection()
-    const root = documentText.current
-    if (!current || current.isCollapsed || !root || !current.rangeCount) { setTextSelection(null); return }
-    const range = current.getRangeAt(0)
-    if (!root.contains(range.commonAncestorContainer)) { setTextSelection(null); return }
-    const text = current.toString().replace(/\s+/g, ' ').trim()
-    setTextSelection(text ? { text, range: range.cloneRange() } : null)
-  }
+  const [textSelection, setTextSelection] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [actionNotice, setActionNotice] = useState<{ message: string; error?: boolean } | null>(null)
   useEffect(() => {
-    const clear = () => { if (window.getSelection()?.isCollapsed) setTextSelection(null) }
-    document.addEventListener('selectionchange', clear)
-    return () => document.removeEventListener('selectionchange', clear)
+    const readSelection = (): void => {
+      const current = window.getSelection()
+      const root = documentText.current
+      if (!current || current.isCollapsed || !root || !current.rangeCount
+          || !root.contains(current.getRangeAt(0).commonAncestorContainer)) {
+        setTextSelection(null)
+        return
+      }
+      const text = current.toString()
+      setTextSelection(text.trim() ? text : null)
+    }
+    document.addEventListener('selectionchange', readSelection)
+    return () => document.removeEventListener('selectionchange', readSelection)
   }, [])
   const previousArtifact = useMemo(() => {
     const previousCandidateId = selection.candidate?.previousCandidateId
@@ -306,6 +308,8 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     setTextSelection(null)
     // 换一份成果就回到默认的视觉入口，不让上一份的源码态留到下一份网页上。
     setHtmlView('visual')
+    setExpanded(false)
+    setActionNotice(null)
   }, [artifact.artifactId])
   useEffect(() => {
     if (!comparing || previousArtifact === null) return
@@ -383,16 +387,34 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   // 文档预览走 PDF，原件单独交付）。docx 的 PDF 只是渲染产物、pptx 的逐页图不是原件，
   // 有原件就只下发原件；转换产物缺原件时宁可不给下载，也不把 PDF 字节命名成 .docx。
   const download = useMemo(() => artifactDownload(preview, fileName), [preview, fileName])
+  const copyText = async (): Promise<void> => {
+    const text = textSelection ?? (preview.status === 'ready' ? preview.text : null)
+    if (text === null) return
+    const scope = writeScope.current
+    try {
+      await navigator.clipboard.writeText(text)
+      if (scope === writeScope.current) setActionNotice({ message: uiAttribute("已复制") })
+    } catch {
+      if (scope === writeScope.current) setActionNotice({ error: true, message: uiAttribute("未能复制，请选中文字后手动复制。") })
+    }
+  }
   const startDownload = (): void => {
     if (download === null) return
-    const url = URL.createObjectURL(new Blob([download.bytes as BlobPart], { type: download.mediaType }))
     const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = download.name
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    let url: string | undefined
+    try {
+      url = URL.createObjectURL(new Blob([download.bytes as BlobPart], { type: download.mediaType }))
+      anchor.href = url
+      anchor.download = download.name
+      document.body.appendChild(anchor)
+      anchor.click()
+      setActionNotice({ message: uiAttribute("已发起下载，请查看下载记录。") })
+    } catch (error) {
+      setActionNotice({ error: true, message: readErrorMessage(error, uiAttribute("无法开始下载")) })
+    } finally {
+      anchor.remove()
+      if (url !== undefined) { const created = url; window.setTimeout(() => URL.revokeObjectURL(created), 1000) }
+    }
   }
 
   // 媒体的 object URL 只随当前归档字节变化：切到另一份成果、重试或关闭浮层都会 revoke。
@@ -400,6 +422,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   const videoUrl = useArtifactMediaUrl(preview.status === 'media' && preview.media.kind === 'video' ? preview.media : null, 'video')
   const imageMedia = preview.status === 'media' && preview.media.kind === 'image' ? preview.media : null
   const [lightboxOpen, setLightboxOpen] = useState(false)
+  const imageButton = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (imageUrl === null) setLightboxOpen(false) }, [imageUrl])
 
   const toggleCriterion = (criterionId: string): void => {
@@ -509,7 +532,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 ? <div className="ln-artifact-state" data-state="reading" role="status">{uiAttribute("正在准备图片…")}</div>
                 : <div className="ln-artifact-media" data-media={preview.media.mediaType}>
                     <button
-                      type="button" className="ln-artifact-image-button"
+                      ref={imageButton} type="button" className="ln-artifact-image-button"
                       title={uiAttribute("放大查看")} aria-label={uiAttribute("放大查看 {0} · 按 Esc 关闭", fileName)}
                       onClick={() => setLightboxOpen(true)}
                     >
@@ -523,6 +546,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
             ? comparing
               ? <div className="ln-markdown">
                   {previousPreview?.status === 'reading' && <div className="ln-artifact-state">{uiAttribute("正在读取上一版…")}</div>}
+                  {previousPreview && !['reading', 'error', 'ready'].includes(previousPreview.status) && <div className="ln-artifact-state" role="status">{uiAttribute("上一版没有可比较的文本。")}</div>}
                   {previousPreview?.status === 'error' && <div className="ln-artifact-state" role="alert">{previousPreview.message}</div>}
                   {previousPreview?.status === 'ready' && <ReactMarkdown
                       remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkDiff]}
@@ -554,7 +578,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
       <div className="ln-portal" data-theme={theme}>
         <Dialog.Overlay className="ln-artifact-overlay"/>
         <Dialog.Content
-          className="ln-artifact-dialog"
+          className="ln-artifact-dialog" data-expanded={expanded || undefined}
           aria-busy={pending}
           aria-describedby={undefined}
           onCloseAutoFocus={event => {
@@ -571,7 +595,26 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 {versionLabel}
               </span>}
             <span className="ln-artifact-head-actions">
-              {html && preview.status === 'ready' && <ArtifactHtmlViewSwitch mode={htmlView} onChange={setHtmlView}/>}
+              {html && preview.status === 'ready' && <ArtifactHtmlViewSwitch mode={htmlView} onChange={next => {
+                setHtmlView(next); setTextSelection(null); setActionNotice(null)
+              }}/>}
+              {preview.status === 'ready' &&
+                <button type="button" className="ln-artifact-download" aria-pressed={expanded}
+                  title={expanded ? uiAttribute("还原面板") : uiAttribute("全屏查看")}
+                  aria-label={expanded ? uiAttribute("还原面板") : uiAttribute("全屏查看")}
+                  onClick={() => setExpanded(value => !value)}><Icon name="expand" size={16}/></button>}
+              {(preview.status === 'ready' || textSelection) && <>
+                <button type="button" className="ln-artifact-download"
+                  aria-label={textSelection ? uiAttribute("复制所选文字") : uiAttribute("复制全文")}
+                  title={textSelection ? uiAttribute("复制所选文字") : uiAttribute("复制全文")}
+                  onMouseDown={event => event.preventDefault()} onClick={() => { void copyText() }}><Icon name="copy" size={16}/></button>
+                {onQuote && textSelection && <button type="button" className="ln-artifact-download"
+                  title={uiAttribute("引用所选文字")} aria-label={uiAttribute("引用所选文字")}
+                  onMouseDown={event => event.preventDefault()} onClick={() => {
+                    onQuote({ artifactId: artifact.artifactId, version: facts.version ?? 1, kind: 'text', text: textSelection })
+                    setTextSelection(null)
+                  }}><Icon name="quote" size={16}/><span>{uiAttribute("引用")}</span></button>}
+              </>}
               {openShare !== null && <button
                 type="button" className="ln-artifact-download" data-testid="artifact-share"
                 title={uiAttribute("分享")} aria-label={uiAttribute("分享成果")}
@@ -581,7 +624,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 type="button" className="ln-artifact-download" title={uiAttribute("对比上一版")} aria-label={uiAttribute("对比上一版")}
                 data-active={comparing ? 'true' : 'false'}
                 onClick={() => setComparing(value => !value)}
-              ><span>{comparing ? uiAttribute("关闭对比") : uiAttribute("版本对比")}</span></button>}
+              ><Icon name="branch" size={16}/><span>{comparing ? uiAttribute("关闭对比") : uiAttribute("版本对比")}</span></button>}
               {download !== null && <button
                 type="button" className="ln-artifact-download" data-source={download.source}
                 title={download.source === 'original' ? uiAttribute("下载原件") : uiAttribute("下载文件")}
@@ -596,16 +639,13 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
             </span>
           </header>
 
+          {actionNotice && <p className="ln-artifact-action-notice" role={actionNotice.error ? 'alert' : 'status'}>{actionNotice.message}</p>}
           {!contextAvailable && <div className="ln-artifact-state" role="alert">{uiAttribute("工作记录已更新，请刷新后再验收。")}<button type="button" className="ln-artifact-retry" onClick={()=>{void onRefresh().catch(error=>setFailure(readErrorMessage(error, uiAttribute("刷新失败"))))}}>{uiAttribute("刷新记录")}</button></div>}
           <div className="ln-artifact-body">
             <div className="ln-artifact-document">
               <h2 className="ln-artifact-doc-title">{documentTitle}</h2>
               <p className="ln-artifact-doc-meta">{bundle.mission.title} · {new Date(artifact.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} {uiAttribute("更新")}</p>
-              <div ref={documentText} className="ln-artifact-selectable" onMouseUp={readSelection} onKeyUp={readSelection}>{documentBody}</div>
-              {onQuote && <ArtifactSelectionActions selection={textSelection} onClose={() => setTextSelection(null)} onQuote={text => {
-                onQuote({ artifactId: artifact.artifactId, version: facts.version ?? 1, kind: 'text', text })
-                setTextSelection(null)
-              }}/>}
+              <div ref={documentText} className="ln-artifact-selectable">{documentBody}</div>
             </div>
 
             <aside className="ln-artifact-context" aria-label={uiAttribute("验收上下文")}>
@@ -761,7 +801,8 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
       <Dialog.Portal>
         <div className="ln-portal" data-theme={theme}>
           <Dialog.Overlay className="ln-artifact-lightbox-overlay"/>
-          <Dialog.Content className="ln-artifact-lightbox" aria-describedby={undefined}>
+          <Dialog.Content className="ln-artifact-lightbox" aria-describedby={undefined}
+            onCloseAutoFocus={event => { if (imageButton.current?.isConnected) { event.preventDefault(); imageButton.current.focus({ preventScroll: true }) } }}>
             <Dialog.Title className="ln-artifact-lightbox-title">{fileName}</Dialog.Title>
             <img className="ln-artifact-lightbox-image" src={imageUrl} alt={fileName}/>
             <Dialog.Close className="ln-artifact-lightbox-close" aria-label={uiAttribute("关闭图片预览")}>

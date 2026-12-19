@@ -22,7 +22,7 @@
  * SOFTWARE.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type {
   ThreadMessageAroundParams, ThreadMessageAroundSnapshot, ThreadMessageFindParams,
   ThreadMessageFindSnapshot, ThreadMessageView
@@ -56,6 +56,7 @@ export function ThreadFindBar(props: FindProps) {
   const t = useUiText()
   const managed = Boolean(useShortcuts())
   const [opened, setOpened] = useState(false)
+  const panelId = useId()
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const opener = useRef<HTMLElement | null>(null)
@@ -109,9 +110,9 @@ export function ThreadFindBar(props: FindProps) {
   }, [transcript, managed, opened, open, close])
 
   return <>
-    <button ref={trigger} type="button" className="ln-icon-button ln-thread-find-trigger" aria-expanded={opened}
+    <button ref={trigger} type="button" className="ln-icon-button ln-thread-find-trigger" aria-expanded={opened} aria-controls={opened ? panelId : undefined}
       title={t('在会话消息中查找')} aria-label={t('在会话消息中查找')} onClick={open}><Icon name="search" size={16}/></button>
-    {opened && <FindSession {...props} input={input} composing={composing} close={close}/>}
+    {opened && <FindSession {...props} panelId={panelId} input={input} composing={composing} close={close}/>}
   </>
 }
 
@@ -120,7 +121,8 @@ type Read = { client: ThreadClient; cursor: Cursor; found: ThreadMessageFindSnap
 type Jump = { kind: 'loading' | 'unavailable' | 'failed' }
   | { kind: 'history' | 'source'; text: MatchText; author: string | null }
 
-function FindSession({ threadId, messages, transcript, pauseFollowing, input, composing, close }: FindProps & {
+function FindSession({ threadId, messages, transcript, pauseFollowing, panelId, input, composing, close }: FindProps & {
+  panelId: string
   input: RefObject<HTMLInputElement | null>; composing: RefObject<boolean>; close(): void
 }) {
   const client = useThreadClient()
@@ -215,8 +217,9 @@ function FindSession({ threadId, messages, transcript, pauseFollowing, input, co
     return restore
   }, [pauseFollowing, input])
 
+  const canStep = Boolean(found && found.totalMatchCount > 1 && found.selectedMatchIndex !== null)
   const step = (by: -1 | 1) => {
-    if (!found?.totalMatchCount || found.selectedMatchIndex === null) return
+    if (!canStep || !found || found.selectedMatchIndex === null) return
     const next = (found.selectedMatchIndex + by + found.totalMatchCount) % found.totalMatchCount
     setCursor({ query, index: next, debounce: false })
   }
@@ -231,7 +234,7 @@ function FindSession({ threadId, messages, transcript, pauseFollowing, input, co
     else if (jump?.kind === 'unavailable') status = t('这条消息已撤回或不再可用。')
     else if (jump?.kind === 'failed') status = t('无法读取命中消息。')
   }
-  return <section className="ln-thread-find-panel" role="search" aria-label={t('在会话消息中查找')}>
+  return <section id={panelId} className="ln-thread-find-panel" role="search" aria-label={t('在会话消息中查找')}>
     <div className="ln-thread-find-controls">
       <input ref={input} type="text" role="searchbox" autoComplete="off" spellCheck={false}
         aria-label={t('在会话消息中查找')} placeholder={t('在会话消息中查找')} value={query}
@@ -245,8 +248,8 @@ function FindSession({ threadId, messages, transcript, pauseFollowing, input, co
           step(event.shiftKey ? -1 : 1)
         }}/>
       <output className="ln-thread-find-count">{count}</output>
-      <IconButton icon="up" label={t('上一个匹配项（Shift+Enter）')} disabled={!found?.totalMatchCount} onClick={() => step(-1)}/>
-      <IconButton icon="down" label={t('下一个匹配项（Enter）')} disabled={!found?.totalMatchCount} onClick={() => step(1)}/>
+      <IconButton icon="up" label={t('上一个匹配项（Shift+Enter）')} disabled={!canStep} onClick={() => step(-1)}/>
+      <IconButton icon="down" label={t('下一个匹配项（Enter）')} disabled={!canStep} onClick={() => step(1)}/>
       <IconButton icon="close" label={t('关闭会话查找')} onClick={close}/>
     </div>
     <div className="ln-thread-find-status" role="status">{status}</div>

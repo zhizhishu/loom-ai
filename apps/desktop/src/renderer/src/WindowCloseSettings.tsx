@@ -116,7 +116,7 @@ function ClosePrompt({ snapshot, transportError, busy, respond }: {
             <input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} />
             {text('记住我的选择', 'Remember my choice')}
           </label>
-          <p className="window-close-hint">{text('可在「设置 → 通用 → 窗口」中修改。', 'Change this in Settings → General → Window.')}</p>
+          <p className="window-close-hint">{text('可在「设置 → 偏好设置 → 窗口」中修改。', 'Change this in Settings → Preferences → Window.')}</p>
           <CloseError error={snapshot.error} transport={transportError} prompt />
         </AppDialogBody>
         <AppDialogFooter leading={<button type="button" className="quiet-button" data-dialog-autofocus disabled={busy}

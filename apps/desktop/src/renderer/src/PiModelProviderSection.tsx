@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { PiModelProviderSettings } from '@contracts'
+import type { ProductRuntimeCheckResult } from './runtime-check'
 import { useThreadClient, type ThreadClient } from './camp-client'
 import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
@@ -158,7 +159,7 @@ function compactionPreview(limits: Required<PiLimits>): string {
  * runtime check to revalidate Pi. The key never comes back: only its name and last four
  * characters are read, so this form cannot show or re-send a stored key.
  */
-export async function savePiModelProvider(client: Pick<ThreadClient, 'request'>, draft: PiModelProviderDraft): Promise<PiModelProviderSettings> {
+export async function savePiModelProvider(client: Pick<ThreadClient, 'request'>, draft: PiModelProviderDraft, onCheckProblem?: () => void): Promise<PiModelProviderSettings> {
   const baseUrl = draft.baseUrl.trim(), modelId = draft.modelId.trim(), apiKey = draft.apiKey.trim()
   const { contextWindow, maxTokens, compactionEnabled, compactionReserveTokens, compactionKeepRecentTokens } = draft
   if (!baseUrl) throw new Error(uiAttribute('请填写网关地址'))
@@ -172,11 +173,15 @@ export async function savePiModelProvider(client: Pick<ThreadClient, 'request'>,
     ...(compactionKeepRecentTokens !== undefined ? { compactionKeepRecentTokens } : {}),
     ...(apiKey ? { apiKey } : {})
   })
-  await client.request('runtime.product.check', { runtimeKind: 'pi' })
+  // The write has already committed; a failed check must never invite a second key submission.
+  try {
+    const result = await client.request<ProductRuntimeCheckResult>('runtime.product.check', { runtimeKind: 'pi' })
+    if (!result?.ready) onCheckProblem?.()
+  } catch { onCheckProblem?.() }
   return saved
 }
 
-export function PiModelProviderSection({ disabled }: { disabled: boolean }): React.JSX.Element {
+export function PiModelProviderSection({ disabled, onDraftState }: { disabled: boolean; onDraftState?(dirty: boolean, saving: boolean): void }): React.JSX.Element {
   const client = useThreadClient()
   const id = useId()
   const [saved, setSaved] = useState<PiModelProviderSettings | null>(null)
@@ -189,6 +194,9 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   const [errorState, setErrorState] = useState<{ message: string; source: 'load' | 'save' } | null>(null)
   const error = errorState?.message ?? null
   const [completed, setCompleted] = useState(false)
+  const [showKey, setShowKey] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [checkProblem, setCheckProblem] = useState(false)
   const sequence = useRef(0)
   // 已存的旗标（true 或 false）就是用户的选择；没存过才按模型名判断。用户点过开关就始终听用户的。
   const storedReasoning = storedPiModelReasoning(saved)
@@ -214,13 +222,13 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
     // A stored protocol the selector does not know is kept verbatim; only a truly absent one
     // falls back to the default, so a Key-only save never rewrites the protocol.
     setSaved(next); setBaseUrl(next.baseUrl); setModelId(next.modelId); setApi(next.api || DEFAULT_PI_PROVIDER_API); setApiKey(''); setErrorState(null)
-    setEdits({})
+    setEdits({}); setShowKey(false); setReasoningChoice(null)
   }
 
   useEffect(() => {
     let active = true
     const request = ++sequence.current
-    setBusy('load'); setErrorState(null)
+    setBusy('load'); setErrorState(null); setCompleted(false); setCheckProblem(false)
     void client.request<PiModelProviderSettings>('pi.modelProvider.get', {}).then((next) => {
       if (active && sequence.current === request) accept(next)
     }).catch((nextError) => {
@@ -228,19 +236,19 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
     }).finally(() => {
       if (active && sequence.current === request) setBusy(null)
     })
-    return () => { active = false }
-  }, [client])
+    return () => { active = false; sequence.current++ }
+  }, [client, retry])
 
   const save = async (): Promise<void> => {
     const current = state.current
     if (current.busy || !current.saved || current.invalid) return
     const request = ++sequence.current
-    setBusy('save'); setCompleted(false); setErrorState(null)
+    setBusy('save'); setCompleted(false); setErrorState(null); setCheckProblem(false)
     try {
       const next = await savePiModelProvider(client, {
         baseUrl: current.baseUrl, modelId: current.modelId, api: current.api, apiKey: current.apiKey,
         keyRevision: current.saved.keyRevision, reasoning: current.reasoning, ...current.changes
-      })
+      }, () => { if (sequence.current === request) setCheckProblem(true) })
       if (sequence.current === request) { accept(next); setCompleted(true) }
     } catch (nextError) {
       if (sequence.current === request) setErrorState({ message: readErrorMessage(nextError), source: 'save' })
@@ -249,17 +257,18 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
     }
   }
 
-  const locked = disabled || busy !== null
+  const locked = disabled || busy !== null || saved === null
   // 生效的 reasoning 与已存（或按名字推出）的值不同才算未保存。
   const reasoningDirty = reasoning !== savedReasoning
   const dirty = saved !== null && (
     baseUrl !== saved.baseUrl || modelId !== saved.modelId || api !== (saved.api || DEFAULT_PI_PROVIDER_API) || apiKey.trim() !== ''
     || reasoningDirty || Object.keys(changes).length > 0
   )
+  useEffect(() => { onDraftState?.(dirty, busy === 'save') }, [dirty, busy, onDraftState])
   const hint = saved?.keyConfigured
     ? saved.keyLast4 ? uiAttribute('当前 Key 尾号为 {0}，留空沿用', saved.keyLast4) : uiAttribute('留空沿用已保存的 Key')
     : uiAttribute('Key 在本机加密保存，models.json 只记录变量名')
-  const statusText = piProviderStatusText({ busy, errorSource: errorState?.source ?? null, completed, dirty, saved: saved !== null })
+  const statusText = completed && checkProblem ? uiAttribute('配置已保存') : piProviderStatusText({ busy, errorSource: errorState?.source ?? null, completed, dirty, saved: saved !== null })
   const statusTone = error ? 'is-error' : busy === 'save' || dirty ? 'is-dirty' : completed || saved ? 'is-ok' : ''
   const radioName = `${id}-api`
   const changeLimits = (next: PiLimits): void => {
@@ -277,7 +286,8 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   }
   const half = Math.floor(limits.contextWindow / 2)
   const preset = PI_PRESETS.find(option => option.contextWindow === limits.contextWindow && option.maxTokens === limits.maxTokens)
-  return <section className="runtime-startup-section pi-provider-panel" aria-label={uiAttribute('Pi 连接')}>
+  return <form className="runtime-startup-section pi-provider-panel" aria-label={uiAttribute('Pi 连接')} noValidate
+    onSubmit={event => { event.preventDefault(); if (!locked && dirty) void save() }}>
     <h3 className="pi-provider-kicker"><UiText zh={"接口协议"}/></h3>
 
     <div className="pi-provider-group" role="radiogroup" aria-label={uiAttribute('接口协议')}>
@@ -314,12 +324,14 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
             aria-label={uiAttribute('模型 ID')} placeholder={piProviderModelPlaceholder(api)}
             onChange={(event) => { setCompleted(false); setModelId(event.target.value) }}/>
         </label>
-        <label className="pi-provider-field" htmlFor={`${id}-key`}>
-          <span><UiText zh={"Key"}/></span>
-          <input id={`${id}-key`} type="password" value={apiKey} disabled={locked} spellCheck={false} autoComplete="off"
+        <div className="pi-provider-field">
+          <label htmlFor={`${id}-key`}><UiText zh={"Key"}/></label>
+          <div className="pi-provider-key-entry"><input id={`${id}-key`} type={showKey ? 'text' : 'password'} value={apiKey} disabled={locked} spellCheck={false} autoComplete="off"
             aria-label={uiAttribute('Key')} placeholder={saved?.keyConfigured ? uiAttribute('输入新 Key') : uiAttribute('粘贴 API Key')} aria-describedby={`${id}-key-hint`}
-            onChange={(event) => { setCompleted(false); setApiKey(event.target.value) }}/>
-        </label>
+            onChange={(event) => { setCompleted(false); setApiKey(event.target.value); if (!event.target.value) setShowKey(false) }}/>
+            <button type="button" className="quiet-button" disabled={locked || !apiKey} aria-controls={`${id}-key`}
+              aria-label={uiAttribute('显示新输入的 Key')} aria-pressed={showKey} onClick={() => setShowKey(visible => !visible)}>{showKey ? uiAttribute('隐藏') : uiAttribute('显示')}</button></div>
+        </div>
       </div>
       <p id={`${id}-key-hint`} className="pi-provider-key-hint">{hint}</p>
       <SettingRow title={uiAttribute('支持思考')} description={
@@ -371,10 +383,12 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
 
     <footer className="pi-provider-footer">
       <span role="status" className={`pi-provider-status ${statusTone}`}>{statusText}</span>
-      <button className="quiet-button pi-provider-save" type="button" disabled={locked || !saved || !!invalid} onClick={() => void save()}>
+      {errorState?.source === 'load' && <button type="button" className="quiet-button" disabled={disabled || busy !== null} onClick={() => setRetry(value => value + 1)}><UiText zh="重试"/></button>}
+      <button className="quiet-button pi-provider-save" type="submit" disabled={locked || !dirty || !!invalid}>
         {busy === 'save' ? uiAttribute('正在保存…') : uiAttribute('保存连接')}
       </button>
     </footer>
+    {completed && checkProblem && <p role="status">{uiAttribute('连接已保存，但未确认可用。请在高级选项里检查状态。')}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
-  </section>
+  </form>
 }

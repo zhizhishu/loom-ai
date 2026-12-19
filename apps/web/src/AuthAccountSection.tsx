@@ -115,6 +115,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
   const [nextPassword, setNextPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [passwordError, setPasswordError] = useState('')
+  const [passwordSaved, setPasswordSaved] = useState(false)
   const alive = useRef(true)
   // 只有最新一次读取能落回 state；写入成功推进 epoch，把它们之前发出的响应整条作废。
   const ticket = useRef(0)
@@ -187,7 +188,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
     const done = await run('password', () => port.setPassword({ identifier: account, password: nextPassword }), '密码未保存，请重试')
     if (!done || !alive.current) return
     // 成功后立刻清掉三份输入；它们从来只在这一个状态里存在。
-    setEditingPassword(false); setIdentifier(''); setNextPassword(''); setConfirmation('')
+    setEditingPassword(false); setIdentifier(''); setNextPassword(''); setConfirmation(''); setPasswordSaved(true)
   }
 
   const snapshot = state.snapshot
@@ -264,15 +265,18 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
               description={hasPassword ? t('已设置') : t('未设置')}>
               <button type="button" className="ln-action" disabled={writing !== null} aria-expanded={editingPassword}
                 onClick={() => {
-                  setPasswordError('')
+                  setPasswordError(''); setPasswordSaved(false)
                   if (!editingPassword) {
                     // 预填只认已有密码凭据的登录名，其次才用服务自己声明的非空账号；不从 OAuth 主体、用户 id 或邮箱验证里推。
                     setIdentifier(credentialOf('password')?.identifier ?? (snapshot.user.account || ''))
-                    setNextPassword(''); setConfirmation('')
+                  } else {
+                    setIdentifier('')
                   }
+                  setNextPassword(''); setConfirmation('')
                   setEditingPassword(value => !value)
                 }}>
                 {editingPassword ? t('收起') : hasPassword ? t('修改密码') : t('设置密码')}</button>
+              {passwordSaved && <span role="status">{t('密码已保存')}</span>}
             </SettingRow>
             <SettingRow title={t('谁能查看我的数据')} description={notice ?? t(DATA_NOTICE)}/>
             {snapshot.user.role === 'member' && <SettingRow title={t('导出我的数据')}
@@ -334,6 +338,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
     </SettingsSection>}
     {state.refreshError && <>
       <FormMessage error>{t(state.refreshError.text)} {t('仍显示上次的账号信息')}</FormMessage>
+      <button type="button" className="ln-action" disabled={writing !== null} onClick={() => { void read() }}>{t('重新读取')}</button>
       {state.refreshError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{state.refreshError.diagnostic}</pre></details>}
     </>}
     {writeError && <>

@@ -168,7 +168,13 @@
   .ln-market-filters > div:last-child .ln-choice { min-width: 0; }
   .ln-market .ln-action, .ln-market .ln-choice, .ln-market .ln-market-card > .ln-action { min-height: 44px; }
 }
+.ln-mcp-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 520px) {
+  .ln-mcp-connections .ln-native-resource { flex-wrap: wrap; }
+  .ln-mcp-row-actions { flex-basis: 100%; justify-content: flex-end; }
+  .ln-mcp-connections .ln-native-key-value { flex-wrap: wrap; }
+  .ln-mcp-connections .ln-native-key-value input { min-width: 0; max-width: 100%; }
+  .ln-mcp-connections .ln-panel-title > div { flex: 1 1 100%; }
   .ln-market-scroll, .ln-market-dialog .ln-form-actions { padding: 12px 16px; }
   .ln-market-dialog .ln-action, .ln-market-dialog .ln-choice { min-height: 44px; }
   .ln-market .ln-market-search input, .ln-market-dialog .ln-field input { font-size: 16px; }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { writeClipboardText } from '../../desktop/src/renderer/src/clipboard'
 import { MailSettings, type AdminMailConfig, type AdminMailConfigInput } from './MailSettings'
 import './admin-console.css'
 import { errorNotice, type ErrorNotice } from './error-notice'
@@ -145,7 +146,8 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const [hours, setHours] = useState('72')
   const [limit, setLimit] = useState('')
   const [inviteError, setInviteError] = useState('')
-  const [issued, setIssued] = useState('')
+  const [issued, setIssued] = useState<{ id: string; url: string } | null>(null)
+  const [actionNotice, setActionNotice] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle')
   const [inspected, setInspected] = useState<AdminInspect | null>(null)
@@ -204,7 +206,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const select = (next: Tab) => {
     if (next === tab || acting.current) return
     ticket.current++
-    setIssued(''); setCopied('idle'); setActionError(null); setReadError(null)
+    setIssued(null); setCopied('idle'); setActionError(null); setActionNotice(''); setReadError(null)
     setConfirm(null); setNewPassword(''); setTyped(''); setInspected(null); setDownload(null)
     setUsers(null); setInvites(null); setGlobalAudit(null); setTab(next)
   }
@@ -213,7 +215,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const perform = useCallback(async <T,>(label: string, action: () => Promise<T>, fallback: string): Promise<Attempt<T>> => {
     if (acting.current) return { ok: false }
     acting.current = true
-    setWriting(label); setActionError(null)
+    setWriting(label); setActionError(null); setActionNotice('')
     try {
       const value = await action()
       if (alive.current) ticket.current++
@@ -235,8 +237,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   }, [perform, read])
 
   const copy = async (value: string): Promise<void> => {
-    try { await navigator.clipboard.writeText(value); setCopied('done') }
-    catch { setCopied('failed') }
+    setCopied(await writeClipboardText(value) ? 'done' : 'failed')
   }
 
   const createInvite = async (): Promise<void> => {
@@ -246,12 +247,12 @@ export function AdminConsole({ port }: AdminConsoleProps) {
         ? '有效期为 1 到 720 小时，请填整数' : ''
     setInviteError(problem)
     if (problem || !port.createInvite) return
-    setIssued(''); setCopied('idle')
+    setCopied('idle')
     const recipient = limit.trim()
     const scope = !recipient ? {} : recipient.includes('@') ? { allowedEmail: recipient } : { allowedGithubLogin: recipient }
     const result = await perform('invite:create', () => port.createInvite!({ note: note.trim(), expiresInHours, ...scope }), '邀请链接生成失败，请重试')
     if (!result.ok || !alive.current) return
-    setIssued(inviteUrl(result.value.inviteToken)); setNote(''); setLimit(''); setHours('72'); setInviteError('')
+    setIssued({ id: result.value.invite.inviteId, url: inviteUrl(result.value.inviteToken) }); setNote(''); setLimit(''); setHours('72'); setInviteError('')
     await read()
   }
 
@@ -413,11 +414,11 @@ export function AdminConsole({ port }: AdminConsoleProps) {
       </form>}
       {issued && <div className="ln-admin-panel ln-admin-issued">
         <h3>{t('邀请链接已生成')}</h3>
-        <a href={issued} target="_blank" rel="noopener noreferrer">{issued}</a>
+        <a href={issued.url} target="_blank" rel="noopener noreferrer">{issued.url}</a>
         <footer className="ln-form-actions">
           {copied === 'failed' && <small role="alert">{t('复制失败，请手动复制链接')}</small>}
-          <button type="button" className="ln-action" onClick={() => { setIssued(''); setCopied('idle') }}>{t('关闭')}</button>
-          <button type="button" className="ln-action is-primary" onClick={() => { void copy(issued) }}>
+          <button type="button" className="ln-action" onClick={() => { setIssued(null); setCopied('idle') }}>{t('关闭')}</button>
+          <button type="button" className="ln-action is-primary" aria-live="polite" disabled={writing !== null} onClick={() => { void copy(issued.url) }}>
             {copied === 'done' ? t('已复制') : t('复制邀请链接')}</button>
         </footer>
       </div>}
@@ -440,6 +441,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
           }))}
     </section>}
     {tab === '发信邮箱' && <MailSettings port={port}/>}
+    {tab === '审计日志' && !port.listAudit && <FormMessage>{t('当前服务不提供审计日志')}</FormMessage>}
     {tab === '审计日志' && !readError && port.listAudit && <SettingsSection id="settings-admin-global-audit" title={t('审计日志')}>
       {globalAudit === null ? <SettingsLoading label={t('正在加载审计日志…')} rows={3}/>
         : globalAudit.length === 0 ? <SettingRow title={t('暂无审计记录')}/>
@@ -447,6 +449,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
             title={entry.action}
             description={<>{formatDeviceTime(entry.at)} · {entry.actorUserId}{entry.detail ? ` · ${entry.detail}` : ''}</>}/>)}
     </SettingsSection>}
+    {actionNotice && <FormMessage>{t(actionNotice)}</FormMessage>}
     {actionError && <>
       <FormMessage error>{t(actionError.text)}</FormMessage>
       {actionError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{actionError.diagnostic}</pre></details>}
@@ -486,11 +489,12 @@ export function AdminConsole({ port }: AdminConsoleProps) {
             const input = { userId: current.user.userId, identifier: typed.trim(), password: newPassword }
             setNewPassword('')
             void mutate('reset', () => port.resetPassword!(input), '重置密码失败，请重试')
+              .then(done => { if (done && alive.current) setActionNotice('密码已重置') })
           } else if (current.kind === 'delete' && port.deleteUser) {
             void mutate('delete', () => port.deleteUser!({ userId: current.user.userId, confirmUserId: current.user.userId }), '账号未删除，请重试')
               .then(done => { if (done && alive.current && inspected?.user.userId === current.user.userId) setInspected(null) })
           } else if (current.kind === 'invite' && port.revokeInvite) {
-            setIssued(''); setCopied('idle')
+            if (issued?.id === current.invite.inviteId) { setIssued(null); setCopied('idle') }
             void mutate('invite:revoke', () => port.revokeInvite!(current.invite.inviteId), '邀请未撤销，请重试')
           }
           setTyped('')

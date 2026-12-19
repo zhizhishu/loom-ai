@@ -40,7 +40,8 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
   const failedRead=useRef<{scope:string;port:V2RunPort;retry:number}|null>(null)
   const timeoutMs=Number.isFinite(readTimeoutMs)?Math.min(60000,Math.max(100,readTimeoutMs)):15000
   const threadMatches=!!bundle && !!thread && bundle.mission.threadId===thread.thread.id
-  const scope=threadMatches ? `${bundle!.mission.missionId}\0${thread!.thread.id}` : null
+  const workKey=bundle ? `${bundle.mission.missionId}\0${bundle.mission.threadId}` : null
+  const scope=threadMatches ? workKey : null
   const latest=useRef<ReadInput>({open,scope,port,bundle,thread,retry,version:0,timeoutMs})
   const previous=latest.current
   if (previous.open!==open || previous.scope!==scope || previous.port!==port || previous.bundle!==bundle || previous.thread!==thread || previous.retry!==retry || previous.timeoutMs!==timeoutMs) {
@@ -54,7 +55,7 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
   const retained=snapshot && bundle && snapshot.port===port
     && snapshot.bundle.mission.missionId===bundle.mission.missionId
     && snapshot.bundle.mission.threadId===bundle.mission.threadId ? snapshot : null
-  const error=failure && failure.port===port && failure.scope===scope ? failure.message : null
+  const error=failure && failure.port===port && failure.scope===workKey ? failure.message : null
   // 未确认的接力写入只存 UI 请求意图（不是业务事实），按 port 实例隔离：换端口/退出即自然清空。
   // 存在这里而不是 ControlPanel 内部，关掉对话框、切走再切回都不会丢同一个 commandId。
   const attemptStore=useMemo(()=>({port,map:new Map<string,ControlAttempt>()}),[port])
@@ -75,6 +76,7 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
     if (!mounted.current) return
     if (!input.open || input.scope===null || input.bundle===null || input.thread===null) {
       active.current=null
+      failedRead.current=null
       tickets.current+=1
       setBusy(false)
       return
@@ -125,20 +127,23 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
 
   const refreshVisibleWork = async ():Promise<void> => {
     if (busy || refreshingWork) return
-    const requestedScope=scope
+    if (!workKey) return
+    const requestedScope=workKey
+    const sameWork=()=>latest.current.open && latest.current.port===port && latest.current.bundle?.mission.missionId===bundle?.mission.missionId && latest.current.bundle?.mission.threadId===bundle?.mission.threadId
     const requestedPort=port
     setRefreshingWork(true)
+    setFailure(null)
     try {
       // V2 facts alone do not contain a fresh plan. The parent owns the
       // WorkBundle cache; an explicit UI click may refresh it, not silently
       // approve or dispatch anything.
       if(onRefreshWork) await onRefreshWork()
-      if(latest.current.open && latest.current.scope===requestedScope && latest.current.port===requestedPort) {
+      if(sameWork()) {
         setRetry(value=>value+1)
       }
     } catch(cause) {
-      if(latest.current.open && latest.current.scope===requestedScope && latest.current.port===requestedPort) {
-        setFailure({scope:requestedScope??'',port:requestedPort,message:cause instanceof Error?cause.message:uiAttribute("工作资料刷新失败")})
+      if(sameWork()) {
+        setFailure({scope:requestedScope,port:requestedPort,message:cause instanceof Error?cause.message:uiAttribute("工作资料刷新失败")})
       }
     } finally {
       if(mounted.current) setRefreshingWork(false)
@@ -149,13 +154,17 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
     onOpenAutoFocus={()=>{opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null}}
     onCloseAutoFocus={event=>{if(opener.current?.isConnected){event.preventDefault();opener.current.focus({preventScroll:true})}}}>
     {!bundle ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有选择工作")}</EmptyTitle><EmptyDescription>{uiAttribute("选择一项工作，查看助手分工、执行记录和成果。")}</EmptyDescription></EmptyHeader>{onCreateWork && <EmptyContent><button type="button" onClick={onCreateWork}>{uiAttribute("创建一项工作")}</button></EmptyContent>}</Empty>
-      : !threadMatches ? <div className="ln-run-state" role="status">{uiAttribute("正在加载工作记录…")}</div>
+      : !threadMatches ? <div className="ln-run-state">
+        <p role="status">{refreshingWork ? uiAttribute("正在更新…") : uiAttribute("尚未取得这项工作的会话记录。")}</p>
+        {error && <p role="alert">{uiAttribute("读取失败：")}{error}</p>}
+        {onRefreshWork && <button type="button" disabled={refreshingWork} onClick={() => { void refreshVisibleWork() }}>{uiAttribute("刷新记录")}</button>}
+      </div>
       : <>
         <div className="ln-run-toolbar"><span role="status">{busy || refreshingWork ? current?uiAttribute("正在更新…"):uiAttribute("正在读取工作记录…") : error?uiAttribute("更新失败"):uiAttribute("工作记录")}</span>
           <button type="button" disabled={busy || refreshingWork} onClick={()=>{void refreshVisibleWork()}} data-testid="run-status-refresh" aria-label={uiAttribute("刷新运行与成果")}>{error?uiAttribute("重试读取"):uiAttribute("刷新")}</button></div>
         {error && <div className="ln-run-state" role="alert">{uiAttribute("读取失败：")}{error}{current && <p>{uiAttribute("当前显示上次的记录。")}</p>}</div>}
         {current ? <V2BotStatusPanel facts={current.facts} bundle={current.bundle} onArtifact={onArtifact}/>
-          : !busy && !error ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="progress" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有运行记录")}</EmptyTitle><EmptyDescription>{uiAttribute("这项工作还没有可显示的执行记录；助手开始执行后会出现在这里。")}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={()=>{void refreshVisibleWork()}}>{uiAttribute("刷新")}</button></EmptyContent></Empty> : null}
+          : !busy && !error ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="progress" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有运行记录")}</EmptyTitle><EmptyDescription>{uiAttribute("这项工作还没有可显示的执行记录；助手开始执行后会出现在这里。")}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" disabled={refreshingWork} onClick={()=>{void refreshVisibleWork()}}>{uiAttribute("刷新")}</button></EmptyContent></Empty> : null}
       </>}
     {controlScope && <div hidden={!threadMatches} aria-hidden={!threadMatches}>
       {/* This is only a local editor while the Thread is aligned. The Core

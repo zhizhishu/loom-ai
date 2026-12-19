@@ -99,6 +99,7 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
   const t = useUiText()
   const [location, setLocation] = useState(item.defaultLocation)
   const [digest, setDigest] = useState<string | null>(null)
+  const [revision, setRevision] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const form = useRef<HTMLFormElement>(null)
@@ -110,7 +111,7 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
       if (active) setDigest(result.status === 'ready' && !result.fileIssue && !result.permissionIssue ? result.configDigest : '')
     })
     return () => { active = false }
-  }, [client, mcp, open])
+  }, [client, mcp, open, revision])
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -119,11 +120,11 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
     setError('')
     try {
       if (mcp) {
-        if (!digest) return
+        if (!digest) { setError(t('请先重新读取连接配置。')); return }
         const result = await installMarketplaceMcp(client, item, digest, location, new FormData(event.currentTarget))
         if (result.status === 'conflict') {
           setDigest('')
-          setError(t('连接列表有变动。请关闭后重新打开，核对后再安装。'))
+          setError(t('连接列表有变动。请重新读取配置，核对后再安装。'))
           return
         }
         if (result.status !== 'ok') {
@@ -166,6 +167,9 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
       {error ? <FormMessage error>{error}</FormMessage> : mcp && digest === '' &&
         <FormMessage error>{t('无法读取 MCP 配置，请先检查已连接 MCP 页面的提示。')}</FormMessage>}
       <footer className="ln-form-actions">
+        {mcp && digest === '' && <button type="button" className="ln-action" disabled={busy} onClick={() => {
+          setError(''); setDigest(null); setRevision(value => value + 1)
+        }}>{t('重新读取配置')}</button>}
         <button type="button" className="ln-action" disabled={busy} onClick={close}>{t('取消')}</button>
         <button type="submit" className="ln-action is-primary" data-testid="marketplace-confirm"
           disabled={busy || !open || (mcp && !digest)}>
@@ -207,6 +211,7 @@ export function PluginMarketplace({ client, theme, onChanged, onOpenMcpTab }: Pr
   }, [client, search])
 
   const items = filterMarketplace(catalog?.items ?? [], kind, location)
+  const filtered = Boolean(search.query.trim() || kind !== 'all' || location !== 'all')
   const dismiss = () => setReview(previous => previous && { ...previous, open: false })
   const finish = (item: MarketplaceCatalogItem) => {
     dismiss()
@@ -263,14 +268,14 @@ export function PluginMarketplace({ client, theme, onChanged, onOpenMcpTab }: Pr
     {!loading && catalog && !items.length && <Empty className="ln-empty--inline">
       <EmptyHeader>
         <EmptyMedia variant="icon"><Icon name="search" size={18}/></EmptyMedia>
-        <EmptyTitle>{t('没有找到匹配的插件')}</EmptyTitle>
-        <EmptyDescription>{t('试试其他关键词，或换个类型和运行位置。')}</EmptyDescription>
+        <EmptyTitle>{filtered ? t('没有找到匹配的插件') : t('市场暂时没有插件')}</EmptyTitle>
+        <EmptyDescription>{filtered ? t('试试其他关键词，或换个类型和运行位置。') : t('稍后刷新，再看看有没有新插件。')}</EmptyDescription>
       </EmptyHeader>
-      <EmptyContent>
+      {filtered && <EmptyContent>
         <button type="button" className="ln-action" onClick={() => {
           setKind('all'); setLocation('all'); setSearch({ query: '', forceRefresh: false })
         }}>{t('清除筛选')}</button>
-      </EmptyContent>
+      </EmptyContent>}
     </Empty>}
     <div className="ln-market-grid" aria-busy={loading}>
       {items.map(item => {

@@ -19,7 +19,9 @@ export function AvatarCropDialog({ source, onClose, onConfirm }: {
   const [framing, setFraming] = useState(() => ({ crop: defaultAvatarCrop(source.width, source.height), turns: 0 }))
   const crop = clampAvatarCrop(rotateAvatarCropQuarterTurns(framing.crop, turns - framing.turns), image.width, image.height)
   const [url, setUrl] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [rotating, setRotating] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const busy = rotating || saving
   const [error, setError] = useState('')
   const theme = typeof document === 'undefined' ? 'day'
     : document.querySelector('.ln-app')?.getAttribute('data-theme') ?? document.documentElement.dataset.theme
@@ -32,7 +34,7 @@ export function AvatarCropDialog({ source, onClose, onConfirm }: {
 
   const rotate = async (delta: number) => {
     if (busy || source.kind === 'gif') return
-    setBusy(true)
+    setRotating(true)
     setError('')
     try {
       const next = (turns + delta + 4) % 4
@@ -42,7 +44,7 @@ export function AvatarCropDialog({ source, onClose, onConfirm }: {
     } catch (cause) {
       setError(readErrorMessage(cause))
     } finally {
-      setBusy(false)
+      setRotating(false)
     }
   }
 
@@ -55,14 +57,14 @@ export function AvatarCropDialog({ source, onClose, onConfirm }: {
 
   const confirm = async () => {
     if (busy) return
-    setBusy(true)
+    setSaving(true)
     setError('')
     try {
       await onConfirm(image, crop)
       onClose()
     } catch (cause) {
       setError(readErrorMessage(cause))
-      setBusy(false)
+      setSaving(false)
     }
   }
 
@@ -77,7 +79,7 @@ export function AvatarCropDialog({ source, onClose, onConfirm }: {
     <footer className="ln-avatar-cut-actions">
       <button className="ln-action" type="button" disabled={busy} onClick={onClose}>{uiAttribute('取消')}</button>
       <button className="ln-action is-primary" type="button" disabled={busy || !url} onClick={() => void confirm()}>
-        {uiAttribute('使用此头像')}
+        {saving ? uiAttribute('正在保存…') : uiAttribute('使用此头像')}
       </button>
     </footer>
   </SurfaceDialog>

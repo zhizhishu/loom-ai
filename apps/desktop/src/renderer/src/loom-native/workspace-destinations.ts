@@ -1,6 +1,7 @@
 import type { IconName } from './icons'
 import { SETTINGS_GROUP_LABELS, SETTINGS_GROUP_TITLES, visibleSettingsSections, type SettingsSectionId } from './settings-sections'
 import { settingsItemVisible } from './settings-sidebar-search'
+import { workspaceSearchTerms } from './workspace-search'
 
 // Only places to visit. In particular, the Threads destination is the list, not "new thread".
 const pages = [
@@ -9,6 +10,7 @@ const pages = [
   { id: 'work', title: '工作空间', icon: 'board', keywords: 'workspace work tasks missions' },
   { id: 'board', title: '协作面板', icon: 'dashboard', keywords: 'collaboration board 看板' },
   { id: 'runs', title: '运行与成果', icon: 'branch', keywords: 'runs artifacts' },
+  { id: 'canvas', title: '无限画布', icon: 'canvas', keywords: 'canvas infinite canvas grid image 画布 无限画布 生图 图片' },
   { id: 'assistants', title: '管理助手', icon: 'people', keywords: 'manage assistants agents' }
 ] as const satisfies readonly { id: string; title: string; icon: IconName; keywords: string }[]
 
@@ -18,7 +20,7 @@ export type WorkspaceDestination = { title: string; icon: IconName } & (
 )
 
 export function searchWorkspaceDestinations(query: string, t: (source: string) => string): WorkspaceDestination[] {
-  const terms = query.normalize('NFKC').trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const terms = workspaceSearchTerms(query)
   if (!terms.length) return [] // Keep the existing recents view on open.
 
   const pageHits = pages.filter(page => {

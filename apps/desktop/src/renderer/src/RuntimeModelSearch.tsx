@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import './loom-native/runtime-settings.css'
 import * as Popover from '@radix-ui/react-popover'
 import type { ModelDescriptor } from '@contracts'
 import { RuntimePickerCheck, RuntimePickerChevron } from './RuntimeParameterSelect'
@@ -39,7 +40,7 @@ export function RuntimeModelSearch({ open, onOpenChange, models, value, label, d
     && !(isManual && value === candidate)
   const resultIds = [...(showManual ? [value] : []), ...filtered.map(model => model.id), ...(canSpecify ? [candidate] : [])]
   const enabled = [...resultIds, DEFAULT_MODEL]
-  const active = enabled.includes(activeId) ? activeId : resultIds[0]
+  const active = enabled.includes(activeId) ? activeId : resultIds[0] ?? (candidate ? undefined : DEFAULT_MODEL)
   const activeIndex = active ? enabled.indexOf(active) : -1
   const activeDescendant = activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined
 

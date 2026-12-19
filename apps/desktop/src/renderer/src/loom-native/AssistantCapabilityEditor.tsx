@@ -74,6 +74,7 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
   const reviewGeneration=useRef(0)
   const saveGeneration=useRef(0)
   const loadGeneration=useRef(0)
+  const previewGeneration=useRef(0)
   useEffect(()=>{saveGeneration.current++;setSaving(false);return()=>{saveGeneration.current++}},[port])
   const [review,setReview]=useState<HookReviewSnapshot|null>(null)
   const [preview,setPreview]=useState<'idle'|'reading'|'ready'|'unsupported'|'error'>('idle')
@@ -102,6 +103,7 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
   const currentDelivery=delivery&&delivery.identity===deliveryIdentity&&(delivery.evidence===null||delivery.evidence.agentId===undefined||delivery.evidence.agentId===agent.agentId)?delivery:null
   const readCatalog=useCallback((next:CapabilityCatalog)=>{
     const before=catalogRef.current
+    previewGeneration.current++;setPreview('idle')
     if(before&&catalogScope.current!==threadId){
       reviewGeneration.current++;setReview(null);setConflict(true);setError(uiAttribute('工作目录变了。你的选择已保留，请刷新后核对。'));return
     }
@@ -118,8 +120,8 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
     catch(cause){if(ticket===loadGeneration.current){setError(cause instanceof Error?cause.message:uiAttribute('暂时读不到能力库，请重试。'));setCatalog(null)}}
     finally{if(ticket===loadGeneration.current)setLoading(false)}
   },[agent.agentId,port,readCatalog])
-  useEffect(()=>{void load();return()=>{loadGeneration.current++}},[load])
-  const select=(next:string[])=>{setKeys(next);setSaved(false);setError('');setPreview('idle')}
+  useEffect(()=>{void load();return()=>{loadGeneration.current++;previewGeneration.current++}},[load])
+  const select=(next:string[])=>{previewGeneration.current++;setKeys(next);setSaved(false);setError('');setPreview('idle')}
   const toggleItem=(item:CapabilityItem)=>{
     if(saving||conflict)return
     const key=itemKey(item)
@@ -150,10 +152,11 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
     setReview(snapshot)
   }
   const inspect=async()=>{
-    if(!catalog||dirty)return
+    if(!catalog||dirty||conflict||saving||importing)return
+    const ticket=++previewGeneration.current
     setPreview('reading')
     const result=await port.preview(agent.agentId,catalog.runtime)
-    setPreview(result.status)
+    if(ticket===previewGeneration.current)setPreview(result.status)
   }
   const skills=items.filter(item=>item.kind==='skill'&&item.source!=='工具箱')
   const tools=items.filter(item=>item.kind==='mcp')
@@ -201,8 +204,8 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
         {preview==='unsupported'&&<FormMessage>{<UiText zh={"这个 AI 引擎不支持提前检查"} />}</FormMessage>}
         {preview==='error'&&<FormMessage error>{<UiText zh={"检查没完成，已保存的选择没变"} />}</FormMessage>}
         {addKind===null&&<RunDetails runId={currentDelivery?.runId??null} evidence={currentDelivery?.evidence??null} failed={!!currentDelivery?.failed} onRefresh={()=>setDeliveryEpoch(value=>value+1)}/>}
-        <footer className="ln-cap-editor-footer"><span><Icon name={dirty?'clock':'check'} size={13}/>{dirty?<UiText zh={"修改尚未保存"} />:uiAttribute("{0} 项已选", keys.length)}</span><button type="button" className="ln-action" disabled={!catalog||dirty||saving||importing||preview==='reading'} onClick={()=>{void inspect()}}>{<UiText zh={"检查配置"} />}</button><button type="button" className="ln-action is-primary" disabled={!dirty||saving||importing||conflict} onClick={save}>{saving?<UiText zh={"保存中…"} />:<UiText zh={"保存能力"} />}</button></footer>
+        <footer className="ln-cap-editor-footer"><span><Icon name={dirty?'clock':'check'} size={13}/>{dirty?<UiText zh={"修改尚未保存"} />:uiAttribute("{0} 项已选", keys.length)}</span><button type="button" className="ln-action" disabled={!catalog||dirty||conflict||saving||importing||preview==='reading'} onClick={()=>{void inspect()}}>{preview==='reading'?<UiText zh="正在检查…"/>:<UiText zh={"检查配置"} />}</button><button type="button" className="ln-action is-primary" disabled={!dirty||saving||importing||conflict} onClick={save}>{saving?<UiText zh={"保存中…"} />:<UiText zh={"保存能力"} />}</button></footer>
       </>}
-    <SurfaceDialog open={review!==null} title={uiAttribute("确认能力权限")} description={uiAttribute("确认这位助手可以在下列范围内使用这些能力。")} theme={theme} onClose={()=>{if(!saving)setReview(null)}} className="ln-room-dialog"><div className="ln-room-content">{review&&<>{review.entries.length>0&&<FormMessage error>{hookRiskWarning()}</FormMessage>}{highRiskToConfirm(items,catalog?.items??[]).map(item=><div className="ln-review-card" key={itemKey(item)}><h3>{item.name}</h3><p>{item.note||uiAttribute('可能执行命令或访问外部服务。')}</p></div>)}{review.entries.map(entry=><div className="ln-review-card" key={entry.id}><h3>{entry.name}</h3><HookScopeSummary scope={entry.scope}/><pre>{entry.body}</pre></div>)}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={saving} onClick={()=>setReview(null)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" disabled={saving} onClick={()=>{void submit(review)}}>{<UiText zh={"确认并保存"} />}</button></footer></>}</div></SurfaceDialog>
+    <SurfaceDialog open={review!==null} title={uiAttribute("确认能力权限")} description={uiAttribute("确认这位助手可以在下列范围内使用这些能力。")} theme={theme} onClose={()=>{if(!saving)setReview(null)}} className="ln-room-dialog"><div className="ln-room-content">{review&&<>{review.entries.length>0&&<FormMessage error>{hookRiskWarning()}</FormMessage>}{highRiskToConfirm(items,catalog?.items??[]).map(item=><div className="ln-review-card" key={itemKey(item)}><h3>{item.name}</h3><p>{item.note||uiAttribute('可能执行命令或访问外部服务。')}</p></div>)}{review.entries.map(entry=><div className="ln-review-card" key={entry.id}><h3>{entry.name}</h3><HookScopeSummary scope={entry.scope}/><pre>{entry.body}</pre></div>)}{error&&<FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={saving} onClick={()=>setReview(null)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" disabled={saving} onClick={()=>{void submit(review)}}>{saving?<UiText zh="保存中…"/>:<UiText zh={"确认并保存"} />}</button></footer></>}</div></SurfaceDialog>
   </section>
 }

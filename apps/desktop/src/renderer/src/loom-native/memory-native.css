@@ -48,7 +48,7 @@
 .ln-memory-meta-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;align-items:start}
 .ln-memory-meta-groups>.ln-settings-section{min-width:0}
 .ln-memory-empty{min-height:260px;justify-content:center}
-.ln-memory-empty .dialog-glyph,.ln-memory-empty svg{width:20px;height:20px}
+.ln-memory-empty .dialog-glyph,.ln-memory-empty svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .ln-app[data-theme="night"] .ln-memory-profile-copy>em[data-state="review"]{color:#f4c56b;background:rgb(245 158 11/.14)}
 @media (max-width: 980px){
   .ln-memory-meta-groups{grid-template-columns:minmax(0,1fr)}
@@ -65,3 +65,805 @@
 .ln-memory-library[data-mobile="true"] .ln-segment-tabs{display:flex;width:100%}
 .ln-memory-library[data-mobile="true"] .ln-segment-tabs button{flex:1;min-height:44px}
 .ln-memory-library[data-mobile="true"] .ln-cap-search{min-height:44px}
+
+/* Wave 9: the Memory surface must stand alone on Web, where only the native entry stylesheet is
+   guaranteed (body overflow:hidden, Radix portals mount on body). These rules therefore carry
+   their own memory palette instead of assuming an `.ln-app`/`.ln-settings` ancestor. */
+.memory-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 230;
+  background: rgb(15 23 42 / 36%);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.dialog-overlay.app-dialog-overlay.memory-dialog-overlay {
+  z-index: 230;
+  background: rgb(15 23 42 / 36%);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* One geometry for every memory modal, whether it is a legacy AppDialog or a SurfaceDialog.
+   The review dialog has its own height below; the remaining dialogs also cap at 760px. */
+.dialog-content.app-dialog:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog),
+.ln-surface-dialog.memory-editor-dialog {
+  --memory-ink: #181a1f;
+  --memory-muted: #6b7078;
+  --memory-line: rgb(24 26 31 / 11%);
+  --memory-strong-line: rgb(24 26 31 / 18%);
+  --memory-canvas: #f5f6f8;
+  --memory-raised: #fff;
+  --memory-surface: #f7f8fa;
+  --memory-hover: #eef0f3;
+  --memory-selected: #e9edf2;
+  --memory-input-line: rgb(24 26 31 / 16%);
+  --memory-overlay: rgb(15 23 42 / 36%);
+  --memory-danger: #b33540;
+  --ln-blue: #155dff;
+  --ln-soft-fill: rgb(15 23 42 / 6%);
+  --ln-danger: #b33540;
+  position: fixed;
+  z-index: 231;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  max-height: min(86dvh, 760px);
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--memory-line);
+  border-top: 1px solid var(--memory-line);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--memory-raised) 94%, transparent);
+  color: var(--memory-ink);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 8%), 0 30px 80px -24px rgb(15 23 42 / 42%);
+  backdrop-filter: blur(16px) saturate(1.12);
+  -webkit-backdrop-filter: blur(16px) saturate(1.12);
+  outline: none;
+  color-scheme: light;
+  -webkit-app-region: no-drag;
+}
+.dialog-content.app-dialog.memory-editor-dialog,
+.ln-surface-dialog.memory-editor-dialog { width: min(600px, calc(100vw - 32px)); }
+.dialog-content.app-dialog.memory-confirm-dialog { width: min(440px, calc(100vw - 28px)); }
+.dialog-content.app-dialog.memory-review-schedule-dialog { width: min(560px, calc(100vw - 32px)); }
+.dialog-content.app-dialog.memory-review-dialog {
+  width: min(1160px, calc(100vw - 32px));
+  height: min(760px, 86dvh);
+  max-height: min(86dvh, 760px);
+}
+
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) > .app-dialog-header {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 24px 26px 18px;
+  border-bottom: 1px solid var(--memory-line);
+}
+.ln-surface-dialog.memory-editor-dialog > .ln-surface-title {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 26px 18px;
+  border-bottom: 1px solid var(--memory-line);
+}
+.ln-surface-dialog.memory-editor-dialog > .ln-surface-title > div {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) .app-dialog-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-title, .ln-surface-title h2) {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -.01em;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-description, .ln-surface-title p) {
+  margin: 0;
+  color: var(--memory-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-close, .ln-icon-button) {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--memory-line);
+  border-radius: 999px;
+  color: var(--memory-muted);
+  background: var(--memory-surface);
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-close, .ln-icon-button):hover {
+  color: var(--memory-ink);
+  background: var(--memory-hover);
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-body, .memory-dialog-body) {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px 26px;
+  scrollbar-gutter: stable;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-form, .memory-dialog-form) {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-footer, .memory-dialog-footer) {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 26px;
+  border-top: 1px solid var(--memory-line);
+  background: color-mix(in srgb, var(--memory-surface) 72%, transparent);
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-footer, .memory-dialog-footer) .ln-action {
+  min-height: 38px;
+  padding: 8px 15px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+}
+.memory-confirm-dialog .app-dialog-footer { border-top: 0; padding-top: 4px; }
+
+/* The memory page list/detail shell is already native; restore the pieces the legacy
+   memory-workspace sheet used to supply for the Web entry. */
+.ln-settings > .ln-settings-body .ln-memory-library.memory-library {
+  display: flex;
+  min-width: 0;
+  min-height: auto;
+  flex-direction: column;
+  gap: 0;
+}
+.ln-settings > .ln-settings-body .ln-memory-library > .ln-native-layout {
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: auto;
+}
+.ln-settings > .ln-settings-body .ln-memory-library .ln-native-nav,
+.ln-settings > .ln-settings-body .ln-memory-library .ln-native-body {
+  min-width: 0;
+  min-height: auto;
+}
+.ln-settings > .ln-settings-body .ln-memory-library .ln-native-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.memory-library .ln-memory-detail { min-width: 0; }
+.memory-library .ln-memory-meta-groups { min-width: 0; }
+.memory-library .ln-memory-empty { min-height: 240px; }
+.memory-library .ln-memory-profile-head { flex-wrap: wrap; }
+.memory-library .ln-memory-profile-actions { margin-left: auto; }
+.memory-library .memory-more-button { display: inline-flex; width: 34px; height: 34px; flex: none; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 999px; color: var(--ln-muted, #707070); background: transparent; cursor: pointer; }
+.memory-library .memory-more-button:hover { color: var(--ln-text, #161616); background: var(--ln-soft-fill, rgb(77 88 114 / 5.5%)); }
+.memory-library .memory-more-button svg { width: 20px; height: 20px; }
+.memory-library :is(.memory-avatar-group, .memory-shared-avatar) { display: inline-flex; width: 28px; height: 28px; flex: none; align-items: center; justify-content: center; }
+.memory-library .memory-avatar-group { position: relative; }
+.memory-library .memory-avatar-group.is-pair .member-avatar { position: absolute; width: 19px; height: 19px; border: 1px solid var(--ln-glass-raised, #fff); font-size: 10px; }
+.memory-library .memory-avatar-group.is-pair .member-avatar:first-child { top: 0; left: 0; }
+.memory-library .memory-avatar-group.is-pair .member-avatar:last-child { right: 0; bottom: 0; }
+
+/* Editor fields: neutral raised inputs, capsule choice trigger, chips for committed keys. */
+:is(.memory-editor-dialog, .memory-review-schedule-dialog, .memory-confirm-dialog) :is(.field-label, .memory-choice-field) { display: grid; min-width: 0; gap: 8px; }
+:is(.memory-editor-dialog, .memory-review-schedule-dialog, .memory-confirm-dialog) :is(.field-label > span, .field-label > label, .memory-choice-field > label) {
+  color: var(--memory-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.memory-editor-dialog .memory-body-field textarea,
+.memory-editor-dialog .memory-key-editor {
+  width: 100%;
+  border: 1px solid var(--memory-input-line);
+  border-radius: 14px;
+  background: var(--memory-surface);
+  color: var(--memory-ink);
+}
+.memory-editor-dialog .memory-body-field textarea {
+  min-height: 150px;
+  height: 180px;
+  margin: 0;
+  padding: 12px 14px;
+  font: 400 13px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  resize: vertical;
+}
+.memory-editor-dialog .memory-body-field > span { display: flex; justify-content: space-between; gap: 8px; }
+.memory-editor-dialog .memory-body-field textarea:focus-visible,
+.memory-editor-dialog .memory-key-editor:focus-within {
+  border-color: var(--ln-blue, #155dff);
+  outline: 2px solid color-mix(in srgb, var(--ln-blue, #155dff) 28%, transparent);
+  outline-offset: 1px;
+}
+.memory-key-editor {
+  display: flex;
+  min-height: 42px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+.memory-key-editor > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px 3px 9px;
+  border-radius: 999px;
+  color: var(--memory-ink);
+  background: var(--memory-selected);
+  font-size: 12px;
+}
+.memory-key-editor > span > button {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  color: var(--memory-muted);
+  background: transparent;
+}
+.memory-key-editor > span > button:hover { color: var(--memory-ink); background: var(--memory-hover); }
+.memory-key-editor > span > button svg { width: 13px; height: 13px; }
+.memory-key-editor > input {
+  min-width: 100px;
+  flex: 1 1 130px;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--memory-ink);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  outline: none;
+}
+.memory-field-error { color: var(--memory-danger); font-size: 11px; line-height: 1.5; }
+.memory-editor-error { padding: 10px 12px; border: 1px solid var(--memory-line); border-radius: 12px; color: var(--memory-danger); font-size: 12px; }
+.memory-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.memory-editor-context { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--memory-muted); font-size: 12px; }
+.memory-editor-context > svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.memory-editor-context > span:last-child { margin-left: auto; }
+
+/* Dropdowns are portaled straight to body by MemoryLibrary; they cannot inherit app variables. */
+.memory-choice-trigger {
+  display: flex;
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  border: 1px solid var(--memory-input-line, rgb(24 26 31 / 16%));
+  border-radius: 999px;
+  color: var(--memory-ink, #181a1f);
+  background: var(--memory-surface, #f7f8fa);
+  font-size: 13px;
+  text-align: left;
+}
+.memory-choice-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-choice-trigger > svg { width: 16px; height: 16px; flex: none; color: var(--memory-muted, #6b7078); }
+.memory-choice-trigger:hover:not(:disabled),
+.memory-choice-trigger[data-state="open"] { border-color: var(--memory-strong-line, rgb(24 26 31 / 18%)); background: var(--memory-raised, #fff); }
+.memory-choice-menu,
+.memory-actions-menu {
+  --memory-ink: #181a1f;
+  --memory-muted: #6b7078;
+  --memory-line: rgb(24 26 31 / 12%);
+  --memory-raised: #fff;
+  --memory-hover: #eef0f3;
+  --memory-selected: #e9edf2;
+  z-index: 245;
+  min-width: 150px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(320px, var(--radix-dropdown-menu-content-available-height, 320px));
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--memory-line);
+  border-radius: 16px;
+  color: var(--memory-ink);
+  background: color-mix(in srgb, var(--memory-raised) 96%, transparent);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 8%), 0 18px 42px -18px rgb(15 23 42 / 36%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 13px;
+  -webkit-app-region: no-drag;
+}
+.memory-choice-menu { width: var(--radix-dropdown-menu-trigger-width); }
+.memory-choice-option {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  user-select: none;
+}
+.memory-choice-option > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-choice-option > span:last-child { display: inline-flex; flex: none; color: var(--ln-blue, #155dff); }
+.memory-choice-option > span:last-child svg { width: 16px; height: 16px; }
+.memory-choice-option[data-highlighted] { background: var(--memory-hover); }
+.memory-choice-option[data-state="checked"] { background: color-mix(in srgb, var(--ln-blue, #155dff) 9%, transparent); font-weight: 550; }
+.memory-actions-menu [role="menuitem"] {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  padding: 7px 12px;
+  border-radius: 999px;
+  outline: none;
+  color: var(--memory-ink);
+  cursor: pointer;
+}
+.memory-actions-menu [role="menuitem"][data-highlighted] { background: var(--memory-hover); }
+.memory-actions-menu .memory-danger-action { color: var(--memory-danger, #b33540); }
+
+/* Review workbench (the legacy memory-review-dialog.css is not loaded by the Web entry). */
+.memory-review-dialog .app-dialog-header { align-items: stretch; }
+.memory-review-overlay { -webkit-app-region: no-drag; }
+.memory-review-error {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-height: 25%;
+  overflow: auto;
+  padding: 10px 26px;
+  border-bottom: 1px solid var(--memory-line);
+  color: var(--memory-danger);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.memory-review-error button { flex: none; }
+.memory-review-workbench {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: 300px minmax(0, 1fr);
+  overflow: hidden;
+}
+.memory-review-catalog {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 12px;
+  border-right: 1px solid var(--memory-line);
+  background: color-mix(in srgb, var(--memory-surface) 62%, transparent);
+}
+.memory-review-queue-title {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  padding: 0 10px;
+  color: var(--memory-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.memory-review-selection {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  padding: 11px 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: var(--memory-ink);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.memory-review-selection:hover { background: var(--memory-hover); }
+.memory-review-selection.selected { border-color: var(--memory-line); background: var(--memory-raised); box-shadow: 0 1px 3px rgb(15 23 42 / 6%); }
+.memory-review-dialog .memory-catalog-copy { display: grid; min-width: 0; gap: 5px; text-align: left; }
+.memory-review-dialog .memory-catalog-copy > strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12.5px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
+.memory-review-dialog .memory-catalog-context { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 5px; color: var(--memory-muted); font-size: 10.5px; }
+.memory-review-dialog .memory-catalog-context > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-review-dialog .memory-review-due { padding: 1px 7px; border-radius: 999px; color: #8a5a00; background: rgb(245 158 11 / 16%); font-style: normal; font-size: 10px; white-space: nowrap; }
+.memory-review-detail { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+.memory-review-detail > .memory-detail-context { flex: none; flex-wrap: nowrap; padding: 20px 26px 0; }
+.memory-review-detail .memory-detail-owner { display: grid; min-width: 0; gap: 4px; }
+.memory-review-detail .memory-detail-owner strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.memory-review-detail .memory-detail-owner > span { color: var(--memory-muted); font-size: 11px; }
+.memory-review-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 26px 22px; }
+.memory-review-warning { margin: 0 0 16px; color: #8a5a00; font-size: 12px; line-height: 1.7; }
+.memory-review-existing { margin-bottom: 18px; }
+.memory-review-existing h3,
+.memory-reading-sheet h3 { margin: 0 0 9px; color: var(--memory-muted); font-size: 11px; font-weight: 500; }
+.memory-review-existing p { margin: 0; color: var(--memory-muted); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap; }
+.memory-review-dialog .memory-reading-sheet { padding: 20px 22px; border: 1px solid var(--memory-line); border-radius: 14px; background: var(--memory-surface); }
+.memory-review-dialog .memory-detail-body { max-width: 76ch; color: var(--memory-ink); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; }
+.memory-review-dialog .memory-shared-avatar { display: inline-flex; width: 32px; height: 32px; flex: none; align-items: center; justify-content: center; border: 1px solid var(--memory-line); border-radius: 50%; color: var(--memory-muted); background: var(--memory-surface); }
+.memory-review-dialog .memory-avatar-group { display: inline-flex; width: 28px; height: 28px; flex: none; align-items: center; justify-content: center; }
+.memory-review-dialog .memory-shared-avatar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.memory-review-dialog .memory-retrieval-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
+.memory-review-dialog .memory-retrieval-keys > span { padding: 2px 8px; border-radius: 999px; color: var(--memory-muted); background: var(--memory-selected); font-size: 11px; }
+.memory-review-dialog .memory-detail-disclosure { margin-top: 18px; border-top: 1px solid var(--memory-line); }
+.memory-review-dialog .memory-detail-disclosure summary { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 8px; color: var(--memory-muted); font-size: 12px; list-style: none; cursor: pointer; }
+.memory-review-dialog .memory-detail-disclosure summary::-webkit-details-marker { display: none; }
+.memory-review-dialog .memory-detail-disclosure summary svg { width: 13px; height: 13px; }
+.memory-review-dialog .memory-detail-disclosure[open] summary svg { transform: rotate(180deg); }
+.memory-review-dialog .memory-detail-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 4px 0 0; }
+.memory-review-dialog .memory-detail-facts > div { display: grid; gap: 4px; min-width: 0; }
+.memory-review-dialog .memory-detail-facts dt { color: var(--memory-muted); font-size: 11px; }
+.memory-review-dialog .memory-detail-facts dd { margin: 0; overflow-wrap: anywhere; font-size: 12px; }
+.memory-review-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 22px; border-top: 1px solid var(--memory-line); background: var(--memory-raised); }
+.memory-review-actions { display: flex; gap: 8px; margin-left: auto; }
+.memory-review-footer button { min-height: 36px; padding: 0 13px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.memory-review-return.quiet-button { color: var(--memory-muted); background: transparent; }
+.memory-review-complete { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; align-items: center; justify-content: center; gap: 12px; overflow: auto; padding: 24px; text-align: center; }
+.memory-review-complete h3 { margin: 0; font-size: 17px; font-weight: 600; }
+.memory-review-complete p { margin: 0; color: var(--memory-muted); font-size: 12px; }
+.memory-review-history { margin: 16px 10px 0; padding-top: 8px; border-top: 1px solid var(--memory-line); color: var(--memory-muted); font-size: 11px; }
+.memory-review-history > summary { display: flex; min-height: 36px; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
+.memory-review-history > summary::-webkit-details-marker { display: none; }
+.memory-review-history > summary svg { width: 12px; height: 12px; margin-left: auto; }
+.memory-review-history[open] > summary svg { transform: rotate(180deg); }
+.memory-review-history-item { padding: 4px 0; border-bottom: 1px solid var(--memory-line); }
+.memory-review-history-item > summary { justify-content: space-between; }
+.memory-review-history-item p { margin: 8px 0; overflow-wrap: anywhere; line-height: 1.7; }
+.memory-review-history-item time { font-size: 10.5px; }
+.memory-review-mobile-nav,
+.memory-review-mobile-history { display: none; }
+
+/* Review schedule: all native sub-controls keep a visible focus and a full-size touch target. */
+.memory-review-schedule-dialog .app-dialog-body { gap: 14px; }
+.memory-review-schedule-heading { display: grid; gap: 3px; }
+.memory-review-schedule-heading strong { font-size: 13px; font-weight: 600; }
+.memory-review-schedule-heading span { color: var(--memory-muted); font-size: 11px; line-height: 1.5; }
+.memory-review-schedule-choice-group { display: grid; gap: 10px; }
+.memory-review-schedule-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.memory-review-schedule-option,
+.memory-review-schedule-custom-trigger {
+  display: flex;
+  min-width: 0;
+  min-height: 58px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  padding: 10px 13px;
+  border: 1px solid var(--memory-input-line);
+  border-radius: 14px;
+  color: var(--memory-ink);
+  background: var(--memory-surface);
+  text-align: left;
+}
+.memory-review-schedule-option strong,
+.memory-review-schedule-custom-trigger strong { font-size: 12px; font-weight: 600; line-height: 1.4; }
+.memory-review-schedule-option small,
+.memory-review-schedule-custom-trigger small { color: var(--memory-muted); font-size: 10.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.memory-review-schedule-option:hover:not(:disabled),
+.memory-review-schedule-custom-trigger:hover:not(:disabled) { background: var(--memory-hover); }
+.memory-review-schedule-option[aria-checked="true"],
+.memory-review-schedule-custom-trigger[aria-checked="true"] {
+  border-color: color-mix(in srgb, var(--ln-blue, #155dff) 48%, var(--memory-input-line));
+  background: color-mix(in srgb, var(--ln-blue, #155dff) 8%, var(--memory-raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ln-blue, #155dff) 22%, transparent);
+}
+.memory-review-schedule-custom-trigger { width: 100%; flex-direction: row; align-items: center; justify-content: space-between; }
+.memory-review-schedule-custom-trigger > span { display: grid; gap: 3px; min-width: 0; }
+.memory-review-schedule-custom-trigger > svg { width: 18px; height: 18px; flex: none; color: var(--memory-muted); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.memory-review-schedule-custom-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--memory-line); border-radius: 14px; background: var(--memory-surface); }
+.memory-review-schedule-custom-field > div { display: grid; gap: 2px; min-width: 0; }
+.memory-review-schedule-custom-field label { font-size: 12px; font-weight: 550; }
+.memory-review-schedule-custom-field small { color: var(--memory-muted); font-size: 10.5px; }
+.memory-review-schedule-custom-field input { min-height: 38px; padding: 6px 10px; border: 1px solid var(--memory-input-line); border-radius: 10px; color: var(--memory-ink); background: var(--memory-raised); font-size: 12px; }
+.memory-review-schedule-validation { min-height: 18px; color: var(--memory-muted); font-size: 11px; line-height: 1.5; }
+.memory-review-schedule-validation.is-error { color: var(--memory-danger); }
+.memory-review-schedule-alert { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--memory-line); border-radius: 14px; background: color-mix(in srgb, var(--memory-danger) 6%, var(--memory-surface)); color: var(--memory-ink); font-size: 12px; }
+.memory-review-schedule-alert.is-info { background: var(--memory-surface); }
+.memory-review-schedule-alert > svg { width: 18px; height: 18px; flex: none; color: var(--memory-muted); margin-top: 1px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.memory-review-schedule-alert > div { display: grid; gap: 5px; min-width: 0; }
+.memory-review-schedule-alert strong { font-size: 12px; font-weight: 600; }
+.memory-review-schedule-alert p { margin: 0; color: var(--memory-muted); line-height: 1.6; overflow-wrap: anywhere; }
+.memory-review-schedule-alert .ln-action { justify-self: start; }
+.memory-review-schedule-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 14px; background: var(--memory-surface); color: var(--memory-muted); font-size: 11px; line-height: 1.6; }
+.memory-review-schedule-note > svg { width: 17px; height: 17px; flex: none; margin-top: 1px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.memory-review-schedule-note > div { display: grid; gap: 2px; min-width: 0; }
+.memory-review-schedule-note strong { color: var(--memory-ink); font-size: 12px; font-weight: 550; }
+.memory-review-schedule-note p { margin: 0; overflow-wrap: anywhere; }
+.memory-review-schedule-footer-leading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: auto; color: var(--memory-muted); font-size: 11px; }
+
+/* Assistant Memory tab: cards and actions read on both the settings page and Studio. */
+.ln-bot-memory { display: block; min-width: 0; color: var(--ln-text, #161616); }
+.ln-bot-memory .ln-settings-card-stack { display: flex; min-width: 0; flex-direction: column; gap: 16px; }
+.ln-bot-memory .ln-settings-card { min-width: 0; padding: 16px; border: 1px solid var(--ln-soft-line, rgb(24 26 31 / 8%)); border-radius: 16px; background: var(--ln-card, #f7f7f7); box-shadow: 0 1px 2px rgb(15 23 42 / 4%); }
+.ln-bot-memory .ln-settings-card-head { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.ln-bot-memory .ln-settings-card-head > div:first-child { min-width: 0; }
+.ln-bot-memory .ln-settings-card-head h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.ln-bot-memory .ln-settings-card-head p { margin: 4px 0 0; color: var(--ln-muted, #707070); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.ln-bot-memory .bot-memory-head-actions { flex-wrap: wrap; justify-content: flex-end; }
+.ln-bot-memory .ln-review-card { min-width: 0; margin: 12px 0; padding: 13px; border-radius: 12px; background: var(--ln-soft-fill, rgb(77 88 114 / 5.5%)); }
+.ln-bot-memory .ln-review-card h3 { margin: 0 0 6px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ln-bot-memory .ln-review-card p { margin: 0; color: var(--ln-muted, #707070); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.ln-bot-memory .ln-member-row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; margin-top: 10px; }
+.ln-bot-memory .ln-segment-tabs { width: 100%; max-width: 100%; padding: 3px; border-radius: 999px; background: var(--ln-soft-fill, rgb(77 88 114 / 5.5%)); overflow: auto; }
+.ln-bot-memory .ln-segment-tabs button { flex: 1 0 auto; min-height: 34px; padding: 5px 13px; border-radius: 999px; color: var(--ln-muted, #707070); font-size: 12px; white-space: nowrap; }
+.ln-bot-memory .ln-segment-tabs button.is-selected { color: var(--ln-text, #161616); background: var(--ln-glass-raised, #fff); box-shadow: 0 1px 3px rgb(15 23 42 / 8%); }
+.ln-bot-memory .ln-cap-search { display: flex; min-height: 38px; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; color: var(--ln-muted, #707070); background: var(--ln-soft-fill, rgb(77 88 114 / 5.5%)); }
+.ln-bot-memory .ln-cap-search input { width: 100%; min-width: 0; color: var(--ln-text, #161616); background: transparent; outline: none; }
+.ln-bot-memory .ln-native-help { margin: 10px 0; color: var(--ln-muted, #707070); font-size: 12px; line-height: 1.7; }
+.ln-bot-memory .ln-status-pill { display: inline-flex; min-width: 26px; height: 24px; flex: none; align-items: center; justify-content: center; padding: 0 8px; border-radius: 999px; color: var(--ln-muted, #707070); background: var(--ln-soft-fill, rgb(77 88 114 / 5.5%)); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ln-bot-memory .ln-member-row-actions .ln-action { min-height: 32px; padding: 5px 10px; border-radius: 999px; font-size: 11px; }
+
+.bot-memory-editor-body { overflow: auto; }
+.bot-memory-editor-form { min-width: 0; }
+.bot-memory-editor-footer { justify-content: flex-end; }
+.bot-memory-kind { display: flex; flex-wrap: wrap; gap: 6px; padding: 3px; border-radius: 999px; background: var(--ln-soft-fill, rgb(77 88 114 / 5.5%)); }
+.bot-memory-kind button { flex: 1 1 auto; min-height: 34px; padding: 5px 12px; border-radius: 999px; color: var(--ln-muted, #707070); font-size: 12px; }
+.bot-memory-kind button.is-selected { color: var(--ln-text, #161616); background: var(--ln-glass-raised, #fff); box-shadow: 0 1px 3px rgb(15 23 42 / 8%); }
+.bot-memory-editor-note { margin: 0; color: var(--memory-muted, #6b7078); font-size: 11px; line-height: 1.6; }
+.bot-memory-auto-keys { margin: 0; padding: 9px 11px; border-radius: 12px; background: var(--memory-surface, #f7f8fa); color: var(--memory-muted, #6b7078); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.ln-surface-dialog.memory-editor-dialog .ln-surface-title { border-bottom: 1px solid var(--memory-line); }
+.ln-surface-dialog.memory-editor-dialog .ln-surface-title h2 { color: var(--memory-ink); }
+.ln-surface-dialog.memory-editor-dialog .ln-surface-title p { color: var(--memory-muted); }
+
+/* Bare body portals do not inherit the native tree's base rules; restore the handful this
+   surface relies on without changing any other page's dialogs. */
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-choice-menu, .memory-actions-menu, .memory-forget-confirm),
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-choice-menu, .memory-actions-menu, .memory-forget-confirm) * { box-sizing: border-box; }
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-choice-menu, .memory-actions-menu, .memory-forget-confirm) :is(button, input, textarea, select) {
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0;
+  color: inherit;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-choice-menu, .memory-actions-menu, .memory-forget-confirm) button { cursor: pointer; }
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-choice-menu, .memory-actions-menu, .memory-forget-confirm) button:disabled { cursor: default; opacity: .48; }
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-choice-menu, .memory-actions-menu, .memory-forget-confirm) :is(button, a, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ln-blue, #155dff);
+  outline-offset: 2px;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-choice-menu, .memory-actions-menu, .memory-forget-confirm) :is(.sr-only, .ln-sr-only) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-forget-confirm) :is(.dialog-glyph, .app-dialog-close svg, .ln-icon-button svg) {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-forget-confirm) :is(.ln-action, .quiet-button, .primary-button) {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--memory-ink, #181a1f);
+  background: var(--memory-surface, #f7f8fa);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-forget-confirm) :is(.ln-action, .quiet-button, .primary-button):hover:not(:disabled) { background: var(--memory-hover, #eef0f3); }
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-forget-confirm) :is(.ln-action.is-primary, .primary-button) {
+  border-color: transparent;
+  color: #fff;
+  background: var(--ln-blue, #155dff);
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-forget-confirm) :is(.ln-action.is-primary, .primary-button):hover:not(:disabled) { background: color-mix(in srgb, var(--ln-blue, #155dff) 86%, #000); }
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog, .memory-forget-confirm) .ln-action.is-danger {
+  color: var(--memory-danger, #b33540);
+  background: color-mix(in srgb, var(--memory-danger, #b33540) 9%, transparent);
+  border-color: color-mix(in srgb, var(--memory-danger, #b33540) 24%, transparent);
+}
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) button.quiet-button,
+:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) .memory-review-return.quiet-button {
+  color: var(--memory-muted, #6b7078);
+  background: transparent;
+}
+
+/* The local forget dialog stays in the BotMemoryTab host (real alertdialog, no fake button);
+   the nested Studio case uses Controls.ConfirmDialog on body and shares the same visual layer. */
+.memory-dialog-host { position: static; width: 0; height: 0; overflow: visible; transform: none; }
+.ln-portal .ln-modal-backdrop:has(+ .ln-surface-dialog.memory-editor-dialog) { z-index: 230; background: rgb(15 23 42 / 36%); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.memory-forget-backdrop { z-index: 250 !important; background: rgb(15 23 42 / 36%) !important; backdrop-filter: blur(4px) !important; -webkit-backdrop-filter: blur(4px) !important; }
+body:has(.ln-bot-memory) .ln-portal .ln-confirm-backdrop { z-index: 250 !important; }
+.memory-forget-confirm {
+  position: fixed;
+  z-index: 251;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  width: min(440px, calc(100vw - 28px));
+  max-height: min(86dvh, 760px);
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 22px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--memory-line, rgb(24 26 31 / 11%));
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--memory-raised, #fff) 95%, transparent);
+  color: var(--memory-ink, #181a1f);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 8%), 0 30px 80px -24px rgb(15 23 42 / 42%);
+  backdrop-filter: blur(16px) saturate(1.12);
+  -webkit-backdrop-filter: blur(16px) saturate(1.12);
+  overflow-wrap: anywhere;
+}
+body:has(.ln-bot-memory) .ln-portal .ln-surface-dialog.ln-confirm-dialog {
+  z-index: 251 !important;
+  top: 50%;
+  left: 50%;
+  width: min(440px, calc(100vw - 28px));
+  max-height: min(86dvh, 760px);
+  transform: translate(-50%, -50%);
+  border-radius: 20px;
+}
+.memory-forget-confirm > h2 { margin: 0; font-size: 17px; line-height: 1.45; font-weight: 650; }
+.memory-forget-confirm > p { margin: 0; color: var(--memory-muted, #6b7078); font-size: 13px; line-height: 1.65; }
+.memory-forget-confirm .memory-forget-error { padding: 9px 11px; border-radius: 12px; color: var(--memory-danger, #b33540); background: color-mix(in srgb, var(--memory-danger, #b33540) 8%, transparent); font-size: 12px; line-height: 1.6; }
+.memory-forget-confirm .ln-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.memory-forget-confirm .ln-action { min-height: 36px; padding: 7px 14px; border-radius: 999px; }
+.memory-forget-confirm .ln-action.is-danger { color: var(--memory-danger, #b33540); background: color-mix(in srgb, var(--memory-danger, #b33540) 9%, transparent); border: 1px solid color-mix(in srgb, var(--memory-danger, #b33540) 24%, transparent); }
+
+/* Night theme: the token owner is `.ln-app`/`.ln-portal`, but the document attribute is the
+   fallback for bare body portals. Cover both so Web and Desktop agree. */
+html:has(.ln-app[data-theme="night"]) .dialog-content.app-dialog:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog),
+html[data-theme="night"]:not(:has(.ln-app[data-theme="day"])) .dialog-content.app-dialog:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog),
+html:has(.ln-app[data-theme="night"]) .ln-surface-dialog.memory-editor-dialog,
+html[data-theme="night"]:not(:has(.ln-app[data-theme="day"])) .ln-surface-dialog.memory-editor-dialog,
+.ln-app[data-theme="night"] .ln-surface-dialog.memory-editor-dialog,
+.ln-portal[data-theme="night"] .ln-surface-dialog.memory-editor-dialog,
+.ln-app[data-theme="night"] .dialog-content.app-dialog:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog),
+.ln-portal[data-theme="night"] .dialog-content.app-dialog:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) {
+  --memory-ink: #f2f2f3;
+  --memory-muted: #a4a5a8;
+  --memory-line: rgb(255 255 255 / 10%);
+  --memory-strong-line: rgb(255 255 255 / 18%);
+  --memory-canvas: #1d1e21;
+  --memory-raised: #292b2f;
+  --memory-surface: #24262a;
+  --memory-hover: #34363a;
+  --memory-selected: #414349;
+  --memory-input-line: rgb(255 255 255 / 16%);
+  --memory-danger: #fa8b94;
+  --ln-blue: #4c8bf5;
+  --ln-soft-fill: rgb(255 255 255 / 9%);
+  --ln-danger: #fa8b94;
+  background: color-mix(in srgb, var(--memory-raised) 95%, transparent);
+  color-scheme: dark;
+}
+html:has(.ln-app[data-theme="night"]) :is(.memory-choice-menu, .memory-actions-menu),
+html[data-theme="night"]:not(:has(.ln-app[data-theme="day"])) :is(.memory-choice-menu, .memory-actions-menu),
+.ln-app[data-theme="night"] :is(.memory-choice-menu, .memory-actions-menu),
+.ln-portal[data-theme="night"] :is(.memory-choice-menu, .memory-actions-menu),
+.ln-app[data-theme="night"] .memory-choice-trigger,
+.ln-portal[data-theme="night"] .memory-choice-trigger,
+html:has(.ln-app[data-theme="night"]) .memory-choice-trigger,
+html[data-theme="night"]:not(:has(.ln-app[data-theme="day"])) .memory-choice-trigger {
+  --memory-ink: #f2f2f3;
+  --memory-muted: #a4a5a8;
+  --memory-line: rgb(255 255 255 / 12%);
+  --memory-raised: #292b2f;
+  --memory-hover: #34363a;
+  --memory-selected: #414349;
+  --memory-danger: #fa8b94;
+}
+html:has(.ln-app[data-theme="night"]) .memory-review-dialog .memory-review-due,
+html[data-theme="night"]:not(:has(.ln-app[data-theme="day"])) .memory-review-dialog .memory-review-due,
+.ln-portal[data-theme="night"] .memory-review-dialog .memory-review-due { color: #f4c56b; background: rgb(245 158 11 / 14%); }
+html:has(.ln-app[data-theme="night"]) .memory-forget-confirm,
+html[data-theme="night"]:not(:has(.ln-app[data-theme="day"])) .memory-forget-confirm,
+.ln-portal[data-theme="night"] .memory-forget-confirm,
+.ln-app[data-theme="night"] .memory-forget-confirm,
+.memory-forget-confirm[data-theme="night"] {
+  --memory-ink: #f2f2f3;
+  --memory-muted: #a4a5a8;
+  --memory-line: rgb(255 255 255 / 10%);
+  --memory-raised: #292b2f;
+  --memory-surface: #24262a;
+  --memory-danger: #fa8b94;
+  background: color-mix(in srgb, var(--memory-raised) 95%, transparent);
+}
+html:has(.ln-app[data-theme="night"]) .ln-bot-memory,
+html[data-theme="night"]:not(:has(.ln-app[data-theme="day"])) .ln-bot-memory,
+.ln-app[data-theme="night"] .ln-bot-memory { --ln-text: #f2f2f3; --ln-muted: #a4a5a8; }
+
+@media (max-width: 640px) {
+  .dialog-content.app-dialog:is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog),
+  .ln-surface-dialog.memory-editor-dialog,
+  .memory-forget-confirm {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    border-radius: 18px;
+  }
+  :is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-header, .ln-surface-title) { padding: 18px 18px 14px; }
+  :is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-body, .memory-dialog-body) { padding: 16px 18px; }
+  :is(.memory-editor-dialog, .memory-confirm-dialog, .memory-review-schedule-dialog, .memory-review-dialog) :is(.app-dialog-footer, .memory-dialog-footer) { padding: 12px 18px; }
+  .memory-editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .memory-review-schedule-options { grid-template-columns: minmax(0, 1fr); }
+  .memory-review-schedule-custom-field { grid-template-columns: minmax(0, 1fr); }
+  .memory-review-schedule-custom-field input { width: 100%; }
+  .memory-review-workbench { grid-template-columns: minmax(0, 1fr); }
+  .memory-review-catalog { display: none; }
+  .memory-review-mobile-nav { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 12px; border-bottom: 1px solid var(--memory-line); color: var(--memory-muted); font-size: 11px; }
+  .memory-review-mobile-nav button { min-height: 44px; background: transparent; font-size: 11px; }
+  .memory-review-detail > .memory-detail-context { padding: 16px 18px 0; }
+  .memory-review-scroll { padding: 14px 18px 18px; }
+  .memory-review-dialog .memory-reading-sheet { padding: 16px; }
+  .memory-review-footer { align-items: stretch; flex-direction: column-reverse; gap: 8px; padding: 12px 18px; }
+  .memory-review-footer button { min-height: 44px; }
+  .memory-review-actions { width: 100%; }
+  .memory-review-actions > button { flex: 1; min-width: 0; white-space: normal; }
+  .memory-review-return { width: 100%; }
+  .memory-review-mobile-history { display: block; align-self: stretch; }
+  .memory-review-dialog .memory-detail-facts { grid-template-columns: minmax(0, 1fr); }
+  .ln-bot-memory .ln-settings-card { padding: 13px; }
+  .ln-bot-memory .ln-settings-card-head { flex-wrap: wrap; }
+  .ln-bot-memory .ln-member-row-actions { justify-content: flex-start; }
+  .ln-bot-memory .ln-member-row-actions .ln-action { min-height: 44px; }
+  .ln-bot-memory .ln-segment-tabs button { min-height: 44px; }
+  .ln-bot-memory .ln-cap-search { min-height: 44px; }
+  .memory-choice-trigger,
+  .memory-choice-option,
+  .memory-actions-menu [role="menuitem"] { min-height: 44px; }
+  .memory-key-editor > span > button { width: 32px; height: 32px; }
+}

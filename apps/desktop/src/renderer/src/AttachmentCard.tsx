@@ -1,4 +1,4 @@
-import { AttachmentLocationItems, useAttachmentLocation } from './attachment-location'
+import { useAttachmentLocation } from './attachment-location'
 import { useThreadClient } from './camp-client'
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -11,10 +11,10 @@ import {
   AgentArtifactIcon, FileExtensionLabel, UserFileIcon,
   attachmentBaseName, attachmentFormatLabel, classifyAttachmentDisplay
 } from './attachment-presentation'
-import { UiText, uiAttribute } from './interface-language'
+import { uiAttribute } from './interface-language'
 import { useOpenShareDialog } from './loom-native/share-dialog'
 import { ImageContextMenu, type ImageAction, type ImageMenuPosition } from './ImageContextMenu'
-import { writeClipboardImage } from './clipboard'
+import { writeClipboardImage, writeClipboardText } from './clipboard'
 
 type AttachmentKind = 'file' | 'directory'
 
@@ -67,7 +67,7 @@ export function AttachmentCard({
   attachment,
   onRemove,
   locator,
-  onNotify = () => undefined,
+  onNotify: parentNotify,
   disabled = false,
   menuItems,
   presentation = 'composer'
@@ -95,6 +95,9 @@ export function AttachmentCard({
   const [imageReady, setImageReady] = useState(false)
   const [imageAction, setImageAction] = useState<ImageAction | null>(null)
   const [imageNotice, setImageNotice] = useState<string | null>(null)
+  const onNotify = parentNotify ?? setImageNotice
+  const [previewAttempt, setPreviewAttempt] = useState(0)
+  const menuOpener = useRef<HTMLElement | null>(null)
   const imageActionPending = useRef(false)
   const attachmentActionPending = useRef(false)
   const attachmentButtonRef = useRef<HTMLButtonElement>(null)
@@ -142,7 +145,7 @@ export function AttachmentCard({
       active = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [client, attachment.availability, attachment.id, attachment.previewKind, locatorKey, timeline])
+  }, [client, attachment.availability, attachment.id, attachment.previewKind, locatorKey, timeline, previewAttempt])
 
   useEffect(() => {
     if (!imageNotice || imageAction || imageMenu) return
@@ -157,7 +160,7 @@ export function AttachmentCard({
     event.preventDefault()
     event.stopPropagation()
     const origin = event.currentTarget.classList.contains('attachment-card')
-      ? attachmentButtonRef.current! : event.currentTarget
+      ? attachmentButtonRef.current ?? event.currentTarget : event.currentTarget
     const bounds = origin.getBoundingClientRect()
     const pointer = 'clientX' in event && (event.clientX !== 0 || event.clientY !== 0)
     setImageMenu({ x: pointer ? event.clientX : bounds.left, y: pointer ? event.clientY : bounds.bottom, origin })
@@ -182,6 +185,7 @@ export function AttachmentCard({
         document.body.appendChild(link)
         link.click()
         link.remove()
+        setImageNotice(uiAttribute('已请求保存图片'))
       }
     } catch {
       setImageNotice(action === 'copy' ? uiAttribute('未能复制图片，请重试或保存图片。') : uiAttribute('未能保存图片，请重试。'))
@@ -263,6 +267,8 @@ export function AttachmentCard({
     showAttachmentContextMenu(bounds?.left ?? 8, bounds?.bottom ?? 8)
   }
 
+  const menuAnchor = <DropdownMenu.Trigger asChild><span aria-hidden="true" tabIndex={-1} className="attachment-context-anchor"
+    style={{ position: 'fixed', width: 1, height: 1, pointerEvents: 'none', left: contextAnchor.x, top: contextAnchor.y }}/></DropdownMenu.Trigger>
   const availabilityLabel = availability === 'missing'
     ? uiAttribute('文件已不可用')
     : availability === 'unreadable'
@@ -333,8 +339,8 @@ export function AttachmentCard({
                 className={`attachment-open ${hasImagePreview ? 'is-preview' : ''}`}
                 type="button"
                 aria-busy={attachmentAction !== null || imageAction !== null || (composerImage && !imageReady && !previewFailed)}
-                aria-disabled={composerImage && !imageReady ? true : undefined}
-                aria-label={composerImage && previewFailed ? uiAttribute('图片已不可用') : composerImage || hasImagePreview
+                aria-disabled={composerImage && !imageReady && !previewFailed ? true : undefined}
+                aria-label={composerImage && previewFailed ? uiAttribute('重试图片预览') : composerImage || hasImagePreview
                   ? uiAttribute("预览附件 {0}", String(attachment.displayName))
                   : attachment.kind === 'file' && filePreview
                     ? uiAttribute("打开文件预览 {0}", String(attachment.displayName))
@@ -343,6 +349,8 @@ export function AttachmentCard({
                 onClick={() => {
                   if (composerImage) {
                     if (imageReady) { setImageMenu(null); setPreviewOpen(true) }
+                    else if (previewFailed) setPreviewAttempt(attempt => attempt + 1)
+                    else setImageNotice(uiAttribute('正在加载图片…'))
                     return
                   }
                   if (!timeline && hasImagePreview) setPreviewOpen(true)
@@ -364,12 +372,14 @@ export function AttachmentCard({
               </button>
               {contextMenuAvailable && !composerImage && (
                 <DropdownMenu.Root open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
-                  <DropdownMenu.Trigger asChild>
-                    <span
-                      className="attachment-context-anchor"
-                      style={{ left: contextAnchor.x, top: contextAnchor.y }}
-                    />
-                  </DropdownMenu.Trigger>
+                  <button type="button" className="composer-attachment-button attachment-more" style={{ alignSelf: 'center', marginInlineEnd: onRemove ? 24 : 4 }} disabled={disabled} aria-haspopup="menu" aria-expanded={contextMenuOpen}
+                    aria-label={uiAttribute("附件操作：{0}", String(attachment.displayName))}
+                    onClick={event => {
+                      menuOpener.current = event.currentTarget
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      showAttachmentContextMenu(rect.left, rect.bottom)
+                    }}>⋯</button>
+                  {contextMenuOpen ? createPortal(menuAnchor, document.body) : menuAnchor}
                   <DropdownMenu.Portal>
                     <DropdownMenu.Content
                       className={`attachment-context-menu${agentPresentation ? '' : ' user-attachment-context-menu'}`}
@@ -378,25 +388,36 @@ export function AttachmentCard({
                       side="right"
                       sideOffset={4}
                       collisionPadding={8}
+                      onKeyDown={event => event.stopPropagation()}
                       loop
                       onCloseAutoFocus={(event) => {
                         event.preventDefault()
-                        attachmentButtonRef.current?.focus()
+                        const target = menuOpener.current ?? attachmentButtonRef.current
+                        target?.focus({ preventScroll: true })
+                        menuOpener.current = null
                       }}
                     >
                       <DropdownMenu.Label className="attachment-context-menu-label">
                         <strong>{attachment.displayName}</strong>
                         <small>{attachment.kind === 'directory' ? uiAttribute("文件夹") : attachmentTypeLabel(attachment.mediaType)}</small>
                       </DropdownMenu.Label>
-                      <AttachmentLocationItems path={fileLocation.location?.path} label={fileLocation.label} onNotify={onNotify} />
-                      {client.attachments.kind === 'native' && <DropdownMenu.Item
+                      {fileLocation.location?.path && <>
+                        <DropdownMenu.Label className="attachment-context-menu-label" title={fileLocation.label}>
+                          <small className="attachment-location-path">{fileLocation.label}</small>
+                        </DropdownMenu.Label>
+                        <DropdownMenu.Item className="attachment-context-menu-item attachment-context-menu-text" onSelect={() => {
+                          const path = fileLocation.location?.path
+                          if (path) void writeClipboardText(path).then(ok => onNotify(ok ? uiAttribute('已复制完整路径') : uiAttribute('未能复制路径，请重试。')))
+                        }}>{uiAttribute('复制完整路径')}</DropdownMenu.Item>
+                      </>}
+                      <DropdownMenu.Item
                         className="attachment-context-menu-item"
                         disabled={disabled || attachmentAction !== null}
                         onSelect={() => void runAttachmentAction('open', true)}
                       >
                         <AttachmentOpenGlyph kind={attachment.kind} />
                         <span>{systemOpenLabel}</span>
-                      </DropdownMenu.Item>}
+                      </DropdownMenu.Item>
                       {client.attachments.kind === 'native' && <>
                       <DropdownMenu.Separator className="attachment-context-menu-separator" />
                       <DropdownMenu.Item
@@ -455,7 +476,8 @@ export function AttachmentCard({
             <Dialog.Root open={previewOpen} onOpenChange={open => { setPreviewOpen(open); if (!open) setImageMenu(null) }}>
               <Dialog.Portal>
                 <Dialog.Overlay className="attachment-lightbox-overlay" />
-                <Dialog.Content className={`attachment-lightbox ${composerImage ? 'composer-image-lightbox' : ''}`} aria-describedby={undefined}>
+                <Dialog.Content className={`attachment-lightbox ${composerImage ? 'composer-image-lightbox' : ''}`} aria-describedby={undefined}
+                  onCloseAutoFocus={event => { event.preventDefault(); attachmentButtonRef.current?.focus({ preventScroll: true }) }}>
                   <Dialog.Title>{attachment.displayName}</Dialog.Title>
                   {composerImage && <span className="sr-only" role="status">{imageNotice}</span>}
                   <img src={previewUrl} alt={attachment.displayName}
@@ -463,6 +485,14 @@ export function AttachmentCard({
                     onContextMenu={composerImage ? showImageMenu : undefined}
                     onKeyDown={composerImage ? showImageMenu : undefined} />
                   <Dialog.Close className="attachment-lightbox-close" aria-label={uiAttribute("关闭附件预览")}>×</Dialog.Close>
+                  {composerImage && <button type="button" className="attachment-more"
+                    style={{ position: 'absolute', top: 8, right: 48, width: 32, height: 30, borderRadius: 6, color: 'inherit', background: 'var(--surface-raised, Canvas)' }}
+                    aria-haspopup="menu" aria-expanded={Boolean(imageMenu)} aria-label={uiAttribute('图片操作：{0}', attachment.displayName)}
+                    disabled={disabled || !imageReady} onClick={event => {
+                      const origin = event.currentTarget
+                      const rect = origin.getBoundingClientRect()
+                      setImageMenu({ x: rect.left, y: rect.bottom, origin })
+                    }}>⋯</button>}
                   {previewOpen && imageContextMenu}
                 </Dialog.Content>
               </Dialog.Portal>

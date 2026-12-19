@@ -412,6 +412,7 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
     try {
       const result = await port.revoke(device.deviceId)
       if (!alive.current) return
+      if (result.deviceId !== device.deviceId) throw new Error('device_id_mismatch')
       // Host 已经受理：先按回执把这一行标出来，再让下一次 list 用 Host 自己的结果覆盖它。
       epoch.current++
       setList(current => applyRevocation(current, device.deviceId, hostRevokedAt(result)))
@@ -478,10 +479,11 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
           <small>{uiAttribute('配对时间')} {formatDeviceTime(target.pairedAt)}</small>
           {deviceIsCurrent(target, hostDeviceId) && <small>{uiAttribute('本机')}</small>}
         </div>
+        {target.revokedAt !== null && <FormMessage>{uiAttribute('已撤销')}</FormMessage>}
         {revokeError && <FormMessage error>{revokeError}</FormMessage>}
         <footer className="ln-form-actions">
           <button type="button" className="ln-action" aria-disabled={busy || undefined} onClick={() => { if (!busy) setConfirm(null) }}>{uiAttribute('取消')}</button>
-          <button type="button" className="ln-action is-danger" aria-disabled={busy || undefined} onClick={() => { void revoke() }}>{busy ? uiAttribute('撤销中…') : uiAttribute('撤销登录')}</button>
+          <button type="button" className="ln-action is-danger" disabled={target.revokedAt !== null} aria-disabled={busy || undefined} onClick={() => { void revoke() }}>{busy ? uiAttribute('撤销中…') : uiAttribute('撤销登录')}</button>
         </footer>
       </>}</div>
     </SurfaceDialog>

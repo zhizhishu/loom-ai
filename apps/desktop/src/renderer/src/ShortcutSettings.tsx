@@ -15,6 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import type { ShortcutActionId, ShortcutMouseSide, ShortcutPreferences } from '@contracts'
 import { SHORTCUTS, shortcutAvailable, SHORTCUT_MOUSE_SIDES, normalizeShortcut, shortcutDefaults, shortcutKeyParts, validateShortcut, type ShortcutKeyEvent } from '../../shared/shortcuts'
 import { FormMessage, SurfaceDialog } from './loom-native/Controls'
+import { composerPrimaryEnterLabel, useComposerSendPreference } from './loom-native/ComposerSendPreference'
 import { Icon } from './loom-native/icons'
 import { SettingRow, SettingsLoading, SettingsSection } from './loom-native/SettingsPrimitives'
 import { useShortcuts } from './ShortcutProvider'
@@ -124,18 +125,21 @@ function currentTheme(): 'day' | 'night' {
   return typeof document === 'undefined' ? 'day' : resolvedThemeFromDocument(document.documentElement)
 }
 
-/**
- * 没有快捷键接口（浏览器直连）时说实话：这一区仍然存在、标题就是它自己的 h2，
- * 但没有一行是假的，也没有一张只能看不能改的表。
- */
+/** Browser shortcuts still work without the editable desktop bindings. */
 function ShortcutUnavailable(): React.JSX.Element {
   const t = useUiText()
+  const { sendMode, platform } = useComposerSendPreference()
+  const primary = platform === 'darwin' ? '⌘' : 'Ctrl'
+  const keys = (label: string) => <span className="shortcut-keycaps"><kbd>{label}</kbd></span>
   return <section className="ln-shortcut-settings">
-    <SettingsSection
-      id="shortcut-unavailable"
-      title={t('此环境暂无快捷键配置')}
-      description={t('快捷键由桌面端或已连接的主机提供。这个页面没有收到快捷键接口，因此没有可编辑的按键。')}
-    >{null}</SettingsSection>
+    <SettingsSection id="shortcut-unavailable" title={t('网页端快捷键一览')}
+      description={t('此环境暂无快捷键配置。以下按键可以直接使用。')}>
+      <SettingRow title={t('搜索工作空间')}>{keys(`${primary} + K`)}</SettingRow>
+      <SettingRow title={t('收起或展开侧栏')}>{keys(`${primary} + B`)}</SettingRow>
+      <SettingRow title={t('打开设置')}>{keys(`${primary} + ,`)}</SettingRow>
+      <SettingRow title={t('发送消息')}>{keys(sendMode === 'enter' ? 'Enter' : composerPrimaryEnterLabel(platform))}</SettingRow>
+      <SettingRow title={t('换行')}>{keys(sendMode === 'enter' ? 'Shift + Enter' : 'Enter')}</SettingRow>
+    </SettingsSection>
   </section>
 }
 

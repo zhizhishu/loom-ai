@@ -1,0 +1,170 @@
+/* Web does not load the historical desktop shell. Style only its bare body portals;
+   native .ln-portal dialogs/menus have their own geometry and material. */
+:where(:root) {
+  --wp-panel: rgb(255 255 255 / 96%);
+  --wp-ink: #22252a;
+  --wp-muted: #5f6671;
+  --wp-line: #d7dbe1;
+  --wp-hover: #eceff4;
+  --wp-focus: #245fd7;
+  --wp-veil: rgb(23 28 39 / 32%);
+  --wp-shadow: 0 10px 36px rgb(17 24 39 / 18%);
+  --wp-scheme: light;
+}
+/* The login theme can remain on html after the user changes the workspace theme. */
+:where(html[data-theme="night"]:not(:has(.ln-app[data-theme="day"])), html:has(.ln-app[data-theme="night"])) {
+  --wp-panel: rgb(41 43 48 / 97%);
+  --wp-ink: #f2f3f6;
+  --wp-muted: #bdc3ce;
+  --wp-line: #52565d;
+  --wp-hover: #3c414a;
+  --wp-focus: #9fc3ff;
+  --wp-veil: rgb(0 0 0 / 55%);
+  --wp-shadow: 0 12px 40px rgb(0 0 0 / 40%);
+  --wp-scheme: dark;
+}
+
+:where(body > .dialog-overlay, body > .app-dialog-overlay, body > .attachment-lightbox-overlay) {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--wp-veil);
+  backdrop-filter: blur(3px);
+}
+:where(body > .dialog-content.app-dialog, body > .compact-dialog, body > .command-palette,
+       body > .window-close-dialog, body > .attachment-lightbox) {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  /* The same layer as its overlay: DOM order keeps nested dialogs correctly stacked. */
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  gap: 12px;
+  border: 1px solid var(--wp-line);
+  border-radius: 14px;
+  color: var(--wp-ink);
+  background: var(--wp-panel);
+  box-shadow: var(--wp-shadow);
+  color-scheme: var(--wp-scheme);
+  overflow-wrap: anywhere;
+}
+:where(body > .app-dialog-wide) { width: min(680px, calc(100vw - 24px)); }
+:where(body > .app-dialog-large, body > .attachment-lightbox) { width: min(900px, calc(100vw - 24px)); }
+:where(body > .app-dialog) :where(.app-dialog-header, .app-dialog-body) { min-width: 0; }
+:where(body > .app-dialog) :where(.app-dialog-title-row, .app-dialog-footer, .dialog-actions) {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+:where(body > .app-dialog) :where(.app-dialog-footer, .dialog-actions) { flex-wrap: wrap; }
+:where(body > .app-dialog) :where(.dialog-actions) { margin-inline-start: auto; }
+:where(body > .app-dialog) :where(.app-dialog-title) { margin: 0; font-size: 17px; line-height: 1.4; }
+:where(body > .app-dialog) :where(.app-dialog-description, .window-close-hint) { margin: 4px 0 0; font-size: 13px; color: var(--wp-muted); }
+:where(body > .app-dialog) :where(.app-dialog-close, .quiet-button, .primary-button) {
+  min-height: 34px; padding: 5px 10px; border: 1px solid var(--wp-line); border-radius: 8px;
+  background: transparent; color: var(--wp-ink); font: inherit; cursor: pointer;
+}
+:where(body > .app-dialog) :where(.primary-button) { background: var(--wp-ink); color: var(--wp-panel); }
+:where(body > .app-dialog) :where(.app-dialog-close) { flex: none; display: grid; place-items: center; width: 34px; padding: 0; }
+:where(body > .app-dialog) :where(.dialog-glyph) { width: 16px; height: 16px; }
+:where(body > .app-dialog, body > .attachment-lightbox) :where(:focus-visible) { outline: 2px solid var(--wp-focus); outline-offset: 2px; }
+:where(body > .app-dialog) :where(button:disabled) { opacity: .55; cursor: default; }
+:where(body > .app-dialog, body > .attachment-lightbox, .markdown-code-corner) .sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+/* Floating UI owns the wrapper's inline position, offsets and transform. Do not
+   position the content a second time. Radix reads its child's z-index for the wrapper. */
+:where(body > [data-radix-popper-content-wrapper]) { position: fixed; z-index: 210; }
+:where(body > [data-radix-popper-content-wrapper]) > :where([role="menu"], [role="dialog"], [role="listbox"],
+  .ref-popover, .runtime-model-picker-menu, .automation-menu, .automation-schedule-popover) {
+  z-index: 210;
+  box-sizing: border-box;
+  max-width: calc(100vw - 20px);
+  max-height: min(calc(100dvh - 20px), var(--radix-popper-available-height, 100dvh));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--wp-line);
+  border-radius: 11px;
+  color: var(--wp-ink);
+  background: var(--wp-panel);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--wp-shadow);
+  color-scheme: var(--wp-scheme);
+}
+/* Some imported menus (e.g. thread references) still declare the desktop layer 90.
+   Radix copies the child's computed layer to its wrapper; it must clear a parent dialog. */
+body > [data-radix-popper-content-wrapper] > :where(.ref-popover, .runtime-model-picker-menu, .attachment-context-menu, .automation-menu, .automation-schedule-popover) {
+  z-index: 211;
+}
+/* Legacy component CSS references the desktop palette; scope aliases to bare
+   portals so those rules don't compute to a transparent background or invisible ink. */
+:where(body > [data-radix-popper-content-wrapper], body > .app-dialog) {
+  --surface-raised: var(--wp-panel); --surface: var(--wp-panel); --input: var(--wp-panel);
+  --surface-subtle: var(--wp-hover); --surface-muted: var(--wp-hover);
+  --neutral-hover: var(--wp-hover); --neutral-selected: var(--wp-hover);
+  --ink: var(--wp-ink); --muted: var(--wp-muted); --faint: var(--wp-muted);
+  --line: var(--wp-line); --line-strong: var(--wp-line); --brand: var(--wp-focus);
+  --conversation-action: var(--wp-ink); --conversation-action-hover: var(--wp-muted);
+  --conversation-action-contrast: var(--wp-panel);
+  --ln-blue: var(--wp-focus); --ln-soft-fill: var(--wp-hover); --ln-danger: #d93025;
+}
+:where(body > [data-radix-popper-content-wrapper]) :where([role^="menuitem"], [role="option"]) {
+  padding: 7px 9px; border-radius: 6px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+}
+:where(body > [data-radix-popper-content-wrapper]) :where([data-highlighted], [role="option"]:focus-visible) {
+  color: var(--wp-ink); background: var(--wp-hover); outline: 1px solid var(--wp-focus); outline-offset: -1px;
+}
+:where(body > [data-radix-popper-content-wrapper]) :where([data-disabled]) { opacity: .55; }
+:where(body > [data-radix-popper-content-wrapper]) :where([role="separator"]) { height: 1px; margin: 4px; background: var(--wp-line); }
+
+:where(body > .attachment-context-anchor) { position: fixed; width: 1px; height: 1px; z-index: -1; pointer-events: none; }
+:where(body > [data-radix-popper-content-wrapper]) .attachment-context-menu { width: min(248px, calc(100vw - 20px)); }
+.attachment-context-menu-item { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.attachment-menu-icon { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.attachment-context-menu-label { display: grid; gap: 2px; padding: 6px 9px; overflow-wrap: anywhere; }
+:where(body > .attachment-lightbox) { padding: 50px 12px 12px; }
+:where(body > .attachment-lightbox) h2 {
+  position: absolute; inset: 14px 54px auto 14px; margin: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; font-size: 14px;
+}
+:where(body > .attachment-lightbox) :where(img, video) {
+  display: block; width: auto; max-width: 100%; max-height: calc(100dvh - 98px); margin: auto; object-fit: contain;
+}
+:where(body > .attachment-lightbox) .attachment-lightbox-close {
+  position: absolute; inset: 5px 7px auto auto; width: 40px; height: 40px; padding: 0;
+  border: 0; border-radius: 8px; color: var(--wp-ink); background: var(--wp-hover); font-size: 22px; cursor: pointer;
+}
+:where(body > .image-action-notice) {
+  position: fixed; z-index: 215; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+  box-sizing: border-box; max-width: calc(100vw - 24px); padding: 8px 12px; border: 1px solid var(--wp-line);
+  border-radius: 8px; background: var(--wp-panel); color: var(--wp-ink); box-shadow: var(--wp-shadow); pointer-events: none;
+}
+
+.markdown-code-frame { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-width: 0; max-width: 100%; }
+.markdown-code-frame > pre { min-width: 0; overflow: auto; }
+.markdown-code-corner { display: flex; flex-direction: column; align-self: start; }
+.markdown-code-copy {
+  display: inline-grid; place-items: center; min-width: 34px; min-height: 34px; padding: 4px;
+  border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer;
+}
+.markdown-code-copy svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.markdown-code-copy:is(:hover,:focus-visible) { background: var(--wp-hover); }
+.markdown-code-copy:focus-visible { outline: 2px solid var(--wp-focus); }
+.markdown-code-manual textarea {
+  box-sizing: border-box; width: 100%; height: min(300px, 40dvh); resize: vertical; padding: 9px;
+  border: 1px solid var(--wp-line); border-radius: 6px; color: var(--wp-ink); background: var(--wp-panel);
+  font: 13px/1.5 ui-monospace, monospace; white-space: pre;
+}
+@media (pointer: coarse) {
+  .markdown-code-copy, .attachment-context-menu-item { min-height: 44px; }
+  .markdown-code-copy { min-width: 44px; }
+}

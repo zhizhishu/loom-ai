@@ -8,6 +8,7 @@ import './diagnostics-avatar.css'
 import { LegacyEnvironmentIssue } from './LegacyEnvironmentIssue'
 import { useThreadClient, type ThreadClient } from './camp-client'
 import { newCommandId } from '../../shared/command-id'
+import { writeClipboardText } from './clipboard'
 import { readErrorMessage } from './error-message'
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ASSISTANT_RUNTIME_KINDS } from './loom-native/assistant-service'
@@ -231,12 +232,10 @@ export function DiagnosticsCenter({
 
   const copyReport = async (): Promise<void> => {
     if (disabled || !report) return
-    try {
-      await navigator.clipboard.writeText(diagnosticClipboardText(report))
-      setCopied(true)
-    } catch {
-      setNotice({ tone: 'attention', title: uiAttribute('无法复制'), detail: uiAttribute('允许 LOOM 访问剪贴板后再试') })
-    }
+    const ok = await writeClipboardText(diagnosticClipboardText(report))
+    setCopied(ok)
+    if (!ok) setNotice({ tone: 'attention', title: uiAttribute('无法复制'), detail: uiAttribute('允许 LOOM 访问剪贴板后再试') })
+    else setNotice(previous => previous?.title === uiAttribute('无法复制') ? null : previous)
   }
 
   const runFullCheck = async (): Promise<void> => {
@@ -276,6 +275,8 @@ export function DiagnosticsCenter({
           detail:uiAttribute("诊断包中的敏感信息已隐藏"),
           exportPath: path
         })
+      } else {
+        setNotice({ tone: 'info', title: uiAttribute('导出已取消'), detail: '' })
       }
     } catch (error) {
       setNotice({ tone: 'attention', title:uiAttribute("导出失败"), detail: errorMessage(error) })
@@ -390,7 +391,11 @@ export function DiagnosticsCenter({
         <strong>{notice.title}</strong>
         {notice.detail && <span>：{notice.detail}</span>}
         {notice.exportPath && client.revealDiagnosticsExport && <>
-          {' '}<button className="ln-action" type="button" onClick={() => void client.revealDiagnosticsExport?.(notice.exportPath!)}>{revealInFileManagerLabel(platform)}</button>
+          {' '}<button className="ln-action" type="button" onClick={() => {
+            void client.revealDiagnosticsExport?.(notice.exportPath!).catch(error => {
+              setNotice({ tone: 'attention', title: uiAttribute('未能显示导出的文件'), detail: errorMessage(error), exportPath: notice.exportPath })
+            })
+          }}>{revealInFileManagerLabel(platform)}</button>
         </>}
         {' '}<button className="ln-icon-button" type="button" aria-label={uiAttribute("关闭提示")} onClick={() => setNotice(null)}><Icon name="close" /></button>
       </FormMessage>}

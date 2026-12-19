@@ -192,7 +192,11 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [missing, setMissing] = useState<string | null>(null)
+  const [missing, setMissing] = useState(false)
+  const [receipt, setReceipt] = useState('')
+  const [loadingRuns, setLoadingRuns] = useState(false)
+  const listTicket = useRef(0)
+  const runsTicket = useRef(0)
   const [runNotice, setRunNotice] = useState<{ status: AutomationRunLaunch['status']; text: string } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<{ view: AutomationView | null } | null>(null)
@@ -212,29 +216,37 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
   const describe = (failure: unknown) => readErrorMessage(failure, uiAttribute('操作未完成'))
 
   const loadRuns = async (automationId: string, cursor?: string) => {
+    const ticket = ++runsTicket.current
+    setLoadingRuns(true)
     try {
       const next = await service.runs(automationId, cursor)
+      if (ticket !== runsTicket.current) return
       setRuns(current => cursor === undefined ? next.runs : [...current, ...next.runs])
       setRunCursor(next.nextCursor)
     } catch (failure) {
-      setError(describe(failure))
+      if (ticket === runsTicket.current) setError(describe(failure))
+    } finally {
+      if (ticket === runsTicket.current) setLoadingRuns(false)
     }
   }
 
-  const load = async () => {
+  const load = async (cursor?: string) => {
+    const ticket = ++listTicket.current
     setLoading(true)
     try {
-      setPage(await service.list({ status, ...(appliedQuery ? { query: appliedQuery } : {}) }))
-      setError(null)
+      const next = await service.list({ status, ...(appliedQuery ? { query: appliedQuery } : {}), ...(cursor ? { cursor } : {}) })
+      if (ticket !== listTicket.current) return
+      setPage(previous => cursor && previous ? { ...next, automations: [...previous.automations, ...next.automations] } : next)
     } catch (failure) {
-      setPage(null)
+      if (ticket !== listTicket.current) return
+      if (!cursor) setPage(null)
       setError(describe(failure))
     } finally {
-      setLoading(false)
+      if (ticket === listTicket.current) setLoading(false)
     }
   }
 
-  useEffect(() => { void load() }, [service, status, appliedQuery])
+  useEffect(() => { void load(); return () => { ++listTicket.current } }, [service, status, appliedQuery])
 
   const applySelection = (view: AutomationView | null) => {
     const nextDraft = view ? draftFrom(view) : emptyDraft(defaultMemberId)
@@ -243,8 +255,11 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
     setDraft(nextDraft)
     setChannels(nextChannels)
     setBaseline(JSON.stringify({ draft: nextDraft, channels: nextChannels }))
-    setMissing(null)
+    setMissing(false)
+    setReceipt('')
     setRunNotice(null)
+    ++runsTicket.current
+    setLoadingRuns(false)
     setConfirmDelete(false)
     setRuns([])
     setRunCursor(null)
@@ -258,21 +273,24 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
   }
 
   const reloadSelected = async () => {
-    if (!selected) return
+    if (!selected || busy) return
+    setBusy(true)
     try {
       const fresh = await service.get(selected.automationId)
-      if (fresh) applySelection(fresh)
-      else { applySelection(null); await load() }
+      choose(fresh)
     } catch (failure) {
       setError(describe(failure))
+    } finally {
+      setBusy(false)
     }
   }
 
   const save = async () => {
-    const built = definitionFrom(draft, channels)
-    if ('missing' in built) { setMissing(built.missing); return }
+    if ('missing' in built || !members.some(member => member.agentId === draft.memberId)) { setMissing(true); return }
     setBusy(true)
-    setMissing(null)
+    setError(null)
+    setReceipt('')
+    setMissing(false)
     try {
       if (selected) {
         // Only the fields this editor owns: notify channels and thread naming stay as Core holds them.
@@ -286,14 +304,13 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
           schedule: built.definition.schedule
         })
         const fresh = await service.get(selected.automationId)
-        if (fresh) applySelection(fresh)
-        else await load()
+        applySelection(fresh)
       } else {
         await service.create(built.definition)
         applySelection(null)
       }
+      setReceipt(t('定时任务已保存'))
       await load()
-      setError(null)
     } catch (failure) {
       setError(describe(failure))
     } finally {
@@ -303,7 +320,7 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
 
   const runOnce = async () => {
     if (!selected) return
-    setBusy(true)
+    setBusy(true); setRunNotice(null); setError(null); setReceipt('')
     try {
       const launch = await service.run(selected.automationId)
       const baseText = launch.status === 'started'
@@ -326,6 +343,7 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
     if (!selected) return
     setBusy(true)
     try {
+      setError(null); setReceipt('')
       await service.update({ automationId: selected.automationId, expectedVersion: selected.version, enabled })
       const fresh = await service.get(selected.automationId)
       if (fresh) applySelection(fresh)
@@ -341,6 +359,7 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
     if (!selected) return
     setBusy(true)
     try {
+      setError(null); setReceipt('')
       await service.close(selected.automationId, selected.version)
       const fresh = await service.get(selected.automationId)
       if (fresh) applySelection(fresh)
@@ -356,8 +375,10 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
     if (!selected) return
     setBusy(true)
     try {
+      setError(null); setReceipt('')
       await service.remove(selected.automationId, selected.version)
       applySelection(null)
+      setReceipt(t('定时任务已删除，运行记录和对话已保留'))
       await load()
     } catch (failure) {
       setError(describe(failure))
@@ -378,65 +399,68 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
   const missingCopy: Record<string, string> = {
     name: '请填写任务名称',
     prompt: '请填写任务内容',
-    member: '还没有可用的助手',
+    member: '请选择可用的助手',
     directory: '请选择工作目录',
     time: '请选择时间',
     date: '请选择日期',
-    cron: '5 段 Cron 表达式'
+    cron: CRON_PROBLEM
   }
 
+  const built = definitionFrom(draft, channels)
+  const missingField = 'missing' in built ? built.missing : members.some(member => member.agentId === draft.memberId) ? null : 'member'
   const rows = page?.automations ?? []
   const active = selected
 
   return <section className="ln-automation-workspace" aria-label={t('定时任务')}>
     <header className="ln-automation-header">
       <div><h1>{t('定时任务')}</h1><p>{t('让助手按时完成任务')}</p></div>
-      <button type="button" className="ln-automation-primary ln-action is-primary" onClick={() => choose(null)}>{t('新建定时任务')}</button>
+      <button type="button" className="ln-automation-primary ln-action is-primary" disabled={busy} onClick={() => choose(null)}>{t('新建定时任务')}</button>
     </header>
     {error && <div className="ln-automation-error" role="alert">
       <span>{error}</span>
-      {active && <button type="button" className="ln-text-action" onClick={() => { setError(null); void reloadSelected() }}>{t('重新载入')}</button>}
+      <button type="button" disabled={busy || loading} className="ln-text-action" onClick={() => { setError(null); if (active) void reloadSelected(); void load() }}>{t('重新载入')}</button>
       <IconButton icon="close" label={t('关闭提示')} onClick={() => setError(null)}/>
     </div>}
     <div className="ln-automation-body">
       <aside className="ln-automation-list" aria-label={t('定时任务列表')}>
         <form className="ln-automation-search" role="search" onSubmit={event => { event.preventDefault(); setAppliedQuery(query.trim()) }}>
           <Icon name="search" size={15}/>
-          <input type="search" value={query} placeholder={t('搜索定时任务')} aria-label={t('搜索定时任务')} onChange={event => setQuery(event.target.value)}/>
+          <input type="search" disabled={busy} value={query} placeholder={t('搜索定时任务')} aria-label={t('搜索定时任务')} onChange={event => setQuery(event.target.value)}/>
         </form>
         <label className="ln-automation-filter">{t('筛选定时任务')}
-          <select value={status} onChange={event => setStatus(event.target.value as AutomationStatusFilter)}>
+          <select disabled={busy} value={status} onChange={event => setStatus(event.target.value as AutomationStatusFilter)}>
             <option value="all">{t('全部')}</option>
             <option value="enabled">{t('已启用')}</option>
             <option value="closed">{t('已停用')}</option>
           </select>
         </label>
         {loading && <div className="ln-loading" role="status">{t('正在加载任务…')}</div>}
-        {!loading && rows.length === 0 && <div className="ln-automation-empty">{appliedQuery || status !== 'all'
+        {!loading && page && rows.length === 0 && <div className="ln-automation-empty">{appliedQuery || status !== 'all'
           ? t('没有匹配的定时任务')
           : t('还没有定时任务')}</div>}
         {rows.map(view => <button type="button" key={view.automationId}
           className={`ln-automation-row${active?.automationId === view.automationId ? ' is-selected' : ''}`}
           aria-current={active?.automationId === view.automationId ? 'page' : undefined}
-          onClick={() => choose(view)}>
+          disabled={busy} onClick={() => choose(view)}>
           <span className="ln-automation-row-head"><strong>{view.name || t('未命名')}</strong><em>{view.enabled ? t('已启用') : t('已停用')}</em></span>
           <span className="ln-automation-row-meta">{scheduleSummary(view.schedule)}</span>
           <span className="ln-automation-row-meta">{view.nextRunAt ? `${t('下次')} ${new Date(view.nextRunAt).toLocaleString()}` : t('尚未运行')}</span>
         </button>)}
-        {page?.truncated && <button type="button" className="ln-text-action" onClick={() => { setStatus('all'); setAppliedQuery('') }}>{t('查看更多')}</button>}
+        {page?.nextCursor && <button type="button" className="ln-text-action" disabled={loading || busy} onClick={() => { void load(page.nextCursor!) }}>{t('查看更多')}</button>}
       </aside>
       <div className="ln-automation-detail">
         <h2>{active ? t('定时任务详情') : t('新建定时任务')}</h2>
-        <div className="ln-automation-form">
+        <fieldset className="ln-automation-form" disabled={busy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
           <label className="ln-automation-field">{t('定时任务名称')}
             <input value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/>
           </label>
           <label className="ln-automation-field">{t('助手')}
             <select value={draft.memberId} onChange={event => setDraft(current => ({ ...current, memberId: event.target.value }))}>
-              {members.length === 0 && <option value="">{t('还没有可用的助手')}</option>}
+              {!members.some(member => member.agentId === draft.memberId) && <option value={draft.memberId}>{members.length ? t('请选择可用的助手') : t('还没有可用的助手')}</option>}
               {members.map(agent => <option key={agent.agentId} value={agent.agentId}>{displayAgentName(agent)}</option>)}
             </select>
           </label>
+          {!members.length && <small className="ln-automation-meta">{t('先在「管理助手」添加助手，再保存定时任务。')}</small>}
           <label className="ln-automation-field">{t('任务内容')}
             <textarea value={draft.prompt} placeholder={t('例如：汇总上周的项目进展')} rows={5}
               onChange={event => setDraft(current => ({ ...current, prompt: event.target.value }))}/>
@@ -449,6 +473,7 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
                 {draft.projectRef.kind === 'directory' ? draft.projectRef.path : t('选择工作目录…')}
               </button>
             </div>
+            {draft.projectRef.kind === 'quick_chat' && <small>{t('快速对话不需要工作目录。')}</small>}
           </fieldset>
           <fieldset className="ln-automation-field"><legend>{t('运行时间')}</legend>
             <div className="ln-automation-choices">
@@ -485,18 +510,20 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
               </div>}
             <small>{t('通知会发到你和机器人的私聊。发送失败时只重发通知，不会重复执行任务。')}</small>
           </fieldset>
-        </div>
-        {missing && <p className="ln-automation-missing" role="alert">{t(missingCopy[missing] ?? '操作未完成')}</p>}
+        </fieldset>
+        {missing && missingField && <p className="ln-automation-missing" role="alert">{t(missingCopy[missingField] ?? '操作未完成')}</p>}
+        {receipt && <p className="ln-automation-meta" role="status">{receipt}</p>}
         {active && <p className="ln-automation-meta">
           {active.lastRun ? `${t(RUN_STATUS[active.lastRun.status])} · ${new Date(active.lastRun.scheduledFor).toLocaleString()}` : t('尚未运行')}
           {active.nextRunAt && ` · ${t('下次')} ${new Date(active.nextRunAt).toLocaleString()}`}
         </p>}
         <div className="ln-automation-actions">
-          <button type="button" className="ln-automation-primary ln-action is-primary" disabled={busy} onClick={() => { void save() }}>{busy ? t('正在保存…') : t('保存')}</button>
-          {active && <button type="button" className="ln-action" disabled={busy} onClick={() => { void runOnce() }}>{t('运行一次')}</button>}
-          {active && <button type="button" className="ln-text-action" disabled={busy} onClick={() => { void setEnabled(!active.enabled) }}>{active.enabled ? t('停用') : t('启用')}</button>}
-          {active && active.enabled && <button type="button" className="ln-text-action" disabled={busy} onClick={() => { void closeAutomation() }}>{t('关闭')}</button>}
+          <button type="button" className="ln-automation-primary ln-action is-primary" disabled={busy} onClick={() => { void save() }}>{busy ? t('处理中…') : t('保存')}</button>
+          {active && <button type="button" className="ln-action" disabled={busy || dirty} onClick={() => { void runOnce() }}>{t('运行一次')}</button>}
+          {active && <button type="button" className="ln-text-action" disabled={busy || dirty} onClick={() => { void setEnabled(!active.enabled) }}>{active.enabled ? t('停用') : t('启用')}</button>}
+          {active && active.enabled && <button type="button" className="ln-text-action" disabled={busy || dirty} onClick={() => { void closeAutomation() }}>{t('关闭')}</button>}
         </div>
+        {active && dirty && <small className="ln-automation-meta">{t('先保存当前修改，再运行或更改任务状态。')}</small>}
         {active && <div className="ln-automation-actions">
           {confirmDelete ? <>
             <span className="ln-automation-meta">{t('只删除定时任务，保留运行记录和对话')}</span>
@@ -511,14 +538,15 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
           onDiscard={() => { const target = pendingSelection.view; setPendingSelection(null); applySelection(target) }}/>}
         {active && <div className="ln-automation-runs">
           <h3>{t('运行记录')}</h3>
-          {runs.length === 0 && <p className="ln-automation-meta">{t('尚未运行')}</p>}
+          {loadingRuns && <p className="ln-automation-meta" role="status">{t('正在读取运行记录…')}</p>}
+          {!loadingRuns && !error && runs.length === 0 && <p className="ln-automation-meta">{t('尚未运行')}</p>}
           {runs.map(run => <div className="ln-automation-run" data-run-status={run.status} key={run.runId}>
             <span className={`ln-automation-run-state is-${run.status}`}>{t(RUN_STATUS[run.status])}</span>
             <span className="ln-automation-row-meta">{new Date(run.scheduledFor).toLocaleString()}</span>
             {run.reason && <span className="ln-automation-row-meta">{run.reason}</span>}
             {run.threadId && <button type="button" className="ln-text-action" onClick={() => onOpenThread(run.threadId!)}>{t('打开')}</button>}
           </div>)}
-          {runCursor && <button type="button" className="ln-text-action" onClick={() => { void loadRuns(active.automationId, runCursor) }}>{t('查看更多')}</button>}
+          {runCursor && <button type="button" className="ln-text-action" disabled={loadingRuns || busy} onClick={() => { void loadRuns(active.automationId, runCursor) }}>{t('查看更多')}</button>}
         </div>}
       </div>
     </div>

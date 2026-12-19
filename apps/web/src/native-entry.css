@@ -1,4 +1,6 @@
-/* Authentication/reconnection only; independent LOOM owns all application geometry. */
+@import './web-portal-compat.css';
+
+/* Login and reconnection chrome; the native application owns its own geometry. */
 /* Login is displayed before the themed app shell exists. */
 .web-login-overlay {
   --login-bg: #f6f7f9;
