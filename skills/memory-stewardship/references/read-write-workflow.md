@@ -1,23 +1,23 @@
 # Read, decide and write once
 
-Read exact help for each needed `loom memory view|search|read|write` operation.
+Read the schema for the operation you need. Use `loom memory view|search|read|write` through the authorized CLI, or `loom_loom` help for the corresponding `memory.*` operation in Pi. These operations are unavailable in `single_chat`.
 
 ## Capture: complete View before mutation
 
 1. Form one atomic candidate and select its exact Scope.
-2. View the global Hearth, your Companion, or the applicable set for you and one present Thread counterparty.
+2. View your own Companion or the applicable set for you and one present Thread counterparty.
 3. Require `complete: true` and `itemCount == items.length`; `totalBodyBytes` measures that full set. Stop on failure, incompleteness or inconsistency.
-4. Compare every item. Equivalent: stop. The same understanding needs correction and `agentCanRevise: true`: revise. No equivalent and clear lasting value: add. Uncertain: stop.
+4. Compare every item. If an equivalent entry is already current, stop. For an explicit request or user-confirmed guidance, revise a changed understanding when `agentCanRevise: true`; otherwise add only if new. For a durable, user-grounded but unconfirmed inference about your own collaboration, use `action: "propose"`, `scope: "companion"` rather than editing active memory. Weak evidence: stop.
 5. For revise, copy the selected item's entire `target` unchanged. Core rechecks authority and Revision CAS. Mutual Relationship items support understanding and duplicate detection, not Agent revision.
-6. Write once, without unrelated work between View and write. They are separate calls; CAS protects concurrent revision, while semantic duplicate adds are avoided only best effort.
+6. Write once, without unrelated work between View and write. They are separate calls; CAS protects concurrent revision, while a matching active Companion body is reused.
 
-Use `memory write` for Hearth too; there is no separate propose command. Inspect its outcome:
+Inspect the `memory.write` outcome:
 
 - `effective`: `memoryId` and `revisionId` identify immediately active Memory.
-- `review_pending`: `reviewItemId` identifies a Hearth candidate awaiting the user; do not call it saved Memory.
+- `review_pending`: `reviewItemId` identifies a private Companion proposal awaiting the user; do not call it saved Memory.
 - failure: follow safe recovery without claiming success or guessing/exposing other candidates' IDs, bodies or keys.
 
-Revise changes only the body and complete key set. Do not create successive revisions for minor wording polish.
+Revise changes the body and its retrieval keys; omit the keys for automatic derivation. Do not create successive revisions for minor wording polish.
 
 ## Recall: Search, then Read
 
@@ -45,7 +45,18 @@ Companion add:
 }
 ```
 
-Hearth add uses the same shape with `scope: "hearth"`. Relationship revise:
+For a grounded inference not yet confirmed, submit a candidate instead:
+
+```json
+{
+  "action": "propose",
+  "scope": "companion",
+  "kind": "preference",
+  "body": "Keep decision summaries separate from unresolved questions."
+}
+```
+
+Relationship revise:
 
 ```json
 {
@@ -62,4 +73,4 @@ Hearth add uses the same shape with `scope: "hearth"`. Relationship revise:
 }
 ```
 
-Copy real targets from View/Read. Companion/Hearth targets omit the two Relationship fields.
+Copy real targets from View/Read. Companion targets omit the two Relationship fields.

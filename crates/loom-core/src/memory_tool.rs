@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use crate::{
     command::{ActorRef, CommandEnvelope, CommandExecution},
     db::Database,
-    memory::{AgentMemoryWriteCommand, MemoryService, MemoryTarget},
+    memory::{
+        AgentMemoryWriteCommand, MemoryService, MemoryTarget, derive_retrieval_keys_from_body,
+    },
     team_tool::{TeamToolInvocationError, TeamToolService},
 };
 
@@ -18,6 +20,7 @@ pub struct MemoryWriteToolInput {
     pub scope: Option<crate::memory::MemoryScopeKind>,
     pub kind: Option<crate::memory::MemoryKind>,
     pub body: String,
+    #[serde(default)]
     pub retrieval_keys: Vec<String>,
     pub counterparty_agent_id: Option<String>,
     pub direction: Option<crate::memory::RelationshipDirection>,
@@ -45,20 +48,20 @@ impl MemoryToolService {
         });
         let retrieval_keys = json!({
             "type": "array",
-            "minItems": 1,
+            "minItems": 0,
             "maxItems": 3,
             "uniqueItems": true,
             "items": {"type": "string", "minLength": 2, "maxLength": 24},
-            "description": "The complete set of one to three specific discovery keys."
+            "description": "Optional specific discovery keys; omitted or empty keys are derived from the body."
         });
         json!({
             "oneOf": [
                 {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["action", "scope", "kind", "body", "retrievalKeys"],
+                    "required": ["action", "scope", "kind", "body"],
                     "properties": {
-                        "action": {"const": "add"},
+                        "action": {"enum": ["add", "propose"]},
                         "scope": {"const": "companion"},
                         "kind": {"type": "string", "enum": ["preference", "agreement", "lesson"]},
                         "body": body.clone(),
@@ -69,7 +72,7 @@ impl MemoryToolService {
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
-                        "action", "scope", "kind", "body", "retrievalKeys",
+                        "action", "scope", "kind", "body",
                         "counterpartyAgentId", "direction"
                     ],
                     "properties": {
@@ -144,7 +147,11 @@ impl MemoryToolService {
                         scope: input.scope,
                         kind: input.kind,
                         body: input.body.clone(),
-                        retrieval_keys: input.retrieval_keys.clone(),
+                        retrieval_keys: if input.retrieval_keys.is_empty() {
+                            derive_retrieval_keys_from_body(&input.body)
+                        } else {
+                            input.retrieval_keys.clone()
+                        },
                         counterparty_agent_id: input.counterparty_agent_id.clone(),
                         direction: input.direction,
                         target: input.target.clone(),
@@ -170,7 +177,7 @@ fn revise_schema(scope: &str, relationship: bool, body: Value, retrieval_keys: V
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["action", "target", "body", "retrievalKeys"],
+        "required": ["action", "target", "body"],
         "properties": {
             "action": {"const": "revise"},
             "target": {

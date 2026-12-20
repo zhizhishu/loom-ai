@@ -1,7 +1,7 @@
 ---
-version: 25
+version: 26
 slug: "settings-workspace"
-primary_target: "apps/desktop/src/renderer/src/SettingsPageHeader.tsx"
+primary_target: "apps/desktop/src/renderer/src/loom-native/SettingsPage.tsx"
 related_targets:
   - "apps/desktop/src/renderer/src/GeneralSettings.tsx"
   - "apps/desktop/src/renderer/src/AppearanceSettings.tsx"

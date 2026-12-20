@@ -1,27 +1,12 @@
-# Scope, Kind and direction
+# Scope, kind and direction
 
-Choose the smallest Scope that fully expresses the meaning. Revision preserves Scope, Kind, counterparty and direction. Copy the returned `target` intact; similar text or membership in a writable set cannot establish identity.
+| Scope | Who owns the entry? | What can this assistant write? |
+| --- | --- | --- |
+| `companion` | This assistant only | A user-confirmed `preference`, `agreement` or `lesson`: `add` or `revise` takes effect immediately. A grounded inference the user has not confirmed: `propose` for user review. |
+| `relationship` | A collaboration between this assistant and one other assistant present in the current Thread | An `agreement` or `lesson` about your own responsibility, with `direction: "directed"` and that assistant's `counterpartyAgentId`. Never promise something on the other assistant's behalf. |
 
-| Scope | Purpose and Agent authority |
-| --- | --- |
-| Companion | User-to-current-member collaboration. `preference`, `agreement`, `lesson`; write only your own Companion. `effective` applies immediately. |
-| Relationship | Your future responsibility toward one present member in the current Thread. `agreement` or `lesson`; write only `directed(self -> counterparty)`. |
-| Hearth | Application-global understanding for all members in the user's local LOOM home, across Threads. All three Kinds; `memory write` creates a pending user review. |
+Accepting a proposal puts it in the proposing assistant's Companion, not in shared memory. A pending card is not an active memory. Do not target another assistant's Companion or publish global memories.
 
-A Relationship View for A and B returns `directed(A -> B)` and `mutual(A, B)`, not `directed(B -> A)`. Reading mutual information grants no write authority. Do not write reverse or mutual relationships, another member's Companion, or commitments on their behalf.
+A Relationship view for A and B can return A's directed entries toward B and mutual entries, not B's directed entries toward A. Reading a mutual entry grants no right to revise it. Revision preserves scope, kind, counterparty and direction: copy the complete returned `target` rather than inferring it from similar text.
 
-Hearth success is `review_pending`. Its candidate is not Memory, a Revision or Agent-readable content until accepted by the user. Hearth is application-global, not Thread-wide.
-
-## Capacity and user governance
-
-Both active count and current-body byte limits apply:
-
-| Scope | Active limit |
-| --- | --- |
-| Hearth, application-wide | 32 entries / 16 KiB |
-| Companion, per member | 32 entries / 16 KiB |
-| Relationship, per unordered pair | 12 entries / 12 KiB |
-
-Retire/Forget releases capacity. On `memory.capacity_exceeded`, stop; do not fragment the meaning or reuse a `runtimeToolCallId` as a new command.
-
-Retire, Reactivate, Forget, Supersession and review scheduling/decisions belong to structured user governance. Do not simulate forgetting with a contradictory body.
+An active Companion can hold 32 entries / 16 KiB per assistant. Relationships can hold 12 entries / 12 KiB per unordered pair. If capacity is reached, stop; do not fragment a rule or overwrite another entry. The user controls retirement, restoration, forgetting and review decisions.

@@ -132,6 +132,10 @@ pub(super) fn reconcile(
         "skills.setGroupAssignments" => user!(SetSkillGroupAssignmentsCommand),
         "skills.delete" => user!(DeleteSkillCommand),
 
+        // A scan/settings change has no domain command receipt. Never replay it.
+        "memory.distill.get" | "memory.distill.set" | "memory.distill.run" => {
+            anyhow::bail!("distillation has no command receipt")
+        }
         "memory.assign" => user!(AssignMemoryCommand),
         "memory.create" => user!(CreateMemoryCommand),
         "memory.revise" => user!(ReviseMemoryCommand),

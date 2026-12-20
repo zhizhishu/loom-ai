@@ -9,9 +9,9 @@ import { agentName, kindLabel } from './memory-presentation'
 import { localizeExecutionEngineTerms } from './product-copy'
 import { Avatar } from './loom-native/Avatar'
 import { ConfirmDialog, FormMessage, SurfaceDialog } from './loom-native/Controls'
-import { MemoryFeedCard, MemoryQuickCreateDialog, MemorySuggestionsBanner } from './loom-native/MemoryFeedPrimitives'
+import { MemoryDistillBar, MemoryFeedCard, MemoryQuickCreateDialog, MemorySuggestionsBanner } from './loom-native/MemoryFeedPrimitives'
 import { SettingsLoading } from './loom-native/SettingsPrimitives'
-import { buildMemoryOwnerPills, countRetiredMemories, filterMemoryFeed, resolveSubmissionRetrievalKeys, type MemoryLifecycleFilter, type MemoryOwnerFilter } from './loom-native/memory-feed-model'
+import { buildMemoryOwnerPills, countRetiredMemories, filterMemoryFeed, suggestionCommand, suggestionSettled, resolveSubmissionRetrievalKeys, type MemoryLifecycleFilter, type MemoryOwnerFilter } from './loom-native/memory-feed-model'
 import { isUnassignedMemory, memoryAssignmentRequest, memoryAssignmentRetryRequest, memoryAssignmentUnresolved, memoryOwnerId } from './loom-native/memory-ownership'
 import './loom-native/memory-native.css'
 
@@ -31,7 +31,7 @@ interface Props {
 
 interface Snapshot { library: MemoryLibraryView; items: HearthReviewItem[] }
 interface Assignment { memory: MemoryRecord; agentId: string; commandId: string | null }
-interface Recovery { kind: 'receipt' | 'edit'; body?: string; resume(): Promise<void> }
+interface Recovery { body?: string; resume(): Promise<void> }
 type Draft = { agentId: string; kind: MemoryKind; body: string }
 const message = (e: unknown) => localizeExecutionEngineTerms(readErrorMessage(e))
 const canonical = (body: string) => body.replace(/\r\n?/g, '\n').trim()
@@ -49,13 +49,12 @@ function reviseCommand(memory: MemoryRecord, body: string) {
 }
 
 class Rejected extends Error {
-  constructor(readonly code: string, detail: unknown, method?: CoreMethod) {
-    super(method === 'memory.hearthReviewItems.accept' && code === 'memory.scope_forbidden' ? uiAttribute('当前服务不允许直接采纳这条旧共享提议。原提议未被忽略，也没有新建记忆。')
-      : typeof detail === 'string' ? detail : code)
+  constructor(readonly code: string, detail: unknown) {
+    super(typeof detail === 'string' ? detail : code)
   }
 }
-const assertApplied = (r: StoredCommandResult, method?: CoreMethod) => {
-  if (r.status === 'rejected') throw new Rejected(r.code, r.payload.message, method)
+const assertApplied = (r: StoredCommandResult) => {
+  if (r.status === 'rejected') throw new Rejected(r.code, r.payload.message)
   if (r.status !== 'applied' && r.status !== 'accepted') throw new Error(uiAttribute('暂时无法确认提交结果'))
 }
 
@@ -190,7 +189,7 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
   // Explicit receipt recovery reuses this exact method, commandId and payload. A list refresh
   // never calls submit(), starts the next stage or silently repeats a mutation.
   const write = async (method: CoreMethod, command: unknown, then: (r: StoredCommandResult) => Promise<void>,
-    body?: string, partial: Recovery | null = null) => {
+    body?: string, verify?: (result: StoredCommandResult, id: string) => boolean) => {
     const envelope = { commandId: newCommandId(), command }
     let lostReceipt = false
     const submit = async (): Promise<void> => {
@@ -198,21 +197,23 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
       let result: StoredCommandResult
       try {
         result = await client.request<StoredCommandResult>(method, envelope)
-        assertApplied(result, method)
+        if (verify && result?.commandId !== envelope.commandId) throw new Error()
+        assertApplied(result)
+        if (verify && !verify(result, envelope.commandId)) throw new Error()
       } catch (e) {
         if (!alive.current) return
         if (e instanceof Rejected) {
-          setRecovery(partial)
-          if (lostReceipt && body && !partial) setRetainedBody(body)
+          setRecovery(null)
+          if (lostReceipt && body) setRetainedBody(body)
           throw e
         }
         lostReceipt = true
         setEditor(false); setForgetTarget(null)
-        setRecovery({ kind: 'receipt', body, resume: submit })
+        setRecovery({ body, resume: submit })
         throw new Error(uiAttribute('提交结果尚未确认。请刷新列表，或重试同一次提交。'))
       }
       if (!alive.current) return
-      setRecovery(partial)
+      setRecovery(null)
       await then(result)
     }
     await submit()
@@ -248,46 +249,12 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
   const review = async (item: HearthReviewItem, action: 'accept' | 'reject', editedBody?: string) => {
     if (blocked || !pending(item) || (action === 'accept' && item.stale)) return
     if (action === 'accept' && !activeAgent(item.sourceAgentId)) { setReviewError(uiAttribute('提议来源已变化，未写入微调内容。')); return }
-    const body = editedBody === undefined ? undefined : canonical(editedBody)
-    const edited = body !== undefined && body !== canonical(item.candidateBody ?? '')
-    const decision = { reviewItemId: item.reviewItemId, expectedReviewItemVersion: item.version }
-    const remove = () => { settled.current.set(item.reviewItemId, item.version) }
-    await run(item.reviewItemId, () => write(action === 'accept' ? 'memory.hearthReviewItems.accept' : 'memory.hearthReviewItems.reject', decision, async receipt => {
-      remove()
-      if (action === 'reject' || !edited || body === undefined) {
+    const cmd = suggestionCommand(item, action === 'accept' ? editedBody : undefined)
+    await run(item.reviewItemId, () => write(action === 'accept' ? 'memory.hearthReviewItems.accept' : 'memory.hearthReviewItems.reject',
+      cmd, async () => {
+        settled.current.set(item.reviewItemId, item.version)
         await afterWrite(action === 'reject' ? uiAttribute('已忽略这条提议') : uiAttribute('已记住这条提议'))
-        return
-      }
-      // Accept is terminal once acknowledged. Recover only the remaining edit, never accept twice.
-      const edit: Recovery = { kind: 'edit', body, resume: async () => {
-        const state = await load()
-        if (!alive.current) return
-        const latest = state.items.find(i => i.reviewItemId === item.reviewItemId)
-        if (!activeAgent(item.sourceAgentId) || (latest && latest.sourceAgentId !== item.sourceAgentId)) throw new Error(uiAttribute('提议来源已变化，未写入微调内容。'))
-        const id = typeof receipt.payload.acceptedMemoryId === 'string' ? receipt.payload.acceptedMemoryId : latest?.acceptedMemoryId
-        if (id) {
-          const m = state.library.memories.find(candidate => candidate.id === id)
-          const rev = typeof receipt.payload.acceptedRevisionId === 'string' ? receipt.payload.acceptedRevisionId : latest?.acceptedRevisionId
-          if (!m || m.lifecycle !== 'active' || !m.currentRevisionId || memoryOwnerId(m) !== item.sourceAgentId) throw new Error(uiAttribute('无法确认正式记忆的归属或版本，未写入微调内容。'))
-          if (canonical(m.currentBody ?? '') === body) { await afterWrite(uiAttribute('记忆已保存')); return }
-          if (rev ? rev !== m.currentRevisionId : canonical(m.currentBody ?? '') !== canonical(item.candidateBody ?? '')) throw new Error(uiAttribute('记忆版本或归属已变化，请先刷新再确认。'))
-          await write('memory.revise', reviseCommand(m, body), () => afterWrite(uiAttribute('记忆已保存')), body, edit)
-          return
-        }
-        // A missing ID is not permission to duplicate or discard a terminal record. Only the
-        // same still-pending candidate can be rejected and explicitly migrated to its owner.
-        if (!latest || !pending(latest) || latest.stale || latest.version !== item.version || !item.candidateKind) throw new Error(uiAttribute('未找到可核对的正式记忆，已保留微调内容。'))
-        const draft: Draft = { body, agentId: item.sourceAgentId, kind: item.candidateKind }
-        const createRemainder: Recovery = { kind: 'edit', body, resume: async () => {
-          if (!activeAgent(draft.agentId)) throw new Error(uiAttribute('提议来源已变化，未写入微调内容。'))
-          await write('memory.create', createCommand(draft), () => afterWrite(uiAttribute('记忆已保存')), body, createRemainder)
-        } }
-        await write('memory.hearthReviewItems.reject', decision, async () => {
-          setRecovery(createRemainder); await createRemainder.resume()
-        }, body, edit)
-      } }
-      setRecovery(edit); await edit.resume()
-    }, body), 'review')
+      }, editedBody, (result, id) => suggestionSettled(result, id, item, action)), 'review')
   }
 
   const refreshAssignment = async () => {
@@ -353,17 +320,17 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
     {feedback && <FormMessage>{feedback}</FormMessage>}
     {retainedBody && <div className="ln-mem-empty"><p><UiText zh="已保留草稿" /></p><p className="ln-mem-card-body">{retainedBody}</p>
       <button type="button" className="ln-action" onClick={() => setRetainedBody(null)}><UiText zh="关闭" /></button></div>}
-    {recovery && <div className="ln-mem-empty" role="status"><p>{recovery.kind === 'receipt' ? uiAttribute('提交结果尚未确认。请刷新列表，或重试同一次提交。') : uiAttribute('提议已处理，微调内容尚未全部保存。')}</p>
+    {recovery && <div className="ln-mem-empty" role="status"><p>{uiAttribute('提交结果尚未确认。请刷新列表，或重试同一次提交。')}</p>
       {recovery.body && <p className="ln-mem-card-body">{recovery.body}</p>}
       <button type="button" className="ln-action" disabled={Boolean(busy)} onClick={refresh}><UiText zh="刷新列表" /></button>
-      <button type="button" className="ln-action" disabled={Boolean(busy)} onClick={() => void run('recover', recovery.resume)}>{recovery.kind === 'receipt' ? uiAttribute('重试同一次提交') : uiAttribute('继续保存微调')}</button>
-      {recovery.kind === 'edit' && <button type="button" className="ln-action" disabled={Boolean(busy)} onClick={() => { setRecovery(null); setReviewError(null); setError(null) }}><UiText zh="不再保存微调" /></button>}
+      <button type="button" className="ln-action" disabled={Boolean(busy)} onClick={() => void run('recover', recovery.resume)}>{uiAttribute('重试同一次提交')}</button>
     </div>}
-    <MemorySuggestionsBanner items={suggestions} agents={agents} busyId={busy} error={reviewError}
+    <MemorySuggestionsBanner items={suggestions.filter(i => owner === 'all' || owner === `agent:${i.sourceAgentId}`)} agents={agents} busyId={busy} error={reviewError}
       needsRefresh={Boolean(suggestions.length && (readError || recovery))} onRefresh={refreshReview}
       onApprove={(item, body) => review(item, 'accept', body)} onReject={item => review(item, 'reject')}/>
     {loading && <SettingsLoading label={uiAttribute('正在加载记忆…')} rows={4}/>}
     {snapshot && <>
+      <MemoryDistillBar client={client} disabled={blocked} onRefresh={load}/>
       <div className="ln-mem-toolbar">
         <div className="ln-mem-owner-pills" role="group" aria-label={uiAttribute('选择助手')}>{pills.map(pill =>
           <button type="button" key={pill.key} className="ln-mem-owner-pill" aria-pressed={owner === pill.key} data-memory-owner={pill.agentId ?? pill.key} onClick={() => setOwner(pill.key)}>

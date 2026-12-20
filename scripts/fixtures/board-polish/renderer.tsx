@@ -8,7 +8,6 @@ import { initializeInterfaceLanguage } from '../../../apps/desktop/src/renderer/
 import '../../../apps/desktop/src/renderer/src/loom-native/native.css'
 import '../../../apps/desktop/src/renderer/src/loom-native/product.css'
 import '../../../apps/desktop/src/renderer/src/loom-native/settings-page.css'
-import '../../../apps/desktop/src/renderer/src/memory-workspace.css'
 import '../../../apps/desktop/src/renderer/src/styles.css'
 
 const at = '2026-11-30T00:00:00Z'

@@ -2836,6 +2836,7 @@ struct Core {
     execution_wake: crate::execution_wake::ExecutionWake,
     non_batch_retry_at: Mutex<Option<tokio::time::Instant>>,
     database: Arc<Mutex<Database>>,
+    memory_distiller: Arc<crate::memory_distill::Distiller>,
     // Always acquire before database; pure-text publication bypasses this guard.
     pasted_text_operations: Mutex<()>,
     // Trusted transport identity only: once confined, this instance never widens again.
@@ -4230,7 +4231,7 @@ impl Core {
         // and every existing binding, later version and other member is left as it is.
         let Some(agent_id) = Self::startup_pi_primary_eligible_member(database.connection())?
         else {
-            return Ok(None);
+            return Self::repair_seeded_pi_empty_permissions(&mut database);
         };
         // Which Pi did startup discovery actually select for this Core?
         let installation = AgentProfileService::default().managed_installation(
@@ -4302,6 +4303,76 @@ impl Core {
             )
             .optional()
             .context("failed to read the seeded Pi member eligibility")
+    }
+
+    /// Migrate only the seeded member's exact empty Pi permission sentinel.
+    /// An explicit value (including native/no grant) is never replaced.
+    fn repair_seeded_pi_empty_permissions(database: &mut Database) -> Result<Option<String>> {
+        let row: Option<(String,i64,String,String,String)> = database.connection().query_row(
+            "SELECT id,version,default_runtime_installation_id,default_model_selection_json,default_permission_config_json
+             FROM agent_profile WHERE slug=?1 AND selected_runtime_adapter_kind='pi'
+             AND profile_status='present' AND default_model_selection_json IS NOT NULL
+             AND default_runtime_installation_id IS NOT NULL AND default_permission_config_json IS NOT NULL",
+            [LOOM_BUILTIN_PI_PRIMARY_SLUG], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
+        let Some((agent, version, installation_id, model, saved)) = row else {
+            return Ok(None);
+        };
+        let raw: Value = serde_json::from_str(&saved)?;
+        if raw["adapterKind"] != "pi"
+            || raw["schemaVersion"] != 1
+            || raw["values"] != json!({})
+            || !raw.as_object().is_some_and(|v| {
+                v.keys().all(|k| {
+                    matches!(
+                        k.as_str(),
+                        "adapterKind" | "schemaVersion" | "values" | "piPurge"
+                    )
+                })
+            })
+        {
+            return Ok(None);
+        }
+        let svc = AgentProfileService::default();
+        let Some(installation) = svc.managed_installation(database, AdapterKind::Pi, "default")?
+        else {
+            return Ok(None);
+        };
+        if installation.id != installation_id
+            || Self::startup_pi_binding_refusal(database, &installation)?.is_some()
+        {
+            return Ok(None);
+        }
+        let pi_purge = raw
+            .get("piPurge")
+            .filter(|p| !p.is_null())
+            .map(|p| serde_json::from_value(p.clone()))
+            .transpose()?;
+        let result = svc.set_runtime(
+            database,
+            &CommandEnvelope {
+                command_id: uuid::Uuid::new_v4().to_string(),
+                actor: ActorRef::System {
+                    component_id: "loom-startup-pi-binding".into(),
+                },
+                camp_id: None,
+                expected_versions: Vec::new(),
+                execution_epoch: None,
+                payload: SetMemberRuntimeConfigurationCommand {
+                    agent_id: agent.clone(),
+                    expected_version: version,
+                    adapter_kind: AdapterKind::Pi,
+                    model: serde_json::from_str(&model)?,
+                    environment_update: None,
+                    pi_purge,
+                    permissions: loom_core::agent_profile::AdapterPermissionConfig {
+                        adapter_kind: AdapterKind::Pi,
+                        schema_version: 1,
+                        values: json!({"loom_file_access":pi::PI_FILE_ACCESS_WORKSPACE_WORKFLOW}),
+                    },
+                },
+            },
+        )?;
+        Ok((result.result.status == CommandResultStatus::Applied).then_some(agent))
     }
 
     /// Proof that the Pi Installation startup discovery selected is the verified Pi
@@ -11619,9 +11690,14 @@ impl Core {
                 let params: UserCommandParams<ForgetMemoryCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = MemoryService::default().forget(
+                let command = user_command_envelope(params.command_id, params.command);
+                let execution = self.memory_distiller.with_suppression(
+                    &self.data_dir,
                     &mut database,
-                    &user_command_envelope(params.command_id, params.command),
+                    false,
+                    &command.payload.memory_id,
+                    command.payload.expected_version,
+                    |db| MemoryService::default().forget(db, &command),
                 )?;
                 Ok(serde_json::to_value(execution.result)?)
             }
@@ -11645,6 +11721,30 @@ impl Core {
                 )?;
                 Ok(serde_json::to_value(execution.result)?)
             }
+            "memory.distill.get" | "memory.distill.set" | "memory.distill.run" => {
+                anyhow::ensure!(
+                    request.is_owner
+                        && !self
+                            .tenant_confined_attachment_policy
+                            .load(std::sync::atomic::Ordering::SeqCst),
+                    "owner_only"
+                );
+                let params = &request.params;
+                if request.method == "memory.distill.run" {
+                    anyhow::ensure!(params == &json!({}), "unexpected scan parameters");
+                    return self
+                        .memory_distiller
+                        .run(&self.database, &self.data_dir, None)
+                        .await;
+                }
+                let _db = self.database.lock().await;
+                if request.method == "memory.distill.get" {
+                    anyhow::ensure!(params == &json!({}), "unexpected status parameters");
+                    crate::memory_distill::get(&self.data_dir)
+                } else {
+                    crate::memory_distill::set(&self.data_dir, params.clone())
+                }
+            }
             "memory.hearthReviewItems.list" => {
                 let database = self.database.lock().await;
                 Ok(serde_json::to_value(
@@ -11665,9 +11765,14 @@ impl Core {
                 let params: UserCommandParams<RejectHearthReviewItemCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = MemoryService::default().reject_hearth_review_item(
+                let command = user_command_envelope(params.command_id, params.command);
+                let execution = self.memory_distiller.with_suppression(
+                    &self.data_dir,
                     &mut database,
-                    &user_command_envelope(params.command_id, params.command),
+                    true,
+                    &command.payload.review_item_id,
+                    command.payload.expected_review_item_version,
+                    |db| MemoryService::default().reject_hearth_review_item(db, &command),
                 )?;
                 Ok(serde_json::to_value(execution.result)?)
             }
@@ -22852,6 +22957,18 @@ impl Core {
         agent_run_id: &str,
         execution_epoch: i64,
     ) -> Option<agent_run_file_change::AgentRunFileChangesView> {
+        if !self
+            .tenant_confined_attachment_policy
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let db = self.database.clone();
+            let dir = self.data_dir.clone();
+            let distiller = self.memory_distiller.clone();
+            let id = agent_run_id.to_owned();
+            tokio::spawn(async move {
+                let _ = distiller.run(&db, &dir, Some(&id)).await;
+            });
+        }
         let mut phases = self.runtime_phases.lock().await;
         if phases
             .get(agent_run_id)
@@ -23546,6 +23663,7 @@ async fn run_core(
     )?);
     let planned_shutdown = PlannedShutdownCoordinator::new(uuid::Uuid::new_v4().to_string());
     let core = Arc::new(Core {
+        memory_distiller: Arc::default(),
         tenant_confined_attachment_policy: std::sync::atomic::AtomicBool::new(
             confine_attachment_sources,
         ),
@@ -33062,6 +33180,7 @@ mod tests {
         )?);
 
         Ok(Core {
+            memory_distiller: Arc::default(),
             tenant_confined_attachment_policy: std::sync::atomic::AtomicBool::new(false),
             execution_wake: database.execution_wake.clone(),
             delivery_batch_scheduler_notify: database.execution_wake.delivery.clone(),

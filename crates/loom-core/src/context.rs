@@ -4133,15 +4133,26 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
         output
             .push_str("No Memory indexed at Session start; use `loom memory search` when needed.");
     } else {
-        // PiBot recall.js:163-197 injects bounded memory bodies directly. Keep the existing
-        // discovery rows, but put the first topK bodies in the prompt under one byte budget.
-        const TOP_K: usize = 12;
+        // Rank bodies separately: discovery rows and observed revision evidence keep
+        // their original order. A current revision is stable across turns; a query,
+        // review date or last-access timestamp is not part of the bootstrap.
+        let mut companion_bodies = Vec::with_capacity(companion.len());
+        let mut revision_time = database
+            .context_connection()
+            .prepare_cached("SELECT created_at FROM memory_revision WHERE id = ?1")?;
+        for row in &companion {
+            let time: String = revision_time.query_row([&row.revision_id], |r| r.get(0))?;
+            companion_bodies.push((chrono::DateTime::parse_from_rfc3339(&time).ok(), row));
+        }
+        // Stable sort preserves Kind then Memory ID for equal (or unknown) times.
+        companion_bodies.sort_by(|left, right| right.0.cmp(&left.0));
+        const TOP_K: usize = 16;
         const BODY_BUDGET_BYTES: usize = 4096;
         let mut used = 0usize;
         let mut injected = String::new();
         for row in hearth
             .iter()
-            .chain(companion.iter())
+            .chain(companion_bodies.into_iter().map(|(_, row)| row))
             .chain(relationship_rows.iter())
             .take(TOP_K)
         {
@@ -16385,6 +16396,108 @@ mod slow_tests {
             })
             .unwrap();
         assert_eq!(manifest_count, 0);
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn memory_entrypoint_ranks_only_bodies_by_revision_time_and_keeps_utf8_budget() {
+        use crate::memory::{CreateMemoryCommand, MemoryKind, MemoryService};
+
+        let mut fixture = fixture();
+        let mut discovery = Vec::new();
+        for index in 0..18 {
+            let kind = match index {
+                17 => MemoryKind::Lesson,
+                n if n % 2 == 0 => MemoryKind::Agreement,
+                _ => MemoryKind::Preference,
+            };
+            let result = MemoryService::default()
+                .create(
+                    &mut fixture.database,
+                    &CommandEnvelope {
+                        command_id: format!("rank-{index}"),
+                        actor: ActorRef::User {
+                            user_id: "test-user".into(),
+                        },
+                        camp_id: None,
+                        expected_versions: Vec::new(),
+                        execution_epoch: None,
+                        payload: CreateMemoryCommand {
+                            scope: MemoryScopeKind::Companion,
+                            kind,
+                            body: format!("{}{index:02}", "界".repeat(86)),
+                            retrieval_keys: vec!["示例".into()],
+                            companion_agent_id: Some("agent_1".into()),
+                            relationship_agent_ids: Vec::new(),
+                            direction: None,
+                            directed_actor_agent_id: None,
+                            review_after: None,
+                        },
+                    },
+                )
+                .unwrap()
+                .result;
+            let id = result.payload["memoryId"].as_str().unwrap().to_string();
+            let revision = result.payload["revisionId"].as_str().unwrap();
+            let at = if index == 17 {
+                "2026-01-02T00:00:00Z"
+            } else {
+                "2026-01-01T00:00:00Z"
+            };
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE memory_revision SET created_at = ?1 WHERE id = ?2",
+                    params![at, revision],
+                )
+                .unwrap();
+            discovery.push((memory_entrypoint_kind_order(kind), id));
+        }
+        discovery.sort();
+        let ids = discovery
+            .iter()
+            .map(|(_, id)| id.as_str())
+            .collect::<Vec<_>>();
+        let mut snapshot =
+            load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch)
+                .unwrap()
+                .unwrap();
+        let first = build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
+        let (index, bodies) = first.0.split_once("### Memory content\n\n").unwrap();
+        let indexed = index
+            .lines()
+            .filter_map(|line| line.strip_prefix("| "))
+            .skip(1)
+            .map(|line| line.split(" | ").next().unwrap())
+            .collect::<Vec<_>>();
+        let observed = first
+            .1
+            .iter()
+            .map(|row| row["memoryId"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(indexed, ids);
+        assert_eq!(observed, ids);
+        let injected = bodies
+            .lines()
+            .filter_map(|line| line.strip_prefix("#### "))
+            .map(|line| line.split_once(' ').unwrap().0)
+            .collect::<Vec<_>>();
+        let mut expected = vec![*ids.last().unwrap()];
+        expected.extend_from_slice(&ids[..15]);
+        assert_eq!(injected, expected);
+        // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
+        let bytes = bodies
+            .lines()
+            .filter(|line| line.starts_with('界'))
+            .map(str::len)
+            .sum::<usize>();
+        assert_eq!(bytes, 4095);
+        snapshot.trigger_camp_message_id = Some("a-different-turn".into());
+        assert_eq!(
+            first,
+            build_memory_entrypoint(&fixture.database, &snapshot).unwrap()
+        );
         fixture.cleanup();
     }
 

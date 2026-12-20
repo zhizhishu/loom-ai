@@ -2275,6 +2275,15 @@ async fn request(
         Some(role) => role,
         None => return error(StatusCode::UNAUTHORIZED, "session_required"),
     };
+    // Global distillation is never a tenant operation. Deny before selecting a
+    // backend, even if a future admission list becomes more permissive.
+    if matches!(
+        body.operation.method(),
+        "memory.distill.get" | "memory.distill.set" | "memory.distill.run"
+    ) && (role != UserRole::Owner || !session.is_cloud_owner())
+    {
+        return error(StatusCode::FORBIDDEN, "owner_only");
+    }
     if let Some(denial) = operation_owner_denial(body.operation, role) {
         return denial;
     }

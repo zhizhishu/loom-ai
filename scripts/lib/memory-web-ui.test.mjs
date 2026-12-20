@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cp, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { launchHost, within } from './host-test-client.mjs'
@@ -23,6 +23,13 @@ function assertLegalKeys(keys) {
   }
   assert.ok(total <= 48)
 }
+
+test('memory feed does not reopen a prompt or obsolete review scheduling controls', async () => {
+  for (const path of ['MemoryLibrary.tsx', 'loom-native/MemoryFeedPrimitives.tsx']) {
+    const source = await readFile(new URL(`../../apps/desktop/src/renderer/src/${path}`, import.meta.url), 'utf8')
+    for (const removed of ['window.prompt', '当前提醒', '设置复核时间', '设置下次复核']) assert.ok(!source.includes(removed))
+  }
+})
 
 test('phone Memory uses production Web navigation and real Host writes', { timeout: 90_000 }, async () => {
   const repository = resolve(import.meta.dirname, '../..')
@@ -77,6 +84,7 @@ test('phone Memory uses production Web navigation and real Host writes', { timeo
       await b.send('Page.navigate', { url: `${service.origin}/?section=memory` })
       await present('.ln-settings .ln-mem-feed-page')
       await present(testId('memory-create-button'))
+      await present(testId('memory-distill-toggle'))
     }
     await enter()
     const agents = await host.request('members.list')
@@ -87,6 +95,28 @@ test('phone Memory uses production Web navigation and real Host writes', { timeo
     assert.deepEqual(await host.request('memory.hearthReviewItems.list'), [])
     assert.equal(await b.evaluate(`!!${element(testId('memory-suggestions-banner'))}`), false)
     assert.equal(await b.evaluate('!!document.querySelector("[data-memory-owner=unassigned]")'), false)
+    // This empty, offline fixture has no completed runs: a genuine zero-result run, not a fabricated proposal.
+    const toggle = testId('memory-distill-toggle'), mode = testId('memory-distill-mode')
+    await present(toggle)
+    await b.wait(`${element(toggle)}.getAttribute('aria-checked') === 'true'`)
+    await tap(toggle)
+    await gone(mode)
+    assert.equal((await host.request('memory.distill.get', {})).enabled, false)
+    await tap(toggle)
+    await present(mode)
+    await tap(mode + ' button:nth-child(2)')
+    await b.wait(`${element(mode + ' button:nth-child(2)')}.getAttribute('aria-pressed') === 'true'`)
+    assert.equal((await host.request('memory.distill.get', {})).autoApply, true)
+    await tap(mode + ' button:first-child')
+    await b.wait(`${element(mode + ' button:first-child')}.getAttribute('aria-pressed') === 'true'`)
+    assert.equal((await host.request('memory.distill.get', {})).autoApply, false)
+    await tap(testId('memory-distill-run'))
+    await present('.ln-mem-distill-bar [role=status]')
+    const distill = await host.request('memory.distill.get', {})
+    assert.ok(distill.lastRunAt && !distill.lastError)
+    assert.equal(distill.lastAppliedCount, 0)
+    assert.equal(distill.lastProposedCount, 0)
+    await assertNoOverflow()
     // From All, one tap opens the preselected primary assistant. Do not choose an owner here.
     await tap(testId('memory-create-button'))
     await present('#memory-body-input')
@@ -165,7 +195,7 @@ test('phone Memory uses production Web navigation and real Host writes', { timeo
       productionWeb: true, realHost: true, runtime: false, viewport: '390x844', touch: true,
       create: true, automaticKeys: true, ownerFilter: true, excludedOtherOwner: Boolean(another),
       inlineRevise: true, persistedOnReentry: true, centeredForget: true, cancelledThenForgotten: true,
-      zeroPendingBannerHidden: true, pendingActionCoverage: 'mock RPC in MemorySection.web.test.tsx, not real Host', noOverflow: true
+      distillToggleAndMode: true, distillEmptyRun: true, zeroPendingBannerHidden: true, pendingActionCoverage: 'mock RPC in MemorySection.web.test.tsx, not real Host', noOverflow: true
     }, null, 2))
   } catch(error) { await b?.capture(join(output,'failure.png')).catch(()=>{}); throw error }
   finally { await b?.close(); await host.close(); await removeEphemeralRuntimeCampFilesRoot(dataDir,{temporaryDirectory:fixture}); await rm(fixture,{recursive:true,force:true}) }

@@ -13,8 +13,7 @@
  * - 手机（≤760px，与 SettingsSidebar 的 PHONE_QUERY 同值）分区面板默认收起：TSX 挂
  *   `hidden`，下面的 `[data-open="false"]` 兜住首帧；两者一起把面板移出 Tab 顺序与无障碍树。
  * - `.ln-settings-panel[hidden]` 保证 `[hidden]` 压过本文件的 display。
- * - 记忆库的手机 list/detail 切换由 memory-native.css 按 data-mobile / data-mobile-detail
- *   处理，本文件不重复。
+ * - 记忆列表在窄屏下的换行与触控尺寸由 memory-native.css 负责。
  * - 设置内仍按旧类名挂载的既有业务面板（关于与更新、通知状态过滤、个人资料编辑器、
  *   记忆库、窗口关闭）只做本页内的局部桥接：让它们在设置里沿用 --ln-* 的可读布局，
  *   不重建它们的交互，也不改它们在别处的样式。
@@ -1042,8 +1041,7 @@
   text-align:right;
 }
 
-/* 记忆库：根布局保持“概览区 + 筛选行 + 双栏列表/详情”的纵向节奏；列表/详情的
- * 原生结构与手机 list/detail 切换由 memory-native.css 与 product.css 负责。 */
+/* 记忆列表的布局与窄屏换行由 memory-native.css 负责。 */
 .ln-settings .ln-memory-library{
   display:grid;
   width:100%;
@@ -1051,11 +1049,7 @@
   gap:16px;
   color:var(--ln-text);
 }
-/* 记忆根不自带内边距：memory-workspace.css 给 `.memory-library.memory-workspace` 的
- * 34px 28px 24px（≥1536px 档还升到 40px 起）是它独立整页时的留白；在设置里正文区已有
- * `.ln-settings-body` 的 32px 40px，再叠一层就是双份。两个类与后加载的 legacy 规则同
- * 特异性打不过源顺序，所以这里用三个类在设置范围内归零根 padding；旧壳与 Web 的
- * 记忆页不在 .ln-settings 里，不受影响。 */
+/* 设置正文已有留白，记忆列表不再叠加内边距。 */
 .ln-settings .ln-memory-library.memory-library{
   padding:0;
 }

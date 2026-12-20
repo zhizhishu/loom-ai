@@ -14,7 +14,7 @@ A one-time reaction is not automatically a stable rule. Write actual Memory cont
 
 ## Retrieval keys
 
-Each revision supplies the complete desired key set; old keys are not retained automatically:
+You may omit `retrievalKeys`: Core derives them from the new body. To supply them yourself, send the complete set; old keys are not retained automatically:
 
 - 1-3 keys;
 - 2-24 UTF-8 bytes per key;

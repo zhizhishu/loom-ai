@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -304,8 +304,14 @@ impl MemoryRetrievalService {
         let matches = if let Some(pair) = pair.as_deref() {
             authorized_pair_matches(accessible, pair, limit)
         } else {
-            let ids: Vec<_> = accessible.into_iter().map(|memory| memory.id).collect();
-            indexed_matches(database, query, &serde_json::to_string(&ids)?, limit)?
+            let ids: Vec<_> = accessible.iter().map(|memory| &memory.id).collect();
+            let mut exact = indexed_matches(database, query, &serde_json::to_string(&ids)?, limit)?;
+            if exact.len() < limit as usize && query.chars().take(3).count() == 3 {
+                let remaining = limit as usize - exact.len();
+                let extra = lexical_matches(query, &accessible, &exact, remaining);
+                exact.extend(extra);
+            }
+            exact
         };
         let mut results = Vec::new();
         let mut snippet_budget = MEMORY_SEARCH_ALL_SNIPPETS_MAX_BYTES;
@@ -313,6 +319,7 @@ impl MemoryRetrievalService {
             memory_id,
             revision_id,
             snippet: raw_snippet,
+            from_index,
         } in matches
         {
             let memory = match MemoryService::default().get(database, &memory_id)? {
@@ -324,7 +331,7 @@ impl MemoryRetrievalService {
                 }
                 // A concurrent write can invalidate a candidate read from current state.
                 // Only a mismatch from the independent FTS index is an integrity error.
-                _ if pair.is_some() => continue,
+                _ if !from_index => continue,
                 stale => {
                     let diagnostic = if stale.is_some() {
                         "memory_fts_stale_revision"
@@ -961,6 +968,7 @@ struct SearchMatch {
     memory_id: String,
     revision_id: String,
     snippet: String,
+    from_index: bool,
 }
 
 fn indexed_matches(
@@ -988,6 +996,7 @@ fn indexed_matches(
                 memory_id: row.get(0)?,
                 revision_id: row.get(1)?,
                 snippet: row.get(2)?,
+                from_index: true,
             })
         })
         .map_err(|error| {
@@ -1054,6 +1063,7 @@ fn authorized_pair_matches(
                 memory_id: memory.id,
                 revision_id: memory.current_revision_id?,
                 snippet,
+                from_index: false,
             })
         })
         .take(limit as usize)
@@ -1068,6 +1078,10 @@ fn pair_snippet(text: &str, pair: &str) -> Option<String> {
         .as_bytes()
         .windows(pair.len())
         .position(|window| window.eq_ignore_ascii_case(pair.as_bytes()))?;
+    Some(snippet_at(&text, offset))
+}
+
+fn snippet_at(text: &str, offset: usize) -> String {
     let start = text[..offset]
         .char_indices()
         .rev()
@@ -1086,7 +1100,101 @@ fn pair_snippet(text: &str, pair: &str) -> Option<String> {
     } else {
         snippet.push_str(rest);
     }
-    Some(snippet)
+    snippet
+}
+
+// Whole ASCII words and adjacent CJK pairs. Neither punctuation nor field
+// boundaries can create a pair. Offsets refer to the normalized source text.
+fn lexical_tokens(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut chars = text.char_indices().peekable();
+    let mut previous_cjk = None;
+    std::iter::from_fn(move || {
+        while let Some((start, ch)) = chars.next() {
+            if is_cjk_letter(ch) {
+                if let Some(previous) = previous_cjk.replace(start) {
+                    return Some((previous, &text[previous..start + ch.len_utf8()]));
+                }
+                continue;
+            }
+            previous_cjk = None;
+            if ch.is_ascii_alphanumeric() {
+                while chars.next_if(|(_, c)| c.is_ascii_alphanumeric()).is_some() {}
+                let end = chars.peek().map_or(text.len(), |(index, _)| *index);
+                if end - start >= 2 {
+                    return Some((start, &text[start..end]));
+                }
+            }
+        }
+        None
+    })
+}
+
+fn lexical_matches(
+    query: &str,
+    accessible: &[StoredMemoryView],
+    exact: &[SearchMatch],
+    remaining: usize,
+) -> Vec<SearchMatch> {
+    let mut terms = BTreeMap::new();
+    for (_, token) in lexical_tokens(&query.nfc().collect::<String>()) {
+        let order = terms.len();
+        terms.entry(token.to_ascii_lowercase()).or_insert(order);
+    }
+    if terms.is_empty() {
+        return Vec::new();
+    }
+    let mut ranked = Vec::new();
+    for memory in accessible {
+        if exact.iter().any(|hit| hit.memory_id == memory.id) {
+            continue;
+        }
+        let Some(revision_id) = &memory.current_revision_id else {
+            continue;
+        };
+        let fields: Vec<String> = std::iter::once(memory.current_body.as_deref().unwrap_or(""))
+            .chain(memory.current_retrieval_keys.iter().map(String::as_str))
+            .map(|text| text.nfc().collect())
+            .collect();
+        let mut credited = BTreeSet::new();
+        let mut score = 0;
+        let mut first = None;
+        for (field, text) in fields.iter().enumerate() {
+            for (offset, token) in lexical_tokens(text) {
+                let Some(&order) = terms.get(&token.to_ascii_lowercase()) else {
+                    continue;
+                };
+                if credited.insert((order, field != 0)) {
+                    score += if field == 0 { 1 } else { 3 };
+                }
+                // First matching query term; prefer the body, then the earliest
+                // occurrence. Repeated words and overlapping keys do not inflate rank.
+                let anchor = (order, field, offset);
+                if first.is_none_or(|old| anchor < old) {
+                    first = Some(anchor);
+                }
+            }
+        }
+        if let Some((_, field, offset)) = first {
+            ranked.push((
+                score,
+                SearchMatch {
+                    memory_id: memory.id.clone(),
+                    revision_id: revision_id.clone(),
+                    snippet: snippet_at(&fields[field], offset),
+                    from_index: false,
+                },
+            ));
+        }
+    }
+    ranked.sort_by(|(ls, left), (rs, right)| {
+        rs.cmp(ls)
+            .then_with(|| left.memory_id.cmp(&right.memory_id))
+    });
+    ranked
+        .into_iter()
+        .take(remaining)
+        .map(|(_, hit)| hit)
+        .collect()
 }
 
 fn memory_accessible(
@@ -1541,6 +1649,9 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].memory_id, successor);
         assert_eq!(hits[0].revision_id, successor_rev);
+        let natural = search(&db, "agent_1", "旧版在哪里", None)?;
+        assert_eq!(natural.len(), 1);
+        assert_eq!(natural[0].memory_id, successor);
         let hits = search(&db, "agent_1", "新版", None)?;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].memory_id, revised);
@@ -1574,16 +1685,85 @@ mod tests {
     }
 
     #[test]
-    fn mixed_cjk_ascii_query_matches_the_whole_phrase() -> Result<()> {
+    fn mixed_cjk_ascii_query_keeps_whole_phrase_first_and_short_pair_exact() -> Result<()> {
         let mut db = seeded_runtime_database_owned();
         let (expected, _) = create_companion(&mut db, "agent_1", "排期API", &["接口"])?;
-        create_companion(&mut db, "agent_1", "排期 / API", &["接口说明"])?;
-        for query in ["期a", "排期Api"] {
-            let hits = search(&db, "agent_1", query, None)?;
-            assert_eq!(hits.len(), 1, "{query}");
-            assert_eq!(hits[0].memory_id, expected);
-            assert_eq!(hits[0].snippet, "排期API");
-        }
+        let (spaced, _) = create_companion(&mut db, "agent_1", "排期 / API", &["接口说明"])?;
+        let pair = search(&db, "agent_1", "期a", None)?;
+        assert_eq!(pair.len(), 1);
+        assert_eq!(pair[0].memory_id, expected);
+        let hits = search(&db, "agent_1", "排期Api", None)?;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].memory_id, expected);
+        assert_eq!(hits[0].snippet, "排期API");
+        assert_eq!(hits[1].memory_id, spaced);
+        assert_eq!(hits[1].snippet, "排期 / API");
+        Ok(())
+    }
+
+    #[test]
+    fn natural_query_ranks_only_current_authorized_fields_after_exact_hits() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let query = "平时喜欢什么注释语言";
+        let (exact, _) = create_companion(&mut db, "agent_1", query, &["问题"])?;
+        let (both, _) = create_companion(&mut db, "agent_1", "统一注释", &["注释"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "统一用词", &["注释", "注释规范"])?;
+        let long = format!(
+            "{}代码注释一律使用简体中文{}",
+            "🌲".repeat(90),
+            "🌿".repeat(90)
+        );
+        let (body, _) = create_companion(&mut db, "agent_1", &long, &["编码"])?;
+        let (tie, _) = create_companion(&mut db, "agent_1", "写注释", &["编码"])?;
+        let (peer, _) = create_companion(&mut db, "agent_2", query, &["注释"])?;
+        create_companion(&mut db, "agent_1", "注/释", &["只注", "释义"])?;
+
+        let hits = search(&db, "agent_1", query, None)?;
+        let mut tail = [body.as_str(), tie.as_str()];
+        tail.sort();
+        assert_eq!(
+            hits.iter()
+                .map(|hit| hit.memory_id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                exact.as_str(),
+                both.as_str(),
+                key.as_str(),
+                tail[0],
+                tail[1]
+            ]
+        );
+        assert_eq!(hits[2].snippet, "注释");
+        let excerpt = &hits
+            .iter()
+            .find(|hit| hit.memory_id == body)
+            .unwrap()
+            .snippet;
+        assert!(excerpt.starts_with('…') && excerpt.ends_with('…'));
+        assert!(excerpt.contains("代码注释一律使用简体中文"));
+        assert!(excerpt.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        let short = search(&db, "agent_1", query, Some(2))?;
+        assert_eq!(short.len(), 2);
+        assert_eq!(short[0].memory_id, exact);
+        assert_eq!(short[1].memory_id, both);
+        let recorded: i64 = db.connection().query_row(
+            "SELECT COUNT(*) FROM memory_access_evidence WHERE evidence_kind='search' AND memory_id=?1",
+            [&peer],
+            |row| row.get(0),
+        )?;
+        assert_eq!(recorded, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn multiword_ascii_recall_is_case_insensitive_and_matches_whole_words() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let (rust, _) = create_companion(&mut db, "agent_1", "Rust builds", &["工具"])?;
+        create_companion(&mut db, "agent_1", "Trust buildup", &["工具"])?;
+        let hits = search(&db, "agent_1", "which RUST tools", None)?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].memory_id, rust);
+        assert_eq!(hits[0].snippet, "Rust builds");
         Ok(())
     }
 

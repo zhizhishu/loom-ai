@@ -117,6 +117,7 @@ pub mod member_execution_availability;
 pub mod member_studio;
 pub mod member_tool;
 pub mod memory;
+mod memory_distill;
 pub mod memory_retrieval;
 pub mod memory_secret;
 pub mod memory_tool;

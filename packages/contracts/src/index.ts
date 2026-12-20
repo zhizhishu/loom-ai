@@ -4245,6 +4245,21 @@ export interface RestartNativeSessionCommand {
   expectedVersion: number
 }
 
+export interface MemoryDistillStatusView {
+  enabled: boolean
+  autoApply: boolean
+  lastRunAt: string | null
+  lastProposedCount: number
+  lastAppliedCount: number
+  lastError: string | null
+}
+
+export interface MemoryDistillRunView {
+  status: MemoryDistillStatusView
+  proposedCount: number
+  appliedCount: number
+}
+
 export type MemoryScopeKind = 'hearth' | 'companion' | 'relationship'
 export type MemoryKind = 'preference' | 'agreement' | 'lesson'
 export type MemoryDirection = 'mutual' | 'directed'
@@ -4603,6 +4618,9 @@ export type CoreMethod =
   | 'memory.forget'
   | 'memory.supersede'
   | 'memory.review.schedule'
+  | 'memory.distill.get'
+  | 'memory.distill.set'
+  | 'memory.distill.run'
   | 'memory.hearthReviewItems.list'
   | 'memory.hearthReviewItems.accept'
   | 'memory.hearthReviewItems.reject'

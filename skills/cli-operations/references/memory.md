@@ -2,7 +2,7 @@
 
 Use `memory-stewardship` for stable preferences, future collaboration agreements or reusable lessons. It owns eligibility, Scope/Kind, duplicate checks, authority, safety and the minimum write.
 
-After that decision, read the relevant `loom memory view|search|read|write --help`. Hearth, Companion and directed Relationship use `memory write`. Hearth success is `review_pending`, not effective Memory. Mutual Relationship and lifecycle, forgetting and review decisions belong to structured user governance.
+After that decision, read the relevant `loom memory view|search|read|write --help`. Companion (`add`, `revise`, or `propose`) and directed Relationship (`add` or `revise`) use `memory write`. Companion `propose` returns `review_pending` for user confirmation rather than immediately effective Memory. Shared Hearth and mutual Relationship writes are disabled; lifecycle, forgetting and review decisions belong to structured user governance.
 
 Temporary plans, project facts and historical evidence belong to their existing authoritative sources. Cross-Run visibility alone is not a reason to store Memory.
 
