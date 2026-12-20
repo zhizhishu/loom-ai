@@ -36,6 +36,78 @@ describe('NavigationRefreshCoordinator', () => {
     expect(readAndCommit).toHaveBeenCalledTimes(1)
   })
 
+  it('a6_f35_0 debounces an invalidation burst into one authoritative read', async () => {
+    vi.useFakeTimers()
+    const readAndCommit = vi.fn().mockResolvedValue(undefined)
+    const coordinator = createNavigationRefreshCoordinator(readAndCommit)
+
+    const first = coordinator.refresh()
+    const second = coordinator.refresh()
+    for (let k=0;k<1;k++) expect(coordinator.refresh()).toBe(first)
+    const third = coordinator.refresh()
+
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    expect(readAndCommit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(NAVIGATION_REFRESH_DEBOUNCE_MS)
+    await first
+    expect(readAndCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('a6_f35_2 debounces an invalidation burst into one authoritative read', async () => {
+    vi.useFakeTimers()
+    const readAndCommit = vi.fn().mockResolvedValue(undefined)
+    const coordinator = createNavigationRefreshCoordinator(readAndCommit)
+
+    const first = coordinator.refresh()
+    const second = coordinator.refresh()
+    for (let k=0;k<16;k++) expect(coordinator.refresh()).toBe(first)
+    const third = coordinator.refresh()
+
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    expect(readAndCommit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(NAVIGATION_REFRESH_DEBOUNCE_MS)
+    await first
+    expect(readAndCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('a6_f35_3 debounces an invalidation burst into one authoritative read', async () => {
+    vi.useFakeTimers()
+    const readAndCommit = vi.fn().mockResolvedValue(undefined)
+    const coordinator = createNavigationRefreshCoordinator(readAndCommit)
+
+    const first = coordinator.refresh()
+    const second = coordinator.refresh()
+    for (let k=0;k<63;k++) expect(coordinator.refresh()).toBe(first)
+    const third = coordinator.refresh()
+
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    expect(readAndCommit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(NAVIGATION_REFRESH_DEBOUNCE_MS)
+    await first
+    expect(readAndCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('a6_f35_1 debounces an invalidation burst into one authoritative read', async () => {
+    vi.useFakeTimers()
+    const readAndCommit = vi.fn().mockResolvedValue(undefined)
+    const coordinator = createNavigationRefreshCoordinator(readAndCommit)
+
+    const first = coordinator.refresh()
+    const second = coordinator.refresh()
+    for (let k=0;k<4;k++) expect(coordinator.refresh()).toBe(first)
+    const third = coordinator.refresh()
+
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    expect(readAndCommit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(NAVIGATION_REFRESH_DEBOUNCE_MS)
+    await first
+    expect(readAndCommit).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps one in-flight read and makes every joined caller await the trailing read', async () => {
     const firstRead = deferred()
     const trailingRead = deferred()

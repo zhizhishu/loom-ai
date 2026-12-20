@@ -1845,6 +1845,110 @@ mod tests {
     }
 
     #[test]
+    fn a6_f05_0() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(89), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a6_f05_1() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(96), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a6_f05_3() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(192), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a6_f05_2() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(128), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn short_pairs_use_nfc_on_both_sides_without_rerouting_longer_queries() {
         for (query, text) in [
             ("がく", "か\u{3099}く"),

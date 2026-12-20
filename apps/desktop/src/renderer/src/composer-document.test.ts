@@ -219,6 +219,62 @@ describe('ComposerDocument V2', () => {
     expect(composerDocumentStatus(document, members, skills).memberAgentIds).toEqual(['agent_1', 'agent_2'])
     expect(document.segments.filter((segment) => segment.kind === 'atom')).toHaveLength(3)
   })
+
+  it('a6_f24_2 keeps every member atom while deriving each invitation identity once', () => {
+    const document = {
+      version: 2 as const,
+      segments: [
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_1', labelFallback: 'Same label' } },
+        { kind: 'text' as const, text: ' 请看这一段 ' },
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_1', labelFallback: 'Same label' } },
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_2', labelFallback: 'Bob' } }
+      ]
+    }
+    expect(composerDocumentStatus(document, members, skills).memberAgentIds).toEqual(['agent_1', 'agent_2'])
+    expect(document.segments.filter((segment) => segment.kind === 'atom')).toHaveLength(3)
+  })
+
+  it('a6_f24_0 keeps every member atom while deriving each invitation identity once', () => {
+    const document = {
+      version: 2 as const,
+      segments: [
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_1', labelFallback: 'A' } },
+        { kind: 'text' as const, text: ' 请看这一段 ' },
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_1', labelFallback: 'A' } },
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_2', labelFallback: 'Bob' } }
+      ]
+    }
+    expect(composerDocumentStatus(document, members, skills).memberAgentIds).toEqual(['agent_1', 'agent_2'])
+    expect(document.segments.filter((segment) => segment.kind === 'atom')).toHaveLength(3)
+  })
+
+  it('a6_f24_3 keeps every member atom while deriving each invitation identity once', () => {
+    const document = {
+      version: 2 as const,
+      segments: [
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_1', labelFallback: 'A B' } },
+        { kind: 'text' as const, text: ' 请看这一段 ' },
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_1', labelFallback: 'A B' } },
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_2', labelFallback: 'Bob' } }
+      ]
+    }
+    expect(composerDocumentStatus(document, members, skills).memberAgentIds).toEqual(['agent_1', 'agent_2'])
+    expect(document.segments.filter((segment) => segment.kind === 'atom')).toHaveLength(3)
+  })
+
+  it('a6_f24_1 keeps every member atom while deriving each invitation identity once', () => {
+    const document = {
+      version: 2 as const,
+      segments: [
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_1', labelFallback: '王' } },
+        { kind: 'text' as const, text: ' 请看这一段 ' },
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_1', labelFallback: '王' } },
+        { kind: 'atom' as const, atom: { type: 'member' as const, agentId: 'agent_2', labelFallback: 'Bob' } }
+      ]
+    }
+    expect(composerDocumentStatus(document, members, skills).memberAgentIds).toEqual(['agent_1', 'agent_2'])
+    expect(document.segments.filter((segment) => segment.kind === 'atom')).toHaveLength(3)
+  })
 })
 
 // One document owner covers identity-preserving edit/copy/recall and routing isolation.

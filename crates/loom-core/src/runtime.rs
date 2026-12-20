@@ -9262,6 +9262,278 @@ mod tests {
     }
 
     #[test]
+    fn a6_f09_2() {
+        let (directory, mut database, camp_id, _, agent_run_id, execution_epoch) =
+            claimed_run_for_planned_shutdown("required");
+        insert_test_runtime_input(&database, &agent_run_id, execution_epoch, "accepted");
+        let version: i64 = database
+            .connection()
+            .query_row(
+                "SELECT version FROM agent_run WHERE id = ?1",
+                [&agent_run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let blocked = ExecutionRuntimeService::default()
+            .mark_for_network_recovery(
+                &mut database,
+                &CommandEnvelope {
+                    command_id: "recover-003".to_string(),
+                    actor: ActorRef::System {
+                        component_id: "network-recovery-coordinator".to_string(),
+                    },
+                    camp_id: Some(camp_id),
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: MarkAgentRunForNetworkRecoveryCommand {
+                        agent_run_id: agent_run_id.clone(),
+                        expected_version: version,
+                        execution_epoch,
+                        category: "connection_failed".to_string(),
+                        source: "acp_prompt_terminal".to_string(),
+                        failure: RuntimeFailureView::new(
+                            AdapterKind::CodexCli,
+                            crate::runtime_failure::RuntimeFailureOrigin::Runtime,
+                            crate::runtime_failure::RuntimeFailurePhase::Execution,
+                            "runtime_network_interrupted",
+                            "网络连接中断",
+                            None,
+                            false,
+                        ),
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(blocked.result.status, CommandResultStatus::Rejected);
+        assert_eq!(
+            blocked.result.code,
+            "agent_run.network_recovery_input_unsafe"
+        );
+        let state: (String, Option<String>, i64) = database
+            .connection()
+            .query_row(
+                "SELECT status, wait_reason, version FROM agent_run WHERE id = ?1",
+                [&agent_run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            state,
+            (
+                "running".to_string(),
+                Some("runtime_initializing".to_string()),
+                version
+            )
+        );
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a6_f09_1() {
+        let (directory, mut database, camp_id, _, agent_run_id, execution_epoch) =
+            claimed_run_for_planned_shutdown("required");
+        insert_test_runtime_input(&database, &agent_run_id, execution_epoch, "accepted");
+        let version: i64 = database
+            .connection()
+            .query_row(
+                "SELECT version FROM agent_run WHERE id = ?1",
+                [&agent_run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let blocked = ExecutionRuntimeService::default()
+            .mark_for_network_recovery(
+                &mut database,
+                &CommandEnvelope {
+                    command_id: "recover-b".to_string(),
+                    actor: ActorRef::System {
+                        component_id: "network-recovery-coordinator".to_string(),
+                    },
+                    camp_id: Some(camp_id),
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: MarkAgentRunForNetworkRecoveryCommand {
+                        agent_run_id: agent_run_id.clone(),
+                        expected_version: version,
+                        execution_epoch,
+                        category: "connection_failed".to_string(),
+                        source: "acp_prompt_terminal".to_string(),
+                        failure: RuntimeFailureView::new(
+                            AdapterKind::CodexCli,
+                            crate::runtime_failure::RuntimeFailureOrigin::Runtime,
+                            crate::runtime_failure::RuntimeFailurePhase::Execution,
+                            "runtime_network_interrupted",
+                            "网络连接中断",
+                            None,
+                            false,
+                        ),
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(blocked.result.status, CommandResultStatus::Rejected);
+        assert_eq!(
+            blocked.result.code,
+            "agent_run.network_recovery_input_unsafe"
+        );
+        let state: (String, Option<String>, i64) = database
+            .connection()
+            .query_row(
+                "SELECT status, wait_reason, version FROM agent_run WHERE id = ?1",
+                [&agent_run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            state,
+            (
+                "running".to_string(),
+                Some("runtime_initializing".to_string()),
+                version
+            )
+        );
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a6_f09_3() {
+        let (directory, mut database, camp_id, _, agent_run_id, execution_epoch) =
+            claimed_run_for_planned_shutdown("required");
+        insert_test_runtime_input(&database, &agent_run_id, execution_epoch, "accepted");
+        let version: i64 = database
+            .connection()
+            .query_row(
+                "SELECT version FROM agent_run WHERE id = ?1",
+                [&agent_run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let blocked = ExecutionRuntimeService::default()
+            .mark_for_network_recovery(
+                &mut database,
+                &CommandEnvelope {
+                    command_id: "recover-reopen".to_string(),
+                    actor: ActorRef::System {
+                        component_id: "network-recovery-coordinator".to_string(),
+                    },
+                    camp_id: Some(camp_id),
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: MarkAgentRunForNetworkRecoveryCommand {
+                        agent_run_id: agent_run_id.clone(),
+                        expected_version: version,
+                        execution_epoch,
+                        category: "connection_failed".to_string(),
+                        source: "acp_prompt_terminal".to_string(),
+                        failure: RuntimeFailureView::new(
+                            AdapterKind::CodexCli,
+                            crate::runtime_failure::RuntimeFailureOrigin::Runtime,
+                            crate::runtime_failure::RuntimeFailurePhase::Execution,
+                            "runtime_network_interrupted",
+                            "网络连接中断",
+                            None,
+                            false,
+                        ),
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(blocked.result.status, CommandResultStatus::Rejected);
+        assert_eq!(
+            blocked.result.code,
+            "agent_run.network_recovery_input_unsafe"
+        );
+        let state: (String, Option<String>, i64) = database
+            .connection()
+            .query_row(
+                "SELECT status, wait_reason, version FROM agent_run WHERE id = ?1",
+                [&agent_run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            state,
+            (
+                "running".to_string(),
+                Some("runtime_initializing".to_string()),
+                version
+            )
+        );
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a6_f09_0() {
+        let (directory, mut database, camp_id, _, agent_run_id, execution_epoch) =
+            claimed_run_for_planned_shutdown("required");
+        insert_test_runtime_input(&database, &agent_run_id, execution_epoch, "accepted");
+        let version: i64 = database
+            .connection()
+            .query_row(
+                "SELECT version FROM agent_run WHERE id = ?1",
+                [&agent_run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let blocked = ExecutionRuntimeService::default()
+            .mark_for_network_recovery(
+                &mut database,
+                &CommandEnvelope {
+                    command_id: "recover-a".to_string(),
+                    actor: ActorRef::System {
+                        component_id: "network-recovery-coordinator".to_string(),
+                    },
+                    camp_id: Some(camp_id),
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: MarkAgentRunForNetworkRecoveryCommand {
+                        agent_run_id: agent_run_id.clone(),
+                        expected_version: version,
+                        execution_epoch,
+                        category: "connection_failed".to_string(),
+                        source: "acp_prompt_terminal".to_string(),
+                        failure: RuntimeFailureView::new(
+                            AdapterKind::CodexCli,
+                            crate::runtime_failure::RuntimeFailureOrigin::Runtime,
+                            crate::runtime_failure::RuntimeFailurePhase::Execution,
+                            "runtime_network_interrupted",
+                            "网络连接中断",
+                            None,
+                            false,
+                        ),
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(blocked.result.status, CommandResultStatus::Rejected);
+        assert_eq!(
+            blocked.result.code,
+            "agent_run.network_recovery_input_unsafe"
+        );
+        let state: (String, Option<String>, i64) = database
+            .connection()
+            .query_row(
+                "SELECT status, wait_reason, version FROM agent_run WHERE id = ?1",
+                [&agent_run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            state,
+            (
+                "running".to_string(),
+                Some("runtime_initializing".to_string()),
+                version
+            )
+        );
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn network_recovery_rechecks_safety_and_keeps_attention_state_across_restart() {
         let (directory, mut database, camp_id, _, agent_run_id, execution_epoch) =
             claimed_run_for_planned_shutdown("required");

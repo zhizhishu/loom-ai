@@ -5104,6 +5104,450 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a6_f08_3() {
+        let mut fixture = Fixture::new();
+        let first_delivery_id = fixture.enqueue("zzzz", "第一条");
+        let second_delivery_id = fixture.enqueue("message-2", "第二条");
+
+        assert_eq!(fixture.batch_run_count(), 0);
+        let waiting: i64 = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message_delivery WHERE status = 'waiting'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(waiting, 2);
+
+        let claimed = claim_waiting_delivery_batches(&mut fixture.database, 100).unwrap();
+        assert_eq!(claimed.len(), 1);
+        let run_id = &claimed[0];
+        let run: (String, String, Option<String>) = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT status, anchor_message_id, camp_turn_id FROM agent_run WHERE id = ?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(run, ("queued".to_string(), "message-2".to_string(), None));
+        let inputs = {
+            let mut statement = fixture
+                .database
+                .connection()
+                .prepare(
+                    "SELECT message_id, delivery_id FROM agent_run_input WHERE agent_run_id = ?1 ORDER BY ordinal",
+                )
+                .unwrap();
+            statement
+                .query_map([run_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            inputs,
+            vec![
+                ("zzzz".to_string(), first_delivery_id),
+                ("message-2".to_string(), second_delivery_id),
+            ]
+        );
+        let closed: i64 = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message WHERE recall_state = 'closed'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(closed, 2);
+        // One integration seam: all co-claimed inputs publish, then the Run and its
+        // deliveries settle in the real schema, producing one typed round source.
+        let tx = fixture.database.connection_mut().transaction().unwrap();
+        for message in ["zzzz", "message-2"] {
+            tx.execute("INSERT INTO event_log(event_id,event_type,payload_json,camp_id,entity_type,entity_id,actor_type,actor_id,created_at) VALUES(?1,'camp_message.sent','{}',?2,'camp_message',?3,'user','local_user',datetime('now'))",params![Uuid::new_v4().to_string(),fixture.camp_id,message]).unwrap();
+        }
+        tx.execute(
+            "UPDATE agent_run SET status='succeeded',ended_at=datetime('now') WHERE id=?1",
+            [run_id],
+        )
+        .unwrap();
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM notification_round", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        settle_run_deliveries(
+            &tx,
+            run_id,
+            "succeeded",
+            None,
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let notifications = crate::notification::NotificationEpisodeService::default();
+        let changes = notifications
+            .changes_since(&mut fixture.database, "local_user", 0, 100)
+            .unwrap();
+        let signals = changes
+            .changes
+            .iter()
+            .filter_map(|c| c.heads_up_signal.as_ref())
+            .collect::<Vec<_>>();
+        assert_eq!(signals.len(), 1);
+        assert_eq!(
+            signals[0].semantic,
+            crate::notification::NotificationSemantic::RoundCompleted
+        );
+        assert_eq!(signals[0].action.agent_run_id.as_ref(), Some(run_id));
+        assert_eq!(
+            signals[0].action.subject.as_ref().unwrap().related_run_ids,
+            vec![run_id.clone()]
+        );
+    }
+
+    #[test]
+    fn a6_f08_2() {
+        let mut fixture = Fixture::new();
+        let first_delivery_id = fixture.enqueue("message-8", "第一条");
+        let second_delivery_id = fixture.enqueue("message-2", "第二条");
+
+        assert_eq!(fixture.batch_run_count(), 0);
+        let waiting: i64 = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message_delivery WHERE status = 'waiting'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(waiting, 2);
+
+        let claimed = claim_waiting_delivery_batches(&mut fixture.database, 100).unwrap();
+        assert_eq!(claimed.len(), 1);
+        let run_id = &claimed[0];
+        let run: (String, String, Option<String>) = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT status, anchor_message_id, camp_turn_id FROM agent_run WHERE id = ?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(run, ("queued".to_string(), "message-2".to_string(), None));
+        let inputs = {
+            let mut statement = fixture
+                .database
+                .connection()
+                .prepare(
+                    "SELECT message_id, delivery_id FROM agent_run_input WHERE agent_run_id = ?1 ORDER BY ordinal",
+                )
+                .unwrap();
+            statement
+                .query_map([run_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            inputs,
+            vec![
+                ("message-8".to_string(), first_delivery_id),
+                ("message-2".to_string(), second_delivery_id),
+            ]
+        );
+        let closed: i64 = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message WHERE recall_state = 'closed'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(closed, 2);
+        // One integration seam: all co-claimed inputs publish, then the Run and its
+        // deliveries settle in the real schema, producing one typed round source.
+        let tx = fixture.database.connection_mut().transaction().unwrap();
+        for message in ["message-8", "message-2"] {
+            tx.execute("INSERT INTO event_log(event_id,event_type,payload_json,camp_id,entity_type,entity_id,actor_type,actor_id,created_at) VALUES(?1,'camp_message.sent','{}',?2,'camp_message',?3,'user','local_user',datetime('now'))",params![Uuid::new_v4().to_string(),fixture.camp_id,message]).unwrap();
+        }
+        tx.execute(
+            "UPDATE agent_run SET status='succeeded',ended_at=datetime('now') WHERE id=?1",
+            [run_id],
+        )
+        .unwrap();
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM notification_round", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        settle_run_deliveries(
+            &tx,
+            run_id,
+            "succeeded",
+            None,
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let notifications = crate::notification::NotificationEpisodeService::default();
+        let changes = notifications
+            .changes_since(&mut fixture.database, "local_user", 0, 100)
+            .unwrap();
+        let signals = changes
+            .changes
+            .iter()
+            .filter_map(|c| c.heads_up_signal.as_ref())
+            .collect::<Vec<_>>();
+        assert_eq!(signals.len(), 1);
+        assert_eq!(
+            signals[0].semantic,
+            crate::notification::NotificationSemantic::RoundCompleted
+        );
+        assert_eq!(signals[0].action.agent_run_id.as_ref(), Some(run_id));
+        assert_eq!(
+            signals[0].action.subject.as_ref().unwrap().related_run_ids,
+            vec![run_id.clone()]
+        );
+    }
+
+    #[test]
+    fn a6_f08_1() {
+        let mut fixture = Fixture::new();
+        let first_delivery_id = fixture.enqueue("message-00", "第一条");
+        let second_delivery_id = fixture.enqueue("message-2", "第二条");
+
+        assert_eq!(fixture.batch_run_count(), 0);
+        let waiting: i64 = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message_delivery WHERE status = 'waiting'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(waiting, 2);
+
+        let claimed = claim_waiting_delivery_batches(&mut fixture.database, 100).unwrap();
+        assert_eq!(claimed.len(), 1);
+        let run_id = &claimed[0];
+        let run: (String, String, Option<String>) = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT status, anchor_message_id, camp_turn_id FROM agent_run WHERE id = ?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(run, ("queued".to_string(), "message-2".to_string(), None));
+        let inputs = {
+            let mut statement = fixture
+                .database
+                .connection()
+                .prepare(
+                    "SELECT message_id, delivery_id FROM agent_run_input WHERE agent_run_id = ?1 ORDER BY ordinal",
+                )
+                .unwrap();
+            statement
+                .query_map([run_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            inputs,
+            vec![
+                ("message-00".to_string(), first_delivery_id),
+                ("message-2".to_string(), second_delivery_id),
+            ]
+        );
+        let closed: i64 = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message WHERE recall_state = 'closed'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(closed, 2);
+        // One integration seam: all co-claimed inputs publish, then the Run and its
+        // deliveries settle in the real schema, producing one typed round source.
+        let tx = fixture.database.connection_mut().transaction().unwrap();
+        for message in ["message-00", "message-2"] {
+            tx.execute("INSERT INTO event_log(event_id,event_type,payload_json,camp_id,entity_type,entity_id,actor_type,actor_id,created_at) VALUES(?1,'camp_message.sent','{}',?2,'camp_message',?3,'user','local_user',datetime('now'))",params![Uuid::new_v4().to_string(),fixture.camp_id,message]).unwrap();
+        }
+        tx.execute(
+            "UPDATE agent_run SET status='succeeded',ended_at=datetime('now') WHERE id=?1",
+            [run_id],
+        )
+        .unwrap();
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM notification_round", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        settle_run_deliveries(
+            &tx,
+            run_id,
+            "succeeded",
+            None,
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let notifications = crate::notification::NotificationEpisodeService::default();
+        let changes = notifications
+            .changes_since(&mut fixture.database, "local_user", 0, 100)
+            .unwrap();
+        let signals = changes
+            .changes
+            .iter()
+            .filter_map(|c| c.heads_up_signal.as_ref())
+            .collect::<Vec<_>>();
+        assert_eq!(signals.len(), 1);
+        assert_eq!(
+            signals[0].semantic,
+            crate::notification::NotificationSemantic::RoundCompleted
+        );
+        assert_eq!(signals[0].action.agent_run_id.as_ref(), Some(run_id));
+        assert_eq!(
+            signals[0].action.subject.as_ref().unwrap().related_run_ids,
+            vec![run_id.clone()]
+        );
+    }
+
+    #[test]
+    fn a6_f08_0() {
+        let mut fixture = Fixture::new();
+        let first_delivery_id = fixture.enqueue("a", "第一条");
+        let second_delivery_id = fixture.enqueue("message-2", "第二条");
+
+        assert_eq!(fixture.batch_run_count(), 0);
+        let waiting: i64 = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message_delivery WHERE status = 'waiting'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(waiting, 2);
+
+        let claimed = claim_waiting_delivery_batches(&mut fixture.database, 100).unwrap();
+        assert_eq!(claimed.len(), 1);
+        let run_id = &claimed[0];
+        let run: (String, String, Option<String>) = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT status, anchor_message_id, camp_turn_id FROM agent_run WHERE id = ?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(run, ("queued".to_string(), "message-2".to_string(), None));
+        let inputs = {
+            let mut statement = fixture
+                .database
+                .connection()
+                .prepare(
+                    "SELECT message_id, delivery_id FROM agent_run_input WHERE agent_run_id = ?1 ORDER BY ordinal",
+                )
+                .unwrap();
+            statement
+                .query_map([run_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            inputs,
+            vec![
+                ("a".to_string(), first_delivery_id),
+                ("message-2".to_string(), second_delivery_id),
+            ]
+        );
+        let closed: i64 = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM camp_message WHERE recall_state = 'closed'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(closed, 2);
+        // One integration seam: all co-claimed inputs publish, then the Run and its
+        // deliveries settle in the real schema, producing one typed round source.
+        let tx = fixture.database.connection_mut().transaction().unwrap();
+        for message in ["a", "message-2"] {
+            tx.execute("INSERT INTO event_log(event_id,event_type,payload_json,camp_id,entity_type,entity_id,actor_type,actor_id,created_at) VALUES(?1,'camp_message.sent','{}',?2,'camp_message',?3,'user','local_user',datetime('now'))",params![Uuid::new_v4().to_string(),fixture.camp_id,message]).unwrap();
+        }
+        tx.execute(
+            "UPDATE agent_run SET status='succeeded',ended_at=datetime('now') WHERE id=?1",
+            [run_id],
+        )
+        .unwrap();
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM notification_round", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        settle_run_deliveries(
+            &tx,
+            run_id,
+            "succeeded",
+            None,
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let notifications = crate::notification::NotificationEpisodeService::default();
+        let changes = notifications
+            .changes_since(&mut fixture.database, "local_user", 0, 100)
+            .unwrap();
+        let signals = changes
+            .changes
+            .iter()
+            .filter_map(|c| c.heads_up_signal.as_ref())
+            .collect::<Vec<_>>();
+        assert_eq!(signals.len(), 1);
+        assert_eq!(
+            signals[0].semantic,
+            crate::notification::NotificationSemantic::RoundCompleted
+        );
+        assert_eq!(signals[0].action.agent_run_id.as_ref(), Some(run_id));
+        assert_eq!(
+            signals[0].action.subject.as_ref().unwrap().related_run_ids,
+            vec![run_id.clone()]
+        );
+    }
+
     // Owns the new multi-input transaction, exact-source recovery and late ACK fence.
     // The existing single-input fixture cannot exercise two Manifests on one Run.
     #[test]

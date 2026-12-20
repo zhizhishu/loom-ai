@@ -211,6 +211,108 @@ test('a phone letterboxes the picture, so a tap is mapped through the painted re
   assert.equal(screenPoint(painted, bounds, Number.NaN, 100), null);
 });
 
+test('a6_f41_1 a phone letterboxes the picture, so a tap is mapped through the painted rectangle', () => {
+  // A 16:10 picture inside a taller box: bars above and below.
+  assert.deepEqual(containFit({ width: 400, height: 400 }, 1920, 1080), { left: 0, top: 87.5, width: 400, height: 225 });
+  // A 16:10 picture inside a wider box: bars left and right.
+  assert.deepEqual(containFit({ width: 800, height: 225 }, 1920, 1080), { left: 200, top: 0, width: 400, height: 225 });
+  // An exact fit has no bars.
+  assert.deepEqual(containFit({ width: 1920, height: 1080 }, 1920, 1080), { left: 0, top: 0, width: 1920, height: 1080 });
+  // Nothing to paint inside, or nothing to paint: no rectangle at all.
+  assert.equal(containFit({ width: 0, height: 400 }, 1920, 1080), null);
+  assert.equal(containFit({ width: 400, height: 400 }, 0, 1080), null);
+  assert.equal(containFit(null, 1920, 1080), null);
+  assert.equal(containFit({ width: Number.NaN, height: 400 }, 1920, 1080), null);
+
+  const painted = { left: 0, top: 87.5, width: 400, height: 225 };
+  const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
+  // The centre of the picture is the centre of the desktop.
+  assert.deepEqual(screenPoint(painted, bounds, 200, 87.5 + 112.5), { x: 960, y: 540 });
+  // The top-left pixel of the picture is the desktop origin.
+  assert.deepEqual(screenPoint(painted, bounds, 0, 87.5), { x: 0, y: 0 });
+  // Just inside the far corner clamps to the last pixel, never one past the screen.
+  assert.deepEqual(screenPoint(painted, bounds, 399.9, 87.5 + 224.9), { x: 1919, y: 1079 });
+  // A tap on the bars is not a click: it is outside the picture.
+  assert.equal(screenPoint(painted, bounds, 10, 85), null);
+  assert.equal(screenPoint(painted, bounds, 10, 399), null);
+  // Exactly on the right edge is outside, exactly on the left edge is inside.
+  assert.equal(screenPoint(painted, bounds, 400, 100), null);
+  assert.deepEqual(screenPoint(painted, bounds, 0, 100), { x: 0, y: 60 });
+  // Bounds that do not start at the origin keep their own offset.
+  assert.deepEqual(screenPoint(painted, { x: -1920, y: 120, width: 1920, height: 1080 }, 200, 87.5 + 112.5), { x: -960, y: 660 });
+  // Degenerate inputs never produce a coordinate.
+  assert.equal(screenPoint(painted, { x: 0, y: 0, width: 0, height: 1080 }, 10, 100), null);
+  assert.equal(screenPoint(painted, bounds, Number.NaN, 100), null);
+});
+
+test('a6_f41_2 a phone letterboxes the picture, so a tap is mapped through the painted rectangle', () => {
+  // A 16:10 picture inside a taller box: bars above and below.
+  assert.deepEqual(containFit({ width: 400, height: 400 }, 1920, 1080), { left: 0, top: 87.5, width: 400, height: 225 });
+  // A 16:10 picture inside a wider box: bars left and right.
+  assert.deepEqual(containFit({ width: 800, height: 225 }, 1920, 1080), { left: 200, top: 0, width: 400, height: 225 });
+  // An exact fit has no bars.
+  assert.deepEqual(containFit({ width: 1920, height: 1080 }, 1920, 1080), { left: 0, top: 0, width: 1920, height: 1080 });
+  // Nothing to paint inside, or nothing to paint: no rectangle at all.
+  assert.equal(containFit({ width: 0, height: 400 }, 1920, 1080), null);
+  assert.equal(containFit({ width: 400, height: 400 }, 0, 1080), null);
+  assert.equal(containFit(null, 1920, 1080), null);
+  assert.equal(containFit({ width: Number.NaN, height: 400 }, 1920, 1080), null);
+
+  const painted = { left: 0, top: 87.5, width: 400, height: 225 };
+  const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
+  // The centre of the picture is the centre of the desktop.
+  assert.deepEqual(screenPoint(painted, bounds, 200, 87.5 + 112.5), { x: 960, y: 540 });
+  // The top-left pixel of the picture is the desktop origin.
+  assert.deepEqual(screenPoint(painted, bounds, 0, 87.5), { x: 0, y: 0 });
+  // Just inside the far corner clamps to the last pixel, never one past the screen.
+  assert.deepEqual(screenPoint(painted, bounds, 399.9, 87.5 + 224.9), { x: 1919, y: 1079 });
+  // A tap on the bars is not a click: it is outside the picture.
+  assert.equal(screenPoint(painted, bounds, 10, 87.49), null);
+  assert.equal(screenPoint(painted, bounds, 10, 399), null);
+  // Exactly on the right edge is outside, exactly on the left edge is inside.
+  assert.equal(screenPoint(painted, bounds, 400, 100), null);
+  assert.deepEqual(screenPoint(painted, bounds, 0, 100), { x: 0, y: 60 });
+  // Bounds that do not start at the origin keep their own offset.
+  assert.deepEqual(screenPoint(painted, { x: -1920, y: 120, width: 1920, height: 1080 }, 200, 87.5 + 112.5), { x: -960, y: 660 });
+  // Degenerate inputs never produce a coordinate.
+  assert.equal(screenPoint(painted, { x: 0, y: 0, width: 0, height: 1080 }, 10, 100), null);
+  assert.equal(screenPoint(painted, bounds, Number.NaN, 100), null);
+});
+
+test('a6_f41_0 a phone letterboxes the picture, so a tap is mapped through the painted rectangle', () => {
+  // A 16:10 picture inside a taller box: bars above and below.
+  assert.deepEqual(containFit({ width: 400, height: 400 }, 1920, 1080), { left: 0, top: 87.5, width: 400, height: 225 });
+  // A 16:10 picture inside a wider box: bars left and right.
+  assert.deepEqual(containFit({ width: 800, height: 225 }, 1920, 1080), { left: 200, top: 0, width: 400, height: 225 });
+  // An exact fit has no bars.
+  assert.deepEqual(containFit({ width: 1920, height: 1080 }, 1920, 1080), { left: 0, top: 0, width: 1920, height: 1080 });
+  // Nothing to paint inside, or nothing to paint: no rectangle at all.
+  assert.equal(containFit({ width: 0, height: 400 }, 1920, 1080), null);
+  assert.equal(containFit({ width: 400, height: 400 }, 0, 1080), null);
+  assert.equal(containFit(null, 1920, 1080), null);
+  assert.equal(containFit({ width: Number.NaN, height: 400 }, 1920, 1080), null);
+
+  const painted = { left: 0, top: 87.5, width: 400, height: 225 };
+  const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
+  // The centre of the picture is the centre of the desktop.
+  assert.deepEqual(screenPoint(painted, bounds, 200, 87.5 + 112.5), { x: 960, y: 540 });
+  // The top-left pixel of the picture is the desktop origin.
+  assert.deepEqual(screenPoint(painted, bounds, 0, 87.5), { x: 0, y: 0 });
+  // Just inside the far corner clamps to the last pixel, never one past the screen.
+  assert.deepEqual(screenPoint(painted, bounds, 399.9, 87.5 + 224.9), { x: 1919, y: 1079 });
+  // A tap on the bars is not a click: it is outside the picture.
+  assert.equal(screenPoint(painted, bounds, 10, 0), null);
+  assert.equal(screenPoint(painted, bounds, 10, 399), null);
+  // Exactly on the right edge is outside, exactly on the left edge is inside.
+  assert.equal(screenPoint(painted, bounds, 400, 100), null);
+  assert.deepEqual(screenPoint(painted, bounds, 0, 100), { x: 0, y: 60 });
+  // Bounds that do not start at the origin keep their own offset.
+  assert.deepEqual(screenPoint(painted, { x: -1920, y: 120, width: 1920, height: 1080 }, 200, 87.5 + 112.5), { x: -960, y: 660 });
+  // Degenerate inputs never produce a coordinate.
+  assert.equal(screenPoint(painted, { x: 0, y: 0, width: 0, height: 1080 }, 10, 100), null);
+  assert.equal(screenPoint(painted, bounds, Number.NaN, 100), null);
+});
+
 // ---------------------------------------------------------------- frames
 
 test('frame replies are verified before anything is painted', () => {

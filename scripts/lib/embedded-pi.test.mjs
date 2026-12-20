@@ -843,6 +843,135 @@ test('files allowlists accept globs without letting * cross a directory', async 
   }
 })
 
+test('a6_f39_2 files allowlists accept globs without letting * cross a directory', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    const fixture = (relative, contents) => {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, contents)
+    }
+    const allowList = (files) => writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files
+    })
+    const copied = (destination) => listFiles(
+      join(destination, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    ).sort()
+    allowList(['dist', 'extensions/*/*.so', '!extensions/skip/*.so'])
+    fixture('dist/bundle/cli.js', '// entry\n')
+    fixture('extensions/native/fixture.so', 'native\n')
+    fixture('extensions/skip/fixture.so', 'negated\n')
+    fixture('extensions/native/deep/nested.so', 'deeper than one segment\n')
+    await copyDependencyClosure(packageRoot, join(root, 'closure'))
+    assert.deepEqual(copied(join(root, 'closure')), [
+      'dist/bundle/cli.js', 'extensions/native/fixture.so', 'package.json'
+    ])
+    // Same package, a second allowlist: `**` spans zero or many directories and
+    // `?` stays inside one segment.
+    allowList(['native/**/*.so', 'icons/?.png'])
+    fixture('native/zero.so', 'zero directories\n')
+    fixture('native/one/two/deep.so', 'many directories\n')
+    fixture('icons/a.png', 'one character\n')
+    fixture('icons/ab.png', 'two characters\n')
+    await copyDependencyClosure(packageRoot, join(root, 'globstar'))
+    assert.deepEqual(copied(join(root, 'globstar')), [
+      'icons/a.png', 'native/one/two/deep.so', 'native/zero.so', 'package.json'
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a6_f39_0 files allowlists accept globs without letting * cross a directory', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    const fixture = (relative, contents) => {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, contents)
+    }
+    const allowList = (files) => writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files
+    })
+    const copied = (destination) => listFiles(
+      join(destination, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    ).sort()
+    allowList(['dist', 'extensions/*/*.so', '!extensions/skip/*.so'])
+    fixture('dist/bundle/cli.js', '// entry\n')
+    fixture('extensions/native/a.so', 'native\n')
+    fixture('extensions/skip/a.so', 'negated\n')
+    fixture('extensions/native/deep/nested.so', 'deeper than one segment\n')
+    await copyDependencyClosure(packageRoot, join(root, 'closure'))
+    assert.deepEqual(copied(join(root, 'closure')), [
+      'dist/bundle/cli.js', 'extensions/native/a.so', 'package.json'
+    ])
+    // Same package, a second allowlist: `**` spans zero or many directories and
+    // `?` stays inside one segment.
+    allowList(['native/**/*.so', 'icons/?.png'])
+    fixture('native/zero.so', 'zero directories\n')
+    fixture('native/one/two/deep.so', 'many directories\n')
+    fixture('icons/a.png', 'one character\n')
+    fixture('icons/ab.png', 'two characters\n')
+    await copyDependencyClosure(packageRoot, join(root, 'globstar'))
+    assert.deepEqual(copied(join(root, 'globstar')), [
+      'icons/a.png', 'native/one/two/deep.so', 'native/zero.so', 'package.json'
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a6_f39_1 files allowlists accept globs without letting * cross a directory', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    const fixture = (relative, contents) => {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, contents)
+    }
+    const allowList = (files) => writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files
+    })
+    const copied = (destination) => listFiles(
+      join(destination, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    ).sort()
+    allowList(['dist', 'extensions/*/*.so', '!extensions/skip/*.so'])
+    fixture('dist/bundle/cli.js', '// entry\n')
+    fixture('extensions/native/keyboard-input.so', 'native\n')
+    fixture('extensions/skip/keyboard-input.so', 'negated\n')
+    fixture('extensions/native/deep/nested.so', 'deeper than one segment\n')
+    await copyDependencyClosure(packageRoot, join(root, 'closure'))
+    assert.deepEqual(copied(join(root, 'closure')), [
+      'dist/bundle/cli.js', 'extensions/native/keyboard-input.so', 'package.json'
+    ])
+    // Same package, a second allowlist: `**` spans zero or many directories and
+    // `?` stays inside one segment.
+    allowList(['native/**/*.so', 'icons/?.png'])
+    fixture('native/zero.so', 'zero directories\n')
+    fixture('native/one/two/deep.so', 'many directories\n')
+    fixture('icons/a.png', 'one character\n')
+    fixture('icons/ab.png', 'two characters\n')
+    await copyDependencyClosure(packageRoot, join(root, 'globstar'))
+    assert.deepEqual(copied(join(root, 'globstar')), [
+      'icons/a.png', 'native/one/two/deep.so', 'native/zero.so', 'package.json'
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('multi-platform prebuild directories keep only binaries matching the bundle target', async () => {
   const root = workspace()
   try {
@@ -873,6 +1002,114 @@ test('multi-platform prebuild directories keep only binaries matching the bundle
     assert.deepEqual(
       listFiles(join(root, 'linux-x64', 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))).sort(),
       ['dist/bundle/cli.js', 'native/linux/prebuilds/linux-x64/linux-platform-x11.node', 'package.json']
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a6_f40_0 multi-platform prebuild directories keep only binaries matching the bundle target', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files: [
+        'dist',
+        'native/linux/prebuilds/**/*.node',
+        'native/darwin/prebuilds/**/*.node',
+        'native/win32/prebuilds/**/*.node'
+      ]
+    })
+    for (const relative of [
+      'dist/bundle/cli.js',
+      'native/linux/prebuilds/linux-x64/native-A.node',
+      'native/linux/prebuilds/linux-arm64/native-A.node',
+      'native/darwin/prebuilds/darwin-arm64/darwin-platform.node',
+      'native/win32/prebuilds/win32-x64/win32-platform.node'
+    ]) {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, relative)
+    }
+    await copyDependencyClosure(packageRoot, join(root, 'linux-x64'), { platform: 'linux', arch: 'x86_64' })
+    assert.deepEqual(
+      listFiles(join(root, 'linux-x64', 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))).sort(),
+      ['dist/bundle/cli.js', 'native/linux/prebuilds/linux-x64/native-A.node', 'package.json']
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a6_f40_2 multi-platform prebuild directories keep only binaries matching the bundle target', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files: [
+        'dist',
+        'native/linux/prebuilds/**/*.node',
+        'native/darwin/prebuilds/**/*.node',
+        'native/win32/prebuilds/**/*.node'
+      ]
+    })
+    for (const relative of [
+      'dist/bundle/cli.js',
+      'native/linux/prebuilds/linux-x64/component-x.node',
+      'native/linux/prebuilds/linux-arm64/component-x.node',
+      'native/darwin/prebuilds/darwin-arm64/darwin-platform.node',
+      'native/win32/prebuilds/win32-x64/win32-platform.node'
+    ]) {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, relative)
+    }
+    await copyDependencyClosure(packageRoot, join(root, 'linux-x64'), { platform: 'linux', arch: 'x86_64' })
+    assert.deepEqual(
+      listFiles(join(root, 'linux-x64', 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))).sort(),
+      ['dist/bundle/cli.js', 'native/linux/prebuilds/linux-x64/component-x.node', 'package.json']
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a6_f40_1 multi-platform prebuild directories keep only binaries matching the bundle target', async () => {
+  const root = workspace()
+  try {
+    const packageRoot = join(root, 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))
+    writeJson(join(packageRoot, 'package.json'), {
+      name: EMBEDDED_PI_PACKAGE,
+      version: EMBEDDED_PI_VERSION,
+      license: 'MIT',
+      files: [
+        'dist',
+        'native/linux/prebuilds/**/*.node',
+        'native/darwin/prebuilds/**/*.node',
+        'native/win32/prebuilds/**/*.node'
+      ]
+    })
+    for (const relative of [
+      'dist/bundle/cli.js',
+      'native/linux/prebuilds/linux-x64/module.node',
+      'native/linux/prebuilds/linux-arm64/module.node',
+      'native/darwin/prebuilds/darwin-arm64/darwin-platform.node',
+      'native/win32/prebuilds/win32-x64/win32-platform.node'
+    ]) {
+      const absolute = join(packageRoot, ...relative.split('/'))
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, relative)
+    }
+    await copyDependencyClosure(packageRoot, join(root, 'linux-x64'), { platform: 'linux', arch: 'x86_64' })
+    assert.deepEqual(
+      listFiles(join(root, 'linux-x64', 'node_modules', ...EMBEDDED_PI_PACKAGE.split('/'))).sort(),
+      ['dist/bundle/cli.js', 'native/linux/prebuilds/linux-x64/module.node', 'package.json']
     )
   } finally {
     rmSync(root, { recursive: true, force: true })

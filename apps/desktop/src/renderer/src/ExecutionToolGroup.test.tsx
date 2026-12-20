@@ -367,6 +367,60 @@ describe('command disclosure presentation', () => {
     expect(expandedCount(waiting)).toBe(2)
   })
 
+  it('a6_f38_2 keeps a running call open while it runs and closes it into one line once it finishes', () => {
+    // 读者没动过这一行：跑着时展开（参数/实时输出可见），一结束自动收成一行。
+    // 组本身是展开的（第二条 aria-expanded=true 才是这一行的）。
+    const expandedCount = (markup: string): number => (markup.match(/aria-expanded="true"/g) ?? []).length
+    const running = renderGroup([tool('longer-op-id', 'terminal', 'running')], true)
+    expect(expandedCount(running)).toBe(2)
+    expect(running).toContain('aria-controls=')
+    expect(running).toContain('tool-call-detail')
+    // run 已结束、这一步还是 running：不再算「在跑」，行自己收起（正文也不挂）。
+    const finished = renderGroup([tool('longer-op-id', 'terminal', 'running')], true, false, 'succeeded')
+    expect(expandedCount(finished)).toBe(1)
+    expect(finished).toContain('aria-expanded="false"')
+    expect(finished).not.toContain('tool-call-detail')
+    // 等待审批同样是活着的状态：展开，不提前收起。
+    const waiting = renderGroup([tool('longer-op-id', 'terminal', 'waiting')], true, false, 'waiting')
+    expect(expandedCount(waiting)).toBe(2)
+  })
+
+  it('a6_f38_0 keeps a running call open while it runs and closes it into one line once it finishes', () => {
+    // 读者没动过这一行：跑着时展开（参数/实时输出可见），一结束自动收成一行。
+    // 组本身是展开的（第二条 aria-expanded=true 才是这一行的）。
+    const expandedCount = (markup: string): number => (markup.match(/aria-expanded="true"/g) ?? []).length
+    const running = renderGroup([tool('call_1', 'terminal', 'running')], true)
+    expect(expandedCount(running)).toBe(2)
+    expect(running).toContain('aria-controls=')
+    expect(running).toContain('tool-call-detail')
+    // run 已结束、这一步还是 running：不再算「在跑」，行自己收起（正文也不挂）。
+    const finished = renderGroup([tool('call_1', 'terminal', 'running')], true, false, 'succeeded')
+    expect(expandedCount(finished)).toBe(1)
+    expect(finished).toContain('aria-expanded="false"')
+    expect(finished).not.toContain('tool-call-detail')
+    // 等待审批同样是活着的状态：展开，不提前收起。
+    const waiting = renderGroup([tool('call_1', 'terminal', 'waiting')], true, false, 'waiting')
+    expect(expandedCount(waiting)).toBe(2)
+  })
+
+  it('a6_f38_1 keeps a running call open while it runs and closes it into one line once it finishes', () => {
+    // 读者没动过这一行：跑着时展开（参数/实时输出可见），一结束自动收成一行。
+    // 组本身是展开的（第二条 aria-expanded=true 才是这一行的）。
+    const expandedCount = (markup: string): number => (markup.match(/aria-expanded="true"/g) ?? []).length
+    const running = renderGroup([tool('stepA', 'terminal', 'running')], true)
+    expect(expandedCount(running)).toBe(2)
+    expect(running).toContain('aria-controls=')
+    expect(running).toContain('tool-call-detail')
+    // run 已结束、这一步还是 running：不再算「在跑」，行自己收起（正文也不挂）。
+    const finished = renderGroup([tool('stepA', 'terminal', 'running')], true, false, 'succeeded')
+    expect(expandedCount(finished)).toBe(1)
+    expect(finished).toContain('aria-expanded="false"')
+    expect(finished).not.toContain('tool-call-detail')
+    // 等待审批同样是活着的状态：展开，不提前收起。
+    const waiting = renderGroup([tool('stepA', 'terminal', 'waiting')], true, false, 'waiting')
+    expect(expandedCount(waiting)).toBe(2)
+  })
+
   it('stops the group highlight on expansion and keeps child commands and results static', () => {
     const markup = renderGroup([tool('current', 'web', 'running')], true)
     expect(markup).not.toContain('running-text-highlight')

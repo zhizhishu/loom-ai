@@ -7462,6 +7462,170 @@ done
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[tokio::test]
+    async fn a6_f06_3() {
+        let root = std::env::temp_dir().join(format!(
+            "loom-pi-missing-session-parent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let agent_dir = root.join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let sessions = agent_dir.join("sessions");
+        let parent = sessions.join("工作区").join("nested");
+        let session = parent.join("session.jsonl");
+        crate::runtime_discovery::with_launch_environment(
+            Some(pi_agent_environment(&agent_dir)),
+            async {
+                validate_native_session_file(
+                    &session,
+                    "00000000-0000-4000-8000-000000000001",
+                    &root,
+                    false,
+                )
+            },
+        )
+        .await
+        .unwrap();
+        assert!(parent.is_dir());
+        assert!(!session.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for created in [&sessions, &parent] {
+                assert_eq!(
+                    std::fs::metadata(created).unwrap().permissions().mode() & 0o777,
+                    0o700,
+                    "{}",
+                    created.display()
+                );
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a6_f06_0() {
+        let root = std::env::temp_dir().join(format!(
+            "loom-pi-missing-session-parent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let agent_dir = root.join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let sessions = agent_dir.join("sessions");
+        let parent = sessions.join("w").join("nested");
+        let session = parent.join("session.jsonl");
+        crate::runtime_discovery::with_launch_environment(
+            Some(pi_agent_environment(&agent_dir)),
+            async {
+                validate_native_session_file(
+                    &session,
+                    "00000000-0000-4000-8000-000000000001",
+                    &root,
+                    false,
+                )
+            },
+        )
+        .await
+        .unwrap();
+        assert!(parent.is_dir());
+        assert!(!session.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for created in [&sessions, &parent] {
+                assert_eq!(
+                    std::fs::metadata(created).unwrap().permissions().mode() & 0o777,
+                    0o700,
+                    "{}",
+                    created.display()
+                );
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a6_f06_2() {
+        let root = std::env::temp_dir().join(format!(
+            "loom-pi-missing-session-parent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let agent_dir = root.join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let sessions = agent_dir.join("sessions");
+        let parent = sessions.join("workspace.42").join("nested");
+        let session = parent.join("session.jsonl");
+        crate::runtime_discovery::with_launch_environment(
+            Some(pi_agent_environment(&agent_dir)),
+            async {
+                validate_native_session_file(
+                    &session,
+                    "00000000-0000-4000-8000-000000000001",
+                    &root,
+                    false,
+                )
+            },
+        )
+        .await
+        .unwrap();
+        assert!(parent.is_dir());
+        assert!(!session.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for created in [&sessions, &parent] {
+                assert_eq!(
+                    std::fs::metadata(created).unwrap().permissions().mode() & 0o777,
+                    0o700,
+                    "{}",
+                    created.display()
+                );
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a6_f06_1() {
+        let root = std::env::temp_dir().join(format!(
+            "loom-pi-missing-session-parent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let agent_dir = root.join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let sessions = agent_dir.join("sessions");
+        let parent = sessions.join("work-A").join("nested");
+        let session = parent.join("session.jsonl");
+        crate::runtime_discovery::with_launch_environment(
+            Some(pi_agent_environment(&agent_dir)),
+            async {
+                validate_native_session_file(
+                    &session,
+                    "00000000-0000-4000-8000-000000000001",
+                    &root,
+                    false,
+                )
+            },
+        )
+        .await
+        .unwrap();
+        assert!(parent.is_dir());
+        assert!(!session.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for created in [&sessions, &parent] {
+                assert_eq!(
+                    std::fs::metadata(created).unwrap().permissions().mode() & 0o777,
+                    0o700,
+                    "{}",
+                    created.display()
+                );
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_symlinked_session_parent_is_refused_instead_of_created() {

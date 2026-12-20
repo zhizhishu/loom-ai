@@ -2693,6 +2693,138 @@ mod companion_key_tests {
         command.retrieval_keys = vec!["bad|key".to_owned()];
         assert!(normalize_create_command(&mut command).is_err());
     }
+
+    #[test]
+    fn a6_f01_3() {
+        for body in [
+            "",
+            "便签 便签 便签",
+            "memory USER important note preference agreement lesson",
+            "处理中英文混合标签。use SIMPLE defaults。",
+            "abc_注意 xyz！xyz XYZ",
+            "abcdefghijklmnopqrstuvwxyz",
+            "𠀀𠀁𠀂𠀃𠀄𠀅𠀆𠀇𠀈𠀉𠀊𠀋",
+            "abcdefghijklmnopqrstuvwx abcdefghijklmnopqrstuvwz 中文",
+        ] {
+            let keys = derive_retrieval_keys_from_body(body);
+            assert_eq!(normalize_retrieval_keys(&keys).unwrap(), keys);
+        }
+        assert_eq!(
+            derive_retrieval_keys_from_body("User, memory; lesson!"),
+            vec!["记录"]
+        );
+        assert_eq!(
+            derive_retrieval_keys_from_body("标签 Rust，测试。"),
+            vec!["标签", "rust", "测试"]
+        );
+        let mut command: CreateMemoryCommand = serde_json::from_value(json!({
+            "scope":"companion","kind":"lesson","companionAgentId":"agent_1","body":"主题 CSS"
+        }))
+        .unwrap();
+        normalize_create_command(&mut command).unwrap();
+        assert_eq!(command.retrieval_keys, vec!["主题", "css"]);
+        command.retrieval_keys = vec!["bad|key".to_owned()];
+        assert!(normalize_create_command(&mut command).is_err());
+    }
+
+    #[test]
+    fn a6_f01_1() {
+        for body in [
+            "",
+            "猫",
+            "memory USER important note preference agreement lesson",
+            "处理中英文混合标签。use SIMPLE defaults。",
+            "abc_注意 xyz！xyz XYZ",
+            "abcdefghijklmnopqrstuvwxyz",
+            "𠀀𠀁𠀂𠀃𠀄𠀅𠀆𠀇𠀈𠀉𠀊𠀋",
+            "abcdefghijklmnopqrstuvwx abcdefghijklmnopqrstuvwz 中文",
+        ] {
+            let keys = derive_retrieval_keys_from_body(body);
+            assert_eq!(normalize_retrieval_keys(&keys).unwrap(), keys);
+        }
+        assert_eq!(
+            derive_retrieval_keys_from_body("User, memory; lesson!"),
+            vec!["记录"]
+        );
+        assert_eq!(
+            derive_retrieval_keys_from_body("标签 Rust，测试。"),
+            vec!["标签", "rust", "测试"]
+        );
+        let mut command: CreateMemoryCommand = serde_json::from_value(json!({
+            "scope":"companion","kind":"lesson","companionAgentId":"agent_1","body":"主题 CSS"
+        }))
+        .unwrap();
+        normalize_create_command(&mut command).unwrap();
+        assert_eq!(command.retrieval_keys, vec!["主题", "css"]);
+        command.retrieval_keys = vec!["bad|key".to_owned()];
+        assert!(normalize_create_command(&mut command).is_err());
+    }
+
+    #[test]
+    fn a6_f01_2() {
+        for body in [
+            "",
+            "提醒我开窗。 Rust RUST 🪴",
+            "memory USER important note preference agreement lesson",
+            "处理中英文混合标签。use SIMPLE defaults。",
+            "abc_注意 xyz！xyz XYZ",
+            "abcdefghijklmnopqrstuvwxyz",
+            "𠀀𠀁𠀂𠀃𠀄𠀅𠀆𠀇𠀈𠀉𠀊𠀋",
+            "abcdefghijklmnopqrstuvwx abcdefghijklmnopqrstuvwz 中文",
+        ] {
+            let keys = derive_retrieval_keys_from_body(body);
+            assert_eq!(normalize_retrieval_keys(&keys).unwrap(), keys);
+        }
+        assert_eq!(
+            derive_retrieval_keys_from_body("User, memory; lesson!"),
+            vec!["记录"]
+        );
+        assert_eq!(
+            derive_retrieval_keys_from_body("标签 Rust，测试。"),
+            vec!["标签", "rust", "测试"]
+        );
+        let mut command: CreateMemoryCommand = serde_json::from_value(json!({
+            "scope":"companion","kind":"lesson","companionAgentId":"agent_1","body":"主题 CSS"
+        }))
+        .unwrap();
+        normalize_create_command(&mut command).unwrap();
+        assert_eq!(command.retrieval_keys, vec!["主题", "css"]);
+        command.retrieval_keys = vec!["bad|key".to_owned()];
+        assert!(normalize_create_command(&mut command).is_err());
+    }
+
+    #[test]
+    fn a6_f01_0() {
+        for body in [
+            "",
+            "。",
+            "memory USER important note preference agreement lesson",
+            "处理中英文混合标签。use SIMPLE defaults。",
+            "abc_注意 xyz！xyz XYZ",
+            "abcdefghijklmnopqrstuvwxyz",
+            "𠀀𠀁𠀂𠀃𠀄𠀅𠀆𠀇𠀈𠀉𠀊𠀋",
+            "abcdefghijklmnopqrstuvwx abcdefghijklmnopqrstuvwz 中文",
+        ] {
+            let keys = derive_retrieval_keys_from_body(body);
+            assert_eq!(normalize_retrieval_keys(&keys).unwrap(), keys);
+        }
+        assert_eq!(
+            derive_retrieval_keys_from_body("User, memory; lesson!"),
+            vec!["记录"]
+        );
+        assert_eq!(
+            derive_retrieval_keys_from_body("标签 Rust，测试。"),
+            vec!["标签", "rust", "测试"]
+        );
+        let mut command: CreateMemoryCommand = serde_json::from_value(json!({
+            "scope":"companion","kind":"lesson","companionAgentId":"agent_1","body":"主题 CSS"
+        }))
+        .unwrap();
+        normalize_create_command(&mut command).unwrap();
+        assert_eq!(command.retrieval_keys, vec!["主题", "css"]);
+        command.retrieval_keys = vec!["bad|key".to_owned()];
+        assert!(normalize_create_command(&mut command).is_err());
+    }
 }
 
 fn normalize_create_command(command: &mut CreateMemoryCommand) -> Result<()> {

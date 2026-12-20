@@ -4773,6 +4773,230 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a6_f07_3() {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let patches = patch_root(&repo);
+        let clean = ChildWorktree::create(&repo, &children, "sha256:patch-clean")
+            .await
+            .unwrap();
+        let empty = clean.export_patch(&patches).await.unwrap();
+        assert!(empty.is_none(), "a clean child exports no patch");
+        assert_eq!(
+            fs::read_dir(&patches).unwrap().count(),
+            0,
+            "a zero-change child writes no patch file at all"
+        );
+        let removed = clean.finish(true).await;
+        assert!(matches!(&removed, ChildSettlement::Removed { .. }));
+        let evidence = clean.settlement_evidence(&removed);
+        assert!(evidence["patchPath"].is_null(), "{evidence}");
+        assert!(evidence["patchSha256"].is_null(), "{evidence}");
+
+        let committing = ChildWorktree::create(&repo, &children, "sha256:patch-committed")
+            .await
+            .unwrap();
+        let tree = committing.worktree_path().to_path_buf();
+        fs::write(tree.join("shared.txt"), "Unicode 茶\n").unwrap();
+        git.bytes(&tree, &["add", "shared.txt"]).await.unwrap();
+        git.bytes(&tree, &["commit", "-m", "child commit"])
+            .await
+            .unwrap();
+        fs::write(tree.join("shared.txt"), "Unicode 茶\nworktree edit\n").unwrap();
+        let patch = committing
+            .export_patch(&patches)
+            .await
+            .unwrap()
+            .expect("a changed child exports a patch");
+        let document = String::from_utf8(fs::read(&patch.path).unwrap()).unwrap();
+        assert!(document.contains("+Unicode 茶"), "{document}");
+        assert!(document.contains("+worktree edit"), "{document}");
+        let retained = committing.finish(true).await;
+        assert!(retained.retained(), "{retained:?}");
+        let evidence = committing.settlement_evidence_with_patch(&retained, Some(&patch));
+        let label = patch.path_label();
+        assert_eq!(evidence["patchPath"].as_str(), Some(label.as_str()));
+        assert_eq!(
+            evidence["patchSha256"].as_str(),
+            Some(patch.sha256.as_str())
+        );
+        assert_eq!(evidence["mode"], "worktree_write");
+        assert_eq!(patch.sha256.len(), 64, "the digest is a full SHA-256");
+        assert_eq!(
+            patch.evidence_fields(),
+            serde_json::json!({"patchPath": label, "patchSha256": patch.sha256}),
+            "the two artifactRef fields are exactly the exported ones"
+        );
+    }
+
+    #[tokio::test]
+    async fn a6_f07_1() {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let patches = patch_root(&repo);
+        let clean = ChildWorktree::create(&repo, &children, "sha256:patch-clean")
+            .await
+            .unwrap();
+        let empty = clean.export_patch(&patches).await.unwrap();
+        assert!(empty.is_none(), "a clean child exports no patch");
+        assert_eq!(
+            fs::read_dir(&patches).unwrap().count(),
+            0,
+            "a zero-change child writes no patch file at all"
+        );
+        let removed = clean.finish(true).await;
+        assert!(matches!(&removed, ChildSettlement::Removed { .. }));
+        let evidence = clean.settlement_evidence(&removed);
+        assert!(evidence["patchPath"].is_null(), "{evidence}");
+        assert!(evidence["patchSha256"].is_null(), "{evidence}");
+
+        let committing = ChildWorktree::create(&repo, &children, "sha256:patch-committed")
+            .await
+            .unwrap();
+        let tree = committing.worktree_path().to_path_buf();
+        fs::write(tree.join("shared.txt"), "short note\n").unwrap();
+        git.bytes(&tree, &["add", "shared.txt"]).await.unwrap();
+        git.bytes(&tree, &["commit", "-m", "child commit"])
+            .await
+            .unwrap();
+        fs::write(tree.join("shared.txt"), "short note\nworktree edit\n").unwrap();
+        let patch = committing
+            .export_patch(&patches)
+            .await
+            .unwrap()
+            .expect("a changed child exports a patch");
+        let document = String::from_utf8(fs::read(&patch.path).unwrap()).unwrap();
+        assert!(document.contains("+short note"), "{document}");
+        assert!(document.contains("+worktree edit"), "{document}");
+        let retained = committing.finish(true).await;
+        assert!(retained.retained(), "{retained:?}");
+        let evidence = committing.settlement_evidence_with_patch(&retained, Some(&patch));
+        let label = patch.path_label();
+        assert_eq!(evidence["patchPath"].as_str(), Some(label.as_str()));
+        assert_eq!(
+            evidence["patchSha256"].as_str(),
+            Some(patch.sha256.as_str())
+        );
+        assert_eq!(evidence["mode"], "worktree_write");
+        assert_eq!(patch.sha256.len(), 64, "the digest is a full SHA-256");
+        assert_eq!(
+            patch.evidence_fields(),
+            serde_json::json!({"patchPath": label, "patchSha256": patch.sha256}),
+            "the two artifactRef fields are exactly the exported ones"
+        );
+    }
+
+    #[tokio::test]
+    async fn a6_f07_2() {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let patches = patch_root(&repo);
+        let clean = ChildWorktree::create(&repo, &children, "sha256:patch-clean")
+            .await
+            .unwrap();
+        let empty = clean.export_patch(&patches).await.unwrap();
+        assert!(empty.is_none(), "a clean child exports no patch");
+        assert_eq!(
+            fs::read_dir(&patches).unwrap().count(),
+            0,
+            "a zero-change child writes no patch file at all"
+        );
+        let removed = clean.finish(true).await;
+        assert!(matches!(&removed, ChildSettlement::Removed { .. }));
+        let evidence = clean.settlement_evidence(&removed);
+        assert!(evidence["patchPath"].is_null(), "{evidence}");
+        assert!(evidence["patchSha256"].is_null(), "{evidence}");
+
+        let committing = ChildWorktree::create(&repo, &children, "sha256:patch-committed")
+            .await
+            .unwrap();
+        let tree = committing.worktree_path().to_path_buf();
+        fs::write(tree.join("shared.txt"), "two words\n").unwrap();
+        git.bytes(&tree, &["add", "shared.txt"]).await.unwrap();
+        git.bytes(&tree, &["commit", "-m", "child commit"])
+            .await
+            .unwrap();
+        fs::write(tree.join("shared.txt"), "two words\nworktree edit\n").unwrap();
+        let patch = committing
+            .export_patch(&patches)
+            .await
+            .unwrap()
+            .expect("a changed child exports a patch");
+        let document = String::from_utf8(fs::read(&patch.path).unwrap()).unwrap();
+        assert!(document.contains("+two words"), "{document}");
+        assert!(document.contains("+worktree edit"), "{document}");
+        let retained = committing.finish(true).await;
+        assert!(retained.retained(), "{retained:?}");
+        let evidence = committing.settlement_evidence_with_patch(&retained, Some(&patch));
+        let label = patch.path_label();
+        assert_eq!(evidence["patchPath"].as_str(), Some(label.as_str()));
+        assert_eq!(
+            evidence["patchSha256"].as_str(),
+            Some(patch.sha256.as_str())
+        );
+        assert_eq!(evidence["mode"], "worktree_write");
+        assert_eq!(patch.sha256.len(), 64, "the digest is a full SHA-256");
+        assert_eq!(
+            patch.evidence_fields(),
+            serde_json::json!({"patchPath": label, "patchSha256": patch.sha256}),
+            "the two artifactRef fields are exactly the exported ones"
+        );
+    }
+
+    #[tokio::test]
+    async fn a6_f07_0() {
+        let (_fixture, git, repo, children) = child_repo_fixture().await;
+        let patches = patch_root(&repo);
+        let clean = ChildWorktree::create(&repo, &children, "sha256:patch-clean")
+            .await
+            .unwrap();
+        let empty = clean.export_patch(&patches).await.unwrap();
+        assert!(empty.is_none(), "a clean child exports no patch");
+        assert_eq!(
+            fs::read_dir(&patches).unwrap().count(),
+            0,
+            "a zero-change child writes no patch file at all"
+        );
+        let removed = clean.finish(true).await;
+        assert!(matches!(&removed, ChildSettlement::Removed { .. }));
+        let evidence = clean.settlement_evidence(&removed);
+        assert!(evidence["patchPath"].is_null(), "{evidence}");
+        assert!(evidence["patchSha256"].is_null(), "{evidence}");
+
+        let committing = ChildWorktree::create(&repo, &children, "sha256:patch-committed")
+            .await
+            .unwrap();
+        let tree = committing.worktree_path().to_path_buf();
+        fs::write(tree.join("shared.txt"), "alpha\n").unwrap();
+        git.bytes(&tree, &["add", "shared.txt"]).await.unwrap();
+        git.bytes(&tree, &["commit", "-m", "child commit"])
+            .await
+            .unwrap();
+        fs::write(tree.join("shared.txt"), "alpha\nworktree edit\n").unwrap();
+        let patch = committing
+            .export_patch(&patches)
+            .await
+            .unwrap()
+            .expect("a changed child exports a patch");
+        let document = String::from_utf8(fs::read(&patch.path).unwrap()).unwrap();
+        assert!(document.contains("+alpha"), "{document}");
+        assert!(document.contains("+worktree edit"), "{document}");
+        let retained = committing.finish(true).await;
+        assert!(retained.retained(), "{retained:?}");
+        let evidence = committing.settlement_evidence_with_patch(&retained, Some(&patch));
+        let label = patch.path_label();
+        assert_eq!(evidence["patchPath"].as_str(), Some(label.as_str()));
+        assert_eq!(
+            evidence["patchSha256"].as_str(),
+            Some(patch.sha256.as_str())
+        );
+        assert_eq!(evidence["mode"], "worktree_write");
+        assert_eq!(patch.sha256.len(), 64, "the digest is a full SHA-256");
+        assert_eq!(
+            patch.evidence_fields(),
+            serde_json::json!({"patchPath": label, "patchSha256": patch.sha256}),
+            "the two artifactRef fields are exactly the exported ones"
+        );
+    }
+
     /// The minimal controlled application: the check writes nothing, the apply writes the parent's
     /// WORKING TREE only, and nothing is staged, committed, merged or written into the child tree.
     /// One round trip covers all four shapes at once: a modified file, a new text file, a deleted

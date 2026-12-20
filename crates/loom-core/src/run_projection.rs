@@ -385,6 +385,66 @@ mod tests {
     }
 
     #[test]
+    fn a6_f22_2() {
+        let document = json!({
+            "schemaVersion": 1,
+            "servers": [
+                {"name":"local","transport":"stdio","command":"fixture",
+                 "args":["serve","--token","FICTITIOUS"],"env":{"NAME":"fixture-env"}},
+                {"name":"remote","transport":"streamable_http","url":"https://example.invalid",
+                 "headers":{"Authorization":"fixture-header"}}
+            ]
+        });
+        let preview = redact_run_mcp_document(&document);
+        let servers = &preview["servers"];
+        assert_eq!(servers[0]["name"], "local");
+        assert_eq!(servers[0]["args"], json!(["serve", "--token", SECRET_MASK]));
+        assert_eq!(servers[0]["env"]["NAME"], SECRET_MASK);
+        assert_eq!(servers[1]["headers"]["Authorization"], SECRET_MASK);
+        assert_eq!(document["servers"][0]["args"][2], "FICTITIOUS");
+    }
+
+    #[test]
+    fn a6_f22_0() {
+        let document = json!({
+            "schemaVersion": 1,
+            "servers": [
+                {"name":"local","transport":"stdio","command":"fixture",
+                 "args":["serve","--token","FAKE-A"],"env":{"NAME":"fixture-env"}},
+                {"name":"remote","transport":"streamable_http","url":"https://example.invalid",
+                 "headers":{"Authorization":"fixture-header"}}
+            ]
+        });
+        let preview = redact_run_mcp_document(&document);
+        let servers = &preview["servers"];
+        assert_eq!(servers[0]["name"], "local");
+        assert_eq!(servers[0]["args"], json!(["serve", "--token", SECRET_MASK]));
+        assert_eq!(servers[0]["env"]["NAME"], SECRET_MASK);
+        assert_eq!(servers[1]["headers"]["Authorization"], SECRET_MASK);
+        assert_eq!(document["servers"][0]["args"][2], "FAKE-A");
+    }
+
+    #[test]
+    fn a6_f22_1() {
+        let document = json!({
+            "schemaVersion": 1,
+            "servers": [
+                {"name":"local","transport":"stdio","command":"fixture",
+                 "args":["serve","--token","DEMO-42"],"env":{"NAME":"fixture-env"}},
+                {"name":"remote","transport":"streamable_http","url":"https://example.invalid",
+                 "headers":{"Authorization":"fixture-header"}}
+            ]
+        });
+        let preview = redact_run_mcp_document(&document);
+        let servers = &preview["servers"];
+        assert_eq!(servers[0]["name"], "local");
+        assert_eq!(servers[0]["args"], json!(["serve", "--token", SECRET_MASK]));
+        assert_eq!(servers[0]["env"]["NAME"], SECRET_MASK);
+        assert_eq!(servers[1]["headers"]["Authorization"], SECRET_MASK);
+        assert_eq!(document["servers"][0]["args"][2], "DEMO-42");
+    }
+
+    #[test]
     fn preview_mcp_keeps_env_keys_and_masks_token_like_args() {
         let document = json!({
             "mcp_servers": {

@@ -32,6 +32,46 @@ describe('drag decisions', () => {
     expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: moved })).toBe(true)
     expect(moveItemByIndex(visible, -1, 1)).toEqual(['a', 'b', 'c'])
   })
+
+  it('a6_f28_2 preserves the hidden remainder and detects only visible changes', () => {
+    const currentOrder = ['a', 'quiet-item', 'b', 'c'] as const
+    const visible = ['a', 'b', 'c'] as const
+    const moved = moveItemByIndex(visible, 0, 2)
+    expect(mergeWithRemainder(currentOrder, moved)).toEqual(['b', 'c', 'a', 'quiet-item'])
+    expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: visible })).toBe(false)
+    expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: moved })).toBe(true)
+    expect(moveItemByIndex(visible, -1, 1)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('a6_f28_0 preserves the hidden remainder and detects only visible changes', () => {
+    const currentOrder = ['a', 'z', 'b', 'c'] as const
+    const visible = ['a', 'b', 'c'] as const
+    const moved = moveItemByIndex(visible, 0, 2)
+    expect(mergeWithRemainder(currentOrder, moved)).toEqual(['b', 'c', 'a', 'z'])
+    expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: visible })).toBe(false)
+    expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: moved })).toBe(true)
+    expect(moveItemByIndex(visible, -1, 1)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('a6_f28_1 preserves the hidden remainder and detects only visible changes', () => {
+    const currentOrder = ['a', '0', 'b', 'c'] as const
+    const visible = ['a', 'b', 'c'] as const
+    const moved = moveItemByIndex(visible, 0, 2)
+    expect(mergeWithRemainder(currentOrder, moved)).toEqual(['b', 'c', 'a', '0'])
+    expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: visible })).toBe(false)
+    expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: moved })).toBe(true)
+    expect(moveItemByIndex(visible, -1, 1)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('a6_f28_3 preserves the hidden remainder and detects only visible changes', () => {
+    const currentOrder = ['a', '隐藏', 'b', 'c'] as const
+    const visible = ['a', 'b', 'c'] as const
+    const moved = moveItemByIndex(visible, 0, 2)
+    expect(mergeWithRemainder(currentOrder, moved)).toEqual(['b', 'c', 'a', '隐藏'])
+    expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: visible })).toBe(false)
+    expect(hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: moved })).toBe(true)
+    expect(moveItemByIndex(visible, -1, 1)).toEqual(['a', 'b', 'c'])
+  })
 })
 
 describe('conversation order', () => {

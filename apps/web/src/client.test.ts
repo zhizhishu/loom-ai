@@ -30,6 +30,78 @@ describe('console transport', () => {
     client.clear()
   })
 
+  it('a6_f42_2 uses Host channel capabilities and fences a channel reply across reauthentication', async () => {
+    let pending: ((value: Response) => void) | undefined
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
+      return new Promise(resolve => { pending = resolve })
+    })
+    const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
+    expect(client.channels).toBe('unsupported')
+    await client.login('b'.repeat(64)); expect(client.channels).toBe('desktop')
+    const old = client.channel({ operation: 'retry', kind: 'dingtalk', agentId: 'old-room' })
+    await client.login('b'.repeat(64))
+    pending!(Response.json({ result: { schemaVersion: 4 } }))
+    await expect(old).rejects.toMatchObject({ name: 'AbortError' })
+    for (const [code, expected] of [
+      ['channel_session_expired', '请在运行此服务的 LOOM Desktop 中重新连接账号'],
+      ['channel_operation_failed', '请重新读取发布状态']
+    ]) {
+      const next = client.channel({ operation: 'get' })
+      pending!(Response.json({ error: { code } }, { status: 503 }))
+      await expect(next).rejects.toThrow(expected)
+    }
+    client.clear()
+  })
+
+  it('a6_f42_0 uses Host channel capabilities and fences a channel reply across reauthentication', async () => {
+    let pending: ((value: Response) => void) | undefined
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
+      return new Promise(resolve => { pending = resolve })
+    })
+    const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
+    expect(client.channels).toBe('unsupported')
+    await client.login('b'.repeat(64)); expect(client.channels).toBe('desktop')
+    const old = client.channel({ operation: 'retry', kind: 'dingtalk', agentId: 'first' })
+    await client.login('b'.repeat(64))
+    pending!(Response.json({ result: { schemaVersion: 4 } }))
+    await expect(old).rejects.toMatchObject({ name: 'AbortError' })
+    for (const [code, expected] of [
+      ['channel_session_expired', '请在运行此服务的 LOOM Desktop 中重新连接账号'],
+      ['channel_operation_failed', '请重新读取发布状态']
+    ]) {
+      const next = client.channel({ operation: 'get' })
+      pending!(Response.json({ error: { code } }, { status: 503 }))
+      await expect(next).rejects.toThrow(expected)
+    }
+    client.clear()
+  })
+
+  it('a6_f42_1 uses Host channel capabilities and fences a channel reply across reauthentication', async () => {
+    let pending: ((value: Response) => void) | undefined
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
+      return new Promise(resolve => { pending = resolve })
+    })
+    const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
+    expect(client.channels).toBe('unsupported')
+    await client.login('b'.repeat(64)); expect(client.channels).toBe('desktop')
+    const old = client.channel({ operation: 'retry', kind: 'dingtalk', agentId: 'alice' })
+    await client.login('b'.repeat(64))
+    pending!(Response.json({ result: { schemaVersion: 4 } }))
+    await expect(old).rejects.toMatchObject({ name: 'AbortError' })
+    for (const [code, expected] of [
+      ['channel_session_expired', '请在运行此服务的 LOOM Desktop 中重新连接账号'],
+      ['channel_operation_failed', '请重新读取发布状态']
+    ]) {
+      const next = client.channel({ operation: 'get' })
+      pending!(Response.json({ error: { code } }, { status: 503 }))
+      await expect(next).rejects.toThrow(expected)
+    }
+    client.clear()
+  })
+
   it('sends the Lark provider kind unchanged for publish and retry', async () => {
     const bodies: unknown[] = []
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
@@ -157,6 +229,105 @@ describe('console transport', () => {
         const second = decoder.push(source.slice(split))
         expect(first || second).toBe(true)
         expect(decoder.push(`:keepalive${separator}${separator}`)).toBe(false)
+      }
+    }
+    expect(() => new InvalidationDecoder().push('x'.repeat(65_537))).toThrow('超出限制')
+    const scoped = new InvalidationDecoder()
+    expect(scoped.push('event: invalidate\ndata: {"messages":[{"threadId":"t","indexChanged":false,"throughGlobalSequence":42}]}\n\n')).toBe(true)
+    expect(scoped.takeChanges()).toEqual([{ messages: [{ threadId: 't', indexChanged: false, throughGlobalSequence: 42 }] }])
+    expect(scoped.takeChanges()).toEqual([])
+    scoped.push('event: invalidate\ndata: {"resync":true,"liveThinking":"private body","subagentActivity":"private payload"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], resync: true }])
+    scoped.push('event: invalidate\ndata: {"notificationsChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], notificationsChanged: true }])
+    scoped.push('event: invalidate\ndata: {"notificationsChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+    scoped.push('event: invalidate\ndata: {"teamsChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], teamsChanged: true }])
+    scoped.push('event: invalidate\ndata: {"referencesChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], referencesChanged: true }])
+    scoped.push('event: invalidate\ndata: {"referencesChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+    scoped.push('event: invalidate\ndata: {"teamsChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+  })
+
+  it('a6_f43_2 decodes chunked LF and CRLF invalidations without treating comments or other events as data', () => {
+    for (const separator of ['\n', '\r\n']) {
+      const source = `:${separator}${separator}event: resync${separator}data: {}${separator}${separator}event: private${separator}data: secret${separator}${separator}`
+      // Every split owns a framing boundary, including the middle of CRLF.
+      for (let split = 0; split <= source.length; split++) {
+        const decoder = new InvalidationDecoder()
+        const first = decoder.push(source.slice(0, split))
+        const second = decoder.push(source.slice(split))
+        expect(first || second).toBe(true)
+        expect(decoder.push(`:${separator}${separator}`)).toBe(false)
+      }
+    }
+    expect(() => new InvalidationDecoder().push('x'.repeat(65_537))).toThrow('超出限制')
+    const scoped = new InvalidationDecoder()
+    expect(scoped.push('event: invalidate\ndata: {"messages":[{"threadId":"t","indexChanged":false,"throughGlobalSequence":42}]}\n\n')).toBe(true)
+    expect(scoped.takeChanges()).toEqual([{ messages: [{ threadId: 't', indexChanged: false, throughGlobalSequence: 42 }] }])
+    expect(scoped.takeChanges()).toEqual([])
+    scoped.push('event: invalidate\ndata: {"resync":true,"liveThinking":"private body","subagentActivity":"private payload"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], resync: true }])
+    scoped.push('event: invalidate\ndata: {"notificationsChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], notificationsChanged: true }])
+    scoped.push('event: invalidate\ndata: {"notificationsChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+    scoped.push('event: invalidate\ndata: {"teamsChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], teamsChanged: true }])
+    scoped.push('event: invalidate\ndata: {"referencesChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], referencesChanged: true }])
+    scoped.push('event: invalidate\ndata: {"referencesChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+    scoped.push('event: invalidate\ndata: {"teamsChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+  })
+
+  it('a6_f43_0 decodes chunked LF and CRLF invalidations without treating comments or other events as data', () => {
+    for (const separator of ['\n', '\r\n']) {
+      const source = `:abc${separator}${separator}event: resync${separator}data: {}${separator}${separator}event: private${separator}data: secret${separator}${separator}`
+      // Every split owns a framing boundary, including the middle of CRLF.
+      for (let split = 0; split <= source.length; split++) {
+        const decoder = new InvalidationDecoder()
+        const first = decoder.push(source.slice(0, split))
+        const second = decoder.push(source.slice(split))
+        expect(first || second).toBe(true)
+        expect(decoder.push(`:abc${separator}${separator}`)).toBe(false)
+      }
+    }
+    expect(() => new InvalidationDecoder().push('x'.repeat(65_537))).toThrow('超出限制')
+    const scoped = new InvalidationDecoder()
+    expect(scoped.push('event: invalidate\ndata: {"messages":[{"threadId":"t","indexChanged":false,"throughGlobalSequence":42}]}\n\n')).toBe(true)
+    expect(scoped.takeChanges()).toEqual([{ messages: [{ threadId: 't', indexChanged: false, throughGlobalSequence: 42 }] }])
+    expect(scoped.takeChanges()).toEqual([])
+    scoped.push('event: invalidate\ndata: {"resync":true,"liveThinking":"private body","subagentActivity":"private payload"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], resync: true }])
+    scoped.push('event: invalidate\ndata: {"notificationsChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], notificationsChanged: true }])
+    scoped.push('event: invalidate\ndata: {"notificationsChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+    scoped.push('event: invalidate\ndata: {"teamsChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], teamsChanged: true }])
+    scoped.push('event: invalidate\ndata: {"referencesChanged":true,"private":"ignored"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [], referencesChanged: true }])
+    scoped.push('event: invalidate\ndata: {"referencesChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+    scoped.push('event: invalidate\ndata: {"teamsChanged":"true"}\n\n')
+    expect(scoped.takeChanges()).toEqual([{ messages: [] }])
+  })
+
+  it('a6_f43_1 decodes chunked LF and CRLF invalidations without treating comments or other events as data', () => {
+    for (const separator of ['\n', '\r\n']) {
+      const source = `:health-ok${separator}${separator}event: resync${separator}data: {}${separator}${separator}event: private${separator}data: secret${separator}${separator}`
+      // Every split owns a framing boundary, including the middle of CRLF.
+      for (let split = 0; split <= source.length; split++) {
+        const decoder = new InvalidationDecoder()
+        const first = decoder.push(source.slice(0, split))
+        const second = decoder.push(source.slice(split))
+        expect(first || second).toBe(true)
+        expect(decoder.push(`:health-ok${separator}${separator}`)).toBe(false)
       }
     }
     expect(() => new InvalidationDecoder().push('x'.repeat(65_537))).toThrow('超出限制')

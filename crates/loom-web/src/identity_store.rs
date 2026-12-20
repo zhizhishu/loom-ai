@@ -3908,6 +3908,42 @@ mod tests {
     }
 
     #[test]
+    fn a6_f14_3() {
+        assert_eq!(bump_updated_at(u64::MAX-1, 0), u64::MAX);
+        assert_eq!(bump_updated_at(10, 9), 11);
+        assert_eq!(bump_updated_at(10, 11), 11);
+        assert_eq!(bump_updated_at(0, 0), 1);
+        assert_eq!(bump_updated_at(u64::MAX, 0), u64::MAX);
+    }
+
+    #[test]
+    fn a6_f14_0() {
+        assert_eq!(bump_updated_at(1, 1), 2);
+        assert_eq!(bump_updated_at(10, 9), 11);
+        assert_eq!(bump_updated_at(10, 11), 11);
+        assert_eq!(bump_updated_at(0, 0), 1);
+        assert_eq!(bump_updated_at(u64::MAX, 0), u64::MAX);
+    }
+
+    #[test]
+    fn a6_f14_2() {
+        assert_eq!(bump_updated_at(1, 100), 100);
+        assert_eq!(bump_updated_at(10, 9), 11);
+        assert_eq!(bump_updated_at(10, 11), 11);
+        assert_eq!(bump_updated_at(0, 0), 1);
+        assert_eq!(bump_updated_at(u64::MAX, 0), u64::MAX);
+    }
+
+    #[test]
+    fn a6_f14_1() {
+        assert_eq!(bump_updated_at(100, 1), 101);
+        assert_eq!(bump_updated_at(10, 9), 11);
+        assert_eq!(bump_updated_at(10, 11), 11);
+        assert_eq!(bump_updated_at(0, 0), 1);
+        assert_eq!(bump_updated_at(u64::MAX, 0), u64::MAX);
+    }
+
+    #[test]
     fn lifecycle_writes_advance_updated_at_strictly_without_sleeping() {
         let store = claimed_store();
         let member = guest_member(&store, "guest@example.test");
@@ -4045,6 +4081,54 @@ mod tests {
         assert_eq!(logged_in.updated_at, before.updated_at);
         assert!(logged_in.last_login_at.is_some());
         assert_eq!(logged_in.last_login_ip.as_deref(), Some("127.0.0.1"));
+        assert_eq!(
+            store.get_user(OWNER_USER_ID).unwrap().updated_at,
+            before.updated_at
+        );
+    }
+
+    #[test]
+    fn a6_f16_0() {
+        let store = claimed_store();
+        let before = store.get_user(OWNER_USER_ID).unwrap();
+        let logged_in = store
+            .authenticate_oauth(CredentialKind::Github, "42", Some("127.0.0.2"))
+            .unwrap();
+        assert_eq!(logged_in.updated_at, before.updated_at);
+        assert!(logged_in.last_login_at.is_some());
+        assert_eq!(logged_in.last_login_ip.as_deref(), Some("127.0.0.2"));
+        assert_eq!(
+            store.get_user(OWNER_USER_ID).unwrap().updated_at,
+            before.updated_at
+        );
+    }
+
+    #[test]
+    fn a6_f16_1() {
+        let store = claimed_store();
+        let before = store.get_user(OWNER_USER_ID).unwrap();
+        let logged_in = store
+            .authenticate_oauth(CredentialKind::Github, "42", Some("127.0.0.20"))
+            .unwrap();
+        assert_eq!(logged_in.updated_at, before.updated_at);
+        assert!(logged_in.last_login_at.is_some());
+        assert_eq!(logged_in.last_login_ip.as_deref(), Some("127.0.0.20"));
+        assert_eq!(
+            store.get_user(OWNER_USER_ID).unwrap().updated_at,
+            before.updated_at
+        );
+    }
+
+    #[test]
+    fn a6_f16_2() {
+        let store = claimed_store();
+        let before = store.get_user(OWNER_USER_ID).unwrap();
+        let logged_in = store
+            .authenticate_oauth(CredentialKind::Github, "42", Some("127.0.0.254"))
+            .unwrap();
+        assert_eq!(logged_in.updated_at, before.updated_at);
+        assert!(logged_in.last_login_at.is_some());
+        assert_eq!(logged_in.last_login_ip.as_deref(), Some("127.0.0.254"));
         assert_eq!(
             store.get_user(OWNER_USER_ID).unwrap().updated_at,
             before.updated_at
@@ -4425,6 +4509,138 @@ mod tests {
             .create_invite(
                 OWNER_USER_ID,
                 String::from("teammate"),
+                72 * 3600,
+                Some(String::from("teammate@example.com")),
+                None,
+            )
+            .unwrap();
+        personal
+            .revoke_invite(&created.invite.id, OWNER_USER_ID)
+            .unwrap();
+        assert_eq!(
+            personal.update_settings(false, "u-stranger"),
+            Err(IdentityError::UserNotFound)
+        );
+
+        let (server, _) = IdentityStore::open(&server_dir, true, None, None).unwrap();
+        assert_eq!(
+            server.update_settings(true, OWNER_USER_ID),
+            Err(IdentityError::UserNotFound)
+        );
+        assert_eq!(
+            server
+                .create_invite(OWNER_USER_ID, String::from("x"), 3600, None, None)
+                .unwrap_err(),
+            IdentityError::UserNotFound
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a6_f15_0() {
+        let suffix = new_code().unwrap();
+        let dir = std::env::temp_dir().join(format!("loom-personal-owner-admin-{suffix}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let personal_dir = dir.join("personal");
+        let server_dir = dir.join("server");
+        std::fs::create_dir_all(&personal_dir).unwrap();
+        std::fs::create_dir_all(&server_dir).unwrap();
+
+        let (personal, _) = IdentityStore::open(&personal_dir, false, None, None).unwrap();
+        let updated = personal.update_settings(true, OWNER_USER_ID).unwrap();
+        assert!(updated.allow_member_login);
+        let created = personal
+            .create_invite(
+                OWNER_USER_ID,
+                String::from("A"),
+                72 * 3600,
+                Some(String::from("teammate@example.com")),
+                None,
+            )
+            .unwrap();
+        personal
+            .revoke_invite(&created.invite.id, OWNER_USER_ID)
+            .unwrap();
+        assert_eq!(
+            personal.update_settings(false, "u-stranger"),
+            Err(IdentityError::UserNotFound)
+        );
+
+        let (server, _) = IdentityStore::open(&server_dir, true, None, None).unwrap();
+        assert_eq!(
+            server.update_settings(true, OWNER_USER_ID),
+            Err(IdentityError::UserNotFound)
+        );
+        assert_eq!(
+            server
+                .create_invite(OWNER_USER_ID, String::from("x"), 3600, None, None)
+                .unwrap_err(),
+            IdentityError::UserNotFound
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a6_f15_2() {
+        let suffix = new_code().unwrap();
+        let dir = std::env::temp_dir().join(format!("loom-personal-owner-admin-{suffix}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let personal_dir = dir.join("personal");
+        let server_dir = dir.join("server");
+        std::fs::create_dir_all(&personal_dir).unwrap();
+        std::fs::create_dir_all(&server_dir).unwrap();
+
+        let (personal, _) = IdentityStore::open(&personal_dir, false, None, None).unwrap();
+        let updated = personal.update_settings(true, OWNER_USER_ID).unwrap();
+        assert!(updated.allow_member_login);
+        let created = personal
+            .create_invite(
+                OWNER_USER_ID,
+                String::from("Studio"),
+                72 * 3600,
+                Some(String::from("teammate@example.com")),
+                None,
+            )
+            .unwrap();
+        personal
+            .revoke_invite(&created.invite.id, OWNER_USER_ID)
+            .unwrap();
+        assert_eq!(
+            personal.update_settings(false, "u-stranger"),
+            Err(IdentityError::UserNotFound)
+        );
+
+        let (server, _) = IdentityStore::open(&server_dir, true, None, None).unwrap();
+        assert_eq!(
+            server.update_settings(true, OWNER_USER_ID),
+            Err(IdentityError::UserNotFound)
+        );
+        assert_eq!(
+            server
+                .create_invite(OWNER_USER_ID, String::from("x"), 3600, None, None)
+                .unwrap_err(),
+            IdentityError::UserNotFound
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a6_f15_1() {
+        let suffix = new_code().unwrap();
+        let dir = std::env::temp_dir().join(format!("loom-personal-owner-admin-{suffix}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let personal_dir = dir.join("personal");
+        let server_dir = dir.join("server");
+        std::fs::create_dir_all(&personal_dir).unwrap();
+        std::fs::create_dir_all(&server_dir).unwrap();
+
+        let (personal, _) = IdentityStore::open(&personal_dir, false, None, None).unwrap();
+        let updated = personal.update_settings(true, OWNER_USER_ID).unwrap();
+        assert!(updated.allow_member_login);
+        let created = personal
+            .create_invite(
+                OWNER_USER_ID,
+                String::from("同事"),
                 72 * 3600,
                 Some(String::from("teammate@example.com")),
                 None,

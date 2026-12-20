@@ -9153,3 +9153,12 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod a6_f45 {
+use super::*;
+#[test]
+fn generated_contract() {
+for port in [443u16,444,8443,65535]{for name in ["panel.example.invalid","a.example.invalid"]{let expected=url::Url::parse(&format!("https://{name}:{port}")).unwrap();assert!(host_matches_origin(&format!("{}:{port}",name.to_ascii_uppercase()),&expected));if port==443 {assert!(host_matches_origin(name,&expected));}}}
+}
+}

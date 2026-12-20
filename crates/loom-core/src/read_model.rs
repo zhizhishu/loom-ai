@@ -4947,6 +4947,70 @@ mod tests {
     }
 
     #[test]
+    fn a6_f13_1() {
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("A🌱a İ", "a"),
+            vec![(0, 1), (2, 3)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("İstanbul", "i\u{307}"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    #[test]
+    fn a6_f13_0() {
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("A文a İ", "a"),
+            vec![(0, 1), (2, 3)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("İstanbul", "i\u{307}"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    #[test]
+    fn a6_f13_3() {
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("Aßa İ", "a"),
+            vec![(0, 1), (2, 3)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("İstanbul", "i\u{307}"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    #[test]
+    fn a6_f13_2() {
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("Aéa İ", "a"),
+            vec![(0, 1), (2, 3)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("İstanbul", "i\u{307}"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    #[test]
     fn conversation_find_flattens_orders_selects_and_wraps_without_a_database() {
         let matches = flatten_camp_message_find_matches(
             vec![

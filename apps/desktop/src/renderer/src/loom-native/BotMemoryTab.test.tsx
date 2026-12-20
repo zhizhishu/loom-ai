@@ -176,6 +176,69 @@ describe('挂载后的独立记忆 Tab', () => {
     expect(calls[1]?.commandId).toBe(first.commandId)
   })
 
+  it('a6_f30_2 分配响应丢失时保留同一个命令编号，只允许重试同一请求', async () => {
+    let attempts = 0
+    const request = vi.fn(async (method: string, _params?: unknown) => {
+      if (method === 'memory.list') return library
+      if (method === 'memory.assign') {
+        attempts += 1
+        if (attempts === 1) throw new Error('simulated A')
+      }
+      return applied(method)
+    })
+    const host = await mount(request)
+    await click(host, 'bot-memory-assign-legacy-1')
+    await click(host, 'bot-memory-assign-confirm-legacy-1')
+    expect(host.textContent).toContain('分配结果尚未确认')
+    const first = request.mock.calls.find(([method]) => method === 'memory.assign')?.[1] as { commandId: string }
+    await click(host, 'bot-memory-assign-retry-legacy-1')
+    const calls = request.mock.calls.filter(([method]) => method === 'memory.assign').map(([, params]) => params as { commandId: string })
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.commandId).toBe(first.commandId)
+  })
+
+  it('a6_f30_0 分配响应丢失时保留同一个命令编号，只允许重试同一请求', async () => {
+    let attempts = 0
+    const request = vi.fn(async (method: string, _params?: unknown) => {
+      if (method === 'memory.list') return library
+      if (method === 'memory.assign') {
+        attempts += 1
+        if (attempts === 1) throw new Error('timeout')
+      }
+      return applied(method)
+    })
+    const host = await mount(request)
+    await click(host, 'bot-memory-assign-legacy-1')
+    await click(host, 'bot-memory-assign-confirm-legacy-1')
+    expect(host.textContent).toContain('分配结果尚未确认')
+    const first = request.mock.calls.find(([method]) => method === 'memory.assign')?.[1] as { commandId: string }
+    await click(host, 'bot-memory-assign-retry-legacy-1')
+    const calls = request.mock.calls.filter(([method]) => method === 'memory.assign').map(([, params]) => params as { commandId: string })
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.commandId).toBe(first.commandId)
+  })
+
+  it('a6_f30_1 分配响应丢失时保留同一个命令编号，只允许重试同一请求', async () => {
+    let attempts = 0
+    const request = vi.fn(async (method: string, _params?: unknown) => {
+      if (method === 'memory.list') return library
+      if (method === 'memory.assign') {
+        attempts += 1
+        if (attempts === 1) throw new Error('connection closed')
+      }
+      return applied(method)
+    })
+    const host = await mount(request)
+    await click(host, 'bot-memory-assign-legacy-1')
+    await click(host, 'bot-memory-assign-confirm-legacy-1')
+    expect(host.textContent).toContain('分配结果尚未确认')
+    const first = request.mock.calls.find(([method]) => method === 'memory.assign')?.[1] as { commandId: string }
+    await click(host, 'bot-memory-assign-retry-legacy-1')
+    const calls = request.mock.calls.filter(([method]) => method === 'memory.assign').map(([, params]) => params as { commandId: string })
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.commandId).toBe(first.commandId)
+  })
+
   it('冲突被拒绝时不虚构成功，刷新权威列表并说明要先核对', async () => {
     const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === 'memory.list') return library

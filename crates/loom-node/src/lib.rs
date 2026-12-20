@@ -378,6 +378,38 @@ mod pairing_stdin_tests {
             "owned-pair-code"
         );
     }
+
+    #[test]
+    fn a6_f18_0() {
+        assert_eq!(
+            read_pair_code(&b"demo-code-1\r\n"[..]).unwrap(),
+            "demo-code-1"
+        );
+    }
+
+    #[test]
+    fn a6_f18_2() {
+        assert_eq!(
+            read_pair_code(&b"fixture000\r\n"[..]).unwrap(),
+            "fixture000"
+        );
+    }
+
+    #[test]
+    fn a6_f18_1() {
+        assert_eq!(
+            read_pair_code(&b"demo-code-2\r\n"[..]).unwrap(),
+            "demo-code-2"
+        );
+    }
+
+    #[test]
+    fn a6_f18_3() {
+        assert_eq!(
+            read_pair_code(&b"TEST-LABEL\r\n"[..]).unwrap(),
+            "TEST-LABEL"
+        );
+    }
     #[test]
     fn rejects_missing_oversized_or_control_content() {
         assert!(read_pair_code(&b"\n"[..]).is_err());

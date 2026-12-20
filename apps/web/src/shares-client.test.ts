@@ -54,6 +54,42 @@ describe('shareStatus / shareTimestampMs / formatShareTime', () => {
     expect(shareTimestampMs('2026-12-03T12:00:00Z')).toBe(now)
     expect(formatShareTime('2026-12-03T12:00:00Z')).not.toBe('')
   })
+
+  it('a6_f37_1 撤销优先于过期；过期以毫秒比较；未知时间不显示', () => {
+    const now = Date.parse('2028-12-03T12:00:00Z')
+    expect(shareStatus(row({ revokedAt: '2028-12-01T00:00:00Z', expiresAt: '2028-12-10T00:00:00Z' }), now)).toBe('revoked')
+    expect(shareStatus(row({ expiresAt: '2028-12-03T11:00:00Z' }), now)).toBe('expired')
+    expect(shareStatus(row({ expiresAt: '2028-12-03T13:00:00Z' }), now)).toBe('active')
+    expect(shareStatus(row(), now)).toBe('active')
+    expect(shareTimestampMs('not-a-date')).toBeNull()
+    expect(shareTimestampMs(null)).toBeNull()
+    expect(shareTimestampMs('2028-12-03T12:00:00Z')).toBe(now)
+    expect(formatShareTime('2028-12-03T12:00:00Z')).not.toBe('')
+  })
+
+  it('a6_f37_0 撤销优先于过期；过期以毫秒比较；未知时间不显示', () => {
+    const now = Date.parse('2024-12-03T12:00:00Z')
+    expect(shareStatus(row({ revokedAt: '2024-12-01T00:00:00Z', expiresAt: '2024-12-10T00:00:00Z' }), now)).toBe('revoked')
+    expect(shareStatus(row({ expiresAt: '2024-12-03T11:00:00Z' }), now)).toBe('expired')
+    expect(shareStatus(row({ expiresAt: '2024-12-03T13:00:00Z' }), now)).toBe('active')
+    expect(shareStatus(row(), now)).toBe('active')
+    expect(shareTimestampMs('not-a-date')).toBeNull()
+    expect(shareTimestampMs(null)).toBeNull()
+    expect(shareTimestampMs('2024-12-03T12:00:00Z')).toBe(now)
+    expect(formatShareTime('2024-12-03T12:00:00Z')).not.toBe('')
+  })
+
+  it('a6_f37_2 撤销优先于过期；过期以毫秒比较；未知时间不显示', () => {
+    const now = Date.parse('2031-12-03T12:00:00Z')
+    expect(shareStatus(row({ revokedAt: '2031-12-01T00:00:00Z', expiresAt: '2031-12-10T00:00:00Z' }), now)).toBe('revoked')
+    expect(shareStatus(row({ expiresAt: '2031-12-03T11:00:00Z' }), now)).toBe('expired')
+    expect(shareStatus(row({ expiresAt: '2031-12-03T13:00:00Z' }), now)).toBe('active')
+    expect(shareStatus(row(), now)).toBe('active')
+    expect(shareTimestampMs('not-a-date')).toBeNull()
+    expect(shareTimestampMs(null)).toBeNull()
+    expect(shareTimestampMs('2031-12-03T12:00:00Z')).toBe(now)
+    expect(formatShareTime('2031-12-03T12:00:00Z')).not.toBe('')
+  })
 })
 
 describe('stableSourceKey / shareSourceMode', () => {

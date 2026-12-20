@@ -962,6 +962,114 @@ mod tests {
     }
 
     #[test]
+    fn a6_f02_0() {
+        let users = vec![
+            "I do not prefer blue.".into(),
+            "记住我喜欢深色模式。".into(),
+        ];
+        let parsed=model_candidates(r#"<think>private thought</think>[{"kind":"preference","body":"我喜欢深色模式","quote":"记住我喜欢深色模式"}]"#).unwrap();
+        assert!(grounded(&parsed[0], &users));
+        for (body, quote) in [
+            ("prefer blue", "prefer blue"),
+            ("prefer blue", "I do not prefer blue"),
+            ("assistant-only", "assistant-only"),
+            ("new memory", "记住我喜欢深色模式"),
+        ] {
+            assert!(!grounded(
+                &Candidate {
+                    kind: MemoryKind::Preference,
+                    body: body.into(),
+                    quote: quote.into()
+                },
+                &users
+            ));
+        }
+        assert!(model_candidates("<think>unclosed []").is_none());
+        assert!(model_candidates("[]").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a6_f02_2() {
+        let users = vec![
+            "I do not prefer quiet.".into(),
+            "记住我喜欢深色模式。".into(),
+        ];
+        let parsed=model_candidates(r#"<think>private thought</think>[{"kind":"preference","body":"我喜欢深色模式","quote":"记住我喜欢深色模式"}]"#).unwrap();
+        assert!(grounded(&parsed[0], &users));
+        for (body, quote) in [
+            ("prefer quiet", "prefer quiet"),
+            ("prefer quiet", "I do not prefer quiet"),
+            ("assistant-only", "assistant-only"),
+            ("new memory", "记住我喜欢深色模式"),
+        ] {
+            assert!(!grounded(
+                &Candidate {
+                    kind: MemoryKind::Preference,
+                    body: body.into(),
+                    quote: quote.into()
+                },
+                &users
+            ));
+        }
+        assert!(model_candidates("<think>unclosed []").is_none());
+        assert!(model_candidates("[]").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a6_f02_3() {
+        let users = vec![
+            "I do not prefer gentle.".into(),
+            "记住我喜欢深色模式。".into(),
+        ];
+        let parsed=model_candidates(r#"<think>private thought</think>[{"kind":"preference","body":"我喜欢深色模式","quote":"记住我喜欢深色模式"}]"#).unwrap();
+        assert!(grounded(&parsed[0], &users));
+        for (body, quote) in [
+            ("prefer gentle", "prefer gentle"),
+            ("prefer gentle", "I do not prefer gentle"),
+            ("assistant-only", "assistant-only"),
+            ("new memory", "记住我喜欢深色模式"),
+        ] {
+            assert!(!grounded(
+                &Candidate {
+                    kind: MemoryKind::Preference,
+                    body: body.into(),
+                    quote: quote.into()
+                },
+                &users
+            ));
+        }
+        assert!(model_candidates("<think>unclosed []").is_none());
+        assert!(model_candidates("[]").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a6_f02_1() {
+        let users = vec![
+            "I do not prefer warm.".into(),
+            "记住我喜欢深色模式。".into(),
+        ];
+        let parsed=model_candidates(r#"<think>private thought</think>[{"kind":"preference","body":"我喜欢深色模式","quote":"记住我喜欢深色模式"}]"#).unwrap();
+        assert!(grounded(&parsed[0], &users));
+        for (body, quote) in [
+            ("prefer warm", "prefer warm"),
+            ("prefer warm", "I do not prefer warm"),
+            ("assistant-only", "assistant-only"),
+            ("new memory", "记住我喜欢深色模式"),
+        ] {
+            assert!(!grounded(
+                &Candidate {
+                    kind: MemoryKind::Preference,
+                    body: body.into(),
+                    quote: quote.into()
+                },
+                &users
+            ));
+        }
+        assert!(model_candidates("<think>unclosed []").is_none());
+        assert!(model_candidates("[]").unwrap().is_empty());
+    }
+
+    #[test]
     fn recent_run_window_and_scope_are_bounded() {
         let mut s = State::default();
         for i in 0..503 {
@@ -1024,6 +1132,362 @@ mod tests {
                 1,
                 MemoryKind::Preference,
                 "I prefer cobalt",
+            )?
+            .unwrap();
+        let item = svc
+            .propose_companion_candidate(
+                &mut db,
+                "agent_1",
+                "x",
+                "run-x",
+                1,
+                MemoryKind::Preference,
+                "I prefer lilac",
+            )?
+            .unwrap();
+        let distiller = Distiller::default();
+        std::fs::create_dir(dir.join(FILE))?;
+        let forget = user_command_envelope(
+            "forget-x".into(),
+            ForgetMemoryCommand {
+                memory_id: memory.clone(),
+                expected_version: 1,
+            },
+        );
+        let reject = user_command_envelope(
+            "reject-x".into(),
+            RejectHearthReviewItemCommand {
+                review_item_id: item.clone(),
+                expected_review_item_version: 1,
+            },
+        );
+        assert_eq!(
+            distiller
+                .with_suppression(&dir, &mut db, false, &memory, 1, |db| svc
+                    .forget(db, &forget))?
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        assert_eq!(
+            distiller
+                .with_suppression(&dir, &mut db, true, &item, 1, |db| svc
+                    .reject_hearth_review_item(db, &reject))?
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        let settled: bool = db.connection().query_row("SELECT
+            EXISTS(SELECT 1 FROM memory WHERE id=?1 AND lifecycle_status='forgotten') AND
+            EXISTS(SELECT 1 FROM hearth_review_item WHERE id=?2 AND status='rejected' AND candidate_body IS NULL)",
+            params![memory, item], |r| r.get(0))?;
+        assert!(settled);
+        fixture(&db, "y", "/project", words)?;
+        let db = Arc::new(Mutex::new(db));
+        assert!(distiller.run(&db, &dir, Some("run-x")).await.is_err());
+        std::fs::remove_dir(dir.join(FILE))?;
+        for (engine, run) in [(&distiller, "run-x"), (&Distiller::default(), "run-y")] {
+            let r = engine.run(&db, &dir, Some(run)).await?;
+            assert_eq!(r["proposedCount"], 0);
+            assert_eq!(r["appliedCount"], 0);
+            let saved = State::read(&dir)?;
+            assert!(saved.done_runs.contains_key(run));
+            assert_eq!(saved.dismissed_digests.len(), 2);
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a6_f03_1() -> Result<()> {
+        use crate::{
+            application::user_command_envelope,
+            command::CommandResultStatus,
+            memory::{ForgetMemoryCommand, RejectHearthReviewItemCommand},
+        };
+        let dir = std::env::temp_dir().join(format!("loom-distill-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        let words = "I prefer amber. I prefer lilac.";
+        fixture(&db, "x", "/project", words)?;
+        let svc = MemoryService::default();
+        let memory = svc
+            .upsert_inferred_companion_memory(
+                &mut db,
+                "agent_1",
+                "x",
+                "run-x",
+                1,
+                MemoryKind::Preference,
+                "I prefer amber",
+            )?
+            .unwrap();
+        let item = svc
+            .propose_companion_candidate(
+                &mut db,
+                "agent_1",
+                "x",
+                "run-x",
+                1,
+                MemoryKind::Preference,
+                "I prefer lilac",
+            )?
+            .unwrap();
+        let distiller = Distiller::default();
+        std::fs::create_dir(dir.join(FILE))?;
+        let forget = user_command_envelope(
+            "forget-x".into(),
+            ForgetMemoryCommand {
+                memory_id: memory.clone(),
+                expected_version: 1,
+            },
+        );
+        let reject = user_command_envelope(
+            "reject-x".into(),
+            RejectHearthReviewItemCommand {
+                review_item_id: item.clone(),
+                expected_review_item_version: 1,
+            },
+        );
+        assert_eq!(
+            distiller
+                .with_suppression(&dir, &mut db, false, &memory, 1, |db| svc
+                    .forget(db, &forget))?
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        assert_eq!(
+            distiller
+                .with_suppression(&dir, &mut db, true, &item, 1, |db| svc
+                    .reject_hearth_review_item(db, &reject))?
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        let settled: bool = db.connection().query_row("SELECT
+            EXISTS(SELECT 1 FROM memory WHERE id=?1 AND lifecycle_status='forgotten') AND
+            EXISTS(SELECT 1 FROM hearth_review_item WHERE id=?2 AND status='rejected' AND candidate_body IS NULL)",
+            params![memory, item], |r| r.get(0))?;
+        assert!(settled);
+        fixture(&db, "y", "/project", words)?;
+        let db = Arc::new(Mutex::new(db));
+        assert!(distiller.run(&db, &dir, Some("run-x")).await.is_err());
+        std::fs::remove_dir(dir.join(FILE))?;
+        for (engine, run) in [(&distiller, "run-x"), (&Distiller::default(), "run-y")] {
+            let r = engine.run(&db, &dir, Some(run)).await?;
+            assert_eq!(r["proposedCount"], 0);
+            assert_eq!(r["appliedCount"], 0);
+            let saved = State::read(&dir)?;
+            assert!(saved.done_runs.contains_key(run));
+            assert_eq!(saved.dismissed_digests.len(), 2);
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a6_f03_2() -> Result<()> {
+        use crate::{
+            application::user_command_envelope,
+            command::CommandResultStatus,
+            memory::{ForgetMemoryCommand, RejectHearthReviewItemCommand},
+        };
+        let dir = std::env::temp_dir().join(format!("loom-distill-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        let words = "I prefer indigo. I prefer lilac.";
+        fixture(&db, "x", "/project", words)?;
+        let svc = MemoryService::default();
+        let memory = svc
+            .upsert_inferred_companion_memory(
+                &mut db,
+                "agent_1",
+                "x",
+                "run-x",
+                1,
+                MemoryKind::Preference,
+                "I prefer indigo",
+            )?
+            .unwrap();
+        let item = svc
+            .propose_companion_candidate(
+                &mut db,
+                "agent_1",
+                "x",
+                "run-x",
+                1,
+                MemoryKind::Preference,
+                "I prefer lilac",
+            )?
+            .unwrap();
+        let distiller = Distiller::default();
+        std::fs::create_dir(dir.join(FILE))?;
+        let forget = user_command_envelope(
+            "forget-x".into(),
+            ForgetMemoryCommand {
+                memory_id: memory.clone(),
+                expected_version: 1,
+            },
+        );
+        let reject = user_command_envelope(
+            "reject-x".into(),
+            RejectHearthReviewItemCommand {
+                review_item_id: item.clone(),
+                expected_review_item_version: 1,
+            },
+        );
+        assert_eq!(
+            distiller
+                .with_suppression(&dir, &mut db, false, &memory, 1, |db| svc
+                    .forget(db, &forget))?
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        assert_eq!(
+            distiller
+                .with_suppression(&dir, &mut db, true, &item, 1, |db| svc
+                    .reject_hearth_review_item(db, &reject))?
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        let settled: bool = db.connection().query_row("SELECT
+            EXISTS(SELECT 1 FROM memory WHERE id=?1 AND lifecycle_status='forgotten') AND
+            EXISTS(SELECT 1 FROM hearth_review_item WHERE id=?2 AND status='rejected' AND candidate_body IS NULL)",
+            params![memory, item], |r| r.get(0))?;
+        assert!(settled);
+        fixture(&db, "y", "/project", words)?;
+        let db = Arc::new(Mutex::new(db));
+        assert!(distiller.run(&db, &dir, Some("run-x")).await.is_err());
+        std::fs::remove_dir(dir.join(FILE))?;
+        for (engine, run) in [(&distiller, "run-x"), (&Distiller::default(), "run-y")] {
+            let r = engine.run(&db, &dir, Some(run)).await?;
+            assert_eq!(r["proposedCount"], 0);
+            assert_eq!(r["appliedCount"], 0);
+            let saved = State::read(&dir)?;
+            assert!(saved.done_runs.contains_key(run));
+            assert_eq!(saved.dismissed_digests.len(), 2);
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a6_f03_3() -> Result<()> {
+        use crate::{
+            application::user_command_envelope,
+            command::CommandResultStatus,
+            memory::{ForgetMemoryCommand, RejectHearthReviewItemCommand},
+        };
+        let dir = std::env::temp_dir().join(format!("loom-distill-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        let words = "I prefer violet. I prefer lilac.";
+        fixture(&db, "x", "/project", words)?;
+        let svc = MemoryService::default();
+        let memory = svc
+            .upsert_inferred_companion_memory(
+                &mut db,
+                "agent_1",
+                "x",
+                "run-x",
+                1,
+                MemoryKind::Preference,
+                "I prefer violet",
+            )?
+            .unwrap();
+        let item = svc
+            .propose_companion_candidate(
+                &mut db,
+                "agent_1",
+                "x",
+                "run-x",
+                1,
+                MemoryKind::Preference,
+                "I prefer lilac",
+            )?
+            .unwrap();
+        let distiller = Distiller::default();
+        std::fs::create_dir(dir.join(FILE))?;
+        let forget = user_command_envelope(
+            "forget-x".into(),
+            ForgetMemoryCommand {
+                memory_id: memory.clone(),
+                expected_version: 1,
+            },
+        );
+        let reject = user_command_envelope(
+            "reject-x".into(),
+            RejectHearthReviewItemCommand {
+                review_item_id: item.clone(),
+                expected_review_item_version: 1,
+            },
+        );
+        assert_eq!(
+            distiller
+                .with_suppression(&dir, &mut db, false, &memory, 1, |db| svc
+                    .forget(db, &forget))?
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        assert_eq!(
+            distiller
+                .with_suppression(&dir, &mut db, true, &item, 1, |db| svc
+                    .reject_hearth_review_item(db, &reject))?
+                .result
+                .status,
+            CommandResultStatus::Applied
+        );
+        let settled: bool = db.connection().query_row("SELECT
+            EXISTS(SELECT 1 FROM memory WHERE id=?1 AND lifecycle_status='forgotten') AND
+            EXISTS(SELECT 1 FROM hearth_review_item WHERE id=?2 AND status='rejected' AND candidate_body IS NULL)",
+            params![memory, item], |r| r.get(0))?;
+        assert!(settled);
+        fixture(&db, "y", "/project", words)?;
+        let db = Arc::new(Mutex::new(db));
+        assert!(distiller.run(&db, &dir, Some("run-x")).await.is_err());
+        std::fs::remove_dir(dir.join(FILE))?;
+        for (engine, run) in [(&distiller, "run-x"), (&Distiller::default(), "run-y")] {
+            let r = engine.run(&db, &dir, Some(run)).await?;
+            assert_eq!(r["proposedCount"], 0);
+            assert_eq!(r["appliedCount"], 0);
+            let saved = State::read(&dir)?;
+            assert!(saved.done_runs.contains_key(run));
+            assert_eq!(saved.dismissed_digests.len(), 2);
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a6_f03_0() -> Result<()> {
+        use crate::{
+            application::user_command_envelope,
+            command::CommandResultStatus,
+            memory::{ForgetMemoryCommand, RejectHearthReviewItemCommand},
+        };
+        let dir = std::env::temp_dir().join(format!("loom-distill-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        let words = "I prefer blue. I prefer lilac.";
+        fixture(&db, "x", "/project", words)?;
+        let svc = MemoryService::default();
+        let memory = svc
+            .upsert_inferred_companion_memory(
+                &mut db,
+                "agent_1",
+                "x",
+                "run-x",
+                1,
+                MemoryKind::Preference,
+                "I prefer blue",
             )?
             .unwrap();
         let item = svc

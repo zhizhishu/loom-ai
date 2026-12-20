@@ -333,6 +333,63 @@ describe('Per-assistant suggestions (fixture receipts)', () => {
     expect(writes(request.mock.calls).map(([method]) => method)).toEqual([acceptReview])
   })
 
+  it('a6_f31_0 does not repeat a confirmed acceptance if its list refresh fails', async () => {
+    let acceptedOnce = false, failRead = true
+    const request = fixture((method, params) => {
+      if (method === listReviews) return acceptedOnce ? [] : [reviewItem]
+      if (method === acceptReview) { acceptedOnce = true; return accepted(params.commandId!) }
+      if (method === 'memory.list' && acceptedOnce) {
+        if (failRead) { failRead = false; throw Error('read deferred') }
+        return { ...library, memories: [...library.memories, memory({ id: 'settled', currentBody: reviewItem.candidateBody })] }
+      }
+    })
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-suggestion-accept-review-1'))
+    expect(host.textContent).toContain('已处理，但列表刷新失败')
+    expect(id(host, 'memory-suggestion-review-1')).toBeNull()
+    await clickElement(buttonWithText(host, '刷新列表'))
+    expect(id(host, 'memory-row-settled')?.textContent).toContain(reviewItem.candidateBody)
+    expect(writes(request.mock.calls).map(([method]) => method)).toEqual([acceptReview])
+  })
+
+  it('a6_f31_1 does not repeat a confirmed acceptance if its list refresh fails', async () => {
+    let acceptedOnce = false, failRead = true
+    const request = fixture((method, params) => {
+      if (method === listReviews) return acceptedOnce ? [] : [reviewItem]
+      if (method === acceptReview) { acceptedOnce = true; return accepted(params.commandId!) }
+      if (method === 'memory.list' && acceptedOnce) {
+        if (failRead) { failRead = false; throw Error('temporary list failure') }
+        return { ...library, memories: [...library.memories, memory({ id: 'settled', currentBody: reviewItem.candidateBody })] }
+      }
+    })
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-suggestion-accept-review-1'))
+    expect(host.textContent).toContain('已处理，但列表刷新失败')
+    expect(id(host, 'memory-suggestion-review-1')).toBeNull()
+    await clickElement(buttonWithText(host, '刷新列表'))
+    expect(id(host, 'memory-row-settled')?.textContent).toContain(reviewItem.candidateBody)
+    expect(writes(request.mock.calls).map(([method]) => method)).toEqual([acceptReview])
+  })
+
+  it('a6_f31_2 does not repeat a confirmed acceptance if its list refresh fails', async () => {
+    let acceptedOnce = false, failRead = true
+    const request = fixture((method, params) => {
+      if (method === listReviews) return acceptedOnce ? [] : [reviewItem]
+      if (method === acceptReview) { acceptedOnce = true; return accepted(params.commandId!) }
+      if (method === 'memory.list' && acceptedOnce) {
+        if (failRead) { failRead = false; throw Error('模拟读取失败') }
+        return { ...library, memories: [...library.memories, memory({ id: 'settled', currentBody: reviewItem.candidateBody })] }
+      }
+    })
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-suggestion-accept-review-1'))
+    expect(host.textContent).toContain('已处理，但列表刷新失败')
+    expect(id(host, 'memory-suggestion-review-1')).toBeNull()
+    await clickElement(buttonWithText(host, '刷新列表'))
+    expect(id(host, 'memory-row-settled')?.textContent).toContain(reviewItem.candidateBody)
+    expect(writes(request.mock.calls).map(([method]) => method)).toEqual([acceptReview])
+  })
+
   it('keeps the row and edited draft when Core explicitly rejects it', async () => {
     const request = fixture((method, params) => method === listReviews ? [reviewItem] : method === acceptReview
       ? { ...applied(method), commandId: params.commandId, status: 'rejected', code: 'memory.capacity_exceeded', payload: { message: 'No room' } } : undefined)

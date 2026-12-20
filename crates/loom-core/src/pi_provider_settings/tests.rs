@@ -441,6 +441,81 @@ fn an_explicit_reasoning_choice_overrides_the_model_id_suggestion() {
 }
 
 #[test]
+fn a6_f21_0() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let mut params = saved_params(None, 0);
+    params.model_id = "deepseek-reasoner".into();
+    params.reasoning = Some(false);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], false);
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        models["providers"][PROVIDER_ID]["models"][0]["reasoning"],
+        false
+    );
+    // An already stored model follows the form's current choice on a later save.
+    let mut params = saved_params(None, 0);
+    params.model_id = "deepseek-reasoner".into();
+    params.reasoning = Some(true);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], true);
+}
+
+#[test]
+fn a6_f21_2() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let mut params = saved_params(None, 0);
+    params.model_id = "fixture-v1".into();
+    params.reasoning = Some(false);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], false);
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        models["providers"][PROVIDER_ID]["models"][0]["reasoning"],
+        false
+    );
+    // An already stored model follows the form's current choice on a later save.
+    let mut params = saved_params(None, 0);
+    params.model_id = "fixture-v1".into();
+    params.reasoning = Some(true);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], true);
+}
+
+#[test]
+fn a6_f21_1() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let mut params = saved_params(None, 0);
+    params.model_id = "custom-chat".into();
+    params.reasoning = Some(false);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], false);
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        models["providers"][PROVIDER_ID]["models"][0]["reasoning"],
+        false
+    );
+    // An already stored model follows the form's current choice on a later save.
+    let mut params = saved_params(None, 0);
+    params.model_id = "custom-chat".into();
+    params.reasoning = Some(true);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["reasoning"], true);
+}
+
+#[test]
 fn a_save_request_without_reasoning_still_deserializes() {
     let params: SaveParams = serde_json::from_value(json!({
         "baseUrl": "https://gateway.example/v1",
