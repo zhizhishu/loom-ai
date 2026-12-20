@@ -1,10 +1,6 @@
 // @vitest-environment happy-dom
-/**
- * Wave 9 Memory Web regression: the settings Memory panel must expose create, revise, review
- * schedule and the pending-review dialog on the native Web entry; the assistant Memory tab must
- * create/revise through the same RPC contract and confirm forget through a real centered alert
- * dialog. Radix dialogs portal, so the MemoryLibrary assertions query `document`; the independent
- * BotMemoryTab mount keeps its local forget dialog inside its own host (the historical contract).
+/** Exercise the actual lazy Web settings entry and the standalone assistant tab.
+ * RPCs below are fixtures; real phone Host round-trips live in scripts/lib/memory-web-ui.test.mjs.
  */
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -18,7 +14,7 @@ import type {
 } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { ThreadClientProvider, type ThreadClient } from '../camp-client'
-import { BotMemoryTab, suggestedRetrievalKeys } from './BotMemoryTab'
+import { BotMemoryTab } from './BotMemoryTab'
 import { MemorySection } from './SettingsPersonal'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -55,7 +51,8 @@ const ownMemory = memory({
 const retiredMemory = memory({
   id: 'own-retired', lifecycle: 'retired', retiredAt: at, currentBody: '已经停用的旧约定'
 })
-const library: MemoryLibraryView = { memories: [ownMemory, retiredMemory], capacities: [] }
+const otherMemory = memory({ id: 'other-1', companionAgentId: 'bot-b', currentBody: '另一个助手的正文' })
+const library: MemoryLibraryView = { memories: [ownMemory, retiredMemory, otherMemory], capacities: [] }
 
 const reviewItem: HearthReviewItem = {
   reviewItemId: 'review-1', requestedAction: 'add', status: 'pending', stale: false, version: 1,
@@ -137,195 +134,212 @@ function memoryClient(request: ReturnType<typeof vi.fn>): ThreadClient {
   } as unknown as ThreadClient
 }
 
-function memoryRequests(overrides?: (method: string) => Promise<unknown> | null): ReturnType<typeof vi.fn> {
-  return vi.fn(async (method: string, _params?: unknown) => {
-    if (method === 'memory.list') return library
-    if (method === 'memory.hearthReviewItems.list') return [reviewItem]
-    return overrides?.(method) ?? applied(method)
-  })
+const listReviews = 'memory.hearthReviewItems.list'
+const acceptReview = 'memory.hearthReviewItems.accept'
+const rejectReview = 'memory.hearthReviewItems.reject'
+const id = (root: ParentNode, value: string) => root.querySelector<HTMLElement>(`[data-testid="${value}"]`)
+
+type RequestParams = { commandId?: string; command?: Record<string, unknown> }
+function fixture(handler?: (method: string, params: RequestParams) => unknown) {
+  return vi.fn(async (method: string, params: RequestParams = {}) => handler?.(method, params)
+    ?? (method === 'memory.list' ? library : method === listReviews ? [] : applied(method)))
 }
 
-async function chooseMemoryOption(trigger: HTMLButtonElement, value: string): Promise<void> {
-  await act(async () => {
-    trigger.focus()
-    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
-    await flush()
-  })
-  let item = document.querySelector<HTMLElement>(`[data-memory-choice-value="${value}"]`)
-  if (!item) {
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
-      trigger.click()
-      await flush()
-    })
-    item = document.querySelector<HTMLElement>(`[data-memory-choice-value="${value}"]`)
+function assertLegalKeys(value: unknown): void {
+  expect(Array.isArray(value)).toBe(true)
+  const keys = value as string[]
+  expect(keys.length).toBeGreaterThanOrEqual(1)
+  expect(keys.length).toBeLessThanOrEqual(3)
+  const encoder = new TextEncoder()
+  let total = 0
+  for (const key of keys) {
+    expect(typeof key).toBe('string')
+    expect(key).toBe(key.trim())
+    expect(/[|\p{Cc}]/u.test(key)).toBe(false)
+    expect(['memory', 'remember', 'important', 'general', 'note', 'thing', 'stuff', '记忆', '重要', '通用', '其他']).not.toContain(key.toLowerCase())
+    const bytes = encoder.encode(key).length
+    expect(bytes).toBeGreaterThanOrEqual(2)
+    expect(bytes).toBeLessThanOrEqual(24)
+    total += bytes
   }
-  if (!item) throw new Error(`missing memory choice ${value}`)
-  await act(async () => {
-    item!.focus()
-    item!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
-    await flush()
-  })
-  if (item!.isConnected) {
-    await act(async () => {
-      item!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }))
-      item!.click()
-      await flush()
-    })
-  }
+  expect(total).toBeLessThanOrEqual(48)
 }
 
-describe('MemorySection/MemoryLibrary wiring', () => {
-  it('mounts the lazy Memory panel inside the settings section', async () => {
-    const request = memoryRequests()
-    const host = await mount(
-      <ThreadClientProvider client={memoryClient(request)}>
-        <MemorySection
-          agents={[agent]}
-          environment={{ client: memoryClient(request) } as unknown as BusinessEnvironment}
-          theme="day"
-          onTheme={() => {}}
-          onConnections={() => {}}
-          onRuntime={() => {}}
-        />
-      </ThreadClientProvider>
-    )
-    await waitFor(() => host.textContent?.includes('这个助手自己的偏好') === true)
+async function mountSettings(request: ReturnType<typeof fixture>): Promise<HTMLElement> {
+  const client = memoryClient(request)
+  const host = await mount(
+    <ThreadClientProvider client={client}>
+      <MemorySection agents={[agent, otherAgent]} environment={{ client } as unknown as BusinessEnvironment}
+        theme="day" onTheme={() => {}} onConnections={() => {}} onRuntime={() => {}} />
+    </ThreadClientProvider>
+  )
+  await waitFor(() => Boolean(id(host, 'memory-row-own-1')))
+  return host
+}
+
+describe('Memory settings: single-column feed', () => {
+  it('filters by assistant, preselects the filtered owner and creates from the body alone', async () => {
+    const request = fixture()
+    const host = await mountSettings(request)
+    expect(id(host, 'memory-suggestions-banner')).toBeNull()
+    expect(host.querySelector('[data-memory-owner="unassigned"]')).toBeNull()
+    expect(id(host, 'memory-row-other-1')).not.toBeNull()
+
+    await clickElement(host.querySelector('[data-memory-owner="bot-b"]'))
+    expect(id(host, 'memory-row-own-1')).toBeNull()
+    expect(id(host, 'memory-row-other-1')?.textContent).toContain(otherMemory.currentBody)
+    await clickElement(id(host, 'memory-create-button'))
+    const form = document.querySelector<HTMLElement>('.memory-editor-dialog')!
+    expect(form.querySelector('#memory-key-input')).toBeNull()
+    await setValue(form.querySelector('#memory-body-input'), '用条目记录本周进展')
+    const save = id(form, 'memory-save') as HTMLButtonElement
+    expect(save.disabled).toBe(false)
+    await clickElement(save)
+    const params = request.mock.calls.find(([method]) => method === 'memory.create')?.[1]
+    expect(params).toMatchObject({ commandId: expect.any(String), command: {
+      scope: 'companion', kind: 'preference', body: '用条目记录本周进展', companionAgentId: 'bot-b',
+      relationshipAgentIds: [], direction: null, directedActorAgentId: null, reviewAfter: null
+    } })
+    assertLegalKeys(params?.command?.retrievalKeys)
+    await waitFor(() => !document.querySelector('.memory-editor-dialog'))
+    await clickElement(host.querySelector('[data-memory-owner="all"]'))
+    expect(id(host, 'memory-row-own-1')).not.toBeNull()
+  })
+
+  it('revises the selected card in place with its authoritative revision and version', async () => {
+    const request = fixture()
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-revise-own-1'))
+    const row = id(host, 'memory-row-own-1')!
+    expect(document.querySelector('.memory-editor-dialog')).toBeNull()
+    const input = row.querySelector<HTMLTextAreaElement>('textarea')!
+    expect(input.value).toBe(ownMemory.currentBody)
+    await setValue(input, '部署后核对冒烟结果')
+    await clickElement(id(row, 'memory-inline-save-own-1'))
+    const params = request.mock.calls.find(([method]) => method === 'memory.revise')?.[1]
+    expect(params).toMatchObject({ commandId: expect.any(String), command: {
+      memoryId: 'own-1', expectedVersion: 3, baseRevisionId: 'revision-1', body: '部署后核对冒烟结果'
+    } })
+    assertLegalKeys(params?.command?.retrievalKeys)
+  })
+
+  it('requires the centered alert dialog to confirm before forgetting', async () => {
+    const request = fixture()
+    const host = await mountSettings(request)
+    const open = () => clickElement(id(host, 'memory-forget-own-1'))
+    const dialog = () => document.querySelector<HTMLElement>('.ln-confirm-dialog[role="alertdialog"]')!
+    await open()
+    expect(dialog().textContent).toContain('将清除正文、检索词与受控候选内容，且无法恢复。')
+    await clickElement(buttonWithText(dialog(), '取消'))
+    expect(request.mock.calls.filter(([method]) => method === 'memory.forget')).toHaveLength(0)
+    await open()
+    await clickElement(dialog().querySelector('button.is-danger'))
+    expect(request.mock.calls.filter(([method]) => method === 'memory.forget')).toEqual([
+      ['memory.forget', { commandId: expect.any(String), command: { memoryId: 'own-1', expectedVersion: 3 } }]
+    ])
   })
 })
 
-describe('MemoryLibrary Web surfaces', () => {
-  it('creates, revises, schedules a review and shows the pending review dialog inside MemorySection', async () => {
-    const request = memoryRequests()
-    const host = await mount(
-      <ThreadClientProvider client={memoryClient(request)}>
-        <MemorySection
-          agents={[agent]}
-          environment={{ client: memoryClient(request) } as unknown as BusinessEnvironment}
-          theme="day"
-          onTheme={() => {}}
-          onConnections={() => {}}
-          onRuntime={() => {}}
-        />
-      </ThreadClientProvider>
-    )
-    await waitFor(() => host.textContent?.includes('这个助手自己的偏好') === true)
+describe('Inline suggestion actions (fixture receipts)', () => {
+  const memoryWrites = (calls: Array<[string, RequestParams?]>) =>
+    calls.filter(([m]) => m.startsWith('memory.') && m !== listReviews && m !== 'memory.list')
 
-    // Create stays disabled until an assistant is chosen, then submits a companion memory with
-    // the user-entered retrieval key. The create dialog closes before the next interaction.
-    const create = host.querySelector<HTMLButtonElement>('.ln-settings-section-action .ln-action.is-primary')
-    expect(create?.textContent).toContain('新增')
-    await clickElement(create)
-    const createDialog = document.querySelector<HTMLElement>('.memory-editor-dialog')
-    expect(createDialog).not.toBeNull()
-    expect(createDialog?.textContent).toContain('新增记忆')
-    await setValue(createDialog!.querySelector<HTMLTextAreaElement>('#memory-body-input'), '新增的助手偏好正文')
-    const createSave = createDialog!.querySelector<HTMLButtonElement>('.app-dialog-footer .ln-action.is-primary')
-    expect(createSave?.disabled).toBe(true)
-    const triggers = createDialog!.querySelectorAll<HTMLButtonElement>('.memory-choice-trigger')
-    await chooseMemoryOption(triggers[triggers.length - 1], 'bot-a')
-    await setValue(createDialog!.querySelector<HTMLInputElement>('#memory-key-input'), '新增检索词')
-    await waitFor(() => createSave?.disabled === false)
-    await clickElement(createSave)
-    const createCall = request.mock.calls.find(([method]) => method === 'memory.create')
-    expect(createCall?.[1]).toMatchObject({
-      commandId: expect.any(String),
-      command: {
-        scope: 'companion', kind: 'preference', body: '新增的助手偏好正文',
-        retrievalKeys: ['新增检索词'], companionAgentId: 'bot-a',
-        relationshipAgentIds: [], direction: null, directedActorAgentId: null, reviewAfter: null
+  for (const action of ['approve', 'edit', 'reject'] as const) {
+    it(`${action}: dispatches only the intended mutations and removes resolved suggestions`, async () => {
+      let pending = true
+      const accepted = memory({ id: 'accepted-memory', currentBody: reviewItem.candidateBody, version: 4, currentRevisionId: 'accepted-revision' })
+      const request = fixture(method => {
+        if (method === listReviews) return pending ? [reviewItem] : []
+        if (method === 'memory.list') return { ...library, memories: pending ? library.memories : [...library.memories, accepted] }
+        if (method === acceptReview || method === rejectReview) {
+          pending = false
+          return { ...applied(method), payload: method === acceptReview ? { acceptedMemoryId: accepted.id } : {} }
+        }
+      })
+      const host = await mountSettings(request)
+      const banner = id(host, 'memory-suggestions-banner')!
+      expect(banner.textContent).toContain(reviewItem.candidateBody)
+      expect(document.querySelector('.memory-review-dialog')).toBeNull()
+      await clickElement(id(banner, `memory-suggestion-${action}-review-1`))
+      if (action === 'edit') {
+        const row = id(banner, 'memory-suggestion-review-1')!
+        const draft = row.querySelector<HTMLTextAreaElement>('textarea')!
+        expect(draft.value).toBe(reviewItem.candidateBody)
+        await setValue(draft, ' 先写结论，再给依据 ')
+        await clickElement(id(row, 'memory-suggestion-save-review-1'))
+      }
+      await waitFor(() => !id(host, 'memory-suggestions-banner'))
+      const writes = memoryWrites(request.mock.calls)
+      expect(writes.map(([method]) => method)).toEqual(action === 'edit' ? [acceptReview, 'memory.revise']
+        : [action === 'approve' ? acceptReview : rejectReview])
+      expect(writes[0][1]).toMatchObject({ commandId: expect.any(String), command: { reviewItemId: 'review-1', expectedReviewItemVersion: 1 } })
+      if (action === 'edit') {
+        expect(writes[1][1]).toMatchObject({ commandId: expect.any(String), command: {
+          memoryId: accepted.id, expectedVersion: 4, baseRevisionId: 'accepted-revision', body: '先写结论，再给依据'
+        } })
+        assertLegalKeys(writes[1][1]?.command?.retrievalKeys)
       }
     })
-    expect(document.querySelector('.memory-editor-dialog')).toBeNull()
+  }
 
-    // Revise uses the exact current identity and leaves the memory identity locked.
-    const revise = host.querySelector<HTMLButtonElement>('[data-memory-revise]')
-    expect(revise).not.toBeNull()
-    await clickElement(revise)
-    const reviseDialog = document.querySelector<HTMLElement>('.memory-editor-dialog')
-    expect(reviseDialog).not.toBeNull()
-    expect(reviseDialog?.querySelector<HTMLTextAreaElement>('#memory-body-input')?.value).toBe('这个助手自己的偏好')
-    await setValue(reviseDialog!.querySelector<HTMLTextAreaElement>('#memory-body-input'), '修订后的助手偏好')
-    await clickElement(reviseDialog!.querySelector<HTMLButtonElement>('.app-dialog-footer .ln-action.is-primary'))
-    const reviseCall = request.mock.calls.find(([method]) => method === 'memory.revise')
-    expect(reviseCall?.[1]).toMatchObject({
-      commandId: expect.any(String),
-      command: {
-        memoryId: 'own-1', expectedVersion: 3, baseRevisionId: 'revision-1',
-        body: '修订后的助手偏好', retrievalKeys: ['沟通风格'], reviewAfter: null
-      }
+  it('only migrates an edited suggestion without an accepted ID if the same version is still pending', async () => {
+    let pending = true
+    const request = fixture(method => {
+      if (method === listReviews) return pending ? [reviewItem] : []
+      if (method === rejectReview) pending = false
+      return undefined
     })
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-suggestion-edit-review-1'))
+    const row = id(host, 'memory-suggestion-review-1')!
+    await setValue(row.querySelector('textarea'), '先给可执行的建议')
+    await clickElement(id(row, 'memory-suggestion-save-review-1'))
+    const writes = memoryWrites(request.mock.calls)
+    expect(writes.map(([m]) => m)).toEqual([acceptReview, rejectReview, 'memory.create'])
+    expect(writes[1][1]?.command).toMatchObject({ reviewItemId: reviewItem.reviewItemId, expectedReviewItemVersion: 1 })
+    expect(writes[2][1]?.command).toMatchObject({ scope: 'companion', companionAgentId: reviewItem.sourceAgentId, body: '先给可执行的建议' })
+    assertLegalKeys(writes[2][1]?.command?.retrievalKeys)
+  })
 
-    // The maintenance row owns review scheduling; the default 90-day choice must submit a real
-    // memory.review.schedule command with the current version.
-    await clickElement(buttonWithText(host, '未设置'))
-    const schedule = document.querySelector<HTMLElement>('.memory-review-schedule-dialog')
-    expect(schedule).not.toBeNull()
-    const scheduleSave = schedule!.querySelector<HTMLButtonElement>('.app-dialog-footer button[type="submit"]')
-    expect(scheduleSave?.disabled).toBe(false)
-    await clickElement(scheduleSave)
-    const scheduleCall = request.mock.calls.find(([method]) => method === 'memory.review.schedule')
-    expect(scheduleCall?.[1]).toMatchObject({
-      commandId: expect.any(String),
-      command: { memoryId: 'own-1', expectedVersion: 3, reviewAfter: expect.any(String) }
-    })
-
-    // The review workbench opens from the pending entry and rejects through the versioned RPC.
-    await clickElement(host.querySelector('[data-memory-review-entry]'))
-    const review = document.querySelector<HTMLElement>('.memory-review-dialog')
-    expect(review).not.toBeNull()
-    expect(review?.textContent).toContain('候选正文')
-    await clickElement(buttonWithText(review!, '拒绝'))
-    const rejectCall = request.mock.calls.find(([method]) => method === 'memory.hearthReviewItems.reject')
-    expect(rejectCall?.[1]).toMatchObject({
-      commandId: expect.any(String),
-      command: { reviewItemId: 'review-1', expectedReviewItemVersion: 1 }
-    })
+  it('does not turn a real Core-style refusal into a saved or rejected suggestion', async () => {
+    const request = fixture(method => method === listReviews ? [reviewItem] : method === acceptReview
+      ? { ...applied(method), status: 'rejected', code: 'memory.scope_forbidden' } : undefined)
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-suggestion-approve-review-1'))
+    await waitFor(() => host.querySelector('[role="alert"]')?.textContent?.includes('当前服务不允许直接采纳') === true)
+    expect(id(host, 'memory-suggestion-review-1')).not.toBeNull()
+    expect(memoryWrites(request.mock.calls).map(([m]) => m)).toEqual([acceptReview])
   })
 })
 
 describe('BotMemoryTab create / revise / forget', () => {
-  it('creates a companion memory with generated retrieval keys when the optional keys are blank', async () => {
-    const request = vi.fn(async (method: string, _params?: unknown) => method === 'memory.list' ? library : applied(method))
-    const host = await mount(
-      <BotMemoryTab environment={{ client: { request } } as unknown as BusinessEnvironment} agent={agent} />
-    )
-    await clickElement(host.querySelector('[data-testid="bot-memory-create"]'))
-    const dialog = document.querySelector<HTMLElement>('.memory-editor-dialog')
-    expect(dialog).not.toBeNull()
-    await setValue(dialog!.querySelector<HTMLTextAreaElement>('#bot-memory-body-input'), '每周先给结论，回答尽量简短')
-    expect(dialog!.querySelector('[data-testid="bot-memory-auto-keys"]')?.textContent).toContain('每周先给结论')
-    await clickElement(dialog!.querySelector('[data-testid="bot-memory-save"]'))
-    const call = request.mock.calls.find(([method]) => method === 'memory.create')
-    const command = (call?.[1] as { command?: Record<string, unknown> } | undefined)?.command
-    expect(command).toMatchObject({
-      scope: 'companion', kind: 'preference', body: '每周先给结论，回答尽量简短',
-      companionAgentId: 'bot-a', relationshipAgentIds: [], direction: null,
-      directedActorAgentId: null, reviewAfter: null
-    })
-    expect(Array.isArray(command?.retrievalKeys)).toBe(true)
-    expect((command?.retrievalKeys as string[]).length).toBeGreaterThan(0)
+  it('creates for the current assistant without showing a retrieval-key field', async () => {
+    const request = fixture()
+    const host = await mount(<BotMemoryTab environment={{ client: { request } } as unknown as BusinessEnvironment} agent={agent} />)
+    await clickElement(id(host, 'bot-memory-create'))
+    const form = document.querySelector<HTMLElement>('.memory-editor-dialog')!
+    expect(form.querySelector('#memory-key-input, #bot-memory-key-input')).toBeNull()
+    await setValue(form.querySelector('#bot-memory-body-input'), '先写结论')
+    await clickElement(id(form, 'bot-memory-save'))
+    const params = request.mock.calls.find(([m]) => m === 'memory.create')?.[1]
+    expect(params?.command).toMatchObject({ scope: 'companion', kind: 'preference', body: '先写结论', companionAgentId: agent.agentId })
+    assertLegalKeys(params?.command?.retrievalKeys)
   })
 
-  it('revises an owned memory with its base revision and current retrieval keys', async () => {
-    const request = vi.fn(async (method: string, _params?: unknown) => method === 'memory.list' ? library : applied(method))
-    const host = await mount(
-      <BotMemoryTab environment={{ client: { request } } as unknown as BusinessEnvironment} agent={agent} />
-    )
-    await clickElement(host.querySelector('[data-testid="bot-memory-revise-own-1"]'))
-    const dialog = document.querySelector<HTMLElement>('.memory-editor-dialog')
-    expect(dialog).not.toBeNull()
-    expect(dialog!.querySelector<HTMLTextAreaElement>('#bot-memory-body-input')?.value).toBe('这个助手自己的偏好')
-    await setValue(dialog!.querySelector<HTMLTextAreaElement>('#bot-memory-body-input'), '修订后的助手偏好')
-    await clickElement(dialog!.querySelector('[data-testid="bot-memory-save"]'))
-    const call = request.mock.calls.find(([method]) => method === 'memory.revise')
-    expect(call?.[1]).toMatchObject({
-      commandId: expect.any(String),
-      command: {
-        memoryId: 'own-1', expectedVersion: 3, baseRevisionId: 'revision-1',
-        body: '修订后的助手偏好', retrievalKeys: ['沟通风格'], reviewAfter: null
-      }
-    })
+  it('revises within the current assistant’s own card', async () => {
+    const request = fixture()
+    const host = await mount(<BotMemoryTab environment={{ client: { request } } as unknown as BusinessEnvironment} agent={agent} />)
+    await clickElement(id(host, 'bot-memory-revise-own-1'))
+    const row = id(host, 'bot-memory-row-own-1')!
+    const input = row.querySelector<HTMLTextAreaElement>('textarea')!
+    expect(input.value).toBe(ownMemory.currentBody)
+    await setValue(input, '先附核验路径')
+    await clickElement(id(row, 'bot-memory-inline-save-own-1'))
+    const params = request.mock.calls.find(([m]) => m === 'memory.revise')?.[1]
+    expect(params).toMatchObject({ commandId: expect.any(String), command: {
+      memoryId: 'own-1', expectedVersion: 3, baseRevisionId: 'revision-1', body: '先附核验路径'
+    } })
+    assertLegalKeys(params?.command?.retrievalKeys)
   })
 
   it('keeps the forget confirmation inside an independent mount and commits only after confirm', async () => {
@@ -395,23 +409,5 @@ describe('BotMemoryTab create / revise / forget', () => {
       await flush()
     })
     expect(document.querySelector('.memory-editor-dialog')).toBeNull()
-  })
-})
-
-describe('suggestedRetrievalKeys', () => {
-  it('always emits one to three Core-legal keys', () => {
-    for (const body of ['x', '|', 'memory | memory | important', '记忆 | 重要', 'a'.repeat(40), '']) {
-      const keys = suggestedRetrievalKeys(body)
-      expect(keys.length).toBeGreaterThanOrEqual(1)
-      expect(keys.length).toBeLessThanOrEqual(3)
-      for (const key of keys) {
-        const bytes = new TextEncoder().encode(key).length
-        expect(bytes).toBeGreaterThanOrEqual(2)
-        expect(bytes).toBeLessThanOrEqual(24)
-        expect(key).not.toContain('|')
-        expect(['memory', 'remember', 'important', 'general', 'note', 'thing', 'stuff', '记忆', '重要', '通用', '其他']).not.toContain(key)
-      }
-      expect(keys.reduce((total, key) => total + new TextEncoder().encode(key).length, 0)).toBeLessThanOrEqual(48)
-    }
   })
 })
