@@ -262,63 +262,56 @@ struct Candidate {
     quote: String,
 }
 
-fn compact(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric()).collect()
-}
+const CLAUSE_END: [char; 9] = ['。', '！', '？', '!', '?', ';', '；', '\n', '.'];
 
-fn has_negation(s: &str) -> bool {
-    let lower = s.to_ascii_lowercase();
-    [
-        "不要", "别", "不", "勿", "禁止", "not ", "never ", "don't", "dont", "avoid ", "no ",
-    ]
-    .iter()
-    .any(|n| lower.contains(n))
+fn remember_remainder(clause: &str) -> Option<&str> {
+    // Remove exactly one imperative prefix; do not case-fold, tokenize, or
+    // search inside the remainder. In particular "dislike" is not "like".
+    for prefix in [
+        "please remember that ",
+        "please remember ",
+        "remember that ",
+        "remember:",
+        "请记住",
+        "记住",
+        "以后",
+    ] {
+        if clause
+            .get(..prefix.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        {
+            return Some(clause[prefix.len()..].trim_start_matches([' ', '：', ':', '，', ',']));
+        }
+    }
+    None
 }
 
 fn grounded(c: &Candidate, users: &[String]) -> bool {
-    let quote = compact(&c.quote);
-    let body = compact(&c.body);
-    if quote.chars().count() < 3 || body.chars().count() < 3 || contains_secret(&c.body) {
+    let quote = c.quote.trim();
+    let body = c.body.trim();
+    if body.chars().filter(|c| c.is_alphanumeric()).take(3).count() < 3
+        || contains_secret(body)
+        || !(body == quote || remember_remainder(quote) == Some(body))
+    {
         return false;
     }
-    // Quote must appear verbatim (alphanumeric/CJK compact) in at least one user message.
-    let matching_clauses: Vec<&str> = users
-        .iter()
-        .flat_map(|u| u.split(['。', '！', '？', '!', '?', ';', '；', '\n', '.']))
-        .map(str::trim)
-        .filter(|cl| !cl.is_empty() && compact(cl).contains(&quote))
-        .collect();
-    if matching_clauses.is_empty() {
-        return false;
-    }
-    // Never reverse a user's negation (e.g. "I do not prefer green" -> "prefer green").
-    if matching_clauses.iter().any(|cl| has_negation(cl)) && !has_negation(&c.body) {
-        return false;
-    }
-    // Require strong lexical overlap between body and quote so hallucinated text cannot ride a real quote.
-    let q_lower = quote.to_lowercase();
-    let b_chars: Vec<char> = body.to_lowercase().chars().collect();
-    if q_lower.contains(&body.to_lowercase()) {
-        return true;
-    }
-    if b_chars.len() < 2 {
-        return false;
-    }
-    let total_pairs = b_chars.len() - 1;
-    let matched_pairs = b_chars
-        .windows(2)
-        .filter(|w| {
-            let pair: String = w.iter().collect();
-            q_lower.contains(&pair)
+    // A quote may omit its actual terminal delimiter, but may never start
+    // mid-clause, omit internal punctuation, or invent a different ending.
+    users.iter().any(|user| {
+        user.split_inclusive(CLAUSE_END).any(|raw| {
+            let clause = raw.trim();
+            clause == quote
+                || clause
+                    .strip_suffix(CLAUSE_END)
+                    .is_some_and(|s| s.trim_end() == quote)
         })
-        .count();
-    matched_pairs * 2 >= total_pairs && matched_pairs >= 2
+    })
 }
 
 fn rules(users: &[String]) -> Vec<Candidate> {
     let mut result = Vec::new();
     for source in users {
-        for raw in source.split(['。', '！', '？', '!', '?', ';', '；', '\n', '.']) {
+        for raw in source.split(CLAUSE_END) {
             let clause = raw.trim();
             let lower = clause.to_ascii_lowercase();
             let immediate = [
@@ -333,22 +326,18 @@ fn rules(users: &[String]) -> Vec<Candidate> {
                 "别再用",
                 "always ",
                 "remember that ",
+                "remember:",
+                "please remember ",
                 "i prefer ",
             ];
             if !immediate.iter().any(|p| lower.starts_with(p)) {
                 continue;
             }
-            let body = if let Some(rest) = clause
-                .strip_prefix("请记住")
-                .or_else(|| clause.strip_prefix("记住"))
-            {
-                rest
-            } else if lower.starts_with("remember that ") {
-                &clause[14..]
+            let body = if lower.starts_with("以后") {
+                clause // Preserve the temporal qualifier in the offline rule.
             } else {
-                clause
+                remember_remainder(clause).unwrap_or(clause)
             };
-            let body = body.trim_start_matches([' ', '：', ':', '，', ',']).trim();
             if body.is_empty() || body.len() > 512 {
                 continue;
             }
@@ -373,13 +362,54 @@ fn rules(users: &[String]) -> Vec<Candidate> {
     result
 }
 
-fn model_candidates(input: &str) -> Option<Vec<Candidate>> {
-    let mut s = input.trim();
-    while let Some(rest) = s.strip_prefix("<think>") {
-        s = rest.split_once("</think>")?.1.trim_start();
+fn starts_ascii_case(s: &str, prefix: &str) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+}
+
+fn resembles_thought_tag(after_lt: &str) -> bool {
+    let name = after_lt.trim_start();
+    let name = name.strip_prefix('/').unwrap_or(name).trim_start();
+    starts_ascii_case(name, "think")
+}
+
+fn strip_leading_thoughts(mut s: &str) -> Option<&str> {
+    s = s.trim();
+    while starts_ascii_case(s, "<think>") {
+        let mut depth = 1usize;
+        s = &s["<think>".len()..];
+        while depth > 0 {
+            s = &s[s.find('<')?..];
+            if starts_ascii_case(s, "<think>") {
+                depth += 1;
+                s = &s["<think>".len()..];
+            } else if starts_ascii_case(s, "</think>") {
+                depth -= 1;
+                s = &s["</think>".len()..];
+            } else if resembles_thought_tag(&s[1..]) {
+                return None;
+            } else {
+                s = &s[1..];
+            }
+        }
+        s = s.trim_start();
     }
-    let values: Vec<Candidate> = serde_json::from_str(s).ok()?;
-    Some(values.into_iter().take(3).collect())
+    Some(s)
+}
+
+fn model_candidates(input: &str) -> Option<Vec<Candidate>> {
+    let values: Vec<Candidate> = serde_json::from_str(strip_leading_thoughts(input)?).ok()?;
+    // Do not pass through thought markup embedded in a JSON string (also
+    // covers Unicode-escaped tags after JSON decoding).
+    let candidates = values.into_iter().take(3).collect::<Vec<_>>();
+    let has_markup = |s: &str| {
+        s.match_indices('<')
+            .any(|(i, _)| resembles_thought_tag(&s[i + 1..]))
+    };
+    (!candidates
+        .iter()
+        .any(|c| has_markup(&c.quote) || has_markup(&c.body)))
+    .then_some(candidates)
 }
 
 // The encrypted Pi environment stores a key name, not a credential-to-arbitrary-host
@@ -818,6 +848,115 @@ mod tests {
         }
         assert!(model_candidates("<think>unclosed []").is_none());
         assert!(model_candidates("[]").unwrap().is_empty());
+    }
+
+    #[test]
+    fn inverted_preferences_never_reach_proposal_or_auto_apply() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("loom-polarity-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        fixture(&db, "sample", "/project", "I prefer tea.")?;
+        let mut sample = turn(db.connection(), "run-sample")?.unwrap();
+        let candidate = |body: &str, quote: &str| Candidate {
+            kind: MemoryKind::Preference,
+            body: body.into(),
+            quote: quote.into(),
+        };
+        let counts = |db: &Database| -> rusqlite::Result<(i64, i64)> {
+            db.connection().query_row(
+                "SELECT (SELECT COUNT(*) FROM hearth_review_item), (SELECT COUNT(*) FROM memory)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        };
+        let before = counts(&db)?;
+        for auto_apply in [false, true] {
+            let mut state = State {
+                auto_apply,
+                ..State::default()
+            };
+            for n in 0..16 {
+                for (original, inversion) in [
+                    ("I dislike ", "I like "),
+                    ("I don't like ", "I do like "),
+                    ("I never use ", "I always use "),
+                    ("I prefer non-", "I prefer "),
+                    ("I am unhappy with ", "I am happy with "),
+                    ("I do not prefer ", "I prefer "),
+                    ("我不喜欢", "我喜欢"),
+                    ("不要使用", "要使用"),
+                    ("别再使用", "再使用"),
+                ] {
+                    let original = format!("{original}tea茶{n}");
+                    let inversion = format!("{inversion}tea茶{n}");
+                    for (source, wrong) in [(&original, &inversion), (&inversion, &original)] {
+                        sample.users = vec![source.clone()];
+                        assert!(grounded(&candidate(source, source), &sample.users));
+                        assert_eq!(
+                            apply(&mut db, &mut state, &sample, vec![candidate(wrong, source)])?,
+                            (0, 0),
+                            "{source} -> {wrong}; auto_apply={auto_apply}"
+                        );
+                    }
+                }
+            }
+            assert!(state.seen_candidates.is_empty());
+            assert_eq!(counts(&db)?, before);
+        }
+        for (clause, body) in [
+            ("I prefer tea", "I prefer tea"),
+            ("remember: I dislike tea", "I dislike tea"),
+            ("Please remember that I never use tea", "I never use tea"),
+            ("记住：我不喜欢红茶", "我不喜欢红茶"),
+            ("以后不要用红茶", "不要用红茶"),
+        ] {
+            let users = vec![format!("First sentence. {clause}。")];
+            assert!(grounded(&candidate(body, clause), &users));
+            assert!(!grounded(&candidate("喜欢红茶", "喜欢红茶"), &users));
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn thought_prefixes_are_balanced_or_rejected_without_leaking() {
+        let visible = r#"[{"kind":"preference","body":"I prefer tea","quote":"I prefer tea"}]"#;
+        let hidden = r#"[{"kind":"preference","body":"private marker","quote":"private marker"}]"#;
+        for n in 0..128usize {
+            let (open, close) = match n % 3 {
+                0 => ("<think>", "</THINK>"),
+                1 => ("<THINK>", "</Think>"),
+                _ => ("<ThInK>", "</tHiNk>"),
+            };
+            let depth = 1 + n % 7;
+            let first = format!(
+                "{}marker-{n} {hidden}{}",
+                open.repeat(depth),
+                close.repeat(depth)
+            );
+            let input = format!(" \n{first} {open}隐🌱< 3 {hidden}{close}\n{visible} ");
+            let parsed = model_candidates(&input).unwrap();
+            assert_eq!(parsed.len(), 1);
+            assert_eq!(parsed[0].body, "I prefer tea");
+            assert_eq!(parsed[0].quote, "I prefer tea");
+            for bad in [
+                format!(
+                    "{}{hidden}{}{visible}",
+                    open.repeat(depth + 1),
+                    close.repeat(depth)
+                ),
+                format!("{first}{close}{hidden}"),
+                format!("{open}隐<think broken>{close}{hidden}"),
+                format!("{open}< ThinK >隐{close}{hidden}"),
+                format!("{first}<THINK {hidden}"),
+                format!("{visible}{open}private marker{close}"),
+                visible.replace("I prefer tea", "私<ThInK>private marker</tHink>"),
+                visible.replace("I prefer tea", r"\u003cthink\u003eprivate marker"),
+            ] {
+                assert!(model_candidates(&bad).is_none());
+            }
+        }
     }
 
     #[test]

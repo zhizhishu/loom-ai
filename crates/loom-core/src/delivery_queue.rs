@@ -375,7 +375,7 @@ pub struct DeliveryWakeCounts {
     pub due: usize,
     /// Tickets whose lane is free, so the claim sweep of the same pass starts them.
     pub started: usize,
-    /// Tickets held by a live Run (or cut off by the sweep budget): re-checked, not retried harder.
+    /// Visited tickets held by a live Run: re-checked, not retried harder.
     pub deferred: usize,
     /// Tickets that can never start: the Camp, membership or profile fact is gone.
     pub failed: usize,
@@ -458,14 +458,38 @@ fn defer_delivery_wake(database: &Database, delivery_id: &str, now_ms: i64) -> R
     Ok(())
 }
 
+/// The absolute timer is a hint for one scheduler, never new durable run state. Weak keys
+/// isolate databases (including concurrent fixtures) without keeping schedulers alive.
+/// Readers may inspect the same deadline repeatedly; only a completed due pass rearms it.
+fn queued_run_recheck(database: &Database, has_queued: bool, now: i64, rearm: bool) -> Option<i64> {
+    use std::sync::{Arc, Mutex, Weak};
+    static TIMERS: Mutex<Vec<(Weak<tokio::sync::Notify>, i64)>> = Mutex::new(Vec::new());
+    let owner = Arc::downgrade(&database.execution_wake.delivery);
+    let mut timers = TIMERS.lock().unwrap_or_else(|err| err.into_inner());
+    timers.retain(|(key, _)| key.strong_count() != 0 && (has_queued || !key.ptr_eq(&owner)));
+    if !has_queued {
+        return None;
+    }
+    let next = now.saturating_add(DELIVERY_RECOVERY_RECHECK_MS);
+    if let Some((_, deadline)) = timers.iter_mut().find(|(key, _)| key.ptr_eq(&owner)) {
+        if rearm {
+            *deadline = next;
+        }
+        return Some(*deadline);
+    }
+    timers.push((owner, next));
+    Some(next)
+}
+
 /// Each sweep's due time, epoch ms, exactly as large as its own condition allows.
 /// upstream: Mikka d59c85cb lib/run-recovery-due.ts:RUN_RECOVERY_DUE_SQL
 fn delivery_recovery_due_rows(
     database: &Database,
+    now: i64,
+    rearm_queued: bool,
 ) -> Result<std::collections::BTreeMap<DeliveryRecoverySweep, i64>> {
     use std::collections::BTreeMap;
     let connection = database.connection();
-    let now = delivery_recovery_now_ms();
     let mut rows = BTreeMap::new();
     let exists = |sql: String| -> Result<bool> {
         Ok(
@@ -498,17 +522,9 @@ fn delivery_recovery_due_rows(
             now + DELIVERY_RECOVERY_RECHECK_MS,
         );
     }
-    if exists(
+    let has_queued = exists(
         "SELECT 1 FROM agent_run JOIN camp ON camp.id = agent_run.camp_id WHERE agent_run.invocation_kind = 'batch' AND agent_run.status = 'queued' AND agent_run.input_ready_at IS NOT NULL AND agent_run.cancel_requested_at IS NULL AND camp.deletion_operation_id IS NULL".to_string(),
-    )? {
-        // A queued Run advances only through its own dispatch preparation, so it is the same kind
-        // of outside owner as a lane a live Run holds: re-checked, never spun on. (Upstream:
-        // `least("createdAt" + interval '60 seconds', now() + interval '60 seconds')`.)
-        rows.insert(
-            DeliveryRecoverySweep::QueuedRuns,
-            now + DELIVERY_RECOVERY_RECHECK_MS,
-        );
-    }
+    )?;
     if exists(
         "SELECT 1 FROM loom_control_dispatch WHERE status IN ('WAITING','DISPATCHED')".to_string(),
     )? {
@@ -537,6 +553,9 @@ fn delivery_recovery_due_rows(
     if let Some(lease_due) = lease_due.and_then(|value| parse_delivery_timestamp(&value)) {
         rows.insert(DeliveryRecoverySweep::Leases, lease_due + 1);
     }
+    if let Some(deadline) = queued_run_recheck(database, has_queued, now, rearm_queued) {
+        rows.insert(DeliveryRecoverySweep::QueuedRuns, deadline);
+    }
     Ok(rows)
 }
 
@@ -544,10 +563,12 @@ fn delivery_recovery_due_rows(
 /// can come due without a new write.
 /// upstream: Mikka d59c85cb lib/run-recovery-due.ts:nextRunRecoveryDue
 pub fn next_delivery_recovery_due(database: &Database) -> Result<Option<i64>> {
-    Ok(delivery_recovery_due_rows(database)?
-        .values()
-        .copied()
-        .min())
+    Ok(
+        delivery_recovery_due_rows(database, delivery_recovery_now_ms(), false)?
+            .values()
+            .copied()
+            .min(),
+    )
 }
 
 /// The next due time and which sweeps are due now, from the same read, so a pass runs only the
@@ -559,8 +580,17 @@ pub fn delivery_recovery_due_sweeps(
     Option<i64>,
     std::collections::BTreeSet<DeliveryRecoverySweep>,
 )> {
-    let now = delivery_recovery_now_ms();
-    let rows = delivery_recovery_due_rows(database)?;
+    delivery_recovery_due_sweeps_at(database, delivery_recovery_now_ms())
+}
+
+fn delivery_recovery_due_sweeps_at(
+    database: &Database,
+    now: i64,
+) -> Result<(
+    Option<i64>,
+    std::collections::BTreeSet<DeliveryRecoverySweep>,
+)> {
+    let rows = delivery_recovery_due_rows(database, now, false)?;
     let next = rows.values().copied().min();
     let due = rows
         .into_iter()
@@ -579,7 +609,23 @@ pub fn run_delivery_recovery_pass(
     prepared_workspaces: &BatchWorkspaces,
     remote_sources: Option<&RemoteBundleCaptureContext<'_>>,
 ) -> Result<DeliveryRecoveryPass> {
-    let (next, due) = delivery_recovery_due_sweeps(database)?;
+    run_delivery_recovery_pass_with_clock(
+        database,
+        limit,
+        prepared_workspaces,
+        remote_sources,
+        delivery_recovery_now_ms,
+    )
+}
+
+fn run_delivery_recovery_pass_with_clock(
+    database: &mut Database,
+    limit: i64,
+    prepared_workspaces: &BatchWorkspaces,
+    remote_sources: Option<&RemoteBundleCaptureContext<'_>>,
+    mut clock: impl FnMut() -> i64,
+) -> Result<DeliveryRecoveryPass> {
+    let (next, due) = delivery_recovery_due_sweeps_at(database, clock())?;
     if due.is_empty() {
         // A pass with nothing due (a wake that found no work) starts nothing: upstream returns the
         // next due time without running any sweep.
@@ -602,20 +648,23 @@ pub fn run_delivery_recovery_pass(
     } else {
         Vec::new()
     };
-    let wakes = reconcile_pending_delivery_wakes(
-        database,
-        delivery_recovery_now_ms() + DELIVERY_WAKE_SWEEP_BUDGET_MS,
-    )?;
+    let deadline = clock().saturating_add(DELIVERY_WAKE_SWEEP_BUDGET_MS);
+    let wakes = reconcile_pending_delivery_wakes_with_clock(database, deadline, &mut clock)?;
     // The sweeps changed what is due, so the next due time is read again, exactly as upstream
     // re-reads `nextRunRecoveryDue` after `recoverRuns`.
-    let mut rows = delivery_recovery_due_rows(database)?;
+    let now = clock();
+    let mut rows = delivery_recovery_due_rows(
+        database,
+        now,
+        due.contains(&DeliveryRecoverySweep::QueuedRuns),
+    )?;
     // A Claims sweep that started nothing must not be re-armed at "now": the lane it saw needs
     // something this pass cannot do (a Mission workspace prepared outside the claim), so the next
     // look is a recheck interval away — exactly like a lane a live Run holds.
     if rows.contains_key(&DeliveryRecoverySweep::Claims) && claimed_agent_run_ids.is_empty() {
         rows.insert(
             DeliveryRecoverySweep::Claims,
-            delivery_recovery_now_ms() + DELIVERY_RECOVERY_RECHECK_MS,
+            now.saturating_add(DELIVERY_RECOVERY_RECHECK_MS),
         );
     }
     Ok(DeliveryRecoveryPass {
@@ -632,13 +681,23 @@ pub fn run_delivery_recovery_pass(
 /// live Run spends one attempt and is re-checked when its own `nextWakeAt` comes; once the attempts
 /// are gone it leaves the due set and is only counted, never spun on.
 /// upstream: Mikka 250d2451 lib/coordinator/wake.ts:retryCoordinatorWakes
-#[allow(clippy::field_reassign_with_default)]
 pub fn reconcile_pending_delivery_wakes(
     database: &Database,
     deadline_ms: i64,
 ) -> Result<DeliveryWakeCounts> {
-    let now = delivery_recovery_now_ms();
+    reconcile_pending_delivery_wakes_with_clock(database, deadline_ms, delivery_recovery_now_ms)
+}
+
+#[allow(clippy::field_reassign_with_default)]
+fn reconcile_pending_delivery_wakes_with_clock(
+    database: &Database,
+    deadline_ms: i64,
+    mut clock: impl FnMut() -> i64,
+) -> Result<DeliveryWakeCounts> {
     let mut counts = DeliveryWakeCounts::default();
+    if clock() >= deadline_ms {
+        return Ok(counts);
+    }
     // The cap is not a due term: an exhausted ticket is reported, and no later sweep visits it.
     counts.exhausted = usize::try_from(database.connection().query_row(
         "SELECT COUNT(*) FROM camp_message_delivery AS d
@@ -677,6 +736,11 @@ pub fn reconcile_pending_delivery_wakes(
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     for ticket in tickets {
+        // Loading the rows or deferring an earlier ticket can consume the remaining budget.
+        let now = clock();
+        if now >= deadline_ms {
+            break;
+        }
         if !delivery_wake_due(
             now,
             ticket.next_wake_at.as_deref(),
@@ -690,11 +754,7 @@ pub fn reconcile_pending_delivery_wakes(
             "claimable" => counts.started += 1,
             _ => {
                 counts.deferred += 1;
-                // A sweep past its budget starts nothing and spends nothing: upstream defers
-                // without a new attempt when the deadline has come.
-                if now < deadline_ms {
-                    defer_delivery_wake(database, &ticket.id, now)?;
-                }
+                defer_delivery_wake(database, &ticket.id, now)?;
             }
         }
     }
@@ -1892,7 +1952,7 @@ fn insert_batch_run(
         } else {
             "claimed"
         };
-        transaction.execute(
+        let rows_changed = transaction.execute(
             r#"
             UPDATE camp_message_delivery
             SET status = ?2, claimed_agent_run_id = ?3, claimed_at = ?4,
@@ -1909,7 +1969,8 @@ fn insert_batch_run(
                 ended_at,
             ],
         )?;
-        if delivery_wake_ready {
+        // All continuation ordinals share one delivery: only its first transition spends a wake.
+        if rows_changed > 0 && delivery_wake_ready {
             // The wake facts are migration-owned; a fixture without them keeps its old claim.
             transaction.execute(
                 r#"
@@ -9689,7 +9750,8 @@ mod tests {
         fixture.enqueue("held-message-2", "第二封");
         let now = chrono::Utc::now().timestamp_millis();
         let claims =
-            delivery_recovery_due_rows(&fixture.database).unwrap()[&DeliveryRecoverySweep::Claims];
+            delivery_recovery_due_rows(&fixture.database, delivery_recovery_now_ms(), false)
+                .unwrap()[&DeliveryRecoverySweep::Claims];
         assert!(
             (now + 59_000..=now + 61_000).contains(&claims),
             "a lane a live Run holds re-checks at the minute cadence, got {claims} against {now}"
@@ -9705,7 +9767,8 @@ mod tests {
             )
             .unwrap();
         let claims =
-            delivery_recovery_due_rows(&fixture.database).unwrap()[&DeliveryRecoverySweep::Claims];
+            delivery_recovery_due_rows(&fixture.database, delivery_recovery_now_ms(), false)
+                .unwrap()[&DeliveryRecoverySweep::Claims];
         assert!(
             claims <= chrono::Utc::now().timestamp_millis() + 5,
             "a freed lane is due immediately, got {claims}"
@@ -9733,7 +9796,8 @@ mod tests {
             )
             .unwrap();
         let leases =
-            delivery_recovery_due_rows(&fixture.database).unwrap()[&DeliveryRecoverySweep::Leases];
+            delivery_recovery_due_rows(&fixture.database, delivery_recovery_now_ms(), false)
+                .unwrap()[&DeliveryRecoverySweep::Leases];
         assert_eq!(
             leases,
             parse_delivery_timestamp(expires_at).unwrap() + 1,
@@ -9826,7 +9890,7 @@ mod tests {
             chrono::Utc::now().timestamp_millis() - 1,
         )
         .unwrap();
-        assert_eq!((counts.due, counts.deferred, counts.exhausted), (1, 1, 0));
+        assert_eq!((counts.due, counts.deferred, counts.exhausted), (0, 0, 0));
         assert_eq!(
             fixture.delivery_wake("sweep-blocked").0,
             MAX_WAKE_ATTEMPTS - 1,
@@ -9902,6 +9966,182 @@ mod tests {
                 .is_some_and(|next| (now..=now + 61_000).contains(&next)),
             "the queued Run it just started is the next due work, at the recheck cadence: {pass:?}"
         );
+    }
+
+    #[test]
+    fn b5_c1_queued_runs_becomes_due_at_scheduled_deadline() {
+        use std::collections::BTreeSet;
+
+        fn pass(fixture: &mut Fixture, now: i64) -> DeliveryRecoveryPass {
+            run_delivery_recovery_pass_with_clock(
+                &mut fixture.database,
+                16,
+                &Default::default(),
+                None,
+                || now,
+            )
+            .unwrap()
+        }
+        let mut fixture = Fixture::new();
+        fixture.enqueue("timer-input", "one");
+        let runs = claim_waiting_delivery_batches(&mut fixture.database, 1).unwrap();
+        assert_eq!(runs.len(), 1);
+        for now in [0, 1, 30_000, 59_999] {
+            let observed = pass(&mut fixture, now);
+            assert!(observed.due.is_empty());
+            assert_eq!(observed.next_due_at_ms, Some(60_000));
+        }
+        let fired = pass(&mut fixture, 60_000);
+        assert_eq!(
+            fired.due,
+            BTreeSet::from([DeliveryRecoverySweep::QueuedRuns])
+        );
+        assert!(fired.claimed_agent_run_ids.is_empty());
+        assert_eq!(fired.next_due_at_ms, Some(120_000));
+        assert!(pass(&mut fixture, 60_000).due.is_empty());
+
+        // An earlier claim in a different lane wins without postponing the queued recheck.
+        let other = fixture.add_camp_lane("earlier");
+        fixture.enqueue_for(&other, "ready-input", "two");
+        let early = pass(&mut fixture, 80_000);
+        assert_eq!(early.due, BTreeSet::from([DeliveryRecoverySweep::Claims]));
+        assert_eq!(early.claimed_agent_run_ids.len(), 1);
+        assert_eq!(early.next_due_at_ms, Some(120_000));
+        for run in runs.iter().chain(&early.claimed_agent_run_ids) {
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE agent_run SET status='succeeded', ended_at=datetime('now') WHERE id=?1",
+                    [run],
+                )
+                .unwrap();
+        }
+        let idle = pass(&mut fixture, 120_000);
+        assert!(idle.due.is_empty());
+        assert_eq!(idle.next_due_at_ms, None);
+    }
+
+    #[test]
+    fn b5_c2_continuation_multi_input_increments_wake_attempts_once() {
+        use crate::run_continuation::{ContinueAgentRunCommand, continue_agent_run};
+
+        for n in 1..=8 {
+            let mut fixture = Fixture::new();
+            let messages: Vec<_> = (0..n).map(|i| format!("original-{i}")).collect();
+            let ordinary: Vec<_> = messages.iter().map(|id| fixture.enqueue(id, id)).collect();
+            let sources = claim_waiting_delivery_batches(&mut fixture.database, 1).unwrap();
+            assert_eq!(sources.len(), 1);
+            let source = &sources[0];
+            // The ordinary batch gives every message its own delivery and one wake each.
+            assert_eq!(
+                ordinary
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len(),
+                n
+            );
+            for message in &messages {
+                assert_eq!(fixture.delivery_wake(message).0, 1);
+            }
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE agent_run SET status='cancelled', ended_at=datetime('now') WHERE id=?1",
+                    [source],
+                )
+                .unwrap();
+            let request = CommandEnvelope {
+                command_id: "continue-once".into(),
+                actor: ActorRef::User {
+                    user_id: "local_user".into(),
+                },
+                camp_id: Some(fixture.camp_id.clone()),
+                expected_versions: vec![],
+                execution_epoch: None,
+                payload: ContinueAgentRunCommand {
+                    camp_id: fixture.camp_id.clone(),
+                    agent_run_id: source.to_owned(),
+                    use_new_session: false,
+                },
+            };
+            let accepted = continue_agent_run(&mut fixture.database, &request).unwrap();
+            assert_eq!(accepted.result.code, "agent_run.continuation_requested");
+            let delivery = accepted.result.payload["deliveryId"].as_str().unwrap();
+            let resumed = claim_waiting_delivery_batches(&mut fixture.database, 1).unwrap();
+            assert_eq!(resumed.len(), 1);
+            let inputs = fixture.database.connection().prepare(
+                "SELECT message_id, delivery_id FROM agent_run_input WHERE agent_run_id=?1 ORDER BY ordinal",
+            ).unwrap().query_map([&resumed[0]], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            assert_eq!(inputs.len(), n);
+            for ((message_id, delivery_id), expected) in inputs.iter().zip(&messages) {
+                assert_eq!(message_id, expected);
+                assert_eq!(delivery_id.as_str(), delivery);
+            }
+            let attempts: i64 = fixture.database.connection().query_row(
+                "SELECT wake_attempts FROM camp_message_delivery WHERE id=?1 AND status='claimed' AND claimed_agent_run_id=?2",
+                params![delivery, resumed[0]], |r| r.get(0),
+            ).unwrap();
+            assert_eq!(attempts, 1, "{n} continuation ordinals share one wake");
+        }
+    }
+
+    #[test]
+    fn b5_c3_sweep_stops_at_deadline_without_spending_wake_attempt() {
+        const DEADLINE: i64 = 45_000;
+        let mut fixture = Fixture::new();
+        fixture.enqueue("holder", "hold the lane");
+        assert_eq!(
+            claim_waiting_delivery_batches(&mut fixture.database, 1)
+                .unwrap()
+                .len(),
+            1
+        );
+        fixture.enqueue("first", "one");
+        for at in [DEADLINE - 1, DEADLINE, DEADLINE + 1] {
+            fixture.set_delivery_wake("first", 0, None, None);
+            let mut times = [0, at].into_iter();
+            let counts =
+                reconcile_pending_delivery_wakes_with_clock(&fixture.database, DEADLINE, || {
+                    times.next().unwrap()
+                })
+                .unwrap();
+            let (attempts, next, _) = fixture.delivery_wake("first");
+            if at < DEADLINE {
+                assert_eq!((counts.due, counts.deferred, attempts), (1, 1, 1));
+                assert_eq!(
+                    next.as_deref().and_then(parse_delivery_timestamp),
+                    Some(at + DELIVERY_RECOVERY_RECHECK_MS)
+                );
+            } else {
+                assert_eq!(
+                    (counts.due, counts.deferred, attempts, next),
+                    (0, 0, 0, None)
+                );
+            }
+        }
+
+        fixture.set_delivery_wake("first", 0, None, None);
+        fixture.enqueue("second", "two");
+        fixture.set_delivery_wake("second", 0, None, None);
+        fixture.set_delivery_created_at("first", "2000-01-01T00:00:00Z");
+        fixture.set_delivery_created_at("second", "2000-01-02T00:00:00Z");
+        let mut times = [0, DEADLINE - 1, DEADLINE].into_iter();
+        let counts =
+            reconcile_pending_delivery_wakes_with_clock(&fixture.database, DEADLINE, || {
+                times.next().unwrap()
+            })
+            .unwrap();
+        assert_eq!((counts.due, counts.deferred), (1, 1));
+        let (attempts, next, _) = fixture.delivery_wake("first");
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            next.as_deref().and_then(parse_delivery_timestamp),
+            Some(DEADLINE - 1 + DELIVERY_RECOVERY_RECHECK_MS)
+        );
+        assert_eq!(fixture.delivery_wake("second"), (0, None, None));
     }
 
     /// The batch fence guards this Host's own execution directory. A remote row is

@@ -20,6 +20,7 @@ import { MessageAttachments, PendingAttachments, addPickedAttachments, pasteAtta
 import { USER_ATTACHMENT_ACCEPT } from './user-attachments'
 import { RunEventLine, RunningActivity, ThinkingLoader } from './RunningActivity'
 import { ThinkingBubbles, ThinkingShell } from './ThinkingBubble'
+import { mergeUtf8OffsetText } from './useLoomData'
 import { chatThinkingAnchors, chatThinkingByRun, thinkingEntryKey, type ChatThinkingEntry } from './thinking-projection'
 import { manualRetryUx } from './retry-ux'
 import { formatExecutionDuration } from '../execution-run-summary'
@@ -74,6 +75,7 @@ type ChatFlowEntry =
 const CHAT_ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting'])
 /** 只有真正在跑的 run 才出状态脉冲/自动展开；排队与等待不算「正在思考」。 */
 const CHAT_LIVE_RUN_STATUSES = new Set(['running'])
+const utf8Encoder = new TextEncoder()
 
 /** DomainEventView.payload 是 unknown：只有能在 payload 里归属到 agentId 的事件才出系统行，不做猜测。 */
 function memberEventPayloadAgentId(payload: unknown): string | null {
@@ -105,10 +107,7 @@ function optionalCount(value: unknown): number | null {
 
 /**
  * 运行中的思考正文更新（Core 已遮蔽后的**整段**正文，不是 delta 原文）：
- * `{ agentRunId, executionEpoch, itemId, text, updatedAt }`。缺字段的行整行跳过。
- *
- * **现状：Core 还没有下发这个字段。** 没有这个字段时本文件完全按已封口块渲染，
- * 不假装有逐 token 流式；它只是留给以后真正有整段更新时的现成入口。
+ * Host 快照可不含 truncated；收到流事件给出的截断标志时传给同一条气泡。
  */
 export type LiveThinkingUpdate = {
   agentRunId: string
@@ -116,6 +115,7 @@ export type LiveThinkingUpdate = {
   itemId: string
   text: string
   updatedAt: string
+  truncated?: boolean
 }
 
 export function snapshotLiveThinking(snapshot: ThreadSnapshot | null | undefined): LiveThinkingUpdate[] {
@@ -135,6 +135,7 @@ export function snapshotLiveThinking(snapshot: ThreadSnapshot | null | undefined
       executionEpoch,
       itemId: row.itemId,
       text: row.text,
+      ...(row.truncated === true ? { truncated: true } : {}),
       updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : ''
     })
   }
@@ -160,8 +161,15 @@ export function mergeLiveThinking(
     const at = entries.findIndex(entry => entry.key === key)
     if (at >= 0) {
       const entry = entries[at]
-      if (update.text.length >= entry.text.length) {
-        entries[at] = { ...entry, text: update.text, occurredAt: update.updatedAt || entry.occurredAt }
+      // Unlike a delta, this is an authorized *whole* snapshot. A longer complete
+      // replacement may legitimately disagree with sealed evidence (e.g. masking).
+      const mergedText = mergeUtf8OffsetText(entry.text, update.text, 0)
+      const divergent = mergedText === entry.text && !entry.text.startsWith(update.text)
+      const text = divergent && utf8Encoder.encode(update.text).length >= utf8Encoder.encode(entry.text).length
+        ? update.text : mergedText
+      const truncated = entry.truncated || update.truncated === true
+      if (text !== entry.text || truncated !== entry.truncated) {
+        entries[at] = { ...entry, text, truncated, occurredAt: update.updatedAt || entry.occurredAt }
       }
       merged.set(update.agentRunId, entries)
       continue
@@ -169,7 +177,7 @@ export function mergeLiveThinking(
     const sequence = entries.reduce((max, entry) => Math.max(max, entry.sequence), 0) + 1
     entries.push({
       key, agentRunId: update.agentRunId, executionEpoch: update.executionEpoch, itemId: update.itemId,
-      sequence, text: update.text, truncated: false, occurredAt: update.updatedAt
+      sequence, text: update.text, truncated: update.truncated === true, occurredAt: update.updatedAt
     })
     entries.sort((left, right) => left.sequence - right.sequence || left.key.localeCompare(right.key))
     merged.set(update.agentRunId, entries)

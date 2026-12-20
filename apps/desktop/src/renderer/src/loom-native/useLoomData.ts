@@ -6,6 +6,7 @@ import { readErrorMessage } from '../error-message'
 import { uiAttribute } from '../interface-language'
 import { shouldRefreshMissionsForEvent } from '../useMissions'
 import { createNavigationRefreshCoordinator, type NavigationRefreshCoordinator } from '../navigation-refresh-coordinator'
+import { thinkingEntryKey } from './thinking-projection'
 import { WorkBundleCache } from './work-bundle-cache'
 import {
   bootstrapSelection,
@@ -70,49 +71,99 @@ interface LiveThinkingEntry {
   executionEpoch: number
   itemId: string
   text: string
-  updatedAt: string
+  updatedAt?: string
+  truncated?: boolean
 }
 
-/** Merge one already-masked incremental thought preview fragment into the open snapshot so
- * live thinking streams without waiting for a full thread reopen roundtrip. Raw/unmasked
- * deltas are strictly ignored (fail closed). */
-export function applyMaskedThoughtDelta(
-  snapshot: ThreadSnapshot | null,
-  params: Record<string, unknown>
-): ThreadSnapshot | null {
-  if (!snapshot) return snapshot
-  if (params.masked !== true || params.masking !== THOUGHT_PREVIEW_MASKING) return snapshot
-  const agentRunId = typeof params.agentRunId === 'string' ? params.agentRunId : ''
-  const itemId = typeof params.itemId === 'string' ? params.itemId : ''
-  const text = typeof params.text === 'string' ? params.text : ''
-  const executionEpoch = typeof params.executionEpoch === 'number' && Number.isFinite(params.executionEpoch)
-    ? params.executionEpoch : null
-  const offset = typeof params.offset === 'number' && Number.isFinite(params.offset) && params.offset >= 0
-    ? params.offset : null
-  if (!agentRunId || !itemId || !text || executionEpoch === null || offset === null) return snapshot
+function liveThinkingRows(snapshot: ThreadSnapshot): LiveThinkingEntry[] {
+  const rows: unknown = (snapshot as ThreadSnapshot & { liveThinking?: unknown }).liveThinking
+  return Array.isArray(rows) ? rows.filter((row): row is LiveThinkingEntry =>
+    row !== null && typeof row === 'object' && typeof row.agentRunId === 'string' &&
+    typeof row.itemId === 'string' && typeof row.executionEpoch === 'number' && typeof row.text === 'string'
+  ) : []
+}
+
+/** Rust's offset counts UTF-8 bytes. Find the corresponding UTF-16 boundary without
+ * allocating a byte array for every fragment of this bounded preview. */
+function utf8SliceIndex(text: string, offsetBytes: number): number | null {
+  if (!Number.isSafeInteger(offsetBytes) || offsetBytes < 0) return null
+  let bytes = 0
+  let index = 0
+  while (bytes < offsetBytes && index < text.length) {
+    const scalar = text.codePointAt(index)!
+    bytes += scalar < 0x80 ? 1 : scalar < 0x800 ? 2 : scalar < 0x10000 ? 3 : 4
+    index += scalar < 0x10000 ? 1 : 2
+  }
+  return bytes === offsetBytes ? index : null
+}
+
+/** null means a hole, conflicting overlap, or a non-boundary offset: read rather than guess. */
+function contiguousUtf8Text(existing: string, incoming: string, offsetBytes: number): string | null {
+  const index = utf8SliceIndex(existing, offsetBytes)
+  if (index === null) return null
+  if (existing.startsWith(incoming, index)) return existing
+  if (index === existing.length) return existing + incoming
+  const suffix = existing.slice(index)
+  return incoming.startsWith(suffix) ? existing + incoming.slice(suffix.length) : null
+}
+
+export function mergeUtf8OffsetText(existing: string, incoming: string, offsetBytes: number): string {
+  return contiguousUtf8Text(existing, incoming, offsetBytes) ?? existing
+}
+
+type DeltaResult = { snapshot: ThreadSnapshot | null; reread: boolean }
+
+/** Only an authenticated, already-masked preview with the current run/epoch can amend
+ * a row. A replay may carry a new truncation bit even when it adds no new text. */
+function maskedThoughtDelta(snapshot: ThreadSnapshot | null, params: Record<string, unknown>): DeltaResult {
+  const reconcile = { snapshot, reread: true }
+  if (!snapshot || params.masked !== true || params.masking !== THOUGHT_PREVIEW_MASKING) return reconcile
+  const { agentRunId, executionEpoch, itemId, offset, text } = params
+  if (typeof agentRunId !== 'string' || !agentRunId || typeof itemId !== 'string' || !itemId ||
+      typeof text !== 'string' || !text || typeof executionEpoch !== 'number' ||
+      typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return reconcile
   const run = snapshot.agentRuns.find(entry => entry.id === agentRunId)
-  if (!run || run.executionEpoch !== executionEpoch) return snapshot
-  const rawExisting = (snapshot as unknown as Record<string, unknown>).liveThinking
-  const existing: LiveThinkingEntry[] = Array.isArray(rawExisting)
-    ? (rawExisting as LiveThinkingEntry[]).map(item => ({ ...item }))
-    : []
-  const now = new Date().toISOString()
-  const idx = existing.findIndex(entry =>
+  if (!run || run.executionEpoch !== executionEpoch) return reconcile
+  const rows = liveThinkingRows(snapshot)
+  const idx = rows.findIndex(entry =>
     entry.agentRunId === agentRunId && entry.executionEpoch === executionEpoch && entry.itemId === itemId
   )
-  if (idx >= 0) {
-    const current = existing[idx]
-    const nextText = offset === 0
-      ? (text.length >= current.text.length ? text : current.text)
-      : offset <= current.text.length
-        ? `${current.text.slice(0, offset)}${text}`
-        : `${current.text}${text}`
-    if (nextText === current.text) return snapshot
-    existing[idx] = { ...current, text: nextText, updatedAt: now }
-  } else {
-    existing.push({ agentRunId, executionEpoch, itemId, text, updatedAt: now })
-  }
-  return { ...snapshot, liveThinking: existing } as ThreadSnapshot
+  const current = rows[idx]
+  const before = current?.text ?? ''
+  const merged = contiguousUtf8Text(before, text, offset)
+  const truncated = current?.truncated === true || params.truncated === true
+  const nextText = merged ?? before
+  const reread = merged === null
+  if (nextText === before && truncated === (current?.truncated === true)) return { snapshot, reread }
+
+  // If only a terminal bit arrived beyond a gap, the empty marker is not rendered;
+  // the scoped snapshot read fills the missing text. Never append the unanchored tail.
+  const updated = { ...current, agentRunId, executionEpoch, itemId, text: nextText, truncated, updatedAt: new Date().toISOString() }
+  if (idx < 0) rows.push(updated)
+  else rows[idx] = updated
+  return { snapshot: { ...snapshot, liveThinking: rows } as ThreadSnapshot, reread }
+}
+
+export function applyMaskedThoughtDelta(
+  snapshot: ThreadSnapshot | null, params: Record<string, unknown>
+): ThreadSnapshot | null {
+  return maskedThoughtDelta(snapshot, params).snapshot
+}
+
+/** Some hosts omit the truncation bit on re-open. Preserve already-observed bits on
+ * matching live rows only; the authoritative read still owns the text and row membership. */
+export function preserveLiveTruncation(previous: ThreadSnapshot | null, next: ThreadSnapshot): ThreadSnapshot {
+  if (!previous || previous.thread.id !== next.thread.id) return next
+  const key = (row: LiveThinkingEntry): string => thinkingEntryKey(row.agentRunId, row.executionEpoch, row.itemId)
+  const flags = new Set(liveThinkingRows(previous).filter(row => row.truncated === true).map(key))
+  if (!flags.size) return next
+  let changed = false
+  const rows = liveThinkingRows(next).map(row => {
+    if (row.truncated === true || !flags.has(key(row))) return row
+    changed = true
+    return { ...row, truncated: true }
+  })
+  return changed ? { ...next, liveThinking: rows } as ThreadSnapshot : next
 }
 
 /** Preserve additive authorized runtime projections across the legacy snapshot adapter.
@@ -160,7 +211,7 @@ export interface LoomData {
   selectedId: string | null
   select(item: ConversationItem): Promise<void>
   refresh(): Promise<void>
-  send(text: string, files: File[], recipients?: SendRecipients): Promise<void>
+  send(text: string, files: File[], recipients?: SendRecipients, onThreadCreated?: (threadId: string) => void): Promise<void>
   createConversation(agentId?: string): Promise<void>
   openConversation(threadId: string): Promise<void>
   /** 隐藏（从我的列表拿出去）或恢复一个群；恢复后它重新出现在会话列表里。 */
@@ -209,6 +260,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   }
 
   const commit = useCallback((next: Partial<LiveState>): void => {
+    if (next.snapshot) next = { ...next, snapshot: preserveLiveTruncation(live.current.snapshot, next.snapshot) }
     live.current = { ...live.current, ...next }
     if (next.agents !== undefined) setAgents(next.agents)
     if (next.conversations !== undefined) setConversations(next.conversations)
@@ -393,36 +445,35 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     await refresh().catch(() => undefined)
   }, [environment, hidden, commit, refresh])
 
-  const send = useCallback(async (text: string, files: File[], recipients?: SendRecipients): Promise<void> => {
+  const send = useCallback(async (
+    text: string, files: File[], recipients?: SendRecipients, onThreadCreated?: (threadId: string) => void
+  ): Promise<void> => {
     const current = live.current
+    const selection = selectionGeneration.current
+    const requestedAtSubmit = requestedThread.current
     const item = current.conversations.find(entry => entry.id === current.selectedId) ?? null
     // 建单聊 Thread 仍只按第一个被 @ 到的具体助手；群里不 @ 时收件人里已经是主理人。
     const agentId = recipients?.memberAgentIds?.[0] ?? item?.agentId ?? current.snapshot?.thread.defaultLeadAgentId ?? null
     let threadId = item?.threadId ?? null
     setError(null)
-    try {
-      if (!threadId) {
-        // A member row stays read-only until this explicit send gives it a Thread.
-        if (!agentId) throw new Error(uiAttribute('请选择一位助手后再发送。'))
-        threadId = await createThreadForAgent(client, agentId)
-        bootstrapDone.current = true
-        const created: ConversationItem = { id: threadId, threadId, missionId: null,
-          agentId, title: current.agents.find(agent => agent.agentId === agentId)?.displayName || '新对话',
-          subtitle: '尚未发送', unread: false, updatedAt: null }
-        commit({ selectedId: created.id, selectedThreadId: threadId,
-          conversations: [...live.current.conversations.filter(entry => entry.id !== created.id), created], snapshot: null })
-      }
-      await sendThreadMessage(client, {
-        threadId,
-        text,
-        files,
-        ...(recipients ? { recipients } : {})
+    if (!threadId) {
+      if (!agentId) throw new Error(uiAttribute('请选择一位助手后再发送。'))
+      threadId = await createThreadForAgent(client, agentId)
+      onThreadCreated?.(threadId)
+      bootstrapDone.current = true
+      const created: ConversationItem = { id: threadId, threadId, missionId: null,
+        agentId, title: current.agents.find(agent => agent.agentId === agentId)?.displayName || '新对话',
+        subtitle: '尚未发送', unread: false, updatedAt: null }
+      const stillSelected = selection === selectionGeneration.current && requestedAtSubmit === requestedThread.current &&
+        current.selectedId === live.current.selectedId
+      if (stillSelected) requestedThread.current = threadId
+      commit({
+        conversations: [...live.current.conversations.filter(entry => entry.id !== created.id), created],
+        ...(stillSelected ? { selectedId: created.id, selectedThreadId: threadId, snapshot: null } : {})
       })
-    } catch (nextError) {
-      // Fail closed: caller keeps text and files, nothing was cleared.
-      setError(readErrorMessage(nextError))
-      throw nextError
     }
+    // Let the submitter report rejection against the originating composer, never the global banner.
+    await sendThreadMessage(client, { threadId, text, files, ...(recipients ? { recipients } : {}) })
     if (live.current.selectedThreadId === threadId) {
       await reloadThread(threadId).catch(nextError => setError(readErrorMessage(nextError)))
     } else {
@@ -537,11 +588,9 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       const scopeThreadId = threadId ?? runThreadId
       if (scopeThreadId !== null && scopeThreadId === live.current.selectedThreadId && scopedEvent) {
         if (event.method === 'agent.thought.delta' && params.masked === true) {
-          const next = applyMaskedThoughtDelta(live.current.snapshot, params)
-          if (next && next !== live.current.snapshot) {
-            commit({ snapshot: next })
-            return
-          }
+          const result = maskedThoughtDelta(live.current.snapshot, params)
+          if (result.snapshot && result.snapshot !== live.current.snapshot) commit({ snapshot: result.snapshot })
+          if (!result.reread) return
         }
         reopen()
         return
