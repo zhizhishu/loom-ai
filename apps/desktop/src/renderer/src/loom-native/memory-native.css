@@ -44,7 +44,7 @@
 .ln-memory-profile-copy>em[data-state="active"]{color:color-mix(in srgb,var(--ln-blue) 82%,var(--ln-text));background:color-mix(in srgb,var(--ln-blue) 10%,transparent)}
 .ln-memory-profile-copy>em[data-state="review"]{color:#8a5a00;background:rgb(245 158 11/.16)}
 .ln-memory-profile-copy>em[data-state="retired"]{color:var(--ln-muted);background:color-mix(in srgb,var(--ln-text) 7%,transparent)}
-.ln-memory-profile-actions{display:flex;flex:none;align-items:center;gap:8px}.ln-memory-profile-actions .ln-action{flex:none;white-space:nowrap}.ln-memory-profile-actions .ln-action>svg:not([class]):not([width]){flex:0 0 auto;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ln-memory-library .ln-settings-section-action,.ln-memory-profile-actions{display:flex;flex:none;align-items:center;gap:8px}.ln-memory-library .ln-settings-section-action .ln-action,.ln-memory-profile-actions .ln-action{flex:none;white-space:nowrap}.ln-memory-library .ln-settings-section-action .ln-action>.dialog-glyph,.ln-memory-profile-actions .ln-action>svg:not([class]):not([width]){flex:0 0 auto;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 .ln-memory-meta-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;align-items:start}
 .ln-memory-meta-groups>.ln-settings-section{min-width:0}
 .ln-memory-empty{min-height:260px;justify-content:center}

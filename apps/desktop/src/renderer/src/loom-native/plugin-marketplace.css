@@ -168,6 +168,9 @@
   .ln-market-filters > div:last-child .ln-choice { min-width: 0; }
   .ln-market .ln-action, .ln-market .ln-choice, .ln-market .ln-market-card > .ln-action { min-height: 44px; }
 }
+.ln-mcp-connections > .ln-native-help { margin: 10px 0 8px; color: var(--ln-muted); font-size: 12px; line-height: 1.55; }
+.ln-mcp-connections .ln-mcp-search { min-height: 38px; margin: 0 0 12px; padding: 6px 12px; border-radius: 999px; background: var(--ln-soft-fill); }
+.ln-mcp-connections .ln-mcp-search:focus-within { box-shadow: none; outline: 2px solid var(--ln-focus); outline-offset: 2px; }
 .ln-mcp-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 520px) {
   .ln-mcp-connections .ln-native-resource { flex-wrap: wrap; }

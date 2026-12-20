@@ -72,7 +72,7 @@
 }
 :where(body > .app-dialog) :where(.primary-button) { background: var(--wp-ink); color: var(--wp-panel); }
 :where(body > .app-dialog) :where(.app-dialog-close) { flex: none; display: grid; place-items: center; width: 34px; padding: 0; }
-:where(body > .app-dialog) :where(.dialog-glyph) { width: 16px; height: 16px; }
+:where(.dialog-glyph) { flex: none; width: 16px; height: 16px; }
 :where(body > .app-dialog, body > .attachment-lightbox) :where(:focus-visible) { outline: 2px solid var(--wp-focus); outline-offset: 2px; }
 :where(body > .app-dialog) :where(button:disabled) { opacity: .55; cursor: default; }
 :where(body > .app-dialog, body > .attachment-lightbox, .markdown-code-corner) .sr-only {

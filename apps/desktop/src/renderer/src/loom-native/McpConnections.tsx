@@ -232,8 +232,10 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
         <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => { if (draftDirty) setDiscardCreate(true); else { clearDraft(); setError('') } }}>{t('取消')}</button><button type="submit" className="ln-action is-primary" disabled={busy || reading || read.permissionIssue || Boolean(read.fileIssue) || !name.trim() || !endpoint.trim()}>{busy ? t('保存中…') : t('保存连接，暂不启用')}</button></footer>
       </form>}
       {!creating && read.connections.length > 0 && <p className="ln-native-help">{t('这里只记录位置偏好，不会自动切换运行设备')}</p>}
-      {!!read.connections.length && <label className="ln-field"><span>{t('搜索 MCP 连接')}</span>
-        <input type="search" value={query} onChange={event => setQuery(event.target.value)}/>
+      {!!read.connections.length && <label className="ln-cap-search ln-mcp-search">
+        <Icon name="search" size={16}/>
+        <span className="ln-sr-only">{t('搜索 MCP 连接')}</span>
+        <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label={t('搜索 MCP 连接')} placeholder={t('搜索 MCP 连接')}/>
       </label>}
       {!visibleRows.length && !!read.connections.length && <p role="status">{t('没有找到匹配的连接')} <button type="button" className="ln-text-action" onClick={() => setQuery('')}>{t('清除筛选')}</button></p>}
       {visibleRows.map(connection => <article className="ln-native-resource" key={connection.serverId}
