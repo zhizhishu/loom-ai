@@ -96,14 +96,13 @@ describe('Memory review schedule time handling', () => {
 })
 
 describe('Memory review schedule Renderer seam', () => {
-  it('uses AppDialog without restoring the removed prompt or status block', () => {
+  it('keeps removed review-schedule controls out of the single-column Memory feed', () => {
     const source = readFileSync(new URL('./MemoryLibrary.tsx', import.meta.url), 'utf8')
 
     expect(source).not.toContain('window.prompt')
     expect(source).not.toContain('当前提醒')
     expect(source).not.toContain('设置复核时间')
-    expect(source).toContain('设置下次复核')
-    expect(source).toContain('AppDialogContent')
+    expect(source).not.toContain('设置下次复核')
   })
 })
 

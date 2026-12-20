@@ -841,3 +841,20 @@ a 16 MiB download cap and no API key on provider-supplied result URLs. Node
 `Buffer`, DNS pinning, `undici` and the provider SDK are not ported; the
 renderer uses `fetch`, `Blob`, `FormData` and `AbortSignal` only. Copyright
 (c) 2026 vastsa and PI-Desktop contributors. MIT text: §25.
+
+## 32. Memory feed and inline suggestions (MIT)
+
+LOOM's shared memory cards and inline suggestion actions in
+`apps/desktop/src/renderer/src/loom-native/MemoryFeedPrimitives.tsx` and
+`memory-native.css` adapt the following local MIT references:
+
+- AgenTeam (`reference/agenteam`): `agenteam-web/src/features/memory/components/`
+  files `saved-memory-settings.tsx`, `memory-detail-page.tsx` and
+  `memory.module.css`. The single-column listing puts the memory text before
+  the owner, type and edit/delete actions. Copyright (c) 2026 agenteam
+  contributors. MIT permission and warranty text: §21.
+- Rakazo (`reference/rakazo`):
+  `apps/web/src/pages/shell/bots/memory-suggestions-section.tsx`. Suggestions
+  appear only when there is something to act on; users can accept, edit in
+  place or dismiss a proposal. Copyright (c) 2026 rakazo contributors.
+  MIT permission and warranty text: §22.
