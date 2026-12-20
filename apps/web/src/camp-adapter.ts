@@ -1,3 +1,4 @@
+import { browserPlatform } from './browser-platform'
 import { createBrowserHtmlPreview } from './html-preview'
 import { browserMemberAvatars } from './member-avatars'
 import type { ThreadClient } from '../../desktop/src/renderer/src/camp-client'
@@ -14,10 +15,7 @@ import { restorableFilePreviewRequest } from '../../desktop/src/renderer/src/fil
 import { parseFileReference } from '../../desktop/src/file-preview-reference'
 import { writeClipboardText } from '../../desktop/src/renderer/src/clipboard'
 
-export function browserPlatform(): ThreadClient['platform'] {
-  const platform = navigator.platform.toLowerCase()
-  return platform.includes('mac') ? 'darwin' : platform.includes('win') ? 'win32' : 'linux'
-}
+export { browserPlatform } from './browser-platform'
 
 export function createThreadAdapter(transport: ConsoleClient, selectWorkspaceDirectory: BusinessEnvironment['selectWorkspaceDirectory']) {
   if (!transport.editingScope || !transport.presentationScope) throw new Error('必须先认证才能建立编辑作用域。')

@@ -1,7 +1,7 @@
 //! Single-effective-state Memory lifecycle and provenance domain for v0.21.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashMap},
     error::Error,
     fmt::{self, Display},
 };
@@ -3054,19 +3054,45 @@ fn refresh_memory_fts(transaction: &Transaction<'_>, memory_id: &str) -> Result<
     Ok(())
 }
 
+// Called only immediately after the full FTS clear, inside the same transaction.
+// One ordered cursor (including memories without keys), one cached INSERT.
+fn insert_current_fts(transaction: &Transaction<'_>) -> Result<()> {
+    let mut scan = transaction.prepare(
+        "SELECT m.id, r.id, r.body, k.normalized_key, k.position
+         FROM memory AS m JOIN memory_revision AS r ON r.id = m.current_revision_id
+         LEFT JOIN memory_revision_retrieval_key AS k ON k.revision_id = r.id
+         WHERE m.lifecycle_status = 'active' ORDER BY m.id, k.position",
+    )?;
+    let mut insert = transaction.prepare_cached(
+        "INSERT INTO memory_fts(memory_id, revision_id, retrieval_keys, body)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    let mut rows = scan.query([])?;
+    let mut current: Option<(String, String, String)> = None;
+    let mut keys = Vec::<String>::new();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        if current.as_ref().is_none_or(|(prev, _, _)| *prev != id) {
+            if let Some((prev, rev, body)) = current.take() {
+                insert.execute(params![prev, rev, keys.join(" "), body])?;
+                keys.clear();
+            }
+            current = Some((id, row.get(1)?, row.get(2)?));
+        }
+        if row.get::<_, Option<i64>>(4)?.is_some() {
+            keys.push(row.get(3)?);
+        }
+    }
+    if let Some((id, rev, body)) = current {
+        insert.execute(params![id, rev, keys.join(" "), body])?;
+    }
+    Ok(())
+}
+
 pub fn rebuild_memory_search_index(database: &mut Database) -> Result<()> {
     let transaction = database.connection_mut().transaction()?;
     transaction.execute("DELETE FROM memory_fts", [])?;
-    let ids = {
-        let mut statement = transaction
-            .prepare("SELECT id FROM memory WHERE lifecycle_status = 'active' ORDER BY id")?;
-        statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    for id in ids {
-        refresh_memory_fts(&transaction, &id)?;
-    }
+    insert_current_fts(&transaction)?;
     transaction.execute(
         r#"
         UPDATE memory_search_state
@@ -3080,27 +3106,35 @@ pub fn rebuild_memory_search_index(database: &mut Database) -> Result<()> {
     Ok(())
 }
 
+macro_rules! memory_record_select {
+    ($tail:literal) => {
+        concat!(
+            r#"
+SELECT memory.id, memory.scope_kind, memory.kind, memory.creation_origin,
+       memory.companion_agent_id,
+       memory.relationship_agent_low_id,
+       memory.relationship_agent_high_id,
+       memory.relationship_direction,
+       memory.directed_actor_agent_id,
+       memory.lifecycle_status, memory.current_revision_id,
+       revision.body, revision.body_utf8_bytes,
+       revision.source_camp_id,
+       memory.review_after, memory.version,
+       memory.created_at, memory.updated_at,
+       memory.retired_at, memory.forgotten_at
+FROM memory
+LEFT JOIN memory_revision AS revision
+  ON revision.id = memory.current_revision_id
+"#,
+            $tail
+        )
+    };
+}
+
 fn load_memory_record(connection: &Connection, memory_id: &str) -> Result<Option<MemoryRecord>> {
     connection
         .query_row(
-            r#"
-            SELECT memory.id, memory.scope_kind, memory.kind, memory.creation_origin,
-                   memory.companion_agent_id,
-                   memory.relationship_agent_low_id,
-                   memory.relationship_agent_high_id,
-                   memory.relationship_direction,
-                   memory.directed_actor_agent_id,
-                   memory.lifecycle_status, memory.current_revision_id,
-                   revision.body, revision.body_utf8_bytes,
-                   revision.source_camp_id,
-                   memory.review_after, memory.version,
-                   memory.created_at, memory.updated_at,
-                   memory.retired_at, memory.forgotten_at
-            FROM memory
-            LEFT JOIN memory_revision AS revision
-              ON revision.id = memory.current_revision_id
-            WHERE memory.id = ?1
-            "#,
+            memory_record_select!(" WHERE memory.id = ?1"),
             [memory_id],
             memory_record_from_row,
         )
@@ -3161,9 +3195,7 @@ fn memory_record_from_row(row: &Row<'_>) -> rusqlite::Result<MemoryRecord> {
     })
 }
 
-fn load_active_memory_records(connection: &Connection) -> Result<Vec<MemoryRecord>> {
-    let mut statement = connection.prepare(
-        r#"
+const ACTIVE_MEMORY_RECORDS_SELECT: &str = r#"
         SELECT memory.id, memory.scope_kind, memory.kind, memory.creation_origin,
                memory.companion_agent_id,
                memory.relationship_agent_low_id,
@@ -3180,12 +3212,24 @@ fn load_active_memory_records(connection: &Connection) -> Result<Vec<MemoryRecor
         JOIN memory_revision AS revision ON revision.id = memory.current_revision_id
         WHERE memory.lifecycle_status = 'active'
         ORDER BY memory.id
-        "#,
-    )?;
+        "#;
+
+fn load_active_memory_records(connection: &Connection) -> Result<Vec<MemoryRecord>> {
+    let mut statement = connection.prepare(ACTIVE_MEMORY_RECORDS_SELECT)?;
     statement
         .query_map([], memory_record_from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
+}
+
+// Startup used to decode every structurally active record before filtering
+// by scope. Preserve those decode failures without retaining unrelated rows.
+pub(crate) fn validate_entrypoint_record_shapes(connection: &Connection) -> Result<()> {
+    let mut statement = connection.prepare(ACTIVE_MEMORY_RECORDS_SELECT)?;
+    for record in statement.query_map([], memory_record_from_row)? {
+        let _: MemoryRecord = record?;
+    }
+    Ok(())
 }
 
 fn directory_binding(connection: &Connection, camp_id: &str) -> Result<Option<String>> {
@@ -3287,6 +3331,7 @@ mod workspace_memory_tests {
 }
 
 /// Startup discovery needs current metadata, not every historical Memory body.
+#[cfg(test)]
 pub(crate) fn entrypoint_memories(connection: &Connection) -> Result<Vec<MemoryView>> {
     load_active_memory_records(connection)?
         .into_iter()
@@ -3303,7 +3348,10 @@ pub(crate) fn entrypoint_memories(connection: &Connection) -> Result<Vec<MemoryV
         .collect()
 }
 
-fn load_retrieval_keys(connection: &Connection, revision_id: &str) -> Result<Vec<String>> {
+pub(crate) fn load_retrieval_keys(
+    connection: &Connection,
+    revision_id: &str,
+) -> Result<Vec<String>> {
     let mut statement = connection.prepare(
         r#"
         SELECT normalized_key
@@ -4374,6 +4422,24 @@ fn memory_view_from_record(
     revisions: Vec<MemoryRevisionView>,
     current_retrieval_keys: Vec<String>,
 ) -> Result<MemoryView> {
+    let outgoing = load_edge_ids(connection, &record.id, true)?;
+    let incoming = load_edge_ids(connection, &record.id, false)?;
+    Ok(assemble_memory_view(
+        record,
+        revisions,
+        current_retrieval_keys,
+        outgoing,
+        incoming,
+    ))
+}
+
+fn assemble_memory_view(
+    record: MemoryRecord,
+    revisions: Vec<MemoryRevisionView>,
+    current_retrieval_keys: Vec<String>,
+    outgoing_successor_ids: Vec<String>,
+    incoming_predecessor_ids: Vec<String>,
+) -> MemoryView {
     let relationship_agent_ids = record
         .scope
         .as_ref()
@@ -4392,9 +4458,7 @@ fn memory_view_from_record(
         .as_deref()
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
         .is_some_and(|value| value <= Utc::now());
-    let outgoing_successor_ids = load_edge_ids(connection, &record.id, true)?;
-    let incoming_predecessor_ids = load_edge_ids(connection, &record.id, false)?;
-    Ok(MemoryView {
+    MemoryView {
         id: record.id,
         scope: record.scope.as_ref().map(|scope| scope.kind),
         kind: record.kind,
@@ -4428,7 +4492,7 @@ fn memory_view_from_record(
         retired_at: record.retired_at,
         forgotten_at: record.forgotten_at,
         revisions,
-    })
+    }
 }
 
 fn hearth_review_view(
@@ -4477,8 +4541,148 @@ fn hearth_review_view(
     })
 }
 
-fn capacity_views(database: &Database) -> Result<Vec<MemoryCapacityView>> {
-    let records = load_active_memory_records(database.connection())?;
+// Variant order matches the old validation order, before the final view sort.
+// Structured keys also avoid colliding pairs whose IDs contain colons.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CapacityBucket<'a> {
+    Hearth,
+    Companion(&'a str),
+    Pair(&'a str, &'a str),
+    Applicable(&'a str),
+}
+
+struct CapacityTotals {
+    count: i64,
+    bytes: Result<i64>,
+    agent: i64,
+}
+
+impl Default for CapacityTotals {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            bytes: Ok(0),
+            agent: 0,
+        }
+    }
+}
+
+impl CapacityTotals {
+    fn add(&mut self, bytes: &Result<i64>, agent: bool) {
+        self.count += 1;
+        self.agent += i64::from(agent);
+        // Save the first failing row within a bucket, then propagate in the
+        // original bucket order even when multiple unrelated bodies are bad.
+        if let Ok(total) = self.bytes.as_ref() {
+            self.bytes = match bytes {
+                Ok(bytes) => total
+                    .checked_add(*bytes)
+                    .context("active Memory body byte total overflowed"),
+                Err(err) => Err(anyhow::anyhow!("{err}")),
+            };
+        }
+    }
+}
+
+fn capacity_views(connection: &Connection) -> Result<Vec<MemoryCapacityView>> {
+    let records = load_active_memory_records(connection)?;
+    capacity_for_records(&records)
+}
+
+fn capacity_for_records(records: &[MemoryRecord]) -> Result<Vec<MemoryCapacityView>> {
+    use CapacityBucket::*;
+    let mut buckets = BTreeMap::from([(Hearth, CapacityTotals::default())]);
+    let mut applicable = BTreeSet::new();
+    for rec in records {
+        let Some(scope) = &rec.scope else { continue };
+        let bytes = validated_active_body_bytes(rec);
+        let agent = rec.creation_origin == Some(MemoryCreationOrigin::Agent);
+        match scope.kind {
+            MemoryScopeKind::Hearth => buckets.entry(Hearth).or_default().add(&bytes, false),
+            MemoryScopeKind::Companion => {
+                if let Some(id) = scope.companion_agent_id.as_deref() {
+                    buckets.entry(Companion(id)).or_default().add(&bytes, agent);
+                }
+            }
+            MemoryScopeKind::Relationship => {
+                let low = scope.relationship_agent_low_id.as_deref();
+                let high = scope.relationship_agent_high_id.as_deref();
+                if let (Some(l), Some(h)) = (low, high) {
+                    buckets.entry(Pair(l, h)).or_default().add(&bytes, agent);
+                    for id in [l, h] {
+                        applicable.insert(id);
+                        buckets.entry(Applicable(id)).or_default();
+                    }
+                }
+                // contains_agent also considers the companion field; the schema
+                // normally makes that NULL on relationship rows.
+                let ids = [low, high, scope.companion_agent_id.as_deref()];
+                for (i, &id) in ids.iter().enumerate() {
+                    if let Some(id) = id
+                        && !ids[..i].contains(&Some(id))
+                        && (scope.relationship_direction == Some(RelationshipDirection::Mutual)
+                            || scope.directed_actor_agent_id.as_deref() == Some(id))
+                    {
+                        buckets
+                            .entry(Applicable(id))
+                            .or_default()
+                            .add(&bytes, agent);
+                    }
+                }
+            }
+        }
+    }
+    let mut views = Vec::with_capacity(buckets.len());
+    for (bucket, totals) in buckets {
+        let (scope, scope_key, max_count, max_body_bytes, agent_origin_max_count) = match bucket {
+            Hearth => (
+                MemoryScopeKind::Hearth,
+                "hearth".into(),
+                HEARTH_MAX_COUNT,
+                Some(HEARTH_ACTIVE_BODY_MAX_BYTES),
+                0,
+            ),
+            Companion(id) => (
+                MemoryScopeKind::Companion,
+                format!("companion:{id}"),
+                COMPANION_MAX_COUNT,
+                Some(COMPANION_ACTIVE_BODY_MAX_BYTES),
+                AGENT_COMPANION_MAX_COUNT,
+            ),
+            Pair(low, high) => (
+                MemoryScopeKind::Relationship,
+                format!("relationship:{low}:{high}"),
+                RELATIONSHIP_PAIR_MAX_COUNT,
+                Some(RELATIONSHIP_PAIR_ACTIVE_BODY_MAX_BYTES),
+                AGENT_RELATIONSHIP_PAIR_MAX_COUNT,
+            ),
+            Applicable(id) if applicable.contains(id) => (
+                MemoryScopeKind::Relationship,
+                format!("relationship-applicable:{id}"),
+                RELATIONSHIP_APPLICABLE_MAX_COUNT,
+                None,
+                AGENT_RELATIONSHIP_APPLICABLE_MAX_COUNT,
+            ),
+            Applicable(_) => continue,
+        };
+        views.push(MemoryCapacityView {
+            scope,
+            scope_key,
+            active_count: totals.count,
+            max_count,
+            active_body_bytes: totals.bytes?,
+            max_body_bytes,
+            agent_origin_count: totals.agent,
+            agent_origin_max_count,
+        });
+    }
+    views.sort_by(|left, right| left.scope_key.cmp(&right.scope_key));
+    Ok(views)
+}
+
+#[cfg(test)]
+fn reference_capacity_views(connection: &Connection) -> Result<Vec<MemoryCapacityView>> {
+    let records = load_active_memory_records(connection)?;
     let hearth = records
         .iter()
         .filter(|record| {
@@ -4597,6 +4801,7 @@ fn capacity_views(database: &Database) -> Result<Vec<MemoryCapacityView>> {
     Ok(views)
 }
 
+#[cfg(test)]
 fn summed_body_bytes(records: &[&MemoryRecord]) -> Result<i64> {
     records.iter().try_fold(0_i64, |total, record| {
         total
@@ -4742,64 +4947,133 @@ fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+macro_rules! memory_revision_select {
+    ($tail:literal) => {
+        concat!(
+            "SELECT id, body, body_utf8_bytes, actor_kind, actor_id,
+    source_camp_id, source_agent_run_id, source_execution_epoch,
+    created_from_hearth_review_item_id, created_at, cleared_at",
+            $tail
+        )
+    };
+}
+
+fn memory_revision_from_row(row: &Row<'_>) -> rusqlite::Result<MemoryRevisionView> {
+    let actor_kind = row
+        .get::<_, Option<String>>(3)?
+        .as_deref()
+        .map(MemoryRevisionActorKind::parse)
+        .transpose()
+        .map_err(anyhow_to_sqlite)?;
+    Ok(MemoryRevisionView {
+        id: row.get(0)?,
+        body: row.get(1)?,
+        body_utf8_bytes: row.get(2)?,
+        retrieval_keys: Vec::new(),
+        actor_kind,
+        actor_id: row.get(4)?,
+        source_camp_id: row.get(5)?,
+        source_agent_run_id: row.get(6)?,
+        source_execution_epoch: row.get(7)?,
+        created_from_hearth_review_item_id: row.get(8)?,
+        created_at: row.get(9)?,
+        cleared_at: row.get(10)?,
+    })
+}
+
+// Five content SELECTs within one snapshot, independent of the number of
+// memories/revisions. Keep capacity's active INNER JOIN distinct from the
+// all-lifecycle LEFT JOIN used for list/get (including forgotten tombstones).
+fn batch_memory_list(connection: &Connection) -> Result<MemoryListView> {
+    let records = connection
+        .prepare(memory_record_select!(
+            " ORDER BY memory.created_at DESC, memory.id"
+        ))?
+        .query_map([], memory_record_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut keys: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stmt = connection.prepare("SELECT revision_id, normalized_key FROM memory_revision_retrieval_key ORDER BY revision_id, position")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        keys.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    // Keep current keys before transferring their sole backing arrays to history.
+    let current_keys: Vec<_> = records
+        .iter()
+        .map(|r| {
+            r.current_revision_id
+                .as_ref()
+                .and_then(|id| keys.get(id))
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+
+    let mut revisions: HashMap<String, Vec<MemoryRevisionView>> = HashMap::new();
+    let mut stmt = connection.prepare(memory_revision_select!(
+        ", memory_id FROM memory_revision
+        ORDER BY memory_id, created_at DESC, id DESC"
+    ))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let mut rev = memory_revision_from_row(row)?;
+        rev.retrieval_keys = keys.remove(&rev.id).unwrap_or_default();
+        revisions.entry(row.get(11)?).or_default().push(rev);
+    }
+    let mut outgoing: HashMap<String, Vec<String>> = HashMap::new();
+    let mut incoming: HashMap<String, Vec<String>> = HashMap::new();
+    // Lexicographic (predecessor,successor) order yields sorted adjacency
+    // lists in *both* directions, also when either row has several edges.
+    let mut stmt = connection.prepare(
+        "SELECT predecessor_memory_id, successor_memory_id
+        FROM memory_supersession ORDER BY predecessor_memory_id, successor_memory_id",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let pred: String = row.get(0)?;
+        let succ: String = row.get(1)?;
+        outgoing.entry(pred.clone()).or_default().push(succ.clone());
+        incoming.entry(succ).or_default().push(pred);
+    }
+    let memories = records
+        .into_iter()
+        .zip(current_keys)
+        .map(|(record, current)| {
+            let revs = revisions.remove(&record.id).unwrap_or_default();
+            let out = outgoing.remove(&record.id).unwrap_or_default();
+            let inc = incoming.remove(&record.id).unwrap_or_default();
+            assemble_memory_view(record, revs, current, out, inc)
+        })
+        .collect();
+    Ok(MemoryListView {
+        memories,
+        capacities: capacity_views(connection)?,
+    })
+}
+
 impl MemoryService {
     pub fn list(&self, database: &Database) -> Result<MemoryListView> {
-        let mut statement = database
-            .connection()
-            .prepare("SELECT id FROM memory ORDER BY created_at DESC, id")?;
-        let ids = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let memories = ids
-            .iter()
-            .map(|id| {
-                self.get(database, id)?
-                    .with_context(|| format!("Memory {id} disappeared while listing"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(MemoryListView {
-            memories,
-            capacities: capacity_views(database)?,
-        })
+        let connection = database.connection();
+        if !connection.is_autocommit() {
+            return batch_memory_list(connection);
+        }
+        let tx = connection.unchecked_transaction()?;
+        let list = batch_memory_list(&tx)?;
+        tx.commit()?;
+        Ok(list)
     }
 
     pub fn get(&self, database: &Database, memory_id: &str) -> Result<Option<MemoryView>> {
         let Some(record) = load_memory_record(database.connection(), memory_id)? else {
             return Ok(None);
         };
-        let mut statement = database.connection().prepare(
-            r#"
-            SELECT id, body, body_utf8_bytes, actor_kind, actor_id,
-                   source_camp_id, source_agent_run_id, source_execution_epoch,
-                   created_from_hearth_review_item_id, created_at, cleared_at
-            FROM memory_revision
-            WHERE memory_id = ?1
-            ORDER BY created_at DESC, id DESC
-            "#,
-        )?;
+        let mut statement = database.connection().prepare(memory_revision_select!(
+            " FROM memory_revision WHERE memory_id = ?1
+             ORDER BY created_at DESC, id DESC"
+        ))?;
         let revisions = statement
-            .query_map([memory_id], |row| {
-                let actor_kind = row
-                    .get::<_, Option<String>>(3)?
-                    .as_deref()
-                    .map(MemoryRevisionActorKind::parse)
-                    .transpose()
-                    .map_err(anyhow_to_sqlite)?;
-                Ok(MemoryRevisionView {
-                    id: row.get(0)?,
-                    body: row.get(1)?,
-                    body_utf8_bytes: row.get(2)?,
-                    retrieval_keys: Vec::new(),
-                    actor_kind,
-                    actor_id: row.get(4)?,
-                    source_camp_id: row.get(5)?,
-                    source_agent_run_id: row.get(6)?,
-                    source_execution_epoch: row.get(7)?,
-                    created_from_hearth_review_item_id: row.get(8)?,
-                    created_at: row.get(9)?,
-                    cleared_at: row.get(10)?,
-                })
-            })?
+            .query_map([memory_id], memory_revision_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
             .map(|mut revision| {
@@ -5730,5 +6004,340 @@ impl MemoryService {
                 )),
             }
         })
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn s0a2_seed_memories(db: &mut Database, agents: usize, per_agent: usize) -> Result<()> {
+    // Deterministic synthetic bytes/IDs. Keep foreign keys and triggers enabled.
+    assert!((1..=32).contains(&per_agent));
+    let tx = db.connection_mut().transaction()?;
+    {
+        let now = "2023-01-01T00:00:00Z";
+        let actor = RevisionActor {
+            kind: MemoryRevisionActorKind::User,
+            actor_id: crate::current_user::CURRENT_USER_ID.into(),
+            source_camp_id: None,
+            source_agent_run_id: None,
+            source_execution_epoch: None,
+        };
+        let mut profile = tx.prepare("INSERT INTO agent_profile(uuid,id,slug,display_name,accent,created_at,updated_at,runtime_binding_revision)
+            VALUES (?1,?1,?1,?1,'blue',?2,?2,?1)")?;
+        let mut memory = tx.prepare("INSERT INTO memory(id,scope_kind,kind,creation_origin,companion_agent_id,lifecycle_status,current_revision_id,review_after,version,created_at,updated_at)
+            VALUES (?1,'companion','lesson','user',?2,'active',?3,?4,2,?5,?5)")?;
+        let mut fts = tx.prepare("INSERT INTO memory_fts(memory_id,revision_id,retrieval_keys,body) VALUES (?1,?2,?3,?4)")?;
+        for a in 0..agents {
+            let agent = format!("bench-agent-{a:04}");
+            profile.execute(params![agent, now])?;
+            for n in 0..per_agent {
+                let id = format!("bench-m-{a:04}-{n:03}");
+                let old = format!("{id}-r0");
+                let rev = format!("{id}-r1");
+                let body = format!("计划 planning notebook {a:04} topic {n:03}.");
+                let keys = vec!["计划".to_owned(), format!("topic {n:03}")];
+                insert_revision(
+                    &tx,
+                    NewRevision {
+                        id: &old,
+                        memory_id: &id,
+                        body: "Previous notebook entry.",
+                        retrieval_keys: &["earlier".into()],
+                        actor: &actor,
+                        created_from_hearth_review_item_id: None,
+                        created_at: now,
+                    },
+                )?;
+                insert_revision(
+                    &tx,
+                    NewRevision {
+                        id: &rev,
+                        memory_id: &id,
+                        body: &body,
+                        retrieval_keys: &keys,
+                        actor: &actor,
+                        created_from_hearth_review_item_id: None,
+                        created_at: now,
+                    },
+                )?;
+                let review = if n % 2 == 0 {
+                    "2000-01-01T00:00:00Z"
+                } else {
+                    "2100-01-01T00:00:00Z"
+                };
+                memory.execute(params![id, agent, rev, review, now])?;
+                fts.execute(params![id, rev, keys.join(" "), body])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod memory_s0a2 {
+    use super::*;
+    use crate::test_support::{OwnedTestDatabase, seeded_runtime_database_owned};
+    use std::{hint::black_box, path::PathBuf, time::Instant};
+
+    // A closed, checkpointed template; each timed invocation gets its own
+    // fresh production-like WAL/NORMAL connection. Not a cold OS-cache claim.
+    struct Template {
+        file: PathBuf,
+        _guard: OwnedTestDatabase,
+    }
+    struct Copy {
+        db: Database,
+        _guard: OwnedTestDatabase,
+    }
+
+    impl Template {
+        fn new(agents: usize, per_agent: usize, extras: bool) -> Result<Self> {
+            let mut db = seeded_runtime_database_owned();
+            s0a2_seed_memories(&mut db, agents, per_agent)?;
+            if extras {
+                add_edge_cases(&mut db)?;
+            }
+            db.connection()
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+            let file = db.path().to_owned();
+            db.close();
+            Ok(Self { file, _guard: db })
+        }
+        fn copy(&self) -> Result<Copy> {
+            let mut guard = seeded_runtime_database_owned();
+            let target = guard.path().to_owned();
+            guard.close();
+            std::fs::copy(&self.file, &target)?;
+            let db = Database::open(guard.directory())?;
+            Ok(Copy { db, _guard: guard })
+        }
+    }
+
+    fn add_edge_cases(db: &mut Database) -> Result<()> {
+        let tx = db.connection_mut().transaction()?;
+        tx.execute_batch("UPDATE memory SET lifecycle_status='retired', retired_at='2023-01-02T00:00:00Z'
+              WHERE id='bench-m-0000-000';
+            UPDATE memory SET scope_kind=NULL,kind=NULL,creation_origin=NULL,companion_agent_id=NULL,
+              lifecycle_status='forgotten',current_revision_id=NULL,review_after=NULL,forgotten_at='2023-01-02T00:00:00Z'
+              WHERE id='bench-m-0000-001';
+            DELETE FROM memory_revision_retrieval_key WHERE revision_id IN ('bench-m-0000-001-r0','bench-m-0000-001-r1');
+            UPDATE memory_revision SET body=NULL,body_utf8_bytes=NULL,body_digest=NULL,actor_kind=NULL,actor_id=NULL,
+              cleared_at='2023-01-02T00:00:00Z' WHERE memory_id='bench-m-0000-001';
+            INSERT INTO memory_supersession VALUES
+              ('bench-m-0000-000','bench-m-0001-002','2023-01-02T00:00:00Z'),
+              ('bench-m-0000-000','bench-m-0000-002','2023-01-02T00:00:00Z'),
+              ('bench-m-0001-000','bench-m-0001-002','2023-01-02T00:00:00Z');
+            UPDATE memory SET scope_kind='relationship',companion_agent_id=NULL,
+              relationship_agent_low_id='bench-agent-0000',relationship_agent_high_id='bench-agent-0001',
+              relationship_direction='directed',directed_actor_agent_id='bench-agent-0000',
+              creation_origin='agent' WHERE id='bench-m-0000-002';
+            UPDATE memory SET scope_kind='relationship',companion_agent_id=NULL,
+              relationship_agent_low_id='bench-agent-0000',relationship_agent_high_id='bench-agent-0002',
+              relationship_direction='mutual' WHERE id='bench-m-0000-003';
+            UPDATE memory SET scope_kind='hearth',companion_agent_id=NULL WHERE id='bench-m-0001-003';")?;
+        for id in ["bench-m-0000-000", "bench-m-0000-001"] {
+            refresh_memory_fts(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn sample<O>(
+        name: &str,
+        template: &Template,
+        mut warm: impl FnMut(&mut Database) -> Result<()>,
+        mut work: impl FnMut(&mut Database) -> Result<O>,
+        mut check: impl FnMut(&Database, O) -> Result<()>,
+    ) -> Result<()> {
+        let mut ns = Vec::with_capacity(31);
+        for i in 0..34 {
+            let mut input = template.copy()?;
+            warm(&mut input.db)?;
+            let start = Instant::now();
+            let out = black_box(work(black_box(&mut input.db))?);
+            let dt = start.elapsed().as_nanos();
+            check(&input.db, out)?;
+            if i >= 3 {
+                ns.push(dt);
+            }
+        }
+        eprintln!("{name} raw_ns={ns:?}");
+        ns.sort_unstable();
+        eprintln!("{name} p50_ns={} p95_ns={}", ns[15], ns[29]);
+        Ok(())
+    }
+
+    fn legacy_list(db: &Database) -> Result<MemoryListView> {
+        let mut stmt = db
+            .connection()
+            .prepare("SELECT id FROM memory ORDER BY created_at DESC,id")?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut memories = Vec::with_capacity(ids.len());
+        for id in ids {
+            memories.push(
+                MemoryService::default()
+                    .get(db, &id)?
+                    .context("missing legacy memory")?,
+            );
+        }
+        Ok(MemoryListView {
+            memories,
+            capacities: reference_capacity_views(db.connection())?,
+        })
+    }
+
+    fn list_bytes(list: &MemoryListView) -> Result<Vec<u8>> {
+        // current_source_camp_id is intentionally skipped by serde but belongs
+        // to internal authorization. Check it as well as the entire public tree.
+        let source: Vec<_> = list
+            .memories
+            .iter()
+            .map(|m| m.current_source_camp_id.as_deref())
+            .collect();
+        Ok(serde_json::to_vec(&(list, source))?)
+    }
+
+    type Corpus = Vec<(String, String, String, String)>;
+    fn fts_facts(c: &Connection) -> Result<(Corpus, Vec<String>, String, i64, Option<String>)> {
+        let corpus = c.prepare("SELECT memory_id,revision_id,retrieval_keys,body FROM memory_fts ORDER BY memory_id,revision_id")?
+            .query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let hits = c.prepare("SELECT memory_id FROM memory_fts WHERE memory_fts MATCH '\"planning\"' ORDER BY bm25(memory_fts),memory_id")?
+            .query_map([],|r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let (status,version,diagnostic) = c.query_row("SELECT status,index_version,diagnostic_code FROM memory_search_state WHERE singleton=1",[],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        Ok((corpus, hits, status, version, diagnostic))
+    }
+
+    #[test]
+    #[ignore = "berobox release timing; no wall-clock CI threshold"]
+    fn s0a2_fts_rebuild() -> Result<()> {
+        for agents in [100, 300, 1000] {
+            let t = Template::new(agents, 10, false)?;
+            let (corpus, hits, _, version, _) = fts_facts(t.copy()?.db.connection())?;
+            assert_eq!(hits.len(), agents * 10);
+            sample(
+                &format!("s0a2_fts_rebuild n={} fresh_connection", agents * 10),
+                &t,
+                |_| Ok(()),
+                rebuild_memory_search_index,
+                |db, ()| {
+                    let got = fts_facts(db.connection())?;
+                    assert!(got.0 == corpus, "full FTS corpus differs");
+                    assert!(got.1 == hits, "quoted FTS ranking differs");
+                    assert_eq!(got.2, "ready");
+                    assert_eq!(got.3, version + 1);
+                    assert!(got.4.is_none());
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "berobox release timing; no wall-clock CI threshold"]
+    fn s0a2_capacity() -> Result<()> {
+        for (agents, per_agent) in [(1000, 10), (500, 20)] {
+            let t = Template::new(agents, per_agent, false)?;
+            let expected =
+                serde_json::to_vec(&reference_capacity_views(t.copy()?.db.connection())?)?;
+            for warm in [false, true] {
+                sample(
+                    &format!("s0a2_capacity scopes={agents} warm={warm}"),
+                    &t,
+                    |db| {
+                        if warm {
+                            black_box(capacity_views(db.connection())?);
+                        }
+                        Ok(())
+                    },
+                    |db| capacity_views(db.connection()),
+                    |_, got| {
+                        assert!(
+                            serde_json::to_vec(&got)? == expected,
+                            "capacity views differ"
+                        );
+                        Ok(())
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "berobox release timing; no wall-clock CI threshold"]
+    fn s0a2_full_memory_list() -> Result<()> {
+        let t = Template::new(1000, 10, true)?;
+        let expected = list_bytes(&legacy_list(&t.copy()?.db)?)?;
+        for warm in [false, true] {
+            sample(
+                &format!("s0a2_full_memory_list n=10000 warm={warm}"),
+                &t,
+                |db| {
+                    if warm {
+                        black_box(MemoryService::default().list(db)?);
+                    }
+                    Ok(())
+                },
+                |db| MemoryService::default().list(db),
+                |_, got| {
+                    assert!(list_bytes(&got)? == expected, "batch/get list differs");
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn batch_parity_and_failed_rebuild_rollback() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        s0a2_seed_memories(&mut db, 3, 4)?;
+        add_edge_cases(&mut db)?;
+        let expected = legacy_list(&db)?;
+        let got = MemoryService::default().list(&db)?;
+        assert!(
+            list_bytes(&got)? == list_bytes(&expected)?,
+            "batch/get list differs"
+        );
+        let empty = got
+            .capacities
+            .iter()
+            .find(|v| v.scope_key == "relationship-applicable:bench-agent-0001")
+            .unwrap();
+        assert_eq!(empty.active_count, 0);
+        // Simulate a stale populated index and failure *after* repopulation.
+        db.connection().execute_batch(
+            "DELETE FROM memory_fts WHERE memory_id='bench-m-0002-000';
+            CREATE TEMP TRIGGER injected_rebuild_failure BEFORE UPDATE ON memory_search_state
+            BEGIN SELECT RAISE(ABORT,'injected rebuild failure'); END;",
+        )?;
+        let before = fts_facts(db.connection())?;
+        assert!(rebuild_memory_search_index(&mut db).is_err());
+        assert!(
+            fts_facts(db.connection())? == before,
+            "failed rebuild changed FTS or state"
+        );
+        // Structurally legal, but an invalid byte count for this active body.
+        db.connection().execute(
+            "UPDATE memory_revision SET body_utf8_bytes=1 WHERE id='bench-m-0002-000-r1'",
+            [],
+        )?;
+        let err = reference_capacity_views(db.connection())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            capacity_views(db.connection()).unwrap_err().to_string(),
+            err
+        );
+        assert_eq!(
+            MemoryService::default().list(&db).unwrap_err().to_string(),
+            err
+        );
+        Ok(())
     }
 }

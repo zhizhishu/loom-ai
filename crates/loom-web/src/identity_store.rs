@@ -72,7 +72,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::Read,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, OnceLock},
@@ -2354,6 +2354,8 @@ fn validate_document(document: &StoredIdentityDocument) -> anyhow::Result<()> {
 
     let mut credential_ids: HashSet<&str> = HashSet::new();
     let mut live_subjects: HashSet<(CredentialKind, &str)> = HashSet::new();
+    let mut credentials_per_user: HashMap<&str, usize> =
+        HashMap::with_capacity(document.users.len());
     for credential in &document.credentials {
         ensure!(
             valid_prefixed_id(&credential.id, ID_PREFIX_CREDENTIAL),
@@ -2399,13 +2401,16 @@ fn validate_document(document: &StoredIdentityDocument) -> anyhow::Result<()> {
                 "invalid credential label"
             );
         }
+        *credentials_per_user
+            .entry(credential.user_id.as_str())
+            .or_default() += 1;
     }
+    // All credential shape and uniqueness errors precede this cardinality check.
     for user in &document.users {
-        let owned = document
-            .credentials
-            .iter()
-            .filter(|credential| credential.user_id == user.id)
-            .count();
+        let owned = credentials_per_user
+            .get(user.id.as_str())
+            .copied()
+            .unwrap_or(0);
         ensure!(
             owned <= MAX_CREDENTIALS_PER_USER,
             "too many credentials for one user"
@@ -3023,6 +3028,74 @@ fn is_sensitive_detail_key(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "offline release benchmark; synthetic metadata only"]
+    fn s0a2_identity_validate() {
+        for users in [32usize, 128, 256] {
+            let mut doc = StoredIdentityDocument::empty();
+            for i in 0..users {
+                let id = format!("u-{i:04x}");
+                doc.users.push(UserRecord {
+                    id: id.clone(),
+                    role: UserRole::Member,
+                    status: UserStatus::Active,
+                    display_name: format!("Member {i}"),
+                    avatar_url: None,
+                    email: None,
+                    created_at: 1,
+                    updated_at: 1,
+                    last_login_at: None,
+                    last_login_ip: None,
+                });
+                for j in 0..4 {
+                    let index = i * 4 + j;
+                    doc.credentials.push(StoredCredential {
+                        id: format!("c-{index:04x}"),
+                        user_id: id.clone(),
+                        kind: CredentialKind::Github,
+                        subject: (100_000 + index).to_string(),
+                        login_or_email: None,
+                        email_verified: None,
+                        linked_at: 1,
+                        password_hash: None,
+                        secret_version: 1,
+                    });
+                }
+            }
+            validate_document(&doc).unwrap();
+            let mut ns = Vec::with_capacity(31);
+            for _ in 0..31 {
+                let t = std::time::Instant::now();
+                let result = validate_document(std::hint::black_box(&doc));
+                ns.push(t.elapsed().as_nanos());
+                result.unwrap();
+            }
+            eprintln!(
+                "identity users={users} credentials={} samples_ns={ns:?}",
+                doc.credentials.len()
+            );
+            ns.sort_unstable();
+            eprintln!(
+                "s0a2_identity_validate users={users} p50_ns={} p95_ns={}",
+                ns[15], ns[29]
+            );
+            // The user limit must not mask a later credential-shape error.
+            let first = doc.users[0].id.clone();
+            for c in &mut doc.credentials[4..9] {
+                c.user_id = first.clone();
+            }
+            assert_eq!(
+                validate_document(&doc).unwrap_err().to_string(),
+                "too many credentials for one user"
+            );
+            doc.credentials[9].subject = doc.credentials[8].subject.clone();
+            assert_eq!(
+                validate_document(&doc).unwrap_err().to_string(),
+                "one subject bound twice"
+            );
+        }
+    }
 
     fn test_store() -> (IdentityStore, String) {
         let code = new_code().unwrap();

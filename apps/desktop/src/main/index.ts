@@ -486,8 +486,50 @@ let navigationPreferences: NavigationPreferencesStore | null = null
 let remoteHosts: RemoteHostsStore | null = null
 const remoteHostWindows = new RemoteHostWindows()
 const nodeChannelSession: NodeChannelSession = { current: null }
-let desktopBackgroundTimer: NodeJS.Timeout | null = null
-let dailyAnalysis: DailyAnalysisService | null = null
+// One timer for both services. Deadlines are measured from tick START, separately
+// for each service; a slow daily report must not delay evaluation or stack reads.
+type DesktopTick = { due: number; busy: boolean; run: (now: Date) => Promise<void>; period: () => number }
+function desktopTickScheduler(tasks: DesktopTick[]) {
+  let timer: NodeJS.Timeout | undefined
+  let armedFor = Infinity
+  let paused = false
+  let stopped = false
+  function arm() {
+    const due = paused || stopped ? Infinity : Math.min(...tasks.map(task => task.busy ? Infinity : task.due))
+    if (due === armedFor) return
+    clearTimeout(timer)
+    timer = undefined
+    armedFor = due
+    if (due === Infinity) return
+    timer = setTimeout(() => {
+      timer = undefined
+      armedFor = Infinity
+      const now = new Date()
+      for (const task of tasks) {
+        if (task.busy || task.due > now.getTime()) continue
+        task.busy = true
+        task.due = Infinity
+        void task.run(now).finally(() => {
+          task.busy = false
+          // Registration while busy wins; follow up once the current tick completes.
+          task.due = Math.min(task.due, now.getTime() + task.period())
+          arm()
+        })
+      }
+      arm()
+    }, Math.max(0, due - Date.now()))
+    timer.unref()
+  }
+  arm()
+  return {
+    wake(task: DesktopTick) { task.due = 0; arm() },
+    rearm: arm,
+    suspend() { paused = true; arm() },
+    resume() { paused = false; arm() },
+    stop() { stopped = true; arm() }
+  }
+}
+let backgroundScheduler: ReturnType<typeof desktopTickScheduler> | undefined
 let evaluationHost: EvaluationHostService | null = null
 let localStoresReady = false
 let resolveLocalStoresLoaded: () => void
@@ -1048,21 +1090,18 @@ if (primaryInstance) void app.whenReady().then(async () => {
     }
   }
   powerMonitor.on('suspend', () => {
+    backgroundScheduler?.suspend()
     void core.notifyAutomationSystemSuspending().catch((error) => {
       console.warn('[loom] Scheduled Automation scheduler was not paused before suspend.', error)
     })
   })
   powerMonitor.on('resume', () => {
     const resumedAt = new Date().toISOString()
+    backgroundScheduler?.resume()
     void core.notifyAutomationSystemResumed(resumedAt).catch((error) => {
       console.warn('[loom] Scheduled Automation resume boundary was not updated.', error)
     })
   })
-  desktopBackgroundTimer = setInterval(() => {
-    void dailyAnalysis?.tick().catch(() => undefined)
-    void evaluationHost?.tick().catch((error) => { console.warn('[loom] Evaluation Host preparation failed:', error.message) })
-  }, 500)
-  desktopBackgroundTimer.unref()
   const userDataPath = app.getPath('userData')
   appearanceFilePath = join(userDataPath, 'appearance.json')
   const generalPreferencesPath = join(userDataPath, 'general-preferences.json')
@@ -1204,16 +1243,74 @@ if (primaryInstance) void app.whenReady().then(async () => {
     ) ?? undefined
   })
   maybeInitializeOnboarding(core.getSnapshot())
-  dailyAnalysis = coreDataPath === null ? null : new DailyAnalysisService(
+  const dailyAnalysis = coreDataPath === null ? null : new DailyAnalysisService(
     userAutomationRoot(app.getPath('appData'), userDataPath, hasExplicitUserDataDirectory), core
   )
   evaluationHost = coreDataPath === null || process.platform !== 'darwin' ? null : new EvaluationHostService(
     userAutomationRoot(app.getPath('appData'), userDataPath, hasExplicitUserDataDirectory), core
   )
+  const evaluation = evaluationHost
+  // Registration is the only API that adds/replaces a binding. Cancel terminates
+  // a job, not its recurring binding. Discover bindings from earlier app runs once.
+  let bound: boolean | undefined
+  const dailyTick: DesktopTick = {
+    due: 0, busy: false, period: () => 60_000,
+    run: async now => { await dailyAnalysis?.tick(now).catch(() => undefined) }
+  }
+  const evaluationTick: DesktopTick = {
+    due: 0, busy: false, period: () => bound === false ? 60_000 : 5000,
+    run: async now => {
+      if (!evaluation) return
+      try {
+        if (bound === undefined) {
+          try {
+            const schedules: unknown = JSON.parse(await readFile(join(evaluation.root, 'schedules.json'), 'utf8'))
+            if (bound === undefined && Array.isArray(schedules)) bound = schedules.length > 0
+          } catch (error) {
+            if (bound === undefined && (error as NodeJS.ErrnoException).code === 'ENOENT') bound = false
+          }
+        }
+        await evaluation.tick(now)
+      } catch (error) {
+        bound = undefined // Retry at the shorter service cadence if its state is uncertain.
+        console.warn('[loom] Evaluation Host preparation failed:', error)
+      }
+    }
+  }
+  const scheduler = desktopTickScheduler([
+    ...(dailyAnalysis ? [dailyTick] : []), ...(evaluation ? [evaluationTick] : [])
+  ])
+  backgroundScheduler = scheduler
   userAutomation = coreDataPath === null ? null : await startUserAutomationOptional(
     () => new UserAutomationServer(
       userAutomationRoot(app.getPath('appData'), userDataPath, hasExplicitUserDataDirectory),
-      { core, openThread: openThreadFromAutomation, appVersion: app.getVersion(), dailyAnalysis: dailyAnalysis ?? undefined, evaluation: evaluationHost ?? undefined }
+      {
+        core, openThread: openThreadFromAutomation, appVersion: app.getVersion(),
+        dailyAnalysis: dailyAnalysis ? {
+          configure: async input => {
+            const result = await dailyAnalysis.configure(input)
+            scheduler.wake(dailyTick)
+            return result
+          },
+          status: () => dailyAnalysis.status()
+        } : undefined,
+        evaluation: evaluation ? {
+          configure: input => evaluation.configure(input),
+          start: (input, mode) => evaluation.start(input, mode),
+          status: input => evaluation.status(input),
+          schedule: async input => {
+            const result = await evaluation.schedule(input)
+            bound = true
+            scheduler.wake(evaluationTick)
+            return result
+          },
+          cancel: async input => {
+            const result = await evaluation.cancel(input)
+            scheduler.rearm() // Cancellation doesn't reset the service's private deadline.
+            return result
+          }
+        } : undefined
+      }
     )
   )
   if (userAutomation) {
@@ -2894,10 +2991,8 @@ const appQuitCoordinator = new AppQuitCoordinator({
     ? windowsWindowClose.settlePending().then(() => requestRendererQuitPreparation(mainWindow, () => new MessageChannelMain()))
     : requestRendererQuitPreparation(mainWindow, () => new MessageChannelMain()),
   drain: async () => {
-    if (desktopBackgroundTimer) {
-      clearInterval(desktopBackgroundTimer)
-      desktopBackgroundTimer = null
-    }
+    backgroundScheduler?.stop()
+    backgroundScheduler = undefined
     appUpdates?.dispose()
     nativeTheme.removeListener('updated', publishAppearance)
     powerMonitor.removeListener('resume', wakeNetworkRecoveryAfterSystemResume)

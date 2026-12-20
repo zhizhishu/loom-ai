@@ -6,7 +6,7 @@ import { readErrorMessage } from '../error-message'
 import { uiAttribute } from '../interface-language'
 import { shouldRefreshMissionsForEvent } from '../useMissions'
 import { createNavigationRefreshCoordinator, type NavigationRefreshCoordinator } from '../navigation-refresh-coordinator'
-import { thinkingEntryKey } from './thinking-projection'
+import { chatThinkingByRun, thinkingEntryKey, type ChatThinkingEntry } from './thinking-projection'
 import { WorkBundleCache } from './work-bundle-cache'
 import {
   bootstrapSelection,
@@ -111,6 +111,236 @@ export function mergeUtf8OffsetText(existing: string, incoming: string, offsetBy
   return contiguousUtf8Text(existing, incoming, offsetBytes) ?? existing
 }
 
+export type LiveThinkingUpdate = LiveThinkingEntry & { updatedAt: string }
+
+function displayUpdate(row: LiveThinkingEntry): LiveThinkingUpdate | null {
+  if (Array.isArray(row) || !row.agentRunId || !row.itemId || !Number.isFinite(row.executionEpoch) || row.executionEpoch < 0 || !row.text.trim()) return null
+  return { agentRunId: row.agentRunId, executionEpoch: row.executionEpoch, itemId: row.itemId, text: row.text,
+    updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : '', ...(row.truncated === true ? { truncated: true } : {}) }
+}
+
+export function snapshotLiveThinking(snapshot: ThreadSnapshot | null | undefined): LiveThinkingUpdate[] {
+  return snapshot ? liveThinkingRows(snapshot).flatMap(row => displayUpdate(row) ?? []) : []
+}
+
+const encoder = new TextEncoder()
+const entryOrder = (a: ChatThinkingEntry, b: ChatThinkingEntry): number => a.sequence - b.sequence || a.key.localeCompare(b.key)
+
+function updatedEntry(entry: ChatThinkingEntry, update: LiveThinkingUpdate): ChatThinkingEntry {
+  // Whole projections (unlike deltas) can legitimately disagree after a masking revision.
+  const merged = mergeUtf8OffsetText(entry.text, update.text, 0)
+  const divergent = merged === entry.text && !entry.text.startsWith(update.text)
+  const text = divergent && encoder.encode(update.text).length >= encoder.encode(entry.text).length ? update.text : merged
+  const truncated = entry.truncated || update.truncated === true
+  return text === entry.text && truncated === entry.truncated ? entry :
+    { ...entry, text, truncated, occurredAt: update.updatedAt || entry.occurredAt }
+}
+
+function newEntry(update: LiveThinkingUpdate, key: string, sequence: number): ChatThinkingEntry {
+  return { key, sequence, agentRunId: update.agentRunId, executionEpoch: update.executionEpoch, itemId: update.itemId,
+    text: update.text, truncated: update.truncated === true, occurredAt: update.updatedAt }
+}
+
+/** Batch reference surface used by projections and callers. Index each touched run once.
+ * Untouched groups are borrowed read-only. Source snapshots and entries are never mutated. */
+export function mergeLiveThinking(
+  byRun: ReadonlyMap<string, ChatThinkingEntry[]>, updates: readonly LiveThinkingUpdate[], runningRunIds: ReadonlySet<string>
+): Map<string, ChatThinkingEntry[]>
+export function mergeLiveThinking(
+  byRun: ReadonlyMap<string, readonly ChatThinkingEntry[]>, updates: readonly LiveThinkingUpdate[], runningRunIds: ReadonlySet<string>
+): Map<string, readonly ChatThinkingEntry[]>
+export function mergeLiveThinking(
+  byRun: ReadonlyMap<string, readonly ChatThinkingEntry[]>, updates: readonly LiveThinkingUpdate[], runningRunIds: ReadonlySet<string>
+): Map<string, readonly ChatThinkingEntry[]> {
+  const merged = new Map(byRun)
+  const working = new Map<string, { entries: ChatThinkingEntry[]; index: Map<string, number>; max: number; unsorted: boolean }>()
+  for (const update of updates) {
+    const id = update.agentRunId
+    if (!runningRunIds.has(id)) continue
+    let group = working.get(id)
+    if (!group) {
+      const entries = [...(merged.get(id) ?? [])]
+      const index = new Map<string, number>()
+      let max = 0, unsorted = false
+      entries.forEach((e, i) => {
+        if (!index.has(e.key)) index.set(e.key, i)
+        max = Math.max(max, e.sequence)
+        if (i && entryOrder(entries[i - 1], e) > 0) unsorted = true
+      })
+      group = { entries, index, max, unsorted }
+      working.set(id, group)
+      merged.set(id, entries)
+    }
+    const key = thinkingEntryKey(id, update.executionEpoch, update.itemId)
+    const at = group.index.get(key)
+    if (at !== undefined) group.entries[at] = updatedEntry(group.entries[at], update)
+    else {
+      group.index.set(key, group.entries.length)
+      const sequence = group.max + 1
+      group.entries.push(newEntry(update, key, sequence))
+      // Production sequences are ordered and normally keep growing. Preserve the
+      // original stable sort for unordered inputs or a JS number that cannot advance.
+      if (group.unsorted || !(sequence > group.max)) {
+        group.entries.sort(entryOrder)
+        group.index.clear()
+        for (let i = 0; i < group.entries.length; i++) {
+          const k = group.entries[i].key
+          if (!group.index.has(k)) group.index.set(k, i)
+        }
+        group.unsorted = false
+      }
+      group.max = sequence
+    }
+  }
+  return merged
+}
+
+// Immutable 32-way pages: appending/replacing a slot copies at most seven short paths
+// for JS array indices, never the other U blocks. Compatibility arrays are materialized
+// only when actually requested (and shared across snapshots for an unchanged run).
+interface Page<T> { children?: Page<T>[]; values?: T[] }
+class Slots<T> {
+  private flat?: T[]
+  constructor(readonly length = 0, private root: Page<T> = {}, private level = 0) {}
+  at(i: number): T {
+    let page = this.root
+    for (let level = this.level; level > 0; level--) page = page.children![(i >>> (5 * level)) & 31]
+    return page.values![i & 31]
+  }
+  with(i: number, value: T): Slots<T> {
+    let root = this.root, level = this.level
+    if (i >= 32 ** (level + 1)) { root = { children: [root] }; level++ }
+    function put(page: Page<T> | undefined, depth: number): Page<T> {
+      if (!depth) {
+        const values = page?.values?.slice() ?? []
+        values[i & 31] = value
+        return { values }
+      }
+      const children = page?.children?.slice() ?? []
+      const child = (i >>> (5 * depth)) & 31
+      children[child] = put(children[child], depth - 1)
+      return { children }
+    }
+    return new Slots(Math.max(this.length, i + 1), put(root, level), level)
+  }
+  array(): T[] {
+    return this.flat ??= Array.from({ length: this.length }, (_, i) => this.at(i))
+  }
+  static from<T>(rows: readonly T[]): Slots<T> {
+    let slots = new Slots<T>()
+    for (const row of rows) slots = slots.with(slots.length, row)
+    return slots
+  }
+}
+type RawSlot = { row: LiveThinkingEntry; order: number; bytes: number }
+type Bucket = {
+  raw: Slots<RawSlot>; view: Slots<ChatThinkingEntry>; max: number; first: number
+  sealed: ReadonlyMap<string, ChatThinkingEntry>
+}
+type Lookups = { raw: Map<string, number>; duplicate: Set<string>; view: Map<string, number> }
+const lookups = new WeakMap<Bucket, Lookups>()
+// Raw deltas compare the three fields individually (item IDs may contain separators).
+const rawKey = (epoch: number, item: string): string => String(epoch) + ':' + item
+function indexOfBucket(bucket: Bucket): Lookups {
+  let ix = lookups.get(bucket)
+  if (ix) return ix
+  ix = { raw: new Map(), duplicate: new Set(), view: new Map() }
+  for (let i = 0; i < bucket.raw.length; i++) {
+    const { row } = bucket.raw.at(i)
+    const key = rawKey(row.executionEpoch, row.itemId)
+    if (!ix.raw.has(key)) ix.raw.set(key, i)
+    else ix.duplicate.add(key)
+  }
+  for (let i = 0; i < bucket.view.length; i++) ix.view.set(bucket.view.at(i).key, i)
+  lookups.set(bucket, ix)
+  return ix
+}
+function makeBucket(id: string, raw: Slots<RawSlot>, sealed: ReadonlyMap<string, ChatThinkingEntry>, epoch: number | undefined): Bucket {
+  const updates: LiveThinkingUpdate[] = []
+  let first = Infinity
+  if (epoch !== undefined) for (const { row, order } of raw.array()) {
+    if (row.executionEpoch !== epoch) continue
+    const update = displayUpdate(row)
+    if (update) { first = Math.min(first, order); updates.push(update) }
+  }
+  const base = [...sealed.values()]
+  const entries = mergeLiveThinking(new Map([[id, base]]), updates, new Set([id])).get(id)!
+  return { raw, sealed, first, view: Slots.from(entries), max: entries.reduce((n, e) => Math.max(n, e.sequence), 0) }
+}
+type ThinkingState = {
+  authority: ThreadSnapshot; epochs: Map<string, number>; running: Map<string, number>
+  buckets: Map<string, Bucket>; order: string[]; length: number; views?: Map<string, ChatThinkingEntry[]>
+}
+const thinkingStates = new WeakMap<ThreadSnapshot, ThinkingState>()
+const sealedProjections = new WeakMap<NonNullable<ThreadSnapshot['executionEvidence']>, ReturnType<typeof chatThinkingByRun>>()
+function sealedProjection(evidence: ThreadSnapshot['executionEvidence']) {
+  if (!evidence) return new Map<string, ChatThinkingEntry[]>()
+  const cached = sealedProjections.get(evidence)
+  if (cached) return cached
+  const result = chatThinkingByRun(evidence)
+  sealedProjections.set(evidence, result)
+  return result
+}
+function stateOf(snapshot: ThreadSnapshot): ThinkingState {
+  const cached = thinkingStates.get(snapshot)
+  if (cached) return cached
+  const epochs = new Map<string, number>(), running = new Map<string, number>()
+  for (const run of snapshot.agentRuns ?? []) {
+    if (!epochs.has(run.id)) epochs.set(run.id, run.executionEpoch)
+    if (run.status === 'running') running.set(run.id, run.executionEpoch)
+  }
+  const sealed = sealedProjection(snapshot.executionEvidence)
+  const groups = new Map<string, RawSlot[]>()
+  const rows = liveThinkingRows(snapshot)
+  rows.forEach((row, order) => {
+    const slot = { row, order, bytes: encoder.encode(row.text).length }
+    const group = groups.get(row.agentRunId)
+    if (group) group.push(slot)
+    else groups.set(row.agentRunId, [slot])
+  })
+  const buckets = new Map<string, Bucket>()
+  for (const id of new Set([...sealed.keys(), ...groups.keys()])) {
+    buckets.set(id, makeBucket(id, Slots.from(groups.get(id) ?? []), new Map(sealed.get(id)?.map(e => [e.key, e] as const)), running.get(id)))
+  }
+  const liveIds = [...buckets].filter(([id,b]) => !sealed.has(id) && b.view.length)
+    .sort(([,a],[,b]) => a.first - b.first).map(([id]) => id)
+  const state = { authority: snapshot, epochs, running, buckets, order: [...sealed.keys(), ...liveIds], length: rows.length }
+  thinkingStates.set(snapshot, state)
+  return state
+}
+
+export function snapshotThinkingByRun(snapshot: ThreadSnapshot | null | undefined): Map<string, ChatThinkingEntry[]> {
+  if (!snapshot) return new Map()
+  const state = stateOf(snapshot)
+  if (!state.views) {
+    state.views = new Map()
+    for (const id of state.order) state.views.set(id, state.buckets.get(id)!.view.array())
+  }
+  return state.views
+}
+
+/** A read (even a legacy snapshot with no counters) can change tool evidence. Only a
+ * positively classified masked text patch inherits the previous authority token. */
+export function toolEvidenceRevision(snapshot: ThreadSnapshot | null | undefined): unknown {
+  return snapshot && (thinkingStates.get(snapshot)?.authority ?? snapshot)
+}
+
+function publishState(state: ThinkingState): ThreadSnapshot {
+  let flat: LiveThinkingEntry[] | undefined
+  const snapshot = {
+    ...state.authority,
+    get liveThinking() {
+      if (!flat) {
+        flat = new Array<LiveThinkingEntry>(state.length)
+        for (const bucket of state.buckets.values()) for (const { row, order } of bucket.raw.array()) flat[order] = row
+      }
+      return flat
+    }
+  }
+  thinkingStates.set(snapshot, state)
+  return snapshot
+}
+
 type DeltaResult = { snapshot: ThreadSnapshot | null; reread: boolean }
 
 /** Only an authenticated, already-masked preview with the current run/epoch can amend
@@ -122,26 +352,71 @@ function maskedThoughtDelta(snapshot: ThreadSnapshot | null, params: Record<stri
   if (typeof agentRunId !== 'string' || !agentRunId || typeof itemId !== 'string' || !itemId ||
       typeof text !== 'string' || !text || typeof executionEpoch !== 'number' ||
       typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return reconcile
-  const run = snapshot.agentRuns.find(entry => entry.id === agentRunId)
-  if (!run || run.executionEpoch !== executionEpoch) return reconcile
-  const rows = liveThinkingRows(snapshot)
-  const idx = rows.findIndex(entry =>
-    entry.agentRunId === agentRunId && entry.executionEpoch === executionEpoch && entry.itemId === itemId
-  )
-  const current = rows[idx]
-  const before = current?.text ?? ''
-  const merged = contiguousUtf8Text(before, text, offset)
-  const truncated = current?.truncated === true || params.truncated === true
+  // Reject unknown/old-run events before constructing any row or evidence projections.
+  const known = thinkingStates.get(snapshot)
+  if ((known ? known.epochs.get(agentRunId) : snapshot.agentRuns.find(r => r.id === agentRunId)?.executionEpoch) !== executionEpoch) return reconcile
+  const state = known ?? stateOf(snapshot)
+  const bucket = state.buckets.get(agentRunId) ?? makeBucket(agentRunId, new Slots(), new Map(), state.running.get(agentRunId))
+  const ix = indexOfBucket(bucket)
+  const rawId = rawKey(executionEpoch, itemId)
+  const at = ix.raw.get(rawId)
+  const old = at === undefined ? undefined : bucket.raw.at(at)
+  const before = old?.row.text ?? ''
+  const bytes = old?.bytes ?? 0
+  // The common next-fragment offset needs no scan of the preceding accumulated text.
+  const appended = offset === bytes
+  const merged = appended ? before + text : contiguousUtf8Text(before, text, offset)
+  const truncated = old?.row.truncated === true || params.truncated === true
   const nextText = merged ?? before
   const reread = merged === null
-  if (nextText === before && truncated === (current?.truncated === true)) return { snapshot, reread }
+  if (nextText === before && truncated === (old?.row.truncated === true)) return { snapshot, reread }
 
-  // If only a terminal bit arrived beyond a gap, the empty marker is not rendered;
-  // the scoped snapshot read fills the missing text. Never append the unanchored tail.
-  const updated = { ...current, agentRunId, executionEpoch, itemId, text: nextText, truncated, updatedAt: new Date().toISOString() }
-  if (idx < 0) rows.push(updated)
-  else rows[idx] = updated
-  return { snapshot: { ...snapshot, liveThinking: rows } as ThreadSnapshot, reread }
+  const row = { ...old?.row, agentRunId, executionEpoch, itemId, text: nextText, truncated, updatedAt: new Date().toISOString() }
+  // JS strings can end/begin in unpaired surrogate halves; concatenation then turns
+  // two replacement characters (six encoded bytes) into one four-byte scalar.
+  const tail = before.charCodeAt(before.length - 1), head = text.charCodeAt(0)
+  const joinsPair = appended && tail >= 0xd800 && tail <= 0xdbff && head >= 0xdc00 && head <= 0xdfff
+  const size = nextText === before ? bytes : appended ? bytes + encoder.encode(text).length - (joinsPair ? 2 : 0) : encoder.encode(nextText).length
+  const raw = bucket.raw.with(at ?? bucket.raw.length, { row, order: old?.order ?? state.length, bytes: size })
+  let next: Bucket = { ...bucket, raw }
+  const visible = state.running.get(agentRunId) === executionEpoch && displayUpdate(row)
+  // A legacy host may repeat a key, or a preceding empty marker may become visible.
+  // Rebuild this run only in those cases: its original source order determines sequence.
+  if (visible && (bucket.max + 1 === bucket.max || ix.duplicate.has(rawId) ||
+      (at !== undefined && !displayUpdate(old!.row) && at < raw.length - 1))) {
+    next = makeBucket(agentRunId, raw, bucket.sealed, executionEpoch)
+  } else {
+    // Transfer the disposable lookup cache, not snapshot data. Branching from an old
+    // immutable snapshot simply reconstructs its own index from its own pages.
+    lookups.delete(bucket)
+    if (at === undefined) ix.raw.set(rawId, bucket.raw.length)
+    if (visible) {
+      next.first = Math.min(next.first, old?.order ?? state.length)
+      const key = thinkingEntryKey(agentRunId, executionEpoch, itemId)
+      const displayAt = ix.view.get(key)
+      const seal = bucket.sealed.get(key)
+      const entry = seal ? updatedEntry(seal, visible) : newEntry(visible, key,
+        displayAt === undefined ? ++next.max : bucket.view.at(displayAt).sequence)
+      if (displayAt === undefined) ix.view.set(key, bucket.view.length)
+      if (displayAt === undefined || bucket.view.at(displayAt) !== entry) {
+        next.view = bucket.view.with(displayAt ?? bucket.view.length, entry)
+      }
+    }
+    lookups.set(next, ix)
+  }
+  const buckets = new Map(state.buckets)
+  buckets.set(agentRunId, next)
+  let order = state.order
+  if (!bucket.sealed.size && next.first < bucket.first) {
+    // A repaired empty marker may precede another already displayed run.
+    if (!old) order = [...order, agentRunId]
+    else {
+      order = order.filter(id => id !== agentRunId)
+      const at = order.findIndex(id => { const b = buckets.get(id)!; return !b.sealed.size && b.first > next.first })
+      order.splice(at < 0 ? order.length : at, 0, agentRunId)
+    }
+  }
+  return { snapshot: publishState({ ...state, buckets, order, length: state.length + (old ? 0 : 1), views: undefined }), reread }
 }
 
 export function applyMaskedThoughtDelta(
@@ -260,7 +535,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   }
 
   const commit = useCallback((next: Partial<LiveState>): void => {
-    if (next.snapshot) next = { ...next, snapshot: preserveLiveTruncation(live.current.snapshot, next.snapshot) }
+    if (next.snapshot && toolEvidenceRevision(next.snapshot) === next.snapshot) next = { ...next, snapshot: preserveLiveTruncation(live.current.snapshot, next.snapshot) }
     live.current = { ...live.current, ...next }
     if (next.agents !== undefined) setAgents(next.agents)
     if (next.conversations !== undefined) setConversations(next.conversations)
@@ -582,7 +857,8 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       // 运行期流事件（如 agent.thought.block）只带 agentRunId：只有「这个 run 已经在当前快照里」
       // 才算本会话的事件，别的线程的 run 不会让这里多读一次。
       const runThreadId = scopedEvent && threadId === null && agentRunId !== null
-        && live.current.snapshot?.agentRuns.some(run => run.id === agentRunId)
+        && live.current.snapshot && (thinkingStates.get(live.current.snapshot)?.epochs.has(agentRunId)
+          ?? live.current.snapshot.agentRuns.some(run => run.id === agentRunId))
         ? live.current.snapshot?.thread.id ?? null
         : null
       const scopeThreadId = threadId ?? runThreadId

@@ -169,13 +169,15 @@ const VALID_RUNS: &str = "FROM agent_run r JOIN conversation c ON c.id=r.convers
       AND (r.invocation_kind<>'direct' OR t.trigger_type='camp_message')";
 
 fn recent(db: &Connection, state: &State, target: Option<&str>) -> Result<Vec<String>> {
+    let predicate = if target.is_some() { " AND r.id=?1" } else { "" };
     let sql = format!(
-        "SELECT r.id {VALID_RUNS} AND (?1 IS NULL OR r.id=?1)
-        ORDER BY r.ended_at DESC, r.id DESC LIMIT 500"
+        "SELECT r.id {VALID_RUNS}{predicate} ORDER BY r.ended_at DESC, r.id DESC LIMIT 500"
     );
-    let mut q = db.prepare(&sql)?;
+    let mut q = db.prepare_cached(&sql)?;
     let mut ids = Vec::new();
-    for row in q.query_map([target], |r| r.get::<_, String>(0))? {
+    for row in q.query_map(rusqlite::params_from_iter(target), |r| {
+        r.get::<_, String>(0)
+    })? {
         let id = row?;
         if !state.done_runs.contains_key(&id) {
             ids.push(id);

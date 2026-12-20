@@ -6,15 +6,15 @@ use uuid::Uuid;
 pub use crate::remote_bundle_owner::RemoteBundleCaptureContext;
 
 #[cfg(test)]
-use crate::context::serialized_batch_run_input_len;
+use crate::context::{project_batch_run_input_for_claim, serialized_batch_run_input_len};
 
 use crate::{
     agent_profile::{FrozenAgentRuntimeConfig, resolve_frozen_runtime},
     camp_content::StructuredThreadMessageContent,
     collaboration::build_effective_config,
     context::{
-        ClaimedBatchContext, DeliveryContextPreview, charter_delivery_mode_for_adapter,
-        project_batch_run_input_for_claim, runtime_max_context_payload_bytes,
+        ClaimInputCache, ClaimedBatchContext, DeliveryContextPreview,
+        charter_delivery_mode_for_adapter, runtime_max_context_payload_bytes,
     },
     context_contract::PUBLIC_CAMP_BATCH_CONTEXT_MANIFEST_VERSION,
     current_input_skill::{
@@ -1677,9 +1677,12 @@ fn select_batch_prefix(
     let mut sender_names = crate::message_sender::SenderNames::default();
     let mut batch_content = Vec::new();
     let mut batch_message_indices = Vec::new();
+    let mut message_ids = Vec::new();
+    let mut input_cache = ClaimInputCache::new(transaction, camp_id, agent_id, camp_public_tail);
     let mut previous_selection = None;
     let atomic_input = waiting[0].continuation_source_run_id.is_some();
     for count in 1..=waiting.len() {
+        message_ids.push(waiting[count - 1].message_id.clone());
         if let Some(content_json) = waiting[count - 1].structured_content_json.as_deref() {
             let mut content = serde_json::from_str::<StructuredThreadMessageContent>(content_json)
                 .context("ThreadMessage Structured Content is invalid during Delivery claim")?;
@@ -1701,19 +1704,7 @@ fn select_batch_prefix(
             runtime.adapter_kind,
             execution_root,
         )?;
-        let message_ids = waiting[..count]
-            .iter()
-            .map(|delivery| delivery.message_id.clone())
-            .collect::<Vec<_>>();
-        let run_input = project_batch_run_input_for_claim(
-            transaction,
-            camp_id,
-            agent_id,
-            camp_public_tail,
-            &message_ids,
-            &skill_links,
-            &mut sender_names,
-        )?;
+        let run_input = input_cache.project(&message_ids, &skill_links, &mut sender_names)?;
         let has_additional_public_messages = has_additional_public_messages(
             transaction,
             camp_id,
@@ -2092,7 +2083,15 @@ mod tests {
         }
 
         fn with_members(members: &[&str]) -> Self {
-            let (mut database, directory) = crate::test_support::seeded_runtime_database_fast();
+            let (database, directory) = crate::test_support::seeded_runtime_database_fast();
+            Self::with_test_db(members, database, directory)
+        }
+
+        fn with_test_db(
+            members: &[&str],
+            mut database: Database,
+            directory: std::path::PathBuf,
+        ) -> Self {
             let workspace = directory.join("workspace");
             std::fs::create_dir_all(&workspace).unwrap();
             let created = CollaborationService::default()
@@ -9419,6 +9418,93 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "offline release benchmark: FIFO selection and byte-boundary parity"]
+    fn s0a2_fifo_prefix() {
+        for k in [10usize, 100, 200] {
+            let (db, dir) = crate::test_support::seeded_runtime_database();
+            let mut f = Fixture::with_test_db(&["agent_1"], db, dir);
+            for i in 0..k {
+                f.enqueue(&format!("fifo-{i:03}"), "short input");
+            }
+            let tx = f.database.connection_mut().transaction().unwrap();
+            let conversation = "delivery-queue-agent-1";
+            let runtime = resolve_frozen_runtime(&tx, conversation, "agent_1")
+                .unwrap()
+                .unwrap();
+            let waiting = load_waiting_prefix(&tx, &f.camp_id, "agent_1").unwrap();
+            assert_eq!(waiting.len(), k);
+            let tail = waiting.last().unwrap().sequence;
+            let root = f._directory.join("workspace");
+            let mut preview = DeliveryContextPreview {
+                agent_run_id: "00000000-0000-4000-8000-000000000001",
+                camp_id: &f.camp_id,
+                camp_turn_id: "",
+                conversation_id: conversation,
+                agent_id: "agent_1",
+                task_id: None,
+                execution_epoch: 0,
+                invocation_kind: "batch",
+                a2a_parent_agent_run_id: None,
+                a2a_root_agent_run_id: None,
+                a2a_depth: 0,
+                camp_message_boundary_sequence: tail,
+                conversation_message_boundary_sequence: 0,
+                trigger_camp_message_id: None,
+                trigger_message_delivery_id: "",
+                effective_config: build_effective_config(&tx, conversation, "agent_1", &runtime)
+                    .unwrap(),
+                workspace: serde_json::to_value(AgentRunWorkspace::runtime_managed_path(
+                    root.to_string_lossy().into_owned(),
+                ))
+                .unwrap(),
+                charter_delivery_mode: charter_delivery_mode_for_adapter(runtime.adapter_kind),
+                max_payload_bytes: crate::context::DEFAULT_MAX_CONTEXT_PAYLOAD_BYTES,
+            };
+            let select = |request: &DeliveryContextPreview<'_>, length: usize| {
+                select_batch_prefix(
+                    &tx,
+                    &f.camp_id,
+                    "agent_1",
+                    0,
+                    tail,
+                    &runtime,
+                    &root,
+                    &waiting[..length],
+                    request,
+                    None,
+                )
+                .unwrap()
+            };
+            let full = select(&preview, k);
+            assert_eq!((full.count, full.failure_code), (k, None));
+            let bytes = full.context.unwrap().payload_len().unwrap();
+            let mut ns = Vec::new();
+            for _ in 0..31 {
+                let t = std::time::Instant::now();
+                let selected = select(&preview, k);
+                ns.push(t.elapsed().as_nanos());
+                assert_eq!((selected.count, selected.failure_code), (k, None));
+                assert_eq!(selected.context.unwrap().payload_len().unwrap(), bytes);
+            }
+            eprintln!("fifo k={k} bytes={bytes} samples_ns={ns:?}");
+            ns.sort_unstable();
+            eprintln!("s0a2_fifo_prefix k={k} p50_ns={} p95_ns={}", ns[15], ns[29]);
+            // Use an interior prefix: the history-hint flag stays true on both sides.
+            let j = k / 2;
+            let boundary = select(&preview, j).context.unwrap().payload_len().unwrap();
+            for (limit, expected) in [(boundary - 1, j - 1), (boundary, j), (boundary + 1, j)] {
+                preview.max_payload_bytes = limit;
+                let selection = select(&preview, k);
+                assert_eq!((selection.count, selection.failure_code), (expected, None));
+            }
+            drop(tx);
+            let dir = f._directory.clone();
+            drop(f);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
     fn claim_projection_contains_each_user_attachment_quotes_and_message_skills() {
         let mut fixture = Fixture::new();
         fixture.enqueue("projected-1", "secret");
@@ -9561,6 +9647,41 @@ mod tests {
         assert_eq!(messages[1]["senderId"], "agent_2");
         assert!(messages[1]["senderName"].as_str().is_some());
         assert_eq!(messages[1]["quotes"][0]["source"]["author"]["type"], "user");
+
+        // Regression: a previously projected owner gains its quote only when
+        // the source actually enters the same claim. Compare both ID orders
+        // and changing per-prefix skill links to the fresh canonical renderer.
+        for ids in [
+            ["projected-2".to_string(), "projected-1".to_string()],
+            ["projected-1".to_string(), "projected-2".to_string()],
+        ] {
+            let mut cache =
+                ClaimInputCache::new(&transaction, &fixture.camp_id, "agent_1", boundary);
+            let mut names = crate::message_sender::SenderNames::default();
+            for n in 1..=2 {
+                let links = [CurrentInputSkillLink {
+                    name: "review-code".into(),
+                    path: format!("/frozen/prefix-{n}/SKILL.md"),
+                    skill_id: Some("skill-review".into()),
+                    message_index: None,
+                }];
+                let expected = project_batch_run_input_for_claim(
+                    &transaction,
+                    &fixture.camp_id,
+                    "agent_1",
+                    boundary,
+                    &ids[..n],
+                    &links,
+                    &mut crate::message_sender::SenderNames::default(),
+                )
+                .unwrap();
+                let actual = cache.project(&ids[..n], &links, &mut names).unwrap();
+                assert_eq!(actual, expected);
+                if ids[0] == "projected-2" {
+                    assert_eq!(actual["messages"][0].get("quotes").is_some(), n == 2);
+                }
+            }
+        }
         let mut without_sender_name = projection.clone();
         without_sender_name["messages"][1]
             .as_object_mut()

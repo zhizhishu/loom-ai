@@ -1524,7 +1524,17 @@ impl ExecutionRuntimeService {
             anyhow::bail!("AgentRun scheduler offset must not be negative");
         }
         let now = camp_turn_execution_budget_now().to_rfc3339();
-        let mut statement = database.connection().prepare(
+        // Only closed, internal SQL fragments; values always use bound parameters.
+        let mode = match (scope, exact_agent_run_id) {
+            ("exact", Some(_)) => "AND agent_run.id = ?1",
+            ("all", None) => "",
+            ("batch", None) => {
+                "AND agent_run.status = 'queued' AND agent_run.invocation_kind = 'batch'"
+            }
+            ("non_batch", None) => "AND agent_run.invocation_kind <> 'batch'",
+            _ => anyhow::bail!("invalid AgentRun dispatch scope"),
+        };
+        let sql = format!(
             r#"
             SELECT agent_run.id, COALESCE(agent_run.camp_id, camp_turn.camp_id),
                    COALESCE(agent_run.camp_turn_id, ''),
@@ -1551,21 +1561,14 @@ impl ExecutionRuntimeService {
               AND camp_member.status = 'active'
               AND camp_member.leave_requested_at IS NULL
               AND agent_profile.profile_status = 'present'
-              AND (
-                  ?3 = 'all'
-                  OR (?3 = 'batch'
-                      AND agent_run.status = 'queued'
-                      AND agent_run.invocation_kind = 'batch')
-                  OR (?3 = 'non_batch' AND agent_run.invocation_kind <> 'batch')
-                  OR (?3 = 'exact' AND agent_run.id = ?4)
-              )
+              {mode}
               AND (
                   agent_run.invocation_kind = 'batch'
                   OR (
                       camp_turn.status IN ('running', 'waiting')
                       AND camp_turn.cancel_requested_at IS NULL
                       AND camp_turn.execution_budget_exhausted_at IS NULL
-                      AND (camp_turn.execution_budget_deadline_at > ?1
+                      AND (camp_turn.execution_budget_deadline_at > ?2
                            OR (camp_turn.execution_budget_deadline_at IS NULL
                                AND camp_turn.execution_budget_schema_version = 2))
                   )
@@ -1599,29 +1602,28 @@ impl ExecutionRuntimeService {
                              AND earlier_run.id < agent_run.id))
               )
             ORDER BY agent_run.created_at, agent_run.id
-            LIMIT ?2 OFFSET ?5
-            "#,
-        )?;
+            LIMIT ?3 OFFSET ?4
+            "#
+        );
+        let mut statement = database.connection().prepare_cached(&sql)?;
+        // Slot 1 is reserved for the PK; the three list shapes do not consult it.
         let rows = statement
-            .query_map(
-                params![now, limit, scope, exact_agent_run_id, offset],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                        row.get::<_, i64>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, String>(9)?,
-                        row.get::<_, String>(10)?,
-                        row.get::<_, Option<String>>(11)?,
-                    ))
-                },
-            )?
+            .query_map(params![exact_agent_run_id, now, limit, offset], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                ))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
             .map(
@@ -7600,6 +7602,123 @@ mod tests {
         read_model::ReadModelService,
     };
     use std::path::PathBuf;
+
+    #[test]
+    #[ignore = "offline release benchmark; synthetic queued runs, no dispatch"]
+    fn s0a2_dispatch_exact() {
+        let mut database = crate::test_support::seeded_runtime_database_owned();
+        let service = CollaborationService::default();
+        let runtime = ExecutionRuntimeService::default();
+        let mut ids = Vec::new();
+        for i in 0..1000 {
+            let workspace = database.directory().join(format!("bench-lane-{i}"));
+            std::fs::create_dir_all(&workspace).unwrap();
+            let mut create = CreateThreadCommand::for_test_with_members(
+                workspace.to_string_lossy().into_owned(),
+                &["agent_1"],
+                "agent_1",
+            );
+            create.project_binding_kind = ProjectBindingKind::Directory;
+            let created = service
+                .create_camp(
+                    &mut database,
+                    &user_envelope(&format!("bench-create-{i}"), None, create),
+                )
+                .unwrap();
+            let camp = created.result.payload["threadId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let sent = service
+                .send_test_camp_message(
+                    &mut database,
+                    &user_envelope(
+                        &format!("bench-send-{i}"),
+                        Some(&camp),
+                        TestThreadMessageCommand {
+                            camp_id: camp.clone(),
+                            draft_revision: None,
+                            body: "short dispatch input".into(),
+                            prepared_attachment_ids: vec![],
+                            address: TestThreadMessageAddress::Explicit {
+                                agent_ids: vec!["agent_1".into()],
+                            },
+                            reply_to_camp_message_id: None,
+                            execution: Some(ExecutionRequest {
+                                task_id: None,
+                                purpose: "benchmark".into(),
+                                completion_role: "required".into(),
+                                budget: None,
+                            }),
+                        },
+                    ),
+                )
+                .unwrap();
+            ids.push(
+                sent.result.payload["agentRunIds"][0]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        let blocked = ids[0].clone();
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET input_ready_at=NULL WHERE id=?1",
+                [&blocked],
+            )
+            .unwrap();
+        // Compare all candidate fields to the ordinary paginated scheduler, outside the clock.
+        let mut expected = std::collections::BTreeMap::new();
+        let mut offset = 0;
+        loop {
+            let page = runtime
+                .list_dispatchable_agent_runs_scoped(&database, 100, offset, "all", None)
+                .unwrap();
+            if page.is_empty() {
+                break;
+            }
+            offset += page.len() as i64;
+            for item in page {
+                expected.insert(
+                    item.agent_run_id.clone(),
+                    serde_json::to_value(item).unwrap(),
+                );
+            }
+        }
+        assert!(ids[1..].iter().all(|id| expected.contains_key(id)));
+        assert!(!expected.contains_key(&blocked));
+        for k in [1usize, 8, 32] {
+            let mut keys: Vec<_> = ids.iter().rev().take(k).cloned().collect();
+            if k > 1 {
+                keys[1] = keys[0].clone();
+                keys[2] = blocked.clone();
+                keys[3] = "missing-bench-target".into();
+            }
+            let expected: Vec<_> = keys.iter().map(|id| expected.get(id).cloned()).collect();
+            let mut ns = Vec::new();
+            for _ in 0..31 {
+                let t = std::time::Instant::now();
+                let found: Vec<_> = keys
+                    .iter()
+                    .map(|id| runtime.load_dispatchable_agent_run(&database, id).unwrap())
+                    .collect();
+                ns.push(t.elapsed().as_nanos());
+                let projected: Vec<_> = found
+                    .into_iter()
+                    .map(|value| value.map(|row| serde_json::to_value(row).unwrap()))
+                    .collect();
+                assert_eq!(projected, expected);
+            }
+            eprintln!("dispatch k={k} samples_ns={ns:?}");
+            ns.sort_unstable();
+            eprintln!(
+                "s0a2_dispatch_exact k={k} p50_ns={} p95_ns={}",
+                ns[15], ns[29]
+            );
+        }
+    }
 
     #[test]
     fn recovery_boundaries_are_closed_over_the_product_adapter_catalog() {

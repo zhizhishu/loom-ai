@@ -3,16 +3,25 @@
 // 三种宿主形态都传同一份 bundled 发布源，是否采用始终由 app.info 的真实版本决定，不静态假装任何版本。
 // PiBot@6741737b8c0f0bfc45b92f1dcb0bb4d074f28666 web/src/ClientUpdateSection.tsx:70-77（已读）：
 // 当前版本/状态是独立事实行，一行读不到不抹掉另一行。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type LazyExoticComponent } from 'react'
 import type { AppUpdateSnapshot, AppUpdatesApi } from '@contracts'
 import { useThreadClient } from './camp-client'
-import { AboutUpdatesSettingsView } from './AboutUpdatesSettings'
+import { uiAttribute } from './interface-language'
 import { useAppUpdates } from './useAppUpdates'
 import { currentReleaseFromBundledSources, type BundledReleaseMetadata } from '../../shared/app-current-release'
 import releaseNotes from '../../../../../build/release-notes.md?raw'
 import releaseMetadata from '../../../../../build/release-metadata.json'
 
+type AboutView = typeof import('./AboutUpdatesSettings').AboutUpdatesSettingsView
+let cachedAbout: LazyExoticComponent<AboutView> | undefined
+function loadAboutView() {
+  return lazy<AboutView>(() => import('./AboutUpdatesSettings').then(module => ({ default: module.AboutUpdatesSettingsView }))
+    .catch(error => { cachedAbout = undefined; throw error }))
+}
+
 export function RemoteAboutSettings({ updatesApi }: { updatesApi?: AppUpdatesApi }): React.JSX.Element {
+  // SettingsPage's section boundary remounts this view on retry.
+  const [AboutUpdatesSettingsView] = useState(() => cachedAbout ??= loadAboutView())
   const client = useThreadClient()
   const desktopHosted = Boolean(client.channels)
   const updates = useAppUpdates(desktopHosted ? null : updatesApi ?? null)
@@ -53,13 +62,13 @@ export function RemoteAboutSettings({ updatesApi }: { updatesApi?: AppUpdatesApi
   const retryRead = useCallback(() => { void readInstalled() }, [readInstalled])
   // 三形态的初读都以 app.info 为准：reading 未落定前不许把「版本未知/读取失败」当结论。
   const loading = remoteAboutLoading({ reading, desktopHosted, updatesLoading: updates.loading })
-  return <AboutUpdatesSettingsView snapshot={snapshot} product={desktopHosted ? 'desktop' : 'server'} readOnly={desktopHosted}
+  return <Suspense fallback={<span role="status">{uiAttribute('正在加载…')}</span>}><AboutUpdatesSettingsView snapshot={snapshot} product={desktopHosted ? 'desktop' : 'server'} readOnly={desktopHosted}
     canUpdate={!desktopHosted && bridgeAvailable} loading={loading}
     loadError={loadError} actionError={desktopHosted ? null : updates.actionError}
     onRetryRead={retryRead}
     versionReadFailed={versionReadFailed}
     onSetAutoCheck={desktopHosted ? undefined : updates.setAutoCheck}
-    onCheck={() => { void updates.check() }} onDownload={() => { void updates.download() }} onInstall={() => { void updates.install() }} />
+    onCheck={() => { void updates.check() }} onDownload={() => { void updates.download() }} onInstall={() => { void updates.install() }} /></Suspense>
 }
 
 /**

@@ -1,11 +1,11 @@
-import { createContext, useContext, useId, useState } from 'react'
+import { createContext, lazy, Suspense, useContext, useId, useState } from 'react'
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { useUiText } from '../interface-language'
 import { AgentMarkdown } from './AgentMarkdown'
 import { AgentOpenUiButton } from './AgentOpenUiButton'
 import { CitationChip } from './AgentCitations'
-import { AgentAreaChart, AgentBarChart, AgentDonutChart, AgentLineChart, AgentRadialChart, type ChartSeries, type DonutSlice, type SliceStatus } from './AgentChart'
-import { inlineMarkdown, isComponent, openUIText, parseOpenUI, splitOpenUI, str, arr, obj, type Value } from './openui-lang'
+import type { ChartSeries, DonutSlice, SliceStatus } from './AgentChart'
+import { inlineMarkdown, isComponent, openUIText, parseOpenUI, splitOpenUI, str, arr, obj, type Component, type Value } from './openui-lang'
 import './agent-openui.css'
 
 /**
@@ -92,6 +92,62 @@ function Node({ value }: { value: Value | undefined }) {
       return <div className="ln-openui-grid"><Node value={value.props.children}/></div>
     case 'BeButton':
       return <AgentOpenUiButton props={{ label: str(value.props.label), action: value.props.action, variant: str(value.props.variant) }}/>
+    case 'BarChart': case 'LineChart': case 'AreaChart': case 'DonutChart': case 'PieChart':
+    case 'RadialChart': case 'RadialBarChart': case 'ShadcnProgress':
+      return <ChartNode value={value}/>
+    // UI policy draws no horizontal rules: a section break is space, still announced as a separator.
+    case 'Separator':
+      return <div className="ln-openui-separator" role="separator"/>
+    case 'BeTable': case 'DataTable': case 'Table': case 'ShadcnTable':
+      return <DataTable columns={arr(value.props.columns).map(str).filter(Boolean)} rows={tableRows(value.props.rows)}/>
+    case 'BeTabs': case 'Tabs': case 'ShadcnTabs':
+      return <CardTabs items={tabItems(value.props.items)}/>
+    case 'BeAlert': case 'Callout': case 'ShadcnAlert': case 'ReuiAlert':
+      return <Callout title={str(value.props.title)} description={str(value.props.description)} variant={alertVariant(value.props.variant)}/>
+    case 'BeStat': case 'MetricCard': case 'StatCard': case 'KpiCard':
+      return <Metric label={str(value.props.label)} value={numberOf(value.props.value) ?? 0} unit={str(value.props.unit)} precision={numberOf(value.props.precision) ?? 0}/>
+    case 'Badge': case 'Tag': case 'BeBadge': case 'ShadcnBadge': case 'ReuiBadge':
+      return <CardBadge text={str(value.props.text)} tone={str(value.props.tone) || str(value.props.status) || str(value.props.variant)}/>
+    // The web's chat draws saved follow-ups as nothing (R-12); the phone draws them, LOOM follows the chat it lives in.
+    case 'BeFollowUps':
+      return null
+    default: {
+      const words = openUIText(value)
+      return words.trim() ? <section className="ln-openui-card ln-openui-plain"><AgentMarkdown text={words}/></section> : null
+    }
+  }
+}
+
+// Loading a chart must not suspend the surrounding report, table, or message.
+let sharedChart = makeChart()
+function ChartNode({ value }: { value: Component }) {
+  const ui = useCardText()
+  const [Chart, setChart] = useState(() => sharedChart)
+  return <Suspense fallback={<span role="status">{ui('正在加载…')}</span>}>
+    <Chart value={value} retry={() => { sharedChart = makeChart(); setChart(() => sharedChart) }}/>
+  </Suspense>
+}
+
+type ChartProps = { value: Component; retry(): void }
+function makeChart() {
+  return lazy(async () => {
+    try {
+      const charts = await import('./AgentChart')
+      return { default: ({ value }: ChartProps) => drawChart(charts, value) }
+    } catch {
+      return { default: ChartLoadFailure }
+    }
+  })
+}
+function ChartLoadFailure({ value, retry }: ChartProps) {
+  const ui = useCardText()
+  return <div role="alert">{ui('加载失败')} <button type="button" onClick={retry}>{ui('重试')}</button>
+    <pre>{openUIText(value)}</pre>
+  </div>
+}
+
+function drawChart({ AgentAreaChart, AgentBarChart, AgentDonutChart, AgentLineChart, AgentRadialChart }: typeof import('./AgentChart'), value: Component) {
+  switch (value.name) {
     case 'BarChart': {
       const chart = { labels: labelsOf(value.props.labels), series: seriesOf(value.props.series), unit: str(value.props.unit) }
       return <AgentBarChart {...chart} horizontal={value.props.horizontal === true}/>
@@ -113,26 +169,7 @@ function Node({ value }: { value: Value | undefined }) {
       return <AgentRadialChart label={str(value.props.label)} used={numberOf(value.props.used) ?? 0} limit={numberOf(value.props.limit) ?? 1} unit={str(value.props.unit)}/>
     case 'ShadcnProgress':
       return <AgentRadialChart label={str(value.props.label)} used={numberOf(value.props.value) ?? 0} limit={100} unit="%"/>
-    // UI policy draws no horizontal rules: a section break is space, still announced as a separator.
-    case 'Separator':
-      return <div className="ln-openui-separator" role="separator"/>
-    case 'BeTable': case 'DataTable': case 'Table': case 'ShadcnTable':
-      return <DataTable columns={arr(value.props.columns).map(str).filter(Boolean)} rows={tableRows(value.props.rows)}/>
-    case 'BeTabs': case 'Tabs': case 'ShadcnTabs':
-      return <CardTabs items={tabItems(value.props.items)}/>
-    case 'BeAlert': case 'Callout': case 'ShadcnAlert': case 'ReuiAlert':
-      return <Callout title={str(value.props.title)} description={str(value.props.description)} variant={alertVariant(value.props.variant)}/>
-    case 'BeStat': case 'MetricCard': case 'StatCard': case 'KpiCard':
-      return <Metric label={str(value.props.label)} value={numberOf(value.props.value) ?? 0} unit={str(value.props.unit)} precision={numberOf(value.props.precision) ?? 0}/>
-    case 'Badge': case 'Tag': case 'BeBadge': case 'ShadcnBadge': case 'ReuiBadge':
-      return <CardBadge text={str(value.props.text)} tone={str(value.props.tone) || str(value.props.status) || str(value.props.variant)}/>
-    // The web's chat draws saved follow-ups as nothing (R-12); the phone draws them, LOOM follows the chat it lives in.
-    case 'BeFollowUps':
-      return null
-    default: {
-      const words = openUIText(value)
-      return words.trim() ? <section className="ln-openui-card ln-openui-plain"><AgentMarkdown text={words}/></section> : null
-    }
+    default: return null
   }
 }
 

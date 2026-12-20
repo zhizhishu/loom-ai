@@ -37,7 +37,7 @@ export type ComputerFramePump = { start: () => void; wake: () => void; stop: () 
 /** One capture at a time, always. A confirmed click/key/text asks for a fresh frame
  * through `wake`; while a capture is already in flight that request coalesces into a
  * single follow-up instead of a second concurrent read, and every capture is spaced
- * from the previous completion so the Host floor holds even for an immediate refresh. */
+ * from the previous start, including an immediate refresh. */
 export function createComputerFramePump(options: {
   capture: () => Promise<ComputerFrame>
   onFrame: (frame: ComputerFrame) => void
@@ -51,39 +51,41 @@ export function createComputerFramePump(options: {
   let inFlight = false
   let coalesced = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  // Local completion time of the last capture: the conservative edge of the Host floor.
-  let lastCaptureAt = 0
-  const floorWait = () => lastCaptureAt === 0 ? 0 : Math.max(0, options.minIntervalMs - (Date.now() - lastCaptureAt))
+  // Monotonic start times: capture + decode/transport latency consume the interval.
+  let lastStart: number | undefined
+  const remaining = (interval: number) => lastStart === undefined ? 0
+    : Math.max(0, Math.ceil(lastStart + Math.max(options.minIntervalMs, interval) - performance.now()))
   const clear = () => { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
   const schedule = (delay: number) => { clear(); timer = setTimeout(() => { timer = undefined; void run() }, delay) }
   const run = async (): Promise<void> => {
     if (stopped) return
     if (inFlight) { coalesced = true; return }
     if (!active()) return
-    const wait = floorWait()
+    const wait = remaining(0)
     if (wait > 0) { schedule(wait); return }
     inFlight = true
+    lastStart = performance.now()
     try {
       const value = await options.capture()
-      if (!stopped) options.onFrame(value)
+      if (!stopped && active()) options.onFrame(value)
     } catch (cause) {
       // A failed read ends the loop, like the single-flight poll this replaced: the reader
       // closes the view in onError, so nothing here re-arms a timer for another try.
       if (!stopped) { stopped = true; options.onError(cause) }
     } finally {
       inFlight = false
-      lastCaptureAt = Date.now()
     }
-    if (stopped) return
-    if (coalesced) { coalesced = false; schedule(floorWait()) }
-    else schedule(options.interval())
+    if (stopped || !active()) return
+    const delay = remaining(coalesced ? 0 : options.interval())
+    coalesced = false
+    schedule(delay)
   }
   return {
     start: () => { void run() },
     wake: () => {
       if (stopped || !active()) return
       if (inFlight) { coalesced = true; return }
-      const wait = floorWait()
+      const wait = remaining(0)
       if (wait > 0) schedule(wait)
       else { clear(); void run() }
     },
