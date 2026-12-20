@@ -30,7 +30,7 @@ export function ImageContextMenu({ position, onClose, displayName, ready, busy,
   const origin = useRef<HTMLElement | null>(null)
   if (position) origin.current = position.origin
   const item = (icon: keyof typeof glyphs, label: string, onSelect: () => void, disabled = false) => (
-    <DropdownMenu.Item className="attachment-context-menu-item" disabled={disabled} onSelect={onSelect}>
+    <DropdownMenu.Item className="attachment-context-menu-item" disabled={disabled} onSelect={() => { returnFocus.current = true; onSelect() }}>
       <svg className="attachment-menu-icon" viewBox="0 0 18 18" aria-hidden="true">{glyphs[icon]}</svg>
       <span>{label}</span>
     </DropdownMenu.Item>
@@ -38,7 +38,7 @@ export function ImageContextMenu({ position, onClose, displayName, ready, busy,
   return <DropdownMenu.Root open={position !== null} onOpenChange={value => { if (!value) onClose() }}>
     {/* Keep pointer coordinates relative to the viewport, including inside the transformed lightbox. */}
     {position && createPortal(<DropdownMenu.Trigger asChild>
-      <span className="attachment-context-anchor" style={{ left: position.x, top: position.y }} />
+      <span tabIndex={-1} aria-hidden="true" className="attachment-context-anchor" style={{ position: 'fixed', width: 1, height: 1, pointerEvents: 'none', left: position.x, top: position.y }} />
     </DropdownMenu.Trigger>, document.body)}
     <DropdownMenu.Portal>
       <DropdownMenu.Content className="attachment-context-menu image-context-menu"
@@ -47,7 +47,7 @@ export function ImageContextMenu({ position, onClose, displayName, ready, busy,
         collisionPadding={8} loop onEscapeKeyDown={() => { returnFocus.current = true }}
         onCloseAutoFocus={event => {
           event.preventDefault()
-          if (returnFocus.current) origin.current?.focus({ preventScroll: true })
+          if (returnFocus.current && origin.current?.isConnected) origin.current.focus({ preventScroll: true })
           returnFocus.current = false
         }}>
         {item('copy', busy === 'copy' ? uiAttribute('正在复制图片…') : uiAttribute('复制图片'), () => onAction('copy'), !ready || busy !== null)}

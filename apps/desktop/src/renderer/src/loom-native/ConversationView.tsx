@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { uiAttribute } from '../interface-language'
+import { writeClipboardText } from '../clipboard'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
 import { AgentMarkdown } from './AgentMarkdown'
@@ -582,7 +583,22 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const resultEntries = useMemo(() => threadResultEntries(bundles, snapshot?.thread.id), [bundles, snapshot?.thread.id])
   const hasResults = hasThreadResults(resultEntries)
   const [segment, setSegment] = useState<ThreadSegment>('chat')
-  const [copied, setCopied] = useState<string | null>(null)
+  const [copyFeedback, setCopyFeedback] = useState<{ id: string; ok: boolean } | null>(null)
+  const [chatNotice, setChatNotice] = useState('')
+  const copyRequest = useRef(0)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => {
+    setCopyFeedback(null); setChatNotice('')
+    return () => { ++copyRequest.current; clearTimeout(copyTimer.current) }
+  }, [item?.id])
+  const copyMessage = async (id: string, text: string) => {
+    const request = ++copyRequest.current
+    clearTimeout(copyTimer.current)
+    const ok = await writeClipboardText(text)
+    if (request !== copyRequest.current) return
+    setCopyFeedback({ id, ok })
+    copyTimer.current = setTimeout(() => setCopyFeedback(null), ok ? 1800 : 4000)
+  }
   const [leftBottomKey, setLeftBottomKey] = useState<string | null>(null)
   const [dismissedLatestKey, setDismissedLatestKey] = useState<string | null>(null)
   // 发送方式（回车 / Ctrl+Enter）：桌面端由 ShortcutProvider 托管，Web 直连走 localStorage。
@@ -595,8 +611,11 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
   const activeAgent = displayAgents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
   const [fullMode, setFullMode] = useState<ComputerAgentMode>('ask')
-  const [fullModeReady, setFullModeReady] = useState(false)
+  const [modeOwner, setModeOwner] = useState<string | null>(null)
   const [fullModeBusy, setFullModeBusy] = useState(false)
+  const [modeError, setModeError] = useState(false)
+  const [modeRefresh, setModeRefresh] = useState(0)
+  const modeVersion = useRef(0)
   const messages = useMemo(() => snapshot?.messages.filter(message => !message.withdrawn) ?? [], [snapshot?.messages])
   const visibleMessages = useMemo(() => messages.filter(message => message.authorType !== 'system'), [messages])
   const systemMessages = useMemo(() => messages.filter(message => message.authorType === 'system'), [messages])
@@ -637,6 +656,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const composerAgentId = isGroup
     ? mentionRecipient(draft, rawActiveMembers) ?? activeAgent?.agentId
     : activeAgent?.agentId
+  const fullModeReady = Boolean(composerAgentId && modeOwner === composerAgentId)
   const composerAgent = displayAgents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
   // 群聊的收件人：正文 @ 到的每位成员（去重）或 `@所有人` 的整群广播。没写 @ 时
   // 不造 atom，留给 Core 的 Default 地址（主理人答）。单聊不添成员 atom。
@@ -750,24 +770,29 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   })
   useEffect(() => { setChatMenu(null) }, [item?.id, snapshot?.thread.id, segment])
   useEffect(() => {
-    if (!computerAgents?.modeStatus || !composerAgentId) { setFullMode('ask'); setFullModeReady(false); return }
-    let stale = false
-    setFullModeReady(false)
+    const version = ++modeVersion.current
+    setFullMode('ask'); setModeOwner(null); setFullModeBusy(false); setModeError(false)
+    if (!computerAgents?.modeStatus || !composerAgentId) return
     void computerAgents.modeStatus(composerAgentId).then(result => {
-      if (stale || result.assistantId !== composerAgentId) return
+      if (version !== modeVersion.current) return
+      if (result.assistantId !== composerAgentId) throw new Error('mode mismatch')
       setFullMode(result.mode === 'full' ? 'full' : 'ask')
-      setFullModeReady(true)
-    }).catch(() => { if (!stale) { setFullMode('ask'); setFullModeReady(false) } })
-    return () => { stale = true }
-  }, [computerAgents, composerAgentId])
+      setModeOwner(composerAgentId)
+    }).catch(() => { if (version === modeVersion.current) setModeError(true) })
+    return () => { ++modeVersion.current }
+  }, [computerAgents, composerAgentId, modeRefresh])
   const chooseFullMode = (mode: ComputerAgentMode): void => {
-    if (!computerAgents?.setMode || !composerAgentId || fullModeBusy || mode === fullMode) return
+    if (!computerAgents?.setMode || !composerAgentId || !fullModeReady || fullModeBusy || mode === fullMode) return
+    const version = modeVersion.current
     setFullModeBusy(true)
     void computerAgents.setMode(composerAgentId, mode).then(result => {
+      if (version !== modeVersion.current) return
       if (result.assistantId !== composerAgentId || result.mode !== mode) throw new Error('mode mismatch')
       setFullMode(mode)
-      setFullModeReady(true)
-    }).catch(() => setFullModeReady(false)).finally(() => setFullModeBusy(false))
+      setModeOwner(composerAgentId)
+    }).catch(() => {
+      if (version === modeVersion.current) { setModeOwner(null); setModeError(true) }
+    }).finally(() => { if (version === modeVersion.current) setFullModeBusy(false) })
   }
   // 补全后把光标放回正文：受控 textarea 要等新值渲染完再设区间。
   useEffect(() => {
@@ -790,10 +815,11 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const jump = () => { pinned.current = true; scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }); setShowLatest(false); setLeftBottomKey(null); setDismissedLatestKey(null) }
   const jumpToMessage = (messageId: string) => {
     const target = scroll.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)
-    if (!target) return
+    if (!target) return false
     pinned.current = false
     target.scrollIntoView({ block: 'center', behavior: 'smooth' })
     setShowLatest(true)
+    return true
   }
   const citationContext = useMemo<CitationContextValue>(() => ({
     resolve: (id, kind) => {
@@ -813,17 +839,21 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       return null
     },
     onOpen: (reference: CitationReference) => {
-      if (reference.kind === 'issue') { onOpenTaskCitation?.(reference.id); return }
+      if (reference.kind === 'issue') {
+        if (onOpenTaskCitation) onOpenTaskCitation(reference.id)
+        else setChatNotice(t('当前无法打开这条引用。'))
+        return
+      }
       const run = snapshot?.agentRuns.find(row => row.id === reference.id)
-      if (run?.anchorMessageId) { jumpToMessage(run.anchorMessageId); return }
+      if (run?.anchorMessageId && jumpToMessage(run.anchorMessageId)) return
       const target = scroll.current?.querySelector<HTMLElement>(`[data-run-id="${CSS.escape(reference.id)}"]`)
       if (target) {
         pinned.current = false
         target.scrollIntoView({ block: 'center', behavior: 'smooth' })
         setShowLatest(true)
-      }
+      } else setChatNotice(t('当前无法打开这条引用。'))
     }
-  }), [displayAgents, bundles, snapshot?.agentRuns, onOpenTaskCitation])
+  }), [displayAgents, bundles, snapshot?.agentRuns, onOpenTaskCitation, t])
   const bottomNewCount = bottomUnreadCount(flowEntries, leftBottomKey)
   const showUnreadPill = showLatest && bottomNewCount > 0 && lastId !== dismissedLatestKey
   const title = item?.threadId
@@ -878,6 +908,13 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
     }, 0)
   }
   const manageMembers = onManageMembers ?? onMembers
+  // The shell retries the last user text without any files. Don't silently resend a different request.
+  const lastInput = messages.filter(message => message.authorType === 'user' || message.authorType === 'external_principal').at(-1)
+  const retryAnchor = endedRun?.anchorMessageId && messages.find(message => message.id === endedRun.anchorMessageId)
+  const retryHint = lastInput?.attachments.length ? t('请重新添加原附件后再发送。')
+    : !lastInput?.body.trim() ? t('没有可重发的消息正文，请重新输入或添加附件。')
+    : retryAnchor && (retryAnchor.authorType === 'user' || retryAnchor.authorType === 'external_principal') && retryAnchor.id !== lastInput.id
+      ? t('最新消息不是这次请求，请从原消息重新发送。') : undefined
   const menuItems: ContextActionItem[] = []
   const menuAgent = chatMenu?.id === headerMenuId ? activeAgent : displayAgents.find(agent => agent.agentId === chatMenu?.id)
   if (chatMenu && menuAgent) {
@@ -896,7 +933,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   <main className="ln-conversation" aria-label={t('与{0}的对话', title)}>
     <header className="ln-chat-header">
       {sidebarHidden && <IconButton icon="panel" label={t('展开会话列表')} onClick={onShowSidebar} className="ln-chat-sidebar-toggle"/>}
-      <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} onClick={onProfile}>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={23}/> : <Avatar agent={activeAgent} name={title} size={23}/>}<strong>{title}</strong></button>
+      <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} onClick={isGroup && manageMembers ? manageMembers : onProfile}>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={23}/> : <Avatar agent={activeAgent} name={title} size={23}/>}<strong>{title}</strong></button>
       {snapshot && onWorkspaceManager && <button type="button" className="ln-chat-root"
         title={t('当前工作目录：{0}，点此管理项目', snapshot.thread.projectPath || t(HOST_DEFAULT_ROOT_LABEL))}
         aria-label={t('管理工作目录')} onClick={onWorkspaceManager}><Icon name="files" size={13}/>
@@ -956,7 +993,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
           return <Fragment key={entry.key}>
             {thinkingShell(run)}
             <RunEventLine run={run} agentName={displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}
-              onJump={jumpToMessage}/>
+              onJump={id => { if (!jumpToMessage(id)) setChatNotice(t('这条消息不在当前记录中。')) }}/>
           </Fragment>
         }
         const message = entry.message
@@ -1006,7 +1043,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
                 {messageContent}
               </div>}
             {message.attachments.length > 0 && snapshot && <MessageAttachments attachments={message.attachments} threadId={snapshot.thread.id} messageId={message.id} loadPreview={onPreviewAttachment} onOpen={attachmentId => onAttachment(message.id, attachmentId)}/>}
-            <div className="ln-message-actions">{!user && author?.agentId === composerAgentId && fullMode === 'full' && <span className="ln-message-permission-badge">全权限</span>}<button type="button" aria-label="复制消息" title="复制消息" onClick={() => { void navigator.clipboard.writeText(quoted.text).then(() => { setCopied(message.id); window.setTimeout(() => setCopied(null), 1500) }) }}><Icon name={copied === message.id ? 'check' : 'copy'} size={13}/></button>{groupedWithPrevious && <time dateTime={message.createdAt}>{timeText}</time>}</div>
+            <div className="ln-message-actions">{!user && author?.agentId === composerAgentId && fullModeReady && fullMode === 'full' && <span className="ln-message-permission-badge">全权限</span>}<button type="button" aria-label={t('复制消息')} title={t('复制消息')} onClick={() => { void copyMessage(message.id, quoted.text) }}><Icon name={copyFeedback?.id === message.id && copyFeedback.ok ? 'check' : 'copy'} size={13}/></button>{copyFeedback?.id === message.id && <span role="status">{copyFeedback.ok ? t('已复制') : t('未能复制，请手动选择消息。')}</span>}{groupedWithPrevious && <time dateTime={message.createdAt}>{timeText}</time>}</div>
           </div>
         </article>
       })}
@@ -1022,13 +1059,14 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
             onStop={onStopRun ? () => onStopRun(run) : undefined}/>}
       </Fragment>)}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
-      {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={onRetryRun} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
+      {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
       {systemMessages.length > 0 && <details className="ln-system-records"><summary>{t('会话记录')} <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}
     </div> : <ThreadResults entries={resultEntries} onArtifact={onArtifact}/>}
     <div className="ln-composer-area">
       {segment === 'chat' && showLatest && (showUnreadPill
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title={t('回到最新消息')} aria-label={t('回到最新消息')} onClick={jump}><Icon name="down" size={18}/></button>)}
+      {chatNotice && <div role="status" className="ln-composer-hint">{chatNotice} <button type="button" aria-label={t('关闭')} onClick={() => setChatNotice('')}>×</button></div>}
       {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(addressedRecipients)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
       {snapshot?.approvals.filter(approval => approval.status === 'pending').map(approval => <ApprovalRequestCard
         key={approval.id}
@@ -1038,7 +1076,20 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         onResolve={onResolveApproval}
       />)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
-      {segment === 'chat' && <form className="ln-composer" onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) onSend(addressedRecipients) }}>
+      {segment === 'chat' && <form className="ln-composer"
+        onDragOver={event => {
+          if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }
+        }}
+        onDrop={event => {
+          if (!Array.from(event.dataTransfer.types).includes('Files')) return
+          event.preventDefault(); event.stopPropagation()
+          const items = Array.from(event.dataTransfer.items)
+          if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory) || !event.dataTransfer.files.length) {
+            setChatNotice(t('请拖入文件，文件夹不能直接添加。')); return
+          }
+          addPickedAttachments(event.dataTransfer.files, files, onFiles); setChatNotice(''); input.current?.focus()
+        }}
+        onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) onSend(addressedRecipients) }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
         <PendingAttachments files={files} onRemove={onFiles}/>
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
@@ -1076,7 +1127,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
             }
           }}/>
         {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">{t('用 @名字 指定一位或多位助手，{0} 通知全群。不点名时由主答助手回复。', ALL_MEMBERS_MENTION)} {t('可以提及：{0}', activeMembers.map(agent => agent.displayName).join(t('、')))}</p>}
-        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && composerAgent && <button type="button" className={fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullMode === 'full'} disabled={!fullModeReady || fullModeBusy} title={t('全权限仅对 {0} 生效', composerAgent.displayName)} onClick={() => chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && computerAgents.modeStatus && composerAgent && <button type="button" className={fullModeReady && fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullModeReady ? fullMode === 'full' : undefined} aria-busy={fullModeBusy || (!fullModeReady && !modeError)} disabled={fullModeBusy || (!fullModeReady && !modeError)} title={t('全权限仅对 {0} 生效', composerAgent.displayName)} onClick={() => modeError ? setModeRefresh(value => value + 1) : chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{modeError ? t('权限状态未知，重新读取') : fullModeBusy ? t('正在更改权限…') : !fullModeReady ? t('正在读取权限…') : fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : undefined} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}
@@ -1120,9 +1171,9 @@ export function approvalStatusLabel(status: ActionApprovalView['status'], resolu
  * 折叠的技术诊断），技术诊断因此可达；没有结构化 failure 时退回共享的
  * `agentRunPresentation()` 短词（如「尚未配置 Runtime」），不自己另编一套。
  */
-export function RunFailure({ run, runs = [run], agent, sending, onRetry, onConfigure, onOpenRuntimeSetup, platform = null }: {
+export function RunFailure({ run, runs = [run], agent, sending, onRetry, retryHint, onConfigure, onOpenRuntimeSetup, platform = null }: {
   run: AgentRunView; runs?: readonly AgentRunView[]; agent: AgentProfile | null; sending: boolean
-  onRetry?(): void; onConfigure?(): void; onOpenRuntimeSetup?(): void; platform?: HostPlatformKey | null
+  onRetry?(): void; retryHint?: string; onConfigure?(): void; onOpenRuntimeSetup?(): void; platform?: HostPlatformKey | null
 }) {
   // 没有结构化 failure 时的回退短词：共享层状态不改，只把这一条用户可见短词换成可翻译文案，
   // 业务语义仍是「尚未配置」。
@@ -1149,6 +1200,7 @@ export function RunFailure({ run, runs = [run], agent, sending, onRetry, onConfi
         onCheck={() => onOpenRuntimeSetup?.()}/>
     </details>}
     <div className="ln-run-failure-actions">
+      {retryHint && retryUx !== 'hidden' && retryUx !== 'automatic' && <small>{retryHint}</small>}
       {retryUx !== 'hidden' && <button type="button" className="ln-action" disabled={sending || !onRetry || retryUx === 'automatic'} title={retryUx === 'automatic' ? '自动重试最多 3 次，全部失败后才需要手动重试。' : uiAttribute('重试前先核对已有成果，避免重复操作')} onClick={onRetry}>{sending ? '正在重试…' : retryUx === 'automatic' ? '自动重试中' : '重试'}</button>}
       <button type="button" className="ln-action is-primary" disabled={!onConfigure} onClick={onConfigure}>{uiAttribute('去配置 AI 引擎')}</button>
     </div>

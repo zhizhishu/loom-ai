@@ -24,6 +24,7 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
   useEffect(() => {
     alive.current = true
     let active = true
+    setHealth(null); setReadError(false)
     void environment.client.request<RuntimeStatus>('runtime.status.get').then(value => {
       if (active) setHealth(value)
     }).catch(() => { if (active) setReadError(true) })
@@ -31,8 +32,8 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
   }, [environment.client, runtimeKind])
   const close = async () => {
     // A close or Escape must use the editor's existing busy/draft guard.
-    if (!leaveGuard.current) return
-    if (await leaveGuard.current() && alive.current) onClose()
+    const guard = leaveGuard.current
+    if ((!guard || await guard()) && alive.current) onClose()
   }
   return <SurfaceDialog open title={t('{0} 连接设置', ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label)} description={runtimeKind === 'pi' ? t('要用自己的 Pi，可在「高级选项」里选择程序路径') : t('程序路径和环境变量只在 LOOM 中生效，不改客户端设置')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings" closeButtonClassName="runtime-startup-back">
     <div className="ln-room-content">

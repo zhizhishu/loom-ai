@@ -3,6 +3,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { currentUserDisplayName } from '@contracts'
 import { useCurrentUserProfile } from '../CurrentUserProfile'
 import type { CloudUser } from '../business-environment'
+import { useUiText } from '../interface-language'
 import { Icon } from './icons'
 
 /**
@@ -22,28 +23,30 @@ export function ProfileMenu({ theme, shortcutKey, cloudUser, onSettings, onHisto
   onHistory?(): void
   onLogout?(): void
 }) {
+  const t = useUiText()
   const { profile } = useCurrentUserProfile()
   const name = cloudUser?.displayName || currentUserDisplayName(profile)
   const initial = [...name][0] ?? 'L'
   const identity = cloudUser ? `${name}（${cloudUser.id}）` : name
   return <DropdownMenu.Root>
     <DropdownMenu.Trigger asChild>
-      <button type="button" className="ln-user-button" aria-label="个人与连接设置" title={identity}>{initial}</button>
+      <button type="button" className="ln-user-button" aria-label={t('个人与连接设置')} title={identity}>{initial}</button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <div className="ln-portal" data-theme={theme}>
-        <DropdownMenu.Content className="ln-profile-menu" aria-label="个人与连接设置" side="top" align="start" sideOffset={8} collisionPadding={12}>
-          <DropdownMenu.Label className="ln-profile-menu-label">{identity}</DropdownMenu.Label>
+        <DropdownMenu.Content className="ln-profile-menu" aria-label={t('个人与连接设置')} side="top" align="start" sideOffset={8} collisionPadding={12}
+          style={{ maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>
+          <DropdownMenu.Label className="ln-profile-menu-label" title={identity}>{identity}</DropdownMenu.Label>
           <DropdownMenu.Item className="ln-profile-menu-item" aria-keyshortcuts="Control+, Meta+," onSelect={onSettings}>
-            <Icon name="settings" size={15}/><span>设置</span><kbd>{shortcutKey},</kbd>
+            <Icon name="settings" size={15}/><span>{t('设置')}</span><kbd>{shortcutKey},</kbd>
           </DropdownMenu.Item>
           {onHistory && <DropdownMenu.Item className="ln-profile-menu-item" onSelect={onHistory}>
-            <Icon name="clock" size={15}/><span>会话活动</span>
+            <Icon name="clock" size={15}/><span>{t('会话活动')}</span>
           </DropdownMenu.Item>}
           {onLogout && <>
             <DropdownMenu.Separator className="ln-profile-menu-separator"/>
             <DropdownMenu.Item className="ln-profile-menu-item is-danger" onSelect={onLogout}>
-              <Icon name="left" size={15}/><span>退出当前连接</span>
+              <Icon name="left" size={15}/><span>{t('退出当前连接')}</span>
             </DropdownMenu.Item>
           </>}
         </DropdownMenu.Content>

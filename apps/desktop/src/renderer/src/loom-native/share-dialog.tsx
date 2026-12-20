@@ -5,7 +5,7 @@
 // OpenFilePreviewRequest（不收裸路径），副本模式可在会话工作区里换选文件或目录。
 // 后端列表不回显来源（S1 合同）：所以「已有分享」只按 id 核对——重开弹窗时对记忆里的
 // 链接按 id 重读一次列表，已撤销/已过期/查无此条就清掉缓存链接，绝不再展示旧地址。
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChoiceMenu, SurfaceDialog } from './Controls'
 import { Icon } from './icons'
 import { readErrorMessage } from '../error-message'
@@ -103,6 +103,8 @@ function ShareDialog({ port, request, theme, onClose }: {
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [picking, setPicking] = useState(false)
+  const mounted = useRef(false)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
   // 挂载（或换目标载入记忆链接）时按 id 对一次表：撤销/过期/查无此条 → 清缓存链接，不展示旧地址；
   // 读列表失败 = 状态未知，只标记 unknown 并给重试，绝不把读不到当有效。
@@ -133,6 +135,7 @@ function ShareDialog({ port, request, theme, onClose }: {
         ? await port.create(source, expiry)
         : await port.createCopy(source, expiry)
       rememberShareCreation(port, source, next)
+      if (!mounted.current) return
       setCreation(next); setCheck('ok')
       const copied = await writeClipboardText(absoluteShareUrl(next.url, window.location.origin))
       if (!copied) setMode('copy-failed')
@@ -147,10 +150,15 @@ function ShareDialog({ port, request, theme, onClose }: {
 
   const copyAgain = async (): Promise<void> => {
     // 停止结果未知时不允许被复制动作「洗白」成正常态（照 mikka：未知态不展示链接、不重置状态）。
-    if (creation === null || mode === 'stop-unconfirmed' || mode === 'stopped') return
-    const copied = await writeClipboardText(absoluteShareUrl(creation.url, window.location.origin))
-    setMode(copied ? 'idle' : 'copy-failed')
-    if (copied) setNotice(t('已复制'))
+    if (busy || creation === null || mode === 'stop-unconfirmed' || mode === 'stopped') return
+    setBusy(true)
+    try {
+      const copied = await writeClipboardText(absoluteShareUrl(creation.url, window.location.origin))
+      setMode(copied ? 'idle' : 'copy-failed')
+      setNotice(copied ? t('已复制') : null)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const stop = async (): Promise<void> => {
@@ -229,9 +237,9 @@ function ShareDialog({ port, request, theme, onClose }: {
         <input readOnly value={absoluteShareUrl(link, window.location.origin)}
           data-testid="share-link" aria-label={t('分享链接')}
           onFocus={event => event.currentTarget.select()} />
-        <button type="button" className="ln-action" onClick={() => { void copyAgain() }}>{t('复制链接')}</button>
+        <button type="button" className="ln-action" disabled={busy} onClick={() => { void copyAgain() }}>{t('复制链接')}</button>
       </div>}
-      {showLink && <p className="ln-share-hint">{t('链接只在创建时显示一次，无法再次查看；可以创建新链接或停止分享。')}</p>}
+      {showLink && <p className="ln-share-hint">{t('请保存好链接。退出账号或刷新页面后，这里无法找回原链接。')}</p>}
       {creation !== null && check === 'pending' && <p className="ln-share-hint" role="status">{t('正在核对分享状态…')}</p>}
       {creation !== null && check === 'unknown' && <div className="ln-share-state" role="alert">
         <p>{t('暂时读不到分享状态，请稍后重新检查。')}</p>
@@ -242,7 +250,7 @@ function ShareDialog({ port, request, theme, onClose }: {
       {mode === 'copy-failed' && <p className="ln-share-hint" role="status">{t('未能复制，请选中链接手动复制。')}</p>}
       {showCreate && <div className="ln-share-expiry">
         <span className="ln-share-target-label">{t('有效期')}</span>
-        <ChoiceMenu value={expiry === null ? 'never' : String(expiry)}
+        <ChoiceMenu disabled={busy} value={expiry === null ? 'never' : String(expiry)}
           choices={[
             { value: '1', label: t('1 天后失效') },
             { value: '7', label: t('7 天后失效') },
@@ -299,7 +307,7 @@ function SnapshotPicker({ threadId, disabled, onPicked }: {
     let live = true
     setModel(null); setFailed(false)
     void loader(threadId, relative)
-      .then(next => { if (live) setModel(next) })
+      .then(next => { if (live) { setModel(next); setFailed(next === null) } })
       .catch(() => { if (live) setFailed(true) })
     return () => { live = false }
   }, [threadId, relative, epoch])
@@ -312,8 +320,8 @@ function SnapshotPicker({ threadId, disabled, onPicked }: {
         {relative === '' ? t('工作区根目录') : relative}
       </span>
     </div>
-    {failed || model?.status === 'error'
-      ? <p className="ln-share-hint" role="alert">{model?.message ?? t('目录读取失败')}
+    {failed || model?.status === 'error' || model?.status === 'offline' || model?.status === 'loading'
+      ? <p className="ln-share-hint" role="alert">{model?.message ?? (model?.status === 'loading' ? t('请稍后刷新') : t('目录读取失败'))}
           <button type="button" className="ln-action" onClick={() => setEpoch(value => value + 1)}>{t('重试')}</button>
         </p>
       : model === null
@@ -332,7 +340,7 @@ function SnapshotPicker({ threadId, disabled, onPicked }: {
                 </button>
               </li>)}
             </ul>}
-    {relative !== '' && <button type="button" className="ln-action is-primary" disabled={disabled}
+    {relative !== '' && !failed && model?.relative === relative && (model.status === 'ready' || model.status === 'empty') && <button type="button" className="ln-action is-primary" disabled={disabled}
       onClick={() => onPicked({ kind: 'camp_workspace', threadId, rawReference: relative })}>
       {t('分享当前目录')}
     </button>}

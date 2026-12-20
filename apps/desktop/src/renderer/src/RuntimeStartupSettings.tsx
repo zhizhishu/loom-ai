@@ -39,6 +39,9 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
   const pendingLeave = useRef<{ promise: Promise<boolean>; resolve(allowed: boolean): void } | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [saveCompleted, setSaveCompleted] = useState(false)
+  const [piReset, setPiReset] = useState(0)
+  const [pi, setPi] = useState({ dirty: false, saving: false })
+  const onPiDraft = useCallback((dirty: boolean, saving: boolean) => setPi({ dirty, saving }), [])
   const sequence = useRef(0)
   const loaded = useRef(false)
   const state = useRef({ draft, busy, dirty: false, saved })
@@ -46,14 +49,14 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
   const startupDirty = saved !== null && runtimeStartupKey(draft) !== runtimeStartupKey(saved.configuration)
   const dirty = startupDirty || common.dirty
   const canSave = dirty && conflicts.length === 0
-  state.current = { draft, busy, dirty, saved }
+  state.current = { draft, busy: pi.saving ? 'save' : busy, dirty: dirty || pi.dirty, saved }
   const item = health?.runtimeAvailability.find((candidate) => candidate.runtimeKind === runtimeKind)
   const initialPath = item?.discovery.executablePath ?? null
   const label = adapterLabel(runtimeKind)
 
   const requestLeave = useCallback((): Promise<boolean> => {
     if (pendingLeave.current) return pendingLeave.current.promise
-    if (state.current.busy) return Promise.resolve(false)
+    if (state.current.busy === 'save') return Promise.resolve(false)
     if (!state.current.dirty) return Promise.resolve(true)
     let resolve!: (allowed: boolean) => void
     const promise = new Promise<boolean>(complete => { resolve = complete })
@@ -196,6 +199,7 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
   const finishLeave = (allowed: boolean): void => {
     if (allowed) {
       discard()
+      if (pi.dirty) { setPiReset(value => value + 1); setPi({ dirty: false, saving: false }) }
       // A local Back can immediately enter the App's navigation guard again.
       state.current.dirty = false
     }
@@ -219,7 +223,7 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
     : busy === 'check' ? uiAttribute('正在检查状态…')
       : current?.status === 'incompatible' ? runtimeAvailabilityPresentation(current).detail
         : status ? uiAttribute(INSPECTION_LABELS[status]) : null
-  const locked = busy !== null || saved === null || loadError !== null
+  const locked = busy !== null || pi.saving || saved === null || loadError !== null
   const displayedPath = draft.programPath ?? (inspection ? inspection.executablePath :
     !startupDirty && !saved?.reconnectRequired && !error && busy !== 'inspect' && busy !== 'check' ? initialPath : null)
   const environmentIncomplete = (inspection?.searchEnvironment?.diagnosticCodes?.length ?? 0) > 0
@@ -253,7 +257,7 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
 
   // Hidden settings categories retain their draft, leave guard and confirmation dialog.
   return <><Activity mode={active ? 'visible' : 'hidden'}><section className="runtime-startup-page" aria-busy={busy === 'load' || busy === 'save'}>
-    {onBack && <button className="quiet-button runtime-startup-back" type="button" disabled={busy !== null}
+    {onBack && <button className="quiet-button runtime-startup-back" type="button" disabled={busy === 'save' || pi.saving}
       onClick={() => { void requestLeave().then(allowed => { if (allowed) onBack() }) }}><DialogControlIcon name="back" />{backLabel ?? uiAttribute('智能体')}</button>}
     <header className="runtime-startup-heading">
       <span className="runtime-product-logo" aria-hidden="true"><img src={PRODUCT_RUNTIME_LOGOS[runtimeKind]} alt="" /></span>
@@ -261,8 +265,9 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
     </header>
     {busy === 'load' && <p role="status"><UiText zh={"正在读取…"} /></p>}
     {loadError && <div className="runtime-startup-read-error" role="alert"><span>{loadError}</span><button className="quiet-button" type="button" onClick={retryRead} disabled={busy !== null}><UiText zh={"重试"} /></button></div>}
-    <form className="runtime-startup-form" noValidate onSubmit={(event) => { event.preventDefault(); void save() }}>
-      {runtimeKind === 'pi' && <PiModelProviderSection disabled={busy !== null}/>}
+    <div className="runtime-startup-form">
+      {runtimeKind === 'pi' && <PiModelProviderSection key={piReset} disabled={busy !== null} onDraftState={onPiDraft}/>}
+      <form className="runtime-startup-form" noValidate onSubmit={(event) => { event.preventDefault(); void save() }}>
       {runtimeKind !== 'pi' && programPathSection}
       <CommonEnvironmentEditor environment={common} fields={Boolean(nativeTheme)} disabled={locked} onChange={() => { sequence.current++; setInspection(null); setError(null); setSaveCompleted(false) }}/>
       {runtimeKind === 'pi' && piAdvancedProgramPath}
@@ -282,7 +287,8 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
           <button className="quiet-button member-editor-save" type="submit" disabled={!canSave || locked}><DialogControlIcon name="save" />{busy === 'save' ? uiAttribute("正在保存…") : runtimeKind === 'pi' ? uiAttribute("保存启动设置") : uiAttribute("保存")}</button>
         </div>
       </footer>
-    </form>
+      </form>
+    </div>
   </section></Activity>
     {nativeTheme ? <SurfaceDialog open={confirmLeave} title={uiAttribute('放弃更改？')} description={uiAttribute('连接设置还没保存')} theme={nativeTheme} onClose={() => finishLeave(false)} className="ln-room-dialog"><div className="ln-room-content"><footer className="ln-form-actions"><button type="button" className="ln-action" onClick={() => finishLeave(false)}>{uiAttribute('继续编辑')}</button><button type="button" className="ln-action is-primary" onClick={() => finishLeave(true)}>{uiAttribute('放弃更改')}</button></footer></div></SurfaceDialog> : <Dialog.Root open={confirmLeave} onOpenChange={(open) => { if (!open) finishLeave(false) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay app-dialog-overlay" /><AppDialogContent width="compact" tone="attention">
       <AppDialogHeader title={uiAttribute("放弃更改？")} description={uiAttribute("启动设置还没保存")} />

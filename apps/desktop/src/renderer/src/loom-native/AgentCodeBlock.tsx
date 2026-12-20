@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
+import { writeClipboardText } from '../clipboard'
 import { Icon } from './icons'
 
 /**
@@ -10,7 +11,7 @@ import { Icon } from './icons'
 export const AgentCodeBlock = memo(function AgentCodeBlock({ code, language = 'text', isStreaming = false }: {
   code: string; language?: string; isStreaming?: boolean
 }) {
-  const [copied, setCopied] = useState(false)
+  const [copyState, setCopyState] = useState<'idle' | 'done' | 'failed'>('idle')
   const copyTimer = useRef<number | undefined>(undefined)
   const lines = code.split('\n')
 
@@ -19,19 +20,20 @@ export const AgentCodeBlock = memo(function AgentCodeBlock({ code, language = 't
   }, [])
 
   const copy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(code)
-    setCopied(true)
+    const ok = await writeClipboardText(code)
+    setCopyState(ok ? 'done' : 'failed')
     if (copyTimer.current !== undefined) window.clearTimeout(copyTimer.current)
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1600)
+    copyTimer.current = window.setTimeout(() => setCopyState('idle'), 1800)
   }
 
+  const copyLabel = copyState === 'done' ? '已复制代码' : copyState === 'failed' ? '复制受限，请手动选择复制' : '复制代码'
   return <div className="ln-agent-code" data-language={language.toLowerCase()} data-status={isStreaming ? 'streaming' : 'complete'} aria-busy={isStreaming || undefined}>
     <div className="ln-agent-code-head">
       <Icon name="file" size={14}/>
       <span className="ln-agent-code-language">{language}</span>
       {isStreaming && <span className="ln-agent-code-writing" role="status">正在编写</span>}
-      <button type="button" className="ln-agent-code-copy" aria-label={copied ? '已复制代码' : '复制代码'} title={copied ? '已复制代码' : '复制代码'} onClick={() => { void copy() }}>
-        <Icon name={copied ? 'check' : 'copy'} size={14}/>
+      <button type="button" className="ln-agent-code-copy" aria-label={copyLabel} title={copyLabel} onClick={() => { void copy() }}>
+        <Icon name={copyState === 'done' ? 'check' : 'copy'} size={14}/>
       </button>
     </div>
     <div className="ln-agent-code-viewport" role={isStreaming ? 'log' : undefined} aria-live={isStreaming ? 'polite' : undefined}>

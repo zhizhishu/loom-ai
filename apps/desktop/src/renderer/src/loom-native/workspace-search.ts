@@ -9,6 +9,11 @@ export type WorkspaceSearchResults = {
   total: number
 }
 const normalize = (value: string): string => value.normalize('NFKC').toLocaleLowerCase().trim()
+/** One query spelling for workspace results and destination hits, so a term
+ *  splits and normalizes identically in both search surfaces. */
+export function workspaceSearchTerms(query: string): string[] {
+  return normalize(query).split(/\s+/).filter(Boolean)
+}
 function unique<T>(items: readonly T[], key: (item: T) => string): T[] {
   const seen = new Set<string>()
   return items.filter(item => { const id = key(item); if (seen.has(id)) return false; seen.add(id); return true })
@@ -20,7 +25,7 @@ export function searchWorkspace(
   query: string, conversations: readonly ConversationItem[], agents: readonly AgentProfile[],
   bundles: readonly WorkBundle[], limit = 8
 ): WorkspaceSearchResults {
-  const terms = normalize(query).split(/\s+/).filter(Boolean)
+  const terms = workspaceSearchTerms(query)
   const matches = (...values: (string | null | undefined)[]): boolean => {
     const text = normalize(values.filter(Boolean).join(' '))
     return terms.every(term => text.includes(term))

@@ -5,7 +5,7 @@
 // CurrentUserProfile，偏好来自 generalPreferences），容器不自己造状态；五个整页业务面板按分区
 // 懒挂载，不进入每次设置渲染的首包。容器只决定「挂哪个面板、传哪些真实入参、没有端口时说什么」，
 // 面板内部的状态编排归面板自己，本文件不复制它们的交互实现。
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
 import {
   currentUserDisplayName,
   type GeneralPreferencesApi,
@@ -31,14 +31,24 @@ import { ChoiceMenu, UnsavedNotice, type Choice } from './Controls'
 import { SettingRow, SettingsLoading, SettingsSaveError, SettingsSection } from './SettingsPrimitives'
 import { ComposerSendPreference } from './ComposerSendPreference'
 
-// 五个整页业务面板各自带着自己的 Host 读取、草稿与错误恢复；只有进入对应分区才加载，
-// 否则每次设置渲染都要把它们的代码一起拉进来。
-const CurrentUserProfileEditorLazy = lazy(() => import('../CurrentUserProfileEditor').then(module => ({ default: module.CurrentUserProfileEditor })))
-const NotificationSettingsLazy = lazy(() => import('../NotificationSettings').then(module => ({ default: module.NotificationSettings })))
-const ShortcutSettingsLazy = lazy(() => import('../ShortcutSettings').then(module => ({ default: module.ShortcutSettings })))
-const MemoryLibraryLazy = lazy(() => import('../MemoryLibrary').then(module => ({ default: module.MemoryLibrary })))
-const DiagnosticsCenterLazy = lazy(() => import('../DiagnosticsCenter').then(module => ({ default: module.DiagnosticsCenter })))
-const AboutUpdatesSettingsLazy = lazy(() => import('../AboutUpdatesSettings').then(module => ({ default: module.AboutUpdatesSettings })))
+// Keep the current lazy type for the lifetime of this section (including Suspense retries).
+// A failed type stays rejected for the error boundary; its fresh mount gets a new type.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function retryableLazy<T extends ComponentType<any>>(load: () => Promise<{ default: T }>): () => LazyExoticComponent<T> {
+  let cached: LazyExoticComponent<T> | undefined
+  const create = () => lazy(() => load().catch(error => { cached = undefined; throw error }))
+  return function usePanel() {
+    const [Panel] = useState(() => cached ??= create())
+    return Panel
+  }
+}
+
+const useCurrentUserProfileEditorPanel = retryableLazy(() => import('../CurrentUserProfileEditor').then(module => ({ default: module.CurrentUserProfileEditor })))
+const useNotificationSettingsPanel = retryableLazy(() => import('../NotificationSettings').then(module => ({ default: module.NotificationSettings })))
+const useShortcutSettingsPanel = retryableLazy(() => import('../ShortcutSettings').then(module => ({ default: module.ShortcutSettings })))
+const useMemoryLibraryPanel = retryableLazy(() => import('../MemoryLibrary').then(module => ({ default: module.MemoryLibrary })))
+const useDiagnosticsCenterPanel = retryableLazy(() => import('../DiagnosticsCenter').then(module => ({ default: module.DiagnosticsCenter })))
+const useAboutUpdatesSettingsPanel = retryableLazy(() => import('../AboutUpdatesSettings').then(module => ({ default: module.AboutUpdatesSettings })))
 
 export type SettingsPersonalProps = {
   environment: BusinessEnvironment
@@ -128,6 +138,7 @@ export function AccountTabs({ personal, port, onSwitch }: {
  * 冒充已保存的值。
  */
 export function AccountSection({ theme, onLogout, onRefreshWorkspace, onAccountDraftChange }: SettingsPersonalProps) {
+  const CurrentUserProfileEditorLazy = useCurrentUserProfileEditorPanel()
   const t = useUiText()
   const { profile, ready, error, reload } = useCurrentUserProfile()
   const [editing, setEditing] = useState(false)
@@ -418,6 +429,7 @@ function useLanguagePreferenceWrite(api: GeneralPreferencesApi): LanguageWriteSt
  * and no external channel in this build. Its own read/save/rollback states stay inside it.
  * 现在作为偏好设置的子分区；标题由本函数自己画，不另起页头。 */
 export function NotificationsSection(_props: SettingsPersonalProps) {
+  const NotificationSettingsLazy = useNotificationSettingsPanel()
   const t = useUiText()
   return <SettingsSubsection id="settings-notifications" title={t('通知')}>
     <LazyPanel label={t('正在打开通知设置…')} rows={6}><NotificationSettingsLazy/></LazyPanel>
@@ -426,6 +438,7 @@ export function NotificationsSection(_props: SettingsPersonalProps) {
 
 /** 快捷键: the existing binding table (record, validate, save, restore). 同样作为偏好设置的子分区。 */
 export function ShortcutsSection(_props: SettingsPersonalProps) {
+  const ShortcutSettingsLazy = useShortcutSettingsPanel()
   const t = useUiText()
   return <SettingsSubsection id="settings-shortcuts" title={t('快捷键')}>
     <LazyPanel label={t('正在打开快捷键设置…')} rows={6}><ShortcutSettingsLazy/></LazyPanel>
@@ -435,6 +448,7 @@ export function ShortcutsSection(_props: SettingsPersonalProps) {
 /** 记忆: the existing library view with the full teammate roster, so its own scope filter and
  * review entry keep working off the same list the rest of the app uses. */
 export function MemorySection({ agents }: SettingsPersonalProps) {
+  const MemoryLibraryLazy = useMemoryLibraryPanel()
   const t = useUiText()
   const mobile = useMobileViewport(true)
   // The native entry has no legacy App provider; keep list/detail navigation responsive here.
@@ -446,6 +460,7 @@ export function MemorySection({ agents }: SettingsPersonalProps) {
 /** 数据与诊断: checks, repairs and the diagnostics export. A repair jumps to the section that
  * owns it, so the row's next step is a real navigation instead of a dead button. */
 export function DiagnosticsSection({ onConnections, onRuntime }: SettingsPersonalProps) {
+  const DiagnosticsCenterLazy = useDiagnosticsCenterPanel()
   const t = useUiText()
   const navigate = useCallback((section: 'mcp' | 'runtime') => {
     if (section === 'mcp') onConnections()
@@ -477,6 +492,7 @@ export function DiagnosticsSection({ onConnections, onRuntime }: SettingsPersona
  * standalone Server keep the existing read-only/reconnect About surface, which reads the real
  * `app.info` version instead of inventing one. */
 export function AboutSection({ environment }: SettingsPersonalProps) {
+  const AboutUpdatesSettingsLazy = useAboutUpdatesSettingsPanel()
   const t = useUiText()
   const updates = useAppUpdates(environment.desktop?.appUpdates ?? null)
   if (!environment.desktop?.appUpdates) return <RemoteAboutSettings updatesApi={environment.serverUpdates}/>
