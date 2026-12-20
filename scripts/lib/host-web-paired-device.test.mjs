@@ -301,33 +301,36 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     await owner.wait(`[...document.querySelectorAll('.ln-paired-device')].some(row => row.dataset.deviceId === ${JSON.stringify(phoneDeviceIdAfter)} && row.dataset.deviceState === 'active')`, 25_000)
     await owner.capture(join(output, 'desktop-owner-after-relogin.png'))
 
-    stage = 'phone native settings memory list, detail and back'
-    await t.test('native phone settings opens memory details and returns to the filtered list', async () => {
+    stage = 'phone native settings memory feed, search and inline edit'
+    await t.test('native phone settings filters the single-column memory feed and edits in place', async () => {
       const members = await host.request('members.list')
       const member = members.find(row => row.presence === 'present') ?? members[0]
       assert.ok(member?.agentId, 'Core must expose a seeded assistant for companion memory')
-      const body = '手机设置记忆详情与返回的真实回归记录'
+      const body = '手机设置记忆单列与原位编辑的真实回归记录'
       const created = await host.request('memory.create', { commandId: randomUUID(), command: {
         scope: 'companion', kind: 'preference', body, retrievalKeys: ['手机设置回归'],
         companionAgentId: member.agentId, relationshipAgentIds: [], direction: null, directedActorAgentId: null, reviewAfter: null
       } })
       assert.equal(created.status, 'applied', 'seed one real memory through the isolated Core')
       await phone.send('Page.navigate', { url: `${service.origin}/?section=memory` })
-      await phone.wait(`document.querySelector('.ln-settings .ln-memory-library[data-startup-status="ready"]') !== null`)
-      assert.equal(await phone.evaluate(`document.querySelector('.ln-memory-library').dataset.mobile`), 'true')
+      await phone.wait(`document.querySelector('.ln-settings .ln-memory-library.ln-mem-feed-page[data-startup-status="ready"]') !== null`)
       const search = '.ln-memory-library input[type="search"]'
       await phone.click(`document.querySelector(${JSON.stringify(search)})`)
       await phone.send('Input.insertText', { text: body })
-      const memoryRow = `[...document.querySelectorAll('.ln-memory-library .ln-native-nav > button')].find(row => row.textContent.includes(${JSON.stringify(body)}))`
+      const memoryRow = `[...document.querySelectorAll('.ln-memory-library .ln-mem-card')].find(row => row.textContent.includes(${JSON.stringify(body)}))`
       await phone.wait(`!!(${memoryRow})`)
-      assert.equal(await phone.evaluate(`!document.querySelector('.ln-memory-library').dataset.mobileDetail`), true, 'phone starts with the list, not an auto-selected record')
-      await phone.click(`(() => { const row = ${memoryRow}; row.scrollIntoView({ block: 'center' }); return row })()`)
-      await phone.wait(`(() => { const library = document.querySelector('.ln-memory-library'); const detail = library?.querySelector('.ln-native-body'); return library?.dataset.mobileDetail === 'true' && detail?.textContent.includes(${JSON.stringify(body)}) && getComputedStyle(detail).display !== 'none' })()`)
+      const memoryId = await phone.evaluate(`(${memoryRow})?.dataset.memoryId ?? null`)
+      assert.ok(memoryId, 'the filtered memory card exposes data-memory-id')
+      const cardById = `document.querySelector(${JSON.stringify(`.ln-memory-library .ln-mem-card[data-memory-id="${memoryId}"]`)})`
+      assert.ok(await phone.evaluate('Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)') <= PHONE.width, 'phone memory feed stays inside 390px')
+      await phone.click(`(${cardById})?.querySelector('[data-testid^="memory-revise-"]')`)
+      await phone.wait(`(() => { const card = ${cardById}; const editor = card?.querySelector('textarea.ln-mem-inline-input'); return editor?.value === ${JSON.stringify(body)} })()`)
+      assert.ok(await phone.evaluate('Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)') <= PHONE.width, 'phone inline memory editor stays inside 390px')
       await phone.capture(join(output, 'phone-390x844-native-memory-detail.png'))
-      await phone.click(`document.querySelector('.ln-memory-library [data-testid="memory-back-list"] button')`)
-      await phone.wait(`(() => { const library = document.querySelector('.ln-memory-library'); const list = library?.querySelector('.ln-native-nav'); return !library?.dataset.mobileDetail && getComputedStyle(list).display !== 'none' })()`)
-      assert.equal(await phone.evaluate(`document.querySelector(${JSON.stringify(search)}).value`), body, 'Back preserves the search')
-      assert.equal(await phone.evaluate(`!!(${memoryRow})`), true, 'the real record remains in the list after Back')
+      await phone.click(`[...(${cardById})?.querySelectorAll('.ln-mem-inline-actions button') ?? []].find(btn => btn.textContent.includes('取消'))`)
+      await phone.wait(`(() => { const card = ${cardById}; return Boolean(card) && !card.querySelector('textarea.ln-mem-inline-input') && card.textContent.includes(${JSON.stringify(body)}) })()`)
+      assert.equal(await phone.evaluate(`document.querySelector(${JSON.stringify(search)}).value`), body, 'Cancel preserves the search')
+      assert.equal(await phone.evaluate(`!!(${memoryRow})`), true, 'the real record remains in the filtered feed after cancelling inline edit')
       await phone.capture(join(output, 'phone-390x844-native-memory-list-back.png'))
     })
 
