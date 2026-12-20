@@ -7067,6 +7067,318 @@ mod remote_selection_pi_purge_tests {
         );
     }
 
+    #[test]
+    fn a6_f11_3() {
+        let saved = serde_json::json!({
+            "adapterKind": "pi", "schemaVersion": 1,
+            "values": {"loom_file_access": "workspace_read_write"},
+            "piPurge": {"mode": "append", "persona": "Morning notes"},
+        })
+        .to_string();
+        // No nested override: the saved column persona is honored, and the
+        // frozen permission document stays stripped.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "workspace_read_write"}),
+            Some(Some(saved.as_str())),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("Pi freezes with the member's saved persona");
+        let purge = runtime.pi_purge.expect("saved member persona is preserved");
+        assert_eq!(purge.mode, PiPurgeMode::Append);
+        assert_eq!(purge.persona, "Morning notes");
+        assert!(runtime.permissions.values.get("piPurge").is_none());
+
+        // The explicit nested override wins over the saved column.
+        let (connection, target) = frozen_pi_target(
+            purge_values("append", "Remote persona"),
+            Some(Some(saved.as_str())),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("nested override wins");
+        assert_eq!(
+            runtime.pi_purge.expect("override").persona,
+            "Remote persona"
+        );
+
+        // No member row at all and no nested override freezes no persona.
+        let (connection, target) =
+            frozen_pi_target(json!({"loom_file_access": "workspace_read_write"}), None);
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("plain selection without a persona");
+        assert!(runtime.pi_purge.is_none());
+
+        // A member row whose saved column is NULL — the common unconfigured
+        // member — is equally a clean absent preference, not a storage error:
+        // a bare row.get(0) would turn NULL into InvalidColumnType and fail
+        // every plain selection for an unconfigured member.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "workspace_read_write"}),
+            Some(None),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("NULL saved column is a clean absent preference");
+        assert!(runtime.pi_purge.is_none());
+
+        // A saved persona still refuses under an unguarded remote mode.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "native"}),
+            Some(Some(saved.as_str())),
+        );
+        let blocker = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect_err("unguarded remote mode cannot satisfy the saved persona");
+        assert_eq!(blocker.code, "pi_purge_requires_file_grant");
+
+        // A corrupt saved column is a bare input rejection, never storage noise.
+        let (connection, target) = frozen_pi_target(
+            json!({}),
+            Some(Some("{\"piPurge\": {\"mode\": \"unknown\"}}")),
+        );
+        let error = resolve_remote_frozen_runtime(&connection, &target).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "remote_target_runtime_configuration_invalid"
+        );
+    }
+
+    #[test]
+    fn a6_f11_0() {
+        let saved = serde_json::json!({
+            "adapterKind": "pi", "schemaVersion": 1,
+            "values": {"loom_file_access": "workspace_read_write"},
+            "piPurge": {"mode": "append", "persona": "A"},
+        })
+        .to_string();
+        // No nested override: the saved column persona is honored, and the
+        // frozen permission document stays stripped.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "workspace_read_write"}),
+            Some(Some(saved.as_str())),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("Pi freezes with the member's saved persona");
+        let purge = runtime.pi_purge.expect("saved member persona is preserved");
+        assert_eq!(purge.mode, PiPurgeMode::Append);
+        assert_eq!(purge.persona, "A");
+        assert!(runtime.permissions.values.get("piPurge").is_none());
+
+        // The explicit nested override wins over the saved column.
+        let (connection, target) = frozen_pi_target(
+            purge_values("append", "Remote persona"),
+            Some(Some(saved.as_str())),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("nested override wins");
+        assert_eq!(
+            runtime.pi_purge.expect("override").persona,
+            "Remote persona"
+        );
+
+        // No member row at all and no nested override freezes no persona.
+        let (connection, target) =
+            frozen_pi_target(json!({"loom_file_access": "workspace_read_write"}), None);
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("plain selection without a persona");
+        assert!(runtime.pi_purge.is_none());
+
+        // A member row whose saved column is NULL — the common unconfigured
+        // member — is equally a clean absent preference, not a storage error:
+        // a bare row.get(0) would turn NULL into InvalidColumnType and fail
+        // every plain selection for an unconfigured member.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "workspace_read_write"}),
+            Some(None),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("NULL saved column is a clean absent preference");
+        assert!(runtime.pi_purge.is_none());
+
+        // A saved persona still refuses under an unguarded remote mode.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "native"}),
+            Some(Some(saved.as_str())),
+        );
+        let blocker = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect_err("unguarded remote mode cannot satisfy the saved persona");
+        assert_eq!(blocker.code, "pi_purge_requires_file_grant");
+
+        // A corrupt saved column is a bare input rejection, never storage noise.
+        let (connection, target) = frozen_pi_target(
+            json!({}),
+            Some(Some("{\"piPurge\": {\"mode\": \"unknown\"}}")),
+        );
+        let error = resolve_remote_frozen_runtime(&connection, &target).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "remote_target_runtime_configuration_invalid"
+        );
+    }
+
+    #[test]
+    fn a6_f11_2() {
+        let saved = serde_json::json!({
+            "adapterKind": "pi", "schemaVersion": 1,
+            "values": {"loom_file_access": "workspace_read_write"},
+            "piPurge": {"mode": "append", "persona": "夜间助手"},
+        })
+        .to_string();
+        // No nested override: the saved column persona is honored, and the
+        // frozen permission document stays stripped.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "workspace_read_write"}),
+            Some(Some(saved.as_str())),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("Pi freezes with the member's saved persona");
+        let purge = runtime.pi_purge.expect("saved member persona is preserved");
+        assert_eq!(purge.mode, PiPurgeMode::Append);
+        assert_eq!(purge.persona, "夜间助手");
+        assert!(runtime.permissions.values.get("piPurge").is_none());
+
+        // The explicit nested override wins over the saved column.
+        let (connection, target) = frozen_pi_target(
+            purge_values("append", "Remote persona"),
+            Some(Some(saved.as_str())),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("nested override wins");
+        assert_eq!(
+            runtime.pi_purge.expect("override").persona,
+            "Remote persona"
+        );
+
+        // No member row at all and no nested override freezes no persona.
+        let (connection, target) =
+            frozen_pi_target(json!({"loom_file_access": "workspace_read_write"}), None);
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("plain selection without a persona");
+        assert!(runtime.pi_purge.is_none());
+
+        // A member row whose saved column is NULL — the common unconfigured
+        // member — is equally a clean absent preference, not a storage error:
+        // a bare row.get(0) would turn NULL into InvalidColumnType and fail
+        // every plain selection for an unconfigured member.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "workspace_read_write"}),
+            Some(None),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("NULL saved column is a clean absent preference");
+        assert!(runtime.pi_purge.is_none());
+
+        // A saved persona still refuses under an unguarded remote mode.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "native"}),
+            Some(Some(saved.as_str())),
+        );
+        let blocker = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect_err("unguarded remote mode cannot satisfy the saved persona");
+        assert_eq!(blocker.code, "pi_purge_requires_file_grant");
+
+        // A corrupt saved column is a bare input rejection, never storage noise.
+        let (connection, target) = frozen_pi_target(
+            json!({}),
+            Some(Some("{\"piPurge\": {\"mode\": \"unknown\"}}")),
+        );
+        let error = resolve_remote_frozen_runtime(&connection, &target).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "remote_target_runtime_configuration_invalid"
+        );
+    }
+
+    #[test]
+    fn a6_f11_1() {
+        let saved = serde_json::json!({
+            "adapterKind": "pi", "schemaVersion": 1,
+            "values": {"loom_file_access": "workspace_read_write"},
+            "piPurge": {"mode": "append", "persona": "Note 42"},
+        })
+        .to_string();
+        // No nested override: the saved column persona is honored, and the
+        // frozen permission document stays stripped.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "workspace_read_write"}),
+            Some(Some(saved.as_str())),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("Pi freezes with the member's saved persona");
+        let purge = runtime.pi_purge.expect("saved member persona is preserved");
+        assert_eq!(purge.mode, PiPurgeMode::Append);
+        assert_eq!(purge.persona, "Note 42");
+        assert!(runtime.permissions.values.get("piPurge").is_none());
+
+        // The explicit nested override wins over the saved column.
+        let (connection, target) = frozen_pi_target(
+            purge_values("append", "Remote persona"),
+            Some(Some(saved.as_str())),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("nested override wins");
+        assert_eq!(
+            runtime.pi_purge.expect("override").persona,
+            "Remote persona"
+        );
+
+        // No member row at all and no nested override freezes no persona.
+        let (connection, target) =
+            frozen_pi_target(json!({"loom_file_access": "workspace_read_write"}), None);
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("plain selection without a persona");
+        assert!(runtime.pi_purge.is_none());
+
+        // A member row whose saved column is NULL — the common unconfigured
+        // member — is equally a clean absent preference, not a storage error:
+        // a bare row.get(0) would turn NULL into InvalidColumnType and fail
+        // every plain selection for an unconfigured member.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "workspace_read_write"}),
+            Some(None),
+        );
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("NULL saved column is a clean absent preference");
+        assert!(runtime.pi_purge.is_none());
+
+        // A saved persona still refuses under an unguarded remote mode.
+        let (connection, target) = frozen_pi_target(
+            json!({"loom_file_access": "native"}),
+            Some(Some(saved.as_str())),
+        );
+        let blocker = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect_err("unguarded remote mode cannot satisfy the saved persona");
+        assert_eq!(blocker.code, "pi_purge_requires_file_grant");
+
+        // A corrupt saved column is a bare input rejection, never storage noise.
+        let (connection, target) = frozen_pi_target(
+            json!({}),
+            Some(Some("{\"piPurge\": {\"mode\": \"unknown\"}}")),
+        );
+        let error = resolve_remote_frozen_runtime(&connection, &target).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "remote_target_runtime_configuration_invalid"
+        );
+    }
+
     // B1 owner: exact error mapping on the production save boundary. Both
     // refusal shapes (parse error and mode blocker) leave
     // RemoteMemberSelection::validate as the bare recognized message, which

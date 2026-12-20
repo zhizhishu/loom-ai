@@ -48,15 +48,6 @@
 .member-editor-draft-row.is-selected {
   background: var(--surface-selected);
 }
-.member-editor-draft-row > span {
-  min-width: 0;
-}
-.member-editor-draft-row small {
-  display: block;
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: 11px;
-}
 .member-editor-roster-shell:has(.is-collapsed)
   .member-editor-draft-row
   > span:not(.member-avatar) {
@@ -199,18 +190,6 @@
 .member-editor-traits:hover {
   border-color: var(--dialog-field-line-hover);
 }
-.member-editor-traits > input {
-  min-width: 74px;
-  width: 100px;
-  flex: 1;
-  border: 0;
-  outline: 0;
-  padding: 2px 3px;
-  color: var(--ink);
-  background: transparent;
-  font-family: inherit;
-  font-size: 12px;
-}
 .member-editor-trait {
   display: inline-flex;
   max-width: 100%;
@@ -222,22 +201,6 @@
   background: var(--surface-subtle);
   font-size: 11px;
   line-height: 20px;
-}
-.member-editor-trait button {
-  display: grid;
-  width: 22px;
-  height: 22px;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  color: var(--muted);
-  background: transparent;
-  cursor: pointer;
-}
-.member-editor-trait button:hover {
-  color: var(--ink);
-  background: var(--surface-hover);
 }
 .member-editor-trait .member-editor-icon {
   width: 11px;
@@ -307,11 +270,6 @@
 .member-editor-disclosure:hover {
   color: var(--ink);
 }
-.member-editor-disclosure small {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 11px;
-}
 .member-editor-disclosure .member-editor-icon {
   width: 14px;
   height: 14px;
@@ -325,9 +283,6 @@
 }
 .member-editor-extra-fields[hidden] {
   display: none;
-}
-.member-editor-extra-fields textarea {
-  min-height: 90px;
 }
 .member-editor-save-row {
   display: flex;
@@ -423,13 +378,6 @@
   align-items: baseline;
   gap: 8px 16px;
   margin-bottom: 18px;
-}
-.member-editor-section-heading h2 {
-  margin: 0;
-}
-.member-editor-section-heading > span {
-  color: var(--muted);
-  font-size: 11px;
 }
 .member-editor-runtime {
   scroll-margin-top: 20px;
@@ -584,10 +532,6 @@
   flex-direction: column;
   gap: 7px;
   margin-left: auto;
-}
-.member-editor-avatar-upload small {
-  color: var(--muted);
-  font-size: 11px;
 }
 .member-editor-crop {
   margin-top: 18px;
@@ -1072,14 +1016,6 @@
   height: 16px;
   flex: 0 0 auto;
 }
-.member-editor-view .member-editor-trait button > svg {
-  width: 11px;
-  height: 11px;
-}
-.member-editor-view button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .member-editor-roster-shell .member-runtime-shortcut > .member-runtime-glyph {
   border: 0;
   background: transparent;
@@ -1140,13 +1076,6 @@
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
-}
-.member-editor-runtime-status > i {
-  width: 5px;
-  height: 5px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--muted);
 }
 .member-editor-runtime-health-wrap code,
 .member-editor-runtime-health-wrap .runtime-status-detail {
@@ -1253,12 +1182,10 @@
 .member-avatar-image { object-fit: cover; object-position: center; }
 .member-joined-body { grid-template-columns: minmax(0, 1fr); }
 .member-joined-person { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
-.member-joined-person h3 { font-size: 19px; }
 .member-joined-person .member-joined-role { margin: 0; }
 .onboarding-selected-member { display: flex; align-items: flex-start; gap: 12px; padding: 16px; }
 .onboarding-selected-avatar { flex: none; margin-top: 4px; }
 .onboarding-selected-copy { min-width: 0; padding: 0; }
-.onboarding-selected-copy h2 { margin-top: 0; font-size: 19px; }
 .onboarding-member-layout { grid-template-columns: 270px minmax(0, 1fr); gap: 32px; }
 /* Existing anchored, non-modal profile popover; only its member composition changes. */
 .mention-profile-popover[data-content-kind='member'] { width: min(376px, calc(100vw - 24px)); border-radius: 12px; }
@@ -1266,29 +1193,16 @@
 .identity-card-header { display:grid; grid-template-columns:48px minmax(0,1fr) 24px; align-items:start; gap:12px; padding:20px 20px 18px; }
 .identity-card-header .member-avatar { --member-avatar-size:48px !important; margin-top:2px; }
 .identity-card-heading { min-width:0; }
-.identity-card-heading h2 { margin:0; color:var(--ink); font-size:17px; font-weight:600; line-height:1.45; overflow-wrap:anywhere; }
-.identity-card-heading p { margin:3px 0 0; color:var(--muted); font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
 .identity-card-presence { display:inline-flex; align-items:center; gap:5px; margin-top:6px; color:var(--muted); font-size:11px; line-height:1.4; }
-.identity-card-presence i { width:5px; height:5px; border-radius:50%; background:var(--success); }
 .identity-card-presence.presence-away i { background:var(--attention); }
-.identity-card-presence.presence-removed i { background:var(--danger); }
 .identity-card-close { display:grid; place-items:center; width:28px; height:28px; margin:-4px -4px 0 0; padding:0; border:0; border-radius:6px; background:transparent; color:var(--muted); cursor:pointer; }
 .identity-card-close svg { width:17px; height:17px; }
 .identity-card-close:is(:hover,:focus-visible) { color:var(--ink); background:var(--neutral-hover); }
 .identity-card-responsibilities { padding:0 20px 12px; }
-.identity-card-responsibilities h3 { margin:0 0 7px; color:var(--muted); font-size:11px; font-weight:400; line-height:1.5; }
-.identity-card-responsibilities p { margin:0; color:var(--ink); font-size:13px; line-height:1.85; white-space:pre-wrap; overflow-wrap:anywhere; }
 .identity-card-more { margin:0 20px 12px; }
-.identity-card-more summary { display:flex; align-items:center; gap:5px; width:100%; min-height:30px; color:var(--muted); font-size:11.5px; list-style:none; cursor:pointer; }
-.identity-card-more summary::-webkit-details-marker { display:none; }
-.identity-card-more summary svg { width:13px; height:13px; flex:none; }
 .identity-card-more summary:is(:hover,:focus-visible) { color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
 .identity-card-more[open] summary svg { transform:rotate(90deg); }
-.identity-card-more dl { display:grid; gap:14px; margin:10px 0 18px; }
-.identity-card-more dt { margin:0 0 5px; color:var(--muted); font-size:11px; line-height:1.5; }
-.identity-card-more dd { margin:0; color:var(--ink); font-size:12.5px; line-height:1.8; white-space:pre-wrap; overflow-wrap:anywhere; }
 .identity-card-traits { display:flex; gap:6px 14px; flex-wrap:wrap; }
-.identity-card-traits span { white-space:normal; overflow-wrap:anywhere; }
 .identity-card-runtime { padding:13px 20px 15px; border-top:1px solid var(--line); }
 .identity-card-runtime-title { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; font-size:11.5px; line-height:1.6; }
 .identity-card-runtime-label { color:var(--muted); }
@@ -1296,18 +1210,12 @@
 .identity-card-runtime-value.runtime-needs_attention { color:var(--attention); }
 .identity-card-runtime .mention-profile-model { padding:6px 0 0; border:0; }
 .identity-card-runtime .thread-model-fields { display:flex; flex-wrap:wrap; gap:4px 18px; }
-.identity-card-runtime .thread-model-fields > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; min-width:0; }
-.identity-card-runtime .thread-model-fields dt, .identity-card-runtime .thread-model-fields dd { color:var(--muted); font-size:11.5px; line-height:1.6; }
-.identity-card-runtime .thread-model-fields dd { overflow-wrap:anywhere; }
 .identity-card :is(button,summary):active { transform:none; }
 
 @media (max-width: 767px) {
   .onboarding-member-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .identity-card-header { grid-template-columns:48px minmax(0,1fr) 44px; padding:20px 12px 16px 20px; }
   .identity-card-close { width:44px; height:44px; min-height:44px; margin:-10px 0 0; }
-  .identity-card-more summary { min-height:44px; font-size:12px; }
-  .identity-card-responsibilities p { font-size:14px; }
-  .identity-card-more dd { font-size:13px; }
   .member-profile-hero { position: relative; display: block; padding-top: 8px; }
   .member-profile-main { gap: 16px; padding-right: 52px; }
   .member-profile-title { gap: 6px 10px; }
@@ -1417,9 +1325,4 @@
   font-size: 12px;
   opacity: 0.85;
   cursor: pointer;
-}
-.avatar-picker-bot-motion input {
-  margin: 0;
-  width: 14px;
-  height: 14px;
 }

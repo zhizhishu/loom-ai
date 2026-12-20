@@ -36,6 +36,7 @@ export function usePiQuestions(client: ThreadClient) {
     let refreshAgain = false
     setQuestions([])
     const refresh = async () => {
+      if (disposed) return
       if (reading) { refreshAgain = true; return }
       reading = true
       try {
@@ -54,8 +55,19 @@ export function usePiQuestions(client: ThreadClient) {
       if (event.method === 'pi.extensionUi.changed' || event.method === 'agent_run.terminal' || event.method === 'agent_run.cancelled') void refresh()
     })
     const offInvalidated = client.onInvalidated?.(() => { void refresh() })
-    const timer = setInterval(() => { void refresh() }, 1500)
-    return () => { disposed = true; clearInterval(timer); off?.(); offInvalidated?.() }
+    // Generic workspace invalidation is not a subscription to Pi question events.
+    const timer = setInterval(() => { void refresh() }, off ? 30_000 : 1500)
+    const online = () => { void refresh() }
+    const visible = () => { if (document.visibilityState === 'visible') void refresh() }
+    window.addEventListener('online', online)
+    document.addEventListener('visibilitychange', visible)
+    return () => {
+      disposed = true
+      clearInterval(timer)
+      off?.(); offInvalidated?.()
+      window.removeEventListener('online', online)
+      document.removeEventListener('visibilitychange', visible)
+    }
   }, [client])
   const answer = useCallback(async (question: PiQuestion, response: PiAnswer) => {
     await answerPiQuestion(client, question, response)

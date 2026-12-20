@@ -172,8 +172,8 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // Host Web 入口挂当前 LoomApp，不再加载旧移动壳或旧设置壳。
     // 只检查 import/JSX 结构：源码注释可以提到退役组件，但不能真的引入或渲染它。
     const webEntry = read('apps/web/src/main.tsx')
-    expect(webEntry).toMatch(/import\s*\{[^}]*\bLoomApp\b[^}]*\}\s*from\s*['"][^'"]*loom-native\/LoomApp['"]/)
-    expect(webEntry).toMatch(/<LoomApp\b/)
+    expect(webEntry).toMatch(/import\(\s*['"][^'"]*loom-native\/LoomApp['"]\s*\)|import\s*\{[^}]*\bLoomApp\b[^}]*\}\s*from\s*['"][^'"]*loom-native\/LoomApp['"]/)
+    expect(webEntry).toMatch(/<(?:LoomApp|App)\b/)
     expect(webEntry).not.toMatch(/^\s*import\b[^\n]*\bBusinessApp\b/mu)
     expect(webEntry).not.toMatch(/<BusinessApp(?:\s|\/?>)/u)
     expect(webEntry).not.toMatch(/^\s*import\b[^\n]*mobile-settings\.css/mu)

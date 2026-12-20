@@ -32730,6 +32730,66 @@ mod tests {
     }
 
     #[test]
+    fn a6_f10_1() {
+        for delivery_status in [Some("accepted"), Some("accepted")] {
+            assert!(pi_prompt_manual_retry_allowed(
+                RuntimeTerminalOutcome::Failed,
+                delivery_status,
+            ));
+        }
+        for delivery_status in [Some("delivery_unknown"), None] {
+            assert!(!pi_prompt_manual_retry_allowed(
+                RuntimeTerminalOutcome::Failed,
+                delivery_status,
+            ));
+        }
+        assert!(!pi_prompt_manual_retry_allowed(
+            RuntimeTerminalOutcome::Cancelled,
+            Some("accepted")
+        ));
+    }
+
+    #[test]
+    fn a6_f10_0() {
+        for delivery_status in [Some("accepted"), Some("not_accepted")] {
+            assert!(pi_prompt_manual_retry_allowed(
+                RuntimeTerminalOutcome::Failed,
+                delivery_status,
+            ));
+        }
+        for delivery_status in [Some("delivery_unknown"), None] {
+            assert!(!pi_prompt_manual_retry_allowed(
+                RuntimeTerminalOutcome::Failed,
+                delivery_status,
+            ));
+        }
+        assert!(!pi_prompt_manual_retry_allowed(
+            RuntimeTerminalOutcome::Cancelled,
+            Some("accepted")
+        ));
+    }
+
+    #[test]
+    fn a6_f10_2() {
+        for delivery_status in [Some("not_accepted"), Some("not_accepted")] {
+            assert!(pi_prompt_manual_retry_allowed(
+                RuntimeTerminalOutcome::Failed,
+                delivery_status,
+            ));
+        }
+        for delivery_status in [Some("delivery_unknown"), None] {
+            assert!(!pi_prompt_manual_retry_allowed(
+                RuntimeTerminalOutcome::Failed,
+                delivery_status,
+            ));
+        }
+        assert!(!pi_prompt_manual_retry_allowed(
+            RuntimeTerminalOutcome::Cancelled,
+            Some("accepted")
+        ));
+    }
+
+    #[test]
     fn acp_prompt_failure_is_retryable_only_when_input_was_not_accepted() {
         for (reason, error, final_text, sent, settled, expected) in [
             (

@@ -2,7 +2,7 @@ import '../../desktop/src/renderer/src/runtime-error-log'
 import { browserAuthStorage } from './auth-storage'
 import { acquireTabRecovery } from './tab-recovery'
 import { takeLoginTicket } from './login-ticket'
-import { StrictMode, useEffect, useState, useRef } from 'react'
+import { StrictMode, lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { HostWorkspacePicker } from './HostWorkspacePicker'
 import { WebLogin } from './WebLogin'
 import { EmailRequestPage, takeAuthMailLink, type AuthMailLink } from './EmailRequestPage'
@@ -18,15 +18,13 @@ import { observeInterfaceLanguage, useUiText } from '../../desktop/src/renderer/
 import { LanguagePreferenceReadNotice } from '../../desktop/src/renderer/src/LanguagePreferenceControl'
 import type { InterfaceLanguageApi, WorkspaceSelection } from '@contracts'
 import { createRoot } from 'react-dom/client'
-import { LoomApp } from '../../desktop/src/renderer/src/loom-native/LoomApp'
 import { readSettingsSectionLink, settingsSectionHref, type SettingsSectionId } from '../../desktop/src/renderer/src/loom-native/settings-sections'
 import { ThreadClientProvider } from '../../desktop/src/renderer/src/camp-client'
 import { CurrentUserProfileProvider } from '../../desktop/src/renderer/src/CurrentUserProfile'
 import { ConsoleClient, HttpRequestError, type ConnectionState, type WebOAuthIntent } from './client'
 import { registerWorkspaceFileReader, registerWorkspaceTreeLoader, type WorkspaceTreeModel } from '../../desktop/src/renderer/src/WorkspaceProjectTree'
 import { UploadStatus } from './UploadStatus'
-import { createThreadAdapter, browserPlatform } from './camp-adapter'
-import SharePage from './SharePage'
+import { browserPlatform } from './browser-platform'
 import './native-entry.css'
 
 const transport = new ConsoleClient(window.location.origin, fetch, sessionStorage, browserAuthStorage(window.location.origin))
@@ -60,7 +58,7 @@ registerWorkspaceFileReader(async (threadId, relative) => {
 })
 const entryKind = document.querySelector<HTMLMetaElement>('meta[name="loom-host-kind"]')?.content
 const hostKind = entryKind === 'desktop' || entryKind === 'server' ? entryKind : null
-document.documentElement.dataset.platform = browserPlatform()
+if (typeof navigator !== 'undefined') document.documentElement.dataset.platform = browserPlatform()
 document.documentElement.dataset.loomSurface = 'web'
 // Web-only route state: the entry serves the authenticated app at `/` (with `?section=`)
 // and the public share page at `/s/<token>` (S1's shares route returns the same bundle).
@@ -202,6 +200,11 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
   }
 }
 
+type Workspace = ReturnType<typeof import('./camp-adapter').createThreadAdapter> & {
+  App: typeof import('../../desktop/src/renderer/src/loom-native/LoomApp').LoomApp
+  scope: string
+}
+
 function WebEntry() {
   const t = useUiText()
   const [authMailLink, setAuthMailLink] = useState<AuthMailLink | null>(startupAuthMail)
@@ -223,9 +226,10 @@ function WebEntry() {
     return new Promise(resolve => setWorkspaceChoice({ resolve }))
   }
   const finishWorkspace = (value: WorkspaceSelection | null): void => { workspaceChoice?.resolve(value); setWorkspaceChoice(null) }
-  const [adapter, setAdapter] = useState<ReturnType<typeof createThreadAdapter> | null>(null)
+  const [adapter, setAdapter] = useState<Workspace | null>(null)
   const [authenticated, setAuthenticated] = useState(false)
   const [authGeneration, setAuthGeneration] = useState(0)
+  const [workspaceFailed, setWorkspaceFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [scanning, setScanning] = useState(startupScanning)
   const [restoring, setRestoring] = useState(true)
@@ -236,29 +240,46 @@ function WebEntry() {
   const [inviteToken, setInviteToken] = useState<string | null>(startupInvite)
   // 三种取值刻意分开：null = 已接线但还没读到；undefined = 读不到（退回旧 Token 入口）；对象 = Host 的答复。
   const [authStatus, setAuthStatus] = useState<AuthStatus | null | undefined>(null)
-  const adapterRef = useRef<ReturnType<typeof createThreadAdapter> | null>(null)
-  const adapterScopeRef = useRef<string | null>(null)
-  const preparing = useRef<Promise<void> | null>(null)
+  const adapterRef = useRef<Workspace | null>(null)
+  const authEpoch = useRef(0)
+  const preparing = useRef<{ scope: string; epoch: number; promise: Promise<void> } | null>(null)
   const sessionScope = (): string | null => transport.editingScope
     ? `${transport.editingScope}|${transport.cloudUser?.id ?? ''}|${transport.cloudUser?.role ?? ''}`
     : null
   const openWorkspace = (): Promise<void> => {
     const scope = sessionScope()
-    if (adapterRef.current && adapterScopeRef.current === scope) return Promise.resolve()
-    if (preparing.current) return preparing.current
-    const next = createThreadAdapter(transport, selectWorkspace)
-    preparing.current = (async () => {
-      // An explicit login-page choice transfers once; passive detection never replaces a saved owner preference.
+    if (!transport.authenticated || !scope || authMailRef.current) return Promise.resolve()
+    if (adapterRef.current?.scope === scope) return Promise.resolve()
+    const epoch = authEpoch.current
+    const inFlight = preparing.current
+    if (inFlight?.scope === scope && inFlight.epoch === epoch) return inFlight.promise
+    const isCurrent = () => authEpoch.current === epoch && transport.authenticated
+      && sessionScope() === scope && !authMailRef.current
+    setWorkspaceFailed(false)
+    const promise: Promise<void> = (async () => {
+      const [{ LoomApp: App }, { createThreadAdapter }] = await Promise.all([
+        import('../../desktop/src/renderer/src/loom-native/LoomApp'),
+        import('./camp-adapter'),
+      ])
+      if (!isCurrent()) return
+      const next = createThreadAdapter(transport, selectWorkspace)
+      // Transfer an explicit login-page choice only to this verified scope.
       try { await loginPreferences.transferTo(next.environment.preferences.generalPreferences) }
-      catch { setError('语言偏好未能保存，请重试。') }
-      // `/auth/me` 是 Owner 标记的唯一来源；读不到就只挂账号区、不挂管理台，也不拿会话里的角色猜。
+      catch { if (isCurrent()) setError('语言偏好未能保存，请重试。') }
+      if (!isCurrent()) return
       const identity = await transport.accountSnapshot().then(snapshot => snapshot.user).catch(() => null)
+      if (!isCurrent()) return
       attachWebAccount(next.environment, transport, message => setError(message), identity)
-      adapterRef.current = next
-      adapterScopeRef.current = scope
-      setAdapter(next)
-    })().finally(() => { preparing.current = null })
-    return preparing.current
+      const workspace = { ...next, App, scope }
+      adapterRef.current = workspace
+      setAdapter(workspace)
+    })().catch(cause => {
+      if (isCurrent()) { setWorkspaceFailed(true); throw cause }
+    }).finally(() => {
+      if (preparing.current?.promise === promise) preparing.current = null
+    })
+    preparing.current = { scope, epoch, promise }
+    return promise
   }
   const languageApi = adapter?.environment.preferences.generalPreferences ?? loginLanguageApi
   const [readyLanguageApi, setReadyLanguageApi] = useState<InterfaceLanguageApi | null>(null)
@@ -269,20 +290,34 @@ function WebEntry() {
     loginTheme.addEventListener('change', applyLoginTheme)
     return () => loginTheme.removeEventListener('change', applyLoginTheme)
   }, [adapter])
-  useEffect(() => transport.onAuthenticationChanged(() => {
-    const environment = adapterRef.current?.environment
-    // 分享端口对象即会话身份：认证变化即换新端口（登出即撤销）。首次登录时适配器还没建好，
-    // 那条路在 attachWebAccount 里挂端口；此后每次登录/换绑都在这里换新，明文记忆随之隔离。
-    if (environment !== undefined) {
-      if (transport.authenticated) environment.shares = createWebSharesPort(transport)
-      else delete environment.shares
-    }
-    setAuthenticated(transport.authenticated)
-    setAuthGeneration(value => value + 1)
-  }), [])
+  useEffect(() => {
+    const unsubscribe = transport.onAuthenticationChanged(() => {
+      authEpoch.current++
+      const mounted = adapterRef.current
+      setWorkspaceFailed(false)
+      if (mounted) {
+        // An expired tab retains hidden drafts for the same scope. Never rebind an
+        // old account's live shell, even briefly, to a different authenticated scope.
+        if (transport.authenticated && sessionScope() === mounted.scope) {
+          mounted.environment.shares = createWebSharesPort(transport)
+        } else {
+          delete mounted.environment.shares
+          if (transport.authenticated) {
+            adapterRef.current = null
+            setAdapter(null)
+          }
+        }
+      }
+      setAuthenticated(transport.authenticated)
+      setAuthGeneration(value => value + 1)
+    })
+    return () => { authEpoch.current++; unsubscribe() }
+  }, [])
   useEffect(() => {
     if (!authenticated) return
-    return transport.subscribe(change => adapter?.invalidate(change), setConnection)
+    return transport.subscribe(change => {
+      if (adapter && adapterRef.current === adapter && sessionScope() === adapter.scope) adapter.invalidate(change)
+    }, setConnection)
   }, [authenticated, authGeneration, adapter])
   useEffect(() => {
     if (authenticated && !authMailLink) return
@@ -302,7 +337,7 @@ function WebEntry() {
       if (cancelled) return
       if (restored && transport.authenticated) {
         if (!authMailRef.current) await openWorkspace()
-        setAuthenticated(true)
+        if (!cancelled) setAuthenticated(transport.authenticated)
       }
     }).catch(e => { if (!cancelled) setError(e instanceof TypeError ? '暂时无法连接，网络恢复后会重试。' : e instanceof Error ? e.message : '恢复失败，请重试。') })
       .finally(() => { if (!cancelled) { setRestoring(false); setScanning(false) } })
@@ -319,7 +354,7 @@ function WebEntry() {
         retryStartup = null
         if (active && restored && transport.authenticated) {
           if (!authMailRef.current) await openWorkspace()
-          setAuthenticated(true); setError(null)
+          if (active) { setAuthenticated(transport.authenticated); setError(null) }
         }
       } catch { /* Keep credentials and the visible connection error for retry. */ }
       finally { pending = false }
@@ -329,7 +364,9 @@ function WebEntry() {
     window.addEventListener('online', online)
     return () => { active = false; clearInterval(timer); window.removeEventListener('online', online) }
   }, [restoring, authenticated])
-  useEffect(() => transport.onRecovered(() => adapter?.invalidate()), [adapter])
+  useEffect(() => transport.onRecovered(() => {
+    if (transport.authenticated && adapter && adapterRef.current === adapter && sessionScope() === adapter.scope) adapter.invalidate()
+  }), [adapter])
   useEffect(() => {
     if (!authenticated) return
     const renew = (): void => {
@@ -359,7 +396,7 @@ function WebEntry() {
       // already separated by startup recovery before this handler can sign in.
       void ensureRecovery().catch(() => false).then(() => transport.loginTicket(ticket!)).then(async () => {
         if (!active) return
-        await openWorkspace(); setAuthenticated(true)
+        await openWorkspace(); if (active) setAuthenticated(transport.authenticated)
       }).catch(e => { if (active) setError(e instanceof Error ? e.message : '扫码登录失败。') })
         .finally(() => { ticket = null; if (active) { setBusy(false); setScanning(false) } })
     }
@@ -373,7 +410,7 @@ function WebEntry() {
     try {
       await transport.login(token)
       await openWorkspace()
-      setAuthenticated(true)
+      setAuthenticated(transport.authenticated)
     } catch (e) {
       setError(e instanceof TypeError ? '暂时无法连接，请检查网络后重试。' : e instanceof Error ? e.message : '登录失败，请重试。')
       const record = e && typeof e === 'object' ? e as { code?: unknown; status?: unknown } : null
@@ -390,7 +427,7 @@ function WebEntry() {
     try {
       await transport.loginWithPassword(input)
       await openWorkspace()
-      setAuthenticated(true)
+      setAuthenticated(transport.authenticated)
     } finally { setBusy(false) }
   }
   /** 邀请注册：同一张 ticket 通道；成功后邀请链接不再有意义，立刻从状态里消掉。 */
@@ -401,7 +438,7 @@ function WebEntry() {
       await transport.redeemInvite(input)
       setInviteToken(null)
       await openWorkspace()
-      setAuthenticated(true)
+      setAuthenticated(transport.authenticated)
     } finally { setBusy(false) }
   }
   /** 第三方登录是整页跳转：成功时浏览器已经离开本页，这里只负责报告没开始的原因。
@@ -414,7 +451,7 @@ function WebEntry() {
       .catch(error => setError(error instanceof Error ? error.message : '第三方登录没有开始，请重试。'))
   }
   useEffect(() => {
-    if (authenticated && !authMailLink && (!adapter || adapterScopeRef.current !== sessionScope())) {
+    if (authenticated && !authMailLink && (!adapter || adapter.scope !== sessionScope())) {
       void openWorkspace().catch(() => setError('读取账号信息失败。'))
     }
   }, [authenticated, authGeneration, authMailLink, adapter])
@@ -426,7 +463,8 @@ function WebEntry() {
     window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + '#forgot-password')
     navigateAuthMail({ kind: 'forgot', token: null })
   }
-  const current = adapter
+  const current = !authenticated || adapter?.scope === sessionScope() ? adapter : null
+  const App = current?.App
   if (readyLanguageApi !== languageApi) return <div className="language-bootstrap" aria-busy="true" />
   // Mail links remain reachable in logged-in tabs and do not wait for workspace restoration.
   if (authMailLink) return <><LanguagePreferenceReadNotice />{authMailLink.kind === 'reset'
@@ -442,11 +480,14 @@ function WebEntry() {
   return <>
     <LanguagePreferenceReadNotice />
     <WebConnectionRecovery transport={transport} enabled={authenticated} onNotice={setError}>
-      {current && <div className="web-authenticated-shell" hidden={!authenticated} inert={!authenticated}><ThreadClientProvider client={current.environment.client}>
+      {current && App && <div key={current.scope} className="web-authenticated-shell" hidden={!authenticated} inert={!authenticated}><ThreadClientProvider client={current.environment.client}>
         <CurrentUserProfileProvider api={current.profile}>
-          <LoomApp environment={current.environment} initialSettingsSection={readLinkedSettingsSection()} onSettingsSectionChange={syncSettingsSectionUrl} onLogout={() => { setError(null); void transport.logout().then(() => { adapterRef.current = null; adapterScopeRef.current = null; setAdapter(null) }, e => setError(e instanceof Error ? e.message : '退出未完成，请重试。')) }} />
+          <App environment={current.environment} initialSettingsSection={readLinkedSettingsSection()} onSettingsSectionChange={syncSettingsSectionUrl} onLogout={() => { setError(null); void transport.logout().then(() => { if (!transport.authenticated && adapterRef.current === current) { adapterRef.current = null; setAdapter(null) } }, e => setError(e instanceof Error ? e.message : '退出未完成，请重试。')) }} />
         </CurrentUserProfileProvider>
       </ThreadClientProvider></div>}
+      {authenticated && !current && (workspaceFailed
+        ? <button type="button" onClick={() => { setError(null); void openWorkspace().catch(() => setError('读取账号信息失败。')) }}>{t('重试')}</button>
+        : <span role="status">{t('正在加载…')}</span>)}
       {authenticated && <UploadStatus transport={transport} />}
       {authenticated && error && <div className="web-recovery-error" role="alert">{t(error)}<button type="button" className="quiet-button compact" onClick={() => setError(null)}>{t('关闭')}</button></div>}
       {workspaceChoice && <HostWorkspacePicker transport={transport} onSelect={finishWorkspace} />}
@@ -459,6 +500,19 @@ function WebEntry() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode>{publicShareToken !== null
-  ? <SharePage token={publicShareToken} />
-  : <WebEntry />}</StrictMode>)
+const root = createRoot(document.getElementById('root')!)
+function renderShare(token: string): void {
+  function RetryShare() {
+    const t = useUiText()
+    return <main role="alert">{t('加载失败')} <button type="button" onClick={() => renderShare(token)}>{t('重试')}</button></main>
+  }
+  const SharePage = lazy<typeof import('./SharePage').default>(() => import('./SharePage').catch(() => ({ default: RetryShare })))
+  root.render(<StrictMode><Suspense fallback={<div className="language-bootstrap" aria-busy="true" />}>
+    <SharePage token={token} />
+  </Suspense></StrictMode>)
+}
+if (publicShareToken !== null) {
+  renderShare(publicShareToken)
+} else {
+  root.render(<StrictMode><WebEntry /></StrictMode>)
+}

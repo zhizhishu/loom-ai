@@ -1947,3 +1947,34 @@ mod tests {
         assert!(!value.to_string().contains("\"9\""));
     }
 }
+
+#[cfg(test)]
+mod a6_f44 {
+    use super::*;
+    #[test]
+    fn generated_contract() {
+        for mask in 0u8..8 {
+            let all = ShareScope::ALL;
+            let proof = NodeShareProof {
+                grant_id: "fixture".into(),
+                revision: 1,
+                node_id: "fixture".into(),
+                owner_tenant_id: None,
+                grantee_tenant_id: None,
+                scopes: all
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| ((mask >> i) & 1 == 1).then_some(*s))
+                    .collect(),
+                expires_at: None,
+            };
+            for (i, s) in all.into_iter().enumerate() {
+                assert_eq!(
+                    proof.allows(s),
+                    mask & (1 << i) != 0,
+                    "mask={mask} index={i}"
+                );
+            }
+        }
+    }
+}

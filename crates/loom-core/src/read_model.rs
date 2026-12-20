@@ -1,4 +1,4 @@
-use crate::message_quote::{MessageQuoteSnapshot, QuoteStorage, load_quotes};
+use crate::message_quote::{MessageQuoteSnapshot, parse_quotes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -2336,6 +2336,7 @@ struct ThreadMessageRow {
     author_id: String,
     source_agent_run_id: Option<String>,
     _stored_body: String,
+    quotes_json: Option<rusqlite::Result<String>>,
     structured_content_json: String,
     source_attachments_json: String,
     address_mode: String,
@@ -2357,6 +2358,7 @@ fn camp_message_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadMessageRo
         author_id: row.get(4)?,
         source_agent_run_id: row.get(5)?,
         _stored_body: row.get(6)?,
+        quotes_json: None,
         structured_content_json: row.get(7)?,
         source_attachments_json: row.get(8)?,
         address_mode: row.get(9)?,
@@ -2367,6 +2369,37 @@ fn camp_message_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadMessageRo
         created_at: row.get(14)?,
         recall_state: row.get(15)?,
         version: row.get(16)?,
+    })
+}
+
+fn camp_message_row_with_quotes(row: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadMessageRow> {
+    let mut message = camp_message_row(row)?;
+    message.quotes_json = Some(row.get(17));
+    Ok(message)
+}
+
+struct PageMessageMetadata {
+    author_display_name: Option<String>,
+    mission_start: Option<Value>,
+    can_withdraw: bool,
+    legacy_quotes_json: Option<String>,
+}
+
+fn page_message_metadata(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageMessageMetadata> {
+    let author_display_name = row.get(1)?;
+    let mission_start = match row.get::<_, Option<String>>(2)? {
+        Some(id) => {
+            let title: String = row.get(3)?;
+            let description: String = row.get(4)?;
+            Some(serde_json::json!({ "missionId": id, "title": title, "description": description }))
+        }
+        None => None,
+    };
+    Ok(PageMessageMetadata {
+        author_display_name,
+        mission_start,
+        can_withdraw: row.get(5)?,
+        legacy_quotes_json: row.get(6)?,
     })
 }
 
@@ -2387,14 +2420,14 @@ fn load_open_messages(
                CASE WHEN author_type = 'agent'
                     THEN recipient_presentation_json
                     ELSE presentation_json
-               END, created_at, recall_state, version
+               END, created_at, recall_state, version, quotes_json
         FROM camp_message
         WHERE camp_id = ?1 AND tombstoned_at IS NULL
         ORDER BY sequence DESC LIMIT ?2
         "#,
     )?;
     let rows = statement
-        .query_map(params![camp_id, limit], camp_message_row)?
+        .query_map(params![camp_id, limit], camp_message_row_with_quotes)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(statement);
     let mut messages = hydrate_message_views(transaction, rows)?;
@@ -2421,7 +2454,7 @@ fn load_messages(
                CASE WHEN author_type = 'agent'
                     THEN recipient_presentation_json
                     ELSE presentation_json
-               END, created_at, recall_state, version
+               END, created_at, recall_state, version, quotes_json
         FROM camp_message
         LEFT JOIN public_camp_message_publication AS publication
           ON publication.message_id = camp_message.id
@@ -2431,7 +2464,7 @@ fn load_messages(
     );
     let mut statement = transaction.prepare(&sql)?;
     let rows = statement
-        .query_map(params![camp_id, limit], camp_message_row)?
+        .query_map(params![camp_id, limit], camp_message_row_with_quotes)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(statement);
     let mut messages = hydrate_message_views(transaction, rows)?;
@@ -2459,7 +2492,7 @@ fn load_messages_before(
                CASE WHEN author_type = 'agent'
                     THEN recipient_presentation_json
                     ELSE presentation_json
-               END, created_at, recall_state, version
+               END, created_at, recall_state, version, quotes_json
         FROM camp_message
         LEFT JOIN public_camp_message_publication AS publication
           ON publication.message_id = camp_message.id
@@ -2472,7 +2505,10 @@ fn load_messages_before(
     );
     let mut statement = transaction.prepare(&sql)?;
     let rows = statement
-        .query_map(params![camp_id, before_sequence, limit], camp_message_row)?
+        .query_map(
+            params![camp_id, before_sequence, limit],
+            camp_message_row_with_quotes,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(statement);
     let mut messages = hydrate_message_views(transaction, rows)?;
@@ -2530,7 +2566,7 @@ fn load_messages_around(
                     ELSE camp_message.presentation_json
                END,
                camp_message.created_at, camp_message.recall_state,
-               camp_message.version
+               camp_message.version, camp_message.quotes_json
         FROM camp_message
         JOIN window_ids ON window_ids.id = camp_message.id
         LEFT JOIN public_camp_message_publication AS publication
@@ -2542,7 +2578,7 @@ fn load_messages_around(
     let rows = statement
         .query_map(
             params![camp_id, message_id, anchor_sequence, radius],
-            camp_message_row,
+            camp_message_row_with_quotes,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(statement);
@@ -2553,6 +2589,9 @@ fn hydrate_message_views(
     transaction: &Transaction<'_>,
     rows: Vec<ThreadMessageRow>,
 ) -> Result<Vec<ThreadMessageView>> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
     let requested_message_ids = rows.iter().map(|row| &row.id).collect::<Vec<_>>();
     let requested_message_ids_json = serde_json::to_string(&requested_message_ids)?;
     let mut models_by_message_id =
@@ -2604,7 +2643,7 @@ fn hydrate_message_views(
         "#,
     )?;
     let attachment_rows = attachment_statement
-        .query_map([requested_message_ids_json], |row| {
+        .query_map([&requested_message_ids_json], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -2660,40 +2699,59 @@ fn hydrate_message_views(
             .push(attachment);
     }
     drop(attachment_statement);
+    // All lookups are 0/1 by PK. Never join individual delivery rows: that
+    // duplicates messages and can change pagination. Legacy reply readers
+    // project 17 columns; only those rows require quotes from this same query.
+    let legacy_quotes = rows.iter().any(|r| r.quotes_json.is_none());
+    let mut metadata_statement = transaction.prepare_cached(r#"
+        SELECT m.id, principal.display_name, mission.id, mission.title, mission.description,
+               CASE WHEN m.recall_state='recallable' THEN
+                  NOT EXISTS (SELECT 1 FROM camp_message_delivery d WHERE d.message_id=m.id AND d.status<>'waiting')
+                  AND NOT EXISTS (SELECT 1 FROM agent_run_input i WHERE i.message_id=m.id)
+               ELSE 0 END,
+               CASE WHEN ?2 THEN m.quotes_json END
+        FROM json_each(?1) ids
+        JOIN camp_message m ON m.id = ids.value
+        LEFT JOIN external_principal principal ON m.author_type='external_principal' AND principal.id=m.author_id
+        LEFT JOIN mission_start s ON s.message_id=m.id
+        LEFT JOIN mission ON mission.id=s.mission_id
+    "#)?;
+    // Decode eagerly but surface errors in original message order, after that
+    // row's body has been rendered. A bad later row cannot mask an earlier one.
+    let mut metadata = metadata_statement
+        .query_map(params![requested_message_ids_json, legacy_quotes], |row| {
+            Ok((row.get::<_, String>(0)?, page_message_metadata(row)))
+        })?
+        .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    drop(metadata_statement);
     rows.into_iter()
         .map(|row| {
-            let content =
-                serde_json::from_str::<StructuredThreadMessageContent>(&row.structured_content_json)
-                    .map(normalize_content)
-                    .context("ThreadMessage Structured Content is invalid")?;
+            let content = serde_json::from_str::<StructuredThreadMessageContent>(
+                &row.structured_content_json,
+            )
+            .map(normalize_content)
+            .context("ThreadMessage Structured Content is invalid")?;
             let body = render_structured_message_content(transaction, &content)?;
             let attachments = attachments_by_message_id
                 .remove(&row.id)
                 .unwrap_or_default();
-            let author_display_name = if row.author_type == "external_principal" {
-                transaction
-                    .query_row(
-                        "SELECT display_name FROM external_principal WHERE id = ?1",
-                        [&row.author_id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?
-            } else {
-                None
-            };
-            let mission_start=transaction.query_row("SELECT s.mission_id,m.title,m.description FROM mission_start s JOIN mission m ON m.id=s.mission_id WHERE s.message_id=?1",[&row.id],|r|Ok(serde_json::json!({"missionId":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"description":r.get::<_,String>(2)?}))).optional()?;
-            // Older Steer deliveries did not close the stored recall window.
-            // Read them using the same recognition boundary as withdrawal.
-            let can_withdraw = row.recall_state == "recallable"
-                && !transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM camp_message_delivery WHERE message_id=?1 AND status<>'waiting')
-                     OR EXISTS(SELECT 1 FROM agent_run_input WHERE message_id=?1)",
-                    [&row.id], |r| r.get::<_, bool>(0),
-                )?;
+            let PageMessageMetadata {
+                author_display_name,
+                mission_start,
+                can_withdraw,
+                legacy_quotes_json,
+            } = metadata
+                .remove(&row.id)
+                .context("ThreadMessage row missing during hydration")??;
+            let quotes_json = row
+                .quotes_json
+                .transpose()?
+                .or(legacy_quotes_json)
+                .context("ThreadMessage quotes missing during hydration")?;
             Ok(ThreadMessageView {
                 mission_start,
                 runtime_model: models_by_message_id.remove(&row.id),
-                quotes: load_quotes(transaction, QuoteStorage::CampMessage, &row.id)?,
+                quotes: parse_quotes(&quotes_json)?,
                 id: row.id,
                 sequence: row.sequence,
                 timeline_global_sequence: row.timeline_global_sequence,
@@ -3675,7 +3733,7 @@ fn load_run_input_summaries(
                message.camp_turn_id,
                CASE WHEN message.author_type = 'agent'
                     THEN message.recipient_presentation_json ELSE message.presentation_json END,
-               message.created_at, message.recall_state, message.version
+               message.created_at, message.recall_state, message.version, message.quotes_json
         FROM json_each(?2) AS requested
         JOIN camp_message AS message ON message.id = requested.value
         WHERE message.camp_id = ?1 AND message.tombstoned_at IS NULL
@@ -3684,7 +3742,7 @@ fn load_run_input_summaries(
     let rows = statement
         .query_map(
             params![camp_id, serde_json::to_string(message_ids)?],
-            camp_message_row,
+            camp_message_row_with_quotes,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(hydrate_message_views(transaction, rows)?
@@ -4729,6 +4787,136 @@ mod tests {
     };
 
     #[test]
+    #[ignore = "offline release benchmark: 50k messages and an exact page oracle"]
+    fn s0a2_message_hydrate() {
+        use super::{CAMP_MESSAGE_PAGE_SCHEMA_VERSION, ReadModelService, load_open_messages};
+        use crate::message_quote::{QuoteSelection, QuoteStorage, capture_quote, store_quotes};
+        use serde_json::json;
+        let mut db = crate::test_support::seeded_runtime_database_owned();
+        let tx = db.connection_mut().transaction().unwrap();
+        tx.execute_batch(r#"
+            WITH RECURSIVE camps(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM camps WHERE i<999)
+            INSERT INTO camp(id,title,project_binding_kind,project_path,last_message_sequence,created_at,updated_at)
+            SELECT 'perf-c-'||i,'Benchmark','quick_chat','',CASE WHEN i=0 THEN 500 WHEN i<=549 THEN 50 ELSE 49 END,'2026-01-01','2026-01-01' FROM camps;
+            INSERT INTO external_principal(id,provider,tenant_key,external_user_id,display_name,created_at,updated_at)
+              VALUES('perf-external','fixture','test','example','External fixture','2026-01-01','2026-01-01');
+            WITH RECURSIVE n(j) AS (VALUES(1) UNION ALL SELECT j+1 FROM n WHERE j<500)
+            INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,body,structured_content_json,address_mode,addressed_agent_ids_json,origin_kind,recall_state,created_at,updated_at)
+            SELECT c.id||'-'||j,c.id,j,
+              CASE j%4 WHEN 1 THEN 'agent' WHEN 2 THEN 'external_principal' WHEN 3 THEN 'external_principal' ELSE 'user' END,
+              CASE j%4 WHEN 1 THEN 'agent_1' WHEN 2 THEN 'perf-external' WHEN 3 THEN 'perf-no-profile' ELSE 'local_user' END,
+              'short input','[{"kind":"text","text":"short input"}]','explicit','[]',
+              CASE j%4 WHEN 0 THEN 'local_composer' WHEN 1 THEN 'agent' ELSE 'channel' END,
+              CASE WHEN j=492 THEN 'withdrawn' WHEN j%4=0 THEN 'recallable' ELSE 'ineligible' END,
+              '2026-01-01','2026-01-01'
+            FROM camp AS c JOIN n ON j<=c.last_message_sequence WHERE c.id GLOB 'perf-c-*';
+            INSERT INTO mission(id,number,camp_id,title,description,status,created_at,updated_at)
+                VALUES('perf-mission',999999,'perf-c-0','Fixture mission','Synthetic description','in_progress','2026-01-01','2026-01-01');
+            INSERT INTO camp_turn(id,camp_id,trigger_type,trigger_id,status,created_at,updated_at)
+                VALUES('perf-turn','perf-c-0','camp_message','perf-c-0-498','running','2026-01-01','2026-01-01');
+            INSERT INTO mission_start(message_id,mission_id,camp_turn_id,command_id,created_at)
+                VALUES('perf-c-0-498','perf-mission','perf-turn','perf-start','2026-01-01');
+            INSERT INTO camp_member(camp_id,agent_id,status,joined_at)
+                SELECT id,'agent_1','active','2026-01-01' FROM camp WHERE id GLOB 'perf-c-*';
+            INSERT INTO camp_message_delivery(id,camp_id,message_id,recipient_agent_id,recipient_membership_version_at_admission,queue_sequence,status,created_at,updated_at,ended_at)
+                VALUES('perf-cancel','perf-c-0','perf-c-0-484','agent_1',1,1,'cancelled','2026-01-01','2026-01-01','2026-01-01'),
+                      ('perf-wait','perf-c-0','perf-c-0-488','agent_1',1,2,'waiting','2026-01-01','2026-01-01',NULL);
+            INSERT INTO message_attachment(id,camp_id,camp_message_id,position,display_name,media_type,byte_size,content_digest,storage_path,preview_kind,created_by_type,created_by_id,created_at)
+                VALUES('perf-old','perf-c-0','perf-c-0-499',0,'old.txt','text/plain',4,'sha256:fixture','perf/old','none','user','local_user','2026-01-01');
+            INSERT INTO managed_attachment(camp_id,id,kind,root_relative_payload_path,media_type,byte_size,file_count,directory_count,node_count,content_digest,preview_kind,origin,state,available_revision,created_by_type,created_by_id,created_at)
+                VALUES('perf-c-0','perf-new','file','perf/new','text/plain',7,1,0,1,'sha256:fixture','none','composer','available',1,'user','local_user','2026-01-01');
+            INSERT INTO camp_message_attachment_ref(camp_id,camp_message_id,ordinal,attachment_id,display_name_snapshot,created_at)
+                VALUES('perf-c-0','perf-c-0-499',1,'perf-new','new.txt','2026-01-01');
+        "#).unwrap();
+        assert_eq!(
+            tx.query_row(
+                "SELECT COUNT(*) FROM camp_message WHERE camp_id GLOB 'perf-c-*'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            50_000
+        );
+        let quote = capture_quote(
+            &tx,
+            "perf-c-0",
+            None,
+            &QuoteSelection {
+                message_id: "perf-c-0-488".into(),
+                body_at_selection: "short input".into(),
+                start_scalar: 0,
+                end_scalar: 5,
+                text: "short".into(),
+                current_user_display_name: None,
+            },
+        )
+        .unwrap();
+        store_quotes(
+            &tx,
+            QuoteStorage::CampMessage,
+            "perf-c-0-496",
+            std::slice::from_ref(&quote),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let oracle = |n: i64| {
+            let (author, id, name) = match n % 4 {
+                1 => ("agent", "agent_1", None),
+                2 => (
+                    "external_principal",
+                    "perf-external",
+                    Some("External fixture"),
+                ),
+                3 => ("external_principal", "perf-no-profile", None),
+                _ => ("user", "local_user", None),
+            };
+            let mut m = json!({"id":format!("perf-c-0-{n}"),"sequence":n,"timelineGlobalSequence":null,"authorType":author,"authorId":id,"authorDisplayName":name,"sourceAgentRunId":null,"runtimeModel":null,"body":"short input","content":[{"kind":"text","text":"short input"}],"attachments":[],"addressMode":"explicit","addressedAgentIds":[],"replyToThreadMessageId":null,"threadTurnId":null,"presentation":if n%4==1 {json!({})} else {json!(null)},"createdAt":"2026-01-01","withdrawn":n==492,"canWithdraw":n%4==0 && n!=492 && n!=484,"version":1,"quotes":[]});
+            if n == 498 {
+                m["missionStart"] = json!({"missionId":"perf-mission","title":"Fixture mission","description":"Synthetic description"});
+            }
+            if n == 499 {
+                m["attachments"] = json!([{"id":"perf-old","displayName":"old.txt","kind":"file","mediaType":"text/plain","byteSize":4,"fileCount":1,"previewKind":"none","availability":"unknown"},{"id":"perf-new","displayName":"new.txt","kind":"file","mediaType":"text/plain","byteSize":7,"fileCount":1,"previewKind":"none","availability":"unknown"}]);
+            }
+            if n == 496 {
+                m["quotes"] = json!([&quote]);
+            }
+            m
+        };
+        for limit in [20i64, 100] {
+            let first = 501 - limit;
+            let rows = (first..=500).map(oracle).collect::<Vec<_>>();
+            let expected = if limit == 100 {
+                json!({"schemaVersion":CAMP_MESSAGE_PAGE_SCHEMA_VERSION,"threadId":"perf-c-0","throughGlobalSequence":0,"requestedBeforeSequence":501,"nextBeforeSequence":first,"hasMore":true,"messages":rows})
+            } else {
+                json!(rows)
+            };
+            let mut ns = Vec::new();
+            for _ in 0..31 {
+                let t = std::time::Instant::now();
+                let (elapsed, actual) = if limit == 100 {
+                    let page = ReadModelService
+                        .camp_messages_page(&mut db, "perf-c-0", 501, 0, limit)
+                        .unwrap();
+                    (t.elapsed(), serde_json::to_value(page).unwrap())
+                } else {
+                    let tx = db.connection_mut().transaction().unwrap();
+                    let page = load_open_messages(&tx, "perf-c-0", limit).unwrap();
+                    tx.commit().unwrap();
+                    (t.elapsed(), serde_json::to_value(page).unwrap())
+                };
+                ns.push(elapsed.as_nanos());
+                assert_eq!(actual, expected);
+            }
+            eprintln!("hydrate limit={limit} samples_ns={ns:?}");
+            ns.sort_unstable();
+            eprintln!(
+                "s0a2_message_hydrate limit={limit} p50_ns={} p95_ns={}",
+                ns[15], ns[29]
+            );
+        }
+    }
+
+    #[test]
     fn watchdog_retry_ordinal_reads_only_the_retry_marker() {
         assert_eq!(
             watchdog_retry_ordinal(Some(r#"["EXECUTE","plan","task","watchdog_retry","2"]"#)),
@@ -4746,6 +4934,70 @@ mod tests {
     fn conversation_find_ranges_are_case_insensitive_non_overlapping_unicode_scalars() {
         assert_eq!(
             case_insensitive_scalar_match_ranges("A中a İ", "a"),
+            vec![(0, 1), (2, 3)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("İstanbul", "i\u{307}"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    #[test]
+    fn a6_f13_1() {
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("A🌱a İ", "a"),
+            vec![(0, 1), (2, 3)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("İstanbul", "i\u{307}"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    #[test]
+    fn a6_f13_0() {
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("A文a İ", "a"),
+            vec![(0, 1), (2, 3)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("İstanbul", "i\u{307}"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    #[test]
+    fn a6_f13_3() {
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("Aßa İ", "a"),
+            vec![(0, 1), (2, 3)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("İstanbul", "i\u{307}"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    #[test]
+    fn a6_f13_2() {
+        assert_eq!(
+            case_insensitive_scalar_match_ranges("Aéa İ", "a"),
             vec![(0, 1), (2, 3)]
         );
         assert_eq!(

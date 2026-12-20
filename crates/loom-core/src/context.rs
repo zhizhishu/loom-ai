@@ -64,7 +64,6 @@ use crate::{
     managed_attachment::resolve_managed_attachment_path,
     managed_blob::ManagedBlobStore,
     mcp_projection::{McpExposureSnapshot, PreparedMcpProjection},
-    memory::{MemoryScopeKind, RelationshipDirection},
     message_sender::{MessageSender, SenderNames},
     skill::SkillLibraryService,
     skill_projection::{PreparedSkillExposure, SkillExposureSnapshot},
@@ -3476,6 +3475,7 @@ fn build_session_charter(
 struct MemoryEntrypointRow {
     memory_id: String,
     revision_id: String,
+    revision_created_at: Option<String>,
     kind: crate::memory::MemoryKind,
     retrieval_keys: Vec<String>,
     body: String,
@@ -3823,10 +3823,10 @@ pub(crate) fn render_session_bootstrap(
         bootstrap.push_str(platform_skills);
     }
     if !memory_entrypoint.trim().is_empty() {
-        bootstrap.push_str(&format!(
-            "\n\n[MEMORY_ENTRYPOINT]\n{}\n[/MEMORY_ENTRYPOINT]",
-            memory_entrypoint.trim()
-        ));
+        bootstrap.push_str("\n\n");
+        bootstrap.push_str(MEMORY_ENTRYPOINT_OPEN);
+        bootstrap.push_str(memory_entrypoint.trim());
+        bootstrap.push_str(MEMORY_ENTRYPOINT_CLOSE);
     }
     Ok(bootstrap)
 }
@@ -3990,79 +3990,55 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
     database: &R,
     snapshot: &RunSnapshot,
 ) -> Result<(String, Vec<Value>, String)> {
-    let memories = crate::memory::entrypoint_memories(database.context_connection())?;
+    let connection = database.context_connection();
+    let tx = connection
+        .is_autocommit()
+        .then(|| connection.unchecked_transaction())
+        .transpose()?;
+    crate::memory_retrieval::entrypoint_record_shapes(connection, &snapshot.camp_id)?;
+    let memories = crate::memory_retrieval::scoped_current_memories(
+        connection,
+        &snapshot.agent_id,
+        &snapshot.camp_id,
+    )?;
+    let result = assemble_memory_entrypoint(database, snapshot, memories)?;
+    if let Some(tx) = tx {
+        tx.commit()?;
+    }
+    Ok(result)
+}
+
+fn assemble_memory_entrypoint<R: ContextReadConnection>(
+    database: &R,
+    snapshot: &RunSnapshot,
+    memories: Vec<crate::memory_retrieval::ScopedCurrentMemory>,
+) -> Result<(String, Vec<Value>, String)> {
     let member_order = load_present_member_order(database, &snapshot.camp_id)?;
     let counterparty_order = load_memory_counterparty_order(database, snapshot, &member_order)?;
     let mut hearth = Vec::new();
     let mut companion = Vec::new();
     let mut relationships = BTreeMap::<String, Vec<MemoryEntrypointRow>>::new();
     for memory in memories {
-        if memory.lifecycle != "active" {
-            continue;
-        }
-        if memory.scope == Some(MemoryScopeKind::Hearth)
-            || memory.direction == Some(RelationshipDirection::Mutual)
-        {
-            continue;
-        }
-        // Keep the existing source-project boundary within each assistant's memory.
-        if !crate::memory::memory_source_matches_workspace(
-            database.context_connection(),
-            &snapshot.camp_id,
-            memory.current_source_camp_id.as_deref(),
-        )? {
-            continue;
-        }
-        let Some(revision_id) = memory.current_revision_id.clone() else {
-            continue;
-        };
-        let Some(kind) = memory.kind else {
-            continue;
-        };
-        let base = MemoryEntrypointRow {
+        let Some(kind) = memory.kind else { continue };
+        let mut row = MemoryEntrypointRow {
             memory_id: memory.id,
-            revision_id,
+            revision_id: memory.revision_id,
+            revision_created_at: memory.revision_created_at,
             kind,
-            retrieval_keys: memory.current_retrieval_keys,
-            body: memory.current_body.unwrap_or_default(),
+            retrieval_keys: memory.keys,
+            body: memory.body.unwrap_or_default(),
             counterparty: None,
             counterparty_order: i64::MAX,
         };
-        match memory.scope {
-            Some(MemoryScopeKind::Hearth) => hearth.push(base),
-            Some(MemoryScopeKind::Companion)
-                if memory.companion_agent_id.as_deref() == Some(snapshot.agent_id.as_str()) =>
-            {
-                companion.push(base);
-            }
-            Some(MemoryScopeKind::Relationship)
-                if memory
-                    .relationship_agent_ids
-                    .iter()
-                    .any(|id| id == &snapshot.agent_id)
-                    && memory.direction == Some(RelationshipDirection::Directed)
-                    && memory.directed_actor_agent_id.as_deref()
-                        == Some(snapshot.agent_id.as_str()) =>
-            {
-                let Some(counterparty_id) = memory
-                    .relationship_agent_ids
-                    .iter()
-                    .find(|id| *id != &snapshot.agent_id)
-                else {
-                    continue;
-                };
-                let Some((order, name)) = member_order.get(counterparty_id) else {
-                    continue;
-                };
-                let mut row = base;
-                row.counterparty = Some(name.clone());
-                row.counterparty_order = *counterparty_order.get(counterparty_id).unwrap_or(order);
-                relationships
-                    .entry(counterparty_id.clone())
-                    .or_default()
-                    .push(row);
-            }
-            _ => {}
+        if let Some(id) = memory.counterparty {
+            let Some((order, name)) = member_order.get(&id) else {
+                continue;
+            };
+            row.counterparty = Some(name.clone());
+            row.counterparty_order = *counterparty_order.get(&id).unwrap_or(order);
+            relationships.entry(id).or_default().push(row);
+        } else {
+            companion.push(row);
         }
     }
     let sort_rows = |rows: &mut Vec<MemoryEntrypointRow>| {
@@ -4107,97 +4083,152 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
         index += 1;
     }
 
-    let mut output = String::new();
-    if !hearth.is_empty() {
-        output.push_str("### Hearth\n\n| Memory ID | Kind | Retrieval Keys |\n|---|---|---|\n");
-        for row in &hearth {
-            append_entrypoint_row(&mut output, row, false);
-        }
-        output.push('\n');
+    // The index retains its discovery ordering; rank the companion bodies by
+    // revision time only, with that same ordering as a stable tie breaker.
+    let mut companion_bodies = Vec::with_capacity(companion.len());
+    for row in &companion {
+        companion_bodies.push((
+            chrono::DateTime::parse_from_rfc3339(
+                row.revision_created_at
+                    .as_deref()
+                    .context("companion Memory revision created_at is not text")?,
+            )
+            .ok(),
+            row,
+        ));
     }
-    if !companion.is_empty() {
-        output.push_str("### Companion\n\n| Memory ID | Kind | Retrieval Keys |\n|---|---|---|\n");
-        for row in &companion {
-            append_entrypoint_row(&mut output, row, false);
-        }
-        output.push('\n');
-    }
-    if !relationship_rows.is_empty() {
-        output.push_str("### Relationships\n\n| Counterparty | Memory ID | Kind | Retrieval Keys |\n|---|---|---|---|\n");
-        for row in &relationship_rows {
-            append_entrypoint_row(&mut output, row, true);
-        }
-        output.push('\n');
-    }
-    if output.is_empty() {
-        output
-            .push_str("No Memory indexed at Session start; use `loom memory search` when needed.");
-    } else {
-        // Rank bodies separately: discovery rows and observed revision evidence keep
-        // their original order. A current revision is stable across turns; a query,
-        // review date or last-access timestamp is not part of the bootstrap.
-        let mut companion_bodies = Vec::with_capacity(companion.len());
-        let mut revision_time = database
-            .context_connection()
-            .prepare_cached("SELECT created_at FROM memory_revision WHERE id = ?1")?;
-        for row in &companion {
-            let time: String = revision_time.query_row([&row.revision_id], |r| r.get(0))?;
-            companion_bodies.push((chrono::DateTime::parse_from_rfc3339(&time).ok(), row));
-        }
-        // Stable sort preserves Kind then Memory ID for equal (or unknown) times.
-        companion_bodies.sort_by(|left, right| right.0.cmp(&left.0));
-        const TOP_K: usize = 16;
-        const BODY_BUDGET_BYTES: usize = 4096;
-        let mut used = 0usize;
-        let mut injected = String::new();
-        for row in hearth
-            .iter()
-            .chain(companion_bodies.into_iter().map(|(_, row)| row))
-            .chain(relationship_rows.iter())
-            .take(TOP_K)
-        {
-            if row.body.trim().is_empty() || used >= BODY_BUDGET_BYTES {
-                continue;
-            }
-            let remaining = BODY_BUDGET_BYTES - used;
-            let mut end = row.body.len().min(remaining);
-            while !row.body.is_char_boundary(end) {
-                end -= 1;
-            }
-            let body = &row.body[..end];
-            if body.is_empty() {
-                continue;
-            }
-            used += body.len();
-            injected.push_str(&format!(
-                "#### {} ({})\n\n{}\n\n",
-                row.memory_id,
-                keys_label(row),
-                body
-            ));
-        }
-        if !injected.is_empty() {
-            output.push_str("### Memory content\n\n");
-            output.push_str(&injected);
-        }
-        output.push_str(
-            "Discovery index plus bounded current Memory content. Use `loom memory read` for access state or entries outside the budget before relying on them.",
-        );
-    }
-    let selected = hearth
-        .iter()
-        .chain(companion.iter())
-        .chain(relationship_rows.iter())
-        .map(|row| {
-            json!({
-                "memoryId": row.memory_id,
-                "revisionId": row.revision_id,
-            })
-        })
+    companion_bodies.sort_by(|left, right| right.0.cmp(&left.0));
+    let ranked_companion = companion_bodies
+        .into_iter()
+        .map(|(_, row)| row)
         .collect::<Vec<_>>();
+    let (output, selected) =
+        format_memory_entrypoint(&hearth, &companion, &relationship_rows, &ranked_companion);
     let authorization_basis_digest =
         isolated_memory_authorization_digest(&snapshot.agent_id, &snapshot.camp_id)?;
     Ok((output, selected, authorization_basis_digest))
+}
+
+const MEMORY_ENTRYPOINT_LIMIT: usize = 4096;
+const MEMORY_ENTRYPOINT_OPEN: &str = "[MEMORY_ENTRYPOINT]\n";
+const MEMORY_ENTRYPOINT_CLOSE: &str = "\n[/MEMORY_ENTRYPOINT]";
+
+fn format_memory_entrypoint(
+    hearth: &[MemoryEntrypointRow],
+    companion: &[MemoryEntrypointRow],
+    relationships: &[MemoryEntrypointRow],
+    ranked_companion: &[&MemoryEntrypointRow],
+) -> (String, Vec<Value>) {
+    const CONTENT: &str = "### Memory content\n\n";
+    const FOOTER: &str = "Discovery index plus bounded current Memory content. Use `loom memory read` for access state or entries outside the budget before relying on them.";
+    const EMPTY: &str = "No Memory indexed at Session start; use `loom memory search` when needed.";
+    const TOP_K: usize = 16;
+    let groups = [
+        (
+            "### Hearth\n\n| Memory ID | Kind | Retrieval Keys |\n|---|---|---|\n",
+            hearth,
+        ),
+        (
+            "### Companion\n\n| Memory ID | Kind | Retrieval Keys |\n|---|---|---|\n",
+            companion,
+        ),
+        (
+            "### Relationships\n\n| Counterparty | Memory ID | Kind | Retrieval Keys |\n|---|---|---|---|\n",
+            relationships,
+        ),
+    ];
+    let ranked = hearth
+        .iter()
+        .map(|r| (0, r))
+        .chain(ranked_companion.iter().copied().map(|r| (1, r)))
+        .chain(relationships.iter().map(|r| (2, r)))
+        .collect::<Vec<_>>();
+    let mut remaining = MEMORY_ENTRYPOINT_LIMIT
+        - MEMORY_ENTRYPOINT_OPEN.len()
+        - MEMORY_ENTRYPOINT_CLOSE.len()
+        - FOOTER.len();
+    let mut index_rows = BTreeMap::new();
+    let mut included_group = [false; 3];
+    let mut body_reserve = 0;
+    let body_heading =
+        |r: &MemoryEntrypointRow| format!("#### {} ({})\n\n", r.memory_id, keys_label(r));
+    for &(group, row) in &ranked {
+        // Atomic index rows: reserve the group's header and final blank line
+        // only when its first row actually fits. Admission favors newer bodies.
+        let mut index_row = String::new();
+        append_entrypoint_row(&mut index_row, row, group == 2);
+        let overhead = if included_group[group] {
+            0
+        } else {
+            groups[group].0.len() + 1
+        };
+        let cost = overhead + index_row.len();
+        if cost > remaining {
+            continue;
+        }
+        remaining -= cost;
+        included_group[group] = true;
+        index_rows.insert(row.memory_id.as_str(), index_row);
+        // A full table must not crowd out even the first character of its
+        // highest-priority body when that body could otherwise be disclosed.
+        if body_reserve == 0 && !row.body.trim().is_empty() {
+            let first = row.body.chars().next().expect("nonempty body");
+            let minimum = CONTENT.len() + body_heading(row).len() + first.len_utf8() + 2;
+            if minimum <= remaining {
+                body_reserve = minimum;
+                remaining -= minimum;
+            }
+        }
+    }
+    if index_rows.is_empty() {
+        return (EMPTY.into(), Vec::new());
+    }
+    let mut output = String::new();
+    let mut selected = Vec::with_capacity(index_rows.len());
+    for (i, (header, rows)) in groups.into_iter().enumerate() {
+        if included_group[i] {
+            output.push_str(header);
+            for row in rows {
+                if let Some(index_row) = index_rows.get(row.memory_id.as_str()) {
+                    output.push_str(index_row);
+                    selected.push(json!({"memoryId":row.memory_id, "revisionId":row.revision_id}));
+                }
+            }
+            output.push('\n');
+        }
+    }
+    remaining += body_reserve;
+    let mut any_body = false;
+    for (_, row) in ranked
+        .into_iter()
+        .filter(|(_, r)| index_rows.contains_key(r.memory_id.as_str()))
+        .take(TOP_K)
+    {
+        if row.body.trim().is_empty() {
+            continue;
+        }
+        let prefix = if any_body { "" } else { CONTENT };
+        let heading = body_heading(row);
+        let overhead = prefix.len() + heading.len() + 2;
+        let mut end = row.body.len().min(remaining.saturating_sub(overhead));
+        while !row.body.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end == 0 {
+            continue;
+        }
+        output.push_str(prefix);
+        output.push_str(&heading);
+        output.push_str(&row.body[..end]);
+        output.push_str("\n\n");
+        any_body = true;
+        remaining -= overhead + end;
+        if end < row.body.len() {
+            break;
+        }
+    }
+    output.push_str(FOOTER);
+    (output, selected)
 }
 
 fn keys_label(row: &MemoryEntrypointRow) -> String {
@@ -4933,10 +4964,98 @@ fn model_batch_input_message(
     value
 }
 
+/// The lifetime of projected rows is bounded by one claim, viewer, and frozen fence.
+/// The waiting source map contains only ids, never a speculative visible quote.
+pub(crate) struct ClaimInputCache<'a, 'conn> {
+    transaction: &'a Transaction<'conn>,
+    camp_id: &'a str,
+    agent_id: &'a str,
+    through_sequence: i64,
+    context: BatchModelContext,
+    claimed: HashSet<String>,
+    pending: BTreeMap<String, Vec<usize>>,
+}
+
+impl<'a, 'conn> ClaimInputCache<'a, 'conn> {
+    pub(crate) fn new(
+        transaction: &'a Transaction<'conn>,
+        camp_id: &'a str,
+        agent_id: &'a str,
+        through_sequence: i64,
+    ) -> Self {
+        Self {
+            transaction,
+            camp_id,
+            agent_id,
+            through_sequence,
+            context: BatchModelContext {
+                run_input_messages: Vec::new(),
+            },
+            claimed: HashSet::new(),
+            pending: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn project(
+        &mut self,
+        message_ids: &[String],
+        skill_links: &[CurrentInputSkillLink],
+        sender_names: &mut SenderNames,
+    ) -> Result<Value> {
+        let n = self.context.run_input_messages.len();
+        anyhow::ensure!(
+            message_ids.len() >= n
+                && self
+                    .context
+                    .run_input_messages
+                    .iter()
+                    .zip(message_ids)
+                    .all(|(old, id)| old.message_id == *id),
+            "Delivery claim prefix changed"
+        );
+        let new_ids = &message_ids[n..];
+        let mut affected = std::collections::BTreeSet::new();
+        for id in new_ids {
+            self.claimed.insert(id.clone());
+            if let Some(owners) = self.pending.remove(id) {
+                affected.extend(owners);
+            }
+        }
+        for index in affected {
+            let owner = &mut self.context.run_input_messages[index];
+            // Use only the actual prefix, through the same authorization function as a fresh projection.
+            owner.quotes = load_agent_visible_camp_quotes_with_claimed_sources(
+                self.transaction,
+                &owner.message_id,
+                self.camp_id,
+                self.agent_id,
+                ThreadQuoteFence::CampSequence(self.through_sequence),
+                &self.claimed,
+            )?;
+        }
+        let added = project_public_input_messages_with_claimed(
+            self.transaction,
+            self.camp_id,
+            self.agent_id,
+            self.through_sequence,
+            new_ids,
+            sender_names,
+            &self.claimed,
+            Some(&mut self.pending),
+            n,
+        )?;
+        self.context
+            .run_input_messages
+            .extend(added.run_input_messages);
+        Ok(self.context.run_input_projection(skill_links))
+    }
+}
+
 /// Projects a prospective Delivery prefix through the same message projector
 /// and `RUN_INPUT` serializer used after the batch has been claimed. This keeps
 /// claim sizing aligned with the delivered bodies, quotes, attachments and
 /// per-message Skill links.
+#[cfg(test)]
 pub(crate) fn project_batch_run_input_for_claim(
     transaction: &Transaction<'_>,
     camp_id: &str,
@@ -4957,6 +5076,7 @@ pub(crate) fn project_batch_run_input_for_claim(
     .run_input_projection(skill_links))
 }
 
+// Kept for the non-claim materialization path in context/input.rs as well.
 fn project_public_input_messages(
     transaction: &Transaction<'_>,
     camp_id: &str,
@@ -4965,13 +5085,36 @@ fn project_public_input_messages(
     message_ids: &[String],
     sender_names: &mut SenderNames,
 ) -> Result<BatchModelContext> {
+    project_public_input_messages_with_claimed(
+        transaction,
+        camp_id,
+        viewer_agent_id,
+        through_sequence,
+        message_ids,
+        sender_names,
+        &message_ids.iter().cloned().collect(),
+        None,
+        0,
+    )
+}
+
+fn project_public_input_messages_with_claimed(
+    transaction: &Transaction<'_>,
+    camp_id: &str,
+    viewer_agent_id: &str,
+    through_sequence: i64,
+    message_ids: &[String],
+    sender_names: &mut SenderNames,
+    claimed_source_message_ids: &HashSet<String>,
+    mut pending: Option<&mut BTreeMap<String, Vec<usize>>>,
+    owner_offset: usize,
+) -> Result<BatchModelContext> {
     let base_profile = current_public_camp_batch_context_delivery_profile()?;
     let complete_profile = ContextDeliveryProfile {
         max_public_history_chars: usize::MAX,
         max_message_body_chars: usize::MAX,
         ..base_profile
     };
-    let claimed_source_message_ids = message_ids.iter().cloned().collect::<HashSet<_>>();
     let mut messages = Vec::with_capacity(message_ids.len());
     for message_id in message_ids {
         let row = transaction
@@ -4982,7 +5125,7 @@ fn project_public_input_messages(
                        message.structured_content_json,
                        message.reply_to_camp_message_id,
                        message.address_mode, message.addressed_agent_ids_json,
-                       message.effective_recipient_ids_json
+                       message.effective_recipient_ids_json, message.quotes_json
                 FROM camp_message AS message
                 LEFT JOIN agent_run AS source_run
                   ON source_run.id = message.source_agent_run_id
@@ -5007,6 +5150,7 @@ fn project_public_input_messages(
                         row.get::<_, String>(7)?,
                         row.get::<_, String>(8)?,
                         row.get::<_, String>(9)?,
+                        row.get::<_, String>(10)?,
                     ))
                 },
             )
@@ -5043,7 +5187,7 @@ fn project_public_input_messages(
             through_sequence,
             complete_profile,
             true,
-            Some(&claimed_source_message_ids),
+            Some(claimed_source_message_ids),
         )?;
         message.model_sender =
             Some(sender_names.project(transaction, &message.sender_type, &message.sender_id)?);
@@ -5056,6 +5200,20 @@ fn project_public_input_messages(
         )?);
         message.skill_names = skill_names;
         message.skill_mentions = skill_mentions;
+        if let Some(pending) = pending.as_deref_mut() {
+            if row.10.trim() != "[]" {
+                // project_shared_message already checked these exact stored snapshots.
+                // Keep just source-id dependencies for future *actual* prefix growth.
+                for quote in serde_json::from_str::<Vec<MessageQuoteSnapshot>>(&row.10)? {
+                    if !claimed_source_message_ids.contains(&quote.source.message_id) {
+                        pending
+                            .entry(quote.source.message_id)
+                            .or_default()
+                            .push(owner_offset + messages.len());
+                    }
+                }
+            }
+        }
         messages.push(message);
     }
     Ok(BatchModelContext {
@@ -9279,6 +9437,108 @@ mod tests {
     }
 
     #[test]
+    fn entrypoint_section_budget_ledger_matches_disclosed_rows_across_seeds() {
+        for seed in 1..=192u64 {
+            let mut state = seed;
+            let mut next = |bound: usize| {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                ((state >> 32) as usize) % bound
+            };
+            let count = 1 + next(32);
+            let mut rows = Vec::new();
+            for i in 0..count {
+                let alphabet = ["x", "界", "🐦", "é", "茶🚀", "n"];
+                let mut body = format!("体{i}-");
+                for _ in 0..1 + next(400) {
+                    body.push_str(alphabet[next(alphabet.len())]);
+                }
+                rows.push(MemoryEntrypointRow {
+                    memory_id: format!("m{i:02}"),
+                    revision_id: format!("rev-{seed}-{i}"),
+                    revision_created_at: None,
+                    kind: crate::memory::MemoryKind::Preference,
+                    retrieval_keys: vec![format!("k{i}{}", "鸟🚀".repeat(next(45)))],
+                    body,
+                    counterparty: None,
+                    counterparty_order: 0,
+                });
+            }
+            let mut ranked = rows.iter().collect::<Vec<_>>();
+            for i in (1..count).rev() {
+                ranked.swap(i, next(i + 1));
+            }
+            let (inner, observed) = format_memory_entrypoint(&[], &rows, &[], &ranked);
+            let section = format!("{MEMORY_ENTRYPOINT_OPEN}{inner}{MEMORY_ENTRYPOINT_CLOSE}");
+            assert!(section.len() <= MEMORY_ENTRYPOINT_LIMIT, "seed={seed}");
+            let (index, content) = inner.split_once("### Memory content\n\n").unwrap();
+            let ids = index
+                .lines()
+                .filter_map(|l| l.strip_prefix("| m"))
+                .map(|l| format!("m{}", l.split_once(" | ").unwrap().0))
+                .collect::<Vec<_>>();
+            let mut expected_ids = Vec::new();
+            for row in &rows {
+                if ids.contains(&row.memory_id) {
+                    expected_ids
+                        .push(json!({"memoryId":row.memory_id,"revisionId":row.revision_id}));
+                }
+            }
+            assert_eq!(observed, expected_ids, "seed={seed}");
+            assert_eq!(observed.len(), ids.len());
+            for (row, id) in observed.iter().zip(ids) {
+                assert_eq!(row["memoryId"].as_str(), Some(id.as_str()));
+            }
+            let mut prev = None;
+            let mut lines = content.lines();
+            while let Some(heading) = lines.next() {
+                let Some(heading) = heading.strip_prefix("#### ") else {
+                    continue;
+                };
+                let (id, _) = heading.split_once(' ').unwrap();
+                let position = ranked.iter().position(|r| r.memory_id == id).unwrap();
+                assert!(observed.iter().any(|v| v["memoryId"].as_str() == Some(id)));
+                match prev {
+                    None => assert_eq!(position, 0, "newest first; seed={seed}"),
+                    Some(older) => assert!(position > older, "seed={seed}"),
+                }
+                prev = Some(position);
+                assert_eq!(lines.next(), Some(""));
+                let excerpt = lines.next().unwrap();
+                assert!(!excerpt.is_empty() && ranked[position].body.starts_with(excerpt));
+            }
+            assert!(prev.is_some());
+        }
+    }
+
+    #[test]
+    fn entrypoint_exact_limit_and_multibyte_boundary_count_wrapper_and_footer() {
+        let mut row = MemoryEntrypointRow {
+            memory_id: "m".into(),
+            revision_id: "r".into(),
+            revision_created_at: None,
+            kind: crate::memory::MemoryKind::Preference,
+            retrieval_keys: vec!["key".into()],
+            body: "x".into(),
+            counterparty: None,
+            counterparty_order: 0,
+        };
+        let render = |row: &MemoryEntrypointRow| {
+            let (s, _) = format_memory_entrypoint(&[], std::slice::from_ref(row), &[], &[row]);
+            format!("{MEMORY_ENTRYPOINT_OPEN}{s}{MEMORY_ENTRYPOINT_CLOSE}")
+        };
+        let capacity = MEMORY_ENTRYPOINT_LIMIT - render(&row).len() + 1;
+        row.body = "a".repeat(capacity);
+        let exact = render(&row);
+        assert_eq!(exact.len(), MEMORY_ENTRYPOINT_LIMIT);
+        row.body.push('b');
+        assert_eq!(render(&row), exact);
+        row.body = format!("{}🚀", "a".repeat(capacity - 1));
+        let clipped = render(&row);
+        assert!(!clipped.contains('🚀'));
+        assert_eq!(clipped.len(), MEMORY_ENTRYPOINT_LIMIT - 1);
+    }
+
+    #[test]
     fn direct_current_input_projects_external_principal_without_raw_identity() {
         assert_eq!(
             project_direct_current_input_source("user", None, None).unwrap(),
@@ -9710,9 +9970,164 @@ mod tests {
             unavailable["messages"][0]["body"]
         );
     }
+    // Independent pre-scoped selector: keep full active discovery, its per-row workspace
+    // and member checks, and independently reload current revision times. Formatting
+    // and the B2-10 byte ledger are shared because their inputs are the parity boundary.
+    fn reference_boot(db: &Database, snap: &RunSnapshot) -> Result<(String, Vec<Value>, String)> {
+        use crate::memory::{MemoryScopeKind as Scope, RelationshipDirection as Direction};
+        let members = load_present_member_order(db, &snap.camp_id)?;
+        let mut rows = Vec::new();
+        for m in crate::memory::entrypoint_memories(db.connection())? {
+            if m.lifecycle != "active"
+                || !crate::memory::memory_source_matches_workspace(
+                    db.connection(),
+                    &snap.camp_id,
+                    m.current_source_camp_id.as_deref(),
+                )?
+            {
+                continue;
+            }
+            let counterparty = match m.scope {
+                Some(Scope::Companion) if m.companion_agent_id.as_ref() == Some(&snap.agent_id) => {
+                    None
+                }
+                Some(Scope::Relationship)
+                    if m.direction == Some(Direction::Directed)
+                        && m.directed_actor_agent_id.as_ref() == Some(&snap.agent_id)
+                        && m.relationship_agent_ids.contains(&snap.agent_id) =>
+                {
+                    let Some(peer) = m
+                        .relationship_agent_ids
+                        .iter()
+                        .find(|id| *id != &snap.agent_id)
+                    else {
+                        continue;
+                    };
+                    if !members.contains_key(peer) {
+                        continue;
+                    };
+                    Some(peer.clone())
+                }
+                _ => continue,
+            };
+            let Some(revision_id) = m.current_revision_id else {
+                continue;
+            };
+            let revision_created_at = db.connection().query_row(
+                "SELECT created_at FROM memory_revision WHERE id=?1",
+                [&revision_id],
+                |r| r.get(0),
+            )?;
+            rows.push(crate::memory_retrieval::ScopedCurrentMemory {
+                id: m.id,
+                revision_id,
+                kind: m.kind,
+                body: m.current_body,
+                keys: m.current_retrieval_keys,
+                counterparty,
+                revision_created_at,
+            });
+        }
+        assemble_memory_entrypoint(db, snap, rows)
+    }
 
     #[test]
-    fn mission_run_facts_use_the_internal_relation_id() {
+    #[ignore = "offline release benchmark; production-like DB and real queued RunSnapshot"]
+    fn s0a2_boot_memory() -> Result<()> {
+        let (mut guard, _, camp_id, conversation_id) = seed_mission_context();
+        let (run_id, epoch, status): (String, i64, String) = guard.connection().query_row(
+            "SELECT id,execution_epoch,status FROM agent_run WHERE conversation_id=?1 ORDER BY created_at DESC,id LIMIT 1",
+            [&conversation_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let snap = if status == "queued" {
+            load_queued_run_snapshot(&*guard, &run_id)?
+        } else {
+            load_run_snapshot(&*guard, &run_id, epoch)?
+        }
+        .context("missing fixture RunSnapshot")?;
+        crate::memory::s0a2_seed_memories(&mut guard, 1_000, 10)?;
+        let tx = guard.connection_mut().transaction()?;
+        tx.execute(
+            "UPDATE memory SET companion_agent_id=?1 WHERE companion_agent_id='bench-agent-0000'",
+            [&snap.agent_id],
+        )?;
+        for i in 1..=3 {
+            let peer = format!("bench-agent-{i:04}");
+            tx.execute("INSERT INTO camp_member(camp_id,agent_id,status,joined_at) VALUES(?1,?2,'active','2023-01-01T00:00:00Z')",params![camp_id,peer])?;
+            assert_eq!(
+                tx.execute(
+                    "UPDATE memory SET scope_kind='relationship',companion_agent_id=NULL,
+                relationship_agent_low_id=min(?1,?2),relationship_agent_high_id=max(?1,?2),
+                relationship_direction='directed',directed_actor_agent_id=?1
+                WHERE companion_agent_id=?2 AND id NOT LIKE '%-009'",
+                    params![snap.agent_id, peer]
+                )?,
+                9
+            );
+        }
+        tx.execute("INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
+            SELECT 's0a2-sibling','Fixture','directory',project_path,created_at,updated_at FROM camp WHERE id=?1",[&camp_id])?;
+        tx.execute("UPDATE memory_revision SET actor_kind='agent',actor_id=?1,source_camp_id='s0a2-sibling',source_agent_run_id=?2,source_execution_epoch=1 WHERE id='bench-m-0000-000-r1'",params![snap.agent_id,run_id])?;
+        tx.commit()?;
+        let expected = reference_boot(&guard, &snap)?;
+        assert_eq!(build_memory_entrypoint(&*guard, &snap)?, expected);
+        assert!(
+            expected
+                .1
+                .iter()
+                .any(|r| r["memoryId"] == "bench-m-0000-000")
+        );
+        assert!(
+            expected.0.len() + MEMORY_ENTRYPOINT_OPEN.len() + MEMORY_ENTRYPOINT_CLOSE.len()
+                <= MEMORY_ENTRYPOINT_LIMIT
+        );
+        // Binding changes are outside the timer; the scoped reader cannot reuse old visibility.
+        {
+            let tx = guard.connection().unchecked_transaction()?;
+            tx.execute(
+                "UPDATE camp SET project_binding_kind='quick_chat' WHERE id='s0a2-sibling'",
+                [],
+            )?;
+            let changed = reference_boot(&guard, &snap)?;
+            assert_eq!(build_memory_entrypoint(&*guard, &snap)?, changed);
+            assert!(
+                !changed
+                    .1
+                    .iter()
+                    .any(|r| r["memoryId"] == "bench-m-0000-000")
+            );
+            tx.rollback()?;
+        }
+        for cold in [false, true] {
+            let mut raw_ns = Vec::with_capacity(31);
+            for i in 0..34 {
+                let fresh = cold
+                    .then(|| Database::open(guard.directory()))
+                    .transpose()?;
+                let db = fresh.as_ref().unwrap_or(&guard);
+                let start = std::time::Instant::now();
+                let output = std::hint::black_box(build_memory_entrypoint(db, &snap)?);
+                let ns = start.elapsed().as_nanos();
+                assert_eq!(output, expected); // full bytes, ordered observed revisions, and digest
+                if i >= 3 {
+                    raw_ns.push(ns);
+                }
+            }
+            eprintln!("s0a2_boot_memory cold_connection={cold} raw_ns={raw_ns:?}");
+            raw_ns.sort_unstable();
+            eprintln!(
+                "s0a2_boot_memory cold_connection={cold} p50_ns={} p95_ns={}",
+                raw_ns[15], raw_ns[29]
+            );
+        }
+        Ok(())
+    }
+
+    fn seed_mission_context() -> (
+        crate::test_support::OwnedTestDatabase,
+        String,
+        String,
+        String,
+    ) {
         let mut database = crate::test_support::seeded_runtime_database_owned();
         let workspace = database.directory().join("mission-context-workspace");
         std::fs::create_dir_all(&workspace).unwrap();
@@ -9779,6 +10194,12 @@ mod tests {
                 |row| row.get::<_, String>(0),
             )
             .unwrap();
+        (database, internal_mission_id, camp_id, conversation_id)
+    }
+
+    #[test]
+    fn mission_run_facts_use_the_internal_relation_id() {
+        let (database, internal_mission_id, camp_id, conversation_id) = seed_mission_context();
         let snapshot = RunSnapshot {
             agent_run_id: "context-run".to_string(),
             camp_id: camp_id.clone(),
@@ -9837,6 +10258,7 @@ mod tests {
 mod slow_tests {
     use super::*;
     use crate::context::claim::BootstrapContents;
+    use crate::memory::{MemoryScopeKind, RelationshipDirection};
     use crate::{
         agent_profile::{
             AdapterCapabilitySnapshot, AdapterKind, AdapterPermissionConfig, AgentProfileService,
@@ -16485,11 +16907,419 @@ mod slow_tests {
             .collect::<Vec<_>>();
         let mut expected = vec![*ids.last().unwrap()];
         expected.extend_from_slice(&ids[..15]);
+        assert!(!injected.is_empty() && injected.len() < expected.len());
+        assert_eq!(injected, expected[..injected.len()]);
+        // A partial CJK excerpt can leave two bytes. A complete excerpt may
+        // leave more, but not enough to fit another heading and character.
+        let total = MEMORY_ENTRYPOINT_OPEN.len() + first.0.len() + MEMORY_ENTRYPOINT_CLOSE.len();
+        assert!(total <= MEMORY_ENTRYPOINT_LIMIT);
+        let head = format!("#### {} (示例)\n\n", expected[injected.len()]);
+        assert!(MEMORY_ENTRYPOINT_LIMIT - total < head.len() + "界\n\n".len());
+        snapshot.trigger_camp_message_id = Some("a-different-turn".into());
+        assert_eq!(
+            first,
+            build_memory_entrypoint(&fixture.database, &snapshot).unwrap()
+        );
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a6_f04_2() {
+        use crate::memory::{CreateMemoryCommand, MemoryKind, MemoryService};
+
+        let mut fixture = fixture();
+        let mut discovery = Vec::new();
+        for index in 0..18 {
+            let kind = match index {
+                17 => MemoryKind::Lesson,
+                n if n % 2 == 0 => MemoryKind::Agreement,
+                _ => MemoryKind::Preference,
+            };
+            let result = MemoryService::default()
+                .create(
+                    &mut fixture.database,
+                    &CommandEnvelope {
+                        command_id: format!("rank-{index}"),
+                        actor: ActorRef::User {
+                            user_id: "test-user".into(),
+                        },
+                        camp_id: None,
+                        expected_versions: Vec::new(),
+                        execution_epoch: None,
+                        payload: CreateMemoryCommand {
+                            scope: MemoryScopeKind::Companion,
+                            kind,
+                            body: format!("{}{index:02}", "雨".repeat(86)),
+                            retrieval_keys: vec!["示例".into()],
+                            companion_agent_id: Some("agent_1".into()),
+                            relationship_agent_ids: Vec::new(),
+                            direction: None,
+                            directed_actor_agent_id: None,
+                            review_after: None,
+                        },
+                    },
+                )
+                .unwrap()
+                .result;
+            let id = result.payload["memoryId"].as_str().unwrap().to_string();
+            let revision = result.payload["revisionId"].as_str().unwrap();
+            let at = if index == 17 {
+                "2026-01-02T00:00:00Z"
+            } else {
+                "2026-01-01T00:00:00Z"
+            };
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE memory_revision SET created_at = ?1 WHERE id = ?2",
+                    params![at, revision],
+                )
+                .unwrap();
+            discovery.push((memory_entrypoint_kind_order(kind), id));
+        }
+        discovery.sort();
+        let ids = discovery
+            .iter()
+            .map(|(_, id)| id.as_str())
+            .collect::<Vec<_>>();
+        let mut snapshot =
+            load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch)
+                .unwrap()
+                .unwrap();
+        let first = build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
+        let (index, bodies) = first.0.split_once("### Memory content\n\n").unwrap();
+        let indexed = index
+            .lines()
+            .filter_map(|line| line.strip_prefix("| "))
+            .skip(1)
+            .map(|line| line.split(" | ").next().unwrap())
+            .collect::<Vec<_>>();
+        let observed = first
+            .1
+            .iter()
+            .map(|row| row["memoryId"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(indexed, ids);
+        assert_eq!(observed, ids);
+        let injected = bodies
+            .lines()
+            .filter_map(|line| line.strip_prefix("#### "))
+            .map(|line| line.split_once(' ').unwrap().0)
+            .collect::<Vec<_>>();
+        let mut expected = vec![*ids.last().unwrap()];
+        expected.extend_from_slice(&ids[..15]);
         assert_eq!(injected, expected);
         // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
         let bytes = bodies
             .lines()
-            .filter(|line| line.starts_with('界'))
+            .filter(|line| line.starts_with('雨'))
+            .map(str::len)
+            .sum::<usize>();
+        assert_eq!(bytes, 4095);
+        snapshot.trigger_camp_message_id = Some("a-different-turn".into());
+        assert_eq!(
+            first,
+            build_memory_entrypoint(&fixture.database, &snapshot).unwrap()
+        );
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a6_f04_1() {
+        use crate::memory::{CreateMemoryCommand, MemoryKind, MemoryService};
+
+        let mut fixture = fixture();
+        let mut discovery = Vec::new();
+        for index in 0..18 {
+            let kind = match index {
+                17 => MemoryKind::Lesson,
+                n if n % 2 == 0 => MemoryKind::Agreement,
+                _ => MemoryKind::Preference,
+            };
+            let result = MemoryService::default()
+                .create(
+                    &mut fixture.database,
+                    &CommandEnvelope {
+                        command_id: format!("rank-{index}"),
+                        actor: ActorRef::User {
+                            user_id: "test-user".into(),
+                        },
+                        camp_id: None,
+                        expected_versions: Vec::new(),
+                        execution_epoch: None,
+                        payload: CreateMemoryCommand {
+                            scope: MemoryScopeKind::Companion,
+                            kind,
+                            body: format!("{}{index:02}", "河".repeat(86)),
+                            retrieval_keys: vec!["示例".into()],
+                            companion_agent_id: Some("agent_1".into()),
+                            relationship_agent_ids: Vec::new(),
+                            direction: None,
+                            directed_actor_agent_id: None,
+                            review_after: None,
+                        },
+                    },
+                )
+                .unwrap()
+                .result;
+            let id = result.payload["memoryId"].as_str().unwrap().to_string();
+            let revision = result.payload["revisionId"].as_str().unwrap();
+            let at = if index == 17 {
+                "2026-01-02T00:00:00Z"
+            } else {
+                "2026-01-01T00:00:00Z"
+            };
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE memory_revision SET created_at = ?1 WHERE id = ?2",
+                    params![at, revision],
+                )
+                .unwrap();
+            discovery.push((memory_entrypoint_kind_order(kind), id));
+        }
+        discovery.sort();
+        let ids = discovery
+            .iter()
+            .map(|(_, id)| id.as_str())
+            .collect::<Vec<_>>();
+        let mut snapshot =
+            load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch)
+                .unwrap()
+                .unwrap();
+        let first = build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
+        let (index, bodies) = first.0.split_once("### Memory content\n\n").unwrap();
+        let indexed = index
+            .lines()
+            .filter_map(|line| line.strip_prefix("| "))
+            .skip(1)
+            .map(|line| line.split(" | ").next().unwrap())
+            .collect::<Vec<_>>();
+        let observed = first
+            .1
+            .iter()
+            .map(|row| row["memoryId"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(indexed, ids);
+        assert_eq!(observed, ids);
+        let injected = bodies
+            .lines()
+            .filter_map(|line| line.strip_prefix("#### "))
+            .map(|line| line.split_once(' ').unwrap().0)
+            .collect::<Vec<_>>();
+        let mut expected = vec![*ids.last().unwrap()];
+        expected.extend_from_slice(&ids[..15]);
+        assert_eq!(injected, expected);
+        // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
+        let bytes = bodies
+            .lines()
+            .filter(|line| line.starts_with('河'))
+            .map(str::len)
+            .sum::<usize>();
+        assert_eq!(bytes, 4095);
+        snapshot.trigger_camp_message_id = Some("a-different-turn".into());
+        assert_eq!(
+            first,
+            build_memory_entrypoint(&fixture.database, &snapshot).unwrap()
+        );
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a6_f04_3() {
+        use crate::memory::{CreateMemoryCommand, MemoryKind, MemoryService};
+
+        let mut fixture = fixture();
+        let mut discovery = Vec::new();
+        for index in 0..18 {
+            let kind = match index {
+                17 => MemoryKind::Lesson,
+                n if n % 2 == 0 => MemoryKind::Agreement,
+                _ => MemoryKind::Preference,
+            };
+            let result = MemoryService::default()
+                .create(
+                    &mut fixture.database,
+                    &CommandEnvelope {
+                        command_id: format!("rank-{index}"),
+                        actor: ActorRef::User {
+                            user_id: "test-user".into(),
+                        },
+                        camp_id: None,
+                        expected_versions: Vec::new(),
+                        execution_epoch: None,
+                        payload: CreateMemoryCommand {
+                            scope: MemoryScopeKind::Companion,
+                            kind,
+                            body: format!("{}{index:02}", "茶".repeat(86)),
+                            retrieval_keys: vec!["示例".into()],
+                            companion_agent_id: Some("agent_1".into()),
+                            relationship_agent_ids: Vec::new(),
+                            direction: None,
+                            directed_actor_agent_id: None,
+                            review_after: None,
+                        },
+                    },
+                )
+                .unwrap()
+                .result;
+            let id = result.payload["memoryId"].as_str().unwrap().to_string();
+            let revision = result.payload["revisionId"].as_str().unwrap();
+            let at = if index == 17 {
+                "2026-01-02T00:00:00Z"
+            } else {
+                "2026-01-01T00:00:00Z"
+            };
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE memory_revision SET created_at = ?1 WHERE id = ?2",
+                    params![at, revision],
+                )
+                .unwrap();
+            discovery.push((memory_entrypoint_kind_order(kind), id));
+        }
+        discovery.sort();
+        let ids = discovery
+            .iter()
+            .map(|(_, id)| id.as_str())
+            .collect::<Vec<_>>();
+        let mut snapshot =
+            load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch)
+                .unwrap()
+                .unwrap();
+        let first = build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
+        let (index, bodies) = first.0.split_once("### Memory content\n\n").unwrap();
+        let indexed = index
+            .lines()
+            .filter_map(|line| line.strip_prefix("| "))
+            .skip(1)
+            .map(|line| line.split(" | ").next().unwrap())
+            .collect::<Vec<_>>();
+        let observed = first
+            .1
+            .iter()
+            .map(|row| row["memoryId"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(indexed, ids);
+        assert_eq!(observed, ids);
+        let injected = bodies
+            .lines()
+            .filter_map(|line| line.strip_prefix("#### "))
+            .map(|line| line.split_once(' ').unwrap().0)
+            .collect::<Vec<_>>();
+        let mut expected = vec![*ids.last().unwrap()];
+        expected.extend_from_slice(&ids[..15]);
+        assert_eq!(injected, expected);
+        // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
+        let bytes = bodies
+            .lines()
+            .filter(|line| line.starts_with('茶'))
+            .map(str::len)
+            .sum::<usize>();
+        assert_eq!(bytes, 4095);
+        snapshot.trigger_camp_message_id = Some("a-different-turn".into());
+        assert_eq!(
+            first,
+            build_memory_entrypoint(&fixture.database, &snapshot).unwrap()
+        );
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a6_f04_0() {
+        use crate::memory::{CreateMemoryCommand, MemoryKind, MemoryService};
+
+        let mut fixture = fixture();
+        let mut discovery = Vec::new();
+        for index in 0..18 {
+            let kind = match index {
+                17 => MemoryKind::Lesson,
+                n if n % 2 == 0 => MemoryKind::Agreement,
+                _ => MemoryKind::Preference,
+            };
+            let result = MemoryService::default()
+                .create(
+                    &mut fixture.database,
+                    &CommandEnvelope {
+                        command_id: format!("rank-{index}"),
+                        actor: ActorRef::User {
+                            user_id: "test-user".into(),
+                        },
+                        camp_id: None,
+                        expected_versions: Vec::new(),
+                        execution_epoch: None,
+                        payload: CreateMemoryCommand {
+                            scope: MemoryScopeKind::Companion,
+                            kind,
+                            body: format!("{}{index:02}", "林".repeat(86)),
+                            retrieval_keys: vec!["示例".into()],
+                            companion_agent_id: Some("agent_1".into()),
+                            relationship_agent_ids: Vec::new(),
+                            direction: None,
+                            directed_actor_agent_id: None,
+                            review_after: None,
+                        },
+                    },
+                )
+                .unwrap()
+                .result;
+            let id = result.payload["memoryId"].as_str().unwrap().to_string();
+            let revision = result.payload["revisionId"].as_str().unwrap();
+            let at = if index == 17 {
+                "2026-01-02T00:00:00Z"
+            } else {
+                "2026-01-01T00:00:00Z"
+            };
+            fixture
+                .database
+                .connection()
+                .execute(
+                    "UPDATE memory_revision SET created_at = ?1 WHERE id = ?2",
+                    params![at, revision],
+                )
+                .unwrap();
+            discovery.push((memory_entrypoint_kind_order(kind), id));
+        }
+        discovery.sort();
+        let ids = discovery
+            .iter()
+            .map(|(_, id)| id.as_str())
+            .collect::<Vec<_>>();
+        let mut snapshot =
+            load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch)
+                .unwrap()
+                .unwrap();
+        let first = build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
+        let (index, bodies) = first.0.split_once("### Memory content\n\n").unwrap();
+        let indexed = index
+            .lines()
+            .filter_map(|line| line.strip_prefix("| "))
+            .skip(1)
+            .map(|line| line.split(" | ").next().unwrap())
+            .collect::<Vec<_>>();
+        let observed = first
+            .1
+            .iter()
+            .map(|row| row["memoryId"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(indexed, ids);
+        assert_eq!(observed, ids);
+        let injected = bodies
+            .lines()
+            .filter_map(|line| line.strip_prefix("#### "))
+            .map(|line| line.split_once(' ').unwrap().0)
+            .collect::<Vec<_>>();
+        let mut expected = vec![*ids.last().unwrap()];
+        expected.extend_from_slice(&ids[..15]);
+        assert_eq!(injected, expected);
+        // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
+        let bytes = bodies
+            .lines()
+            .filter(|line| line.starts_with('林'))
             .map(str::len)
             .sum::<usize>();
         assert_eq!(bytes, 4095);

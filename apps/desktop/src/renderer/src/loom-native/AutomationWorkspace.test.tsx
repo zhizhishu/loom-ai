@@ -260,6 +260,51 @@ describe('previewing an unsaved schedule', () => {
     expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
   })
 
+  it('a6_f29_2 discards the older in-flight reply even if it completes after the new preview', async () => {
+    let resolveOld!: (result: AutomationSchedulePreview) => void
+    const current = '2026-01-12T09:00:00+01:00'
+    const { client, panel, repeat } = await editor(params => params.scheduleKind === 'daily'
+      ? new Promise<AutomationSchedulePreview>(resolve => { resolveOld = resolve })
+      : ready([current]))
+    await advance(250)
+    await select(repeat, 'weekly')
+    await advance(250)
+    expect(client.calls.at(-1)?.params.scheduleExpr).toBe('monday 09:00')
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
+    await act(async () => { resolveOld(ready(['2028-02-29T09:00:00+01:00'])) })
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
+  })
+
+  it('a6_f29_1 discards the older in-flight reply even if it completes after the new preview', async () => {
+    let resolveOld!: (result: AutomationSchedulePreview) => void
+    const current = '2026-01-12T09:00:00+01:00'
+    const { client, panel, repeat } = await editor(params => params.scheduleKind === 'daily'
+      ? new Promise<AutomationSchedulePreview>(resolve => { resolveOld = resolve })
+      : ready([current]))
+    await advance(250)
+    await select(repeat, 'weekly')
+    await advance(250)
+    expect(client.calls.at(-1)?.params.scheduleExpr).toBe('monday 09:00')
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
+    await act(async () => { resolveOld(ready(['2026-12-01T09:00:00+01:00'])) })
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
+  })
+
+  it('a6_f29_0 discards the older in-flight reply even if it completes after the new preview', async () => {
+    let resolveOld!: (result: AutomationSchedulePreview) => void
+    const current = '2026-01-12T09:00:00+01:00'
+    const { client, panel, repeat } = await editor(params => params.scheduleKind === 'daily'
+      ? new Promise<AutomationSchedulePreview>(resolve => { resolveOld = resolve })
+      : ready([current]))
+    await advance(250)
+    await select(repeat, 'weekly')
+    await advance(250)
+    expect(client.calls.at(-1)?.params.scheduleExpr).toBe('monday 09:00')
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
+    await act(async () => { resolveOld(ready(['2026-01-01T09:00:00+01:00'])) })
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(current)
+  })
+
   it('shows incomplete input and Core validation errors inline instead of stale dates', async () => {
     const { client, host, panel, repeat } = await editor(params => params.scheduleKind === 'cron'
       ? { status: 'invalid', code: 'automation.invalid_schedule', message: 'Cron expression has no future occurrence' }

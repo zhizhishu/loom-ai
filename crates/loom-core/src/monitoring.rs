@@ -23,6 +23,7 @@ use crate::{
 
 const USAGE_SCHEMA_VERSION: i64 = 2;
 
+#[cfg(test)]
 pub(crate) const ASYNC_SETTLEMENT_TRIGGER: &str = "CREATE TRIGGER runtime_usage_agent_run_terminal
     AFTER UPDATE OF status ON agent_run
     WHEN NEW.status IN ('succeeded', 'failed', 'cancelled')

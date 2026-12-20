@@ -1292,4 +1292,148 @@ mod directory_tests {
         );
         assert_eq!(canonical, handle.root());
     }
+
+    #[test]
+    fn a6_f20_2() {
+        let base = fixture();
+        let notes = base.join("记录");
+        fs::create_dir_all(&notes).unwrap();
+        let canonical = fs::canonicalize(&notes).unwrap();
+        let authority = authority(&base);
+        let handle = authority.record_directory("ws-plain", &notes).unwrap();
+        drop(authority);
+        let authority = WorkspaceAuthority::open(&base.join("data"), "node-b".into()).unwrap();
+        assert_eq!(
+            authority
+                .admit_directory("ws-plain", Path::new(""))
+                .unwrap(),
+            handle
+        );
+        drop(authority);
+        let document = base.join("data/workspace-authority/workspaces-v1.json");
+        // A registry written before ordinary directories existed has no
+        // `directories` key: it must still open, so Git semantics are unchanged.
+        atomic_write_private_bytes(
+            &document,
+            br#"{"version":1,"nodeId":"node-b","records":{}}"#,
+        )
+        .unwrap();
+        let authority = WorkspaceAuthority::open(&base.join("data"), "node-b".into()).unwrap();
+        assert_eq!(
+            authority.admit_directory("ws-plain", Path::new("")).err(),
+            Some(RpcErrorCode::Unauthorized)
+        );
+        drop(authority);
+        // A record this build cannot honour is corrupt storage, not a grant.
+        let corrupt = serde_json::json!({
+            "version": 1,
+            "nodeId": "node-b",
+            "records": {},
+            "directories": {
+                "ws-plain": { "facts": { "root": notes, "identity": "unix:0:0" }, "revision": 2 }
+            }
+        });
+        atomic_write_private_bytes(&document, &serde_json::to_vec(&corrupt).unwrap()).unwrap();
+        assert_eq!(
+            WorkspaceAuthority::open(&base.join("data"), "node-b".into()).err(),
+            Some(RpcErrorCode::StorageUnavailable)
+        );
+        assert_eq!(canonical, handle.root());
+    }
+
+    #[test]
+    fn a6_f20_0() {
+        let base = fixture();
+        let notes = base.join("drafts");
+        fs::create_dir_all(&notes).unwrap();
+        let canonical = fs::canonicalize(&notes).unwrap();
+        let authority = authority(&base);
+        let handle = authority.record_directory("ws-plain", &notes).unwrap();
+        drop(authority);
+        let authority = WorkspaceAuthority::open(&base.join("data"), "node-b".into()).unwrap();
+        assert_eq!(
+            authority
+                .admit_directory("ws-plain", Path::new(""))
+                .unwrap(),
+            handle
+        );
+        drop(authority);
+        let document = base.join("data/workspace-authority/workspaces-v1.json");
+        // A registry written before ordinary directories existed has no
+        // `directories` key: it must still open, so Git semantics are unchanged.
+        atomic_write_private_bytes(
+            &document,
+            br#"{"version":1,"nodeId":"node-b","records":{}}"#,
+        )
+        .unwrap();
+        let authority = WorkspaceAuthority::open(&base.join("data"), "node-b".into()).unwrap();
+        assert_eq!(
+            authority.admit_directory("ws-plain", Path::new("")).err(),
+            Some(RpcErrorCode::Unauthorized)
+        );
+        drop(authority);
+        // A record this build cannot honour is corrupt storage, not a grant.
+        let corrupt = serde_json::json!({
+            "version": 1,
+            "nodeId": "node-b",
+            "records": {},
+            "directories": {
+                "ws-plain": { "facts": { "root": notes, "identity": "unix:0:0" }, "revision": 2 }
+            }
+        });
+        atomic_write_private_bytes(&document, &serde_json::to_vec(&corrupt).unwrap()).unwrap();
+        assert_eq!(
+            WorkspaceAuthority::open(&base.join("data"), "node-b".into()).err(),
+            Some(RpcErrorCode::StorageUnavailable)
+        );
+        assert_eq!(canonical, handle.root());
+    }
+
+    #[test]
+    fn a6_f20_1() {
+        let base = fixture();
+        let notes = base.join("ProjectA");
+        fs::create_dir_all(&notes).unwrap();
+        let canonical = fs::canonicalize(&notes).unwrap();
+        let authority = authority(&base);
+        let handle = authority.record_directory("ws-plain", &notes).unwrap();
+        drop(authority);
+        let authority = WorkspaceAuthority::open(&base.join("data"), "node-b".into()).unwrap();
+        assert_eq!(
+            authority
+                .admit_directory("ws-plain", Path::new(""))
+                .unwrap(),
+            handle
+        );
+        drop(authority);
+        let document = base.join("data/workspace-authority/workspaces-v1.json");
+        // A registry written before ordinary directories existed has no
+        // `directories` key: it must still open, so Git semantics are unchanged.
+        atomic_write_private_bytes(
+            &document,
+            br#"{"version":1,"nodeId":"node-b","records":{}}"#,
+        )
+        .unwrap();
+        let authority = WorkspaceAuthority::open(&base.join("data"), "node-b".into()).unwrap();
+        assert_eq!(
+            authority.admit_directory("ws-plain", Path::new("")).err(),
+            Some(RpcErrorCode::Unauthorized)
+        );
+        drop(authority);
+        // A record this build cannot honour is corrupt storage, not a grant.
+        let corrupt = serde_json::json!({
+            "version": 1,
+            "nodeId": "node-b",
+            "records": {},
+            "directories": {
+                "ws-plain": { "facts": { "root": notes, "identity": "unix:0:0" }, "revision": 2 }
+            }
+        });
+        atomic_write_private_bytes(&document, &serde_json::to_vec(&corrupt).unwrap()).unwrap();
+        assert_eq!(
+            WorkspaceAuthority::open(&base.join("data"), "node-b".into()).err(),
+            Some(RpcErrorCode::StorageUnavailable)
+        );
+        assert_eq!(canonical, handle.root());
+    }
 }

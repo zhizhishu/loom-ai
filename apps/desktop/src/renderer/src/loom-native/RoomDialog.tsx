@@ -106,13 +106,30 @@ export function GroupNameField({ name, disabled, onChange }: {
   </>
 }
 
+type RoomForm = { draft: RoomDraft; changed: boolean; workspaceRevision: number }
+
+/** A cancelled picker returns its opening draft. Compare paths as well: the host
+ * may return a new selection object for the same directory. Merge into the
+ * latest form unless the user explicitly changed directories in the meantime.
+ * An asynchronously validated initial default must not swallow a real pick. */
+export function finishRoomWorkspacePick(
+  current: RoomForm, startingRevision: number, initial: WorkspaceSelection | null, selected: WorkspaceSelection | null
+): RoomForm {
+  if (!selected || current.workspaceRevision !== startingRevision || selected.projectPath === initial?.projectPath ||
+      selected.projectPath === current.draft.workspace?.projectPath) return current
+  return { changed: true, workspaceRevision: startingRevision + 1, draft: { ...current.draft, workspace: selected } }
+}
+
 export function RoomDialog({ open, environment, agents, initialAgentId, initialMode = 'group', initialWorkspace, theme = 'day', onClose, onCreated }: {
   open: boolean; environment: BusinessEnvironment; agents: AgentProfile[]; initialAgentId?: string
   initialMode?: 'assistant' | 'group' | 'work'; initialWorkspace?: WorkspaceSelection | null
   theme?: 'day' | 'night'; onClose(): void; onCreated(threadId: string): Promise<void>
 }) {
   const port = useMemo(() => roomPort(environment), [environment])
-  const [draft, setDraft] = useState<RoomDraft>(() => emptyRoomDraft())
+  const [{ draft, changed, workspaceRevision }, setForm] = useState<RoomForm>(() => ({ draft: emptyRoomDraft(), changed: false, workspaceRevision: 0 }))
+  const setDraft = (update: RoomDraft | ((previous: RoomDraft) => RoomDraft)) =>
+    setForm(previous => ({ ...previous, draft: typeof update === 'function' ? update(previous.draft) : update }))
+  const setChanged = (value: boolean) => setForm(previous => previous.changed === value ? previous : { ...previous, changed: value })
   const [mode, setMode] = useState<'assistant' | 'group' | 'work'>(initialMode)
   const [returnToGroup, setReturnToGroup] = useState(false)
   const [localAgents, setLocalAgents] = useState<AgentProfile[]>([])
@@ -130,7 +147,6 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
   const [knownWorkspaces, setKnownWorkspaces] = useState<RoomWorkspaceChoice[]>([])
   const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [discard, setDiscard] = useState(false)
-  const [changed, setChanged] = useState(false)
   const [assistantDirty, setAssistantDirty] = useState(false)
   const [creationUnknown, setCreationUnknown] = useState(false)
   const ticket = useRef(0)
@@ -178,7 +194,13 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
   const blocker = mode === 'assistant' ? null : roomSubmitProblem(submission, people, preflight, createMode)
   const blockerHint = blocker !== null && !creationUnknown ? blocker : null
   const projectChoices = useMemo(() => knownWorkspaces.filter((choice): choice is Extract<RoomWorkspaceChoice, { kind: 'project' }> => choice.kind === 'project'), [knownWorkspaces])
-  const patch = (next: Partial<RoomDraft>) => { if (creationUnknown) return; if (!workAttempt.current?.missionId) workAttempt.current = undefined; setChanged(true); setError(''); setDraft(value => ({ ...value, ...next })) }
+  const patch = (next: Partial<RoomDraft>) => {
+    if (creationUnknown) return
+    if (!workAttempt.current?.missionId) workAttempt.current = undefined
+    setError('')
+    setForm(previous => ({ changed: true, draft: { ...previous.draft, ...next },
+      workspaceRevision: previous.workspaceRevision + (next.workspace !== undefined ? 1 : 0) }))
+  }
   const toggle = (id: string) => {
     const members = draft.memberAgentIds.includes(id) ? draft.memberAgentIds.filter(value => value !== id) : [...draft.memberAgentIds, id]
     patch({ memberAgentIds: members, leadAgentId: members.includes(draft.leadAgentId) ? draft.leadAgentId : members[0] ?? '' })
@@ -186,7 +208,12 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
   const selectWorkspace = async () => {
     setPicking(true); setError('')
     const generation = ticket.current
-    try { const value = await chooseRoomWorkspace(port, draft); if (generation === ticket.current) { setDraft(value); setChanged(true) } }
+    try {
+      const value = await chooseRoomWorkspace(port, draft)
+      if (generation === ticket.current && value !== draft) {
+        setForm(previous => finishRoomWorkspacePick(previous, workspaceRevision, draft.workspace, value.workspace))
+      }
+    }
     catch (cause) { if (generation === ticket.current) setError(cause instanceof Error ? cause.message : uiAttribute('没能选中工作目录，请重试')) }
     finally { if (generation === ticket.current) setPicking(false) }
   }

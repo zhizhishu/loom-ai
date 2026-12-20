@@ -3,13 +3,24 @@
 //! or the node token, and it stops working when the run ends or the node is
 //! revoked.
 
+#[cfg(target_os = "linux")]
+mod common;
+
+#[cfg(target_os = "linux")]
 use anyhow::{Context, Result, bail};
+#[cfg(target_os = "linux")]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+#[cfg(target_os = "linux")]
+use common::{
+    Processes, RemoveDir, contains_sqlite, describe_sockets, is_listening, node_token,
+    node_with_role, wait_listener,
+};
+#[cfg(target_os = "linux")]
 use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -416,15 +427,6 @@ for member_id, mission_id, revoked, digest in rows:
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn node_token(data_dir: &Path) -> Result<String> {
-    let value: serde_json::Value = serde_json::from_slice(&fs::read(data_dir.join("node.json"))?)?;
-    value["token"]
-        .as_str()
-        .map(str::to_owned)
-        .context("node credential has no token")
-}
-
 /// A real member created through the same Core command the product uses. The id
 /// is read back from the applied receipt; nothing is written to the database
 /// directly and no permission is bypassed.
@@ -657,43 +659,6 @@ fn spawn_node(
 }
 
 #[cfg(target_os = "linux")]
-fn wait_listener(
-    a: &Path,
-    processes: &mut Processes,
-    server_err: &Path,
-    limit: Duration,
-) -> Result<String> {
-    let listener = a.join("loom-node-listener.json");
-    let started = Instant::now();
-    while !listener.exists() {
-        if processes
-            .server
-            .as_mut()
-            .and_then(|server| server.try_wait().ok())
-            .flatten()
-            .is_some()
-        {
-            bail!(
-                "loom-server exited before listening\n{}",
-                fs::read_to_string(server_err).unwrap_or_default()
-            );
-        }
-        if started.elapsed() > limit {
-            bail!(
-                "loom-server did not publish a listener\n{}",
-                fs::read_to_string(server_err).unwrap_or_default()
-            );
-        }
-        thread::sleep(Duration::from_millis(200));
-    }
-    let value: serde_json::Value = serde_json::from_slice(&fs::read(&listener)?)?;
-    value["origin"]
-        .as_str()
-        .map(str::to_owned)
-        .context("listener file has no origin")
-}
-
-#[cfg(target_os = "linux")]
 fn pair_code(a: &Path) -> Result<String> {
     let pair = Command::new(std::env::current_exe()?)
         .env("LOOM_B4_ROLE", "server")
@@ -841,16 +806,6 @@ fn decode_body(headers: &str, raw: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn node_with_role<'a>(list: &'a serde_json::Value, role: &str) -> Result<&'a serde_json::Value> {
-    list["nodes"]
-        .as_array()
-        .context("nodes")?
-        .iter()
-        .find(|node| node["role"] == role)
-        .with_context(|| format!("no {role} node in {list}"))
-}
-
-#[cfg(target_os = "linux")]
 fn wait_remote_online(
     host: &str,
     data_dir: &Path,
@@ -874,130 +829,4 @@ fn wait_remote_online(
         thread::sleep(Duration::from_millis(200));
     }
     bail!("remote node did not come online with codex-cli")
-}
-
-#[cfg(target_os = "linux")]
-fn contains_sqlite(dir: &Path) -> bool {
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(path) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&path) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.contains("sqlite") {
-                return true;
-            }
-            if entry.path().is_dir() {
-                pending.push(entry.path());
-            }
-        }
-    }
-    false
-}
-
-#[cfg(target_os = "linux")]
-fn is_listening(pid: u32) -> bool {
-    !listen_addresses(pid).is_empty()
-}
-
-#[cfg(target_os = "linux")]
-fn listen_addresses(pid: u32) -> Vec<String> {
-    let inodes = process_socket_inodes(pid);
-    let mut addresses = Vec::new();
-    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        for line in text.lines().skip(1) {
-            let cols: Vec<&str> = line.split_whitespace().collect();
-            if cols.len() > 9 && cols[3] == "0A" && inodes.iter().any(|inode| inode == cols[9]) {
-                addresses.push(cols[1].to_owned());
-            }
-        }
-    }
-    addresses
-}
-
-#[cfg(target_os = "linux")]
-fn process_socket_inodes(pid: u32) -> Vec<String> {
-    let mut inodes = Vec::new();
-    let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
-        return inodes;
-    };
-    for entry in entries.flatten() {
-        if let Ok(target) = fs::read_link(entry.path()) {
-            let text = target.to_string_lossy();
-            if let Some(rest) = text.strip_prefix("socket:[")
-                && let Some(inode) = rest.strip_suffix(']')
-            {
-                inodes.push(inode.to_owned());
-            }
-        }
-    }
-    inodes
-}
-
-#[cfg(target_os = "linux")]
-fn describe_sockets(pid: u32) -> String {
-    let mut lines = Vec::new();
-    if let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) {
-        for entry in entries.flatten() {
-            if let Ok(target) = fs::read_link(entry.path()) {
-                lines.push(target.display().to_string());
-            }
-        }
-    }
-    lines.join(", ")
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Default)]
-struct Processes {
-    server: Option<std::process::Child>,
-    node: Option<std::process::Child>,
-}
-
-#[cfg(target_os = "linux")]
-impl Processes {
-    fn stop(&mut self) {
-        if let Some(mut node) = self.node.take() {
-            let _ = node.kill();
-            let _ = node.wait();
-        }
-        let Some(mut server) = self.server.take() else {
-            return;
-        };
-        let _ = Command::new("kill")
-            .args(["-TERM", &server.id().to_string()])
-            .status();
-        let started = Instant::now();
-        loop {
-            if server.try_wait().ok().flatten().is_some() {
-                break;
-            }
-            if started.elapsed() > Duration::from_secs(15) {
-                let _ = server.kill();
-                let _ = server.wait();
-                break;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Drop for Processes {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-struct RemoveDir(PathBuf);
-
-impl Drop for RemoveDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }

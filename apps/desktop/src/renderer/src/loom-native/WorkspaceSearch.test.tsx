@@ -143,10 +143,14 @@ describe('workspace search', () => {
   it('dismisses the palette before asking to leave dirty settings; keep and discard both work', async () => {
     const onSection = vi.fn()
     const client = { request: async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : [] }
+    await import('./SettingsPage')
     await act(async () => {
       root.render(<LoomApp initialSettingsSection="connections" onSettingsSectionChange={onSection}
         environment={{ client } as unknown as BusinessEnvironment}/>)
     })
+    for (let i = 0; i < 40 && !host.querySelector('[aria-label="Draft"]'); i++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+    }
     const draft = host.querySelector<HTMLInputElement>('[aria-label="Draft"]')!
     await type(draft, 'not saved')
     const jump = async (query: string, modifier: 'ctrlKey' | 'metaKey') => {

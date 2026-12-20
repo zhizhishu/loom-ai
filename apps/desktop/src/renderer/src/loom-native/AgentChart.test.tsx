@@ -68,10 +68,14 @@ const render = (source: string): string => renderToStaticMarkup(createElement(Ag
 
 /** A chart needs a mounted DOM (see the file header), so this one is asynchronous. */
 const renderChart = async (source: string): Promise<string> => {
+  await import('./AgentChart')
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   await act(async () => { root.render(createElement(AgentOpenUi, { text: source })) })
+  for (let i = 0; i < 40 && container.innerHTML.includes('role="status"'); i++) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  }
   const html = container.innerHTML
   await act(async () => { root.unmount() })
   container.remove()

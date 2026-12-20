@@ -18,6 +18,22 @@ describe('mentionQuery reads the @ token under the caret', () => {
     expect(mentionQuery('请@No', 4, 4, members)).toEqual({ start: 1, end: 4, query: 'No' })
   })
 
+  it('a6_f25_2 accepts Chinese prose without a space before the @', () => {
+    expect(mentionQuery('给@No', 4, 4, members)).toEqual({ start: 1, end: 4, query: 'No' })
+  })
+
+  it('a6_f25_0 accepts Chinese prose without a space before the @', () => {
+    expect(mentionQuery('看@No', 4, 4, members)).toEqual({ start: 1, end: 4, query: 'No' })
+  })
+
+  it('a6_f25_3 accepts Chinese prose without a space before the @', () => {
+    expect(mentionQuery('查@No', 4, 4, members)).toEqual({ start: 1, end: 4, query: 'No' })
+  })
+
+  it('a6_f25_1 accepts Chinese prose without a space before the @', () => {
+    expect(mentionQuery('写@No', 4, 4, members)).toEqual({ start: 1, end: 4, query: 'No' })
+  })
+
   it('ignores an @ glued to a word', () => {
     expect(mentionQuery('foo@bar', 7, 7, members)).toBeNull()
     expect(mentionQuery('没有 @ 号', 6, 6, members)).toBeNull()

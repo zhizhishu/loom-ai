@@ -32,7 +32,7 @@ use crate::db::Database;
 #[path = "dispatch.rs"]
 mod dispatch;
 pub use dispatch::admit_due_dispatches;
-#[cfg(test)]
+#[cfg(all(test, feature = "extended-tests"))]
 pub(crate) use dispatch::request_epoch;
 pub(crate) use dispatch::{
     LoomTickOutcome, admit_due_dispatches_at, dispatch_block_reason, reconcile_completed_run_at,

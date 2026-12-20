@@ -146,6 +146,90 @@ describe('live lifecycle: 运行中展开，收尾自动折叠成「已思考 n 
     view.unmount()
   })
 
+  it('a6_f27_0 运行中手动收起后，同阶段正文变长仍保持收起；下一次运行阶段重新自动展开', () => {
+    const view = mount(createElement(ThinkingBubbles, { entries: [entry()], live: true }))
+    const button = view.host.querySelector<HTMLButtonElement>('button.ln-thinking-toggle')!
+    act(() => button.click())
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+
+    view.render(createElement(ThinkingBubbles, { entries: [entry({ text: '短' })], live: true }))
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('思考中…')
+
+    view.render(createElement(ThinkingBubbles, { entries: [entry()], live: false }))
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('已思考')
+
+    // 下一个 live 阶段是新的默认：自动展开，上一轮的手动收起不跟过来。
+    view.render(createElement(ThinkingBubbles, { entries: [entry({ text: '下一个 run 的思考' })], live: true }))
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('pre')?.textContent).toBe('下一个 run 的思考')
+    view.unmount()
+  })
+
+  it('a6_f27_2 运行中手动收起后，同阶段正文变长仍保持收起；下一次运行阶段重新自动展开', () => {
+    const view = mount(createElement(ThinkingBubbles, { entries: [entry()], live: true }))
+    const button = view.host.querySelector<HTMLButtonElement>('button.ln-thinking-toggle')!
+    act(() => button.click())
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+
+    view.render(createElement(ThinkingBubbles, { entries: [entry({ text: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' })], live: true }))
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('思考中…')
+
+    view.render(createElement(ThinkingBubbles, { entries: [entry()], live: false }))
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('已思考')
+
+    // 下一个 live 阶段是新的默认：自动展开，上一轮的手动收起不跟过来。
+    view.render(createElement(ThinkingBubbles, { entries: [entry({ text: '下一个 run 的思考' })], live: true }))
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('pre')?.textContent).toBe('下一个 run 的思考')
+    view.unmount()
+  })
+
+  it('a6_f27_3 运行中手动收起后，同阶段正文变长仍保持收起；下一次运行阶段重新自动展开', () => {
+    const view = mount(createElement(ThinkingBubbles, { entries: [entry()], live: true }))
+    const button = view.host.querySelector<HTMLButtonElement>('button.ln-thinking-toggle')!
+    act(() => button.click())
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+
+    view.render(createElement(ThinkingBubbles, { entries: [entry({ text: '第一段\n第二段' })], live: true }))
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('思考中…')
+
+    view.render(createElement(ThinkingBubbles, { entries: [entry()], live: false }))
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('已思考')
+
+    // 下一个 live 阶段是新的默认：自动展开，上一轮的手动收起不跟过来。
+    view.render(createElement(ThinkingBubbles, { entries: [entry({ text: '下一个 run 的思考' })], live: true }))
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('pre')?.textContent).toBe('下一个 run 的思考')
+    view.unmount()
+  })
+
+  it('a6_f27_1 运行中手动收起后，同阶段正文变长仍保持收起；下一次运行阶段重新自动展开', () => {
+    const view = mount(createElement(ThinkingBubbles, { entries: [entry()], live: true }))
+    const button = view.host.querySelector<HTMLButtonElement>('button.ln-thinking-toggle')!
+    act(() => button.click())
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+
+    view.render(createElement(ThinkingBubbles, { entries: [entry({ text: '界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界' })], live: true }))
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('思考中…')
+
+    view.render(createElement(ThinkingBubbles, { entries: [entry()], live: false }))
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('已思考')
+
+    // 下一个 live 阶段是新的默认：自动展开，上一轮的手动收起不跟过来。
+    view.render(createElement(ThinkingBubbles, { entries: [entry({ text: '下一个 run 的思考' })], live: true }))
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('pre')?.textContent).toBe('下一个 run 的思考')
+    view.unmount()
+  })
+
   it('没有证据时间戳就从第一次运行中渲染开始计时', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-27T10:00:00.000Z'))

@@ -350,6 +350,117 @@ mod tests {
         drop(reopened);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn a6_f19_0() {
+        let root =
+            std::env::temp_dir().join(format!("loom-legacy-journal-{}", uuid::Uuid::new_v4()));
+        let journal = Journal::open(&root, "node_a").unwrap();
+        assert!(
+            Journal::open(&root, "node_a").is_err(),
+            "two journal owners"
+        );
+        let first = key(1);
+        journal.reserve(&first).unwrap();
+        assert_eq!(journal.reserve(&first), Err("legacy_outcome_unknown"));
+        let mut conflict = first.clone();
+        conflict.digest = "b".repeat(64);
+        assert_eq!(journal.reserve(&conflict), Err("legacy_start_conflict"));
+        assert_eq!(journal.reserve(&key(2)), Err("legacy_attempt_conflict"));
+        journal.transition(&first, Phase::NoProcess).unwrap();
+        assert_eq!(
+            journal.resume_rejection("run_owned", 1),
+            "legacy_no_process"
+        );
+        let second = key(2);
+        journal.reserve(&second).unwrap();
+        journal.transition(&second, Phase::Running).unwrap();
+        assert!(journal.transition(&second, Phase::NoProcess).is_err());
+        journal.transition(&second, Phase::Finished).unwrap();
+        // Disk persistence owner only; the actual ACK/replay seam needs the planned native wire owner.
+        drop(journal);
+        let reopened = Journal::open(&root, "node_a").unwrap();
+        assert_eq!(reopened.reserve(&second), Err("process_gone"));
+        assert_eq!(reopened.reserve(&key(3)), Err("legacy_attempt_conflict"));
+        let bytes = std::fs::read(reopened.path(&first.run_id)).unwrap();
+        assert!(!String::from_utf8(bytes).unwrap().contains(&"a".repeat(64)));
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a6_f19_2() {
+        let root =
+            std::env::temp_dir().join(format!("loom-legacy-journal-{}", uuid::Uuid::new_v4()));
+        let journal = Journal::open(&root, "node_10").unwrap();
+        assert!(
+            Journal::open(&root, "node_10").is_err(),
+            "two journal owners"
+        );
+        let first = key(1);
+        journal.reserve(&first).unwrap();
+        assert_eq!(journal.reserve(&first), Err("legacy_outcome_unknown"));
+        let mut conflict = first.clone();
+        conflict.digest = "b".repeat(64);
+        assert_eq!(journal.reserve(&conflict), Err("legacy_start_conflict"));
+        assert_eq!(journal.reserve(&key(2)), Err("legacy_attempt_conflict"));
+        journal.transition(&first, Phase::NoProcess).unwrap();
+        assert_eq!(
+            journal.resume_rejection("run_owned", 1),
+            "legacy_no_process"
+        );
+        let second = key(2);
+        journal.reserve(&second).unwrap();
+        journal.transition(&second, Phase::Running).unwrap();
+        assert!(journal.transition(&second, Phase::NoProcess).is_err());
+        journal.transition(&second, Phase::Finished).unwrap();
+        // Disk persistence owner only; the actual ACK/replay seam needs the planned native wire owner.
+        drop(journal);
+        let reopened = Journal::open(&root, "node_10").unwrap();
+        assert_eq!(reopened.reserve(&second), Err("process_gone"));
+        assert_eq!(reopened.reserve(&key(3)), Err("legacy_attempt_conflict"));
+        let bytes = std::fs::read(reopened.path(&first.run_id)).unwrap();
+        assert!(!String::from_utf8(bytes).unwrap().contains(&"a".repeat(64)));
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a6_f19_1() {
+        let root =
+            std::env::temp_dir().join(format!("loom-legacy-journal-{}", uuid::Uuid::new_v4()));
+        let journal = Journal::open(&root, "node_b").unwrap();
+        assert!(
+            Journal::open(&root, "node_b").is_err(),
+            "two journal owners"
+        );
+        let first = key(1);
+        journal.reserve(&first).unwrap();
+        assert_eq!(journal.reserve(&first), Err("legacy_outcome_unknown"));
+        let mut conflict = first.clone();
+        conflict.digest = "b".repeat(64);
+        assert_eq!(journal.reserve(&conflict), Err("legacy_start_conflict"));
+        assert_eq!(journal.reserve(&key(2)), Err("legacy_attempt_conflict"));
+        journal.transition(&first, Phase::NoProcess).unwrap();
+        assert_eq!(
+            journal.resume_rejection("run_owned", 1),
+            "legacy_no_process"
+        );
+        let second = key(2);
+        journal.reserve(&second).unwrap();
+        journal.transition(&second, Phase::Running).unwrap();
+        assert!(journal.transition(&second, Phase::NoProcess).is_err());
+        journal.transition(&second, Phase::Finished).unwrap();
+        // Disk persistence owner only; the actual ACK/replay seam needs the planned native wire owner.
+        drop(journal);
+        let reopened = Journal::open(&root, "node_b").unwrap();
+        assert_eq!(reopened.reserve(&second), Err("process_gone"));
+        assert_eq!(reopened.reserve(&key(3)), Err("legacy_attempt_conflict"));
+        let bytes = std::fs::read(reopened.path(&first.run_id)).unwrap();
+        assert!(!String::from_utf8(bytes).unwrap().contains(&"a".repeat(64)));
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn legacy_environment_is_closed_before_materialization() {
         for name in [

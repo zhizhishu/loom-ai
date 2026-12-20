@@ -39,6 +39,24 @@ it('handles empty ledgers and deduplicates fingerprints',()=>{
  enqueueOutbox(row(),storage);enqueueOutbox({...row(),id:'two'},storage)
  expect(readOutbox('t',storage)).toHaveLength(1)
 })
+
+it('a6_f33_0 handles empty ledgers and deduplicates fingerprints',()=>{
+ expect(readOutbox('t',storage)).toEqual([])
+ enqueueOutbox(row(),storage);enqueueOutbox({...row(),id:'other'},storage)
+ expect(readOutbox('t',storage)).toHaveLength(1)
+})
+
+it('a6_f33_1 handles empty ledgers and deduplicates fingerprints',()=>{
+ expect(readOutbox('t',storage)).toEqual([])
+ enqueueOutbox(row(),storage);enqueueOutbox({...row(),id:'r009'},storage)
+ expect(readOutbox('t',storage)).toHaveLength(1)
+})
+
+it('a6_f33_2 handles empty ledgers and deduplicates fingerprints',()=>{
+ expect(readOutbox('t',storage)).toEqual([])
+ enqueueOutbox(row(),storage);enqueueOutbox({...row(),id:'last'},storage)
+ expect(readOutbox('t',storage)).toHaveLength(1)
+})
 it('keeps delivery uncertainty and never rolls accepted back',()=>{
  const r=row();enqueueOutbox(r,storage);updateOutbox(r,'sending',undefined,storage)
  expect(readOutbox('t',storage)[0]?.state).toBe('unconfirmed')

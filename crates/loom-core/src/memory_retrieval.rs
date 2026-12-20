@@ -16,7 +16,7 @@ use crate::{
         HEARTH_MAX_COUNT, MEMORY_BODY_MAX_BYTES, MemoryKind, MemoryScopeKind, MemoryService,
         MemoryTarget, MemoryView as StoredMemoryView, RELATIONSHIP_PAIR_ACTIVE_BODY_MAX_BYTES,
         RELATIONSHIP_PAIR_MAX_COUNT, RelationshipDirection, canonicalize_memory_body,
-        normalize_retrieval_keys,
+        load_retrieval_keys, normalize_retrieval_keys,
     },
     team_tool::{AuthenticatedTeamToolRun, TeamToolInvocationError, TeamToolService},
 };
@@ -267,6 +267,18 @@ impl MemoryRetrievalService {
         identity: &ReadIdentity,
         input: &MemorySearchInput,
     ) -> Result<MemorySearchOutput> {
+        Self::search_with_candidates(database, identity, input, accessible_active_memories)
+    }
+
+    fn search_with_candidates(
+        database: &Database,
+        identity: &ReadIdentity,
+        input: &MemorySearchInput,
+        candidates: impl FnOnce(
+            &Database,
+            &AuthenticatedTeamToolRun,
+        ) -> Result<Vec<ScopedCurrentMemory>>,
+    ) -> Result<MemorySearchOutput> {
         let query = input.query.trim();
         if query.is_empty() || query.len() > MEMORY_SEARCH_QUERY_MAX_BYTES {
             return Err(tool_error(
@@ -293,7 +305,7 @@ impl MemoryRetrievalService {
             ));
         }
 
-        let accessible = accessible_active_memories(database, &identity.run)?;
+        let accessible = candidates(database, &identity.run)?;
         if accessible.is_empty() {
             return Ok(MemorySearchOutput {
                 results: Vec::new(),
@@ -826,21 +838,6 @@ fn is_present_current_camp_member(
         .map_err(Into::into)
 }
 
-fn load_retrieval_keys(connection: &Connection, revision_id: &str) -> Result<Vec<String>> {
-    let mut statement = connection.prepare(
-        r#"
-        SELECT normalized_key
-        FROM memory_revision_retrieval_key
-        WHERE revision_id = ?1
-        ORDER BY position
-        "#,
-    )?;
-    statement
-        .query_map([revision_id], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(Into::into)
-}
-
 fn view_unavailable() -> anyhow::Error {
     tool_error("memory.view_unavailable", "Memory View is unavailable")
 }
@@ -949,19 +946,152 @@ fn authenticate_on_connection<T>(
     })
 }
 
+/// Only currently assigned companion and directed relationship memories can be visible.
+/// In particular, an active counterparty does not make a mutual/shared record visible.
+/// No authorization decisions are cached across statements or across identities.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ScopedCurrentMemory {
+    pub(crate) id: String,
+    pub(crate) revision_id: String,
+    pub(crate) kind: Option<MemoryKind>,
+    pub(crate) counterparty: Option<String>,
+    pub(crate) body: Option<String>,
+    pub(crate) keys: Vec<String>,
+    pub(crate) revision_created_at: Option<String>,
+}
+
+/// Global structural checks performed by baseline boot even on unrelated active
+/// records. Keep them streaming: no historical revisions or retained edge lists.
+pub(crate) fn entrypoint_record_shapes(connection: &Connection, camp_id: &str) -> Result<()> {
+    crate::memory::validate_entrypoint_record_shapes(connection)?;
+    // The original domain was the active INNER JOIN. Adjacent IDs and keys were
+    // decoded as UTF-8 strings, even when not eventually used for this viewer.
+    let mut ancillary = connection.prepare_cached(r#"
+        WITH active(id,rev) AS MATERIALIZED (
+            SELECT m.id,r.id FROM memory m JOIN memory_revision r ON r.id=m.current_revision_id
+             WHERE m.lifecycle_status='active'
+        )
+        SELECT k.normalized_key FROM active a JOIN memory_revision_retrieval_key k ON k.revision_id=a.rev
+        UNION ALL
+        SELECT e.successor_memory_id FROM active a JOIN memory_supersession e ON e.predecessor_memory_id=a.id
+        UNION ALL
+        SELECT e.predecessor_memory_id FROM active a JOIN memory_supersession e ON e.successor_memory_id=a.id
+    "#)?;
+    let mut rows = ancillary.query([])?;
+    while let Some(row) = rows.next()? {
+        row.get_ref(0)?.as_str()?;
+    }
+
+    // The old per-origin directory checks also decoded nonempty bound paths,
+    // including for memories ultimately found to belong to another assistant.
+    let mut bindings = connection.prepare_cached(r#"
+        WITH origins(id) AS MATERIALIZED (
+            SELECT DISTINCT r.source_camp_id FROM memory m JOIN memory_revision r ON r.id=m.current_revision_id
+             WHERE m.lifecycle_status='active' AND m.scope_kind IS NOT 'hearth'
+               AND (m.scope_kind IS NULL OR m.relationship_direction IS NOT 'mutual')
+               AND r.source_camp_id IS NOT NULL AND r.source_camp_id<>?1
+        ), here(path) AS (
+            SELECT project_path FROM camp WHERE id=?1 AND project_binding_kind='directory' AND trim(project_path)<>''
+        )
+        SELECT path FROM here WHERE EXISTS(SELECT 1 FROM origins)
+        UNION ALL
+        SELECT c.project_path FROM origins JOIN camp c ON c.id=origins.id CROSS JOIN here
+         WHERE c.project_binding_kind='directory' AND trim(c.project_path)<>''
+    "#)?;
+    let mut rows = bindings.query([camp_id])?;
+    while let Some(row) = rows.next()? {
+        row.get_ref(0)?.as_str()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn scoped_current_memories(
+    connection: &Connection,
+    agent_id: &str,
+    camp_id: &str,
+) -> Result<Vec<ScopedCurrentMemory>> {
+    let mut statement = connection.prepare_cached(
+        r#"
+        WITH candidates(id, counterparty) AS MATERIALIZED (
+            SELECT m.id, NULL
+              FROM memory m INDEXED BY memory_scope_lifecycle_idx
+             WHERE m.scope_kind = 'companion' AND m.companion_agent_id = ?1
+               AND m.lifecycle_status = 'active'
+            UNION ALL
+            SELECT m.id, cm.agent_id
+              FROM camp_member cm
+              JOIN agent_profile p ON p.id = cm.agent_id AND p.profile_status = 'present'
+              CROSS JOIN memory m INDEXED BY memory_scope_lifecycle_idx
+             WHERE cm.camp_id = ?2 AND cm.agent_id <> ?1 AND cm.status = 'active'
+               AND cm.leave_requested_at IS NULL
+               AND m.scope_kind = 'relationship' AND m.companion_agent_id IS NULL
+               AND m.relationship_agent_low_id = min(?1, cm.agent_id)
+               AND m.relationship_agent_high_id = max(?1, cm.agent_id)
+               AND m.lifecycle_status = 'active'
+               AND m.relationship_direction = 'directed' AND m.directed_actor_agent_id = ?1
+        )
+        SELECT m.id, r.id, m.kind, c.counterparty, r.body, r.created_at, k.normalized_key
+          FROM candidates c
+          JOIN memory m ON m.id = c.id
+          JOIN memory_revision r ON r.id = m.current_revision_id
+          LEFT JOIN memory_revision_retrieval_key k ON k.revision_id = r.id
+         WHERE r.source_camp_id IS NULL OR r.source_camp_id = ?2 OR EXISTS (
+            SELECT 1 FROM camp current_camp JOIN camp source ON source.id = r.source_camp_id
+             WHERE current_camp.id = ?2
+               AND current_camp.project_binding_kind = 'directory' AND source.project_binding_kind = 'directory'
+               AND trim(current_camp.project_path) <> '' AND trim(source.project_path) <> ''
+               AND current_camp.project_path COLLATE BINARY = source.project_path
+         )
+         ORDER BY m.created_at DESC, m.id, k.position
+        "#,
+    )?;
+    let mut rows = statement.query(params![agent_id, camp_id])?;
+    let mut result = Vec::<ScopedCurrentMemory>::new();
+    while let Some(row) = rows.next()? {
+        let id = row.get_ref(0)?.as_str()?;
+        if result.last().is_none_or(|m| m.id != id) {
+            let kind: Option<String> = row.get(2)?;
+            result.push(ScopedCurrentMemory {
+                id: id.to_owned(),
+                revision_id: row.get(1)?,
+                kind: kind.as_deref().map(MemoryKind::parse).transpose()?,
+                counterparty: row.get(3)?,
+                body: row.get(4)?,
+                keys: Vec::new(),
+                // Only selected companion timestamps were decoded by baseline boot.
+                revision_created_at: row.get::<_, String>(5).ok(),
+            });
+        }
+        if let Some(key) = row.get::<_, Option<String>>(6)? {
+            result
+                .last_mut()
+                .expect("just inserted or matched")
+                .keys
+                .push(key);
+        }
+    }
+    Ok(result)
+}
+
 fn accessible_active_memories(
     database: &Database,
     run: &AuthenticatedTeamToolRun,
-) -> Result<Vec<StoredMemoryView>> {
-    Ok(MemoryService::default()
-        .list(database)?
-        .memories
-        .into_iter()
-        .filter(|memory| {
-            memory.lifecycle == "active"
-                && memory_accessible(database, run, memory).unwrap_or(false)
-        })
-        .collect())
+) -> Result<Vec<ScopedCurrentMemory>> {
+    // Baseline list() also checks integrity outside the caller's scope, including
+    // canonical byte counts. A ready FTS status is NOT proof of that invariant.
+    // Until there is a writer-maintained validation generation, keep the complete
+    // batched integrity pass. Never reuse its contents as an authorization cache.
+    let connection = database.connection();
+    let snapshot = connection
+        .is_autocommit()
+        .then(|| connection.unchecked_transaction())
+        .transpose()?;
+    drop(MemoryService::default().list(database)?);
+    let result = scoped_current_memories(connection, &run.agent_id, &run.camp_id)?;
+    if let Some(tx) = snapshot {
+        tx.commit()?;
+    }
+    Ok(result)
 }
 
 struct SearchMatch {
@@ -1041,7 +1171,7 @@ fn is_cjk_letter(ch: char) -> bool {
 }
 
 fn authorized_pair_matches(
-    accessible: Vec<StoredMemoryView>,
+    accessible: Vec<ScopedCurrentMemory>,
     pair: &str,
     limit: i64,
 ) -> Vec<SearchMatch> {
@@ -1050,18 +1180,13 @@ fn authorized_pair_matches(
         .filter_map(|memory| {
             // Each field is independent. Never join keys or search historical revisions.
             let snippet = memory
-                .current_body
+                .body
                 .as_deref()
                 .and_then(|body| pair_snippet(body, pair))
-                .or_else(|| {
-                    memory
-                        .current_retrieval_keys
-                        .iter()
-                        .find_map(|key| pair_snippet(key, pair))
-                })?;
+                .or_else(|| memory.keys.iter().find_map(|key| pair_snippet(key, pair)))?;
             Some(SearchMatch {
                 memory_id: memory.id,
-                revision_id: memory.current_revision_id?,
+                revision_id: memory.revision_id,
                 snippet,
                 from_index: false,
             })
@@ -1131,7 +1256,7 @@ fn lexical_tokens(text: &str) -> impl Iterator<Item = (usize, &str)> {
 
 fn lexical_matches(
     query: &str,
-    accessible: &[StoredMemoryView],
+    accessible: &[ScopedCurrentMemory],
     exact: &[SearchMatch],
     remaining: usize,
 ) -> Vec<SearchMatch> {
@@ -1148,11 +1273,8 @@ fn lexical_matches(
         if exact.iter().any(|hit| hit.memory_id == memory.id) {
             continue;
         }
-        let Some(revision_id) = &memory.current_revision_id else {
-            continue;
-        };
-        let fields: Vec<String> = std::iter::once(memory.current_body.as_deref().unwrap_or(""))
-            .chain(memory.current_retrieval_keys.iter().map(String::as_str))
+        let fields: Vec<String> = std::iter::once(memory.body.as_deref().unwrap_or(""))
+            .chain(memory.keys.iter().map(String::as_str))
             .map(|text| text.nfc().collect())
             .collect();
         let mut credited = BTreeSet::new();
@@ -1179,7 +1301,7 @@ fn lexical_matches(
                 score,
                 SearchMatch {
                     memory_id: memory.id.clone(),
-                    revision_id: revision_id.clone(),
+                    revision_id: memory.revision_id.clone(),
                     snippet: snippet_at(&fields[field], offset),
                     from_index: false,
                 },
@@ -1556,10 +1678,254 @@ mod tests {
         .results)
     }
 
+    // Slow selector oracle: enumerate the full baseline list and use the existing
+    // independent per-row policy function, not the production scoped SQL.
+    fn reference_candidates(
+        db: &Database,
+        run: &AuthenticatedTeamToolRun,
+    ) -> Result<Vec<ScopedCurrentMemory>> {
+        MemoryService::default()
+            .list(db)?
+            .memories
+            .into_iter()
+            .filter(|m| m.lifecycle == "active" && memory_accessible(db, run, m).unwrap_or(false))
+            .map(|m| {
+                let revision_id = m.current_revision_id.context("no current revision")?;
+                let revision_created_at = db.connection().query_row(
+                    "SELECT created_at FROM memory_revision WHERE id=?1",
+                    [&revision_id],
+                    |r| r.get(0),
+                )?;
+                let counterparty = m
+                    .relationship_agent_ids
+                    .into_iter()
+                    .find(|id| id != &run.agent_id);
+                Ok(ScopedCurrentMemory {
+                    id: m.id,
+                    revision_id,
+                    kind: m.kind,
+                    counterparty,
+                    body: m.current_body,
+                    keys: m.current_retrieval_keys,
+                    revision_created_at,
+                })
+            })
+            .collect()
+    }
+
+    fn search_receipts(db: &Database, agent: &str) -> Result<Vec<String>> {
+        let mut stmt = db.connection().prepare("SELECT json_array(native_binding_id,native_binding_generation,agent_id,camp_id,evidence_kind,query_digest,memory_id,observed_revision_id,authorization_basis_digest,outcome) FROM memory_access_evidence WHERE agent_id=?1 ORDER BY rowid")?;
+        Ok(stmt
+            .query_map([agent], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    #[test]
+    #[ignore = "offline release benchmark; production-like 1000 x 10, 2 revisions"]
+    fn s0a2_scope_search() -> Result<()> {
+        let mut guard = seeded_runtime_database_owned();
+        crate::memory::s0a2_seed_memories(&mut guard, 1_000, 10)?;
+        let identity = ReadIdentity {
+            run: AuthenticatedTeamToolRun {
+                agent_id: "bench-agent-0000".into(),
+                ..authenticated_run("camp-w1")
+            },
+            native_binding_id: "s0a2-fixture".into(),
+            native_binding_generation: 1,
+        };
+        let agent = &identity.run.agent_id;
+        assert_eq!(reference_candidates(&guard, &identity.run)?.len(), 10);
+        for (label, query, count) in [
+            ("cjk", "计划", 6),
+            ("fts", "notebook", 6),
+            ("lexical", "where is notebook", 6),
+            ("miss", "xxxxxxxxxxxx", 0),
+        ] {
+            let input = MemorySearchInput {
+                query: query.into(),
+                limit: None,
+            };
+            let (expected, evidence) = {
+                let tx = guard.connection().unchecked_transaction()?;
+                let output = MemoryRetrievalService::search_with_candidates(
+                    &guard,
+                    &identity,
+                    &input,
+                    reference_candidates,
+                )?;
+                let receipts = search_receipts(&guard, agent)?;
+                tx.rollback()?;
+                assert_eq!(output.results.len(), count);
+                assert_eq!(receipts.len(), count);
+                (serde_json::to_value(output)?, receipts)
+            };
+            for cold in [false, true] {
+                let mut raw_ns = Vec::with_capacity(31);
+                for i in 0..34 {
+                    // Fresh connection, not cold OS pages. Time real autocommit evidence;
+                    // clean only fixture receipts after checking them, outside the timer.
+                    let fresh = cold
+                        .then(|| Database::open(guard.directory()))
+                        .transpose()?;
+                    let db = fresh.as_ref().unwrap_or(&guard);
+                    let start = std::time::Instant::now();
+                    let output = std::hint::black_box(MemoryRetrievalService::search_for_identity(
+                        db, &identity, &input,
+                    )?);
+                    let ns = start.elapsed().as_nanos();
+                    assert_eq!(serde_json::to_value(output)?, expected);
+                    assert_eq!(search_receipts(db, agent)?, evidence);
+                    db.connection().execute(
+                        "DELETE FROM memory_access_evidence WHERE agent_id=?1",
+                        [agent],
+                    )?;
+                    if i >= 3 {
+                        raw_ns.push(ns);
+                    }
+                }
+                eprintln!("s0a2_scope_search {label} cold_connection={cold} raw_ns={raw_ns:?}");
+                raw_ns.sort_unstable();
+                eprintln!(
+                    "s0a2_scope_search {label} cold_connection={cold} p50_ns={} p95_ns={}",
+                    raw_ns[15], raw_ns[29]
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_search_keeps_global_active_body_integrity_gate() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        create_companion(&mut db, "agent_1", "计划 entry", &["计划"])?;
+        let (_, revision) = create_companion(&mut db, "agent_2", "unrelated entry", &["other"])?;
+        db.connection().execute(
+            "UPDATE memory_revision SET body_utf8_bytes=1 WHERE id=?1",
+            [&revision],
+        )?;
+        assert!(search(&db, "agent_1", "计划", None).is_err());
+        assert!(search_receipts(&db, "agent_1")?.is_empty());
+        // Boot did not apply search's canonical byte-count check, but it DID
+        // decode every active record. Keep these two contracts distinct.
+        assert!(crate::memory::entrypoint_memories(db.connection()).is_ok());
+        assert!(entrypoint_record_shapes(db.connection(), "camp-w1").is_ok());
+        db.connection().execute(
+            "UPDATE memory_revision SET body=x'ff' WHERE id=?1",
+            [&revision],
+        )?;
+        assert!(crate::memory::entrypoint_memories(db.connection()).is_err());
+        assert!(entrypoint_record_shapes(db.connection(), "camp-w1").is_err());
+        Ok(())
+    }
+
     #[test]
     fn two_character_query_finds_body_and_key_with_bounded_snippets() -> Result<()> {
         let mut db = seeded_runtime_database_owned();
         let long_body = format!("{}计划{}", "🌲".repeat(90), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a6_f05_0() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(89), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a6_f05_1() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(96), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a6_f05_3() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(192), "🌿".repeat(90));
+        let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
+        let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
+        create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;
+
+        let hits = search(&db, "agent_1", " 计划 ", None)?;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|hit| hit.memory_id == body).unwrap();
+        assert_eq!(hit.revision_id, rev);
+        assert!(hit.snippet.contains("🌲计划🌿"));
+        assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+        assert!(hit.snippet.len() <= MEMORY_SEARCH_SNIPPET_MAX_BYTES);
+        assert_eq!(
+            hits.iter()
+                .find(|hit| hit.memory_id == key)
+                .unwrap()
+                .snippet,
+            "计划索引"
+        );
+        assert_eq!(search(&db, "agent_1", "计划", Some(1))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a6_f05_2() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let long_body = format!("{}计划{}", "🌲".repeat(128), "🌿".repeat(90));
         let (body, rev) = create_companion(&mut db, "agent_1", &long_body, &["方案"])?;
         let (key, _) = create_companion(&mut db, "agent_1", "plain body", &["计划索引"])?;
         create_companion(&mut db, "agent_1", "计-划", &["标计", "划分"])?;

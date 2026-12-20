@@ -1,7 +1,16 @@
 //! Two processes, two data directories: `loom-server` dispatches `codex-cli`
 //! to an outbound `loom-node`, and the node never listens.
 
+#[cfg(target_os = "linux")]
+mod common;
+
+#[cfg(target_os = "linux")]
 use anyhow::{Context, Result, bail};
+#[cfg(target_os = "linux")]
+use common::{
+    Processes, RemoveDir, contains_sqlite, describe_sockets, is_listening, listen_addresses,
+};
+#[cfg(target_os = "linux")]
 use std::{
     fs,
     io::{Read, Write},
@@ -653,130 +662,4 @@ fn reject_node_token_as_login(data_dir: &Path, node_dir: &Path, origin: &str) ->
     }
     let _ = data_dir;
     Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn contains_sqlite(dir: &Path) -> bool {
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(path) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&path) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.contains("sqlite") {
-                return true;
-            }
-            if entry.path().is_dir() {
-                pending.push(entry.path());
-            }
-        }
-    }
-    false
-}
-
-#[cfg(target_os = "linux")]
-fn is_listening(pid: u32) -> bool {
-    !listen_addresses(pid).is_empty()
-}
-
-#[cfg(target_os = "linux")]
-fn listen_addresses(pid: u32) -> Vec<String> {
-    let inodes = process_socket_inodes(pid);
-    let mut addresses = Vec::new();
-    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        for line in text.lines().skip(1) {
-            let cols: Vec<&str> = line.split_whitespace().collect();
-            if cols.len() > 9 && cols[3] == "0A" && inodes.iter().any(|inode| inode == cols[9]) {
-                addresses.push(cols[1].to_owned());
-            }
-        }
-    }
-    addresses
-}
-
-#[cfg(target_os = "linux")]
-fn process_socket_inodes(pid: u32) -> Vec<String> {
-    let mut inodes = Vec::new();
-    let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
-        return inodes;
-    };
-    for entry in entries.flatten() {
-        if let Ok(target) = fs::read_link(entry.path()) {
-            let text = target.to_string_lossy();
-            if let Some(rest) = text.strip_prefix("socket:[")
-                && let Some(inode) = rest.strip_suffix(']')
-            {
-                inodes.push(inode.to_owned());
-            }
-        }
-    }
-    inodes
-}
-
-#[cfg(target_os = "linux")]
-fn describe_sockets(pid: u32) -> String {
-    let mut lines = Vec::new();
-    if let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) {
-        for entry in entries.flatten() {
-            if let Ok(target) = fs::read_link(entry.path()) {
-                lines.push(target.display().to_string());
-            }
-        }
-    }
-    lines.join(", ")
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Default)]
-struct Processes {
-    server: Option<std::process::Child>,
-    node: Option<std::process::Child>,
-}
-
-#[cfg(target_os = "linux")]
-impl Processes {
-    fn stop(&mut self) {
-        if let Some(mut node) = self.node.take() {
-            let _ = node.kill();
-            let _ = node.wait();
-        }
-        let Some(mut server) = self.server.take() else {
-            return;
-        };
-        let _ = Command::new("kill")
-            .args(["-TERM", &server.id().to_string()])
-            .status();
-        let started = Instant::now();
-        loop {
-            if server.try_wait().ok().flatten().is_some() {
-                break;
-            }
-            if started.elapsed() > Duration::from_secs(15) {
-                let _ = server.kill();
-                let _ = server.wait();
-                break;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Drop for Processes {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-struct RemoveDir(PathBuf);
-
-impl Drop for RemoveDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }

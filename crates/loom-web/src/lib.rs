@@ -5186,6 +5186,62 @@ mod tests {
         assert_eq!(replay.frames[1].1["method"], "c");
     }
 
+    #[test]
+    fn a6_f17_3() {
+        let events = EventLog::new(EPOCH);
+        for method in ["a", "b", "z1"] {
+            events.record(json!({"method": method}));
+        }
+        let replay = events.replay(Some(&cursor(EPOCH, 1)));
+        assert!(!replay.resync);
+        assert_eq!(replay.watermark, 3);
+        let seqs: Vec<u64> = replay.frames.iter().map(|(seq, _)| *seq).collect();
+        assert_eq!(seqs, vec![2, 3]);
+        assert_eq!(replay.frames[1].1["method"], "z1");
+    }
+
+    #[test]
+    fn a6_f17_1() {
+        let events = EventLog::new(EPOCH);
+        for method in ["a", "b", "done"] {
+            events.record(json!({"method": method}));
+        }
+        let replay = events.replay(Some(&cursor(EPOCH, 1)));
+        assert!(!replay.resync);
+        assert_eq!(replay.watermark, 3);
+        let seqs: Vec<u64> = replay.frames.iter().map(|(seq, _)| *seq).collect();
+        assert_eq!(seqs, vec![2, 3]);
+        assert_eq!(replay.frames[1].1["method"], "done");
+    }
+
+    #[test]
+    fn a6_f17_0() {
+        let events = EventLog::new(EPOCH);
+        for method in ["a", "b", "d"] {
+            events.record(json!({"method": method}));
+        }
+        let replay = events.replay(Some(&cursor(EPOCH, 1)));
+        assert!(!replay.resync);
+        assert_eq!(replay.watermark, 3);
+        let seqs: Vec<u64> = replay.frames.iter().map(|(seq, _)| *seq).collect();
+        assert_eq!(seqs, vec![2, 3]);
+        assert_eq!(replay.frames[1].1["method"], "d");
+    }
+
+    #[test]
+    fn a6_f17_2() {
+        let events = EventLog::new(EPOCH);
+        for method in ["a", "b", "尾部"] {
+            events.record(json!({"method": method}));
+        }
+        let replay = events.replay(Some(&cursor(EPOCH, 1)));
+        assert!(!replay.resync);
+        assert_eq!(replay.watermark, 3);
+        let seqs: Vec<u64> = replay.frames.iter().map(|(seq, _)| *seq).collect();
+        assert_eq!(seqs, vec![2, 3]);
+        assert_eq!(replay.frames[1].1["method"], "尾部");
+    }
+
     /// An up-to-date cursor resumes with nothing to replay and, crucially, no
     /// resynchronize. A cursor at 0 is the ring origin, which no client sends.
     #[test]

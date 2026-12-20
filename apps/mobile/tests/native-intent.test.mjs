@@ -20,6 +20,36 @@ test('native-intent: valid loom thread deep link maps to /thread/<id> (full URL 
   );
 });
 
+test('a6_f36_0 native-intent: valid loom thread deep link maps to /thread/<id> (full URL and stripped path)', () => {
+  assert.equal(resolveSystemPath({ path: DEEP_LINK_VALID_URL, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(resolveSystemPath({ path: `/thread/${THREAD_SECOND}`, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(resolveSystemPath({ path: `thread/${THREAD_SECOND}`, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(
+    resolveSystemPath({ path: 'loom://thread/loomcamp_01arz3ndektsv4rrffq69g5faw', initial: false }),
+    '/thread/loomcamp_01arz3ndektsv4rrffq69g5faw',
+  );
+});
+
+test('a6_f36_1 native-intent: valid loom thread deep link maps to /thread/<id> (full URL and stripped path)', () => {
+  assert.equal(resolveSystemPath({ path: DEEP_LINK_VALID_URL, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(resolveSystemPath({ path: `/thread/${THREAD_SECOND}`, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(resolveSystemPath({ path: `thread/${THREAD_SECOND}`, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(
+    resolveSystemPath({ path: 'loom://thread/loomcamp_01arz3ndektsv4rrffq69g5fax', initial: false }),
+    '/thread/loomcamp_01arz3ndektsv4rrffq69g5fax',
+  );
+});
+
+test('a6_f36_2 native-intent: valid loom thread deep link maps to /thread/<id> (full URL and stripped path)', () => {
+  assert.equal(resolveSystemPath({ path: DEEP_LINK_VALID_URL, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(resolveSystemPath({ path: `/thread/${THREAD_SECOND}`, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(resolveSystemPath({ path: `thread/${THREAD_SECOND}`, initial: false }), `/thread/${THREAD_SECOND}`);
+  assert.equal(
+    resolveSystemPath({ path: 'loom://thread/loomcamp_01arz3ndektsv4rrffq69g5fay', initial: false }),
+    '/thread/loomcamp_01arz3ndektsv4rrffq69g5fay',
+  );
+});
+
 test('native-intent: invalid loom deep links map to / so RootLayout never unmounts', () => {
   for (const input of [
     DEEP_LINK_INVALID_URL,

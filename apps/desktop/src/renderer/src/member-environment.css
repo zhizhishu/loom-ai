@@ -4,7 +4,6 @@
 .member-environment-entry:hover { color: var(--ink); }
 .member-environment-entry > svg { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform 120ms; }
 .member-environment-disclosure[open] > summary > svg { transform: rotate(0); }
-.member-environment-entry small { margin-left: 4px; color: var(--muted); font-size: 11px; }
 .member-environment-body { padding-top: 8px; }
 .member-environment-json { display: block; box-sizing: border-box; width: 100%; resize: none; min-height: 104px; max-height: min(360px, 45vh); overflow-y: auto; border: 1px solid var(--settings-field-line); border-radius: 6px; background: var(--input); color: var(--ink); padding: 10px 12px; font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; caret-color: var(--ink); }
 .member-environment-json::placeholder { color: var(--muted); opacity: 1; }
@@ -18,8 +17,6 @@
 .legacy-error { grid-column: 2/-1; }
 .diagnostics-section > .section-heading > .health-score { flex-shrink: 0; white-space: nowrap; }
 .handled-environment-archives { margin-top: 16px; color: var(--muted); font-size: 12px; }
-.handled-environment-archives > summary { cursor: pointer; width: fit-content; min-height: 30px; padding-block: 5px; }
-.handled-environment-archives > div { margin-top: 8px; }
 .handled-environment-archives .diagnostics-issue { margin-bottom: 10px; }
 
 @media (max-width: 767px) {
@@ -31,8 +28,6 @@
 @media (prefers-reduced-motion: reduce) { .member-environment-entry > svg { transition: none; } }
 
 .environment-inherit-row { display: flex; align-items: center; gap: 14px; justify-content: space-between; margin-bottom: 12px; min-height: 30px; }
-.environment-inherit-row > label { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 12px; cursor: pointer; min-height: 30px; }
-.environment-inherit-row input { width: 14px; height: 14px; margin: 0; flex: none; accent-color: var(--conversation-action); cursor: pointer; }
 .environment-text-link.quiet-button { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 3px 0; border: 0; background: transparent; box-shadow: none; border-radius: 0; color: var(--muted); font-size: 12px; font-weight: 400; }
 .environment-text-link.quiet-button:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; background: transparent; }
 .environment-text-link svg { width: 12px; height: 12px; transform: rotate(-90deg); }
@@ -52,7 +47,6 @@
 @media (max-width: 767px) {
   .environment-inherit-row { flex-wrap: wrap; gap: 0 12px; }
   .environment-inherit-row > label, .environment-text-link.quiet-button { min-height: 44px; }
-  .environment-inherit-row input { width: 16px; height: 16px; }
   .common-environment-section { margin-top: 16px; padding-top: 16px; }
   .common-environment-help { width: 44px; height: 44px; }
 }

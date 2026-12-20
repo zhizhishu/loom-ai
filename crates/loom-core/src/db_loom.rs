@@ -274,8 +274,7 @@ mod tests {
     use crate::collaboration::ProjectBindingKind;
     use crate::command::{ActorRef, CommandEnvelope};
     use crate::loom::{
-        LoomPlanImportCriterion, LoomPlanImportDependency, LoomPlanImportInput, LoomPlanImportTask,
-        dependencies_list, plan_get, plan_import, tasks_list,
+        LoomPlanImportCriterion, LoomPlanImportInput, LoomPlanImportTask, plan_import,
     };
     use crate::mission::{CreateMissionCommand, MissionService};
     use uuid::Uuid;

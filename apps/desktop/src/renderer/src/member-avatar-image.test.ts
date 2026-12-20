@@ -24,6 +24,51 @@ describe('member avatar image limits', () => {
     })
   })
 
+  it('a6_f34_0 normalizes without upsampling and caps the longest edge', () => {
+    expect(normalizedMemberAvatarDimensions(1024, 1600)).toEqual({
+      width: 1024,
+      height: 1600
+    })
+    expect(normalizedMemberAvatarDimensions(3200, 2400)).toEqual({
+      width: 2048,
+      height: 1536
+    })
+    expect(normalizedMemberAvatarDimensions(3000, 4000)).toEqual({
+      width: 1536,
+      height: 2048
+    })
+  })
+
+  it('a6_f34_2 normalizes without upsampling and caps the longest edge', () => {
+    expect(normalizedMemberAvatarDimensions(1024, 1600)).toEqual({
+      width: 1024,
+      height: 1600
+    })
+    expect(normalizedMemberAvatarDimensions(4096, 3072)).toEqual({
+      width: 2048,
+      height: 1536
+    })
+    expect(normalizedMemberAvatarDimensions(3000, 4000)).toEqual({
+      width: 1536,
+      height: 2048
+    })
+  })
+
+  it('a6_f34_1 normalizes without upsampling and caps the longest edge', () => {
+    expect(normalizedMemberAvatarDimensions(1024, 1600)).toEqual({
+      width: 1024,
+      height: 1600
+    })
+    expect(normalizedMemberAvatarDimensions(3600, 2700)).toEqual({
+      width: 2048,
+      height: 1536
+    })
+    expect(normalizedMemberAvatarDimensions(3000, 4000)).toEqual({
+      width: 1536,
+      height: 2048
+    })
+  })
+
   it('rejects invalid, oversized and excessive-area dimensions', () => {
     for (const [width, height] of [
       [0, 512],

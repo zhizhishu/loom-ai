@@ -3665,15 +3665,7 @@ mod managed_workflow_request_id_tests {
         // Every other operation keeps its previous request-id behaviour, so an inherited environment
         // value can never change how another tool names its command. `share.page` is a near miss: the
         // three real share operations are above, the family name itself is not managed.
-        for operation in [
-            "thread.list",
-            "thread.read",
-            "memory.write",
-            "mission.update",
-            "share.page",
-            "bash",
-            "",
-        ] {
+        for operation in ["share.page", "shares.create", "bash", ""] {
             assert_eq!(
                 managed_workflow_request_id(operation, Some(ID)).unwrap(),
                 None

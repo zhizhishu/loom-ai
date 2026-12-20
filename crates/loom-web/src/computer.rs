@@ -151,16 +151,6 @@ pub(crate) fn tenant_of(session: &Session) -> Option<&str> {
     (!session.is_cloud_owner()).then_some(session.cloud_user_id.as_str())
 }
 
-/// The legacy Owner entries of this module. A Member holds a real session but is never the
-/// Owner, so every old entry refuses it before reading a node, a device or a lease.
-pub(crate) fn owner_only(session: &Session) -> Result<(), &'static str> {
-    if session.is_cloud_owner() {
-        Ok(())
-    } else {
-        Err("computer_owner_session_required")
-    }
-}
-
 /// The Host's own desktop belongs to the Owner tenant. A `Some(_)` tenant is a Member and
 /// may only drive its own paired node; this machine's screen and input stay closed to it.
 pub(crate) fn tenant_local_allowed(tenant_id: Option<&str>) -> Result<(), &'static str> {
@@ -2653,29 +2643,7 @@ async fn node_access(
     }
 }
 
-/// Per-node port of `status`. Metadata only: it probes the device and never
-/// captures, so a node selector can name a screen without consent.
-///
-/// Legacy Owner entry: the Owner tenant only. It cannot reach a Member-owned node.
-#[allow(dead_code)]
-pub(crate) async fn node_status(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_status_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_status`]. The tenant comes from the verified session, so the same
+/// Per-node device status. The tenant comes from the verified session, so the same
 /// route serves a Member for its own node and a share grantee for the node it was granted.
 /// Metadata only: any of the three scopes names the device, and no scope ever returns pixels.
 pub(crate) async fn node_status_for_tenant(
@@ -2715,28 +2683,7 @@ pub(crate) async fn node_status_for_tenant(
     }
 }
 
-/// Legacy Owner entry for [`node_preview`].
-#[allow(dead_code)]
-pub(crate) async fn node_preview(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-    body: Result<Json<PreviewBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_preview_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-        body,
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_preview`]. A stateless capture, so it needs the capture scope
+/// Per-node preview. A stateless capture, so it needs the capture scope
 /// exactly: a control-only share is refused (`computer_share_denied`), never given a
 /// single frame.
 pub(crate) async fn node_preview_for_tenant(
@@ -2770,28 +2717,7 @@ pub(crate) async fn node_preview_for_tenant(
     }
 }
 
-/// Legacy Owner entry for [`node_view`].
-#[allow(dead_code)]
-pub(crate) async fn node_view(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-    body: Result<Json<ViewBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_view_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-        body,
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_view`].
+/// Start a view on a node.
 ///
 /// A view is the one admission that needs no pixels: the capture scope creates a capture
 /// view, and a control-only share creates a view that can bind a lease but can never
@@ -2837,28 +2763,7 @@ pub(crate) async fn node_view_for_tenant(
     }
 }
 
-/// Legacy Owner entry for [`node_frame`].
-#[allow(dead_code)]
-pub(crate) async fn node_frame(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-    body: Result<Json<FrameBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_frame_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-        body,
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_frame`].
+/// Capture a frame from a node.
 ///
 /// Two checks hold the same share decision twice: the call is admitted against the capture
 /// scope before the device is touched, and the guard re-proves that exact proof while the
@@ -2908,28 +2813,7 @@ pub(crate) async fn node_frame_for_tenant(
     }
 }
 
-/// Legacy Owner entry for [`node_control`].
-#[allow(dead_code)]
-pub(crate) async fn node_control(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-    body: Result<Json<ControlBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_control_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-        body,
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_control`]. Taking the device is control exactly: a view-only share
+/// Acquire control of a node. Taking the device is control exactly: a view-only share
 /// cannot type, and the assistant-delegation scope never stands in for it.
 pub(crate) async fn node_control_for_tenant(
     State(state): State<WebState>,
@@ -2974,28 +2858,7 @@ pub(crate) async fn node_control_for_tenant(
     }
 }
 
-/// Legacy Owner entry for [`node_heartbeat`].
-#[allow(dead_code)]
-pub(crate) async fn node_heartbeat(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-    body: Result<Json<HeartbeatBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_heartbeat_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-        body,
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_heartbeat`].
+/// Renew a node control lease.
 ///
 /// Renewal is an authorization decision: the same share is re-proved while the device gate
 /// is held, immediately before `expiresAt` moves forward.
@@ -3042,28 +2905,7 @@ pub(crate) async fn node_heartbeat_for_tenant(
     }
 }
 
-/// Legacy Owner entry for [`node_release`].
-#[allow(dead_code)]
-pub(crate) async fn node_release(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-    body: Result<Json<ReleaseBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_release_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-        body,
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_release`]. Handing the device back is teardown, so any scope the
+/// Release control of a node. Handing the device back is teardown, so any scope the
 /// proof still carries may do it: a share that lost control must never be unable to
 /// release the physical input it took.
 pub(crate) async fn node_release_for_tenant(
@@ -3104,28 +2946,7 @@ pub(crate) async fn node_release_for_tenant(
     }
 }
 
-/// Legacy Owner entry for [`node_stop`].
-#[allow(dead_code)]
-pub(crate) async fn node_stop(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-    body: Result<Json<StopBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_stop_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-        body,
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_stop`]. Teardown of one view, so any scope the proof still carries
+/// Stop a node view. Teardown of one view, so any scope the proof still carries
 /// may stop it.
 pub(crate) async fn node_stop_for_tenant(
     State(state): State<WebState>,
@@ -3162,28 +2983,7 @@ pub(crate) async fn node_stop_for_tenant(
     }
 }
 
-/// Legacy Owner entry for [`node_input`].
-#[allow(dead_code)]
-pub(crate) async fn node_input(
-    State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(node_id): Path<String>,
-    body: Result<Json<InputBody>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    if let Err(code) = owner_only(&session) {
-        return reject(code);
-    }
-    node_input_for_tenant(
-        State(state),
-        Extension(session),
-        Path(node_id),
-        Query(SurfaceQuery::default()),
-        body,
-    )
-    .await
-}
-
-/// Tenant-scoped [`node_input`]. Control exactly: `view` alone reaches no synthetic input,
+/// Send input to a node. Control exactly: `view` alone reaches no synthetic input,
 /// and `agent_control` alone is the delegation right, not the right to type. The guard
 /// re-proves the very same share while the device gate is held, immediately before the OS
 /// call, so an input queued behind a revocation can no longer be injected.

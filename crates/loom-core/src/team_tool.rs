@@ -5953,6 +5953,302 @@ mod tests {
     }
 
     #[test]
+    fn a6_f12_3() {
+        let mut fixture = Fixture::new();
+        let runtime = ExecutionRuntimeService::default();
+        let execution = runtime
+            .load_agent_run_execution(
+                &fixture.database,
+                &fixture.source_run_id,
+                fixture.source_epoch,
+            )
+            .unwrap()
+            .unwrap();
+        let envelope = CommandEnvelope {
+            command_id: "stable-recovery-terminal".to_string(),
+            actor: ActorRef::System {
+                component_id: "runtime-adapter:codex-cli".to_string(),
+            },
+            camp_id: Some(fixture.camp_id.clone()),
+            expected_versions: Vec::new(),
+            execution_epoch: None,
+            payload: SucceedAgentRunCommand {
+                agent_run_id: fixture.source_run_id.clone(),
+                expected_version: execution.version,
+                execution_epoch: fixture.source_epoch,
+                native_turn_id: "recovery-turn".to_string(),
+                final_output: "note 42".to_string(),
+                missing_send_recovery_candidate: Some(MissingSendRecoveryCandidate::new(
+                    MissingSendRecoveryBoundary::CodexCompletedTurn,
+                    "note 42",
+                )),
+                ending_git_observation: None,
+            },
+        };
+        let first = runtime
+            .succeed_agent_run(&mut fixture.database, &envelope)
+            .unwrap();
+        let replay = runtime
+            .succeed_agent_run(&mut fixture.database, &envelope)
+            .unwrap();
+        assert!(!first.replayed);
+        assert!(replay.replayed);
+        assert_eq!(first.result.payload, replay.result.payload);
+        assert_eq!(
+            fixture
+                .database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM camp_message WHERE source_agent_run_id = ?1",
+                    [&fixture.source_run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+
+        let late_invocation =
+            fixture.public_send_invocation("late-after-recovery", "too late", &[]);
+        let late_send =
+            TeamToolService::default().send_public_message(&mut fixture.database, &late_invocation);
+        assert!(late_send.is_err());
+        assert_eq!(
+            fixture
+                .database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM camp_message WHERE source_agent_run_id = ?1",
+                    [&fixture.source_run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn a6_f12_2() {
+        let mut fixture = Fixture::new();
+        let runtime = ExecutionRuntimeService::default();
+        let execution = runtime
+            .load_agent_run_execution(
+                &fixture.database,
+                &fixture.source_run_id,
+                fixture.source_epoch,
+            )
+            .unwrap()
+            .unwrap();
+        let envelope = CommandEnvelope {
+            command_id: "stable-recovery-terminal".to_string(),
+            actor: ActorRef::System {
+                component_id: "runtime-adapter:codex-cli".to_string(),
+            },
+            camp_id: Some(fixture.camp_id.clone()),
+            expected_versions: Vec::new(),
+            execution_epoch: None,
+            payload: SucceedAgentRunCommand {
+                agent_run_id: fixture.source_run_id.clone(),
+                expected_version: execution.version,
+                execution_epoch: fixture.source_epoch,
+                native_turn_id: "recovery-turn".to_string(),
+                final_output: "已完成".to_string(),
+                missing_send_recovery_candidate: Some(MissingSendRecoveryCandidate::new(
+                    MissingSendRecoveryBoundary::CodexCompletedTurn,
+                    "已完成",
+                )),
+                ending_git_observation: None,
+            },
+        };
+        let first = runtime
+            .succeed_agent_run(&mut fixture.database, &envelope)
+            .unwrap();
+        let replay = runtime
+            .succeed_agent_run(&mut fixture.database, &envelope)
+            .unwrap();
+        assert!(!first.replayed);
+        assert!(replay.replayed);
+        assert_eq!(first.result.payload, replay.result.payload);
+        assert_eq!(
+            fixture
+                .database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM camp_message WHERE source_agent_run_id = ?1",
+                    [&fixture.source_run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+
+        let late_invocation =
+            fixture.public_send_invocation("late-after-recovery", "too late", &[]);
+        let late_send =
+            TeamToolService::default().send_public_message(&mut fixture.database, &late_invocation);
+        assert!(late_send.is_err());
+        assert_eq!(
+            fixture
+                .database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM camp_message WHERE source_agent_run_id = ?1",
+                    [&fixture.source_run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn a6_f12_0() {
+        let mut fixture = Fixture::new();
+        let runtime = ExecutionRuntimeService::default();
+        let execution = runtime
+            .load_agent_run_execution(
+                &fixture.database,
+                &fixture.source_run_id,
+                fixture.source_epoch,
+            )
+            .unwrap()
+            .unwrap();
+        let envelope = CommandEnvelope {
+            command_id: "stable-recovery-terminal".to_string(),
+            actor: ActorRef::System {
+                component_id: "runtime-adapter:codex-cli".to_string(),
+            },
+            camp_id: Some(fixture.camp_id.clone()),
+            expected_versions: Vec::new(),
+            execution_epoch: None,
+            payload: SucceedAgentRunCommand {
+                agent_run_id: fixture.source_run_id.clone(),
+                expected_version: execution.version,
+                execution_epoch: fixture.source_epoch,
+                native_turn_id: "recovery-turn".to_string(),
+                final_output: "done".to_string(),
+                missing_send_recovery_candidate: Some(MissingSendRecoveryCandidate::new(
+                    MissingSendRecoveryBoundary::CodexCompletedTurn,
+                    "done",
+                )),
+                ending_git_observation: None,
+            },
+        };
+        let first = runtime
+            .succeed_agent_run(&mut fixture.database, &envelope)
+            .unwrap();
+        let replay = runtime
+            .succeed_agent_run(&mut fixture.database, &envelope)
+            .unwrap();
+        assert!(!first.replayed);
+        assert!(replay.replayed);
+        assert_eq!(first.result.payload, replay.result.payload);
+        assert_eq!(
+            fixture
+                .database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM camp_message WHERE source_agent_run_id = ?1",
+                    [&fixture.source_run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+
+        let late_invocation =
+            fixture.public_send_invocation("late-after-recovery", "too late", &[]);
+        let late_send =
+            TeamToolService::default().send_public_message(&mut fixture.database, &late_invocation);
+        assert!(late_send.is_err());
+        assert_eq!(
+            fixture
+                .database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM camp_message WHERE source_agent_run_id = ?1",
+                    [&fixture.source_run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn a6_f12_1() {
+        let mut fixture = Fixture::new();
+        let runtime = ExecutionRuntimeService::default();
+        let execution = runtime
+            .load_agent_run_execution(
+                &fixture.database,
+                &fixture.source_run_id,
+                fixture.source_epoch,
+            )
+            .unwrap()
+            .unwrap();
+        let envelope = CommandEnvelope {
+            command_id: "stable-recovery-terminal".to_string(),
+            actor: ActorRef::System {
+                component_id: "runtime-adapter:codex-cli".to_string(),
+            },
+            camp_id: Some(fixture.camp_id.clone()),
+            expected_versions: Vec::new(),
+            execution_epoch: None,
+            payload: SucceedAgentRunCommand {
+                agent_run_id: fixture.source_run_id.clone(),
+                expected_version: execution.version,
+                execution_epoch: fixture.source_epoch,
+                native_turn_id: "recovery-turn".to_string(),
+                final_output: "résumé".to_string(),
+                missing_send_recovery_candidate: Some(MissingSendRecoveryCandidate::new(
+                    MissingSendRecoveryBoundary::CodexCompletedTurn,
+                    "résumé",
+                )),
+                ending_git_observation: None,
+            },
+        };
+        let first = runtime
+            .succeed_agent_run(&mut fixture.database, &envelope)
+            .unwrap();
+        let replay = runtime
+            .succeed_agent_run(&mut fixture.database, &envelope)
+            .unwrap();
+        assert!(!first.replayed);
+        assert!(replay.replayed);
+        assert_eq!(first.result.payload, replay.result.payload);
+        assert_eq!(
+            fixture
+                .database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM camp_message WHERE source_agent_run_id = ?1",
+                    [&fixture.source_run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+
+        let late_invocation =
+            fixture.public_send_invocation("late-after-recovery", "too late", &[]);
+        let late_send =
+            TeamToolService::default().send_public_message(&mut fixture.database, &late_invocation);
+        assert!(late_send.is_err());
+        assert_eq!(
+            fixture
+                .database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM camp_message WHERE source_agent_run_id = ?1",
+                    [&fixture.source_run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
     fn invalid_addressing_reports_all_offenders_and_leaves_no_partial_facts() {
         let mut fixture = Fixture::new();
         let service = TeamToolService::default();

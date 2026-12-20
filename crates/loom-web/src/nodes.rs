@@ -856,6 +856,7 @@ impl Hub {
     /// the capability model: an unauthenticated node presents the code and inherits
     /// the tenant that minted it, which is why a code is minted by the tenant whose
     /// machine it may become and never by anyone else.
+    #[cfg(test)]
     pub(crate) async fn redeem_pairing_ticket_for_tenant(
         &self,
         tenant_id: Option<&str>,
@@ -2236,6 +2237,7 @@ impl Hub {
     /// One node, in the same shape [`Self::list_nodes_for_tenant`] returns. A node
     /// another tenant owns answers `node_not_found`, exactly like an id this Host
     /// never paired.
+    #[cfg(test)]
     pub async fn get_node_for_tenant(
         &self,
         tenant_id: Option<&str>,
@@ -9148,6 +9150,26 @@ mod tests {
         for job in jobs {
             job.abort();
             let _ = job.await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod a6_f45 {
+    use super::*;
+    #[test]
+    fn generated_contract() {
+        for port in [443u16, 444, 8443, 65535] {
+            for name in ["panel.example.invalid", "a.example.invalid"] {
+                let expected = url::Url::parse(&format!("https://{name}:{port}")).unwrap();
+                assert!(host_matches_origin(
+                    &format!("{}:{port}", name.to_ascii_uppercase()),
+                    &expected
+                ));
+                if port == 443 {
+                    assert!(host_matches_origin(name, &expected));
+                }
+            }
         }
     }
 }

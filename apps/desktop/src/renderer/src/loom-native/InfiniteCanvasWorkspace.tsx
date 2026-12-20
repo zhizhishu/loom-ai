@@ -15,7 +15,7 @@ import {
 } from 'react'
 import type { PiModelProviderSettings } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
-import { useUiText } from '../interface-language'
+import { useInterfaceLanguage, useUiText } from '../interface-language'
 import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
 import { Icon } from './icons'
 import { canvasImageData, generateCanvasImage } from './canvas-image-gen'
@@ -222,6 +222,23 @@ function downloadImageDataUrl(image: string, name: string): void {
   anchor.remove()
 }
 
+interface CullBounds { left: number; top: number; right: number; bottom: number }
+
+function canvasCullBounds(view: CanvasViewport, width: number, height: number): CullBounds {
+  // Keep one screen-space tile of overscan; snap outwards so small pans usually
+  // only update the world transform rather than rebuilding the visible projection.
+  const tile = 128
+  return {
+    left: (Math.floor(-view.x / tile) - 1) * tile / view.zoom,
+    top: (Math.floor(-view.y / tile) - 1) * tile / view.zoom,
+    right: (Math.ceil((width - view.x) / tile) + 1) * tile / view.zoom,
+    bottom: (Math.ceil((height - view.y) / tile) + 1) * tile / view.zoom
+  }
+}
+function intersects(b: CullBounds, left: number, top: number, right: number, bottom: number): boolean {
+  return left <= b.right && right >= b.left && top <= b.bottom && bottom >= b.top
+}
+
 export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWorkspaceProps) {
   const t = useUiText()
   const tRef = useRef(t)
@@ -240,6 +257,13 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
   cardsRef.current = board.cards
 
   const viewportRef = useRef<CanvasViewport>(boot.viewport)
+  const stageSize = useRef({ width: typeof window === 'undefined' ? 1280 : window.innerWidth,
+    height: typeof window === 'undefined' ? 800 : window.innerHeight })
+  const [bounds, setBounds] = useState(() => canvasCullBounds(boot.viewport, stageSize.current.width, stageSize.current.height))
+  const [focusedCardId, setFocusedCardId] = useState<string | null>(null)
+  const [movingCards, setMovingCards] = useState<ReadonlySet<string> | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  const showAllLabel = useInterfaceLanguage() === 'en' ? 'Show all cards and connections' : '显示全部卡片和连线'
   const [zoomPercent, setZoomPercent] = useState(() => Math.round(boot.viewport.zoom * 100))
   const [tool, setTool] = useState<CanvasTool>('select')
   const [spaceHeld, setSpaceHeld] = useState(false)
@@ -292,6 +316,8 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     }
     const surface = surfaceRef.current
     if (surface) {
+      const next = canvasCullBounds(view, stageSize.current.width, stageSize.current.height)
+      setBounds(prev => prev.left === next.left && prev.top === next.top && prev.right === next.right && prev.bottom === next.bottom ? prev : next)
       surface.style.setProperty('--ic-dot-gap', `${CANVAS_DOT_GAP * view.zoom}px`)
       surface.style.setProperty('--ic-dot-x', `${view.x}px`)
       surface.style.setProperty('--ic-dot-y', `${view.y}px`)
@@ -361,7 +387,20 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
   }, [saveNow])
 
   useEffect(() => { scheduleSave() }, [workspace, scheduleSave])
-  useLayoutEffect(() => { paintViewport() }, [paintViewport])
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current
+    const measure = () => {
+      // Only read layout when the stage changes size, not after every pan transform.
+      stageSize.current = { width: surface?.clientWidth || window.innerWidth, height: surface?.clientHeight || window.innerHeight }
+    }
+    measure()
+    paintViewport()
+    const resized = () => { measure(); drawViewport() }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resized)
+    if (surface && observer) observer.observe(surface)
+    window.addEventListener('resize', resized)
+    return () => { observer?.disconnect(); window.removeEventListener('resize', resized) }
+  }, [paintViewport, drawViewport])
   // The canvas receives space/delete/paste straight away, without stealing focus
   // from a dialog or another app surface that opened later.
   useEffect(() => {
@@ -724,6 +763,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
   const cancelActiveGesture = useCallback(() => {
     const gesture = gestureRef.current
     if (gesture) restoreGestureDom(gesture)
+    setMovingCards(null)
     gestureRef.current = null
     pendingArrowRef.current = null
     setTempArrow(null)
@@ -948,6 +988,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
       scheduleSave()
     }
     gestureRef.current = null
+    setMovingCards(null)
     pendingArrowRef.current = null
     releasePointer(event.pointerId)
     setPanning(false)
@@ -987,6 +1028,8 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     if (event.pointerType === 'touch') touchRef.current.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     capturePointer(event.pointerId)
     const moving = card.kind === 'group' ? [card, ...cardsInsideGroup(card, cardsRef.current)] : [card]
+    const movingIds = new Set(moving.map(item => item.id))
+    setMovingCards(movingIds)
     gestureRef.current = {
       kind: 'drag',
       pointerId: event.pointerId,
@@ -994,7 +1037,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
       latest: { x: event.clientX, y: event.clientY },
       moved: false,
       cardId: card.id,
-      movingIds: new Set(moving.map(item => item.id)),
+      movingIds,
       startRects: new Map(moving.map(item => [item.id, { x: item.x, y: item.y, width: item.width, height: item.height }]))
     }
     try { rootRef.current?.focus({ preventScroll: true }) } catch { rootRef.current?.focus() }
@@ -1008,6 +1051,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     setSelectedArrowId(null)
     if (event.pointerType === 'touch') touchRef.current.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     capturePointer(event.pointerId)
+    setMovingCards(new Set([card.id]))
     gestureRef.current = {
       kind: 'resize',
       pointerId: event.pointerId,
@@ -1171,6 +1215,36 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
 
   const selectedArrow = board.arrows.find(arrow => arrow.id === selectedArrowId) ?? null
   const cardById = useMemo(() => new Map(board.cards.map(card => [card.id, card])), [board.cards])
+  const visibleCards = useMemo(() => showAll ? board.cards : board.cards.filter(card =>
+    card.id === selectedCardId || card.id === focusedCardId || movingCards?.has(card.id) ||
+    card.id === tempArrow?.fromCardId || card.id === tempArrow?.toCardId ||
+    card.id === selectedArrow?.from.cardId || card.id === selectedArrow?.to.cardId ||
+    card.id === previewCard?.id || card.id === referenceCard?.id ||
+    intersects(bounds, card.x, card.y, card.x + card.width, card.y + card.height)
+  ), [board.cards, bounds, focusedCardId, movingCards, previewCard?.id, referenceCard?.id, selectedArrow,
+    selectedCardId, showAll, tempArrow?.fromCardId, tempArrow?.toCardId])
+  // Endpoint visibility alone is insufficient: a curve or its label can cross
+  // the viewport while BOTH cards are offscreen. Hulls are conservative.
+  const arrowShapes = useMemo(() => board.arrows.flatMap(arrow => {
+    const from = cardById.get(arrow.from.cardId)
+    const to = cardById.get(arrow.to.cardId)
+    if (!from || !to) return []
+    const geometry = arrowGeometry(from, arrow.from.side, to, arrow.to.side)
+    const { start, c1, c2, end } = geometry
+    return [{
+      arrow, geometry,
+      left: Math.min(start.x, c1.x, c2.x, end.x) - 16,
+      right: Math.max(start.x, c1.x, c2.x, end.x) + 16,
+      top: Math.min(start.y, c1.y, c2.y, end.y) - 16,
+      bottom: Math.max(start.y, c1.y, c2.y, end.y) + 16
+    }]
+  }), [board.arrows, cardById])
+  const visibleArrows = useMemo(() => showAll ? arrowShapes : arrowShapes.filter(shape => {
+    const { arrow, geometry: { label } } = shape
+    return arrow.id === selectedArrowId || intersects(bounds, shape.left, shape.top, shape.right, shape.bottom) ||
+      (!!arrow.label && intersects(bounds, label.x - arrow.label.length * 16, label.y - 16,
+        label.x + arrow.label.length * 16, label.y + 16))
+  }), [arrowShapes, bounds, selectedArrowId, showAll])
   const selectedArrowGeometry = useMemo(() => {
     if (!selectedArrow) return null
     const from = cardById.get(selectedArrow.from.cardId)
@@ -1237,11 +1311,14 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
         <div className="ln-canvas-board-actions">
           <button type="button" className="ln-canvas-quiet" onClick={openRenameBoard}>{t('重命名画板')}</button>
           <button type="button" className="ln-canvas-quiet" onClick={() => setDeleteBoardOpen(true)}>{t('删除画板')}</button>
+          <button type="button" className="ln-canvas-quiet" aria-pressed={showAll} onClick={() => setShowAll(previous => !previous)}>{showAllLabel}</button>
         </div>
       </header>
 
       <div
         ref={surfaceRef}
+        onFocusCapture={event => setFocusedCardId(event.target.closest<HTMLElement>('[data-card-id]')?.dataset.cardId ?? null)}
+        onBlurCapture={() => setFocusedCardId(null)}
         className="ln-canvas-stage"
         data-panning={panning ? 'true' : undefined}
         data-drop-active={dropActive ? 'true' : undefined}
@@ -1256,7 +1333,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
         onDrop={onDrop}
       >
         <div ref={worldRef} className="ln-canvas-world" style={{ transform: `translate3d(${boot.viewport.x}px, ${boot.viewport.y}px, 0) scale(${boot.viewport.zoom})` }}>
-          {board.cards.map(card => (
+          {visibleCards.map(card => (
             <CardView
               key={card.id}
               card={card}
@@ -1266,11 +1343,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
             />
           ))}
           <svg className="ln-canvas-arrows" width="1" height="1" aria-hidden="true">
-            {board.arrows.map(arrow => {
-              const from = cardById.get(arrow.from.cardId)
-              const to = cardById.get(arrow.to.cardId)
-              if (!from || !to) return null
-              const geometry = arrowGeometry(from, arrow.from.side, to, arrow.to.side)
+            {visibleArrows.map(({ arrow, geometry }) => {
               const path = arrowPathData(geometry)
               const selected = arrow.id === selectedArrowId
               return (

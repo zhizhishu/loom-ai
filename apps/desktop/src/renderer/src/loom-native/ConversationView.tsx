@@ -20,7 +20,9 @@ import { MessageAttachments, PendingAttachments, addPickedAttachments, pasteAtta
 import { USER_ATTACHMENT_ACCEPT } from './user-attachments'
 import { RunEventLine, RunningActivity, ThinkingLoader } from './RunningActivity'
 import { ThinkingBubbles, ThinkingShell } from './ThinkingBubble'
-import { chatThinkingAnchors, chatThinkingByRun, thinkingEntryKey, type ChatThinkingEntry } from './thinking-projection'
+import { snapshotThinkingByRun, toolEvidenceRevision } from './useLoomData'
+export { mergeLiveThinking, snapshotLiveThinking, type LiveThinkingUpdate } from './useLoomData'
+import { chatThinkingAnchors } from './thinking-projection'
 import { manualRetryUx } from './retry-ux'
 import { formatExecutionDuration } from '../execution-run-summary'
 import { agentRunPresentation, buildLiveExecutionProgress, liveRuntimeEventFromExecutionEvidence } from '../../../shared/execution-presentation'
@@ -101,80 +103,6 @@ function optionalSnapshotField(snapshot: ThreadSnapshot | null | undefined, fiel
 /** 非负有限数；其它一律当「没有这个事实」，绝不用 0 兜底伪造。 */
 function optionalCount(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
-}
-
-/**
- * 运行中的思考正文更新（Core 已遮蔽后的**整段**正文，不是 delta 原文）：
- * `{ agentRunId, executionEpoch, itemId, text, updatedAt }`。缺字段的行整行跳过。
- *
- * **现状：Core 还没有下发这个字段。** 没有这个字段时本文件完全按已封口块渲染，
- * 不假装有逐 token 流式；它只是留给以后真正有整段更新时的现成入口。
- */
-export type LiveThinkingUpdate = {
-  agentRunId: string
-  executionEpoch: number
-  itemId: string
-  text: string
-  updatedAt: string
-}
-
-export function snapshotLiveThinking(snapshot: ThreadSnapshot | null | undefined): LiveThinkingUpdate[] {
-  const raw = optionalSnapshotField(snapshot, 'liveThinking')
-  if (!Array.isArray(raw)) return []
-  const updates: LiveThinkingUpdate[] = []
-  for (const entry of raw) {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
-    const row = entry as Record<string, unknown>
-    if (typeof row.agentRunId !== 'string' || row.agentRunId === '') continue
-    const executionEpoch = optionalCount(row.executionEpoch)
-    if (executionEpoch === null) continue
-    if (typeof row.itemId !== 'string' || row.itemId === '') continue
-    if (typeof row.text !== 'string' || row.text.trim() === '') continue
-    updates.push({
-      agentRunId: row.agentRunId,
-      executionEpoch,
-      itemId: row.itemId,
-      text: row.text,
-      updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : ''
-    })
-  }
-  return updates
-}
-
-/**
- * 把运行中的整段正文并回已封口的思考块：**同一个稳定 key**（`thinkingEntryKey`）就替换正文，
- * 没有就按 run 末尾追加一块（sequence 接在后面）。只接受仍在运行的 run 的更新：run 收尾后
- * 以 Core 封口的那一行为准，绝不拿运行期快照覆盖历史。已有正文不会被更短的一段盖掉。
- * 纯函数，不读时间、不读 DOM。
- */
-export function mergeLiveThinking(
-  byRun: ReadonlyMap<string, readonly ChatThinkingEntry[]>,
-  updates: readonly LiveThinkingUpdate[],
-  runningRunIds: ReadonlySet<string>
-): Map<string, ChatThinkingEntry[]> {
-  const merged = new Map<string, ChatThinkingEntry[]>([...byRun].map(([runId, entries]) => [runId, [...entries]]))
-  for (const update of updates) {
-    if (!runningRunIds.has(update.agentRunId)) continue
-    const key = thinkingEntryKey(update.agentRunId, update.executionEpoch, update.itemId)
-    const entries = merged.get(update.agentRunId) ?? []
-    const at = entries.findIndex(entry => entry.key === key)
-    if (at >= 0) {
-      const entry = entries[at]
-      if (update.text.length >= entry.text.length) {
-        entries[at] = { ...entry, text: update.text, occurredAt: update.updatedAt || entry.occurredAt }
-      }
-      merged.set(update.agentRunId, entries)
-      continue
-    }
-    const sequence = entries.reduce((max, entry) => Math.max(max, entry.sequence), 0) + 1
-    entries.push({
-      key, agentRunId: update.agentRunId, executionEpoch: update.executionEpoch, itemId: update.itemId,
-      sequence, text: update.text, truncated: false, occurredAt: update.updatedAt
-    })
-    entries.sort((left, right) => left.sequence - right.sequence || left.key.localeCompare(right.key))
-    merged.set(update.agentRunId, entries)
-  }
-  return merged
 }
 
 // ------------------------------------------------------------- 子代理审计行（可选投影）
@@ -380,9 +308,9 @@ type ChatToolGroup = {
  * 读取窗口由外层 `RunChatActivity` 持有：运行中常读，终态 run 首次展开后才读；正文收起后
  * 仍然挂着，折叠动画才有东西可动。这里只负责画：错误行、工具组与文件预览错误。
  *
- * 刷新驱动：`liveRevision` 是**当前会话快照对象本身**（`unknown`，只用作依赖值），所以即使 run 的
+ * 刷新驱动：`liveRevision` 是**最近一次授权读取的快照**（`unknown`，只用作依赖值），所以即使 run 的
  * 标量（version / updatedAt / evidence change sequence）与全局事件序号都没变，只要会话重读出新的
- * 快照对象（正文/工具/动作带回来的内存更新），这个尾部窗口也会去拉 `agentRunExecution.changes`。
+ * 快照对象（工具/动作带回来的内存更新，不含已识别的纯正文增量），这个尾部窗口也会去拉 `agentRunExecution.changes`。
  * 浏览器端另有现成的 `client.onInvalidated` resync 通道（tailOnly 分支）作为第二条。
  */
 function RunChatTools({ threadId, run, live, visible, reading }: {
@@ -681,17 +609,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   // 思考气泡（Core 已遮蔽正文）：投影结果按 run 取气泡；稳定 key 去重后重复快照不会多出气泡。
   // 运行中的可选 `liveThinking`（Core 已遮蔽的**整段**正文，不是 delta）按同一个稳定 key 并回来：
   // 已有封口行只换正文不新增气泡，新块接在 run 末尾；run 收尾后一律以 Core 封口行为准。
-  const liveThinking = useMemo(() => snapshotLiveThinking(snapshot), [snapshot])
-  // 只收「当前执行轮次」的整段正文：run 继续对话会把 epoch 推上去，旧轮次的更新不能盖到新快照上。
-  // 过滤在做合并之前（`mergeLiveThinking` 仍是纯函数，签名不变）。
-  const liveThinkingEpochs = useMemo(() => new Map((snapshot?.agentRuns ?? [])
-    .filter(run => run.status === 'running')
-    .map(run => [run.id, run.executionEpoch] as const)), [snapshot?.agentRuns])
-  const currentLiveThinking = useMemo(() => liveThinking.filter(update => liveThinkingEpochs.get(update.agentRunId) === update.executionEpoch),
-    [liveThinking, liveThinkingEpochs])
-  const liveThinkingRunIds = useMemo(() => new Set(liveThinkingEpochs.keys()), [liveThinkingEpochs])
-  const thinkingByRun = useMemo(() => mergeLiveThinking(chatThinkingByRun(snapshot?.executionEvidence), currentLiveThinking, liveThinkingRunIds),
-    [snapshot?.executionEvidence, currentLiveThinking, liveThinkingRunIds])
+  const thinkingByRun = useMemo(() => snapshot ? snapshotThinkingByRun(snapshot) : new Map<string, never[]>(), [snapshot])
   // 有聊天活动的 run（思考块 / 工具证据 / 还在跑）按 run 先后排：同一条助手消息被多个 run 锚定时，
   // 块序与工具行序就是 run 序。旧快照缺 executionEvidenceCount 时按思考块判定，不猜其它的。
   const chatActivityRuns = useMemo(() => (snapshot?.agentRuns ?? [])
@@ -712,10 +630,8 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
     return byMessage
   }, [chatActivityRuns, thinkingAnchors])
   const threadId = snapshot?.thread.id ?? null
-  // 工具尾部窗口的刷新杠杆：**快照对象本身**。全局事件序号不一定前进（内存里的正文/证据更新
-  // 也会重读出新的快照对象），所以只用序号无法保证新鲜；`useExecutionWindow` 只把这个值放进
-  // 依赖数组（类型 `unknown`），同一份快照对象身份稳定，不会在无关重渲染里反复拉取。
-  const snapshotLiveRevision: unknown = snapshot
+  // Only a new authorized read invalidates tools. Masked text patches retain its token.
+  const snapshotLiveRevision = snapshot ? toolEvidenceRevision(snapshot) : null
   const runIsLive = (run: AgentRunView): boolean => CHAT_LIVE_RUN_STATUSES.has(run.status)
   // 「这个 run 在聊天里有东西可画」：思考块，或 Core 已经记账的工具证据计数。
   // 只有非工具证据的收尾 run 不出壳/不加气泡样式——绝不用一个空助手气泡占位。

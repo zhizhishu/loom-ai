@@ -164,9 +164,10 @@ export function conversationItems(
   // Mission threads may be deliberately absent from ordinary navigation groups.
   // They are still actual conversations and must appear in the unified list.
   const listed = new Set(items.map(item => item.threadId))
+  const missing: ConversationItem[] = []
   for (const mission of missions) {
     if (listed.has(mission.threadId)) continue
-    items.unshift({ id: mission.threadId, title: mission.title,
+    missing.push({ id: mission.threadId, title: mission.title,
       subtitle: mission.description || '工作对话', subtitleOrigin: 'mission', agentId: mission.defaultLeadAgentId,
       threadId: mission.threadId, missionId: mission.missionId,
       unread: mission.hasUnread, updatedAt: mission.updatedAt })
@@ -187,7 +188,7 @@ export function conversationItems(
       unread: false,
       updatedAt: null
     }))
-  return [...items, ...orphans]
+  return missing.reverse().concat(items, orphans)
 }
 
 /**

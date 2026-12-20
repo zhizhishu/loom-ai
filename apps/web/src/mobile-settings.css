@@ -2,15 +2,6 @@
 .mobile-settings-workspace{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;background:var(--mobile-page)}
 html[data-mobile-web="true"] .mobile-settings-workspace .settings-nav-header{flex:none;min-height:58px;gap:6px;padding:5px 16px 5px 8px;border-bottom:1px solid var(--line)}
 html[data-mobile-web="true"] .mobile-settings-workspace .settings-nav-header h1{font-size:19px;line-height:1.3;font-weight:600;letter-spacing:-.02em;flex:1;margin:0}
-.mobile-settings-index{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:4px 18px max(24px,env(safe-area-inset-bottom))}
-.settings-index-group{margin-top:18px}
-.settings-index-group h2{margin:0 0 4px 2px;font-size:12px;font-weight:500;line-height:20px;color:var(--muted)}
-.settings-index-rows>button{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:7px 2px;background:transparent;border:0;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
-.settings-index-rows>button>svg:first-child{width:20px;height:20px;color:var(--muted);flex:none}
-.settings-index-rows>button>span{flex:1;min-width:0}
-.settings-index-rows>button>small{max-width:42%;font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:right}
-.settings-index-rows>button>svg:last-child{width:15px;height:15px;flex:none;color:var(--faint)}
-.settings-index-rows>button:active,.settings-index-rows>button:focus-visible{background:var(--neutral-hover)}
 html[data-mobile-web="true"] .mobile-settings-workspace .mobile-settings-detail{display:flex;flex:1;min-height:0;min-width:0;padding:0;overflow:hidden;animation:mobile-page-enter 200ms cubic-bezier(.2,.8,.2,1)}
 html[data-mobile-web="true"] .mobile-settings-workspace .mobile-settings-detail .settings-workbench{display:flex;flex:1;min-width:0;min-height:0}
 html[data-mobile-web="true"] .mobile-settings-workspace .mobile-settings-detail .settings-panel{flex:1;width:100%;max-width:none;min-height:0;min-width:0;overflow:auto;padding:18px 18px max(28px,env(safe-area-inset-bottom));background:var(--mobile-page)}

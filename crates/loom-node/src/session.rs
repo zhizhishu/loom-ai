@@ -2639,3 +2639,18 @@ mod link_timing_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod a6_f50 {
+    use super::*;
+    #[test]
+    fn generated_contract() {
+        for failure in [0, 1, 2, 6, 32, 100] {
+            for sample in [0, 1, 19, 37, 65535, u64::MAX] {
+                let actual = reconnect_delay(failure, sample);
+                assert!(actual >= RECONNECT_MIN && actual <= reconnect_ceiling(failure));
+                assert_eq!(actual, reconnect_delay(failure, sample));
+            }
+        }
+    }
+}

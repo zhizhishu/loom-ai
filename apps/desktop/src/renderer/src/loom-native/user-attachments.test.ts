@@ -99,6 +99,42 @@ describe('user attachment helpers', () => {
     expect(listedAttachmentFiles(null)).toEqual([])
   })
 
+  it('a6_f26_2 takes clipboard files only, so a copied paragraph stays a paragraph', () => {
+    const file = new File(['plain words'], 'shot.png', { type: 'image/png' })
+    expect(clipboardAttachmentFiles({ files: [file] as unknown as FileList })).toEqual([file])
+    expect(clipboardAttachmentFiles({ files: null })).toEqual([])
+    expect(clipboardAttachmentFiles(null)).toEqual([])
+    expect(listedAttachmentFiles([file] as unknown as FileList)).toEqual([file])
+    expect(listedAttachmentFiles(null)).toEqual([])
+  })
+
+  it('a6_f26_0 takes clipboard files only, so a copied paragraph stays a paragraph', () => {
+    const file = new File([''], 'shot.png', { type: 'image/png' })
+    expect(clipboardAttachmentFiles({ files: [file] as unknown as FileList })).toEqual([file])
+    expect(clipboardAttachmentFiles({ files: null })).toEqual([])
+    expect(clipboardAttachmentFiles(null)).toEqual([])
+    expect(listedAttachmentFiles([file] as unknown as FileList)).toEqual([file])
+    expect(listedAttachmentFiles(null)).toEqual([])
+  })
+
+  it('a6_f26_1 takes clipboard files only, so a copied paragraph stays a paragraph', () => {
+    const file = new File(['α'], 'shot.png', { type: 'image/png' })
+    expect(clipboardAttachmentFiles({ files: [file] as unknown as FileList })).toEqual([file])
+    expect(clipboardAttachmentFiles({ files: null })).toEqual([])
+    expect(clipboardAttachmentFiles(null)).toEqual([])
+    expect(listedAttachmentFiles([file] as unknown as FileList)).toEqual([file])
+    expect(listedAttachmentFiles(null)).toEqual([])
+  })
+
+  it('a6_f26_3 takes clipboard files only, so a copied paragraph stays a paragraph', () => {
+    const file = new File(['便签内容'], 'shot.png', { type: 'image/png' })
+    expect(clipboardAttachmentFiles({ files: [file] as unknown as FileList })).toEqual([file])
+    expect(clipboardAttachmentFiles({ files: null })).toEqual([])
+    expect(clipboardAttachmentFiles(null)).toEqual([])
+    expect(listedAttachmentFiles([file] as unknown as FileList)).toEqual([file])
+    expect(listedAttachmentFiles(null)).toEqual([])
+  })
+
   it('turns either preview shape into one blob of its own type', () => {
     const bytes = new Blob(['png'])
     const fromBytes = previewImageBlob({ mediaType: 'image/png', bytes: new Uint8Array([1, 2, 3]) })
