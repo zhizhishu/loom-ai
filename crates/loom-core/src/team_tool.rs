@@ -2307,7 +2307,7 @@ mod tests {
             .unwrap()
         }
 
-        // Historical candidates are seeded explicitly; production writes stay closed.
+        // Historical rows have their original digests and target shapes.
         fn legacy_review(
             &mut self,
             call_id: &str,
@@ -7684,17 +7684,17 @@ mod tests {
         let mut first_memory_id = None;
         for index in 0..8 {
             let created = service
-                .seed_legacy(
+                .create(
                     &mut fixture.database,
                     &user_envelope(
                         &format!("review-quota-hearth-{index}"),
                         None,
                         CreateMemoryCommand {
-                            scope: MemoryScopeKind::Hearth,
+                            scope: MemoryScopeKind::Companion,
                             kind: MemoryKind::Agreement,
                             body: format!("{index}{}", "h".repeat(MEMORY_BODY_MAX_BYTES - 1)),
                             retrieval_keys: vec![format!("review quota {index}")],
-                            companion_agent_id: None,
+                            companion_agent_id: Some("agent_1".to_string()),
                             relationship_agent_ids: Vec::new(),
                             direction: None,
                             directed_actor_agent_id: None,
@@ -7733,7 +7733,7 @@ mod tests {
             .accept_hearth_review_item(&mut fixture.database, &accept)
             .unwrap();
         assert_eq!(rejected.result.status, CommandResultStatus::Rejected);
-        assert_eq!(rejected.result.code, "memory.scope_forbidden");
+        assert_eq!(rejected.result.code, "memory.capacity_exceeded");
         let pending = service
             .list_hearth_review_items(&fixture.database)
             .unwrap()
@@ -7777,8 +7777,8 @@ mod tests {
                 ),
             )
             .unwrap();
-        assert_eq!(accepted.result.status, CommandResultStatus::Rejected);
-        assert_eq!(accepted.result.code, "memory.scope_forbidden");
+        assert_eq!(accepted.result.status, CommandResultStatus::Applied);
+        assert_eq!(accepted.result.payload["companionAgentId"], "agent_1");
     }
 
     #[cfg(feature = "slow-tests")]
@@ -7871,16 +7871,250 @@ mod tests {
                 ),
             )
             .unwrap();
-        assert_eq!(accepted.result.status, CommandResultStatus::Rejected);
-        assert_eq!(accepted.result.code, "memory.scope_forbidden");
+        assert_eq!(accepted.result.status, CommandResultStatus::Applied);
+        let accepted_id = accepted.result.payload["memoryId"].as_str().unwrap();
+        let memory = MemoryService::default()
+            .get(&fixture.database, accepted_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(memory.scope, Some(MemoryScopeKind::Companion));
+        assert_eq!(memory.companion_agent_id.as_deref(), Some("agent_1"));
         assert_eq!(
-            MemoryService::default()
-                .list(&fixture.database)
-                .unwrap()
-                .memories
-                .len(),
-            1
+            memory.creation_origin,
+            Some(MemoryCreationOrigin::AcceptedHearthReview)
         );
+        assert_eq!(
+            memory.current_source_camp_id.as_deref(),
+            Some(fixture.camp_id.as_str())
+        );
+    }
+
+    #[test]
+    fn finished_run_inference_rechecks_provenance_and_settles_once() {
+        let mut fixture = Fixture::new();
+        let service = MemoryService::default();
+        let run = fixture.source_run_id.clone();
+        let camp = fixture.camp_id.clone();
+        let epoch = fixture.source_epoch;
+        let kind = MemoryKind::Preference;
+        let body = "I prefer terminal output without colors.";
+        let proposal = |db: &mut Database, agent: &str, thread: &str, fence: i64, body: &str| {
+            service
+                .propose_companion_candidate(db, agent, thread, &run, fence, kind, body)
+                .unwrap()
+        };
+        assert!(proposal(&mut fixture.database, "agent_1", &camp, epoch, body).is_none());
+        fixture.succeed_run(&run, epoch, "Done.");
+        for (agent, thread, fence) in [
+            ("agent_2", camp.as_str(), epoch),
+            ("agent_1", "other-thread", epoch),
+            ("agent_1", camp.as_str(), epoch + 1),
+        ] {
+            assert!(proposal(&mut fixture.database, agent, thread, fence, body).is_none());
+        }
+        assert!(proposal(&mut fixture.database, "agent_1", &camp, epoch, " ").is_none());
+        assert!(
+            proposal(
+                &mut fixture.database,
+                "agent_1",
+                &camp,
+                epoch,
+                "password=synthetic-value-only-for-testing"
+            )
+            .is_none()
+        );
+        let review = proposal(&mut fixture.database, "agent_1", &camp, epoch, body).unwrap();
+        assert!(proposal(&mut fixture.database, "agent_1", &camp, epoch, body).is_none());
+        let id = service
+            .upsert_inferred_companion_memory(
+                &mut fixture.database,
+                "agent_1",
+                &camp,
+                &run,
+                epoch,
+                kind,
+                body,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            service
+                .upsert_inferred_companion_memory(
+                    &mut fixture.database,
+                    "agent_1",
+                    &camp,
+                    &run,
+                    epoch,
+                    kind,
+                    body
+                )
+                .unwrap(),
+            Some(id)
+        );
+        assert!(proposal(&mut fixture.database, "agent_1", &camp, epoch, body).is_none());
+        let row = service
+            .list_hearth_review_items(&fixture.database)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(row.review_item_id, review);
+        assert_eq!(row.status, "invalidated");
+        assert!(row.candidate_body.is_none());
+        assert_eq!(service.list(&fixture.database).unwrap().memories.len(), 1);
+    }
+
+    #[test]
+    fn private_suggestion_edit_reuse_and_redaction() {
+        let mut fixture = Fixture::new();
+        let service = MemoryService::default();
+        let propose: MemoryWriteToolInput = serde_json::from_value(json!({
+            "action":"propose","scope":"companion","kind":"agreement","body":"Formatting uses four spaces."
+        })).unwrap();
+        let first = fixture
+            .memory_write("private-first", propose.clone())
+            .unwrap();
+        assert_eq!(first.result.payload["outcome"], "review_pending");
+        let review = first.result.payload["reviewItemId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let duplicate = fixture
+            .memory_write("private-again", propose.clone())
+            .unwrap();
+        assert_eq!(duplicate.result.payload["reviewItemId"], review);
+        assert!(service.list(&fixture.database).unwrap().memories.is_empty());
+        let accept = |command_id: &str, body: Option<&str>| {
+            user_envelope(
+                command_id,
+                None,
+                AcceptHearthReviewItemCommand {
+                    review_item_id: review.clone(),
+                    expected_review_item_version: 1,
+                    final_body: body.map(str::to_owned),
+                    final_retrieval_keys: None,
+                },
+            )
+        };
+        let mut foreign = accept("private-wrong-owner", None);
+        foreign.actor = ActorRef::User {
+            user_id: "other-user".to_owned(),
+        };
+        assert_eq!(
+            service
+                .accept_hearth_review_item(&mut fixture.database, &foreign)
+                .unwrap()
+                .result
+                .code,
+            "memory.capability_denied"
+        );
+        let mut wrong_camp = accept("private-wrong-thread", None);
+        wrong_camp.camp_id = Some("unrelated-thread".to_owned());
+        assert_eq!(
+            service
+                .accept_hearth_review_item(&mut fixture.database, &wrong_camp)
+                .unwrap()
+                .result
+                .code,
+            "memory.review_not_found"
+        );
+        let mut stale = accept("private-stale", None);
+        stale.payload.expected_review_item_version = 9;
+        assert_eq!(
+            service
+                .accept_hearth_review_item(&mut fixture.database, &stale)
+                .unwrap()
+                .result
+                .code,
+            "memory.review_version_conflict"
+        );
+        let mut invalid = accept("private-bad-keys", Some("Use tabs."));
+        invalid.payload.final_retrieval_keys = Some(vec!["memory".to_owned()]);
+        assert_eq!(
+            service
+                .accept_hearth_review_item(&mut fixture.database, &invalid)
+                .unwrap()
+                .result
+                .code,
+            "memory.invalid_input"
+        );
+        let secret = accept(
+            "private-secret",
+            Some("password=synthetic-value-only-for-testing"),
+        );
+        assert_eq!(
+            service
+                .accept_hearth_review_item(&mut fixture.database, &secret)
+                .unwrap()
+                .result
+                .code,
+            "memory.secret_rejected"
+        );
+        let good = accept("private-accept", Some("缩进使用空格。"));
+        let accepted = service
+            .accept_hearth_review_item(&mut fixture.database, &good)
+            .unwrap();
+        assert_eq!(accepted.result.status, CommandResultStatus::Applied);
+        assert_eq!(accepted.result.payload["companionAgentId"], "agent_1");
+        assert!(
+            service
+                .accept_hearth_review_item(&mut fixture.database, &good)
+                .unwrap()
+                .replayed
+        );
+        assert_eq!(service.list(&fixture.database).unwrap().memories.len(), 1);
+        let mut add = propose;
+        add.action = "add".to_owned();
+        add.kind = Some(MemoryKind::Preference);
+        add.body = "  缩进使用空格。  ".to_owned();
+        let existing = fixture.memory_write("private-reuse", add).unwrap();
+        for key in ["memoryId", "revisionId"] {
+            assert_eq!(existing.result.payload[key], accepted.result.payload[key]);
+        }
+        let row = service
+            .list_hearth_review_items(&fixture.database)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(row.status, "accepted");
+        assert!(row.candidate_body.is_none());
+        assert!(row.candidate_retrieval_keys.is_none());
+        assert_eq!(row.edited_before_acceptance, Some(true));
+        let memory = service
+            .get(
+                &fixture.database,
+                existing.result.payload["memoryId"].as_str().unwrap(),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(memory.current_retrieval_keys, vec!["缩进使用空格"]);
+        assert_eq!(memory.revisions.len(), 1);
+
+        let second = fixture
+            .memory_write(
+                "private-other-candidate",
+                serde_json::from_value(json!({"action":"propose","scope":"companion",
+                "kind":"lesson","body":"Focus on readable diffs."}))
+                .unwrap(),
+            )
+            .unwrap();
+        let mut to_existing = accept("private-edit-to-existing", Some("缩进使用空格。"));
+        to_existing.payload.review_item_id = second.result.payload["reviewItemId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let reused = service
+            .accept_hearth_review_item(&mut fixture.database, &to_existing)
+            .unwrap();
+        assert_eq!(reused.result.status, CommandResultStatus::Applied);
+        assert_eq!(
+            reused.result.payload["memoryId"],
+            existing.result.payload["memoryId"]
+        );
+        assert_eq!(
+            reused.result.payload["revisionId"],
+            existing.result.payload["revisionId"]
+        );
+        assert_eq!(service.list(&fixture.database).unwrap().memories.len(), 1);
     }
 
     #[test]
@@ -8316,22 +8550,8 @@ mod tests {
                 ),
             )
             .unwrap();
-        assert_eq!(accepted.result.status, CommandResultStatus::Rejected);
-        assert_eq!(accepted.result.code, "memory.scope_forbidden");
-        let rejected = MemoryService::default()
-            .reject_hearth_review_item(
-                &mut fixture.database,
-                &user_envelope(
-                    "reject-old-candidate",
-                    None,
-                    RejectHearthReviewItemCommand {
-                        review_item_id: first_id.clone(),
-                        expected_review_item_version: 1,
-                    },
-                ),
-            )
-            .unwrap();
-        assert_eq!(rejected.result.status, CommandResultStatus::Applied);
+        assert_eq!(accepted.result.status, CommandResultStatus::Applied);
+        assert_eq!(accepted.result.payload["companionAgentId"], "agent_1");
 
         let reviews = MemoryService::default()
             .list_hearth_review_items(&fixture.database)
@@ -8340,8 +8560,8 @@ mod tests {
             .iter()
             .find(|review| review.review_item_id == first_id)
             .unwrap();
-        assert_eq!(accepted_review.status, "rejected");
-        assert_ne!(accepted_review.edited_before_acceptance, Some(true));
+        assert_eq!(accepted_review.status, "accepted");
+        assert_eq!(accepted_review.edited_before_acceptance, Some(true));
         assert!(accepted_review.candidate_kind.is_none());
         assert!(accepted_review.candidate_body.is_none());
         assert!(accepted_review.candidate_retrieval_keys.is_none());
@@ -8706,7 +8926,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let blocked_accept = service
+        let accepted = service
             .accept_hearth_review_item(
                 &mut fixture.database,
                 &user_envelope(
@@ -8724,17 +8944,8 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(blocked_accept.result.code, "memory.scope_forbidden");
-        // A historical accepted candidate is a cleared audit row, never a new
-        // public publication. Seed its old terminal shape explicitly.
-        fixture.database.connection().execute(
-            "UPDATE hearth_review_item SET status='accepted', candidate_kind=NULL,candidate_body=NULL, \
-             candidate_body_utf8_bytes=NULL,candidate_retrieval_keys_json=NULL,pending_key_digest=NULL, \
-             accepted_memory_id=?2,accepted_revision_id=?3,resolved_by_user_id='local_user', \
-             edited_before_acceptance=1,candidate_cleared_at='2026-12-03',resolved_at='2026-12-03' WHERE id=?1",
-            params![accepted_review_id, stale_target.result.payload["memoryId"].as_str().unwrap(),
-                stale_target.result.payload["revisionId"].as_str().unwrap()],
-        ).unwrap();
+        assert_eq!(accepted.result.status, CommandResultStatus::Applied);
+        assert_eq!(accepted.result.payload["companionAgentId"], "agent_1");
         let rejected_marker = "pending-hearth-export-marker-rejected-93a1";
         let rejected_key = "export-reject-93a1";
         let rejected_review = fixture.hearth_review_add(

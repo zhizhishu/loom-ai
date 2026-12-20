@@ -1828,7 +1828,7 @@ fn build_builtin_tool_definitions() -> Vec<Value> {
         json!({
             "name": MEMORY_WRITE_TOOL_NAME,
             "title": "Write actor-bounded Memory",
-            "description": "Add or revise only the executing Agent's own Companion or directed Relationship Memory. Group messages do not share long-term Memory. Revise must copy the exact target from the deciding memory.view or current memory.read result. Shared Hearth and mutual writes are forbidden.",
+            "description": "Add, propose for user confirmation, or revise only the executing Agent's own Companion Memory, or add/revise directed Relationship Memory. Group messages do not share long-term Memory. Revise must copy the exact target from the deciding memory.view or current memory.read result. Shared Hearth and mutual writes are forbidden.",
             "inputSchema": MemoryToolService::write_input_schema(),
             "outputSchema": {
                 "oneOf": [

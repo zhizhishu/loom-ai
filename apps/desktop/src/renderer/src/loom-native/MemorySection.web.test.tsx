@@ -139,7 +139,7 @@ const acceptReview = 'memory.hearthReviewItems.accept'
 const rejectReview = 'memory.hearthReviewItems.reject'
 const id = (root: ParentNode, value: string) => root.querySelector<HTMLElement>(`[data-testid="${value}"]`)
 
-type RequestParams = { commandId?: string; command?: Record<string, unknown> }
+type RequestParams = { enabled?: boolean; autoApply?: boolean; commandId?: string; command?: Record<string, unknown> }
 function fixture(handler?: (method: string, params: RequestParams) => unknown) {
   return vi.fn(async (method: string, params: RequestParams = {}) => handler?.(method, params)
     ?? (method === 'memory.list' ? library : method === listReviews ? [] : applied(method)))
@@ -240,75 +240,151 @@ describe('Memory settings: single-column feed', () => {
   })
 })
 
-describe('Inline suggestion actions (fixture receipts)', () => {
-  const memoryWrites = (calls: Array<[string, RequestParams?]>) =>
-    calls.filter(([m]) => m.startsWith('memory.') && m !== listReviews && m !== 'memory.list')
-
-  for (const action of ['approve', 'edit', 'reject'] as const) {
-    it(`${action}: dispatches only the intended mutations and removes resolved suggestions`, async () => {
-      let pending = true
-      const accepted = memory({ id: 'accepted-memory', currentBody: reviewItem.candidateBody, version: 4, currentRevisionId: 'accepted-revision' })
-      const request = fixture(method => {
-        if (method === listReviews) return pending ? [reviewItem] : []
-        if (method === 'memory.list') return { ...library, memories: pending ? library.memories : [...library.memories, accepted] }
-        if (method === acceptReview || method === rejectReview) {
-          pending = false
-          return { ...applied(method), payload: method === acceptReview ? { acceptedMemoryId: accepted.id } : {} }
+describe('Per-assistant suggestions (fixture receipts)', () => {
+  const writes = (calls: Array<[string, RequestParams?]>) => calls.filter(([m]) =>
+    [acceptReview, rejectReview, 'memory.revise', 'memory.create'].includes(m))
+  const accepted = (id: string) => ({ ...applied(acceptReview), commandId: id, payload: {
+    reviewItemId: reviewItem.reviewItemId, status: 'accepted', memoryId: 'settled', revisionId: 'r2', companionAgentId: agent.agentId
+  } })
+  const foreign = { ...reviewItem, reviewItemId: 'foreign', sourceAgentId: otherAgent.agentId }
+  for (const surface of ['settings', 'assistant'] as const) {
+    for (const action of ['accept', 'edit', 'reject'] as const) {
+      it(`${surface} / ${action}: scopes suggestions and settles the displayed card with a single RPC`, async () => {
+        let saved: MemoryRecord | null = null, resolved = false
+        const request = fixture((method, params) => {
+          if (method === listReviews) return resolved ? [foreign] : [reviewItem, foreign]
+          if (method === 'memory.list') return { ...library, memories: saved ? [...library.memories, saved] : library.memories }
+          if (method === acceptReview) {
+            resolved = true
+            saved = memory({ id: 'settled', currentRevisionId: 'r2', currentBody: String(params.command?.finalBody ?? reviewItem.candidateBody) })
+            return accepted(params.commandId!)
+          }
+          if (method === rejectReview) {
+            resolved = true
+            return { ...applied(method), commandId: params.commandId, payload: { reviewItemId: reviewItem.reviewItemId, status: 'rejected' } }
+          }
+        })
+        const host = surface === 'settings' ? await mountSettings(request)
+          : await mount(<BotMemoryTab environment={{ client: memoryClient(request) } as BusinessEnvironment} agent={agent} />)
+        if (surface === 'settings') {
+          expect(id(host, 'memory-suggestion-foreign')?.textContent).toContain(otherAgent.displayName)
+          await clickElement(host.querySelector('[data-memory-owner="bot-a"]'))
         }
+        expect(id(host, 'memory-suggestion-foreign')).toBeNull()
+        const row = id(host, 'memory-suggestion-review-1')!
+        expect(row.textContent).toContain(agent.displayName)
+        if (action === 'edit') {
+          await clickElement(id(row, 'memory-suggestion-edit-review-1'))
+          await setValue(row.querySelector('textarea'), ' 先写结论，再给依据 ')
+        }
+        await clickElement(id(row, `memory-suggestion-${action === 'reject' ? 'reject' : 'accept'}-review-1`))
+        await waitFor(() => !id(host, 'memory-suggestion-review-1'))
+        const actual = writes(request.mock.calls)
+        expect(actual.map(([m]) => m)).toEqual([action === 'reject' ? rejectReview : acceptReview])
+        const cmd = actual[0]?.[1]?.command
+        expect(cmd).toMatchObject({ reviewItemId: reviewItem.reviewItemId, expectedReviewItemVersion: reviewItem.version })
+        if (action === 'edit') { expect(cmd?.finalBody).toBe('先写结论，再给依据'); assertLegalKeys(cmd?.finalRetrievalKeys) }
+        else expect(cmd?.finalBody).toBeUndefined()
+        const card = id(host, surface === 'settings' ? 'memory-row-settled' : 'bot-memory-row-settled')
+        if (action === 'reject') expect(card).toBeNull()
+        else expect(card?.textContent).toContain(action === 'edit' ? '先写结论，再给依据' : reviewItem.candidateBody)
       })
-      const host = await mountSettings(request)
-      const banner = id(host, 'memory-suggestions-banner')!
-      expect(banner.textContent).toContain(reviewItem.candidateBody)
-      expect(document.querySelector('.memory-review-dialog')).toBeNull()
-      await clickElement(id(banner, `memory-suggestion-${action}-review-1`))
-      if (action === 'edit') {
-        const row = id(banner, 'memory-suggestion-review-1')!
-        const draft = row.querySelector<HTMLTextAreaElement>('textarea')!
-        expect(draft.value).toBe(reviewItem.candidateBody)
-        await setValue(draft, ' 先写结论，再给依据 ')
-        await clickElement(id(row, 'memory-suggestion-save-review-1'))
-      }
-      await waitFor(() => !id(host, 'memory-suggestions-banner'))
-      const writes = memoryWrites(request.mock.calls)
-      expect(writes.map(([method]) => method)).toEqual(action === 'edit' ? [acceptReview, 'memory.revise']
-        : [action === 'approve' ? acceptReview : rejectReview])
-      expect(writes[0][1]).toMatchObject({ commandId: expect.any(String), command: { reviewItemId: 'review-1', expectedReviewItemVersion: 1 } })
-      if (action === 'edit') {
-        expect(writes[1][1]).toMatchObject({ commandId: expect.any(String), command: {
-          memoryId: accepted.id, expectedVersion: 4, baseRevisionId: 'accepted-revision', body: '先写结论，再给依据'
-        } })
-        assertLegalKeys(writes[1][1]?.command?.retrievalKeys)
-      }
-    })
+    }
   }
 
-  it('only migrates an edited suggestion without an accepted ID if the same version is still pending', async () => {
-    let pending = true
-    const request = fixture(method => {
-      if (method === listReviews) return pending ? [reviewItem] : []
-      if (method === rejectReview) pending = false
-      return undefined
+  it.each(['missing IDs', 'other owner', 'queued', 'wrong command'])('%s: retains the draft and reuses the original command only on explicit retry', async problem => {
+    const request = fixture((method, params) => {
+      if (method === listReviews) return [reviewItem]
+      if (method !== acceptReview) return
+      const receipt = accepted(params.commandId!)
+      return problem === 'queued' ? { ...receipt, status: 'accepted' } : problem === 'wrong command' ? { ...receipt, commandId: 'different' }
+        : { ...receipt, payload: problem === 'other owner' ? { ...receipt.payload, companionAgentId: otherAgent.agentId } : {} }
     })
     const host = await mountSettings(request)
     await clickElement(id(host, 'memory-suggestion-edit-review-1'))
-    const row = id(host, 'memory-suggestion-review-1')!
-    await setValue(row.querySelector('textarea'), '先给可执行的建议')
-    await clickElement(id(row, 'memory-suggestion-save-review-1'))
-    const writes = memoryWrites(request.mock.calls)
-    expect(writes.map(([m]) => m)).toEqual([acceptReview, rejectReview, 'memory.create'])
-    expect(writes[1][1]?.command).toMatchObject({ reviewItemId: reviewItem.reviewItemId, expectedReviewItemVersion: 1 })
-    expect(writes[2][1]?.command).toMatchObject({ scope: 'companion', companionAgentId: reviewItem.sourceAgentId, body: '先给可执行的建议' })
-    assertLegalKeys(writes[2][1]?.command?.retrievalKeys)
+    await setValue(id(host, 'memory-suggestion-review-1')!.querySelector('textarea'), '原位草稿')
+    await clickElement(id(host, 'memory-suggestion-accept-review-1'))
+    expect(host.textContent).toContain('提交结果尚未确认')
+    expect(host.textContent).not.toContain('已记住这条提议')
+    await clickElement(buttonWithText(host, '刷新列表'))
+    expect(writes(request.mock.calls)).toHaveLength(1)
+    await clickElement(buttonWithText(host, '重试同一次提交'))
+    const attempts = writes(request.mock.calls)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]).toEqual(attempts[0])
   })
 
-  it('does not turn a real Core-style refusal into a saved or rejected suggestion', async () => {
-    const request = fixture(method => method === listReviews ? [reviewItem] : method === acceptReview
-      ? { ...applied(method), status: 'rejected', code: 'memory.scope_forbidden' } : undefined)
+  it('does not repeat a confirmed acceptance if its list refresh fails', async () => {
+    let acceptedOnce = false, failRead = true
+    const request = fixture((method, params) => {
+      if (method === listReviews) return acceptedOnce ? [] : [reviewItem]
+      if (method === acceptReview) { acceptedOnce = true; return accepted(params.commandId!) }
+      if (method === 'memory.list' && acceptedOnce) {
+        if (failRead) { failRead = false; throw Error('list unavailable') }
+        return { ...library, memories: [...library.memories, memory({ id: 'settled', currentBody: reviewItem.candidateBody })] }
+      }
+    })
     const host = await mountSettings(request)
-    await clickElement(id(host, 'memory-suggestion-approve-review-1'))
-    await waitFor(() => host.querySelector('[role="alert"]')?.textContent?.includes('当前服务不允许直接采纳') === true)
+    await clickElement(id(host, 'memory-suggestion-accept-review-1'))
+    expect(host.textContent).toContain('已处理，但列表刷新失败')
+    expect(id(host, 'memory-suggestion-review-1')).toBeNull()
+    await clickElement(buttonWithText(host, '刷新列表'))
+    expect(id(host, 'memory-row-settled')?.textContent).toContain(reviewItem.candidateBody)
+    expect(writes(request.mock.calls).map(([method]) => method)).toEqual([acceptReview])
+  })
+
+  it('keeps the row and edited draft when Core explicitly rejects it', async () => {
+    const request = fixture((method, params) => method === listReviews ? [reviewItem] : method === acceptReview
+      ? { ...applied(method), commandId: params.commandId, status: 'rejected', code: 'memory.capacity_exceeded', payload: { message: 'No room' } } : undefined)
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-suggestion-edit-review-1'))
+    await setValue(id(host, 'memory-suggestion-review-1')!.querySelector('textarea'), '保留这份草稿')
+    await clickElement(id(host, 'memory-suggestion-accept-review-1'))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('No room')
+    expect(id(host, 'memory-suggestion-review-1')?.querySelector('textarea')?.value).toBe('保留这份草稿')
+    expect(writes(request.mock.calls).map(([m]) => m)).toEqual([acceptReview])
+  })
+})
+
+describe('Automatic distillation (fixture RPCs)', () => {
+  const defaults = { enabled: true, autoApply: false, lastRunAt: null, lastProposedCount: 0, lastAppliedCount: 0, lastError: null }
+  it('saves each switch or mode change and loads newly proposed rows from the host', async () => {
+    let settings = { ...defaults }, ran = false
+    const request = fixture((method, params) => {
+      if (method === 'memory.distill.get') return settings
+      if (method === 'memory.distill.set') { settings = { ...settings, enabled: params.enabled!, autoApply: params.autoApply! }; return settings }
+      if (method === 'memory.distill.run') { ran = true; return { status: { ...settings, lastProposedCount: 1 }, proposedCount: 1, appliedCount: 0 } }
+      if (method === listReviews) return ran ? [reviewItem] : []
+    })
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-distill-toggle'))
+    expect(id(host, 'memory-distill-toggle')?.getAttribute('aria-checked')).toBe('false')
+    expect(id(host, 'memory-distill-mode')).toBeNull()
+    await clickElement(id(host, 'memory-distill-toggle'))
+    const mode = id(host, 'memory-distill-mode')!
+    await clickElement(buttonWithText(mode, '直接记住')); await clickElement(buttonWithText(mode, '先让我确认'))
+    expect(request.mock.calls.filter(([m]) => m === 'memory.distill.set').map(([, p]) => p)).toEqual([
+      { enabled: false, autoApply: false }, { enabled: true, autoApply: false },
+      { enabled: true, autoApply: true }, { enabled: true, autoApply: false }
+    ])
+    await clickElement(id(host, 'memory-distill-run'))
     expect(id(host, 'memory-suggestion-review-1')).not.toBeNull()
-    expect(memoryWrites(request.mock.calls).map(([m]) => m)).toEqual([acceptReview])
+    expect(host.textContent).toContain('已提炼 1 条新候选')
+    expect(request.mock.calls.filter(([m]) => m === 'memory.distill.run')).toEqual([['memory.distill.run', {}]])
+  })
+
+  it('does not invent settings on unsupported hosts or repeat an ambiguous run on refresh', async () => {
+    const old = await mountSettings(fixture(method => { if (method === 'memory.distill.get') throw Error('Unknown method') }))
+    expect(id(old, 'memory-distill-toggle')).toBeNull()
+    const request = fixture(method => {
+      if (method === 'memory.distill.get') return defaults
+      if (method === 'memory.distill.run') throw Error('connection lost')
+    })
+    const host = await mountSettings(request)
+    await clickElement(id(host, 'memory-distill-run'))
+    expect((id(host, 'memory-distill-run') as HTMLButtonElement).disabled).toBe(true)
+    await clickElement(buttonWithText(host.querySelector('.ln-mem-distill-bar')!, '刷新'))
+    expect(request.mock.calls.filter(([m]) => m === 'memory.distill.run')).toHaveLength(1)
   })
 })
 
@@ -349,7 +425,7 @@ describe('BotMemoryTab create / revise / forget', () => {
     )
     await clickElement(host.querySelector('[data-testid="bot-memory-forget-own-1"]'))
     expect(host.textContent).toContain('将清除正文、检索词与受控候选内容，且无法恢复。')
-    expect(request.mock.calls.map(([method]) => method)).toEqual(['memory.list'])
+    expect(request.mock.calls.some(([method]) => method === 'memory.forget')).toBe(false)
     const dialog = host.querySelector<HTMLElement>('.memory-forget-confirm')
     expect(dialog).not.toBeNull()
     expect(dialog?.getAttribute('role')).toBe('alertdialog')

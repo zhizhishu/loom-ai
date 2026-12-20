@@ -6,19 +6,19 @@
 
 | Destination (repo-relative) | Remote from .git/config | HEAD | Branch | Local license evidence |
 | --- | --- | --- | --- | --- |
-| `reference/agent-purge-current` | origin: https://github.com/ZiChuanLan/agent-purge.git | `3286796669ea31c7da7fe30b005ea7769a8e2136` | `main` | `LICENSE:1` MIT |
-| `reference/agenteam` | origin: https://github.com/Stonewuu/agenteam.git | `e3a5b1373fad76dfdd53613457857020424d117f` | `main` | `LICENSE:1` MIT |
-| `reference/cospan` | origin: https://github.com/keli-wen/cospan.git | `565db030cdace12b9633aba8358ea329a022abf9` | `master` | `LICENSE:1` MIT |
-| `reference/deepseek-harness` | origin: https://github.com/deepseek-ai/deepseek-harness.git | `3a3519f292c0a15a2567c56c48adc314d8177cbf` | `master` | `LICENSE:1` MIT |
-| `reference/deskfleet` | origin: https://github.com/yet-another-ai/deskfleet.git | `fdc5d02476133b7b29f10f67aef8d7801e24dc5d` | `main` | `LICENSE:1` MIT |
-| `reference/magpie` | origin: https://github.com/yetone/magpie.git | `64a918ead5454c34df56be80ffd0e172551d7246` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
-| `reference/mikka-current` | origin: https://github.com/alexj11324/Mikka.git | `a7d2d4c8932a09993ccf1daa88065df73b000746` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
-| `reference/mindfs-current` | origin: https://github.com/a9gent/mindfs.git | `2a83561510cfb870648c6269fd0059471ac31571` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
-| `reference/movo` | origin: https://github.com/himovo/movo.git | `88407825671c8b7784b75fb1397ccd7e8ca68531` | `main` | `LICENSE:1` MIT |
-| `reference/pi-purge-current` | origin: https://github.com/ZiChuanLan/pi-purge.git | `d0196ccfd773b0ed342bd2f25372aff65f1a4a53` | `main` | `LICENSE:1` MIT |
-| `reference/rakazo` | **None configured** (rakazo local snapshot; LICENSE-UPSTREAM-NOTE.md:3 names https://github.com/elie222/rakazo, not a configured remote) | `b6b3ec69b6dd5b1711437d86527082353c987982` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
-| `reference/rokbot` | origin: https://github.com/hongfaqiu/rokbot.git | `f54f613c13bdc2fe56c1d191f7e025ee89926981` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
-| `reference/ufo-galaxy` | origin: https://github.com/microsoft/UFO.git | `eae3c0a8d168c47cb10df0652e293e092eda1078` | `main` | `LICENSE:3` MIT |
+| `reference/agent-purge-current` | origin: https://github.com/ZiChuanLan/agent-purge.git | `11125a04a40ca1151651bb84bd095719317d0282` | `main` | `LICENSE:1` MIT |
+| `reference/agenteam` | origin: **None configured** | `96b4eab017980b100175e94989879c88b61c8071` | `main` | `LICENSE:1` MIT |
+| `reference/cospan` | origin: https://github.com/keli-wen/cospan.git | `7775cf2dfba5d08f893cd7ddbee83c1ad3b0f6cd` | `master` | `LICENSE:1` MIT |
+| `reference/deepseek-harness` | origin: https://github.com/deepseek-ai/deepseek-harness.git | `2684f81fa65183cb07ac1b526359365a20a37def` | `master` | `LICENSE:1` MIT |
+| `reference/deskfleet` | origin: https://github.com/yet-another-ai/deskfleet.git | `e80b6eaaa113909380298cd070c1aa0e474ab321` | `main` | `LICENSE:1` MIT |
+| `reference/magpie` | origin: https://github.com/yetone/magpie.git | `985846fe9f306b6ba0a87713c44cd272507f6def` | `main` | `LICENSE:1` MIT |
+| `reference/mikka-current` | origin: https://github.com/alexj11324/Mikka.git | `d7d66e0a6126c238cc51c812ea7ab8b35a437eab` | `main` | `LICENSE:1` MIT |
+| `reference/mindfs-current` | origin: https://github.com/a9gent/mindfs.git | `199a99fb793b55b33f6c85ee7708c6cd25ea6b05` | `main` | `LICENSE:1` MIT |
+| `reference/movo` | origin: https://github.com/himovo/movo.git | `56b95800a7b9579e08cf93018ef013f615f2d084` | `main` | `LICENSE:1` MIT |
+| `reference/pi-purge-current` | origin: https://github.com/ZiChuanLan/pi-purge.git | `fb7527f6fc9a862f3c755f33bebe386d04bb4924` | `main` | `LICENSE:1` MIT |
+| `reference/rakazo` | origin: **None configured** | `954e7cf1c237f2c27f67061989e6d3041ba88dd4` | `main` | `LICENSE:1` MIT |
+| `reference/rokbot` | origin: https://github.com/hongfaqiu/rokbot.git | `f51089db92907cf7c000b7deaeb55486fc3d2f10` | `main` | `LICENSE:1` MIT |
+| `reference/ufo-galaxy` | origin: https://github.com/microsoft/UFO.git | `01fdaac4269837d84e2c02f1688de90e2a6a3c0e` | `main` | `LICENSE:1` MIT |
 
 ## External ../_references/
 

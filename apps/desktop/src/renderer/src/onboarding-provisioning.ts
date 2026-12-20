@@ -83,6 +83,13 @@ export async function provisionFirstRun(
       throw new Error(uiAttribute('已选模型不在当前智能体的可用目录中。'))
     }
     runtimePermissions = installation.memberRuntimeDefaults.permissions
+    // Pick a default only before the first durable command. Replays keep its exact payload.
+    if (runtimePermissions.adapterKind === 'pi' && !('loom_file_access' in runtimePermissions.values)) {
+      runtimePermissions = {
+        ...runtimePermissions,
+        values: { ...runtimePermissions.values, loom_file_access: 'workspace_workflow' }
+      }
+    }
   }
 
   let current = requireProvisioningSnapshot(

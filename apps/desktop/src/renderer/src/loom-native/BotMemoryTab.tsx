@@ -1,15 +1,16 @@
 // Agent-scoped, single-column memory feed. The Host owns all reads and versioned writes.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import type { AgentProfile, AssignMemoryCommand, MemoryKind, MemoryLibraryView, MemoryRecord, StoredCommandResult } from '@contracts'
+import type { AgentProfile, AssignMemoryCommand, HearthReviewItem, MemoryKind, MemoryLibraryView, MemoryRecord, StoredCommandResult } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
+import { ThreadClientProvider, useOptionalThreadClient } from '../camp-client'
 import { newCommandId } from '../../../shared/command-id'
 import { presentErrorMessage, readErrorMessage } from '../error-message'
 import { UiText, uiAttribute, useInterfaceLanguage } from '../interface-language'
 import { ConfirmDialog, FormMessage } from './Controls'
 import { Icon } from './icons'
-import { MemoryFeedCard, MemoryQuickCreateDialog } from './MemoryFeedPrimitives'
-import { filterMemoryFeed, resolveSubmissionRetrievalKeys, type MemoryLifecycleFilter } from './memory-feed-model'
+import { MemoryDistillBar, MemoryFeedCard, MemoryQuickCreateDialog, MemorySuggestionsBanner } from './MemoryFeedPrimitives'
+import { filterMemoryFeed, resolveSubmissionRetrievalKeys, suggestionCommand, suggestionSettled, type SuggestionAction, type MemoryLifecycleFilter } from './memory-feed-model'
 import {
   isUnassignedMemory,
   memoryAssignmentRequest,
@@ -130,7 +131,10 @@ function MemoryForgetConfirmDialog({
 type BotMemoryProps = { environment: BusinessEnvironment; agent: AgentProfile }
 
 export function BotMemoryTab(props: BotMemoryProps) {
-  return <BotMemoryFeed key={props.agent.agentId} {...props} />
+  const client = props.environment.client
+  const [session, setSession] = useState({ client, key: 0 })
+  if (session.client !== client) { setSession({ client, key: session.key + 1 }); return null }
+  return <BotMemoryFeed key={JSON.stringify([session.key, props.agent.agentId])} {...props} />
 }
 
 function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
@@ -153,6 +157,26 @@ function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
   const [assignment, setAssignment] = useState<{ memory: MemoryRecord; commandId: string | null; needsRefresh: boolean } | null>(null)
   const client = environment.client
   const theme = memoryTheme()
+  const [reviews, setReviews] = useState<HearthReviewItem[]>([])
+  const settled = useRef(new Map<string, number>())
+  const [reviewError, setReviewError] = useState('')
+  const [reviewNeedsRead, setReviewNeedsRead] = useState(false)
+  const [reviewRetry, setReviewRetry] = useState<(() => Promise<void>) | null>(null)
+  const readSequence = useRef(0)
+  const readList = useCallback(async (ticket: number) => {
+    const order = ++readSequence.current
+    const current = () => ticket === generation.current && order === readSequence.current
+    await Promise.all([client.request<MemoryLibraryView>('memory.list').then(next => {
+      if (current()) { setLibrary(next); setNeedsRead(false) }
+    }), client.request<HearthReviewItem[]>('memory.hearthReviewItems.list').then(next => {
+      if (current()) {
+        setReviews((Array.isArray(next) ? next : []).filter(i => i.sourceAgentId === agent.agentId && i.status === 'pending'))
+        setReviewError(''); setReviewNeedsRead(false)
+      }
+    }, cause => {
+      if (current()) { setReviewError(botMemoryErrorMessage(cause)); setReviewNeedsRead(true) }
+    })])
+  }, [client, agent.agentId])
 
   useEffect(() => {
     const ticket = ++generation.current
@@ -160,26 +184,18 @@ function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
     setLibrary(null); setLoading(true); setBusy(null); setError(''); setMessage('')
     setSearch(''); setFilter('all'); setForgetTarget(null); setAssignment(null)
     setEditor(null); setNeedsRead(false)
-    void client.request<MemoryLibraryView>('memory.list').then(next => {
-      if (ticket === generation.current) setLibrary(next)
-    }).catch(cause => {
+    void readList(ticket).catch(cause => {
       if (ticket === generation.current) setError(botMemoryErrorMessage(cause))
     }).finally(() => {
       if (ticket === generation.current) setLoading(false)
     })
     return () => { generation.current++ }
-  }, [client])
+  }, [readList])
 
   const sections = useMemo(
     () => botMemorySections(library?.memories ?? [], agent, filter, search),
     [agent, filter, language, library, search]
   )
-
-  // Acknowledged writes must never become a second mutation just because memory.list failed.
-  const readList = async (ticket: number) => {
-    const next = await client.request<MemoryLibraryView>('memory.list')
-    if (ticket === generation.current) { setLibrary(next); setNeedsRead(false) }
-  }
 
   const refresh = async (): Promise<void> => {
     if (pending.current) return
@@ -231,6 +247,42 @@ function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
     } finally {
       if (ticket === generation.current) { pending.current = false; setBusy(null) }
     }
+  }
+
+  const review = async (item: HearthReviewItem, action: SuggestionAction, body?: string) => {
+    if (pending.current || needsRead || reviewNeedsRead || reviewRetry || assignment || item.status !== 'pending'
+        || item.sourceAgentId !== agent.agentId || (action === 'accept' && (item.stale || agent.removedAt))) return
+    const method = action === 'accept' ? 'memory.hearthReviewItems.accept' : 'memory.hearthReviewItems.reject'
+    const request = { commandId: newCommandId(), command: suggestionCommand(item, body) }
+    const ticket = generation.current
+    const submit = async () => {
+      if (pending.current || ticket !== generation.current) return
+      pending.current = true; setBusy(method); setReviewError(''); setMessage('')
+      try {
+        const receipt = await client.request<StoredCommandResult>(method, request)
+        if (ticket !== generation.current) return
+        if (receipt?.commandId !== request.commandId) throw new Error()
+        assertApplied(receipt)
+        if (!suggestionSettled(receipt, request.commandId, item, action)) throw new Error()
+        settled.current.set(item.reviewItemId, item.version)
+        setReviewRetry(null)
+        setMessage(action === 'accept' ? uiAttribute('已记住这条提议') : uiAttribute('已忽略这条提议'))
+        try { await readList(ticket) } catch {
+          if (ticket === generation.current) { setNeedsRead(true); setError(uiAttribute('更改已提交，列表刷新失败。请刷新后再操作。')) }
+        }
+      } catch (cause) {
+        if (ticket !== generation.current) return
+        if (cause instanceof MemoryCommandRejected) {
+          setReviewRetry(null); setReviewError(botMemoryErrorMessage(cause))
+          if (isMemoryConflict(cause.code)) setReviewNeedsRead(true)
+        } else {
+          setReviewRetry(() => submit); setReviewError(uiAttribute('提交结果尚未确认。请刷新列表，或重试同一次提交。'))
+        }
+      } finally {
+        if (ticket === generation.current) { pending.current = false; setBusy(null) }
+      }
+    }
+    await submit()
   }
 
   const lifecycle = (memory: MemoryRecord) => {
@@ -377,7 +429,7 @@ function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
   }
 
   const working = busy !== null || loading
-  const disabled = working || !library || needsRead || Boolean(assignment)
+  const disabled = working || !library || needsRead || Boolean(assignment || reviewRetry)
   const forgetBusy = forgetTarget !== null && busy === `memory.forget:${forgetTarget.id}`
   const emptyCopy = search.trim() ? uiAttribute('没有找到匹配的记忆。')
     : filter === 'all' ? uiAttribute('这个助手还没有记忆。') : uiAttribute('当前筛选下没有记忆。')
@@ -415,7 +467,8 @@ function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
     />
   }
 
-  return <section className="ln-bot-memory ln-mem-feed-page" aria-label={uiAttribute('记忆')} aria-busy={working} data-bot-memory={agent.agentId}>
+  const ambientClient = useOptionalThreadClient()
+  const content = <section className="ln-bot-memory ln-mem-feed-page" aria-label={uiAttribute('记忆')} aria-busy={working} data-bot-memory={agent.agentId}>
     <header className="ln-mem-header">
       <p><UiText zh="这个助手的记忆不会共享给其他助手。" /></p>
       <div className="ln-member-row-actions">
@@ -425,6 +478,12 @@ function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
           onClick={() => openEditor()}><Icon name="plus" size={14}/><UiText zh="记一条" /></button>
       </div>
     </header>
+    <MemoryDistillBar client={client} globalHint disabled={disabled} onRefresh={() => readList(generation.current)} />
+    <MemorySuggestionsBanner items={reviews.filter(i => (settled.current.get(i.reviewItemId) ?? -1) < i.version)} agents={[agent]}
+      busyId={busy ?? (assignment || loading ? 'busy' : null)} error={reviewError}
+      needsRefresh={Boolean(reviewRetry || reviewNeedsRead || (needsRead && reviews.length))}
+      onRefresh={refresh} onApprove={(item, body) => review(item, 'accept', body)} onReject={item => review(item, 'reject')} />
+    {reviewRetry && <button type="button" className="ln-action" disabled={working} onClick={() => void reviewRetry()}><UiText zh="重试同一次提交" /></button>}
     <div className="ln-mem-toolbar">
       <label className="ln-cap-search"><Icon name="search" size={15}/>
         <input type="search" data-testid="bot-memory-search" aria-label={uiAttribute('搜索记忆')} placeholder={uiAttribute('搜索记忆')}
@@ -484,4 +543,5 @@ function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
         />)}
     <div className="ln-portal memory-dialog-host" data-theme={theme} ref={setForgetContainer}/>
   </section>
+  return ambientClient ? content : <ThreadClientProvider client={client}>{content}</ThreadClientProvider>
 }

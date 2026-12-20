@@ -1,5 +1,6 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import type { AgentProfile, HearthReviewItem, MemoryKind, MemoryRecord } from '@contracts'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import type { AgentProfile, HearthReviewItem, MemoryDistillRunView, MemoryDistillStatusView, MemoryKind, MemoryRecord } from '@contracts'
+import type { ThreadClient } from '../camp-client'
 import { UiText, uiAttribute, useInterfaceLanguage } from '../interface-language'
 import { kindLabel } from '../memory-presentation'
 import { Avatar } from './Avatar'
@@ -66,6 +67,82 @@ function assistantLabel(agent: AgentProfile | undefined, id: string | null, agen
     ? `${agent.displayName} (${agent.agentId})` : agent.displayName
 }
 
+const countIsValid = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+const validStatus = (s: MemoryDistillStatusView | null | undefined): s is MemoryDistillStatusView =>
+  !!s && typeof s.enabled === 'boolean' && typeof s.autoApply === 'boolean'
+    && countIsValid(s.lastProposedCount) && countIsValid(s.lastAppliedCount)
+    && (s.lastRunAt === null || typeof s.lastRunAt === 'string') && (s.lastError === null || typeof s.lastError === 'string')
+
+export function MemoryDistillBar({ client, disabled, onRefresh, globalHint }: {
+  client: Pick<ThreadClient, 'request'>; disabled: boolean; onRefresh(): Promise<unknown>; globalHint?: boolean
+}) {
+  useInterfaceLanguage()
+  const [status, setStatus] = useState<MemoryDistillStatusView | null>(null)
+  const [notice, setNotice] = useState('')
+  const [needsRead, setNeedsRead] = useState(false)
+  const epoch = useRef(0)
+  const action = usePendingAction()
+  useEffect(() => {
+    const ticket = ++epoch.current
+    setStatus(null); setNotice(''); setNeedsRead(false)
+    // An older bridge may omit this RPC or return an empty placeholder.
+    void (async () => {
+      try {
+        const current = await client.request<MemoryDistillStatusView>('memory.distill.get', {})
+        if (ticket === epoch.current && validStatus(current)) setStatus(current)
+      } catch { /* optional on older hosts */ }
+    })()
+    return () => { epoch.current++ }
+  }, [client])
+  if (!status) return null
+  const busy = disabled || action.pending
+  const change = (kind: 'get' | 'set' | 'run', next?: { enabled: boolean; autoApply: boolean }) => void action.run(async () => {
+    const ticket = epoch.current
+    setNotice('')
+    try {
+      if (kind === 'run') {
+        const result = await client.request<MemoryDistillRunView>('memory.distill.run', {})
+        if (ticket !== epoch.current) return
+        if (!validStatus(result?.status) || !countIsValid(result.proposedCount) || !countIsValid(result.appliedCount)) throw new Error()
+        setStatus(result.status)
+        setNotice(result.status.lastError || (result.appliedCount ? uiAttribute('已提炼 {0} 条新候选，直接记住 {1} 条', result.proposedCount, result.appliedCount)
+          : result.proposedCount ? uiAttribute('已提炼 {0} 条新候选', result.proposedCount) : uiAttribute('最近对话没有新的偏好可记')))
+      } else {
+        const current = kind === 'set'
+          ? await client.request<MemoryDistillStatusView>('memory.distill.set', next)
+          : await client.request<MemoryDistillStatusView>('memory.distill.get', {})
+        if (ticket !== epoch.current) return
+        if (!validStatus(current) || (next && (current.enabled !== next.enabled || current.autoApply !== next.autoApply))) throw new Error()
+        setStatus(current); setNeedsRead(false)
+      }
+    } catch {
+      if (ticket === epoch.current) { setNeedsRead(true); setNotice(uiAttribute('暂时无法确认提炼状态，请刷新核对。')) }
+      return
+    }
+    if (kind !== 'set') {
+      try { await onRefresh() } catch { /* The list shows its own read-only retry. */ }
+    }
+  })
+  return <section className="ln-mem-distill-bar" aria-label={uiAttribute('从对话自动提炼')}>
+    <div><strong><UiText zh="从对话自动提炼" /></strong><p><UiText zh="聊完自动挑出值得长期记住的偏好与约定" />
+      {globalHint && <> · <UiText zh="适用于所有助手" /></>}</p>
+      {status.enabled && !status.autoApply && <p><UiText zh="首次提议等你确认；在不同对话中再次提到时，助手可以直接记住。" /></p>}</div>
+    <div className="ln-mem-distill-actions">
+      <button type="button" role="switch" aria-label={uiAttribute('从对话自动提炼')} aria-checked={status.enabled}
+        data-testid="memory-distill-toggle" className="ln-mem-switch" disabled={busy || needsRead}
+        onClick={() => change('set', { enabled: !status.enabled, autoApply: status.autoApply })}><span /></button>
+      {status.enabled && <div className="ln-mem-distill-mode" role="group" aria-label={uiAttribute('提炼方式')} data-testid="memory-distill-mode">
+        {([false, true] as const).map(mode => <button type="button" key={String(mode)} aria-pressed={mode === status.autoApply}
+          disabled={busy || needsRead} onClick={() => { if (mode !== status.autoApply) change('set', { enabled: true, autoApply: mode }) }}>
+          {mode ? <UiText zh="直接记住" /> : <UiText zh="先让我确认" />}</button>)}</div>}
+      <button type="button" className="ln-action" data-testid="memory-distill-run" disabled={busy || needsRead || !status.enabled}
+        onClick={() => change('run')}><UiText zh="立即提炼" /></button>
+      {needsRead && <button type="button" className="ln-action" disabled={busy} onClick={() => change('get')}><UiText zh="刷新" /></button>}
+    </div>
+    {(notice || status.lastError) && <p role="status">{notice || status.lastError}</p>}
+  </section>
+}
+
 export interface MemorySuggestionsBannerProps {
   items: readonly HearthReviewItem[]
   agents: readonly AgentProfile[]
@@ -85,7 +162,7 @@ export function MemorySuggestionsBanner({ items, agents, busyId, error, needsRef
   return <section className="ln-mem-suggestions" data-testid="memory-suggestions-banner" aria-label={uiAttribute('助手提议记住')}>
     <header className="ln-mem-suggestions-head"><div>
       <h3><UiText zh="助手提议记住" /> <span className="ln-mem-count">{items.length}</span></h3>
-      <p><UiText zh="确认后才会写入对应助手的长期记忆" /></p>
+      <p><UiText zh="点记住，会存进提议助手的长期记忆。" /></p>
     </div>{(needsRefresh || error) && onRefresh && <button type="button" className="ln-action" disabled={busy}
       onClick={() => void action.run(onRefresh)}><Icon name="refresh" size={14} /><UiText zh="刷新" /></button>}</header>
     {error ? <p className="ln-form-message is-error" role="alert">{error}</p> : action.failed && <ActionError />}
@@ -104,8 +181,8 @@ function SuggestionRow({ item, agents, disabled, onApprove, onReject }: Pick<Mem
   const name = assistantLabel(source, item.sourceAgentId, agents)
   const id = item.reviewItemId
   const over = edit !== null && tooLong(edit.body)
-  const staleEdit = edit !== null && edit.source.version !== item.version
-  const approveDisabled = disabled || Boolean(item.stale) || item.status !== 'pending'
+  const staleEdit = edit !== null && (edit.source.version !== item.version || edit.source.sourceAgentId !== item.sourceAgentId)
+  const approveDisabled = disabled || !source || Boolean(source.removedAt) || Boolean(item.stale) || item.status !== 'pending'
   const canSave = !approveDisabled && !staleEdit && !over && Boolean(edit?.body.trim())
   const cancel = () => {
     if (disabled) return
@@ -115,7 +192,7 @@ function SuggestionRow({ item, agents, disabled, onApprove, onReject }: Pick<Mem
   const save = () => { if (edit && canSave) void onApprove(edit.source, edit.body.trim()) }
   return <article className="ln-mem-suggestion-row" data-testid={`memory-suggestion-${id}`}>
     <div className="ln-mem-suggestion-content">
-      <div className="ln-mem-card-meta"><span className="ln-mem-owner"><Avatar agent={source} name={name} size={20} />{name}</span>
+      <div className="ln-mem-card-meta"><span className="ln-mem-owner"><Avatar agent={source} name={name} size={20} />{name}</span><UiText zh="提议记住" />
         {item.candidateKind && <span className="ln-mem-kind">{kindLabel(item.candidateKind)}</span>}
         {(item.stale || staleEdit) && <span className="ln-mem-tag"><UiText zh="基准已变化" /></span>}
       </div>
@@ -126,13 +203,13 @@ function SuggestionRow({ item, agents, disabled, onApprove, onReject }: Pick<Mem
     </div>
     <div className="ln-mem-suggestion-actions">{edit ? <>
       <button type="button" className="ln-action" disabled={disabled} onClick={cancel}><UiText zh="取消" /></button>
-      <button type="button" className="ln-action is-primary" data-testid={`memory-suggestion-save-${id}`}
-        disabled={!canSave} onClick={save}><UiText zh="保存并记住" /></button>
+      <button type="button" className="ln-action is-primary" data-testid={`memory-suggestion-accept-${id}`}
+        disabled={!canSave} onClick={save}><UiText zh="记住" /></button>
     </> : <>
-      <button type="button" className="ln-action is-primary" data-testid={`memory-suggestion-approve-${id}`}
+      <button type="button" className="ln-action is-primary" data-testid={`memory-suggestion-accept-${id}`}
         disabled={approveDisabled || !item.candidateBody?.trim()} onClick={() => void onApprove(item)}><Icon name="check" size={14} /><UiText zh="记住" /></button>
       <button type="button" ref={editButton} className="ln-action" data-testid={`memory-suggestion-edit-${id}`}
-        disabled={approveDisabled} onClick={() => setEdit({ source: item, body: item.candidateBody ?? '' })}><ActionGlyph /><UiText zh="微调" /></button>
+        disabled={approveDisabled} onClick={() => setEdit({ source: item, body: item.candidateBody ?? '' })}><ActionGlyph /><UiText zh="修改" /></button>
       <button type="button" className="ln-action" data-testid={`memory-suggestion-reject-${id}`}
         disabled={disabled || item.status !== 'pending'} onClick={() => void onReject(item)}><Icon name="close" size={14} /><UiText zh="忽略" /></button>
     </>}</div>

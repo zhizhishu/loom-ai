@@ -1,4 +1,4 @@
-import type { AgentProfile, MemoryKind, MemoryRecord } from '@contracts'
+import type { AgentProfile, HearthReviewItem, MemoryKind, MemoryRecord, StoredCommandResult } from '@contracts'
 import { kindLabel as defaultKindLabel, shortId } from '../memory-presentation'
 import { isUnassignedMemory, memoryOwnerId, memoryOwnershipGroups } from './memory-ownership'
 
@@ -162,4 +162,25 @@ export function formatMemoryRelativeTime(iso: string, language: 'zh-CN' | 'en', 
   }
   if (zh) return `${sameYear ? '' : date.getFullYear() + '年'}${date.getMonth() + 1}月${date.getDate()}日`
   return `${englishMonth.format(date)} ${date.getDate()}${sameYear ? '' : ', ' + date.getFullYear()}`
+}
+
+export type SuggestionAction = 'accept' | 'reject'
+
+export function suggestionCommand(item: HearthReviewItem, editedBody?: string) {
+  const finalBody = editedBody?.replace(/\r\n?/g, '\n').trim()
+  return {
+    reviewItemId: item.reviewItemId, expectedReviewItemVersion: item.version,
+    ...(finalBody === undefined ? {} : { finalBody, finalRetrievalKeys: resolveSubmissionRetrievalKeys(finalBody) })
+  }
+}
+
+// Transport acceptance is not a terminal write. Require the issuing command and row;
+// accept additionally identifies the actual revision and its private owner.
+export function suggestionSettled(receipt: StoredCommandResult, commandId: string, item: HearthReviewItem, action: SuggestionAction) {
+  const p = receipt?.payload
+  if (receipt?.commandId !== commandId || receipt.status !== 'applied' || p?.reviewItemId !== item.reviewItemId) return false
+  if (action === 'reject') return p.status === 'rejected'
+  return p.status === 'accepted' && p.companionAgentId === item.sourceAgentId
+    && typeof p.memoryId === 'string' && p.memoryId.trim() !== ''
+    && typeof p.revisionId === 'string' && p.revisionId.trim() !== ''
 }

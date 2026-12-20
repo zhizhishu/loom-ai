@@ -318,6 +318,12 @@ pub enum Operation {
     CampEnter,
     #[serde(rename = "navigation.campViewed")]
     CampViewed,
+    #[serde(rename = "memory.distill.get")]
+    MemoryDistillGet,
+    #[serde(rename = "memory.distill.set")]
+    MemoryDistillSet,
+    #[serde(rename = "memory.distill.run")]
+    MemoryDistillRun,
     #[serde(rename = "memory.hearthReviewItems.list")]
     MemoryReviews,
     #[serde(rename = "health.check")]
@@ -495,6 +501,7 @@ impl Operation {
     pub fn timeout(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
             Self::LoomArtifactPreview
+            | Self::MemoryDistillRun
             | Self::MissionCleanupRetry
             | Self::MissionChanges
             | Self::MissionFileDiff
@@ -874,6 +881,9 @@ impl Operation {
             Self::CampMemberTimeline => "camps.memberTimeline",
             Self::CampEnter => "camps.enter",
             Self::CampViewed => "navigation.campViewed",
+            Self::MemoryDistillGet => "memory.distill.get",
+            Self::MemoryDistillSet => "memory.distill.set",
+            Self::MemoryDistillRun => "memory.distill.run",
             Self::MemoryReviews => "memory.hearthReviewItems.list",
             Self::Health => "health.check",
             Self::RuntimeStatus => "runtime.status.get",

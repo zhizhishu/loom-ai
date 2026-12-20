@@ -858,3 +858,52 @@ LOOM's shared memory cards and inline suggestion actions in
   appear only when there is something to act on; users can accept, edit in
   place or dismiss a proposal. Copyright (c) 2026 rakazo contributors.
   MIT permission and warranty text: §22.
+
+## 33. Wave 11 Memory Auto-Distillation, Per-Assistant Suggestion Settlement and Ranked Recall (MIT)
+
+The following pinned local MIT snapshots informed the design; none is a runtime dependency:
+
+- Magpie (`985846fe9f306b6ba0a87713c44cd272507f6def`):
+  `internal/memdistill/memdistill.go:183–235,307–397,599–647,705–790`
+  (bounded distillation, state, quotation checks, repeated observations);
+  `internal/memory/digest.go:52–84,139–196` and
+  `internal/memory/search.go:98–156,200–221` (ranked digest and lexical search).
+- Rakazo (`954e7cf1c237f2c27f67061989e6d3041ba88dd4`):
+  `packages/adapters/src/memory/memory-suggestions.ts:27–55` and
+  `apps/web/src/pages/shell/bots/memory-suggestions-section.tsx:16–55,82–155`
+  (bot-scoped suggestions, inline editing and review decisions).
+- Mikka (`d7d66e0a6126c238cc51c812ea7ab8b35a437eab`, local snapshot `mikka-current`):
+  `lib/profile/prompt-projection.ts:18–31,34–59` (limit projected facts by scope, count and prompt budget).
+- Movo (`56b95800a7b9579e08cf93018ef013f615f2d084`):
+  `services/chat-api/app/context_engine/project_memory.py:12–30,40–90`
+  (lexical overlap and ranking after scope filtering).
+
+LOOM owns its revision-first ordering, CJK bigram weights, private memory transactions and RPC receipts.
+The four pinned LICENSE files have the following notices and common terms:
+
+```text
+MIT License
+
+Copyright (c) 2026 yetone
+Copyright (c) 2026 rakazo contributors
+Copyright (c) 2026 mikka-current contributors
+Copyright (c) 2026 movo contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

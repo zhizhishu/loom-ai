@@ -39,7 +39,7 @@ last_updated: 2026-10-17
 
 | 表面 | 复用来源 | 核对重点 |
 | --- | --- | --- |
-| 设置导航与页框 | [ThreadNavigation](../../apps/desktop/src/renderer/src/ThreadNavigation.tsx)、[NavigationShell](../../apps/desktop/src/renderer/src/NavigationShell.tsx)、[SettingsPageHeader](../../apps/desktop/src/renderer/src/SettingsPageHeader.tsx) | 现有分组、270px 设置侧栏、返回 App、选中态 |
+| 设置导航与页框 | [ThreadNavigation](../../apps/desktop/src/renderer/src/ThreadNavigation.tsx)、[NavigationShell](../../apps/desktop/src/renderer/src/NavigationShell.tsx)、SettingsPageHeader（`apps/desktop/src/renderer/src/SettingsPageHeader.tsx`，已退役） | 现有分组、270px 设置侧栏、返回 App、选中态 |
 | 通用设置 | GeneralSettings（`apps/desktop/src/renderer/src/GeneralSettings.tsx`，已于 bb49b56d 退役） | 完整区段顺序、880px 内容宽度、世界地图所在组、34×20px 开关 |
 | 会话 | [AppHeader](../../apps/desktop/src/renderer/src/AppHeader.tsx)、ThreadWorkspace 与 ThreadDetailPopover（`apps/desktop/src/renderer/src/ThreadWorkspace.tsx`、`apps/desktop/src/renderer/src/ThreadDetailPopover.tsx`，已于 bb49b56d 退役） | 标题栏、消息、输入框、任务卡、任务浮层、执行状态 |
 | 提醒 | [NotificationSettings](../../apps/desktop/src/renderer/src/NotificationSettings.tsx) | 提醒总开关、会话/使命/任务布局、状态选择器 |

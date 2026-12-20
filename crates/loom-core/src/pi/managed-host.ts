@@ -440,7 +440,7 @@ function loomRegistration(pi: any): void {
     name: LOOM_TOOL_NAME,
     label: "LOOM workflow",
     description: loomToolDescription(contracts),
-    promptSnippet: "loom_loom — record delivery evidence, submit a claimed task, move real workspace bytes, attach them, and run one read-only child (18 managed operations; remote commands require Core approval)",
+    promptSnippet: "loom_loom: workspace read/write/run, tasks, threads, automations, and the current assistant's memory (memory.view, memory.search, memory.read, memory.write). Use help for schemas. Core enforces grants and remote command approvals; memory is unavailable in single_chat.",
     parameters: loomToolParameters(contracts),
     async execute(toolCallId: string, params: any, signal?: AbortSignal) {
       let binding: any;

@@ -36,7 +36,8 @@ pub const HEARTH_ACTIVE_BODY_MAX_BYTES: i64 = 16 * 1_024;
 pub const COMPANION_ACTIVE_BODY_MAX_BYTES: i64 = 16 * 1_024;
 pub const RELATIONSHIP_PAIR_ACTIVE_BODY_MAX_BYTES: i64 = 12 * 1_024;
 pub const RELATIONSHIP_APPLICABLE_MAX_COUNT: i64 = 48;
-pub const AGENT_COMPANION_MAX_COUNT: i64 = 8;
+pub const AGENT_COMPANION_MAX_COUNT: i64 = COMPANION_MAX_COUNT;
+const PRIVATE_PENDING_MAX_COUNT: i64 = 12;
 pub const AGENT_RELATIONSHIP_PAIR_MAX_COUNT: i64 = 4;
 pub const AGENT_RELATIONSHIP_APPLICABLE_MAX_COUNT: i64 = 16;
 
@@ -329,6 +330,7 @@ pub struct CreateMemoryCommand {
     pub scope: MemoryScopeKind,
     pub kind: MemoryKind,
     pub body: String,
+    #[serde(default)]
     pub retrieval_keys: Vec<String>,
     pub companion_agent_id: Option<String>,
     #[serde(default)]
@@ -350,6 +352,7 @@ pub struct ReviseMemoryCommand {
     pub expected_version: i64,
     pub base_revision_id: String,
     pub body: String,
+    #[serde(default)]
     pub retrieval_keys: Vec<String>,
     pub review_after: Option<String>,
 }
@@ -446,6 +449,7 @@ pub struct AgentMemoryWriteCommand {
     pub scope: Option<MemoryScopeKind>,
     pub kind: Option<MemoryKind>,
     pub body: String,
+    #[serde(default)]
     pub retrieval_keys: Vec<String>,
     pub counterparty_agent_id: Option<String>,
     pub direction: Option<RelationshipDirection>,
@@ -830,7 +834,7 @@ impl MemoryService {
         let normalization = (|| {
             normalized.payload.body = canonicalize_memory_body(&normalized.payload.body)?;
             normalized.payload.retrieval_keys =
-                normalize_retrieval_keys(&normalized.payload.retrieval_keys)?;
+                keys_for_body(&normalized.payload.body, &normalized.payload.retrieval_keys)?;
             normalized.payload.review_after =
                 normalize_review_after(normalized.payload.review_after.as_deref())?;
             Ok(())
@@ -2594,9 +2598,106 @@ pub fn normalize_retrieval_keys(input: &[String]) -> Result<Vec<String>> {
     Ok(normalized)
 }
 
+/// Deterministic discovery keys. Never split a UTF-8 character or join across punctuation.
+pub fn derive_retrieval_keys_from_body(body: &str) -> Vec<String> {
+    let mut keys = Vec::<String>::new();
+    let mut chars = body.chars().peekable();
+    let han = |ch: char| {
+        matches!(ch as u32,
+        0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x323af)
+    };
+    while let Some(ch) = chars.next() {
+        let mut term = String::from(ch);
+        if ch.is_ascii_alphanumeric() {
+            while let Some(&next) = chars.peek().filter(|c| c.is_ascii_alphanumeric()) {
+                term.push(next);
+                chars.next();
+            }
+            term.make_ascii_lowercase();
+        } else if han(ch) {
+            for _ in 1..6 {
+                let Some(&next) = chars.peek().filter(|&&c| han(c)) else {
+                    break;
+                };
+                term.push(next);
+                chars.next();
+            }
+            if term.chars().count() < 2 {
+                continue;
+            }
+        } else {
+            continue;
+        }
+        if matches!(
+            term.as_str(),
+            "user" | "lesson" | "preference" | "agreement" | "the" | "and" | "that" | "prefer"
+        ) || normalize_retrieval_keys(std::slice::from_ref(&term)).is_err()
+            || keys.contains(&term)
+            || keys.iter().map(String::len).sum::<usize>() + term.len()
+                > MEMORY_RETRIEVAL_KEYS_TOTAL_MAX_BYTES
+        {
+            continue;
+        }
+        keys.push(term);
+        if keys.len() == 3 {
+            break;
+        }
+    }
+    if keys.is_empty() {
+        keys.push("记录".to_owned())
+    }
+    keys
+}
+
+fn keys_for_body(body: &str, keys: &[String]) -> Result<Vec<String>> {
+    if keys.is_empty() {
+        Ok(derive_retrieval_keys_from_body(body))
+    } else {
+        normalize_retrieval_keys(keys)
+    }
+}
+
+#[cfg(test)]
+mod companion_key_tests {
+    use super::*;
+
+    #[test]
+    fn derived_keys_always_pass_the_strict_normalizer() {
+        for body in [
+            "",
+            "x。",
+            "memory USER important note preference agreement lesson",
+            "处理中英文混合标签。use SIMPLE defaults。",
+            "abc_注意 xyz！xyz XYZ",
+            "abcdefghijklmnopqrstuvwxyz",
+            "𠀀𠀁𠀂𠀃𠀄𠀅𠀆𠀇𠀈𠀉𠀊𠀋",
+            "abcdefghijklmnopqrstuvwx abcdefghijklmnopqrstuvwz 中文",
+        ] {
+            let keys = derive_retrieval_keys_from_body(body);
+            assert_eq!(normalize_retrieval_keys(&keys).unwrap(), keys);
+        }
+        assert_eq!(
+            derive_retrieval_keys_from_body("User, memory; lesson!"),
+            vec!["记录"]
+        );
+        assert_eq!(
+            derive_retrieval_keys_from_body("标签 Rust，测试。"),
+            vec!["标签", "rust", "测试"]
+        );
+        let mut command: CreateMemoryCommand = serde_json::from_value(json!({
+            "scope":"companion","kind":"lesson","companionAgentId":"agent_1","body":"主题 CSS"
+        }))
+        .unwrap();
+        normalize_create_command(&mut command).unwrap();
+        assert_eq!(command.retrieval_keys, vec!["主题", "css"]);
+        command.retrieval_keys = vec!["bad|key".to_owned()];
+        assert!(normalize_create_command(&mut command).is_err());
+    }
+}
+
 fn normalize_create_command(command: &mut CreateMemoryCommand) -> Result<()> {
     command.body = canonicalize_memory_body(&command.body)?;
-    command.retrieval_keys = normalize_retrieval_keys(&command.retrieval_keys)?;
+    command.retrieval_keys = keys_for_body(&command.body, &command.retrieval_keys)?;
     command.review_after = normalize_review_after(command.review_after.as_deref())?;
     command.relationship_agent_ids.sort();
     command.relationship_agent_ids.dedup();
@@ -3087,9 +3188,20 @@ fn load_active_memory_records(connection: &Connection) -> Result<Vec<MemoryRecor
         .map_err(Into::into)
 }
 
+fn directory_binding(connection: &Connection, camp_id: &str) -> Result<Option<String>> {
+    Ok(connection
+        .query_row(
+            "SELECT project_path FROM camp
+             WHERE id = ?1 AND project_binding_kind = 'directory' AND trim(project_path) <> ''",
+            [camp_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// User-authored revisions have no Camp provenance and remain explicit user-global memory.
-/// Agent revisions carry their source Camp; compare the Camp project paths so memory follows
-/// the workspace rather than only one Thread.
+/// Agent revisions are visible in their own Thread, or in another Thread bound to the same
+/// nonempty directory. A synthetic quick-chat path is not a workspace identity.
 pub(crate) fn memory_source_matches_workspace(
     connection: &Connection,
     current_camp_id: &str,
@@ -3101,19 +3213,77 @@ pub(crate) fn memory_source_matches_workspace(
     if source_camp_id == current_camp_id {
         return Ok(true);
     }
-    let matches: bool = connection.query_row(
-        r#"
-        SELECT COUNT(*) = 1
-        FROM camp AS source_camp
-        JOIN camp AS current_camp
-          ON current_camp.project_path = source_camp.project_path
-        WHERE source_camp.id = ?1
-          AND current_camp.id = ?2
-        "#,
-        params![source_camp_id, current_camp_id],
-        |row| row.get(0),
-    )?;
-    Ok(matches)
+    let Some(directory) = directory_binding(connection, current_camp_id)? else {
+        return Ok(false);
+    };
+    Ok(directory_binding(connection, source_camp_id)?.as_ref() == Some(&directory))
+}
+
+#[cfg(test)]
+mod workspace_memory_tests {
+    use super::*;
+
+    #[test]
+    fn quick_chat_reuse_requires_thread_identity_not_synthetic_path() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(
+            "CREATE TABLE camp (id TEXT PRIMARY KEY, project_binding_kind TEXT, project_path TEXT);
+             INSERT INTO camp VALUES ('quick-a', 'quick_chat', 'shared-path'),
+                ('quick-b', 'quick_chat', 'shared-path'),
+                ('directory-a', 'directory', 'shared-path'),
+                ('directory-b', 'directory', 'shared-path'),
+                ('directory-c', 'directory', 'other-path'),
+                ('blank-a', 'directory', ''), ('blank-b', 'directory', '');
+             CREATE TABLE memory (id TEXT, current_revision_id TEXT, scope_kind TEXT,
+                companion_agent_id TEXT, lifecycle_status TEXT);
+             CREATE TABLE memory_revision (id TEXT, body TEXT, source_camp_id TEXT);
+             INSERT INTO memory VALUES
+                ('quick-memory', 'quick-revision', 'companion', 'agent-1', 'active'),
+                ('dir-memory', 'dir-revision', 'companion', 'agent-1', 'active'),
+                ('explicit-memory', 'explicit-revision', 'companion', 'agent-1', 'active');
+             INSERT INTO memory_revision VALUES
+                ('quick-revision', 'Quick preference.', 'quick-a'),
+                ('dir-revision', 'Directory preference.', 'directory-a'),
+                ('explicit-revision', 'Explicit preference.', NULL);",
+        ).unwrap();
+        let tx = connection.transaction().unwrap();
+        for (current, source, expected) in [
+            ("quick-a", Some("quick-a"), true),
+            ("quick-b", Some("quick-a"), false),
+            ("directory-a", Some("quick-a"), false),
+            ("quick-a", Some("directory-a"), false),
+            ("directory-b", Some("directory-a"), true),
+            ("directory-c", Some("directory-a"), false),
+            ("blank-b", Some("blank-a"), false),
+            ("quick-b", None, true),
+        ] {
+            assert_eq!(
+                memory_source_matches_workspace(&tx, current, source).unwrap(),
+                expected,
+            );
+        }
+        for (thread, body, present) in [
+            ("quick-a", "Quick preference.", true),
+            ("quick-b", "Quick preference.", false),
+            ("directory-b", "Quick preference.", false),
+            ("directory-b", "Directory preference.", true),
+            ("quick-b", "Directory preference.", false),
+            ("quick-b", "Explicit preference.", true),
+        ] {
+            assert_eq!(
+                active_companion(&tx, "agent-1", thread, body)
+                    .unwrap()
+                    .is_some(),
+                present
+            );
+        }
+        let digest = |thread| private_pending_digest(&tx, "agent-1", thread, "Same body.").unwrap();
+        assert_eq!(digest("directory-a"), digest("directory-b"));
+        assert_ne!(digest("directory-a"), digest("directory-c"));
+        assert_ne!(digest("directory-a"), digest("quick-a"));
+        assert_ne!(digest("quick-a"), digest("quick-b"));
+        assert_ne!(digest("blank-a"), digest("blank-b"));
+    }
 }
 
 /// Startup discovery needs current metadata, not every historical Memory body.
@@ -3179,6 +3349,186 @@ fn active_exact_memory_exists(
                     .as_ref()
                     .is_some_and(|scope| scope.same_identity(&candidate.scope))
         }))
+}
+
+/// A source-scoped lookup must never return a locator from a different workspace.
+fn active_companion(
+    tx: &Transaction<'_>,
+    agent_id: &str,
+    camp_id: &str,
+    body: &str,
+) -> Result<Option<(String, String)>> {
+    let mut statement = tx.prepare(
+        "SELECT m.id, r.id, r.source_camp_id FROM memory m
+         JOIN memory_revision r ON r.id = m.current_revision_id
+         WHERE m.scope_kind = 'companion' AND m.companion_agent_id = ?1
+           AND m.lifecycle_status = 'active' AND r.body = ?2 ORDER BY m.id",
+    )?;
+    let mut rows = statement.query(params![agent_id, body])?;
+    while let Some(row) = rows.next()? {
+        let source: Option<String> = row.get(2)?;
+        if memory_source_matches_workspace(tx, camp_id, source.as_deref())? {
+            return Ok(Some((row.get(0)?, row.get(1)?)));
+        }
+    }
+    Ok(None)
+}
+
+fn companion_candidate_for(
+    agent_id: &str,
+    kind: MemoryKind,
+    body: String,
+    keys: Vec<String>,
+) -> Candidate {
+    Candidate {
+        scope: MemoryScope::companion(agent_id.to_owned()),
+        kind,
+        body_bytes: body.len() as i64,
+        body,
+        retrieval_keys: keys,
+        review_after: default_review_after(kind),
+    }
+}
+
+fn private_pending_digest(
+    tx: &Transaction<'_>,
+    agent: &str,
+    camp: &str,
+    body: &str,
+) -> Result<String> {
+    let directory = directory_binding(tx, camp)?;
+    let scope = match directory.as_deref() {
+        Some(path) => json!({"directory": path}),
+        None => json!({"thread": camp}),
+    };
+    canonical_json_digest(&json!({"domain":"loom.memory.companion.pending.v1",
+        "agent":agent, "scope":scope, "canonicalBody":body}))
+}
+
+enum Proposal {
+    New(String),
+    Pending(String),
+    Effective(String, String),
+    Full,
+}
+
+fn private_proposal(
+    tx: &Transaction<'_>,
+    actor: &RevisionActor,
+    candidate: &Candidate,
+) -> Result<Proposal> {
+    let agent = &actor.actor_id;
+    let camp = actor
+        .source_camp_id
+        .as_deref()
+        .context("missing source Thread")?;
+    let run = actor
+        .source_agent_run_id
+        .as_deref()
+        .context("missing source Run")?;
+    if let Some((id, rev)) = active_companion(tx, agent, camp, &candidate.body)? {
+        return Ok(Proposal::Effective(id, rev));
+    }
+    let digest = private_pending_digest(tx, agent, camp, &candidate.body)?;
+    if let Some(id) = tx.query_row(
+        "SELECT id FROM hearth_review_item WHERE status='pending' AND source_agent_id=?1 AND pending_key_digest=?2",
+        params![agent, digest], |r| r.get(0)
+    ).optional()? { return Ok(Proposal::Pending(id)) }
+    let count: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM hearth_review_item WHERE status='pending' AND source_agent_id=?1",
+        [agent],
+        |r| r.get(0),
+    )?;
+    if count >= PRIVATE_PENDING_MAX_COUNT {
+        return Ok(Proposal::Full);
+    }
+    enforce_agent_mutation_quota(tx, run)?;
+    let id = Uuid::new_v4().to_string();
+    tx.execute(
+        "INSERT INTO hearth_review_item(id,requested_action,status,candidate_kind,candidate_body,
+            candidate_body_utf8_bytes,candidate_retrieval_keys_json,pending_key_digest,source_agent_id,
+            source_camp_id,source_agent_run_id,source_execution_epoch,version,created_at)
+         VALUES (?1,'add','pending',?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11)",
+        params![id,candidate.kind.as_str(),candidate.body,candidate.body_bytes,
+            serde_json::to_string(&candidate.retrieval_keys)?,digest,agent,camp,run,
+            actor.source_execution_epoch,Utc::now().to_rfc3339()]
+    )?;
+    append_domain_event(
+        tx,
+        "memory.hearth_review_created",
+        Some(camp),
+        Some(("hearth_review_item", &id)),
+        &ActorRef::Agent {
+            agent_id: agent.clone(),
+            source_agent_run_id: run.to_owned(),
+        },
+        actor.source_execution_epoch,
+        &json!({"reviewItemId":id,"requestedAction":"add"}),
+    )?;
+    Ok(Proposal::New(id))
+}
+
+fn clear_matching_private_pending(
+    tx: &Transaction<'_>,
+    agent: &str,
+    camp: &str,
+    body: &str,
+    now: &str,
+) -> Result<()> {
+    let digest = private_pending_digest(tx, agent, camp, body)?;
+    tx.execute(
+        "UPDATE hearth_review_item SET status='invalidated',candidate_kind=NULL,candidate_body=NULL,
+            candidate_body_utf8_bytes=NULL,candidate_retrieval_keys_json=NULL,pending_key_digest=NULL,
+            invalidation_reason='exact_candidate_published',candidate_cleared_at=?3,resolved_at=?3,version=version+1
+         WHERE status='pending' AND source_agent_id=?1 AND pending_key_digest=?2",
+        params![agent,digest,now]
+    )?;
+    Ok(())
+}
+
+fn private_source_matches(
+    tx: &Transaction<'_>,
+    agent: &str,
+    camp: &str,
+    run: &str,
+    epoch: i64,
+    finished_only: bool,
+) -> Result<bool> {
+    let matches: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
+           JOIN camp source ON source.id=c.camp_id AND source.deletion_operation_id IS NULL
+           LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
+           WHERE r.id=?1 AND r.execution_epoch=?2 AND r.execution_epoch>=1 AND c.agent_id=?3
+             AND c.kind='camp_member' AND c.camp_id=?4 AND COALESCE(r.camp_id,t.camp_id)=?4
+             AND (?5=0 OR (r.status='succeeded' AND r.invocation_kind IN ('direct','batch')
+                           AND r.a2a_parent_agent_run_id IS NULL)))",
+        params![run, epoch, agent, camp, finished_only],
+        |r| r.get(0),
+    )?;
+    Ok(matches && is_current_camp_member(tx, camp, agent)?)
+}
+
+fn source_revision_actor(agent: &str, camp: &str, run: &str, epoch: i64) -> RevisionActor {
+    RevisionActor {
+        kind: MemoryRevisionActorKind::Agent,
+        actor_id: agent.to_owned(),
+        source_camp_id: Some(camp.to_owned()),
+        source_agent_run_id: Some(run.to_owned()),
+        source_execution_epoch: Some(epoch),
+    }
+}
+
+fn write_effective(id: String, revision: String) -> CommandHandlerResult {
+    CommandHandlerResult::applied(
+        "memory_write_applied",
+        json!({
+            "outcome":"effective","memoryId":id,"revisionId":revision
+        }),
+        Some(EntityReference {
+            entity_type: "memory".to_owned(),
+            entity_id: id,
+        }),
+    )
 }
 
 fn hearth_add_digest(kind: MemoryKind, body: &str) -> Result<String> {
@@ -3588,7 +3938,7 @@ fn enforce_agent_mutation_quota(
     let revision_count: i64 = transaction.query_row(
         r#"
         SELECT COUNT(*) FROM memory_revision
-        WHERE source_agent_run_id = ?1
+        WHERE source_agent_run_id = ?1 AND created_from_hearth_review_item_id IS NULL
         "#,
         [source_agent_run_id],
         |row| row.get(0),
@@ -4665,38 +5015,224 @@ impl MemoryService {
 }
 
 impl MemoryService {
+    #[allow(clippy::too_many_arguments)]
+    pub fn propose_companion_candidate(
+        &self,
+        database: &mut Database,
+        agent_id: &str,
+        camp_id: &str,
+        agent_run_id: &str,
+        execution_epoch: i64,
+        kind: MemoryKind,
+        body: &str,
+    ) -> Result<Option<String>> {
+        self.store_inferred(
+            database,
+            agent_id,
+            camp_id,
+            agent_run_id,
+            execution_epoch,
+            kind,
+            body,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_inferred_companion_memory(
+        &self,
+        database: &mut Database,
+        agent_id: &str,
+        camp_id: &str,
+        agent_run_id: &str,
+        execution_epoch: i64,
+        kind: MemoryKind,
+        body: &str,
+    ) -> Result<Option<String>> {
+        self.store_inferred(
+            database,
+            agent_id,
+            camp_id,
+            agent_run_id,
+            execution_epoch,
+            kind,
+            body,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn store_inferred(
+        &self,
+        database: &mut Database,
+        agent: &str,
+        camp: &str,
+        run: &str,
+        epoch: i64,
+        kind: MemoryKind,
+        body: &str,
+        apply: bool,
+    ) -> Result<Option<String>> {
+        let Ok(body) = canonicalize_memory_body(body) else {
+            return Ok(None);
+        };
+        if memory_secret::contains_secret(&body) {
+            return Ok(None);
+        }
+        let tx = database
+            .connection_mut()
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !private_source_matches(&tx, agent, camp, run, epoch, true)? {
+            return Ok(None);
+        }
+        let actor = source_revision_actor(agent, camp, run, epoch);
+        let keys = derive_retrieval_keys_from_body(&body);
+        let candidate = companion_candidate_for(agent, kind, body, keys);
+        let result: Result<Option<String>> = (|| {
+            if !apply {
+                return Ok(match private_proposal(&tx, &actor, &candidate)? {
+                    Proposal::New(id) => Some(id),
+                    _ => None,
+                });
+            }
+            let now = Utc::now().to_rfc3339();
+            let id = if let Some((id, _)) = active_companion(&tx, agent, camp, &candidate.body)? {
+                id
+            } else {
+                enforce_agent_mutation_quota(&tx, run)?;
+                ensure_capacity(
+                    &tx,
+                    &candidate.scope,
+                    candidate.body_bytes,
+                    MemoryCreationOrigin::Agent,
+                    None,
+                )?;
+                let (id, rev) = insert_memory(
+                    &tx,
+                    &candidate,
+                    MemoryCreationOrigin::Agent,
+                    &actor,
+                    None,
+                    &now,
+                )?;
+                append_domain_event(
+                    &tx,
+                    "memory.agent_created",
+                    Some(camp),
+                    Some(("memory", &id)),
+                    &ActorRef::Agent {
+                        agent_id: agent.to_owned(),
+                        source_agent_run_id: run.to_owned(),
+                    },
+                    Some(epoch),
+                    &json!({"memoryId":id,"revisionId":rev,"scope":"companion","kind":kind,
+                        "creationOrigin":"agent"}),
+                )?;
+                id
+            };
+            clear_matching_private_pending(&tx, agent, camp, &candidate.body, &now)?;
+            Ok(Some(id))
+        })();
+        match result {
+            Ok(id) => {
+                tx.commit()?;
+                Ok(id)
+            }
+            Err(error) if error.is::<MemoryRuleViolation>() => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn accept_hearth_review_item(
         &self,
         database: &mut Database,
         envelope: &CommandEnvelope<AcceptHearthReviewItemCommand>,
     ) -> Result<CommandExecution> {
+        // Keep the established command receipt digest for normalized edits; leave absent
+        // fields absent so that a body-only edit derives its own discovery keys below.
         let mut normalized = envelope.clone();
-        let normalization = (|| {
-            if normalized.payload.final_body.is_some()
-                != normalized.payload.final_retrieval_keys.is_some()
-            {
-                return Err(rule_violation(
-                    "memory.invalid_input",
-                    "finalBody and finalRetrievalKeys must be provided together",
-                ));
+        if let Some(body) = &mut normalized.payload.final_body {
+            match canonicalize_memory_body(body) {
+                Ok(value) => *body = value,
+                Err(error) => return self.execute(database, envelope, |_| Err(error)),
             }
-            if let Some(body) = &mut normalized.payload.final_body {
-                *body = canonicalize_memory_body(body)?;
-            }
-            if let Some(keys) = &mut normalized.payload.final_retrieval_keys {
-                *keys = normalize_retrieval_keys(keys)?;
-            }
-            Ok(())
-        })();
-        if let Err(error) = normalization {
-            return self.execute(database, envelope, |_| Err(error));
         }
-        self.execute(database, &normalized, |_transaction| {
-            require_user(&normalized.actor)?;
-            Ok(rejected(
-                "memory.scope_forbidden",
-                "Shared Memory publication is disabled",
-            ))
+        if let Some(keys) = &mut normalized.payload.final_retrieval_keys
+            && !keys.is_empty()
+        {
+            match normalize_retrieval_keys(keys) {
+                Ok(value) => *keys = value,
+                Err(error) => return self.execute(database, envelope, |_| Err(error)),
+            }
+        }
+        let envelope = &normalized;
+        self.execute(database, envelope, |tx| {
+            let user = require_user(&envelope.actor)?;
+            if user != crate::current_user::CURRENT_USER_ID {
+                return Ok(rejected("memory.capability_denied", "Only the workspace owner may accept suggestions"));
+            }
+            let input = &envelope.payload;
+            let Some(item) = load_hearth_review_record(tx, &input.review_item_id)? else {
+                return Ok(rejected("memory.review_not_found", "Suggestion not found"));
+            };
+            let agent = &item.source_agent_id;
+            let camp = &item.source_camp_id;
+            if envelope.camp_id.as_deref().is_some_and(|context| context != camp.as_str()) {
+                return Ok(rejected("memory.review_not_found", "Suggestion not found"));
+            }
+            if item.version != input.expected_review_item_version {
+                return Ok(CommandHandlerResult::rejected("memory.review_version_conflict",
+                    json!({"reviewItemId": item.id, "currentVersion": item.version})));
+            }
+            if item.status != "pending" {
+                return Ok(rejected("memory.review_conflict", "Only pending suggestions can be accepted"));
+            }
+            if item.action != "add" || item.target_memory_id.is_some() || item.base_revision_id.is_some() {
+                return Ok(rejected("memory.scope_forbidden", "Targeted legacy suggestions cannot be accepted"));
+            }
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_profile WHERE id=?1 AND removed_at IS NULL
+                 AND profile_status <> 'removed')", [agent], |r| r.get(0)
+            )?;
+            if !exists { return Ok(rejected("memory.member_not_found", "Proposing assistant no longer exists")) }
+            if !private_source_matches(tx, agent, camp, &item.source_agent_run_id, item.source_execution_epoch, false)? {
+                return Ok(rejected("memory.unavailable", "Suggestion source is unavailable"));
+            }
+            let original = item.body.as_deref().context("pending suggestion has no body")?;
+            let original_keys = item.retrieval_keys.as_deref().context("pending suggestion has no keys")?;
+            let body = canonicalize_memory_body(input.final_body.as_deref().unwrap_or(original))?;
+            if memory_secret::contains_secret(&body) {
+                return Ok(rejected("memory.secret_rejected", "Credential-like secrets cannot be stored"));
+            }
+            let keys = match &input.final_retrieval_keys {
+                Some(keys) => keys_for_body(&body, keys)?,
+                None if input.final_body.is_some() => derive_retrieval_keys_from_body(&body),
+                None => keys_for_body(&body, original_keys)?,
+            };
+            let edited = original != body || original_keys != keys.as_slice();
+            let candidate = companion_candidate_for(agent, item.kind.context("pending add has no kind")?, body, keys);
+            let now = Utc::now().to_rfc3339();
+            let (id, rev) = if let Some(pair) = active_companion(tx, agent, camp, &candidate.body)? { pair } else {
+                ensure_capacity(tx, &candidate.scope, candidate.body_bytes, MemoryCreationOrigin::AcceptedHearthReview, None)?;
+                let actor = source_revision_actor(agent, camp, &item.source_agent_run_id, item.source_execution_epoch);
+                insert_memory(tx, &candidate, MemoryCreationOrigin::AcceptedHearthReview, &actor, Some(&item.id), &now)?
+            };
+            let changed = tx.execute(
+                "UPDATE hearth_review_item SET status='accepted',candidate_kind=NULL,candidate_body=NULL,
+                    candidate_body_utf8_bytes=NULL,candidate_retrieval_keys_json=NULL,pending_key_digest=NULL,
+                    accepted_memory_id=?2,accepted_revision_id=?3,resolved_by_user_id=?4,edited_before_acceptance=?5,
+                    candidate_cleared_at=?6,resolved_at=?6,version=version+1
+                 WHERE id=?1 AND status='pending' AND version=?7",
+                params![item.id,id,rev,user,edited,now,item.version]
+            )?;
+            anyhow::ensure!(changed == 1, "Suggestion changed during settlement");
+            clear_matching_private_pending(tx, agent, camp, &candidate.body, &now)?;
+            let payload = json!({"reviewItemId":item.id,"status":"accepted","memoryId":id,"revisionId":rev,
+                "companionAgentId":agent,"version":item.version+1});
+            append_memory_event(tx, "memory.hearth_review_accepted", &item.id, envelope, payload.clone())?;
+            Ok(CommandHandlerResult::applied("hearth_review_item_accepted", payload, Some(EntityReference {
+                entity_type:"hearth_review_item".to_owned(),entity_id:item.id
+            })))
         })
     }
 
@@ -4707,8 +5243,21 @@ impl MemoryService {
     ) -> Result<CommandExecution> {
         self.execute(database, envelope, |transaction| {
             let user_id = require_user(&envelope.actor)?;
+            if user_id != crate::current_user::CURRENT_USER_ID {
+                return Ok(rejected(
+                    "memory.capability_denied",
+                    "Only the workspace owner may dismiss suggestions",
+                ));
+            }
             let Some(review_item) =
-                load_hearth_review_record(transaction, &envelope.payload.review_item_id)?
+                load_hearth_review_record(transaction, &envelope.payload.review_item_id)?.filter(
+                    |item| {
+                        envelope
+                            .camp_id
+                            .as_deref()
+                            .is_none_or(|camp| camp == item.source_camp_id)
+                    },
+                )
             else {
                 return Ok(rejected(
                     "memory.review_not_found",
@@ -4959,7 +5508,7 @@ impl MemoryService {
         let normalization = (|| {
             normalized.payload.body = canonicalize_memory_body(&normalized.payload.body)?;
             normalized.payload.retrieval_keys =
-                normalize_retrieval_keys(&normalized.payload.retrieval_keys)?;
+                keys_for_body(&normalized.payload.body, &normalized.payload.retrieval_keys)?;
             Ok(())
         })();
         if let Err(error) = normalization {
@@ -4967,13 +5516,10 @@ impl MemoryService {
         }
         self.execute(database, &normalized, |transaction| {
             let actor = validate_agent_mutation(transaction, &normalized)?;
-            enforce_agent_mutation_quota(
-                transaction,
-                actor
-                    .source_agent_run_id
-                    .as_deref()
-                    .context("Agent Revision actor has no source Run")?,
-            )?;
+            let run = actor
+                .source_agent_run_id
+                .as_deref()
+                .context("Agent has no source Run")?;
             if memory_secret::contains_secret(&normalized.payload.body) {
                 return Ok(rejected(
                     "memory.secret_rejected",
@@ -4981,7 +5527,7 @@ impl MemoryService {
                 ));
             }
             match normalized.payload.action.as_str() {
-                "add" => {
+                "add" | "propose" => {
                     if normalized.payload.target.is_some() {
                         return Ok(rejected(
                             "memory.invalid_input",
@@ -5003,7 +5549,41 @@ impl MemoryService {
                         retrieval_keys: normalized.payload.retrieval_keys.clone(),
                         review_after: default_review_after(kind),
                     };
-                    validate_candidate(transaction, &candidate)?;
+                    if normalized.payload.action == "propose" {
+                        if candidate.scope.kind != MemoryScopeKind::Companion {
+                            return Ok(rejected(
+                                "memory.scope_forbidden",
+                                "Suggestions must belong to the current assistant",
+                            ));
+                        }
+                        return Ok(match private_proposal(transaction, &actor, &candidate)? {
+                            Proposal::Effective(id, rev) => write_effective(id, rev),
+                            Proposal::New(id) | Proposal::Pending(id) => {
+                                CommandHandlerResult::accepted(
+                                    "hearth_review_item_saved",
+                                    json!({"outcome":"review_pending","reviewItemId":id}),
+                                    Some(EntityReference {
+                                        entity_type: "hearth_review_item".to_owned(),
+                                        entity_id: id,
+                                    }),
+                                )
+                            }
+                            Proposal::Full => rejected(
+                                "memory.pending_capacity_exceeded",
+                                "This assistant already has 12 pending suggestions",
+                            ),
+                        });
+                    }
+                    if candidate.scope.kind == MemoryScopeKind::Companion {
+                        if let Some((id, rev)) =
+                            active_companion(transaction, agent_id, camp_id, &candidate.body)?
+                        {
+                            return Ok(write_effective(id, rev));
+                        }
+                    } else {
+                        validate_candidate(transaction, &candidate)?;
+                    }
+                    enforce_agent_mutation_quota(transaction, run)?;
                     ensure_capacity(
                         transaction,
                         &candidate.scope,
@@ -5020,6 +5600,15 @@ impl MemoryService {
                         None,
                         &now,
                     )?;
+                    if candidate.scope.kind == MemoryScopeKind::Companion {
+                        clear_matching_private_pending(
+                            transaction,
+                            agent_id,
+                            camp_id,
+                            &candidate.body,
+                            &now,
+                        )?;
+                    }
                     append_memory_event(
                         transaction,
                         "memory.agent_created",
@@ -5033,20 +5622,10 @@ impl MemoryService {
                             "creationOrigin": MemoryCreationOrigin::Agent,
                         }),
                     )?;
-                    Ok(CommandHandlerResult::applied(
-                        "memory_write_applied",
-                        json!({
-                            "outcome": "effective",
-                            "memoryId": memory_id,
-                            "revisionId": revision_id,
-                        }),
-                        Some(EntityReference {
-                            entity_type: "memory".to_string(),
-                            entity_id: memory_id,
-                        }),
-                    ))
+                    Ok(write_effective(memory_id, revision_id))
                 }
                 "revise" => {
+                    enforce_agent_mutation_quota(transaction, run)?;
                     validate_agent_revise_target(&normalized.payload)?;
                     let (agent_id, camp_id) = agent_identity(&normalized)?;
                     let target = normalized
@@ -5059,7 +5638,13 @@ impl MemoryService {
                     let Some(record) = load_memory_record(transaction, memory_id)? else {
                         return Ok(rejected("memory.unavailable", "Memory is unavailable"));
                     };
-                    if record.lifecycle != "active" {
+                    if record.lifecycle != "active"
+                        || !memory_source_matches_workspace(
+                            transaction,
+                            camp_id,
+                            record.current_source_camp_id.as_deref(),
+                        )?
+                    {
                         return Ok(rejected("memory.unavailable", "Memory is unavailable"));
                     }
                     if !memory_mutable_by_agent(transaction, &record, agent_id, camp_id)? {
@@ -5141,7 +5726,7 @@ impl MemoryService {
                 }
                 _ => Ok(rejected(
                     "memory.invalid_input",
-                    "action must be add or revise",
+                    "action must be add, propose or revise",
                 )),
             }
         })
