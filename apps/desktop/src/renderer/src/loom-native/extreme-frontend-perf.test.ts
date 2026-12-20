@@ -149,10 +149,10 @@ function naiveMerge(
       const entry = entries[at]
       // Unlike a delta, this is an authorized *whole* snapshot. A longer complete
       // replacement may legitimately disagree with sealed evidence (e.g. masking).
-      const merged = mergeUtf8OffsetText(entry.text, update.text, 0)
-      const divergent = merged === entry.text && !entry.text.startsWith(update.text)
+      const mergedText = mergeUtf8OffsetText(entry.text, update.text, 0)
+      const divergent = mergedText === entry.text && !entry.text.startsWith(update.text)
       const text = divergent && utf8Encoder.encode(update.text).length >= utf8Encoder.encode(entry.text).length
-        ? update.text : merged
+        ? update.text : mergedText
       const truncated = entry.truncated || update.truncated === true
       if (text !== entry.text || truncated !== entry.truncated) {
         entries[at] = { ...entry, text, truncated, occurredAt: update.updatedAt || entry.occurredAt }

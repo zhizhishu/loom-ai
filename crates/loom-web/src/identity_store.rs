@@ -3909,7 +3909,7 @@ mod tests {
 
     #[test]
     fn a6_f14_3() {
-        assert_eq!(bump_updated_at(u64::MAX-1, 0), u64::MAX);
+        assert_eq!(bump_updated_at(u64::MAX - 1, 0), u64::MAX);
         assert_eq!(bump_updated_at(10, 9), 11);
         assert_eq!(bump_updated_at(10, 11), 11);
         assert_eq!(bump_updated_at(0, 0), 1);
