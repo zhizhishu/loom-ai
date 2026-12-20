@@ -856,6 +856,7 @@ impl Hub {
     /// the capability model: an unauthenticated node presents the code and inherits
     /// the tenant that minted it, which is why a code is minted by the tenant whose
     /// machine it may become and never by anyone else.
+    #[cfg(test)]
     pub(crate) async fn redeem_pairing_ticket_for_tenant(
         &self,
         tenant_id: Option<&str>,
@@ -2236,6 +2237,7 @@ impl Hub {
     /// One node, in the same shape [`Self::list_nodes_for_tenant`] returns. A node
     /// another tenant owns answers `node_not_found`, exactly like an id this Host
     /// never paired.
+    #[cfg(test)]
     pub async fn get_node_for_tenant(
         &self,
         tenant_id: Option<&str>,

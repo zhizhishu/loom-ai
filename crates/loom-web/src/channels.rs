@@ -2,7 +2,6 @@
 use crate::{WebState, error};
 use axum::{
     Json,
-    extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -119,22 +118,6 @@ pub trait ChannelHost: Send + Sync {
 /// A refusal that borrows nothing: no host, session or tenant state is touched.
 fn refuse(code: &'static str) -> ChannelFuture<'static> {
     Box::pin(async move { Err(code) })
-}
-
-#[allow(dead_code)]
-pub(crate) async fn request(
-    State(state): State<WebState>,
-    body: Result<Json<ChannelRequest>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    // A deployment without channels reports that before it complains about a
-    // body; this is the closed door the Owner console already saw.
-    if state.channels.is_none() {
-        return error(StatusCode::NOT_IMPLEMENTED, "channels_unsupported");
-    }
-    let Ok(Json(request)) = body else {
-        return error(StatusCode::BAD_REQUEST, OPERATION_NOT_ADMITTED);
-    };
-    request_for_tenant(&state, None, request).await
 }
 
 /// The one channel admission for both scopes.

@@ -19,9 +19,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(any(test, feature = "slow-tests"))]
-use std::fs;
-
 use anyhow::{Context, Result};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;

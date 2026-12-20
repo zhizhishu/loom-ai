@@ -28,10 +28,8 @@
 .profile-text-button:disabled { opacity: .5; cursor: default; }
 .dialog-content.app-dialog.profile-crop-dialog { width: min(560px, calc(100vw - 64px)); max-height: calc(100vh - 48px); overflow: auto; padding: 22px 24px 20px; --brand: var(--conversation-action); --brand-hover: var(--conversation-action-hover); --brand-contrast: var(--conversation-action-contrast); }
 .profile-crop-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-.profile-crop-heading h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .profile-icon-close { width: 28px; height: 28px; }
 .profile-icon-close svg { width: 17px; height: 17px; }
-.profile-crop-dialog>p { margin: 7px 0 20px; color: var(--muted); font-size: 12px; }
 .profile-crop-dialog .avatar-crop-stage { width: 280px; height: 280px; margin-inline: auto; }
 .profile-crop-dialog .avatar-crop-quality { display: none; }
 .profile-crop-footer { display: flex; justify-content: flex-end; gap: 9px; padding-top: 18px; margin-top: 10px; border-top: 1px solid var(--line); }

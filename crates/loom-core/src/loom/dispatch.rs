@@ -1600,7 +1600,8 @@ fn event_problem(
             }
             // The producer is resolved through its Run; an unresolvable producer fails closed
             // rather than being treated as somebody else.
-            let Some(producer_agent_id) = agent_of_run(transaction, &producer_run_id)? else {
+            let Some(producer_agent_id) = super::agent_of_run(transaction, &producer_run_id)?
+            else {
                 return Ok(Some("loom.dispatch_producer_unknown"));
             };
             if producer_agent_id == recipient {
@@ -3974,18 +3975,6 @@ fn remote_harness_is_missing(code: &str) -> bool {
             | "remote_catalog_adapter_ambiguous"
             | "remote_catalog_target_changed"
     )
-}
-
-fn agent_of_run(connection: &Connection, agent_run_id: &str) -> Result<Option<String>> {
-    Ok(connection
-        .query_row(
-            "SELECT conversation.agent_id FROM agent_run run
-             JOIN conversation ON conversation.id = run.conversation_id
-             WHERE run.id=?1",
-            [agent_run_id],
-            |row| row.get(0),
-        )
-        .optional()?)
 }
 
 /// True for the reasons that mean "this recipient cannot take the work right now": the three

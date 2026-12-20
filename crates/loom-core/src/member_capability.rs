@@ -19,7 +19,7 @@ pub(crate) use hook_review::{
     validate_frozen_local_scope as validate_frozen_local_hook_scope,
     validate_frozen_scope as validate_frozen_hook_scope,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "slow-tests", unix))]
 pub(crate) use skill_source::require_selectable as require_selectable_skill_source;
 pub(crate) use skill_source::{
     ID_PREFIX as SKILL_SOURCE_ID_PREFIX, SCHEMA_SQL as SKILL_SOURCE_SCHEMA_SQL, SelectedSource,

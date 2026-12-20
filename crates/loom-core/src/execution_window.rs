@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::{
     canonical_activity,
     db::Database,
+    execution_evidence::fill_missing,
     read_model::{
         AgentRunExecutionEvidenceView, attach_canonical_activity, execution_evidence_row,
         execution_evidence_view,
@@ -626,18 +627,6 @@ fn load_summaries(
         .query_map(params![run_id, ids], execution_evidence_row)?
         .map(|row| execution_evidence_view(row?))
         .collect()
-}
-
-fn fill_missing(latest: &mut Value, earlier: &Value) {
-    match (latest, earlier) {
-        (Value::Object(latest), Value::Object(earlier)) => {
-            for (key, value) in earlier {
-                fill_missing(latest.entry(key).or_insert(Value::Null), value);
-            }
-        }
-        (latest @ Value::Null, earlier) => *latest = earlier.clone(),
-        _ => {}
-    }
 }
 
 pub fn content_canonical(

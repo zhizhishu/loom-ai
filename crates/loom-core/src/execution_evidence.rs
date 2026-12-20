@@ -2314,7 +2314,7 @@ fn json_difference(value: &Value, base: &Value) -> Option<Value> {
     }
 }
 
-fn fill_missing(latest: &mut Value, earlier: &Value) {
+pub(crate) fn fill_missing(latest: &mut Value, earlier: &Value) {
     match (latest, earlier) {
         (Value::Object(latest), Value::Object(earlier)) => {
             for (key, value) in earlier {

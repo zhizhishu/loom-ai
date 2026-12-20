@@ -38,4 +38,4 @@ docker exec -d loom-dev sh -c 'cd /src && PYTHONUTF8=1 PI_SKILL_DATA_DIR=/root/.
 
 只读用 `--tools file`；续会话 `--session-id <sid>`；验收 `approve --verdict accepted|rejected`。
 
-脚本：`loom-dev-setup.sh`（幂等建镜像与容器）、`loom-dev-baseline.sh`（拉 bundle + 基线计时）。
+脚本：`loom-dev-setup.sh`（幂等建镜像与容器）。
