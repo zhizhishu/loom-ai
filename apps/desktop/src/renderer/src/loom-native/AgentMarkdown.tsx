@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, memo, use, type ComponentProps, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, use, useMemo, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -13,6 +13,18 @@ import { parseOpenUI } from './openui-lang'
 import { remarkCitations, withoutPartialCitation } from './citations'
 import { CitationAnchor } from './AgentCitations'
 
+import type { ThreadClient } from '../camp-client'
+import { ChatCapabilityProposalCard } from './ChatCapabilityProposalCard'
+import { parseCapabilityProposals } from './capability-proposal'
+
+export type ChatProposalContext = {
+  client: ThreadClient
+  agentId?: string | null
+  agentName?: string | null
+  theme?: 'day' | 'night'
+  onApplied?: () => void
+}
+
 const MARKDOWN_PLUGINS = [remarkGfm, remarkCitations, remarkMath]
 // Mikka components/workspace/agent-math-markdown.tsx (MIT, a7d2d4c8932a09993ccf1daa88065df73b000746).
 // Reuse its bounded, untrusted KaTeX configuration directly in LOOM's existing Markdown pipeline.
@@ -23,6 +35,7 @@ const REHYPE_PLUGINS: NonNullable<ComponentProps<typeof ReactMarkdown>['rehypePl
 export type AgentMarkdownProps = {
   text: string
   isStreaming?: boolean
+  proposalContext?: ChatProposalContext
 }
 
 /** Whether the reply is still arriving, for the code and diagram blocks inside it. */
@@ -36,12 +49,16 @@ const MarkdownStreaming = createContext(false)
  * ships a lookup-driven illustration component, LOOM has no such lookup, so a message's own https URL is shown
  * and only an unusable one degrades to its alt text.
  */
-export const AgentMarkdown = memo(function AgentMarkdown({ text, isStreaming = false }: AgentMarkdownProps) {
+export const AgentMarkdown = memo(function AgentMarkdown({ text, isStreaming = false, proposalContext }: AgentMarkdownProps) {
   const shown = isStreaming ? withoutPartialCitation(text) : text
+  const interactive = Boolean(proposalContext) && !isStreaming
+  const parsed = useMemo(() => interactive ? parseCapabilityProposals(shown) : null, [interactive, shown])
   return <div data-agent-markdown className="ln-markdown">
     <MarkdownStreaming value={isStreaming}>
-      <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={REHYPE_PLUGINS} skipHtml components={components}>{shown}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={REHYPE_PLUGINS} skipHtml components={components}>{parsed?.cleanedMarkdown ?? shown}</ReactMarkdown>
     </MarkdownStreaming>
+    {proposalContext && parsed?.proposals.map((proposal, index) => <ChatCapabilityProposalCard
+      key={`${index}:${JSON.stringify(proposal)}`} proposal={proposal} context={proposalContext}/>)}
   </div>
 })
 

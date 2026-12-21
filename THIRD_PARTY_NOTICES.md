@@ -907,3 +907,48 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+
+## 34. Built-in Cloud Computer & Chat Capability Proposal Patterns (MIT, Wave 13)
+
+Wave 13 adapts the on-demand cloud desktop sleep/wake interaction model, scaled
+RFB viewport controls, single-use WebSocket VNC ticket admission pattern, and
+human-confirmed capability proposal flow from two local MIT reference snapshots:
+
+- Mikka (`d7d66e0a6126c238cc51c812ea7ab8b35a437eab`, local snapshot `mikka-current`):
+  `docs/design/cloud-computer-backend.md` & `apps/desktop/src/renderer/novnc.ts`
+  (on-demand start/idle-sleep lifecycle, scaled viewport with explicit
+  view-only/takeover/handback controls, and human-confirmed capability proposals).
+- RokBot (`f51089db92907cf7c000b7deaeb55486fc3d2f10`, local snapshot `rokbot`):
+  `web/client/vnc-bridge.js` (single-use ticket-bound WebSocket VNC bridging
+  without placing session credentials in the WebSocket URL).
+
+LOOM implements its own zero-dependency TypeScript RFB 3.8 canvas viewport
+(`apps/desktop/src/renderer/src/loom-native/RfbViewport.tsx`), Rust Axum
+Owner-only lazy container desktop manager (`crates/loom-web/src/builtin_computer.rs`),
+and four-pillar capability hub under MIT terms.
+
+```text
+MIT License
+
+Copyright (c) 2026 Aspectly Labs (mikka-current)
+Copyright (c) 2026 rokbot contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

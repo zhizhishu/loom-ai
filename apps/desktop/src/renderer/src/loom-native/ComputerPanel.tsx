@@ -95,7 +95,7 @@ export function createComputerFramePump(options: {
 
 /** A user-consented live Host view. Capture and input are separate grants.
  * No automatic reacquisition, invisible heartbeat, credential or screenshot storage. */
-export function ComputerPanel({ port, client, agent = null, theme = 'day', scopes, retryDiscovery, openSettings }: { port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; scopes?: readonly ComputerShareScope[]; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void }) {
+export function ComputerPanel({ port, client, agent = null, theme = 'day', scopes, retryDiscovery, openSettings, onAvailabilityChange }: { port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; scopes?: readonly ComputerShareScope[]; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void; onAvailabilityChange?: (ready: boolean) => void }) {
   const [status, setStatus] = useState<ComputerStatus | null>(null)
   const [view, setView] = useState<ComputerView | null>(null)
   const [control, setControl] = useState<ComputerControl | null>(null)
@@ -155,6 +155,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
     finally { setBusy(false) }
   }, [port])
   useEffect(() => { void refreshStatus() }, [refreshStatus])
+  useEffect(() => { if (status || statusCheckFailed) onAvailabilityChange?.(!statusCheckFailed && status?.ready === true) }, [status, statusCheckFailed, onAvailabilityChange])
   useEffect(() => {
     const leave = () => { if (document.visibilityState === 'hidden') void stop(false) }
     const unload = () => { void stop(false) }
@@ -325,7 +326,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
       if (KEYS[event.key]) { event.preventDefault(); send({ kind: 'key', key: KEYS[event.key]! }) }
       else if ([...event.key].length === 1) { event.preventDefault(); send({ kind: 'text', text: event.key }) }
     }}>
-      {frame ? <div className="ln-computer-picture"><img ref={image} src={frame.url} alt={uiAttribute("所选电脑实时屏幕")} draggable={false} onClick={event => {
+      {frame ? <div className="ln-computer-picture" style={{ width: `min(100cqw, ${100 * frame.width / frame.height}cqh)`, aspectRatio: `${frame.width} / ${frame.height}` }}><img ref={image} src={frame.url} alt={uiAttribute("所选电脑实时屏幕")} draggable={false} onClick={event => {
         if (!controlRef.current) { void acquire(); return }
         const point = screenPoint(event.currentTarget.getBoundingClientRect(), frame.bounds, event.clientX, event.clientY)
         if (point) { screen.current?.focus(); send({ kind: 'pointer', action: 'click', button: 'left', ...point }) }

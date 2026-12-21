@@ -22,7 +22,8 @@ const REASONS: Record<string,string> = {
   native_source_already_visited:'这个目录已经读过，没有重复导入。',
   native_budget_limit:'文件较多，这次只显示部分结果。',
   discovery_home_required:'还没选择要读取的本机文件夹。请到设置里选择一个。',
-  discovery_home_invalid:'这个本机文件夹读不到。请到设置里换一个。'
+  discovery_home_invalid:'请选择主机上已存在且不经过链接的绝对目录。',
+  discovery_home_changed:'扫描目录已更改，请重新扫描。'
 }
 const STATES: Record<NativeSource['status'],string>={read:'已读取',absent:'没有配置',refused:'没有读取',unreadable:'读不到',skipped:'已读过',truncated:'部分结果'}
 export function sourceStateLabel(source:NativeSource):string { return uiAttribute(STATES[source.status] ?? '暂不确定') }
@@ -33,6 +34,11 @@ export function sourceExplanation(source:NativeSource):string {
   return uiAttribute('这个位置暂时读不到。')
 }
 export function discoveryExplanation(code:string):string {return uiAttribute(REASONS[code]??'暂时读不到，请稍后再试。')}
+export function discoveryFailure(cause: unknown): string {
+  const code = typeof cause === 'object' && cause !== null && 'code' in cause ? String(cause.code) : ''
+  if (Object.hasOwn(REASONS, code)) return discoveryExplanation(code)
+  return uiAttribute('暂时读不到主机上的客户端配置，请重新扫描或设置目录。')
+}
 export function sourceTotals(catalog:NativeCatalog):{read:number;absent:number;needsAttention:number;partial:boolean} {
   const sources=catalog.sources??[]
   return {read:sources.filter(source=>source.status==='read').length,absent:sources.filter(source=>source.status==='absent').length,

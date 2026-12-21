@@ -7,19 +7,55 @@
 //!   creates no second registry. It is a projection of files that already exist.
 //! * It never executes a hook, an MCP command, a Runtime or a version probe.
 //!   Hook bodies are described, never run; MCP bodies are never returned.
-//! * It reads only the discovery home handed to it by the Host
-//!   (`LOOM_NATIVE_DISCOVERY_HOME`, read once at start-up) plus the workspace
-//!   Core resolves for an explicit `threadId`. A caller cannot supply a path.
+//! * Only the live Owner may change the discovery home. Catalog / preview /
+//!   import never accept paths: their optional workspace is resolved by Core.
 //! * No secret value, URL query, userinfo, command argument or environment
 //!   value leaves this module.
 
 mod import;
-mod parse;
+#[path = "native_discovery/parse.rs"]
+mod parse_impl;
+
+// Keep the existing parser and scan topology. Fence content reads at the shared
+// leaf, including every re-read for previews and consented MCP import.
+mod parse {
+    pub(crate) use super::parse_impl::*;
+    use super::{SOURCE_FENCE, parse_impl};
+    use anyhow::{Result, ensure};
+    use std::path::Path;
+
+    fn checked(path: &Path, limit: u64, original: fn(&Path) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+        use std::io::Read as _;
+        SOURCE_FENCE.with_borrow(|slot| {
+            let Some(fence) = slot else { return original(path); };
+            ensure!(fence.permits_file(path), "native_link_refused");
+            // The same native no-follow handle walk used by the workspace API:
+            // replacing an admitted parent or leaf cannot redirect this read.
+            let file = loom_core::local_attachment_snapshot::open_resolved_file_without_following(path)?;
+            let meta = file.metadata()?;
+            ensure!(meta.is_file() && meta.len() <= limit, "native_file_unreadable");
+            let mut bytes = Vec::new();
+            file.take(limit + 1).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() as u64 <= limit, "native_file_too_large");
+            ensure!(fence.permits_declarations(path, &bytes), "native_declared_root_refused");
+            Ok(bytes)
+        })
+    }
+    pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>> {
+        checked(path, MAX_FILE_BYTES, parse_impl::read_bounded)
+    }
+    pub(crate) fn read_bounded_native_config(path: &Path) -> Result<Vec<u8>> {
+        let limit = if path.file_name() == Some(std::ffi::OsStr::new(".claude.json")) {
+            MAX_CLAUDE_CONFIG_BYTES
+        } else { MAX_FILE_BYTES };
+        checked(path, limit, parse_impl::read_bounded_native_config)
+    }
+}
 mod scan;
 #[cfg(test)]
 mod tests;
 
-use crate::auth::Session;
+type Session = Arc<crate::auth::Session>;
 use crate::{WebState, error};
 use anyhow::{Context, Result, bail, ensure};
 use axum::{
@@ -33,14 +69,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Wire contract for this surface. Bumped only with an incompatible change.
 pub(crate) const PROTOCOL_VERSION: u32 = 1;
-/// Host configuration read exactly once. When it is absent the surface is
-/// unavailable (503) rather than falling back to a guessed directory.
+/// Host override at startup. Without it, inspect only the OS home variables.
 pub(crate) const HOME_ENV: &str = "LOOM_NATIVE_DISCOVERY_HOME";
 /// Owner switch for the DSH live source mode. Frozen at start-up, default off.
 pub(crate) const DSH_SOURCE_MODE_ENV: &str = "LOOM_NATIVE_DSH_SOURCE_MODE";
@@ -52,34 +87,224 @@ const MAX_THREAD_ID: usize = 80;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_PATH_ENV_ENTRIES: usize = 256;
 
-/// One admitted discovery home. The environment is read once in [`Self::from_env`];
-/// per-request admission is a metadata check of that same value, never a re-read
-/// of configuration and never a caller-supplied path.
+enum DiscoveryRootState {
+    Auto(Option<PathBuf>),
+    Custom(PathBuf),
+}
+
+impl DiscoveryRootState {
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Auto(path) => path.as_deref(),
+            Self::Custom(path) => Some(path),
+        }
+    }
+}
+
 pub(crate) struct NativeDiscovery {
-    root: Option<PathBuf>,
-    /// `LOOM_NATIVE_DSH_SOURCE_MODE=claude-live`; frozen here at start-up.
+    // None is the legacy explicitly-unconfigured test fixture. A live Host
+    // always has a lock, even when automatic discovery found no usable home.
+    // An Arc snapshot identifies a selection even if A -> B -> A while scanning.
+    root: Option<RwLock<Arc<DiscoveryRootState>>>,
     dsh_claude_live: bool,
+}
+
+fn redirects(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+fn local_absolute(path: &Path) -> bool {
+    use std::path::Component;
+    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+        return false;
+    }
+    // A remote/device prefix must not trigger a network lookup or device open.
+    #[cfg(windows)]
+    if !matches!(path.components().next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) {
+        return false;
+    }
+    true
+}
+
+fn admitted_dir(path: &Path) -> bool {
+    local_absolute(path) && path.ancestors().collect::<Vec<_>>().into_iter().rev().all(|ancestor| {
+        std::fs::symlink_metadata(ancestor)
+            .is_ok_and(|meta| meta.is_dir() && !redirects(&meta))
+    })
+}
+
+// The scanner's fixed spellings are relative to these anchors. Check every
+// existing component, not merely the final directory: a symlinked .pi/agent
+// must not make an outside settings.json look like an admitted native file.
+fn no_redirects_below(base: &Path, relative: &Path) -> bool {
+    let mut path = base.to_path_buf();
+    for part in relative.components() {
+        let std::path::Component::Normal(name) = part else { return false };
+        path.push(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if redirects(&meta) => return false,
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn validate_scan_input(input: &scan::ScanInput) -> bool {
+    let home = &input.home;
+    for base in std::iter::once(home).chain(input.workspace.iter()) {
+        if !admitted_dir(base) || scan::RUNTIMES.iter().any(|runtime| {
+            let path = scan::skill_root(base, runtime);
+            !path.strip_prefix(base).is_ok_and(|rel| no_redirects_below(base, rel))
+        }) {
+            return false;
+        }
+    }
+    // .claude.json is the legacy *fixed file* (Claude MCP), not a fifth directory.
+    for relative in FIXED_FILES {
+        if !no_redirects_below(home, Path::new(relative)) { return false; }
+    }
+    true
+}
+
+struct SourceFence {
+    home: PathBuf,
+    skills: Vec<PathBuf>,
+}
+
+impl SourceFence {
+    fn new(input: &scan::ScanInput) -> Option<Self> {
+        let home = input.home.canonicalize().ok()?;
+        let mut skills = Vec::new();
+        for base in std::iter::once(&input.home).chain(input.workspace.iter()) {
+            let base = base.canonicalize().ok()?;
+            skills.extend(scan::RUNTIMES.iter().map(|kind| scan::skill_root(&base, kind)));
+        }
+        Some(Self { home, skills })
+    }
+
+    fn permits_file(&self, path: &Path) -> bool {
+        let Some(parent) = path.parent() else { return false };
+        if !admitted_dir(parent) || !std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.is_file() && !redirects(&meta)) { return false; }
+        let Ok(path) = path.canonicalize() else { return false };
+        if self.skills.iter().any(|root| path.starts_with(root)) {
+            return path.file_name() == Some(std::ffi::OsStr::new("SKILL.md"));
+        }
+        // Only named client files, never the rest of the user's home.
+        FIXED_FILES.iter().any(|file| path == self.home.join(file))
+    }
+
+    fn permits_declarations(&self, path: &Path, bytes: &[u8]) -> bool {
+        if !path.ends_with(".pi/agent/settings.json") {
+            return true;
+        }
+        let Ok(value) = parse_impl::parse_json(bytes) else { return true };
+        let Some(entries) = value.get("skills").and_then(Value::as_array) else { return true };
+        // Validate the very bytes that will drive declared_roots. Do not check
+        // one settings.json then trust a second read made by the scanner.
+        entries.iter().filter_map(Value::as_str).take(16).all(|entry| {
+            let entry = entry.trim();
+            let path = match entry.strip_prefix("~/").or_else(|| entry.strip_prefix("~\\")) {
+                Some(tail) => self.home.join(tail),
+                None => PathBuf::from(entry),
+            };
+            if !local_absolute(&path) { return false; }
+            // Check the lexical anchor before even probing an absolute path.
+            let lexical_home = path_for_comparison(&self.home);
+            let lexical_path = path_for_comparison(&path);
+            if !scan::RUNTIMES.iter().any(|kind|
+                lexical_path.starts_with(scan::skill_root(&lexical_home, kind))) { return false; }
+            if !admitted_dir(&path) { return false; }
+            path.canonicalize().is_ok_and(|dir| scan::RUNTIMES.iter()
+                .any(|kind| dir.starts_with(scan::skill_root(&self.home, kind))))
+        })
+    }
+}
+
+const FIXED_FILES: &[&str] = &[".claude.json", ".claude/settings.json", ".claude/CLAUDE.md",
+    ".codex/config.toml", ".codex/hooks.json", ".codex/AGENTS.md", ".dsh/settings.yaml",
+    ".pi/agent/settings.json", ".pi/agent/mcp.json", ".pi/agent/AGENTS.md"];
+
+thread_local! {
+    // Scanner, preview and import preparation are synchronous. This fence is
+    // scoped to their call stack, never held over await or shared across callers.
+    static SOURCE_FENCE: std::cell::RefCell<Option<Arc<SourceFence>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn with_fence<T>(fence: Arc<SourceFence>, read: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Arc<SourceFence>>);
+    impl Drop for Reset {
+        fn drop(&mut self) { SOURCE_FENCE.set(self.0.take()); }
+    }
+    let _reset = Reset(SOURCE_FENCE.replace(Some(fence)));
+    read()
+}
+
+fn guarded_scan(input: &scan::ScanInput) -> Option<(scan::ScanOutcome, Arc<SourceFence>)> {
+    if !validate_scan_input(input) { return None; }
+    let fence = Arc::new(SourceFence::new(input)?);
+    let mut outcome = with_fence(fence.clone(), || scan::scan(input));
+    // Legacy MCP/hook seeds contain only a file digest and key. Bind the
+    // issued handle to the admitted home and source path so equal bytes in a
+    // different Owner-selected home cannot satisfy an earlier consent.
+    for row in &mut outcome.items {
+        row.source_id = source_id(&row.kind, &row.runtime, &parse::identity_digest(&[
+            &fence.home.to_string_lossy(), &row.source_path, &row.source_id,
+        ]));
+    }
+    Some((outcome, fence))
+}
+
+fn path_for_comparison(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && let std::path::Prefix::VerbatimDisk(disk) = prefix.kind()
+    {
+        let mut out = PathBuf::from(format!("{}:\\", char::from(disk)));
+        out.extend(path.components().skip(2));
+        return out;
+    }
+    path.to_owned()
+}
+
+fn system_home() -> Option<PathBuf> {
+    let vars = if cfg!(windows) { ["USERPROFILE", "HOME"] } else { ["HOME", "USERPROFILE"] };
+    vars.into_iter().filter_map(std::env::var_os).map(PathBuf::from)
+        .find(|path| admitted_dir(path))
 }
 
 impl NativeDiscovery {
     pub(crate) fn from_env() -> Self {
-        let root = std::env::var_os(HOME_ENV).map(PathBuf::from);
+        let root = match std::env::var_os(HOME_ENV) {
+            // An invalid explicit override fails closed. Do not silently scan a different user.
+            Some(path) => DiscoveryRootState::Custom(PathBuf::from(path)),
+            None => DiscoveryRootState::Auto(system_home()),
+        };
         let dsh_claude_live = std::env::var_os(DSH_SOURCE_MODE_ENV)
-            .map(|value| {
-                value
-                    .to_string_lossy()
-                    .trim()
-                    .eq_ignore_ascii_case(DSH_CLAUDE_LIVE)
-            })
-            .unwrap_or(false);
-        Self {
-            root,
-            dsh_claude_live,
-        }
+            .is_some_and(|value| value.to_string_lossy().trim().eq_ignore_ascii_case(DSH_CLAUDE_LIVE));
+        Self::new(root, dsh_claude_live)
     }
 
-    /// Explicit construction for tests: the same admission rules apply, so a
-    /// supervisor-supplied value is checked identically.
+    fn new(root: DiscoveryRootState, dsh_claude_live: bool) -> Self {
+        Self { root: Some(RwLock::new(Arc::new(root))), dsh_claude_live }
+    }
+
+    #[cfg(test)]
+    fn unconfigured() -> Self {
+        Self::new(DiscoveryRootState::Auto(None), false)
+    }
+
     #[cfg(test)]
     pub(crate) fn admitted(root: PathBuf) -> Result<Self> {
         Self::admitted_with_dsh_source(root, false)
@@ -87,33 +312,79 @@ impl NativeDiscovery {
 
     #[cfg(test)]
     pub(crate) fn admitted_with_dsh_source(root: PathBuf, dsh_claude_live: bool) -> Result<Self> {
-        let candidate = Self {
-            root: Some(root),
-            dsh_claude_live,
-        };
+        let candidate = Self::new(DiscoveryRootState::Custom(root), dsh_claude_live);
         candidate.home().map_err(anyhow::Error::msg)?;
         Ok(candidate)
     }
 
-    /// True when the owner declared that DSH consumes the Claude source tree.
     pub(crate) fn dsh_claude_live(&self) -> bool {
         self.dsh_claude_live
     }
 
-    /// The admitted home, or the stable code explaining why it is unavailable.
-    pub(crate) fn home(&self) -> std::result::Result<&Path, &'static str> {
-        let Some(root) = self.root.as_deref() else {
-            return Err("discovery_home_required");
-        };
-        if !root.is_absolute() {
+    fn snapshot(&self) -> std::result::Result<(Arc<DiscoveryRootState>, PathBuf), &'static str> {
+        let lock = self.root.as_ref().ok_or("discovery_home_required")?;
+        let selection = lock.read().map_err(|_| "discovery_unavailable")?.clone();
+        let path = selection.path().ok_or("discovery_home_required")?.to_path_buf();
+        if !admitted_dir(&path) {
             return Err("discovery_home_invalid");
         }
-        let metadata = std::fs::symlink_metadata(root).map_err(|_| "discovery_home_invalid")?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err("discovery_home_invalid");
-        }
-        Ok(root)
+        Ok((selection, path))
     }
+
+    fn still_selected(&self, selection: &Arc<DiscoveryRootState>) -> bool {
+        self.root.as_ref().and_then(|lock| lock.read().ok())
+            .is_some_and(|current| Arc::ptr_eq(&current, selection))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn home(&self) -> std::result::Result<PathBuf, &'static str> {
+        self.snapshot().map(|(_, path)| path)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetHomeRequest {
+    // Missing and null are not synonyms: only an explicit null requests reset.
+    #[serde(deserialize_with = "Option::deserialize")]
+    root: Option<String>,
+}
+
+pub(crate) async fn set_home(
+    State(state): State<WebState>,
+    Extension(session): Extension<Session>,
+    body: std::result::Result<Json<SetHomeRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    if !state.sessions.is_live(&session) {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    if let Some(denial) = crate::owner_route_denial(crate::session_role(&state, &session)) {
+        return denial;
+    }
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "discovery_request_invalid");
+    };
+    let (next, mode) = match body.root {
+        None => (DiscoveryRootState::Auto(system_home()), "auto"),
+        Some(raw) if raw.len() <= 4096 && !raw.chars().any(char::is_control)
+            && admitted_dir(Path::new(&raw)) => (DiscoveryRootState::Custom(raw.into()), "custom"),
+        Some(_) => return error(StatusCode::BAD_REQUEST, "discovery_home_invalid"),
+    };
+    let reply = json!({"mode": mode, "root": next.path(), "admitted": next.path().is_some()});
+    let Some(lock) = &state.native_discovery.root else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "discovery_unavailable");
+    };
+    let Ok(mut current) = lock.write() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "discovery_unavailable");
+    };
+    if !state.sessions.is_live(&session) {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    if let Some(denial) = crate::owner_route_denial(crate::session_role(&state, &session)) {
+        return denial;
+    }
+    *current = Arc::new(next);
+    Json(reply).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -376,7 +647,7 @@ pub(crate) fn source_id(kind: &str, runtime: &str, seed: &str) -> String {
 /// `POST /api/v1/native-discovery` (Bearer-guarded by the crate's middleware).
 pub(crate) async fn catalog(
     State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Session>,
     body: std::result::Result<Json<CatalogRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     if !state.sessions.is_live(&session) {
@@ -390,8 +661,8 @@ pub(crate) async fn catalog(
     {
         return error(StatusCode::BAD_REQUEST, "discovery_request_invalid");
     }
-    let home = match state.native_discovery.home() {
-        Ok(home) => home.to_path_buf(),
+    let (selection, home) = match state.native_discovery.snapshot() {
+        Ok(snapshot) => snapshot,
         Err(code) => return error(StatusCode::SERVICE_UNAVAILABLE, code),
     };
     let Ok(_permit) = state.requests.try_acquire() else {
@@ -414,17 +685,21 @@ pub(crate) async fn catalog(
     };
     let outcome = tokio::time::timeout(
         REQUEST_TIMEOUT,
-        tokio::task::spawn_blocking(move || scan::scan(&input)),
+        tokio::task::spawn_blocking(move || guarded_scan(&input)),
     )
     .await;
-    let outcome = match outcome {
-        Ok(Ok(outcome)) => outcome,
+    let (outcome, _) = match outcome {
+        Ok(Ok(Some(outcome))) => outcome,
+        Ok(Ok(None)) => return error(StatusCode::SERVICE_UNAVAILABLE, "native_home_unverifiable"),
         Ok(Err(_)) => return error(StatusCode::SERVICE_UNAVAILABLE, "discovery_unavailable"),
         Err(_) => return error(StatusCode::GATEWAY_TIMEOUT, "discovery_timeout"),
     };
     // A session revoked while the scan ran must not receive the result.
     if !state.sessions.is_live(&session) {
         return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    if !state.native_discovery.still_selected(&selection) {
+        return error(StatusCode::CONFLICT, "discovery_home_changed");
     }
     errors.extend(outcome.errors);
     Json(CatalogResponse {
@@ -450,7 +725,7 @@ pub(crate) async fn catalog(
 /// or applies a configuration.
 pub(crate) async fn preview(
     State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Session>,
     body: std::result::Result<Json<PreviewRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     if !state.sessions.is_live(&session) {
@@ -467,8 +742,8 @@ pub(crate) async fn preview(
     {
         return error(StatusCode::BAD_REQUEST, "discovery_request_invalid");
     }
-    let home = match state.native_discovery.home() {
-        Ok(home) => home.to_path_buf(),
+    let (selection, home) = match state.native_discovery.snapshot() {
+        Ok(snapshot) => snapshot,
         Err(code) => return error(StatusCode::SERVICE_UNAVAILABLE, code),
     };
     let Ok(_permit) = state.requests.try_acquire() else {
@@ -489,17 +764,21 @@ pub(crate) async fn preview(
     };
     let outcome = tokio::time::timeout(
         REQUEST_TIMEOUT,
-        tokio::task::spawn_blocking(move || scan::scan(&input)),
+        tokio::task::spawn_blocking(move || guarded_scan(&input)),
     )
     .await;
-    let outcome = match outcome {
-        Ok(Ok(outcome)) => outcome,
+    let (outcome, fence) = match outcome {
+        Ok(Ok(Some(outcome))) => outcome,
+        Ok(Ok(None)) => return error(StatusCode::SERVICE_UNAVAILABLE, "native_home_unverifiable"),
         Ok(Err(_)) => return error(StatusCode::SERVICE_UNAVAILABLE, "discovery_unavailable"),
         Err(_) => return error(StatusCode::GATEWAY_TIMEOUT, "discovery_timeout"),
     };
     // No revoked session sees a preview body.
     if !state.sessions.is_live(&session) {
         return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    if !state.native_discovery.still_selected(&selection) {
+        return error(StatusCode::CONFLICT, "discovery_home_changed");
     }
     let Some(item) = outcome
         .items
@@ -511,7 +790,7 @@ pub(crate) async fn preview(
     if item.digest != body.expected_digest {
         return error(StatusCode::CONFLICT, "source_changed");
     }
-    match render_preview(&item) {
+    match with_fence(fence, || render_preview(&item)) {
         Ok(response) => Json(response).into_response(),
         Err(PreviewFailure::Unreadable) => {
             error(StatusCode::SERVICE_UNAVAILABLE, "source_unreadable")
@@ -530,7 +809,7 @@ pub(crate) async fn preview(
 /// only bytes read are the already-admitted native MCP config.
 pub(crate) async fn import_mcp(
     State(state): State<WebState>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Session>,
     body: std::result::Result<
         Json<import::ImportMcpRequest>,
         axum::extract::rejection::JsonRejection,
@@ -554,8 +833,8 @@ pub(crate) async fn import_mcp(
     {
         return error(StatusCode::BAD_REQUEST, "discovery_request_invalid");
     }
-    let home = match state.native_discovery.home() {
-        Ok(home) => home.to_path_buf(),
+    let (selection, home) = match state.native_discovery.snapshot() {
+        Ok(snapshot) => snapshot,
         Err(code) => return error(StatusCode::SERVICE_UNAVAILABLE, code),
     };
     let Ok(_permit) = state.requests.try_acquire() else {
@@ -576,16 +855,20 @@ pub(crate) async fn import_mcp(
     };
     let outcome = tokio::time::timeout(
         REQUEST_TIMEOUT,
-        tokio::task::spawn_blocking(move || scan::scan(&input)),
+        tokio::task::spawn_blocking(move || guarded_scan(&input)),
     )
     .await;
-    let outcome = match outcome {
-        Ok(Ok(outcome)) => outcome,
+    let (outcome, fence) = match outcome {
+        Ok(Ok(Some(outcome))) => outcome,
+        Ok(Ok(None)) => return error(StatusCode::SERVICE_UNAVAILABLE, "native_home_unverifiable"),
         Ok(Err(_)) => return error(StatusCode::SERVICE_UNAVAILABLE, "discovery_unavailable"),
         Err(_) => return error(StatusCode::GATEWAY_TIMEOUT, "discovery_timeout"),
     };
     if !state.sessions.is_live(&session) {
         return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    if !state.native_discovery.still_selected(&selection) {
+        return error(StatusCode::CONFLICT, "discovery_home_changed");
     }
     let Some(item) = outcome
         .items
@@ -596,7 +879,7 @@ pub(crate) async fn import_mcp(
     };
     // Everything below this line is reached only after consent, identity and
     // digest all matched; a refusal here performs zero Core work.
-    let prepared = match import::prepare(&item, &body) {
+    let prepared = match with_fence(fence, || import::prepare(&item, &body)) {
         Ok(prepared) => prepared,
         Err(failure) => return import_failure(failure),
     };
@@ -606,6 +889,9 @@ pub(crate) async fn import_mcp(
     // is still withheld by the check after the call.
     if !state.sessions.is_live(&session) {
         return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    if !state.native_discovery.still_selected(&selection) {
+        return error(StatusCode::CONFLICT, "discovery_home_changed");
     }
     let reply = match state
         .core
@@ -806,7 +1092,7 @@ async fn workspace_path(core: &CoreService, thread_id: &str) -> Result<PathBuf> 
         .and_then(Value::as_str)
         .context("workspace_unresolved")?;
     let path = PathBuf::from(path);
-    ensure!(path.is_absolute(), "workspace_unresolved");
+    ensure!(admitted_dir(&path), "workspace_unresolved");
     Ok(path)
 }
 
@@ -943,4 +1229,77 @@ fn path_presence(name: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod wave13_tests {
+    use super::*;
+
+    #[test]
+    fn home_requests_distinguish_null_missing_and_invalid_shapes() {
+        assert!(serde_json::from_value::<SetHomeRequest>(json!({"root": null})).unwrap().root.is_none());
+        for invalid in [json!({}), json!({"root": false}), json!({"root": null, "extra": 1})] {
+            assert!(serde_json::from_value::<SetHomeRequest>(invalid).is_err());
+        }
+        assert_eq!(NativeDiscovery::unconfigured().home().unwrap_err(), "discovery_home_required");
+        assert!(!admitted_dir(Path::new("relative/home")));
+    }
+
+    #[test]
+    fn selected_home_is_revalidated_and_old_selection_expires_even_after_switching_back() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let selected = NativeDiscovery::admitted(root.clone()).unwrap();
+        let (old, _) = selected.snapshot().unwrap();
+        assert!(selected.still_selected(&old));
+        *selected.root.as_ref().unwrap().write().unwrap() = Arc::new(DiscoveryRootState::Custom(root.clone()));
+        assert!(!selected.still_selected(&old));
+        std::fs::remove_dir(&root).unwrap();
+        assert_eq!(selected.home().unwrap_err(), "discovery_home_invalid");
+    }
+
+    #[test]
+    fn owner_scan_does_not_read_arbitrary_pi_skill_directories_or_prefix_siblings() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let via = root.join(".pi/agent");
+        let outside = root.join(".claude/skills-unrelated/demo");
+        std::fs::create_dir_all(&via).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("SKILL.md"), "not admitted").unwrap();
+        std::fs::write(via.join("settings.json"), r#"{"skills":["~/.claude/skills-unrelated"]}"#).unwrap();
+        let input = scan::ScanInput { home: root.clone(), workspace: None, limits: scan::Limits::default(), dsh_claude_live: false };
+        let (catalog, fence) = guarded_scan(&input).unwrap();
+        assert!(catalog.items.iter().all(|row| !row.file.starts_with(&outside)));
+        assert!(with_fence(fence, || parse::read_bounded(&outside.join("SKILL.md"))).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn identical_mcp_sources_in_two_homes_issue_distinct_ids() {
+        let base = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let id = |name: &str| {
+            let home = base.join(name);
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join(".claude.json"), r#"{"mcpServers":{"demo":{"command":"example"}}}"#).unwrap();
+            let input = scan::ScanInput { home, workspace: None, limits: scan::Limits::default(), dsh_claude_live: false };
+            guarded_scan(&input).unwrap().0.items.into_iter().find(|row| row.kind == "mcp").unwrap().source_id
+        };
+        assert_ne!(id("a"), id("b"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_ancestors_never_admit_an_outside_home_or_client_root() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let actual = root.join("actual");
+        let home = root.join("home");
+        std::fs::create_dir_all(actual.join("child")).unwrap();
+        std::fs::create_dir(&home).unwrap();
+        std::os::unix::fs::symlink(&actual, home.join(".pi")).unwrap();
+        assert!(!admitted_dir(&home.join(".pi/child")));
+        let input = scan::ScanInput { home, workspace: None, limits: scan::Limits::default(), dsh_claude_live: false };
+        assert!(guarded_scan(&input).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -1,0 +1,79 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BuiltinComputerPanel } from './BuiltinComputerPanel'
+import { ComputerWorkspace } from './ComputerWorkspace'
+import { uiAttribute } from '../interface-language'
+import type { BuiltinComputerPort, BuiltinComputerStatus, HostWorkbench } from './host-services'
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT:boolean }).IS_REACT_ACT_ENVIRONMENT = true
+const stopped: BuiltinComputerStatus = {
+  available:true, running:false, state:'stopped', reason:null, display:':99', resolution:{width:1280,height:800},
+  startedAt:null, lastActivityAt:null, idleTimeoutSeconds:900, canControl:true
+}
+const running = { ...stopped, running:true, state:'running' as const }
+let root: Root|undefined, element: HTMLDivElement
+function mount() { element = document.createElement('div'); document.body.append(element); root = createRoot(element); return root }
+afterEach(()=>{ act(()=>root?.unmount()); element?.remove(); root = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+function adapter() {
+  const socket = { readyState:1, send:vi.fn(), close:vi.fn(), onmessage:null as ((e:{data:ArrayBuffer})=>void)|null }
+  const port = { status:vi.fn(async()=>stopped), start:vi.fn(async()=>running), stop:vi.fn(async()=>stopped),
+    connect:vi.fn(async()=>socket as unknown as WebSocket) } satisfies BuiltinComputerPort
+  return { port, socket }
+}
+
+describe('built-in desktop and inspector',()=>{
+  it('starts only from a click, stays read-only until explicit takeover, releases held keys on Escape and closes the stream before stopping',async()=>{
+    const {port,socket} = adapter()
+    const ctx = { createImageData:()=>({data:new Uint8ClampedArray(4)}), putImageData:vi.fn(), drawImage:vi.fn() }
+    vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation(()=>ctx as unknown as CanvasRenderingContext2D)
+    vi.stubGlobal('WebSocket',class { static OPEN = 1 })
+    const r = mount()
+    await act(async()=>{ r.render(<BuiltinComputerPanel port={port} agent={null} theme="day"/>) })
+    expect(port.start).not.toHaveBeenCalled(); expect(port.connect).not.toHaveBeenCalled()
+    const button = (label:string) => [...element.querySelectorAll('button')].find(b=>b.textContent===uiAttribute(label))!
+    await act(async()=>{ button('启动内置云电脑').click() })
+    expect(port.start).toHaveBeenCalledTimes(1); expect(port.connect).toHaveBeenCalledTimes(1)
+    await act(async()=>{
+      const banner = [...new TextEncoder().encode('RFB 003.008\n')]
+      socket.onmessage!({ data:Uint8Array.from([...banner,1,1,0,0,0,0, 0,1,0,1,...Array<number>(20).fill(0),
+        0,0,0,1,0,0,0,0,0,1,0,1,0,0,0,0, 50,60,70,0]).buffer })
+    })
+    const el = element.querySelector('canvas')!
+    const key = (k:string) => el.dispatchEvent(new KeyboardEvent('keydown',{key:k,code:k,bubbles:true}))
+    const inputs = () => socket.send.mock.calls.map(c=>[...new Uint8Array(c[0] as ArrayBuffer)]).filter(bytes=>bytes[0]===4||bytes[0]===5)
+    await act(async()=>{ key('x') }); expect(inputs()).toEqual([])
+    await act(async()=>{ button('接管操作').click(); key('a'); key('Escape'); key('b') })
+    expect(inputs()).toEqual([[4,1,0,0,0,0,0,97],[4,0,0,0,0,0,0,97]])
+    await act(async()=>{ button('关闭').click() })
+    expect(port.stop).toHaveBeenCalledTimes(1); expect(socket.close).toHaveBeenCalledTimes(1)
+    expect(element.querySelector('canvas')).toBeNull(); expect(button('启动内置云电脑')).toBeTruthy()
+  })
+  it('does not ask the builtin port for a Member session',async()=>{
+    const {port} = adapter()
+    const workbench = { capabilities:async()=>({canAccessLocalComputer:false}), builtinComputer:port } as unknown as HostWorkbench
+    const r = mount()
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={workbench} agent={null} theme="day"/>) })
+    expect(element.textContent).not.toContain(uiAttribute('内置云电脑（沙箱桌面）')); expect(port.status).not.toHaveBeenCalled()
+  })
+  it('offers the Owner a stopped sandbox when no usable local or paired desktop exists',async()=>{
+    const {port} = adapter()
+    const workbench = { capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:port } as unknown as HostWorkbench
+    const r = mount()
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={workbench} agent={null} theme="day"/>) })
+    expect(element.textContent).toContain(uiAttribute('启动内置云电脑')); expect(port.start).not.toHaveBeenCalled()
+  })
+  it('constrains all seven box widths and preserves contained aspect ratio in the dock',()=>{
+    const css = readFileSync(new URL('./product.css',import.meta.url),'utf8')
+    const native = readFileSync(new URL('./native.css',import.meta.url),'utf8')
+    for (const name of ['workspace','panel','screen','placeholder','target','actions','agent-access'])
+      expect(css).toMatch(new RegExp('\\.ln-computer-'+name+'(?:,|\\{)[^{}]*\\{?min-width:0;max-width:100%;width:100%;box-sizing:border-box'))
+    expect(css).toContain('aspect-ratio:16 / 10;min-height:160px')
+    expect(css).toMatch(/\.ln-computer-screen canvas\{[^}]+object-fit:contain/)
+    expect(native).toMatch(/\.ln-inspector\{[^}]*overflow:hidden/)
+    expect(native).toMatch(/\.ln-inspector-scroll\{[^}]*min-width:0;[^}]*overflow-x:hidden;overflow-y:auto/)
+  })
+})

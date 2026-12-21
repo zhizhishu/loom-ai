@@ -50,6 +50,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
       libreoffice-writer libreoffice-impress libreoffice-calc poppler-utils fonts-noto-cjk \
+      xvfb openbox x11vnc xdotool xclip falkon xterm \
  && rm -rf /var/lib/apt/lists/*
 
 # Dedicated unprivileged identity. The Server must never run as root: opening an
@@ -83,12 +84,15 @@ RUN chmod 0755 /usr/local/bin/loom-entrypoint \
  && command -v node \
  && node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' \
  && node --check /opt/loom/scripts/loom-canvas/compile-canvas.mjs \
+ && command -v Xvfb && command -v openbox && command -v x11vnc \
+ && command -v falkon && command -v xterm && command -v xdotool \
  && command -v libreoffice \
  && command -v pdftoppm \
  && ! command -v pnpm \
  && ! command -v cargo
 
 ENV HOME=/home/loom \
+    LOOM_BUILTIN_COMPUTER=1 \
     DATA_DIR=/data \
     LISTEN=0.0.0.0:8767 \
     LANG=C.UTF-8 \

@@ -403,3 +403,70 @@ export async function setSkillMetadata(rpc: CapabilityRpc, skillId: string, expe
   const result = await rpc.request<StoredCommandResult>('skills.metadata.set',{commandId:crypto.randomUUID(),command:{skillId,expectedVersion,patch}})
   if (result.status !== 'applied' && result.status !== 'accepted') throw new CapabilityRequestError(result.code,'技能未保存，请刷新后重试。')
 }
+
+
+export type HubKind = 'skill' | 'rule' | 'hook'
+export type HubDraft = { name: string; description: string; body: string }
+export type GlobalSnippet = {
+  id: string; kind: 'rule' | 'hook'; name: string; note: string; body: string
+  scope: 'cloud' | 'project'; source: string; assignedCount: number; editable: boolean; toolNames: string[]
+}
+export type HubRow =
+  | { kind: 'skill'; id: string; name: string; description: string; editable: boolean; skill: LibrarySkillView }
+  | { kind: 'rule' | 'hook'; id: string; name: string; description: string; editable: boolean; snippet: GlobalSnippet }
+
+export async function listHubRows(rpc: CapabilityRpc, kind: HubKind): Promise<HubRow[]> {
+  if (kind === 'skill') {
+    return (await listLibrary(rpc)).map(skill => {
+      const meta = skill.currentRevision.sourceMetadata
+      const authored = typeof meta === 'object' && meta !== null && 'managedEditor' in meta && meta.managedEditor === true
+      const name = authored && 'displayName' in meta && typeof meta.displayName === 'string' ? meta.displayName : skill.name
+      return { kind, id: skill.id, name, description: skill.currentRevision.description, skill,
+        editable: skill.origin === 'imported' && skill.lifecycleStatus === 'active' && authored && !skill.learned }
+    })
+  }
+  const rows = await rpc.request<GlobalSnippet[]>('members.capabilityCatalog.listGlobal', {})
+  return rows.filter(snippet => snippet.kind === kind).map(snippet => ({
+    kind, id: snippet.id, name: snippet.name, description: snippet.note, editable: snippet.editable, snippet
+  }))
+}
+
+export async function readHubDraft(rpc: CapabilityRpc, row: HubRow): Promise<HubDraft> {
+  if (!row.editable) throw new Error('Read-only library item')
+  let body: string
+  if (row.kind === 'skill') {
+    const view = await rpc.request<{ status: string; content: string | null }>('skills.content.read',
+      { source: 'installed', skillId: row.id, revisionId: row.skill.currentRevision.id, path: 'SKILL.md' })
+    if (view.status !== 'text' || view.content === null) throw new Error('Skill content is unavailable')
+    const header = /^---\r?\n[\s\S]*?\r?\n---\r?\n(?:\r?\n)?/.exec(view.content)
+    if (!header) throw new Error('Skill frontmatter is missing')
+    body = view.content.slice(header[0].length).replace(/\r?\n$/u, '')
+  } else body = row.snippet.body
+  return { name: row.name, description: row.description, body }
+}
+
+export async function saveHubDraft(rpc: CapabilityRpc, kind: HubKind, draft: HubDraft, row?: HubRow): Promise<void> {
+  if (row && (row.kind !== kind || !row.editable)) throw new Error('Read-only library item')
+  if (kind === 'skill') {
+    if (row?.kind === 'skill') {
+      await rpc.request('skills.updateContent', { ...draft, skillId: row.id, expectedVersion: row.skill.version })
+    } else await rpc.request('skills.create', { ...draft })
+    return
+  }
+  const snippet = row && row.kind !== 'skill' ? row.snippet : null
+  const payload = snippetPayload(kind, { id: snippet?.id ?? null, name: draft.name, note: draft.description,
+    body: draft.body, scope: snippet?.scope ?? 'cloud' })
+  await rpc.request('members.capabilityCatalog.putItem', { ...payload, toolNames: snippet?.toolNames ?? [] })
+}
+
+export async function deleteHubRow(rpc: CapabilityRpc, row: HubRow): Promise<void> {
+  if (!row.editable) throw new Error('Read-only library item')
+  if (row.kind === 'skill') {
+    const result = await rpc.request<StoredCommandResult>('skills.delete', { commandId: crypto.randomUUID(),
+      command: { skillId: row.id, expectedVersion: row.skill.version } })
+    // Core uses accepted for its first durable deletion request; projections may still be draining.
+    if (result.status !== 'applied' && result.status !== 'accepted') throw asCapabilityError(result)
+  } else {
+    await rpc.request('members.capabilityCatalog.deleteItem', { kind: row.kind, itemId: row.id })
+  }
+}

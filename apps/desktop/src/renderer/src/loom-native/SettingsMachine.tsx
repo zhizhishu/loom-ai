@@ -36,12 +36,13 @@ import {
 } from '../nodes-model'
 import { runtimeInstallGuide } from '../runtime-install-guide'
 import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
-import { Icon, IconButton } from './icons'
+import { Icon } from './icons'
 import { createCapabilityPort } from './capability-service'
 import { hostFeatureError, type NativeCapability, type NativeCatalog, type NativeKind, type NativePreview } from './host-services'
+import { CapabilityHubPanel } from './CapabilityHubPanels'
 import { McpConnections } from './McpConnections'
 import { PluginMarketplace } from './PluginMarketplace'
-import { discoveryExplanation, hookRiskWarning, sourceExplanation, sourceStateLabel } from './native-source-presentation'
+import { discoveryExplanation, discoveryFailure, hookRiskWarning, sourceExplanation, sourceStateLabel } from './native-source-presentation'
 import { PairedDevicesSection, pairedDevicesPort } from './PairedDevicesSection'
 import { readMcpConnections } from './mcp-service'
 import { RuntimeConnectionSettings } from './RuntimeConnectionSettings'
@@ -54,6 +55,7 @@ import {
 } from './runtime-setup-service'
 import { WorkspaceManager } from './WorkspaceManager'
 import './plan-a-devices.css'
+import './settings-workspace.css'
 
 /** 四个 CLI 对应四种 Core 引擎；内置和外部 Pi 共用一个连接。
  * installable 只表示提供接入指引，是否可用仍以部署选择和平台策略为准。 */
@@ -143,9 +145,55 @@ export function WorkspaceDirectorySection({ environment, theme, onStart }: {
   </div>
 }
 
-/** 运行端：四个引擎卡片 + 发现/检查 + 单个引擎的连接设置。
- * 两个读取源分开结算：运行端状态与原生能力清单任一失败都不清空另一个已读到的数据。 */
-export function RuntimeSection({ environment, theme, threadId, onChanged, onConnections, onManageAssistants }: SettingsMachineProps & {
+function DiscoveryHomeControl({ workbench, currentRoot, theme, onApplied, label, disabled }: {
+  workbench: BusinessEnvironment['workbench']; currentRoot?: string; theme: 'day' | 'night'
+  onApplied(): Promise<void>; label: string; disabled?: boolean
+}) {
+  const t = useUiText()
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [notice, setNotice] = useState('')
+  const acting = useRef(false)
+  if (!workbench?.setNativeDiscoveryHome) return null
+  const apply = async (root: string | null) => {
+    if (acting.current || !workbench.setNativeDiscoveryHome) return
+    acting.current = true
+    setSaving(true); setProblem(''); setNotice('')
+    try {
+      const result = await workbench.setNativeDiscoveryHome(root)
+      if ((root === null && result.mode !== 'auto') || (root !== null && (result.mode !== 'custom' || !result.admitted))) {
+        throw new Error(t('主机没有确认目录更改，请重新设置。'))
+      }
+      await onApplied()
+      setOpen(false)
+      setNotice(result.admitted ? t('扫描目录已更新') : t('已恢复自动识别，暂未找到可读取的家目录。'))
+    } catch (cause) {
+      setProblem(discoveryFailure(cause))
+    } finally {
+      acting.current = false; setSaving(false)
+    }
+  }
+  return <>
+    <button type="button" className="ln-action" disabled={disabled || saving} onClick={() => { setDraft(currentRoot ?? ''); setProblem(''); setNotice(''); setOpen(true) }}>{label}</button>
+    {notice && <small role="status">{notice}</small>}
+    <SurfaceDialog open={open} title={t('扫描目录')} theme={theme} onClose={() => { if (!saving) setOpen(false) }} className="ln-room-dialog">
+      <div className="ln-room-content ln-discovery-home">
+        <label>{t('主机上的家目录')}<input value={draft} onChange={event => setDraft(event.target.value)} placeholder={t('输入已存在的绝对路径')} autoComplete="off" disabled={saving}/></label>
+        <p className="ln-native-help">{t('只读取四个客户端的配置，不会改动原文件。')}</p>
+        {problem && <p role="status" className="ln-discovery-note">{problem}</p>}
+        <footer className="ln-form-actions">
+          <button type="button" className="ln-action" disabled={saving} onClick={() => { void apply(null) }}>{t('恢复自动识别')}</button>
+          <button type="button" className="ln-action is-primary" disabled={saving || !draft.trim()} onClick={() => { void apply(draft.trim()) }}>{t('使用此目录')}</button>
+        </footer>
+      </div>
+    </SurfaceDialog>
+  </>
+}
+
+/** 运行端读取互相独立，明确点按检查才会启动进程。 */
+export function RuntimeSection({ environment, theme, threadId, onChanged, onManageAssistants }: SettingsMachineProps & {
   onConnections(runtime?: ProductRuntimeKind): void; onManageAssistants(): void
 }) {
   const t = useUiText()
@@ -183,7 +231,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
       setCatalogError('')
     } else {
       // 清单这次没读到：保留上一次读到的清单，只单独报这次的失败。
-      setCatalogError(hostFeatureError(catalogRead.reason))
+      setCatalogError(discoveryFailure(catalogRead.reason))
     }
     setLoading(false)
   }, [runtimePort, workbench, threadId])
@@ -227,21 +275,23 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
   }
 
   const cards = runtime?.status === 'ready' ? runtime.cards : []
-  const platform = runtime?.status === 'ready' ? runtime.platform : null
-  const entries = visibleRuntimeEntries(runtime)
   const pi = cards.find(row => row.runtimeKind === 'pi')
+  const installations = runtime?.status === 'ready' ? runtime.installations : []
+  const piModel = installations.find(row => row.id === pi?.installation.installationId)?.memberRuntimeDefaults?.model
+  const externalPi = installations.find(row => row.adapterKind === 'pi' && row.installationClass === 'custom' && row.enabled && row.pathState === 'valid')
   const piDetail = pi?.check.failure?.summary || pi?.discovery.diagnosticCode
-  const piBlocked = pi?.setupState === 'platform_unsupported' || pi?.setupState === 'policy_disabled'
+  const piBlocked = (runtime?.status === 'ready' && !pi?.deploymentSelected)
+    || pi?.setupState === 'platform_unsupported' || pi?.setupState === 'policy_disabled'
   const piFound = pi?.discovery.status === 'found' || catalog?.programs.some(row => row.kind === 'pi' && row.detected) === true
   return <>
-    {entries.some(entry => entry.value === 'pi') && <section className="ln-settings-block" data-testid="runtime-builtin" aria-label={t('内置引擎')}>
+    <section className="ln-settings-block" data-testid="runtime-builtin" aria-label={t('内置引擎')}>
       <div className="ln-panel-title"><div><h3>{t('内置引擎')}</h3><small>{t('LOOM 自带 Pi · 开箱即用')}</small></div></div>
       <div className="ln-runtime-card-top">
         <span className="ln-runtime-mark is-pi">π</span>
-        <div><h3>{t('当前 Pi')}</h3><span className="ln-runtime-state">{runtimeNeedsInstall(pi) ? t('暂时找不到程序路径') : runtimeStateLabel(pi, piFound, loading)}</span></div>
+        <div><h3>{t('内置引擎 · Pi')}</h3><span className="ln-runtime-state">{runtimeNeedsInstall(pi) ? t('暂时找不到程序路径') : runtimeStateLabel(pi, piFound, loading)}</span></div>
         {pi?.setupState === 'verified' && <Icon name="check" size={17}/>}
       </div>
-      <p className="ln-native-help">{t('切换到外部 Pi 后，这里会显示它的状态')}</p>
+      <p className="ln-native-help">{t('当前模型')} · {piModel?.mode === 'explicit' ? piModel.modelId : pi ? t('引擎默认') : '—'}</p>
       <details className="ln-native-source">
         <summary>{t('版本、模型与程序路径')}</summary>
         <p>{t('版本')} · {pi?.reportedVersion ?? t('尚未核验')} · {t('模型')} · {pi?.modelCatalog.modelCount ?? '—'}</p>
@@ -252,71 +302,37 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
         <button type="button" className="ln-action is-primary" disabled={busy} aria-label={t('{0} 连接设置', 'Pi')} onClick={() => setConnectionRuntime('pi')}>{t('连接设置')}</button>
         <button type="button" className="ln-action" data-testid="runtime-check-pi" disabled={busy || !piFound} onClick={() => { setError(''); setPendingCheck('pi') }}>{t('检查当前 Pi')}</button>
       </div>}
-    </section>}
+    </section>
     <section className="ln-settings-block" data-testid="runtime-external" aria-label={t('外部引擎')}>
-    <div className="ln-panel-title">
-      <div><h3>{t('外部引擎')}</h3><small>{t('查找已安装的程序，不改动原有设置')}</small></div>
-      <button type="button" className="ln-action" disabled={busy || loading} onClick={() => { setError(''); setPendingCheck('rescan') }}><Icon name="refresh" size={14}/>{t('重新发现')}</button>
-    </div>
-    {runtime?.status === 'error' && <FormMessage error>{runtime.message}</FormMessage>}
-    {error && pendingCheck === null && <FormMessage error>{error}</FormMessage>}
-    {notice && <FormMessage>{notice}</FormMessage>}
-    {catalogError && <FormMessage error>{catalog
-      ? t('暂时读不到客户端配置，先显示上次的结果：{0}', catalogError)
-      : t('暂时读不到客户端配置：{0}', catalogError)}</FormMessage>}
-    <div className="ln-runtime-cards">{entries.map(entry => {
-      if (entry.value === 'pi') return <article className="ln-runtime-card" key="pi" data-runtime="pi">
-        <div className="ln-runtime-card-top">
-          <span className="ln-runtime-mark is-pi">π</span>
-          <div><h3>{t('外部 Pi')}</h3><span className="ln-runtime-state">{piBlocked ? runtimeStateLabel(pi, piFound, loading) : t('可选')}</span></div>
+      <div className="ln-panel-title ln-external-heading">
+        <h3>{t('外接引擎')}</h3>
+        <div className="ln-discovery-actions">
+          <button type="button" className="ln-action" disabled={busy || loading} onClick={() => { setError(''); setPendingCheck('rescan') }}><Icon name="refresh" size={14}/>{t('刷新')}</button>
+          <DiscoveryHomeControl workbench={workbench} currentRoot={catalog?.home?.root} theme={theme} label={t('扫描目录')} disabled={busy || loading}
+            onApplied={async () => { setCatalog(null); await load() }}/>
         </div>
-        {!piBlocked && <>
-          <p>{t('在「高级选项」里选择程序路径。外部 Pi 与内置 Pi 共用设置。')}</p>
-          <details className="ln-native-source">
-            <summary>{t('外部 Pi 安装指南')}</summary>
-            <RuntimeInstallHint runtimeKind="pi" platform={platform}/>
-          </details>
-          <div className="ln-runtime-actions">
-            <button type="button" className="ln-action" disabled={busy} onClick={() => setConnectionRuntime('pi')}>{t('选择外部 Pi')}</button>
-            <button type="button" className="ln-action" onClick={() => onConnections('pi')}>{t('查看能力')}</button>
+      </div>
+      {runtime?.status === 'error' && <p role="status" className="ln-discovery-note">{runtime.message}</p>}
+      {catalogError && <p role="status" className="ln-discovery-note">{catalogError}</p>}
+      {notice && <p role="status" className="ln-discovery-note">{notice}</p>}
+      <div className="ln-external-rows">{RUNTIMES.map(entry => {
+        const card = cards.find(row => row.runtimeKind === entry.value)
+        const program = catalog?.programs.find(row => row.kind === entry.value)
+        const blocked = card && (!card.deploymentSelected || ['platform_unsupported', 'policy_disabled', 'disabled', 'authentication_required', 'incompatible', 'needs_attention'].includes(card.setupState))
+        const connected = !blocked && (entry.value === 'pi' ? !!externalPi || program?.evidence === 'path-metadata'
+          : card?.setupState === 'verified' || card?.discovery.status === 'found'
+            || (program?.detected && program.enabled !== false && program.pathState !== 'path_missing'))
+        const known = !loading && (card || program) && !(catalogError && runtime?.status === 'error')
+        const detail = entry.value === 'pi' ? externalPi?.snapshot?.reportedVersion : card?.reportedVersion
+        const model = (entry.value === 'pi' ? externalPi : installations.find(row => row.id === card?.installation.installationId))?.memberRuntimeDefaults?.model
+        return <div className="ln-external-row" key={entry.value} data-runtime={entry.value}>
+          <span aria-hidden="true" className={`ln-runtime-mark is-${entry.value}`}>{entry.mark}</span>
+          <div><strong>{entry.value === 'pi' ? t('外部 Pi') : entry.label}</strong>
+            {connected && (detail || model?.mode === 'explicit') && <small>{[detail, model?.mode === 'explicit' ? model.modelId : null].filter(Boolean).join(' · ')}</small>}
           </div>
-        </>}
-      </article>
-      const card = cards.find(row => row.runtimeKind === entry.value)
-      const program = catalog?.programs.find(row => row.kind === entry.value)
-      const detected = card?.discovery.status === 'found' || program?.detected === true
-      const ready = card?.setupState === 'verified'
-      const resources = catalog ? catalog.items.filter(row => row.runtime === entry.value).length : null
-      // 准入一层：平台不支持与被产品策略禁用的引擎没有任何检查或安装入口。
-      const blocked = card?.setupState === 'platform_unsupported' || card?.setupState === 'policy_disabled'
-      // 动作不依赖运行端状态是否读到：读失败（或这台引擎这次没有卡片）时，连接设置、查看能力仍是
-      // 真实入口，检查按钮照旧按「主机是否发现程序」自己 disabled，不伪造任何状态。
-      const actions = entry.installable && !blocked
-      return <article className={`ln-runtime-card${ready ? ' is-ready' : ''}`} key={entry.value} data-runtime={entry.value} data-runtime-state={card?.setupState ?? 'unread'}>
-        <div className="ln-runtime-card-top">
-          <span className={`ln-runtime-mark is-${entry.value}`}>{entry.mark}</span>
-          <div><h3>{entry.label}</h3><span className="ln-runtime-state">{runtimeStateLabel(card, detected, loading)}</span></div>
-          {ready && <Icon name="check" size={17}/>}
+          <span className={`ln-external-state${known && connected ? ' is-connected' : ''}`}>{!known ? (loading ? t('正在读取…') : t('尚未确认')) : connected ? t('已连接') : t('未连接')}</span>
         </div>
-        <p>{t('沿用这台电脑上 {0} 的设置', entry.label)}</p>
-        {runtimeNeedsInstall(card) && entry.installable && <RuntimeInstallHint runtimeKind={entry.value} platform={platform}/>}
-        <div className="ln-runtime-facts">
-          <span>{t('版本')} <b>{card?.reportedVersion ?? t('尚未核验')}</b></span>
-          <span>{t('模型')} <b>{card ? card.modelCatalog.modelCount : '—'}</b></span>
-          <span>{t('能力')} <b>{resources ?? '—'}</b></span>
-        </div>
-        <details className="ln-native-source">
-          <summary>{t('安装与检查详情')}</summary>
-          <p>{card?.discovery.executablePath || program?.executablePath || t('暂时找不到程序路径')}</p>
-          <p>{card?.check.failure?.summary || card?.discovery.diagnosticCode || (actions && detected && t('点「检查可用性」查看登录和模型状态'))}</p>
-        </details>
-        {actions && <div className="ln-runtime-actions">
-          <button type="button" className="ln-action" data-testid={`runtime-check-${entry.value}`} disabled={busy || !detected} title={detected ? undefined : t('还没找到这个程序。装好后点「重新发现」。')} onClick={() => { setError(''); setPendingCheck(entry.value) }}>{t('检查可用性')}</button>
-          <button type="button" className="ln-action" aria-label={t('{0} 连接设置', entry.label)} disabled={busy} onClick={() => setConnectionRuntime(entry.value)}>{t('连接设置')}</button>
-          <button type="button" className="ln-action" onClick={() => onConnections(entry.value)}>{t('查看能力')}</button>
-        </div>}
-      </article>
-    })}</div>
+      })}</div>
     <div className="ln-native-next">
       <strong>{t('每位助手都能单独选择引擎和模型')}</strong>
       <button type="button" className="ln-action is-primary" onClick={onManageAssistants}>{t('管理助手')}</button>
@@ -424,7 +440,8 @@ export function CapabilityImportCandidate({ candidate, busy, index, onCommit }: 
   </div>
 }
 
-type PluginTab = 'market' | 'mcp' | 'import'
+const PLUGIN_TABS = { skill: '技能 Skill', mcp: '工具 MCP', rule: '规则 Rules', hook: '钩子 Hooks', market: '发现市场', import: '从本机导入' } as const
+type PluginTab = keyof typeof PLUGIN_TABS
 
 /** 连接：客户端已声明的能力目录（技能/MCP/规则/Hook）加 MCP 连接本身。
  * 导入是三个显式步骤——检查原来源与摘要、用户确认、才写入；任何一步失败都不落盘。 */
@@ -448,7 +465,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
   const [notice, setNotice] = useState('')
   const [review, setReview] = useState<ImportReview | null>(null)
   const [imported, setImported] = useState<readonly string[]>([])
-  const [tab, setTab] = useState<PluginTab>(initialRuntime ? 'import' : 'market')
+  const [tab, setTab] = useState<PluginTab>(initialRuntime ? 'import' : 'skill')
   const [pendingTab, setPendingTab] = useState<PluginTab | null>(null)
   const [mcpDirty, setMcpDirty] = useState(false)
   const generation = useRef(0)
@@ -477,7 +494,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       setCatalog(resources)
     } catch (cause) {
       // 读失败不画成空名单：保留上一次读到的清单，只报这一次的失败。
-      if (ticket === generation.current) setDiscoveryError(hostFeatureError(cause))
+      if (ticket === generation.current) setDiscoveryError(discoveryFailure(cause))
     } finally {
       if (ticket === generation.current) setLoading(false)
     }
@@ -489,12 +506,22 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     return () => { generation.current++; mutationEpoch.current++ }
   }, [load, tab])
 
+  const verifySource = async (item: NativeCapability) => {
+    if (!workbench || !catalog) throw new Error(t('扫描目录已更改，请重新扫描。'))
+    const fresh = await workbench.catalog(threadId)
+    if (fresh.home?.root !== catalog.home?.root || !fresh.items.some(row =>
+      row.sourceId === item.sourceId && row.digest === item.digest && row.sourcePath === item.sourcePath)) {
+      throw new Error(t('扫描目录或原文件已更改，请重新扫描。'))
+    }
+  }
+
   const inspect = async (item: NativeCapability) => {
     if (acting.current || !workbench || imported.includes(item.sourceId)) return
     const ticket = mutationEpoch.current
     acting.current = true
     setBusy(true); setError(''); setNotice('')
     try {
+      await verifySource(item)
       let next: ImportReview = { item, id: importRequestId() }
       if (item.kind === 'skill') {
         const folder = skillFolder(item.sourcePath)
@@ -531,6 +558,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     acting.current = true
     setBusy(true); setError(''); setNotice('')
     try {
+      await verifySource(frozen.item)
       if (frozen.item.kind === 'skill') {
         if (!frozen.inspection) throw new Error(t('没找到上次的结果，请重新检查'))
         const candidate = frozen.inspection.candidates.find(row => row.name === candidateName)
@@ -608,13 +636,14 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
   }
 
   return <>
-    <nav className="ln-segment-tabs" aria-label={t('插件与扩展')}>
-      {(['market', 'mcp', 'import'] as const).map(value => <button type="button" key={value}
+    <nav className="ln-segment-tabs ln-capability-tabs" aria-label={t('插件与扩展')}>
+      {(Object.keys(PLUGIN_TABS) as PluginTab[]).map(value => <button type="button" key={value}
         data-testid={`plugins-${value}`} className={tab === value ? 'is-selected' : ''} aria-pressed={tab === value}
         disabled={busy} onClick={() => openTab(value)}>
-        {value === 'market' ? t('发现市场') : value === 'mcp' ? t('已连接 MCP') : t('从本机导入')}
+        {t(PLUGIN_TABS[value])}
       </button>)}
     </nav>
+    {(tab === 'skill' || tab === 'rule' || tab === 'hook') && <CapabilityHubPanel key={tab} kind={tab} client={client} theme={theme} onChanged={onChanged}/>}
     {tab === 'market' && <PluginMarketplace client={client} theme={theme} onChanged={onChanged} onOpenMcpTab={() => openTab('mcp')}/>}
     {tab === 'mcp' && <section className="ln-settings-block" aria-label={t('已连接 MCP')}>
       <McpConnections client={client} theme={theme} onChanged={onChanged} onDirty={setMcpDirty}/>
@@ -622,7 +651,11 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     {tab === 'import' && <section className="ln-settings-block" aria-label={t('从本机导入')}>
       <div className="ln-panel-title">
         <div><h3>{t('从客户端选择')}</h3><small>{t('从已连接的电脑导入到 LOOM，不改动原文件')}</small></div>
-        <IconButton icon="refresh" label={t('刷新客户端列表')} disabled={busy || loading} onClick={() => { void load() }}/>
+        <div className="ln-discovery-actions">
+          <button type="button" className="ln-action" disabled={busy || loading} onClick={() => { void load() }}><Icon name="refresh" size={14}/>{t('重新扫描')}</button>
+          <DiscoveryHomeControl workbench={workbench} currentRoot={catalog?.home?.root} theme={theme} label={t('设置目录')} disabled={busy || loading}
+            onApplied={async () => { mutationEpoch.current++; setReview(null); setCatalog(null); setImported([]); registered.current.clear(); setError(''); setNotice(''); await load() }}/>
+        </div>
       </div>
       <div className="ln-native-filter">
         <ChoiceMenu
@@ -639,9 +672,9 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       </nav>
       {error && <FormMessage error>{error}</FormMessage>}
       {notice && <FormMessage>{notice}</FormMessage>}
-      {discoveryError && <FormMessage error>{catalog
+      {discoveryError && <p role="status" className="ln-discovery-note">{catalog
         ? t('暂时读不到客户端配置，先显示上次的结果：{0}', discoveryError)
-        : t('暂时读不到客户端配置：{0}', discoveryError)}</FormMessage>}
+        : t('暂时读不到客户端配置：{0}', discoveryError)}</p>}
       {loading && !catalog && <p className="ln-inspector-empty" aria-busy="true">{t('正在查找客户端里的技能和工具…')}</p>}
       {kind === 'hook' && <FormMessage error>{hookRiskWarning()}</FormMessage>}
       {(!loading || catalog) && <>
@@ -659,7 +692,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
           <button
             type="button"
             className="ln-action"
-            disabled={busy || imported.includes(item.sourceId) || (item.kind === 'hook' && !item.importable)}
+            disabled={busy || loading || !!discoveryError || imported.includes(item.sourceId) || (item.kind === 'hook' && !item.importable)}
             onClick={() => { void inspect(item) }}>
             {imported.includes(item.sourceId) ? t('已加入') : item.kind === 'hook' && !item.importable ? t('仅限原客户端') : t('检查并导入')}
           </button>

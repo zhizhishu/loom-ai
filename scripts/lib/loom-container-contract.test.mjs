@@ -356,6 +356,23 @@ test('the Dockerfile ships unprivileged Host+Web with bundled Pi, Canvas and Off
   assert.match(verifyStage, /python3/)
 })
 
+test('built-in desktop is opt-in at runtime and has no independently exposed port', () => {
+  const runtime = dockerfile.split('FROM runtime AS verify')[0]
+  const apt = runtime.match(/apt-get install -y --no-install-recommends ([\s\S]+?)&& rm -rf/)?.[1]
+  assert.ok(apt, 'runtime package manifest exists')
+  const packages = apt.replace(/\\/g, ' ').trim().split(/\s+/)
+  for (const name of ['xvfb', 'openbox', 'x11vnc', 'xdotool', 'xclip', 'falkon', 'xterm']) {
+    assert.ok(packages.includes(name), name)
+  }
+  for (const name of ['chromium-browser', 'firefox', 'snapd', 'node', 'nodejs', 'pnpm', 'cargo']) {
+    assert.ok(!packages.includes(name), name)
+  }
+  assert.deepEqual([...runtime.matchAll(/^EXPOSE (.+)$/gm)].map(m => m[1]), ['8767'])
+  assert.match(runtime, /^USER 10001:10001$/m)
+  assert.doesNotMatch(entrypoint, /(?:Xvfb|openbox|x11vnc|falkon|xterm)\b/)
+  assert.ok(readme.includes('LOOM_BUILTIN_COMPUTER_IDLE_SECONDS'))
+})
+
 test('Dockerfile COPY sources match the workflow staging directory exactly', () => {
   const copies = [...dockerfile.matchAll(/^COPY --chown=root:root (\S+) (\S+)$/gm)].map(match => match[1])
   assert.deepEqual(copies.sort(), ['entrypoint.sh', 'healthcheck.sh', 'package/', 'smoke-linux-server.py'])

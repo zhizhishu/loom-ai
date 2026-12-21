@@ -118,6 +118,25 @@ Then open `http://127.0.0.1:8767/` and log in with the Owner token. If an older
 volume exists on the host, leave it untouched and start from a brand-new volume
 name: the old volume's contents are neither read, migrated nor deleted.
 
+### Optional built-in desktop
+
+The image includes Xvfb, Openbox, Falkon (a native Ubuntu package), xterm,
+x11vnc, xdotool and xclip. No desktop process starts with the server. The Owner
+can start or stop the 1280×800 desktop from the computer panel. Stop and idle
+expiry close active viewers and terminate the managed process groups; the private
+profile and downloads in `/data/builtin-computer/` persist. A viewer exchanging
+frames counts as active. Set `LOOM_BUILTIN_COMPUTER_IDLE_SECONDS` to a positive
+number of seconds (default 900), or `LOOM_BUILTIN_COMPUTER=0` to disable it.
+
+Only the existing Web port is published. Do not publish a VNC port, use host
+networking, or share the container's network namespace, UID or data volume with
+untrusted workloads. This desktop is part of the Owner's trust domain, not a
+separate security sandbox. Use TLS outside loopback. Do not log query strings
+or cookies on the WebSocket route. Browser tickets live for 60 seconds, require
+the issuing browser's short-lived cookie, and cannot be replayed. Local
+assistant grants remain distinct; a grant for a host or paired node is not a
+grant for this desktop.
+
 ### Read the Owner token
 
 The token is created on first start and stored only in

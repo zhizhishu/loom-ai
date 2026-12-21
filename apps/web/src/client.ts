@@ -140,6 +140,8 @@ export const WEB_OPERATIONS = [
   'skills.setEnabled',
   'skills.setGroupAssignments',
   'skills.delete',
+  'skills.create',
+  'skills.updateContent',
   'marketplace.catalog.list',
   'marketplace.skill.install',
   'marketplace.mcp.install',
@@ -243,6 +245,8 @@ export const WEB_OPERATIONS = [
   'members.capabilityCatalog.get',
   'members.capabilityCatalog.set',
   'members.capabilityCatalog.putItem',
+  'members.capabilityCatalog.listGlobal',
+  'members.capabilityCatalog.deleteItem',
   'tasks.list',
   'tasks.get',
   'memory.list',
@@ -769,7 +773,7 @@ type AccountApiPath = `auth/${string}` | `admin/${string}` | 'shares' | `shares/
 type RemoteComputerPath = `computer/nodes/${string}`
 /** 成员目录：路径段只有一个，变化全在查询串里（`q`/`limit`/`offset`）。 */
 type MemberDirectoryPath = 'members/directory' | `members/directory?${string}`
-type WorkbenchPath = RemoteComputerPath | 'computer/agents/list' | 'computer/agents/grant' | 'computer/agents/revoke' | 'computer/agents/mode' | 'computer/agents/mode/status' | 'computer/agents/approvals/list' | 'computer/agents/approvals/decide' | 'native-discovery' | 'native-discovery/preview' | 'native-discovery/import-mcp' | 'computer/status' | 'computer/view' | 'computer/frame' | 'computer/control' | 'computer/control/heartbeat' | 'computer/control/release' | 'computer/view/stop' | 'computer/input'
+type WorkbenchPath = RemoteComputerPath | 'computer/builtin/status' | 'computer/builtin/start' | 'computer/builtin/stop' | 'computer/builtin/ticket' | 'native-discovery/home' | 'computer/agents/list' | 'computer/agents/grant' | 'computer/agents/revoke' | 'computer/agents/mode' | 'computer/agents/mode/status' | 'computer/agents/approvals/list' | 'computer/agents/approvals/decide' | 'native-discovery' | 'native-discovery/preview' | 'native-discovery/import-mcp' | 'computer/status' | 'computer/view' | 'computer/frame' | 'computer/control' | 'computer/control/heartbeat' | 'computer/control/release' | 'computer/view/stop' | 'computer/input'
 
 /** Web 适配层比 `HostWorkbench` 多出的两件东西：登录态能力与成员目录。共享页面一律按
  *  可选端口读（`typeof port.x === 'function'`），桌面端一个都没有，所以桌面行为不变。 */
@@ -2260,6 +2264,25 @@ export class ConsoleClient {
   readonly workbench: HostWorkbench & WebWorkbenchExtras = {
     capabilities: () => this.capabilities(),
     memberDirectory: input => this.memberDirectory(input),
+    setNativeDiscoveryHome: root => this.#workbenchJson('native-discovery/home', { root }),
+    builtinComputer: {
+      status: () => this.#json('computer/builtin/status', { method: 'GET', signal: AbortSignal.timeout(10_000) }),
+      start: () => this.#json('computer/builtin/start', { method: 'POST', signal: AbortSignal.timeout(45_000) }),
+      stop: () => this.#workbenchJson('computer/builtin/stop', {}),
+      connect: async signal => {
+        if (window.location.origin !== this.origin) throw new Error('Screen requires the same origin')
+        const receipt = await this.#json<{ ticket: string; wsPath: string }>('computer/builtin/ticket', {
+          method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+        })
+        signal.throwIfAborted()
+        const path = '/api/v1/computer/builtin/vnc'
+        if (receipt?.wsPath !== path || !/^[a-f0-9]{64}$/i.test(receipt.ticket)) throw new Error('Invalid screen ticket')
+        const url = new URL(path, this.origin)
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+        url.searchParams.set('ticket', receipt.ticket)
+        return new WebSocket(url)
+      }
+    },
     catalog: threadId => this.#workbenchJson<NativeCatalog>('native-discovery', threadId ? { threadId } : {}),
     preview: (sourceId, expectedDigest, threadId) => this.#workbenchJson<NativePreview>('native-discovery/preview', { sourceId, expectedDigest, ...(threadId ? { threadId } : {}) }),
     importMcp: (sourceId, expectedDigest, expectedConfigDigest, threadId) => this.#workbenchJson('native-discovery/import-mcp', { sourceId, expectedDigest, expectedConfigDigest, consent: true, ...(threadId ? { threadId } : {}) }),
@@ -2396,7 +2419,7 @@ export class ConsoleClient {
     let response: Response
     try {
       response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
-        ...options, credentials: 'omit', redirect: 'error', cache: 'no-store',
+        ...options, credentials: path === 'computer/builtin/ticket' ? 'same-origin' : 'omit', redirect: 'error', cache: 'no-store',
         headers: { ...Object.fromEntries(new Headers(options.headers)), ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), Authorization: `Bearer ${this.#token}` },
         signal: AbortSignal.any(signals)
       })
