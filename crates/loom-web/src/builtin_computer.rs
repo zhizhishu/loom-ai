@@ -107,7 +107,7 @@ impl BuiltinComputer {
             root: data.join("builtin-computer"),
             available: std::env::var("LOOM_BUILTIN_COMPUTER").as_deref() == Ok("1")
                 && cfg!(target_os = "linux")
-                && ["Xvfb", "openbox", "x11vnc", "xdotool", "kill"]
+                && ["Xvfb", "fluxbox", "x11vnc", "xdotool", "kill"]
                     .iter()
                     .all(|tool| Path::new("/usr/bin").join(tool).is_file())
                 && ["falkon", "xterm"]
@@ -671,7 +671,7 @@ fn launch(root: &Path) -> std::io::Result<(Target, Box<dyn Send>)> {
     }
     group
         .children
-        .push(command("openbox").process_group(pgid).spawn()?);
+        .push(command("fluxbox").process_group(pgid).spawn()?);
     let browser = command("falkon")
         .arg("about:blank")
         .process_group(pgid)

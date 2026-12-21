@@ -361,7 +361,7 @@ test('built-in desktop is opt-in at runtime and has no independently exposed por
   const apt = runtime.match(/apt-get install -y --no-install-recommends ([\s\S]+?)&& rm -rf/)?.[1]
   assert.ok(apt, 'runtime package manifest exists')
   const packages = apt.replace(/\\/g, ' ').trim().split(/\s+/)
-  for (const name of ['xvfb', 'openbox', 'x11vnc', 'xdotool', 'xclip', 'falkon', 'xterm']) {
+  for (const name of ['xvfb', 'fluxbox', 'x11vnc', 'xdotool', 'xclip', 'falkon', 'xterm']) {
     assert.ok(packages.includes(name), name)
   }
   for (const name of ['chromium-browser', 'firefox', 'snapd', 'node', 'nodejs', 'pnpm', 'cargo']) {
@@ -369,7 +369,7 @@ test('built-in desktop is opt-in at runtime and has no independently exposed por
   }
   assert.deepEqual([...runtime.matchAll(/^EXPOSE (.+)$/gm)].map(m => m[1]), ['8767'])
   assert.match(runtime, /^USER 10001:10001$/m)
-  assert.doesNotMatch(entrypoint, /(?:Xvfb|openbox|x11vnc|falkon|xterm)\b/)
+  assert.doesNotMatch(entrypoint, /(?:Xvfb|fluxbox|openbox|x11vnc|falkon|xterm)\b/)
   assert.ok(readme.includes('LOOM_BUILTIN_COMPUTER_IDLE_SECONDS'))
 })
 

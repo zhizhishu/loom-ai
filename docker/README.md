@@ -120,7 +120,7 @@ name: the old volume's contents are neither read, migrated nor deleted.
 
 ### Optional built-in desktop
 
-The image includes Xvfb, Openbox, Falkon (a native Ubuntu package), xterm,
+The image includes Xvfb, Fluxbox, Falkon (a native Ubuntu package), xterm,
 x11vnc, xdotool and xclip. No desktop process starts with the server. The Owner
 can start or stop the 1280×800 desktop from the computer panel. Stop and idle
 expiry close active viewers and terminate the managed process groups; the private
