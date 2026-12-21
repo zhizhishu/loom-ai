@@ -1368,15 +1368,21 @@ async fn authenticate(State(state): State<WebState>, mut req: Request, next: Nex
     // Native WebSockets cannot attach an Authorization header. Exchange two
     // one-use proofs only on this exact route. Never accept this cookie as a
     // bearer for any other authenticated request.
-    let uri = req.extensions().get::<axum::extract::OriginalUri>()
+    let uri = req
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
         .map_or(req.uri(), |original| &original.0);
     let session = if let Some(key) = builtin_computer::ticket_query(req.method(), uri) {
-        if token.and_then(|t| state.sessions.authenticate(t))
+        if token
+            .and_then(|t| state.sessions.authenticate(t))
             .is_some_and(|s| session_role(&state, &s) == Some(UserRole::Member))
         {
             return error(StatusCode::NOT_FOUND, "resource_not_found");
         }
-        let Some(service) = req.extensions().get::<Arc<builtin_computer::BuiltinComputer>>() else {
+        let Some(service) = req
+            .extensions()
+            .get::<Arc<builtin_computer::BuiltinComputer>>()
+        else {
             return error(StatusCode::SERVICE_UNAVAILABLE, "builtin_unavailable");
         };
         let Some(admission) = service.consume(&state, req.headers(), key, token) else {
@@ -4881,9 +4887,19 @@ mod tests {
     #[test]
     fn capability_catalog_edits_are_owner_only_before_core_dispatch() {
         use super::operations::Operation::*;
-        for op in [SkillCreate, SkillUpdateContent, MemberCapabilityListGlobal, MemberCapabilityDeleteItem] {
+        for op in [
+            SkillCreate,
+            SkillUpdateContent,
+            MemberCapabilityListGlobal,
+            MemberCapabilityDeleteItem,
+        ] {
             assert!(super::operation_owner_denial(op, super::UserRole::Owner).is_none());
-            assert_eq!(super::operation_owner_denial(op, super::UserRole::Member).unwrap().status(), 404);
+            assert_eq!(
+                super::operation_owner_denial(op, super::UserRole::Member)
+                    .unwrap()
+                    .status(),
+                404
+            );
         }
     }
 

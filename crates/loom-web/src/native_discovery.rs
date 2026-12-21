@@ -27,17 +27,26 @@ mod parse {
     fn checked(path: &Path, limit: u64, original: fn(&Path) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
         use std::io::Read as _;
         SOURCE_FENCE.with_borrow(|slot| {
-            let Some(fence) = slot else { return original(path); };
+            let Some(fence) = slot else {
+                return original(path);
+            };
             ensure!(fence.permits_file(path), "native_link_refused");
             // The same native no-follow handle walk used by the workspace API:
             // replacing an admitted parent or leaf cannot redirect this read.
-            let file = loom_core::local_attachment_snapshot::open_resolved_file_without_following(path)?;
+            let file =
+                loom_core::local_attachment_snapshot::open_resolved_file_without_following(path)?;
             let meta = file.metadata()?;
-            ensure!(meta.is_file() && meta.len() <= limit, "native_file_unreadable");
+            ensure!(
+                meta.is_file() && meta.len() <= limit,
+                "native_file_unreadable"
+            );
             let mut bytes = Vec::new();
             file.take(limit + 1).read_to_end(&mut bytes)?;
             ensure!(bytes.len() as u64 <= limit, "native_file_too_large");
-            ensure!(fence.permits_declarations(path, &bytes), "native_declared_root_refused");
+            ensure!(
+                fence.permits_declarations(path, &bytes),
+                "native_declared_root_refused"
+            );
             Ok(bytes)
         })
     }
@@ -47,7 +56,9 @@ mod parse {
     pub(crate) fn read_bounded_native_config(path: &Path) -> Result<Vec<u8>> {
         let limit = if path.file_name() == Some(std::ffi::OsStr::new(".claude.json")) {
             MAX_CLAUDE_CONFIG_BYTES
-        } else { MAX_FILE_BYTES };
+        } else {
+            MAX_FILE_BYTES
+        };
         checked(path, limit, parse_impl::read_bounded_native_config)
     }
 }
@@ -129,17 +140,24 @@ fn local_absolute(path: &Path) -> bool {
     // A remote/device prefix must not trigger a network lookup or device open.
     #[cfg(windows)]
     if !matches!(path.components().next(), Some(Component::Prefix(p))
-        if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) {
+        if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
+    {
         return false;
     }
     true
 }
 
 fn admitted_dir(path: &Path) -> bool {
-    local_absolute(path) && path.ancestors().collect::<Vec<_>>().into_iter().rev().all(|ancestor| {
-        std::fs::symlink_metadata(ancestor)
-            .is_ok_and(|meta| meta.is_dir() && !redirects(&meta))
-    })
+    local_absolute(path)
+        && path
+            .ancestors()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .all(|ancestor| {
+                std::fs::symlink_metadata(ancestor)
+                    .is_ok_and(|meta| meta.is_dir() && !redirects(&meta))
+            })
 }
 
 // The scanner's fixed spellings are relative to these anchors. Check every
@@ -148,7 +166,9 @@ fn admitted_dir(path: &Path) -> bool {
 fn no_redirects_below(base: &Path, relative: &Path) -> bool {
     let mut path = base.to_path_buf();
     for part in relative.components() {
-        let std::path::Component::Normal(name) = part else { return false };
+        let std::path::Component::Normal(name) = part else {
+            return false;
+        };
         path.push(name);
         match std::fs::symlink_metadata(&path) {
             Ok(meta) if redirects(&meta) => return false,
@@ -163,16 +183,22 @@ fn no_redirects_below(base: &Path, relative: &Path) -> bool {
 fn validate_scan_input(input: &scan::ScanInput) -> bool {
     let home = &input.home;
     for base in std::iter::once(home).chain(input.workspace.iter()) {
-        if !admitted_dir(base) || scan::RUNTIMES.iter().any(|runtime| {
-            let path = scan::skill_root(base, runtime);
-            !path.strip_prefix(base).is_ok_and(|rel| no_redirects_below(base, rel))
-        }) {
+        if !admitted_dir(base)
+            || scan::RUNTIMES.iter().any(|runtime| {
+                let path = scan::skill_root(base, runtime);
+                !path
+                    .strip_prefix(base)
+                    .is_ok_and(|rel| no_redirects_below(base, rel))
+            })
+        {
             return false;
         }
     }
     // .claude.json is the legacy *fixed file* (Claude MCP), not a fifth directory.
     for relative in FIXED_FILES {
-        if !no_redirects_below(home, Path::new(relative)) { return false; }
+        if !no_redirects_below(home, Path::new(relative)) {
+            return false;
+        }
     }
     true
 }
@@ -188,16 +214,28 @@ impl SourceFence {
         let mut skills = Vec::new();
         for base in std::iter::once(&input.home).chain(input.workspace.iter()) {
             let base = base.canonicalize().ok()?;
-            skills.extend(scan::RUNTIMES.iter().map(|kind| scan::skill_root(&base, kind)));
+            skills.extend(
+                scan::RUNTIMES
+                    .iter()
+                    .map(|kind| scan::skill_root(&base, kind)),
+            );
         }
         Some(Self { home, skills })
     }
 
     fn permits_file(&self, path: &Path) -> bool {
-        let Some(parent) = path.parent() else { return false };
-        if !admitted_dir(parent) || !std::fs::symlink_metadata(path)
-            .is_ok_and(|meta| meta.is_file() && !redirects(&meta)) { return false; }
-        let Ok(path) = path.canonicalize() else { return false };
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        if !admitted_dir(parent)
+            || !std::fs::symlink_metadata(path)
+                .is_ok_and(|meta| meta.is_file() && !redirects(&meta))
+        {
+            return false;
+        }
+        let Ok(path) = path.canonicalize() else {
+            return false;
+        };
         if self.skills.iter().any(|root| path.starts_with(root)) {
             return path.file_name() == Some(std::ffi::OsStr::new("SKILL.md"));
         }
@@ -209,32 +247,63 @@ impl SourceFence {
         if !path.ends_with(".pi/agent/settings.json") {
             return true;
         }
-        let Ok(value) = parse_impl::parse_json(bytes) else { return true };
-        let Some(entries) = value.get("skills").and_then(Value::as_array) else { return true };
+        let Ok(value) = parse_impl::parse_json(bytes) else {
+            return true;
+        };
+        let Some(entries) = value.get("skills").and_then(Value::as_array) else {
+            return true;
+        };
         // Validate the very bytes that will drive declared_roots. Do not check
         // one settings.json then trust a second read made by the scanner.
-        entries.iter().filter_map(Value::as_str).take(16).all(|entry| {
-            let entry = entry.trim();
-            let path = match entry.strip_prefix("~/").or_else(|| entry.strip_prefix("~\\")) {
-                Some(tail) => self.home.join(tail),
-                None => PathBuf::from(entry),
-            };
-            if !local_absolute(&path) { return false; }
-            // Check the lexical anchor before even probing an absolute path.
-            let lexical_home = path_for_comparison(&self.home);
-            let lexical_path = path_for_comparison(&path);
-            if !scan::RUNTIMES.iter().any(|kind|
-                lexical_path.starts_with(scan::skill_root(&lexical_home, kind))) { return false; }
-            if !admitted_dir(&path) { return false; }
-            path.canonicalize().is_ok_and(|dir| scan::RUNTIMES.iter()
-                .any(|kind| dir.starts_with(scan::skill_root(&self.home, kind))))
-        })
+        entries
+            .iter()
+            .filter_map(Value::as_str)
+            .take(16)
+            .all(|entry| {
+                let entry = entry.trim();
+                let path = match entry
+                    .strip_prefix("~/")
+                    .or_else(|| entry.strip_prefix("~\\"))
+                {
+                    Some(tail) => self.home.join(tail),
+                    None => PathBuf::from(entry),
+                };
+                if !local_absolute(&path) {
+                    return false;
+                }
+                // Check the lexical anchor before even probing an absolute path.
+                let lexical_home = path_for_comparison(&self.home);
+                let lexical_path = path_for_comparison(&path);
+                if !scan::RUNTIMES
+                    .iter()
+                    .any(|kind| lexical_path.starts_with(scan::skill_root(&lexical_home, kind)))
+                {
+                    return false;
+                }
+                if !admitted_dir(&path) {
+                    return false;
+                }
+                path.canonicalize().is_ok_and(|dir| {
+                    scan::RUNTIMES
+                        .iter()
+                        .any(|kind| dir.starts_with(scan::skill_root(&self.home, kind)))
+                })
+            })
     }
 }
 
-const FIXED_FILES: &[&str] = &[".claude.json", ".claude/settings.json", ".claude/CLAUDE.md",
-    ".codex/config.toml", ".codex/hooks.json", ".codex/AGENTS.md", ".dsh/settings.yaml",
-    ".pi/agent/settings.json", ".pi/agent/mcp.json", ".pi/agent/AGENTS.md"];
+const FIXED_FILES: &[&str] = &[
+    ".claude.json",
+    ".claude/settings.json",
+    ".claude/CLAUDE.md",
+    ".codex/config.toml",
+    ".codex/hooks.json",
+    ".codex/AGENTS.md",
+    ".dsh/settings.yaml",
+    ".pi/agent/settings.json",
+    ".pi/agent/mcp.json",
+    ".pi/agent/AGENTS.md",
+];
 
 thread_local! {
     // Scanner, preview and import preparation are synchronous. This fence is
@@ -245,23 +314,33 @@ thread_local! {
 fn with_fence<T>(fence: Arc<SourceFence>, read: impl FnOnce() -> T) -> T {
     struct Reset(Option<Arc<SourceFence>>);
     impl Drop for Reset {
-        fn drop(&mut self) { SOURCE_FENCE.set(self.0.take()); }
+        fn drop(&mut self) {
+            SOURCE_FENCE.set(self.0.take());
+        }
     }
     let _reset = Reset(SOURCE_FENCE.replace(Some(fence)));
     read()
 }
 
 fn guarded_scan(input: &scan::ScanInput) -> Option<(scan::ScanOutcome, Arc<SourceFence>)> {
-    if !validate_scan_input(input) { return None; }
+    if !validate_scan_input(input) {
+        return None;
+    }
     let fence = Arc::new(SourceFence::new(input)?);
     let mut outcome = with_fence(fence.clone(), || scan::scan(input));
     // Legacy MCP/hook seeds contain only a file digest and key. Bind the
     // issued handle to the admitted home and source path so equal bytes in a
     // different Owner-selected home cannot satisfy an earlier consent.
     for row in &mut outcome.items {
-        row.source_id = source_id(&row.kind, &row.runtime, &parse::identity_digest(&[
-            &fence.home.to_string_lossy(), &row.source_path, &row.source_id,
-        ]));
+        row.source_id = source_id(
+            &row.kind,
+            &row.runtime,
+            &parse::identity_digest(&[
+                &fence.home.to_string_lossy(),
+                &row.source_path,
+                &row.source_id,
+            ]),
+        );
     }
     Some((outcome, fence))
 }
@@ -279,8 +358,14 @@ fn path_for_comparison(path: &Path) -> PathBuf {
 }
 
 fn system_home() -> Option<PathBuf> {
-    let vars = if cfg!(windows) { ["USERPROFILE", "HOME"] } else { ["HOME", "USERPROFILE"] };
-    vars.into_iter().filter_map(std::env::var_os).map(PathBuf::from)
+    let vars = if cfg!(windows) {
+        ["USERPROFILE", "HOME"]
+    } else {
+        ["HOME", "USERPROFILE"]
+    };
+    vars.into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
         .find(|path| admitted_dir(path))
 }
 
@@ -291,13 +376,20 @@ impl NativeDiscovery {
             Some(path) => DiscoveryRootState::Custom(PathBuf::from(path)),
             None => DiscoveryRootState::Auto(system_home()),
         };
-        let dsh_claude_live = std::env::var_os(DSH_SOURCE_MODE_ENV)
-            .is_some_and(|value| value.to_string_lossy().trim().eq_ignore_ascii_case(DSH_CLAUDE_LIVE));
+        let dsh_claude_live = std::env::var_os(DSH_SOURCE_MODE_ENV).is_some_and(|value| {
+            value
+                .to_string_lossy()
+                .trim()
+                .eq_ignore_ascii_case(DSH_CLAUDE_LIVE)
+        });
         Self::new(root, dsh_claude_live)
     }
 
     fn new(root: DiscoveryRootState, dsh_claude_live: bool) -> Self {
-        Self { root: Some(RwLock::new(Arc::new(root))), dsh_claude_live }
+        Self {
+            root: Some(RwLock::new(Arc::new(root))),
+            dsh_claude_live,
+        }
     }
 
     #[cfg(test)]
@@ -324,7 +416,10 @@ impl NativeDiscovery {
     fn snapshot(&self) -> std::result::Result<(Arc<DiscoveryRootState>, PathBuf), &'static str> {
         let lock = self.root.as_ref().ok_or("discovery_home_required")?;
         let selection = lock.read().map_err(|_| "discovery_unavailable")?.clone();
-        let path = selection.path().ok_or("discovery_home_required")?.to_path_buf();
+        let path = selection
+            .path()
+            .ok_or("discovery_home_required")?
+            .to_path_buf();
         if !admitted_dir(&path) {
             return Err("discovery_home_invalid");
         }
@@ -332,7 +427,9 @@ impl NativeDiscovery {
     }
 
     fn still_selected(&self, selection: &Arc<DiscoveryRootState>) -> bool {
-        self.root.as_ref().and_then(|lock| lock.read().ok())
+        self.root
+            .as_ref()
+            .and_then(|lock| lock.read().ok())
             .is_some_and(|current| Arc::ptr_eq(&current, selection))
     }
 
@@ -366,8 +463,13 @@ pub(crate) async fn set_home(
     };
     let (next, mode) = match body.root {
         None => (DiscoveryRootState::Auto(system_home()), "auto"),
-        Some(raw) if raw.len() <= 4096 && !raw.chars().any(char::is_control)
-            && admitted_dir(Path::new(&raw)) => (DiscoveryRootState::Custom(raw.into()), "custom"),
+        Some(raw)
+            if raw.len() <= 4096
+                && !raw.chars().any(char::is_control)
+                && admitted_dir(Path::new(&raw)) =>
+        {
+            (DiscoveryRootState::Custom(raw.into()), "custom")
+        }
         Some(_) => return error(StatusCode::BAD_REQUEST, "discovery_home_invalid"),
     };
     let reply = json!({"mode": mode, "root": next.path(), "admitted": next.path().is_some()});
@@ -1237,11 +1339,23 @@ mod wave13_tests {
 
     #[test]
     fn home_requests_distinguish_null_missing_and_invalid_shapes() {
-        assert!(serde_json::from_value::<SetHomeRequest>(json!({"root": null})).unwrap().root.is_none());
-        for invalid in [json!({}), json!({"root": false}), json!({"root": null, "extra": 1})] {
+        assert!(
+            serde_json::from_value::<SetHomeRequest>(json!({"root": null}))
+                .unwrap()
+                .root
+                .is_none()
+        );
+        for invalid in [
+            json!({}),
+            json!({"root": false}),
+            json!({"root": null, "extra": 1}),
+        ] {
             assert!(serde_json::from_value::<SetHomeRequest>(invalid).is_err());
         }
-        assert_eq!(NativeDiscovery::unconfigured().home().unwrap_err(), "discovery_home_required");
+        assert_eq!(
+            NativeDiscovery::unconfigured().home().unwrap_err(),
+            "discovery_home_required"
+        );
         assert!(!admitted_dir(Path::new("relative/home")));
     }
 
@@ -1252,7 +1366,8 @@ mod wave13_tests {
         let selected = NativeDiscovery::admitted(root.clone()).unwrap();
         let (old, _) = selected.snapshot().unwrap();
         assert!(selected.still_selected(&old));
-        *selected.root.as_ref().unwrap().write().unwrap() = Arc::new(DiscoveryRootState::Custom(root.clone()));
+        *selected.root.as_ref().unwrap().write().unwrap() =
+            Arc::new(DiscoveryRootState::Custom(root.clone()));
         assert!(!selected.still_selected(&old));
         std::fs::remove_dir(&root).unwrap();
         assert_eq!(selected.home().unwrap_err(), "discovery_home_invalid");
@@ -1266,10 +1381,24 @@ mod wave13_tests {
         std::fs::create_dir_all(&via).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("SKILL.md"), "not admitted").unwrap();
-        std::fs::write(via.join("settings.json"), r#"{"skills":["~/.claude/skills-unrelated"]}"#).unwrap();
-        let input = scan::ScanInput { home: root.clone(), workspace: None, limits: scan::Limits::default(), dsh_claude_live: false };
+        std::fs::write(
+            via.join("settings.json"),
+            r#"{"skills":["~/.claude/skills-unrelated"]}"#,
+        )
+        .unwrap();
+        let input = scan::ScanInput {
+            home: root.clone(),
+            workspace: None,
+            limits: scan::Limits::default(),
+            dsh_claude_live: false,
+        };
         let (catalog, fence) = guarded_scan(&input).unwrap();
-        assert!(catalog.items.iter().all(|row| !row.file.starts_with(&outside)));
+        assert!(
+            catalog
+                .items
+                .iter()
+                .all(|row| !row.file.starts_with(&outside))
+        );
         assert!(with_fence(fence, || parse::read_bounded(&outside.join("SKILL.md"))).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1280,9 +1409,25 @@ mod wave13_tests {
         let id = |name: &str| {
             let home = base.join(name);
             std::fs::create_dir_all(&home).unwrap();
-            std::fs::write(home.join(".claude.json"), r#"{"mcpServers":{"demo":{"command":"example"}}}"#).unwrap();
-            let input = scan::ScanInput { home, workspace: None, limits: scan::Limits::default(), dsh_claude_live: false };
-            guarded_scan(&input).unwrap().0.items.into_iter().find(|row| row.kind == "mcp").unwrap().source_id
+            std::fs::write(
+                home.join(".claude.json"),
+                r#"{"mcpServers":{"demo":{"command":"example"}}}"#,
+            )
+            .unwrap();
+            let input = scan::ScanInput {
+                home,
+                workspace: None,
+                limits: scan::Limits::default(),
+                dsh_claude_live: false,
+            };
+            guarded_scan(&input)
+                .unwrap()
+                .0
+                .items
+                .into_iter()
+                .find(|row| row.kind == "mcp")
+                .unwrap()
+                .source_id
         };
         assert_ne!(id("a"), id("b"));
         std::fs::remove_dir_all(base).unwrap();
@@ -1298,7 +1443,12 @@ mod wave13_tests {
         std::fs::create_dir(&home).unwrap();
         std::os::unix::fs::symlink(&actual, home.join(".pi")).unwrap();
         assert!(!admitted_dir(&home.join(".pi/child")));
-        let input = scan::ScanInput { home, workspace: None, limits: scan::Limits::default(), dsh_claude_live: false };
+        let input = scan::ScanInput {
+            home,
+            workspace: None,
+            limits: scan::Limits::default(),
+            dsh_claude_live: false,
+        };
         assert!(guarded_scan(&input).is_none());
         std::fs::remove_dir_all(root).unwrap();
     }

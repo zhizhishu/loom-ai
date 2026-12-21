@@ -11403,7 +11403,9 @@ impl Core {
             "members.capabilityCatalog.listGlobal" => {
                 self.subsystems.require("mcp")?;
                 let db = self.database.lock().await;
-                Ok(serde_json::to_value(crate::member_capability::list_global_capabilities(&db)?)?)
+                Ok(serde_json::to_value(
+                    crate::member_capability::list_global_capabilities(&db)?,
+                )?)
             }
             "members.capabilityCatalog.deleteItem" => {
                 self.subsystems.require("mcp")?;
@@ -11859,7 +11861,9 @@ impl Core {
             "skills.updateContent" => {
                 let params = serde_json::from_value(request.params.clone())?;
                 let mut db = self.database.lock().await;
-                let result = self.skill_library.update_managed_skill_content(&mut db, params)?;
+                let result = self
+                    .skill_library
+                    .update_managed_skill_content(&mut db, params)?;
                 self.mark_skill_projections_dirty_best_effort(&mut db, true);
                 Ok(result)
             }

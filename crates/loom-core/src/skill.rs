@@ -866,13 +866,19 @@ pub(crate) struct ManagedSkillUpdate {
 }
 
 fn managed_skill_slug(name: &str) -> String {
-    let parts: Vec<_> = name.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|p| !p.is_empty()).collect();
+    let parts: Vec<_> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .collect();
     let basic = parts.join("-").to_ascii_lowercase();
     if basic.is_empty() || !name.is_ascii() || basic.len() > 64 {
         let prefix = basic.get(..47).unwrap_or(&basic).trim_end_matches('-');
         let digest = format!("{:x}", Sha256::digest(name.as_bytes()));
-        format!("{}-{}", if prefix.is_empty() { "skill" } else { prefix }, &digest[..16])
+        format!(
+            "{}-{}",
+            if prefix.is_empty() { "skill" } else { prefix },
+            &digest[..16]
+        )
     } else {
         basic
     }
@@ -1053,63 +1059,129 @@ impl SkillLibraryService {
 
     /// Store authored Markdown as an immutable Library revision, never as a
     /// projected default. The member catalog registration is atomic with creation.
-    pub(crate) fn create_managed_skill(&self, db: &mut Database, draft: ManagedSkillDraft) -> Result<Value> {
+    pub(crate) fn create_managed_skill(
+        &self,
+        db: &mut Database,
+        draft: ManagedSkillDraft,
+    ) -> Result<Value> {
         self.write_managed_skill(db, draft, None)
     }
 
-    pub(crate) fn update_managed_skill_content(&self, db: &mut Database, update: ManagedSkillUpdate) -> Result<Value> {
-        let skill = self.get(db, &update.skill_id)?.context("Skill no longer exists")?;
+    pub(crate) fn update_managed_skill_content(
+        &self,
+        db: &mut Database,
+        update: ManagedSkillUpdate,
+    ) -> Result<Value> {
+        let skill = self
+            .get(db, &update.skill_id)?
+            .context("Skill no longer exists")?;
         anyhow::ensure!(
-            skill.origin == SkillOrigin::Imported && skill.lifecycle_status == "active"
+            skill.origin == SkillOrigin::Imported
+                && skill.lifecycle_status == "active"
                 && skill.current_revision.source_metadata["managedEditor"] == true
                 && skill.learned.is_none(),
             "Only a custom Skill created in this library can be edited here"
         );
-        anyhow::ensure!(update.expected_version == skill.version, "Skill changed; refresh before editing");
+        anyhow::ensure!(
+            update.expected_version == skill.version,
+            "Skill changed; refresh before editing"
+        );
         self.verify_revision_content(&skill.current_revision)?;
-        self.write_managed_skill(db, ManagedSkillDraft {
-            name: update.name, description: update.description, body: update.body,
-        }, Some(skill))
+        self.write_managed_skill(
+            db,
+            ManagedSkillDraft {
+                name: update.name,
+                description: update.description,
+                body: update.body,
+            },
+            Some(skill),
+        )
     }
 
-    fn write_managed_skill(&self, db: &mut Database, draft: ManagedSkillDraft, current: Option<SkillView>) -> Result<Value> {
+    fn write_managed_skill(
+        &self,
+        db: &mut Database,
+        draft: ManagedSkillDraft,
+        current: Option<SkillView>,
+    ) -> Result<Value> {
         let title = draft.name.trim();
         let description = draft.description.trim();
-        anyhow::ensure!(!title.is_empty() && title.chars().count() <= 120 && !title.chars().any(char::is_control), "Invalid Skill name");
-        anyhow::ensure!(!description.is_empty() && description.chars().count() <= 400 && !description.chars().any(char::is_control), "Invalid Skill description");
-        anyhow::ensure!(!draft.body.trim().is_empty() && draft.body.len() <= 32768 && !draft.body.contains('\0'), "Invalid Skill body");
+        anyhow::ensure!(
+            !title.is_empty()
+                && title.chars().count() <= 120
+                && !title.chars().any(char::is_control),
+            "Invalid Skill name"
+        );
+        anyhow::ensure!(
+            !description.is_empty()
+                && description.chars().count() <= 400
+                && !description.chars().any(char::is_control),
+            "Invalid Skill description"
+        );
+        anyhow::ensure!(
+            !draft.body.trim().is_empty()
+                && draft.body.len() <= 32768
+                && !draft.body.contains('\0'),
+            "Invalid Skill body"
+        );
         // The slug is an immutable filesystem/projection identity; titles can change.
-        let slug = current.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| managed_skill_slug(title));
+        let slug = current
+            .as_ref()
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| managed_skill_slug(title));
         validate_skill_name(&slug)?;
-        anyhow::ensure!(bundled_definition(&slug).is_none() && !crate::managed_skills::PUBLISHED_SKILLS.contains(&slug.as_str()), "This Skill name is reserved");
+        anyhow::ensure!(
+            bundled_definition(&slug).is_none()
+                && !crate::managed_skills::PUBLISHED_SKILLS.contains(&slug.as_str()),
+            "This Skill name is reserved"
+        );
         if current.is_none() {
-            anyhow::ensure!(load_existing_skill_by_name(db, &slug)?.is_none(), "A Skill with this name already exists");
+            anyhow::ensure!(
+                load_existing_skill_by_name(db, &slug)?.is_none(),
+                "A Skill with this name already exists"
+            );
         }
         let library = crate::member_capability::admit_skill_library_root(self.root())?;
         let root = library.to_str().context("Invalid library root")?;
-        let skill_id = current.as_ref().map(|s| s.id.clone()).unwrap_or_else(|| Uuid::new_v4().to_string());
+        let skill_id = current
+            .as_ref()
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         let revision_id = Uuid::new_v4().to_string();
-        let stage = self.root.join(".staging").join(format!("author-{revision_id}"));
+        let stage = self
+            .root
+            .join(".staging")
+            .join(format!("author-{revision_id}"));
         prepare_private_directory(&stage)?;
         let final_path = self.revision_content_path(&skill_id, &revision_id);
         let mut published = false;
         let outcome = (|| -> Result<Value> {
             let path = stage.join("SKILL.md");
-            let markdown = format!("---\nname: {slug}\ndescription: {}\n---\n\n{}\n",
-                serde_json::to_string(description)?, draft.body.replace("\r\n", "\n").trim_end());
+            let markdown = format!(
+                "---\nname: {slug}\ndescription: {}\n---\n\n{}\n",
+                serde_json::to_string(description)?,
+                draft.body.replace("\r\n", "\n").trim_end()
+            );
             #[cfg(windows)]
             let mut file = create_private_new_file(&path)?;
             #[cfg(not(windows))]
-            let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
+            let mut file = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&path)?;
             std::io::Write::write_all(&mut file, markdown.as_bytes())?;
             file.sync_all()?;
             drop(file);
             let checked = inspect_candidate_tree(&stage, &slug)?;
             let candidate = StagedCandidate {
-                name: slug.clone(), description: description.to_owned(),
-                content_digest: checked.content_digest, risk_summary: checked.risk_summary,
-                file_count: checked.file_count, total_bytes: checked.total_bytes,
-                source_path: "loom://user-authored".into(), relative_content_path: slug.clone(),
+                name: slug.clone(),
+                description: description.to_owned(),
+                content_digest: checked.content_digest,
+                risk_summary: checked.risk_summary,
+                file_count: checked.file_count,
+                total_bytes: checked.total_bytes,
+                source_path: "loom://user-authored".into(),
+                relative_content_path: slug.clone(),
             };
             let now = Utc::now().to_rfc3339();
             let tx = db.connection_mut().transaction()?;
@@ -1117,29 +1189,49 @@ impl SkillLibraryService {
                 tx.execute("INSERT INTO skill(id,name,origin,enabled,lifecycle_status,current_revision_id,version,created_at,updated_at)
                     VALUES(?1,?2,'imported',1,'active',NULL,1,?3,?3)", params![skill_id,slug,now])?;
             }
-            insert_revision(&tx, &revision_id, &skill_id, &candidate, SkillRevisionSourceType::LocalFolder,
-                &json!({"managedEditor":true,"displayName":title}), &now)?;
+            insert_revision(
+                &tx,
+                &revision_id,
+                &skill_id,
+                &candidate,
+                SkillRevisionSourceType::LocalFolder,
+                &json!({"managedEditor":true,"displayName":title}),
+                &now,
+            )?;
             let version = if let Some(previous) = &current {
-                let changed = tx.execute("UPDATE skill SET current_revision_id=?1,version=version+1,updated_at=?2
+                let changed = tx.execute(
+                    "UPDATE skill SET current_revision_id=?1,version=version+1,updated_at=?2
                     WHERE id=?3 AND origin='imported' AND lifecycle_status='active' AND version=?4",
-                    params![revision_id,now,skill_id,previous.version])?;
+                    params![revision_id, now, skill_id, previous.version],
+                )?;
                 anyhow::ensure!(changed == 1, "Skill changed; refresh before editing");
                 tx.execute("UPDATE skill_group_assignment SET revision_id=?1,updated_at=?2 WHERE skill_id=?3",
                     params![revision_id,now,skill_id])?;
                 previous.version + 1
             } else {
-                tx.execute("UPDATE skill SET current_revision_id=?1 WHERE id=?2", params![revision_id,skill_id])?;
+                tx.execute(
+                    "UPDATE skill SET current_revision_id=?1 WHERE id=?2",
+                    params![revision_id, skill_id],
+                )?;
                 tx.execute("INSERT INTO member_skill_source(skill_id,library_root,registered_at,visibility_scope)
                     VALUES(?1,?2,?3,'global')", params![skill_id,root,now])?;
                 1
             };
-            append_skill_event(&tx, "skill.authored", &skill_id, &ActorRef::User {
-                user_id: crate::current_user::CURRENT_USER_ID.into(),
-            }, json!({"skillId":skill_id,"revisionId":revision_id,"version":version}))?;
+            append_skill_event(
+                &tx,
+                "skill.authored",
+                &skill_id,
+                &ActorRef::User {
+                    user_id: crate::current_user::CURRENT_USER_ID.into(),
+                },
+                json!({"skillId":skill_id,"revisionId":revision_id,"version":version}),
+            )?;
             publish_directory(&stage, &final_path)?;
             published = true;
             tx.commit()?;
-            Ok(json!({"skillId":skill_id,"id":format!("library:{skill_id}"),"name":title,"version":version}))
+            Ok(
+                json!({"skillId":skill_id,"id":format!("library:{skill_id}"),"name":title,"version":version}),
+            )
         })();
         if outcome.is_err() {
             let _ = remove_directory_if_present(if published { &final_path } else { &stage });
@@ -4736,33 +4828,73 @@ mod slow_tests {
         let root = temporary_directory("loom-authored");
         let mut db = Database::open(&root.join("db")).unwrap();
         let library = SkillLibraryService::new(root.join("library")).unwrap();
-        let draft = || ManagedSkillDraft { name: "开会小结".into(), description: "Summarize".into(), body: "Old body".into() };
+        let draft = || ManagedSkillDraft {
+            name: "开会小结".into(),
+            description: "Summarize".into(),
+            body: "Old body".into(),
+        };
         let receipt = library.create_managed_skill(&mut db, draft()).unwrap();
         let id = receipt["skillId"].as_str().unwrap();
         assert_eq!(receipt["id"], format!("library:{id}"));
         let initial = library.get(&db, id).unwrap().unwrap();
         validate_skill_name(&initial.name).unwrap();
         assert!(initial.group_assignments.is_empty() && initial.assigned_agent_ids.is_empty());
-        let choices: i64 = db.connection().query_row("SELECT COUNT(*) FROM member_capability_choice WHERE item_key=?1",
-            [format!("library:{id}")], |row| row.get(0)).unwrap();
+        let choices: i64 = db
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM member_capability_choice WHERE item_key=?1",
+                [format!("library:{id}")],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(choices, 0);
         assert!(library.create_managed_skill(&mut db, draft()).is_err());
-        let update = |version| ManagedSkillUpdate { skill_id: id.into(), expected_version: version,
-            name: "新小结".into(), description: "Revised".into(), body: "New body".into() };
-        library.update_managed_skill_content(&mut db, update(initial.version)).unwrap();
-        assert!(library.update_managed_skill_content(&mut db, update(initial.version)).is_err());
+        let update = |version| ManagedSkillUpdate {
+            skill_id: id.into(),
+            expected_version: version,
+            name: "新小结".into(),
+            description: "Revised".into(),
+            body: "New body".into(),
+        };
+        library
+            .update_managed_skill_content(&mut db, update(initial.version))
+            .unwrap();
+        assert!(
+            library
+                .update_managed_skill_content(&mut db, update(initial.version))
+                .is_err()
+        );
         let next = library.get(&db, id).unwrap().unwrap();
-        assert_ne!(initial.current_revision.content_digest, next.current_revision.content_digest);
-        let content = library.read_content(&db, SkillContentRequest::Installed {
-            skill_id: id.into(), revision_id: next.current_revision.id.clone(), path: None,
-        }).unwrap();
+        assert_ne!(
+            initial.current_revision.content_digest,
+            next.current_revision.content_digest
+        );
+        let content = library
+            .read_content(
+                &db,
+                SkillContentRequest::Installed {
+                    skill_id: id.into(),
+                    revision_id: next.current_revision.id.clone(),
+                    path: None,
+                },
+            )
+            .unwrap();
         assert!(content.content.unwrap().ends_with("New body\n"));
         assert_eq!(next.current_revision.description, "Revised");
         library.install_bundled_skills(&mut db).unwrap();
-        let official = library.list(&db).unwrap().into_iter().find(|s| s.origin == SkillOrigin::Official).unwrap();
+        let official = library
+            .list(&db)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.origin == SkillOrigin::Official)
+            .unwrap();
         let mut attempt = update(official.version);
         attempt.skill_id = official.id;
-        assert!(library.update_managed_skill_content(&mut db, attempt).is_err());
+        assert!(
+            library
+                .update_managed_skill_content(&mut db, attempt)
+                .is_err()
+        );
         drop(db);
         fs::remove_dir_all(root).unwrap();
     }
