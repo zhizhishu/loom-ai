@@ -133,9 +133,13 @@ networking, or share the container's network namespace, UID or data volume with
 untrusted workloads. This desktop is part of the Owner's trust domain, not a
 separate security sandbox. Use TLS outside loopback. Do not log query strings
 or cookies on the WebSocket route. Browser tickets live for 60 seconds, require
-the issuing browser's short-lived cookie, and cannot be replayed. Local
-assistant grants remain distinct; a grant for a host or paired node is not a
-grant for this desktop.
+the issuing browser's short-lived cookie, and cannot be replayed. While the
+desktop is running, the Owner may separately grant a local assistant bounded
+view or control access (`deviceId: "builtin:desktop"`) through the bundled
+Node.js MCP bridge (`/opt/loom/scripts/loom-computer-bridge/mcp_bridge.mjs`),
+with per-step approval or full mode and immediate revocation when stopped or
+idle-expired. Grants for this desktop stay strictly separate from physical
+host or paired node grants.
 
 ### Read the Owner token
 

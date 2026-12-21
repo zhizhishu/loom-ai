@@ -113,6 +113,11 @@ try {
   cpSync(join(repository, 'skills'), join(destination, 'skills'), { recursive: true })
   if (target.platform === 'linux') stageCospanRuntime(repository, destination)
   stageCanvasRuntime(repository, destination)
+  mkdirSync(join(destination, 'scripts/loom-computer-bridge'), { recursive: true })
+  copyFileSync(
+    join(repository, 'scripts/lib/computer-agent-mcp-bridge.mjs'),
+    join(destination, 'scripts/loom-computer-bridge/mcp_bridge.mjs')
+  )
   stageServerPiRuntime(piRuntime, destination)
   // Own the pinned optional extension here so the runtime permission pass below
   // normalizes the directories an unprivileged container identity has to reach.

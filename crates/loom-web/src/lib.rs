@@ -341,6 +341,7 @@ fn start_event_hub(core: &CoreService, events: Arc<EventLog>) -> JoinHandle<()> 
 pub(crate) struct WebState {
     pub(crate) agents: Arc<computer_agent::AgentGrants>,
     pub(crate) computer: Arc<computer::Computer>,
+    pub(crate) builtin_computer: Arc<builtin_computer::BuiltinComputer>,
     /// Per-node computer ports. Empty until a paired node advertises the
     /// transport; the local `computer` above stays the default device.
     pub(crate) node_computers: Arc<computer::NodeComputers>,
@@ -506,9 +507,11 @@ impl WebServer {
             )
             .with_verified_editor_identity(true),
         );
+        let builtin_computer = Arc::new(builtin_computer::BuiltinComputer::new(data_dir));
         let state = WebState {
             agents: computer_agent::AgentGrants::with_core(data_dir, address.port(), core.clone()),
             computer: Arc::new(computer::Computer::from_env()),
+            builtin_computer: builtin_computer.clone(),
             node_computers: Arc::new(computer::NodeComputers::new()),
             native_discovery: Arc::new(native_discovery::NativeDiscovery::from_env()),
             core,
@@ -561,7 +564,6 @@ impl WebServer {
                 }
             }
         });
-        let builtin_computer = Arc::new(builtin_computer::BuiltinComputer::new(data_dir));
         let app = routes(state, builtin_computer.clone());
         let (shutdown, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {

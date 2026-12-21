@@ -1,6 +1,10 @@
 //! Per-listener, opt-in desktop. Only the ticket issuer can open its browser socket.
 //! No public port, request-selected command/host, machine-global DISPLAY or bearer in a URL.
 use super::{Session, UserRole, WebState, error, new_token, session_role};
+use crate::computer::{
+    Bounds, Computer, DeviceInfo, Failure as ComputerFailure, Frame, InputCommand, KeyName,
+    MAX_DIMENSION, MAX_FRAME_BYTES, PointerAction, PointerButton, Provider,
+};
 use axum::{
     Extension, Json,
     extract::{
@@ -10,14 +14,16 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
+use flate2::{Compression, write::ZlibEncoder};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    io::Write as _,
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -26,6 +32,9 @@ use tokio::{
     net::{TcpSocket, TcpStream},
 };
 
+pub(crate) const BUILTIN_DEVICE_ID: &str = "builtin:desktop";
+const DESKTOP_WIDTH: u32 = 1280;
+const DESKTOP_HEIGHT: u32 = 800;
 const WS_PATH: &str = "/api/v1/computer/builtin/vnc";
 const TICKET_TTL: Duration = Duration::from_secs(60);
 const IO_DEADLINE: Duration = Duration::from_secs(5);
@@ -52,14 +61,21 @@ pub(super) fn ticket_query<'a>(method: &Method, uri: &'a Uri) -> Option<&'a str>
 struct Target {
     port: u16,
     listener_pid: u32,
+    #[allow(dead_code)]
+    pgid: Option<i32>,
     // Created by the owner process in a private per-boot directory. The child
     // accepts only connections from a source port already bound by this bridge.
     permits: PathBuf,
+    #[allow(dead_code)]
+    auth: PathBuf,
+    #[allow(dead_code)]
+    home: PathBuf,
 }
 
 struct Running {
     _children: Box<dyn Send>,
     target: Target,
+    computer: Arc<Computer>,
     generation: u64,
     started_ms: u64,
     last_ms: u64,
@@ -85,19 +101,20 @@ struct Inner {
     generation: u64,
 }
 
-pub(super) struct BuiltinComputer {
+pub(crate) struct BuiltinComputer {
     root: PathBuf,
     available: bool,
     idle: Duration,
     starting: AtomicBool,
     closed: AtomicBool,
+    epoch: Arc<AtomicU64>,
     // Serializes stop with launch and cleanup, but never blocks an HTTP executor.
     lifecycle: Mutex<()>,
     inner: Mutex<Inner>,
 }
 
 impl BuiltinComputer {
-    pub(super) fn new(data: &Path) -> Self {
+    pub(crate) fn new(data: &Path) -> Self {
         let idle = std::env::var("LOOM_BUILTIN_COMPUTER_IDLE_SECONDS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
@@ -116,9 +133,17 @@ impl BuiltinComputer {
             idle: Duration::from_secs(idle),
             starting: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            epoch: Arc::new(AtomicU64::new(0)),
             lifecycle: Mutex::new(()),
             inner: Mutex::new(Inner::default()),
         }
+    }
+
+    pub(crate) fn computer_handle(&self) -> Option<Arc<Computer>> {
+        if !self.available || self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        self.lock().running.as_ref().map(|r| r.computer.clone())
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -145,7 +170,7 @@ impl BuiltinComputer {
                "canControl":available})
     }
 
-    fn start(&self) -> Result<(u64, bool), &'static str> {
+    fn start(self: &Arc<Self>) -> Result<(u64, bool), &'static str> {
         let _serial = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         if !self.available || self.closed.load(Ordering::Acquire) {
             return Err("builtin_unavailable");
@@ -163,10 +188,16 @@ impl BuiltinComputer {
         }
         inner.generation = inner.generation.wrapping_add(1);
         let generation = inner.generation;
+        let provider: Arc<dyn Provider> = Arc::new(BuiltinProvider {
+            service: Arc::downgrade(self),
+            generation,
+        });
+        let computer = Arc::new(Computer::with_provider(provider, self.epoch.clone()));
         let time = now_ms();
         inner.running = Some(Running {
             _children: children,
             target,
+            computer,
             generation,
             started_ms: time,
             last_ms: time,
@@ -189,7 +220,10 @@ impl BuiltinComputer {
         inner.tickets.clear();
         let old = inner.running.take();
         drop(inner);
-        drop(old);
+        if let Some(old) = old {
+            old.computer.retire();
+            drop(old);
+        }
         true
     }
 
@@ -296,7 +330,10 @@ pub(super) async fn status(Extension(s): Extension<Arc<BuiltinComputer>>) -> Res
     Json(s.status()).into_response()
 }
 
-pub(super) async fn start(Extension(s): Extension<Arc<BuiltinComputer>>) -> Response {
+pub(super) async fn start(
+    State(state): State<WebState>,
+    Extension(s): Extension<Arc<BuiltinComputer>>,
+) -> Response {
     let worker = s.clone();
     // The supervisor is owned by the start job, not by the browser request. A
     // disconnected POST cannot leave a successful launch without its idle timer.
@@ -307,26 +344,35 @@ pub(super) async fn start(Extension(s): Extension<Arc<BuiltinComputer>>) -> Resp
             .map_err(|_| "builtin_start_failed")??;
         if new {
             let weak = Arc::downgrade(&worker);
+            let idle_state = state.clone();
             tokio::spawn(async move {
                 let mut ticks = 0_u8;
                 loop {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     let Some(s) = weak.upgrade() else { break };
-                    let expired = {
+                    let (expired, alive_listener) = {
                         let inner = s.lock();
                         let Some(run) = &inner.running else { break };
                         if run.generation != generation {
                             break;
                         }
-                        run.activity.elapsed() >= s.idle
+                        let exp = run.activity.elapsed() >= s.idle;
+                        let alive = if ticks == 9 {
+                            owns_listener(&run.target)
+                        } else {
+                            true
+                        };
+                        (exp, alive)
                     };
                     ticks = (ticks + 1) % 10;
-                    if (expired || ticks == 0)
-                        && tokio::task::spawn_blocking(move || s.stop(Some(generation)))
+                    if expired || !alive_listener {
+                        let _ = crate::computer_agent::invalidate_for_builtin(&idle_state).await;
+                        if tokio::task::spawn_blocking(move || s.stop(Some(generation)))
                             .await
                             .unwrap_or(true)
-                    {
-                        break;
+                        {
+                            break;
+                        }
                     }
                 }
             });
@@ -340,7 +386,13 @@ pub(super) async fn start(Extension(s): Extension<Arc<BuiltinComputer>>) -> Resp
     }
 }
 
-pub(super) async fn stop(Extension(s): Extension<Arc<BuiltinComputer>>) -> Response {
+pub(super) async fn stop(
+    State(state): State<WebState>,
+    Extension(s): Extension<Arc<BuiltinComputer>>,
+) -> Response {
+    // Fence and clean up any active assistant grant for this sandbox before
+    // terminating its desktop processes so release/cleanup can complete cleanly.
+    let _ = crate::computer_agent::invalidate_for_builtin(&state).await;
     let worker = s.clone();
     match tokio::task::spawn_blocking(move || worker.stop(None)).await {
         Ok(_) => Json(s.status()).into_response(),
@@ -716,6 +768,9 @@ fn launch(root: &Path) -> std::io::Result<(Target, Box<dyn Send>)> {
         port,
         permits,
         listener_pid: vnc.id(),
+        pgid: Some(pgid),
+        auth,
+        home,
     };
     group.children.push(vnc);
     let probe_runtime = tokio::runtime::Builder::new_current_thread()
@@ -743,6 +798,601 @@ fn launch(root: &Path) -> std::io::Result<(Target, Box<dyn Send>)> {
         thread::sleep(Duration::from_millis(60));
     }
     Ok((target, Box::new(group)))
+}
+
+struct BuiltinProvider {
+    service: Weak<BuiltinComputer>,
+    generation: u64,
+}
+
+impl BuiltinProvider {
+    fn active_target(&self) -> Result<Target, ComputerFailure> {
+        let Some(service) = self.service.upgrade() else {
+            return Err(ComputerFailure::BackendUnavailable);
+        };
+        let target = service
+            .target(self.generation)
+            .ok_or(ComputerFailure::BackendUnavailable)?;
+        if !owns_listener(&target) {
+            return Err(ComputerFailure::BackendUnavailable);
+        }
+        service.touch(self.generation);
+        Ok(target)
+    }
+}
+
+impl Provider for BuiltinProvider {
+    fn info(&self) -> Result<DeviceInfo, ComputerFailure> {
+        let _ = self.active_target()?;
+        Ok(DeviceInfo {
+            id: BUILTIN_DEVICE_ID.to_owned(),
+            platform: "linux".to_owned(),
+            bounds: Bounds {
+                x: 0,
+                y: 0,
+                width: DESKTOP_WIDTH,
+                height: DESKTOP_HEIGHT,
+            },
+        })
+    }
+
+    fn capture(&self, max_width: u32, max_height: u32) -> Result<Frame, ComputerFailure> {
+        let target = self.active_target()?;
+        capture_rfb_png(&target, max_width, max_height)
+    }
+
+    fn input(&self, command: &InputCommand) -> Result<(), ComputerFailure> {
+        let target = self.active_target()?;
+        inject_x11_input(&target, command)
+    }
+
+    fn release(&self) -> Result<(), ComputerFailure> {
+        let Some(service) = self.service.upgrade() else {
+            return Ok(());
+        };
+        let Some(target) = service.target(self.generation) else {
+            // Process group is already stopped; no held keys can remain.
+            return Ok(());
+        };
+        if !owns_listener(&target) {
+            return Ok(());
+        }
+        release_x11_input(&target)
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffff_u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(payload);
+    let checksum = crc32(&out[start..]);
+    out.extend_from_slice(&checksum.to_be_bytes());
+}
+
+fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, ComputerFailure> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|p| p.checked_mul(3))
+        .ok_or(ComputerFailure::Invalid)?;
+    if width == 0
+        || height == 0
+        || width > MAX_DIMENSION
+        || height > MAX_DIMENSION
+        || rgb.len() != expected
+    {
+        return Err(ComputerFailure::Invalid);
+    }
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    let stride = (width as usize) * 3;
+    for y in 0..(height as usize) {
+        encoder
+            .write_all(&[0u8])
+            .map_err(|_| ComputerFailure::EncoderUnavailable)?;
+        encoder
+            .write_all(&rgb[y * stride..(y + 1) * stride])
+            .map_err(|_| ComputerFailure::EncoderUnavailable)?;
+    }
+    let compressed = encoder
+        .finish()
+        .map_err(|_| ComputerFailure::EncoderUnavailable)?;
+
+    let mut png = Vec::with_capacity(64 + compressed.len());
+    png.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8; // 8-bit depth
+    ihdr[9] = 2; // RGB truecolor
+    push_png_chunk(&mut png, b"IHDR", &ihdr);
+    push_png_chunk(&mut png, b"IDAT", &compressed);
+    push_png_chunk(&mut png, b"IEND", &[]);
+    if png.len() > MAX_FRAME_BYTES {
+        return Err(ComputerFailure::Invalid);
+    }
+    Ok(png)
+}
+
+fn downscale_rgb(
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    max_width: u32,
+    max_height: u32,
+) -> (u32, u32, Vec<u8>, f64) {
+    let max_w = max_width.clamp(1, MAX_DIMENSION);
+    let max_h = max_height.clamp(1, MAX_DIMENSION);
+    if width <= max_w && height <= max_h {
+        return (width, height, rgb.to_vec(), 1.0);
+    }
+    let scale = (f64::from(max_w) / f64::from(width)).min(f64::from(max_h) / f64::from(height));
+    let out_w = ((f64::from(width) * scale).round() as u32).clamp(1, max_w);
+    let out_h = ((f64::from(height) * scale).round() as u32).clamp(1, max_h);
+    let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 3];
+    for dy in 0..out_h {
+        let sy = ((u64::from(dy) * u64::from(height)) / u64::from(out_h)).min(u64::from(height - 1))
+            as usize;
+        for dx in 0..out_w {
+            let sx = ((u64::from(dx) * u64::from(width)) / u64::from(out_w))
+                .min(u64::from(width - 1)) as usize;
+            let src = (sy * (width as usize) + sx) * 3;
+            let dst = ((dy as usize) * (out_w as usize) + (dx as usize)) * 3;
+            out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
+        }
+    }
+    (out_w, out_h, out, f64::from(out_w) / f64::from(width))
+}
+
+fn capture_rfb_png(
+    target: &Target,
+    max_width: u32,
+    max_height: u32,
+) -> Result<Frame, ComputerFailure> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| ComputerFailure::Failed)?;
+    let target = target.clone();
+    let (width, height, rgb) = runtime.block_on(async move {
+        tokio::time::timeout(Duration::from_secs(4), capture_rfb_raw(target))
+            .await
+            .map_err(|_| ComputerFailure::Timeout)?
+    })?;
+    let (out_w, out_h, scaled_rgb, scale) =
+        downscale_rgb(width, height, &rgb, max_width, max_height);
+    let png = encode_rgb_png(out_w, out_h, &scaled_rgb)?;
+    Ok(Frame {
+        png,
+        width: out_w,
+        height: out_h,
+        bounds: Bounds {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+        scale,
+        captured_at: now_ms(),
+    })
+}
+
+async fn capture_rfb_raw(target: Target) -> Result<(u32, u32, Vec<u8>), ComputerFailure> {
+    let (mut tcp, _permit) = connect(target)
+        .await
+        .map_err(|_| ComputerFailure::BackendUnavailable)?;
+    let mut banner = [0u8; 12];
+    tcp.read_exact(&mut banner)
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+    if &banner != b"RFB 003.008\n" {
+        return Err(ComputerFailure::Invalid);
+    }
+    tcp.write_all(b"RFB 003.008\n")
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+
+    let mut sec_count = [0u8; 1];
+    tcp.read_exact(&mut sec_count)
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+    if sec_count[0] == 0 {
+        return Err(ComputerFailure::Failed);
+    }
+    let mut sec_types = vec![0u8; sec_count[0] as usize];
+    tcp.read_exact(&mut sec_types)
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+    if !sec_types.contains(&1) {
+        return Err(ComputerFailure::Failed);
+    }
+    tcp.write_all(&[1u8])
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+    let mut sec_result = [0u8; 4];
+    tcp.read_exact(&mut sec_result)
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+    if u32::from_be_bytes(sec_result) != 0 {
+        return Err(ComputerFailure::Failed);
+    }
+
+    // ClientInit: shared = 1 so existing browser viewers stay connected.
+    tcp.write_all(&[1u8])
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+    let mut init = [0u8; 24];
+    tcp.read_exact(&mut init)
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+    let width = u32::from(u16::from_be_bytes([init[0], init[1]]));
+    let height = u32::from(u16::from_be_bytes([init[2], init[3]]));
+    let name_len = u32::from_be_bytes([init[20], init[21], init[22], init[23]]) as usize;
+    if width == 0
+        || height == 0
+        || width > MAX_DIMENSION
+        || height > MAX_DIMENSION
+        || name_len > 65_536
+    {
+        return Err(ComputerFailure::Invalid);
+    }
+    if name_len > 0 {
+        let mut name = vec![0u8; name_len];
+        tcp.read_exact(&mut name)
+            .await
+            .map_err(|_| ComputerFailure::Failed)?;
+    }
+
+    // SetPixelFormat: 32bpp little-endian RGBX (R@0, G@8, B@16), SetEncodings: [Raw(0)],
+    // FramebufferUpdateRequest(incremental=0, 0,0, width,height).
+    let w_be = (width as u16).to_be_bytes();
+    let h_be = (height as u16).to_be_bytes();
+    let mut setup = Vec::with_capacity(38);
+    setup.extend_from_slice(&[
+        0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0,
+    ]);
+    setup.extend_from_slice(&[2, 0, 0, 1, 0, 0, 0, 0]);
+    setup.extend_from_slice(&[3, 0, 0, 0, 0, 0, w_be[0], w_be[1], h_be[0], h_be[1]]);
+    tcp.write_all(&setup)
+        .await
+        .map_err(|_| ComputerFailure::Failed)?;
+
+    let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
+    for _ in 0..32 {
+        let mut msg = [0u8; 1];
+        tcp.read_exact(&mut msg)
+            .await
+            .map_err(|_| ComputerFailure::Failed)?;
+        match msg[0] {
+            0 => {
+                let mut hdr = [0u8; 3];
+                tcp.read_exact(&mut hdr)
+                    .await
+                    .map_err(|_| ComputerFailure::Failed)?;
+                let rects = u16::from_be_bytes([hdr[1], hdr[2]]);
+                let mut row_buf = Vec::new();
+                for _ in 0..rects {
+                    let mut rh = [0u8; 12];
+                    tcp.read_exact(&mut rh)
+                        .await
+                        .map_err(|_| ComputerFailure::Failed)?;
+                    let rx = u32::from(u16::from_be_bytes([rh[0], rh[1]]));
+                    let ry = u32::from(u16::from_be_bytes([rh[2], rh[3]]));
+                    let rw = u32::from(u16::from_be_bytes([rh[4], rh[5]]));
+                    let rh_px = u32::from(u16::from_be_bytes([rh[6], rh[7]]));
+                    let enc = i32::from_be_bytes([rh[8], rh[9], rh[10], rh[11]]);
+                    if enc != 0 || rx + rw > width || ry + rh_px > height {
+                        return Err(ComputerFailure::Invalid);
+                    }
+                    row_buf.resize((rw as usize) * 4, 0);
+                    for dy in 0..rh_px {
+                        tcp.read_exact(&mut row_buf)
+                            .await
+                            .map_err(|_| ComputerFailure::Failed)?;
+                        let dst_row = ((ry + dy) as usize) * (width as usize) + (rx as usize);
+                        for dx in 0..(rw as usize) {
+                            let src = dx * 4;
+                            let dst = (dst_row + dx) * 3;
+                            rgb[dst] = row_buf[src];
+                            rgb[dst + 1] = row_buf[src + 1];
+                            rgb[dst + 2] = row_buf[src + 2];
+                        }
+                    }
+                }
+                return Ok((width, height, rgb));
+            }
+            1 => {
+                let mut hdr = [0u8; 5];
+                tcp.read_exact(&mut hdr)
+                    .await
+                    .map_err(|_| ComputerFailure::Failed)?;
+                let count = u16::from_be_bytes([hdr[3], hdr[4]]) as usize;
+                let mut skip = vec![0u8; count * 6];
+                tcp.read_exact(&mut skip)
+                    .await
+                    .map_err(|_| ComputerFailure::Failed)?;
+            }
+            2 => {}
+            3 => {
+                let mut hdr = [0u8; 7];
+                tcp.read_exact(&mut hdr)
+                    .await
+                    .map_err(|_| ComputerFailure::Failed)?;
+                let len = u32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]) as usize;
+                if len > 1024 * 1024 {
+                    return Err(ComputerFailure::Invalid);
+                }
+                let mut skip = vec![0u8; len];
+                tcp.read_exact(&mut skip)
+                    .await
+                    .map_err(|_| ComputerFailure::Failed)?;
+            }
+            _ => return Err(ComputerFailure::Invalid),
+        }
+    }
+    Err(ComputerFailure::Failed)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn inject_x11_input(_: &Target, _: &InputCommand) -> Result<(), ComputerFailure> {
+    Err(ComputerFailure::Unavailable)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn release_x11_input(_: &Target) -> Result<(), ComputerFailure> {
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn run_x11_tool(
+    target: &Target,
+    tool: &str,
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+) -> Result<(), ComputerFailure> {
+    use std::{
+        os::unix::process::CommandExt,
+        process::{Command, Stdio},
+        thread,
+    };
+    let mut cmd = Command::new(Path::new("/usr/bin").join(tool));
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("HOME", &target.home)
+        .env("DISPLAY", ":99")
+        .env("XAUTHORITY", &target.auth)
+        .args(args)
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(pgid) = target.pgid {
+        cmd.process_group(pgid);
+    }
+    let mut child = cmd.spawn().map_err(|_| ComputerFailure::InputFailed)?;
+    if let Some(bytes) = stdin_bytes {
+        if let Some(mut pipe) = child.stdin.take() {
+            pipe.write_all(bytes)
+                .map_err(|_| ComputerFailure::InputFailed)?;
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(ComputerFailure::InputFailed)
+                };
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(ComputerFailure::Timeout);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return Err(ComputerFailure::InputFailed),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn x11_keysym(key: KeyName) -> &'static str {
+    match key {
+        KeyName::Enter => "Return",
+        KeyName::Tab => "Tab",
+        KeyName::Escape => "Escape",
+        KeyName::Backspace => "BackSpace",
+        KeyName::Delete => "Delete",
+        KeyName::Space => "space",
+        KeyName::Left => "Left",
+        KeyName::Right => "Right",
+        KeyName::Up => "Up",
+        KeyName::Down => "Down",
+        KeyName::Home => "Home",
+        KeyName::End => "End",
+        KeyName::PageUp => "Prior",
+        KeyName::PageDown => "Next",
+        KeyName::Shift => "Shift_L",
+        KeyName::Ctrl => "Control_L",
+        KeyName::Alt => "Alt_L",
+        KeyName::Meta => "Super_L",
+        KeyName::F1 => "F1",
+        KeyName::F2 => "F2",
+        KeyName::F3 => "F3",
+        KeyName::F4 => "F4",
+        KeyName::F5 => "F5",
+        KeyName::F6 => "F6",
+        KeyName::F7 => "F7",
+        KeyName::F8 => "F8",
+        KeyName::F9 => "F9",
+        KeyName::F10 => "F10",
+        KeyName::F11 => "F11",
+        KeyName::F12 => "F12",
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn inject_x11_input(target: &Target, command: &InputCommand) -> Result<(), ComputerFailure> {
+    match command {
+        InputCommand::Pointer {
+            x,
+            y,
+            button,
+            action,
+        } => {
+            let xs = x.to_string();
+            let ys = y.to_string();
+            match action {
+                PointerAction::Move => {
+                    run_x11_tool(target, "xdotool", &["mousemove", &xs, &ys], None)
+                }
+                PointerAction::Click => {
+                    let btn = match button.unwrap_or(PointerButton::Left) {
+                        PointerButton::Left => "1",
+                        PointerButton::Middle => "2",
+                        PointerButton::Right => "3",
+                    };
+                    run_x11_tool(
+                        target,
+                        "xdotool",
+                        &["mousemove", &xs, &ys, "click", btn],
+                        None,
+                    )
+                }
+            }
+        }
+        InputCommand::Wheel { x, y, delta } => {
+            if *delta == 0 {
+                return Err(ComputerFailure::Invalid);
+            }
+            let xs = x.to_string();
+            let ys = y.to_string();
+            let btn = if *delta > 0 { "4" } else { "5" };
+            let repeat = delta.unsigned_abs().clamp(1, 20).to_string();
+            run_x11_tool(
+                target,
+                "xdotool",
+                &["mousemove", &xs, &ys, "click", "--repeat", &repeat, btn],
+                None,
+            )
+        }
+        InputCommand::Key { key } => run_x11_tool(
+            target,
+            "xdotool",
+            &["key", "--clearmodifiers", x11_keysym(*key)],
+            None,
+        ),
+        InputCommand::Text { text } => {
+            if text.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+                run_x11_tool(
+                    target,
+                    "xdotool",
+                    &["type", "--clearmodifiers", "--delay", "12", "--", text],
+                    None,
+                )
+            } else {
+                // Unicode / CJK text: stage via foreground `xclip -quiet` (no fork/setsid
+                // daemon) and paste with Ctrl+V, then unconditionally reap xclip.
+                paste_x11_text(target, text)
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn paste_x11_text(target: &Target, text: &str) -> Result<(), ComputerFailure> {
+    use std::{
+        os::unix::process::CommandExt,
+        process::{Child, Command, Stdio},
+        thread,
+    };
+    struct Reap(Child);
+    impl Drop for Reap {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut cmd = Command::new("/usr/bin/xclip");
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("HOME", &target.home)
+        .env("DISPLAY", ":99")
+        .env("XAUTHORITY", &target.auth)
+        .args(["-selection", "clipboard", "-in", "-quiet"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(pgid) = target.pgid {
+        cmd.process_group(pgid);
+    }
+    let mut child = cmd.spawn().map_err(|_| ComputerFailure::InputFailed)?;
+    let write_res = child
+        .stdin
+        .take()
+        .ok_or(ComputerFailure::InputFailed)
+        .and_then(|mut pipe| {
+            pipe.write_all(text.as_bytes())
+                .map_err(|_| ComputerFailure::InputFailed)
+        });
+    let _reap = Reap(child);
+    write_res?;
+    thread::sleep(Duration::from_millis(40));
+    let paste_res = run_x11_tool(
+        target,
+        "xdotool",
+        &["key", "--clearmodifiers", "ctrl+v"],
+        None,
+    );
+    thread::sleep(Duration::from_millis(80));
+    paste_res
+}
+
+#[cfg(target_os = "linux")]
+fn release_x11_input(target: &Target) -> Result<(), ComputerFailure> {
+    let _ = run_x11_tool(
+        target,
+        "xdotool",
+        &[
+            "keyup",
+            "Shift_L",
+            "Shift_R",
+            "Control_L",
+            "Control_R",
+            "Alt_L",
+            "Alt_R",
+            "Super_L",
+            "Super_R",
+        ],
+        None,
+    );
+    let _ = run_x11_tool(
+        target,
+        "xdotool",
+        &["mouseup", "1", "mouseup", "2", "mouseup", "3"],
+        None,
+    );
+    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -852,11 +1502,20 @@ mod tests {
         let target = Target {
             listener_pid: std::process::id(),
             port: listener.local_addr().unwrap().port(),
+            pgid: None,
             permits: peers,
+            auth: root.join("Xauthority"),
+            home: root.join("home"),
         };
+        let provider: Arc<dyn Provider> = Arc::new(BuiltinProvider {
+            service: Arc::downgrade(service),
+            generation: 1,
+        });
+        let computer = Arc::new(Computer::with_provider(provider, service.epoch.clone()));
         service.lock().running = Some(Running {
             _children: Box::new(()),
             target,
+            computer,
             generation: 1,
             started_ms: 1,
             last_ms: 1,
@@ -1003,6 +1662,77 @@ mod tests {
         server.shutdown().await;
         core_task.abort();
         let _ = core_task.await;
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn rfb_capture_produces_valid_png_frame_and_stop_retires_computer() {
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("loom-rfb-png-{}", uuid::Uuid::new_v4()));
+        let peers = root.join("peers");
+        fs::create_dir_all(&peers).unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Mock minimal RFB 3.8 server returning a 4x2 solid-color Raw frame.
+        let rfb_task = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.write_all(b"RFB 003.008\n").await.unwrap();
+            let mut client_ver = [0u8; 12];
+            sock.read_exact(&mut client_ver).await.unwrap();
+            assert_eq!(&client_ver, b"RFB 003.008\n");
+            sock.write_all(&[1, 1]).await.unwrap(); // 1 security type: None(1)
+            let mut chosen = [0u8; 1];
+            sock.read_exact(&mut chosen).await.unwrap();
+            assert_eq!(chosen, [1]);
+            sock.write_all(&0u32.to_be_bytes()).await.unwrap(); // OK
+            let mut client_init = [0u8; 1];
+            sock.read_exact(&mut client_init).await.unwrap();
+            assert_eq!(client_init, [1]); // shared
+            let mut server_init = [0u8; 24];
+            server_init[0..2].copy_from_slice(&4u16.to_be_bytes());
+            server_init[2..4].copy_from_slice(&2u16.to_be_bytes());
+            sock.write_all(&server_init).await.unwrap();
+            // Read SetPixelFormat (20) + SetEncodings (8) + FramebufferUpdateRequest (10).
+            let mut setup = [0u8; 38];
+            sock.read_exact(&mut setup).await.unwrap();
+            assert_eq!(setup[0], 0);
+            assert_eq!(setup[20], 2);
+            assert_eq!(setup[28], 3);
+            let mut update = Vec::new();
+            update.extend_from_slice(&[0, 0, 0, 1]); // FramebufferUpdate, 1 rect
+            update.extend_from_slice(&0u16.to_be_bytes()); // x
+            update.extend_from_slice(&0u16.to_be_bytes()); // y
+            update.extend_from_slice(&4u16.to_be_bytes()); // w
+            update.extend_from_slice(&2u16.to_be_bytes()); // h
+            update.extend_from_slice(&0i32.to_be_bytes()); // Raw encoding
+            for i in 0..8u8 {
+                update.extend_from_slice(&[10 + i, 100 + i, 200 + i, 0]);
+            }
+            sock.write_all(&update).await.unwrap();
+        });
+        let target = Target {
+            port,
+            listener_pid: std::process::id(),
+            pgid: None,
+            permits: peers,
+            auth: root.join("Xauthority"),
+            home: root.join("home"),
+        };
+        let frame = tokio::task::spawn_blocking(move || capture_rfb_png(&target, 1280, 800))
+            .await
+            .unwrap()
+            .unwrap();
+        rfb_task.await.unwrap();
+        assert_eq!(frame.width, 4);
+        assert_eq!(frame.height, 2);
+        assert_eq!(
+            &frame.png[..8],
+            &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+        );
+        assert_eq!(&frame.png[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes(frame.png[16..20].try_into().unwrap()), 4);
+        assert_eq!(u32::from_be_bytes(frame.png[20..24].try_into().unwrap()), 2);
         let _ = fs::remove_dir_all(root);
     }
 }

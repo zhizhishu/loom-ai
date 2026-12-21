@@ -78,12 +78,14 @@ RUN chmod 0755 /usr/local/bin/loom-entrypoint \
  && test -x /opt/loom/runtime/pi/node/node \
  && test -f /opt/loom/runtime/pi/pi-bundle.json \
  && test -f /opt/loom/scripts/loom-canvas/compile-canvas.mjs \
+ && test -f /opt/loom/scripts/loom-computer-bridge/mcp_bridge.mjs \
  && test -f /opt/loom/skills/loom-canvas/SKILL.md \
  && test -f /opt/loom/node_modules/esbuild/package.json \
  && ln -s /opt/loom/runtime/pi/node/node /usr/local/bin/node \
  && command -v node \
  && node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' \
  && node --check /opt/loom/scripts/loom-canvas/compile-canvas.mjs \
+ && node --check /opt/loom/scripts/loom-computer-bridge/mcp_bridge.mjs \
  && command -v Xvfb && command -v fluxbox && command -v x11vnc \
  && command -v falkon && command -v xterm && command -v xdotool \
  && command -v libreoffice \
@@ -93,6 +95,9 @@ RUN chmod 0755 /usr/local/bin/loom-entrypoint \
 
 ENV HOME=/home/loom \
     LOOM_BUILTIN_COMPUTER=1 \
+    LOOM_COMPUTER_AGENT_PI_MCP=1 \
+    LOOM_COMPUTER_AGENT_NODE=/usr/local/bin/node \
+    LOOM_COMPUTER_AGENT_BRIDGE=/opt/loom/scripts/loom-computer-bridge/mcp_bridge.mjs \
     DATA_DIR=/data \
     LISTEN=0.0.0.0:8767 \
     LANG=C.UTF-8 \

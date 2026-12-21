@@ -6,8 +6,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BuiltinComputerPanel } from './BuiltinComputerPanel'
 import { ComputerWorkspace } from './ComputerWorkspace'
+import { ThreadClientProvider } from '../camp-client'
 import { uiAttribute } from '../interface-language'
-import type { BuiltinComputerPort, BuiltinComputerStatus, HostWorkbench } from './host-services'
+import type { BuiltinComputerPort, BuiltinComputerStatus, ComputerAgentPort, HostWorkbench } from './host-services'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT:boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const stopped: BuiltinComputerStatus = {
@@ -66,6 +67,42 @@ describe('built-in desktop and inspector',()=>{
     const r = mount()
     await act(async()=>{ r.render(<ComputerWorkspace workbench={workbench} agent={null} theme="day"/>) })
     expect(element.textContent).toContain(uiAttribute('启动内置云电脑')); expect(port.start).not.toHaveBeenCalled()
+  })
+  it('wires assistant computer grants directly onto the running builtin:desktop sandbox',async()=>{
+    const {port} = adapter()
+    port.status.mockResolvedValue(running)
+    const agentPort: ComputerAgentPort = {
+      list: vi.fn(async()=>({ grants: [], limits: { configured: true, reason: null, maxGrants: 64, maxGrantSeconds: 300, runtimes: ['codex-cli', 'deepseek-harness', 'pi'], piEnabled: true } })),
+      grant: vi.fn(async(input)=>({ grantId: 'g-1', assistantId: input.assistantId, deviceId: input.deviceId, scope: input.scope, nodeId: null, serverId: 'srv-1', state: 'active' as const, expiresAt: Date.now()+300_000, validForSeconds: 300 })),
+      revoke: vi.fn(async(grantId)=>({ revoked: true, grantId })),
+      modeStatus: vi.fn(async(assistantId)=>({ assistantId, mode: 'ask' as const })),
+      setMode: vi.fn(async(assistantId, mode)=>({ assistantId, mode })),
+      approvalsList: vi.fn(async()=>({ items: [] })),
+      decideApproval: vi.fn(async(approvalId, decision)=>({ approvalId, status: decision === 'approve' ? 'approved' as const : 'denied' as const }))
+    }
+    const client = {
+      request: vi.fn(async(op:string)=>op === 'mcp.config.get' ? { configDigest: 'dig-1', servers: [] } : {})
+    }
+    const agent = { agentId: 'pi-lead', displayName: 'Pi 主助手', runtimeConfiguration: { adapterKind: 'pi' } }
+    const ctx = { createImageData:()=>({data:new Uint8ClampedArray(4)}), putImageData:vi.fn(), drawImage:vi.fn() }
+    vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation(()=>ctx as unknown as CanvasRenderingContext2D)
+    vi.stubGlobal('WebSocket',class { static OPEN = 1 })
+    const r = mount()
+    await act(async()=>{
+      r.render(<ThreadClientProvider client={client as never}><BuiltinComputerPanel port={port} agentPort={agentPort} client={client as never} agent={agent as never} theme="day"/></ThreadClientProvider>)
+    })
+    const grantBtn = [...element.querySelectorAll('button')].find(b=>b.textContent===uiAttribute('授权电脑操作'))!
+    expect(grantBtn).toBeTruthy()
+    expect(grantBtn.disabled).toBe(false)
+    await act(async()=>{ grantBtn.click() })
+    const confirmBtn = [...document.querySelectorAll('button')].find(b=>b.textContent===uiAttribute('允许本次'))!
+    await act(async()=>{ confirmBtn.click() })
+    expect(agentPort.grant).toHaveBeenCalledWith(expect.objectContaining({
+      assistantId: 'pi-lead',
+      deviceId: 'builtin:desktop',
+      scope: 'control',
+      expectedConfigDigest: 'dig-1'
+    }))
   })
   it('constrains all seven box widths and preserves contained aspect ratio in the dock',()=>{
     const css = readFileSync(resolve(process.cwd(),'apps/desktop/src/renderer/src/loom-native/product.css'),'utf8')

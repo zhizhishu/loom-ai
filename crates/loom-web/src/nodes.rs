@@ -6662,6 +6662,9 @@ mod tests {
         let state = WebState {
             agents: crate::computer_agent::AgentGrants::with_core(&fixture.root, 0, core.clone()),
             computer: Arc::new(crate::computer::Computer::from_env()),
+            builtin_computer: Arc::new(crate::builtin_computer::BuiltinComputer::new(
+                &fixture.root,
+            )),
             node_computers: Arc::new(crate::computer::NodeComputers::new()),
             native_discovery: Arc::new(crate::native_discovery::NativeDiscovery::from_env()),
             core,
