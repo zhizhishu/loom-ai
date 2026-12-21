@@ -1169,6 +1169,9 @@ mod deletion_tests {
                     core.clone(),
                 ),
                 computer: Arc::new(crate::computer::Computer::from_env()),
+                builtin_computer: Arc::new(crate::builtin_computer::BuiltinComputer::new(
+                    &data_dir,
+                )),
                 node_computers: Arc::new(crate::computer::NodeComputers::new()),
                 native_discovery: Arc::new(crate::native_discovery::NativeDiscovery::from_env()),
                 tenants: Arc::new(crate::tenants::TenantManager::new(

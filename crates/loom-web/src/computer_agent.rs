@@ -476,7 +476,10 @@ pub(crate) struct Config {
 
 impl Config {
     fn from_env(data_dir: &Path, port: u16) -> Option<Self> {
-        let python = PathBuf::from(std::env::var_os("LOOM_COMPUTER_AGENT_PYTHON")?);
+        let python = PathBuf::from(
+            std::env::var_os("LOOM_COMPUTER_AGENT_PYTHON")
+                .or_else(|| std::env::var_os("LOOM_COMPUTER_AGENT_NODE"))?,
+        );
         let bridge = PathBuf::from(std::env::var_os("LOOM_COMPUTER_AGENT_BRIDGE")?);
         if !python.is_absolute() || !python.is_file() || !bridge.is_absolute() || !bridge.is_file()
         {
@@ -2456,6 +2459,38 @@ pub(crate) async fn invalidate_for_node(
     }
 }
 
+pub(crate) async fn invalidate_for_builtin(state: &WebState) -> Result<(), &'static str> {
+    let due: Vec<Arc<Grant>> = {
+        let Ok(grants) = state.agents.grants.lock() else {
+            return Err("computer_agent_endpoint_busy");
+        };
+        grants
+            .values()
+            .filter(|grant| {
+                grant.node_id.is_none()
+                    && grant.authority.device_id == crate::builtin_computer::BUILTIN_DEVICE_ID
+            })
+            .cloned()
+            .collect()
+    };
+    for grant in &due {
+        grant.revoked.store(true, Ordering::Release);
+        grant.closed.store(true, Ordering::Release);
+    }
+    let mut failure = None;
+    for grant in due {
+        if retire(&grant.target, &grant.mcp, &grant).await.is_ok() {
+            state.agents.forget(&grant.digest);
+        } else {
+            failure.get_or_insert("computer_agent_cleanup_unconfirmed");
+        }
+    }
+    match failure {
+        Some(code) => Err(code),
+        None => Ok(()),
+    }
+}
+
 /// Prove the `{node_id}` path segment names a node that belongs to exactly this tenant.
 ///
 /// `tenant_id` is the verified session's tenant (`None` = the Host Owner), never a body field
@@ -2606,9 +2641,23 @@ async fn resolve_target(
         if surface == loom_protocol::computer::ComputerSurfaceV1::Virtual {
             return Err("computer_agent_target_unsupported");
         }
-        // A Member tenant never reaches this Host's own screen: its computer use is its own
-        // paired node and nothing else.
+        // A Member tenant never reaches this Host's own screen or built-in sandbox: its computer
+        // use is its own paired node and nothing else.
         tenant_local_allowed(tenant_id).map_err(|_| "computer_agent_tenant_local_denied")?;
+        if device_id == crate::builtin_computer::BUILTIN_DEVICE_ID {
+            let builtin = state
+                .builtin_computer
+                .computer_handle()
+                .ok_or("computer_agent_device_unavailable")?;
+            let status = builtin
+                .status(&state.sessions, session)
+                .map_err(agent_computer_code)?;
+            let id = status["device"]["deviceId"].as_str().unwrap_or_default();
+            if id != crate::builtin_computer::BUILTIN_DEVICE_ID {
+                return Err("computer_agent_device_mismatch");
+            }
+            return Ok((builtin, id.to_owned(), None));
+        }
         let status = state
             .computer
             .status(&state.sessions, session)
@@ -2687,10 +2736,19 @@ fn node_key(node_id: &str) -> Result<&str, &'static str> {
 /// stored instance, whose fence reports the loss instead of admitting anything.
 async fn current_target(state: &WebState, grant: &Grant) -> Result<Arc<Computer>, &'static str> {
     let Some(node_id) = grant.node_id.as_deref() else {
-        // The Host's own desktop belongs to the Owner tenant. Creation already refuses the
-        // other shape; this keeps the boundary on every call.
+        // The Host's own desktop and built-in sandbox belong to the Owner tenant.
         tenant_local_allowed(grant.owner_tenant_id.as_deref())
             .map_err(|_| "computer_agent_tenant_local_denied")?;
+        if grant.authority.device_id == crate::builtin_computer::BUILTIN_DEVICE_ID {
+            let current = state
+                .builtin_computer
+                .computer_handle()
+                .ok_or("computer_agent_device_unavailable")?;
+            if !Arc::ptr_eq(&current, &grant.target) {
+                return Err("computer_agent_device_unavailable");
+            }
+            return Ok(current);
+        }
         return Ok(grant.target.clone());
     };
     // Re-proved on every call against the same strict ownership comparison: a node that was

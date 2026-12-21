@@ -369,6 +369,10 @@ test('built-in desktop is opt-in at runtime and has no independently exposed por
   }
   assert.deepEqual([...runtime.matchAll(/^EXPOSE (.+)$/gm)].map(m => m[1]), ['8767'])
   assert.match(runtime, /^USER 10001:10001$/m)
+  assert.match(runtime, /node --check \/opt\/loom\/scripts\/loom-computer-bridge\/mcp_bridge\.mjs/)
+  assert.match(runtime, /LOOM_COMPUTER_AGENT_PI_MCP=1/)
+  assert.match(runtime, /LOOM_COMPUTER_AGENT_NODE=\/usr\/local\/bin\/node/)
+  assert.match(runtime, /LOOM_COMPUTER_AGENT_BRIDGE=\/opt\/loom\/scripts\/loom-computer-bridge\/mcp_bridge\.mjs/)
   assert.doesNotMatch(entrypoint, /(?:Xvfb|fluxbox|openbox|x11vnc|falkon|xterm)\b/)
   assert.ok(readme.includes('LOOM_BUILTIN_COMPUTER_IDLE_SECONDS'))
 })

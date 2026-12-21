@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { uiAttribute } from '../interface-language'
 import type { ThreadClient } from '../camp-client'
 import type { AgentProfile } from './types'
-import type { BuiltinComputerPort, BuiltinComputerStatus } from './host-services'
+import type { BuiltinComputerPort, BuiltinComputerStatus, ComputerAgentPort, ComputerDevice } from './host-services'
 import { ComputerAgentAccess } from './ComputerAgentAccess'
 import { RfbViewport } from './RfbViewport'
 
-export function BuiltinComputerPanel({ port, client, agent, theme }: {
-  port: BuiltinComputerPort; client?: ThreadClient; agent: AgentProfile | null; theme: 'day'|'night'
+export const BUILTIN_COMPUTER_DEVICE_ID = 'builtin:desktop'
+
+export function BuiltinComputerPanel({ port, agentPort, client, agent, theme }: {
+  port: BuiltinComputerPort; agentPort?: ComputerAgentPort; client?: ThreadClient; agent: AgentProfile | null; theme: 'day'|'night'
 }) {
   const [status,setStatus] = useState<BuiltinComputerStatus|null>(null)
   const [busy,setBusy] = useState(true)
@@ -39,14 +41,16 @@ export function BuiltinComputerPanel({ port, client, agent, theme }: {
   },[status,busy,run])
   const refreshOnClose = useCallback(()=>{ void run('status') },[run])
   const live = status?.state === 'running' && status.running === true && !stopPending
+  const builtinDevice: ComputerDevice | null = live && status
+    ? { deviceId: BUILTIN_COMPUTER_DEVICE_ID, platform: 'linux', bounds: { x: 0, y: 0, width: status.resolution.width, height: status.resolution.height } }
+    : null
   return <section className="ln-computer-panel" aria-label={uiAttribute("内置云电脑（沙箱桌面）")}>
     <div className="ln-computer-title"><strong>{uiAttribute("内置云电脑（沙箱桌面）")}</strong></div>
     {error || status?.state === 'unavailable' ? <p role="status">{uiAttribute("内置桌面不可用。")}</p> : null}
     {live && status ? <>
       <RfbViewport port={port} canControl={status.canControl === true} onDisconnect={refreshOnClose}/>
       <div className="ln-computer-actions"><button type="button" className="ln-action" disabled={busy} onClick={()=>void run('stop')}>{uiAttribute("关闭")}</button></div>
-      <p className="ln-muted">{uiAttribute("这台沙箱桌面暂不支持助手授权。")}</p>
-      {client&&<ComputerAgentAccess client={client} agent={agent} device={null} theme={theme}/>}
+      {client && <ComputerAgentAccess port={agentPort} client={client} agent={agent} device={builtinDevice} theme={theme}/>}
     </> : <>
       {status?.state==='stopped'&&<p className="ln-computer-scope">{uiAttribute("默认关闭不占内存，闲置 {0} 分钟自动休眠。", Math.round(status.idleTimeoutSeconds/60 * 10)/10)}</p>}
       <div className="ln-computer-actions">
