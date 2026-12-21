@@ -7,6 +7,7 @@ import type { ComputerShareScope } from './host-services'
 import type { MemberDirectoryPort } from './ComputerAgentAccess'
 import { ComputerShareScopeBadges, DeviceSharing } from './ComputerAgentAccess'
 import { ComputerPanel } from './ComputerPanel'
+import { BuiltinComputerPanel } from './BuiltinComputerPanel'
 import { ComputerUnavailableHint } from './ComputerUnavailableHint'
 import { ChoiceMenu, FormMessage } from './Controls'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
@@ -74,14 +75,16 @@ function computerWorkbenchExtras(workbench: HostWorkbench | undefined): Computer
 
 /** Explicit target selection. Switching unmounts the previous view/lease first. */
 export function ComputerWorkspace({workbench,client,agent,theme,onConnectDevice}:{workbench?:HostWorkbench;client?:ThreadClient;agent:AgentProfile|null;theme:'day'|'night';onConnectDevice?():void}) {
-  const [chosen,setChosen]=useState('local')
+  const [chosen,setChosen]=useState('') // empty follows the best available target until an explicit pick
+  const [localReady,setLocalReady]=useState<boolean|null>(null)
   const [nodes,setNodes]=useState<Node[]>([])
   const [sharedNodes,setSharedNodes]=useState<ComputerSharedNode[]>([])
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState('')
   const [sharedError,setSharedError]=useState('')
   const extra=useMemo(()=>computerWorkbenchExtras(workbench),[workbench])
-  const [localGate,setLocalGate]=useState<LocalComputerGate>(()=>extra.capabilities?'loading':'absent')
+  const [gate,setGate]=useState<{scope: typeof extra; value: LocalComputerGate}|null>(null)
+  const localGate=gate?.scope===extra?gate.value:extra.capabilities?'loading':'absent'
   const english=useInterfaceLanguage()==='en'
   const copy=computerShareCopy(english)
   // The Web adapter carries the sharing port itself; Desktop keeps the same four fixed
@@ -107,6 +110,7 @@ export function ComputerWorkspace({workbench,client,agent,theme,onConnectDevice}
   // branch here ever falls back to the Host's own computer.
   useEffect(()=>{
     const read=extra.capabilities
+    const setLocalGate=(value:LocalComputerGate)=>setGate({scope:extra,value})
     if(!read){setLocalGate('absent');return}
     let current=true
     setLocalGate('loading')
@@ -116,7 +120,11 @@ export function ComputerWorkspace({workbench,client,agent,theme,onConnectDevice}
   const usable=(row:{status:string;computerProtocolVersions:number[]}|undefined)=>!!row&&row.status==='online'&&row.computerProtocolVersions.includes(1)
   const localAllowed=localGate==='absent'||localGate==='granted'
   const firstUsable=nodes.find(node=>usable(node))?.nodeId??''
-  const nodeId=computerTarget(chosen,localAllowed,firstUsable)
+  const builtin=localGate==='granted'?workbench?.builtinComputer:undefined
+  const builtinId='builtin:desktop' // not a valid paired node id
+  const preferred=builtin && (!workbench?.computer || localReady===false)
+    ? firstUsable || sharedNodes.find(node=>usable(node))?.nodeId || builtinId : 'local'
+  const nodeId=computerTarget((chosen===builtinId&&!builtin?'':chosen) || preferred,localAllowed,firstUsable)
   const selected=nodes.find(node=>node.nodeId===nodeId)
   const sharedSelected=sharedNodes.find(node=>node.nodeId===nodeId)
   const allowed=(nodeId==='local'&&localAllowed)||usable(selected)||usable(sharedSelected)
@@ -126,17 +134,17 @@ export function ComputerWorkspace({workbench,client,agent,theme,onConnectDevice}
   // nodes keep whatever the environment supplied, so nothing changes for them.
   const port=useMemo(()=>{
     if(nodeId==='local')return localAllowed?workbench?.computer:undefined
-    if(!allowed)return undefined
+    if(nodeId===builtinId||!allowed)return undefined
     if(sharedSelected)return desktopRemoteComputer(nodeId)??workbench?.remoteComputer?.(nodeId)
     return workbench?.remoteComputer?.(nodeId)
   },[workbench,nodeId,allowed,localAllowed,sharedSelected])
   const scopeLabel=(scope:ComputerShareScope)=>scope==='computer.control'?copy.control:scope==='computer.agent_control'?copy.agent:copy.view
   return <section className="ln-computer-workspace" aria-label={uiAttribute("电脑与执行设备")}>
-    {localGate==='loading'?<p className="ln-muted">{uiAttribute("正在加载…")}</p>:<div className="ln-computer-target"><Icon name="computer" size={17}/><ChoiceMenu testId="computer-target" label={uiAttribute("选择要查看的电脑")} value={nodeId} onChange={setChosen} theme={theme} choices={[...(localAllowed?[{value:'local',label:uiAttribute("这台电脑"),description:uiAttribute("LOOM 所连接的电脑")}]:[]),...nodes.map(node=>({value:node.nodeId,label:node.displayName,description:node.status!=='online'?uiAttribute("设备离线"):node.computerProtocolVersions.includes(1)?uiAttribute("{0} · 支持电脑画面", node.os||uiAttribute("远端")):uiAttribute("可执行命令，暂无桌面"),disabled:node.status!=='online'||!node.computerProtocolVersions.includes(1)})),...sharedNodes.map(node=>({value:node.nodeId,label:node.displayName,description:[copy.sharedWithMe,...node.scopes.map(scopeLabel)].join(' · '),disabled:node.status!=='online'||!node.computerProtocolVersions.includes(1)}))]}/><button type="button" className="ln-icon-button" aria-label={uiAttribute("刷新电脑列表")} disabled={loading} onClick={()=>{void load()}}><Icon name="refresh" size={15}/></button></div>}
+    {localGate==='loading'?<p className="ln-muted">{uiAttribute("正在加载…")}</p>:<div className="ln-computer-target"><Icon name="computer" size={17}/><ChoiceMenu testId="computer-target" label={uiAttribute("选择要查看的电脑")} value={nodeId} onChange={setChosen} theme={theme} choices={[...(localAllowed?[{value:'local',label:uiAttribute("这台电脑"),description:uiAttribute("LOOM 所连接的电脑")}]:[]),...(builtin?[{value:builtinId,label:uiAttribute("内置云电脑（沙箱桌面）")}]:[]),...nodes.map(node=>({value:node.nodeId,label:node.displayName,description:node.status!=='online'?uiAttribute("设备离线"):node.computerProtocolVersions.includes(1)?uiAttribute("{0} · 支持电脑画面", node.os||uiAttribute("远端")):uiAttribute("可执行命令，暂无桌面"),disabled:node.status!=='online'||!node.computerProtocolVersions.includes(1)})),...sharedNodes.map(node=>({value:node.nodeId,label:node.displayName,description:[copy.sharedWithMe,...node.scopes.map(scopeLabel)].join(' · '),disabled:node.status!=='online'||!node.computerProtocolVersions.includes(1)}))]}/><button type="button" className="ln-icon-button" aria-label={uiAttribute("刷新电脑列表")} disabled={loading} onClick={()=>{void load()}}><Icon name="refresh" size={15}/></button></div>}
     {error&&<FormMessage error>{error}</FormMessage>}
     {sharedError&&<FormMessage error>{sharedError}</FormMessage>}
-    {nodeId!==''&&nodeId!=='local'&&<p className="ln-computer-target-hint">{uiAttribute("所选电脑：")}{selected?.displayName||sharedSelected?.displayName||uiAttribute("设备不可用")}</p>}
-    {localGate==='loading'?null:nodeId===''?<p className="ln-muted">{uiAttribute("选择要查看的电脑")}</p>:!allowed?<><FormMessage error>{uiAttribute("设备离线或桌面不可用，控制已停止。连接恢复后请重新授权。")}</FormMessage><ComputerUnavailableHint status={null} viewActive={false} busy={loading} hasPort={!!port} retryDiscovery={workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/></>:sharedSelected?<ComputerPanel key={nodeId} port={port} client={client} agent={agent} theme={theme} scopes={sharedSelected.scopes} retryDiscovery={workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/>:<ComputerPanel key={nodeId} port={port} client={client} agent={agent} theme={theme} retryDiscovery={!port&&workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/>}
+    {nodeId!==''&&nodeId!=='local'&&nodeId!==builtinId&&<p className="ln-computer-target-hint">{uiAttribute("所选电脑：")}{selected?.displayName||sharedSelected?.displayName||uiAttribute("设备不可用")}</p>}
+    {localGate==='loading'?null:nodeId===''?<p className="ln-muted">{uiAttribute("选择要查看的电脑")}</p>:nodeId===builtinId&&builtin?<BuiltinComputerPanel port={builtin} client={client} agent={agent} theme={theme}/>:!allowed?<><FormMessage error>{uiAttribute("设备离线或桌面不可用，控制已停止。连接恢复后请重新授权。")}</FormMessage><ComputerUnavailableHint status={null} viewActive={false} busy={loading} hasPort={!!port} retryDiscovery={workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/></>:sharedSelected?<ComputerPanel key={nodeId} port={port} client={client} agent={agent} theme={theme} scopes={sharedSelected.scopes} retryDiscovery={workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/>:<ComputerPanel key={nodeId} port={port} client={client} agent={agent} theme={theme} onAvailabilityChange={nodeId==='local'?setLocalReady:undefined} retryDiscovery={!port&&workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/>}
     {!sharedSelected&&selected&&sharing&&<DeviceSharing key={`sharing:${nodeId}`} sharing={sharing} nodeId={selected.nodeId} displayName={selected.displayName} directory={extra.memberDirectory}/>}
     {sharing&&<SharedDeviceList nodes={sharedNodes} english={english}/>}
     {!nodes.length&&!sharedNodes.length&&<Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="computer" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有可查看的其他电脑")}</EmptyTitle><EmptyDescription>{uiAttribute("在「设置 › 设备」中添加其他电脑后，这里会列出它们的执行位置；屏控必须单独授权。")}</EmptyDescription></EmptyHeader>{onConnectDevice&&<EmptyContent><button type="button" className="ln-action" onClick={onConnectDevice}>{uiAttribute("去连接设备")}</button></EmptyContent>}</Empty>}

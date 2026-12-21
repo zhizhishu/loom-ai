@@ -70,7 +70,7 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
   const [saved,setSaved]=useState(false)
   const [conflict,setConflict]=useState(false)
   const [epoch,setEpoch]=useState(0)
-  const [addKind,setAddKind]=useState<'skill'|'mcp'|'hook'|null>(null)
+  const [addKind,setAddKind]=useState<'skill'|'mcp'|'rule'|'hook'|null>(null)
   const reviewGeneration=useRef(0)
   const saveGeneration=useRef(0)
   const loadGeneration=useRef(0)
@@ -107,7 +107,10 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
     if(before&&catalogScope.current!==threadId){
       reviewGeneration.current++;setReview(null);setConflict(true);setError(uiAttribute('工作目录变了。你的选择已保留，请刷新后核对。'));return
     }
-    if(before&&!sameSelection(before.items,next.items)){
+    // Adding an unchecked library entry changes the revision, not anyone's choices.
+    const existing = new Set(before?.items.map(itemKey))
+    if(before&&(!sameSelection(before.items,next.items.filter(item=>existing.has(itemKey(item))))||
+      next.items.some(item=>!existing.has(itemKey(item))&&item.selected))){
       setConflict(true);setError(uiAttribute('这位助手的能力刚有变动。你的选择已保留，请核对后刷新。'));return
     }
     catalogScope.current=threadId;catalogRef.current=next;setCatalog(next);reviewGeneration.current++;setReview(null)
@@ -161,10 +164,11 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
   const skills=items.filter(item=>item.kind==='skill'&&item.source!=='工具箱')
   const tools=items.filter(item=>item.kind==='mcp')
   const mcp = useManagedMcp(environment.client, addKind === null && tools.length > 0, catalog)
+  const rules = items.filter(item => item.kind === 'rule')
   const hooks=items.filter(item=>item.kind==='hook')
   // Remote Pi does not run local Hooks; Claude Code and Codex do not support them.
   const hookSupport=hookRunSupport(agent.runtimeConfiguration?.adapterKind??null,agent.executionAvailability?.location)
-  const addTitle=addKind==='mcp'?<UiText zh={"添加工具（MCP）"} />:addKind==='hook'?<UiText zh={"添加 Hooks"} />:<UiText zh={"添加技能"} />
+  const addTitle=addKind==='mcp'?<UiText zh={"添加工具（MCP）"} />:addKind==='hook'?<UiText zh={"添加 Hooks"} />:addKind==='rule'?<UiText zh="添加规则"/>:<UiText zh={"添加技能"} />
   return <section className="ln-capability-editor" aria-label={uiAttribute('{0} 的能力', agent.displayName)}>
     {loading?<p className="ln-inspector-empty" role="status">{<UiText zh={"正在读取能力…"} />}</p>
       :!catalog?<><FormMessage error>{error||uiAttribute('暂时读不到能力库，请重试。')}</FormMessage><button type="button" className="ln-action" onClick={()=>{void load()}}>{<UiText zh={"重新读取"} />}</button></>
@@ -189,6 +193,11 @@ export function AssistantCapabilityEditor({ environment, agent, theme, threadId,
                   <McpBadges connection={mcp.rows?.get(item.id)}/>
                 </div>)}</div>
                 {!tools.length&&<p className="ln-picker-empty">{uiAttribute('还没有 MCP 连接')}</p>}
+              </section>
+              <section className="ln-cap-block" aria-label={uiAttribute('规则（Rules）')}>
+                <div className="ln-panel-title"><h3><UiText zh="规则（Rules）"/></h3><button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('rule')}><Icon name="plus" size={14}/><UiText zh="添加"/></button></div>
+                <div className="ln-cap-list">{rules.map(item=><CapabilityRow key={itemKey(item)} item={item} icon="file" saving={saving||conflict} refusal={selectRefusal(item)} onToggle={()=>toggleItem(item)}/>)}</div>
+                {!rules.length&&<p className="ln-picker-empty"><UiText zh="还没有规则"/></p>}
               </section>
               <section className="ln-cap-block" aria-label={uiAttribute('Hooks')}>
                 <div className="ln-panel-title"><h3>{<UiText zh={"Hooks"} />}</h3>{hookSupport==='local'&&<button type="button" className="ln-action" disabled={saving||conflict} onClick={()=>setAddKind('hook')}><Icon name="plus" size={14}/>{<UiText zh={"添加"} />}</button>}</div>

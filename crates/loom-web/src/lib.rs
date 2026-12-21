@@ -18,6 +18,7 @@ mod password;
 mod tenants;
 pub use channels::{ChannelFuture, ChannelHost, ChannelReply, ChannelRequest};
 mod avatars;
+mod builtin_computer;
 mod downloads;
 mod multiuser;
 mod network;
@@ -379,6 +380,7 @@ pub struct WebServer {
     sessions: Arc<Sessions>,
     deployment: Deployment,
     tenants: Arc<TenantManager>,
+    builtin_computer: Arc<builtin_computer::BuiltinComputer>,
     reaper: JoinHandle<()>,
     shutdown: Option<oneshot::Sender<()>>,
     task: JoinHandle<std::io::Result<()>>,
@@ -559,7 +561,8 @@ impl WebServer {
                 }
             }
         });
-        let app = routes(state);
+        let builtin_computer = Arc::new(builtin_computer::BuiltinComputer::new(data_dir));
+        let app = routes(state, builtin_computer.clone());
         let (shutdown, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
             axum::serve(
@@ -577,6 +580,7 @@ impl WebServer {
             deployment,
             tenants,
             reaper,
+            builtin_computer,
             shutdown: Some(shutdown),
             task,
         })
@@ -614,6 +618,7 @@ impl WebServer {
     }
     pub async fn shutdown(mut self) {
         self.sessions.suspend();
+        self.builtin_computer.close();
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
         }
@@ -630,6 +635,7 @@ impl WebServer {
 
 impl Drop for WebServer {
     fn drop(&mut self) {
+        self.builtin_computer.close();
         self.reaper.abort();
         self.sessions.suspend();
         if let Some(shutdown) = self.shutdown.take() {
@@ -639,7 +645,7 @@ impl Drop for WebServer {
     }
 }
 
-fn routes(state: WebState) -> Router {
+fn routes(state: WebState, builtin: Arc<builtin_computer::BuiltinComputer>) -> Router {
     // Host-global capabilities stay strictly Owner-only: local machine discovery,
     // shared Owner Core MCP grant/mode controls, the Host's own local desktop
     // (`/computer/{status,preview,view,frame,control,input,...}`), shared avatars,
@@ -648,6 +654,12 @@ fn routes(state: WebState) -> Router {
     // fail-closed tenant channels) live in `authenticated` below and derive their
     // tenant strictly from the verified Session.
     let host_global = Router::new()
+        .route("/computer/builtin/status", get(builtin_computer::status))
+        .route("/computer/builtin/start", post(builtin_computer::start))
+        .route("/computer/builtin/stop", post(builtin_computer::stop))
+        .route("/computer/builtin/ticket", post(builtin_computer::ticket))
+        .route("/computer/builtin/vnc", get(builtin_computer::vnc))
+        .route("/native-discovery/home", post(native_discovery::set_home))
         .route("/native-discovery", post(native_discovery::catalog))
         .route("/native-discovery/preview", post(native_discovery::preview))
         .route(
@@ -940,6 +952,7 @@ fn routes(state: WebState) -> Router {
         )
         .route("/pdfjs/{*path}", get(pdfjs_asset))
         .route("/assets/{*path}", get(asset))
+        .layer(Extension(builtin))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), boundary))
         .with_state(state)
@@ -1003,6 +1016,7 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
         && !member_export_query
         && !member_directory_query
         && !pdfjs_worker_query
+        && builtin_computer::ticket_query(req.method(), req.uri()).is_none()
     {
         // Ordinary credentials and API parameters have no query representation.
         // Download capabilities use a separate, short-lived token route. The one
@@ -1351,7 +1365,36 @@ async fn authenticate(State(state): State<WebState>, mut req: Request, next: Nex
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
-    let Some(session) = token.and_then(|token| state.sessions.authenticate(token)) else {
+    // Native WebSockets cannot attach an Authorization header. Exchange two
+    // one-use proofs only on this exact route. Never accept this cookie as a
+    // bearer for any other authenticated request.
+    let uri = req
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
+        .map_or(req.uri(), |original| &original.0);
+    let session = if let Some(key) = builtin_computer::ticket_query(req.method(), uri) {
+        if token
+            .and_then(|t| state.sessions.authenticate(t))
+            .is_some_and(|s| session_role(&state, &s) == Some(UserRole::Member))
+        {
+            return error(StatusCode::NOT_FOUND, "resource_not_found");
+        }
+        let Some(service) = req
+            .extensions()
+            .get::<Arc<builtin_computer::BuiltinComputer>>()
+        else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "builtin_unavailable");
+        };
+        let Some(admission) = service.consume(&state, req.headers(), key, token) else {
+            return error(StatusCode::UNAUTHORIZED, "session_required");
+        };
+        let session = admission.session.clone();
+        req.extensions_mut().insert(admission);
+        Some(session)
+    } else {
+        token.and_then(|token| state.sessions.authenticate(token))
+    };
+    let Some(session) = session else {
         return error(StatusCode::UNAUTHORIZED, "session_required");
     };
     // The identity store, not the Session row, decides whether this Session may be
@@ -2252,6 +2295,10 @@ fn operation_owner_denial(operation: operations::Operation, role: UserRole) -> O
     match operation {
         operations::Operation::McpProbe
         | operations::Operation::McpGet
+        | operations::Operation::SkillCreate
+        | operations::Operation::SkillUpdateContent
+        | operations::Operation::MemberCapabilityListGlobal
+        | operations::Operation::MemberCapabilityDeleteItem
         | operations::Operation::MarketplaceCatalog
         | operations::Operation::MarketplaceSkillInstall
         | operations::Operation::MarketplaceMcpInstall => owner_route_denial(Some(role)),
@@ -4834,6 +4881,25 @@ mod tests {
             assert_eq!(denied.status(), axum::http::StatusCode::NOT_FOUND);
             assert!(!super::member_operation_allowed(method, &params));
             assert!(!super::tenant_core_operation_allowed(method, &params));
+        }
+    }
+
+    #[test]
+    fn capability_catalog_edits_are_owner_only_before_core_dispatch() {
+        use super::operations::Operation::*;
+        for op in [
+            SkillCreate,
+            SkillUpdateContent,
+            MemberCapabilityListGlobal,
+            MemberCapabilityDeleteItem,
+        ] {
+            assert!(super::operation_owner_denial(op, super::UserRole::Owner).is_none());
+            assert_eq!(
+                super::operation_owner_denial(op, super::UserRole::Member)
+                    .unwrap()
+                    .status(),
+                404
+            );
         }
     }
 

@@ -122,7 +122,21 @@ export interface ComputerSharingPort {
   create(nodeId: string, input: ComputerShareCreation): Promise<ComputerShareGrant>
   revoke(nodeId: string, grantId: string): Promise<ComputerShareGrant>
 }
+export type BuiltinComputerStatus = {
+  available: boolean; running: boolean; state: 'stopped' | 'starting' | 'running' | 'unavailable'
+  reason: string | null; display: string; resolution: { width: number; height: number }
+  startedAt: number | null; lastActivityAt: number | null; idleTimeoutSeconds: number; canControl: boolean
+}
+export interface BuiltinComputerPort {
+  status(): Promise<BuiltinComputerStatus>
+  start(): Promise<BuiltinComputerStatus>
+  stop(): Promise<BuiltinComputerStatus>
+  /** Mint a fresh, session-bound ticket for this socket only. Never persist its URL. */
+  connect(signal: AbortSignal): Promise<WebSocket>
+}
 export interface HostWorkbench {
+  builtinComputer?: BuiltinComputerPort
+  setNativeDiscoveryHome?(root: string | null): Promise<{ root: string | null; mode: 'auto' | 'custom'; admitted: boolean }>
   catalog(threadId?: string): Promise<NativeCatalog>
   preview(sourceId: string, expectedDigest: string, threadId?: string): Promise<NativePreview>
   importMcp(sourceId: string, expectedDigest: string, expectedConfigDigest: string, threadId?: string): Promise<{ status: string; serverId?: string | null; name?: string; enabled?: boolean; assignedAgentIds?: string[] }>

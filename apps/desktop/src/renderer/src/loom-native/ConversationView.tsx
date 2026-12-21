@@ -3,6 +3,9 @@ import { uiAttribute } from '../interface-language'
 import { writeClipboardText } from '../clipboard'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
+import type { ThreadClient } from '../camp-client'
+import type { RuntimeSetupRead } from './runtime-setup-service'
+import { ComposerModelPicker, type ComposerModelCatalog, type RuntimeSaved } from './ComposerModelPicker'
 import { AgentMarkdown } from './AgentMarkdown'
 import { AgentOpenUiProvider, type AgentOpenUiHost } from './AgentOpenUiButton'
 import { PiQuestionCard } from './PiQuestionCard'
@@ -460,9 +463,11 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
   </section>
 }
 
-export function ConversationView({ item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
+export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
+  client?: ThreadClient; runtimeCatalog?: RuntimeSetupRead | null; onModelCatalogRetry?(): void
+  onRuntimeSaved?: RuntimeSaved; onCapabilitiesChanged?(): void
   /** 成果里选中的文字：在输入框上方等待随下一条消息发出。 */
   quote?: ArtifactQuote | null; onRemoveQuote?(): void
   onDraft(value: string): void; onFiles(files: File[]): void
@@ -586,6 +591,15 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
     : activeAgent?.agentId
   const fullModeReady = Boolean(composerAgentId && modeOwner === composerAgentId)
   const composerAgent = displayAgents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
+  // The model pill edits exactly one saved assistant, never every mentioned recipient.
+  const groupLeadId = snapshot?.thread.defaultLeadAgentId ?? activeAgent?.agentId
+  const modelAgent = isGroup ? activeMembers.find(agent => agent.agentId === groupLeadId) : activeAgent
+  const installation = runtimeCatalog?.status === 'ready' && modelAgent?.runtimeConfiguration
+    ? runtimeCatalog.installations.find(row => row.adapterKind === modelAgent.runtimeConfiguration?.adapterKind && row.installationClass === 'managed_default' && row.authScope === 'default') : null
+  const modelCatalog: ComposerModelCatalog = !runtimeCatalog ? { status: 'loading', models: [] }
+    : runtimeCatalog.status === 'error' ? { status: 'error', models: [], error: runtimeCatalog.message }
+    : !installation?.enabled || installation.pathState !== 'valid' ? { status: 'error', models: [] }
+    : { status: 'ready', models: installation.snapshot?.models ?? [] }
   // 群聊的收件人：正文 @ 到的每位成员（去重）或 `@所有人` 的整群广播。没写 @ 时
   // 不造 atom，留给 Core 的 Default 地址（主理人答）。单聊不添成员 atom。
   const addressedRecipients = useMemo(() => isGroup
@@ -922,7 +936,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         const messageThinking = messageRuns.filter(run => thinkingByRun.has(run.id))
         const messageContent = handoff
           ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>{t('执行记录')}</strong><small>{t('查看分工和工具使用情况')}</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
-          : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>
+          : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text} proposalContext={client && message.authorType === 'agent' ? { client, agentId: author?.agentId ?? composerAgent?.agentId, agentName: author?.displayName ?? composerAgent?.displayName, theme, onApplied: onCapabilitiesChanged } : undefined}/></CollapsibleMessage>
         const neighborMessage = (offset: number): ThreadMessageView | null => {
           const neighbor = flowEntries[entryIndex + offset]
           return neighbor?.kind === 'message' ? neighbor.message : null
@@ -1043,7 +1057,9 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
             }
           }}/>
         {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">{t('用 @名字 指定一位或多位助手，{0} 通知全群。不点名时由主答助手回复。', ALL_MEMBERS_MENTION)} {t('可以提及：{0}', activeMembers.map(agent => agent.displayName).join(t('、')))}</p>}
-        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && computerAgents.modeStatus && composerAgent && <button type="button" className={fullModeReady && fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullModeReady ? fullMode === 'full' : undefined} aria-busy={fullModeBusy || (!fullModeReady && !modeError)} disabled={fullModeBusy || (!fullModeReady && !modeError)} title={t('全权限仅对 {0} 生效', composerAgent.displayName)} onClick={() => modeError ? setModeRefresh(value => value + 1) : chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{modeError ? t('权限状态未知，重新读取') : fullModeBusy ? t('正在更改权限…') : !fullModeReady ? t('正在读取权限…') : fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : undefined} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && computerAgents.modeStatus && composerAgent && <button type="button" className={fullModeReady && fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullModeReady ? fullMode === 'full' : undefined} aria-busy={fullModeBusy || (!fullModeReady && !modeError)} disabled={fullModeBusy || (!fullModeReady && !modeError)} title={t('全权限仅对 {0} 生效', composerAgent.displayName)} onClick={() => modeError ? setModeRefresh(value => value + 1) : chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{modeError ? t('权限状态未知，重新读取') : fullModeBusy ? t('正在更改权限…') : !fullModeReady ? t('正在读取权限…') : fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
+          {client && modelAgent && onRuntimeSaved && onModelCatalogRetry && (!item?.threadId || snapshot?.thread.id === item.threadId) &&
+            <ComposerModelPicker key={modelAgent.agentId} client={client} agent={modelAgent} group={isGroup} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}</div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : undefined} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}

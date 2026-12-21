@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BusinessEnvironment } from '../business-environment'
 import { itemKey, selectRefusal, type CapabilityCatalog, type CapabilityKind } from '../member-catalog-model'
-import { createCapabilityPort, setSkillMetadata } from './capability-service'
+import { createCapabilityPort, setSkillMetadata, type HubDraft } from './capability-service'
 import { inspectNativeImport, commitNativeImport, type NativeImportReview } from './native-import-service'
 import { hostFeatureError, type NativeCapability, type NativeCatalog } from './host-services'
+import { CapabilityDraftFields } from './CapabilityHubPanels'
 import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
 import { McpConnections } from './McpConnections'
 import { McpBadges, useManagedMcp } from './CapabilityLibrary'
@@ -28,7 +29,7 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
   environment: BusinessEnvironment; catalogAgentId: string | null; runtime: string | null
   /** The assistant runs on a remote computer; remote Pi does not execute local Hooks. */
   remote?: boolean
-  initialKind?: 'skill' | 'mcp' | 'hook'
+  initialKind?: CapabilityKind
   /** Rendered inside a host surface: the host supplies the heading and fixes the capability kind (no kind tabs). */
   embedded?: boolean
   selectedKeys: string[]; onSelection(keys: string[]): void; theme?: 'day' | 'night'; disabled?: boolean; threadId?: string; draftAssistant?: boolean
@@ -37,6 +38,7 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
   const port = useMemo(() => createCapabilityPort(environment.client,threadId),[environment.client,threadId])
   const [catalog,setCatalog] = useState<CapabilityCatalog | null>(null)
   const [native,setNative] = useState<NativeCatalog | null>(null)
+  const [ruleDraft,setRuleDraft] = useState<HubDraft | null>(null)
   const [kind,setKind] = useState<CapabilityKind>(initialKind)
   const [visibility,setVisibility] = useState('all')
   const [query,setQuery] = useState('')
@@ -182,6 +184,7 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
           {!embedded&&<nav className="ln-cap-kind-tabs" aria-label={uiAttribute("能力类型")}>{KINDS.map(entry=><button type="button" key={entry.id} className={kind===entry.id?'is-selected':''} aria-pressed={kind===entry.id} onClick={()=>{setKind(entry.id);setConnections(false)}}><Icon name={entry.icon} size={17}/><span>{uiAttribute(entry.label)}</span><small>{selectedKeys.filter(key=>key.startsWith(entry.id+':')).length}</small></button>)}</nav>}
           {hookNotice?<p className="ln-picker-empty">{support==='remote'?<UiText zh={"远程主机暂不支持"} />:<UiText zh={"暂不支持"} />}</p>:<>
             <div className="ln-picker-filter"><label className="ln-cap-search"><Icon name="search" size={14}/><input value={query} onChange={event=>setQuery(event.target.value)} placeholder={uiAttribute("搜索名称或来源")} aria-label={uiAttribute("搜索可选能力")}/></label><button type="button" className="ln-action" disabled={busy||loading||disabled} onClick={()=>{setImportView('menu');setImportOpen(true)}}><Icon name="plus" size={14}/>{<UiText zh={"导入"} />}</button></div>
+            {kind==='rule'&&<button type="button" className="ln-action" disabled={disabled||busy||loading} onClick={()=>{setError('');setRuleDraft({name:'',description:'',body:''})}}><Icon name="plus" size={14}/><UiText zh="新建规则"/></button>}
             {kind==='skill'&&<ChoiceMenu label={uiAttribute("技能可见范围")} value={visibility} onChange={setVisibility} theme={theme} choices={visibilityChoices()}/>}
             {kind==='skill'&&assignmentAgentsError&&<FormMessage error>{assignmentAgentsError}</FormMessage>}
             {kind === 'mcp' && mcp.error && <FormMessage error>{mcp.error}</FormMessage>}
@@ -198,6 +201,22 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
           </>}
           {connections&&<div className="ln-picker-connection"><McpConnections client={environment.client} theme={theme} onChanged={()=>{void load()}}/></div>}
         </>}
+    <SurfaceDialog open={!!ruleDraft} title={uiAttribute('新建规则')} theme={theme} onClose={()=>{if(!busy)setRuleDraft(null)}} className="ln-room-dialog">
+      {ruleDraft && <form className="ln-room-content" onSubmit={async event=>{
+        event.preventDefault()
+        if(busy||disabled||!ruleDraft.name.trim()||!ruleDraft.body.trim())return
+        setBusy(true);setError('')
+        try{
+          await port.putRule({id:null,name:ruleDraft.name,note:ruleDraft.description,body:ruleDraft.body,scope:'cloud'})
+          setRuleDraft(null);setQuery('');await load()
+          setNotice(uiAttribute('规则已保存，可勾选后分配给助手。'))
+        }catch(cause){setError(hostFeatureError(cause))}finally{setBusy(false)}
+      }}>
+        <CapabilityDraftFields kind="rule" draft={ruleDraft} onChange={setRuleDraft} busy={busy}/>
+        {error&&<FormMessage error>{error}</FormMessage>}
+        <footer className="ln-form-actions"><button className="ln-action is-primary" type="submit" disabled={busy||disabled||!ruleDraft.name.trim()||!ruleDraft.body.trim()}><UiText zh="保存"/></button></footer>
+      </form>}
+    </SurfaceDialog>
     <SurfaceDialog open={!!review} title={uiAttribute("确认导入")} description={uiAttribute("只保存到 LOOM，不执行命令，也不修改原设置")} theme={theme} onClose={()=>{if(!busy)setReview(null)}} className="ln-room-dialog"><div className="ln-room-content">
       {review&&<><h3>{review.candidate.name}</h3><p className="ln-native-help">{review.candidate.sourcePath}</p>
         {review.inspection?review.inspection.candidates.map(candidate=><div className="ln-review-card" key={candidate.name}><h4>{candidate.name}</h4><p>{candidate.description}</p><small>{candidate.fileCount} {<UiText zh={"个文件 ·"} />} {candidate.totalBytes} {<UiText zh={"字节"} />}</small><button type="button" className="ln-action is-primary" disabled={busy||candidate.importAction==='official_conflict'} onClick={()=>{void importItem(candidate.name)}}>{busy?uiAttribute('处理中…'):candidate.importAction==='update'?uiAttribute('确认更新并选择'):uiAttribute('导入并选择')}</button></div>)

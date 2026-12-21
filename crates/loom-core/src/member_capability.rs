@@ -632,6 +632,113 @@ pub(crate) fn set_member_capability_catalog(
     )
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DeleteCapabilityParams {
+    pub kind: String,
+    pub item_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GlobalCapability {
+    id: String,
+    kind: String,
+    name: String,
+    note: String,
+    body: String,
+    scope: String,
+    source: String,
+    assigned_count: i64,
+    editable: bool,
+    tool_names: Vec<String>,
+}
+
+// User-created rows use upsert_snippet's generated id. A native import can
+// share the default label but has a native-* id; do not infer authorship from
+// presentation copy alone. Unknown legacy ids are conservatively read-only.
+fn authored_snippet(kind: &str, id: &str, source: &str) -> bool {
+    matches!((kind, source), ("rule", "规则目录") | ("hook", "hook 目录"))
+        && id
+            .strip_prefix(kind)
+            .and_then(|suffix| suffix.strip_prefix('_'))
+            .is_some_and(|suffix| {
+                suffix.len() == 32 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+}
+
+pub(crate) fn list_global_capabilities(database: &Database) -> Result<Vec<GlobalCapability>> {
+    let cx = database.connection();
+    let claims = load_claims(cx)?;
+    let mut stmt = cx.prepare(
+        "SELECT i.item_id,i.kind,i.name,i.note,i.body,i.scope,i.source_label,
+            (SELECT COUNT(*) FROM agent_profile a
+             LEFT JOIN member_capability_choice c ON c.agent_id=a.id
+                 AND c.kind=i.kind AND c.item_key=i.item_id
+             WHERE a.profile_status <> 'removed' AND COALESCE(c.selected,
+                 CASE WHEN i.kind='rule' AND i.scope='project' THEN 1 ELSE 0 END)=1)
+         FROM member_capability_item i ORDER BY i.kind,i.name,i.item_id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let id: String = row.get(0)?;
+        let kind: String = row.get(1)?;
+        let source: String = row.get(6)?;
+        Ok(GlobalCapability {
+            tool_names: claims
+                .get(&(kind.clone(), id.clone()))
+                .cloned()
+                .unwrap_or_default(),
+            editable: authored_snippet(&kind, &id, &source),
+            id,
+            kind,
+            name: row.get(2)?,
+            note: row.get(3)?,
+            body: row.get(4)?,
+            scope: row.get(5)?,
+            source,
+            assigned_count: row.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub(crate) fn delete_capability_item(
+    database: &mut Database,
+    params: &DeleteCapabilityParams,
+) -> Result<Value> {
+    let id = validate_item_id(&params.item_id)?;
+    let kind = params.kind.as_str();
+    let tx = database.connection_mut().transaction()?;
+    let source: Option<String> = tx
+        .query_row(
+            "SELECT source_label FROM member_capability_item WHERE kind=?1 AND item_id=?2",
+            params![kind, id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    anyhow::ensure!(
+        source
+            .as_deref()
+            .is_some_and(|label| authored_snippet(kind, id, label)),
+        "Only user-created rules and hooks can be deleted"
+    );
+    tx.execute(
+        "DELETE FROM member_capability_choice WHERE kind=?1 AND item_key=?2",
+        params![kind, id],
+    )?;
+    tx.execute(
+        "DELETE FROM member_capability_tool_claim WHERE kind=?1 AND item_key=?2",
+        params![kind, id],
+    )?;
+    // member_hook_review is a cascading child; immutable Run snapshots are untouched.
+    tx.execute(
+        "DELETE FROM member_capability_item WHERE kind=?1 AND item_id=?2",
+        params![kind, id],
+    )?;
+    tx.commit()?;
+    Ok(json!({"kind":kind,"id":id}))
+}
+
 pub(crate) fn put_capability_item(
     database: &Database,
     store: &McpConfigStore,
@@ -824,6 +931,17 @@ fn catalog_pieces_scoped(
             hook_scope: None,
         });
     }
+    // The member-facing label can be Unicode. The immutable slug is still used
+    // by source admission, revision verification and actual run projection.
+    let mut labels = connection.prepare(
+        "SELECT s.id,json_extract(r.source_metadata_json,'$.displayName') FROM member_skill_source ms
+         JOIN skill s ON s.id=ms.skill_id JOIN skill_revision r ON r.id=s.current_revision_id
+         WHERE json_extract(r.source_metadata_json,'$.managedEditor')=1
+           AND json_type(r.source_metadata_json,'$.displayName')='text'",
+    )?;
+    let authored_labels: BTreeMap<String, String> = labels
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     // Registered imported Skills are extra catalog rows; the toolbox list above is unchanged.
     for registered in skill_source::list(database)? {
         if !skill_visibility::skill_is_visible_to_agent(
@@ -844,7 +962,10 @@ fn catalog_pieces_scoped(
             hook_scope: None,
             id,
             kind: "skill".to_string(),
-            name: registered.name,
+            name: authored_labels
+                .get(&registered.skill_id)
+                .cloned()
+                .unwrap_or(registered.name),
             note: registered.description.clone(),
             source: "导入技能".to_string(),
             scope: "cloud".to_string(),
@@ -1538,6 +1659,119 @@ mod tests {
             } => (config_digest, *config),
             other => panic!("mcp mutation failed: {other:?}"),
         }
+    }
+
+    #[test]
+    fn global_catalog_counts_active_assignments_and_deletes_only_local_definition() {
+        let root = std::env::temp_dir().join(format!("loom-rule-hub-{}", Uuid::new_v4()));
+        let root = crate::platform::private_storage::prepare_private_directory(&root).unwrap();
+        let mut db = Database::open(&root).unwrap();
+        crate::test_support::seed_test_members(&db).unwrap();
+        let a = AgentProfileService::default()
+            .list_profiles(&db)
+            .unwrap()
+            .remove(0);
+        let store = McpConfigStore::new(root.join("mcp.json"));
+        let library = SkillLibraryService::new(root.join("library")).unwrap();
+        let put = |source| MemberCapabilityPutParams {
+            kind: "rule".into(),
+            name: Some("Check evidence".into()),
+            item_id: None,
+            note: Some("Compare before publishing".into()),
+            body: Some("Check original".into()),
+            scope: Some("cloud".into()),
+            source_label: source,
+            tool_names: vec!["review".into()],
+        };
+        assert!(!authored_snippet("rule", "native-snapshot-id", "规则目录"));
+        let row = put_capability_item(&db, &store, &library, &put(None)).unwrap();
+        let imported =
+            put_capability_item(&db, &store, &library, &put(Some("Imported library".into())))
+                .unwrap();
+        sync_choice(
+            db.connection(),
+            &a.agent_id,
+            "rule",
+            &row.id,
+            true,
+            false,
+            "now",
+        )
+        .unwrap();
+        let rows = list_global_capabilities(&db).unwrap();
+        let authored = rows.iter().find(|s| s.id == row.id).unwrap();
+        assert!(authored.editable);
+        assert_eq!(
+            (authored.body.as_str(), authored.assigned_count),
+            ("Check original", 1)
+        );
+        assert_eq!(authored.tool_names, vec!["review"]);
+        let delete = |item_id| DeleteCapabilityParams {
+            kind: "rule".into(),
+            item_id,
+        };
+        assert!(delete_capability_item(&mut db, &delete(imported.id.clone())).is_err());
+        let before = get_member_capability_catalog(&db, &store, &a.agent_id).unwrap();
+        delete_capability_item(&mut db, &delete(row.id.clone())).unwrap();
+        let old_save = MemberCapabilitySetParams {
+            agent_id: a.agent_id.clone(),
+            local_camp_id: None,
+            expected_revision: before.revision,
+            acknowledge_high_risk: false,
+            reviewed_hooks: vec![],
+            selections: vec![],
+        };
+        let error =
+            set_member_capability_catalog(&mut db, &store, &library, &old_save).unwrap_err();
+        assert_eq!(capability_code(error), "capability.revision_conflict");
+        // A deleted hook cannot be recreated with a surviving consent receipt.
+        let mut hook = put(None);
+        hook.kind = "hook".into();
+        let hook = put_capability_item(&db, &store, &library, &hook).unwrap();
+        let revision = "a".repeat(64);
+        let digest = format!("sha256:{revision}");
+        db.connection()
+            .execute(
+                "INSERT INTO member_hook_review(agent_id,item_id,scope_digest,
+            definition_digest,reviewed_revision,reviewed_at) VALUES(?1,?2,?3,?3,?4,'now')",
+                params![a.agent_id, hook.id, digest, revision],
+            )
+            .unwrap();
+        delete_capability_item(
+            &mut db,
+            &DeleteCapabilityParams {
+                kind: "hook".into(),
+                item_id: hook.id.clone(),
+            },
+        )
+        .unwrap();
+        let receipts: i64 = db
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM member_hook_review WHERE item_id=?1",
+                [&hook.id],
+                |record| record.get(0),
+            )
+            .unwrap();
+        assert_eq!(receipts, 0);
+        assert!(
+            list_global_capabilities(&db)
+                .unwrap()
+                .iter()
+                .all(|s| s.id != row.id)
+        );
+        assert!(
+            !load_claims(db.connection())
+                .unwrap()
+                .contains_key(&("rule".into(), row.id.clone()))
+        );
+        assert!(
+            !load_choices(db.connection(), &a.agent_id)
+                .unwrap()
+                .contains_key(&("rule".into(), row.id))
+        );
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

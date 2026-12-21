@@ -195,6 +195,10 @@ pub enum Operation {
     #[serde(rename = "singleChat.composerDraft.removeAttachment")]
     SingleChatRemoveAttachment,
 
+    #[serde(rename = "skills.create")]
+    SkillCreate,
+    #[serde(rename = "skills.updateContent")]
+    SkillUpdateContent,
     #[serde(rename = "skills.content.read")]
     SkillContent,
     #[serde(rename = "skills.import.inspect")]
@@ -352,6 +356,10 @@ pub enum Operation {
     MemberCapabilityGet,
     #[serde(rename = "members.capabilityCatalog.set")]
     MemberCapabilitySet,
+    #[serde(rename = "members.capabilityCatalog.listGlobal")]
+    MemberCapabilityListGlobal,
+    #[serde(rename = "members.capabilityCatalog.deleteItem")]
+    MemberCapabilityDeleteItem,
     #[serde(rename = "members.capabilityCatalog.putItem")]
     MemberCapabilityPut,
     #[serde(rename = "navigation.snapshot")]
@@ -520,6 +528,34 @@ impl Operation {
     pub fn project(self, mut value: serde_json::Value) -> serde_json::Value {
         use serde_json::json;
         match self {
+            Self::SkillCreate | Self::SkillUpdateContent => {
+                select_fields(&value, &["skillId", "id", "name", "version"])
+            }
+            Self::MemberCapabilityDeleteItem => select_fields(&value, &["kind", "id"]),
+            Self::MemberCapabilityListGlobal => match value.as_array() {
+                Some(rows) => serde_json::Value::Array(
+                    rows.iter()
+                        .map(|row| {
+                            select_fields(
+                                row,
+                                &[
+                                    "id",
+                                    "kind",
+                                    "name",
+                                    "note",
+                                    "body",
+                                    "scope",
+                                    "source",
+                                    "assignedCount",
+                                    "editable",
+                                    "toolNames",
+                                ],
+                            )
+                        })
+                        .collect(),
+                ),
+                None => serde_json::Value::Null,
+            },
             Self::AppInfo => json!({"name":value["name"],"version":value["version"]}),
             Self::MemberExecutionGet => {
                 let mut projected = select_fields(&value, &["memberId", "revision", "selection"]);
@@ -779,6 +815,8 @@ impl Operation {
             Self::SkillReconcile => "skills.reconcile",
 
             Self::SkillContent => "skills.content.read",
+            Self::SkillCreate => "skills.create",
+            Self::SkillUpdateContent => "skills.updateContent",
             Self::SkillImportInspect => "skills.import.inspect",
             Self::SkillGithubInspect => "skills.import.github.inspect",
             Self::SkillImportCommit => "skills.import.commit",
@@ -898,6 +936,8 @@ impl Operation {
             Self::MemberRunProjection => "members.runProjection.preview",
             Self::MemberCapabilityGet => "members.capabilityCatalog.get",
             Self::MemberCapabilitySet => "members.capabilityCatalog.set",
+            Self::MemberCapabilityListGlobal => "members.capabilityCatalog.listGlobal",
+            Self::MemberCapabilityDeleteItem => "members.capabilityCatalog.deleteItem",
             Self::MemberCapabilityPut => "members.capabilityCatalog.putItem",
             Self::Navigation => "navigation.snapshot",
             Self::NavigationCamps => "navigation.camps",
@@ -1221,6 +1261,30 @@ fn filter_actions(value: &mut serde_json::Value, task_updates: bool) {
 mod tests {
     use super::Operation;
     use serde_json::json;
+
+    #[test]
+    fn capability_hub_operations_admit_exact_names_and_only_declared_fields() {
+        for method in [
+            "skills.create",
+            "skills.updateContent",
+            "members.capabilityCatalog.listGlobal",
+            "members.capabilityCatalog.deleteItem",
+        ] {
+            let op: Operation = serde_json::from_value(json!(method)).unwrap();
+            assert_eq!(op.method(), method);
+            assert_eq!(serde_json::to_value(op).unwrap(), method);
+        }
+        assert!(serde_json::from_value::<Operation>(json!("skills.updateAny")).is_err());
+        assert_eq!(
+            Operation::SkillCreate.project(json!({"id":"library:s","future":"hidden"})),
+            json!({"id":"library:s"})
+        );
+        assert_eq!(
+            Operation::MemberCapabilityListGlobal
+                .project(json!([{"body":"body","future":"hidden"}])),
+            json!([{"body":"body"}])
+        );
+    }
 
     #[test]
     fn pi_projection_keeps_limits_but_never_the_key() {

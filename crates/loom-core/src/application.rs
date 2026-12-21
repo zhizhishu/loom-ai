@@ -11400,6 +11400,19 @@ impl Core {
                     )?,
                 )?)
             }
+            "members.capabilityCatalog.listGlobal" => {
+                self.subsystems.require("mcp")?;
+                let db = self.database.lock().await;
+                Ok(serde_json::to_value(
+                    crate::member_capability::list_global_capabilities(&db)?,
+                )?)
+            }
+            "members.capabilityCatalog.deleteItem" => {
+                self.subsystems.require("mcp")?;
+                let params = serde_json::from_value(request.params.clone())?;
+                let mut db = self.database.lock().await;
+                crate::member_capability::delete_capability_item(&mut db, &params)
+            }
             "members.capabilityCatalog.putItem" => {
                 self.subsystems.require("mcp")?;
                 let params: crate::member_capability::MemberCapabilityPutParams =
@@ -11839,6 +11852,20 @@ impl Core {
                 let params: RefreshAdapterInstallationParams =
                     serde_json::from_value(request.params.clone())?;
                 self.refresh_adapter_installation(params).await
+            }
+            "skills.create" => {
+                let params = serde_json::from_value(request.params.clone())?;
+                let mut db = self.database.lock().await;
+                self.skill_library.create_managed_skill(&mut db, params)
+            }
+            "skills.updateContent" => {
+                let params = serde_json::from_value(request.params.clone())?;
+                let mut db = self.database.lock().await;
+                let result = self
+                    .skill_library
+                    .update_managed_skill_content(&mut db, params)?;
+                self.mark_skill_projections_dirty_best_effort(&mut db, true);
+                Ok(result)
             }
             "skills.list" => {
                 let database = self.database.lock().await;

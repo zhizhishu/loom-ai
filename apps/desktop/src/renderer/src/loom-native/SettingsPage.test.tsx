@@ -248,26 +248,26 @@ describe('settings page', () => {
     expect(preferences).toContain('正在读取提醒设置…')
     expect(preferences).toContain('此环境暂无快捷键')
   })
-  it('keeps current Pi apart from the optional CLIs, with DSH setup available', () => {
+  it('keeps current Pi apart from minimalist optional external CLIs', () => {
     const runtime = page('runtime')
     const builtin = runtime.slice(runtime.indexOf('data-testid="runtime-builtin"'), runtime.indexOf('data-testid="runtime-external"'))
     expect(builtin).toContain('LOOM 自带 Pi · 开箱即用')
     expect(builtin).not.toMatch(/不内置该引擎|原生客户端|runtime-install-hint/)
     for (const entry of RUNTIMES) expect(runtime).toContain(`data-runtime="${entry.value}"`)
     expect(runtime).toContain('外部 Pi')
-    expect(runtime).toContain('data-testid="runtime-check-deepseek-harness"')
+    expect(runtime).not.toContain('runtime-install-hint')
     expect(runtime.match(/data-testid="runtime-check-pi"/g)).toHaveLength(1)
   })
-  it('opens the market by default and local imports when the engine is specified', () => {
+  it('opens the four-pillar capability hub with skills by default and local imports when an engine is specified', () => {
     const plugins = page('connections')
-    for (const name of ['发现市场', '已连接 MCP', '从本机导入']) expect(plugins).toContain(name)
-    expect(plugins).toContain('aria-label="发现市场"')
+    for (const name of ['技能 Skill', '工具 MCP', '规则 Rules', '钩子 Hooks', '发现市场', '从本机导入']) expect(plugins).toContain(name)
+    expect(plugins).toContain('aria-label="技能总库"')
     expect(plugins).not.toContain('aria-label="MCP 连接管理"')
     const local = renderToStaticMarkup(createElement(ConnectionsSection, {
       environment: desktopEnvironment(), theme: 'day', initialRuntime: 'codex-cli', onChanged() {}, onDirtyChange() {}
     }))
     expect(local).toContain('aria-label="从本机导入"')
-    expect(local).not.toContain('aria-label="发现市场"')
+    expect(local).not.toContain('aria-label="技能总库"')
   })
   it('shows managed MCP location separately from its enabled state', () => {
     for (const executionLocation of ['host', 'node'] as const) {
