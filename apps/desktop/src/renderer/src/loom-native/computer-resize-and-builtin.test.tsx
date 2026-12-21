@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -67,8 +68,8 @@ describe('built-in desktop and inspector',()=>{
     expect(element.textContent).toContain(uiAttribute('启动内置云电脑')); expect(port.start).not.toHaveBeenCalled()
   })
   it('constrains all seven box widths and preserves contained aspect ratio in the dock',()=>{
-    const css = readFileSync(new URL('./product.css',import.meta.url),'utf8')
-    const native = readFileSync(new URL('./native.css',import.meta.url),'utf8')
+    const css = readFileSync(resolve(process.cwd(),'apps/desktop/src/renderer/src/loom-native/product.css'),'utf8')
+    const native = readFileSync(resolve(process.cwd(),'apps/desktop/src/renderer/src/loom-native/native.css'),'utf8')
     for (const name of ['workspace','panel','screen','placeholder','target','actions','agent-access'])
       expect(css).toMatch(new RegExp('\\.ln-computer-'+name+'(?:,|\\{)[^{}]*\\{?min-width:0;max-width:100%;width:100%;box-sizing:border-box'))
     expect(css).toContain('aspect-ratio:16 / 10;min-height:160px')

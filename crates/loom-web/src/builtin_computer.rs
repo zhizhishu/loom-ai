@@ -497,6 +497,12 @@ mod tests {
         let peers = root.join("peers");
         for d in [&data,&ui,&peers] { fs::create_dir_all(d).unwrap(); }
         fs::write(ui.join("index.html"),"test").unwrap();
+        let (core,runner) = embedded(CoreConfig { data_dir:data.clone(), skill_library_root:root.join("skills"),
+            runtime_camp_files_root:loom_core::storage_layout::server_runtime_root(&data).unwrap(),
+            mcp_config_path:None,require_existing_authority:false,automation_scheduler_control:None,
+            removed_skill_project_roots:Default::default() },Arc::new(RuntimeSearchEnvironment::capture_initial())).unwrap();
+        let core_task = tokio::spawn(runner.run());
+        core.wait_ready().await.unwrap();
         let member = {
             let (store,code) = IdentityStore::open(&data,true,None,None).unwrap();
             store.claim_owner_github("42","owner",None,None,code.as_deref()).unwrap();
@@ -504,12 +510,6 @@ mod tests {
             let invite = store.create_invite("owner",String::new(),3600,None,None).unwrap();
             store.redeem_invite_with_password(&invite.token,"Guest","guest","sample passphrase only").unwrap().id
         };
-        let (core,runner) = embedded(CoreConfig { data_dir:data.clone(), skill_library_root:root.join("skills"),
-            runtime_camp_files_root:loom_core::storage_layout::server_runtime_root(&data).unwrap(),
-            mcp_config_path:None,require_existing_authority:false,automation_scheduler_control:None,
-            removed_skill_project_roots:Default::default() },Arc::new(RuntimeSearchEnvironment::capture_initial())).unwrap();
-        let core_task = tokio::spawn(runner.run());
-        core.wait_ready().await.unwrap();
         let admin = new_token().unwrap();
         let sessions = Arc::new(WebSessions::new(&admin).unwrap());
         let server = WebServer::start_with_sessions(core,WebConfig { listen:"127.0.0.1:0".parse().unwrap(),
