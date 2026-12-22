@@ -127,6 +127,29 @@ describe('composer model selection through the actual menu and assistant save se
     expect(thinking.title).toBe('当前模型不支持调节思考等级')
   })
 
+  it('resolves thinking levels past an empty pi://runtime-default placeholder when model is runtime_default', async () => {
+    const placeholder: ModelDescriptor = {
+      id: 'pi://runtime-default', displayName: 'Pi native default', isDefault: true, hidden: false, deprecated: false, options: []
+    }
+    const piModel: ModelDescriptor = {
+      id: 'pi://model?provider=loom&id=deepseek-v4.1-flash', displayName: 'deepseek-v4.1-flash',
+      isDefault: false, hidden: false, deprecated: false,
+      options: [{ key: 'thinking_level', label: '思考强度', valueType: 'enum', scope: 'session', defaultValue: null,
+        values: [{ value: 'off', label: 'off' }, { value: 'low', label: 'low' }, { value: 'high', label: 'high' }] }]
+    }
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { trigger, thinking } = await mount(request, false, profile, { status: 'ready', models: [placeholder, piModel] }, 'thinking')
+    expect(trigger.textContent).toContain('引擎默认')
+    expect(thinking.disabled).toBe(false)
+    await click(item('高'))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][1].command).toMatchObject({
+      agentId: 'nova', expectedVersion: 3,
+      model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: 'high' } }
+    })
+    expect(thinking.textContent).toContain('思考：高')
+  })
+
   it('keeps the confirmed selection and displays the rejection instead of publishing success', async () => {
     const request = vi.fn().mockResolvedValue({ status: 'rejected', code: 'agent_profile.version_conflict', payload: {} })
     const { trigger, published } = await mount(request)
