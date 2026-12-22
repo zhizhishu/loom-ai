@@ -12,3 +12,6 @@ allowBuilds:
 
 patchedDependencies:
   '@larksuiteoapi/node-sdk@1.73.0': patches/@larksuiteoapi__node-sdk@1.73.0.patch
+
+overrides:
+  'pptxgenjs>https': '-'

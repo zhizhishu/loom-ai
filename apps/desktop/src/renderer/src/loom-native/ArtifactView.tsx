@@ -1,3 +1,4 @@
+import { HtmlSandboxViewer } from './HtmlSandboxViewer'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
@@ -18,11 +19,9 @@ import './artifact-ux.css'
 import type { ArtifactSelection } from './types'
 import {
   acceptanceLabel,
-  ARTIFACT_HTML_FRAME_SANDBOX,
   artifactCandidateFacts,
   artifactDownload,
   artifactFileName,
-  artifactHtmlFrameDocument,
   artifactPreviewKind,
   artifactReviewLabel,
   artifactReviewRejectionMessage,
@@ -162,15 +161,7 @@ export function ArtifactHtmlViewSwitch({ mode, onChange }: {
  */
 export function ArtifactHtmlFrame({ text, fileName }: { text: string; fileName: string }): React.JSX.Element {
   return <div className="ln-artifact-media" data-html-view="visual">
-    <iframe
-      className="ln-artifact-frame"
-      data-testid="artifact-html-frame"
-      title={`${fileName} · 网页预览`}
-      srcDoc={artifactHtmlFrameDocument(text)}
-      sandbox={ARTIFACT_HTML_FRAME_SANDBOX}
-      referrerPolicy="no-referrer"
-      style={{ width: '100%', height: 'min(70vh, 720px)', minHeight: '320px', border: '0', borderRadius: '12px', background: '#fff' }}
-    />
+    <HtmlSandboxViewer text={text} fileName={fileName} hideModeSwitch frameTestId="artifact-html-frame"/>
     <p className="ln-artifact-image-hint">隔离预览：脚本在沙箱内运行、读不到应用数据；CDN、远程图片与接口请求被策略挡住。多文件网页请用「当前工作区网页预览」。</p>
   </div>
 }

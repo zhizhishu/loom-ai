@@ -1,29 +1,21 @@
-# Office operations in LOOM
+# Local Office operations
 
-Source: DSH `skill-office/assets/office/SKILL.md` and `document/tool-office/src/index.ts`, MIT Copyright (c) 2026 DeepSeek; revision recorded in [NOTICE](../NOTICE).
-
-The private DSH tool service is not installed. Use this skill's bundled `scripts/office.py` with the existing Python executable. Resolve the script relative to the loaded skill directory, not the workspace. Run authoring scripts and store outputs in the workspace. The same adapter ships in all three Office skills so each bundle is self-contained.
-
-| Upstream operation | LOOM equivalent (substitute the absolute script path) |
-| --- | --- |
-| `office_convert` | `python /path/to/skill/scripts/office.py convert report.docx report.pdf --format pdf` |
-| `office_render` | `python /path/to/skill/scripts/office.py render report.pptx qa-images --page 1 --page 2` |
-| `office_recalculate` | `python /path/to/skill/scripts/office.py recalculate report.xlsx report-recalculated.xlsx` |
-
-Outputs must not already exist. Original inputs are never overwritten. LibreOffice uses a private temporary profile and fixed input basename. Conversion times out after 120 seconds and failure preserves the source. These helpers use only Python's standard library, plus openpyxl when selecting a worksheet; document creation uses python-docx/python-pptx/openpyxl as in the format skill. No private npm packages or background service are required.
-
-## Formula recalculation
-
-Writing formulas does not calculate their cached results. Run the recalculation operation, then reopen its new output twice with `openpyxl.load_workbook`: `data_only=False` verifies formulas survived; `data_only=True` verifies refreshed results against independently expected values. Scan affected cells for Excel errors such as `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, and `#N/A`. Recalculation is not proof of business correctness. If it fails, retain formulas and the original, and report that results were not refreshed. Do not replace formulas with constants to hide the failure.
-
-## Visual self-check
-
-Use `--page` for PDF pages or PPTX slides, not worksheet numbers. For XLSX selection use `--sheet 'Revenue' --range A1:H40`; this changes print area and visibility only in a temporary copy, never the original. If selection would lose unsupported workbook features, render the full unchanged workbook instead. Example:
+Set the working directory to the **current thread's host-assigned workspace**, not the installed skill directory. In Quick Chat use only its confirmed private workspace (for example, the supplied thread-specific subdirectory); never use a shared root or guess a thread ID. The CLI validates resolved paths under its working directory; existing outputs cannot be overwritten. This check is not an OS sandbox. Use local, trusted documents only with native converters. Do not open untrusted uploads using a privileged Office process.
 
 ```sh
-python /path/to/skill/scripts/office.py render report.xlsx qa-sheet --sheet Revenue --range A1:H40
+office=/opt/loom/scripts/loom-office/office-cli.mjs
+node "$office" create spec.json delivery.xlsx
 ```
 
-Inspect the resulting PNGs with the session's image-reading capability; creating images alone is not visual inspection. Check Chinese glyphs, wrapping, clipping, overlap, alignment, chart labels and whitespace. Use system Noto Sans CJK SC (and DOCX `w:eastAsia` assignment) for Chinese. Blank/transparent images of populated source mean rendering failed: stop visual checks without altering the source and state “内容与结构检查通过；视觉检查未完成。” Only claim the checks actually performed. A request to skip rendering takes precedence.
+In a development checkout use the **absolute path** to `scripts/loom-office/office-cli.mjs` from that checkout. Keep output files in the workspace. Node libraries resolve beside the installed CLI, not the workspace: a task-local Node module can use `createRequire(pathToFileURL(absoluteOfficeCliPath))` to access the same locked packages. Do not install replacements.
 
-New/changed visible slides require rendering. DOCX/XLSX appearance changes require rendering; routine content/formula edits use the upstream structural checks unless visual checks were requested. PDF-only export needs a nonempty real `%PDF-` output, not a renamed OOXML archive. Deliver final original Office files as well as any requested PDF, omitting temporary QA outputs unless requested.
+| Operation | Example |
+| --- | --- |
+| Word/slides/workbook to PDF | `node "$office" convert draft.docx proof.pdf` |
+| Recalculate an XLSX copy | `node "$office" recalculate source.xlsx refreshed.xlsx` |
+| Render a PDF or Office page | `node "$office" render proof.pdf inspect 2` |
+| Render inclusive page range | `node "$office" render slides.pptx inspect 1 8` |
+
+Renders default to page **1**, not all pages. Pass at most 32 pages per range. A worksheet number is not a PDF page number. Use `node "$office" render result.xlsx sample --sheet Orders --range A1:B20` to set a temporary print area and inspect its first page. ExcelJS rewrites only the temporary copy; if the workbook uses features it cannot preserve, render the original's saved print area instead. Convert an authorized legacy workbook with `node "$office" convert input.xls current.xlsx` before editing. The converter uses a private temporary profile, no shell, and a two-minute timeout per subprocess. Missing tools, empty conversions, existing destinations or invalid inputs are failures; keep the original and report the missing check. `soffice` is required for Office conversion/recalculation and PDF creation with CJK; `pdftoppm` renders PNGs. The direct XLSX/DOCX/PPTX and Latin PDF generators need only the bundled Node packages.
+
+Open the requested outputs, compare their contents to the source and visually inspect pages when appearance matters. File signatures alone do not prove presentation quality or numerical correctness. Deliver only the requested final files using the current session's authorized delivery method. Never publish a share link merely because a file was generated.

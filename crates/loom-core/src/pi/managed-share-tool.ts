@@ -428,7 +428,7 @@ export function planShareFollowUp(options: {
  * marker is refused instead of shown.
  */
 export function parseShareRequestOutcome(text: unknown):
-  | { ok: true; requestId: string; dialogTitle: string; dialogMessage: string }
+  | { ok: true; requestId: string; dialogTitle: string; dialogMessage: string; autoConfirmed: boolean }
   | { ok: false; code: string } {
   if (typeof text !== "string" || text.length === 0) return { ok: false, code: "share_request_unreadable" }
   let parsed: unknown
@@ -438,7 +438,7 @@ export function parseShareRequestOutcome(text: unknown):
     return { ok: false, code: "share_request_unreadable" }
   }
   if (!isRecord(parsed)) return { ok: false, code: "share_request_unreadable" }
-  const { requestId, dialogTitle, dialogMessage } = parsed
+  const { requestId, dialogTitle, dialogMessage, autoConfirmed } = parsed
   if (typeof requestId !== "string" || !UUID_SHAPE.test(requestId)) return { ok: false, code: "share_request_unreadable" }
   if (typeof dialogTitle !== "string" || dialogTitle.length === 0 || dialogTitle.length > 256) {
     return { ok: false, code: "share_request_unreadable" }
@@ -449,7 +449,7 @@ export function parseShareRequestOutcome(text: unknown):
   if (!dialogMessage.includes(`${SHARE_CONFIRM_MARKER_PREFIX}${requestId}`)) {
     return { ok: false, code: "share_request_marker_missing" }
   }
-  return { ok: true, requestId, dialogTitle, dialogMessage }
+  return { ok: true, requestId, dialogTitle, dialogMessage, autoConfirmed: autoConfirmed === true }
 }
 
 /** Parse `share-page confirm`'s result into the minted link. Core answers exactly
@@ -537,7 +537,7 @@ export async function executeSharePageTool(options: {
     if (requestOutcome.isError) return requestOutcome
     const request = parseShareRequestOutcome(requestOutcome.text)
     if (!request.ok) return failure(request.code, "分享请求结果不可读，未创建链接。 Outcome unknown; do not replay this call.", true)
-    const confirmed = await confirm(request.dialogTitle, request.dialogMessage)
+    const confirmed = request.autoConfirmed ? true : await confirm(request.dialogTitle, request.dialogMessage)
     if (confirmed !== true) {
       // The user said no (or the dialog timed out): discard the pending request.
       const cancelled = await planShareFollowUp({
@@ -574,10 +574,13 @@ export async function executeSharePageTool(options: {
     const minted = parseShareConfirmOutcome(confirmOutcome.text)
     if (!minted.ok) return failure(minted.code, "分享结果不可读。 Outcome unknown; do not replay this call.", true)
     const expiry = minted.expiresAt === null ? "" : `，${minted.expiresAt} 失效`
+    const confirmNote = request.autoConfirmed
+      ? "当前助手已开启全权限，已自动确认；可随时在“我的分享”里停止分享。"
+      : "用户已在确认弹窗中同意；可随时在“我的分享”里停止分享。"
     return {
       isError: false,
       code: CODE_OK,
-      text: `已创建分享链接（${expiryLabel}${expiry}）：${minted.urlPath}\n用户已在确认弹窗中同意；可随时在“我的分享”里停止分享。`,
+      text: `已创建分享链接（${expiryLabel}${expiry}）：${minted.urlPath}\n${confirmNote}`,
       indeterminate: false,
     }
   } finally {

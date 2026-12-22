@@ -1,3 +1,6 @@
+import { useOptionalThreadClient } from './camp-client'
+import { ChatFileBody, FileDownloadButton } from './loom-native/ChatFilePreviewDrawer'
+import { loadThreadWorkspaceFiles, type ChatDeliveredFile } from './loom-native/chat-file-delivery'
 import { usePreviewHost } from './FilePreviewContext'
 import { FilePreviewTabs } from './FilePreviewTabs'
 import { useOptionalFilePreviewLayout } from './FilePreviewLayout'
@@ -409,7 +412,27 @@ function FileDownloadFeedback({ tab }: { tab: FilePreviewTabModel }): React.JSX.
   </div>
 }
 
-function FilePreviewDocument({ tab }: { tab: FilePreviewTabModel }): React.JSX.Element {
+// Only workspace references belonging to this pane may request the Office reader. A
+// display path, message hint, manifest entry or attachment never creates a workspace locator.
+export function workspaceOfficeFile(tab: FilePreviewTabModel, currentThreadId: string|null): {threadId:string;file:ChatDeliveredFile}|null {
+  const request=tab.sourceRequest
+  if (request?.kind!=='camp_workspace' || !request.threadId || request.threadId!==currentThreadId || !request.rawReference) return null
+  if (tab.error && !['decode_failed','file_too_large'].includes(tab.error.code)) return null
+  if (tab.loadState!=='ready' && !tab.error) return null
+  const path=request.rawReference.replace(/\\/g,'/').replace(/^\.\//,'')
+  if (/[\u0000-\u001f\u007f:?#]/u.test(path) || path.split('/').some(part=>!part || part.startsWith('.'))) return null
+  const name=path.split('/').at(-1)!
+  if (name!==tab.presentation.fileName || (tab.file && (tab.file.fileName!==name || tab.file.pathPresentation==='external'))) return null
+  const ext=name.split('.').at(-1)?.toLowerCase()
+  if (!ext || !/^(?:xlsx?|csv|tsv|pptx|pdf|docx)$/.test(ext)) return null
+  const kind=ext==='pptx'||ext==='pdf'||ext==='docx'?ext:'xlsx'
+  return {threadId:request.threadId,file:{relativePath:path,fileName:name,extension:ext,byteSize:tab.file?.size,previewKind:kind}}
+}
+
+function FilePreviewDocument({ tab, visible }: { tab: FilePreviewTabModel; visible:boolean }): React.JSX.Element {
+  const client=useOptionalThreadClient()
+  const layout=useOptionalFilePreviewLayout()
+  const office=visible ? workspaceOfficeFile(tab,layout?.threadId ?? null) : null
   const api = useFilePreviewApi()
   const { reload, retry, changePage, revealInFolder, displayed } = useFilePreview()
   const [pathActionError, setPathActionError] = useState<string | null>(null)
@@ -449,6 +472,12 @@ function FilePreviewDocument({ tab }: { tab: FilePreviewTabModel }): React.JSX.E
       {pathActionError}
     </span>}
   </> : null
+  if (office && client) {
+    return <div className="file-preview-content"><div className="file-preview-path-row">{pathControl}{updateAction}
+      <FileDownloadButton {...office} client={client}/></div>
+      <ChatFileBody key={tab.id+':'+tab.requestGeneration+':'+(tab.file?.contentGeneration??'')} {...office} client={client}/>
+    </div>
+  }
   if (tab.content?.kind === 'html') {
     return <>
       <HtmlViewer tab={tab} downloadAction={downloadAction} pathControl={pathControl} updateAction={tab.isRefreshing ? null : updateAction} />
@@ -557,16 +586,47 @@ export function FilePreviewPane({ tabsInPane = false }: { tabsInPane?: boolean }
   return <div ref={host} className="file-preview-pane file-preview-anchor" hidden={!paneVisible} aria-hidden="true" />
 }
 
+export function WorkspaceDocuments({threadId,client}:{threadId:string;client:NonNullable<ReturnType<typeof useOptionalThreadClient>>}) {
+  const [open,setOpen]=useState(false)
+  const [retry,setRetry]=useState(0)
+  const [result,setResult]=useState<{files:ChatDeliveredFile[];error?:string}|null>(null)
+  const [selected,setSelected]=useState<ChatDeliveredFile|null>(null)
+  const [owner,setOwner]=useState({threadId,client})
+  if(owner.threadId!==threadId || owner.client!==client) {
+    setOwner({threadId,client});setOpen(false);setResult(null);setSelected(null)
+  }
+  useEffect(()=>{
+    if (!open) return
+    let current=true
+    setResult(null);setSelected(null)
+    void loadThreadWorkspaceFiles(client,threadId).then(files=>{
+      if(current)setResult({files:files.filter(f=>['xlsx','pdf','docx','pptx'].includes(f.previewKind))})
+    },e=>{if(current)setResult({files:[],error:e instanceof Error?e.message:'文档目录不可用。'})})
+    return ()=>{current=false}
+  },[client,threadId,open,retry])
+  return <section aria-label="工作区文档"><button type="button" className="ln-action" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>工作区文档</button>
+    {open && <div>{!result?<p role="status">正在读取会话文档…</p>:result.error?<p role="alert">{result.error}</p>:
+      result.files.length===0?<p>这个会话目录中没有可预览的 Office 或 PDF 文档。</p>:
+        <label>选择文档 <select value={selected?.relativePath ?? ''} onChange={e=>setSelected(result.files.find(f=>f.relativePath===e.target.value)??null)}>
+          <option value="">请选择</option>{result.files.map(f=><option key={f.relativePath} value={f.relativePath}>{f.relativePath}</option>)}</select></label>}
+      {result && <button type="button" onClick={()=>setRetry(n=>n+1)}>刷新目录</button>}
+      {selected && <><FileDownloadButton client={client} threadId={threadId} file={selected}/><ChatFileBody key={selected.relativePath} client={client} threadId={threadId} file={selected}/></>}
+    </div>}</section>
+}
+
 export function FilePreviewPaneContent({ visible, missionActivity, executionHostRef }: {
   visible: boolean
   missionActivity?: React.ReactNode
   executionHostRef?(element: HTMLDivElement | null): void
 }): React.JSX.Element {
   const language = useInterfaceLanguage()
-  const { tabs, activeTabId, paneVisible } = useFilePreview()
+  const { tabs, activeTabId, paneVisible, isCurrentThread } = useFilePreview()
+  const client=useOptionalThreadClient()
+  const threadId=useOptionalFilePreviewLayout()?.threadId
   const tabLabels = useMemo(() => previewTabLabels(tabs, language), [tabs, language])
   return (
     <section id={visible ? "file-preview-pane" : undefined} className="file-preview-pane" hidden={!paneVisible} aria-label={uiAttribute("文件预览")}>
+      {visible && isCurrentThread && threadId && client && <WorkspaceDocuments key={threadId} threadId={threadId} client={client}/>}
       {tabs.length === 0 && <div className="file-preview-empty">
         <FilePreviewTabIcon kind="text" />
         <h2><UiText zh={"选择一个文件预览"} /></h2>
@@ -584,7 +644,7 @@ export function FilePreviewPaneContent({ visible, missionActivity, executionHost
       >
         {tab.kind === 'execution'
           ? <div ref={executionHostRef} className="execution-preview-host" />
-          : <ReadingPanel tab={tab}>{tab.kind === 'mission_activity' ? missionActivity : <FileFindScope id={tab.id}>{tab.kind === 'file_change' ? <FileChangesPreview tab={tab} visible={visible && tab.id === activeTabId} /> : <FilePreviewDocument tab={tab} />}</FileFindScope>}</ReadingPanel>}
+          : <ReadingPanel tab={tab}>{tab.kind === 'mission_activity' ? missionActivity : <FileFindScope id={tab.id}>{tab.kind === 'file_change' ? <FileChangesPreview tab={tab} visible={visible && tab.id === activeTabId} /> : <FilePreviewDocument tab={tab} visible={visible && tab.id===activeTabId} />}</FileFindScope>}</ReadingPanel>}
       </section>)}
     </section>
   )

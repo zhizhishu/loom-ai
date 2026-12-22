@@ -102,3 +102,31 @@ describe('the original file survives a missing tool', () => {
     expect(view).not.toContain('missing_dependency')
   })
 })
+
+describe('Wave15 presentation stage', () => {
+  const deck: LoomArtifactPptxPreview = { status: 'ready', error: null, missingDependency: null, slides: [
+    { label: 'Opening', hidden: false, jpegBase64: 'AA==' },
+    { label: 'Notes', hidden: true, jpegBase64: null },
+    { label: 'Closing', hidden: false, jpegBase64: 'AQ==' }
+  ] }
+  it('starts on one selected slide, clamps the one-based index and renders an accessible filmstrip', () => {
+    const html = renderToStaticMarkup(<ArtifactPptxPreview preview={deck} fileName="a.pptx" initialSlide={99}/>)
+    expect(html).toContain('data-page="3"')
+    expect(html).toContain('aria-current="page"')
+    expect(html).toContain('第 3 / 3 页')
+    expect(html).toContain('ln-slide-strip')
+    expect(html).not.toContain('class="ln-slide-overview"')
+  })
+  it('keeps hidden slides in the real page count and omits the thumbnail rail in compact mode', () => {
+    const html = renderToStaticMarkup(<ArtifactPptxPreview preview={deck} fileName="a.pptx" initialSlide={2} compact/>)
+    expect(html).toContain('data-hidden="true"')
+    expect(html).toContain('隐藏页')
+    expect(html).toContain('第 2 / 3 页')
+    expect(html).not.toContain('ln-slide-strip')
+  })
+  it('does not invent images when the conversion failed', () => {
+    const html = renderToStaticMarkup(<ArtifactPptxPreview preview={{...deck, status: 'conversion_failed', error: 'offline test'}} fileName="a.pptx"/>)
+    expect(html).toContain('role="alert"')
+    expect(html).not.toContain('ln-slide-stage')
+  })
+})

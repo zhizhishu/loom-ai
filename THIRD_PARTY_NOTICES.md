@@ -952,3 +952,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Wave 15: Office authoring, chat delivery, Muse review UI, and spreadsheet preview (MIT)
+
+- **MOVO** — `himovo/movo@dc2ca9da66dc8c0c670bb56671ff426fd3f2dfe8`, `services/chat-api/app/skills_specs/`: `xlsx/SKILL.md` → `skills/office-xlsx/SKILL.md`; `docx/{SKILL.md,docx-js.md}` → `skills/office-docx/SKILL.md`; `pptx/{SKILL.md,pptxgenjs.md}` → `skills/office-pptx/SKILL.md`; `pdf/SKILL.md` → `skills/office-pdf/SKILL.md`; plus interaction references from `apps/user-web/src/components/{PresentationEditor.vue,chat/ChatFilePreviewPanel.vue,knowledge/PdfDocumentViewer.vue}`. Reworked for the local Node Office CLI and React viewers. Copyright (c) 2026 MOVO contributors; each Office bundle carries the MOVO MIT terms and source notice.
+- **DeepSeek Harness** — `deepseek-ai/deepseek-harness@2684f81fa65183cb07ac1b526359365a20a37def`, `packages/client/ui-sidebar-documentpreview/src/client/excel/`: `{model,error,xlsx-archive,xlsx,xls,delimited,convert,worker,format,parse}.ts` and `excel.tsx` → `apps/desktop/src/renderer/src/loom-native/excel/`. Adapted to a local Worker, read-only workbook, resource limits, and table fallback. Copyright (c) 2026 DeepSeek; MIT terms and provenance in the destination directory's `THIRD_PARTY_NOTICES.md`.
+- **OpenMuse** — `OpenMuseAgent/OpenMuse@76b71309f49e5055d216cc57e41a68ae660e3190`, `web/src/components/Cards.tsx` (`ApprovalCard`, `ArgsList`, `ArtifactCard`) & `web/src/screens/LibraryScreen.tsx` (`FileTile`): interaction references for LOOM's `ApprovalDrawerPanel.tsx`, `ApprovalDockBar.tsx`, and `ChatFileDeliveryCard.tsx`. Copyright (c) 2026 OpenMuse Contributors (MIT).
+- **Codeg** — `xintaofei/codeg` (local MIT snapshot `skill-cli/_references/codeg`), `src/components/files/pdf-viewer.tsx`: interaction reference for PDF page-flip/scroll toggle, page jump, zoom, and multi-match text search in `ArtifactPdfPreview.tsx`. Copyright (c) 2026 xintaofei and Codeg contributors (MIT).

@@ -29,7 +29,7 @@ pub const TOOLBOX_SKILLS: [&str; 5] = [
     "member-studio",
     "review-duo",
 ];
-pub const PUBLISHED_SKILLS: [&str; 13] = [
+pub const PUBLISHED_SKILLS: [&str; 14] = [
     "analyze-agent-codebase",
     "campfire",
     "cli-operations",
@@ -39,6 +39,7 @@ pub const PUBLISHED_SKILLS: [&str; 13] = [
     "member-studio",
     "memory-stewardship",
     "office-docx",
+    "office-pdf",
     "office-pptx",
     "office-xlsx",
     "review-duo",

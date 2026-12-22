@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Office PDF'
+  short_description: 'Create and verify paginated PDF documents'
+  default_prompt: 'Use $office-pdf to prepare and verify the requested PDF.'

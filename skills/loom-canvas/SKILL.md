@@ -37,10 +37,12 @@ a plain Markdown answer, or a change to an existing product screen, answer direc
 3. Compile it:
 
    ```
-   node scripts/loom-canvas/compile-canvas.mjs --in report.canvas.tsx --out report.html --title "本周订单"
+   compiler=/opt/loom/scripts/loom-canvas/compile-canvas.mjs
+   if [ ! -f "$compiler" ]; then compiler=scripts/loom-canvas/compile-canvas.mjs; fi
+   node "$compiler" --in report.canvas.tsx --out report.html --title "本周订单"
    ```
 
-   Run it from the repository or release root; the compiler bundles React, ReactDOM and
+   On the server the absolute compiler works from the task workspace. For the development fallback run from the repository root; the compiler bundles React, ReactDOM and
    the canvas SDK from the installed dependencies, with the network unused.
 4. Check the reported size and open the page before delivering. A broken canvas is a
    failed canvas; do not hand over an uncompiled module.

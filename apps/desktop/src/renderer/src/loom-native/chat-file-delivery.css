@@ -1,0 +1,30 @@
+.ln-cfd-card,.ln-cfd-drawer,.ln-cfd-dialog{
+  --cfd-surface:var(--ln-card,Canvas);--cfd-ink:var(--ln-text,CanvasText);--cfd-dim:var(--ln-muted,GrayText);
+  --cfd-line:color-mix(in srgb,var(--cfd-ink) 13%,transparent);--cfd-tint:var(--ln-blue,#3d76ac);
+  box-sizing:border-box;color:var(--cfd-ink);background:var(--cfd-surface);text-align:start
+}
+.ln-cfd-card{min-width:0;width:min(100%,32rem);margin-block:.55rem;border:1px solid var(--cfd-line);border-radius:18px;box-shadow:0 5px 20px -13px #172a3955;overflow:hidden;container-type:inline-size}
+.ln-cfd-card[data-kind=xlsx]{--cfd-tint:#39806b}.ln-cfd-card[data-kind=pptx]{--cfd-tint:#c16533}.ln-cfd-card[data-kind=pdf]{--cfd-tint:#bd5d62}.ln-cfd-card[data-kind=html],.ln-cfd-card[data-kind=image]{--cfd-tint:#8468ae}
+.ln-cfd-meta,.ln-cfd-header{display:flex;align-items:center;gap:.7rem;padding:.85rem 1rem;min-width:0}
+.ln-cfd-badge,.ln-cfd-fileglyph{display:grid;place-items:center;flex:none;min-width:2.55rem;height:2.55rem;padding:0 .3rem;border-radius:12px;color:color-mix(in srgb,var(--cfd-tint) 82%,var(--cfd-ink));background:color-mix(in srgb,var(--cfd-tint) 14%,var(--cfd-surface));font:700 .67rem/1 system-ui;letter-spacing:.04em;max-width:4.25rem;overflow:hidden}
+.ln-cfd-title{flex:1;min-width:0;display:grid;gap:.13rem}.ln-cfd-title small{color:var(--cfd-dim);font-size:.69rem;font-weight:500}.ln-cfd-title strong{font-size:.92rem;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.45}
+.ln-cfd-actions,.ln-cfd-tools{display:flex;align-items:center;gap:.25rem;flex-wrap:wrap}.ln-cfd-actions{padding:.36rem .65rem .56rem}.ln-cfd-tools{justify-content:flex-end}
+.ln-cfd-actions button,.ln-cfd-tools button,.ln-cfd-state button{border:0;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:.32rem;min-height:32px;padding:0 .57rem;border-radius:100px;background:transparent;cursor:pointer;font-size:.76rem}
+.ln-cfd-actions button:hover,.ln-cfd-tools button:hover,.ln-cfd-state button{background:color-mix(in srgb,var(--cfd-tint) 12%,var(--cfd-surface))}
+.ln-cfd-actions button:disabled,.ln-cfd-tools button:disabled{opacity:.55;cursor:wait}
+.ln-cfd-card button:focus-visible,.ln-cfd-drawer button:focus-visible{outline:2px solid var(--cfd-tint);outline-offset:-2px}
+.ln-cfd-inline{margin:0 .65rem .25rem;border-radius:10px;background:color-mix(in srgb,var(--cfd-ink) 4%,var(--cfd-surface));overflow:auto;max-height:24rem;min-width:0}
+.ln-cfd-inline[data-expanded=true]{max-height:36rem}.ln-cfd-body{min-width:0;width:100%;max-width:100%;isolation:isolate}
+.ln-cfd-picture{display:block;width:100%;max-height:70dvh;object-fit:contain}.ln-cfd-inline .ln-cfd-picture{max-height:15rem}
+.ln-cfd-state{margin:0;padding:1rem;color:var(--cfd-dim);font-size:.82rem}.ln-cfd-state p{margin:0 0 .65rem}.ln-cfd-error{flex-basis:100%;color:var(--ln-danger,#aa3e42);overflow-wrap:anywhere}
+.ln-cfd-drawer{position:relative;display:flex;flex-direction:column;min-width:0;width:var(--chat-file-width,100%);max-width:100vw;height:100%;min-height:0;container-type:inline-size}
+.ln-cfd-header{border-bottom:1px solid var(--cfd-line);flex:none;flex-wrap:wrap;padding:.75rem}.ln-cfd-header .ln-cfd-title{min-width:min(10ch,100%)}
+.ln-cfd-drawer-content{min-height:0;flex:1;overflow:auto;padding:.65rem;overscroll-behavior:contain}
+.ln-cfd-grip{position:absolute;inset:0 auto 0 0;width:6px;padding:0;border:0;background:transparent;cursor:col-resize;touch-action:none;z-index:2}
+.ln-cfd-grip:focus-visible,.ln-cfd-grip:hover{background:color-mix(in srgb,var(--cfd-tint) 38%,transparent)}
+.ln-cfd-dialog[open]{display:block;position:fixed;inset:0;margin:0;padding:0;border:0;width:100vw;max-width:none;height:100dvh;max-height:none;z-index:120}
+.ln-cfd-dialog[open][data-floating=true]{inset:0 0 0 auto;width:min(34rem,96vw);max-width:100vw;border-inline-start:1px solid var(--cfd-line);box-shadow:-12px 0 46px #18283922}
+.ln-cfd-dialog::backdrop{background:#172331cc}.ln-cfd-dialog .ln-cfd-drawer{height:100%;width:100%}
+.ln-cfd-code,.ln-cfd-md{margin:0;padding:1rem;line-height:1.6;overflow:auto;font-size:.85rem}
+.ln-cfd-code{tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere}.ln-cfd-md{overflow-wrap:anywhere}.ln-cfd-md pre{overflow-x:auto}.ln-cfd-md table{border-collapse:collapse}.ln-cfd-md td,.ln-cfd-md th{border:1px solid var(--cfd-line);padding:.35rem .55rem}
+@container(max-width:310px){.ln-cfd-actions button{padding-inline:.37rem}.ln-cfd-meta{padding:.65rem}.ln-cfd-header{gap:.35rem}.ln-cfd-header .ln-cfd-fileglyph{display:none}}

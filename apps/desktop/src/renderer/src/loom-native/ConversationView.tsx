@@ -1,3 +1,7 @@
+import { FullPermissionToggle } from './FullPermissionToggle'
+import { ApprovalDockBar } from './ApprovalDockBar'
+import { ChatFileDeliveryCard } from './ChatFileDeliveryCard'
+import { loadThreadWorkspaceFiles, deliveredFilesByMessage, type ChatDeliveredFile } from './chat-file-delivery'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { uiAttribute } from '../interface-language'
 import { writeClipboardText } from '../clipboard'
@@ -463,7 +467,7 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
   </section>
 }
 
-export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
+export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
   client?: ThreadClient; runtimeCatalog?: RuntimeSetupRead | null; onModelCatalogRetry?(): void
@@ -476,6 +480,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   onAttachment(messageId: string, attachmentId: string): void
   /** Image thumbnails for a sent attachment read back through Core; absent when the connection cannot preview. */
   onPreviewAttachment?: AttachmentPreviewLoader
+  reviewExpanded?: boolean; onToggleReview?(): void; onBatchApprove?(): void; onBatchReject?(): void
+  onOpenDelivery?(file: ChatDeliveredFile): void
   onResolveApproval(approvalId: string, optionId: string): void; approvalBusy: boolean; onMembers?(): void; onWorkspaceManager?(): void
   theme?: 'day' | 'night'; onEditAssistant?(agentId: string): void; onManageMembers?(): void
   questions?: PiQuestion[]; onAnswerQuestion?(question: PiQuestion, answer: PiAnswer): Promise<void>
@@ -644,6 +650,28 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     return byMessage
   }, [chatActivityRuns, thinkingAnchors])
   const threadId = snapshot?.thread.id ?? null
+  const deliveryThreadId = threadId && item?.threadId === threadId ? threadId : null
+  const [fileList, setFileList] = useState<{ client: ThreadClient; threadId: string; files: ChatDeliveredFile[]; error?: string } | null>(null)
+  const [fileRetry, setFileRetry] = useState(0)
+  const lastMessage = messages.at(-1)
+  const lastAnswerRun=lastMessage?.sourceAgentRunId ? snapshot?.agentRuns.find(r=>r.id===lastMessage.sourceAgentRunId) : null
+  const fileRevision = lastMessage ? lastMessage.id + ':' + lastMessage.version + ':' + (lastAnswerRun?.endedAt ?? '') : ''
+  useEffect(() => {
+    if (!client || !deliveryThreadId || !fileRevision || !onOpenDelivery) return
+    let current = true
+    void loadThreadWorkspaceFiles(client,deliveryThreadId).then(files => {
+      if (current) setFileList({client,threadId:deliveryThreadId,files})
+    }, error => {
+      if (current) setFileList({client,threadId:deliveryThreadId,files:[],error:error instanceof Error ? error.message : '暂时无法读取交付文件。'})
+    })
+    return () => { current = false }
+  }, [client,deliveryThreadId,fileRevision,fileRetry,Boolean(onOpenDelivery)])
+  const currentList = fileList?.client === client && fileList?.threadId === deliveryThreadId ? fileList : null
+  const endedByRun = useMemo(()=>new Map((snapshot?.agentRuns ?? []).map(r=>[r.id,r.endedAt])),[snapshot?.agentRuns])
+  const byMessage = useMemo(() => deliveredFilesByMessage(messages.filter(m=>m.authorType!=='system').map(m=>({
+    id:m.id, role:m.authorType==='agent'?'assistant':'user', text:m.body, createdAt:m.createdAt, runId:m.sourceAgentRunId, endedAt:m.sourceAgentRunId ? endedByRun.get(m.sourceAgentRunId) : undefined
+  })),currentList?.files ?? []),[messages,currentList,endedByRun])
+
   // Only a new authorized read invalidates tools. Masked text patches retain its token.
   const snapshotLiveRevision = snapshot ? toolEvidenceRevision(snapshot) : null
   const runIsLive = (run: AgentRunView): boolean => CHAT_LIVE_RUN_STATUSES.has(run.status)
@@ -705,8 +733,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (!computerAgents?.modeStatus || !composerAgentId) return
     void computerAgents.modeStatus(composerAgentId).then(result => {
       if (version !== modeVersion.current) return
-      if (result.assistantId !== composerAgentId) throw new Error('mode mismatch')
-      setFullMode(result.mode === 'full' ? 'full' : 'ask')
+      if (result.assistantId !== composerAgentId || (result.mode !== 'full' && result.mode !== 'ask')) throw new Error('mode mismatch')
+      setFullMode(result.mode)
       setModeOwner(composerAgentId)
     }).catch(() => { if (version === modeVersion.current) setModeError(true) })
     return () => { ++modeVersion.current }
@@ -972,8 +1000,13 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
                 {threadId && messageRuns.map(run => <RunChatActivity key={`tools:${run.id}`} threadId={threadId} run={run} live={runIsLive(run)} liveRevision={snapshotLiveRevision}/>)}
                 {messageContent}
               </div>}
+            {message.authorType==='agent' && !handoff && deliveryThreadId && client && onOpenDelivery &&
+              byMessage.get(message.id)?.map(file=><ChatFileDeliveryCard key={deliveryThreadId+':'+file.relativePath}
+                file={file} client={client} threadId={deliveryThreadId} onOpenDrawer={onOpenDelivery}/>)}
+            {message.id===lastMessage?.id && message.authorType==='agent' && currentList?.error && /\.(?:xlsx?|csv|tsv|docx|pptx|pdf|html?|png|jpe?g|webp)\b/i.test(message.body) &&
+              <p className="ln-composer-hint" role="status">无法读取交付文件：{currentList.error} <button type="button" onClick={()=>setFileRetry(n=>n+1)}>重新读取</button></p>}
             {message.attachments.length > 0 && snapshot && <MessageAttachments attachments={message.attachments} threadId={snapshot.thread.id} messageId={message.id} loadPreview={onPreviewAttachment} onOpen={attachmentId => onAttachment(message.id, attachmentId)}/>}
-            <div className="ln-message-actions">{!user && author?.agentId === composerAgentId && fullModeReady && fullMode === 'full' && <span className="ln-message-permission-badge">全权限</span>}<button type="button" aria-label={t('复制消息')} title={t('复制消息')} onClick={() => { void copyMessage(message.id, quoted.text) }}><Icon name={copyFeedback?.id === message.id && copyFeedback.ok ? 'check' : 'copy'} size={13}/></button>{copyFeedback?.id === message.id && <span role="status">{copyFeedback.ok ? t('已复制') : t('未能复制，请手动选择消息。')}</span>}{groupedWithPrevious && <time dateTime={message.createdAt}>{timeText}</time>}</div>
+            <div className="ln-message-actions"><button type="button" aria-label={t('复制消息')} title={t('复制消息')} onClick={() => { void copyMessage(message.id, quoted.text) }}><Icon name={copyFeedback?.id === message.id && copyFeedback.ok ? 'check' : 'copy'} size={13}/></button>{copyFeedback?.id === message.id && <span role="status">{copyFeedback.ok ? t('已复制') : t('未能复制，请手动选择消息。')}</span>}{groupedWithPrevious && <time dateTime={message.createdAt}>{timeText}</time>}</div>
           </div>
         </article>
       })}
@@ -998,13 +1031,12 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title={t('回到最新消息')} aria-label={t('回到最新消息')} onClick={jump}><Icon name="down" size={18}/></button>)}
       {chatNotice && <div role="status" className="ln-composer-hint">{chatNotice} <button type="button" aria-label={t('关闭')} onClick={() => setChatNotice('')}>×</button></div>}
       {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(addressedRecipients)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
-      {snapshot?.approvals.filter(approval => approval.status === 'pending').map(approval => <ApprovalRequestCard
-        key={approval.id}
-        approval={approval}
-        agentName={displayAgents.find(agent => agent.agentId === approval.agentId)?.displayName || uiAttribute('当前助手')}
-        busy={approvalBusy}
-        onResolve={onResolveApproval}
-      />)}
+      {deliveryThreadId && onToggleReview
+        ? <ApprovalDockBar approvals={snapshot?.approvals ?? []} agents={displayAgents} busy={approvalBusy} expanded={Boolean(reviewExpanded)}
+            onToggleExpand={onToggleReview} onBatchApprove={onBatchApprove ?? onToggleReview} onBatchReject={onBatchReject}/>
+        : !onToggleReview && snapshot?.approvals.filter(a => a.status==='pending').map(a => <ApprovalRequestCard
+            key={a.id} approval={a} agentName={displayAgents.find(agent=>agent.agentId===a.agentId)?.displayName ?? a.agentId}
+            busy={approvalBusy} onResolve={onResolveApproval}/>)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
       {segment === 'chat' && <form className="ln-composer"
         onDragOver={event => {
@@ -1057,7 +1089,9 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             }
           }}/>
         {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">{t('用 @名字 指定一位或多位助手，{0} 通知全群。不点名时由主答助手回复。', ALL_MEMBERS_MENTION)} {t('可以提及：{0}', activeMembers.map(agent => agent.displayName).join(t('、')))}</p>}
-        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && computerAgents.modeStatus && composerAgent && <button type="button" className={fullModeReady && fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullModeReady ? fullMode === 'full' : undefined} aria-busy={fullModeBusy || (!fullModeReady && !modeError)} disabled={fullModeBusy || (!fullModeReady && !modeError)} title={t('全权限仅对 {0} 生效', composerAgent.displayName)} onClick={() => modeError ? setModeRefresh(value => value + 1) : chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{modeError ? t('权限状态未知，重新读取') : fullModeBusy ? t('正在更改权限…') : !fullModeReady ? t('正在读取权限…') : fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
+        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && computerAgents.modeStatus && composerAgent && <FullPermissionToggle key={composerAgentId} mode={fullModeReady ? fullMode : null} ready={fullModeReady} busy={fullModeBusy}
+            error={modeError} agentName={composerAgent.displayName} onRetry={()=>setModeRefresh(v=>v+1)}
+            onToggle={()=>chooseFullMode(fullMode==='full'?'ask':'full')}/>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
           {client && modelAgent && onRuntimeSaved && onModelCatalogRetry && (!item?.threadId || snapshot?.thread.id === item.threadId) &&
             <ComposerModelPicker key={modelAgent.agentId} client={client} agent={modelAgent} group={isGroup} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}</div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : undefined} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
