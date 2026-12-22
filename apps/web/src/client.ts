@@ -288,6 +288,18 @@ export const WEB_OPERATIONS = [
   'pi.modelProvider.get',
   'pi.modelProvider.save',
   'action.approval.resolve_batch',
+  'action.grants.list',
+  'action.grants.add',
+  'action.grants.revoke',
+  'memory.muse.log',
+  'memory.muse.undo',
+  'memory.muse.tidy',
+  'memory.muse.embedding_config',
+  'chat.muse.fastloop',
+  'chat.muse.inbox',
+  'mcp.external.tokens.list',
+  'mcp.external.tokens.create',
+  'mcp.external.tokens.revoke',
   'thread.workspace.files',
   'thread.workspace.file.preview',
   'action.approvals.resolve',
@@ -1630,6 +1642,27 @@ export class ConsoleClient {
   }
 
   async #rpc<T>(operation: WebOperation, params: unknown, recovery = false): Promise<T> {
+    if (operation === 'mcp.external.tokens.list' || operation === 'mcp.external.tokens.create' || operation === 'mcp.external.tokens.revoke') {
+      if (typeof window === 'undefined' || this.origin !== window.location.origin || !['https:', 'http:'].includes(window.location.protocol)) throw new Error('请在已登录的所有者网页中管理令牌')
+      if (!this.#token) throw new SessionRequired()
+      const generation = this.#generation
+      const input = params && typeof params === 'object' ? params as Record<string, unknown> : {}
+      const remove = operation === 'mcp.external.tokens.revoke', create = operation === 'mcp.external.tokens.create'
+      if (remove && (typeof input.id !== 'string' || !/^[a-f0-9]{24}$/.test(input.id))) throw new Error('令牌编号无效')
+      if (this.#assertTab) await this.#assertTab()
+      if (generation !== this.#generation || !this.#token) throw new SessionRequired()
+      const response = await this.#fetch(window.location.origin + '/api/mcp/tokens' + (remove ? '/' + input.id : ''), {
+        method: create ? 'POST' : remove ? 'DELETE' : 'GET', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { Authorization: `Bearer ${this.#token}`, ...(create ? { 'Content-Type': 'application/json' } : {}) },
+        body: create ? JSON.stringify({ name: input.name }) : undefined,
+        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(10_000)])
+      })
+      if (generation !== this.#generation) throw new SessionRequired()
+      if (!response.ok) throw new HttpRequestError(response.status, 'mcp_token_denied', '未获准管理外部令牌')
+      const result = await this.#readResponse(() => response.json(), generation) as Record<string, unknown>
+      if (generation !== this.#generation) throw new SessionRequired()
+      return (create || remove ? result : { ...result, origin: window.location.origin }) as T
+    }
     const generation = this.#generation
     const response = await this.#authorized('request', { method: 'POST', body: JSON.stringify({ operation, params }) }, recovery || operation === 'commands.reconcile')
     const body = await this.#readResponse(() => response.json(), generation) as { result: T; error?: { kind?: LoomRequestFailureKind; code?: string; message?: string } }

@@ -463,6 +463,8 @@ export interface SendMention {
   displayName: string
 }
 
+export type SteerTarget = { agentRunId: string; executionEpoch: number }
+
 /** 这条消息指给谁：群里被 `@` 到的成员，和/或 `@所有人` 的整群广播。 */
 export interface SendRecipients {
   /** 被 @ 到的成员。重复的 id 只留第一次出现，未去重的原文进来也不会写出重复 atom。 */
@@ -619,18 +621,20 @@ export async function stageDraftAttachments(
   return next
 }
 
-const sendAttempts = new WeakMap<ThreadClient, Map<string, { fingerprint: string; commandId: string }>>()
-function sendAttempt(client: ThreadClient, threadId: string, fingerprint: string): string {
-  const entries = sendAttempts.get(client) ?? new Map<string, { fingerprint: string; commandId: string }>()
+type SendAttempt = { fingerprint: string; commandId: string; steerTargets?: readonly SteerTarget[] }
+const sendAttempts = new WeakMap<ThreadClient, Map<string, SendAttempt>>()
+function sendAttempt(client: ThreadClient, threadId: string, fingerprint: string, steerTargets?: readonly SteerTarget[]): SendAttempt {
+  const entries = sendAttempts.get(client) ?? new Map<string, SendAttempt>()
   const key = `loom-native-send:${threadId}`
   const recovered = client.editingRecovery?.get(key)
-  const saved = recovered && typeof recovered === 'object' ? recovered as { fingerprint?: unknown; commandId?: unknown } : null
-  const prior = entries.get(threadId) ?? (saved && typeof saved.fingerprint === 'string' && typeof saved.commandId === 'string' ? { fingerprint: saved.fingerprint, commandId: saved.commandId } : undefined)
+  const saved = recovered && typeof recovered === 'object' ? recovered as Partial<SendAttempt> : null
+  const prior = entries.get(threadId) ?? (saved && typeof saved.fingerprint === 'string' && typeof saved.commandId === 'string' ? { fingerprint: saved.fingerprint, commandId: saved.commandId, steerTargets: saved.steerTargets } : undefined)
   if (prior && prior.fingerprint !== fingerprint) throw new Error('上一条消息的提交结果还未确认。请先用原内容重试，避免重复发送。')
-  const attempt = prior ?? { fingerprint, commandId: newCommandId() }
+  // An unknown send keeps its first route, including across reload. Old saved attempts were always start.
+  const attempt = prior ?? { fingerprint, commandId: newCommandId(), ...(steerTargets?.length ? { steerTargets: [...steerTargets] } : {}) }
   entries.set(threadId, attempt); sendAttempts.set(client, entries)
   client.editingRecovery?.set(key, attempt)
-  return attempt.commandId
+  return attempt
 }
 function settleSendAttempt(client: ThreadClient, threadId: string): void {
   sendAttempts.get(client)?.delete(threadId)
@@ -690,7 +694,8 @@ export type SendThreadMessageInput = {
   /** 旧调用的单个收件人；与 `recipients` 同时给出时以 `recipients` 为准。 */
   recipientAgentId?: string
   /** 群里被 @ 到的每个成员（未去重也能收）与 `@所有人`。 */
-  recipients?: SendRecipients
+  recipients?: SendRecipients & { steerTargets?: readonly SteerTarget[] }
+  steerTargets?: readonly SteerTarget[]
 }
 
 /**
@@ -711,11 +716,15 @@ export async function sendThreadMessage(
     throw new Error(uiAttribute('请输入内容或添加附件。'))
   }
   const unsigned = threadMessageSendParams('', staged)
-  const params = { ...unsigned, commandId: sendAttempt(client, input.threadId, JSON.stringify(unsigned)) }
+  const attempt = sendAttempt(client, input.threadId, JSON.stringify(unsigned), input.steerTargets ?? input.recipients?.steerTargets)
+  const params = { ...unsigned, commandId: attempt.commandId }
   // Persist first: if the command is rejected or the transport drops, the same
   // draft revision and attachment refs are reused by the retry.
   saveLocalThreadComposerDraft(staged)
-  const request = { ...params, deliveryMode: 'start', steerTargets: [] }
+  // Core keeps a normal queued delivery if the nominated run ended or cannot accept input.
+  // A rejected command is not proof of that race; never resubmit it in a different mode.
+  const steerTargets = [...(attempt.steerTargets ?? [])]
+  const request = { ...params, deliveryMode: steerTargets.length ? 'steer' : 'start', steerTargets }
   let queued = false
   const stopObserving = observeUnconfirmedThreadSend(params, () => {
     if (queued || staged.attachments.length) return
@@ -731,7 +740,7 @@ export async function sendThreadMessage(
     if (!(cause instanceof LoomCommandRejected) && (cause instanceof TypeError || /^(transport\.unavailable|ECONNREFUSED|ECONNRESET|ENETUNREACH|ETIMEDOUT)$/.test(code))) {
       if (staged.attachments.length) throw new Error('附件不能稍后自动重发，请重新选择文件。')
       if (!queued) enqueue({ id:params.commandId,threadId:input.threadId,text:input.text,fingerprint:JSON.stringify(unsigned),
-        commandId:params.commandId,params:request,state:code==='transport.unavailable'?'pending':'unconfirmed',createdAt:new Date().toISOString() })
+        commandId:params.commandId,params:request,state:code==='transport.unavailable' && !steerTargets.length?'pending':'unconfirmed',createdAt:new Date().toISOString() })
     }
     throw cause
   } finally {

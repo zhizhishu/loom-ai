@@ -959,3 +959,10 @@ SOFTWARE.
 - **DeepSeek Harness** — `deepseek-ai/deepseek-harness@2684f81fa65183cb07ac1b526359365a20a37def`, `packages/client/ui-sidebar-documentpreview/src/client/excel/`: `{model,error,xlsx-archive,xlsx,xls,delimited,convert,worker,format,parse}.ts` and `excel.tsx` → `apps/desktop/src/renderer/src/loom-native/excel/`. Adapted to a local Worker, read-only workbook, resource limits, and table fallback. Copyright (c) 2026 DeepSeek; MIT terms and provenance in the destination directory's `THIRD_PARTY_NOTICES.md`.
 - **OpenMuse** — `OpenMuseAgent/OpenMuse@76b71309f49e5055d216cc57e41a68ae660e3190`, `web/src/components/Cards.tsx` (`ApprovalCard`, `ArgsList`, `ArtifactCard`) & `web/src/screens/LibraryScreen.tsx` (`FileTile`): interaction references for LOOM's `ApprovalDrawerPanel.tsx`, `ApprovalDockBar.tsx`, and `ChatFileDeliveryCard.tsx`. Copyright (c) 2026 OpenMuse Contributors (MIT).
 - **Codeg** — `xintaofei/codeg` (local MIT snapshot `skill-cli/_references/codeg`), `src/components/files/pdf-viewer.tsx`: interaction reference for PDF page-flip/scroll toggle, page jump, zoom, and multi-match text search in `ArtifactPdfPreview.tsx`. Copyright (c) 2026 xintaofei and Codeg contributors (MIT).
+
+## Wave 16: OpenMuse and Mikka (MIT)
+
+- OpenMuseAgent/OpenMuse at `76b71309f49e5055d216cc57e41a68ae660e3190`: clean-room Rust adaptations of `openmuse/sentinel/grants.py`, `openmuse/memory/{store,embeddings,consolidate}.py`, `openmuse/agent/core.py` and `openmuse/llm/openai_chat.py` for permission grants, retrieval, reversible cleanup and the inbox/SSE loop. Copyright (c) 2026 OpenMuse Contributors.
+- Mikka, local snapshot `reference/mikka-current`, `docs/mcp.md`: clean-room Rust/TypeScript adaptation of the four run signals, scoped worker token and Streamable HTTP /api/mcp connection design. Copyright (c) 2026 mikka-current contributors.
+
+Both adaptations are distributed under the MIT License; the permission notice and warranty disclaimer reproduced above apply to each with its credited copyright holder.

@@ -688,6 +688,131 @@ struct PolicyEvaluation {
     matched_rule_ids: Vec<String>,
 }
 
+// Only the authenticated owner RPC may call these mutations. Never accept an action kind,
+// target, user ID or native option from the wire: resolve all of them from the frozen card.
+fn muse_owner(actor: &ActorRef) -> Result<&str> {
+    match actor {
+        ActorRef::User { user_id } if user_id == crate::current_user::CURRENT_USER_ID => Ok(user_id),
+        _ => anyhow::bail!("Only the current user can manage approval grants"),
+    }
+}
+
+fn action_grant_store(db: &Database) -> Result<crate::muse_grants::GrantStore> {
+    crate::muse_grants::GrantStore::open(db.path().parent().context("Missing authority data directory")?)
+}
+
+pub fn list_muse_grants(
+    db: &Database, actor: &ActorRef, thread_id: &str,
+) -> Result<Vec<crate::muse_grants::Grant>> {
+    muse_owner(actor)?;
+    anyhow::ensure!(!thread_id.trim().is_empty(), "Missing thread ID");
+    action_grant_store(db)?.list_active_grants(thread_id)
+}
+
+pub fn revoke_muse_grant(
+    db: &mut Database, actor: &ActorRef, thread_id: &str, grant_id: &str,
+) -> Result<bool> {
+    muse_owner(actor)?;
+    anyhow::ensure!(!thread_id.trim().is_empty(), "Missing thread ID");
+    let store = action_grant_store(db)?;
+    let tx = db.connection_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let revoked = store.revoke_grant(thread_id, grant_id)?;
+    tx.commit()?;
+    Ok(revoked)
+}
+
+fn grant_can_cover(tx: &Transaction<'_>, context: &AgentActionContext, input: &CanonicalActionInput,
+    agent_id: &str) -> Result<bool> {
+    if matches!(input, CanonicalActionInput::WorkspaceRun { .. }
+        | CanonicalActionInput::RuntimeObservedUnknown { .. }
+        | CanonicalActionInput::RuntimePermissionGrant { .. }) {
+        return Ok(false);
+    }
+    let rules = evaluate_policy(&context.effective_config, input.action_kind())?;
+    Ok(!(rules.decision == "deny" && !rules.matched_rule_ids.is_empty())
+        && owner_permission_decision(tx, input, agent_id)? != Some("deny"))
+}
+
+fn unique_allow_once(options: &[RuntimePermissionOption]) -> Option<&RuntimePermissionOption> {
+    let mut once = options.iter().filter(|o| o.kind == "allow_once" && o.allows_action);
+    let picked = once.next()?;
+    (once.next().is_none() && picked.validate().is_ok()).then_some(picked)
+}
+
+fn grant_boundary(agent_id: &str, context: &AgentActionContext, control_mode: &str,
+    native_method: Option<&str>, option: &RuntimePermissionOption) -> Result<String> {
+    canonical_json_digest(&json!({
+        "agentId": agent_id, "workspace": context.workspace, "controlMode": control_mode,
+        "nativeMethod": native_method, "optionId": option.option_id,
+        "runtimeManaged": context.permission_semantics == PermissionSemantics::RuntimeManagedV2,
+        "responseDigest": option.native_response_digest,
+    }))
+}
+
+fn grant_target(action_digest: &str, native_context: Option<&Value>) -> Result<String> {
+    canonical_json_digest(&json!({"actionDigest": action_digest, "nativeContext": native_context}))
+}
+
+struct PendingGrant {
+    kind: &'static str,
+    target: String,
+    boundary: String,
+    option_id: String,
+}
+
+fn pending_grant(tx: &Transaction<'_>, owner: &str, thread_id: &str, approval_id: &str,
+    expected_version: i64) -> Result<PendingGrant> {
+    let (input, digest, run_id, agent_id, epoch, mode, method, native_context, options) = tx.query_row(
+        "SELECT x.canonical_input_json, x.action_digest, r.id, c.agent_id,
+                x.source_agent_run_execution_epoch, x.control_mode, x.native_request_method,
+                x.native_response_context_json, a.native_options_json
+         FROM approval a JOIN action_execution x ON x.id=a.action_id
+         JOIN agent_run r ON r.id=x.agent_run_id JOIN conversation c ON c.id=r.conversation_id
+         LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
+         WHERE a.id=?1 AND a.version=?2 AND a.requested_for_user_id=?3
+           AND COALESCE(r.camp_id,t.camp_id)=?4
+           AND a.status='pending' AND a.approval_type='action' AND x.status='prepared'
+           AND x.policy_decision='ask' AND x.input_completeness='complete'
+           AND a.action_digest=x.action_digest AND a.action_kind=x.action_kind
+           AND (a.decision_expires_at IS NULL OR julianday(a.decision_expires_at)>julianday('now'))",
+        params![approval_id, expected_version, owner, thread_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?,
+            r.get::<_, Option<String>>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, String>(8)?))
+    ).optional()?.context("Approval is no longer available to this user in this thread")?;
+    let agent = ActorRef::Agent { agent_id: agent_id.clone(), source_agent_run_id: run_id };
+    let context = agent_action_admission_context(tx, &agent, Some(epoch), thread_id)?
+        .context("Approval belongs to an inactive agent run")?;
+    let input: CanonicalActionInput = serde_json::from_str(&input)?;
+    anyhow::ensure!(canonical_json_digest(&serde_json::to_value(&input)?)? == digest
+        && grant_can_cover(tx, &context, &input, &agent_id)?, "This action cannot receive a grant");
+    let options: Vec<RuntimePermissionOption> = serde_json::from_str(&options)?;
+    let option = unique_allow_once(&options).context("Action requires individual review")?;
+    let native_context: Option<Value> = native_context.map(|s| serde_json::from_str(&s)).transpose()?;
+    Ok(PendingGrant {
+        kind: input.action_kind(),
+        target: grant_target(&digest, native_context.as_ref())?,
+        boundary: grant_boundary(&agent_id, &context, &mode, method.as_deref(), option)?,
+        option_id: option.option_id.clone(),
+    })
+}
+
+pub fn add_muse_grant(
+    db: &mut Database, actor: &ActorRef, thread_id: &str, approval_id: &str,
+    expected_version: i64, scope: &str, whole_kind: bool,
+) -> Result<crate::muse_grants::Grant> {
+    let owner = muse_owner(actor)?;
+    // Only an explicit null target from the owner menu selects the entire kind in this thread.
+    anyhow::ensure!(matches!(scope, "session" | "24h"), "Invalid approval grant scope");
+    let store = action_grant_store(db)?;
+    let tx = db.connection_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let pending = pending_grant(&tx, owner, thread_id, approval_id, expected_version)?;
+    let target = (!whole_kind).then_some(pending.target.as_str());
+    let grant = store.add_grant(Some(thread_id), pending.kind, target, scope, &pending.boundary)?;
+    tx.commit()?;
+    Ok(grant)
+}
+
 impl ActionSafetyService {
     pub fn prepare_action(
         &self,
@@ -1125,6 +1250,7 @@ impl ActionSafetyService {
             "Workspace action entry mismatch"
         );
         validate_prepare_action(&envelope.payload)?;
+        let grants_dir = database.path().parent().map(Path::to_path_buf);
         self.gateway.execute(database, envelope, |transaction| {
             let camp_id = match envelope.camp_id.as_deref() {
                 Some(camp_id) => camp_id,
@@ -1499,19 +1625,44 @@ impl ActionSafetyService {
                         }
                     }
                 }
-                if bot_full
-                    && !approval_auto_approved
-                    && let Some(selected_option) = approval_options
-                        .iter()
-                        .find(|option| option.allows_action && option.kind == "allow_once")
-                        .or_else(|| approval_options.iter().find(|option| option.allows_action))
+                // Keep remote workspace grants and per-assistant full permission independent.
+                // Only the same target, runtime option, scoped user and policy may skip a card.
+                let once = unique_allow_once(&approval_options);
+                let muse_grant = if !bot_full && !workspace_run && !approval_auto_approved
+                    && envelope.payload.requested_for_user_id == crate::current_user::CURRENT_USER_ID
+                    && envelope.payload.execute_before.as_deref().is_none_or(|deadline|
+                        chrono::DateTime::parse_from_rfc3339(deadline)
+                            .is_ok_and(|t| t > chrono::Utc::now()))
+                    && let (Some(dir), Some(option)) = (grants_dir.as_deref(), once)
+                    && grant_can_cover(transaction, &context, &envelope.payload.input, actor_agent_id)
+                        .unwrap_or(false)
                 {
+                    let boundary = grant_boundary(actor_agent_id, &context, envelope.payload.control_mode.as_str(),
+                        runtime_request.map(|r| r.native_method.as_str()), option)?;
+                    let target = grant_target(&action_digest, runtime_request.map(|r| &r.response_context))?;
+                    // Unreadable/corrupt ledger must leave a normal pending card.
+                    crate::muse_grants::GrantStore::open(dir)
+                        .and_then(|s| s.match_grant(camp_id, envelope.payload.input.action_kind(),
+                            Some(&target), &boundary, None))
+                        .ok().flatten()
+                } else { None };
+                let automatic_option = if bot_full {
+                    approval_options.iter().find(|o| o.allows_action && o.kind == "allow_once")
+                        .or_else(|| approval_options.iter().find(|o| o.allows_action))
+                } else { muse_grant.as_ref().and(once) };
+                if !approval_auto_approved && let Some(selected_option) = automatic_option {
+                    let (authority, resolution, label) = if let Some(grant) = &muse_grant {
+                        ("muse-grant", format!("muse_grant:{}", grant.scope), "持续授权")
+                    } else {
+                        ("bot-full-permission", "bot_full_permission".to_owned(), "全权限")
+                    };
+                    let reason = if muse_grant.is_some() { resolution.as_str() } else { "当前助手已开启全权限运行" };
                     transaction.execute(
                         r#"
                         UPDATE approval
                         SET status = 'approved', decision_json = ?2,
-                            resolved_by_type = 'system', resolved_by_id = 'bot-full-permission',
-                            resolution_code = 'bot_full_permission', resolution_reason = '当前助手已开启全权限运行',
+                            resolved_by_type = 'system', resolved_by_id = ?4,
+                            resolution_code = ?5, resolution_reason = ?6,
                             version = version + 1, resolved_at = ?3, updated_at = ?3
                         WHERE id = ?1 AND status = 'pending'
                         "#,
@@ -1525,7 +1676,7 @@ impl ActionSafetyService {
                                 "consequence": selected_option.consequence,
                                 "nativeResponseDigest": selected_option.native_response_digest,
                             }))?,
-                            now,
+                            now, authority, resolution, reason,
                         ],
                     )?;
                     if envelope.payload.control_mode == ActionControlMode::Intercepted {
@@ -1548,21 +1699,21 @@ impl ActionSafetyService {
                             }),
                         )?;
                     }
+                    let mut audit = json!({
+                        "actionId": envelope.payload.action_id,
+                        "decision": "approved",
+                        "optionId": selected_option.option_id,
+                        "actionStatus": "prepared",
+                        "automatic": true,
+                        "label": label,
+                    });
+                    if let Some(grant) = &muse_grant {
+                        audit["grantId"] = json!(grant.id);
+                        audit["resolutionCode"] = json!(resolution);
+                    }
                     append_domain_event(
-                        transaction,
-                        "approval.resolved",
-                        Some(camp_id),
-                        Some(("approval", &id)),
-                        &ActorRef::System { component_id: "bot-full-permission".to_string() },
-                        None,
-                        &json!({
-                            "actionId": envelope.payload.action_id,
-                            "decision": "approved",
-                            "optionId": selected_option.option_id,
-                            "actionStatus": "prepared",
-                            "automatic": true,
-                            "label": "全权限",
-                        }),
+                        transaction, "approval.resolved", Some(camp_id), Some(("approval", &id)),
+                        &ActorRef::System { component_id: authority.to_string() }, None, &audit,
                     )?;
                     approval_auto_approved = true;
                 }
@@ -1864,7 +2015,7 @@ impl ActionSafetyService {
         database: &mut Database,
         envelope: &CommandEnvelope<ResolveActionApprovalCommand>,
     ) -> Result<CommandExecution> {
-        self.resolve_scoped_approval(database, envelope, false)
+        self.resolve_scoped_approval(database, envelope, false, None)
     }
 
     /// Batch is not a second permission policy. Positive decisions, runtime prompts and device
@@ -1874,7 +2025,17 @@ impl ActionSafetyService {
         database: &mut Database,
         envelope: &CommandEnvelope<ResolveActionApprovalCommand>,
     ) -> Result<CommandExecution> {
-        self.resolve_scoped_approval(database, envelope, true)
+        self.resolve_scoped_approval(database, envelope, true, None)
+    }
+
+    /// Grant-triggered batches must recheck every card inside its own resolution transaction.
+    pub fn resolve_granted_batch_item(
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<ResolveActionApprovalCommand>,
+        grant_id: &str,
+    ) -> Result<CommandExecution> {
+        self.resolve_scoped_approval(database, envelope, true, Some(grant_id))
     }
 
     fn resolve_scoped_approval(
@@ -1882,7 +2043,9 @@ impl ActionSafetyService {
         database: &mut Database,
         envelope: &CommandEnvelope<ResolveActionApprovalCommand>,
         batch: bool,
+        grant_id: Option<&str>,
     ) -> Result<CommandExecution> {
+        let grant_store = grant_id.map(|_| action_grant_store(database)).transpose()?;
         self.gateway.execute(database, envelope, |transaction| {
             let ActorRef::User { user_id } = &envelope.actor else {
                 return Ok(rejected(
@@ -2131,6 +2294,21 @@ impl ActionSafetyService {
                 ));
             }
 
+            let grant = if let (Some(id), Some(store)) = (grant_id, grant_store.as_ref()) {
+                let verified = muse_owner(&envelope.actor)
+                    .and_then(|owner| pending_grant(transaction, owner, &camp_id,
+                        &envelope.payload.approval_id, envelope.payload.expected_version))
+                    .and_then(|pending| {
+                        anyhow::ensure!(pending.option_id == selected_option.option_id,
+                            "Grant requires the frozen allow-once option");
+                        store.match_grant(&camp_id, pending.kind, Some(&pending.target), &pending.boundary, Some(id))
+                    }).ok().flatten();
+                if verified.is_none() {
+                    return Ok(rejected("approval.grant_not_applicable",
+                        "Grant revoked, expired or not valid for this action"));
+                }
+                verified
+            } else { None };
             let now_text = now.to_rfc3339();
             let (approval_status, resolution_code) = match selected_option.kind.as_str() {
                 "cancel" => ("cancelled", "user_cancelled"),
@@ -2145,6 +2323,8 @@ impl ActionSafetyService {
                 "consequence": selected_option.consequence,
                 "nativeResponseDigest": selected_option.native_response_digest,
             });
+            let grant_reason = grant.as_ref().map(|g| format!("muse_grant:{}", g.scope));
+            if let Some(grant) = &grant { decision["grantId"] = json!(grant.id); }
             if action_kind == "workspace_run" && selected_option.option_id == "workspace.allow_cwd_15m" {
                 decision["workspaceGrantExpiresAt"] = json!((now + chrono::Duration::minutes(15)).to_rfc3339());
             }
@@ -2175,8 +2355,8 @@ impl ActionSafetyService {
                     approval_status,
                     serde_json::to_string(&decision)?,
                     user_id,
-                    resolution_code,
-                    envelope.payload.reason,
+                    grant_reason.as_deref().unwrap_or(resolution_code),
+                    grant_reason.as_deref().or(envelope.payload.reason.as_deref()),
                     now_text,
                     envelope.payload.expected_version,
                     i64::from(selected_option.allows_action),
@@ -5220,6 +5400,66 @@ mod tests {
                 requested_for_user_id: "local_user".to_string(),
             },
         }
+    }
+
+    fn prepare_inert(fixture: &mut Fixture, id: &str, text: &str) -> String {
+        let mut envelope = prepare_envelope(fixture, id);
+        if let CanonicalActionInput::ShellCommand { argv, .. } = &mut envelope.payload.input {
+            *argv = vec!["echo".into(), text.into()];
+        }
+        let result = ActionSafetyService::default().prepare_action(&mut fixture.database, &envelope).unwrap();
+        result.result.payload["approvalId"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn only_owner_of_live_approval_can_grant_and_wildcard_rechecks_deny_at_resolution() {
+        let mut f = fixture("ask");
+        let first = prepare_inert(&mut f, "muse-seed", "one");
+        let pending = prepare_inert(&mut f, "muse-queued", "two");
+        let owner = ActorRef::User { user_id: crate::current_user::CURRENT_USER_ID.into() };
+        let other = ActorRef::User { user_id: "not-assignee".into() };
+        assert!(add_muse_grant(&mut f.database, &other, &f.camp_id, &first, 1, "session", true).is_err());
+        assert!(add_muse_grant(&mut f.database, &owner, "another-thread", &first, 1, "session", true).is_err());
+        assert!(add_muse_grant(&mut f.database, &owner, &f.camp_id, &first, 2, "session", true).is_err());
+        let g = add_muse_grant(&mut f.database, &owner, &f.camp_id, &first, 1, "session", true).unwrap();
+        assert_eq!(g.target, None);
+        let repeated = prepare_inert(&mut f, "muse-auto", "different");
+        let reason: String = f.database.connection().query_row(
+            "SELECT resolution_code FROM approval WHERE id=?1 AND status='approved'",
+            [&repeated], |r| r.get(0)).unwrap();
+        assert_eq!(reason, "muse_grant:session");
+
+        f.database.connection().execute("UPDATE agent_run SET effective_config_json=
+            json_set(effective_config_json,'$.actionPermissionEnvelope.rules[0].effect','deny') WHERE id=?1",
+            [&f.agent_run_id]).unwrap();
+        let command = user_envelope("muse-batch", Some(&f.camp_id), ResolveActionApprovalCommand {
+            approval_id: pending, option_id: "core.allow_once".into(), expected_version: 1, reason: None,
+        });
+        let result = ActionSafetyService::default()
+            .resolve_granted_batch_item(&mut f.database, &command, &g.id).unwrap();
+        assert_eq!(result.result.code, "approval.grant_not_applicable");
+        let denied = prepare_envelope(&f, "muse-denied");
+        let result = ActionSafetyService::default().prepare_action(&mut f.database, &denied).unwrap();
+        assert_eq!(result.result.payload["policyDecision"], "deny");
+        assert!(revoke_muse_grant(&mut f.database, &owner, &f.camp_id, &g.id).unwrap());
+    }
+
+    #[test]
+    fn exact_card_cannot_silently_become_a_kind_grant() {
+        let mut f = fixture("ask");
+        let original = prepare_inert(&mut f, "exact-first", "alpha");
+        let owner = ActorRef::User { user_id: crate::current_user::CURRENT_USER_ID.into() };
+        let g = add_muse_grant(&mut f.database, &owner, &f.camp_id, &original, 1, "session", false).unwrap();
+        assert!(g.target.is_some());
+        let other = prepare_inert(&mut f, "exact-other", "beta");
+        let same = prepare_inert(&mut f, "exact-same", "alpha");
+        let status = |id: &str| -> String {
+            f.database.connection().query_row("SELECT status FROM approval WHERE id=?1",
+                [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(status(&other), "pending");
+        assert_eq!(status(&same), "approved");
+        assert!(revoke_muse_grant(&mut f.database, &owner, &f.camp_id, &g.id).unwrap());
     }
 
     /// The local-owner half of the admission is Core state, not model input:

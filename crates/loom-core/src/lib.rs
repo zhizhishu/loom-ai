@@ -36,6 +36,10 @@ mod runtime_fleet;
 mod runtime_mcp;
 
 pub mod action;
+pub mod mikka_worker_signals;
+pub mod muse_fastloop;
+pub mod muse_grants;
+pub mod muse_memory;
 pub mod agent_identity;
 pub mod agent_profile;
 pub mod agent_run_file_change;

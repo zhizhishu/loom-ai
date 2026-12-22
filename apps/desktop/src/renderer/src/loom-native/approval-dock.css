@@ -1,9 +1,9 @@
 /* Workspace-native review surfaces. All selectors stay within these components. */
 .ln-permission-wrap { position: relative; display: inline-flex; max-width: 100%; }
 .ln-permission-wrap .ln-permission-chip,
-.ln-review-actions button, .ln-review-scopes button, .ln-review-toolbar .ln-batch-reject,
+.ln-review-actions button, .ln-review-toolbar .ln-batch-reject,
 .ln-review-dock .ln-batch-reject, .ln-review-toolbar .ln-batch-approve,
-.ln-review-dock .ln-batch-approve, .ln-review-heading .ln-review-close {
+.ln-review-dock .ln-batch-approve {
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
   min-height: 30px; padding: .32rem .75rem; border: 1px solid var(--ln-line); border-radius: 999px;
   background: var(--ln-card); color: var(--ln-text); font: inherit; font-size: 12px;
@@ -46,13 +46,9 @@
 .ln-review-lead > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ln-muted); font-size: 12px; }
 .ln-review-link { display: inline-flex; align-items: center; gap: .24rem; color: var(--ln-blue); font-size: 12px; font-weight: 600; }
 .ln-review-drawer { min-width: 0; max-width: 100%; width: 100%; box-sizing: border-box; padding: 1rem; color: var(--ln-text); }
-.ln-review-heading, .ln-review-toolbar, .ln-review-item header, .ln-review-byline,
-.ln-review-actions, .ln-review-disclosure, .ln-review-clear, .ln-review-select { display: flex; align-items: center; gap: .55rem; }
-.ln-review-heading, .ln-review-toolbar { justify-content: space-between; gap: .7rem; }
-.ln-review-heading > div > span { color: var(--ln-muted); font-size: 10px; font-weight: 650; letter-spacing: .1em; }
-.ln-review-heading h2 { margin: .1rem 0; font-size: 19px; line-height: 1.3; color: var(--ln-text); }
-.ln-review-heading small { display: inline-block; vertical-align: middle; padding: 1px 7px; border-radius: 999px; background: var(--ln-card); font-size: 12px; }
-.ln-review-heading .ln-review-close { padding: 5px; width: 32px; height: 32px; }
+.ln-review-toolbar, .ln-review-item header, .ln-review-byline,
+.ln-review-actions, .ln-review-disclosure, .ln-review-clear { display: flex; align-items: center; gap: .55rem; }
+.ln-review-toolbar { justify-content: space-between; gap: .7rem; }
 .ln-review-toolbar { flex-wrap: wrap; margin: .6rem 0 1rem; font-size: 12px; color: var(--ln-muted); }
 .ln-review-stack { display: grid; gap: .75rem; }
 .ln-review-item {
@@ -63,7 +59,7 @@
 .ln-review-item header, .ln-review-byline { flex-wrap: wrap; color: var(--ln-muted); font-size: 12px; }
 .ln-review-risk { display: inline-block; padding: .17rem .55rem; font-size: 11px; font-weight: 650; border-radius: 999px; }
 .ln-review-item h3 { margin: .5rem 0 .2rem; font-size: 15px; line-height: 1.45; color: var(--ln-text); white-space: pre-wrap; }
-.ln-review-reason, .ln-review-item .ln-review-scopes small { color: var(--ln-muted); font-size: 12px; white-space: pre-wrap; }
+.ln-review-reason { color: var(--ln-muted); font-size: 12px; white-space: pre-wrap; }
 .ln-review-item .ln-review-disclosure {
   padding: .45rem 0; border: 0; background: transparent; color: var(--ln-blue);
   font-size: 12px; font-weight: 600; cursor: pointer; text-align: start;
@@ -75,15 +71,29 @@
 .ln-review-args pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, monospace; }
 .ln-review-actions { flex-wrap: wrap; margin: .25rem 0; }
 .ln-review-actions button { min-height: 34px; }
-.ln-review-item .ln-review-actions button { flex: 1 1 auto; }
+.ln-review-item .ln-review-actions { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: .4rem; }
+.ln-review-item .ln-review-actions button { min-width: 0; white-space: normal; padding-inline: .6rem; }
+.ln-review-toolbar-actions, .ln-review-dock-actions { max-width: 100%; flex-wrap: wrap; }
+.ln-review-more { min-width: 36px; }
+.ln-review-menu, .ln-review-grants { border: 1px solid var(--ln-line); border-radius: 12px; background: var(--ln-card); }
+.ln-review-menu { display: grid; gap: .15rem; padding: .4rem; margin-top: .35rem; }
+.ln-review-menu small { padding: .35rem .5rem .12rem; color: var(--ln-muted); }
+.ln-review-menu button, .ln-review-grants button, .ln-review-grant-error button { font: inherit; font-size: 12px; color: var(--ln-text); background: transparent; border: 0; cursor: pointer; }
+.ln-review-menu button { text-align: start; padding: .45rem .5rem; border-radius: 7px; overflow-wrap: anywhere; }
+.ln-review-menu button:hover { background: var(--ln-bg); }
+.ln-review-grants { margin-bottom: .7rem; padding: .45rem .65rem; font-size: 12px; overflow-wrap: anywhere; }
+.ln-review-grants summary { cursor: pointer; }
+.ln-review-grants > div { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .45rem; padding-block: .35rem; }
+.ln-review-grants small { margin-inline-start: .4rem; color: var(--ln-muted); }
+.ln-review-grants button, .ln-review-grant-error button { text-decoration: underline; }
+[data-theme="day"] :is(.ln-review-dock,.ln-review-toolbar) .ln-batch-reject,
+[data-theme="day"] .ln-review-item .ln-review-actions button:not(.is-primary) { color: #273345; border: 1px solid #65758a; background: #fff; }
+.ln-review-grant-error { font-size: 12px; color: var(--ln-muted); }
 .ln-review-confirm { display: grid; gap: .4rem; padding: .7rem; background: var(--ln-card); border-radius: 12px; font-size: 13px; }
-.ln-review-scopes { display: grid; gap: .45rem; }
-.ln-review-scopes > div { display: grid; justify-items: start; gap: .2rem; }
-.ln-review-select { width: fit-content; font-size: 12px; color: var(--ln-muted); cursor: pointer; margin-top: .55rem; }
 .ln-review-clear { padding: 1rem .1rem; color: var(--ln-muted); }
 :is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button:disabled { opacity: .57; cursor: default; }
 :is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button:focus-visible { outline: 2px solid var(--ln-focus); outline-offset: 2px; }
-:is(.ln-review-actions, .ln-review-scopes) button:enabled:active, .ln-permission-chip:enabled:active { transform: translateY(1px); }
+.ln-review-actions button:enabled:active, .ln-permission-chip:enabled:active { transform: translateY(1px); }
 @media (max-width: 620px) {
   .ln-review-dock { flex-wrap: wrap; }
   .ln-review-dock .ln-review-open { flex-basis: 100%; }

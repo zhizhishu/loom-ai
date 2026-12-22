@@ -362,7 +362,10 @@ impl MemoryRetrievalService {
                 continue;
             }
             let snippet_limit = snippet_budget.min(MEMORY_SEARCH_SNIPPET_MAX_BYTES);
-            let snippet = truncate_utf8(&raw_snippet, snippet_limit);
+            let snippet = if raw_snippet.len() > snippet_limit && snippet_limit >= '…'.len_utf8() {
+                let mut excerpt = truncate_utf8(&raw_snippet, snippet_limit - '…'.len_utf8());
+                excerpt.push('…'); excerpt
+            } else { truncate_utf8(&raw_snippet, snippet_limit) };
             snippet_budget = snippet_budget.saturating_sub(snippet.len());
             let kind = memory.kind.context("active Memory has no Kind")?;
             let scope_identity = authorized_scope_identity(&memory, &identity.run.agent_id)?;
@@ -1268,8 +1271,12 @@ fn lexical_matches(
     if terms.is_empty() {
         return Vec::new();
     }
+    let field_text: Vec<String> = accessible.iter().map(|m| std::iter::once(m.body.as_deref().unwrap_or(""))
+        .chain(m.keys.iter().map(String::as_str)).collect::<Vec<_>>().join("\n")).collect();
+    let corpus: Vec<_> = field_text.iter().map(String::as_str).collect();
+    let rarity = crate::muse_memory::idf_scores(query, &corpus);
     let mut ranked = Vec::new();
-    for memory in accessible {
+    for (memory, idf) in accessible.iter().zip(rarity) {
         if exact.iter().any(|hit| hit.memory_id == memory.id) {
             continue;
         }
@@ -1298,7 +1305,7 @@ fn lexical_matches(
         }
         if let Some((_, field, offset)) = first {
             ranked.push((
-                score,
+                idf, score,
                 SearchMatch {
                     memory_id: memory.id.clone(),
                     revision_id: memory.revision_id.clone(),
@@ -1308,14 +1315,14 @@ fn lexical_matches(
             ));
         }
     }
-    ranked.sort_by(|(ls, left), (rs, right)| {
-        rs.cmp(ls)
+    ranked.sort_by(|(li, ls, left), (ri, rs, right)| {
+        ri.total_cmp(li).then_with(|| rs.cmp(ls))
             .then_with(|| left.memory_id.cmp(&right.memory_id))
     });
     ranked
         .into_iter()
         .take(remaining)
-        .map(|(_, hit)| hit)
+        .map(|(_, _, hit)| hit)
         .collect()
 }
 
