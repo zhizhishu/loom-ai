@@ -9,11 +9,11 @@ pub mod control;
 #[cfg(all(test, feature = "extended-tests"))]
 mod control_tests;
 pub(crate) mod pptx_preview;
-pub(crate) mod thread_workspace_files;
 pub(crate) mod remote_artifact;
 /// The bytes of a registered local artifact, archived so a later verification re-reads what was
 /// registered instead of whatever the workspace file holds now.
 pub(crate) mod snapshot;
+pub(crate) mod thread_workspace_files;
 /// The pure watchdog decision table ported from Mikka `lib/factory/watchdog.ts`: what a sweep
 /// should do for one observed Task, judged against an explicit `now` and no I/O of its own.
 pub(crate) mod watchdog;

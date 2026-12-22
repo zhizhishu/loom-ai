@@ -1,7 +1,7 @@
 // Stage an offline, regular-file Node tree. pnpm links, including version conflicts,
 // are resolved from each importer, not flattened by name or copied from the checkout wholesale.
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createRequire, isBuiltin } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const roots = ['exceljs', 'docx', 'pptxgenjs', 'pdf-lib']
@@ -52,6 +52,7 @@ export function stageOfficeRuntime(repository, destination) {
     const { manifest: m, source, target } = queue[i]
     const deps = { ...m.peerDependencies, ...m.dependencies, ...m.optionalDependencies }
     for (const name of Object.keys(deps).sort()) {
+      if (isBuiltin(name)) continue
       stage(name, source, target, Object.hasOwn(m.optionalDependencies ?? {}, name)
         || (m.peerDependenciesMeta?.[name]?.optional === true && !Object.hasOwn(m.dependencies ?? {}, name)))
     }

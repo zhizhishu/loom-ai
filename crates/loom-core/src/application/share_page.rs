@@ -130,8 +130,11 @@ impl Core {
                     })?;
                 let auto_confirmed = {
                     let db = self.database.lock().await;
-                    crate::action::bot_full_permission_conn(db.connection(), &authenticated.agent_id)
-                        .unwrap_or(false)
+                    crate::action::bot_full_permission_conn(
+                        db.connection(),
+                        &authenticated.agent_id,
+                    )
+                    .unwrap_or(false)
                 };
                 if auto_confirmed {
                     self.share_pending.record_dialog_confirm(

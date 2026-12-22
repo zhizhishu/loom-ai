@@ -4195,11 +4195,17 @@ fn evaluate_policy(effective_config: &Value, action_kind: &str) -> Result<Policy
     })
 }
 
-pub(crate) fn bot_full_permission(transaction: &rusqlite::Transaction<'_>, agent_id: &str) -> Result<bool> {
+pub(crate) fn bot_full_permission(
+    transaction: &rusqlite::Transaction<'_>,
+    agent_id: &str,
+) -> Result<bool> {
     bot_full_permission_conn(transaction, agent_id)
 }
 
-pub(crate) fn bot_full_permission_conn(conn: &rusqlite::Connection, agent_id: &str) -> Result<bool> {
+pub(crate) fn bot_full_permission_conn(
+    conn: &rusqlite::Connection,
+    agent_id: &str,
+) -> Result<bool> {
     let state: Option<String> = conn
         .query_row(
             "SELECT state_json FROM creation_preferences WHERE singleton=1",
@@ -6821,27 +6827,65 @@ mod tests {
         let service = ActionSafetyService::default();
         let prep_deny = prepare_envelope(&f, "batch-deny-action");
         service.prepare_action(&mut f.database, &prep_deny).unwrap();
-        let (deny_id, deny_ver): (String, i64) = f.database.connection().query_row(
-            "SELECT id, version FROM approval WHERE action_id='batch-deny-action'", [],
-            |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
-        let no = user_envelope("batch-review-negative", Some(&f.camp_id),
-            ResolveActionApprovalCommand { approval_id: deny_id.clone(), option_id: "core.deny".into(),
-                expected_version: deny_ver, reason: None });
+        let (deny_id, deny_ver): (String, i64) = f
+            .database
+            .connection()
+            .query_row(
+                "SELECT id, version FROM approval WHERE action_id='batch-deny-action'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let no = user_envelope(
+            "batch-review-negative",
+            Some(&f.camp_id),
+            ResolveActionApprovalCommand {
+                approval_id: deny_id.clone(),
+                option_id: "core.deny".into(),
+                expected_version: deny_ver,
+                reason: None,
+            },
+        );
         let result = service.resolve_batch_item(&mut f.database, &no).unwrap();
         assert_eq!(result.result.payload["decision"], "denied");
-        assert!(service.resolve_batch_item(&mut f.database, &no).unwrap().replayed);
+        assert!(
+            service
+                .resolve_batch_item(&mut f.database, &no)
+                .unwrap()
+                .replayed
+        );
 
         let prep_allow = prepare_envelope(&f, "batch-allow-action");
-        service.prepare_action(&mut f.database, &prep_allow).unwrap();
-        let (allow_id, allow_ver): (String, i64) = f.database.connection().query_row(
-            "SELECT id, version FROM approval WHERE action_id='batch-allow-action'", [],
-            |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
-        let allow = user_envelope("batch-review-positive", Some(&f.camp_id),
-            ResolveActionApprovalCommand { approval_id: allow_id.clone(), option_id: "core.allow_once".into(),
-                expected_version: allow_ver, reason: None });
+        service
+            .prepare_action(&mut f.database, &prep_allow)
+            .unwrap();
+        let (allow_id, allow_ver): (String, i64) = f
+            .database
+            .connection()
+            .query_row(
+                "SELECT id, version FROM approval WHERE action_id='batch-allow-action'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let allow = user_envelope(
+            "batch-review-positive",
+            Some(&f.camp_id),
+            ResolveActionApprovalCommand {
+                approval_id: allow_id.clone(),
+                option_id: "core.allow_once".into(),
+                expected_version: allow_ver,
+                reason: None,
+            },
+        );
         let approved = service.resolve_batch_item(&mut f.database, &allow).unwrap();
         assert_eq!(approved.result.payload["decision"], "approved");
-        assert!(service.resolve_batch_item(&mut f.database, &allow).unwrap().replayed);
+        assert!(
+            service
+                .resolve_batch_item(&mut f.database, &allow)
+                .unwrap()
+                .replayed
+        );
         let count: i64 = f.database.connection().query_row(
             "SELECT count(*) FROM event_log WHERE event_type='approval.resolved' AND entity_id IN (?1, ?2)",
             [&deny_id, &allow_id], |r| r.get(0)).unwrap();
