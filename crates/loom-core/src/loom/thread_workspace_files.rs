@@ -117,7 +117,7 @@ fn extension(name: &str) -> String {
         .to_ascii_lowercase()
 }
 #[cfg(unix)]
-fn child(dir: &File, name: &OsStr, directory: bool) -> Result<File> {
+fn child_entry(dir: &File, name: &OsStr, directory: bool, _reject_hidden: bool) -> Result<File> {
     use std::os::{
         fd::{AsRawFd, FromRawFd},
         unix::ffi::OsStrExt,
@@ -136,21 +136,33 @@ fn child(dir: &File, name: &OsStr, directory: bool) -> Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 #[cfg(windows)]
-fn child(dir: &File, name: &OsStr, directory: bool) -> Result<File> {
+fn child_entry(dir: &File, name: &OsStr, directory: bool, reject_hidden: bool) -> Result<File> {
     use crate::platform::windows_file_tree::{
         NodeKind, inspect_node, open_child_without_following,
     };
     let file = open_child_without_following(dir, name)?;
     let info = inspect_node(&file)?;
-    ensure!(
-        info.fingerprint.attributes & 0x6 == 0,
-        "hidden_workspace_entry"
-    );
+    if reject_hidden {
+        ensure!(
+            info.fingerprint.attributes & 0x6 == 0,
+            "hidden_workspace_entry"
+        );
+    }
     ensure!(
         !directory || info.kind == NodeKind::Directory,
         "invalid_workspace_directory"
     );
     Ok(file)
+}
+fn child(dir: &File, name: &OsStr, directory: bool) -> Result<File> {
+    child_entry(dir, name, directory, true)
+}
+fn is_not_found(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })
 }
 fn open_directory(path: &Path) -> Result<File> {
     ensure!(path.is_absolute(), "invalid_workspace_root");
@@ -169,7 +181,9 @@ fn open_directory(path: &Path) -> Result<File> {
     #[cfg(windows)]
     let mut dir = crate::platform::windows_file_tree::open_volume_root_for_traversal(&anchor)?;
     for name in names {
-        dir = child(&dir, name, true)?;
+        // System ancestors such as C:\Users\<user>\AppData carry FILE_ATTRIBUTE_HIDDEN on Windows;
+        // enforce hidden-entry filtering only inside the workspace root, never on ancestor hops.
+        dir = child_entry(&dir, name, true, false)?;
     }
     Ok(dir)
 }
@@ -327,24 +341,13 @@ pub(crate) fn handle(
     let (root, dir) = if binding.isolated {
         match open_directory(&per_thread) {
             Ok(dir) => (per_thread, dir),
-            Err(err)
-                if err
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                match open_directory(&canonical) {
-                    Ok(dir) => (canonical, dir),
-                    Err(e2)
-                        if listing
-                            && e2
-                                .downcast_ref::<std::io::Error>()
-                                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-                    {
-                        return Ok(json!([]));
-                    }
-                    Err(_) => anyhow::bail!("thread_workspace_unavailable"),
+            Err(err) if is_not_found(&err) => match open_directory(&canonical) {
+                Ok(dir) => (canonical, dir),
+                Err(e2) if listing && is_not_found(&e2) => {
+                    return Ok(json!([]));
                 }
-            }
+                Err(_) => anyhow::bail!("thread_workspace_unavailable"),
+            },
             Err(_) => anyhow::bail!("thread_workspace_unavailable"),
         }
     } else {

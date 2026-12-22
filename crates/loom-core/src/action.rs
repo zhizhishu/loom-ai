@@ -5515,9 +5515,6 @@ mod tests {
             execution_epoch: 1,
         };
         let mut snapshot = crate::creation_preferences::Snapshot::default();
-        snapshot
-            .bot_control_modes
-            .insert("agent_2".into(), "full".into());
         fixture
             .database
             .connection()
@@ -6361,6 +6358,45 @@ mod tests {
             )
             .unwrap();
         assert_eq!(action_status, "failed");
+        // Owner-explicit per-bot full permission auto-approves workspace runs with an audit ledger,
+        // while an explicit `deny` owner policy below still overrides it.
+        snapshot
+            .bot_control_modes
+            .insert("agent_2".into(), "full".into());
+        fixture
+            .database
+            .connection()
+            .execute(
+                "UPDATE creation_preferences SET state_json=?1",
+                [serde_json::to_string(&snapshot).unwrap()],
+            )
+            .unwrap();
+        let mut full_auto = request.clone();
+        full_auto.request_id = "bot_full_workspace_request".into();
+        service
+            .prepare_workspace_run(&mut fixture.database, &auth, full_auto.clone())
+            .unwrap();
+        assert_eq!(
+            service
+                .workspace_run_status(&fixture.database, &auth, &full_auto.request_id)
+                .unwrap()
+                .unwrap()
+                .1["state"],
+            "awaitingExecution"
+        );
+        let full_resolution: String = fixture
+            .database
+            .connection()
+            .query_row(
+                "SELECT resolution_code FROM approval WHERE action_id=?1",
+                [format!("action_{}", full_auto.request_id)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(full_resolution, "bot_full_permission");
+        service
+            .cancel_workspace_run(&mut fixture.database, &auth, &full_auto.request_id)
+            .unwrap();
         snapshot
             .owner_permissions
             .insert("workspace_run".into(), "deny".into());
