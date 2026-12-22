@@ -4,6 +4,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { hostServerTargetKey, serverTarget } from './lib/sidecar-targets.mjs'
+import { stageOfficeRuntime } from './lib/server-office-runtime.mjs'
 import { stageCospanRuntime } from './lib/server-cospan-runtime.mjs'
 import { archiveServerPackage } from './lib/server-archive.mjs'
 import { inspectLinuxServerAbi } from './lib/linux-server-abi.mjs'
@@ -113,6 +114,7 @@ try {
   cpSync(join(repository, 'skills'), join(destination, 'skills'), { recursive: true })
   if (target.platform === 'linux') stageCospanRuntime(repository, destination)
   stageCanvasRuntime(repository, destination)
+  stageOfficeRuntime(repository, destination)
   mkdirSync(join(destination, 'scripts/loom-computer-bridge'), { recursive: true })
   copyFileSync(
     join(repository, 'scripts/lib/computer-agent-mcp-bridge.mjs'),

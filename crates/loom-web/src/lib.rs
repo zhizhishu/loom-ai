@@ -739,6 +739,7 @@ fn routes(state: WebState, builtin: Arc<builtin_computer::BuiltinComputer>) -> R
         )
         .route("/uploads/reconcile", post(uploads::reconcile))
         .route("/downloads", post(downloads::prepare))
+        .route("/threads/{thread_id}/workspace-file", get(thread_workspace_download))
         .route("/auth/me/export", get(member_export::export))
         .route("/attachments", post(resources::attachment))
         // These handlers derive their root/Core solely from the authenticated Session.
@@ -1018,6 +1019,7 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
         && !member_export_query
         && !member_directory_query
         && !pdfjs_worker_query
+        && workspace_download_path(req.method(),req.uri().path(),settings_query).is_none()
         && builtin_computer::ticket_query(req.method(), req.uri()).is_none()
     {
         // Ordinary credentials and API parameters have no query representation.
@@ -2257,6 +2259,119 @@ struct OperationRequest {
     params: Value,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BrowserRequest {
+    Existing(OperationRequest),
+    Workspace(WorkspaceRequest),
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceRequest { operation: WorkspaceMethod, params: Value }
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+enum WorkspaceMethod {
+    #[serde(rename="thread.workspace.files")] Files,
+    #[serde(rename="thread.workspace.file.preview")] Preview,
+    #[serde(rename="action.approval.resolve_batch")] Decisions,
+}
+impl WorkspaceMethod {
+    fn wire(self) -> &'static str { match self {
+        Self::Files => "thread.workspace.files",
+        Self::Preview => "thread.workspace.file.preview",
+        Self::Decisions => "action.approval.resolve_batch",
+    } }
+}
+
+fn workspace_file_params(method: &str, p: &Value) -> bool {
+    let Some(obj) = p.as_object() else { return false; };
+    if !p["threadId"].as_str().is_some_and(|id| loom_core::camp_id::ThreadId::parse(id).is_ok()) { return false; }
+    match method {
+        "thread.workspace.files" => obj.len()==1,
+        "thread.workspace.file.preview" => obj.keys().all(|s| matches!(s.as_str(),"threadId"|"relativePath"|"download"))
+            && p["relativePath"].as_str().is_some_and(|s| !s.is_empty() && s.len()<=1536)
+            && obj.get("download").is_none_or(Value::is_boolean),
+        _ => false,
+    }
+}
+
+async fn workspace_result(state: &WebState, session: &Arc<Session>, method: WorkspaceMethod, params: Value)
+    -> std::result::Result<Value, Response> {
+    let _transition = state.multiuser.identity_transition.read().await;
+    let role = session_role(state,session).ok_or_else(|| error(StatusCode::UNAUTHORIZED,"session_required"))?;
+    let id = params["threadId"].as_str()
+        .filter(|id| loom_core::camp_id::ThreadId::parse(id).is_ok())
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST,"invalid_thread"))?;
+    let owner = role==UserRole::Owner && session.is_cloud_owner();
+    if (role==UserRole::Owner && !owner) || (method==WorkspaceMethod::Decisions && !owner) {
+        return Err(error(StatusCode::FORBIDDEN,"owner_only"));
+    }
+    if method!=WorkspaceMethod::Decisions && !workspace_file_params(method.wire(),&params) {
+        return Err(error(StatusCode::BAD_REQUEST,"invalid_workspace_query"));
+    }
+    if owner && state.multiuser.enabled() && !state.multiuser.camp_visible(&session.cloud_user_id,id) {
+        return Err(error(StatusCode::NOT_FOUND,"resource_not_found"));
+    }
+    let editor = DraftClient::verified_web(&session.client_id)
+        .map_err(|_|error(StatusCode::UNAUTHORIZED,"session_required"))?;
+    let _permit = state.requests.clone().try_acquire_owned()
+        .map_err(|_|error(StatusCode::TOO_MANY_REQUESTS,"request_capacity"))?;
+    let query = async {
+        if owner {
+            state.core.request_for_editor_as_owner(method.wire(),params,editor,true).await
+        } else {
+            let tenant_key = session_tenant_key(session).context("tenant_required")?;
+            let tenant = state.tenants.get_or_open(tenant_key).await?;
+            tenant.core.request_for_editor_as_owner(method.wire(),params,editor,false).await
+        }
+    };
+    let reply = tokio::time::timeout(Duration::from_secs(80),query).await
+        .map_err(|_|error(StatusCode::GATEWAY_TIMEOUT,"result_unavailable"))?
+        .map_err(|_|error(StatusCode::SERVICE_UNAVAILABLE,"core_unavailable"))?;
+    if !state.sessions.is_live(session) { return Err(error(StatusCode::UNAUTHORIZED,"session_required")); }
+    if reply.error.is_some() { return Err(error(StatusCode::UNPROCESSABLE_ENTITY,"workspace_request_failed")); }
+    reply.result.ok_or_else(||error(StatusCode::SERVICE_UNAVAILABLE,"result_unavailable"))
+}
+
+fn workspace_download_path(method: &Method, route: &str, query: &str) -> Option<String> {
+    let id=route.strip_prefix("/api/v1/threads/")?.strip_suffix("/workspace-file")?;
+    if *method!=Method::GET || loom_core::camp_id::ThreadId::parse(id).is_err() || query.len()>6144 { return None; }
+    let mut path=None;
+    let mut download=false;
+    for (k,v) in url::form_urlencoded::parse(query.as_bytes()) {
+        match k.as_ref() {
+            "path" if path.is_none() && !v.is_empty() && v.len()<=1536 => path=Some(v.into_owned()),
+            "download" if !download && v=="1" => download=true,
+            _ => return None,
+        }
+    }
+    if download { path } else { None }
+}
+
+async fn thread_workspace_download(State(state):State<WebState>,Extension(session):Extension<Arc<Session>>,
+    Path(id):Path<String>,axum::extract::OriginalUri(uri):axum::extract::OriginalUri) -> Response {
+    use base64::{Engine as _,engine::general_purpose::STANDARD};
+    let Some(path)=workspace_download_path(&Method::GET,uri.path(),uri.query().unwrap_or("")) else {
+        return error(StatusCode::BAD_REQUEST,"invalid_download_query");
+    };
+    let result=workspace_result(&state,&session,WorkspaceMethod::Preview,
+        json!({"threadId":id,"relativePath":path,"download":true})).await;
+    let source=match result { Ok(v)=>v, Err(r)=>return r };
+    if source["kind"]!="download" { return error(StatusCode::CONFLICT,"source_changed"); }
+    let Some(bytes)=source["bytesBase64"].as_str().and_then(|s|STANDARD.decode(s).ok()) else {
+        return error(StatusCode::SERVICE_UNAVAILABLE,"download_unavailable");
+    };
+    if source["byteSize"].as_u64()!=Some(bytes.len() as u64) { return error(StatusCode::CONFLICT,"source_changed"); }
+    let name=source["fileName"].as_str().unwrap_or("download");
+    let encoded: String=name.as_bytes().iter().map(|b|format!("%{b:02X}")).collect();
+    let mut response=Body::from(bytes).into_response();
+    response.headers_mut().insert(header::CONTENT_TYPE,HeaderValue::from_static("application/octet-stream"));
+    if let Ok(value)=HeaderValue::from_str(&format!("attachment; filename=\"download\"; filename*=UTF-8''{encoded}")) {
+        response.headers_mut().insert(header::CONTENT_DISPOSITION,value);
+    }
+    response
+}
+
 fn scope_web_create_command_id(
     user: &str,
     op: &operations::Operation,
@@ -2311,12 +2426,17 @@ fn operation_owner_denial(operation: operations::Operation, role: UserRole) -> O
 async fn request(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
-    body: std::result::Result<Json<OperationRequest>, axum::extract::rejection::JsonRejection>,
+    body: std::result::Result<Json<BrowserRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let _transition = state.multiuser.identity_transition.read().await;
-    let Ok(Json(mut body)) = body else {
-        return error(StatusCode::BAD_REQUEST, "operation_not_admitted");
+    let mut body = match body {
+        Ok(Json(BrowserRequest::Existing(body))) => body,
+        Ok(Json(BrowserRequest::Workspace(body))) => return match workspace_result(&state,&session,body.operation,body.params).await {
+            Ok(value) => Json(json!({"result":value,"error":null})).into_response(),
+            Err(response) => response,
+        },
+        Err(_) => return error(StatusCode::BAD_REQUEST, "operation_not_admitted"),
     };
+    let _transition = state.multiuser.identity_transition.read().await;
     // Which runtime serves this request is decided by the live identity, not by the
     // Session row alone: a member runs on its own tenant child and never on the
     // Owner's Core, the Owner's event log, a Host node or a Host path.
@@ -2524,6 +2644,8 @@ fn optional_text(value: Option<&Value>, max: usize) -> bool {
 // by inheriting a namespace. Native agent execution remains off for members.
 pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> bool {
     match method {
+        // These two reads additionally require an existing local thread and its bound tenant root.
+        "thread.workspace.files" | "thread.workspace.file.preview" => workspace_file_params(method,params),
         "camp.messages.send" => params.as_object().is_some_and(|p| {
             p.keys().all(|k|matches!(k.as_str(), "commandId"|"threadId"|"content"|"sourceAttachments"|"quotes"|"replyToThreadMessageId"|"execution"|"deliveryMode"|"steerTargets"))
             && p.get("quotes").is_none_or(|v|v.as_array().is_some_and(Vec::is_empty))

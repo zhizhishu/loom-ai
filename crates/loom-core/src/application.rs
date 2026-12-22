@@ -14054,6 +14054,75 @@ impl Core {
             }
             "shares.list" => self.handle_shares_list(&request.params).await,
             "shares.revoke" => self.handle_shares_revoke(&request.params).await,
+            "camp.workspace.files" | "camp.workspace.file.preview" => {
+                use loom_core::loom::thread_workspace_files as files;
+                let input: files::Input = serde_json::from_value(request.params.clone())?;
+                let binding = {
+                    let db = self.database.lock().await;
+                    files::binding(&db, &input.thread_id)?
+                };
+                let directory = self.data_dir.clone();
+                let thread_id = input.thread_id.clone();
+                let initial_binding = binding.clone();
+                let member = !(request.client.is_desktop() || request.is_owner);
+                let listing = request.method == "camp.workspace.files";
+                // Limit conversion work even if the requester disconnects. Never hold SQLite
+                // across a filesystem walk or while LibreOffice is running.
+                static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+                let slot = SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
+                    .clone().try_acquire_owned().context("workspace_preview_busy")?;
+                let result = tokio::task::spawn_blocking(move || {
+                    let _slot = slot;
+                    files::handle(binding, &directory, input, member, listing)
+                }).await??;
+                let db = self.database.lock().await;
+                anyhow::ensure!(initial_binding == files::binding(&db, &thread_id)?, "workspace_binding_changed");
+                Ok(result)
+            }
+            "action.approval.resolve_batch" => {
+                use sha2::{Digest, Sha256};
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase", deny_unknown_fields)]
+                struct Decision { approval_id: String, option_id: String, expected_version: Option<i64> }
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase", deny_unknown_fields)]
+                struct Batch { thread_id: ThreadId, decisions: Vec<Decision> }
+                anyhow::ensure!(request.client.is_desktop() || request.is_owner, "approval.user_required");
+                let batch: Batch = serde_json::from_value(request.params.clone())?;
+                anyhow::ensure!((1..=64).contains(&batch.decisions.len()), "approval.invalid_batch_size");
+                let mut seen = std::collections::HashSet::new();
+                for item in &batch.decisions {
+                    anyhow::ensure!(!item.approval_id.is_empty() && item.approval_id.len() <= 128
+                        && !item.option_id.is_empty() && item.option_id.len() <= 128
+                        && item.expected_version.unwrap_or(1) > 0
+                        && seen.insert(&item.approval_id), "approval.invalid_batch");
+                }
+                let mut resolved = Vec::new();
+                let mut failed = Vec::new();
+                let mut db = self.database.lock().await;
+                for item in &batch.decisions {
+                    // Missing version means only the original version, never silently the latest.
+                    let version = item.expected_version.unwrap_or(1);
+                    let key = serde_json::to_vec(&("loom.review.batch.v1", CURRENT_USER_ID,
+                        &batch.thread_id, &item.approval_id, &item.option_id, version))?;
+                    let digest = Sha256::digest(key);
+                    let command_id = uuid::Uuid::from_bytes(digest[..16].try_into()?).to_string();
+                    let envelope = ResolveActionApprovalParams {
+                        command_id, camp_id: batch.thread_id.clone(), approval_id: item.approval_id.clone(),
+                        expected_version: version, option_id: item.option_id.clone(),
+                        reason: Some("Explicit batch review".into()),
+                    }.envelope();
+                    match ActionSafetyService::default().resolve_batch_item(&mut db, &envelope) {
+                        Ok(ex) if ex.result.status == CommandResultStatus::Applied => {
+                            let decision = ex.result.payload["decision"].as_str().unwrap_or("resolved");
+                            resolved.push(json!({"approvalId":item.approval_id,"status":decision}));
+                        }
+                        Ok(ex) => failed.push(json!({"approvalId":item.approval_id,"error":ex.result.code})),
+                        Err(_) => failed.push(json!({"approvalId":item.approval_id,"error":"approval.result_unavailable"})),
+                    }
+                }
+                Ok(json!({"resolved": resolved, "failed": failed}))
+            }
             "action.approvals.resolve" => {
                 let params: ResolveActionApprovalParams =
                     serde_json::from_value(request.params.clone())?;

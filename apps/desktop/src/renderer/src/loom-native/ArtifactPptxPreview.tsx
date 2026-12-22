@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react'
+import { useViewerFullscreen } from './HtmlSandboxViewer'
 import type { InterfaceLanguage, LoomArtifactPptxPreview } from '@contracts'
 import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 
@@ -45,7 +47,16 @@ export function dependencyHint(value: string | null, language: InterfaceLanguage
   }
 }
 
-export function ArtifactPptxPreview({ preview, fileName }: { preview: LoomArtifactPptxPreview; fileName: string }) {
+export type ArtifactPptxPreviewProps = {
+  preview: LoomArtifactPptxPreview
+  fileName: string
+  compact?: boolean
+  /** One-based, as printed on the controls. */
+  initialSlide?: number
+  onRequestExpand?: () => void
+}
+
+export function ArtifactPptxPreview({ preview, fileName, ...controls }: ArtifactPptxPreviewProps) {
   const language = useInterfaceLanguage()
   if (preview.status === 'missing_dependency') {
     const hint = dependencyHint(preview.missingDependency, language)
@@ -62,12 +73,78 @@ export function ArtifactPptxPreview({ preview, fileName }: { preview: LoomArtifa
     </div>
   }
   if (preview.slides.length === 0) return <div className="ln-artifact-state" data-state="unavailable">{uiAttribute('这个 PPT 没有可显示的页面。')}</div>
-  return <div className="ln-artifact-pptx" aria-label={uiAttribute('{0} 逐页预览', fileName)}>
-    {preview.slides.map((slide, index) => <figure key={`${slide.label}-${index}`} className="ln-artifact-pptx-slide" data-hidden={slide.hidden ? 'true' : 'false'}>
-      {slide.jpegBase64
-        ? <img src={`data:image/jpeg;base64,${slide.jpegBase64}`} alt={uiAttribute('{0} 第 {1} 页 {2}', fileName, index + 1, slide.label)}/>
-        : <div className="ln-artifact-pptx-hidden" aria-label={uiAttribute('{0} 隐藏页占位', slide.label)}/>}
-      <figcaption>{index + 1} · {slide.label}</figcaption>
-    </figure>)}
+  return <Presentation key={JSON.stringify([fileName, controls.initialSlide])} preview={preview} fileName={fileName} {...controls}/>
+}
+
+// Interaction reference: movo PresentationEditor.vue (MIT). LOOM renders its own
+// immutable server page images; no editor, Fabric canvas or upstream code is bundled.
+function Presentation({ preview, fileName, compact = false, initialSlide = 1, onRequestExpand }: ArtifactPptxPreviewProps) {
+  const en = useInterfaceLanguage() === 'en'
+  const count = preview.slides.length
+  const clamp = (n: number) => Math.min(count, Math.max(1, Number.isFinite(n) ? Math.trunc(n) : 1))
+  const [requested, select] = useState(() => clamp(initialSlide))
+  const page = clamp(requested)
+  const [overview, setOverview] = useState(false)
+  const screen = useViewerFullscreen()
+  const small = compact && !screen.full
+  const strip = useRef<HTMLDivElement>(null)
+  const current = preview.slides[page - 1]
+  const prev = en ? 'Previous slide' : '上一页'
+  const next = en ? 'Next slide' : '下一页'
+  const move = (step: number) => select(n => clamp(clamp(n) + step))
+  const slideNumber = (n: number) => en ? `Slide ${n} / ${count}` : `第 ${n} / ${count} 页`
+  // Scope auto-scrolling to the strip. scrollIntoView would move the enclosing chat.
+  useEffect(() => {
+    const rail = strip.current
+    const item = rail?.querySelector<HTMLButtonElement>('[aria-current="page"]')
+    if (!rail || !item) return
+    const left = item.getBoundingClientRect().left - rail.getBoundingClientRect().left
+    if (left < 0) rail.scrollLeft += left
+    else if (left + item.offsetWidth > rail.clientWidth) rail.scrollLeft += left + item.offsetWidth - rail.clientWidth
+  }, [page, small, overview, screen.full])
+  const image = (n: number, thumbnail = false) => {
+    const slide = preview.slides[n - 1]
+    return slide.jpegBase64
+      ? <img src={`data:image/jpeg;base64,${slide.jpegBase64}`} alt={thumbnail ? '' : `${fileName} · ${slideNumber(n)} · ${slide.label}`} loading={thumbnail ? 'lazy' : 'eager'}/>
+      : <span className="ln-slide-empty">{slide.hidden ? (en ? 'Hidden slide' : '隐藏页') : (en ? 'No slide image' : '暂无页图')}</span>
+  }
+  const showAll = overview && !small && !screen.full
+  return <div ref={screen.host} className="ln-reader ln-slide-reader" tabIndex={0} data-compact={small} data-full={screen.full}
+    aria-label={uiAttribute('{0} 逐页预览', fileName)} onKeyDown={event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return
+      if (event.key === ' ' && event.target instanceof HTMLElement && event.target.closest('button')) return
+      const delta = ['ArrowRight', 'ArrowDown', ' '].includes(event.key) ? 1 : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 0
+      if (delta) { event.preventDefault(); event.stopPropagation(); setOverview(false); move(delta) }
+    }}>
+    {!showAll ? <div className="ln-slide-stage" data-page={page} data-hidden={current.hidden} onClick={e => {
+      if (!(e.target instanceof HTMLElement && e.target.closest('button'))) screen.host.current?.focus({ preventScroll: true })
+    }}>
+      {image(page)}
+      <button type="button" className="ln-slide-arrow back" aria-label={prev} disabled={page <= 1} onClick={() => move(-1)}>‹</button>
+      <button type="button" className="ln-slide-arrow forward" aria-label={next} disabled={page >= count} onClick={() => move(1)}>›</button>
+    </div> : <div className="ln-slide-overview">
+      {preview.slides.map((slide, index) => <button type="button" key={index} data-hidden={slide.hidden} aria-label={slideNumber(index + 1)}
+        onClick={() => { select(index + 1); setOverview(false); screen.host.current?.focus({ preventScroll: true }) }}>
+        <span>{image(index + 1, true)}</span><small>{index + 1} · {slide.label}</small>
+      </button>)}
+    </div>}
+    <div className="ln-reader-toolbar" role="group" aria-label={en ? 'Presentation controls' : '放映控制'}>
+      <span className="ln-reader-count" aria-live="polite">{slideNumber(page)}</span>
+      {!small && !screen.full && <>
+        <button type="button" aria-pressed={!showAll} onClick={() => setOverview(false)}>{en ? 'Slide' : '单页翻页'}</button>
+        <button type="button" aria-pressed={showAll} onClick={() => setOverview(true)}>{en ? 'Overview' : '全部纵览'}</button>
+      </>}
+      <button type="button" className="ln-reader-end" onClick={() => {
+        if (screen.full) screen.close()
+        else if (onRequestExpand && small) onRequestExpand()
+        else { setOverview(false); screen.open() }
+      }}>{screen.full ? (en ? 'Exit fullscreen' : '退出全屏') : small ? (en ? 'Expand' : '展开') : (en ? 'Present' : '全屏放映')}</button>
+    </div>
+    {!small && !screen.full && !showAll && <div className="ln-slide-strip" ref={strip} aria-label={en ? 'Slide thumbnails' : '幻灯片缩略图'}>
+      {preview.slides.map((slide, index) => <button key={index} type="button" aria-label={slideNumber(index + 1)}
+        title={slide.label} aria-current={index + 1 === page ? 'page' : undefined} onClick={() => select(index + 1)}>
+        {image(index + 1, true)}<small>{index + 1}</small>
+      </button>)}
+    </div>}
   </div>
 }

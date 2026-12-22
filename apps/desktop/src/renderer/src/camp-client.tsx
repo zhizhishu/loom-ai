@@ -15,6 +15,9 @@ export interface EditingRecovery { get(identity: string): unknown; set(identity:
 export type ThreadClient = Pick<LoomApi,
   'request' | 'singleChatAttachments' | 'platform'
 > & {
+  resolveApprovalsBatch?(input: import('@contracts').ResolveApprovalsBatchInput): Promise<import('@contracts').ResolveApprovalsBatchResult>
+  listThreadWorkspaceFiles?(input: { threadId: string }): Promise<import('@contracts').ThreadWorkspaceFile[]>
+  previewThreadWorkspaceFile?(input: { threadId: string; relativePath: string; download?: boolean }): Promise<import('@contracts').ThreadWorkspacePreview>
   missionAttachments: LoomApi['missionAttachments'] | null
   composerAttachments: Omit<LoomApi['composerAttachments'], 'preview'> & {
     preview(locator: import('@contracts').LocalAttachmentOwnerLocator): Promise<Omit<import('@contracts').AttachmentPreviewResult, 'preview'> & {
@@ -52,6 +55,22 @@ export type ThreadClient = Pick<LoomApi,
   }
 }
 
+/** Adapters keep their original authenticated request transport (including host and editor). */
+const workspaceClients = new WeakMap<ThreadClient, ThreadClient>()
+export function withThreadWorkspaceMethods(client: ThreadClient): ThreadClient {
+  const existing = workspaceClients.get(client)
+  if (existing) return existing
+  const wrapped: ThreadClient = Object.create(client)
+  wrapped.resolveApprovalsBatch = client.resolveApprovalsBatch?.bind(client) ??
+    (input => client.request('action.approval.resolve_batch', input))
+  wrapped.listThreadWorkspaceFiles = client.listThreadWorkspaceFiles?.bind(client) ??
+    (input => client.request('thread.workspace.files', input))
+  wrapped.previewThreadWorkspaceFile = client.previewThreadWorkspaceFile?.bind(client) ??
+    (input => client.request('thread.workspace.file.preview', input))
+  workspaceClients.set(client, wrapped)
+  return wrapped
+}
+
 const ThreadClientContext = createContext<ThreadClient | null>(null)
 
 export function ThreadClientProvider({ client, children }: {
@@ -60,7 +79,7 @@ export function ThreadClientProvider({ client, children }: {
   client: ThreadClient
   children: ReactNode
 }): React.JSX.Element {
-  return <ThreadClientContext.Provider value={client}><TaskCapabilityProvider client={client}>{children}</TaskCapabilityProvider></ThreadClientContext.Provider>
+  return <ThreadClientContext.Provider value={withThreadWorkspaceMethods(client)}><TaskCapabilityProvider client={client}>{children}</TaskCapabilityProvider></ThreadClientContext.Provider>
 }
 
 export function useOptionalThreadClient(): ThreadClient | null {

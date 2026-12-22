@@ -1,4 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { ApprovalDrawerPanel } from './ApprovalDrawerPanel'
+import { ChatFilePreviewDrawer } from './ChatFilePreviewDrawer'
+import { ArtifactXlsxPreview } from './ArtifactXlsxPreview'
+import type { ChatDeliveredFile } from './chat-file-delivery'
+import type { ActionApprovalView } from '@contracts'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { loomLatestCandidate, type LoomDispatch } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import type { HostWorkbench } from './host-services'
@@ -12,7 +17,7 @@ import { ChoiceMenu } from './Controls'
 import { WorkMap } from './WorkMap'
 import { ComputerWorkspace } from './ComputerWorkspace'
 import { modeFor, panelFor, scopedBundles, type WorkspacePanel, type WorkspaceScope } from './workspace-panel'
-import { artifactCandidateFacts, artifactReviewKind, artifactReviewLabel, type ArtifactReviewKind } from './artifact-service'
+import { readArtifactPreview, artifactCandidateFacts, artifactReviewKind, artifactReviewLabel, type ArtifactReviewKind } from './artifact-service'
 import { summarizeAttention, type AttentionFact } from './attention'
 import { ContinueAgentRunButton } from '../ContinueAgentRunButton'
 import { uiAttribute } from '../interface-language'
@@ -164,7 +169,45 @@ const PANELS: { id: WorkspacePanel; label: string; icon: IconName }[] = [
   { id: 'work', label: "工作", icon: 'board' }, { id: 'assets', label: "资产", icon: 'files' },
   { id: 'flow', label: "流程", icon: 'branch' }, { id: 'computer', label: "电脑", icon: 'computer' }
 ]
+function ArchivedTile({client, selection}: {client?:ThreadClient; selection:ArtifactSelection}) {
+  const {artifact,bundle}=selection
+  const ext=artifact.relativePath.split('.').at(-1)?.toLowerCase() ?? ''
+  const key=bundle.mission.missionId+':'+artifact.artifactId
+  const host=useRef<HTMLSpanElement>(null)
+  const [tile,setTile]=useState<{key:string;client:ThreadClient;src?:string;title?:string}|null>(null)
+  useEffect(()=>{
+    const node=host.current
+    if (!client || !node || !/^(?:html?|png|jpe?g|gif|webp)$/.test(ext) || artifact.sizeBytes>2*1024*1024) return
+    let current=true, url=''
+    const read=async()=>{
+      const r=await readArtifactPreview(client,bundle.mission.missionId,artifact.artifactId)
+      if (!current) return
+      if (r.status==='media' && r.media.kind==='image') {
+        url=URL.createObjectURL(new Blob([new Uint8Array(r.media.bytes)],{type:r.media.mediaType}));setTile({key,client,src:url})
+      } else if (r.status==='ready' && /^html?$/.test(ext)) {
+        // An inert text facsimile: never execute archived HTML or request its external assets in the asset list.
+        const title=/<(?:title|h1)\b[^>]*>([^<]{1,200})</i.exec(r.text.slice(0,32_768))?.[1]
+        if (title) setTile({key,client,title})
+      }
+    }
+    const observer=typeof IntersectionObserver==='undefined'? null:new IntersectionObserver(entries=>{
+      if(entries.some(e=>e.isIntersecting)){observer?.disconnect();void read().catch(()=>{})}
+    })
+    if(observer) observer.observe(node);else void read().catch(()=>{})
+    return ()=>{current=false;observer?.disconnect();if(url)URL.revokeObjectURL(url)}
+  },[key,client,ext,artifact.sizeBytes,bundle.mission.missionId,artifact.artifactId])
+  const live=tile?.key===key && tile.client===client?tile:null
+  return <span ref={host} className="ln-document-icon" aria-hidden="true" style={{width:68,height:50,borderRadius:10,overflow:'hidden',flexShrink:0,background:'var(--ln-panel, #e7edf2)'}}>
+    {live?.src?<img src={live.src} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}}/>:live?.title?
+      <span style={{display:'grid',gap:3,padding:5,fontSize:9,lineHeight:1.1,overflow:'hidden',textAlign:'left'}}><b>HTML</b>{live.title}</span>:
+      <span style={{display:'grid',justifyItems:'center',fontSize:9,lineHeight:1.1}}><Icon name="file" size={18}/>{ext.toUpperCase().slice(0,7)}</span>}
+  </span>
+}
+
 type Props = {
+  detail?:{threadId:string;file:ChatDeliveredFile|null}|null
+  approvals?: readonly ActionApprovalView[]; approvalBusy?:boolean; onShowReview?():void; onBack?():void
+  onResolve?(approvalId:string,optionId:string):void; onBatchApprove?():void; onBatchReject?():void
   questions?: PiQuestion[]
   agents: AgentProfile[]; bundles: WorkBundle[]; agent: AgentProfile | null; mode: InspectorMode; tab: InspectorTab
   onTab(tab: InspectorTab): void; onMode(mode: InspectorMode): void; onClose(): void; onExpand(): void; expanded: boolean
@@ -176,7 +219,7 @@ type Props = {
 }
 
 /** One contextual workspace: tabs change the view, never the selected conversation. */
-export function Inspector({ agents, bundles, questions = [], agent, mode, tab, onMode, onClose, onExpand, expanded,
+export function Inspector({ detail, approvals=[], approvalBusy=false, onShowReview, onBack, onResolve, onBatchApprove, onBatchReject, agents, bundles, questions = [], agent, mode, tab, onMode, onClose, onExpand, expanded,
   onArtifact, onOpenConversation, loading, client, theme = 'day', onManageAssistant, workbench,
   threadId = null, conversationTitle, onCreateWork, onConnectDevice, selectedTaskId: controlledTaskId, onTaskSelect }: Props) {
   const panel = panelFor(mode, tab)
@@ -214,7 +257,7 @@ export function Inspector({ agents, bundles, questions = [], agent, mode, tab, o
       // 成果行也读同一条规则：历史成果显示「已归档」，审查还在办时不会写成「等你」。
       const status = artifactReviewLabel(selection.reviewKind)
       return <button key={selection.artifact.artifactId} type="button" className="ln-asset-row" onClick={() => onArtifact(selection)}>
-      <span className="ln-document-icon"><Icon name="file" size={23}/></span><span><strong>{selection.artifact.relativePath.split(/[\\/]/).pop()}</strong><small>{selection.bundle.mission.title} · {relativeDate(selection.artifact.createdAt)}{status !== '' && <> · <span data-state={selection.reviewKind}>{status}</span></>}</small></span><Icon name="right" size={14}/>
+      <ArchivedTile client={client} selection={selection}/><span><strong>{selection.artifact.relativePath.split(/[\\/]/).pop()}</strong><small>{selection.bundle.mission.title} · {relativeDate(selection.artifact.createdAt)}{status !== '' && <> · <span data-state={selection.reviewKind}>{status}</span></>}</small></span><Icon name="right" size={14}/>
     </button>
     })}{!rows.length && <Empty className="ln-empty--dock">
       <EmptyHeader>
@@ -259,6 +302,17 @@ export function Inspector({ agents, bundles, questions = [], agent, mode, tab, o
       {scope === 'conversation' && threadId && <button type="button" className="ln-text-action" onClick={() => setScope('all')}>{uiAttribute("查看所有工作")}</button>}
     </EmptyContent>)}
   </Empty>}</div>
+  if (detail && detail.threadId===threadId && onBack && ((detail.file && client) || (!detail.file && onResolve && onBatchReject))) {
+    return <aside className={'ln-inspector ln-workspace-dock'+(expanded?' is-expanded':'')} aria-label={uiAttribute('工作空间面板')}>
+      <header className="ln-inspector-header"><button type="button" className="ln-text-action" onClick={onBack}><Icon name="left" size={15}/>工作空间</button>
+        <IconButton icon="expand" label={expanded?'还原面板':'展开面板'} onClick={onExpand}/><IconButton icon="close" label="关闭右侧面板" onClick={onClose}/></header>
+      <div className="ln-inspector-scroll">{detail.file && client?
+        <ChatFilePreviewDrawer file={detail.file} client={client} threadId={detail.threadId} onClose={onBack}
+          renderXlsx={(bytes,fileName)=><ArtifactXlsxPreview bytes={bytes} fileName={fileName}/>}/>:
+        onResolve && onBatchReject && <ApprovalDrawerPanel approvals={approvals} agents={agents} busy={approvalBusy} onResolve={onResolve}
+          onBatchApprove={onBatchApprove ?? onShowReview ?? onBack} onBatchReject={onBatchReject} onClose={onBack}/>}</div>
+    </aside>
+  }
   return <aside className={`ln-inspector ln-workspace-dock${expanded ? ' is-expanded' : ''}`} aria-label={uiAttribute("工作空间面板")}>
     {/* Current-conversation identity: the real member avatar, never a stand-in
         illustration. Header and tabs keep their own fixed rows below it. */}
@@ -267,7 +321,8 @@ export function Inspector({ agents, bundles, questions = [], agent, mode, tab, o
       <div className="ln-dock-hero-copy"><strong title={agent?.displayName || conversationTitle}>{agent?.displayName || conversationTitle || uiAttribute("工作空间")}</strong><small>{conversationTitle && conversationTitle !== agent?.displayName ? conversationTitle : agent ? uiAttribute("当前对话") : uiAttribute("还没选择助手")}</small></div>
     </div>
     <header className="ln-inspector-header"><div className="ln-dock-heading"><strong>{uiAttribute("工作空间")}</strong><small title={conversationTitle}>{conversationTitle || uiAttribute("查看任务和成果")}</small></div>
-      <div className="ln-inspector-header-actions">{panel === 'work' && onCreateWork && <IconButton icon="plus" label={uiAttribute("创建工作")} onClick={onCreateWork}/>}{searchable && <IconButton icon="search" label={uiAttribute("搜索工作空间")} onClick={() => {
+      <div className="ln-inspector-header-actions">{onShowReview && approvals.some(a=>a.status==='pending') &&
+        <button type="button" className="ln-text-action" onClick={onShowReview}>待审核 · {approvals.filter(a=>a.status==='pending').length}</button>}{panel === 'work' && onCreateWork && <IconButton icon="plus" label={uiAttribute("创建工作")} onClick={onCreateWork}/>}{searchable && <IconButton icon="search" label={uiAttribute("搜索工作空间")} onClick={() => {
         if (searchOpen) closeSearch()
         else { if (panel === 'work') setSelectedTaskId(null); setSearchOpen(true) }
       }}/>}<IconButton icon="expand" label={expanded ? uiAttribute("还原面板") : uiAttribute("展开面板")} onClick={onExpand}/><IconButton icon="close" label={uiAttribute("关闭右侧面板")} onClick={onClose}/></div>

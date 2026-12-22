@@ -9,6 +9,7 @@ pub mod control;
 #[cfg(all(test, feature = "extended-tests"))]
 mod control_tests;
 pub(crate) mod pptx_preview;
+pub(crate) mod thread_workspace_files;
 pub(crate) mod remote_artifact;
 /// The bytes of a registered local artifact, archived so a later verification re-reads what was
 /// registered instead of whatever the workspace file holds now.

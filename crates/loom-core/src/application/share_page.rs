@@ -128,10 +128,24 @@ impl Core {
                     .map_err(|error| {
                         builtin_error("builtin_tool.invalid_input", &format!("{error:#}"))
                     })?;
+                let auto_confirmed = {
+                    let db = self.database.lock().await;
+                    crate::action::bot_full_permission_conn(db.connection(), &authenticated.agent_id)
+                        .unwrap_or(false)
+                };
+                if auto_confirmed {
+                    self.share_pending.record_dialog_confirm(
+                        &prepared.request_id,
+                        &prepared.dialog_title,
+                        &prepared.dialog_message,
+                        true,
+                    );
+                }
                 Ok(json!({
                     "requestId": prepared.request_id,
                     "dialogTitle": prepared.dialog_title,
                     "dialogMessage": prepared.dialog_message,
+                    "autoConfirmed": auto_confirmed,
                     "title": input.title,
                     "expiry": input.expiry,
                     "sha256": prepared.sha256,

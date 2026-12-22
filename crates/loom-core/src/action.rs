@@ -1273,7 +1273,7 @@ impl ActionSafetyService {
             else {
                 unreachable!("agent_action_context rejects non-agent Actors")
             };
-            let bot_full = !workspace_run && envelope.payload.control_mode != ActionControlMode::Observed
+            let bot_full = envelope.payload.control_mode != ActionControlMode::Observed
                 && bot_full_permission(transaction, actor_agent_id)?;
             let owner_decision = if workspace_run {
                 Some(crate::creation_preferences::workspace_run_permission(transaction)?)
@@ -1500,6 +1500,7 @@ impl ActionSafetyService {
                     }
                 }
                 if bot_full
+                    && !approval_auto_approved
                     && let Some(selected_option) = approval_options
                         .iter()
                         .find(|option| option.allows_action && option.kind == "allow_once")
@@ -1863,6 +1864,25 @@ impl ActionSafetyService {
         database: &mut Database,
         envelope: &CommandEnvelope<ResolveActionApprovalCommand>,
     ) -> Result<CommandExecution> {
+        self.resolve_scoped_approval(database, envelope, false)
+    }
+
+    /// Batch is not a second permission policy. Positive decisions, runtime prompts and device
+    /// actions still require the existing individual review. Denials use its receipt and audit.
+    pub fn resolve_batch_item(
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<ResolveActionApprovalCommand>,
+    ) -> Result<CommandExecution> {
+        self.resolve_scoped_approval(database, envelope, true)
+    }
+
+    fn resolve_scoped_approval(
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<ResolveActionApprovalCommand>,
+        batch: bool,
+    ) -> Result<CommandExecution> {
         self.gateway.execute(database, envelope, |transaction| {
             let ActorRef::User { user_id } = &envelope.actor else {
                 return Ok(rejected(
@@ -1949,6 +1969,20 @@ impl ActionSafetyService {
                     "approval.wrong_user",
                     "Approval is assigned to a different user",
                 ));
+            }
+            if batch {
+                let options: Vec<RuntimePermissionOption> = serde_json::from_str(&native_options_json)?;
+                let matched = options.iter().find(|o| {
+                    o.option_id == envelope.payload.option_id && o.validate().is_ok()
+                });
+                let batch_allowed = matched.is_some_and(|o| {
+                    (o.kind == "deny" && !o.allows_action)
+                        || (o.kind == "allow_once" && o.allows_action)
+                });
+                if !batch_allowed {
+                    return Ok(rejected("approval.individual_review_required",
+                        "This option requires individual review"));
+                }
             }
             if approval_status != "pending" {
                 let settled_option = decision_json
@@ -4161,8 +4195,12 @@ fn evaluate_policy(effective_config: &Value, action_kind: &str) -> Result<Policy
     })
 }
 
-fn bot_full_permission(transaction: &rusqlite::Transaction<'_>, agent_id: &str) -> Result<bool> {
-    let state: Option<String> = transaction
+pub(crate) fn bot_full_permission(transaction: &rusqlite::Transaction<'_>, agent_id: &str) -> Result<bool> {
+    bot_full_permission_conn(transaction, agent_id)
+}
+
+pub(crate) fn bot_full_permission_conn(conn: &rusqlite::Connection, agent_id: &str) -> Result<bool> {
+    let state: Option<String> = conn
         .query_row(
             "SELECT state_json FROM creation_preferences WHERE singleton=1",
             [],
@@ -6775,6 +6813,41 @@ mod tests {
         };
         assert!(validate_workspace_scope(&write_grant, Some(&read_only_workspace)).is_err());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn batch_resolves_allow_once_and_deny_while_persistent_requires_individual_review() {
+        let mut f = fixture("ask");
+        let service = ActionSafetyService::default();
+        let prep_deny = prepare_envelope(&f, "batch-deny-action");
+        service.prepare_action(&mut f.database, &prep_deny).unwrap();
+        let (deny_id, deny_ver): (String, i64) = f.database.connection().query_row(
+            "SELECT id, version FROM approval WHERE action_id='batch-deny-action'", [],
+            |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
+        let no = user_envelope("batch-review-negative", Some(&f.camp_id),
+            ResolveActionApprovalCommand { approval_id: deny_id.clone(), option_id: "core.deny".into(),
+                expected_version: deny_ver, reason: None });
+        let result = service.resolve_batch_item(&mut f.database, &no).unwrap();
+        assert_eq!(result.result.payload["decision"], "denied");
+        assert!(service.resolve_batch_item(&mut f.database, &no).unwrap().replayed);
+
+        let prep_allow = prepare_envelope(&f, "batch-allow-action");
+        service.prepare_action(&mut f.database, &prep_allow).unwrap();
+        let (allow_id, allow_ver): (String, i64) = f.database.connection().query_row(
+            "SELECT id, version FROM approval WHERE action_id='batch-allow-action'", [],
+            |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
+        let allow = user_envelope("batch-review-positive", Some(&f.camp_id),
+            ResolveActionApprovalCommand { approval_id: allow_id.clone(), option_id: "core.allow_once".into(),
+                expected_version: allow_ver, reason: None });
+        let approved = service.resolve_batch_item(&mut f.database, &allow).unwrap();
+        assert_eq!(approved.result.payload["decision"], "approved");
+        assert!(service.resolve_batch_item(&mut f.database, &allow).unwrap().replayed);
+        let count: i64 = f.database.connection().query_row(
+            "SELECT count(*) FROM event_log WHERE event_type='approval.resolved' AND entity_id IN (?1, ?2)",
+            [&deny_id, &allow_id], |r| r.get(0)).unwrap();
+        assert_eq!(count, 2);
+        drop(f.database);
+        std::fs::remove_dir_all(f.directory).unwrap();
     }
 
     #[cfg(feature = "slow-tests")]

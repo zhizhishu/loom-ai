@@ -28,6 +28,7 @@ on:
       - skills/**
       - third-party/cospan/**
       - scripts/loom-canvas/**
+      - scripts/loom-office/**
       - docs/development/server-preview.md
       - Cargo.*
       - LICENSE

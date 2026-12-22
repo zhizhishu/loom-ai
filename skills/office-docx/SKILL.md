@@ -1,55 +1,45 @@
 ---
 name: office-docx
-description: Create, read, edit, and validate Word documents (.docx).
+description: Use for an editable Word report, letter, or briefing with real headings, paragraphs, lists, and tables. Use a PDF only as an additional requested export.
 ---
 
 # Word documents
 
-Use `python-docx` for DOCX creation and ordinary edits unless an explicit user or applicable AGENTS.md requirement names another library. Run Python as described in the Python environment section below.
+Build the outline first. Use actual heading styles, distinct paragraphs, and real list paragraphs. Do not fake a heading with larger bold body text or a list with typed bullets. The generator sets Word's East Asian font as well as Latin fonts; it writes fixed table column widths in DXA, a repeating header and page margins that fit the table. Each table row must have the same cell count.
 
-Keep scripts, intermediate files, and final documents in the workspace; runtime and skill resources are read-only. Use the requested language and preserve the document's design unless a redesign is requested.
+For finer layout use the bundled `docx` package: DXA is one twentieth of a point, run sizes are half-points, and all table columns must add up to the usable page width. Keep captions with their table, repeat header rows, and avoid splitting a short heading from its first paragraph. Start a new paragraph for a new idea.
 
-Name Python scripts for their task, such as `edit_docx.py`; avoid module names such as `inspect.py`, `docx.py`, or `zipfile.py` that shadow imported libraries.
+For an existing template, inventory headers, numbering, styles and relationships before editing a copy. The JSON creator authors a new document; it does not modify or preserve an imported template automatically. Check text and table contents in the saved file, then inspect the rendered pagination and CJK glyphs on every changed page.
 
-## Create and edit
+## Generate a real .docx file
 
-LOOM uses the bundled Python CLI adapter instead of private DSH tool registrations. See [Office operations](references/operations.md) for equivalent render, conversion, and recalculation commands.
+Save this shape as `spec.json` in the current workspace; replace its example data with the user's verified material. Run the bundled Node 22 CLI as shown in [Local Office operations](references/operations.md).
 
-python-docx cannot read legacy `.doc` files. Use `office_convert` with `format: "docx"`, copy the result into the workspace, then edit the copy.
-
-For text edits, locate the target by its text or position and inspect only its runs and formatting. A title can be an ordinary paragraph without a Title style or document-property title. Update the relevant runs; assigning paragraph `.text` destroys run formatting. Save a new file unless an in-place edit is requested. For ordinary text edits, do not unzip the document, enumerate ZIP members, dump raw XML, or inspect core properties, headers, or footers unrelated to the target. Investigate these only for a concrete failure, an ambiguous target, an unsupported feature, or an explicit user requirement. Rebuilding a document can lose unsupported features.
-
-Use paragraph styles for headings and body text. Size tables for the section that contains them, and account for merged cells and nested tables. Chinese, Japanese, and Korean text may need an explicit `w:eastAsia` font assignment in addition to `run.font.name`; font names alone do not establish glyph availability or rendered appearance.
-
-For a new document, use the selected Python executable:
-
-```python
-from docx import Document
-
-document = Document()
-document.add_heading("Project report", level=0)
-document.add_paragraph("Summary", style="Heading 1")
-document.add_paragraph("The requested findings go here.")
-document.save("report.docx")
+```json
+{
+  "title": "海岸试点简报",
+  "sections": [
+    {
+      "heading": "本周进展",
+      "paragraphs": [
+        "两个站点完成清点。"
+      ],
+      "bullets": [
+        "下周复核余量。"
+      ],
+      "table": [
+        [
+          "站点",
+          "件数"
+        ],
+        [
+          "东区",
+          "1200"
+        ]
+      ]
+    }
+  ]
+}
 ```
 
-python-docx does not paginate or render documents. Do not represent ordinary replacement, colored text, or comments as tracked changes. When real revisions or unsupported OOXML features matter, preserve their package parts and verify the requested operation rather than silently discarding them. When writing package parts directly, create a new ZIP and copy each unchanged member once; appending a replacement member duplicates its name and corrupts the package.
-
-## Check and deliver
-
-Reopen the saved document with python-docx and verify the requested content, related formatting, and unchanged content that must be preserved. These checks complete routine validation; deliver the file once they pass. ZIP integrity, package inventories, and metadata matter only for a concrete failure.
-
-Call `office_render` on the changed page when the user asks for images or visual inspection, or when styling, font color, spacing, sizing, or text alignment is the requested edit; a request to skip rendering takes precedence. New documents and content edits, with incidental basic formatting, are checked with python-docx alone. For PDF output, call `office_convert` with `format: "pdf"`, then copy the returned temporary file to the destination.
-
-A fully transparent or uniformly blank image of populated content means the renderer failed, which ends visual checks for the task and leaves the source as it is. When content and structure checks pass, state the visual status only as "Content and structure checks passed; visual inspection was not completed." or "内容与结构检查通过；视觉检查未完成。".
-
-Call `present({"files":[{"path":"report.docx"}]})` with the actual final DOCX path. It exposes the current file without copying or preserving its bytes; keep it in place and omit temporary QA reports unless requested. If `present` is unavailable, deliver the final workspace path with the session's supported method.
-
-
-## Python environment
-
-Use Colab's existing Python with openpyxl, python-pptx, and python-docx; system soffice, pdftoppm, and Noto CJK fonts are already installed. Do not install private npm packages. Use Noto Sans CJK SC for Chinese text and set Word East Asian fonts explicitly. Keep scripts and generated outputs in the workspace, never in this read-only skill bundle.
-
-## LOOM operation mapping
-
-The upstream office_render, office_convert, and office_recalculate names below describe workflow operations, not tools provided by LOOM. Execute their equivalents from [Office operations](references/operations.md). Deliver the actual workspace file with the current session's supported method; never claim a present tool exists.
+Keep the editable source and original inputs. See [attribution](NOTICE).

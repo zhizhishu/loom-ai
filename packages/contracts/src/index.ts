@@ -2511,6 +2511,27 @@ export interface ActionView {
   updatedAt: string
 }
 
+export interface ResolveApprovalsBatchInput {
+  threadId: string
+  decisions: readonly { approvalId: string; optionId: string; expectedVersion?: number }[]
+}
+export interface ResolveApprovalsBatchResult {
+  resolved: { approvalId: string; status: string }[]
+  failed: { approvalId: string; error: string }[]
+}
+export interface ThreadWorkspaceFile {
+  relativePath: string; fileName: string; byteSize: number; modifiedAt: string; extension: string
+  previewKind: 'xlsx' | 'docx' | 'pptx' | 'pdf' | 'html' | 'image' | 'markdown' | 'code' | 'binary'
+}
+export type ThreadWorkspacePreview = { fileName: string; byteSize: number } & (
+  | { kind: 'pptx'; preview: import('./loom').LoomArtifactPptxPreview }
+  | { kind: 'pdf'; bytesBase64: string; convertedFrom?: 'docx' }
+  | { kind: 'xlsx'; bytesBase64: string; format: string }
+  | { kind: 'html' | 'text'; text: string }
+  | { kind: 'image'; mediaType: string; bytesBase64: string }
+  | { kind: 'download'; bytesBase64: string }
+)
+
 export interface ActionApprovalView {
   id: string
   actionId: string
@@ -4823,6 +4844,9 @@ export type CoreMethod =
   | 'userAutomation.thread.send'
   | 'webhooks.submit'
   | 'webhooks.get'
+  | 'action.approval.resolve_batch'
+  | 'thread.workspace.files'
+  | 'thread.workspace.file.preview'
   | 'action.approvals.resolve'
   | 'pi.extensionUi.pending'
   | 'pi.extensionUi.respond'

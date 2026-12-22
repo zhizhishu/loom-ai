@@ -1,6 +1,12 @@
-DSH Office skills - MIT, Copyright (c) 2026 DeepSeek
-Upstream: deepseek-harness @ 3a3519f292c0a15a2567c56c48adc314d8177cbf
-Copied: packages/skill/skill-office/assets/office-docx/SKILL.md
-Python environment: packages/skill/skill-office/src/index.ts (user environment)
-Workflow adapter: packages/document/tool-office/src/index.ts, formats.ts; packages/document/office-kit/src/output.ts
-Adaptation: Cordis/officeKit private npm service unavailable in LOOM; use installed Python authoring libraries and system soffice/pdftoppm. All authoring and self-check guidance retained. scripts/office.py is the thin CLI operation adapter, not a replacement Office engine.
+Office DOCX guidance, adapted for LOOM's offline Node runtime.
+MOVO: Copyright (c) 2026 MOVO contributors. MIT; see MOVO-LICENSE.txt.
+Source: himovo/movo @ dc2ca9da66dc8c0c670bb56671ff426fd3f2dfe8
+  services/chat-api/app/skills_specs/docx/SKILL.md
+  services/chat-api/app/skills_specs/docx/docx-js.md
+
+Prior DSH Office skill: Copyright (c) 2026 DeepSeek, MIT; see LICENSE.
+Source: deepseek-harness @ 3a3519f292c0a15a2567c56c48adc314d8177cbf
+  packages/skill/skill-office/assets/office-docx/SKILL.md
+  packages/skill/skill-office/src/index.ts
+  packages/document/tool-office/src/index.ts, formats.ts; packages/document/office-kit/src/output.ts
+Current adaptation: retain source-preservation, recalculation and visual-review conventions; replace the retired interpreter adapter with the shared native Node CLI.

@@ -80,10 +80,17 @@ RUN chmod 0755 /usr/local/bin/loom-entrypoint \
  && test -f /opt/loom/scripts/loom-canvas/compile-canvas.mjs \
  && test -f /opt/loom/scripts/loom-computer-bridge/mcp_bridge.mjs \
  && test -f /opt/loom/skills/loom-canvas/SKILL.md \
+ && test -f /opt/loom/scripts/loom-office/office-cli.mjs \
+ && test -f /opt/loom/skills/office-pdf/SKILL.md \
+ && test -f /opt/loom/node_modules/exceljs/package.json \
+ && test -f /opt/loom/node_modules/docx/package.json \
+ && test -f /opt/loom/node_modules/pptxgenjs/package.json \
+ && test -f /opt/loom/node_modules/pdf-lib/package.json \
  && test -f /opt/loom/node_modules/esbuild/package.json \
  && ln -s /opt/loom/runtime/pi/node/node /usr/local/bin/node \
  && command -v node \
  && node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' \
+ && node --check /opt/loom/scripts/loom-office/office-cli.mjs \
  && node --check /opt/loom/scripts/loom-canvas/compile-canvas.mjs \
  && node --check /opt/loom/scripts/loom-computer-bridge/mcp_bridge.mjs \
  && command -v Xvfb && command -v fluxbox && command -v x11vnc \
