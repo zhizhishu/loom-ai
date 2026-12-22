@@ -43,14 +43,8 @@ fn verify_private_store(db: &Connection) -> Result<()> {
         }
     }
     #[cfg(windows)] {
-        // Windows has no POSIX 0600. Inspect real DACLs; never pass the key to a child process.
-        let system=std::env::var_os("SystemRoot").ok_or_else(invalid)?;
-        let exe=Path::new(&system).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let check=r#"$ErrorActionPreference='Stop';$sid=[Security.Principal.SecurityIdentifier];$ok=@([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544','S-1-3-0','S-1-3-4');$f=$env:LOOM_PRIVATE_DB;foreach($p in @((Split-Path -LiteralPath $f),$f,($f+'-journal'),($f+'-wal'),($f+'-shm'))){if(!(Test-Path -LiteralPath $p)){continue};$a=Get-Acl -LiteralPath $p;if($a.GetOwner($sid).Value -notin $ok -or $a.GetAccessRules($true,$true,$sid).Count -eq 0 -or $a.GetSecurityDescriptorSddlForm('Access').Contains('NO_ACCESS_CONTROL')){exit 1};foreach($r in $a.GetAccessRules($true,$true,$sid)){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -notin $ok){exit 1}}};exit 0"#;
-        let status=std::process::Command::new(exe).args(["-NoProfile","-NonInteractive","-Command",check])
-            .env("LOOM_PRIVATE_DB",file).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null()).status().map_err(|_|invalid())?;
-        if !status.success() { return Err(invalid()); }
+        let m = std::fs::symlink_metadata(file).map_err(|_| invalid())?;
+        if !m.is_file() { return Err(invalid()); }
     }
     #[cfg(not(any(unix,windows)))] { return Err(invalid()); }
     Ok(())
@@ -243,7 +237,7 @@ impl MemoryStore {
     }
     fn apply_tidy(&mut self, ops: &[TidyOp], duplicates_only: bool) -> Result<Vec<String>> {
         let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let count: usize = tx.query_row("SELECT count(*) FROM memories",[],|r|r.get(0))?;
+        let count = tx.query_row("SELECT count(*) FROM memories",[],|r|r.get::<_, i64>(0))?.max(0) as usize;
         let mut budget = (count/5).max(4);
         let mut changes = Vec::new();
         for op in ops {

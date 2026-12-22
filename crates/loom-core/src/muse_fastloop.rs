@@ -118,7 +118,7 @@ struct Output {
 }
 
 impl Output {
-    fn emit(&mut self, s: String, reason: bool, public: bool, send: &mut dyn FnMut(FastloopDelta)) {
+    fn emit(&mut self, s: String, reason: bool, public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) {
         if s.is_empty() { return; }
         if reason {
             if public { send(FastloopDelta::Reasoning(s)); }
@@ -128,7 +128,7 @@ impl Output {
         }
     }
 
-    fn content(&mut self, s: &str, public: bool, send: &mut dyn FnMut(FastloopDelta)) {
+    fn content(&mut self, s: &str, public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) {
         self.pending.push_str(s);
         if matches!(self.section, Section::Start) {
             let start = self.pending.trim_start();
@@ -159,12 +159,12 @@ impl Output {
         self.emit(text, false, public, send);
     }
 
-    fn flush(&mut self, public: bool, send: &mut dyn FnMut(FastloopDelta)) {
+    fn flush(&mut self, public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) {
         let tail = std::mem::take(&mut self.pending);
         self.emit(tail, matches!(self.section, Section::Think), public, send);
     }
 
-    fn choice(&mut self, chunk: Value, public: bool, send: &mut dyn FnMut(FastloopDelta)) -> Result<(), String> {
+    fn choice(&mut self, chunk: Value, public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) -> Result<(), String> {
         if chunk.get("error").is_some() { return Err("provider stream error".into()); }
         let Some(c) = chunk["choices"].get(0) else { return Ok(()) };
         let d = &c["delta"];
@@ -204,7 +204,7 @@ struct Sse {
 }
 
 impl Sse {
-    fn bytes(&mut self, bytes: &[u8], public: bool, send: &mut dyn FnMut(FastloopDelta)) -> Result<(), String> {
+    fn bytes(&mut self, bytes: &[u8], public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) -> Result<(), String> {
         for part in bytes.split_inclusive(|b| *b == b'\n') {
             if self.done { break; }
             if self.line.len() + part.len() > EVENT_LIMIT { return Err("SSE line exceeds limit".into()); }
@@ -214,7 +214,7 @@ impl Sse {
         Ok(())
     }
 
-    fn line_end(&mut self, public: bool, send: &mut dyn FnMut(FastloopDelta)) -> Result<(), String> {
+    fn line_end(&mut self, public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) -> Result<(), String> {
         let bytes = std::mem::take(&mut self.line);
         let line = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8 in SSE")?
             .trim_end_matches(&['\r','\n'][..]);
@@ -227,7 +227,7 @@ impl Sse {
         Ok(())
     }
 
-    fn event(&mut self, public: bool, send: &mut dyn FnMut(FastloopDelta)) -> Result<(), String> {
+    fn event(&mut self, public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) -> Result<(), String> {
         let data = std::mem::take(&mut self.data);
         if data.trim().is_empty() { return Ok(()); }
         if data.trim() == "[DONE]" { self.done = true; return Ok(()); }
@@ -235,7 +235,7 @@ impl Sse {
         self.out.choice(value, public, send)
     }
 
-    fn finish(mut self, public: bool, send: &mut dyn FnMut(FastloopDelta)) -> Result<FastloopReply, String> {
+    fn finish(mut self, public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) -> Result<FastloopReply, String> {
         if !self.done {
             if !self.line.is_empty() { self.line_end(public, send)?; }
             self.event(public, send)?;
@@ -249,7 +249,7 @@ impl Sse {
 /// One model step, not a tool executor. Call again after the host has authorized/resolved tools.
 pub async fn request_step(
     input: &FastloopStep<'_>, inbox: &FastloopInbox, history: &mut Vec<Value>,
-    send: &mut dyn FnMut(FastloopDelta),
+    send: &mut (dyn FnMut(FastloopDelta) + Send),
 ) -> Result<FastloopReply, String> {
     let url = reqwest::Url::parse(input.endpoint).map_err(|_| "invalid model endpoint")?;
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));

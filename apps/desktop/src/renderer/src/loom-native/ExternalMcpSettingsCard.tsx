@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mikka-current contributors. See THIRD_PARTY_NOTICES.md.
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ThreadClient } from '../camp-client'
 import { useUiText } from '../interface-language'
 
@@ -19,8 +19,10 @@ export function ExternalMcpSettingsCard({ client }: { client: ThreadClient }) {
 
 function Connection({ client }: { client: ThreadClient }) {
   const t = useUiText()
+  const web = typeof window !== 'undefined' && ['http:', 'https:'].includes(window.location.protocol)
+  const origin = web ? window.location.origin : ''
   const [entries, setEntries] = useState<Entry[] | null>(null)
-  const [origin, setOrigin] = useState('')
+  const [tokensOpen, setTokensOpen] = useState(false)
   const [name, setName] = useState('')
   const [secret, setSecret] = useState<{ id: string; value: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -31,31 +33,26 @@ function Connection({ client }: { client: ThreadClient }) {
   const [changes, setChanges] = useState<Change[]>([])
   const [loaded, setLoaded] = useState(false)
 
-  useEffect(() => {
-    if (!['http:', 'https:'].includes(window.location.protocol)) {
-      setMessage(t('请用已登录的所有者网页管理外部令牌。'))
-      return
-    }
-    let live = true
-    void Promise.resolve().then(() => client.request<{ tokens: Entry[]; origin: string }>('mcp.external.tokens.list', {})).then(r => {
-      if (!live) return
-      const url = new URL(r.origin)
-      if (!Array.isArray(r.tokens) || !['http:', 'https:'].includes(url.protocol) || url.origin !== window.location.origin || url.username || url.password) throw new Error()
-      setOrigin(window.location.origin); setEntries(r.tokens)
-    }).catch(() => { if (live) setMessage(t('请用已登录的所有者网页管理外部令牌。')) })
-    return () => { live = false }
-  }, [client]) // Only a new client may reload the identity-bound token list.
-
   const perform = async (action: () => Promise<void>) => {
     if (busy) return
     setBusy(true); setMessage('')
     try { await action() } catch { setMessage(t('操作未完成，请重新打开此页核对结果。')) }
     finally { setBusy(false) }
   }
+  const loadTokens = async () => {
+    const r = await client.request<{ tokens: Entry[]; origin: string }>('mcp.external.tokens.list', {})
+    const url = new URL(r.origin)
+    if (!Array.isArray(r.tokens) || !['http:', 'https:'].includes(url.protocol) || url.origin !== window.location.origin || url.username || url.password) throw new Error()
+    setEntries(r.tokens)
+  }
+  const toggleTokens = (next: boolean) => {
+    setTokensOpen(next)
+    if (next && entries === null) void perform(loadTokens)
+  }
   const create = () => perform(async () => {
     const r = await client.request<{ token: string; entry: Entry }>('mcp.external.tokens.create', { name: name.trim() || 'CLI' })
     if (!r.token?.startsWith('lom_') || !r.entry?.id) throw new Error()
-    setSecret({ id: r.entry.id, value: r.token }); setEntries(v => [...(v ?? []), r.entry]); setName('')
+    setSecret({ id: r.entry.id, value: r.token }); setEntries(v => [...(v ?? []), r.entry]); setTokensOpen(true); setName('')
   })
   const revoke = (id: string) => perform(async () => {
     const r = await client.request<{ revoked: boolean }>('mcp.external.tokens.revoke', { id })
@@ -88,7 +85,7 @@ function Connection({ client }: { client: ThreadClient }) {
   return <section aria-label={t('外部终端接入')} className="ln-room-content">
     <h3>{t('从外部终端接入 LOOM')} <code>/api/mcp</code></h3>
     <p>{t('在 Claude Code 或 Codex 里查记忆、交付文档。令牌拥有你的所有者权限，只交给信任的终端。')}</p>
-    {entries !== null && <>
+    {!web ? <p>{t('请用已登录的所有者网页管理外部令牌。')}</p> : <>
       <label className="ln-field"><span>{t('终端名称')}</span><input value={name} maxLength={80} placeholder="CLI" onChange={e => setName(e.target.value)}/></label>
       <button type="button" className="ln-action is-primary" disabled={busy} onClick={() => void create()}>{t('生成访问令牌')}</button>
       {secret && <div><p>{t('只显示这一次。复制后请收起。')}</p>
@@ -96,8 +93,11 @@ function Connection({ client }: { client: ThreadClient }) {
         <button type="button" className="ln-action" disabled={busy} onClick={() => void copy(claude)}>{t('复制 Claude Code 命令')}</button>
         <button type="button" className="ln-action" disabled={busy} onClick={() => void copy(codex)}>{t('复制 Codex 配置')}</button>
         <button type="button" className="ln-action" onClick={() => setSecret(null)}>{t('收起令牌')}</button></div>}
-      {entries.map(row => <div className="ln-panel-title" key={row.id}><span>{row.name} <small>{row.lastUsed ? new Date(row.lastUsed * 1000).toLocaleString() : t('尚未使用')}</small></span>
-        <button type="button" className="ln-action" disabled={busy} onClick={() => void revoke(row.id)}>{t('吊销')}</button></div>)}
+      <details open={tokensOpen} onToggle={e => toggleTokens(e.currentTarget.open)}>
+        <summary>{t('已签发的访问令牌')}</summary>
+        {(entries ?? []).map(row => <div className="ln-panel-title" key={row.id}><span>{row.name} <small>{row.lastUsed ? new Date(row.lastUsed * 1000).toLocaleString() : t('尚未使用')}</small></span>
+          <button type="button" className="ln-action" disabled={busy} onClick={() => void revoke(row.id)}>{t('吊销')}</button></div>)}
+      </details>
       <details open={open} onToggle={e => advanced(e.currentTarget.open)}>
         <summary>{t('随身记忆高级选项')}</summary>
         {loaded && <><p>{t('启用后，相关记忆和查询会发送到所填接口。')}</p>
