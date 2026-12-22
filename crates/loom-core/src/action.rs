@@ -692,17 +692,25 @@ struct PolicyEvaluation {
 // target, user ID or native option from the wire: resolve all of them from the frozen card.
 fn muse_owner(actor: &ActorRef) -> Result<&str> {
     match actor {
-        ActorRef::User { user_id } if user_id == crate::current_user::CURRENT_USER_ID => Ok(user_id),
+        ActorRef::User { user_id } if user_id == crate::current_user::CURRENT_USER_ID => {
+            Ok(user_id)
+        }
         _ => anyhow::bail!("Only the current user can manage approval grants"),
     }
 }
 
 fn action_grant_store(db: &Database) -> Result<crate::muse_grants::GrantStore> {
-    crate::muse_grants::GrantStore::open(db.path().parent().context("Missing authority data directory")?)
+    crate::muse_grants::GrantStore::open(
+        db.path()
+            .parent()
+            .context("Missing authority data directory")?,
+    )
 }
 
 pub fn list_muse_grants(
-    db: &Database, actor: &ActorRef, thread_id: &str,
+    db: &Database,
+    actor: &ActorRef,
+    thread_id: &str,
 ) -> Result<Vec<crate::muse_grants::Grant>> {
     muse_owner(actor)?;
     anyhow::ensure!(!thread_id.trim().is_empty(), "Missing thread ID");
@@ -710,37 +718,58 @@ pub fn list_muse_grants(
 }
 
 pub fn revoke_muse_grant(
-    db: &mut Database, actor: &ActorRef, thread_id: &str, grant_id: &str,
+    db: &mut Database,
+    actor: &ActorRef,
+    thread_id: &str,
+    grant_id: &str,
 ) -> Result<bool> {
     muse_owner(actor)?;
     anyhow::ensure!(!thread_id.trim().is_empty(), "Missing thread ID");
     let store = action_grant_store(db)?;
-    let tx = db.connection_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db
+        .connection_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let revoked = store.revoke_grant(thread_id, grant_id)?;
     tx.commit()?;
     Ok(revoked)
 }
 
-fn grant_can_cover(tx: &Transaction<'_>, context: &AgentActionContext, input: &CanonicalActionInput,
-    agent_id: &str) -> Result<bool> {
-    if matches!(input, CanonicalActionInput::WorkspaceRun { .. }
-        | CanonicalActionInput::RuntimeObservedUnknown { .. }
-        | CanonicalActionInput::RuntimePermissionGrant { .. }) {
+fn grant_can_cover(
+    tx: &Transaction<'_>,
+    context: &AgentActionContext,
+    input: &CanonicalActionInput,
+    agent_id: &str,
+) -> Result<bool> {
+    if matches!(
+        input,
+        CanonicalActionInput::WorkspaceRun { .. }
+            | CanonicalActionInput::RuntimeObservedUnknown { .. }
+            | CanonicalActionInput::RuntimePermissionGrant { .. }
+    ) {
         return Ok(false);
     }
     let rules = evaluate_policy(&context.effective_config, input.action_kind())?;
-    Ok(!(rules.decision == "deny" && !rules.matched_rule_ids.is_empty())
-        && owner_permission_decision(tx, input, agent_id)? != Some("deny"))
+    Ok(
+        !(rules.decision == "deny" && !rules.matched_rule_ids.is_empty())
+            && owner_permission_decision(tx, input, agent_id)? != Some("deny"),
+    )
 }
 
 fn unique_allow_once(options: &[RuntimePermissionOption]) -> Option<&RuntimePermissionOption> {
-    let mut once = options.iter().filter(|o| o.kind == "allow_once" && o.allows_action);
+    let mut once = options
+        .iter()
+        .filter(|o| o.kind == "allow_once" && o.allows_action);
     let picked = once.next()?;
     (once.next().is_none() && picked.validate().is_ok()).then_some(picked)
 }
 
-fn grant_boundary(agent_id: &str, context: &AgentActionContext, control_mode: &str,
-    native_method: Option<&str>, option: &RuntimePermissionOption) -> Result<String> {
+fn grant_boundary(
+    agent_id: &str,
+    context: &AgentActionContext,
+    control_mode: &str,
+    native_method: Option<&str>,
+    option: &RuntimePermissionOption,
+) -> Result<String> {
     canonical_json_digest(&json!({
         "agentId": agent_id, "workspace": context.workspace, "controlMode": control_mode,
         "nativeMethod": native_method, "optionId": option.option_id,
@@ -760,8 +789,13 @@ struct PendingGrant {
     option_id: String,
 }
 
-fn pending_grant(tx: &Transaction<'_>, owner: &str, thread_id: &str, approval_id: &str,
-    expected_version: i64) -> Result<PendingGrant> {
+fn pending_grant(
+    tx: &Transaction<'_>,
+    owner: &str,
+    thread_id: &str,
+    approval_id: &str,
+    expected_version: i64,
+) -> Result<PendingGrant> {
     let (input, digest, run_id, agent_id, epoch, mode, method, native_context, options) = tx.query_row(
         "SELECT x.canonical_input_json, x.action_digest, r.id, c.agent_id,
                 x.source_agent_run_execution_epoch, x.control_mode, x.native_request_method,
@@ -780,15 +814,23 @@ fn pending_grant(tx: &Transaction<'_>, owner: &str, thread_id: &str, approval_id
             r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?,
             r.get::<_, Option<String>>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, String>(8)?))
     ).optional()?.context("Approval is no longer available to this user in this thread")?;
-    let agent = ActorRef::Agent { agent_id: agent_id.clone(), source_agent_run_id: run_id };
+    let agent = ActorRef::Agent {
+        agent_id: agent_id.clone(),
+        source_agent_run_id: run_id,
+    };
     let context = agent_action_admission_context(tx, &agent, Some(epoch), thread_id)?
         .context("Approval belongs to an inactive agent run")?;
     let input: CanonicalActionInput = serde_json::from_str(&input)?;
-    anyhow::ensure!(canonical_json_digest(&serde_json::to_value(&input)?)? == digest
-        && grant_can_cover(tx, &context, &input, &agent_id)?, "This action cannot receive a grant");
+    anyhow::ensure!(
+        canonical_json_digest(&serde_json::to_value(&input)?)? == digest
+            && grant_can_cover(tx, &context, &input, &agent_id)?,
+        "This action cannot receive a grant"
+    );
     let options: Vec<RuntimePermissionOption> = serde_json::from_str(&options)?;
     let option = unique_allow_once(&options).context("Action requires individual review")?;
-    let native_context: Option<Value> = native_context.map(|s| serde_json::from_str(&s)).transpose()?;
+    let native_context: Option<Value> = native_context
+        .map(|s| serde_json::from_str(&s))
+        .transpose()?;
     Ok(PendingGrant {
         kind: input.action_kind(),
         target: grant_target(&digest, native_context.as_ref())?,
@@ -798,17 +840,33 @@ fn pending_grant(tx: &Transaction<'_>, owner: &str, thread_id: &str, approval_id
 }
 
 pub fn add_muse_grant(
-    db: &mut Database, actor: &ActorRef, thread_id: &str, approval_id: &str,
-    expected_version: i64, scope: &str, whole_kind: bool,
+    db: &mut Database,
+    actor: &ActorRef,
+    thread_id: &str,
+    approval_id: &str,
+    expected_version: i64,
+    scope: &str,
+    whole_kind: bool,
 ) -> Result<crate::muse_grants::Grant> {
     let owner = muse_owner(actor)?;
     // Only an explicit null target from the owner menu selects the entire kind in this thread.
-    anyhow::ensure!(matches!(scope, "session" | "24h"), "Invalid approval grant scope");
+    anyhow::ensure!(
+        matches!(scope, "session" | "24h"),
+        "Invalid approval grant scope"
+    );
     let store = action_grant_store(db)?;
-    let tx = db.connection_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db
+        .connection_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let pending = pending_grant(&tx, owner, thread_id, approval_id, expected_version)?;
     let target = (!whole_kind).then_some(pending.target.as_str());
-    let grant = store.add_grant(Some(thread_id), pending.kind, target, scope, &pending.boundary)?;
+    let grant = store.add_grant(
+        Some(thread_id),
+        pending.kind,
+        target,
+        scope,
+        &pending.boundary,
+    )?;
     tx.commit()?;
     Ok(grant)
 }
@@ -5407,8 +5465,13 @@ mod tests {
         if let CanonicalActionInput::ShellCommand { argv, .. } = &mut envelope.payload.input {
             *argv = vec!["echo".into(), text.into()];
         }
-        let result = ActionSafetyService::default().prepare_action(&mut fixture.database, &envelope).unwrap();
-        result.result.payload["approvalId"].as_str().unwrap().to_owned()
+        let result = ActionSafetyService::default()
+            .prepare_action(&mut fixture.database, &envelope)
+            .unwrap();
+        result.result.payload["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 
     #[test]
@@ -5416,30 +5479,92 @@ mod tests {
         let mut f = fixture("ask");
         let first = prepare_inert(&mut f, "muse-seed", "one");
         let pending = prepare_inert(&mut f, "muse-queued", "two");
-        let owner = ActorRef::User { user_id: crate::current_user::CURRENT_USER_ID.into() };
-        let other = ActorRef::User { user_id: "not-assignee".into() };
-        assert!(add_muse_grant(&mut f.database, &other, &f.camp_id, &first, 1, "session", true).is_err());
-        assert!(add_muse_grant(&mut f.database, &owner, "another-thread", &first, 1, "session", true).is_err());
-        assert!(add_muse_grant(&mut f.database, &owner, &f.camp_id, &first, 2, "session", true).is_err());
-        let g = add_muse_grant(&mut f.database, &owner, &f.camp_id, &first, 1, "session", true).unwrap();
+        let owner = ActorRef::User {
+            user_id: crate::current_user::CURRENT_USER_ID.into(),
+        };
+        let other = ActorRef::User {
+            user_id: "not-assignee".into(),
+        };
+        assert!(
+            add_muse_grant(
+                &mut f.database,
+                &other,
+                &f.camp_id,
+                &first,
+                1,
+                "session",
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            add_muse_grant(
+                &mut f.database,
+                &owner,
+                "another-thread",
+                &first,
+                1,
+                "session",
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            add_muse_grant(
+                &mut f.database,
+                &owner,
+                &f.camp_id,
+                &first,
+                2,
+                "session",
+                true
+            )
+            .is_err()
+        );
+        let g = add_muse_grant(
+            &mut f.database,
+            &owner,
+            &f.camp_id,
+            &first,
+            1,
+            "session",
+            true,
+        )
+        .unwrap();
         assert_eq!(g.target, None);
         let repeated = prepare_inert(&mut f, "muse-auto", "different");
-        let reason: String = f.database.connection().query_row(
-            "SELECT resolution_code FROM approval WHERE id=?1 AND status='approved'",
-            [&repeated], |r| r.get(0)).unwrap();
+        let reason: String = f
+            .database
+            .connection()
+            .query_row(
+                "SELECT resolution_code FROM approval WHERE id=?1 AND status='approved'",
+                [&repeated],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(reason, "muse_grant:session");
 
         f.database.connection().execute("UPDATE agent_run SET effective_config_json=
             json_set(effective_config_json,'$.actionPermissionEnvelope.rules[0].effect','deny') WHERE id=?1",
             [&f.agent_run_id]).unwrap();
-        let command = user_envelope("muse-batch", Some(&f.camp_id), ResolveActionApprovalCommand {
-            approval_id: pending, option_id: "core.allow_once".into(), expected_version: 1, reason: None,
-        });
+        let command = user_envelope(
+            "muse-batch",
+            Some(&f.camp_id),
+            ResolveActionApprovalCommand {
+                approval_id: pending,
+                option_id: "core.allow_once".into(),
+                expected_version: 1,
+                reason: None,
+            },
+        );
         let result = ActionSafetyService::default()
-            .resolve_granted_batch_item(&mut f.database, &command, &g.id).unwrap();
+            .resolve_granted_batch_item(&mut f.database, &command, &g.id)
+            .unwrap();
         assert_eq!(result.result.code, "approval.grant_not_applicable");
         let denied = prepare_envelope(&f, "muse-denied");
-        let result = ActionSafetyService::default().prepare_action(&mut f.database, &denied).unwrap();
+        let result = ActionSafetyService::default()
+            .prepare_action(&mut f.database, &denied)
+            .unwrap();
         assert_eq!(result.result.payload["policyDecision"], "deny");
         assert!(revoke_muse_grant(&mut f.database, &owner, &f.camp_id, &g.id).unwrap());
     }
@@ -5448,14 +5573,29 @@ mod tests {
     fn exact_card_cannot_silently_become_a_kind_grant() {
         let mut f = fixture("ask");
         let original = prepare_inert(&mut f, "exact-first", "alpha");
-        let owner = ActorRef::User { user_id: crate::current_user::CURRENT_USER_ID.into() };
-        let g = add_muse_grant(&mut f.database, &owner, &f.camp_id, &original, 1, "session", false).unwrap();
+        let owner = ActorRef::User {
+            user_id: crate::current_user::CURRENT_USER_ID.into(),
+        };
+        let g = add_muse_grant(
+            &mut f.database,
+            &owner,
+            &f.camp_id,
+            &original,
+            1,
+            "session",
+            false,
+        )
+        .unwrap();
         assert!(g.target.is_some());
         let other = prepare_inert(&mut f, "exact-other", "beta");
         let same = prepare_inert(&mut f, "exact-same", "alpha");
         let status = |id: &str| -> String {
-            f.database.connection().query_row("SELECT status FROM approval WHERE id=?1",
-                [id], |r| r.get(0)).unwrap()
+            f.database
+                .connection()
+                .query_row("SELECT status FROM approval WHERE id=?1", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap()
         };
         assert_eq!(status(&other), "pending");
         assert_eq!(status(&same), "approved");

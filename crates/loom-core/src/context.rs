@@ -4009,7 +4009,10 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
 }
 
 // Reuse the run's frozen audience and sequence fence, never a future turn or another DM.
-fn latest_memory_query<R: ContextReadConnection>(database: &R, snapshot: &RunSnapshot) -> Result<String> {
+fn latest_memory_query<R: ContextReadConnection>(
+    database: &R,
+    snapshot: &RunSnapshot,
+) -> Result<String> {
     let db = database.context_connection();
     if snapshot.invocation_kind == "single_chat" {
         return Ok(db.query_row("SELECT body FROM conversation_message WHERE conversation_id=?1
@@ -4021,7 +4024,7 @@ fn latest_memory_query<R: ContextReadConnection>(database: &R, snapshot: &RunSna
         AND sequence<=?2 AND author_type IN ('user','external_principal') AND tombstoned_at IS NULL ORDER BY sequence DESC LIMIT 1",
         params![snapshot.camp_id,snapshot.camp_message_boundary_sequence], |r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
     match message {
-        Some((body, structured)) => Ok(projected_historical_camp_message(db,body,structured)?.0),
+        Some((body, structured)) => Ok(projected_historical_camp_message(db, body, structured)?.0),
         None => Ok(String::new()),
     }
 }
@@ -4059,20 +4062,42 @@ fn assemble_memory_entrypoint<R: ContextReadConnection>(
             companion.push(row);
         }
     }
-    let rows: Vec<_> = companion.iter().chain(relationships.values().flatten()).collect();
+    let rows: Vec<_> = companion
+        .iter()
+        .chain(relationships.values().flatten())
+        .collect();
     let available = rows.iter().filter(|r| !r.body.trim().is_empty()).count();
-    let corpus: Vec<_> = rows.iter().map(|r| std::iter::once(r.body.as_str())
-        .chain(r.retrieval_keys.iter().map(String::as_str)).collect::<Vec<_>>().join("\n")).collect();
-    let scores = if corpus.is_empty() { Vec::new() } else {
-        crate::muse_memory::idf_scores(&latest_memory_query(database,snapshot)?,
-            &corpus.iter().map(String::as_str).collect::<Vec<_>>())
+    let corpus: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            std::iter::once(r.body.as_str())
+                .chain(r.retrieval_keys.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect();
+    let scores = if corpus.is_empty() {
+        Vec::new()
+    } else {
+        crate::muse_memory::idf_scores(
+            &latest_memory_query(database, snapshot)?,
+            &corpus.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
     };
-    let relevance: BTreeMap<_,_> = rows.into_iter().zip(scores).map(|(row,score)|(row.memory_id.clone(),score)).collect();
+    let relevance: BTreeMap<_, _> = rows
+        .into_iter()
+        .zip(scores)
+        .map(|(row, score)| (row.memory_id.clone(), score))
+        .collect();
     let weight = |r: &MemoryEntrypointRow| relevance.get(&r.memory_id).copied().unwrap_or(0.0);
     let sort_rows = |rows: &mut Vec<MemoryEntrypointRow>| {
         rows.sort_by(|left, right| {
-            weight(right).total_cmp(&weight(left))
-                .then_with(|| memory_entrypoint_kind_order(left.kind).cmp(&memory_entrypoint_kind_order(right.kind)))
+            weight(right)
+                .total_cmp(&weight(left))
+                .then_with(|| {
+                    memory_entrypoint_kind_order(left.kind)
+                        .cmp(&memory_entrypoint_kind_order(right.kind))
+                })
                 .then_with(|| left.memory_id.cmp(&right.memory_id))
         });
     };
@@ -4130,8 +4155,14 @@ fn assemble_memory_entrypoint<R: ContextReadConnection>(
         .into_iter()
         .map(|(_, row)| row)
         .collect::<Vec<_>>();
-    let (output, selected) =
-        format_memory_entrypoint(&hearth, &companion, &relationship_rows, &ranked_companion, &relevance, available);
+    let (output, selected) = format_memory_entrypoint(
+        &hearth,
+        &companion,
+        &relationship_rows,
+        &ranked_companion,
+        &relevance,
+        available,
+    );
     let authorization_basis_digest =
         isolated_memory_authorization_digest(&snapshot.agent_id, &snapshot.camp_id)?;
     Ok((output, selected, authorization_basis_digest))
@@ -4173,12 +4204,18 @@ fn format_memory_entrypoint(
         .chain(ranked_companion.iter().copied().map(|r| (1, r)))
         .chain(relationships.iter().map(|r| (2, r)))
         .collect::<Vec<_>>();
-    ranked.sort_by(|(_,a),(_,b)| relevance.get(&b.memory_id).unwrap_or(&0.0).total_cmp(relevance.get(&a.memory_id).unwrap_or(&0.0)));
+    ranked.sort_by(|(_, a), (_, b)| {
+        relevance
+            .get(&b.memory_id)
+            .unwrap_or(&0.0)
+            .total_cmp(relevance.get(&a.memory_id).unwrap_or(&0.0))
+    });
     let remaining_note = |n: usize| format!(" ({n} more available to read.)");
     let mut remaining = MEMORY_ENTRYPOINT_LIMIT
         - MEMORY_ENTRYPOINT_OPEN.len()
         - MEMORY_ENTRYPOINT_CLOSE.len()
-        - FOOTER.len() - remaining_note(available).len();
+        - FOOTER.len()
+        - remaining_note(available).len();
     let mut index_rows = BTreeMap::new();
     let mut included_group = [false; 3];
     let mut body_reserve = 0;
@@ -4211,7 +4248,14 @@ fn format_memory_entrypoint(
         }
     }
     if index_rows.is_empty() {
-        return (if available == 0 { EMPTY.into() } else { format!("{FOOTER}{}", remaining_note(available)) }, Vec::new());
+        return (
+            if available == 0 {
+                EMPTY.into()
+            } else {
+                format!("{FOOTER}{}", remaining_note(available))
+            },
+            Vec::new(),
+        );
     }
     let mut output = String::new();
     let mut selected = Vec::with_capacity(index_rows.len());
@@ -4233,14 +4277,18 @@ fn format_memory_entrypoint(
         .into_iter()
         .filter(|(_, r)| index_rows.contains_key(r.memory_id.as_str()))
     {
-        if shown == TOP_K { break; }
+        if shown == TOP_K {
+            break;
+        }
         if row.body.trim().is_empty() {
             continue;
         }
         let prefix = if shown != 0 { "" } else { CONTENT };
         let heading = body_heading(row);
         let overhead = prefix.len() + heading.len() + 2;
-        if overhead + row.body.len() > remaining { continue; }
+        if overhead + row.body.len() > remaining {
+            continue;
+        }
         output.push_str(prefix);
         output.push_str(&heading);
         output.push_str(&row.body);
@@ -9489,7 +9537,8 @@ mod tests {
             for i in (1..count).rev() {
                 ranked.swap(i, next(i + 1));
             }
-            let (inner, observed) = format_memory_entrypoint(&[], &rows, &[], &ranked, &BTreeMap::new(), rows.len());
+            let (inner, observed) =
+                format_memory_entrypoint(&[], &rows, &[], &ranked, &BTreeMap::new(), rows.len());
             let section = format!("{MEMORY_ENTRYPOINT_OPEN}{inner}{MEMORY_ENTRYPOINT_CLOSE}");
             assert!(section.len() <= MEMORY_ENTRYPOINT_LIMIT, "seed={seed}");
             let (index, content) = inner.split_once("### Memory content\n\n").unwrap();
@@ -9545,7 +9594,14 @@ mod tests {
             counterparty_order: 0,
         };
         let render = |row: &MemoryEntrypointRow| {
-            let (s, _) = format_memory_entrypoint(&[], std::slice::from_ref(row), &[], &[row], &BTreeMap::new(), 1);
+            let (s, _) = format_memory_entrypoint(
+                &[],
+                std::slice::from_ref(row),
+                &[],
+                &[row],
+                &BTreeMap::new(),
+                1,
+            );
             format!("{MEMORY_ENTRYPOINT_OPEN}{s}{MEMORY_ENTRYPOINT_CLOSE}")
         };
         let capacity = MEMORY_ENTRYPOINT_LIMIT - render(&row).len() + 1;
@@ -17684,7 +17740,8 @@ mod slow_tests {
         let (indexed_entrypoint, indexed_selection, _) =
             build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
         assert!(indexed_entrypoint.starts_with("### Companion\n"));
-        assert!(indexed_entrypoint.contains("Use `loom memory read`")); assert!(indexed_entrypoint.ends_with("(0 more available to read.)"));
+        assert!(indexed_entrypoint.contains("Use `loom memory read`"));
+        assert!(indexed_entrypoint.ends_with("(0 more available to read.)"));
         assert_eq!(indexed_selection.len(), 1);
         assert!(indexed_entrypoint.contains("MEMORY_BODY_MUST_NOT_ENTER_BOOTSTRAP_INDEX"));
         for obsolete in [

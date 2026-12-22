@@ -47,28 +47,46 @@ impl WorkerTokens {
 
     /// The trusted run launcher supplies all three ids. Only the issuer sees the bearer.
     pub fn issue(
-        &self, run_id: &str, thread_id: &str, agent_id: &str, ttl_secs: u64,
+        &self,
+        run_id: &str,
+        thread_id: &str,
+        agent_id: &str,
+        ttl_secs: u64,
     ) -> Result<String, &'static str> {
-        if [run_id, thread_id, agent_id].iter().any(|s| s.trim().is_empty() || s.len() > 512)
+        if [run_id, thread_id, agent_id]
+            .iter()
+            .any(|s| s.trim().is_empty() || s.len() > 512)
             || ttl_secs == 0
         {
             return Err("invalid worker scope or lifetime");
         }
         let scope = WorkerScope {
-            run_id: run_id.into(), thread_id: thread_id.into(), agent_id: agent_id.into(),
+            run_id: run_id.into(),
+            thread_id: thread_id.into(),
+            agent_id: agent_id.into(),
         };
-        let mut entries = self.entries.lock().map_err(|_| "worker registry unavailable")?;
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| "worker registry unavailable")?;
         let now = Instant::now();
         entries.retain(|_, e| e.expires > now);
-        if entries.values().any(|e| e.scope.run_id == run_id && e.scope != scope) {
+        if entries
+            .values()
+            .any(|e| e.scope.run_id == run_id && e.scope != scope)
+        {
             return Err("run already belongs to a different worker");
         }
         // Rotation invalidates the previous handoff even if the worker never received it.
         entries.retain(|_, e| e.scope.run_id != run_id);
         let token = format!("mkw_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        entries.insert(digest(&token), Entry {
-            scope, expires: now + Duration::from_secs(ttl_secs.min(DAY)),
-        });
+        entries.insert(
+            digest(&token),
+            Entry {
+                scope,
+                expires: now + Duration::from_secs(ttl_secs.min(DAY)),
+            },
+        );
         Ok(token)
     }
 
@@ -94,14 +112,24 @@ impl WorkerTokens {
     }
 
     pub fn dispatch(
-        &self, bearer: &str, name: &str, args: Value,
+        &self,
+        bearer: &str,
+        name: &str,
+        args: Value,
     ) -> Result<WorkerEvent, &'static str> {
         let scope = self.verify(bearer).ok_or("invalid worker token")?;
         let signal = WorkerSignal::parse(name, args)?;
         let event = signal.event_name();
         let mut tagged = serde_json::to_value(signal).map_err(|_| "invalid worker payload")?;
-        let payload = tagged.get_mut(name).map(Value::take).ok_or("invalid worker payload")?;
-        Ok(WorkerEvent { scope, event, payload })
+        let payload = tagged
+            .get_mut(name)
+            .map(Value::take)
+            .ok_or("invalid worker payload")?;
+        Ok(WorkerEvent {
+            scope,
+            event,
+            payload,
+        })
     }
 }
 
@@ -117,7 +145,9 @@ pub struct WorkerEvent {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerSignal {
-    Report { text: String },
+    Report {
+        text: String,
+    },
     Ask {
         question: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -125,7 +155,9 @@ pub enum WorkerSignal {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context: Option<String>,
     },
-    Blocked { reason: String },
+    Blocked {
+        reason: String,
+    },
     SubmitArtifact {
         title: String,
         kind: String,
@@ -150,25 +182,47 @@ impl WorkerSignal {
             .map_err(|_| "invalid worker signal fields")?;
         let valid = match &signal {
             Self::Report { text } => short(text, 16_384),
-            Self::Ask { question, options, context } => short(question, 4096)
-                && options.len() <= 16 && options.iter().all(|s| short(s, 512))
-                && context.as_ref().map_or(true, |s| s.len() <= 16_384),
+            Self::Ask {
+                question,
+                options,
+                context,
+            } => {
+                short(question, 4096)
+                    && options.len() <= 16
+                    && options.iter().all(|s| short(s, 512))
+                    && context.as_ref().map_or(true, |s| s.len() <= 16_384)
+            }
             Self::Blocked { reason } => short(reason, 16_384),
-            Self::SubmitArtifact { title, kind, content, file_path } => {
+            Self::SubmitArtifact {
+                title,
+                kind,
+                content,
+                file_path,
+            } => {
                 let max = match kind.as_str() {
                     "markdown" => MIB,
                     "html" => 2 * MIB,
                     _ => return Err("unsupported artifact kind"),
                 };
                 // Filename is display metadata ONLY. No machine-local reads or chosen destinations.
-                let safe_name = file_path.as_ref().map_or(true, |s| short(s, 240)
-                    && s != "." && s != ".." && !s.starts_with('.')
-                    && !s.chars().any(|c| c.is_control() || "/\\:<>\"|?*".contains(c)));
-                !title.trim().is_empty() && title.chars().count() <= 200
-                    && short(content, max) && safe_name
+                let safe_name = file_path.as_ref().map_or(true, |s| {
+                    short(s, 240)
+                        && s != "."
+                        && s != ".."
+                        && !s.starts_with('.')
+                        && !s
+                            .chars()
+                            .any(|c| c.is_control() || "/\\:<>\"|?*".contains(c))
+                });
+                !title.trim().is_empty()
+                    && title.chars().count() <= 200
+                    && short(content, max)
+                    && safe_name
             }
         };
-        valid.then_some(signal).ok_or("invalid worker signal contents or size")
+        valid
+            .then_some(signal)
+            .ok_or("invalid worker signal contents or size")
     }
 
     pub fn event_name(&self) -> &'static str {
@@ -200,14 +254,31 @@ mod tests {
         let b = store.issue("r", "t", "a", 60).unwrap();
         assert_ne!(a, b);
         assert!(store.verify(&a).is_none());
-        let evt = store.dispatch(&b, "report", json!({"text":"ready"})).unwrap();
-        assert_eq!(evt.scope, WorkerScope {
-            run_id: "r".into(), thread_id: "t".into(), agent_id: "a".into(),
-        });
+        let evt = store
+            .dispatch(&b, "report", json!({"text":"ready"}))
+            .unwrap();
+        assert_eq!(
+            evt.scope,
+            WorkerScope {
+                run_id: "r".into(),
+                thread_id: "t".into(),
+                agent_id: "a".into(),
+            }
+        );
         assert_eq!(evt.payload, json!({"text":"ready"}));
-        assert!(store.dispatch(&b, "report", json!({"text":"x","thread_id":"other"})).is_err());
+        assert!(
+            store
+                .dispatch(&b, "report", json!({"text":"x","thread_id":"other"}))
+                .is_err()
+        );
         assert!(store.dispatch(&b, "memory_recall", json!({})).is_err());
-        store.entries.lock().unwrap().get_mut(&digest(&b)).unwrap().expires = Instant::now();
+        store
+            .entries
+            .lock()
+            .unwrap()
+            .get_mut(&digest(&b))
+            .unwrap()
+            .expires = Instant::now();
         assert!(store.verify(&b).is_none());
         let c = store.issue("r", "t", "a", 60).unwrap();
         store.revoke_run("r");
@@ -218,26 +289,43 @@ mod tests {
     fn validates_four_tools_and_artifact_boundaries() {
         for (name, args, event) in [
             ("report", json!({"text":"ok"}), "run_report"),
-            ("ask", json!({"question":"which?", "options":["A","B"],"context":"choose"}), "run_question"),
+            (
+                "ask",
+                json!({"question":"which?", "options":["A","B"],"context":"choose"}),
+                "run_question",
+            ),
             ("blocked", json!({"reason":"needs review"}), "run_blocked"),
         ] {
             assert_eq!(WorkerSignal::parse(name, args).unwrap().event_name(), event);
         }
         let artifact = |kind: &str, title: String, size, path: Option<&str>| {
-            WorkerSignal::parse("submit_artifact", json!({
-                "title":title, "kind":kind, "content":"a".repeat(size), "file_path":path
-            }))
+            WorkerSignal::parse(
+                "submit_artifact",
+                json!({
+                    "title":title, "kind":kind, "content":"a".repeat(size), "file_path":path
+                }),
+            )
         };
-        assert_eq!(artifact("markdown", "文".repeat(200), MIB, Some("readme.md")).unwrap()
-            .event_name(), "artifact_submitted");
+        assert_eq!(
+            artifact("markdown", "文".repeat(200), MIB, Some("readme.md"))
+                .unwrap()
+                .event_name(),
+            "artifact_submitted"
+        );
         assert!(artifact("html", "网页".into(), 2 * MIB, None).is_ok());
         assert!(artifact("html", "网页".into(), 2 * MIB + 1, None).is_err());
         assert!(artifact("markdown", "x".into(), MIB + 1, None).is_err());
         assert!(artifact("markdown", "文".repeat(201), 1, None).is_err());
         assert!(artifact("html", "x".into(), 1, Some("../private")).is_err());
-        assert!(WorkerSignal::parse("submit_artifact", json!({
-            "title":"x","kind":"html","file_path":"a.html"
-        })).is_err());
+        assert!(
+            WorkerSignal::parse(
+                "submit_artifact",
+                json!({
+                    "title":"x","kind":"html","file_path":"a.html"
+                })
+            )
+            .is_err()
+        );
         assert!(WorkerSignal::parse("ask", json!({"question":"?" ,"options":[""]})).is_err());
     }
 }

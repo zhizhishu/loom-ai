@@ -983,77 +983,172 @@ fn channel_request_host_component(method: &str) -> Result<&'static str> {
 }
 
 // Only called by the authenticated, fixed /api/mcp tools. A tool argument is never a host path.
-fn mcp_worker_scope(db:&Database, token:&str) -> Result<(loom_core::mikka_worker_signals::WorkerScope,i64,ActorRef)> {
-    let tokens=loom_core::mikka_worker_signals::worker_tokens();
-    let scope=tokens.verify(token).context("invalid_worker")?;
-    let epoch:Option<i64>=db.connection().query_row(
-        "SELECT r.execution_epoch FROM agent_run r LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
+fn mcp_worker_scope(
+    db: &Database,
+    token: &str,
+) -> Result<(loom_core::mikka_worker_signals::WorkerScope, i64, ActorRef)> {
+    let tokens = loom_core::mikka_worker_signals::worker_tokens();
+    let scope = tokens.verify(token).context("invalid_worker")?;
+    let epoch: Option<i64> = db
+        .connection()
+        .query_row(
+            "SELECT r.execution_epoch FROM agent_run r LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
          WHERE r.id=?1 AND r.agent_id=?2 AND COALESCE(r.camp_id,t.camp_id)=?3
          AND r.status IN ('running','waiting') AND r.cancel_requested_at IS NULL",
-        rusqlite::params![scope.run_id,scope.agent_id,scope.thread_id],|row|row.get(0)).optional()?;
-    let Some(epoch)=epoch else {tokens.revoke_run(&scope.run_id);anyhow::bail!("worker_inactive");};
-    let actor=ActorRef::Agent{agent_id:scope.agent_id.clone(),source_agent_run_id:scope.run_id.clone()};
-    anyhow::ensure!(crate::collaboration::actor_can_write_camp(db.connection(),&actor,Some(epoch),&scope.thread_id)?,"worker_scope_denied");
-    Ok((scope,epoch,actor))
+            rusqlite::params![scope.run_id, scope.agent_id, scope.thread_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(epoch) = epoch else {
+        tokens.revoke_run(&scope.run_id);
+        anyhow::bail!("worker_inactive");
+    };
+    let actor = ActorRef::Agent {
+        agent_id: scope.agent_id.clone(),
+        source_agent_run_id: scope.run_id.clone(),
+    };
+    anyhow::ensure!(
+        crate::collaboration::actor_can_write_camp(
+            db.connection(),
+            &actor,
+            Some(epoch),
+            &scope.thread_id
+        )?,
+        "worker_scope_denied"
+    );
+    Ok((scope, epoch, actor))
 }
 
-fn mcp_artifact(db:&Database, managed:&Path, thread:&str, args:Value) -> Result<(PathBuf, loom_core::local_attachment_source::LocalAttachmentSourceRef, Value)> {
+fn mcp_artifact(
+    db: &Database,
+    managed: &Path,
+    thread: &str,
+    args: Value,
+) -> Result<(
+    PathBuf,
+    loom_core::local_attachment_source::LocalAttachmentSourceRef,
+    Value,
+)> {
     use loom_core::mikka_worker_signals::WorkerSignal;
     use std::io::Write;
-    let WorkerSignal::SubmitArtifact{title,kind,content,..}=WorkerSignal::parse("submit_artifact",args).map_err(anyhow::Error::msg)?
-        else {anyhow::bail!("invalid_artifact");};
-    let (ext,mime)=if kind=="html" {("html","text/html")} else {("md","text/markdown")};
-    let root=ThreadOutputDirectory::prepare(db,thread)?.output_root;
-    let base=managed.canonicalize()?;
-    let checked=root.canonicalize()?;
-    anyhow::ensure!(checked.starts_with(&base) && checked!=base && !std::fs::symlink_metadata(&root)?.file_type().is_symlink(),"invalid_artifact_root");
-    let id=uuid::Uuid::new_v4().to_string();
-    let file=format!("{id}.{ext}");
-    let physical=checked.join(&file);
+    let WorkerSignal::SubmitArtifact {
+        title,
+        kind,
+        content,
+        ..
+    } = WorkerSignal::parse("submit_artifact", args).map_err(anyhow::Error::msg)?
+    else {
+        anyhow::bail!("invalid_artifact");
+    };
+    let (ext, mime) = if kind == "html" {
+        ("html", "text/html")
+    } else {
+        ("md", "text/markdown")
+    };
+    let root = ThreadOutputDirectory::prepare(db, thread)?.output_root;
+    let base = managed.canonicalize()?;
+    let checked = root.canonicalize()?;
+    anyhow::ensure!(
+        checked.starts_with(&base)
+            && checked != base
+            && !std::fs::symlink_metadata(&root)?.file_type().is_symlink(),
+        "invalid_artifact_root"
+    );
+    let id = uuid::Uuid::new_v4().to_string();
+    let file = format!("{id}.{ext}");
+    let physical = checked.join(&file);
     // On the Linux Host hold the directory handle through create_new. Even a
     // concurrent pathname swap cannot redirect the write to another directory.
-    #[cfg(target_os="linux")]
-    let handle=std::fs::File::open(&checked)?;
-    #[cfg(target_os="linux")]
-    let target={
+    #[cfg(target_os = "linux")]
+    let handle = std::fs::File::open(&checked)?;
+    #[cfg(target_os = "linux")]
+    let target = {
         use std::os::fd::AsRawFd;
-        let pinned=PathBuf::from(format!("/proc/self/fd/{}",handle.as_raw_fd()));
-        anyhow::ensure!(pinned.canonicalize()?==checked,"artifact_root_changed");
+        let pinned = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+        anyhow::ensure!(pinned.canonicalize()? == checked, "artifact_root_changed");
         pinned.join(&file)
     };
-    #[cfg(not(target_os="linux"))]
-    let target=physical.clone();
-    let mut options=std::fs::OpenOptions::new();
-    #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600);}
-    let mut f=options.write(true).create_new(true).open(&target)?;
-    let display:String=title.chars().map(|c|if c.is_control() || "/\\:\"<>|?*".contains(c) {'_'} else {c}).take(100).collect();
-    let label=format!("{display}.{ext}");
-    let observed=(||->Result<_>{f.write_all(content.as_bytes())?; f.sync_all()?; drop(f);
-        anyhow::ensure!(root.canonicalize()?==checked,"artifact_root_changed");
-        Ok(observe_source_attachment(&physical,&label,Some(mime))?)
+    #[cfg(not(target_os = "linux"))]
+    let target = physical.clone();
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.write(true).create_new(true).open(&target)?;
+    let display: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:\"<>|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(100)
+        .collect();
+    let label = format!("{display}.{ext}");
+    let observed = (|| -> Result<_> {
+        f.write_all(content.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        anyhow::ensure!(root.canonicalize()? == checked, "artifact_root_changed");
+        Ok(observe_source_attachment(&physical, &label, Some(mime))?)
     })();
     match observed {
-        Ok(source)=>Ok((physical,source,json!({"artifactId":id,"threadId":thread,"title":title,"kind":kind,"fileName":file}))),
-        Err(e)=>{let _=std::fs::remove_file(target);Err(e)}
+        Ok(source) => Ok((
+            physical,
+            source,
+            json!({"artifactId":id,"threadId":thread,"title":title,"kind":kind,"fileName":file}),
+        )),
+        Err(e) => {
+            let _ = std::fs::remove_file(target);
+            Err(e)
+        }
     }
 }
 
-fn configured_fastloop_provider(db: &rusqlite::Connection, dir: &Path) -> Result<(String, String, String)> {
+fn configured_fastloop_provider(
+    db: &rusqlite::Connection,
+    dir: &Path,
+) -> Result<(String, String, String)> {
     let home = loom_core::pi_provider_settings::runtime_home(&dir.canonicalize()?);
     let settings: Value = serde_json::from_slice(&std::fs::read(home.join("settings.json"))?)?;
     let catalog: Value = serde_json::from_slice(&std::fs::read(home.join("models.json"))?)?;
-    let section = catalog.get("providers").and_then(|p| p.get(loom_core::pi_provider_settings::PROVIDER_ID))
+    let section = catalog
+        .get("providers")
+        .and_then(|p| p.get(loom_core::pi_provider_settings::PROVIDER_ID))
         .context("fastloop_provider_unconfigured")?;
-    let model = settings["defaultModel"].as_str().filter(|m| !m.trim().is_empty())
-        .context("fastloop_model_unconfigured")?.to_owned();
-    let base = section["baseUrl"].as_str().context("fastloop_url_unconfigured")?.trim().trim_end_matches('/');
-    let env_name = section["apiKey"].as_str().and_then(|s| s.strip_prefix('$'))
+    let model = settings["defaultModel"]
+        .as_str()
+        .filter(|m| !m.trim().is_empty())
+        .context("fastloop_model_unconfigured")?
+        .to_owned();
+    let base = section["baseUrl"]
+        .as_str()
+        .context("fastloop_url_unconfigured")?
+        .trim()
+        .trim_end_matches('/');
+    let env_name = section["apiKey"]
+        .as_str()
+        .and_then(|s| s.strip_prefix('$'))
         .unwrap_or(loom_core::pi_provider_settings::API_KEY_ENV);
-    let key = crate::member_environment::common::current(db, crate::agent_profile::AdapterKind::Pi).ok()
-        .and_then(|mut map| map.remove(env_name)).filter(|v| !v.trim().is_empty())
-        .or_else(|| (env_name == loom_core::pi_provider_settings::API_KEY_ENV).then(|| std::env::var(env_name).ok()).flatten())
+    let key = crate::member_environment::common::current(db, crate::agent_profile::AdapterKind::Pi)
+        .ok()
+        .and_then(|mut map| map.remove(env_name))
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            (env_name == loom_core::pi_provider_settings::API_KEY_ENV)
+                .then(|| std::env::var(env_name).ok())
+                .flatten()
+        })
         .context("fastloop_key_unconfigured")?;
-    let endpoint = if base.ends_with("/chat/completions") { base.to_owned() } else { format!("{base}/chat/completions") };
+    let endpoint = if base.ends_with("/chat/completions") {
+        base.to_owned()
+    } else {
+        format!("{base}/chat/completions")
+    };
     Ok((endpoint, model, key))
 }
 
@@ -14165,8 +14260,13 @@ impl Core {
                 Ok(result)
             }
             "host.mcp.worker.issue" => {
-                anyhow::ensure!(request.is_owner && !request.client.is_desktop(), "host_owner_required");
-                let run_id = request.params["runId"].as_str().filter(|s| !s.trim().is_empty() && s.len() <= 160)
+                anyhow::ensure!(
+                    request.is_owner && !request.client.is_desktop(),
+                    "host_owner_required"
+                );
+                let run_id = request.params["runId"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty() && s.len() <= 160)
                     .context("invalid_run_id")?;
                 let db = self.database.lock().await;
                 let (thread_id, agent_id): (String, String) = db.connection().query_row(
@@ -14176,159 +14276,361 @@ impl Core {
                     rusqlite::params![run_id], |row| Ok((row.get(0)?, row.get(1)?))
                 ).context("active_run_not_found")?;
                 let token = loom_core::mikka_worker_signals::worker_tokens()
-                    .issue(run_id, &thread_id, &agent_id, 86_400).map_err(anyhow::Error::msg)?;
-                Ok(json!({"workerToken": token, "runId": run_id, "threadId": thread_id, "agentId": agent_id}))
+                    .issue(run_id, &thread_id, &agent_id, 86_400)
+                    .map_err(anyhow::Error::msg)?;
+                Ok(
+                    json!({"workerToken": token, "runId": run_id, "threadId": thread_id, "agentId": agent_id}),
+                )
             }
             "chat.muse.inbox" => {
-                anyhow::ensure!(request.client.is_desktop() || request.is_owner, "owner_required");
-                let thread = ThreadId::parse(request.params["threadId"].as_str().context("invalid_thread")?)
-                    .map_err(|_| anyhow::anyhow!("invalid_thread"))?;
-                let text = request.params["text"].as_str().filter(|s| !s.trim().is_empty() && s.len() <= 32_768)
-                    .context("invalid_text")?.to_owned();
+                anyhow::ensure!(
+                    request.client.is_desktop() || request.is_owner,
+                    "owner_required"
+                );
+                let thread = ThreadId::parse(
+                    request.params["threadId"]
+                        .as_str()
+                        .context("invalid_thread")?,
+                )
+                .map_err(|_| anyhow::anyhow!("invalid_thread"))?;
+                let text = request.params["text"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty() && s.len() <= 32_768)
+                    .context("invalid_text")?
+                    .to_owned();
                 loom_core::muse_fastloop::thread_inbox(thread.as_str())
                     .push(loom_core::muse_fastloop::IncomingUserMessage { text });
                 Ok(json!({"queued": true, "threadId": thread.as_str()}))
             }
             "chat.muse.fastloop" => {
-                anyhow::ensure!(request.client.is_desktop() || request.is_owner, "owner_required");
+                anyhow::ensure!(
+                    request.client.is_desktop() || request.is_owner,
+                    "owner_required"
+                );
                 let p = request.params.as_object().context("fastloop_parameters")?;
-                let thread = ThreadId::parse(p.get("threadId").and_then(Value::as_str).context("invalid_thread")?)
-                    .map_err(|_| anyhow::anyhow!("invalid_thread"))?;
-                let prompt = p.get("text").and_then(Value::as_str).filter(|s| !s.trim().is_empty() && s.len() <= 65_536)
-                    .context("invalid_text")?.to_owned();
+                let thread = ThreadId::parse(
+                    p.get("threadId")
+                        .and_then(Value::as_str)
+                        .context("invalid_thread")?,
+                )
+                .map_err(|_| anyhow::anyhow!("invalid_thread"))?;
+                let prompt = p
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty() && s.len() <= 65_536)
+                    .context("invalid_text")?
+                    .to_owned();
                 let effort = p.get("effort").and_then(Value::as_str).map(str::to_owned);
-                let system = p.get("system").and_then(Value::as_str).unwrap_or("You are LOOM, a concise, responsive personal assistant.");
+                let system = p
+                    .get("system")
+                    .and_then(Value::as_str)
+                    .unwrap_or("You are LOOM, a concise, responsive personal assistant.");
                 let (endpoint, configured_model, api_key, mem_texts) = {
                     let db = self.database.lock().await;
-                    let (ep, mdl, key) = configured_fastloop_provider(db.connection(), &self.data_dir)?;
+                    let (ep, mdl, key) =
+                        configured_fastloop_provider(db.connection(), &self.data_dir)?;
                     let mem = loom_core::muse_memory::MemoryStore::open(&self.data_dir)
-                        .and_then(|s| s.search_idf("", 64)).unwrap_or_default()
-                        .into_iter().map(|m| m.text).collect::<Vec<_>>();
+                        .and_then(|s| s.search_idf("", 64))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|m| m.text)
+                        .collect::<Vec<_>>();
                     (ep, mdl, key, mem)
                 };
-                let model = p.get("model").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+                let model = p
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
                     .unwrap_or(&configured_model);
                 let mem_refs: Vec<&str> = mem_texts.iter().map(String::as_str).collect();
                 let inbox = loom_core::muse_fastloop::thread_inbox(thread.as_str());
-                let mut history = p.get("history").and_then(Value::as_array).cloned().unwrap_or_default();
+                let mut history = p
+                    .get("history")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 history.push(json!({"role": "user", "content": prompt}));
-                let public_reasoning = effort.as_deref() != Some("off") && effort.as_deref() != Some("none");
+                let public_reasoning =
+                    effort.as_deref() != Some("off") && effort.as_deref() != Some("none");
                 let step = loom_core::muse_fastloop::FastloopStep {
-                    endpoint: &endpoint, api_key: Some(&api_key), model, system,
-                    memory: &mem_refs, memory_budget_bytes: 4096, tools: &[],
-                    effort: effort.as_deref(), max_tokens: 4096, public_reasoning,
+                    endpoint: &endpoint,
+                    api_key: Some(&api_key),
+                    model,
+                    system,
+                    memory: &mem_refs,
+                    memory_budget_bytes: 4096,
+                    tools: &[],
+                    effort: effort.as_deref(),
+                    max_tokens: 4096,
+                    public_reasoning,
                 };
                 let mut reasoning = String::new();
                 let out = &self.output;
                 let tid = thread.as_str();
-                let reply = loom_core::muse_fastloop::request_step(&step, &inbox, &mut history, &mut |delta| {
-                    match delta {
+                let reply = loom_core::muse_fastloop::request_step(
+                    &step,
+                    &inbox,
+                    &mut history,
+                    &mut |delta| match delta {
                         loom_core::muse_fastloop::FastloopDelta::Reasoning(s) => {
                             reasoning.push_str(&s);
-                            emit(out, "muse.fastloop.delta", json!({"threadId": tid, "kind": "reasoning", "delta": s}));
+                            emit(
+                                out,
+                                "muse.fastloop.delta",
+                                json!({"threadId": tid, "kind": "reasoning", "delta": s}),
+                            );
                         }
                         loom_core::muse_fastloop::FastloopDelta::Text(s) => {
-                            emit(out, "muse.fastloop.delta", json!({"threadId": tid, "kind": "text", "delta": s}));
+                            emit(
+                                out,
+                                "muse.fastloop.delta",
+                                json!({"threadId": tid, "kind": "text", "delta": s}),
+                            );
                         }
-                    }
-                }).await.map_err(anyhow::Error::msg)?;
-                Ok(json!({"threadId": tid, "text": reply.text, "reasoning": reasoning, "finishReason": reply.finish_reason}))
+                    },
+                )
+                .await
+                .map_err(anyhow::Error::msg)?;
+                Ok(
+                    json!({"threadId": tid, "text": reply.text, "reasoning": reasoning, "finishReason": reply.finish_reason}),
+                )
             }
             "host.mcp.worker" | "host.mcp.deliver" => {
                 // Neither operation is in a gateway operation list. A signed-in
                 // member, generic Desktop RPC, or a user-supplied actor cannot enter.
-                anyhow::ensure!(request.is_owner && !request.client.is_desktop(),"host_owner_required");
-                let p=&request.params;
-                let mut db=self.database.lock().await;
-                if let Some(token)=p["workerToken"].as_str() {
-                    let (scope,epoch,actor)=mcp_worker_scope(&db,token)?;
-                    if request.method=="host.mcp.worker" {return Ok(json!({"threadId":scope.thread_id}));}
-                    let name=p["name"].as_str().context("worker_signal")?;
-                    let event=loom_core::mikka_worker_signals::worker_tokens().dispatch(token,name,p["args"].clone()).map_err(anyhow::Error::msg)?;
-                    anyhow::ensure!(scope==event.scope,"worker_scope_changed");
-                    let (mut created,mut payload)=(None,event.payload);
-                    if name=="submit_artifact" {
-                        let (path,source,descriptor)=mcp_artifact(&db,self.attachment_views.root(),&scope.thread_id,payload)?;
-                        created=Some(path);payload=json!({"artifact":descriptor,"sourceAttachments":[source]});
+                anyhow::ensure!(
+                    request.is_owner && !request.client.is_desktop(),
+                    "host_owner_required"
+                );
+                let p = &request.params;
+                let mut db = self.database.lock().await;
+                if let Some(token) = p["workerToken"].as_str() {
+                    let (scope, epoch, actor) = mcp_worker_scope(&db, token)?;
+                    if request.method == "host.mcp.worker" {
+                        return Ok(json!({"threadId":scope.thread_id}));
                     }
-                    let saved=(|| -> Result<()>{
-                        let tx=db.connection_mut().transaction()?;
-                        crate::collaboration::append_domain_event(&tx,event.event,Some(&scope.thread_id),
-                            Some(("agent_run",&scope.run_id)),&actor,Some(epoch),&payload)?;
-                        tx.commit()?;Ok(())
+                    let name = p["name"].as_str().context("worker_signal")?;
+                    let event = loom_core::mikka_worker_signals::worker_tokens()
+                        .dispatch(token, name, p["args"].clone())
+                        .map_err(anyhow::Error::msg)?;
+                    anyhow::ensure!(scope == event.scope, "worker_scope_changed");
+                    let (mut created, mut payload) = (None, event.payload);
+                    if name == "submit_artifact" {
+                        let (path, source, descriptor) = mcp_artifact(
+                            &db,
+                            self.attachment_views.root(),
+                            &scope.thread_id,
+                            payload,
+                        )?;
+                        created = Some(path);
+                        payload = json!({"artifact":descriptor,"sourceAttachments":[source]});
+                    }
+                    let saved = (|| -> Result<()> {
+                        let tx = db.connection_mut().transaction()?;
+                        crate::collaboration::append_domain_event(
+                            &tx,
+                            event.event,
+                            Some(&scope.thread_id),
+                            Some(("agent_run", &scope.run_id)),
+                            &actor,
+                            Some(epoch),
+                            &payload,
+                        )?;
+                        tx.commit()?;
+                        Ok(())
                     })();
-                    if let Err(e)=saved {if let Some(path)=created {let _=std::fs::remove_file(path);}return Err(e);}
+                    if let Err(e) = saved {
+                        if let Some(path) = created {
+                            let _ = std::fs::remove_file(path);
+                        }
+                        return Err(e);
+                    }
                     drop(db);
-                    emit(&self.output,event.event,json!({"threadId":scope.thread_id,"agentRunId":scope.run_id,"executionEpoch":epoch}));
-                    emit_navigation_invalidated(&self.output,event.event,Some(&scope.thread_id));
-                    Ok(json!({"event":event.event,"threadId":scope.thread_id,"artifact":payload.get("artifact")}))
+                    emit(
+                        &self.output,
+                        event.event,
+                        json!({"threadId":scope.thread_id,"agentRunId":scope.run_id,"executionEpoch":epoch}),
+                    );
+                    emit_navigation_invalidated(&self.output, event.event, Some(&scope.thread_id));
+                    Ok(
+                        json!({"event":event.event,"threadId":scope.thread_id,"artifact":payload.get("artifact")}),
+                    )
                 } else {
-                    anyhow::ensure!(request.method=="host.mcp.deliver" && p["name"]=="submit_artifact","invalid_artifact_operation");
-                    let mut args=p["args"].as_object().cloned().context("invalid_artifact")?;
-                    let thread=ThreadId::parse(args.remove("threadId").as_ref().and_then(Value::as_str).context("invalid_thread")?).map_err(|_|anyhow::anyhow!("invalid_thread"))?;
-                    anyhow::ensure!(!args.contains_key("file_path"),"no_caller_paths");
-                    let (path,source,card)=mcp_artifact(&db,self.attachment_views.root(),thread.as_str(),Value::Object(args))?;
-                    let envelope=SendThreadMessageParams{delivery_mode:Default::default(),steer_targets:None,
-                        command_id:uuid::Uuid::new_v4().to_string(),camp_id:thread.clone(),content:ComposerDocument {
-                            version:loom_core::camp_content::COMPOSER_DOCUMENT_VERSION,
-                            segments:vec![loom_core::camp_content::ComposerSegment::Text{text:format!("外部终端交付：{}",card["title"].as_str().unwrap_or(""))}],
-                        },source_attachments:vec![source],quotes:vec![],reply_to_camp_message_id:None,execution:None}.envelope();
-                    let delivery=CollaborationService::default().with_source_policy_for_request(true,&db)
-                        .send_user_camp_message(&mut db,&envelope);
-                    let execution=match delivery {
-                        Ok(ex) if ex.result.status!=CommandResultStatus::Rejected=>ex,
-                        _=>{let _=std::fs::remove_file(path);anyhow::bail!("artifact_delivery_rejected");}
+                    anyhow::ensure!(
+                        request.method == "host.mcp.deliver" && p["name"] == "submit_artifact",
+                        "invalid_artifact_operation"
+                    );
+                    let mut args = p["args"].as_object().cloned().context("invalid_artifact")?;
+                    let thread = ThreadId::parse(
+                        args.remove("threadId")
+                            .as_ref()
+                            .and_then(Value::as_str)
+                            .context("invalid_thread")?,
+                    )
+                    .map_err(|_| anyhow::anyhow!("invalid_thread"))?;
+                    anyhow::ensure!(!args.contains_key("file_path"), "no_caller_paths");
+                    let (path, source, card) = mcp_artifact(
+                        &db,
+                        self.attachment_views.root(),
+                        thread.as_str(),
+                        Value::Object(args),
+                    )?;
+                    let envelope = SendThreadMessageParams {
+                        delivery_mode: Default::default(),
+                        steer_targets: None,
+                        command_id: uuid::Uuid::new_v4().to_string(),
+                        camp_id: thread.clone(),
+                        content: ComposerDocument {
+                            version: loom_core::camp_content::COMPOSER_DOCUMENT_VERSION,
+                            segments: vec![loom_core::camp_content::ComposerSegment::Text {
+                                text: format!(
+                                    "外部终端交付：{}",
+                                    card["title"].as_str().unwrap_or("")
+                                ),
+                            }],
+                        },
+                        source_attachments: vec![source],
+                        quotes: vec![],
+                        reply_to_camp_message_id: None,
+                        execution: None,
+                    }
+                    .envelope();
+                    let delivery = CollaborationService::default()
+                        .with_source_policy_for_request(true, &db)
+                        .send_user_camp_message(&mut db, &envelope);
+                    let execution = match delivery {
+                        Ok(ex) if ex.result.status != CommandResultStatus::Rejected => ex,
+                        _ => {
+                            let _ = std::fs::remove_file(path);
+                            anyhow::bail!("artifact_delivery_rejected");
+                        }
                     };
-                    let message=execution.result.payload["threadMessageId"].clone();
+                    let message = execution.result.payload["threadMessageId"].clone();
                     drop(db);
-                    emit_navigation_invalidated(&self.output,"camp.messages.send",Some(thread.as_str()));
-                    self.wake_delivery_scheduler_after_commit(&execution.result.payload).await;
+                    emit_navigation_invalidated(
+                        &self.output,
+                        "camp.messages.send",
+                        Some(thread.as_str()),
+                    );
+                    self.wake_delivery_scheduler_after_commit(&execution.result.payload)
+                        .await;
                     Ok(json!({"artifact":card,"threadMessageId":message}))
                 }
             }
             "action.grants.list" | "action.grants.add" | "action.grants.revoke" => {
-                anyhow::ensure!(request.client.is_desktop() || request.is_owner, "owner_required");
+                anyhow::ensure!(
+                    request.client.is_desktop() || request.is_owner,
+                    "owner_required"
+                );
                 let p = request.params.as_object().context("grant_parameters")?;
-                let text = |key:&str| p.get(key).and_then(Value::as_str).filter(|s|!s.is_empty() && s.len()<=160).context("invalid_grant_parameter");
-                let thread = ThreadId::parse(text("threadId")?).map_err(|_|anyhow::anyhow!("invalid_thread"))?;
-                let actor = ActorRef::User {user_id: CURRENT_USER_ID.into()};
+                let text = |key: &str| {
+                    p.get(key)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty() && s.len() <= 160)
+                        .context("invalid_grant_parameter")
+                };
+                let thread = ThreadId::parse(text("threadId")?)
+                    .map_err(|_| anyhow::anyhow!("invalid_thread"))?;
+                let actor = ActorRef::User {
+                    user_id: CURRENT_USER_ID.into(),
+                };
                 let mut db = self.database.lock().await;
                 match request.method.as_str() {
                     "action.grants.list" => {
-                        anyhow::ensure!(p.len()==1,"invalid_grant_parameter");
-                        Ok(json!({"grants":loom_core::action::list_muse_grants(&db,&actor,thread.as_str())?}))
+                        anyhow::ensure!(p.len() == 1, "invalid_grant_parameter");
+                        Ok(
+                            json!({"grants":loom_core::action::list_muse_grants(&db,&actor,thread.as_str())?}),
+                        )
                     }
                     "action.grants.revoke" => {
-                        anyhow::ensure!(p.len()==2,"invalid_grant_parameter");
-                        Ok(json!({"revoked":loom_core::action::revoke_muse_grant(&mut db,&actor,thread.as_str(),text("grantId")?)?}))
+                        anyhow::ensure!(p.len() == 2, "invalid_grant_parameter");
+                        Ok(
+                            json!({"revoked":loom_core::action::revoke_muse_grant(&mut db,&actor,thread.as_str(),text("grantId")?)?}),
+                        )
                     }
                     _ => {
-                        anyhow::ensure!(p.keys().all(|k|matches!(k.as_str(),"threadId"|"approvalId"|"scope"|"expectedVersion"|"target")),"invalid_grant_parameter");
-                        let all = match p.get("target") {None=>false,Some(Value::Null)=>true,_=>anyhow::bail!("invalid_target")};
-                        let version=p.get("expectedVersion").and_then(Value::as_i64).filter(|v|*v>0).context("invalid_approval_version")?;
-                        Ok(json!({"grant":loom_core::action::add_muse_grant(&mut db,&actor,thread.as_str(),text("approvalId")?,version,text("scope")?,all)?}))
+                        anyhow::ensure!(
+                            p.keys().all(|k| matches!(
+                                k.as_str(),
+                                "threadId" | "approvalId" | "scope" | "expectedVersion" | "target"
+                            )),
+                            "invalid_grant_parameter"
+                        );
+                        let all = match p.get("target") {
+                            None => false,
+                            Some(Value::Null) => true,
+                            _ => anyhow::bail!("invalid_target"),
+                        };
+                        let version = p
+                            .get("expectedVersion")
+                            .and_then(Value::as_i64)
+                            .filter(|v| *v > 0)
+                            .context("invalid_approval_version")?;
+                        Ok(
+                            json!({"grant":loom_core::action::add_muse_grant(&mut db,&actor,thread.as_str(),text("approvalId")?,version,text("scope")?,all)?}),
+                        )
                     }
                 }
             }
-            "memory.muse.log" | "memory.muse.undo" | "memory.muse.tidy" | "memory.muse.embedding_config" => {
-                anyhow::ensure!(request.client.is_desktop() || request.is_owner, "owner_required");
+            "memory.muse.log"
+            | "memory.muse.undo"
+            | "memory.muse.tidy"
+            | "memory.muse.embedding_config" => {
+                anyhow::ensure!(
+                    request.client.is_desktop() || request.is_owner,
+                    "owner_required"
+                );
                 let p = request.params.as_object().context("memory_parameters")?;
-                let mut store=loom_core::muse_memory::MemoryStore::open(&self.data_dir)?;
+                let mut store = loom_core::muse_memory::MemoryStore::open(&self.data_dir)?;
                 match request.method.as_str() {
-                    "memory.muse.log" => {anyhow::ensure!(p.is_empty(),"invalid_log_request");Ok(json!(store.changes()?))}
-                    "memory.muse.undo" => {anyhow::ensure!(p.len()==1,"invalid_undo_request");
-                        store.undo_change(request.params["changeId"].as_str().filter(|s|!s.is_empty() && s.len()<=128).context("invalid_change")?)?; Ok(json!({"restored":true}))}
-                    "memory.muse.tidy" if p.is_empty() => Ok(json!({"changeIds":store.tidy_duplicates()?})),
-                    "memory.muse.tidy" => {let ops=p.get("ops").and_then(Value::as_array).filter(|v|p.len()==1 && v.len()<=128).context("invalid_tidy_request")?;
-                        let ops: Vec<loom_core::muse_memory::TidyOp>=serde_json::from_value(json!(ops))?;Ok(json!({"changeIds":store.tidy(&ops)?}))}
+                    "memory.muse.log" => {
+                        anyhow::ensure!(p.is_empty(), "invalid_log_request");
+                        Ok(json!(store.changes()?))
+                    }
+                    "memory.muse.undo" => {
+                        anyhow::ensure!(p.len() == 1, "invalid_undo_request");
+                        store.undo_change(
+                            request.params["changeId"]
+                                .as_str()
+                                .filter(|s| !s.is_empty() && s.len() <= 128)
+                                .context("invalid_change")?,
+                        )?;
+                        Ok(json!({"restored":true}))
+                    }
+                    "memory.muse.tidy" if p.is_empty() => {
+                        Ok(json!({"changeIds":store.tidy_duplicates()?}))
+                    }
+                    "memory.muse.tidy" => {
+                        let ops = p
+                            .get("ops")
+                            .and_then(Value::as_array)
+                            .filter(|v| p.len() == 1 && v.len() <= 128)
+                            .context("invalid_tidy_request")?;
+                        let ops: Vec<loom_core::muse_memory::TidyOp> =
+                            serde_json::from_value(json!(ops))?;
+                        Ok(json!({"changeIds":store.tidy(&ops)?}))
+                    }
                     _ if p.is_empty() => Ok(store.embedding_config()?),
-                    _ => {anyhow::ensure!(p.keys().all(|k|matches!(k.as_str(),"enabled"|"endpointUrl"|"model"|"apiKey")),"invalid_embedding_settings");
+                    _ => {
+                        anyhow::ensure!(
+                            p.keys().all(|k| matches!(
+                                k.as_str(),
+                                "enabled" | "endpointUrl" | "model" | "apiKey"
+                            )),
+                            "invalid_embedding_settings"
+                        );
                         // Direct private sidecar write; no command receipt or event carries these params.
-                        let clear=p.get("endpointUrl").and_then(Value::as_str)==Some("") && p.get("enabled").and_then(Value::as_bool)==Some(false);
-                        if clear && p.get("model").and_then(Value::as_str)==Some("") {
+                        let clear = p.get("endpointUrl").and_then(Value::as_str) == Some("")
+                            && p.get("enabled").and_then(Value::as_bool) == Some(false);
+                        if clear && p.get("model").and_then(Value::as_str) == Some("") {
                             // The empty form means clear the endpoint and key, not an invalid empty model.
-                            let mut clean=p.clone();clean.remove("model");Ok(store.set_embedding_config(&Value::Object(clean))?)
-                        } else {Ok(store.set_embedding_config(&request.params)?)}}
+                            let mut clean = p.clone();
+                            clean.remove("model");
+                            Ok(store.set_embedding_config(&Value::Object(clean))?)
+                        } else {
+                            Ok(store.set_embedding_config(&request.params)?)
+                        }
+                    }
                 }
             }
             "action.approval.resolve_batch" => {
@@ -14356,7 +14658,13 @@ impl Core {
                     (1..=64).contains(&batch.decisions.len()),
                     "approval.invalid_batch_size"
                 );
-                anyhow::ensure!(batch.grant_id.as_ref().is_none_or(|id| !id.is_empty() && id.len()<=128), "invalid_grant_id");
+                anyhow::ensure!(
+                    batch
+                        .grant_id
+                        .as_ref()
+                        .is_none_or(|id| !id.is_empty() && id.len() <= 128),
+                    "invalid_grant_id"
+                );
                 let mut seen = std::collections::HashSet::new();
                 for item in &batch.decisions {
                     anyhow::ensure!(
@@ -14384,7 +14692,10 @@ impl Core {
                         version,
                     ))?;
                     // A guarded grant receipt cannot replay an ordinary manual decision (or another grant).
-                    let key = match batch.grant_id.as_deref() {Some(id)=>serde_json::to_vec(&("loom.review.grant.v1",id,key))?,None=>key};
+                    let key = match batch.grant_id.as_deref() {
+                        Some(id) => serde_json::to_vec(&("loom.review.grant.v1", id, key))?,
+                        None => key,
+                    };
                     let digest = Sha256::digest(key);
                     let command_id = uuid::Uuid::from_bytes(digest[..16].try_into()?).to_string();
                     let envelope = ResolveActionApprovalParams {
@@ -32271,7 +32582,11 @@ fn emit_agent_run_terminal(
     camp_id: Option<&str>,
     params: Value,
 ) {
-    if let Some(id)=params.get("agentRunId").or_else(||params.pointer("/result/payload/agentRunId")).and_then(Value::as_str) {
+    if let Some(id) = params
+        .get("agentRunId")
+        .or_else(|| params.pointer("/result/payload/agentRunId"))
+        .and_then(Value::as_str)
+    {
         loom_core::mikka_worker_signals::worker_tokens().revoke_run(id);
     }
     emit(output, "agent_run.terminal", params);
@@ -32930,30 +33245,71 @@ mod tests {
             .expect("Git is required for Mission fixture tests")
     }
 
-    #[cfg(all(unix,feature="slow-tests"))]
+    #[cfg(all(unix, feature = "slow-tests"))]
     #[tokio::test]
     async fn mcp_artifact_is_a_real_owner_message_attachment() {
-        let root=std::env::temp_dir().join(format!("loom-mcp-artifact-{}",uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-mcp-artifact-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        let core=runtime_resolution_test_core(&root).unwrap();
-        let workspace=root.join("workspace"); std::fs::create_dir_all(&workspace).unwrap();
-        let mut db=core.database.lock().await;
-        let mut create=CreateThreadCommand::for_test_with_members(workspace.to_string_lossy().into_owned(),&["agent_1"],"agent_1");
-        create.project_binding_kind=ProjectBindingKind::Directory;
-        let receipt=CollaborationService::default().create_camp(&mut db,&user_command_envelope(uuid::Uuid::new_v4().to_string(),create)).unwrap();
-        let tid=receipt.result.payload["threadId"].as_str().unwrap();
-        core.attachment_views.ensure_empty_camp_ready(&mut db,tid).unwrap();
-        let (path,source,card)=mcp_artifact(&db,core.attachment_views.root(),tid,json!({"title":"交接","content":"# 一页","kind":"markdown"})).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(),"# 一页");
-        assert_eq!(card["threadId"],tid);
-        let id=source.id.clone(); drop(db);
-        let reply=core.send_test_camp_message_request(SendThreadMessageParams{delivery_mode:Default::default(),steer_targets:None,
-            command_id:uuid::Uuid::new_v4().to_string(),camp_id:ThreadId::parse(tid).unwrap(),
-            content:text_composer_document("外部终端交付"),source_attachments:vec![source],quotes:vec![],reply_to_camp_message_id:None,execution:None}).await.unwrap();
-        let message_id=reply["commandResult"]["payload"]["threadMessageId"].as_str().unwrap();
-        let db=core.database.lock().await;
-        let attached:String=db.connection().query_row("SELECT source_attachments_json FROM camp_message WHERE id=?1",[message_id],|r|r.get(0)).unwrap();
-        assert!(attached.contains(&id));drop(db);drop(core);
+        let core = runtime_resolution_test_core(&root).unwrap();
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut db = core.database.lock().await;
+        let mut create = CreateThreadCommand::for_test_with_members(
+            workspace.to_string_lossy().into_owned(),
+            &["agent_1"],
+            "agent_1",
+        );
+        create.project_binding_kind = ProjectBindingKind::Directory;
+        let receipt = CollaborationService::default()
+            .create_camp(
+                &mut db,
+                &user_command_envelope(uuid::Uuid::new_v4().to_string(), create),
+            )
+            .unwrap();
+        let tid = receipt.result.payload["threadId"].as_str().unwrap();
+        core.attachment_views
+            .ensure_empty_camp_ready(&mut db, tid)
+            .unwrap();
+        let (path, source, card) = mcp_artifact(
+            &db,
+            core.attachment_views.root(),
+            tid,
+            json!({"title":"交接","content":"# 一页","kind":"markdown"}),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# 一页");
+        assert_eq!(card["threadId"], tid);
+        let id = source.id.clone();
+        drop(db);
+        let reply = core
+            .send_test_camp_message_request(SendThreadMessageParams {
+                delivery_mode: Default::default(),
+                steer_targets: None,
+                command_id: uuid::Uuid::new_v4().to_string(),
+                camp_id: ThreadId::parse(tid).unwrap(),
+                content: text_composer_document("外部终端交付"),
+                source_attachments: vec![source],
+                quotes: vec![],
+                reply_to_camp_message_id: None,
+                execution: None,
+            })
+            .await
+            .unwrap();
+        let message_id = reply["commandResult"]["payload"]["threadMessageId"]
+            .as_str()
+            .unwrap();
+        let db = core.database.lock().await;
+        let attached: String = db
+            .connection()
+            .query_row(
+                "SELECT source_attachments_json FROM camp_message WHERE id=?1",
+                [message_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(attached.contains(&id));
+        drop(db);
+        drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -51,7 +51,9 @@ impl Grant {
     }
 
     fn visible_in(&self, thread: &str) -> bool {
-        self.thread_id.as_deref().is_none_or(|bound| bound == thread)
+        self.thread_id
+            .as_deref()
+            .is_none_or(|bound| bound == thread)
     }
 }
 
@@ -68,7 +70,10 @@ pub struct GrantStore {
 impl GrantStore {
     pub(crate) fn open(data_dir: &Path) -> Result<Self> {
         Ok(Self {
-            path: data_dir.canonicalize()?.join("loom-sidecar").join("grants.json"),
+            path: data_dir
+                .canonicalize()?
+                .join("loom-sidecar")
+                .join("grants.json"),
         })
     }
 
@@ -80,7 +85,11 @@ impl GrantStore {
         };
         let ledger: Ledger = serde_json::from_slice(&bytes).context("Invalid grants ledger")?;
         ensure!(ledger.version == 1, "Unsupported grants ledger version");
-        Ok(ledger.grants.into_iter().filter(|g| g.scope != "session" && g.active(now)).collect())
+        Ok(ledger
+            .grants
+            .into_iter()
+            .filter(|g| g.scope != "session" && g.active(now))
+            .collect())
     }
 
     fn save(&self, grants: Vec<Grant>) -> Result<()> {
@@ -110,7 +119,9 @@ impl GrantStore {
     }
 
     pub(crate) fn list_active_grants(&self, thread_id: &str) -> Result<Vec<Grant>> {
-        let sessions = SESSIONS.lock().map_err(|_| anyhow::anyhow!("Grants lock unavailable"))?;
+        let sessions = SESSIONS
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Grants lock unavailable"))?;
         let now = chrono::Utc::now().timestamp();
         let mut rows = self.read(now)?;
         if let Some(local) = sessions.get(&self.path) {
@@ -121,19 +132,34 @@ impl GrantStore {
     }
 
     pub(crate) fn match_grant(
-        &self, thread_id: &str, action_kind: &str, target: Option<&str>, boundary: &str, id: Option<&str>,
+        &self,
+        thread_id: &str,
+        action_kind: &str,
+        target: Option<&str>,
+        boundary: &str,
+        id: Option<&str>,
     ) -> Result<Option<Grant>> {
         // Explicitly granted None covers the whole kind inside this authority boundary.
         // Prefer an exact grant when both apply. A supplied ID must itself cover this call.
-        Ok(self.list_active_grants(thread_id)?.into_iter()
-            .filter(|g| g.action_kind == action_kind && g.boundary == boundary
-                && id.is_none_or(|wanted| wanted == g.id)
-                && (g.target.is_none() || g.target.as_deref() == target))
+        Ok(self
+            .list_active_grants(thread_id)?
+            .into_iter()
+            .filter(|g| {
+                g.action_kind == action_kind
+                    && g.boundary == boundary
+                    && id.is_none_or(|wanted| wanted == g.id)
+                    && (g.target.is_none() || g.target.as_deref() == target)
+            })
             .max_by_key(|g| (g.thread_id.is_some(), g.target.is_some(), g.granted_at)))
     }
 
     pub(crate) fn add_grant(
-        &self, thread_id: Option<&str>, action_kind: &str, target: Option<&str>, scope: &str, boundary: &str,
+        &self,
+        thread_id: Option<&str>,
+        action_kind: &str,
+        target: Option<&str>,
+        scope: &str,
+        boundary: &str,
     ) -> Result<Grant> {
         let now = chrono::Utc::now().timestamp();
         let next = Grant {
@@ -147,9 +173,15 @@ impl GrantStore {
             expires_at: (scope == "24h").then_some(now + DAY),
         };
         ensure!(next.active(now), "Invalid grant scope or identity");
-        let same = |g: &Grant| g.thread_id == next.thread_id
-            && g.action_kind == next.action_kind && g.target == next.target && g.boundary == next.boundary;
-        let mut sessions = SESSIONS.lock().map_err(|_| anyhow::anyhow!("Grants lock unavailable"))?;
+        let same = |g: &Grant| {
+            g.thread_id == next.thread_id
+                && g.action_kind == next.action_kind
+                && g.target == next.target
+                && g.boundary == next.boundary
+        };
+        let mut sessions = SESSIONS
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Grants lock unavailable"))?;
         let mut durable = self.read(now)?;
         let replaced = durable.iter().any(same);
         durable.retain(|g| !same(g));
@@ -161,27 +193,38 @@ impl GrantStore {
         }
         if let Some(local) = sessions.get_mut(&self.path) {
             local.retain(|g| !same(g));
-            if local.is_empty() { sessions.remove(&self.path); }
+            if local.is_empty() {
+                sessions.remove(&self.path);
+            }
         }
         if scope == "session" {
-            sessions.entry(self.path.clone()).or_default().push(next.clone());
+            sessions
+                .entry(self.path.clone())
+                .or_default()
+                .push(next.clone());
         }
         Ok(next)
     }
 
     pub(crate) fn revoke_grant(&self, thread_id: &str, grant_id: &str) -> Result<bool> {
-        let mut sessions = SESSIONS.lock().map_err(|_| anyhow::anyhow!("Grants lock unavailable"))?;
+        let mut sessions = SESSIONS
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Grants lock unavailable"))?;
         let mut durable = self.read(chrono::Utc::now().timestamp())?;
         let matches = |g: &Grant| g.id == grant_id && g.visible_in(thread_id);
         let before = durable.len();
         durable.retain(|g| !matches(g));
         let mut revoked = before != durable.len();
-        if revoked { self.save(durable)?; }
+        if revoked {
+            self.save(durable)?;
+        }
         if let Some(local) = sessions.get_mut(&self.path) {
             let before = local.len();
             local.retain(|g| !matches(g));
             revoked |= before != local.len();
-            if local.is_empty() { sessions.remove(&self.path); }
+            if local.is_empty() {
+                sessions.remove(&self.path);
+            }
         }
         Ok(revoked)
     }
@@ -198,12 +241,21 @@ mod tests {
             fs::create_dir(&path).unwrap();
             Self(path)
         }
-        fn store(&self) -> GrantStore { GrantStore::open(&self.0).unwrap() }
+        fn store(&self) -> GrantStore {
+            GrantStore::open(&self.0).unwrap()
+        }
     }
     impl Drop for Temp {
         fn drop(&mut self) {
             if let Ok(mut map) = SESSIONS.lock() {
-                map.remove(&self.0.canonicalize().unwrap().join("loom-sidecar").join("grants.json"));
+                map.remove(
+                    &self
+                        .0
+                        .canonicalize()
+                        .unwrap()
+                        .join("loom-sidecar")
+                        .join("grants.json"),
+                );
             }
             let _ = fs::remove_dir_all(&self.0);
         }
@@ -214,14 +266,27 @@ mod tests {
         let a = Temp::new();
         let b = Temp::new();
         let s = a.store();
-        let g = s.add_grant(Some("t"), "file_write", Some("a"), "session", "platform").unwrap();
+        let g = s
+            .add_grant(Some("t"), "file_write", Some("a"), "session", "platform")
+            .unwrap();
         assert!(!s.path.exists());
-        assert_eq!(a.store().match_grant("t", "file_write", Some("a"), "platform", None).unwrap(), Some(g.clone()));
+        assert_eq!(
+            a.store()
+                .match_grant("t", "file_write", Some("a"), "platform", None)
+                .unwrap(),
+            Some(g.clone())
+        );
         for (thread, kind, target) in [
-            ("other", "file_write", Some("a")), ("t", "file_delete", Some("a")),
-            ("t", "file_write", Some("ab")), ("t", "file_write", None),
+            ("other", "file_write", Some("a")),
+            ("t", "file_delete", Some("a")),
+            ("t", "file_write", Some("ab")),
+            ("t", "file_write", None),
         ] {
-            assert!(s.match_grant(thread, kind, target, "platform", None).unwrap().is_none());
+            assert!(
+                s.match_grant(thread, kind, target, "platform", None)
+                    .unwrap()
+                    .is_none()
+            );
         }
         assert!(b.store().list_active_grants("t").unwrap().is_empty());
         assert!(!s.revoke_grant("other", &g.id).unwrap());
@@ -232,28 +297,52 @@ mod tests {
     fn whole_kind_requires_same_thread_kind_and_platform() {
         let dir = Temp::new();
         let s = dir.store();
-        let g = s.add_grant(Some("t"), "file_write", None, "session", "p").unwrap();
+        let g = s
+            .add_grant(Some("t"), "file_write", None, "session", "p")
+            .unwrap();
         for target in ["first", "second"] {
-            assert_eq!(s.match_grant("t", "file_write", Some(target), "p", Some(&g.id)).unwrap(), Some(g.clone()));
+            assert_eq!(
+                s.match_grant("t", "file_write", Some(target), "p", Some(&g.id))
+                    .unwrap(),
+                Some(g.clone())
+            );
         }
-        for (thread, kind, platform) in [("other", "file_write", "p"), ("t", "file_delete", "p"),
-            ("t", "file_write", "elsewhere")] {
-            assert!(s.match_grant(thread, kind, Some("first"), platform, None).unwrap().is_none());
+        for (thread, kind, platform) in [
+            ("other", "file_write", "p"),
+            ("t", "file_delete", "p"),
+            ("t", "file_write", "elsewhere"),
+        ] {
+            assert!(
+                s.match_grant(thread, kind, Some("first"), platform, None)
+                    .unwrap()
+                    .is_none()
+            );
         }
-        assert!(s.match_grant("t", "file_write", Some("first"), "p", Some("wrong")).unwrap().is_none());
+        assert!(
+            s.match_grant("t", "file_write", Some("first"), "p", Some("wrong"))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn durable_grants_reload_expire_and_revoke() {
         let dir = Temp::new();
         let s = dir.store();
-        let g = s.add_grant(None, "network_access", Some("one"), "24h", "platform").unwrap();
+        let g = s
+            .add_grant(None, "network_access", Some("one"), "24h", "platform")
+            .unwrap();
         assert_eq!(g.expires_at, Some(g.granted_at + DAY));
-        assert_eq!(dir.store().list_active_grants("another").unwrap(), vec![g.clone()]);
-        let always = s.add_grant(Some("t"), "file_write", Some("two"), "always", "platform").unwrap();
+        assert_eq!(
+            dir.store().list_active_grants("another").unwrap(),
+            vec![g.clone()]
+        );
+        let always = s
+            .add_grant(Some("t"), "file_write", Some("two"), "always", "platform")
+            .unwrap();
         let until = g.expires_at.unwrap();
         assert_eq!(s.read(until).unwrap(), vec![always.clone()]);
-        assert_eq!(s.read(until-1).unwrap().len(), 2);
+        assert_eq!(s.read(until - 1).unwrap().len(), 2);
         assert!(dir.store().revoke_grant("t", &always.id).unwrap());
         assert_eq!(dir.store().list_active_grants("t").unwrap(), vec![g]);
     }
@@ -262,8 +351,23 @@ mod tests {
     fn replacing_always_by_session_removes_old_disk_permission() {
         let dir = Temp::new();
         let s = dir.store();
-        s.add_grant(Some("t"), "shell_command", Some("same"), "always", "platform").unwrap();
-        let local = s.add_grant(Some("t"), "shell_command", Some("same"), "session", "platform").unwrap();
+        s.add_grant(
+            Some("t"),
+            "shell_command",
+            Some("same"),
+            "always",
+            "platform",
+        )
+        .unwrap();
+        let local = s
+            .add_grant(
+                Some("t"),
+                "shell_command",
+                Some("same"),
+                "session",
+                "platform",
+            )
+            .unwrap();
         assert!(s.read(chrono::Utc::now().timestamp()).unwrap().is_empty());
         assert_eq!(s.list_active_grants("t").unwrap(), vec![local]);
     }

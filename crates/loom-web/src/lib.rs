@@ -10,8 +10,8 @@ mod computer_agent;
 mod identity_store;
 mod mail;
 mod mail_config;
-mod member_export;
 mod mcp_http;
+mod member_export;
 mod native_discovery;
 mod nodes;
 mod oauth;
@@ -648,7 +648,11 @@ impl Drop for WebServer {
     }
 }
 
-fn routes(state: WebState, builtin: Arc<builtin_computer::BuiltinComputer>, data_dir: PathBuf) -> Router {
+fn routes(
+    state: WebState,
+    builtin: Arc<builtin_computer::BuiltinComputer>,
+    data_dir: PathBuf,
+) -> Router {
     // Host-global capabilities stay strictly Owner-only: local machine discovery,
     // shared Owner Core MCP grant/mode controls, the Host's own local desktop
     // (`/computer/{status,preview,view,frame,control,input,...}`), shared avatars,
@@ -2274,46 +2278,86 @@ enum BrowserRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MuseRequest {
-    #[serde(deserialize_with="muse_method")]
+    #[serde(deserialize_with = "muse_method")]
     operation: String,
     params: Value,
 }
-fn muse_method<'de,D:serde::Deserializer<'de>>(d:D)->std::result::Result<String,D::Error> {
-    let s=String::deserialize(d)?;
-    if matches!(s.as_str(),"action.grants.list"|"action.grants.add"|"action.grants.revoke"|
-        "memory.muse.log"|"memory.muse.undo"|"memory.muse.tidy"|"memory.muse.embedding_config"|
-        "chat.muse.fastloop"|"chat.muse.inbox") {Ok(s)}
-    else {Err(serde::de::Error::custom("operation_not_admitted"))}
+fn muse_method<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    if matches!(
+        s.as_str(),
+        "action.grants.list"
+            | "action.grants.add"
+            | "action.grants.revoke"
+            | "memory.muse.log"
+            | "memory.muse.undo"
+            | "memory.muse.tidy"
+            | "memory.muse.embedding_config"
+            | "chat.muse.fastloop"
+            | "chat.muse.inbox"
+    ) {
+        Ok(s)
+    } else {
+        Err(serde::de::Error::custom("operation_not_admitted"))
+    }
 }
 
-async fn owner_muse_request(state: &WebState, session: &Arc<Session>, body: MuseRequest) -> Response {
+async fn owner_muse_request(
+    state: &WebState,
+    session: &Arc<Session>,
+    body: MuseRequest,
+) -> Response {
     let _guard = state.multiuser.identity_transition.read().await;
-    if session_role(state,session) != Some(UserRole::Owner) || !session.is_cloud_owner() {
-        return error(StatusCode::FORBIDDEN,"owner_only");
+    if session_role(state, session) != Some(UserRole::Owner) || !session.is_cloud_owner() {
+        return error(StatusCode::FORBIDDEN, "owner_only");
     }
     let method = match body.operation.as_str() {
-        "action.grants.list" => "action.grants.list", "action.grants.add" => "action.grants.add",
-        "action.grants.revoke" => "action.grants.revoke", "memory.muse.log" => "memory.muse.log",
-        "memory.muse.undo" => "memory.muse.undo", "memory.muse.tidy" => "memory.muse.tidy",
+        "action.grants.list" => "action.grants.list",
+        "action.grants.add" => "action.grants.add",
+        "action.grants.revoke" => "action.grants.revoke",
+        "memory.muse.log" => "memory.muse.log",
+        "memory.muse.undo" => "memory.muse.undo",
+        "memory.muse.tidy" => "memory.muse.tidy",
         "memory.muse.embedding_config" => "memory.muse.embedding_config",
-        "chat.muse.fastloop" => "chat.muse.fastloop", "chat.muse.inbox" => "chat.muse.inbox",
-        _ => return error(StatusCode::BAD_REQUEST,"operation_not_admitted"),
+        "chat.muse.fastloop" => "chat.muse.fastloop",
+        "chat.muse.inbox" => "chat.muse.inbox",
+        _ => return error(StatusCode::BAD_REQUEST, "operation_not_admitted"),
     };
     if method.starts_with("action.grants.") || method.starts_with("chat.muse.") {
-        let Some(id)=body.params["threadId"].as_str().filter(|id| loom_core::camp_id::ThreadId::parse(id).is_ok())
-            else {return error(StatusCode::BAD_REQUEST,"invalid_thread");};
-        if state.multiuser.enabled() && !state.multiuser.camp_visible(&session.cloud_user_id,id) {
-            return error(StatusCode::NOT_FOUND,"resource_not_found");
+        let Some(id) = body.params["threadId"]
+            .as_str()
+            .filter(|id| loom_core::camp_id::ThreadId::parse(id).is_ok())
+        else {
+            return error(StatusCode::BAD_REQUEST, "invalid_thread");
+        };
+        if state.multiuser.enabled() && !state.multiuser.camp_visible(&session.cloud_user_id, id) {
+            return error(StatusCode::NOT_FOUND, "resource_not_found");
         }
     }
-    let Ok(_slot)=state.requests.clone().try_acquire_owned() else {return error(StatusCode::TOO_MANY_REQUESTS,"request_capacity");};
-    let Ok(editor)=DraftClient::verified_web(&session.client_id) else {return error(StatusCode::UNAUTHORIZED,"session_required");};
-    let budget = Duration::from_secs(if method == "chat.muse.fastloop" { 180 } else { 10 });
+    let Ok(_slot) = state.requests.clone().try_acquire_owned() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "request_capacity");
+    };
+    let Ok(editor) = DraftClient::verified_web(&session.client_id) else {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    };
+    let budget = Duration::from_secs(if method == "chat.muse.fastloop" {
+        180
+    } else {
+        10
+    });
     // No generic method forwarding and no raw params, API keys or receipts in diagnostics.
-    match tokio::time::timeout(budget,state.core.request_for_editor_as_owner(method,body.params,editor,true)).await {
-        Ok(Ok(reply)) if state.sessions.is_live(session) && reply.error.is_none() =>
-            Json(json!({"result":reply.result,"error":null})).into_response(),
-        _ => error(StatusCode::UNPROCESSABLE_ENTITY,"owner_request_rejected"),
+    match tokio::time::timeout(
+        budget,
+        state
+            .core
+            .request_for_editor_as_owner(method, body.params, editor, true),
+    )
+    .await
+    {
+        Ok(Ok(reply)) if state.sessions.is_live(session) && reply.error.is_none() => {
+            Json(json!({"result":reply.result,"error":null})).into_response()
+        }
+        _ => error(StatusCode::UNPROCESSABLE_ENTITY, "owner_request_rejected"),
     }
 }
 
@@ -2570,7 +2614,9 @@ async fn request(
 ) -> Response {
     let mut body = match body {
         Ok(Json(BrowserRequest::Existing(body))) => body,
-        Ok(Json(BrowserRequest::Muse(body))) => return owner_muse_request(&state, &session, body).await,
+        Ok(Json(BrowserRequest::Muse(body))) => {
+            return owner_muse_request(&state, &session, body).await;
+        }
         Ok(Json(BrowserRequest::Workspace(body))) => {
             return match workspace_result(&state, &session, body.operation, body.params).await {
                 Ok(value) => Json(json!({"result":value,"error":null})).into_response(),
