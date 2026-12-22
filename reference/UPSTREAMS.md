@@ -20,6 +20,14 @@
 | `reference/rokbot` | origin: https://github.com/hongfaqiu/rokbot.git | `f51089db92907cf7c000b7deaeb55486fc3d2f10` | `main` | `LICENSE:1` MIT |
 | `reference/ufo-galaxy` | origin: https://github.com/microsoft/UFO.git | `01fdaac4269837d84e2c02f1688de90e2a6a3c0e` | `main` | `LICENSE:1` MIT |
 
+### Muse 系列专题参考（2026-12-22 新增分类）
+
+| Destination (repo-relative) | 分类定位 | Remote from .git/config | HEAD | Branch | Local license evidence |
+| --- | --- | --- | --- | --- | --- |
+| `reference/open-muse` | **前端交互 & 审批/文件预览（优先直接借鉴）**：React 审批卡（`Cards.tsx`）、文件预览（`FileViewer.tsx`）、Library 实时 HTML 缩略卡（`LibraryScreen.tsx`）、Sentinel 权限模型、PWA/Android 桥 | origin: https://github.com/OpenMuseAgent/OpenMuse.git | `76b71309f49e5055d216cc57e41a68ae660e3190` | `main` | `LICENSE:1` MIT |
+| `reference/muse-agent` | **桌面 CUA & 多智能体/MCP 参考**：多智能体编排（`muse_master_brain.py`）、桌面端 Computer-Use（`tools.py`）、MCP 运行时、Android 伴侣桥接 | origin: https://github.com/raghavkhandal72-coder/muse-agent.git | `a54ba9a3b57b861b3d683e01c9adc7602ccaa479` | `main` | `LICENSE:1` MIT |
+| `reference/muse-gadget-everywhere` | **设备端协议 & 伴侣终端参考**：Command Catalog、配对传输层、卡片展示/唤醒/语音终端（Apache-2.0，若移植代码须保留 `NOTICE`） | origin: https://github.com/hypery11/muse-gadget-everywhere.git | `6244fb4141e6f47701b5ef3ec057d952385d089b` | `main` | `LICENSE:1` Apache-2.0 |
+
 ## External ../_references/
 
 外部目录存在，未迁移、未修改；条目：`INDEX.md`, `accp`, `archify`, `codeg`, `codex-custom-subagents`, `loom-plan-b`, `mindfs`, `mindkit-knowledge`, `neural-creator-dashboard-learning`, `notes`, `open-bot-avatar-learning`, `pi-agent`, `pi-desktop`, `pi-installed-0.85.1`, `pi-mcp-adapter`, `pi-plugin-session-orchestrator`, `pi-skill`, `pibot`, `rakazo`, `rovai-ai`, `sub-agents-skills`.
