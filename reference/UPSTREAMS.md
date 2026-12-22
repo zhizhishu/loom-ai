@@ -14,7 +14,7 @@
 | `reference/magpie` | origin: https://github.com/yetone/magpie.git | `985846fe9f306b6ba0a87713c44cd272507f6def` | `main` | `LICENSE:1` MIT |
 | `reference/mikka-current` | origin: https://github.com/alexj11324/Mikka.git | `d7d66e0a6126c238cc51c812ea7ab8b35a437eab` | `main` | `LICENSE:1` MIT |
 | `reference/mindfs-current` | origin: https://github.com/a9gent/mindfs.git | `199a99fb793b55b33f6c85ee7708c6cd25ea6b05` | `main` | `LICENSE:1` MIT |
-| `reference/movo` | origin: https://github.com/himovo/movo.git | `56b95800a7b9579e08cf93018ef013f615f2d084` | `main` | `LICENSE:1` MIT |
+| `reference/movo` | origin: https://github.com/himovo/movo.git | `50c27ab53e1031e8a8a7c3e8dfb8de6955165f3c` | `main` | `LICENSE:1` MIT |
 | `reference/pi-purge-current` | origin: https://github.com/ZiChuanLan/pi-purge.git | `fb7527f6fc9a862f3c755f33bebe386d04bb4924` | `main` | `LICENSE:1` MIT |
 | `reference/rakazo` | origin: **None configured** | `954e7cf1c237f2c27f67061989e6d3041ba88dd4` | `main` | `LICENSE:1` MIT |
 | `reference/rokbot` | origin: https://github.com/hongfaqiu/rokbot.git | `f51089db92907cf7c000b7deaeb55486fc3d2f10` | `main` | `LICENSE:1` MIT |
