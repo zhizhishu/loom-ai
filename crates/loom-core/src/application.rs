@@ -992,9 +992,15 @@ fn mcp_worker_scope(
     let epoch: Option<i64> = db
         .connection()
         .query_row(
-            "SELECT r.execution_epoch FROM agent_run r LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
-         WHERE r.id=?1 AND r.agent_id=?2 AND COALESCE(r.camp_id,t.camp_id)=?3
-         AND r.status IN ('running','waiting') AND r.cancel_requested_at IS NULL",
+            "SELECT r.execution_epoch
+             FROM agent_run r
+             JOIN conversation c ON c.id = r.conversation_id
+             LEFT JOIN camp_turn t ON t.id = r.camp_turn_id
+             WHERE r.id = ?1
+               AND c.agent_id = ?2
+               AND COALESCE(t.camp_id, c.camp_id) = ?3
+               AND r.status IN ('running', 'waiting')
+               AND r.cancel_requested_at IS NULL",
             rusqlite::params![scope.run_id, scope.agent_id, scope.thread_id],
             |row| row.get(0),
         )
@@ -1046,7 +1052,14 @@ fn mcp_artifact(
         ("md", "text/markdown")
     };
     let root = ThreadOutputDirectory::prepare(db, thread)?.output_root;
-    let base = managed.canonicalize()?;
+    let managed_root = managed.canonicalize()?;
+    let runtime_root = db.runtime_camp_files_root().canonicalize()?;
+    anyhow::ensure!(managed_root == runtime_root, "invalid_artifact_root");
+    let base = runtime_root
+        .parent()
+        .context("invalid_artifact_root")?
+        .join("attachments")
+        .canonicalize()?;
     let checked = root.canonicalize()?;
     anyhow::ensure!(
         checked.starts_with(&base)
@@ -14269,12 +14282,20 @@ impl Core {
                     .filter(|s| !s.trim().is_empty() && s.len() <= 160)
                     .context("invalid_run_id")?;
                 let db = self.database.lock().await;
-                let (thread_id, agent_id): (String, String) = db.connection().query_row(
-                    "SELECT COALESCE(r.camp_id,t.camp_id), r.agent_id FROM agent_run r
-                     LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
-                     WHERE r.id=?1 AND r.status IN ('running','waiting') AND r.cancel_requested_at IS NULL",
-                    rusqlite::params![run_id], |row| Ok((row.get(0)?, row.get(1)?))
-                ).context("active_run_not_found")?;
+                let (thread_id, agent_id): (String, String) = db
+                    .connection()
+                    .query_row(
+                        "SELECT COALESCE(t.camp_id, c.camp_id), c.agent_id
+                         FROM agent_run r
+                         JOIN conversation c ON c.id = r.conversation_id
+                         LEFT JOIN camp_turn t ON t.id = r.camp_turn_id
+                         WHERE r.id = ?1
+                           AND r.status IN ('running', 'waiting')
+                           AND r.cancel_requested_at IS NULL",
+                        rusqlite::params![run_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .context("active_run_not_found")?;
                 let token = loom_core::mikka_worker_signals::worker_tokens()
                     .issue(run_id, &thread_id, &agent_id, 86_400)
                     .map_err(anyhow::Error::msg)?;
@@ -14330,7 +14351,7 @@ impl Core {
                     let (ep, mdl, key) =
                         configured_fastloop_provider(db.connection(), &self.data_dir)?;
                     let mem = loom_core::muse_memory::MemoryStore::open(&self.data_dir)
-                        .and_then(|s| s.search_idf("", 64))
+                        .and_then(|s| s.search_idf(&prompt, 64))
                         .unwrap_or_default()
                         .into_iter()
                         .map(|m| m.text)

@@ -46,8 +46,17 @@ export function ComposerModelPicker({ client, agent, group = false, catalog, the
   const selected = explicit && models.find(row => row.id === explicit.modelId && (!explicit.dshSource || sourceOf(row) === explicit.dshSource))
   const target = group ? t('主答助手：{0} · 模型', agent.displayName) : t('{0} · 模型', agent.displayName)
   const label = modelShortName(selection) ?? t('引擎默认')
-  const effectiveModel = selected ?? models.find(row => row.isDefault) ?? models[0] ?? null
-  const thinking = effectiveModel?.options.filter(option => option.values.length && /think|reason|effort|思考|推理/i.test(option.key + ' ' + option.label)) ?? []
+  const thinkingOptions = (row?: ModelDescriptor | null) =>
+    row?.options.filter(option => option.values.length && /think|reason|effort|思考|推理/i.test(option.key + ' ' + option.label)) ?? []
+  const defaultRow = models.find(row => row.isDefault) ?? null
+  const effectiveModel = selected
+    ?? (defaultRow && thinkingOptions(defaultRow).length > 0
+      ? defaultRow
+      : models.find(row => row.id !== 'pi://runtime-default' && thinkingOptions(row).length > 0))
+    ?? defaultRow
+    ?? models[0]
+    ?? null
+  const thinking = thinkingOptions(effectiveModel)
   const disabled = busy || !runtime || catalog.status !== 'ready'
 
   const optionValue = (opt: ModelDescriptor['options'][number]) => explicit?.options[opt.key] ?? opt.defaultValue
