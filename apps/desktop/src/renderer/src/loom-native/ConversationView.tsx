@@ -59,7 +59,7 @@ import { ThreadFindBar } from './ThreadFindBar'
 import type { ComputerAgentMode, ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
-import type { SendRecipients } from './service'
+import type { SendThreadMessageInput } from './service'
 import './run-status.css'
 
 /** 群成员系统行（验收 C2）：由 timeline 的群成员变更事件生成，是聊天流条目，不写库、不进「会话记录」。 */
@@ -475,7 +475,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   /** 成果里选中的文字：在输入框上方等待随下一条消息发出。 */
   quote?: ArtifactQuote | null; onRemoveQuote?(): void
   onDraft(value: string): void; onFiles(files: File[]): void
-  onSend(recipients?: SendRecipients): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
+  onSend(recipients?: SendThreadMessageInput['recipients']): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
   onShowSidebar(): void; sidebarHidden: boolean; onShowWork(): void; inspectorHidden: boolean
   onAttachment(messageId: string, attachmentId: string): void
   /** Image thumbnails for a sent attachment read back through Core; absent when the connection cannot preview. */
@@ -612,6 +612,24 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     ? composerRecipients(draft, rawActiveMembers)
     : undefined,
     [draft, isGroup, rawActiveMembers])
+  // Only the current thread's addressed agents can receive this message. Leave unsupported,
+  // stale or ambiguous targets to Core's normal queued delivery.
+  const steerTargets = useMemo(() => {
+    if (!snapshot || !item?.threadId || snapshot.thread.id !== item.threadId) return []
+    const ids = addressedRecipients?.allMembers ? rawActiveMembers.map(member => member.agentId)
+      : addressedRecipients?.memberAgentIds?.length ? addressedRecipients.memberAgentIds
+      : [snapshot.thread.defaultLeadAgentId ?? activeAgent?.agentId]
+    const result = []
+    for (const agentId of new Set(ids)) {
+      const matches = running.filter(run => run.agentId === agentId && run.canSteer === true
+        && (run.status === 'running' || run.status === 'waiting') && !run.cancelRequestedAt
+        && run.id && Number.isSafeInteger(run.executionEpoch) && run.executionEpoch > 0)
+      if (matches.length === 1) result.push({ agentRunId: matches[0].id, executionEpoch: matches[0].executionEpoch })
+    }
+    return result
+  }, [snapshot, item?.threadId, addressedRecipients, rawActiveMembers, activeAgent?.agentId, running])
+  const sendComposer = () => onSend(steerTargets.length ? { ...addressedRecipients, steerTargets } : addressedRecipients)
+  const sendLabel = sending ? t('正在发送') : steerTargets.length ? t('追加到当前执行') : t('发送消息')
   // @ 补全只在群聊、且会话条目与快照同步时开：单聊、快照缺失、两者不同步一律没有候选。
   const scope = mentionScope(item, snapshot, isGroup)
   // 草稿在别处被改写（发送后清空、换会话）时上一轮的区间立刻作废，不留悬空候选。
@@ -1030,7 +1048,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title={t('回到最新消息')} aria-label={t('回到最新消息')} onClick={jump}><Icon name="down" size={18}/></button>)}
       {chatNotice && <div role="status" className="ln-composer-hint">{chatNotice} <button type="button" aria-label={t('关闭')} onClick={() => setChatNotice('')}>×</button></div>}
-      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(addressedRecipients)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
+      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={sendComposer}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
       {deliveryThreadId && onToggleReview
         ? <ApprovalDockBar approvals={snapshot?.approvals ?? []} agents={displayAgents} busy={approvalBusy} expanded={Boolean(reviewExpanded)}
             onToggleExpand={onToggleReview} onBatchApprove={onBatchApprove ?? onToggleReview} onBatchReject={onBatchReject}/>
@@ -1051,7 +1069,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           }
           addPickedAttachments(event.dataTransfer.files, files, onFiles); setChatNotice(''); input.current?.focus()
         }}
-        onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) onSend(addressedRecipients) }}>
+        onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) sendComposer() }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
         <PendingAttachments files={files} onRemove={onFiles}/>
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
@@ -1093,7 +1111,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             error={modeError} agentName={composerAgent.displayName} onRetry={()=>setModeRefresh(v=>v+1)}
             onToggle={()=>chooseFullMode(fullMode==='full'?'ask':'full')}/>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
           {client && modelAgent && onRuntimeSaved && onModelCatalogRetry && (!item?.threadId || snapshot?.thread.id === item.threadId) &&
-            <ComposerModelPicker key={modelAgent.agentId} client={client} agent={modelAgent} group={isGroup} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}</div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : undefined} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+            <ComposerModelPicker key={modelAgent.agentId} client={client} agent={modelAgent} group={isGroup} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}</div><button className="ln-send-button" type="submit" aria-label={sendLabel} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : sendLabel} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}

@@ -6,6 +6,7 @@ import { ChoiceMenu, FormMessage, SurfaceDialog, UnsavedNotice } from './Control
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon, IconButton } from './icons'
 import { uiAttribute, useUiText } from '../interface-language'
+import { ExternalMcpSettingsCard } from './ExternalMcpSettingsCard'
 import './plugin-marketplace.css'
 
 export function McpLocationField({ value, theme, onChange, disabled, testId }: {
@@ -208,6 +209,7 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
   const term = query.trim().toLocaleLowerCase()
   const visibleRows = read?.status === 'ready' ? read.connections.filter(row => !term || row.name.toLocaleLowerCase().includes(term)) : []
   return <section className="ln-mcp-connections" aria-label={t('MCP 连接管理')}>
+    <ExternalMcpSettingsCard client={client}/>
     <div className="ln-panel-title">
       <div><h3>{t('MCP 连接')}</h3><small>{t('LOOM 保管连接和密钥，保存后浏览器不再显示密钥原文')}</small></div>
       <button type="button" className="ln-action" disabled={reading || busy} onClick={() => { setError(''); setNotice(''); void load() }}>{reading ? t('正在读取连接…') : t('重新读取')}</button>

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentProfile, MemberRuntimeConfiguration, ModelDescriptor } from '@contracts'
 import type { ThreadClient } from '../camp-client'
+import { sendThreadMessage, LoomCommandRejected } from './service'
 import { ComposerModelPicker, type RuntimeSaved } from './ComposerModelPicker'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -33,7 +34,7 @@ afterEach(() => {
   host?.remove(); root = undefined; host = undefined
 })
 
-async function mount(request: ReturnType<typeof vi.fn>, group = false, initial = profile, rows = catalog) {
+async function mount(request: ReturnType<typeof vi.fn>, group = false, initial = profile, rows = catalog, first: 'model' | 'thinking' = 'model') {
   const client = { request } as unknown as ThreadClient
   const published = vi.fn()
   function Harness() {
@@ -49,8 +50,15 @@ async function mount(request: ReturnType<typeof vi.fn>, group = false, initial =
   root = createRoot(host)
   await act(async () => { root!.render(<Harness/>) })
   const trigger = host.querySelector<HTMLButtonElement>('[data-testid="composer-model"]')!
-  await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' })) })
-  return { trigger, published }
+  const thinking = host.querySelector<HTMLButtonElement>('[data-testid="composer-thinking"]')!
+  await openMenu(first === 'thinking' ? thinking : trigger)
+  return { trigger, thinking, published }
+}
+async function openMenu(button: HTMLButtonElement) {
+  const key = (name: string) => new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: name })
+  const menu = document.querySelector('[role="menu"]')
+  if (menu) await act(async () => { menu.dispatchEvent(key('Escape')) })
+  await act(async () => { button.dispatchEvent(key('Enter')) })
 }
 function item(text: string) {
   const target = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(el => el.textContent?.includes(text))
@@ -73,7 +81,7 @@ describe('composer model selection through the actual menu and assistant save se
     let finish!: (result: ReturnType<typeof applied>) => void
     const request = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
       .mockResolvedValueOnce(applied(5)).mockResolvedValueOnce(applied(6))
-    const { trigger, published } = await mount(request)
+    const { trigger, thinking, published } = await mount(request)
     await click(item('Flash'))
     expect(published).not.toHaveBeenCalled()
     expect(trigger.textContent).toContain('引擎默认')
@@ -83,14 +91,40 @@ describe('composer model selection through the actual menu and assistant save se
     } })
     await act(async () => { finish(applied(4)) })
     expect(trigger.textContent).toContain('flash')
-    expect(item('Low').getAttribute('aria-checked')).toBe('true')
-    await click(item('High'))
+    await openMenu(thinking)
+    expect(item('低').getAttribute('aria-checked')).toBe('true')
+    await click(item('高'))
     expect(request.mock.calls[1][1].command).toMatchObject({ expectedVersion: 4, model: { modelId: model.id, options: { reasoning_effort: 'high' } } })
-    expect(item('High').getAttribute('aria-checked')).toBe('true')
+    expect(item('高').getAttribute('aria-checked')).toBe('true')
+    await openMenu(trigger)
     await click(item('跟随引擎默认'))
     expect(request.mock.calls[2][1].command).toMatchObject({ expectedVersion: 5, model: { mode: 'runtime_default' } })
     expect(trigger.textContent).toContain('引擎默认')
     expect(document.querySelector('[aria-label="Reasoning effort"]')).toBeNull()
+  })
+
+  it('saves the effective default from the independent thinking pill, with its source and other options', async () => {
+    const dsh: MemberRuntimeConfiguration = { adapterKind: 'deepseek-harness', model: { mode: 'runtime_default' },
+      permissions: { adapterKind: 'deepseek-harness', schemaVersion: 1, values: {} } }
+    const actual = { ...model, isDefault: true, id: 'default/model', runtimeMetadata: { dshSource: 'web' },
+      options: [...model.options, { ...model.options[0], key: 'format', label: 'Format', defaultValue: 'plain', values: [{ value: 'plain', label: 'Plain' }] }] }
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { trigger, thinking } = await mount(request, false, { ...profile, runtimeConfiguration: dsh },
+      { status: 'ready', models: [model, actual] }, 'thinking')
+    expect(trigger.textContent).toContain('引擎默认')
+    expect(thinking.textContent).toContain('思考：低')
+    await click(item('高'))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][1].command).toMatchObject({ agentId: 'nova', expectedVersion: 3, model: {
+      mode: 'explicit', modelId: actual.id, dshSource: 'web', options: { reasoning_effort: 'high', format: 'plain' }
+    } })
+    expect(thinking.textContent).toContain('思考：高')
+  })
+
+  it('keeps the unsupported thinking pill present and explains why it is disabled', async () => {
+    const { thinking } = await mount(vi.fn(), false, profile, { status: 'ready', models: [{ ...model, options: [] }] })
+    expect(thinking.disabled).toBe(true)
+    expect(thinking.title).toBe('当前模型不支持调节思考等级')
   })
 
   it('keeps the confirmed selection and displays the rejection instead of publishing success', async () => {
@@ -112,5 +146,34 @@ describe('composer model selection through the actual menu and assistant save se
     expect(request.mock.calls[0][1].command.model).toMatchObject({ modelId: model.id, dshSource: 'web' })
     expect(item('native').getAttribute('aria-checked')).toBe('false')
     expect(item('web').getAttribute('aria-checked')).toBe('true')
+  })
+})
+
+describe('composer steer delivery', () => {
+  const steerTargets = [{ agentRunId: 'run-17', executionEpoch: 2 }]
+
+  it('sends the addressed run only once and leaves a Core rejection visible', async () => {
+    const request = vi.fn().mockResolvedValue({ commandResult: { status: 'rejected', code: 'auth.forbidden', payload: {} } })
+    const enqueue = vi.fn()
+    await expect(sendThreadMessage({ request } as unknown as ThreadClient, {
+      threadId: 'steer-denied', text: '补充一句', files: [], recipients: { steerTargets }
+    }, enqueue)).rejects.toBeInstanceOf(LoomCommandRejected)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith('thread.messages.send', expect.objectContaining({ deliveryMode: 'steer', steerTargets }))
+    expect(enqueue).not.toHaveBeenCalled()
+  })
+
+  it('never changes an unconfirmed steer into a new start when the run disappears', async () => {
+    const request = vi.fn().mockRejectedValueOnce(Object.assign(new Error('disconnected'), { code: 'transport.unavailable' }))
+      .mockResolvedValueOnce({ commandResult: { status: 'applied', code: 'ok', payload: { threadMessageId: 'm17' } } })
+    const client = { request } as unknown as ThreadClient
+    const message = { threadId: 'steer-unconfirmed', text: '补充一句', files: [] }
+    const enqueue = vi.fn()
+    await expect(sendThreadMessage(client, { ...message, steerTargets }, enqueue)).rejects.toThrow('disconnected')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ state: 'unconfirmed', params: expect.objectContaining({ deliveryMode: 'steer', steerTargets }) }))
+    // Explicit user retry, after the next snapshot no longer advertises that run.
+    await expect(sendThreadMessage(client, message, enqueue)).resolves.toEqual({ threadMessageId: 'm17' })
+    expect(request.mock.calls[1]).toEqual(request.mock.calls[0])
   })
 })

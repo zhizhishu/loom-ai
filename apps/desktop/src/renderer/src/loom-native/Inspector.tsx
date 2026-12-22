@@ -1,4 +1,5 @@
-import { ApprovalDrawerPanel } from './ApprovalDrawerPanel'
+import type { BatchDirection } from './ApprovalDockBar'
+import { ApprovalDrawerPanel, type ApprovalGrant, type GrantScope } from './ApprovalDrawerPanel'
 import { ChatFilePreviewDrawer } from './ChatFilePreviewDrawer'
 import { ArtifactXlsxPreview } from './ArtifactXlsxPreview'
 import type { ChatDeliveredFile } from './chat-file-delivery'
@@ -207,7 +208,9 @@ function ArchivedTile({client, selection}: {client?:ThreadClient; selection:Arti
 type Props = {
   detail?:{threadId:string;file:ChatDeliveredFile|null}|null
   approvals?: readonly ActionApprovalView[]; approvalBusy?:boolean; onShowReview?():void; onBack?():void
-  onResolve?(approvalId:string,optionId:string):void; onBatchApprove?():void; onBatchReject?():void
+  onResolve?(approvalId:string,optionId:string):void; onBatch?(direction: BatchDirection, actionKind?: string):void
+  grants?: readonly ApprovalGrant[]; onGrant?(approval: ActionApprovalView, scope: GrantScope):void
+  onRevoke?(grant: ApprovalGrant):void; grantsError?: string | null; onReloadGrants?():void
   questions?: PiQuestion[]
   agents: AgentProfile[]; bundles: WorkBundle[]; agent: AgentProfile | null; mode: InspectorMode; tab: InspectorTab
   onTab(tab: InspectorTab): void; onMode(mode: InspectorMode): void; onClose(): void; onExpand(): void; expanded: boolean
@@ -219,7 +222,7 @@ type Props = {
 }
 
 /** One contextual workspace: tabs change the view, never the selected conversation. */
-export function Inspector({ detail, approvals=[], approvalBusy=false, onShowReview, onBack, onResolve, onBatchApprove, onBatchReject, agents, bundles, questions = [], agent, mode, tab, onMode, onClose, onExpand, expanded,
+export function Inspector({ detail, approvals=[], approvalBusy=false, onShowReview, onBack, onResolve, onBatch, grants=[], onGrant, onRevoke, grantsError, onReloadGrants, agents, bundles, questions = [], agent, mode, tab, onMode, onClose, onExpand, expanded,
   onArtifact, onOpenConversation, loading, client, theme = 'day', onManageAssistant, workbench,
   threadId = null, conversationTitle, onCreateWork, onConnectDevice, selectedTaskId: controlledTaskId, onTaskSelect }: Props) {
   const panel = panelFor(mode, tab)
@@ -302,15 +305,15 @@ export function Inspector({ detail, approvals=[], approvalBusy=false, onShowRevi
       {scope === 'conversation' && threadId && <button type="button" className="ln-text-action" onClick={() => setScope('all')}>{uiAttribute("查看所有工作")}</button>}
     </EmptyContent>)}
   </Empty>}</div>
-  if (detail && detail.threadId===threadId && onBack && ((detail.file && client) || (!detail.file && onResolve && onBatchReject))) {
+  if (detail && detail.threadId===threadId && onBack && ((detail.file && client) || (!detail.file && onResolve && onBatch))) {
     return <aside className={'ln-inspector ln-workspace-dock'+(expanded?' is-expanded':'')} aria-label={uiAttribute('工作空间面板')}>
       <header className="ln-inspector-header"><button type="button" className="ln-text-action" onClick={onBack}><Icon name="left" size={15}/>工作空间</button>
         <IconButton icon="expand" label={expanded?'还原面板':'展开面板'} onClick={onExpand}/><IconButton icon="close" label="关闭右侧面板" onClick={onClose}/></header>
       <div className="ln-inspector-scroll">{detail.file && client?
         <ChatFilePreviewDrawer file={detail.file} client={client} threadId={detail.threadId} onClose={onBack}
           renderXlsx={(bytes,fileName)=><ArtifactXlsxPreview bytes={bytes} fileName={fileName}/>}/>:
-        onResolve && onBatchReject && <ApprovalDrawerPanel approvals={approvals} agents={agents} busy={approvalBusy} onResolve={onResolve}
-          onBatchApprove={onBatchApprove ?? onShowReview ?? onBack} onBatchReject={onBatchReject} onClose={onBack}/>}</div>
+        onResolve && onBatch && <ApprovalDrawerPanel approvals={approvals} agents={agents} busy={approvalBusy} onResolve={onResolve}
+          key={detail.threadId} onBatch={onBatch} grants={grants} onGrant={onGrant} onRevoke={onRevoke} grantsError={grantsError} onReloadGrants={onReloadGrants}/>}</div>
     </aside>
   }
   return <aside className={`ln-inspector ln-workspace-dock${expanded ? ' is-expanded' : ''}`} aria-label={uiAttribute("工作空间面板")}>
@@ -321,8 +324,8 @@ export function Inspector({ detail, approvals=[], approvalBusy=false, onShowRevi
       <div className="ln-dock-hero-copy"><strong title={agent?.displayName || conversationTitle}>{agent?.displayName || conversationTitle || uiAttribute("工作空间")}</strong><small>{conversationTitle && conversationTitle !== agent?.displayName ? conversationTitle : agent ? uiAttribute("当前对话") : uiAttribute("还没选择助手")}</small></div>
     </div>
     <header className="ln-inspector-header"><div className="ln-dock-heading"><strong>{uiAttribute("工作空间")}</strong><small title={conversationTitle}>{conversationTitle || uiAttribute("查看任务和成果")}</small></div>
-      <div className="ln-inspector-header-actions">{onShowReview && approvals.some(a=>a.status==='pending') &&
-        <button type="button" className="ln-text-action" onClick={onShowReview}>待审核 · {approvals.filter(a=>a.status==='pending').length}</button>}{panel === 'work' && onCreateWork && <IconButton icon="plus" label={uiAttribute("创建工作")} onClick={onCreateWork}/>}{searchable && <IconButton icon="search" label={uiAttribute("搜索工作空间")} onClick={() => {
+      <div className="ln-inspector-header-actions">{onShowReview && (grants.length > 0 || grantsError || approvals.some(a=>a.status==='pending')) &&
+        <button type="button" className="ln-text-action" onClick={onShowReview}>{approvals.some(a=>a.status==='pending') ? `待审核 · ${approvals.filter(a=>a.status==='pending').length}` : grantsError ? '查看通行证' : `通行证 · ${grants.length}`}</button>}{panel === 'work' && onCreateWork && <IconButton icon="plus" label={uiAttribute("创建工作")} onClick={onCreateWork}/>}{searchable && <IconButton icon="search" label={uiAttribute("搜索工作空间")} onClick={() => {
         if (searchOpen) closeSearch()
         else { if (panel === 'work') setSelectedTaskId(null); setSearchOpen(true) }
       }}/>}<IconButton icon="expand" label={expanded ? uiAttribute("还原面板") : uiAttribute("展开面板")} onClick={onExpand}/><IconButton icon="close" label={uiAttribute("关闭右侧面板")} onClick={onClose}/></div>

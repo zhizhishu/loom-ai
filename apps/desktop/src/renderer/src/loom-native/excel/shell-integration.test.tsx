@@ -7,7 +7,7 @@ import type { ActionApprovalView } from '@contracts'
 import { WorkspaceDocuments, workspaceOfficeFile } from '../../FilePreviewPane'
 import type { FilePreviewTabModel } from '../../FilePreviewContext'
 import type { ThreadClient } from '../../camp-client'
-import { resolveBatchApprovals, resolveSelectedDenials } from '../LoomApp'
+import { resolveBatchApprovals } from '../LoomApp'
 import type { RoomPort } from '../room-service'
 import { ArtifactHtmlFrame } from '../ArtifactView'
 import { ConversationView } from '../ConversationView'
@@ -84,16 +84,16 @@ describe('shell approval transport',()=>{
   it('does not invent positive decisions; sends the checked denial and its exact version once',async()=>{
     const batch=vi.fn().mockResolvedValue({resolved:[{approvalId:'a',status:'denied'}],failed:[]})
     const request=vi.fn(), port={request} as unknown as RoomPort
-    await expect(resolveSelectedDenials('roomA',[a],[{approvalId:'a',optionId:'allow_once'}],{request,resolveApprovalsBatch:batch},port)).rejects.toThrow()
+    await expect(resolveBatchApprovals('roomA',[a],[{approvalId:'a',optionId:'allow_once'}],'reject',{request,resolveApprovalsBatch:batch},port)).rejects.toThrow()
     expect(batch).not.toHaveBeenCalled()
-    await resolveSelectedDenials('roomA',[a],pick,{request,resolveApprovalsBatch:batch},port)
+    await resolveBatchApprovals('roomA',[a],pick,'reject',{request,resolveApprovalsBatch:batch},port)
     expect(batch.mock.calls).toEqual([[{threadId:'roomA',decisions:[{...pick[0],expectedVersion:7}]}]])
     expect(request).not.toHaveBeenCalled()
   })
   it('does not replay an unknown or partial RPC outcome',async()=>{
     const request=vi.fn(),port={request} as unknown as RoomPort
     for (const batch of [vi.fn().mockRejectedValue(new Error('timeout')),vi.fn().mockResolvedValue({resolved:[],failed:[]})]) {
-      await expect(resolveSelectedDenials('roomA',[a],pick,{request,resolveApprovalsBatch:batch},port)).rejects.toThrow()
+      await expect(resolveBatchApprovals('roomA',[a],pick,'reject',{request,resolveApprovalsBatch:batch},port)).rejects.toThrow()
       expect(request).not.toHaveBeenCalled()
     }
   })
@@ -107,7 +107,7 @@ describe('shell approval transport',()=>{
   })
   it('uses the original individual pathway only on definite unsupported method',async()=>{
     const batch=vi.fn().mockRejectedValue({code:-32601}),request=vi.fn().mockResolvedValue({status:'applied',payload:{approvalId:'a',optionId:'core.deny',decision:'denied'}})
-    await resolveSelectedDenials('roomA',[a],pick,{request,resolveApprovalsBatch:batch},{request} as unknown as RoomPort)
+    await resolveBatchApprovals('roomA',[a],pick,'reject',{request,resolveApprovalsBatch:batch},{request} as unknown as RoomPort)
     expect(request).toHaveBeenCalledTimes(1)
     expect(request.mock.calls[0][0]).toBe('action.approvals.resolve')
   })

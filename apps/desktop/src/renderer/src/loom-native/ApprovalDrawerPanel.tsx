@@ -23,10 +23,10 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-import { useContext, useEffect, useState } from 'react'
-import type { ActionApprovalView, AgentProfile, RuntimePermissionOptionView } from '@contracts'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { ActionApprovalView, AgentProfile } from '@contracts'
 import { useInterfaceLanguage } from '../interface-language'
-import { ApprovalSelectionContext, BatchRejectButton, batchApproveOption } from './ApprovalDockBar'
+import { batchApproveOption, batchDenyOption, decisionsForApprovals, type BatchDirection } from './ApprovalDockBar'
 import { Icon } from './icons'
 import './approval-dock.css'
 
@@ -66,24 +66,34 @@ function Inputs({ input, en }: { input: unknown; en: boolean }) {
     <dd><pre dir="auto">{typeof v === 'string' ? v : JSON.stringify(v, null, 2)}</pre></dd></div>)}</dl>
 }
 
-function ApprovalItem({ a, agent, now, busy, allowSelection, onResolve, en }: {
-  a: ActionApprovalView; agent: string; now: number; busy: boolean; allowSelection: boolean; en: boolean
+export type GrantScope = 'session' | '24h'
+export type ApprovalGrant = {
+  id: string; threadId: string | null; actionKind: string; target: string | null
+  scope: GrantScope | 'always'; grantedAt: number; expiresAt: number | null
+}
+
+type Actions = {
   onResolve: (approvalId: string, optionId: string) => void
+  onBatch: (direction: BatchDirection, actionKind?: string) => void
+  onGrant?: (approval: ActionApprovalView, scope: GrantScope) => void
+}
+
+function ApprovalItem({ a, agent, now, busy, counts, onResolve, onBatch, onGrant, en }: Actions & {
+  a: ActionApprovalView; agent: string; now: number; busy: boolean; counts: { approve: number; reject: number }; en: boolean
 }) {
-  const selection = useContext(ApprovalSelectionContext)
   const [details, setDetails] = useState(false)
-  const [scopes, setScopes] = useState(false)
-  const impact = impacts[a.actionKind]?.[en ? 1 : 0] || (en ? 'Pending action' : '待审核操作')
+  const [menu, setMenu] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const grantNotice = useId()
+  const impact = impacts[a.actionKind]?.[en ? 1 : 0] ?? a.actionKind
   const risk = riskInfo(a.actionKind, en)
   const duration = ageLabel(a.requestedAt, now, en)
-  const scopeOptions = a.options.filter(o => o.kind === 'allow_session')
-  const regular = a.options.filter(o => o.kind !== 'allow_session')
-  const optionButton = (o: RuntimePermissionOptionView, i: number) => {
-    const invalid = !o.optionId || !o.label || a.options.filter(x => x.optionId === o.optionId).length !== 1
-    return <button type="button" key={i} disabled={busy || invalid}
-      title={o.consequence} className={o.kind === 'allow_once' ? 'is-primary' : ''}
-      onClick={() => onResolve(a.id, o.optionId)}>{o.label || (en ? 'Unavailable option' : '选项不可用')}</button>
-  }
+  const once = batchApproveOption(a), deny = batchDenyOption(a)
+  // Keep provider-specific choices available. Never invent an option the provider didn't offer.
+  const other = a.options.filter(o => o !== once && o !== deny && o.label && o.optionId &&
+    (o.optionId !== 'core.deny' || o.kind === 'deny') && (o.optionId !== 'core.allow_once' || o.kind === 'allow_once') &&
+    a.options.filter(opt => opt.optionId === o.optionId).length === 1)
+  const choose = (fn: () => void) => { setMenu(false); toggle.current?.focus(); fn() }
   return <article className="ln-review-item" data-risk={risk.level}>
     <header><span className="ln-review-risk" data-risk={risk.level}>{risk.label}</span>
       <span>{impact}</span></header>
@@ -95,52 +105,85 @@ function ApprovalItem({ a, agent, now, busy, allowSelection, onResolve, en }: {
       onClick={() => setDetails(!details)}>
       <Icon name={details ? 'down' : 'right'} size={13}/>{en ? 'Exactly what will run' : '查看将执行的具体内容'}</button>
     {details && <Inputs input={a.canonicalInput} en={en}/>}
-    <div className="ln-review-actions">{regular.map(optionButton)}</div>
-    {scopeOptions.length > 0 && <><button type="button" className="ln-review-disclosure" aria-expanded={scopes} onClick={() => setScopes(!scopes)}>
-      <Icon name={scopes ? 'down' : 'right'} size={13}/>{en ? 'Allow for longer…' : '查看持续授权范围'}</button>
-      {scopes && <div className="ln-review-scopes">{scopeOptions.map((o, i) => <div key={i}>{optionButton(o, i)}<small>{o.consequence}</small></div>)}</div>}</>}
-    {a.options.length === 0 && <p>{en ? 'No decision options received. Refresh this conversation.' : '未收到可用选项，请刷新会话。'}</p>}
-    {allowSelection && selection?.eligible(a) && <label className="ln-review-select">
-      <input type="checkbox" disabled={busy} checked={selection.checked(a)} onChange={e => selection.select(a, e.currentTarget.checked)}/>
-      {en ? 'Select for batch rejection' : '勾选以批量拒绝'}</label>}
+    <div className="ln-review-card-controls" onKeyDown={e => {
+      if (menu && e.key === 'Escape') { e.stopPropagation(); setMenu(false); toggle.current?.focus() }
+    }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}>
+      <div className="ln-review-actions">
+        <button type="button" className="is-primary" disabled={busy || !once} title={once?.consequence}
+          onClick={() => once && onResolve(a.id, once.optionId)}>{en ? 'Allow once' : '允许本次'}</button>
+        <button type="button" disabled={busy || !deny} title={deny?.consequence}
+          onClick={() => deny && onResolve(a.id, deny.optionId)}>{en ? 'Reject once' : '拒绝本次'}</button>
+        <button type="button" className="ln-review-more" ref={toggle} disabled={busy}
+          aria-label={en ? 'More approval options' : '更多审核选项'} aria-expanded={menu} onClick={() => setMenu(!menu)}>▾</button>
+      </div>
+      {menu && <div className="ln-review-menu">
+        <small>{en ? 'Pending requests of this kind' : '队列中的同类操作'}</small>
+        <button type="button" disabled={busy || !counts.approve} onClick={() => choose(() => onBatch('approve', a.actionKind))}>
+          {en ? `Approve all “${impact}” (${counts.approve})` : `同意当前全部「${impact}」(${counts.approve} 项)`}</button>
+        <button type="button" disabled={busy || !counts.reject} onClick={() => choose(() => onBatch('reject', a.actionKind))}>
+          {en ? `Reject all “${impact}” (${counts.reject})` : `拒绝当前全部「${impact}」(${counts.reject} 项)`}</button>
+        {onGrant && once && <><small id={grantNotice}>{en ? 'Allow this kind now and automatically in this conversation, for all targets' : '同意当前同类请求；本对话后续同类操作自动放行（所有对象）'}</small>
+          <button type="button" disabled={busy} aria-describedby={grantNotice} onClick={() => choose(() => onGrant(a, 'session'))}>
+            {en ? `Allow “${impact}” this session` : `本会话始终允许「${impact}」`}</button>
+          <button type="button" disabled={busy} aria-describedby={grantNotice} onClick={() => choose(() => onGrant(a, '24h'))}>
+            {en ? `Allow “${impact}” for 24 hours` : `24 小时内允许「${impact}」`}</button></>}
+        {other.length > 0 && <><small>{en ? 'Provider options' : '运行时提供的选项'}</small>
+          {other.map(o => <button type="button" key={o.optionId} disabled={busy} title={o.consequence}
+            onClick={() => choose(() => onResolve(a.id, o.optionId))}>{o.label}</button>)}</>}
+      </div>}
+    </div>
   </article>
 }
 
-export function ApprovalDrawerPanel(props: {
+export function ApprovalDrawerPanel(props: Actions & {
   approvals: readonly ActionApprovalView[]; agents: readonly AgentProfile[]; busy: boolean
-  onResolve: (approvalId: string, optionId: string) => void; onBatchApprove: () => void
-  onBatchReject: () => void; onClose?: () => void
+  grants?: readonly ApprovalGrant[]; onRevoke?: (grant: ApprovalGrant) => void
+  grantsError?: string | null; onReloadGrants?: () => void
 }): React.JSX.Element {
   const en = useInterfaceLanguage() === 'en'
-  const selection = useContext(ApprovalSelectionContext)
   const pending = props.approvals.filter(a => a.status === 'pending')
   const [now, setNow] = useState(Date.now)
-  const waiting = pending.length > 0
+  const ticking = pending.length > 0 || !!props.grants?.length
   useEffect(() => {
-    if (!waiting) return
+    if (!ticking) return
     const timer = setInterval(() => setNow(Date.now()), 15_000)
     return () => clearInterval(timer)
-  }, [waiting])
+  }, [ticking])
+  const activeGrants = (props.grants ?? []).filter(g => g.expiresAt === null || g.expiresAt * 1000 > now)
   const agentNames = new Map(props.agents.map(a => [a.agentId, a.displayName]))
-  const unique = new Set<string>(), duplicate = new Set<string>()
-  for (const a of pending) { if (unique.has(a.id)) duplicate.add(a.id); unique.add(a.id) }
+  const approve = new Set(decisionsForApprovals(props.approvals, 'approve').map(d => d.approvalId))
+  const reject = new Set(decisionsForApprovals(props.approvals, 'reject').map(d => d.approvalId))
+  const byKind = new Map<string, { approve: number; reject: number }>()
+  const seen = new Set<string>(), duplicates = new Set<string>()
+  for (const a of props.approvals) { if (seen.has(a.id)) duplicates.add(a.id); seen.add(a.id) }
+  for (const a of pending) {
+    const counts = byKind.get(a.actionKind) ?? { approve: 0, reject: 0 }
+    if (approve.has(a.id)) counts.approve++
+    if (reject.has(a.id)) counts.reject++
+    byKind.set(a.actionKind, counts)
+  }
   return <section className="ln-review-drawer" aria-label={en ? 'Approval queue' : '审核队列'} aria-busy={props.busy}>
-    <header className="ln-review-heading"><div>
-      <span>{en ? 'WORKSPACE' : '工作空间'}</span><h2>{en ? 'Approval queue' : '审核队列'} <small>{pending.length}</small></h2>
-    </div>{props.onClose && <button type="button" className="ln-review-close" onClick={props.onClose}
-      aria-label={en ? 'Back to workspace' : '返回工作空间'}><Icon name="close" size={16}/></button>}</header>
-    {waiting ? <><div className="ln-review-toolbar"><span>{en ? `${pending.length} pending` : `共 ${pending.length} 项待审核`}</span>
-      <div className="ln-review-toolbar-actions">
-        <BatchRejectButton approvals={pending} busy={props.busy} onBatchReject={props.onBatchReject}/>
-        {pending.some(a => Boolean(batchApproveOption(a))) && <button type="button" className="ln-batch-approve"
-          disabled={props.busy} onClick={props.onBatchApprove}>
-          {en ? `Approve all (${pending.filter(a => Boolean(batchApproveOption(a))).length})`
-            : `全部同意 (${pending.filter(a => Boolean(batchApproveOption(a))).length})`}
-        </button>}
-      </div></div>
-      <div className="ln-review-stack">{pending.map((a, index) => <ApprovalItem key={JSON.stringify([selection?.threadId, a.id, duplicate.has(a.id) ? index : null])}
-        a={a} en={en} agent={agentNames.get(a.agentId) || a.agentId} now={now}
-        busy={props.busy || !a.id || duplicate.has(a.id)} allowSelection={!duplicate.has(a.id)} onResolve={props.onResolve}/>)}</div></>
+    <div className="ln-review-toolbar"><span>{en ? `${pending.length} pending` : `共 ${pending.length} 项待审核`}</span>
+      {pending.length > 0 && <div className="ln-review-toolbar-actions">
+        <button type="button" className="ln-batch-reject" disabled={props.busy || !reject.size} onClick={() => props.onBatch('reject')}>
+          {en ? 'Reject all' : '全部拒绝'}</button>
+        <button type="button" className="ln-batch-approve" disabled={props.busy || !approve.size} onClick={() => props.onBatch('approve')}>
+          {en ? `Approve all (${approve.size})` : `全部同意 (${approve.size})`}</button>
+      </div>}</div>
+    {activeGrants.length > 0 && <details className="ln-review-grants"><summary>
+      {en ? `Active passes (${activeGrants.length})` : `生效中的通行证 (${activeGrants.length})`}</summary>
+      {activeGrants.map(g => <div key={g.id}><span title={g.target ?? undefined}>{impacts[g.actionKind]?.[en ? 1 : 0] ?? g.actionKind}
+        {' · '}{g.scope === 'session' ? (en ? 'This session' : '本会话') : g.scope === '24h' ? (en ? '24 hours' : '24 小时') : (en ? 'Always' : '始终')}
+        <small>{g.target === null ? (en ? 'All targets' : '所有对象') : g.target.slice(0, 12)}</small></span>
+        <button type="button" disabled={props.busy || !props.onRevoke} onClick={() => props.onRevoke?.(g)}>{en ? 'Revoke' : '撤销'}</button></div>)}
+    </details>}
+    {props.grantsError && <p className="ln-review-grant-error" role="status">{props.grantsError}{' '}
+      {props.onReloadGrants && <button type="button" onClick={props.onReloadGrants}>{en ? 'Retry' : '重试'}</button>}</p>}
+    {pending.length > 0 ? <div className="ln-review-stack">{pending.map((a, index) => <ApprovalItem
+      key={JSON.stringify([a.id, a.version, duplicates.has(a.id) ? index : null])} a={a} en={en}
+      agent={agentNames.get(a.agentId) || a.agentId} now={now} counts={byKind.get(a.actionKind)!}
+      busy={props.busy || !a.id || duplicates.has(a.id) || !Number.isSafeInteger(a.version) || a.version < 1}
+      onResolve={props.onResolve} onBatch={props.onBatch} onGrant={props.onGrant}/>)}</div>
       : <p className="ln-review-clear"><Icon name="check"/>{en ? 'No requests waiting.' : '没有待审核的请求。'}</p>}
   </section>
 }

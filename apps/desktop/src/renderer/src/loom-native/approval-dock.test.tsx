@@ -3,8 +3,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { ActionApprovalView, AgentProfile, RuntimePermissionOptionView } from '@contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApprovalDockBar, ApprovalSelectionContext, batchDenyOption, useApprovalSelection, type BatchDecision } from './ApprovalDockBar'
-import { ApprovalDrawerPanel } from './ApprovalDrawerPanel'
+import { ApprovalDockBar, batchDenyOption, decisionsForApprovals, type BatchDirection } from './ApprovalDockBar'
+import { grantPendingApproval } from './LoomApp'
+import { ApprovalDrawerPanel, type ApprovalGrant, type GrantScope } from './ApprovalDrawerPanel'
 import { FullPermissionToggle } from './FullPermissionToggle'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -27,21 +28,21 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks()
 const render = (node: React.JSX.Element) => act(() => { root.render(node) })
 const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)
 const click = (el?: HTMLElement | null) => { if (!el) throw Error('Missing control'); act(() => { el.click() }) }
-const checks = () => [...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
-const submitted = vi.fn<(batch: BatchDecision[]) => void>()
+const submitted = vi.fn<(direction: BatchDirection, actionKind?: string) => void>()
 const resolve = vi.fn<(id: string, option: string) => void>()
-const approve = vi.fn<() => void>()
+const add = vi.fn<(approval: ActionApprovalView, scope: GrantScope) => void>()
+const revoke = vi.fn<(grant: ApprovalGrant) => void>()
 const close = vi.fn<() => void>()
-beforeEach(() => { submitted.mockClear(); resolve.mockClear(); approve.mockClear(); close.mockClear() })
+const pass: ApprovalGrant = { id: 'g', threadId: 't', actionKind: 'file_write', target: null, scope: 'session', grantedAt: 12, expiresAt: null }
+beforeEach(() => { submitted.mockClear(); resolve.mockClear(); add.mockClear(); revoke.mockClear(); close.mockClear() })
 
-function Queue({ approvals, thread = 'thread', busy = false }: { approvals: ActionApprovalView[]; thread?: string; busy?: boolean }) {
-  const s = useApprovalSelection(thread, approvals)
-  const reject = () => { submitted(s.decisions('reject')); s.clear() }
-  const common = { agents, approvals, busy, onBatchApprove: approve, onBatchReject: reject }
-  return <ApprovalSelectionContext.Provider value={s}>
-    <ApprovalDockBar {...common} expanded={false} onToggleExpand={close}/>
-    <ApprovalDrawerPanel {...common} onResolve={resolve} onClose={close}/>
-  </ApprovalSelectionContext.Provider>
+function Queue({ approvals, busy = false, grants = [] }: { approvals: ActionApprovalView[]; busy?: boolean; grants?: ApprovalGrant[] }) {
+  const common = { agents, approvals, busy }
+  return <>
+    <ApprovalDockBar {...common} expanded={false} onToggleExpand={close}
+      onBatchApprove={() => submitted('approve')} onBatchReject={() => submitted('reject')}/>
+    <ApprovalDrawerPanel {...common} onResolve={resolve} onBatch={submitted} onGrant={add} grants={grants} onRevoke={revoke}/>
+  </>
 }
 
 describe('real permission modes', () => {
@@ -64,64 +65,92 @@ describe('real permission modes', () => {
   })
 })
 
-describe('review surfaces and batch approve/reject', () => {
-  it('shows only pending approvals, risk badge, expand toggle, and batch approve', () => {
-    render(<Queue approvals={[request('old', {status:'approved'}), request('report.md'), request('cmd.sh', {actionKind:'shell_command'})]}/>)
-    expect(host.querySelector('.ln-review-dock')?.textContent).toContain('待审核 · 2 项')
+describe('review queue', () => {
+  it('has one toolbar, clear all-actions and no selection controls', () => {
+    render(<Queue approvals={[request('old', { status: 'approved' }), request('a'), request('b')]}/>)
+    expect(host.textContent).toContain('共 2 项待审核')
     expect(host.textContent).not.toContain('写入 old')
-    expect(host.textContent).toContain('操作'); expect(host.textContent).toContain('敏感')
-    expect(host.querySelector('.ln-review-dock .ln-batch-approve')?.textContent).toContain('批量同意 (2)')
-    expect(host.querySelector('.ln-review-toolbar .ln-batch-approve')?.textContent).toContain('全部同意 (2)')
-    click(host.querySelector('.ln-review-dock .ln-batch-approve'))
-    click(host.querySelector('.ln-review-toolbar .ln-batch-approve'))
-    expect(approve).toHaveBeenCalledTimes(2)
-    click(host.querySelector('.ln-review-open')); click(host.querySelector('.ln-review-close'))
-    expect(close).toHaveBeenCalledTimes(2)
-    render(<Queue approvals={[]}/>); expect(host.querySelector('.ln-review-dock')).toBeNull()
-    expect(host.textContent).toContain('没有待审核')
+    expect(host.textContent).not.toContain('勾选以批量拒绝')
+    expect(host.textContent).not.toContain('拒绝勾选项')
+    expect(host.querySelector('input[type=checkbox], .ln-review-heading')).toBeNull()
+    click(button('批量同意 (2)')); click(button('全部同意 (2)'))
+    for (const el of host.querySelectorAll<HTMLButtonElement>('.ln-batch-reject')) { expect(el.textContent).toBe('全部拒绝'); click(el) }
+    expect(submitted.mock.calls).toEqual([['approve'], ['approve'], ['reject'], ['reject']])
+    click(host.querySelector('.ln-review-open')); expect(close).toHaveBeenCalledOnce()
+    render(<Queue approvals={[request('single')]}/>); expect(button('同意')).toBeTruthy()
   })
-  it('reveals exact inputs as inert text and dispatches exact native options cleanly', () => {
+  it('dispatches native option IDs, preserving extra native choices and treating inputs as text', () => {
     const html = '<img src="bad" onerror="bad()">'
-    render(<Queue approvals={[request('one', {canonicalInput:{ nested: { script: html } }, options: [deny, once, grant]})]}/>)
+    render(<Queue approvals={[request('one', { canonicalInput:{ nested: html }, options: [deny, once, grant] })]}/>)
     click(button('查看将执行的具体内容')); expect(host.querySelector('pre')?.textContent).toContain('<img')
     expect(host.querySelector('img')).toBeNull()
-    click(button('允许一次')); expect(resolve).toHaveBeenCalledWith('one', 'core.allow_once')
-    click(button('查看持续授权范围')); click(button('本次会话'))
-    expect(resolve).toHaveBeenLastCalledWith('one', 'native.session-x')
+    click(button('允许本次')); click(button('拒绝本次')); click(button('▾')); click(button('本次会话'))
+    expect(resolve.mock.calls).toEqual([['one', 'core.allow_once'], ['one', 'core.deny'], ['one', 'native.session-x']])
   })
-  it('disables item actions while busy', () => {
-    const a = request('one')
-    render(<Queue approvals={[a]} busy/>); expect(button('允许一次')?.disabled).toBe(true)
+  it('separates a one-time group decision from explicitly allowing future requests of this kind', () => {
+    const a = request('a'), b = request('b'), c = request('c', { actionKind: 'shell_command' })
+    render(<Queue approvals={[a, b, c]}/>)
+    click(button('▾')); click(button('同意当前全部「写入文件」(2 项)'))
+    click(button('▾')); click(button('拒绝当前全部「写入文件」(2 项)'))
+    expect(submitted.mock.calls).toEqual([['approve', 'file_write'], ['reject', 'file_write']])
+    click(button('▾')); expect(host.textContent).toContain('本对话后续同类操作自动放行（所有对象）')
+    click(button('本会话始终允许「写入文件」')); click(button('▾')); click(button('24 小时内允许「写入文件」'))
+    expect(add.mock.calls).toEqual([[a, 'session'], [a, '24h']])
+    expect(resolve).not.toHaveBeenCalled()
   })
-  it('never presumes batch rejections: arrivals remain unchecked and submit only chosen denials', () => {
-    const a = request('a'), b = request('b'), c = request('c')
-    render(<Queue approvals={[a,b]}/>)
-    expect(checks().map(x => x.checked)).toEqual([false,false]); expect(button('拒绝勾选项 (0)')?.disabled).toBe(true)
-    click(checks()[1]); render(<Queue approvals={[c,b,a]}/>)
-    expect(checks().map(x => x.checked)).toEqual([false,true,false])
-    click(host.querySelector('.ln-review-dock .ln-batch-reject')); expect(submitted.mock.calls).toEqual([[[{approvalId:'b',optionId:'core.deny'}]]])
-    expect(checks().some(x => x.checked)).toBe(false)
-    click(checks()[0]); click(host.querySelector('.ln-review-toolbar .ln-batch-reject'))
-    expect(submitted).toHaveBeenLastCalledWith([{approvalId:'c',optionId:'core.deny'}])
+  it('keeps active passes accessible and revocable after the queue clears', () => {
+    render(<Queue approvals={[]} grants={[pass]}/>)
+    expect(host.querySelector('.ln-review-dock')).toBeNull(); expect(host.textContent).toContain('没有待审核')
+    expect(host.querySelector('summary')?.textContent).toContain('生效中的通行证 (1)')
+    click(host.querySelector('summary')); click(button('撤销')); expect(revoke).toHaveBeenCalledWith(pass)
   })
-  it('forgets selections on resolution, scope changes, request mutation or ambiguous duplicates', () => {
-    const a = request('a')
-    render(<Queue approvals={[a]}/>); click(checks()[0]); render(<Queue approvals={[{...a,version:2}]}/>)
-    expect(checks()[0]?.checked).toBe(false)
-    click(checks()[0]); render(<Queue approvals={[a]} thread="other"/>); expect(checks()[0]?.checked).toBe(false)
-    render(<Queue approvals={[a]}/>); expect(checks()[0]?.checked).toBe(false)
-    click(checks()[0]); render(<Queue approvals={[]}/>); render(<Queue approvals={[a]}/>); expect(checks()[0]?.checked).toBe(false)
-    click(checks()[0]); render(<Queue approvals={[a,{...a}]}/>); expect(checks()).toHaveLength(0)
-    expect(button('允许一次')?.disabled).toBe(true); expect(submitted).not.toHaveBeenCalled()
+  it('filters by direction, pending status and kind, excluding bad options and duplicate IDs', () => {
+    const a = request('a'), b = request('b', { actionKind:'shell_command' }), dup = request('dup')
+    const queue = [a,b,dup,dup,request('old',{status:'approved'}),request('empty',{options:[]}),
+      request('bad',{options:[once, {...deny, optionId:once.optionId}]})]
+    expect(decisionsForApprovals(queue, 'approve', 'file_write')).toEqual([{ approvalId:'a', optionId:once.optionId }])
+    expect(decisionsForApprovals(queue, 'reject')).toEqual([a,b].map(row => ({ approvalId:row.id, optionId:deny.optionId })))
+    expect(batchDenyOption(request('fake', {options:[{...once,optionId:'core.deny'}]}))).toBeUndefined()
+    render(<Queue approvals={[a, a]}/>); expect(button('允许本次')?.disabled).toBe(true); expect(button('全部拒绝')?.disabled).toBe(true)
+    render(<Queue approvals={[b]} busy/>); expect(button('▾')?.disabled).toBe(true); expect(button('拒绝本次')?.disabled).toBe(true)
   })
-  it('handles non-deniable or malformed approvals safely without crashing', () => {
-    const bad: ActionApprovalView[] = [
-      request('old',{status:'denied'}),
-      request('fake',{options:[{...once,optionId:'core.deny'}]}),
-      request('duplicates',{options:[deny,deny]}),
-      request('empty',{options:[]})
-    ]
-    expect(bad.map(batchDenyOption).every(o => !o)).toBe(true)
-    render(<Queue approvals={bad}/>); expect(checks()).toHaveLength(0); expect(host.querySelector('.ln-batch-reject')).toBeNull()
+})
+
+describe('issuing a pass', () => {
+  const a = request('a'), b = request('b')
+  const port = {} as Parameters<typeof grantPendingApproval>[5]
+  it('issues for the frozen card and batches only the clicked same-kind snapshot under that pass', async () => {
+    const requestRpc = vi.fn().mockResolvedValueOnce({grant:pass}).mockResolvedValueOnce({
+      resolved:[{approvalId:'a',status:'approved'},{approvalId:'b',status:'approved'}], failed:[]
+    }), batch = vi.fn()
+    const client = {request:requestRpc,resolveApprovalsBatch:batch} as unknown as Parameters<typeof grantPendingApproval>[4]
+    const queue = [a, b, request('other', {actionKind:'shell_command'}), request('already', {status:'denied'})]
+    const action = grantPendingApproval('t', queue, a, 'session', client, port)
+    queue.push(request('later'))
+    await action
+    expect(requestRpc.mock.calls).toEqual([
+      ['action.grants.add', {threadId:'t',approvalId:'a',expectedVersion:1,scope:'session',target:null}],
+      ['action.approval.resolve_batch', {threadId:'t',grantId:'g',decisions:[
+        {approvalId:'a',optionId:once.optionId,expectedVersion:1},{approvalId:'b',optionId:once.optionId,expectedVersion:1}]}]
+    ])
+    expect(batch).not.toHaveBeenCalled()
+  })
+  it('never approves on a rejected grant, a narrower receipt, wrong thread, or ambiguous request', async () => {
+    const requestRpc = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce({grant:{...pass,target:'digest'}})
+      .mockResolvedValueOnce({grant:{...pass,threadId:'elsewhere'}}), batch = vi.fn()
+    const client = {request:requestRpc,resolveApprovalsBatch:batch} as unknown as Parameters<typeof grantPendingApproval>[4]
+    await expect(grantPendingApproval('t', [a], a, 'session', client, port)).rejects.toThrow('denied')
+    await expect(grantPendingApproval('t', [a], a, 'session', client, port)).rejects.toThrow('回执')
+    await expect(grantPendingApproval('t', [a], a, 'session', client, port)).rejects.toThrow('回执')
+    await grantPendingApproval('t', [a,a], a, 'session', client, port)
+    expect(requestRpc.mock.calls.map(c => c[0])).toEqual(['action.grants.add','action.grants.add','action.grants.add'])
+    expect(batch).not.toHaveBeenCalled()
+  })
+  it('never retries via ordinary approval when the grant-checked resolver is unavailable', async () => {
+    const requestRpc = vi.fn().mockResolvedValueOnce({grant:pass}).mockRejectedValueOnce({code:-32601})
+    const batch = vi.fn(), single = vi.fn()
+    const client = {request:requestRpc,resolveApprovalsBatch:batch} as unknown as Parameters<typeof grantPendingApproval>[4]
+    await expect(grantPendingApproval('t', [a], a, 'session', client, {request:single} as unknown as typeof port)).rejects.toThrow('通行证已创建')
+    expect(requestRpc).toHaveBeenCalledTimes(2); expect(batch).not.toHaveBeenCalled(); expect(single).not.toHaveBeenCalled()
   })
 })

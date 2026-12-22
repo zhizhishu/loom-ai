@@ -1,4 +1,5 @@
-import { ApprovalSelectionContext, useApprovalSelection, batchApproveOption, batchDenyOption } from './ApprovalDockBar'
+import { batchApproveOption, batchDenyOption, decisionsForApprovals, type BatchDirection } from './ApprovalDockBar'
+import type { ApprovalGrant, GrantScope } from './ApprovalDrawerPanel'
 import type { ChatDeliveredFile } from './chat-file-delivery'
 import type { ResolveApprovalsBatchResult } from '@contracts'
 import { readOutbox } from './pending-outbox-store'
@@ -193,10 +194,11 @@ export async function resolveBatchApprovals(
   picked: readonly { approvalId: string; optionId: string }[],
   direction: 'approve' | 'reject',
   client: Pick<BusinessEnvironment['client'], 'resolveApprovalsBatch' | 'request'>,
-  port: RoomPort
+  port: RoomPort,
+  grantId?: string
 ): Promise<void> {
   if (!selectedThreadId || !picked.length) return
-  if (picked.length > 64) throw new Error('一次最多处理 64 项，请减少勾选数。')
+  if (picked.length > 64) throw new Error('单批最多处理 64 项。')
   const decisions = picked.map(d => {
     const a = approvals.find(item => item.id === d.approvalId)
     const expected = a ? (direction === 'approve' ? batchApproveOption(a) : batchDenyOption(a)) : undefined
@@ -210,13 +212,14 @@ export async function resolveBatchApprovals(
   const expectedStatus = direction === 'approve' ? 'approved' : 'denied'
   const verb = direction === 'approve' ? '同意' : '拒绝'
   let result: ResolveApprovalsBatchResult
-  const input = { threadId: selectedThreadId, decisions }
+  const input = { threadId: selectedThreadId, decisions, ...(grantId ? { grantId } : {}) }
   try {
-    result = client.resolveApprovalsBatch
+    result = !grantId && client.resolveApprovalsBatch
       ? await client.resolveApprovalsBatch(input)
       : await client.request<ResolveApprovalsBatchResult>('action.approval.resolve_batch', input)
   } catch (e) {
     const code = typeof e === 'object' && e !== null && 'code' in e ? e.code : undefined
+    if (grantId) throw e // Never fall back to a resolver that cannot verify this pass.
     if (code !== -32601 && code !== 'method_not_found' && code !== 'METHOD_NOT_FOUND') throw e
     result = { resolved: [], failed: [] }
     for (const d of decisions) {
@@ -240,7 +243,7 @@ export async function resolveBatchApprovals(
   const receipts = new Set<string>()
   for (const row of [...result.resolved, ...result.failed]) {
     if (!wanted.has(row.approvalId) || receipts.has(row.approvalId)) {
-      throw new Error('审批回执与勾选项不符。请刷新后核对。')
+      throw new Error('审批回执与本批请求不符。请刷新后核对。')
     }
     receipts.add(row.approvalId)
   }
@@ -251,14 +254,22 @@ export async function resolveBatchApprovals(
   }
 }
 
-export async function resolveSelectedDenials(
-  selectedThreadId: string,
-  approvals: readonly ActionApprovalView[],
-  picked: readonly { approvalId: string; optionId: string }[],
-  client: Pick<BusinessEnvironment['client'], 'resolveApprovalsBatch' | 'request'>,
-  port: RoomPort
-): Promise<void> {
-  return resolveBatchApprovals(selectedThreadId, approvals, picked, 'reject', client, port)
+/** Only Core derives the kind from the issuing card. This explicit null opts into all targets of that kind in this conversation. */
+export async function grantPendingApproval(threadId: string, approvals: readonly ActionApprovalView[], approval: ActionApprovalView,
+  scope: GrantScope, client: Pick<BusinessEnvironment['client'], 'resolveApprovalsBatch' | 'request'>, port: RoomPort): Promise<void> {
+  const picked = decisionsForApprovals(approvals, 'approve', approval.actionKind)
+  if (!threadId || !approvals.includes(approval) || !picked.some(d => d.approvalId === approval.id)) return
+  const clickedRows = approvals.filter(a => a.actionKind === approval.actionKind).map(a => ({ ...a, options: [...a.options] }))
+  const { grant } = await client.request<{ grant: ApprovalGrant }>('action.grants.add', {
+    threadId, approvalId: approval.id, expectedVersion: approval.version, scope, target: null
+  })
+  if (!grant?.id || grant.threadId !== threadId || grant.actionKind !== approval.actionKind || grant.scope !== scope ||
+      grant.target !== null) throw new Error('通行证回执与请求不符。请刷新后核对。')
+  // Core checks the live pass and deny rules again for each item in the frozen batch.
+  try {
+    for (let i = 0; i < picked.length; i += 64)
+      await resolveBatchApprovals(threadId, clickedRows, picked.slice(i, i + 64), 'approve', client, port, grant.id)
+  } catch (e) { throw new Error('通行证已创建；本批审批请核对。' + (e instanceof Error ? e.message : '')) }
 }
 
 export function LoomApp({ environment, onLogout, initialSettingsSection = null, onSettingsSectionChange }: Props) {
@@ -447,10 +458,25 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const selectedRunBundle = data.bundles.find(bundle => bundle.mission.missionId === active?.missionId) ?? null
   const selectedThreadId = active?.threadId && data.snapshot?.thread.id === active.threadId ? active.threadId : null
   const approvals = selectedThreadId ? data.snapshot?.approvals ?? [] : []
-  const selection = useApprovalSelection(selectedThreadId, approvals)
   const approvalLock = useRef(false)
   const [rightDetail,setRightDetail] = useState<{threadId:string;file:ChatDeliveredFile|null}|null>(null)
   const detail = selectedThreadId && rightDetail?.threadId===selectedThreadId ? rightDetail : null
+  const [grantEpoch, reloadGrants] = useState(0)
+  const [grantState, setGrantState] = useState<{ thread: string; client: BusinessEnvironment['client']; rows: ApprovalGrant[]; error: string | null } | null>(null)
+  const reviewOpen = Boolean(inspectorOpen && detail && !detail.file)
+  useEffect(() => {
+    if (!selectedThreadId) return
+    let current = true
+    const client = environment.client, thread = selectedThreadId
+    void client.request<{ grants: ApprovalGrant[] }>('action.grants.list', { threadId: thread }).then(({ grants }) => {
+      if (current) setGrantState({ client, thread, rows: grants.filter(g => g.threadId === thread), error: null })
+    }).catch(() => {
+      if (current) setGrantState({ client, thread, rows: [], error: '通行证暂不可用。' })
+    })
+    return () => { current = false }
+  }, [environment.client, selectedThreadId, grantEpoch, reviewOpen])
+  const roomGrants = grantState?.thread === selectedThreadId && grantState?.client === environment.client ? grantState : null
+  const grants = roomGrants?.rows.filter(g => g.expiresAt === null || g.expiresAt * 1000 > Date.now()) ?? []
   const showDetail = (file: ChatDeliveredFile|null) => {
     if (!selectedThreadId) return
     safeInspectorAction(() => {
@@ -701,25 +727,40 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       await resolveApprovalAndRefresh({ snapshot, approvalId, optionId, port: roomPort(environment), refresh: data.refresh })
     } catch (error) { report(error) } finally { approvalLock.current=false; setApprovalBusy(false) }
   }
-  const approveAllPending = async () => {
+  const withApprovalLock = async (work: () => Promise<void>) => {
     if (!selectedThreadId || approvalLock.current) return
-    const picked = selection.decisions('approve')
-    if (!picked.length) return
-    approvalLock.current = true; setApprovalBusy(true); selection.clear()
-    try {
-      await resolveBatchApprovals(selectedThreadId, approvals, picked, 'approve', environment.client, roomPort(environment))
-    } catch (error) { report(error) }
-    finally { try { await data.refresh() } catch (e) { report(e) } approvalLock.current = false; setApprovalBusy(false) }
+    approvalLock.current = true; setApprovalBusy(true)
+    try { await work() } catch (error) { report(error) }
+    finally {
+      try { await data.refresh() } catch (error) { report(error) }
+      approvalLock.current = false; setApprovalBusy(false)
+    }
   }
-  const rejectSelected = async () => {
-    if (!selectedThreadId || approvalLock.current) return
-    const picked=selection.decisions('reject')
+  const decidePending = (direction: BatchDirection, actionKind?: string) => {
+    if (!selectedThreadId) return
+    const picked = decisionsForApprovals(approvals, direction, actionKind)
     if (!picked.length) return
-    approvalLock.current=true;setApprovalBusy(true);selection.clear()
-    try {
-      await resolveSelectedDenials(selectedThreadId,approvals,picked,environment.client,roomPort(environment))
-    } catch (error) { report(error) }
-    finally { try { await data.refresh() } catch (e) { report(e) } approvalLock.current=false;setApprovalBusy(false) }
+    return withApprovalLock(async () => {
+      // Freeze the clicked set; arrivals during a batch are never swept in.
+      for (let i = 0; i < picked.length; i += 64)
+        await resolveBatchApprovals(selectedThreadId, approvals, picked.slice(i, i + 64), direction, environment.client, roomPort(environment))
+    })
+  }
+  const addGrant = (approval: ActionApprovalView, scope: GrantScope) => {
+    if (!selectedThreadId || !roomGrants || roomGrants.error) return
+    return withApprovalLock(async () => {
+      try { await grantPendingApproval(selectedThreadId, approvals, approval, scope, environment.client, roomPort(environment)) }
+      finally { reloadGrants(v => v + 1) }
+    })
+  }
+  const revokeGrant = (grant: ApprovalGrant) => {
+    if (!selectedThreadId || grant.threadId !== selectedThreadId || !grants.some(g => g.id === grant.id)) return
+    return withApprovalLock(async () => {
+      try {
+        const result = await environment.client.request<{ revoked: boolean }>('action.grants.revoke', { threadId: selectedThreadId, grantId: grant.id })
+        if (result?.revoked !== true) throw new Error('未确认撤销，请刷新后核对。')
+      } finally { reloadGrants(v => v + 1) }
+    })
   }
   const stopRun = async (run: AgentRunView) => {
     const snapshot = data.snapshot
@@ -775,7 +816,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   const surfaceLoading = <span role="status" className="ln-loading">{t('正在加载…')}</span>
   const shortcutKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
-  return <ApprovalSelectionContext.Provider value={selection}><SharePortProvider port={environment.shares ?? null} theme={theme}><div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
+  return <SharePortProvider port={environment.shares ?? null} theme={theme}><div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
     <BotBoard open={boardOpen} agents={data.agents} conversations={data.conversations} missions={data.missions} bundles={data.bundles} error={data.error} refresh={data.refresh} theme={theme} onClose={()=>setBoardOpen(false)} onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}} onDetails={row=>{setBoardOpen(false);manageAssistant(row.key,false)}} onOpen={card=>{
       // 协作面板只读：跳到工作项所在的群与任务；candidateId 只喂看板本地「已看」标记，不在这里写状态。
       setBoardOpen(false)
@@ -809,10 +850,11 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           automationsOpen={automationsOpen} onOpenAutomations={openAutomations}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
         {!automationsOpen && <SetupChecklist agents={data.agents} hasWorkspaceDefault={typeof localStorage !== 'undefined' && readWorkspaceDefault(localStorage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
         {automationsOpen ? <Suspense fallback={surfaceLoading}><AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => openConversationById(id)}/></Suspense> : <>
-        <ConversationView reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void approveAllPending()} onBatchReject={()=>void rejectSelected()} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} onSend={recipients => { void send(recipients) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
+        <ConversationView reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} onSend={recipients => { void send(recipients) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
         {inspectorOpen && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {inspectorOpen && <Inspector key={capabilityEpoch} detail={detail} approvals={approvals} approvalBusy={approvalBusy} onShowReview={()=>showDetail(null)}
-          onResolve={resolveApproval} onBatchApprove={()=>void approveAllPending()} onBatchReject={()=>void rejectSelected()} onBack={()=>setRightDetail(null)} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(() => { setRightDetail(null); setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false) })} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={setArtifact} loading={data.loading} onOpenConversation={threadId => openConversationById(threadId)}/>}</>}</>}</section>
+          onResolve={resolveApproval} onBatch={decidePending} grants={grants} onGrant={roomGrants && !roomGrants.error ? addGrant : undefined}
+          onRevoke={revokeGrant} grantsError={roomGrants?.error} onReloadGrants={() => reloadGrants(v => v + 1)} onBack={()=>setRightDetail(null)} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(() => { setRightDetail(null); setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false) })} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={setArtifact} loading={data.loading} onOpenConversation={threadId => openConversationById(threadId)}/>}</>}</>}</section>
     </div>
     {(notice || data.error) && <div className="ln-notice" role="alert"><span>{notice || data.error}</span><IconButton icon="refresh" label="重试读取" onClick={() => { setNotice(null); void data.refresh().catch(report) }}/><IconButton icon="close" label="关闭提示" onClick={() => setNotice(null)}/></div>}
     {visitedPanels.studio&&<Suspense fallback={<span role="status" className="ln-loading">正在打开助手编辑…</span>}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={runtimeAgents} onRuntimeSaved={onRuntimeSaved} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)} onCreateRoom={() => { setStudioOpen(false); setRoomMode('group'); setNewRoom(true) }}/></Suspense>}
@@ -872,5 +914,5 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       {modal === 'history' && <div className="ln-dialog-results"><RunActivityHistory runs={data.snapshot?.agentRuns ?? []} agents={data.agents} sending={sending} onRetry={retryLastRun}/></div>}
     </Dialog.Content></div></Dialog.Portal></Dialog.Root>
   </div>
-  </SharePortProvider></ApprovalSelectionContext.Provider>
+  </SharePortProvider>
 }

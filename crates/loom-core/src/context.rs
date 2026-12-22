@@ -4008,6 +4008,27 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
     Ok(result)
 }
 
+// Reuse the run's frozen audience and sequence fence, never a future turn or another DM.
+fn latest_memory_query<R: ContextReadConnection>(
+    database: &R,
+    snapshot: &RunSnapshot,
+) -> Result<String> {
+    let db = database.context_connection();
+    if snapshot.invocation_kind == "single_chat" {
+        return Ok(db.query_row("SELECT body FROM conversation_message WHERE conversation_id=?1
+            AND sequence<=?2 AND author_type='user' AND source_agent_run_id IS NULL ORDER BY sequence DESC LIMIT 1",
+            params![snapshot.conversation_id,snapshot.conversation_message_boundary_sequence], |r|r.get::<_,String>(0))
+            .optional()?.unwrap_or_default());
+    }
+    let message = db.query_row("SELECT body,structured_content_json FROM camp_message WHERE camp_id=?1
+        AND sequence<=?2 AND author_type IN ('user','external_principal') AND tombstoned_at IS NULL ORDER BY sequence DESC LIMIT 1",
+        params![snapshot.camp_id,snapshot.camp_message_boundary_sequence], |r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
+    match message {
+        Some((body, structured)) => Ok(projected_historical_camp_message(db, body, structured)?.0),
+        None => Ok(String::new()),
+    }
+}
+
 fn assemble_memory_entrypoint<R: ContextReadConnection>(
     database: &R,
     snapshot: &RunSnapshot,
@@ -4041,10 +4062,42 @@ fn assemble_memory_entrypoint<R: ContextReadConnection>(
             companion.push(row);
         }
     }
+    let rows: Vec<_> = companion
+        .iter()
+        .chain(relationships.values().flatten())
+        .collect();
+    let available = rows.iter().filter(|r| !r.body.trim().is_empty()).count();
+    let corpus: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            std::iter::once(r.body.as_str())
+                .chain(r.retrieval_keys.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect();
+    let scores = if corpus.is_empty() {
+        Vec::new()
+    } else {
+        crate::muse_memory::idf_scores(
+            &latest_memory_query(database, snapshot)?,
+            &corpus.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    };
+    let relevance: BTreeMap<_, _> = rows
+        .into_iter()
+        .zip(scores)
+        .map(|(row, score)| (row.memory_id.clone(), score))
+        .collect();
+    let weight = |r: &MemoryEntrypointRow| relevance.get(&r.memory_id).copied().unwrap_or(0.0);
     let sort_rows = |rows: &mut Vec<MemoryEntrypointRow>| {
         rows.sort_by(|left, right| {
-            memory_entrypoint_kind_order(left.kind)
-                .cmp(&memory_entrypoint_kind_order(right.kind))
+            weight(right)
+                .total_cmp(&weight(left))
+                .then_with(|| {
+                    memory_entrypoint_kind_order(left.kind)
+                        .cmp(&memory_entrypoint_kind_order(right.kind))
+                })
                 .then_with(|| left.memory_id.cmp(&right.memory_id))
         });
     };
@@ -4102,8 +4155,14 @@ fn assemble_memory_entrypoint<R: ContextReadConnection>(
         .into_iter()
         .map(|(_, row)| row)
         .collect::<Vec<_>>();
-    let (output, selected) =
-        format_memory_entrypoint(&hearth, &companion, &relationship_rows, &ranked_companion);
+    let (output, selected) = format_memory_entrypoint(
+        &hearth,
+        &companion,
+        &relationship_rows,
+        &ranked_companion,
+        &relevance,
+        available,
+    );
     let authorization_basis_digest =
         isolated_memory_authorization_digest(&snapshot.agent_id, &snapshot.camp_id)?;
     Ok((output, selected, authorization_basis_digest))
@@ -4118,6 +4177,8 @@ fn format_memory_entrypoint(
     companion: &[MemoryEntrypointRow],
     relationships: &[MemoryEntrypointRow],
     ranked_companion: &[&MemoryEntrypointRow],
+    relevance: &BTreeMap<String, f64>,
+    available: usize,
 ) -> (String, Vec<Value>) {
     const CONTENT: &str = "### Memory content\n\n";
     const FOOTER: &str = "Discovery index plus bounded current Memory content. Use `loom memory read` for access state or entries outside the budget before relying on them.";
@@ -4137,16 +4198,24 @@ fn format_memory_entrypoint(
             relationships,
         ),
     ];
-    let ranked = hearth
+    let mut ranked = hearth
         .iter()
         .map(|r| (0, r))
         .chain(ranked_companion.iter().copied().map(|r| (1, r)))
         .chain(relationships.iter().map(|r| (2, r)))
         .collect::<Vec<_>>();
+    ranked.sort_by(|(_, a), (_, b)| {
+        relevance
+            .get(&b.memory_id)
+            .unwrap_or(&0.0)
+            .total_cmp(relevance.get(&a.memory_id).unwrap_or(&0.0))
+    });
+    let remaining_note = |n: usize| format!(" ({n} more available to read.)");
     let mut remaining = MEMORY_ENTRYPOINT_LIMIT
         - MEMORY_ENTRYPOINT_OPEN.len()
         - MEMORY_ENTRYPOINT_CLOSE.len()
-        - FOOTER.len();
+        - FOOTER.len()
+        - remaining_note(available).len();
     let mut index_rows = BTreeMap::new();
     let mut included_group = [false; 3];
     let mut body_reserve = 0;
@@ -4169,11 +4238,9 @@ fn format_memory_entrypoint(
         remaining -= cost;
         included_group[group] = true;
         index_rows.insert(row.memory_id.as_str(), index_row);
-        // A full table must not crowd out even the first character of its
-        // highest-priority body when that body could otherwise be disclosed.
+        // Reserve the first complete body that fits, not the first character.
         if body_reserve == 0 && !row.body.trim().is_empty() {
-            let first = row.body.chars().next().expect("nonempty body");
-            let minimum = CONTENT.len() + body_heading(row).len() + first.len_utf8() + 2;
+            let minimum = CONTENT.len() + body_heading(row).len() + row.body.len() + 2;
             if minimum <= remaining {
                 body_reserve = minimum;
                 remaining -= minimum;
@@ -4181,7 +4248,14 @@ fn format_memory_entrypoint(
         }
     }
     if index_rows.is_empty() {
-        return (EMPTY.into(), Vec::new());
+        return (
+            if available == 0 {
+                EMPTY.into()
+            } else {
+                format!("{FOOTER}{}", remaining_note(available))
+            },
+            Vec::new(),
+        );
     }
     let mut output = String::new();
     let mut selected = Vec::with_capacity(index_rows.len());
@@ -4198,36 +4272,32 @@ fn format_memory_entrypoint(
         }
     }
     remaining += body_reserve;
-    let mut any_body = false;
+    let mut shown = 0usize;
     for (_, row) in ranked
         .into_iter()
         .filter(|(_, r)| index_rows.contains_key(r.memory_id.as_str()))
-        .take(TOP_K)
     {
+        if shown == TOP_K {
+            break;
+        }
         if row.body.trim().is_empty() {
             continue;
         }
-        let prefix = if any_body { "" } else { CONTENT };
+        let prefix = if shown != 0 { "" } else { CONTENT };
         let heading = body_heading(row);
         let overhead = prefix.len() + heading.len() + 2;
-        let mut end = row.body.len().min(remaining.saturating_sub(overhead));
-        while !row.body.is_char_boundary(end) {
-            end -= 1;
-        }
-        if end == 0 {
+        if overhead + row.body.len() > remaining {
             continue;
         }
         output.push_str(prefix);
         output.push_str(&heading);
-        output.push_str(&row.body[..end]);
+        output.push_str(&row.body);
         output.push_str("\n\n");
-        any_body = true;
-        remaining -= overhead + end;
-        if end < row.body.len() {
-            break;
-        }
+        shown += 1;
+        remaining -= overhead + row.body.len();
     }
     output.push_str(FOOTER);
+    output.push_str(&remaining_note(available.saturating_sub(shown)));
     (output, selected)
 }
 
@@ -9467,7 +9537,8 @@ mod tests {
             for i in (1..count).rev() {
                 ranked.swap(i, next(i + 1));
             }
-            let (inner, observed) = format_memory_entrypoint(&[], &rows, &[], &ranked);
+            let (inner, observed) =
+                format_memory_entrypoint(&[], &rows, &[], &ranked, &BTreeMap::new(), rows.len());
             let section = format!("{MEMORY_ENTRYPOINT_OPEN}{inner}{MEMORY_ENTRYPOINT_CLOSE}");
             assert!(section.len() <= MEMORY_ENTRYPOINT_LIMIT, "seed={seed}");
             let (index, content) = inner.split_once("### Memory content\n\n").unwrap();
@@ -9504,7 +9575,7 @@ mod tests {
                 prev = Some(position);
                 assert_eq!(lines.next(), Some(""));
                 let excerpt = lines.next().unwrap();
-                assert!(!excerpt.is_empty() && ranked[position].body.starts_with(excerpt));
+                assert_eq!(excerpt, ranked[position].body);
             }
             assert!(prev.is_some());
         }
@@ -9523,7 +9594,14 @@ mod tests {
             counterparty_order: 0,
         };
         let render = |row: &MemoryEntrypointRow| {
-            let (s, _) = format_memory_entrypoint(&[], std::slice::from_ref(row), &[], &[row]);
+            let (s, _) = format_memory_entrypoint(
+                &[],
+                std::slice::from_ref(row),
+                &[],
+                &[row],
+                &BTreeMap::new(),
+                1,
+            );
             format!("{MEMORY_ENTRYPOINT_OPEN}{s}{MEMORY_ENTRYPOINT_CLOSE}")
         };
         let capacity = MEMORY_ENTRYPOINT_LIMIT - render(&row).len() + 1;
@@ -9531,11 +9609,13 @@ mod tests {
         let exact = render(&row);
         assert_eq!(exact.len(), MEMORY_ENTRYPOINT_LIMIT);
         row.body.push('b');
-        assert_eq!(render(&row), exact);
+        assert!(!render(&row).contains("### Memory content"));
+        assert!(render(&row).contains("1 more available"));
         row.body = format!("{}🚀", "a".repeat(capacity - 1));
         let clipped = render(&row);
         assert!(!clipped.contains('🚀'));
-        assert_eq!(clipped.len(), MEMORY_ENTRYPOINT_LIMIT - 1);
+        assert!(!clipped.contains("### Memory content"));
+        assert!(clipped.contains("1 more available"));
     }
 
     #[test]
@@ -16822,7 +16902,7 @@ mod slow_tests {
     }
 
     #[test]
-    fn memory_entrypoint_ranks_only_bodies_by_revision_time_and_keeps_utf8_budget() {
+    fn memory_entrypoint_keeps_revision_ties_and_whole_utf8_bodies() {
         use crate::memory::{CreateMemoryCommand, MemoryKind, MemoryService};
 
         let mut fixture = fixture();
@@ -16909,12 +16989,11 @@ mod slow_tests {
         expected.extend_from_slice(&ids[..15]);
         assert!(!injected.is_empty() && injected.len() < expected.len());
         assert_eq!(injected, expected[..injected.len()]);
-        // A partial CJK excerpt can leave two bytes. A complete excerpt may
-        // leave more, but not enough to fit another heading and character.
+        // Spare bytes must not buy a prefix of the next entry.
         let total = MEMORY_ENTRYPOINT_OPEN.len() + first.0.len() + MEMORY_ENTRYPOINT_CLOSE.len();
         assert!(total <= MEMORY_ENTRYPOINT_LIMIT);
         let head = format!("#### {} (示例)\n\n", expected[injected.len()]);
-        assert!(MEMORY_ENTRYPOINT_LIMIT - total < head.len() + "界\n\n".len());
+        assert!(MEMORY_ENTRYPOINT_LIMIT - total < head.len() + 260 + 2);
         snapshot.trigger_camp_message_id = Some("a-different-turn".into());
         assert_eq!(
             first,
@@ -17009,14 +17088,15 @@ mod slow_tests {
             .collect::<Vec<_>>();
         let mut expected = vec![*ids.last().unwrap()];
         expected.extend_from_slice(&ids[..15]);
-        assert_eq!(injected, expected);
-        // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
+        assert!(!injected.is_empty() && injected.len() < expected.len());
+        assert_eq!(injected, expected[..injected.len()]);
+        // All disclosed bodies fit in full, including their two-digit tail.
         let bytes = bodies
             .lines()
             .filter(|line| line.starts_with('雨'))
             .map(str::len)
             .sum::<usize>();
-        assert_eq!(bytes, 4095);
+        assert_eq!(bytes, 260 * injected.len());
         snapshot.trigger_camp_message_id = Some("a-different-turn".into());
         assert_eq!(
             first,
@@ -17111,14 +17191,15 @@ mod slow_tests {
             .collect::<Vec<_>>();
         let mut expected = vec![*ids.last().unwrap()];
         expected.extend_from_slice(&ids[..15]);
-        assert_eq!(injected, expected);
-        // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
+        assert!(!injected.is_empty() && injected.len() < expected.len());
+        assert_eq!(injected, expected[..injected.len()]);
+        // All disclosed bodies fit in full, including their two-digit tail.
         let bytes = bodies
             .lines()
             .filter(|line| line.starts_with('河'))
             .map(str::len)
             .sum::<usize>();
-        assert_eq!(bytes, 4095);
+        assert_eq!(bytes, 260 * injected.len());
         snapshot.trigger_camp_message_id = Some("a-different-turn".into());
         assert_eq!(
             first,
@@ -17213,14 +17294,15 @@ mod slow_tests {
             .collect::<Vec<_>>();
         let mut expected = vec![*ids.last().unwrap()];
         expected.extend_from_slice(&ids[..15]);
-        assert_eq!(injected, expected);
-        // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
+        assert!(!injected.is_empty() && injected.len() < expected.len());
+        assert_eq!(injected, expected[..injected.len()]);
+        // All disclosed bodies fit in full, including their two-digit tail.
         let bytes = bodies
             .lines()
             .filter(|line| line.starts_with('茶'))
             .map(str::len)
             .sum::<usize>();
-        assert_eq!(bytes, 4095);
+        assert_eq!(bytes, 260 * injected.len());
         snapshot.trigger_camp_message_id = Some("a-different-turn".into());
         assert_eq!(
             first,
@@ -17315,14 +17397,15 @@ mod slow_tests {
             .collect::<Vec<_>>();
         let mut expected = vec![*ids.last().unwrap()];
         expected.extend_from_slice(&ids[..15]);
-        assert_eq!(injected, expected);
-        // 15 complete 260-byte bodies, then 195 bytes at a UTF-8 boundary.
+        assert!(!injected.is_empty() && injected.len() < expected.len());
+        assert_eq!(injected, expected[..injected.len()]);
+        // All disclosed bodies fit in full, including their two-digit tail.
         let bytes = bodies
             .lines()
             .filter(|line| line.starts_with('林'))
             .map(str::len)
             .sum::<usize>();
-        assert_eq!(bytes, 4095);
+        assert_eq!(bytes, 260 * injected.len());
         snapshot.trigger_camp_message_id = Some("a-different-turn".into());
         assert_eq!(
             first,
@@ -17657,7 +17740,8 @@ mod slow_tests {
         let (indexed_entrypoint, indexed_selection, _) =
             build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
         assert!(indexed_entrypoint.starts_with("### Companion\n"));
-        assert!(indexed_entrypoint.ends_with("Discovery index plus bounded current Memory content. Use `loom memory read` for access state or entries outside the budget before relying on them."));
+        assert!(indexed_entrypoint.contains("Use `loom memory read`"));
+        assert!(indexed_entrypoint.ends_with("(0 more available to read.)"));
         assert_eq!(indexed_selection.len(), 1);
         assert!(indexed_entrypoint.contains("MEMORY_BODY_MUST_NOT_ENTER_BOOTSTRAP_INDEX"));
         for obsolete in [
