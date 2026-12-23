@@ -11,6 +11,7 @@
 // 文案：界面上每一处静态中文都是语言目录的 source key——组件内经 `useUiText` 的 `t`、组件外的
 // 纯函数经 `uiAttribute`，英文值在 `locales/en.json`，所以中文界面与英文界面走同一份目录。
 // Host 上报的动态值（状态码、RPC id、程序路径、节点与 CLI 事实）保持原样，不当文案改写。
+import './settings-machine.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ExecutionNodePairing, ExecutionNodeRecord, HostPlatformKey, SkillImportCandidate, SkillImportInspection, WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
