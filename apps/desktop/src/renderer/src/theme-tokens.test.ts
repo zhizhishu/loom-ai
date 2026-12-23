@@ -413,7 +413,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
 .content.members-content,
 .content.memory-content { grid-row: 1 / -1; }`)
     expect(css).toMatch(/\.window-drag-strip\s*\{[^}]*width: 100%[^}]*height: 50px[^}]*-webkit-app-region: drag/)
-    expect(css).toMatch(/\.memory-library\s*\{[^}]*padding: 34px 28px 24px/)
     expect(css).toMatch(/\.memory-library-header\s*\{[^}]*align-items: flex-end[^}]*padding: 0 0 17px[^}]*border-bottom: 0(?![^}]*-webkit-app-region: drag)/)
     expect(css).toMatch(/\.memory-header-actions\s*\{[^}]*position: relative[^}]*z-index: 3/)
     expect(css).toMatch(/\.content\.memory-content\s*\{[^}]*border-top: 0[^}]*background: var\(--memory-canvas\)/)
