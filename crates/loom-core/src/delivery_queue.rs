@@ -9715,7 +9715,13 @@ mod tests {
                 expected_versions: vec![],
                 payload: crate::memory::CreateMemoryCommand {
                     scope: crate::memory::MemoryScopeKind::Companion,
-                    kind: crate::memory::MemoryKind::Preference,
+                    // With an empty query the agreement wins the existing kind tie-break;
+                    // the regression must not accidentally pass because of random UUID order.
+                    kind: if key == "turbine" {
+                        crate::memory::MemoryKind::Agreement
+                    } else {
+                        crate::memory::MemoryKind::Preference
+                    },
                     body: format!("Notes about {key}"),
                     retrieval_keys: vec![key.into()],
                     companion_agent_id: Some("agent_1".into()),
@@ -9777,6 +9783,22 @@ mod tests {
             .unwrap()
             .unwrap();
         tx.commit().unwrap();
+        // Verify the real scheduler's recipient evidence, not a hand-filled projection.
+        let recipient: String = f
+            .database
+            .connection()
+            .query_row(
+                "SELECT recipient_agent_id FROM camp_message_delivery
+             WHERE id=?1 AND camp_id=?2 AND message_id=?3 AND status='waiting'",
+                params![
+                    scheduled.delivery_id,
+                    scheduled.camp_id,
+                    scheduled.camp_message_id
+                ],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(recipient, "agent_1");
         f.camp_id = scheduled.camp_id;
         seed_recall_pair(&mut f);
         f.enqueue("later-user", "turbine");
@@ -9883,6 +9905,10 @@ mod tests {
         );
         assert!(!is_user_automation_message(db, "other-camp", genuine).unwrap());
         assert!(!is_user_automation_message(db, &f.camp_id, "composer-copy").unwrap());
+        // Move the old operation off the genuine message before borrowing its receipt.
+        // The schema permits only one message per operation, but a mismatched result
+        // entity must still not authorize the message that now bears the operation.
+        db.execute("UPDATE camp_message SET source_operation_id='displaced-original-operation' WHERE id=?1", [genuine]).unwrap();
         db.execute(
             "UPDATE camp_message SET source_operation_id=?1 WHERE id='composer-copy'",
             [&operation],
