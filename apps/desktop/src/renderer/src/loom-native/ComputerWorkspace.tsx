@@ -13,6 +13,7 @@ import { ChoiceMenu, FormMessage } from './Controls'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
 import { uiAttribute, useInterfaceLanguage } from '../interface-language'
+import './computer-workspace.css'
 
 type Node = { nodeId: string; displayName: string; status: string; computerProtocolVersions: number[]; os: string | null }
 
@@ -23,11 +24,11 @@ export function SharedDeviceList({ nodes, english }: { nodes: readonly ComputerS
   const copy = computerShareCopy(english)
   return <section className="ln-shared-devices" aria-label={copy.sharedWithMe}>
     <h3><Icon name="computer" size={15}/>{copy.sharedWithMe}</h3>
-    {nodes.length === 0 ? <p className="ln-muted">{copy.sharedEmpty}</p> : <ul>
-      {nodes.map(node => <li key={node.nodeId}>
+    {nodes.length === 0 ? <p className="ln-native-help">{copy.sharedEmpty}</p> : <ul>
+      {nodes.map(node => <li key={node.nodeId} className="ln-device-share-row">
         <span><strong>{node.displayName}</strong><small>{node.ownerTenantId}</small></span>
         <ComputerShareScopeBadges scopes={node.scopes} english={english}/>
-        <small className="ln-share-state">{node.status}</small>
+        <small>{node.status}</small>
       </li>)}
     </ul>}
   </section>
@@ -140,11 +141,11 @@ export function ComputerWorkspace({workbench,client,agent,theme,onConnectDevice}
   },[workbench,nodeId,allowed,localAllowed,sharedSelected])
   const scopeLabel=(scope:ComputerShareScope)=>scope==='computer.control'?copy.control:scope==='computer.agent_control'?copy.agent:copy.view
   return <section className="ln-computer-workspace" aria-label={uiAttribute("电脑与执行设备")}>
-    {localGate==='loading'?<p className="ln-muted">{uiAttribute("正在加载…")}</p>:<div className="ln-computer-target"><Icon name="computer" size={17}/><ChoiceMenu testId="computer-target" label={uiAttribute("选择要查看的电脑")} value={nodeId} onChange={setChosen} theme={theme} choices={[...(localAllowed?[{value:'local',label:uiAttribute("这台电脑"),description:uiAttribute("LOOM 所连接的电脑")}]:[]),...(builtin?[{value:builtinId,label:uiAttribute("内置云电脑（沙箱桌面）")}]:[]),...nodes.map(node=>({value:node.nodeId,label:node.displayName,description:node.status!=='online'?uiAttribute("设备离线"):node.computerProtocolVersions.includes(1)?uiAttribute("{0} · 支持电脑画面", node.os||uiAttribute("远端")):uiAttribute("可执行命令，暂无桌面"),disabled:node.status!=='online'||!node.computerProtocolVersions.includes(1)})),...sharedNodes.map(node=>({value:node.nodeId,label:node.displayName,description:[copy.sharedWithMe,...node.scopes.map(scopeLabel)].join(' · '),disabled:node.status!=='online'||!node.computerProtocolVersions.includes(1)}))]}/><button type="button" className="ln-icon-button" aria-label={uiAttribute("刷新电脑列表")} disabled={loading} onClick={()=>{void load()}}><Icon name="refresh" size={15}/></button></div>}
+    {localGate==='loading'?<p className="ln-native-help">{uiAttribute("正在加载…")}</p>:<div className="ln-computer-target"><Icon name="computer" size={17}/><ChoiceMenu testId="computer-target" label={uiAttribute("选择要查看的电脑")} value={nodeId} onChange={setChosen} theme={theme} choices={[...(localAllowed?[{value:'local',label:uiAttribute("这台电脑"),description:uiAttribute("LOOM 所连接的电脑")}]:[]),...(builtin?[{value:builtinId,label:uiAttribute("内置云电脑（沙箱桌面）")}]:[]),...nodes.map(node=>({value:node.nodeId,label:node.displayName,description:node.status!=='online'?uiAttribute("设备离线"):node.computerProtocolVersions.includes(1)?uiAttribute("{0} · 支持电脑画面", node.os||uiAttribute("远端")):uiAttribute("可执行命令，暂无桌面"),disabled:node.status!=='online'||!node.computerProtocolVersions.includes(1)})),...sharedNodes.map(node=>({value:node.nodeId,label:node.displayName,description:[copy.sharedWithMe,...node.scopes.map(scopeLabel)].join(' · '),disabled:node.status!=='online'||!node.computerProtocolVersions.includes(1)}))]}/><button type="button" className="ln-icon-button" aria-label={uiAttribute("刷新电脑列表")} disabled={loading} onClick={()=>{void load()}}><Icon name="refresh" size={15}/></button></div>}
     {error&&<FormMessage error>{error}</FormMessage>}
     {sharedError&&<FormMessage error>{sharedError}</FormMessage>}
     {nodeId!==''&&nodeId!=='local'&&nodeId!==builtinId&&<p className="ln-computer-target-hint">{uiAttribute("所选电脑：")}{selected?.displayName||sharedSelected?.displayName||uiAttribute("设备不可用")}</p>}
-    {localGate==='loading'?null:nodeId===''?<p className="ln-muted">{uiAttribute("选择要查看的电脑")}</p>:nodeId===builtinId&&builtin?<BuiltinComputerPanel port={builtin} agentPort={workbench?.computer?.agents} client={client} agent={agent} theme={theme}/>:!allowed?<><FormMessage error>{uiAttribute("设备离线或桌面不可用，控制已停止。连接恢复后请重新授权。")}</FormMessage><ComputerUnavailableHint status={null} viewActive={false} busy={loading} hasPort={!!port} retryDiscovery={workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/></>:sharedSelected?<ComputerPanel key={nodeId} port={port} client={client} agent={agent} theme={theme} scopes={sharedSelected.scopes} retryDiscovery={workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/>:<ComputerPanel key={nodeId} port={port} client={client} agent={agent} theme={theme} onAvailabilityChange={nodeId==='local'?setLocalReady:undefined} retryDiscovery={!port&&workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/>}
+    {localGate==='loading'?null:nodeId===''?<p className="ln-native-help">{uiAttribute("选择要查看的电脑")}</p>:nodeId===builtinId&&builtin?<BuiltinComputerPanel port={builtin} agentPort={workbench?.computer?.agents} client={client} agent={agent} theme={theme}/>:!allowed?<><FormMessage error>{uiAttribute("设备离线或桌面不可用，控制已停止。连接恢复后请重新授权。")}</FormMessage><ComputerUnavailableHint status={null} viewActive={false} busy={loading} hasPort={!!port} retryDiscovery={workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/></>:sharedSelected?<ComputerPanel key={nodeId} port={port} client={client} agent={agent} theme={theme} scopes={sharedSelected.scopes} retryDiscovery={workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/>:<ComputerPanel key={nodeId} port={port} client={client} agent={agent} theme={theme} onAvailabilityChange={nodeId==='local'?setLocalReady:undefined} retryDiscovery={!port&&workbench?.computerNodes?load:undefined} openSettings={onConnectDevice}/>}
     {!sharedSelected&&selected&&sharing&&<DeviceSharing key={`sharing:${nodeId}`} sharing={sharing} nodeId={selected.nodeId} displayName={selected.displayName} directory={extra.memberDirectory}/>}
     {sharing&&<SharedDeviceList nodes={sharedNodes} english={english}/>}
     {!nodes.length&&!sharedNodes.length&&<Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="computer" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有可查看的其他电脑")}</EmptyTitle><EmptyDescription>{uiAttribute("在「设置 › 设备」中添加其他电脑后，这里会列出它们的执行位置；屏控必须单独授权。")}</EmptyDescription></EmptyHeader>{onConnectDevice&&<EmptyContent><button type="button" className="ln-action" onClick={onConnectDevice}>{uiAttribute("去连接设备")}</button></EmptyContent>}</Empty>}
