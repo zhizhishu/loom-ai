@@ -180,7 +180,7 @@ function DiscoveryHomeControl({ workbench, currentRoot, theme, onApplied, label,
       <div className="ln-room-content ln-discovery-home">
         <label>{t('主机上的家目录')}<input value={draft} onChange={event => setDraft(event.target.value)} placeholder={t('输入已存在的绝对路径')} autoComplete="off" disabled={saving}/></label>
         <p className="ln-native-help">{t('只读取四个客户端的配置，不会改动原文件。')}</p>
-        {problem && <p role="status" className="ln-discovery-note">{problem}</p>}
+        {problem && <FormMessage>{problem}</FormMessage>}
         <footer className="ln-form-actions">
           <button type="button" className="ln-action" disabled={saving} onClick={() => { void apply(null) }}>{t('恢复自动识别')}</button>
           <button type="button" className="ln-action is-primary" disabled={saving || !draft.trim()} onClick={() => { void apply(draft.trim()) }}>{t('使用此目录')}</button>
@@ -310,9 +310,9 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onMana
             onApplied={async () => { setCatalog(null); await load() }}/>
         </div>
       </div>
-      {runtime?.status === 'error' && <p role="status" className="ln-discovery-note">{runtime.message}</p>}
-      {catalogError && <p role="status" className="ln-discovery-note">{catalogError}</p>}
-      {notice && <p role="status" className="ln-discovery-note">{notice}</p>}
+      {runtime?.status === 'error' && <FormMessage>{runtime.message}</FormMessage>}
+      {catalogError && <FormMessage>{catalogError}</FormMessage>}
+      {notice && <FormMessage>{notice}</FormMessage>}
       <div className="ln-external-rows">{RUNTIMES.map(entry => {
         const card = cards.find(row => row.runtimeKind === entry.value)
         const program = catalog?.programs.find(row => row.kind === entry.value)
@@ -670,9 +670,9 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       </nav>
       {error && <FormMessage error>{error}</FormMessage>}
       {notice && <FormMessage>{notice}</FormMessage>}
-      {discoveryError && <p role="status" className="ln-discovery-note">{catalog
+      {discoveryError && <FormMessage>{catalog
         ? t('暂时读不到客户端配置，先显示上次的结果：{0}', discoveryError)
-        : t('暂时读不到客户端配置：{0}', discoveryError)}</p>}
+        : t('暂时读不到客户端配置：{0}', discoveryError)}</FormMessage>}
       {loading && !catalog && <p className="ln-inspector-empty" aria-busy="true">{t('正在查找客户端里的技能和工具…')}</p>}
       {kind === 'hook' && <FormMessage error>{hookRiskWarning()}</FormMessage>}
       {(!loading || catalog) && <>

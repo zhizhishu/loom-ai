@@ -496,10 +496,10 @@ export class SectionErrorBoundary extends Component<{ title: string; onRetry(): 
   componentDidCatch(error: unknown) { console.error('设置分区渲染失败', error instanceof Error ? error.message : error) }
   render() {
     if (!this.state.failed) return this.props.children
-    return <div className="ln-settings-error" role="alert">
+    return <FormMessage error>
       <strong>{uiAttribute('{0}暂时打不开', uiAttribute(this.props.title))}</strong>
-      <p>{uiAttribute('其他设置仍然可用；重试只重新加载这一区。')}</p>
+      {' '}{uiAttribute('其他设置仍然可用；重试只重新加载这一区。')}{' '}
       <button type="button" className="ln-action" onClick={() => { this.setState({ failed: false }); this.props.onRetry() }}>{uiAttribute('重试')}</button>
-    </div>
+    </FormMessage>
   }
 }

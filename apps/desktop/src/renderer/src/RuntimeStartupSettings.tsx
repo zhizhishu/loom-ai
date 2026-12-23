@@ -11,7 +11,7 @@ import { normalizedStartupConfiguration, runtimeStartupKey, startupEdits } from 
 import { runtimeAvailabilityPresentation, runtimeStartupStatus } from './runtime-status'
 import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
-import { SurfaceDialog } from './loom-native/Controls'
+import { FormMessage, SurfaceDialog } from './loom-native/Controls'
 
 const EMPTY: RuntimeStartupConfiguration = { programPath: null, environment: [] }
 const INSPECTION_LABELS: Record<RuntimeStartupInspection['status'], string> = {
@@ -259,19 +259,19 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
   return <><Activity mode={active ? 'visible' : 'hidden'}><section className="runtime-startup-page" aria-busy={busy === 'load' || busy === 'save'}>
     {onBack && <button className="quiet-button runtime-startup-back" type="button" disabled={busy === 'save' || pi.saving}
       onClick={() => { void requestLeave().then(allowed => { if (allowed) onBack() }) }}><DialogControlIcon name="back" />{backLabel ?? uiAttribute('智能体')}</button>}
-    <header className="runtime-startup-heading">
+    {!nativeTheme && <header className="runtime-startup-heading">
       <span className="runtime-product-logo" aria-hidden="true"><img src={PRODUCT_RUNTIME_LOGOS[runtimeKind]} alt="" /></span>
       <div><h1>{label}</h1><p><UiText zh={"启动设置"} /></p></div>
-    </header>
+    </header>}
     {busy === 'load' && <p role="status"><UiText zh={"正在读取…"} /></p>}
-    {loadError && <div className="runtime-startup-read-error" role="alert"><span>{loadError}</span><button className="quiet-button" type="button" onClick={retryRead} disabled={busy !== null}><UiText zh={"重试"} /></button></div>}
+    {loadError && <FormMessage error>{loadError}{' '}<button className="quiet-button" type="button" onClick={retryRead} disabled={busy !== null}><UiText zh={"重试"} /></button></FormMessage>}
     <div className="runtime-startup-form">
       {runtimeKind === 'pi' && <PiModelProviderSection key={piReset} disabled={busy !== null} onDraftState={onPiDraft}/>}
       <form className="runtime-startup-form" noValidate onSubmit={(event) => { event.preventDefault(); void save() }}>
       {runtimeKind !== 'pi' && programPathSection}
       <CommonEnvironmentEditor environment={common} fields={Boolean(nativeTheme)} disabled={locked} onChange={() => { sequence.current++; setInspection(null); setError(null); setSaveCompleted(false) }}/>
       {runtimeKind === 'pi' && piAdvancedProgramPath}
-      {saved && error && <p className="inline-error" role="alert">{error}</p>}
+      {saved && error && <FormMessage error>{error}</FormMessage>}
       {conflicts.map((conflict) => <div className="runtime-save-conflict" role="alert" key={JSON.stringify(conflict.path)}>
         <p>{conflict.label}<UiText zh={"也在别处修改过。请选择要保留的版本，其他更改不会丢失。"} /></p>
         <p className="runtime-conflict-value"><UiText zh={"另一处的修改："} />{conflictValue(conflict)}</p>

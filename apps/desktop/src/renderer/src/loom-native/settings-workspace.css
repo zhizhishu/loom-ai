@@ -6,11 +6,10 @@
 .ln-external-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 0}
 .ln-external-row .ln-runtime-mark{width:30px;height:30px;font-size:15px}
 .ln-external-row strong,.ln-external-row small{display:block;overflow-wrap:anywhere}
-.ln-external-row small,.ln-external-state,.ln-discovery-note,.ln-discovery-actions>small{color:var(--ln-muted);font-size:12px}
+.ln-external-row small,.ln-external-state,.ln-discovery-actions>small{color:var(--ln-muted);font-size:12px}
 .ln-external-state{display:inline-flex;align-items:center;gap:5px}
 .ln-external-state::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
 .ln-external-state.is-connected{color:var(--ln-success)}
-.ln-discovery-note{background:var(--ln-soft-fill);border-radius:var(--ln-radius-md);padding:8px 10px;overflow-wrap:anywhere}
 .ln-discovery-home label{display:grid;gap:6px}
 .ln-discovery-home input{min-width:0;width:100%;box-sizing:border-box}
 .ln-capability-tabs.ln-segment-tabs{width:100%;max-width:100%;box-sizing:border-box}

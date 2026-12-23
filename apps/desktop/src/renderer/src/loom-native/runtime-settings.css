@@ -1,6 +1,5 @@
 .ln-runtime-settings{width:min(720px,calc(100vw - 32px));--ink:var(--ln-text);--muted:var(--ln-muted);--line:var(--ln-line);--line-strong:var(--ln-line);--input:var(--ln-card);--surface:var(--ln-bg);--surface-muted:var(--ln-card);--danger:var(--ln-danger)}
 .ln-runtime-settings .runtime-startup-page{min-width:0;padding:0}
-.ln-runtime-settings .runtime-startup-heading{display:none}
 .ln-runtime-settings .runtime-startup-form{display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
 .ln-runtime-settings .runtime-startup-section + .runtime-startup-section{margin-top:0;padding-top:0;border-top:0}
 .ln-runtime-settings .runtime-startup-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:13px;font-weight:600}
@@ -70,7 +69,6 @@
 .ln-runtime-settings .pi-provider-secret-card .pi-provider-field input{background:var(--ln-bg)}
 .ln-runtime-settings .pi-provider-key-hint{margin:0;font-size:12px;line-height:1.6;color:var(--ln-muted)}
 .ln-runtime-settings .pi-advanced,.ln-runtime-settings .runtime-startup-advanced{background:var(--ln-soft-fill);border-radius:12px}
-.ln-runtime-settings .pi-advanced>.inline-error{padding:0 14px 12px}
 .ln-runtime-settings .pi-advanced-trigger,.ln-runtime-settings .runtime-startup-advanced>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:10px 14px;text-align:left;border-radius:12px;color:var(--ln-muted);cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
 .ln-runtime-settings .pi-advanced-trigger:hover,.ln-runtime-settings .runtime-startup-advanced>summary:hover{background:var(--ln-state-hover)}
 .ln-runtime-settings .pi-advanced-trigger>span,.ln-runtime-settings .runtime-startup-advanced-copy{display:grid;gap:2px;min-width:0}
@@ -113,11 +111,8 @@
 .ln-settings .ln-native-source,.ln-assistant-cap-picker .ln-cap-detail{overflow-wrap:anywhere}
 .ln-assistant-cap-picker .ln-cap-detail{margin-left:0}
 .ln-assistant-cap-picker .ln-picker-row.is-selected{background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg))}
-.ln-mcp-connections .ln-native-create{background:var(--ln-soft-fill);border-radius:12px;padding:14px}
-.ln-mcp-probe{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:6px;font-variant-numeric:tabular-nums}
 @media(max-width:520px){
-  .ln-settings .ln-runtime-actions .ln-action,.ln-mcp-connections .ln-action{min-height:44px}
-  .ln-mcp-connections .ln-native-create .ln-form-actions{flex-direction:column-reverse;align-items:stretch}
+  .ln-settings .ln-runtime-actions .ln-action{min-height:44px}
   .ln-assistant-cap-picker .ln-picker-row{flex-wrap:wrap}
   .ln-assistant-cap-picker .ln-picker-state{flex-basis:100%;white-space:normal}
 }

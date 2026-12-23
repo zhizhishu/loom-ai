@@ -152,24 +152,6 @@
 
 .ln-settings-subsection{gap:24px}
 
-/* 分区级错误边界：一个分区抛错只影响这一区；“重试”按钮是 .ln-action。 */
-.ln-settings-error{
-  display:flex;
-  flex-direction:column;
-  align-items:flex-start;
-  gap:8px;
-  padding:18px;
-  border-radius:14px;
-  background:var(--ln-card);
-  font-size:12.5px;
-  color:var(--ln-muted);
-}
-.ln-settings-error strong{
-  font-size:13px;
-  font-weight:600;
-  color:var(--ln-text);
-}
-
 /* 读屏专用文本（视觉隐藏，保留在无障碍树里）。 */
 .ln-sr-only{
   position:absolute;
@@ -308,12 +290,14 @@
   }
   .ln-settings-panel[data-open="false"]{display:none}
   .ln-settings-search{
-    min-height:36px;
+    min-height:44px;
     margin:0 14px 6px;
-    padding:8px 10px;
+    padding:0 12px;
     border-radius:10px;
   }
   .ln-settings-search input{
+    min-width:44px;
+    min-height:44px;
     font-size:13px;
   }
   .ln-settings-empty{
