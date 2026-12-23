@@ -1,4 +1,8 @@
 {
+  "写下你的偏好或工作约定，供这个助手在相关对话中参考。": "Write down a preference or working agreement for this assistant to refer to when it’s relevant.",
+  "这个助手可在相关对话中参考自己的记忆，不会把记忆共享给其他助手。": "This assistant can refer to its own memories when they’re relevant. They aren’t shared with other assistants.",
+  "提议会先等你确认。如果提议仍有效，且你在同一项目目录的另一段对话中向同一助手说了相同的原话，助手才可能自动记住。": "Suggestions wait for your review. The assistant may save one automatically only if it’s still pending and valid and you repeat the same words to the same assistant in another conversation in the same project directory.",
+  "提议来源不可用，不能记住，但可以忽略。": "The source of this suggestion is unavailable. You can dismiss it, but you can’t save it.",
   "能力提案": "Capability proposal",
   "查看或调整正文": "Review or edit the content",
   "提案正文": "Proposal content",
