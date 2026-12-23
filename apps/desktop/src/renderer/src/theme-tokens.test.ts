@@ -400,16 +400,9 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('gives every page a controlled drag region and compacts only the Windows sidebar inset', () => {
-    expect(css).toContain(`.content.compose-content,
-.content.settings-content,
-.content.members-content,
-.content.memory-content { grid-row: 1 / -1; }`)
+    expect(css).toContain('.content.memory-content { grid-row: 1 / -1; }')
     expect(css).toMatch(/\.window-drag-strip\s*\{[^}]*width: 100%[^}]*height: 50px[^}]*-webkit-app-region: drag/)
-    expect(css).toMatch(/\.memory-library-header\s*\{[^}]*align-items: flex-end[^}]*padding: 0 0 17px[^}]*border-bottom: 0(?![^}]*-webkit-app-region: drag)/)
-    expect(css).toMatch(/\.memory-header-actions\s*\{[^}]*position: relative[^}]*z-index: 3/)
     expect(css).toMatch(/\.content\.memory-content\s*\{[^}]*border-top: 0[^}]*background: var\(--memory-canvas\)/)
-    expect(css).toContain('.memory-library-header .eyebrow')
-    expect(css).toContain('.memory-page-notices')
     expect(css).not.toContain('.memory-page-kicker')
     expect(css).toMatch(/\.member-detail-scroll\s*\{[^}]*padding: 30px 26px 48px/)
     expect(css).toMatch(/\.member-detail-header\s*\{(?![^}]*-webkit-app-region: drag)[^}]*\}/)
@@ -432,25 +425,12 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('uses solid, rule-free headers for the approved Memory, Appearance, and Reminder pages', () => {
-    expect(css).toMatch(/\.settings-content \.settings-panel:is\([^}]+\)\s*\{[^}]*border-top: 0[^}]*background: var\(--home-surface\)/)
-    expect(css).toMatch(/\.settings-panel-appearance > \.appearance-settings-page > \.settings-page-heading,[^{]+\{[^}]*border-bottom: 0/)
-    expect(css).toMatch(/\.settings-panel-notifications > \.settings-page-heading\s*\{[^}]*border-bottom: 0/)
-    expect(css).toMatch(/\.memory-scope-tabs\s*\{[^}]*border: 0[^}]*background: var\(--workspace-surface-subtle\)/)
-    expect(css).toMatch(/\.memory-catalog\s*\{[^}]*background: var\(--workspace-surface-subtle\)/)
-    expect(css).toMatch(/\.memory-detail\s*\{[^}]*background: var\(--workspace-surface-subtle\)/)
-    expect(css).toMatch(/\.memory-search\s*\{[^}]*min-height: 38px[^}]*grid-template-columns: 18px minmax\(0, 1fr\)[^}]*border: 1px solid var\(--workspace-line\)[^}]*border-radius: 9px/)
-    expect(css).toMatch(/\.settings-panel-notifications \.notification-master-panel\s*\{[^}]*background: var\(--workspace-surface-subtle\)/)
-    expect(css).toMatch(/\.settings-panel-notifications \.notification-scenario\s*\{[^}]*background: var\(--workspace-surface-subtle\)/)
-    expect(css).toMatch(/\.settings-panel-notifications \.notification-scenario \.notification-switch\s*\{[^}]*background: var\(--workspace-surface-raised\)/)
     expect(css).toMatch(/\.settings-panel-notifications \.notification-scenario-heading\s*\{[^}]*border-bottom: 0/)
   })
 
   it('uses the member workspace plane in Settings and a neutral Memory canvas', () => {
     expect(css).toMatch(/\.content\.members-content\s*\{[^}]*background: var\(--home-surface\)/)
     expect(css).toMatch(/\.content\.memory-content\s*\{[^}]*background: var\(--memory-canvas\)/)
-    expect(css).toMatch(/\.content\.settings-content\s*\{[^}]*background: var\(--home-surface\)/)
-    expect(css).toMatch(/\.settings-workbench\s*\{[^}]*background: var\(--home-surface\)/)
-    expect(css).toMatch(/\.settings-content \.settings-panel\s*\{[^}]*background: var\(--home-surface\)/)
   })
 
   it('keeps Agent narrative open while giving right-aligned user messages a fully rounded Porcelain surface', () => {
@@ -479,9 +459,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).not.toContain('.message-surface.has-delivery .message-copy-button')
     expect(css).toMatch(
       /@media\s*\(min-width:\s*1800px\)\s*\{\s*:root\s*\{[^}]*--conversation-composer-width:\s*1440px/
-    )
-    expect(css).toMatch(
-      /@media\s*\(min-width:\s*1800px\)[\s\S]*?\.runtime-recovery-dock\s*\{[^}]*width:\s*min\(var\(--conversation-wide-width\), calc\(100% - 54px\)\)/
     )
   })
 
@@ -529,12 +506,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   it('renders A2A recipients as blue interactive mentions', () => {
     expect(css).toMatch(/\.message-delivery-recipient-name\s*\{[^}]*color: var\(--mention-ink\)/)
     expect(css).toMatch(/\.message-mention-token\.is-interactive\s*\{[^}]*cursor:\s*pointer/)
-  })
-
-  it('shows General question-mark help only while the mark is hovered', () => {
-    expect(css).toContain('.general-help-mark:hover + .general-help-popover')
-    expect(css).not.toContain('.general-help-mark:focus')
-    expect(css).not.toContain('.skill-import-help')
   })
 
   it('keeps raw color literals inside the canonical token block', () => {
