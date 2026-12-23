@@ -68,7 +68,9 @@ export function installLiveHost(): void {
   const injectFailures = location.hash.startsWith('#login-ticket=')
   const session = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'c'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'geometry' }
   const live = { attempts: 0, statuses: [] as number[], navigationReads: 0, sessions: 0, reply: null as (() => void) | null }
-  Object.assign(window, { geometryLive: live })
+  let mount!: () => void
+  const identity = new Promise<void>(resolve => { mount = resolve })
+  Object.assign(window, { geometryLive: live, geometryMountAdapter: mount })
   const original = window.fetch.bind(window)
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href)
@@ -76,7 +78,11 @@ export function installLiveHost(): void {
     switch (url.pathname) {
       case '/api/v1/auth/status':
         return Response.json({ providers: { github: false, google: false }, bootstrapLocked: true, ownerGithubRequired: false, ownerGithubBound: false, allowMemberLogin: true })
-      case '/api/v1/auth/me': return Response.json(await account.load())
+      case '/api/v1/auth/me':
+        // Hold WebEntry.openWorkspace at its final identity read until the
+        // first real SSE fetch is in flight, even on machines with warm chunks.
+        if (injectFailures) await identity
+        return Response.json(await account.load())
       case '/api/v1/session': live.sessions++; return Response.json(session)
       case '/api/v1/login-ticket': return Response.json(session)
       case '/api/v1/request': {
@@ -100,7 +106,7 @@ export function installLiveHost(): void {
         }
         if (injectFailures && attempt <= 2) {
           live.statuses.push(429)
-          return Response.json({ error: { code: 'event_stream_capacity' } }, { status: 429, headers: { 'Retry-After': '1' } })
+          return Response.json({ error: { code: 'subscription_capacity' } }, { status: 429, headers: { 'Retry-After': '1' } })
         }
         live.statuses.push(200)
         return new Response(new ReadableStream<Uint8Array>({

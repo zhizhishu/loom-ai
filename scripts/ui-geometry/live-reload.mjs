@@ -5,8 +5,11 @@ export async function checkLiveFixture(browser, origin) {
   // must restore the same tab through /session without a new login ticket.
   await browser.send('Page.navigate', { url: origin + '/g8#login-ticket=' + 'b'.repeat(64) })
   const ready = 'location.pathname === "/g8" && !!document.querySelector(\'[data-message-id="answer"] .ln-thinking-toggle\')'
-  await browser.wait(ready)
   await browser.wait('window.geometryLive?.attempts === 1 && !!window.geometryLive.reply')
+  assert.equal(await browser.evaluate('!!document.querySelector(".web-authenticated-shell")'), false, 'G8: no pre-adapter witness')
+  await browser.evaluate('window.geometryMountAdapter()')
+  await browser.wait(ready)
+  assert.equal(await browser.evaluate('window.geometryLive.attempts'), 1, 'G8: mounting the adapter opened a second stream')
   const rows = () => [...document.querySelectorAll('.ln-conversations > :is(.ln-conversation-row,.ln-primary-hero)')]
     .map(e => e.getAttribute('data-sortable-id') || e.querySelector('strong')?.textContent)
   const rowExpression = '(' + rows.toString() + ')()'
