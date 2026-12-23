@@ -1,0 +1,129 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { resolve, join } from 'node:path'
+import { launchAcceptanceBrowser } from '../lib/host-web-browser.mjs'
+import { measure } from './measure.mjs'
+
+const root = resolve(import.meta.dirname, '../..'), args = process.argv.slice(2)
+const assertions = { G1:'CJK wrapping (L4)', G2:'clipping / frame width (L4)', G3:'left edges / nested reply (L2,L3)', G4:'avatar top (L3)', G5:'cold overlays (L1,L4)', G6:'mobile overflow / targets (L3,L4)', G7:'navigation-order computed styles (L2)' }
+const stages = ['chat','profile','inspector','review','back','mcp','settings']
+const scenes = []
+for (const [width,height] of [[1440,900],[1024,768],[820,1180],[390,844],[360,740]])
+  for (const panel of ['default','min']) for (const theme of ['day','night']) for (const order of ['cold','warm'])
+    scenes.push({ id: [width+'x'+height,panel,theme,order].join('-'), width, height, panel, theme, order })
+
+if (args.some(a => !['--list','--capture'].includes(a))) throw Error('Usage: node scripts/ui-geometry/run.mjs [--list | --capture]')
+if (args.includes('--list')) console.log(JSON.stringify({ assertions, stages, scenes }, null, 2))
+else await run()
+
+async function run() {
+  const out = join(root,'_artifacts/ui-geometry',new Date().toISOString().replace(/:/g,'-'))
+  await mkdir(out,{recursive:true})
+  const baseline = JSON.parse(await readFile(new URL('./baseline.json',import.meta.url),'utf8'))
+  if (!Array.isArray(baseline) || !baseline.every(k => typeof k === 'string') || new Set(baseline).size !== baseline.length) throw Error('Invalid geometry baseline')
+  const report = { assertions, scenes: [], errors: [], newFailures: [], staleBaseline: [] }
+  const known = new Set(baseline), found = new Set(), cold = new Map()
+  let server, browser, profile
+  try {
+    // --list does not even resolve Vite. Preview only serves the already-built production fixture.
+    const { preview } = await import('vite')
+    server = await preview({configFile:join(import.meta.dirname,'vite.config.mjs'),preview:{host:'127.0.0.1',port:0,open:false},logLevel:'error'})
+    const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+    profile = await mkdtemp(join(out,'chrome-'))
+    browser = await launchAcceptanceBrowser({ executable: process.env.CHROME_PATH || 'google-chrome', args:[
+      '--headless=new','--disable-dev-shm-usage','--no-first-run','--disable-background-networking',
+      ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--user-data-dir='+profile,'--remote-debugging-port=0','about:blank'
+    ],startupBudgetMs:30000 })
+    await browser.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+    const sel = s => 'document.querySelector(' + JSON.stringify(s) + ')'
+    const wait = s => browser.wait(sel(s)+'?.getBoundingClientRect().width > 0')
+    const click = async s => { await wait(s); await browser.click(sel(s)) }
+    const shortcut = async (key, code, number) => {
+      const p = {modifiers:2,key,code,windowsVirtualKeyCode:number}
+      await browser.send('Input.dispatchKeyEvent',{type:'keyDown',...p}); await browser.send('Input.dispatchKeyEvent',{type:'keyUp',...p})
+    }
+    const settings = async () => { await shortcut(',', 'Comma',188); await wait('#notification-push-bark-server') }
+    const settle = () => browser.evaluate('document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)))))')
+    const capture = (s, stage) => browser.capture(join(out,s.id+'-'+stage+'.png'))
+    for (const s of scenes) {
+      const row = { ...s, phases:{} }; report.scenes.push(row)
+      const pair = s.id.slice(0,s.id.lastIndexOf('-'))
+      let stage = 'startup'
+      try {
+        browser.errors.length = 0
+        await browser.send('Emulation.setDeviceMetricsOverride',{width:s.width,height:s.height,deviceScaleFactor:1,mobile:s.width<=520})
+        const url = origin+'/?'+new URLSearchParams({theme:s.theme,panel:s.panel,order:s.order,id:s.id})
+        await browser.send('Page.navigate',{url})
+        await browser.wait('location.href === '+JSON.stringify(url)+' && typeof window.geometryProbe === "function"')
+        await wait('[data-message-id="answer"] .ln-thinking-toggle')
+        if (s.order === 'warm') {
+          stage = 'warm-settings'; await settings()
+          await click('.ln-rail [aria-label="对话"]')
+          await wait('.ln-identity-pill')
+          if (s.width <= 520 && await browser.evaluate('!!'+sel('.ln-sidebar'))) {
+            await shortcut('b','KeyB',66); await browser.wait('!'+sel('.ln-sidebar'))
+          }
+        }
+        async function record(p) {
+          stage = p; await settle()
+          const result = await browser.evaluate('('+measure.toString()+')('+JSON.stringify(p)+')')
+          if (browser.errors.length) throw Error(browser.errors.join('\n'))
+          if (p === 'inspector' && s.width >= 1024 && s.panel === 'min' && Math.abs(result.observations.inspectorWidth-245)>1)
+            throw Error('Inspector minimum was not exercised: '+result.observations.inspectorWidth)
+          const key = pair+'/'+p
+          if (s.order === 'cold') cold.set(key,result.styles)
+          else {
+            const expected = cold.get(key)
+            if (!expected) throw Error('No cold witness for '+key)
+            for (const target of new Set([...Object.keys(expected),...Object.keys(result.styles)])) {
+              if (JSON.stringify(expected[target]) !== JSON.stringify(result.styles[target]))
+                result.failures.push({rule:'G7',target,actual:{cold:expected[target],warm:result.styles[target]}})
+            }
+          }
+          for (const f of result.failures) {
+            f.key = s.id+'/'+p+'/'+f.rule+'/'+f.target
+            found.add(f.key)
+          }
+          row.phases[p] = result
+          if (args.includes('--capture') || result.failures.length) await capture(s,p)
+        }
+        stage='chat'
+        await browser.evaluate(sel('[data-message-id="answer"] .ln-thinking-toggle')+'.scrollIntoView({block:"center",behavior:"instant"})')
+        await record('chat')
+        stage='profile'; await click('.ln-user-button'); await wait('.ln-profile-menu'); await record('profile')
+        await browser.key('Escape'); await browser.wait('!'+sel('.ln-profile-menu'))
+        stage='inspector'
+        if (!await browser.evaluate('!!'+sel('.ln-inspector'))) await click('.ln-chat-work-toggle')
+        await wait('.ln-inspector-header-actions .ln-text-action')
+        await record('inspector')
+        stage='review'; await click('.ln-inspector-header-actions .ln-text-action')
+        await wait('.ln-review-grants summary'); await click('.ln-review-grants summary'); await record('review')
+        stage='back'; await browser.evaluate('window.geometryProbe("back")'); await wait('[data-testid=surface-dialog-back]'); await record('back')
+        await click('[data-testid=surface-dialog-back]'); await browser.wait('!'+sel('.ln-page-dialog'))
+        stage='mcp'; await browser.evaluate('window.geometryProbe("mcp")'); await click('.ln-mcp-probe button')
+        await wait('.ln-mcp-probe [role=status] > span'); await record('mcp')
+        stage='settings'; await browser.evaluate('window.geometryProbe(null)'); await wait('.ln-identity-pill')
+        await settings(); await record('settings')
+        if (args.includes('--capture')) {
+          await browser.evaluate(sel('#notification-push-bark-server')+'.scrollIntoView({block:"center",behavior:"instant"})')
+          await settle(); await capture(s,'settings-push')
+        }
+      } catch (err) {
+        const error = String(err?.stack ?? err)
+        report.errors.push({scene:s.id,stage,error}); console.error(s.id+' / '+stage+': '+error.slice(0,350))
+        await capture(s,stage+'-error').catch(()=>{})
+      }
+    }
+  } catch (err) { report.errors.push({ stage:'launch', error:String(err?.stack ?? err) }) }
+  finally {
+    try { await browser?.close() } finally {
+      try { if (server) await new Promise(done=>server.httpServer.close(done)) }
+      finally { if (profile) await rm(profile,{recursive:true,force:true,maxRetries:3}) }
+    }
+    report.newFailures = [...found].filter(k=>!known.has(k)).sort()
+    // Missing coverage is a hard error, not evidence that old defects were fixed.
+    if (!report.errors.length) report.staleBaseline = [...known].filter(k=>!found.has(k)).sort()
+    await writeFile(join(out,'report.json'),JSON.stringify(report,null,2)+'\n')
+    console.log(out+': '+report.scenes.length+' scenes; '+report.errors.length+' fixture errors, '+report.newFailures.length+' new, '+report.staleBaseline.length+' stale')
+    if (report.errors.length || report.newFailures.length || report.staleBaseline.length) process.exitCode = 1
+  }
+}
