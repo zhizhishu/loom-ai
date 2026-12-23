@@ -6,6 +6,6 @@
   "web/shared.css": ".ln-text-action { white-space:nowrap; flex:none }",
   "web/settings.css": ".settings { position:relative }",
   "desktop/main.tsx": "import './styles.css'; export {ProfileMenu} from '../web/ProfileMenu';",
-  "desktop/styles.css": ".ln-profile-menu,.ln-hidden { display:block }",
+  "desktop/styles.css": ".desktop .ln-profile-menu,.desktop .ln-hidden { display:block }",
   "web/style.test.ts": "import {readFileSync} from 'node:fs'; readFileSync(new URL('./settings.css',import.meta.url),'utf8');"
 }

@@ -16,3 +16,8 @@ test('JSX names and runtime import edges, not comments, prop comparisons or eras
   assert.deepEqual(scan.eager,['./live']);assert.deepEqual(scan.lazy,['./later'])
   assert.deepEqual([...scan.uses.keys()],['ln-on','ln-off'])
 })
+
+test('templates preserve whole known classes, not unknown dynamic prefixes',()=>{
+  const src='const v=<i className={`ln-base${on ? " is-on" : ""} status-${ready ? "yes" : "no"} scope-${runtime} end`}/>'
+  assert.deepEqual([...parseModule('x.tsx',src).uses.keys()].sort(),['end','is-on','ln-base','status-no','status-yes'])
+})

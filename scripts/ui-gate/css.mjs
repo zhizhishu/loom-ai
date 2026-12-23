@@ -36,7 +36,8 @@ export function parseCss(source) {
       const head=buf.trim(), loc=line(at+buf.search(/\S/))
       stack.push([ctx,selectors,decls])
       if(head.startsWith('@')) {
-        ctx=[...ctx,tidy(head)]; selectors=[]; decls=null
+        ctx=[...ctx,tidy(head).replace(/\s*([():,><=])\s*/g,'$1')]; selectors=[]; decls=null
+        if(/^@(?:font-face|page|property|counter-style)\b/i.test(head)){decls=[];rules.push({selectors,ctx,line:loc,decls})}
       } else {
         selectors=splitSelectors(head).map(selectorKey)
         decls=[]; rules.push({selectors,ctx,line:loc,decls})

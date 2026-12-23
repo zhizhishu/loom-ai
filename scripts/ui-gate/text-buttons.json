@@ -1,0 +1,11 @@
+[
+  ".ln-text-action",
+  ".ln-action",
+  ".ln-permission-chip",
+  ".ln-dock-context .ln-choice-trigger",
+  ".ln-dock-view-switch>button",
+  ".ln-artifact-head button",
+  ".ln-artifact-header button",
+  ".ln-login-tools button",
+  ".ln-dock-tabs>button"
+]

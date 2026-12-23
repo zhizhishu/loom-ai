@@ -25,14 +25,20 @@ export function parseModule(file,source) {
       if(n.operatorToken.kind===ts.SyntaxKind.AmpersandAmpersandToken) names(n.right,seen)
       else if([ts.SyntaxKind.BarBarToken,ts.SyntaxKind.QuestionQuestionToken].includes(n.operatorToken.kind)){names(n.left,seen);names(n.right,seen)}
     } else if(ts.isTemplateExpression(n)){
-      words(n.head.text.replace(/\S+$/,''),n.head)
-      for(let i=0;i<n.templateSpans.length;i++){
-        const {expression,literal}=n.templateSpans[i],before=i?n.templateSpans[i-1].literal.text:n.head.text
-        if((!before||/\s$/.test(before))&&(!literal.text||/^\s/.test(literal.text))) names(expression,seen)
-        let text=literal.text.replace(/^\S+/,'')
-        if(i+1<n.templateSpans.length) text=text.replace(/\S+$/,'')
-        words(text,literal)
+      let tails=['']
+      function append(choices) {
+        const next=new Set()
+        for(const tail of tails)for(const choice of choices) {
+          const split=(tail+choice).split(/\s+/)
+          next.add(split.pop()); for(const complete of split)words(complete,n)
+        }
+        tails=[...next]
       }
+      const variants=v=>ts.isStringLiteralLike(v)?[v.text]:ts.isConditionalExpression(v)?
+        [...variants(v.whenTrue),...variants(v.whenFalse)]:['\0']
+      append([n.head.text])
+      for(const {expression,literal} of n.templateSpans){append(variants(expression));append([literal.text])}
+      for(const tail of tails)words(tail,n)
     } else if(ts.isArrayLiteralExpression(n)) n.elements.forEach(v=>names(v,seen))
     else if(ts.isCallExpression(n)){
       if(ts.isPropertyAccessExpression(n.expression)&&['filter','join'].includes(n.expression.name.text)) names(n.expression.expression,seen)
