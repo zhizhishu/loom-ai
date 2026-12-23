@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useUiText } from '../interface-language'
 import { Icon } from './icons'
-import './confirm-dialog.css'
+import './controls.css'
 
 export type Choice = { value: string; label: string; description?: string; icon?: ReactNode; disabled?: boolean }
 
@@ -81,7 +81,7 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactElement {
     <Dialog.Portal>
       <div className="ln-portal" data-theme={theme}>
         <Dialog.Overlay className="ln-modal-backdrop ln-confirm-backdrop" data-slot="dialog-backdrop"/>
-        <Dialog.Content className="ln-surface-dialog ln-confirm-dialog ln-unsaved-notice" role="alertdialog"
+        <Dialog.Content className="ln-surface-dialog ln-confirm-dialog" role="alertdialog"
           aria-busy={busy} {...(!description ? { 'aria-describedby': undefined } : {})}
           onOpenAutoFocus={() => { opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }}
           onCloseAutoFocus={() => { if (document.activeElement === document.body) opener.current?.focus({ preventScroll: true }) }}>
