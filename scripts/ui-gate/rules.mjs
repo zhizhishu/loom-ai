@@ -56,15 +56,41 @@ export function inspect(files,buttons,entry=entries) {
   const live=new Set()
   for(const [platform,root] of Object.entries(entry)){
     if(!nodes.has(root))throw Error('Missing UI entry: '+root)
-    const first=close(root),whole=close(root,true)
-    for(const f of whole)live.add(f)
+    const whole=close(root,true), roots=new Set([root]), owners=new Map(), parents=new Map()
+    const own=new Map(), guaranteed=new Map(), available=new Set([...whole].filter(f=>css.has(f)))
+    for(const f of whole){
+      live.add(f)
+      for(const dest of nodes.get(f)?.lazy??[])roots.add(dest)
+    }
+    for(const r of roots){
+      const chunk=close(r)
+      own.set(r,new Set([...chunk].filter(f=>css.has(f))))
+      guaranteed.set(r,r===root?own.get(r):new Set(available))
+      for(const f of chunk){
+        insert(owners,f,r)
+        for(const dest of nodes.get(f)?.lazy??[])insert(parents,dest,r)
+      }
+    }
+    // Descend from all reachable CSS: a lazy cycle may inherit CSS from its first real caller.
+    // The platform entry starts cold, even if a later chunk imports it again.
+    let changed
+    do {
+      changed=false
+      for(const r of roots)if(r!==root){
+        for(const sheet of guaranteed.get(r)){
+          if(!own.get(r).has(sheet)&&[...parents.get(r)].some(p=>!guaranteed.get(p).has(sheet))){
+            guaranteed.get(r).delete(sheet);changed=true
+          }
+        }
+      }
+    }while(changed)
     for(const f of whole){
       const uses=nodes.get(f)?.uses
       if(!uses?.size)continue
-      const own=first.has(f)?first:close(f)
+      const chunks=[...owners.get(f)]
       for(const [name,line] of uses){
         const options=[...(defs.get(name)??[])]
-        if(!options.some(c=>first.has(c)||own.has(c)))report(1,f,line,platform+': .'+name+' absent from component + initial CSS')
+        if(!options.some(c=>chunks.every(r=>guaranteed.get(r).has(c))))report(1,f,line,platform+': .'+name+' absent from guaranteed chunk CSS')
         if(platform==='web'&&!options.some(c=>whole.has(c)))report(9,f,line,'web never loads .'+name)
       }
     }

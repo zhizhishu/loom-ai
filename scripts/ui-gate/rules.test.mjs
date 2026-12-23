@@ -45,3 +45,19 @@ test('baseline rejects both new and stale findings, not line-only moves',()=>{
   assert.deepEqual(differences({R3:['x.css:7 | !important #1','x.css:9 | !important #2'],R6:[]},{R3:['x.css:1 | !important #1'],R6:['old.css:1 | dead']}),
     {added:['R3 x.css:9 | !important #2'],stale:['R6 old.css:1 | dead']})
 })
+
+test('R1 lazy shell guarantees its static CSS through descendants and nested lazy cycles',()=>{
+  const over={'web/main.tsx':"import('./Shell')",'web/Shell.tsx':"import './app.css'; export {ProfileMenu} from './ProfileMenu'; import('./Inner')",
+    'web/Inner.tsx':"import('./Leaf')",'web/Leaf.tsx':"import('./Inner'); export const Leaf=()=> <i className='ln-profile-menu'/>"}
+  assert.deepEqual(scan(over).R1,[])
+})
+test('R1 intersects all static owners and all importers of a shared lazy root',()=>{
+  const over={'web/main.tsx':"import('./A'); import('./B')",
+    'web/A.tsx':"import './app.css'; export {ProfileMenu} from './ProfileMenu'; import('./Leaf')",
+    'web/B.tsx':"export {ProfileMenu} from './ProfileMenu'; import('./Leaf')",
+    'web/Leaf.tsx':"export const Leaf=()=> <i className='ln-profile-menu'/>"}
+  const bad=scan(over).R1
+  assert.ok(bad.some(x=>x.file==='web/ProfileMenu.tsx'&&x.issue.includes('web: .ln-profile-menu')))
+  assert.ok(bad.some(x=>x.file==='web/Leaf.tsx'&&x.issue.includes('web: .ln-profile-menu')))
+  assert.deepEqual(scan({...over,'web/B.tsx':"import './app.css';"+over['web/B.tsx']}).R1,[])
+})
