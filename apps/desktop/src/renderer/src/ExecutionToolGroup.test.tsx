@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentRunExecutionEvidenceView, AgentRunView, GeneralPreferencesApi, InterfaceLanguage } from '@contracts'
 import {
-  CompactionEventRow,
   ExecutionToolGroupStateContext,
   RuntimeRetryNotice,
   ToolActivityGroup,
@@ -145,9 +144,6 @@ describe('localized execution summaries', () => {
     }
     const english = (chinese: string): string => translateUi('en', chinese)
     await changeInterfaceLanguage(preferences, 'en')
-    const markup = renderToStaticMarkup(<CompactionEventRow threadId="camp" runId="run" runStatus="running" compaction={compaction} />)
-    expect(markup).toContain('Compacting context · Codex · 128.4K → 61.2K')
-    expect(markup).not.toContain('正在压缩会话上下文')
     expect(runtimeCompactionTitle({ ...compaction, phase: 'imminent' }, english)).toContain('Preparing to compact context')
     expect(runtimeCompactionTitle({ ...compaction, phase: 'completed' }, english)).toContain('Context compaction')
     expect(runtimeCompactionTitle({ ...compaction, phase: 'completed', completionEvidence: 'post_compaction_boundary' }, english))
@@ -168,8 +164,6 @@ describe('localized execution summaries', () => {
     ].join('\n'))
 
     await changeInterfaceLanguage(preferences, 'zh-CN')
-    expect(renderToStaticMarkup(<CompactionEventRow threadId="camp" runId="run" runStatus="running" compaction={compaction} />))
-      .toContain('正在压缩会话上下文')
   })
 })
 
@@ -448,15 +442,5 @@ describe('command disclosure presentation', () => {
     expect(markup).not.toContain('command-expand-cue')
     expect(markup.match(/class="tool-file-link shell-read-file-link"/g)).toHaveLength(2)
     expect(markup).toContain('打开文件预览：src/a.ts')
-  })
-  it('highlights only an active Compact and never infers completion from a finished Run', () => {
-    for (const runStatus of ['running', 'waiting', 'succeeded', 'failed', 'cancelled'] as const) {
-      const markup = renderToStaticMarkup(<CompactionEventRow threadId="camp" runId="run" runStatus={runStatus}
-        compaction={{ id: 'compact', phase: 'started', completionEvidence: null, adapterKind: 'codex-cli', tokens: {}, messages: {}, summaryText: null }} />)
-      expect(markup.includes('running-text-highlight')).toBe(runStatus === 'running')
-      expect(markup).not.toContain('status-completed')
-      expect(markup).not.toContain('command-expand-cue')
-      expect(markup).toContain('data-icon-domain="compaction"')
-    }
   })
 })

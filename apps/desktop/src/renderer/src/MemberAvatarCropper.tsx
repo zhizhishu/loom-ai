@@ -31,7 +31,6 @@ export type MemberAvatarCropperProps = {
   value: MemberAvatarCrop
   onChange(next: MemberAvatarCrop): void
   disabled?: boolean
-  compact?: boolean
   onRotateLeft?(): void
   onRotateRight?(): void
   onReset?(): void
@@ -51,8 +50,7 @@ export function MemberAvatarCropper({
   onRotateLeft,
   onRotateRight,
   onReset,
-  canRotate = true,
-  compact = false
+  canRotate = true
 }: MemberAvatarCropperProps): React.JSX.Element {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ pointerId: number; x: number; y: number; crop: MemberAvatarCrop } | null>(null)
@@ -72,7 +70,6 @@ export function MemberAvatarCropper({
   const cropResolution = avatarCropSourceResolution(crop, sourceWidth, sourceHeight)
   const lowResolution = isAvatarCropLowResolution(crop, sourceWidth, sourceHeight)
   const zoomProgress = avatarCropZoomPercent(crop)
-  const displayedZoomPercent = compact ? Math.round(100 / crop.size) : zoomProgress
 
   useLayoutEffect(() => {
     const stage = stageRef.current
@@ -234,10 +231,10 @@ export function MemberAvatarCropper({
             value={zoomProgress}
             disabled={disabled}
             aria-label={uiAttribute("头像放大倍率")}
-            aria-valuetext={uiAttribute("{0}% 放大", String(displayedZoomPercent))}
+            aria-valuetext={uiAttribute("{0}% 放大", String(zoomProgress))}
             onChange={(event) => changeZoom(Number(event.target.value))}
           />
-          <output>{displayedZoomPercent}%</output>
+          <output>{zoomProgress}%</output>
         </label>
         {onRotateLeft && onRotateRight && <>
           <button className="ln-action" type="button" disabled={disabled || !canRotate} onClick={onRotateLeft}>
@@ -251,23 +248,10 @@ export function MemberAvatarCropper({
           className={onReset ? 'ln-action' : 'quiet-button compact'}
           type="button"
           disabled={disabled}
-          onClick={onReset ?? (() => onChange(compact ? clampAvatarCrop({ centerX: .5, centerY: .5, size: 1 }, sourceWidth, sourceHeight) : defaultAvatarCrop(sourceWidth, sourceHeight)))}
+          onClick={onReset ?? (() => onChange(defaultAvatarCrop(sourceWidth, sourceHeight)))}
         ><UiText zh={"重置"} /></button>
       </div>
 
-      {compact ? <div className="avatar-cut-nudge" aria-label={uiAttribute('微调位置')}>
-        {([
-          [uiAttribute('向左'), -.02, 0, 180], [uiAttribute('向上'), 0, -.02, -90],
-          [uiAttribute('向下'), 0, .02, 90], [uiAttribute('向右'), .02, 0, 0]
-        ] as [string, number, number, number][]).map(([label, x, y, rotation]) => (
-          <button key={label} className="quiet-button compact" type="button" aria-label={label} disabled={disabled}
-            onClick={() => onChange(nudgeAvatarCrop(crop, x, y, sourceWidth, sourceHeight))}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M5 12h14m-6-6 6 6-6 6" transform={`rotate(${rotation} 12 12)`}/>
-            </svg>
-          </button>
-        ))}
-      </div> : <>
       <div className="avatar-crop-previews" aria-label={uiAttribute("小头像实际尺寸预览")}>
         {PREVIEW_SIZES.map((size) => (
           <AvatarCropPreview
@@ -284,8 +268,6 @@ export function MemberAvatarCropper({
       {lowResolution && <p className="avatar-crop-quality attention">
         {uiAttribute('当前选区只有 {0}px，缩小一点更清晰。', cropResolution)}
       </p>}
-      </>}
-
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import { FilePreviewContext } from './file-preview-access'
 import { uiAttribute } from './interface-language'
 import { memo, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -12,7 +13,6 @@ import type { FilePreviewContextValue, FilePreviewSession } from './file-preview
 export * from './file-preview-controller'
 
 const FilePreviewApiContext = createContext<FilePreviewApi | null>(null)
-const FilePreviewContext = createContext<FilePreviewContextValue | null>(null)
 const PreviewHostContext = createContext<((element: HTMLDivElement | null) => void) | null>(null)
 const ExecutionPreviewHostContext = createContext<ReadonlyMap<string, HTMLDivElement>>(new Map())
 
@@ -138,7 +138,6 @@ export function useFilePreview(): FilePreviewContextValue {
   if (!value) throw new Error('FilePreviewProvider is unavailable')
   return value
 }
-export function useOptionalFilePreview(): FilePreviewContextValue | null { return useContext(FilePreviewContext) }
 export function useFilePreviewApi(): FilePreviewApi {
   const api = useContext(FilePreviewApiContext)
   if (!api) throw new Error('FilePreviewApi is unavailable')

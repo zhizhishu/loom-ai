@@ -1,5 +1,5 @@
 import type { AdapterInstallation, AgentProfile } from '@contracts'
-import { runtimeEditorInstallation } from './MemberRuntimeParameters'
+import { runtimeEditorInstallation } from './runtime-installation-selection'
 import { memberRuntimeConfigurationPresentation, runtimeAdapterLabel } from './runtime-model-presentation'
 import { uiAttribute } from './interface-language'
 

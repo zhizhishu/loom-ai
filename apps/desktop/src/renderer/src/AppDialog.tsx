@@ -1,3 +1,4 @@
+import './app-dialog.css'
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 
