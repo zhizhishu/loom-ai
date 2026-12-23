@@ -1,3 +1,4 @@
+import './file-preview-tab-icon.css'
 import type { FilePreviewKind } from '@contracts'
 import {
   resourceReferenceVisualKind,
@@ -72,7 +73,7 @@ export function ResourceReferenceIcon({
 
 export function FileReferenceIcon({ rawReference }: { rawReference: string }): React.JSX.Element {
   const kind = resourceReferenceVisualKind(rawReference)
-  return <ResourceReferenceIcon kind={kind} className="resource-reference-icon file-reference-icon" />
+  return <ResourceReferenceIcon kind={kind} className="resource-reference-icon" />
 }
 
 export function FilePreviewTabIcon({
