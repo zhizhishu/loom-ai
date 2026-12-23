@@ -1,3 +1,4 @@
+import './app-toast.css'
 import { uiAttribute } from './interface-language'
 
 export type AppToastValue = {
