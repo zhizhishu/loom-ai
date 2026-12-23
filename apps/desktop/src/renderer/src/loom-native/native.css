@@ -190,16 +190,22 @@
 .ln-composer-left>.ln-composer-picker{min-width:0;flex:0 1 auto;border-radius:999px}
 .ln-composer-picker.is-model{max-width:min(32vw,14rem)}
 .ln-composer-picker-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-composer .ln-icon-button{width:32px;height:32px;background:var(--ln-bubble);border-radius:50%!important;color:var(--ln-text)!important;transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}.ln-composer .ln-icon-button:hover{background:var(--ln-hover)!important}.ln-composer .ln-icon-button:active{transform:scale(.96)}.ln-composer .ln-icon-button svg{width:17px;height:17px}
+.ln-send-button{flex:none;width:32px;height:32px;border-radius:50%!important;display:flex;align-items:center;justify-content:center;background:var(--ln-blue)!important;color:#fff!important;padding:0!important;transition:background-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}.ln-send-button:hover:not(:disabled){background:color-mix(in srgb,var(--ln-blue) 90%,#000)!important}.ln-send-button:active:not(:disabled){transform:scale(.96)}.ln-send-button:disabled{background:var(--ln-bubble)!important;color:var(--ln-muted)!important;opacity:1!important}
 @container composer (max-width:520px){
   .ln-composer-footer,.ln-composer-left{gap:4px}
-  .ln-composer-left{flex:1 1 0;overflow-x:auto}
-  .ln-composer-left :is(.ln-composer-picker,.ln-icon-button),.ln-send-button{min-width:44px;min-height:44px}
+  .ln-composer-left{flex:1 1 0}
+  .ln-composer-left :is(.ln-composer-picker,.ln-icon-button){min-width:44px;min-height:44px}
+  .ln-send-button{width:44px;height:44px}
   .ln-composer-left>.ln-composer-picker{padding-inline:8px;gap:4px}
   /* The model grows from four glyphs only after the thinking label fits. */
   .ln-composer-picker.is-model{flex:1 0 calc(4em + 32px);max-width:max-content}
 }
-.ln-composer .ln-icon-button{width:32px;height:32px;background:var(--ln-bubble);border-radius:50%!important;color:var(--ln-text)!important;transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}.ln-composer .ln-icon-button:hover{background:var(--ln-hover)!important}.ln-composer .ln-icon-button:active{transform:scale(.96)}.ln-composer .ln-icon-button svg{width:17px;height:17px}
-.ln-send-button{flex:none;width:32px;height:32px;min-width:32px;border-radius:50%!important;display:flex;align-items:center;justify-content:center;background:var(--ln-blue)!important;color:#fff!important;padding:0!important;transition:background-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}.ln-send-button:hover:not(:disabled){background:color-mix(in srgb,var(--ln-blue) 90%,#000)!important}.ln-send-button:active:not(:disabled){transform:scale(.96)}.ln-send-button:disabled{background:var(--ln-bubble)!important;color:var(--ln-muted)!important;opacity:1!important}
+@container composer (max-width:360px){
+  .ln-composer-left>.ln-composer-picker{padding-inline:10px}
+  .ln-composer-picker>svg{display:none}
+  .ln-composer-picker.is-model{flex-basis:calc(4em + 20px)}
+}
 .ln-jump-latest{position:absolute;top:-42px;left:calc(50% - 15px);width:30px;height:30px;display:flex;align-items:center;justify-content:center;border:1px solid var(--ln-line)!important;border-radius:10px!important;background:var(--ln-bg)!important;box-shadow:var(--ln-shadow)!important}
 /* 新消息 pill（Mikka unread-pill）：主体跳最新，× 只关闭；仍放在输入框上方居中。 */
 .ln-unread-pill{position:absolute;top:-42px;left:0;right:0;display:flex;justify-content:center;pointer-events:none}.ln-unread-pill-group{display:flex;align-items:stretch;border:1px solid var(--ln-line);border-radius:10px;background:var(--ln-bg);box-shadow:var(--ln-shadow);overflow:hidden;pointer-events:auto}.ln-unread-pill-jump{display:flex;align-items:center;gap:4px;padding:4px 8px;font-size:12px;color:var(--ln-text)}.ln-unread-pill-jump:hover,.ln-unread-pill-dismiss:hover{background:var(--ln-hover)}.ln-unread-pill-dismiss{display:flex;align-items:center;justify-content:center;width:28px;border-left:1px solid var(--ln-line);color:var(--ln-muted)}
