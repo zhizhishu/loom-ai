@@ -24,7 +24,7 @@ async fn open(client: &reqwest::Client, url: &str, token: &str) -> reqwest::Resp
         .unwrap();
     assert_eq!(stream.status(), 200);
     // Consume the initial resync completely so buffered headers/initial data
-    // cannot masquerade as liveness after the third connection.
+    // cannot masquerade as liveness after the fifth connection.
     timeout(Duration::from_secs(5), async {
         let mut initial = Vec::new();
         while !initial.windows(2).any(|end| end == b"\n\n") {
@@ -47,7 +47,7 @@ async fn assert_live(mut stream: reqwest::Response) {
 }
 
 #[tokio::test]
-async fn third_stream_replaces_first_and_preserves_other_session_and_vnc_permits() {
+async fn fifth_stream_replaces_first_and_preserves_other_session_and_vnc_permits() {
     let root = fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("loom-event-streams-{}", uuid::Uuid::new_v4()));
@@ -105,13 +105,21 @@ async fn third_stream_replaces_first_and_preserves_other_session_and_vnc_permits
     let first = open(&client, &url, &a).await;
     let second = open(&client, &url, &a).await;
     let third = open(&client, &url, &a).await;
+    let fourth = open(&client, &url, &a).await;
+    let fifth = open(&client, &url, &a).await;
 
     // A clean HTTP EOF (not a reset and not a heartbeat timeout).
     timeout(Duration::from_secs(3), first.bytes())
         .await
         .expect("oldest stream did not finish")
         .expect("oldest stream was reset");
-    tokio::join!(assert_live(other), assert_live(second), assert_live(third));
+    tokio::join!(
+        assert_live(other),
+        assert_live(second),
+        assert_live(third),
+        assert_live(fourth),
+        assert_live(fifth)
+    );
     assert_eq!(session.vnc_streams.available_permits(), 0);
     drop((first_vnc, second_vnc));
 
