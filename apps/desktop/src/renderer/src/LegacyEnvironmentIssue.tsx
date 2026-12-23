@@ -1,4 +1,3 @@
-import './legacy-environment-issue.css'
 import { useRef, useState } from 'react'
 import type { AdapterKind, DiagnosticCheck } from '@contracts'
 import { useThreadClient } from './camp-client'
@@ -31,7 +30,7 @@ export function LegacyEnvironmentIssue({ check, disabled, onHandled }: { check: 
     try { await client.request('runtime.environmentLegacy.acknowledge', { runtimeKind: kind, identity }); await onHandled() }
     catch (error) { setError(readErrorMessage(error)) } finally { setBusy(false) }
   }
-  return <article className="diagnostics-issue legacy-environment-issue">
+  return <article className="legacy-environment-issue">
     <span className="diagnostics-issue-mark" aria-hidden="true"><Icon name="settings" /></span>
     <div className="diagnostics-issue-copy">
       <div><h3>{t('{0} 的旧环境变量', adapterLabel(kind))}</h3><span>{handled ? t('已处理') : t('待迁移')}</span></div>
