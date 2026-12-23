@@ -661,7 +661,8 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
 
   it('does not reference undeclared custom properties', () => {
     const declared = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((match) => match[1]))
-    const used = new Set([...css.matchAll(/var\((--[a-z0-9-]+)/gi)].map((match) => match[1]))
+    const nativeCss = readFileSync(new URL('./loom-native/native.css', import.meta.url), 'utf8')
+    const nativeDeclared = new Set([...nativeCss.matchAll(/(--ln-[a-z0-9-]+)\s*:/gi)].map((match) => match[1]))
     const runtimeOwned = new Set([
       '--radix-dropdown-menu-content-transform-origin',
       '--radix-dropdown-menu-content-available-height',
@@ -669,7 +670,12 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
       '--radix-popover-trigger-width',
       '--radix-popover-content-available-height'
     ])
-    expect([...used].filter((token) => !declared.has(token) && !runtimeOwned.has(token))).toEqual([])
+    const missing = new Set<string>()
+    for (const [, token, fallback] of css.matchAll(/var\(\s*(--[a-z0-9-]+)\s*(,(?=\s*[^)\s]))?/gi)) {
+      // Body portals cannot inherit the native shell's palette.
+      if (!declared.has(token) && !runtimeOwned.has(token) && !(nativeDeclared.has(token) && fallback)) missing.add(token)
+    }
+    expect([...missing]).toEqual([])
   })
 })
 
