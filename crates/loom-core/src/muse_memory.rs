@@ -626,7 +626,12 @@ impl MemoryStore {
             let mut slots = Vec::new();
             let mut vectors = BTreeMap::new();
             let mut visited = BTreeSet::new();
-            for (i, matched) in lexical.iter().map(|&i| (i, true)).chain((0..items.len()).map(|i| (i, false))) {
+            let mut cached_digests = None;
+            for (i, matched) in lexical
+                .iter()
+                .map(|&i| (i, true))
+                .chain((0..items.len()).map(|i| (i, false)))
+            {
                 if !visited.insert(i) {
                     continue;
                 }
@@ -635,6 +640,24 @@ impl MemoryStore {
                 }
                 let m = &items[i];
                 let digest = hash(&m.text);
+                if !matched && !cfg.allow_unmatched {
+                    // Probe the profile index once, not once per unrelated local memory.
+                    if cached_digests.is_none() {
+                        let mut stmt = self.db.prepare(
+                            "SELECT digest FROM memory_vectors WHERE profile=?1",
+                        )?;
+                        let keys = stmt
+                            .query_map([&profile], |r| r.get(0))?
+                            .collect::<Result<BTreeSet<String>>>()?;
+                        if keys.is_empty() {
+                            break;
+                        }
+                        cached_digests = Some(keys);
+                    }
+                    if !cached_digests.as_ref().is_some_and(|keys| keys.contains(&digest)) {
+                        continue;
+                    }
+                }
                 let cached: Option<Vec<u8>> = self
                     .db
                     .query_row(
