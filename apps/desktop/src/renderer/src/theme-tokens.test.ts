@@ -281,7 +281,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toContain('border-left: 1px solid var(--conversation-inspector-line)')
     expect(css).toContain('background: var(--inspector-surface)')
     expect(css).toContain('background: var(--brand-soft)')
-    expect(css).toMatch(/\.final-copy\s*\{[^}]*color: var\(--ink\)[^}]*\}/)
     expect(css).not.toMatch(/\.final-copy\s*\{[^}]*background:/)
   })
 
@@ -457,49 +456,22 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('keeps Agent narrative open while giving right-aligned user messages a fully rounded Porcelain surface', () => {
-    expect(css).toMatch(/\.conversation-bubble\.agent\s*\{[^}]*--agent-accent: var\(--identity-1\)/)
     expect(css).not.toMatch(/\.conversation-bubble\.agent\s*\{[^}]*background:/)
     expect(css).not.toMatch(/\.conversation-bubble\.agent\s+\.final-copy\s*\{[^}]*background:/)
-    expect(css).toMatch(/\.final-copy\s*\{[^}]*color: var\(--ink\)[^}]*\}/)
-    expect(css).toMatch(/\.message-bubble\s*\{[^}]*max-width: min\(var\(--conversation-prose-width\), 100%\)[^}]*background: transparent/)
     expect(css).not.toMatch(/\.message-bubble\s*\{[^}]*background: var\(--brand-soft\)/)
     expect(css).not.toContain('.conversation-bubble:is(.user, .agent):hover::before')
-    expect(css).toMatch(/\.conversation-bubble:is\(\.user, \.external_principal\)\s*\{[^}]*margin-left: auto[^}]*grid-template-columns: minmax\(0, 1fr\) 32px/)
-    expect(css).toMatch(/\.conversation-bubble:is\(\.user, \.external_principal\) > :is\(\.local-message-avatar, \.current-user-profile-trigger\)\s*\{[^}]*grid-column: 2/)
-    expect(css).toMatch(/\.conversation-bubble:is\(\.user, \.external_principal\) \.message-bubble\s*\{[^}]*border-radius: 12px;[^}]*background: var\(--conversation-user-message-surface\)/)
-    expect(css).toMatch(/\.conversation-bubble:is\(\.user, \.external_principal\) \.message-surface\s*\{[^}]*width: fit-content[^}]*max-width: min\([^}]*var\(--conversation-user-message-max-width\)[^}]*66\.667cqw[^}]*align-items: flex-end/)
-    expect(css).toMatch(/\.conversation-bubble:is\(\.user, \.external_principal\) \.message-bubble\s*\{[^}]*width: fit-content[^}]*max-width: 100%/)
-    expect(css).toMatch(/\.message-body\s*\{[^}]*position: relative[^}]*display: flex/)
     expect(css).not.toMatch(/\.message-body\s*\{[^}]*padding-right:/)
-    expect(css).toMatch(/\.message-surface\s*\{[^}]*position: relative[^}]*display: flex/)
     expect(css).toMatch(/\.safe-markdown code\s*\{[^}]*padding:\s*0 2px[^}]*border-radius:\s*3px[^}]*background:\s*var\(--ln-card, ButtonFace\)/)
     expect(css).not.toMatch(/\.safe-markdown code\s*\{[^}]*\bborder\s*:/)
     expect(css).toMatch(/\.safe-markdown\s*\{[^}]*--markdown-code-canvas:\s*var\(--ln-card, ButtonFace\)/)
     expect(css).toMatch(/\.safe-markdown pre\s*\{[^}]*background:\s*var\(--markdown-code-canvas\)/)
     expect(css).toMatch(/\.safe-markdown pre code\s*\{[^}]*padding:\s*0[^}]*background:\s*transparent/)
-    expect(css).toContain('.conversation-bubble:hover .message-actions')
-    expect(css).toMatch(/\.message-actions\s*\{[^}]*align-self: flex-end[^}]*gap: 0[^}]*margin-top: 3px/)
-    expect(css).toMatch(/\.conversation-bubble\.agent \.message-actions\s*\{[^}]*width: fit-content[^}]*align-self: flex-start[^}]*justify-content: flex-start[^}]*margin-left: -5px/)
-    expect(css).toMatch(/\.copy-feedback\s*\{[^}]*position: absolute[^}]*clip-path: inset\(50%\)/)
-    expect(css).toContain('.message-actions.is-persistent')
-    expect(css).toMatch(/\.message-copy-button,\s*\.message-reply-button,\s*\.message-withdraw-button\s*\{[^}]*width: 28px[^}]*height: 28px/)
-    expect(css).toMatch(/\.message-copy-button svg,\s*\.message-reply-button svg,\s*\.message-withdraw-button svg\s*\{[^}]*width: 17px[^}]*height: 17px/)
-    expect(css).toMatch(/\.message-actions > button \+ button\s*\{[^}]*margin-left: 1px/)
-    expect(css).toMatch(/\.message-long-toggle\s*\{[^}]*min-height: 28px[^}]*margin: 3px 0 -4px -5px[^}]*color: var\(--muted\)/)
-    expect(css).toContain('.message-long-toggle[aria-expanded="true"] svg')
     expect(css).not.toContain('.message-long-ellipsis')
-    expect(css).toMatch(
-      /\.conversation-bubble:is\(\.user, \.external_principal\):has\(\.message-attachments\) \.message-surface\s*\{[^}]*width: 100%[^}]*max-width: none/
-    )
     expect(css).toMatch(/\.user-message-files\s*\{[^}]*justify-content: flex-end/)
     expect(css).toMatch(/\.attachment-card\s*\{[^}]*--user-file-card-max-width:\s*224px/)
-    expect(css).toMatch(/\.single-chat-message-attachments \.user-timeline\s*\{[^}]*width: fit-content[^}]*max-width: min\(var\(--user-file-card-max-width\), 100%\)/)
     expect(css).toMatch(/\.agent-timeline\s*\{[^}]*width: 100%[^}]*min-height: 56px/)
     expect(css).toMatch(/\.user-timeline\s*\{[^}]*max-width:\s*min\(var\(--user-file-card-max-width\), 100%\)/)
     expect(css).toMatch(/\.composer-attachment-card\s*\{[^}]*max-width:\s*min\(var\(--user-composer-max-width\), var\(--user-file-card-max-width\)\)/)
-    expect(css).toMatch(
-      /\.image-gallery-user-attachment \.image-gallery-grid\s*\{[^}]*justify-content: flex-end/
-    )
     expect(css).toMatch(/\.structured-mention-placeholder\s*\{[^}]*position:\s*absolute[^}]*pointer-events:\s*none/)
     expect(css).not.toContain('.composer.suppress-reply-focus-ring')
     expect(css).toMatch(/\.composer-continuation\s*\{[^}]*background:\s*transparent|\.composer-continuation\s*\{[^}]*color:/)
@@ -511,9 +483,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).not.toContain('.message-surface.has-delivery .message-copy-button')
     expect(css).toMatch(
       /@media\s*\(min-width:\s*1800px\)\s*\{\s*:root\s*\{[^}]*--conversation-composer-width:\s*1440px/
-    )
-    expect(css).toMatch(
-      /\.conversation-bubble\.agent \.safe-markdown > :where\(pre, \.markdown-code-frame, table\)\s*\{[^}]*width:\s*min\(var\(--conversation-artifact-width\), 100%\)/
     )
     expect(css).toMatch(
       /@media\s*\(min-width:\s*1800px\)[\s\S]*?\.runtime-recovery-dock\s*\{[^}]*width:\s*min\(var\(--conversation-wide-width\), calc\(100% - 54px\)\)/
@@ -575,14 +544,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).not.toContain('.camp-lead-picker {')
     expect(css).not.toContain('.context-card {')
     expect(css).not.toContain('.approval-card {')
-  })
-
-  it('keeps the Single Chat popover on the shared neutral overlay border', () => {
-    const block = css.match(/\.single-chat-popover\s*\{[^}]*\}/)?.[0] ?? ''
-
-    expect(block).toContain('border: 1px solid var(--line-strong)')
-    expect(block).not.toContain('border-top')
-    expect(block).not.toContain('var(--workspace-steel)')
   })
 
   it('keeps the Composer Skill picker in the accepted native Steel dropdown', () => {
