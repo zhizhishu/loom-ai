@@ -169,30 +169,25 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 /* A single contextual workspace; readable materials instead of repeated drawers. */
 .ln-workspace-dock .ln-inspector-header{height:62px;flex-basis:62px;gap:12px;padding:8px 16px}
 /* 窄面板时让标题让位（省略号截断），右侧动作整组不压缩；「通行证 · N」不许被挤成一字一行。 */
-.ln-workspace-dock .ln-dock-heading{flex:1 1 auto}.ln-inspector-header-actions{flex:0 0 auto}
+.ln-workspace-dock .ln-dock-heading{flex:1 1 auto}
 .ln-dock-heading{display:flex;flex-direction:column;gap:2px;min-width:0}.ln-dock-heading strong{font-size:14px;font-weight:650}.ln-dock-heading small{font-size:12px;color:var(--ln-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
-/* Current-conversation identity sits above the dock, so the workspace heading
-   and the four tabs begin about one third of the visible panel height lower.
-   The hero is the only shrinkable row: header and tabs keep fixed flex so a
-   shrinking hero can never squeeze them or the scroll area out of the panel. */
-.ln-workspace-dock{--ln-dock-hero-h:clamp(112px,calc((100vh - 50px)/3),300px)}
-.ln-dock-hero{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;flex:0 1 auto;height:var(--ln-dock-hero-h);min-height:72px;padding:6px 16px 10px;overflow:hidden;text-align:center}
-.ln-dock-hero-avatar{display:grid;place-items:center;min-height:0}
+.ln-dock-hero{display:flex;flex:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:min(32cqh,280px);padding:12px 16px;text-align:center}
+.ln-dock-hero-avatar{display:grid;place-items:center;flex:none}
 .ln-dock-hero-copy{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;max-width:100%}
 .ln-dock-hero-copy strong{font-size:14px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ln-dock-hero-copy small{font-size:12px;color:var(--ln-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-workspace-dock .ln-inspector-header{flex:0 0 62px}
-.ln-workspace-dock .ln-dock-tabs{flex:0 0 auto}
-.ln-workspace-dock.is-expanded .ln-dock-hero{--ln-dock-hero-h:clamp(112px,20vh,200px)}
-@media(max-height:640px){.ln-workspace-dock{--ln-dock-hero-h:clamp(76px,24vh,150px)}.ln-dock-hero{gap:6px;padding:4px 16px 8px}.ln-dock-hero .ln-avatar{--ln-avatar-size:72px!important}}
-@media(max-width:520px){.ln-dock-hero{gap:6px;padding:4px 12px 8px}.ln-dock-hero .ln-avatar{--ln-avatar-size:64px!important}}
 
-.ln-dock-tabs{display:flex;gap:4px;margin:0 16px 12px;padding:4px;background:var(--ln-soft-fill);border-radius:12px;flex:0 0 auto}.ln-dock-tabs>button{display:flex;flex:1;min-width:0;align-items:center;justify-content:center;gap:7px;height:34px;padding:5px 8px;color:var(--ln-muted);border-radius:9px;font-size:13px;white-space:nowrap}.ln-dock-tabs>button.is-selected{color:var(--ln-text);background:var(--ln-glass-raised);box-shadow:0 1px 4px #0000000a}.ln-dock-tabs i{font-style:normal;font-size:10px;line-height:16px;min-width:16px;border-radius:8px;background:#155dff0f;color:var(--ln-blue);font-variant-numeric:tabular-nums}
-.ln-dock-context{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 16px 14px;min-height:28px}.ln-dock-context .ln-choice-trigger{background:transparent;font-size:12px;min-width:0}.ln-dock-context .ln-choice-trigger:hover{background:var(--ln-soft-fill)}
-.ln-dock-view-switch{display:flex;gap:3px}.ln-dock-view-switch>button{font-size:12px;padding:4px 8px;border-radius:7px;color:var(--ln-muted)}.ln-dock-view-switch>button[aria-pressed=true]{background:var(--ln-soft-fill);color:var(--ln-text)}
+.ln-dock-tabs{display:flex;gap:4px;margin:0 16px 12px;padding:4px;background:var(--ln-soft-fill);border-radius:12px;flex:0 0 auto}.ln-dock-tabs>button{display:flex;flex:1;min-width:0;align-items:center;justify-content:center;gap:7px;height:34px;padding:5px 8px;color:var(--ln-muted);border-radius:9px;font-size:13px;white-space:nowrap}.ln-dock-tabs>button.is-selected{color:var(--ln-text);background:var(--ln-glass-raised);box-shadow:0 1px 4px #0000000a}.ln-dock-tabs>button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ln-dock-tabs i{font-style:normal;font-size:10px;line-height:16px;min-width:16px;border-radius:8px;background:#155dff0f;color:var(--ln-blue);font-variant-numeric:tabular-nums}
+.ln-dock-context{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 16px 14px;min-height:28px}.ln-dock-context .ln-choice-trigger{background:transparent;font-size:12px;min-width:0;max-width:100%;white-space:nowrap;flex:none}.ln-dock-context .ln-choice-trigger:hover{background:var(--ln-soft-fill)}
+.ln-dock-view-switch{display:flex;gap:3px}.ln-dock-view-switch>button{white-space:nowrap;flex:none;font-size:12px;padding:4px 8px;border-radius:7px;color:var(--ln-muted)}.ln-dock-view-switch>button[aria-pressed=true]{background:var(--ln-soft-fill);color:var(--ln-text)}
 .ln-dock-empty{display:flex;flex-direction:column;align-items:center;gap:12px;padding:46px 24px;color:var(--ln-muted);text-align:center}.ln-dock-empty>svg{opacity:.55}.ln-dock-empty strong{font-size:14px;color:var(--ln-text);font-weight:550}.ln-dock-empty p{max-width:290px;font-size:13px;line-height:1.8}.ln-dock-empty .ln-action{margin-top:3px}
 .ln-dock-agent{display:flex;align-items:center;gap:10px;padding:6px 0 18px}.ln-dock-agent>span{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}.ln-dock-agent strong{font-size:13px}.ln-dock-agent small{font-size:11px;color:var(--ln-muted)}.ln-dock-back{font-size:12px;margin:4px 0 18px}.ln-workspace-dock .ln-map-lane{margin-top:16px}.ln-workspace-dock .ln-inspector-scroll{scrollbar-gutter:stable}
-@media(max-width:980px){.ln-dock-tabs{margin-inline:12px}.ln-dock-tabs>button{gap:5px;font-size:12px;padding-inline:5px}.ln-dock-heading small{max-width:190px}}
+@container inspector (max-width:360px){
+  .ln-workspace-dock .ln-inspector-header{flex-wrap:wrap;height:auto;flex:none;gap:4px;padding:8px}.ln-dock-heading{min-width:min(100%,8ch)}
+  .ln-dock-tabs,.ln-dock-context{margin-inline:8px}.ln-dock-tabs>button{gap:4px;padding-inline:4px}.ln-dock-context{flex-wrap:wrap;justify-content:flex-start}
+  .ln-inspector-scroll{padding-inline:8px}.ln-inspector-header select{min-width:0;max-width:100%}
+}
+@container inspector (max-height:440px){.ln-dock-hero{flex-direction:row;min-height:0;padding:8px}}
 
 /* Assistant onboarding: one draft, one route from identity to working context. */
 .ln-studio:has(.ln-assistant-wizard){width:min(1060px,calc(100vw - 48px));height:min(810px,calc(100dvh - 56px))}.ln-assistant-wizard{display:flex;flex-direction:column;flex:1;min-height:0}.ln-wizard-heading{display:flex;align-items:center;gap:12px;padding:24px 28px 16px}.ln-wizard-heading>div{flex:1}.ln-wizard-heading h3{font-size:19px;font-weight:650;margin:0;letter-spacing:-.015em}.ln-wizard-heading p{font-size:12px;color:var(--ln-muted);margin:4px 0 0}.ln-wizard-heading>span{font-size:12px;color:var(--ln-muted);font-variant-numeric:tabular-nums}

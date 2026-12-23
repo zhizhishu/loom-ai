@@ -1,6 +1,7 @@
 /* Workspace-native review surfaces. All selectors stay within these components. */
 .ln-permission-wrap { position: relative; display: inline-flex; max-width: 100%; }
-.ln-permission-wrap .ln-permission-chip,
+.ln-permission-chip { white-space: nowrap; flex: none; }
+.ln-permission-chip,
 .ln-review-actions button, .ln-review-toolbar .ln-batch-reject,
 .ln-review-dock .ln-batch-reject, .ln-review-toolbar .ln-batch-approve,
 .ln-review-dock .ln-batch-approve {

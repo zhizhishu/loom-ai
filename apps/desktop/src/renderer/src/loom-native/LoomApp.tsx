@@ -36,7 +36,7 @@ import { ProfileMenu } from './ProfileMenu'
 import { readStoredSettingsSection, type SettingsSectionId } from './settings-sections'
 import { RunStatusDialog } from './RunStatusDialog'
 import { RunActivityHistory } from './RunningActivity'
-import { storedPanelWidth, fittedPanelWidths, type PanelSide, type PanelWidths } from './panel-resize'
+import { storedPanelWidth, fittedPanelWidths, inspectorNeedsOverlay, type PanelSide, type PanelWidths } from './panel-resize'
 import { SetupChecklist } from './SetupChecklist'
 import { readWorkspaceDefault } from './workspace-defaults'
 import { readMcpConnections } from './mcp-service'
@@ -336,9 +336,11 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (!frame) return
     const fit = () => {
       if (frame.classList.contains('ln-is-resizing')) return
-      const sizes = fittedPanelWidths(frame.clientWidth,panelWidths,sidebarOpen,inspectorOpen)
+      const overlay = window.innerWidth <= 800 || (inspectorOpen && inspectorNeedsOverlay(frame.clientWidth,sidebarOpen))
+      frame.toggleAttribute('data-inspector-overlay',overlay)
+      const sizes = fittedPanelWidths(frame.clientWidth,panelWidths,sidebarOpen,inspectorOpen && !overlay)
       frame.style.setProperty('--ln-sidebar-width',String(sizes.sidebar)+'px')
-      frame.style.setProperty('--ln-inspector-width',String(sizes.inspector)+'px')
+      frame.style.setProperty('--ln-inspector-width',String(overlay ? panelWidths.inspector : sizes.inspector)+'px')
     }
     fit()
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null
@@ -839,7 +841,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       <IconButton icon="files" label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
       <RailBottom>{pendingCount>0&&<><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/><small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small></>}{environment.admin && <IconButton icon="lock" label={t('用户与权限')} active={settingsSection === 'users'} onClick={() => leaveSettings(() => openSettings('users'))}/>}<UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
     </nav>
-      <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')} style={{ '--ln-sidebar-width': `${panelWidths.sidebar}px`, '--ln-inspector-width': `${panelWidths.inspector}px` } as React.CSSProperties}>
+      <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')}>
         {settingsSection ? <Suspense fallback={surfaceLoading}><SettingsPage section={settingsSection} onLeaveGuard={registerSettingsLeave} onSection={setSettingsSection} environment={environment} agents={data.agents} theme={theme} onTheme={setTheme} threadId={active?.threadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }} onManageAssistants={() => manageAssistant(activeAgent?.agentId)} onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={onCapabilitiesChanged}/></Suspense>
         : canvasOpen ? <Suspense fallback={surfaceLoading}><InfiniteCanvasWorkspace environment={environment} theme={theme}/></Suspense>
         : <>{sidebarOpen && <Sidebar firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={openThread} onCreate={() => leaveAutomations(beginConversation)} onCollapse={() => setSidebarOpen(false)} onEditAssistant={manageAssistant}

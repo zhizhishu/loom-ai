@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampPanelWidth, storedPanelWidth, fittedPanelWidths } from './panel-resize'
+import { clampPanelWidth, storedPanelWidth, fittedPanelWidths, inspectorNeedsOverlay } from './panel-resize'
 
 describe('LOOM persisted split layout', () => {
   it('keeps a readable middle column when dragging either divider', () => {
@@ -16,6 +16,12 @@ describe('LOOM persisted split layout', () => {
     expect(fittedPanelWidths(1024,preferred,false,true)).toEqual({sidebar:0,inspector:470})
     // The return value is a fresh effective layout; saved preference is never overwritten.
     expect(preferred).toEqual({sidebar:264,inspector:470})
+  })
+  it('overlays the inspector only when the visible columns and their dividers cannot fit', () => {
+    expect(inspectorNeedsOverlay(770,true)).toBe(true)
+    expect(inspectorNeedsOverlay(771,true)).toBe(false)
+    expect(inspectorNeedsOverlay(572,false)).toBe(true)
+    expect(inspectorNeedsOverlay(573,false)).toBe(false)
   })
   it('rejects invalid or gigantic stored widths', () => {
     expect(storedPanelWidth(null,264,'sidebar')).toBe(264)
