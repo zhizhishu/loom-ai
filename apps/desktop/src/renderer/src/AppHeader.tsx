@@ -14,7 +14,6 @@ export function AppHeader({
   onOpenConversationList,
   conversationListButtonRef,
   conversationListLabel = '打开主菜单',
-  leading,
   hideTitle = false,
   conversationActions
 }: {
@@ -27,16 +26,14 @@ export function AppHeader({
   onOpenConversationList?(trigger: HTMLButtonElement): void
   conversationListButtonRef?: Ref<HTMLButtonElement>
   conversationListLabel?: string
-  leading?: ReactNode
   hideTitle?: boolean
   conversationActions?: ReactNode
 }): React.JSX.Element {
   const title = threadTitle ?? uiAttribute('正在打开对话')
   const pendingApprovals = thread?.approvals.filter((approval) => approval.status === 'pending').length ?? 0
   return (
-    <header className={leading ? 'topbar camp-topbar mission-session-header' : 'topbar camp-topbar'}>
+    <header className="topbar camp-topbar">
       <div className="topbar-conversation-context">
-        {leading}
         {onOpenConversationList && <button
           ref={conversationListButtonRef}
           className="mobile-icon-button mobile-conversation-list-open"
