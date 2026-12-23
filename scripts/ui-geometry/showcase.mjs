@@ -19,11 +19,33 @@ try {
   const q = s => 'document.querySelector(' + JSON.stringify(s) + ')'
   const wait = s => browser.wait(q(s) + '?.getBoundingClientRect().width > 0')
   const click = async s => { await wait(s); await browser.click(q(s)) }
-  const still = name => browser.capture(join(out, name + '.png'))
+  let view, imageStep = Promise.resolve()
+  // The recorder and scene driver share the same CDP viewport; a failed change must stop all subsequent captures.
+  const orderedImageStep = action => (imageStep = imageStep.then(action))
+  async function checkView({ width, height, deviceScaleFactor }) {
+    const [w, h, dpr] = await browser.evaluate('[innerWidth, innerHeight, devicePixelRatio]')
+    if (w !== width || h !== height || dpr !== deviceScaleFactor)
+      throw Error('Viewport requested ' + width + 'x' + height + '@' + deviceScaleFactor + ', actual ' + w + 'x' + h + '@' + dpr)
+  }
+  const screenshot = () => orderedImageStep(async () => {
+    await checkView(view)
+    const { data } = await browser.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: false })
+    const png = Buffer.from(data, 'base64'), w = png.readUInt32BE(16), h = png.readUInt32BE(20)
+    if (w !== view.width * view.deviceScaleFactor || h !== view.height * view.deviceScaleFactor)
+      throw Error('PNG viewport mismatch for ' + view.width + 'x' + view.height + '@' + view.deviceScaleFactor + ': ' + w + 'x' + h)
+    return png
+  })
+  const still = async name => writeFile(join(out, name + '.png'), await screenshot())
   const end = async name => { await pause(1000); await still(name); console.log(name) }
   const mouse = (type, fields) => browser.send('Input.dispatchMouseEvent', { type, ...fields })
-  const viewport = (width, height) => browser.send('Emulation.setDeviceMetricsOverride',
-    { width, height, deviceScaleFactor: 1, mobile: width <= 520 })
+  const viewport = (width, height) => orderedImageStep(async () => {
+    const mobile = width <= 520, requested = { width, height, deviceScaleFactor: mobile ? 2 : 1 }
+    await browser.send('Emulation.setDeviceMetricsOverride', { ...requested, mobile })
+    await browser.send('Emulation.setTouchEmulationEnabled', { enabled: mobile })
+    await checkView(requested)
+    view = requested
+    console.log('Viewport verified: ' + width + 'x' + height + '@' + view.deviceScaleFactor)
+  })
   const open = async theme => {
     await viewport(1440, 900)
     const url = origin + '/?theme=' + theme
@@ -102,8 +124,7 @@ try {
     const frames = (async () => {
       while (live) {
         const start = performance.now()
-        const { data } = await browser.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })
-        const png = Buffer.from(data, 'base64'), size = png.readUInt32BE(16) + 'x' + png.readUInt32BE(20)
+        const png = await screenshot(), size = png.readUInt32BE(16) + 'x' + png.readUInt32BE(20)
         let clip = clips.at(-1)
         if (clip?.size !== size) {
           clip = { size, prefix: 'view-' + clips.length, count: 0 }; clips.push(clip)
@@ -159,14 +180,15 @@ try {
   const ffmpeg = (...args) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { cwd: tmp, stdio: 'inherit' })
   for (const clip of clips) {
     ffmpeg('-framerate', '10', '-start_number', '1', '-i', clip.prefix + '-%05d.png', '-an',
-      '-vf', 'pad=1440:900:(ow-iw)/2:(oh-ih)/2:color=0x202126,setsar=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      '-vf', 'scale=960:600:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad=960:600:(ow-iw)/2:(oh-ih)/2:color=0x202126,setsar=1',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
       '-preset', 'veryfast', '-crf', '18', clip.prefix + '.mp4')
   }
   await writeFile(join(tmp, 'views.txt'), clips.map(c => "file '" + c.prefix + ".mp4'").join('\n') + '\n')
   ffmpeg('-f', 'concat', '-safe', '1', '-i', 'views.txt', '-c', 'copy', '-movflags', '+faststart', 'wave17.mp4')
   for (const rate of [10, 8, 6, 4]) {
     ffmpeg('-i', 'wave17.mp4', '-filter_complex',
-      'fps=' + rate + ',scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer',
+      'fps=' + rate + ',split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer',
       '-loop', '0', 'wave17.gif')
     const bytes = (await stat(join(tmp, 'wave17.gif'))).size
     console.log('GIF: ' + rate + ' fps, ' + bytes + ' bytes')
