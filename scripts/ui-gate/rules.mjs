@@ -43,6 +43,8 @@ export function inspect(files,buttons,entry=entries) {
     }else{
       if(tests.test(file)&&!source.includes('readFileSync'))continue
       const n=parseModule(file,source)
+      // State modifiers are not standalone style owners. Keep every base class on the same element.
+      for(const name of n.uses.keys())if(name.startsWith('is-')||name.startsWith('has-'))n.uses.delete(name)
       if(tests.test(file)){for(const rx of n.reads)reads.push({file,...rx});continue}
       nodes.set(file,{...n,eager:n.eager.map(s=>resolve(file,s,files)).filter(Boolean),lazy:n.lazy.map(s=>resolve(file,s,files)).filter(Boolean)})
     }

@@ -29,6 +29,14 @@ for(const [rule,title,change,fragment] of [
     if(rule==='R8')assert.equal(bad.length,4)
   })
 }
+test('R1/R2/R9 ignore state modifiers but still flag the same element’s missing base',()=>{
+  const file='web/ProfileMenu.tsx',found=scan({[file]:"export const ProfileMenu=()=> <div className='ln-unowned is-expanded has-errors'/>"})
+  for(const rule of ['R1','R2','R9']){
+    const own=found[rule].filter(x=>x.file===file)
+    assert.ok(own.length)
+    assert.ok(own.every(x=>x.subject.endsWith('.ln-unowned')))
+  }
+})
 test('R1 does not borrow CSS between lazy siblings; R9 sees both reachable chunks',()=>{
   const changed={'web/main.tsx':"const a=lazy(()=>import('./ProfileMenu'));const b=lazySurface(()=>import('./Settings'))",
     'web/ProfileMenu.tsx':"export const El=()=> <i className='settings'/>"}
