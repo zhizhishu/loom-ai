@@ -83,7 +83,14 @@ export function measure(phase, viewportWidth) {
     if (phase === 'settings') need('#notification-push-bark-server')
     else {
       need('.ln-login-fold[aria-expanded=true]')
-      if (!q('.ln-login-check input') || all('.ln-settings-row-title').filter(shown).length < 2) throw Error('Missing local and other device rows')
+      const card = need('[aria-labelledby="settings-auth-devices"]')
+      const local = need('.ln-settings-rows > .ln-settings-row', card)
+      const remote = need('.ln-collapse[data-open=true] .ln-settings-row:has(.ln-login-check input)', card)
+      observations.devices = [local,remote].map(row => {
+        const title = need('.ln-settings-row-title', row), desc = need('.ln-settings-row-description', row)
+        if (!shown(title) || !shown(desc)) throw Error('Device row not visible: ' + title.textContent)
+        return { label: title.textContent, titleLeft: firstText(title), descriptionLeft: firstText(desc) }
+      })
     }
     for (const card of all('.ln-settings-rows,.ln-settings-block')) {
       const labels = all('.ln-settings-row-title,.ln-settings-row-description,.notification-push-copy strong,.notification-push-copy small,.notification-push-note,.notification-push-field:first-child label', card)
