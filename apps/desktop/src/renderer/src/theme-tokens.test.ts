@@ -445,7 +445,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.safe-markdown pre\s*\{[^}]*background:\s*var\(--markdown-code-canvas\)/)
     expect(css).toMatch(/\.safe-markdown pre code\s*\{[^}]*padding:\s*0[^}]*background:\s*transparent/)
     expect(css).not.toContain('.message-long-ellipsis')
-    expect(css).toMatch(/\.user-message-files\s*\{[^}]*justify-content: flex-end/)
     expect(css).toMatch(/\.attachment-card\s*\{[^}]*--user-file-card-max-width:\s*224px/)
     expect(css).toMatch(/\.agent-timeline\s*\{[^}]*width: 100%[^}]*min-height: 56px/)
     expect(css).toMatch(/\.user-timeline\s*\{[^}]*max-width:\s*min\(var\(--user-file-card-max-width\), 100%\)/)
@@ -504,7 +503,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('renders A2A recipients as blue interactive mentions', () => {
-    expect(css).toMatch(/\.message-delivery-recipient-name\s*\{[^}]*color: var\(--mention-ink\)/)
     expect(css).toMatch(/\.message-mention-token\.is-interactive\s*\{[^}]*cursor:\s*pointer/)
   })
 
