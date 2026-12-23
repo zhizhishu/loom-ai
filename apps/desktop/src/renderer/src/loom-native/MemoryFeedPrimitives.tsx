@@ -127,7 +127,7 @@ export function MemoryDistillBar({ client, disabled, onRefresh, globalHint }: {
   return <section className="ln-mem-distill-bar" aria-label={uiAttribute('从对话自动提炼')}>
     <div><strong><UiText zh="从对话自动提炼" /></strong><p><UiText zh="聊完自动挑出值得长期记住的偏好与约定" />
       {globalHint && <> · <UiText zh="适用于所有助手" /></>}</p>
-      {status.enabled && !status.autoApply && <p><UiText zh="首次提议等你确认；在不同对话中再次提到时，助手可以直接记住。" /></p>}</div>
+      {status.enabled && !status.autoApply && <p><UiText zh="提议会先等你确认。如果提议仍有效，且你在同一项目目录的另一段对话中向同一助手说了相同的原话，助手才可能自动记住。" /></p>}</div>
     <div className="ln-mem-distill-actions">
       <button type="button" role="switch" aria-label={uiAttribute('从对话自动提炼')} aria-checked={status.enabled}
         data-testid="memory-distill-toggle" className="ln-mem-switch" disabled={busy || needsRead}
@@ -183,7 +183,8 @@ function SuggestionRow({ item, agents, disabled, onApprove, onReject }: Pick<Mem
   const id = item.reviewItemId
   const over = edit !== null && tooLong(edit.body)
   const staleEdit = edit !== null && (edit.source.version !== item.version || edit.source.sourceAgentId !== item.sourceAgentId)
-  const approveDisabled = disabled || !source || Boolean(source.removedAt) || Boolean(item.stale) || item.status !== 'pending'
+  const sourceUnavailable = !source || Boolean(source.removedAt) || (item.requestedAction === 'add' && item.stale)
+  const approveDisabled = disabled || sourceUnavailable || item.stale || item.status !== 'pending'
   const canSave = !approveDisabled && !staleEdit && !over && Boolean(edit?.body.trim())
   const cancel = () => {
     if (disabled) return
@@ -195,10 +196,11 @@ function SuggestionRow({ item, agents, disabled, onApprove, onReject }: Pick<Mem
     <div className="ln-mem-suggestion-content">
       <div className="ln-mem-card-meta"><span className="ln-mem-owner"><Avatar agent={source} name={name} size={20} />{name}</span><UiText zh="提议记住" />
         {item.candidateKind && <span className="ln-mem-kind">{kindLabel(item.candidateKind)}</span>}
-        {(item.stale || staleEdit) && <span className="ln-mem-tag"><UiText zh="基准已变化" /></span>}
+        {sourceUnavailable ? <span className="ln-mem-tag"><UiText zh="提议来源不可用，不能记住，但可以忽略。" /></span>
+          : (item.stale || staleEdit) && <span className="ln-mem-tag"><UiText zh="基准已变化" /></span>}
       </div>
       {edit ? <><textarea className="ln-mem-inline-input" aria-label={uiAttribute('编辑提议内容')} autoFocus rows={3}
-        disabled={disabled} value={edit.body} aria-invalid={over || undefined}
+        disabled={disabled || sourceUnavailable} value={edit.body} aria-invalid={over || undefined}
         onChange={event => setEdit({ ...edit, body: event.target.value })} onKeyDown={event => quickKeys(event, save, cancel)} />
         {over && <LengthWarning />}</> : <p className="ln-mem-card-body">{item.candidateBody}</p>}
     </div>
@@ -211,9 +213,10 @@ function SuggestionRow({ item, agents, disabled, onApprove, onReject }: Pick<Mem
         disabled={approveDisabled || !item.candidateBody?.trim()} onClick={() => void onApprove(item)}><Icon name="check" size={14} /><UiText zh="记住" /></button>
       <button type="button" ref={editButton} className="ln-action" data-testid={`memory-suggestion-edit-${id}`}
         disabled={approveDisabled} onClick={() => setEdit({ source: item, body: item.candidateBody ?? '' })}><ActionGlyph /><UiText zh="修改" /></button>
-      <button type="button" className="ln-action" data-testid={`memory-suggestion-reject-${id}`}
-        disabled={disabled || item.status !== 'pending'} onClick={() => void onReject(item)}><Icon name="close" size={14} /><UiText zh="忽略" /></button>
-    </>}</div>
+    </>}
+      {(!edit || sourceUnavailable) && <button type="button" className="ln-action" data-testid={`memory-suggestion-reject-${id}`}
+        disabled={disabled || item.status !== 'pending'} onClick={() => void onReject(item)}><Icon name="close" size={14} /><UiText zh="忽略" /></button>}
+    </div>
   </article>
 }
 
