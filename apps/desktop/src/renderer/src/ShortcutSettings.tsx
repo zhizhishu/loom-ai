@@ -408,7 +408,7 @@ function ShortcutBoard({ shortcuts, tasksEnabled }: { shortcuts: Shortcuts; task
 
   const renderRow = (row: Command): React.JSX.Element => {
     const fieldSaveError = saveError?.owner === row.id ? saveError.message : null
-    const item = <SettingRow key={row.id} title={t(row.name)}>
+    return <SettingRow key={row.id} title={t(row.name)} description={fieldSaveError && <FormMessage error>{fieldSaveError}</FormMessage>}>
       <ShortcutBindingControls
         row={row}
         binding={preferences!.bindings[row.id]}
@@ -421,10 +421,6 @@ function ShortcutBoard({ shortcuts, tasksEnabled }: { shortcuts: Shortcuts; task
         onRestore={restoreOne}
       />
     </SettingRow>
-    // 只有保存失败时才多一层：提示贴在同一行下面，不加卡片、不挪入口。
-    return fieldSaveError
-      ? <div className="shortcut-row" key={row.id}>{item}<FormMessage error>{fieldSaveError}</FormMessage></div>
-      : item
   }
 
   const group = (key: Command['group'], title: string, id: string): React.JSX.Element => <SettingsSection id={id} title={t(title)}>

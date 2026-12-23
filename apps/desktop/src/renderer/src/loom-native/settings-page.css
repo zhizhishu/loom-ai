@@ -150,13 +150,7 @@
   cursor:progress;
 }
 
-/* 整块挂进分区的既有面板（如窗口关闭）需要的安静容器。 */
-.ln-settings-surface{
-  display:flex;
-  flex-direction:column;
-  min-width:0;
-  padding:12px 14px;
-}
+.ln-settings-subsection{gap:24px}
 /* 机器/运行分区的成品卡片：与 runtime-settings.css 的 Pi 连接设置同一族，
  * 外层用浅底，内部列表/动作保持连续行。 */
 .ln-settings-block{
@@ -410,7 +404,7 @@
     flex:0 0 auto;
     width:auto;
     gap:6px;
-    min-height:40px;
+    min-height:44px;
     padding:8px 13px;
     border-radius:999px;
     background:var(--ln-card);
