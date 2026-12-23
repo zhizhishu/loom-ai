@@ -33,6 +33,7 @@
   cursor:pointer;
   outline:none;
 }
+@media(max-width:520px),(pointer:coarse){.ln-profile-menu-item{min-height:44px}}
 .ln-profile-menu-item[data-highlighted]{
   background:var(--ln-state-hover,var(--ln-soft-fill));
 }
