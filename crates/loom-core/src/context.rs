@@ -4010,25 +4010,48 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
     Ok(result)
 }
 
-// Reuse the run's frozen audience and sequence fence, never a future turn or another DM.
-fn latest_memory_query<R: ContextReadConnection>(
+fn trigger_memory_query<R: ContextReadConnection>(
     database: &R,
     snapshot: &RunSnapshot,
 ) -> Result<String> {
-    let db = database.context_connection();
     if snapshot.invocation_kind == "single_chat" {
-        return Ok(db.query_row("SELECT body FROM conversation_message WHERE conversation_id=?1
-            AND sequence<=?2 AND author_type='user' AND source_agent_run_id IS NULL ORDER BY sequence DESC LIMIT 1",
-            params![snapshot.conversation_id,snapshot.conversation_message_boundary_sequence], |r|r.get::<_,String>(0))
-            .optional()?.unwrap_or_default());
+        return Ok(String::new());
     }
-    let message = db.query_row("SELECT body,structured_content_json FROM camp_message WHERE camp_id=?1
-        AND sequence<=?2 AND author_type IN ('user','external_principal') AND tombstoned_at IS NULL ORDER BY sequence DESC LIMIT 1",
-        params![snapshot.camp_id,snapshot.camp_message_boundary_sequence], |r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
-    match message {
-        Some((body, structured)) => Ok(projected_historical_camp_message(db, body, structured)?.0),
-        None => Ok(String::new()),
+    if snapshot.invocation_kind == "a2a" && snapshot.trigger_conversation_message_id.is_some() {
+        // Member calls use the same private-conversation fence and parent lineage as current input.
+        let input = load_current_input_body(database, snapshot)?;
+        return Ok(input.payload["message"].as_str().unwrap_or_default().to_owned());
     }
+    let db = database.context_connection();
+    // New claims carry the FIFO head before agent_run_input exists. An older, unfrozen
+    // batch may instead have its last input as the run trigger; use its first ordinal.
+    let message = db.query_row(
+        r#"
+        SELECT m.id, m.body, m.structured_content_json
+        FROM camp_message m
+        WHERE m.id = COALESCE((SELECT message_id FROM agent_run_input
+                   WHERE agent_run_id = ?1 AND ?6 = 'batch' ORDER BY ordinal LIMIT 1), ?2)
+          AND m.camp_id = ?3 AND m.sequence <= ?4
+          AND m.tombstoned_at IS NULL AND m.recall_state <> 'withdrawn'
+          AND (EXISTS (SELECT 1 FROM json_each(m.effective_recipient_ids_json) WHERE value = ?5)
+               OR EXISTS (SELECT 1 FROM message_delivery d WHERE d.id = ?7
+                          AND d.camp_id = m.camp_id AND d.message_id = m.id AND d.recipient_agent_id = ?5))
+        "#,
+        params![
+            snapshot.agent_run_id, snapshot.trigger_camp_message_id, snapshot.camp_id,
+            snapshot.camp_message_boundary_sequence, snapshot.agent_id, snapshot.invocation_kind,
+            snapshot.trigger_message_delivery_id,
+        ],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?)),
+    ).optional()?;
+    let Some((id, body, structured)) = message else {
+        return Ok(String::new());
+    };
+    if let Some(text) = crate::webhook::webhook_recall_text(db, &snapshot.camp_id, &id, &body)? {
+        return Ok(text);
+    }
+    // The scheduler admits its saved prompt as this message's text, not the generic run purpose.
+    Ok(projected_current_camp_message(db, body, structured)?.0)
 }
 
 fn assemble_memory_entrypoint<R: ContextReadConnection>(
@@ -4082,7 +4105,7 @@ fn assemble_memory_entrypoint<R: ContextReadConnection>(
         Vec::new()
     } else {
         crate::muse_memory::idf_scores(
-            &latest_memory_query(database, snapshot)?,
+            &trigger_memory_query(database, snapshot)?,
             &corpus.iter().map(String::as_str).collect::<Vec<_>>(),
         )
     };
@@ -16964,6 +16987,105 @@ mod slow_tests {
             })
             .unwrap();
         assert_eq!(manifest_count, 0);
+        fixture.cleanup();
+    }
+
+    fn add_recall_memory(fixture: &mut Fixture, key: &str, body: &str) -> String {
+        let created = crate::memory::MemoryService::default()
+            .create(
+                &mut fixture.database,
+                &CommandEnvelope {
+                    command_id: Uuid::new_v4().to_string(),
+                    actor: ActorRef::User { user_id: "test-user".into() },
+                    camp_id: None,
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: crate::memory::CreateMemoryCommand {
+                        scope: MemoryScopeKind::Companion,
+                        kind: crate::memory::MemoryKind::Preference,
+                        body: body.into(),
+                        retrieval_keys: vec![key.into()],
+                        companion_agent_id: Some("agent_1".into()),
+                        relationship_agent_ids: Vec::new(),
+                        direction: None,
+                        directed_actor_agent_id: None,
+                        review_after: None,
+                    },
+                },
+            )
+            .unwrap();
+        created.result.payload["memoryId"].as_str().unwrap().to_owned()
+    }
+
+    fn assert_received_topic_ranks_first(author: &str, author_id: &str, origin: &str, topic: &str) {
+        let mut fixture = fixture();
+        let wanted = add_recall_memory(&mut fixture, topic, &format!("{topic} notes"));
+        add_recall_memory(&mut fixture, "glacier", "glacier notes");
+        let db = fixture.database.connection();
+        let first: String = db.query_row(
+            "SELECT message_id FROM agent_run_input WHERE agent_run_id = ?1 ORDER BY ordinal LIMIT 1",
+            [&fixture.run_id], |row| row.get(0),
+        ).unwrap();
+        db.execute(
+            "UPDATE camp_message SET author_type=?2, author_id=?3, origin_kind=?4, body=?5,
+             structured_content_json=?6 WHERE id=?1",
+            params![first, author, author_id, origin, topic, json!([{"kind":"text","text":topic}]).to_string()],
+        ).unwrap();
+        db.execute(
+            r#"INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,body,
+                address_mode,addressed_agent_ids_json,effective_recipient_ids_json,
+                structured_content_json,created_at,updated_at)
+                VALUES('unrelated-tail',?1,2,'user','test-user','glacier','explicit',
+                '["agent_2"]','["agent_2"]','[{"kind":"text","text":"glacier"}]',
+                datetime('now'),datetime('now'))"#,
+            [&fixture.camp_id],
+        ).unwrap();
+        let mut snapshot = load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch)
+            .unwrap().unwrap();
+        snapshot.camp_message_boundary_sequence = 2;
+        snapshot.trigger_camp_message_id = Some("unrelated-tail".into());
+        // A materialized batch uses its first actual input, not its legacy last-message anchor.
+        assert_eq!(trigger_memory_query(&fixture.database, &snapshot).unwrap(), topic);
+        snapshot.agent_run_id = "before-input-rows-exist".into();
+        assert!(trigger_memory_query(&fixture.database, &snapshot).unwrap().is_empty());
+        snapshot.trigger_camp_message_id = Some(first);
+        let (text, indexed, _) = build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
+        assert_eq!(indexed[0]["memoryId"].as_str(), Some(wanted.as_str()));
+        let (_, content) = text.split_once("### Memory content\n\n").unwrap();
+        assert!(content.starts_with(&format!("#### {wanted} ({topic})\n\n{topic} notes\n\n")));
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn scheduled_first_delivery_ranks_memory_by_the_saved_prompt() {
+        assert_received_topic_ranks_first("system", "scheduler-occurrence", "automation", "orchard");
+    }
+
+    #[test]
+    fn peer_handoff_ranks_memory_by_the_received_message_not_the_group_tail() {
+        assert_received_topic_ranks_first("agent", "agent_2", "agent", "tramway");
+    }
+
+    #[test]
+    fn frozen_memory_bootstrap_retries_with_the_same_quoted_bytes() {
+        let mut fixture = fixture();
+        add_recall_memory(&mut fixture, "orchard", "Old [orchard] & pear");
+        bind_fixture_native_session(&mut fixture, "frozen-memory-session");
+        freeze_fixture_claim(&mut fixture);
+        add_recall_memory(&mut fixture, "later", "AFTER_CLAIM");
+        let store = ManagedBlobStore::new(&fixture.directory);
+        let prepare = |fixture: &mut Fixture| ContextService.prepare_session_bootstrap(
+            &mut fixture.database, &store, &fixture.run_id, fixture.execution_epoch,
+            CharterDeliveryMode::FirstPayload,
+        ).unwrap();
+        let first = prepare(&mut fixture);
+        assert!(first.payload.contains("Old &#91;orchard&#93; &amp; pear"));
+        assert!(!first.payload.contains("AFTER_CLAIM"));
+        add_recall_memory(&mut fixture, "lateragain", "AFTER_PREPARE");
+        let retry = prepare(&mut fixture);
+        assert_eq!(retry.evidence_id, first.evidence_id);
+        assert_eq!(retry.stable_evidence_digest, first.stable_evidence_digest);
+        assert_eq!(retry.payload.as_bytes(), first.payload.as_bytes());
         fixture.cleanup();
     }
 
