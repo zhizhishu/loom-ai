@@ -306,7 +306,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(primitivesCss).toMatch(/\.ln-settings-row\s*\{[^}]*flex-wrap:\s*wrap/)
     expect(primitivesCss).toMatch(/\.ln-settings-row-control\s*\{[^}]*max-width:\s*100%/)
     expect(mediaBlocks(primitivesCss, '@media(max-width:760px)')).toMatch(
-      /\.ln-settings-row-control\s+:where\(button,\s*select\)\s*\{(?=[^}]*min-height:\s*44px)(?=[^}]*min-width:\s*44px)/)
+      /\.ln-settings-row-control\s+:where\(button:not\(\.ln-toggle\),\s*select\)\s*\{(?=[^}]*min-height:\s*44px)(?=[^}]*min-width:\s*44px)/)
   })
 
   it('never reintroduces the retired shell selectors into the native sheets', () => {
