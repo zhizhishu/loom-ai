@@ -1,0 +1,158 @@
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { preview } from 'vite'
+import { launchAcceptanceBrowser, pause } from '../lib/host-web-browser.mjs'
+
+const out = resolve(import.meta.dirname, '../../_artifacts/ui-geometry/showcase')
+await mkdir(out, { recursive: true })
+const tmp = await mkdtemp(join(out, 'capture-'))
+const clips = []
+let server, browser
+try {
+  server = await preview({ configFile: join(import.meta.dirname, 'vite.config.mjs'),
+    preview: { host: '127.0.0.1', port: 0, open: false }, logLevel: 'error' })
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+  browser = await launchAcceptanceBrowser({ executable: process.env.CHROME_PATH || 'google-chrome', startupBudgetMs: 30000,
+    args: ['--headless=new', '--disable-dev-shm-usage', '--no-first-run', '--disable-background-networking',
+      ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--user-data-dir=' + join(tmp, 'profile'), '--remote-debugging-port=0', 'about:blank'] })
+  const q = s => 'document.querySelector(' + JSON.stringify(s) + ')'
+  const wait = s => browser.wait(q(s) + '?.getBoundingClientRect().width > 0')
+  const click = async s => { await wait(s); await browser.click(q(s)) }
+  const still = name => browser.capture(join(out, name + '.png'))
+  const end = async name => { await pause(1000); await still(name); console.log(name) }
+  const mouse = (type, fields) => browser.send('Input.dispatchMouseEvent', { type, ...fields })
+  const viewport = (width, height) => browser.send('Emulation.setDeviceMetricsOverride',
+    { width, height, deviceScaleFactor: 1, mobile: width <= 520 })
+  const open = async theme => {
+    await viewport(1440, 900)
+    const url = origin + '/?theme=' + theme
+    await browser.send('Page.navigate', { url })
+    await browser.wait('location.href === ' + JSON.stringify(url) + ' && typeof window.geometryPending === "function"')
+    await wait('.ln-app[data-theme="' + theme + '"] [data-message-id="answer"]')
+    await browser.evaluate('document.fonts.ready.then(() => true)')
+    await browser.evaluate('window.geometryPending(false)')
+    await browser.wait(q('.ln-inspector-header-actions .ln-text-action') + '?.textContent.includes("通行证 · 1")')
+  }
+  async function profile(prefix) {
+    await pause(1000)
+    await click('.ln-user-button'); await wait('.ln-profile-menu')
+    await pause(1000); await still(prefix + '-profile-open')
+    await browser.key('Escape'); await browser.wait('!' + q('.ln-profile-menu'))
+  }
+  async function dragTo(target) {
+    const handle = '[role="separator"][aria-label="调整右侧工作栏宽度"]'
+    await wait(handle)
+    const { x, y, right } = await browser.evaluate('(() => {const r=' + q(handle) + '.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,right:' + q('.ln-frame') + '.getBoundingClientRect().right}})()')
+    await mouse('mouseMoved', { x, y }); await mouse('mousePressed', { button: 'left', buttons: 1, clickCount: 1, x, y })
+    const to = Math.round(right - target)
+    for (let step = 1; step <= 12; step++) {
+      await mouse('mouseMoved', { button: 'left', buttons: 1, x: Math.round(x + (to - x) * step / 12), y }); await pause(65)
+    }
+    await mouse('mouseReleased', { button: 'left', clickCount: 1, x: to, y })
+    await browser.wait('Math.abs(' + q('.ln-inspector') + '.getBoundingClientRect().width - ' + target + ') <= 1')
+  }
+  async function section(label) {
+    if (await browser.evaluate(q('.ln-settings-panel') + '.hidden')) await click('.ln-settings-toggle')
+    const button = '[...document.querySelectorAll(".ln-settings-item")].find(e => e.textContent.trim() === ' + JSON.stringify(label) + ')'
+    await browser.click(button)
+    await browser.wait(q('.ln-settings-title') + '?.textContent === ' + JSON.stringify(label))
+  }
+  async function preferences() {
+    await click('.ln-user-button'); await click('.ln-profile-menu [aria-keyshortcuts]')
+    await wait('.ln-settings-body'); await section('偏好设置'); await wait('#notification-push-bark-server')
+    await pause(700)
+  }
+  async function pushRows() {
+    const body = q('.ln-settings-body'), heading = q('#settings-push')
+    const distance = '(() => {const b=' + body + '.getBoundingClientRect(),h=' + heading + '.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2,dy:h.top-b.top-36}})()'
+    for (let i = 0; i < 40; i++) {
+      const { x, y, dy } = await browser.evaluate(distance)
+      if (Math.abs(dy) < 12) break
+      const before = await browser.evaluate(body + '.scrollTop')
+      await mouse('mouseWheel', { x, y, deltaX: 0, deltaY: Math.sign(dy) * Math.min(260, Math.abs(dy)) })
+      await pause(140)
+      if (await browser.evaluate(body + '.scrollTop') === before) break
+    }
+    await browser.wait('(() => {const b=' + body + '.getBoundingClientRect(),h=' + heading + '.getBoundingClientRect();return h.top>=b.top && h.bottom<=b.bottom})()')
+    await pause(1000)
+  }
+  async function settingsTour(prefix) {
+    await preferences(); await pushRows(); await still(prefix + '-device-push')
+    await section('记忆'); await wait('.ln-mem-list')
+  }
+
+  // Sample the real viewport concurrently with input, including the middle of each drag.
+  // Split only when the PNG dimensions change; ffmpeg's image sequence input assumes one size.
+  async function record(actions) {
+    let live = true, failure
+    const frames = (async () => {
+      while (live) {
+        const start = performance.now()
+        const { data } = await browser.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })
+        const png = Buffer.from(data, 'base64'), size = png.readUInt32BE(16) + 'x' + png.readUInt32BE(20)
+        let clip = clips.at(-1)
+        if (clip?.size !== size) {
+          clip = { size, prefix: 'view-' + clips.length, count: 0 }; clips.push(clip)
+        }
+        await writeFile(join(tmp, clip.prefix + '-' + String(++clip.count).padStart(5, '0') + '.png'), png)
+        await pause(Math.max(0, 100 - (performance.now() - start)))
+      }
+    })().catch(error => { failure = error })
+    try { await actions() } finally { live = false; await frames }
+    if (failure) throw failure
+    if (browser.errors.length) throw Error(browser.errors.join('\n'))
+  }
+
+  await open('day')
+  await record(async () => {
+    await profile('01-day'); await end('01-day-chat')
+    const original = Math.round(await browser.evaluate(q('.ln-inspector') + '.getBoundingClientRect().width'))
+    if (original <= 245) throw Error('Expected default, not minimum Inspector width')
+    await dragTo(245); await pause(1000); await still('02-inspector-min')
+    await dragTo(original); await end('02-inspector-restored')
+    for (const width of [1360, 1280, 1200, 1120, 1024]) { await viewport(width, 900); await pause(200) }
+    await wait('.ln-frame[data-inspector-overlay] > .ln-inspector')
+    await browser.wait(q('.ln-conversation') + '.getBoundingClientRect().width >= 480')
+    await end('03-overlay-1024')
+    await settingsTour('04-day'); await end('04-day-memory')
+    await click('.ln-rail [aria-label="对话"]'); await wait('.ln-conversation')
+    await click('.ln-sidebar [aria-label="收起会话列表"]')
+    await viewport(390, 844); await browser.wait('innerWidth === 390 && !' + q('.ln-inspector'))
+    await pause(1000); await still('05-phone-chat')
+    await browser.evaluate('window.geometryPending(true)')
+    await wait('.ln-review-dock'); await pause(1000); await still('05-phone-approval')
+    await click('.ln-review-open'); await wait('.ln-review-item'); await pause(900)
+    await click('.ln-inspector [aria-label="关闭右侧面板"]')
+    await preferences(); await pushRows(); await end('05-phone-settings')
+  })
+  // A fresh document mounts the shell before settings imports its lazy styles, also at night.
+  await open('night')
+  await record(async () => {
+    await profile('06-night'); await pause(1000)
+    await settingsTour('06-night'); await end('06-night-memory')
+  })
+
+  const ffmpeg = (...args) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { cwd: tmp, stdio: 'inherit' })
+  for (const clip of clips) {
+    ffmpeg('-framerate', '10', '-start_number', '1', '-i', clip.prefix + '-%05d.png', '-an',
+      '-vf', 'pad=1440:900:(ow-iw)/2:(oh-ih)/2:color=0x202126,setsar=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      '-preset', 'veryfast', '-crf', '18', clip.prefix + '.mp4')
+  }
+  await writeFile(join(tmp, 'views.txt'), clips.map(c => "file '" + c.prefix + ".mp4'").join('\n') + '\n')
+  ffmpeg('-f', 'concat', '-safe', '1', '-i', 'views.txt', '-c', 'copy', '-movflags', '+faststart', 'wave17.mp4')
+  for (const rate of [10, 8, 6, 4]) {
+    ffmpeg('-i', 'wave17.mp4', '-filter_complex',
+      'fps=' + rate + ',scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer',
+      '-loop', '0', 'wave17.gif')
+    const bytes = (await stat(join(tmp, 'wave17.gif'))).size
+    console.log('GIF: ' + rate + ' fps, ' + bytes + ' bytes')
+    if (bytes <= 8_000_000) break
+  }
+  for (const file of ['wave17.mp4', 'wave17.gif']) await rename(join(tmp, file), join(out, file))
+} finally {
+  try { await browser?.close() } finally {
+    try { if (server) await new Promise(done => server.httpServer.close(done)) }
+    finally { await rm(tmp, { recursive: true, force: true, maxRetries: 3 }) }
+  }
+}
