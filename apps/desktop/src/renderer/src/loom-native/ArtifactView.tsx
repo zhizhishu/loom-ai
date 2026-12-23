@@ -775,7 +775,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                     {pending ? uiAttribute("正在核对…") : attempt !== null ? uiAttribute("核对上次提交") : draft.verdict === 'accepted' ? uiAttribute("确认接受") : uiAttribute("确认退回")}
                   </button>
                   <button
-                    type="button" className="ln-artifact-cancel" disabled={pending || attempt !== null}
+                    type="button" disabled={pending || attempt !== null}
                     onClick={() => { saveDraft(null); setFailure(null) }}
                   >{uiAttribute("取消")}</button>
                 </div>
