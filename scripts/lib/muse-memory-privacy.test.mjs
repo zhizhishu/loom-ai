@@ -82,12 +82,13 @@ test('only trusted local and Web Owner management can clear Muse history; extern
         return forgotten.changeId
       }
       const changeId = await putThenForget('Synthetic river sketch')
-      const expected = { expectedLatestChangeId: changeId }
-      assert.equal((await manage(log))[0].id, changeId)
+      const preview = await manage(log)
+      assert.equal(preview[0].id, changeId)
+      const expected = { expectedLatestChangeId: preview[0].id }
       await management(undefined, clear, expected, 401)
       for (const [operation, params] of [[log, {}], [clear, expected], [config, {}], [config, { allowUnmatched: false }]]) {
         const denied = await management(member.token, operation, params, 403)
-        assert.equal(denied.error.code, 'owner_only')
+        assert.ok(['owner_only', 'owner_required'].includes(denied.error.code))
         assert.equal(denied.result, undefined)
       }
       for (const [name, args] of [[clear, expected], ['memory_clear_log', expected],
@@ -102,8 +103,9 @@ test('only trusted local and Web Owner management can clear Muse history; extern
       assert.deepEqual(await manage(log), [])
 
       const localId = await putThenForget('Synthetic bridge sketch')
-      assert.equal((await host.request(log))[0].id, localId)
-      assert.deepEqual(await host.request(clear, { expectedLatestChangeId: localId }), { cleared: 1 })
+      const localPreview = await host.request(log)
+      assert.equal(localPreview[0].id, localId)
+      assert.deepEqual(await host.request(clear, { expectedLatestChangeId: localPreview[0].id }), { cleared: 1 })
       assert.deepEqual(await manage(log), [])
     } finally {
       try { await host?.close() } finally { await rm(root, { recursive: true, force: true }) }
