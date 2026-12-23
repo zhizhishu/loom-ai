@@ -495,13 +495,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     )
   })
 
-  it('keeps Thread details on a themed popover with row-level member menus', () => {
-    expect(css).toMatch(/\.camp-members-summary\s*\{[^}]*position:\s*sticky/)
-    expect(css).not.toContain('.camp-lead-picker {')
-    expect(css).not.toContain('.context-card {')
-    expect(css).not.toContain('.approval-card {')
-  })
-
   it('renders A2A recipients as blue interactive mentions', () => {
     expect(css).toMatch(/\.message-mention-token\.is-interactive\s*\{[^}]*cursor:\s*pointer/)
   })
