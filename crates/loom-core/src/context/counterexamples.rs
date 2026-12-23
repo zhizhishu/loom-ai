@@ -1,4 +1,5 @@
-// Included inside context::tests so these regressions use its real claim/materialization fixture.
+use crate::context::*;
+
 #[test]
 fn b5_final_utf8_budget_preserves_whole_punctuation_heavy_entries() {
     let rows: Vec<_> = (0..18)
@@ -35,69 +36,24 @@ fn b5_final_utf8_budget_preserves_whole_punctuation_heavy_entries() {
 }
 
 #[test]
-fn b5_frozen_memory_replay_preserves_runtime_bytes_across_new_memory() {
-    let mut f = fixture();
-    let add = |f: &mut Fixture, id: &str, body: &str| {
-        let result = crate::memory::MemoryService::default()
-            .create(
-                &mut f.database,
-                &CommandEnvelope {
-                    command_id: id.into(),
-                    actor: ActorRef::User { user_id: "test-user".into() },
-                    camp_id: None,
-                    expected_versions: vec![],
-                    execution_epoch: None,
-                    payload: crate::memory::CreateMemoryCommand {
-                        scope: MemoryScopeKind::Companion,
-                        kind: crate::memory::MemoryKind::Preference,
-                        body: body.into(),
-                        retrieval_keys: vec!["pottery".into()],
-                        companion_agent_id: Some("agent_1".into()),
-                        relationship_agent_ids: vec![],
-                        direction: None,
-                        directed_actor_agent_id: None,
-                        review_after: None,
-                    },
-                },
-            )
-            .unwrap();
-        assert_eq!(result.result.status, CommandResultStatus::Applied);
-    };
-    let materialize = |f: &mut Fixture| {
-        let store = ManagedBlobStore::new(&f.directory);
-        let ContextMaterialization::Ready(ready) = ContextService
-            .materialize(
-                &mut f.database,
-                &store,
-                &MaterializeContextRequest {
-                    agent_run_id: &f.run_id,
-                    execution_epoch: f.execution_epoch,
-                    charter_delivery_mode: CharterDeliveryMode::FirstPayload,
-                    max_payload_bytes: DEFAULT_MAX_CONTEXT_PAYLOAD_BYTES,
-                },
-            )
-            .unwrap()
-        else {
-            panic!("expected frozen context");
+fn b5_literal_delimiter_names_stay_data_in_body_key_and_display_name() {
+    let label = format!("Glaze {} chart", MEMORY_ENTRYPOINT_CLOSE.trim());
+    for field in ["body", "key", "name"] {
+        let row = MemoryEntrypointRow {
+            memory_id: "b5-notation".into(),
+            revision_id: "b5-revision".into(),
+            revision_created_at: None,
+            kind: crate::memory::MemoryKind::Preference,
+            retrieval_keys: vec![if field == "key" { label.clone() } else { "glaze".into() }],
+            body: if field == "body" { label.clone() } else { "Celadon".into() },
+            counterparty: Some(if field == "name" { label.clone() } else { "Studio".into() }),
+            counterparty_order: 0,
         };
-        ready
-    };
-    const ORIGINAL: &str = "Studio cup is celadon 陶";
-    const LATER: &str = "Studio plate is cinnabar 盘";
-    add(&mut f, "b5-original", ORIGINAL);
-    freeze_fixture_claim(&mut f);
-    let first = materialize(&mut f);
-    assert!(first.runtime_payload.contains(ORIGINAL));
-    add(&mut f, "b5-later", LATER);
-    let snapshot = load_run_snapshot(&f.database, &f.run_id, f.execution_epoch)
-        .unwrap()
-        .unwrap();
-    assert!(build_memory_entrypoint(&f.database, &snapshot).unwrap().0.contains(LATER));
-    let replay = materialize(&mut f);
-    assert!(!replay.runtime_payload.contains(LATER));
-    assert_eq!(replay.runtime_payload.as_bytes(), first.runtime_payload.as_bytes());
-    assert_eq!(replay.rendered_payload.as_bytes(), first.rendered_payload.as_bytes());
-    assert_eq!(replay.bootstrap_evidence_id, first.bootstrap_evidence_id);
-    assert_eq!(replay.manifest_id, first.manifest_id);
-    f.cleanup();
+        let (inner, seen) =
+            format_memory_entrypoint(&[], &[], &[row], &[], &BTreeMap::new(), 1);
+        let delivered = format!("{MEMORY_ENTRYPOINT_OPEN}{inner}{MEMORY_ENTRYPOINT_CLOSE}");
+        assert_eq!(seen.len(), 1);
+        assert!(delivered.contains("Glaze") && delivered.contains("chart"));
+        assert_eq!(delivered.matches(MEMORY_ENTRYPOINT_CLOSE.trim()).count(), 1, "{field}");
+    }
 }

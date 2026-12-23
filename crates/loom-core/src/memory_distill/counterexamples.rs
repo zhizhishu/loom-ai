@@ -1,16 +1,18 @@
-// Include in the existing memory_distill::tests module to reuse its disposable owner fixtures.
+use crate::memory_distill::*;
+
 #[tokio::test]
 async fn b5_review_first_restart_does_not_recount_a_finished_owner_turn() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("loom-b5-review-{}", uuid::Uuid::new_v4()));
-    let db = fresh_schema_database_fast_at(&dir);
-    seed_test_members(&db)?;
-    fixture(&db, "b5-owner", "/b5-project", "I prefer celadon cups.")?;
+    let (db, dir, run, _owner) = b5_mixed_fixture("I prefer celadon cups.")?;
     let db = Arc::new(Mutex::new(db));
-    let selected = Some("run-b5-owner");
-    let first = Distiller::default().run(&db, &dir, selected).await?;
+    let first = Distiller::default().run(&db, &dir, Some(&run)).await?;
     assert_eq!(first["proposedCount"], 1);
     assert_eq!(first["appliedCount"], 0);
-    let retry = Distiller::default().run(&db, &dir, selected).await?;
+    // Old snapshots also contained historical counters. Reading them is not a second turn.
+    let mut old: Value = serde_json::from_slice(&std::fs::read(dir.join(FILE))?)?;
+    old["seen_candidates"] = json!({"retired-sample":["archived-a","archived-b"]});
+    old["last_applied_count"] = json!(9);
+    atomic_write_private_json(&dir.join(FILE), &old)?;
+    let retry = Distiller::default().run(&db, &dir, Some(&run)).await?;
     assert_eq!(retry["proposedCount"], 0);
     assert_eq!(retry["appliedCount"], 0);
     let counts: (i64, i64) = db.lock().await.connection().query_row(
@@ -27,6 +29,15 @@ async fn b5_review_first_restart_does_not_recount_a_finished_owner_turn() -> Res
 
 #[test]
 fn b5_mixed_batch_credits_only_its_composer_message_as_owner_speech() -> Result<()> {
+    let (db, dir, run, owner) = b5_mixed_fixture("Is the Webhook kiln report ready?")?;
+    assert!(owner.contains("Webhook"));
+    assert_eq!(turn(db.connection(), &run)?.unwrap().users, vec![owner]);
+    drop(db);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+fn b5_mixed_fixture(phrase: &str) -> Result<(Database, std::path::PathBuf, String, String)> {
     use crate::{
         application::user_command_envelope,
         collaboration::{
@@ -36,8 +47,8 @@ fn b5_mixed_batch_credits_only_its_composer_message_as_owner_speech() -> Result<
         },
         command::CommandResultStatus,
     };
-    let mut db = crate::test_support::seeded_runtime_database_owned();
-    let workspace = db.directory().join("b5-pottery");
+    let (mut db, dir) = crate::test_support::seeded_runtime_database();
+    let workspace = dir.join("b5-pottery");
     std::fs::create_dir_all(&workspace)?;
     let service = CollaborationService::default();
     let made = service.create_camp(
@@ -69,7 +80,7 @@ fn b5_mixed_batch_credits_only_its_composer_message_as_owner_speech() -> Result<
         "b5-composer".into(),
         TestThreadMessageCommand {
             camp_id: camp.clone(), draft_revision: None,
-            body: "Is the Webhook kiln report ready?".into(),
+            body: phrase.into(),
             prepared_attachment_ids: vec![], address: TestThreadMessageAddress::Default,
             reply_to_camp_message_id: None, execution: run_request(),
         },
@@ -91,12 +102,10 @@ fn b5_mixed_batch_credits_only_its_composer_message_as_owner_speech() -> Result<
     let owner_body: String = connection.query_row(
         "SELECT body FROM camp_message WHERE id=?1", [owner_id], |r| r.get(0),
     )?;
-    assert!(owner_body.contains("Webhook"));
     // The source classifier operates only on finished turns; no adapter or provider is needed.
     connection.execute(
         "UPDATE agent_run SET status='succeeded',execution_epoch=1,ended_at=datetime('now') WHERE id=?1",
         [run],
     )?;
-    assert_eq!(turn(connection, run)?.unwrap().users, vec![owner_body]);
-    Ok(())
+    Ok((db, dir, run.to_string(), owner_body))
 }
