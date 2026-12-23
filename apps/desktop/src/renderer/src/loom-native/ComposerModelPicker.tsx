@@ -87,9 +87,9 @@ export function ComposerModelPicker({ client, agent, group = false, catalog, the
 
   const feedback = busy ? <small role="status">{t('正在保存模型…')}</small> : notice && <small role={notice.error ? 'alert' : 'status'}>{notice.text}</small>
 
-  return <><Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action" data-testid="composer-model"
-    aria-label={target} title={target + ' · ' + label} style={{ borderRadius: 999, minWidth: 0, maxWidth: 'min(32vw, 14rem)', flexShrink: 1 }}>
-    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span><Icon name="down" size={12}/>
+  return <><Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker is-model" data-testid="composer-model"
+    aria-label={target} title={target + ' · ' + label}>
+    <span className="ln-composer-picker-label">{label}</span><Icon name="down" size={12}/>
   </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
     <Menu.Content className="ln-choice-menu" side="top" align="start" sideOffset={6} collisionPadding={8}
       aria-label={target} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>
@@ -110,9 +110,9 @@ export function ComposerModelPicker({ client, agent, group = false, catalog, the
         </>}
       {feedback}
     </Menu.Content></div></Menu.Portal></Menu.Root>
-    <Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action" data-testid="composer-thinking"
-      disabled={unavailable} title={hint} style={{ borderRadius: 999, minWidth: 0, flexShrink: 1 }}>
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{current && !(explicit && !selected) ? t('思考：{0}', displayLevel(current)) : t('思考')}</span><Icon name="down" size={12}/>
+    <Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker" data-testid="composer-thinking"
+      disabled={unavailable} title={hint}>
+      <span className="ln-composer-picker-label">{current && !(explicit && !selected) ? t('思考：{0}', displayLevel(current)) : t('思考')}</span><Icon name="down" size={12}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
       <Menu.Content className="ln-choice-menu" side="top" align="end" sideOffset={6} collisionPadding={8}
         aria-label={t('思考档位')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>
