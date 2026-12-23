@@ -3956,17 +3956,6 @@ p.run-completion-artifacts-count { margin: 0; color: var(--muted); font-size: 11
 .process-copy .safe-markdown { color: inherit; font-size: inherit; line-height: inherit; }
 .process-copy .safe-markdown p { margin-bottom: 0; }
 .execution-uncertain { margin: 0; padding: 7px 9px; border-left: 2px solid var(--attention); color: var(--attention); background: var(--attention-soft); font-size: 10.5px; }
-.runtime-failure-notice { display: grid; min-width: 0; gap: 3px; padding: 9px 10px; border-radius: 7px; color: var(--danger); background: var(--danger-soft); }
-.runtime-failure-notice.origin-compatibility,
-.runtime-failure-notice.origin-environment { color: var(--attention); background: var(--attention-soft); }
-.runtime-failure-notice.origin-unknown { color: var(--muted); background: var(--neutral-soft); }
-.runtime-failure-notice.agent-run-runtime-failure { color: var(--danger); background: var(--danger-soft); }
-.runtime-failure-notice > strong { color: inherit; font-size: 11.5px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
-.runtime-failure-notice > p { margin: 0; color: var(--ink); font-size: 10.5px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
-.runtime-failure-notice > .runtime-failure-detail { color: var(--muted); }
-.runtime-retry-notice { display: grid; min-width: 0; gap: 3px; padding: 9px 10px; border-radius: 7px; color: var(--attention); background: var(--attention-soft); }
-.runtime-retry-notice > strong { color: inherit; font-size: 11.5px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
-.runtime-retry-notice > p { margin: 0; color: var(--ink); font-size: 10.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .process-recovery-blocker { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 14px; padding: 11px 12px; border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line)); border-left: 3px solid var(--danger); border-radius: 7px; background: var(--danger-soft); }
 .process-recovery-blocker > div { min-width: 0; flex: 1 1 280px; }
 .process-recovery-blocker strong { color: var(--danger); font-size: 12px; font-weight: 650; }
@@ -3983,8 +3972,6 @@ p.run-completion-artifacts-count { margin: 0; color: var(--muted); font-size: 11
 .tool-activity-group > summary::-webkit-details-marker { display: none; }
 .tool-activity-group > summary::marker { display: none; content: ""; }
 .tool-group-summary { display: grid; min-width: 0; min-height: 30px; grid-template-columns: 16px minmax(0, 1fr) 20px; align-items: center; column-gap: 8px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 11px; color: var(--muted); background: color-mix(in srgb, var(--surface) 88%, transparent); }
-.tool-activity-group.status-running > summary { border-color: color-mix(in srgb, var(--info) 36%, var(--line)); background: color-mix(in srgb, var(--info) 10%, var(--surface)); }
-.tool-activity-group.status-failed > summary { border-color: color-mix(in srgb, var(--danger) 32%, var(--line)); background: color-mix(in srgb, var(--danger) 9%, var(--surface)); }
 .tool-activity-group > summary:hover { color: var(--ink); }
 .tool-group-icon { display: inline-grid; width: 16px; height: 16px; align-self: center; place-items: center; color: var(--muted); }
 .tool-group-icon svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.35; vector-effect: non-scaling-stroke; }
@@ -4012,15 +3999,6 @@ p.run-completion-artifacts-count { margin: 0; color: var(--muted); font-size: 11
 .tool-call-disclosure > summary { list-style: none; cursor: pointer; }
 .tool-call-disclosure > summary::-webkit-details-marker { display: none; }
 .tool-call-disclosure > summary::marker { display: none; content: ""; }
-:is(.tool-call-disclosure, .tool-call-static, .file-operation-row, .compaction-event).status-running > :is(.tool-call-summary, summary),
-:is(.tool-call-summary.tool-call-static).status-running,
-.file-operation-row.status-running { border-color: color-mix(in srgb, var(--info) 36%, var(--line)); background: color-mix(in srgb, var(--info) 10%, var(--surface)); }
-:is(.tool-call-disclosure, .tool-call-static, .file-operation-row, .compaction-event).status-failed > :is(.tool-call-summary, summary),
-:is(.tool-call-summary.tool-call-static).status-failed,
-.file-operation-row.status-failed { border-color: color-mix(in srgb, var(--danger) 32%, var(--line)); background: color-mix(in srgb, var(--danger) 9%, var(--surface)); }
-:is(.tool-call-disclosure, .tool-call-static, .file-operation-row, .compaction-event).status-waiting > :is(.tool-call-summary, summary),
-:is(.tool-call-summary.tool-call-static).status-waiting,
-.file-operation-row.status-waiting { border-color: color-mix(in srgb, var(--attention) 36%, var(--line)); background: color-mix(in srgb, var(--attention) 10%, var(--surface)); }
 .tool-call-disclosure > summary:hover { color: var(--ink); }
 .tool-call-icon { display: inline-grid; width: 16px; height: 28px; place-items: center; color: var(--muted); }
 .tool-call-icon[data-icon-domain="loom"] { color: var(--rail-logo); }
@@ -4133,7 +4111,6 @@ p.run-completion-artifacts-count { margin: 0; color: var(--muted); font-size: 11
 .tool-result-state-copy strong { color: inherit; font-size: 10.5px; }
 .tool-result-state-copy span { color: var(--evidence-muted); overflow-wrap: anywhere; }
 .tool-result-spinner { width: 11px; height: 11px; flex: 0 0 11px; border: 1.5px solid var(--line-strong); border-top-color: var(--evidence-muted); border-radius: 50%; animation: camp-marker-spin 900ms linear infinite; }
-.tool-result-retry { flex: 0 0 auto; }
 .process-plan { color: var(--muted); font-size: 11.5px; }
 .live-progress-plan ol { display: grid; gap: 5px; margin: 6px 0 0; padding: 0; list-style: none; }
 .live-progress-plan li { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 5px; color: var(--evidence-muted); font-size: 11px; line-height: 1.45; }
@@ -8898,7 +8875,6 @@ button.skill-file-current:hover, .skill-file-current[aria-expanded="true"] { bac
 .message-quotes button:focus-visible, .message-quotes-popover button:focus-visible, .message-quote-selection-toolbar button:focus-visible { outline: 2px solid var(--line-strong); outline-offset: 2px; }
 
 .process-content > .execution-history-loader { margin: 0; max-width: 100%; flex-wrap: wrap; white-space: normal; }
-.execution-group-loader { margin: 0; max-width: 100%; flex-wrap: wrap; white-space: normal; }
 
 /* A stable window-level deck keeps iframe browsing contexts alive across route commits. */
 .file-preview-retained-host { position: fixed; z-index: 8; display: flex; min-width: 0; min-height: 0; }
@@ -9060,7 +9036,6 @@ button.skill-file-current:hover, .skill-file-current[aria-expanded="true"] { bac
 }
 
 .language-bootstrap { width: 100%; height: 100%; background: var(--canvas); }
-.language-preference-notice { position: fixed; z-index: 1000; bottom: 16px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface-raised); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 6px; font-size: 12px; }
 
 /* ── LOOM 壳：68px 图标栏 + 助手列表，参照 Mikka ──
    判断依据：docs/loom-ui-redesign-brief.md 与 astra-gap-analysis.json

@@ -1,3 +1,4 @@
+import './language-preference-control.css'
 import { useState } from 'react'
 import type { InterfaceLanguagePreference } from '@contracts'
 import { refreshInterfaceLanguage, useInterfaceLanguageSnapshot, useUiText } from './interface-language'
