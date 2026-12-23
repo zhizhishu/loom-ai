@@ -278,7 +278,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(day['--diff-add-soft']).toBe('#d9f1e2')
     expect(day['--diff-remove-soft']).toBe('#f5dede')
     expect(contrast(day['--mention-ink'], day['--surface'])).toBeGreaterThanOrEqual(4.5)
-    expect(css).toMatch(/\.camp-workspace\s*\{[^}]*background: var\(--conversation-surface\)[^}]*\}/)
     expect(css).toContain('border-left: 1px solid var(--conversation-inspector-line)')
     expect(css).toContain('background: var(--inspector-surface)')
     expect(css).toContain('background: var(--brand-soft)')
@@ -590,11 +589,9 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('keeps Thread details on a themed popover with row-level member menus', () => {
-    expect(css).toMatch(/\.camp-detail-popover\s*\{[^}]*position:\s*absolute[^}]*background:\s*var\(--inspector-surface\)/)
     expect(css).toMatch(/\.task-action-row\s*\{[^}]*position:\s*sticky/)
     expect(css).toMatch(/\.task-state-dot\.state-in_progress\s*\{[^}]*border-color:\s*var\(--brand\)/)
     expect(css).toMatch(/\.camp-members-summary\s*\{[^}]*position:\s*sticky/)
-    expect(css).toMatch(/\.camp-member-menu-item\[data-disabled\]\s*\{[^}]*cursor:\s*not-allowed/)
     expect(css).not.toContain('.camp-lead-picker {')
     expect(css).not.toContain('.context-card {')
     expect(css).not.toContain('.approval-card {')
