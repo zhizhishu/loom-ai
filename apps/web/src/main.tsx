@@ -507,7 +507,7 @@ function WebEntry() {
       {authenticated && !current && (workspaceFailed
         ? <button type="button" onClick={() => { setError(null); void openWorkspace().catch(() => setError('读取账号信息失败。')) }}>{t('重试')}</button>
         : <span role="status">{t('正在加载…')}</span>)}
-      {authenticated && connection === 'reconnecting' && <div className="ln-portal" data-theme={document.querySelector('.ln-app')?.getAttribute('data-theme') ?? document.documentElement.dataset.theme ?? 'day'}><div className="ln-notice" role="status">{t('实时更新重连中…')}</div></div>}
+      {authenticated && connection === 'reconnecting' && <div className="web-live-status" role="status">{t('实时更新重连中…')}</div>}
       {authenticated && <UploadStatus transport={transport} />}
       {authenticated && error && <div className="web-recovery-error" role="alert">{t(error)}<button type="button" className="quiet-button compact" onClick={() => setError(null)}>{t('关闭')}</button></div>}
       {workspaceChoice && <HostWorkspacePicker transport={transport} onSelect={finishWorkspace} />}
