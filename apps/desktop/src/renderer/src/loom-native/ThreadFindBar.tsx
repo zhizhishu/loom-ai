@@ -28,7 +28,7 @@ import type {
   ThreadMessageFindSnapshot, ThreadMessageView
 } from '@contracts'
 import { useThreadClient, type ThreadClient } from '../camp-client'
-import { isFileFindTarget } from '../FilePreviewFind'
+import { isFileFindTarget } from '../file-find-target'
 import { useUiText } from '../interface-language'
 import { useShortcutAction, useShortcuts } from '../ShortcutProvider'
 import { Icon, IconButton } from './icons'
