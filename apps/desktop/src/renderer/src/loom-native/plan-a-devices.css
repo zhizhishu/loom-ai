@@ -207,6 +207,7 @@
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .ln-login-tools[data-selected="true"] { background: color-mix(in srgb, var(--ln-blue) 8%, transparent) }
+.ln-login-tools button { white-space: nowrap; flex: none }
 .ln-login-tools .ln-text-action { margin-inline-start:auto }
 .ln-login-tools button:disabled { color: var(--ln-muted); opacity: .65 }
 .ln-login-check {
