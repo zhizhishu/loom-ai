@@ -1,7 +1,6 @@
 import type { ThreadSnapshot } from '@contracts'
 import type { ReactNode, Ref } from 'react'
 import { PanelToggleIcon } from './PanelToggleIcon'
-import { MobileBack } from './MobileLayout'
 import { UiText, uiAttribute } from './interface-language'
 
 export function AppHeader({
@@ -10,7 +9,6 @@ export function AppHeader({
   thread,
   detailEntryHostRef,
   onFocusApprovals,
-  onBack,
   onOpenConversationList,
   conversationListButtonRef,
   conversationListLabel = '打开主菜单',
@@ -22,7 +20,6 @@ export function AppHeader({
   thread: ThreadSnapshot | null
   detailEntryHostRef?(host: HTMLDivElement | null): void
   onFocusApprovals(): void
-  onBack?(): void
   onOpenConversationList?(trigger: HTMLButtonElement): void
   conversationListButtonRef?: Ref<HTMLButtonElement>
   conversationListLabel?: string
@@ -41,7 +38,6 @@ export function AppHeader({
           aria-label={conversationListLabel}
           onClick={event => onOpenConversationList(event.currentTarget)}
         ><PanelToggleIcon side="left" visible={false} /></button>}
-        {onBack && <MobileBack label={uiAttribute("返回对话列表")} onClick={onBack} />}
         <div id="loom-thread-identity-slot" className="loom-thread-identity-slot" />
         <div className="context-breadcrumb" hidden={hideTitle}>
           {contextLabel && <span className="context-project">{contextLabel}</span>}
