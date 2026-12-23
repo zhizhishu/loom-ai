@@ -33,6 +33,8 @@ fn b5_final_utf8_budget_preserves_whole_punctuation_heavy_entries() {
         }
     }
     assert!(shown > 0 && shown < rows.len());
+    assert_eq!(delivered.matches('茶').count(), 14 * shown);
+    assert_eq!(delivered.matches('🫖').count(), 14 * shown);
 }
 
 #[test]
