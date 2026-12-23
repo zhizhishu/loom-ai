@@ -278,7 +278,8 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     stage = 'phone SSE closes and the next request is 401'
     await phone.wait(`document.querySelector('.web-login-overlay') !== null`, 25_000)
     const afterRevoke = phone.responses.slice(beforeRevoke)
-    assert.ok(afterRevoke.some(response => response.status === 401), 'the revoked phone receives a 401, not a silent stale UI')
+    const unauthorized = afterRevoke.filter(response => response.status === 401)
+    assert.ok(unauthorized.length > 0, 'the revoked phone receives a 401, not a silent stale UI')
     // Reads no longer wait for the live stream, so any request may meet the 401 first;
     // what must hold is that the revoked session never opens another live stream.
     assert.ok(!afterRevoke.some(response => response.path === '/api/v1/events' && response.status === 200), 'a revoked session cannot reopen the SSE stream')
