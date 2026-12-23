@@ -92,6 +92,50 @@ fn mapped_effort(value: &str) -> Option<&'static str> {
     }
 }
 
+fn history_contains_secret(value: &Value) -> bool {
+    match value {
+        Value::String(text) => crate::memory_secret::contains_secret(text),
+        Value::Array(parts) => parts.iter().any(history_contains_secret),
+        Value::Object(parts) => parts.iter().any(|(key, value)| {
+            if let Some(text) = value.as_str() {
+                if crate::memory_secret::contains_secret(&format!("{key}: {text}")) {
+                    return true;
+                }
+                // Chat-completions represents tool arguments as JSON inside a string.
+                if key == "arguments"
+                    && let Ok(args @ (Value::Object(_) | Value::Array(_))) =
+                        serde_json::from_str::<Value>(text)
+                    && history_contains_secret(&args)
+                {
+                    return true;
+                }
+            }
+            history_contains_secret(value)
+        }),
+        _ => false,
+    }
+}
+
+pub(crate) fn safe_chat_history(value: Option<&Value>) -> Vec<Value> {
+    let Some(messages) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut safe = Vec::new();
+    let mut start = 0;
+    // Keep complete turns so removing a tool call cannot orphan its result.
+    for end in (1..messages.len())
+        .filter(|&i| messages[i]["role"] == "user")
+        .chain(std::iter::once(messages.len()))
+    {
+        let turn = &messages[start..end];
+        if !turn.iter().any(history_contains_secret) {
+            safe.extend_from_slice(turn);
+        }
+        start = end;
+    }
+    safe
+}
+
 fn messages_for_step(
     input: &FastloopStep<'_>,
     inbox: &FastloopInbox,
@@ -119,6 +163,9 @@ fn messages_for_step(
     let mut left = input.memory_budget_bytes;
     let mut lines = Vec::new();
     for (i, _) in order {
+        if crate::memory_secret::contains_secret(input.memory[i]) {
+            continue;
+        }
         let encoded = json!(input.memory[i]).to_string();
         if encoded.len() + 1 <= left {
             left -= encoded.len() + 1;
@@ -456,6 +503,53 @@ mod tests {
         );
         assert!(!out[0]["content"].as_str().unwrap().contains("苹果树开花"));
         assert!(inbox.drain_inbox().is_empty());
+    }
+
+    #[test]
+    fn legacy_sensitive_rows_and_prior_chat_turns_never_reach_the_prompt() {
+        let old = json!([
+            {"role":"user","content":"remember the orchard"},
+            {"role":"user","content":"old tool turn"},
+            {"role":"assistant","tool_calls":[{"id":"synthetic-call"}]},
+            {"role":"tool","tool_call_id":"synthetic-call","content":[
+                {"type":"text","text":"api_key = sk-test-history-fixture"}
+            ]},
+            {"role":"user","content":"remember the desk"},
+            {"role":"user","content":"old private tool arguments"},
+            {"role":"assistant","tool_calls":[{"function":{
+                "name":"fixture", "arguments":"{\"api_key\":\"sk-test-private-arguments\"}"
+            }}]}
+        ]);
+        let mut history = safe_chat_history(Some(&old));
+        let inbox = FastloopInbox::default();
+        inbox.push(IncomingUserMessage { text: "orchard".into() });
+        let input = FastloopStep {
+            endpoint: "",
+            api_key: None,
+            model: "",
+            system: "base",
+            memory: &["orchard\npassword: synthetic-secret-fixture", "orchard has apples"],
+            memory_budget_bytes: 4096,
+            tools: &[],
+            effort: None,
+            max_tokens: 10,
+            public_reasoning: false,
+        };
+        let out = messages_for_step(&input, &inbox, &mut history);
+        assert!(out[0]["content"].as_str().unwrap().contains("orchard has apples"));
+        assert_eq!(out[1], old[0]);
+        assert_eq!(out[2], old[4]);
+        assert_eq!(out[3], json!({"role":"user","content":"orchard"}));
+        assert_eq!(out.len(), 4);
+        let wire = json!(out).to_string();
+        for excluded in [
+            "sk-test-history-fixture",
+            "synthetic-secret-fixture",
+            "synthetic-call",
+            "sk-test-private-arguments",
+        ] {
+            assert!(!wire.contains(excluded));
+        }
     }
 
     #[test]
