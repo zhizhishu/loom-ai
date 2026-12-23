@@ -3713,92 +3713,6 @@ p.run-completion-artifacts-count { margin: 0; color: var(--muted); font-size: 11
 .run-file-changes-more-files[aria-expanded="true"] svg { transform: rotate(180deg); }
 
 .workspace-grid[hidden] { display: none; }
-.agent-run-file-review { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; color: var(--evidence-ink); background: var(--file-change-surface); }
-.agent-run-file-review-header { display: grid; min-width: 0; min-height: 44px; flex: 0 0 auto; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 13px; border-bottom: 1px solid var(--line); background: var(--file-change-surface); }
-.agent-run-file-review-heading { display: flex; min-width: 0; align-items: baseline; gap: 11px; }
-.agent-run-file-review-heading h2 { overflow: hidden; margin: 0; color: var(--ink); font-size: 12px; font-weight: 550; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
-.agent-run-file-review-heading > span { overflow: hidden; color: var(--evidence-muted); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
-.agent-run-file-review-navigation { display: flex; align-items: center; gap: 3px; }
-.agent-run-file-review-navigation button { display: grid; width: 28px; min-height: 28px; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 6px; color: var(--muted); background: transparent; cursor: pointer; font-size: 10.5px; }
-.agent-run-file-review-navigation button:hover:not(:disabled) { color: var(--ink); background: var(--file-change-hover); }
-.agent-run-file-review-position { color: var(--muted); padding: 0 3px; font: 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
-.agent-run-file-review-navigation svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.agent-run-file-review-navigation button:disabled { cursor: default; opacity: .4; }
-.agent-run-file-review-content { display: grid; min-width: 0; min-height: 0; flex: 1 1 auto; grid-template-columns: 245px minmax(0, 1fr); overflow: hidden; }
-.agent-run-file-review-sidebar { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--line); background: var(--file-change-surface); }
-.agent-run-file-review-file-list { min-height: 0; flex: 1 1 auto; overflow: auto; padding: 9px 7px; }
-.agent-run-file-review-file { display: grid; width: 100%; min-width: 0; min-height: 64px; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 4px 8px; padding: 8px; margin-bottom: 3px; border: 1px solid transparent; border-radius: 6px; color: var(--evidence-ink); background: transparent; text-align: left; cursor: pointer; }
-.agent-run-file-review-file:hover { background: var(--file-change-hover); }
-.agent-run-file-review-file[aria-current="true"] { background: var(--file-change-selected); border-color: var(--file-change-selected-line); }
-.agent-run-file-review-kind { display: grid; grid-column: 1; grid-row: 1; border: 1px solid var(--line); width: 18px; height: 18px; place-items: center; border-radius: 4px; color: var(--evidence-muted); background: transparent; font: 500 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.agent-run-file-review-file-copy { display: grid; grid-column: 2; grid-row: 1; min-width: 0; gap: 3px; }
-.agent-run-file-review-file-copy strong,
-.agent-run-file-review-file-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-run-file-review-file-copy strong { font: 500 11.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.agent-run-file-review-file-copy small { color: var(--evidence-muted); font: 10.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.agent-run-file-review-file-aside { display: flex; grid-column: 2; grid-row: 2; justify-content: space-between; gap: 8px; color: var(--evidence-muted); white-space: nowrap; }
-.agent-run-file-review-file-aside > span { display: inline-flex; gap: 5px; font: 10.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.agent-run-file-review-file-aside i,
-.agent-run-file-review-pane-meta i { font-style: normal; font-variant-numeric: tabular-nums; }
-.agent-run-file-review-file-aside small { color: var(--muted); font-size: 10.5px; }
-.agent-run-file-review-file-aside small.is-outside { color: var(--muted); }
-.agent-run-file-review .addition { color: var(--diff-add); }
-.agent-run-file-review .deletion { color: var(--diff-remove); }
-.agent-run-file-review-pane { display: flex; min-width: 0; min-height: 0; flex-direction: column; background: var(--file-change-surface); }
-.agent-run-file-review-pane-header { display: grid; min-width: 0; min-height: 67px; flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 5px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
-.agent-run-file-review-pane-header > div { display: flex; min-width: 0; align-items: center; gap: 7px; }
-.agent-run-file-review-pane-header svg { width: 14px; height: 14px; flex: 0 0 14px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; color: var(--evidence-muted); }
-.agent-run-file-review-pane-header code { overflow: hidden; color: var(--evidence-ink); font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
-.agent-run-file-review-pane-meta { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
-.agent-run-file-review-pane-meta > small { color: var(--evidence-muted); font-size: 10.5px; font-weight: 400; white-space: nowrap; }
-.agent-run-file-review-pane-meta > span { display: inline-flex; gap: 6px; color: var(--evidence-muted); font: 10.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
-.agent-run-file-review-pane-actions { justify-content: space-between; flex-wrap: wrap; }
-.agent-run-file-review-open-current { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 5px; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-size: 10.5px; font-weight: 400; white-space: nowrap; cursor: pointer; }
-.agent-run-file-review-open-current svg { width: 12px; height: 12px; flex-basis: 12px; }
-.agent-run-file-review-open-current:hover { color: var(--ink); background: var(--file-change-hover); }
-.agent-run-file-review-open-current:disabled { cursor: wait; opacity: .6; }
-.agent-run-file-review-current-error { flex: 0 0 auto; padding: 6px 11px; border-bottom: 1px solid var(--line); color: var(--danger); background: color-mix(in srgb, var(--danger) 5%, var(--surface)); font-size: 10.5px; }
-.agent-run-file-review-truth-note { display: grid; min-height: 38px; flex: 0 0 auto; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 7px; padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--evidence-muted); background: var(--file-change-hunk); font-size: 11px; line-height: 1.6; }
-.agent-run-file-review-truth-note svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; color: var(--muted); }
-.agent-run-file-review-truth-note.is-pending { grid-template-columns: 18px minmax(0, 1fr) auto; }
-.agent-run-file-review-truth-note button { min-height: 26px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: transparent; cursor: pointer; font: inherit; }
-.agent-run-file-review-truth-note button:hover { background: var(--file-change-hover); }
-.agent-run-file-review-scroll { min-width: 0; min-height: 0; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; background: var(--file-change-surface); }
-.agent-run-file-review-blocks { display: grid; min-width: max-content; width: 100%; gap: 16px; padding: 8px 0 28px; }
-.agent-run-file-review-block > header { display: flex; min-width: 0; min-height: 32px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--evidence-muted); background: var(--file-change-hunk); }
-.agent-run-file-review-block:first-child > header { border-top: 0; }
-.agent-run-file-review-block > header strong { color: var(--evidence-ink); font-size: 11px; font-weight: 500; }
-.agent-run-file-review-block > header span { font-size: 10.5px; }
-.agent-run-file-review-diff-code { width: 100%; color: var(--evidence-ink); font: var(--code-preview-font-size)/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; }
-.agent-run-file-review-diff-line { display: grid; min-height: 24px; grid-template-columns: 1.6em 2.6em 2.6em minmax(0, 1fr); align-items: stretch; background: var(--file-change-surface); }
-.agent-run-file-review-diff-line > span { display: grid; place-items: center; color: var(--evidence-muted); user-select: none; }
-.agent-run-file-review-diff-line > span:nth-child(2),
-.agent-run-file-review-diff-line > span:nth-child(3) { font-size: .85em; }
-.agent-run-file-review-diff-line code { display: block; min-width: 0; padding: 2px 14px 2px 10px; white-space: pre; }
-.agent-run-file-review-diff-line.is-addition { background: var(--file-change-add-soft); }
-.agent-run-file-review-diff-line.is-addition > span:first-child { color: var(--diff-add); font-weight: 760; }
-.agent-run-file-review-diff-line.is-deletion { background: var(--file-change-remove-soft); }
-.agent-run-file-review-diff-line.is-deletion > span:first-child { color: var(--diff-remove); font-weight: 760; }
-.agent-run-file-review-diff-line.is-hunk { display: block; min-height: 30px; padding: 5px 14px; color: var(--evidence-muted); background: var(--file-change-hunk); }
-.agent-run-file-review-diff-line.is-hunk code,
-.agent-run-file-review-diff-line.is-metadata code { padding: 0; }
-.agent-run-file-review-diff-line.is-metadata { display: block; min-height: 20px; padding: 4px 14px; color: var(--evidence-muted); background: var(--file-change-surface); }
-.agent-run-file-review-block.is-exact-mutation .agent-run-file-review-diff-line { grid-template-columns: 2em minmax(0, 1fr); }
-.agent-run-file-review-block.is-exact-mutation .agent-run-file-review-diff-line code { padding-left: 12px; }
-.agent-run-file-review-empty,
-.agent-run-file-review-state { display: grid; width: min(420px, calc(100% - 40px)); min-height: 250px; align-content: center; justify-items: center; gap: 8px; margin: 0 auto; padding: 24px 10px; color: var(--evidence-muted); text-align: center; }
-.agent-run-file-review-empty > span { display: grid; width: 32px; height: 32px; place-items: center; color: var(--evidence-muted); }
-.agent-run-file-review-empty svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.45; }
-.agent-run-file-review-empty strong,
-.agent-run-file-review-state strong { color: var(--evidence-ink); font-size: 12px; font-weight: 500; }
-.agent-run-file-review-empty p,
-.agent-run-file-review-state > span:not(.tool-result-spinner) { max-width: 54ch; margin: 0; font-size: 11px; line-height: 1.6; }
-.agent-run-file-review-state.is-error strong { color: var(--danger); }
-.agent-run-file-review-state button { min-height: 28px; margin-top: 4px; padding: 2px 13px; border: 0; border-radius: 6px; color: var(--ink); background: var(--file-change-selected); cursor: pointer; font-size: 11px; }
-.agent-run-file-review-state button:hover { background: var(--file-change-hover); }
-.agent-run-file-review.has-single-file .agent-run-file-review-content { grid-template-columns: minmax(0, 1fr); }
-.agent-run-file-review.has-single-file .agent-run-file-review-sidebar { display: none; }
-.agent-run-file-review-file-picker { display: none; min-width: 0; flex: 0 0 auto; padding: 5px 12px; border-bottom: 1px solid var(--line); }
 .changed-file-trigger { display: flex; width: 100%; min-width: 0; align-items: center; gap: 9px; padding: 5px 7px; border: 1px solid transparent; border-radius: 6px; color: var(--evidence-ink); background: transparent; text-align: left; cursor: pointer; }
 .changed-file-trigger:hover, .changed-file-trigger[data-state="open"] { background: var(--file-change-hover); }
 .changed-file-trigger svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -3815,14 +3729,6 @@ p.run-completion-artifacts-count { margin: 0; color: var(--muted); font-size: 11
 .changed-file-option.is-active { background: var(--file-change-hover); }
 .changed-file-option svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .changed-file-empty { padding: 15px; margin: 0; color: var(--muted); font-size: 11px; text-align: center; }
-@container file-preview-pane (max-width: 760px) {
-  .agent-run-file-review-content { grid-template-columns: minmax(0, 1fr); }
-  .agent-run-file-review-sidebar { display: none; }
-  .agent-run-file-review-file-picker { display: flex; }
-  .agent-run-file-review-pane-header { min-height: 35px; padding: 3px 14px 7px; }
-  .agent-run-file-review:not(.has-single-file) .agent-run-file-review-selected-path { display: none; }
-  .agent-run-file-review.has-single-file .agent-run-file-review-pane-header { min-height: 66px; padding-top: 9px; }
-}
 
 .execution-disclosure { min-width: 0; max-width: 690px; color: var(--ink); }
 .run-live { display: grid; gap: 14px; margin: 2px 0 10px; }
@@ -8385,7 +8291,6 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
 .file-find-scope { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; --file-find-clearance: 0px; --file-find-top: 10px; }
 .file-find-surface { position: absolute; z-index: 22; top: var(--file-find-top, 10px); right: 12px; width: min(388px, calc(100% - 24px)); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow-float); overflow: hidden; }
 .file-find-scope > .file-preview-content { padding-top: var(--file-find-clearance); }
-.file-find-scope .agent-run-file-review-scroll { padding-top: var(--file-find-clearance); }
 .file-find-form { display: flex; align-items: center; min-height: 32px; gap: 0; padding: 0 2px 0 8px; }
 .file-find-form > svg { width: 15px; height: 15px; flex: none; color: var(--faint); fill: none; stroke: currentColor; stroke-width: 1.7; margin-right: 5px; }
 .file-find-form > input { min-width: 0; width: 100%; flex: 1; height: 30px; border: 0; padding: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: 11.5px; box-shadow: none; outline: none; }
@@ -8443,10 +8348,7 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
 .file-preview-markdown .safe-markdown.is-document h6 { font-size: calc(13em / 15); }
 .file-preview-markdown .safe-markdown.is-document pre { font-size: calc(13em / 15); }
 .file-preview-markdown .safe-markdown.is-document .markdown-table-scroll > table { font-size: calc(14em / 15); }
-.file-preview-patch-line,
-.agent-run-file-review .agent-run-file-review-diff-code { font-size: var(--code-preview-font-size); line-height: 1.6; }
-.agent-run-file-review .agent-run-file-review-diff-line > span { font-size: .85em; }
-.agent-run-file-review .agent-run-file-review-block:not(.is-exact-mutation) .agent-run-file-review-diff-line:not(.is-hunk):not(.is-metadata) { grid-template-columns: 1.6em 2.6em 2.6em minmax(0, 1fr); }
+.file-preview-patch-line { font-size: var(--code-preview-font-size); line-height: 1.6; }
 :root[data-motion-preference="reduce"] *,
 :root[data-motion-preference="reduce"] *::before,
 :root[data-motion-preference="reduce"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
