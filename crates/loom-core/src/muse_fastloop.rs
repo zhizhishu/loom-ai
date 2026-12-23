@@ -96,7 +96,22 @@ fn history_contains_secret(value: &Value) -> bool {
     match value {
         Value::String(text) => crate::memory_secret::contains_secret(text),
         Value::Array(parts) => parts.iter().any(history_contains_secret),
-        Value::Object(parts) => parts.values().any(history_contains_secret),
+        Value::Object(parts) => parts.iter().any(|(key, value)| {
+            if let Some(text) = value.as_str() {
+                if crate::memory_secret::contains_secret(&format!("{key}: {text}")) {
+                    return true;
+                }
+                // Chat-completions represents tool arguments as JSON inside a string.
+                if key == "arguments"
+                    && let Ok(args @ (Value::Object(_) | Value::Array(_))) =
+                        serde_json::from_str::<Value>(text)
+                    && history_contains_secret(&args)
+                {
+                    return true;
+                }
+            }
+            history_contains_secret(value)
+        }),
         _ => false,
     }
 }
@@ -499,7 +514,11 @@ mod tests {
             {"role":"tool","tool_call_id":"synthetic-call","content":[
                 {"type":"text","text":"api_key = sk-test-history-fixture"}
             ]},
-            {"role":"user","content":"remember the desk"}
+            {"role":"user","content":"remember the desk"},
+            {"role":"user","content":"old private tool arguments"},
+            {"role":"assistant","tool_calls":[{"function":{
+                "name":"fixture", "arguments":"{\"api_key\":\"sk-test-private-arguments\"}"
+            }}]}
         ]);
         let mut history = safe_chat_history(Some(&old));
         let inbox = FastloopInbox::default();
@@ -523,7 +542,12 @@ mod tests {
         assert_eq!(out[3], json!({"role":"user","content":"orchard"}));
         assert_eq!(out.len(), 4);
         let wire = json!(out).to_string();
-        for excluded in ["sk-test-history-fixture", "synthetic-secret-fixture", "synthetic-call"] {
+        for excluded in [
+            "sk-test-history-fixture",
+            "synthetic-secret-fixture",
+            "synthetic-call",
+            "sk-test-private-arguments",
+        ] {
             assert!(!wire.contains(excluded));
         }
     }
