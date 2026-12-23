@@ -1,5 +1,5 @@
 @import './web-portal-compat.css';
-
+@layer components {
 /* Login and reconnection chrome; the native application owns its own geometry. */
 /* Login is displayed before the themed app shell exists. */
 .web-login-overlay {
@@ -152,8 +152,11 @@ html[data-motion-preference="reduce"] .web-login summary::before { transition: n
 }
 html[data-theme="day"] .web-live-bar { --live-bar-bg: #fff; --live-bar-ink: #222; --live-bar-muted: #666; --live-bar-line: #e5e5e5; --live-bar-action: #2b2b2c; --live-bar-action-ink: #fff; --live-bar-shadow: #00000024; }
 html[data-theme="night"] .web-live-bar { --live-bar-bg: #26272a; --live-bar-ink: #f0f0f1; --live-bar-muted: #a6a7aa; --live-bar-line: #3a3b3f; --live-bar-action: #e5e5e7; --live-bar-action-ink: #1c1c1e; --live-bar-shadow: #00000059; }
-
+}
+@layer base {
 html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+}
+@layer components {
 .language-bootstrap{position:fixed;inset:0;background:#fff}.web-authenticated-shell{display:contents}.web-authenticated-shell[hidden]{display:none}
 .web-recovery-error{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:1010;box-sizing:border-box;width:max-content;max-width:calc(100% - 32px);overflow-wrap:anywhere;padding:12px 16px;border:1px solid #efc7c3;border-radius:12px;background:#fff6f4;color:#a83830;font-size:13px}.web-recovery-error button{border:0;background:none;color:inherit;cursor:pointer;margin-left:15px}
 @media (max-width: 520px) {
@@ -166,4 +169,5 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}body{font-family
   .web-live-bar { top: max(8px, env(safe-area-inset-top)); width: calc(100% - 16px); flex-wrap: wrap; gap: 8px; padding: 8px; }
   .web-live-bar-copy { flex: 1 1 100%; }
   .web-live-bar-retry { flex: 1 1 auto; }
+}
 }

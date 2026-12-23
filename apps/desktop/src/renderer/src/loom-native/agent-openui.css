@@ -1,3 +1,4 @@
+@layer components {
 /*
  * LOOM OpenUI report blocks — table, metric, tabs, callout, badge.
  * Ports of Mikka `components/motion/table/*` (sortable header, 44px rows), `components/workspace/agent-ui-library.tsx`
@@ -50,3 +51,4 @@
 .ln-openui-badge[data-tone=success]{background:color-mix(in srgb,var(--ln-success,#297c5b) 13%,transparent);color:var(--ln-success,#297c5b)}
 .ln-openui-badge[data-tone=warning]{background:color-mix(in srgb,var(--ln-chart-warning,#b7791f) 16%,transparent);color:var(--ln-chart-warning,#8a5a12)}
 .ln-openui-badge[data-tone=destructive]{background:color-mix(in srgb,var(--ln-danger,#b33540) 12%,transparent);color:var(--ln-danger)}
+}

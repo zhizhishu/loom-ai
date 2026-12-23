@@ -1,3 +1,4 @@
+@layer components {
 /*
  * LOOM chat charts.
  * Copied from Mikka `app/globals.css` chart tokens + `components/ui/chart.tsx` container styling
@@ -65,3 +66,4 @@
 .ln-chart-legend-swatch{width:8px;height:8px;flex:0 0 auto;border-radius:2px}
 .ln-chart-label-value{fill:var(--ln-text,#161616);font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
 .ln-chart-label-meta{fill:var(--ln-muted,#707070);font-size:12px;font-variant-numeric:tabular-nums}
+}

@@ -1,3 +1,4 @@
+@layer components {
 .member-editor-save-row {
   display: flex;
   min-height: 38px;
@@ -150,3 +151,4 @@
 .ln-learned-skills article :is(h4,p){flex-basis:100%;overflow-wrap:anywhere}
 .ln-learned-skills nav button[aria-pressed=true]{background:var(--ln-selected);color:var(--ln-text);font-weight:600}
 @media(max-width:520px){.ln-learned-skills .ln-action{min-height:44px}}
+}

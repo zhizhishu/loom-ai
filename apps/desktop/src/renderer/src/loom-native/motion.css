@@ -1,3 +1,4 @@
+@layer tokens {
 /* Motion layer for the reference-native tree: easing tokens, entrance keyframes
    and the interaction feedback shared by every .ln-app / .ln-portal surface.
    native.css imports this file before its own rules, so layout keeps the last
@@ -16,7 +17,8 @@
   --ln-control-motion:var(--dur-fast);
   --press-scale:.97;
 }
-
+}
+@layer components {
 /* 进场统一 220ms 减速曲线；位移只交代方向（4-8px），不做弹跳。 */
 @keyframes ln-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
 /* 居中固定弹窗保留 translate(-50%,-50%) 定位，只叠加缩放。 */
@@ -92,13 +94,16 @@
 .ln-collapse[data-open="true"]{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
 .ln-app .ln-collapse[hidden],.ln-portal .ln-collapse[hidden]{display:grid!important;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows 240ms var(--ease-out),opacity 180ms var(--ease-out),visibility 0s linear 240ms}
 .ln-collapse>*{min-height:0;overflow:hidden}
-
+}
 /* 减少动画：位移、缩放、错峰全部取消，只保留就地换状态。浮层退化为纯透明度
    （不 translate/scale），加载指示、进度与脉冲继续运行；任意 transition 里的
    transform 不再参与动画。系统偏好与设置里的 data-motion-preference 都要遵守。 */
 @media (prefers-reduced-motion: reduce){
-  :root{--dur-press:1ms;--press-scale:1;--ln-control-motion:0ms}
-  :where(.ln-app,.ln-portal) button:where(:active:not(:disabled)){transform:none}
+@layer tokens {
+:root{--dur-press:1ms;--press-scale:1;--ln-control-motion:0ms}
+}
+@layer components {
+:where(.ln-app,.ln-portal) button:where(:active:not(:disabled)){transform:none}
   .ln-app .ln-send-button:active:not(:disabled),.ln-app .ln-composer .ln-icon-button:active,.ln-app .ln-message.is-user:active .ln-message-content{transform:none}
   :where(.ln-app,.ln-portal) :where(button,a,.ln-message-content,.ln-toggle>i){transition-property:background-color,color,border-color}
   .ln-app .ln-transcript{animation:none}
@@ -111,7 +116,11 @@
   .ln-app .ln-collapse,.ln-app .ln-collapse[hidden],.ln-portal .ln-collapse,.ln-portal .ln-collapse[hidden]{transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
   .ln-app .ln-collapse[data-open="true"],.ln-portal .ln-collapse[data-open="true"]{transition:opacity 140ms var(--ease-out),visibility 0s linear 0s}
 }
+}
+@layer tokens {
 :root[data-motion-preference="reduce"]{--ln-control-motion:0ms}
+}
+@layer components {
 :root[data-motion-preference="reduce"] :where(.ln-app,.ln-portal) button:where(:active:not(:disabled)){transform:none}
 :root[data-motion-preference="reduce"] .ln-app .ln-message.is-user:active .ln-message-content{transform:none}
 :root[data-motion-preference="reduce"] .ln-app .ln-transcript,:root[data-motion-preference="reduce"] .ln-app .ln-transcript>.ln-message,:root[data-motion-preference="reduce"] .ln-app .ln-conversations>.ln-conversation-row,:root[data-motion-preference="reduce"] .ln-app .ln-unread-pill,:root[data-motion-preference="reduce"] .ln-app .ln-thread-find-panel{animation:none}
@@ -121,3 +130,4 @@
 :root[data-motion-preference="reduce"] .ln-app *,:root[data-motion-preference="reduce"] .ln-portal *{scroll-behavior:auto!important}
 :root[data-motion-preference="reduce"] .ln-app .ln-collapse,:root[data-motion-preference="reduce"] .ln-app .ln-collapse[hidden],:root[data-motion-preference="reduce"] .ln-portal .ln-collapse,:root[data-motion-preference="reduce"] .ln-portal .ln-collapse[hidden]{transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
 :root[data-motion-preference="reduce"] .ln-app .ln-collapse[data-open="true"],:root[data-motion-preference="reduce"] .ln-portal .ln-collapse[data-open="true"]{transition:opacity 140ms var(--ease-out),visibility 0s linear 0s}
+}

@@ -1,3 +1,4 @@
+@layer tokens {
 /* Web does not load the historical desktop shell. Style only its bare body portals;
    native .ln-portal dialogs/menus have their own geometry and material. */
 :where(:root) {
@@ -23,7 +24,8 @@
   --wp-shadow: 0 12px 40px rgb(0 0 0 / 40%);
   --wp-scheme: dark;
 }
-
+}
+@layer components {
 :where(body > .dialog-overlay, body > .app-dialog-overlay, body > .attachment-lightbox-overlay) {
   position: fixed;
   inset: 0;
@@ -151,4 +153,5 @@ body > [data-radix-popper-content-wrapper] > :where(.ref-popover, .runtime-model
 
 @media (pointer: coarse) {
   .attachment-context-menu-item { min-height: 44px; }
+}
 }

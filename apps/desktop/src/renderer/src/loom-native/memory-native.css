@@ -1,3 +1,4 @@
+@layer tokens {
 /* Memory is a reading surface. Keep the same palette in Settings, Studio and body portals. */
 :root,
 :is(.ln-app, .ln-portal, .memory-forget-confirm)[data-theme="day"] {
@@ -28,7 +29,8 @@ html:has(.ln-app[data-theme="night"]),
   --mem-danger: #f5a4ad;
   --mem-scheme: dark;
 }
-
+}
+@layer components {
 .memory-library,
 .ln-bot-memory {
   display: grid;
@@ -332,3 +334,4 @@ textarea.ln-mem-inline-input { min-height: 88px; resize: vertical; }
 .ln-mem-switch[aria-checked="true"] span { transform: translateX(16px); }
 @media (prefers-reduced-motion: no-preference) { .ln-mem-switch span { transition: transform 140ms ease-out; } }
 @media (max-width: 440px) { .ln-mem-distill-bar { padding: 12px; } .ln-mem-distill-actions { flex-basis: 100%; } }
+}

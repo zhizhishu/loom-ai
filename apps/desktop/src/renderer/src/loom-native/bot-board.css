@@ -1,3 +1,4 @@
+@layer components {
 /* 协作面板：结构对照 PiBot BotBoard/TaskBoard——三列、胶囊筛选、卡片层级与短状态色。
    数据源仍是 LOOM 的只读投影；样式不改状态归属，也不把颜色作为唯一事实。 */
 .ln-bot-board { box-sizing: border-box; width: 100%; min-width: 0; height: 100%; min-height: 0; overflow: auto; padding: calc(22px + var(--top, 0px)) 22px calc(22px + var(--bottom, 0px)); color: var(--ln-text); background: var(--ln-bg); }
@@ -63,4 +64,5 @@
   .ln-bot-board-search { flex: 1 1 100%; width: 100%; }
   .ln-bot-board button { min-height: 44px; }
   .ln-board-filter label { min-height: 44px; }
+}
 }

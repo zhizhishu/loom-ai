@@ -1,3 +1,4 @@
+@layer components {
 .ln-cfd-card,.ln-cfd-drawer,.ln-cfd-dialog{
   --cfd-surface:var(--ln-card,Canvas);--cfd-ink:var(--ln-text,CanvasText);--cfd-dim:var(--ln-muted,GrayText);
   --cfd-line:color-mix(in srgb,var(--cfd-ink) 13%,transparent);--cfd-tint:var(--ln-blue,#3d76ac);
@@ -31,4 +32,5 @@
 @media(max-width:520px),(pointer:coarse){
   .ln-cfd-actions button,.ln-cfd-tools button,.ln-cfd-state button{min-width:44px;min-height:44px;white-space:nowrap;flex:none}
   .ln-cfd-drawer-content{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+}
 }
