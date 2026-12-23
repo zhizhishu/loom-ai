@@ -11,7 +11,7 @@ export function parseCss(source) {
     while (hi-lo>1) { const mid=(lo+hi)>>1; if(lines[mid]<=offset) lo=mid; else hi=mid }
     return lo+1
   }
-  let buf='', at=0, depth=0, ctx=[], selectors=[], decls=null
+  let buf='', at=0, depth=0, ctx=[], selectors=[], decls=null, rule=null
   const stack=[]
   function flush() {
     const val = buf.trim()
@@ -34,18 +34,21 @@ export function parseCss(source) {
     if(s===')'||s===']') depth--
     if(depth===0 && s==='{') {
       const head=buf.trim(), loc=line(at+buf.search(/\S/))
-      stack.push([ctx,selectors,decls])
+      stack.push([ctx,selectors,decls,rule]); rule=null
       if(head.startsWith('@')) {
         ctx=[...ctx,tidy(head).replace(/\s*([():,><=])\s*/g,'$1')]; selectors=[]; decls=null
         if(/^@(?:font-face|page|property|counter-style)\b/i.test(head)){decls=[];rules.push({selectors,ctx,line:loc,decls})}
       } else {
         selectors=splitSelectors(head).map(selectorKey)
-        decls=[]; rules.push({selectors,ctx,line:loc,decls})
+        decls=[]; rule={selectors,ctx,line:loc,decls,start:at+buf.search(/\S/)}; rules.push(rule)
       }
       buf=''
     } else if(depth===0 && (s===';'||s==='}')) {
       flush()
-      if(s==='}'&&stack.length) [ctx,selectors,decls]=stack.pop()
+      if(s==='}'&&stack.length) {
+        if(rule){rule.end=pos+1;rule.endLine=line(pos)}
+        ;[ctx,selectors,decls,rule]=stack.pop()
+      }
     } else buf+=s
   }
   return {rules,imports}

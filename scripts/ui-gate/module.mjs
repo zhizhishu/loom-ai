@@ -6,6 +6,7 @@ const p=path.posix
 export function parseModule(file,source) {
   const ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true)
   const eager=[],lazy=[],uses=new Map(),reads=[],bindings=new Map()
+  const literals=new Set(),patterns=new Set()
   const line=n=>ast.getLineAndCharacterOfPosition(n.getStart(ast)).line+1
   function remember(n){
     if(ts.isVariableDeclaration(n)&&ts.isIdentifier(n.name)&&n.initializer&&n.parent.flags&ts.NodeFlags.Const)
@@ -61,7 +62,25 @@ export function parseModule(file,source) {
       if(parts.every(a=>a!==undefined))return p.join(...parts)
     }
   }
+  // Indirect class props, lookup tables and helpers may be defined in another live module.
+  // Retain class-shaped data values rather than treating an untraced value as a deletion proof.
+  const note=v=>{
+    for(const name of v.split(/\s+/)){
+      if(/^-?[_a-zA-Z][\w-]*$/.test(name))literals.add(name)
+      else if(name.includes('*')&&/^[\w*-]+$/.test(name)&&/[a-zA-Z]/.test(name))patterns.add(name)
+    }
+  }
   function walk(n){
+    if(ts.isStringLiteralLike(n)&&!ts.isLiteralTypeNode(n.parent)){
+      const parent=n.parent
+      if(ts.isBinaryExpression(parent)&&parent.operatorToken.kind===ts.SyntaxKind.PlusToken){
+        note(parent.left===n?n.text+'*':'*'+n.text)
+      }else note(n.text)
+      if(ts.isStringLiteralLike(n)&&/class\s*=/.test(n.text))
+        for(const m of n.text.matchAll(/\bclass\s*=\s*["']([^"']*)["']/g))note(m[1])
+    }
+    if(ts.isTemplateExpression(n))note(n.head.text+n.templateSpans.map(s=>'*'+s.literal.text).join(''))
+    if(ts.isPropertyAssignment(n)&&ts.isIdentifier(n.name))literals.add(n.name.text)
     if(ts.isImportDeclaration(n)||ts.isExportDeclaration(n)){
       const clause=ts.isImportDeclaration(n)?n.importClause:n.exportClause
       const named=clause?.namedBindings??clause
@@ -80,5 +99,5 @@ export function parseModule(file,source) {
     ts.forEachChild(n,walk)
   }
   walk(ast)
-  return {eager,lazy,uses,reads}
+  return {eager,lazy,uses,reads,literals,patterns,imports:[...eager,...lazy]}
 }
