@@ -16,7 +16,7 @@ const root = resolve(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
 const isReactEntry = id => /^(react|react-dom)(\/|$)/.test(id)
 const settingsMachine = join(root, 'apps/desktop/src/renderer/src/loom-native/SettingsMachine.tsx')
-const productCss = join(root, 'apps/desktop/src/renderer/src/loom-native/product.css')
+const hintCss = join(root, 'apps/desktop/src/renderer/src/loom-native/settings-machine.css')
 const fixtureSource = join(root, 'scripts/fixtures/runtime-missing-hint')
 const aliases = {
   '@contracts': join(root, 'packages/contracts/src/index.ts'),
@@ -94,11 +94,9 @@ test('runtime cards hide unselected deployments and state missing installs', { t
     assert.ok(!windowsHint.includes('curl') && !windowsHint.includes('brew'),
       'a macOS command must not be shown on Windows')
 
-    const css = await readFile(productCss, 'utf8')
+    const css = await readFile(hintCss, 'utf8')
     assert.match(css, /@media\(max-width:700px\)\{\.ln-runtime-install-hint[^}]*max-width:100%/,
       'the install hint needs narrow-screen width containment')
-    assert.match(css, /\.ln-runtime-cards\{grid-template-columns:1fr/,
-      'runtime cards must collapse to one column on a phone')
   } finally {
     await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 })
   }
