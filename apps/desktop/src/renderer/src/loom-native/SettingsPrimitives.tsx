@@ -12,12 +12,13 @@ import { Icon, type IconName } from './icons'
  * 这类整组动作，而不是每行各放一个。
  */
 export function SettingsSection({
-  id,
+  className, id,
   title,
   description,
   action,
   children
 }: {
+  className?: string
   id?: string
   /** 页面标题已经点出这一组时可以不画（例如账户页里的「退出」）。 */
   title?: string
@@ -25,7 +26,7 @@ export function SettingsSection({
   action?: ReactNode
   children: ReactNode
 }) {
-  return <section className="ln-settings-section" aria-labelledby={title ? id : undefined}>
+  return <section className={className ? `ln-settings-section ${className}` : 'ln-settings-section'} aria-labelledby={title ? id : undefined}>
     {(title || action) && <header className="ln-settings-section-head">
       {/* 没有标题也保留这一列：动作才会被 space-between 推到右端，而不是挤到左边。 */}
       <div className="ln-settings-section-copy">
@@ -92,7 +93,7 @@ function SettingSkeletonRow() {
  */
 export function SettingsLoading({ label, rows = 3 }: { label: string; rows?: number }) {
   const count = Math.max(0, Math.trunc(rows))
-  return <div className="ln-settings-rows" data-loading-placeholder="" role="status" aria-label={label}>
+  return <div className="ln-settings-loading" data-loading-placeholder="" role="status" aria-label={label}>
     <span className="ln-sr-only">{label}</span>
     {Array.from({ length: count }, (_, index) => <SettingSkeletonRow key={index}/>)}
   </div>
@@ -135,7 +136,7 @@ export function SettingSwitch({ checked, disabled = false, busy = false, label, 
  */
 export function SettingsSaveError({ message, retryLabel, onRetry }: { message: string; retryLabel: string; onRetry(): void }) {
   return <FormMessage error>
-    <span>{message}</span>
+    <span>{message}</span>{' '}
     <button type="button" className="ln-action" onClick={onRetry}>{retryLabel}</button>
   </FormMessage>
 }

@@ -40,7 +40,8 @@ describe('DiagnosticsCenter projections', () => {
     // 分区标题由设置页画；本区的层级/动作/加载态全部由 loom-native 原语给出。
     expect(markup).not.toContain('settings-page-heading')
     expect(markup).not.toContain('<h1')
-    expect(markup).toContain('class="ln-settings-section" aria-labelledby="diagnostics-summary"')
+    expect(markup).toContain('aria-labelledby="diagnostics-summary"')
+    expect(markup).toMatch(/<h2[^>]*id="diagnostics-summary"[^>]*>健康总览<\/h2>/)
     expect(markup).toContain('class="ln-settings-section-title"')
     expect(markup).toContain('健康总览')
     expect(markup).toContain('class="ln-settings-section-action"')

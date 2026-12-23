@@ -274,7 +274,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const destructive = confirm?.kind === 'delete' || confirm?.kind === 'invite'
     || (confirm?.kind === 'status' && confirm.user.status === 'active') || (confirm?.kind === 'gate' && enabled)
   return <div className="ln-admin">
-    <section className="ln-admin-panel ln-admin-hero">
+    <section className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-hero">
       <div>
         <h3><i className="ln-admin-dot" data-on={enabled === true}/>{t('允许成员登录')}</h3>
         <small>{!port.settings ? t('暂时无法查看登录设置') : settingsFailed ? t('无法加载登录设置') : enabled === undefined ? t('正在加载登录设置…')
@@ -295,18 +295,17 @@ export function AdminConsole({ port }: AdminConsoleProps) {
       <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
     </SettingRow>}
     {tab === '成员' && !readError && <>
-    <section className="ln-settings-block ln-admin-members" aria-label={t('成员')}>
+    <section className="ln-settings-rows ln-admin-members" aria-label={t('成员')}>
       {users === null
         ? port.users ? <SettingsLoading label={t('正在加载成员…')} rows={3}/> : <FormMessage>{t('暂时无法查看成员列表')}</FormMessage>
         : users.length === 0 ? <div className="ln-native-empty"><Icon name="people" size={28}/><strong>{t('还没有其他成员')}</strong></div>
-          : users.map(user => <article className="ln-native-resource" key={user.userId} data-user-status={user.status}>
-            <span className="ln-native-type"><Icon name={user.role === 'owner' ? 'user' : 'people'} size={19}/></span>
-            <div className="ln-native-resource-copy">
-              <strong>{user.displayName || user.account}</strong>
-              <p>{user.role === 'owner' ? t('管理员') : t('成员')} · {user.status === 'active' ? t('正常') : t('已停用')} · {user.account}</p>
+          : users.map(user => <article className="ln-settings-row" key={user.userId} data-user-status={user.status}>
+            <div className="ln-settings-row-copy"><div>
+              <strong className="ln-settings-row-title">{user.displayName || user.account} <Icon name={user.role === 'owner' ? 'user' : 'people'} size={16}/></strong>
+              <p className="ln-settings-row-description">{user.role === 'owner' ? t('管理员') : t('成员')} · {user.status === 'active' ? t('正常') : t('已停用')} · {user.account}</p>
               <small>{t('创建于')} {formatDeviceTime(user.createdAt)}</small>
-            </div>
-            <div className="ln-admin-actions">
+            </div></div>
+            <div className="ln-settings-row-control ln-admin-actions">
               {user.role !== 'owner' && <>
                 <button type="button" className="ln-action is-danger" disabled={!port.deleteUser || writing !== null}
                   onClick={() => { setTyped(''); setConfirm({ kind: 'delete', user }) }}>{t('删除')}</button>
@@ -321,7 +320,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
             </div>
           </article>)}
     </section>
-    {inspected && <section className="ln-settings-block ln-admin-inspect" aria-label={t('查看成员内容')}>
+    {inspected && <section className="ln-admin-inspect" aria-label={t('查看成员内容')}>
       <div className="ln-panel-title">
         <h3>{t('查看成员内容')}</h3>
         <button type="button" className="ln-action" onClick={() => { setInspected(null); setDownload(null) }}>{t('关闭详情')}</button>
@@ -349,7 +348,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
       <SettingsSection id="settings-admin-tables" title={t('内容明细')}>
         {inspected.tables.length === 0
           ? <SettingRow title={t('暂无内容')}/>
-          : inspected.tables.map(table => <details className="ln-review-card ln-native-source" key={table.name}>
+          : inspected.tables.map(table => <details className="ln-settings-inset ln-native-source" key={table.name}>
             <summary>{table.name} · {t('{0} 行', table.rowCount)}</summary>
             <pre>{JSON.stringify(table.rows, null, 2)}</pre>
           </details>)}
@@ -391,8 +390,8 @@ export function AdminConsole({ port }: AdminConsoleProps) {
       </div>}
     </section>}
     </>}
-    {tab === '邀请链接' && <section className="ln-settings-block ln-admin-invites" aria-label={t('邀请链接')}>
-      {port.createInvite && <form className="ln-admin-panel ln-admin-form" onSubmit={event => { event.preventDefault(); void createInvite() }}>
+    {tab === '邀请链接' && <section className="ln-admin-invites" aria-label={t('邀请链接')}>
+      {port.createInvite && <form className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-form" onSubmit={event => { event.preventDefault(); void createInvite() }}>
         <label className="ln-field">
           <span>{t('备注')}</span>
           <input value={note} required disabled={writing !== null} autoComplete="off" onChange={event => setNote(event.target.value)}/>
@@ -412,7 +411,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
             {writing === 'invite:create' ? t('正在生成…') : t('生成邀请链接')}</button>
         </footer>
       </form>}
-      {issued && <div className="ln-admin-panel ln-admin-issued">
+      {issued && <div className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-issued">
         <h3>{t('邀请链接已生成')}</h3>
         <a href={issued.url} target="_blank" rel="noopener noreferrer">{issued.url}</a>
         <footer className="ln-form-actions">

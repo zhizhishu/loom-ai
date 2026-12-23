@@ -34,17 +34,15 @@ html:has(.ln-app[data-theme="night"]),
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 16px;
+  gap: 24px;
   width: 100%;
-  max-width: 840px;
   min-width: 0;
-  margin-inline: auto;
+
   color: var(--mem-ink);
   overflow-wrap: anywhere;
   color-scheme: var(--mem-scheme);
 }
 .content.memory-content > .ln-memory-library.memory-workspace.ln-mem-feed-page {
-  max-width: 840px;
   min-height: 0;
   overflow: auto;
 }
@@ -145,7 +143,7 @@ html:has(.ln-app[data-theme="night"]),
 .ln-mem-list { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
 .ln-mem-card, .ln-mem-empty, .ln-mem-suggestions {
   min-width: 0;
-  padding: 20px;
+  padding: 12px 15px;
   border: 1px solid var(--mem-line);
   border-radius: 14px;
   background: var(--mem-paper);
@@ -224,10 +222,10 @@ html:has(.ln-app[data-theme="night"]),
   background: color-mix(in srgb, var(--mem-danger) 9%, var(--mem-paper)) !important;
 }
 
-.ln-mem-empty { display: grid; justify-items: start; gap: 8px; margin: 0; padding: 24px; }
+.ln-mem-empty { display: grid; justify-items: start; gap: 8px; margin: 0; }
 .ln-mem-empty :is(h2, h3, strong), .ln-mem-section-head h3, .ln-mem-suggestions-head :is(h2, h3, strong) {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
 }
@@ -299,7 +297,6 @@ textarea.ln-mem-inline-input { min-height: 88px; resize: vertical; }
 @media (max-width: 640px) {
   .ln-mem-toolbar { align-items: stretch; }
   .ln-mem-toolbar .ln-cap-search, .ln-mem-toolbar .ln-mem-owner-pills { flex: 1 1 100%; }
-  .ln-mem-card, .ln-mem-suggestions, .ln-mem-empty { padding: 16px; }
   .ln-mem-create-form { padding: 12px 16px 16px; }
   .ln-mem-create-dialog .ln-surface-title { padding: 12px 16px; }
 }

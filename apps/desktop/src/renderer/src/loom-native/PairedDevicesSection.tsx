@@ -19,6 +19,7 @@
  * Host 侧的 Owner/Member 可见性与撤销准入由凭据登记表判定（成员只看到并能撤销自己的设备，
  * 越权与不存在返回同一个 NotFound），这里只如实显示失败并允许重试，不自行假设调用者权限。
  */
+import './settings-primitives.css'
 import './plan-a-devices.css'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { BusinessEnvironment } from '../business-environment'
@@ -454,7 +455,7 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
   // 确认框跟最新的 Host 行走（标签、时间可能刚被刷新），找不到就退回开框时的快照。
   const target = confirm ? (rows.find(row => row.deviceId === confirm.deviceId) ?? confirm) : null
   return <section className="ln-settings-rows ln-paired-devices" aria-label={uiAttribute('登录设备')}>
-    <div className="ln-settings-inset"><div><h3 className="ln-settings-section-title">{uiAttribute('登录设备')}</h3><small>{uiAttribute('发现陌生设备？撤销登录就能让它退出')}</small></div></div>
+    <div className="ln-settings-inset"><h3 className="ln-settings-section-title">{uiAttribute('登录设备')}</h3><small>{uiAttribute('发现陌生设备？撤销登录就能让它退出')}</small></div>
     {list.refreshError && <FormMessage error>{uiAttribute('刷新失败，仍显示上次的设备列表')} · {list.refreshError}</FormMessage>}
     {list.devices === null
       ? list.readError
