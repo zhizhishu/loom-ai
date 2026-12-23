@@ -843,6 +843,195 @@ mod tests {
         MemoryStore::init(Connection::open_in_memory().unwrap()).unwrap()
     }
     #[test]
+    fn credentials_rejected_on_insert_merge_and_legacy_restore() -> Result<()> {
+        let mut s = store();
+        let fake = "password: synthetic placeholder sample";
+        assert!(contains_secret(fake));
+        assert!(s.remember(fake, "agent", false).is_err());
+        assert!(s.remember("safe", fake, false).is_err());
+        let a = s.remember("mentions password", "agent", false)?;
+        let b = s.remember("synthetic placeholder sample", "agent", false)?;
+        assert!(no_new_words(fake, &[a.clone(), b.clone()]));
+        assert!(s.tidy(&[TidyOp {
+            op: "merge".into(),
+            ids: vec![a.id.clone(), b.id.clone()],
+            text: fake.into(),
+        }])?.is_empty());
+        assert_eq!(get(&s.db, &a.id)?, a);
+        assert_eq!(get(&s.db, &b.id)?, b);
+        assert!(s.changes()?.is_empty());
+
+        let old = new_item(fake, "agent", false);
+        s.db.execute(
+            "INSERT INTO memories(id,text,source,pinned,created_at) VALUES(?1,?2,'agent',0,0)",
+            params![old.id, old.text],
+        )?;
+        assert!(!s.search_idf("", 10)?.iter().any(|m| m.id == old.id));
+        assert!(s.tidy(&[TidyOp {
+            op: "drop".into(), ids: vec![old.id.clone()], text: String::new(),
+        }])?.is_empty());
+        assert!(s.forget(&old.id).is_err());
+        assert!(s.changes()?.is_empty());
+        assert_eq!(get(&s.db, &old.id)?.text, fake);
+
+        let good = new_item("old safe observation", "agent", false);
+        let bad = new_item(fake, "agent", false);
+        let before = json!([good, bad]);
+        s.db.execute(
+            "INSERT INTO memory_log(id,op,before,after) VALUES('legacy','merge',?1,?2)",
+            params![before.to_string(), json!(a).to_string()],
+        )?;
+        let preview = s.changes()?;
+        assert_eq!(preview[0].id, "legacy");
+        assert!(!serde_json::to_string(&preview).unwrap().contains(fake));
+        assert!(s.undo_change("legacy").is_err());
+        assert_eq!(get(&s.db, &a.id)?, a);
+        assert!(get(&s.db, &good.id).optional()?.is_none());
+        assert!(get(&s.db, &bad.id).optional()?.is_none());
+        assert_eq!(s.changes()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn old_configs_and_endpoint_switches_do_not_grant_unmatched() -> Result<()> {
+        let s = store();
+        let first = "https://first.invalid/v1";
+        let second = "https://second.invalid/v1";
+        let legacy = json!({"enabled":true,"endpoint_url":first,"model":"demo"});
+        s.db.execute("INSERT INTO memory_meta VALUES('embedding',?1)", [legacy.to_string()])?;
+        assert_eq!(s.embedding_config()?["allowUnmatched"], false);
+        assert!(s.set_embedding_config(&json!({"allowUnmatched":true})).is_err());
+        assert!(s.set_embedding_config(&json!({"allowUnmatched":1})).is_err());
+        s.set_embedding_config(&json!({"endpointUrl":first,"allowUnmatched":true}))?;
+        assert_eq!(s.embedding_config()?["allowUnmatched"], true);
+        let changed = s.set_embedding_config(
+            &json!({"endpointUrl":second,"enabled":true,"allowUnmatched":true}),
+        )?;
+        assert_eq!(changed["allowUnmatched"], false);
+        assert_eq!(s.embedding_config()?["allowUnmatched"], false);
+        s.set_embedding_config(&json!({"endpointUrl":second,"allowUnmatched":true}))?;
+        assert_eq!(s.embedding_config()?["allowUnmatched"], true);
+        s.set_embedding_config(&json!({"enabled":false}))?;
+        s.set_embedding_config(&json!({"enabled":true}))?;
+        assert_eq!(s.embedding_config()?["allowUnmatched"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn clear_log_includes_unlisted_rows_but_preserves_current_data() -> Result<()> {
+        let mut s = store();
+        let current = s.remember("surviving note", "user", true)?;
+        let cfg = s.set_embedding_config(
+            &json!({"endpointUrl":"https://fixture.invalid","enabled":true,"apiKey":"fixture-only"}),
+        )?;
+        let vec = 1.0_f32.to_le_bytes().to_vec();
+        s.db.execute(
+            "INSERT INTO memory_vectors VALUES('fixture',?1,?2)",
+            params![hash(&current.text), vec],
+        )?;
+        let mut head = String::new();
+        for i in 0..105 {
+            let item = s.remember(&format!("old note {i}"), "agent", false)?;
+            head = s.forget(&item.id)?;
+        }
+        let preview = s.changes()?;
+        assert_eq!(preview.len(), 100);
+        assert_eq!(preview[0].id, head);
+        assert_eq!(s.clear_log(&head)?, 105);
+        assert!(s.changes()?.is_empty());
+        assert_eq!(get(&s.db, &current.id)?, current);
+        assert_eq!(s.embedding_config()?, cfg);
+        assert_eq!(s.settings()?.api_key, "fixture-only");
+        let saved: Vec<u8> = s.db.query_row(
+            "SELECT vector FROM memory_vectors WHERE profile='fixture' AND digest=?1",
+            [hash(&current.text)], |r| r.get(0),
+        )?;
+        assert_eq!(saved, vec);
+        assert!(matches!(s.clear_log(&head), Err(rusqlite::Error::QueryReturnedNoRows)));
+        Ok(())
+    }
+
+    #[test]
+    fn clear_log_rejects_another_connections_new_change() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("loom-clear-preview-{}", Uuid::new_v4()));
+        let mut owner = MemoryStore::open(&dir)?;
+        let mut writer = MemoryStore::open(&dir)?;
+        let a = owner.remember("old note", "agent", false)?;
+        owner.forget(&a.id)?;
+        let preview = owner.changes()?.remove(0).id;
+        let b = writer.remember("new note", "agent", false)?;
+        let new_head = writer.forget(&b.id)?;
+        assert!(matches!(owner.clear_log(" "), Err(rusqlite::Error::InvalidQuery)));
+        assert!(matches!(owner.clear_log(&preview), Err(rusqlite::Error::QueryReturnedNoRows)));
+        assert_eq!(writer.changes()?.len(), 2);
+        assert_eq!(owner.clear_log(&new_head)?, 2);
+        drop(writer);
+        drop(owner);
+        std::fs::remove_dir_all(dir).map_err(|_| invalid())
+    }
+
+    #[tokio::test]
+    async fn sensitive_query_stays_local_even_after_an_explicit_grant() -> Result<()> {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let s = store();
+        s.set_embedding_config(&json!({"endpointUrl":endpoint,"enabled":true}))?;
+        s.set_embedding_config(&json!({"endpointUrl":endpoint,"allowUnmatched":true}))?;
+        let safe = s.remember("password rotation instructions", "agent", false)?;
+        let hits = s.search_hybrid("password: synthetic test value", 1).await?;
+        assert_eq!(hits, vec![safe]);
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cached_unmatched_item_ranks_without_transmitting_its_text() -> Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let responder = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut io = BufReader::new(socket);
+            let mut len = None;
+            loop {
+                let mut line = String::new();
+                assert!(io.read_line(&mut line).await.unwrap() > 0);
+                if line == "\r\n" { break; }
+                if let Some((k, v)) = line.split_once(':')
+                    && k.eq_ignore_ascii_case("content-length")
+                {
+                    len = Some(v.trim().parse::<usize>().unwrap());
+                }
+            }
+            let mut bytes = vec![0; len.unwrap()];
+            io.read_exact(&mut bytes).await.unwrap();
+            let request: Value = serde_json::from_slice(&bytes).unwrap();
+            let body = r#"{"data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[0,1]}]}"#;
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            io.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            request
+        });
+        let s = store();
+        s.set_embedding_config(&json!({"endpointUrl":endpoint,"enabled":true,"model":"demo"}))?;
+        let lexical = s.remember("shuttle bulletin", "agent", false)?;
+        let cached = s.remember("orbit commute", "agent", false)?;
+        let unrelated = s.remember("orchard picnic", "agent", false)?;
+        let vec: Vec<u8> = [1.0_f32, 0.0].into_iter().flat_map(f32::to_le_bytes).collect();
+        s.db.execute(
+            "INSERT INTO memory_vectors VALUES(?1,?2,?3)",
+            params![hash(&format!("{endpoint}\ndemo")), hash(&cached.text), vec],
+        )?;
+        let hits = s.search_hybrid("shuttle", 8).await?;
+        assert!(hits.contains(&cached));
+        assert!(hits.contains(&lexical));
+        assert!(!hits.contains(&unrelated));
+        let request = tokio::time::timeout(Duration::from_secs(3), responder).await.unwrap().unwrap();
+        assert_eq!(request["input"], json!(["shuttle", "shuttle bulletin"]));
+        Ok(())
+    }
+
+    #[test]
     fn reopen_private_owner_settings() -> Result<()> {
         let data = std::env::temp_dir().join(format!("loom-memory-{}", Uuid::new_v4().simple()));
         let s = MemoryStore::open(&data)?;
