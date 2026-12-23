@@ -13,6 +13,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "ui:gate": "node scripts/ui-gate/check.mjs",
     "postinstall": "node scripts/copy-pdfjs-assets.mjs",
     "docs:check:version": "node scripts/check-doc-version.mjs",
     "docs:check:decisions": "node scripts/check-doc-decisions.mjs",

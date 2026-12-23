@@ -87,7 +87,8 @@ describe('login device groups', () => {
     expect(html).toContain('class="ln-login-tools" data-selected="false"')
     expect(html).toContain('撤销已选（0）')
     const remote = html.split(`data-device-id="${phone.deviceId}"`)[1]!.split('</article>')[0]!
-    expect(remote).toMatch(/class="ln-login-check".*class="ln-paired-device-name".*class="ln-action"/)
+    expect(remote).toContain('aria-label="选择设备：Phone"')
+    expect(remote).toContain('aria-label="撤销 Phone 的登录"')
     expect(remote).toContain('最近使用')
     expect(remote).toContain('配对时间')
     expect(html).toContain('退出其他全部设备')

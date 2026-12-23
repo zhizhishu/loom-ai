@@ -1,3 +1,4 @@
+import './plugin-marketplace.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SkillImportInspection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'

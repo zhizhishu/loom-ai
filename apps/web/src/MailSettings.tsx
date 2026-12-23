@@ -53,7 +53,7 @@ export function MailSettings({ port }: { port: AdminConsolePort }) {
     return () => { current = false }
   }, [port, retry])
   if (!port.adminMailConfig) return <FormMessage>{t('当前版本不支持设置发信邮箱')}</FormMessage>
-  if (failure) return <div className="ln-admin-panel">
+  if (failure) return <div className="ln-settings-rows ln-settings-inset ln-admin-panel">
     <FormMessage error>{t(failure)}</FormMessage>
     <button className="ln-action" type="button" onClick={() => setRetry(value => value + 1)}>{t('重试')}</button>
   </div>
@@ -110,7 +110,7 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
   }
 
   return <>
-    <form className="ln-admin-panel" onSubmit={event => { event.preventDefault(); void save() }}>
+    <form className="ln-settings-rows ln-settings-inset ln-admin-panel" onSubmit={event => { event.preventDefault(); void save() }}>
       <fieldset className="ln-admin-form" disabled={managed || !!busy || !port.saveAdminMailConfig}>
         <div className="ln-admin-tabs ln-admin-wide ln-segment-tabs" role="group" aria-label={t('发信方式')}>
           {(['smtp', 'http', 'auto'] as const).map(mode =>
@@ -171,7 +171,7 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
         : dirty || saved.source === 'none' ? t('先保存发信配置后再测试')
           : !saved.originReady ? t('请先在服务器上设置公开访问地址') : t('发信服务尚未启用')}</small>}
     </form>
-    {ready && port.testMail && <form className="ln-admin-panel ln-admin-test"
+    {ready && port.testMail && <form className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-test"
       onSubmit={event => { event.preventDefault(); void send() }}>
       <label className="ln-field"><span>{t('收件邮箱')}</span>
         <input type="email" autoComplete="email" required value={recipient} disabled={!!busy}

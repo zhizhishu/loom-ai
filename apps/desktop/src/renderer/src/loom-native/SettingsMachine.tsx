@@ -140,9 +140,7 @@ export type SettingsMachineProps = {
 export function WorkspaceDirectorySection({ environment, theme, onStart }: {
   environment: BusinessEnvironment; theme: 'day' | 'night'; onStart(value: WorkspaceSelection): void
 }) {
-  return <div className="ln-settings-block">
-    <WorkspaceManager embedded environment={environment} theme={theme} onStart={onStart} onClose={() => undefined}/>
-  </div>
+  return <WorkspaceManager embedded environment={environment} theme={theme} onStart={onStart} onClose={() => undefined}/>
 }
 
 function DiscoveryHomeControl({ workbench, currentRoot, theme, onApplied, label, disabled }: {
@@ -182,7 +180,7 @@ function DiscoveryHomeControl({ workbench, currentRoot, theme, onApplied, label,
       <div className="ln-room-content ln-discovery-home">
         <label>{t('主机上的家目录')}<input value={draft} onChange={event => setDraft(event.target.value)} placeholder={t('输入已存在的绝对路径')} autoComplete="off" disabled={saving}/></label>
         <p className="ln-native-help">{t('只读取四个客户端的配置，不会改动原文件。')}</p>
-        {problem && <p role="status" className="ln-discovery-note">{problem}</p>}
+        {problem && <FormMessage>{problem}</FormMessage>}
         <footer className="ln-form-actions">
           <button type="button" className="ln-action" disabled={saving} onClick={() => { void apply(null) }}>{t('恢复自动识别')}</button>
           <button type="button" className="ln-action is-primary" disabled={saving || !draft.trim()} onClick={() => { void apply(draft.trim()) }}>{t('使用此目录')}</button>
@@ -284,7 +282,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onMana
     || pi?.setupState === 'platform_unsupported' || pi?.setupState === 'policy_disabled'
   const piFound = pi?.discovery.status === 'found' || catalog?.programs.some(row => row.kind === 'pi' && row.detected) === true
   return <>
-    <section className="ln-settings-block" data-testid="runtime-builtin" aria-label={t('内置引擎')}>
+    <section className="ln-settings-rows ln-settings-inset" data-testid="runtime-builtin" aria-label={t('内置引擎')}>
       <div className="ln-panel-title"><div><h3>{t('内置引擎')}</h3><small>{t('LOOM 自带 Pi · 开箱即用')}</small></div></div>
       <div className="ln-runtime-card-top">
         <span className="ln-runtime-mark is-pi">π</span>
@@ -303,7 +301,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onMana
         <button type="button" className="ln-action" data-testid="runtime-check-pi" disabled={busy || !piFound} onClick={() => { setError(''); setPendingCheck('pi') }}>{t('检查当前 Pi')}</button>
       </div>}
     </section>
-    <section className="ln-settings-block" data-testid="runtime-external" aria-label={t('外部引擎')}>
+    <section className="ln-settings-rows ln-settings-inset" data-testid="runtime-external" aria-label={t('外部引擎')}>
       <div className="ln-panel-title ln-external-heading">
         <h3>{t('外接引擎')}</h3>
         <div className="ln-discovery-actions">
@@ -312,9 +310,9 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onMana
             onApplied={async () => { setCatalog(null); await load() }}/>
         </div>
       </div>
-      {runtime?.status === 'error' && <p role="status" className="ln-discovery-note">{runtime.message}</p>}
-      {catalogError && <p role="status" className="ln-discovery-note">{catalogError}</p>}
-      {notice && <p role="status" className="ln-discovery-note">{notice}</p>}
+      {runtime?.status === 'error' && <FormMessage>{runtime.message}</FormMessage>}
+      {catalogError && <FormMessage>{catalogError}</FormMessage>}
+      {notice && <FormMessage>{notice}</FormMessage>}
       <div className="ln-external-rows">{RUNTIMES.map(entry => {
         const card = cards.find(row => row.runtimeKind === entry.value)
         const program = catalog?.programs.find(row => row.kind === entry.value)
@@ -645,10 +643,10 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     </nav>
     {(tab === 'skill' || tab === 'rule' || tab === 'hook') && <CapabilityHubPanel key={tab} kind={tab} client={client} theme={theme} onChanged={onChanged}/>}
     {tab === 'market' && <PluginMarketplace client={client} theme={theme} onChanged={onChanged} onOpenMcpTab={() => openTab('mcp')}/>}
-    {tab === 'mcp' && <section className="ln-settings-block" aria-label={t('已连接 MCP')}>
+    {tab === 'mcp' && <section aria-label={t('已连接 MCP')}>
       <McpConnections client={client} theme={theme} onChanged={onChanged} onDirty={setMcpDirty}/>
     </section>}
-    {tab === 'import' && <section className="ln-settings-block" aria-label={t('从本机导入')}>
+    {tab === 'import' && <section className="ln-settings-rows ln-settings-inset" aria-label={t('从本机导入')}>
       <div className="ln-panel-title">
         <div><h3>{t('从客户端选择')}</h3><small>{t('从已连接的电脑导入到 LOOM，不改动原文件')}</small></div>
         <div className="ln-discovery-actions">
@@ -672,9 +670,9 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       </nav>
       {error && <FormMessage error>{error}</FormMessage>}
       {notice && <FormMessage>{notice}</FormMessage>}
-      {discoveryError && <p role="status" className="ln-discovery-note">{catalog
+      {discoveryError && <FormMessage>{catalog
         ? t('暂时读不到客户端配置，先显示上次的结果：{0}', discoveryError)
-        : t('暂时读不到客户端配置：{0}', discoveryError)}</p>}
+        : t('暂时读不到客户端配置：{0}', discoveryError)}</FormMessage>}
       {loading && !catalog && <p className="ln-inspector-empty" aria-busy="true">{t('正在查找客户端里的技能和工具…')}</p>}
       {kind === 'hook' && <FormMessage error>{hookRiskWarning()}</FormMessage>}
       {(!loading || catalog) && <>
@@ -814,7 +812,7 @@ function DeviceCard({ node, busy, onRevoke }: { node: ExecutionNodeRecord; busy:
     cli.pathPresent && cli.availability !== 'path_missing' && !(online && cli.availability === 'last_seen')
   ).map(cli => cli.adapterKind))
   const engineCount = online ? t('已装 {0} 个 AI 引擎', engines.size) : t('上次检测到 {0} 个 AI 引擎', engines.size)
-  return <article className="ln-device-card" data-node-id={node.nodeId} data-node-status={node.status} data-node-role={node.role}>
+  return <article className="ln-settings-rows ln-settings-inset ln-device-card" data-node-id={node.nodeId} data-node-status={node.status} data-node-role={node.role}>
     <header>
       <span className="ln-device-platform" title={node.os ?? undefined}>
         <DevicePlatformIcon os={node.os}/>
@@ -1071,14 +1069,14 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
       {!empty && <div className="ln-device-tools">{connect}</div>}
       {list.refreshError && <FormMessage error>{t('刷新失败，暂时显示上次的电脑列表')}</FormMessage>}
       {list.readError
-        ? <div className="ln-device-card ln-device-empty" role="alert">
+        ? <div className="ln-settings-rows ln-settings-inset ln-device-card ln-device-empty" role="alert">
           <strong>{listFailureDetail(list.readError)}</strong>
           <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
         </div>
         : list.nodes === null && <p role="status">{t('正在读取电脑列表…')}</p>}
       {list.nodes?.map(node => <DeviceCard key={node.nodeId} node={node} busy={busy}
         onRevoke={() => { setError(''); setTyped(''); setRevoking(node) }}/>)}
-      {empty && <div className="ln-device-card ln-device-empty">
+      {empty && <div className="ln-settings-rows ln-settings-inset ln-device-card ln-device-empty">
         <Icon name="computer" size={26}/>
         <strong>{t('还没有连接远程电脑')}</strong>
         {connect}

@@ -1,0 +1,11 @@
+{
+  "web/main.tsx": "import './app.css'; export {ProfileMenu} from './ProfileMenu'; const Settings=lazySurface(()=>import('./Settings'));",
+  "web/ProfileMenu.tsx": "import {createPortal} from 'react-dom'; export const ProfileMenu=()=>createPortal(<div className={open ? 'ln-profile-menu' : 'ln-hidden'} />,document.body);",
+  "web/Settings.tsx": "import './settings.css'; export const Settings = () => <span/>;",
+  "web/app.css": "@import './shared.css'; .ln-profile-menu,.ln-hidden { display:block }",
+  "web/shared.css": ".ln-text-action { white-space:nowrap; flex:none }",
+  "web/settings.css": ".settings { position:relative }",
+  "desktop/main.tsx": "import './styles.css'; export {ProfileMenu} from '../web/ProfileMenu';",
+  "desktop/styles.css": ".desktop .ln-profile-menu,.desktop .ln-hidden { display:block }",
+  "web/style.test.ts": "import {readFileSync} from 'node:fs'; readFileSync(new URL('./settings.css',import.meta.url),'utf8');"
+}

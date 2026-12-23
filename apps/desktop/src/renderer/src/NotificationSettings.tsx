@@ -530,7 +530,7 @@ function NotificationCategoryRow({
   if (!filter) return row
 
   return (
-    <div className="ln-settings-block">
+    <>
       {row}
       <NotificationStatusFilter
         filter={filter}
@@ -547,7 +547,7 @@ function NotificationCategoryRow({
           onChange(filter, next as NotificationPreference[StatusFilterKey], `${filter}:${value}`)
         }}
       />
-    </div>
+    </>
   )
 }
 

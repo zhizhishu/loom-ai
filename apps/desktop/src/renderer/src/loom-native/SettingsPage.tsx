@@ -405,7 +405,7 @@ export function CloudAccountsSection({ environment, theme }: { environment: Busi
   const users = list.users ?? []
   const selfId = port.current?.id ?? ''
   const busy = creating || removing !== null
-  return <section className="ln-settings-block ln-cloud-accounts" aria-label="云账号">
+  return <section className="ln-settings-rows ln-settings-inset ln-cloud-accounts" aria-label="云账号">
     <div className="ln-panel-title">
       <div><h3>云账号</h3><small>只有所有者能新建或移除账号；新建后的一次性口令只显示一次。</small></div>
       <button type="button" className="ln-action" disabled={busy} onClick={() => { void read() }}>重新读取</button>
@@ -496,10 +496,10 @@ export class SectionErrorBoundary extends Component<{ title: string; onRetry(): 
   componentDidCatch(error: unknown) { console.error('设置分区渲染失败', error instanceof Error ? error.message : error) }
   render() {
     if (!this.state.failed) return this.props.children
-    return <div className="ln-settings-error" role="alert">
+    return <FormMessage error>
       <strong>{uiAttribute('{0}暂时打不开', uiAttribute(this.props.title))}</strong>
-      <p>{uiAttribute('其他设置仍然可用；重试只重新加载这一区。')}</p>
+      {' '}{uiAttribute('其他设置仍然可用；重试只重新加载这一区。')}{' '}
       <button type="button" className="ln-action" onClick={() => { this.setState({ failed: false }); this.props.onRetry() }}>{uiAttribute('重试')}</button>
-    </div>
+    </FormMessage>
   }
 }

@@ -164,7 +164,7 @@ export function AboutUpdatesSettingsView({
   return (
     <div className="about-updates-settings" data-update-read-only={readOnly}>
       <div className="about-updates-body">
-        <section className="about-updates-overview" aria-label={uiAttribute("版本与更新")}>
+        <section className="ln-settings-rows ln-settings-inset about-updates-overview" aria-label={uiAttribute("版本与更新")}>
           {/* 标识行只写产品名和真实版本：页头（分区标题）由设置页负责，这里不再画自己的 h1。 */}
           <div className="about-updates-topline">
             <div className="about-identity">
@@ -243,12 +243,12 @@ export function AboutUpdatesSettingsView({
 
         {release && (
           <section
-            className="about-release-section"
+            className="ln-settings-rows ln-settings-inset about-release-section"
             aria-labelledby="about-release-notes-heading"
             data-app-update-release-version={release.version}
           >
             <div className="ln-panel-title about-release-heading">
-              <h2 id="about-release-notes-heading" tabIndex={-1}><UiText zh={"更新日志"} /></h2>
+              <h2 className="ln-settings-section-title" id="about-release-notes-heading" tabIndex={-1}><UiText zh={"更新日志"} /></h2>
               {availableRelease ? <div className="about-release-tabs" role="tablist" aria-label={uiAttribute("日志版本")}>
                 <button ref={availableTabRef} type="button" role="tab" id="about-release-tab-available"
                   aria-controls="about-release-panel-available" aria-selected={!showCurrent} tabIndex={showCurrent ? -1 : 0}

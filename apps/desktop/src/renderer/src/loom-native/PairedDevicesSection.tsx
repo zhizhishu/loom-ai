@@ -19,6 +19,8 @@
  * Host 侧的 Owner/Member 可见性与撤销准入由凭据登记表判定（成员只看到并能撤销自己的设备，
  * 越权与不存在返回同一个 NotFound），这里只如实显示失败并允许重试，不自行假设调用者权限。
  */
+import './settings-primitives.css'
+import './plan-a-devices.css'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { BusinessEnvironment } from '../business-environment'
 import { uiAttribute } from '../interface-language'
@@ -329,9 +331,8 @@ export function PairedDeviceRow({ device, busy, locked = false, current = false,
   const name = tail ? `${label} ${tail}` : label
   const revoked = device.revokedAt !== null
   const state = deviceStateLabel(device)
-  return <article className="ln-native-resource ln-paired-device" data-device-id={device.deviceId} data-device-state={revoked ? 'revoked' : 'active'} data-device-current={current ? 'true' : undefined}>
-    {checkbox ?? <span className="ln-native-type"><Icon name="globe" size={19}/></span>}
-    <div className="ln-native-resource-copy">
+  return <article className="ln-settings-row ln-paired-device" data-device-id={device.deviceId} data-device-state={revoked ? 'revoked' : 'active'} data-device-current={current ? 'true' : undefined}>
+    <div className="ln-paired-device-copy">
       <div className="ln-paired-device-name">
         <strong>{label}{tail && <span className="ln-paired-device-tail">{tail}</span>}</strong>
         {current && <span className="ln-paired-device-current">{uiAttribute('本机')}</span>}
@@ -339,10 +340,12 @@ export function PairedDeviceRow({ device, busy, locked = false, current = false,
       <p>{state} · {uiAttribute('最近使用')} {formatDeviceTime(device.lastUsedAt)}</p>
       <small>{uiAttribute('配对时间')} {formatDeviceTime(device.pairedAt)}</small>
     </div>
+    <div className="ln-settings-row-control">{checkbox}
     {/* 已撤销是真的不能再撤销（原生 disabled）；正在撤销只是这一次请求还在飞，用 aria-disabled
         保住焦点和 Tab 顺序，点击由组件外的互斥位丢弃。 */}
     <button type="button" className="ln-action" disabled={revoked} aria-disabled={busy || locked || undefined} aria-label={uiAttribute('撤销 {0} 的登录', name)}
       onClick={() => { if (revoked || busy || locked) return; onRevoke(device) }}>{revoked ? uiAttribute('已撤销') : busy ? uiAttribute('撤销中…') : uiAttribute('撤销登录')}</button>
+    </div>
   </article>
 }
 
@@ -451,8 +454,8 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
   }
   // 确认框跟最新的 Host 行走（标签、时间可能刚被刷新），找不到就退回开框时的快照。
   const target = confirm ? (rows.find(row => row.deviceId === confirm.deviceId) ?? confirm) : null
-  return <section className="ln-settings-block ln-paired-devices" aria-label={uiAttribute('登录设备')}>
-    <div className="ln-panel-title"><div><h3>{uiAttribute('登录设备')}</h3><small>{uiAttribute('发现陌生设备？撤销登录就能让它退出')}</small></div></div>
+  return <section className="ln-settings-rows ln-paired-devices" aria-label={uiAttribute('登录设备')}>
+    <div className="ln-settings-inset"><h3 className="ln-settings-section-title">{uiAttribute('登录设备')}</h3><small>{uiAttribute('发现陌生设备？撤销登录就能让它退出')}</small></div>
     {list.refreshError && <FormMessage error>{uiAttribute('刷新失败，仍显示上次的设备列表')} · {list.refreshError}</FormMessage>}
     {list.devices === null
       ? list.readError

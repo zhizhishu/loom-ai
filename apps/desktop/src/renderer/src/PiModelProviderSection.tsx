@@ -5,6 +5,7 @@ import { useThreadClient, type ThreadClient } from './camp-client'
 import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
 import { Icon, type IconName } from './loom-native/icons'
+import { FormMessage } from './loom-native/Controls'
 import { SettingRow } from './loom-native/SettingsPrimitives'
 
 type PiLimits = Pick<PiModelProviderSettings,
@@ -378,7 +379,7 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
           </div>
         </div>
       </div>
-      {invalid && <p className="inline-error" role="alert">{invalid}</p>}
+      {invalid && <FormMessage error>{invalid}</FormMessage>}
     </div>
 
     <footer className="pi-provider-footer">
@@ -389,6 +390,6 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
       </button>
     </footer>
     {completed && checkProblem && <p role="status">{uiAttribute('连接已保存，但未确认可用。请在高级选项里检查状态。')}</p>}
-    {error && <p className="inline-error" role="alert">{error}</p>}
+    {error && <FormMessage error>{error}</FormMessage>}
   </form>
 }
