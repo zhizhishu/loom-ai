@@ -92,6 +92,17 @@ describe('personal portable memory settings', () => {
     expect(scope().checked).toBe(false)
   })
 
+  it('does not display a grant when the host does not acknowledge it for this endpoint', async () => {
+    const request = vi.fn<Handle>(async method => method === LOG ? [] : { ...current, allowUnmatched: false })
+    await mount(request)
+    expect(scope().checked).toBe(false)
+    await act(async () => { scope().click() })
+    expect(request.mock.calls.at(-1)).toEqual([CONFIG, { endpointUrl: A, allowUnmatched: true }])
+    expect(status()).toContain('无法确认向量授权状态')
+    expect(findButton('重新读取设置')).toBeDefined()
+    expect(host.querySelector('[type="checkbox"]')).toBeNull()
+  })
+
   it('never reads personal history or offers mutations when the owner check fails', async () => {
     const request = vi.fn<Handle>(async () => { throw new Error('owner_required') })
     await mount(request)
@@ -132,7 +143,7 @@ describe('personal portable memory settings', () => {
     const request = vi.fn<Handle>(async method => {
       if (method === CONFIG) return { ...current, allowUnmatched: false }
       if (method === LOG) return stale ? [change('synthetic-new-head')] : preview
-      if (method === CLEAR) { stale = true; throw new Error('memory_log_changed') }
+      if (method === CLEAR) { stale = true; throw { code: 'CORE_REQUEST_FAILED', message: 'memory_log_changed' } }
       throw new Error('unexpected fixture method')
     })
     await mount(request); await click('清空撤销历史'); await click('确认清空撤销历史')
@@ -144,8 +155,8 @@ describe('personal portable memory settings', () => {
     expect(request.mock.calls.at(-1)).toEqual([CLEAR, { expectedLatestChangeId: 'synthetic-new-head' }])
   })
 
-  it('reports an unsupported clear method without inventing success or falling back to undo', async () => {
-    const request = fixture(current, async () => { throw Object.assign(new Error('synthetic private detail'), { code: 'operation_not_admitted' }) })
+  it.each(['operation_not_admitted', 'renderer_core_method_unsupported'])('reports unsupported clear (%s) without inventing success or falling back to undo', async code => {
+    const request = fixture(current, async () => { throw Object.assign(new Error('synthetic private detail'), { code }) })
     await mount(request); await click('清空撤销历史'); await click('确认清空撤销历史')
     expect(status()).toBe('此服务不支持清空撤销历史，请升级服务后再试。')
     expect(host.textContent).not.toContain('synthetic private detail')

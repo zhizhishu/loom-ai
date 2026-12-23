@@ -16,7 +16,7 @@ function configReply(value: Config): Config {
 function isFailure(error: unknown, ...codes: string[]) {
   if (!error || typeof error !== 'object') return false
   return ('code' in error && codes.includes(String(error.code))) ||
-    (error instanceof Error && codes.includes(error.message))
+    ('message' in error && typeof error.message === 'string' && codes.includes(error.message))
 }
 const empty: Config = { enabled: false, endpointUrl: '', model: '', hasApiKey: false }
 
@@ -133,7 +133,7 @@ function Connection({ client }: { client: ThreadClient }) {
       if (!Number.isSafeInteger(receipt?.cleared) || receipt.cleared < 1) throw new Error()
     } catch (error) {
       setChanges(null)
-      setMessage(isFailure(error, 'operation_not_admitted', 'method_not_found', '-32601', '尚未开放此 Web 操作：memory.muse.clear_log')
+      setMessage(isFailure(error, 'operation_not_admitted', 'renderer_core_method_unsupported', 'method_not_found', '-32601', '尚未开放此 Web 操作：memory.muse.clear_log')
         ? t('此服务不支持清空撤销历史，请升级服务后再试。')
         : isFailure(error, 'memory_log_changed') ? t('撤销历史已变更。请刷新记录，然后重新确认。')
         : t('无法确认撤销历史已清空。请刷新记录；若服务不支持此操作，请先升级。'))
