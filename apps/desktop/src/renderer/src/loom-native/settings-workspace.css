@@ -10,6 +10,7 @@
 .ln-external-state{display:inline-flex;align-items:center;gap:5px}
 .ln-external-state::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
 .ln-external-state.is-connected{color:var(--ln-success)}
+.ln-discovery-note{color:var(--ln-muted)}
 .ln-discovery-home label{display:grid;gap:6px}
 .ln-discovery-home input{min-width:0;width:100%;box-sizing:border-box}
 .ln-capability-tabs.ln-segment-tabs{width:100%;max-width:100%;box-sizing:border-box}
