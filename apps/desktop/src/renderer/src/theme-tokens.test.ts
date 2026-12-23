@@ -474,12 +474,10 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.composer-attachment-card\s*\{[^}]*max-width:\s*min\(var\(--user-composer-max-width\), var\(--user-file-card-max-width\)\)/)
     expect(css).toMatch(/\.structured-mention-placeholder\s*\{[^}]*position:\s*absolute[^}]*pointer-events:\s*none/)
     expect(css).not.toContain('.composer.suppress-reply-focus-ring')
-    expect(css).toMatch(/\.composer-continuation\s*\{[^}]*background:\s*transparent|\.composer-continuation\s*\{[^}]*color:/)
     expect(css).toContain('--conversation-wide-width: 1040px;')
     expect(css).toContain('--conversation-composer-width: 1040px;')
     expect(css).toContain('--conversation-user-message-surface: #f5f5f4;')
     expect(css).toContain('--conversation-user-message-surface: #24282b;')
-    expect(css).toMatch(/\.composer-route-rail\s*\{[^}]*width:\s*min\(var\(--conversation-composer-width\), 100%\)[^}]*min-height:\s*34px/)
     expect(css).not.toContain('.message-surface.has-delivery .message-copy-button')
     expect(css).toMatch(
       /@media\s*\(min-width:\s*1800px\)\s*\{\s*:root\s*\{[^}]*--conversation-composer-width:\s*1440px/
@@ -513,30 +511,14 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('keeps the Composer on its responsive centered track with split tool and send actions', () => {
-    expect(css).toMatch(
-      /\.composer-box\s*\{[^}]*width:\s*min\(var\(--conversation-composer-width\),\s*100%\)/
-    )
-    expect(css).toMatch(/\.composer-action-row\s*\{[^}]*justify-content:\s*space-between/)
-    expect(css).toMatch(/\.composer-tools, \.composer-actions\s*\{[^}]*gap:\s*5px/)
     expect(css).toMatch(/\.composer-attachment-button\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/)
-    expect(css).toMatch(/\.composer-hint\s*\{[^}]*display:\s*inline-flex[^}]*white-space:\s*nowrap/)
-    expect(css).toMatch(/\.composer-hint-visual\s*\{[^}]*display:\s*inline-flex[^}]*gap:\s*4px/)
-    expect(css).toMatch(/\.composer-hint kbd\s*\{[^}]*min-width:\s*20px[^}]*height:\s*18px[^}]*border:\s*1px solid var\(--line\)/)
-    expect(css).toMatch(/@media\s*\(max-width:\s*760px\)\s*\{[^}]*\.composer-hint\s*\{[^}]*display:\s*none/)
-    expect(css).toMatch(/\.composer-send\s*\{[^}]*min-height:\s*28px/)
-    expect(css).toMatch(/\.composer-primary-action\s*\{[^}]*width:\s*32px[^}]*height:\s*32px/)
-    expect(css).toMatch(/\.composer-primary-action\.is-stop\s*\{[^}]*border-color:\s*var\(--conversation-control-line\)[^}]*background:\s*var\(--surface-subtle\)/)
-    expect(css).toMatch(/\.composer-primary-action-spinner\s*\{[^}]*animation:\s*composer-primary-action-spin/)
   })
 
   it('keeps long Composer input internally scrollable without covering its actions', () => {
-    expect(css).toMatch(/\.composer-box\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*auto\) auto/)
-    expect(css).toMatch(/\.composer-input\s*\{[^}]*min-height:\s*0/)
     expect(css).toMatch(/\.structured-mention-composer\s*\{[^}]*min-height:\s*0/)
     expect(css).toMatch(
       /\.structured-mention-editor\s*\{[^}]*max-height:\s*min\(180px,\s*26vh\)[^}]*overflow-y:\s*auto[^}]*overscroll-behavior:\s*contain/
     )
-    expect(css).toMatch(/\.composer-action-row\s*\{[^}]*z-index:\s*1[^}]*justify-content:\s*space-between[^}]*background:\s*var\(--input\)/)
   })
 
   it('keeps Thread details on a themed popover with row-level member menus', () => {
