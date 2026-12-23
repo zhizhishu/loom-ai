@@ -1034,7 +1034,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         {runLiveToolRow(run)}
         {thinkingShell(run)}
         {waitingRuns.has(run.id)
-          ? <p role="status">{displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')} · 等你回答</p>
+          ? <p className="ln-member-system-line" role="status">{displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')} · 等你回答</p>
           : <RunningActivity label={`${displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}正在处理`}
             stopping={stoppingRunIds.includes(run.id) || run.cancelRequestedAt !== null}
             onStop={onStopRun ? () => onStopRun(run) : undefined}/>}

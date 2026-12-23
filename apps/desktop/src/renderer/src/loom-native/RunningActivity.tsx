@@ -218,11 +218,7 @@ export function ThinkingLoader({
   )
 }
 
-/**
- * Mikka `components/agents/agent-activity/index.tsx:198-212` 的 working 行：固定 28px 高、
- * `role="status"` 的一行，内容是 `ThinkingLoader size="sm" phases={[liveLabel]}`。
- * 位置沿用本壳既有的 `ln-running-status`（ConversationView 里 run 正在跑的那一格）。
- */
+/** Working rows use the same quiet transcript line as terminal events. */
 export function RunningActivity({ label, className, stopping = false, onStop }: {
   label: string
   className?: string
@@ -230,12 +226,12 @@ export function RunningActivity({ label, className, stopping = false, onStop }: 
   onStop?(): void
 }) {
   return (
-    <div
+    <p
       className={['ln-running-status', className].filter(Boolean).join(' ')}
       data-state={stopping ? 'stopping' : 'working'}
       aria-busy="true"
     >
-      <ThinkingLoader size="sm" phases={[label]}/>
+      <ThinkingLoader size="sm" variant="plain" phases={[label]}/>
       {onStop && <button
         type="button"
         className="ln-action is-danger"
@@ -244,7 +240,7 @@ export function RunningActivity({ label, className, stopping = false, onStop }: 
         disabled={stopping}
         onClick={onStop}
       >{stopping ? uiAttribute('正在停止…') : uiAttribute('停止')}</button>}
-    </div>
+    </p>
   )
 }
 
@@ -298,9 +294,9 @@ export function RunActivityLine({ run, now }: {
   now?: string
 }) {
   return (
-    <div className="ln-run-activity" data-state={run.status} data-run-id={run.id}>
+    <p className="ln-run-activity" data-state={run.status} data-run-id={run.id}>
       <span role="status">{runActivitySummary(run, now)}</span>
-    </div>
+    </p>
   )
 }
 
@@ -323,7 +319,7 @@ export function RunActivityHistory({ runs, agents, sending = false, onRetry }: {
     const presentation = agentRunPresentation(run)
     const terminal = ['succeeded', 'failed', 'cancelled'].includes(run.status)
     const reason = run.status === 'failed' && run.failure ? runtimeFailureMessage(run.failure) : null
-    return <div className="ln-settings-row ln-activity-row" key={run.id} data-state={run.status} data-run-id={run.id}>
+    return <div className="ln-activity-row" key={run.id} data-state={run.status} data-run-id={run.id}>
       <span className="ln-activity-who"><strong>{agents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}</strong>{reason && <small>{reason}</small>}</span>
       <span className="ln-activity-state">{terminal ? runActivitySummary(run) : presentation.label}</span>
       {run.status === 'failed' && onRetry && (() => { const ux = manualRetryUx(run, runs); return ux !== 'hidden' && <button type="button" className="ln-action" disabled={sending || ux === 'automatic'} title={ux === 'automatic' ? uiAttribute('自动重试最多 3 次，全部失败后才需要手动重试。') : uiAttribute('重试前先检查已有成果，不重复外部操作。')} onClick={onRetry}>{sending ? uiAttribute('正在重试…') : ux === 'automatic' ? uiAttribute('自动重试中') : uiAttribute('重试')}</button> })()}

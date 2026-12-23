@@ -34,6 +34,20 @@
 .ln-run-completion .ln-run-criteria{margin:8px 0 0;padding-left:18px}.ln-run-completion .ln-run-criteria li{margin:5px 0;line-height:1.6}.ln-run-completion .ln-text-action{margin:4px 8px 0 8px}
 .ln-run-completion .ln-run-commands{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:5px}.ln-run-completion .ln-run-commands li{display:flex;gap:8px;align-items:baseline;line-height:1.5}.ln-run-completion .ln-run-commands code{font-size:12px;overflow-wrap:anywhere}.ln-run-completion .ln-run-commands span{color:var(--ln-muted);font-size:12px;white-space:nowrap}
 
+.ln-running-status,.ln-run-activity,.ln-run-event-line,.ln-member-system-line,.ln-subagent-line,.ln-wake-restore{
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:8px 0;margin:0;
+  min-width:0;color:var(--ln-muted);font-size:12px;line-height:20px;text-align:center;overflow-wrap:anywhere
+}
+.ln-run-event-chip{max-width:min(100%,16rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offset:3px}
+.ln-subagent-pulse,.ln-subagent-state,.ln-subagent-detail{min-width:0;max-width:100%}
+.ln-subagent-detail{font:inherit}
+
+.ln-activity-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 12px;padding:12px 16px;border-bottom:1px solid var(--ln-line);font-size:14px}
+.ln-activity-who{display:grid;flex:1 1 12ch;min-width:0;gap:4px;overflow-wrap:anywhere}
+.ln-activity-who small,.ln-activity-state{max-width:100%;color:var(--ln-muted);font-size:12px;overflow-wrap:anywhere}
+.ln-activity-row[data-state="failed"] .ln-activity-state{color:var(--ln-danger)}
+
 /* Chat tool activity: one quiet line collapsed, a container-low panel opened.
    Every .tool-* rule is scoped under .ln-chat-tools so the legacy desktop tree keeps its own CSS. */
 .ln-chat-tools-shell{min-width:0;max-width:100%;margin:var(--ln-space-2) 0 0;font-size:13px;line-height:20px;color:var(--ln-muted)}
@@ -169,6 +183,7 @@
 /* Keep the label readable on touch-sized rows. */
 @media (max-width:520px),(hover:none),(pointer:coarse){
   .ln-thinking-toggle,.ln-chat-tools-toggle,.ln-chat-tools summary:is(.tool-call-summary,.tool-group-summary,.modified-file-summary),:is(.ln-run-diagnostics,.ln-run-failure-code,.ln-run-failure-guide,.ln-send-diagnostics,.ln-system-records)>summary{min-height:44px}
+  button.ln-run-event-chip{min-width:44px;min-height:44px}
   .ln-chat-tools .command-expand-cue{opacity:1}
 }
 /* Reduced motion: collapse becomes an in-place fade; chevrons snap; spinners keep spinning. */
