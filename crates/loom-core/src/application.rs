@@ -44412,6 +44412,21 @@ for line in sys.stdin:
         let config = reply.result.unwrap();
         assert_eq!(config["allowUnmatched"], false);
         assert!(config.get("apiKey").is_none());
+        // Configure only; no recall or network call is part of this RPC test.
+        let endpoint = "https://synthetic.example.invalid/v1";
+        let setup = patch(true, json!({"enabled":true,"endpointUrl":endpoint}));
+        let reply = response_for_request(&core, &setup, Instant::now()).await;
+        let saved = reply.result.unwrap();
+        assert_eq!(saved["enabled"], true);
+        assert_eq!(saved["allowUnmatched"], false);
+        let on = patch(true, json!({
+            "endpointUrl":saved["endpointUrl"],"allowUnmatched":true
+        }));
+        let reply = response_for_request(&core, &on, Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["allowUnmatched"], true);
+        let read = patch(true, json!({}));
+        let reply = response_for_request(&core, &read, Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["allowUnmatched"], true);
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }

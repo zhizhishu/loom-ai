@@ -504,23 +504,45 @@ mod tests {
             let names: Vec<_> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
             for name in ["memory_clear_log", "memory.muse.clear_log"] {
                 assert!(!names.contains(&name));
-                assert!(!allowed_args(name, worker, &json!({"expectedLatestChangeId":"test"})));
+                assert!(!allowed_args(
+                    name,
+                    worker,
+                    &json!({"expectedLatestChangeId":"test"})
+                ));
             }
-            let memory_names: Vec<_> = names.into_iter().filter(|n| n.starts_with("memory")).collect();
+            let memory_names: Vec<_> = names
+                .into_iter()
+                .filter(|n| n.starts_with("memory"))
+                .collect();
             if worker {
                 assert!(memory_names.is_empty());
             } else {
-                assert_eq!(memory_names, ["memory_recall", "memory_remember", "memory_forget", "memory_undo"]);
+                assert_eq!(
+                    memory_names,
+                    ["memory_recall", "memory_remember", "memory_forget", "memory_undo"]
+                );
                 let remove = tools.iter().find(|t| t["name"] == "memory_forget").unwrap();
                 assert!(remove["description"].as_str().unwrap().contains("可撤销"));
             }
         }
         let dir = std::env::temp_dir().join(new_token().unwrap());
-        let item = memory(&dir, "memory_remember", &json!({"text":"synthetic orchard umbrella"})).await.unwrap();
-        let removed = memory(&dir, "memory_forget", &json!({"id":item["id"]})).await.unwrap();
-        let restored = memory(&dir, "memory_undo", &json!({"changeId":removed["changeId"]})).await.unwrap();
+        let item = memory(
+            &dir,
+            "memory_remember",
+            &json!({"text":"synthetic orchard umbrella"}),
+        )
+        .await
+        .unwrap();
+        let removed = memory(&dir, "memory_forget", &json!({"id":item["id"]}))
+            .await
+            .unwrap();
+        let restored = memory(&dir, "memory_undo", &json!({"changeId":removed["changeId"]}))
+            .await
+            .unwrap();
         assert_eq!(restored, json!({"restored":true}));
-        let found = memory(&dir, "memory_recall", &json!({"query":"orchard"})).await.unwrap();
+        let found = memory(&dir, "memory_recall", &json!({"query":"orchard"}))
+            .await
+            .unwrap();
         assert_eq!(found[0]["id"], item["id"]);
         fs::remove_dir_all(dir).unwrap();
     }
