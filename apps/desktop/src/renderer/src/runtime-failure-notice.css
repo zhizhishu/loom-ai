@@ -1,8 +1,9 @@
 .runtime-failure-notice { display: grid; min-width: 0; gap: 4px; padding: 8px 12px; border-radius: 9px; color: var(--ln-danger, #b33540); background: color-mix(in srgb, currentColor 10%, transparent); overflow-wrap: anywhere; }
 .runtime-failure-notice.origin-compatibility, .runtime-failure-notice.origin-environment { color: light-dark(#81530a, #f0c778); }
 .runtime-failure-notice.origin-unknown { color: var(--ln-muted, GrayText); }
-.runtime-failure-notice > strong { font-size: 14px; line-height: 1.5; }
-.runtime-failure-notice > p { margin: 0; color: var(--ln-text, CanvasText); font-size: 14px; line-height: 1.5; white-space: pre-line; }
+.runtime-failure-notice > strong, .agent-run-runtime-failure > :where(.runtime-failure-reason) { font-size: 14px; font-weight: 700; line-height: 1.5; }
+.runtime-failure-notice > p { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-line; }
+.runtime-failure-next-step { color: var(--ln-text, CanvasText); }
 .runtime-failure-diagnostics { min-width: 0; }
 .runtime-failure-facts { display: grid; gap: 4px; margin-block: 8px; }
 .runtime-failure-facts dd { margin-inline: 0; }
