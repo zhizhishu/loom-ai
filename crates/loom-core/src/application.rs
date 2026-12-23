@@ -14365,11 +14365,7 @@ impl Core {
                     .unwrap_or(&configured_model);
                 let mem_refs: Vec<&str> = mem_texts.iter().map(String::as_str).collect();
                 let inbox = loom_core::muse_fastloop::thread_inbox(thread.as_str());
-                let mut history = p
-                    .get("history")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let mut history = loom_core::muse_fastloop::safe_chat_history(p.get("history"));
                 history.push(json!({"role": "user", "content": prompt}));
                 let public_reasoning =
                     effort.as_deref() != Some("off") && effort.as_deref() != Some("none");
@@ -14594,6 +14590,7 @@ impl Core {
                 }
             }
             "memory.muse.log"
+            | "memory.muse.clear_log"
             | "memory.muse.undo"
             | "memory.muse.tidy"
             | "memory.muse.embedding_config" => {
@@ -14601,6 +14598,33 @@ impl Core {
                     request.client.is_desktop() || request.is_owner,
                     "owner_required"
                 );
+                if request.method == "memory.muse.clear_log" {
+                    let expected = request
+                        .params
+                        .as_object()
+                        .filter(|p| p.len() == 1)
+                        .and_then(|p| p.get("expectedLatestChangeId"))
+                        .and_then(Value::as_str)
+                        .filter(|id| {
+                            !id.is_empty()
+                                && id.len() <= 128
+                                && id.trim() == *id
+                                && !id.contains(char::is_control)
+                        })
+                        .context("invalid_clear_log_request")?;
+                    let mut store = loom_core::muse_memory::MemoryStore::open(&self.data_dir)
+                        .map_err(|_| anyhow::anyhow!("memory_log_clear_failed"))?;
+                    let cleared = store.clear_log(expected).map_err(|error| match error {
+                        rusqlite::Error::InvalidQuery => {
+                            anyhow::anyhow!("invalid_clear_log_request")
+                        }
+                        rusqlite::Error::QueryReturnedNoRows => {
+                            anyhow::anyhow!("memory_log_changed")
+                        }
+                        _ => anyhow::anyhow!("memory_log_clear_failed"),
+                    })?;
+                    return Ok(json!({"cleared": cleared}));
+                }
                 let p = request.params.as_object().context("memory_parameters")?;
                 let mut store = loom_core::muse_memory::MemoryStore::open(&self.data_dir)?;
                 match request.method.as_str() {
@@ -14628,7 +14652,8 @@ impl Core {
                             .filter(|v| p.len() == 1 && v.len() <= 128)
                             .context("invalid_tidy_request")?;
                         let ops: Vec<loom_core::muse_memory::TidyOp> =
-                            serde_json::from_value(json!(ops))?;
+                            serde_json::from_value(json!(ops))
+                                .map_err(|_| anyhow::anyhow!("invalid_tidy_request"))?;
                         Ok(json!({"changeIds":store.tidy(&ops)?}))
                     }
                     _ if p.is_empty() => Ok(store.embedding_config()?),
@@ -14636,8 +14661,10 @@ impl Core {
                         anyhow::ensure!(
                             p.keys().all(|k| matches!(
                                 k.as_str(),
-                                "enabled" | "endpointUrl" | "model" | "apiKey"
-                            )),
+                                "enabled" | "endpointUrl" | "model" | "apiKey" | "allowUnmatched"
+                            )) && ["enabled", "allowUnmatched"]
+                                .iter()
+                                .all(|k| p.get(*k).is_none_or(Value::is_boolean)),
                             "invalid_embedding_settings"
                         );
                         // Direct private sidecar write; no command receipt or event carries these params.
@@ -44283,6 +44310,149 @@ for line in sys.stdin:
             current_runtime_platform_blocker_with_enabled(&enabled, AdapterKind::ClaudeCodeCli)
                 .expect("an explicitly disabled Claude is refused even when selected");
         assert_eq!(blocker.code, "runtime_disabled_by_policy");
+    }
+
+    #[tokio::test]
+    async fn muse_clear_log_checks_authority_preview_and_safe_rpc_errors() {
+        use loom_core::draft_client::DraftClient;
+        use loom_core::muse_memory::MemoryStore;
+
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
+        let core = Arc::new(test_core_for_database(&root, database).unwrap());
+        let web = DraftClient::verified_web(&"a".repeat(64)).unwrap();
+        let clear = |client, is_owner, params| Request {
+            client,
+            is_owner,
+            id: json!(1),
+            method: "memory.muse.clear_log".into(),
+            params,
+        };
+        let fake_value = "sk-test-private-fixture";
+        let denied = clear(
+            web.clone(),
+            false,
+            json!({"isOwner":true,"expectedLatestChangeId":fake_value}),
+        );
+        let reply = response_for_request(&core, &denied, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "owner_required");
+        assert!(
+            !core
+                .data_dir
+                .join("loom-sidecar/muse-memory.sqlite")
+                .exists()
+        );
+        for invalid in [
+            Value::Null,
+            json!({}),
+            json!({"expectedLatestChangeId":false}),
+            json!({"expectedLatestChangeId":""}),
+            json!({"expectedLatestChangeId":" bad"}),
+            json!({"expectedLatestChangeId":"bad\nid"}),
+            json!({"expectedLatestChangeId":"x".repeat(129)}),
+            json!({"expectedLatestChangeId":"valid","apiKey":fake_value}),
+        ] {
+            let bad = clear(web.clone(), true, invalid);
+            let reply = response_for_request(&core, &bad, Instant::now()).await;
+            let err = reply.error.unwrap();
+            assert_eq!(err.message, "invalid_clear_log_request");
+            assert!(!err.details.to_string().contains(fake_value));
+        }
+        let mut store = MemoryStore::open(&core.data_dir).unwrap();
+        let first = store.remember("synthetic orchard", "user", false).unwrap();
+        let old = store.forget(&first.id).unwrap();
+        let second = store.remember("synthetic umbrella", "user", false).unwrap();
+        let latest = store.forget(&second.id).unwrap();
+        let preview = json!({"expectedLatestChangeId":latest});
+        for (owner, params, message) in [
+            (false, preview.clone(), "owner_required"),
+            (
+                true,
+                json!({"expectedLatestChangeId":old}),
+                "memory_log_changed",
+            ),
+            (
+                true,
+                json!({"expectedLatestChangeId":fake_value}),
+                "memory_log_changed",
+            ),
+        ] {
+            let rejected = clear(web.clone(), owner, params);
+            let reply = response_for_request(&core, &rejected, Instant::now()).await;
+            assert_eq!(reply.error.unwrap().message, message);
+            assert_eq!(store.changes().unwrap().len(), 2);
+        }
+        let owner = clear(web, true, preview.clone());
+        let reply = response_for_request(&core, &owner, Instant::now()).await;
+        assert_eq!(reply.result, Some(json!({"cleared":2})));
+        let empty = clear(DraftClient::default(), false, preview);
+        let reply = response_for_request(&core, &empty, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "memory_log_changed");
+        let next = store.remember("synthetic notebook", "user", false).unwrap();
+        let id = store.forget(&next.id).unwrap();
+        let desktop = clear(
+            DraftClient::default(),
+            false,
+            json!({"expectedLatestChangeId":id}),
+        );
+        let reply = response_for_request(&core, &desktop, Instant::now()).await;
+        assert_eq!(reply.result, Some(json!({"cleared":1})));
+        assert!(store.changes().unwrap().is_empty());
+        drop(store);
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn muse_vector_rpc_accepts_only_boolean_consent_without_echoing_values() {
+        use loom_core::draft_client::DraftClient;
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
+        let core = Arc::new(test_core_for_database(&root, database).unwrap());
+        let patch = |is_owner, params| Request {
+            client: DraftClient::verified_web(&"b".repeat(64)).unwrap(),
+            is_owner,
+            id: json!(1),
+            method: "memory.muse.embedding_config".into(),
+            params,
+        };
+        let denied = patch(false, json!({"allowUnmatched":false}));
+        let reply = response_for_request(&core, &denied, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "owner_required");
+        for value in [json!("sk-test-private-fixture"), json!(1), Value::Null] {
+            let bad = patch(true, json!({"allowUnmatched":value}));
+            let reply = response_for_request(&core, &bad, Instant::now()).await;
+            let err = reply.error.unwrap();
+            assert_eq!(err.message, "invalid_embedding_settings");
+            assert_eq!(err.details, json!({}));
+        }
+        let mut bad_tidy = patch(true, json!({"ops":["sk-test-private-tidy"]}));
+        bad_tidy.method = "memory.muse.tidy".into();
+        let reply = response_for_request(&core, &bad_tidy, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "invalid_tidy_request");
+        let off = patch(true, json!({"allowUnmatched":false}));
+        let reply = response_for_request(&core, &off, Instant::now()).await;
+        let config = reply.result.unwrap();
+        assert_eq!(config["allowUnmatched"], false);
+        assert!(config.get("apiKey").is_none());
+        // Configure only; no recall or network call is part of this RPC test.
+        let endpoint = "https://synthetic.example.invalid/v1";
+        let setup = patch(true, json!({"enabled":true,"endpointUrl":endpoint}));
+        let reply = response_for_request(&core, &setup, Instant::now()).await;
+        let saved = reply.result.unwrap();
+        assert_eq!(saved["enabled"], true);
+        assert_eq!(saved["allowUnmatched"], false);
+        let on = patch(
+            true,
+            json!({
+                "endpointUrl":saved["endpointUrl"],"allowUnmatched":true
+            }),
+        );
+        let reply = response_for_request(&core, &on, Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["allowUnmatched"], true);
+        let read = patch(true, json!({}));
+        let reply = response_for_request(&core, &read, Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["allowUnmatched"], true);
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// The `runtime.status.get` payload must carry the same four canonical ids

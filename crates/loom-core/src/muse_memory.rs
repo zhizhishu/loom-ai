@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use crate::memory_secret::contains_secret;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,6 +22,12 @@ pub struct MemoryItem {
     pub pinned: bool,
     pub created_at: i64,
 }
+impl MemoryItem {
+    fn contains_credential(&self) -> bool {
+        contains_secret(&self.text) || contains_secret(&self.source)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct MemoryChange {
     pub id: String,
@@ -224,6 +231,9 @@ fn new_item(text: &str, source: &str, pinned: bool) -> MemoryItem {
     }
 }
 fn insert(db: &Connection, item: &MemoryItem) -> Result<()> {
+    if item.contains_credential() {
+        return Err(invalid());
+    }
     db.execute(
         "INSERT INTO memories(id,text,source,pinned,created_at) VALUES(?1,?2,?3,?4,?5)",
         params![
@@ -240,8 +250,9 @@ fn all(db: &Connection) -> Result<Vec<MemoryItem>> {
     let mut stmt = db.prepare(
         "SELECT id,text,source,pinned,created_at FROM memories ORDER BY created_at DESC,rowid DESC",
     )?;
-    let items = stmt.query_map([], row)?.collect();
-    items
+    let mut items = stmt.query_map([], row)?.collect::<Result<Vec<_>>>()?;
+    items.retain(|m| !m.contains_credential());
+    Ok(items)
 }
 fn get(db: &Connection, id: &str) -> Result<MemoryItem> {
     db.query_row(
@@ -269,6 +280,13 @@ fn record(
     before: &[MemoryItem],
     after: Option<&MemoryItem>,
 ) -> Result<String> {
+    if before
+        .iter()
+        .chain(after)
+        .any(MemoryItem::contains_credential)
+    {
+        return Err(invalid());
+    }
     let id = format!("change_{}", Uuid::new_v4().simple());
     db.execute(
         "INSERT INTO memory_log(id,op,before,after) VALUES(?1,?2,?3,?4)",
@@ -366,8 +384,40 @@ impl MemoryStore {
         let mut s = self
             .db
             .prepare("SELECT id,op,before,after FROM memory_log ORDER BY rowid DESC LIMIT 100")?;
-        let rows = s.query_map([], change)?.collect();
-        rows
+        let mut rows = s.query_map([], change)?.collect::<Result<Vec<_>>>()?;
+        // Keep the actual history head for confirmation without exposing a legacy credential.
+        for c in &mut rows {
+            for m in c.before.iter_mut().chain(c.after.iter_mut()) {
+                if m.contains_credential() {
+                    m.text = "[redacted]".into();
+                    m.source = "[redacted]".into();
+                }
+            }
+        }
+        Ok(rows)
+    }
+    pub fn clear_log(&mut self, expected_latest_change_id: &str) -> Result<usize> {
+        if expected_latest_change_id.is_empty()
+            || expected_latest_change_id.len() > 128
+            || expected_latest_change_id.trim() != expected_latest_change_id
+            || expected_latest_change_id.contains(char::is_control)
+        {
+            return Err(invalid());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let latest: String = tx.query_row(
+            "SELECT id FROM memory_log ORDER BY rowid DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )?;
+        if latest != expected_latest_change_id {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        let cleared = tx.execute("DELETE FROM memory_log", [])?;
+        tx.commit()?;
+        Ok(cleared)
     }
     /// An explicit Owner request may forget a protected item. Automatic tidy may not.
     pub fn forget(&mut self, id: &str) -> Result<String> {
@@ -385,6 +435,13 @@ impl MemoryStore {
             [id],
             change,
         )?;
+        if c.before
+            .iter()
+            .chain(c.after.as_ref())
+            .any(MemoryItem::contains_credential)
+        {
+            return Err(invalid());
+        }
         if let Some(item) = c.after {
             if get(&tx, &item.id)? != item {
                 return Err(invalid());
@@ -440,7 +497,10 @@ impl MemoryStore {
                 .map(|id| get(&tx, id).optional())
                 .collect::<Result<Option<Vec<_>>>>()?;
             let Some(before) = before else { continue };
-            if before.iter().any(|m| m.pinned || m.source == "user") {
+            if before
+                .iter()
+                .any(|m| m.pinned || m.source == "user" || m.contains_credential())
+            {
                 continue;
             }
             if duplicates_only
@@ -453,7 +513,10 @@ impl MemoryStore {
                 continue;
             }
             let after = if merge {
-                if op.text.len() > 32_768 || !no_new_words(&op.text, &before) {
+                if op.text.len() > 32_768
+                    || contains_secret(&op.text)
+                    || !no_new_words(&op.text, &before)
+                {
                     continue;
                 }
                 Some(new_item(op.text.trim(), "tidy", false))
@@ -488,19 +551,30 @@ impl MemoryStore {
     }
     pub fn set_embedding_config(&self, patch: &Value) -> Result<Value> {
         let obj = patch.as_object().ok_or_else(invalid)?;
-        if obj
-            .keys()
-            .any(|k| !matches!(k.as_str(), "endpointUrl" | "enabled" | "apiKey" | "model"))
-        {
+        if obj.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "endpointUrl" | "enabled" | "apiKey" | "model" | "allowUnmatched"
+            )
+        }) {
             return Err(invalid());
         }
+        // Bind the grant to the persisted endpoint under the same write lock as its update.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let mut cfg = self.settings()?;
+        let mut endpoint_changed = false;
+        let previously_enabled = cfg.enabled;
         if let Some(val) = obj.get("endpointUrl") {
             let endpoint = val.as_str().ok_or_else(invalid)?.trim();
             if !endpoint.is_empty() && embedding_url(endpoint).is_none() {
                 return Err(invalid());
             }
             if cfg.endpoint_url != endpoint {
+                endpoint_changed = true;
+                cfg.allow_unmatched = false;
                 cfg.api_key.clear();
                 cfg.enabled = false;
             }
@@ -524,14 +598,23 @@ impl MemoryStore {
         if let Some(v) = obj.get("enabled") {
             cfg.enabled = v.as_bool().ok_or_else(invalid)?;
         }
+        if let Some(v) = obj.get("allowUnmatched") {
+            let grant = v.as_bool().ok_or_else(invalid)?;
+            if grant && !obj.contains_key("endpointUrl") {
+                return Err(invalid());
+            }
+            cfg.allow_unmatched = grant && previously_enabled && !endpoint_changed;
+        }
         if cfg.endpoint_url.is_empty() {
             cfg.enabled = false;
             cfg.api_key.clear();
         }
+        if !cfg.enabled {
+            cfg.allow_unmatched = false;
+        }
         if !cfg.api_key.is_empty() {
             verify_private_store(&self.db)?;
         }
-        let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO memory_meta(key,value) VALUES('embedding',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             [serde_json::to_string(&cfg).map_err(|_|invalid())?])?;
         tx.execute("DELETE FROM memory_meta WHERE key='embedding_api_key'", [])?;
@@ -557,6 +640,7 @@ impl MemoryStore {
             && !items.is_empty()
             && !query.trim().is_empty()
             && query.len() <= 4096
+            && !contains_secret(query)
             && limit > 0
         {
             let profile = hash(&format!("{}\n{}", cfg.endpoint_url, cfg.model));
@@ -565,7 +649,12 @@ impl MemoryStore {
             let mut slots = Vec::new();
             let mut vectors = BTreeMap::new();
             let mut visited = BTreeSet::new();
-            for i in lexical.iter().copied().chain(0..items.len()) {
+            let mut cached_digests = None;
+            for (i, matched) in lexical
+                .iter()
+                .map(|&i| (i, true))
+                .chain((0..items.len()).map(|i| (i, false)))
+            {
                 if !visited.insert(i) {
                     continue;
                 }
@@ -574,6 +663,27 @@ impl MemoryStore {
                 }
                 let m = &items[i];
                 let digest = hash(&m.text);
+                if !matched && !cfg.allow_unmatched {
+                    // Probe the profile index once, not once per unrelated local memory.
+                    if cached_digests.is_none() {
+                        let mut stmt = self
+                            .db
+                            .prepare("SELECT digest FROM memory_vectors WHERE profile=?1")?;
+                        let keys = stmt
+                            .query_map([&profile], |r| r.get(0))?
+                            .collect::<Result<BTreeSet<String>>>()?;
+                        if keys.is_empty() {
+                            break;
+                        }
+                        cached_digests = Some(keys);
+                    }
+                    if !cached_digests
+                        .as_ref()
+                        .is_some_and(|keys| keys.contains(&digest))
+                    {
+                        continue;
+                    }
+                }
                 let cached: Option<Vec<u8>> = self
                     .db
                     .query_row(
@@ -584,13 +694,13 @@ impl MemoryStore {
                     .optional()?;
                 if let Some(v) = cached.and_then(|raw| decode_vector(&raw)) {
                     vectors.insert(i, v);
-                } else if bytes + m.text.len() <= 32_768 {
+                } else if (matched || cfg.allow_unmatched) && bytes + m.text.len() <= 32_768 {
                     bytes += m.text.len();
                     batch.push(m.text.clone());
                     slots.push((i, digest));
                 }
             }
-            if visited.is_empty() || slots.is_empty() && vectors.is_empty() {
+            if (slots.is_empty() && vectors.is_empty()) || self.settings()? != cfg {
                 return self.search_idf(query, limit);
             }
             if let Some(response) = fetch_vectors(&cfg, &batch).await {
@@ -632,7 +742,9 @@ impl MemoryStore {
             if out.len() >= limit {
                 break;
             }
-            if let Some(current) = get(&self.db, &items[i].id).optional()? {
+            if let Some(current) = get(&self.db, &items[i].id).optional()?
+                && !current.contains_credential()
+            {
                 out.push(current);
             }
         }
@@ -643,6 +755,8 @@ impl MemoryStore {
 #[derive(PartialEq, Serialize, Deserialize)]
 struct EmbeddingSettings {
     enabled: bool,
+    #[serde(default, rename = "allowUnmatched")]
+    allow_unmatched: bool,
     endpoint_url: String,
     #[serde(skip)]
     api_key: String,
@@ -652,6 +766,7 @@ impl Default for EmbeddingSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            allow_unmatched: false,
             endpoint_url: String::new(),
             api_key: String::new(),
             model: "text-embedding-3-small".into(),
@@ -660,7 +775,7 @@ impl Default for EmbeddingSettings {
 }
 impl EmbeddingSettings {
     fn public(&self) -> Value {
-        json!({"enabled":self.enabled,"endpointUrl":self.endpoint_url,"hasApiKey":!self.api_key.is_empty(),"model":self.model})
+        json!({"enabled":self.enabled,"allowUnmatched":self.allow_unmatched,"endpointUrl":self.endpoint_url,"hasApiKey":!self.api_key.is_empty(),"model":self.model})
     }
 }
 fn is_loopback(u: &reqwest::Url) -> bool {
@@ -776,6 +891,238 @@ mod tests {
     fn store() -> MemoryStore {
         MemoryStore::init(Connection::open_in_memory().unwrap()).unwrap()
     }
+    #[test]
+    fn credentials_rejected_on_insert_merge_and_legacy_restore() -> Result<()> {
+        let mut s = store();
+        let fake = "password: synthetic placeholder sample";
+        assert!(contains_secret(fake));
+        assert!(s.remember(fake, "agent", false).is_err());
+        assert!(s.remember("safe", fake, false).is_err());
+        let a = s.remember("mentions password", "agent", false)?;
+        let b = s.remember("synthetic placeholder sample", "agent", false)?;
+        assert!(no_new_words(fake, &[a.clone(), b.clone()]));
+        assert!(
+            s.tidy(&[TidyOp {
+                op: "merge".into(),
+                ids: vec![a.id.clone(), b.id.clone()],
+                text: fake.into(),
+            }])?
+            .is_empty()
+        );
+        assert_eq!(get(&s.db, &a.id)?, a);
+        assert_eq!(get(&s.db, &b.id)?, b);
+        assert!(s.changes()?.is_empty());
+
+        let old = new_item(fake, "agent", false);
+        s.db.execute(
+            "INSERT INTO memories(id,text,source,pinned,created_at) VALUES(?1,?2,'agent',0,0)",
+            params![old.id, old.text],
+        )?;
+        assert!(!s.search_idf("", 10)?.iter().any(|m| m.id == old.id));
+        assert!(
+            s.tidy(&[TidyOp {
+                op: "drop".into(),
+                ids: vec![old.id.clone()],
+                text: String::new(),
+            }])?
+            .is_empty()
+        );
+        assert!(s.forget(&old.id).is_err());
+        assert!(s.changes()?.is_empty());
+        assert_eq!(get(&s.db, &old.id)?.text, fake);
+
+        let good = new_item("old safe observation", "agent", false);
+        let bad = new_item(fake, "agent", false);
+        let before = json!([good, bad]);
+        s.db.execute(
+            "INSERT INTO memory_log(id,op,before,after) VALUES('legacy','merge',?1,?2)",
+            params![before.to_string(), json!(a).to_string()],
+        )?;
+        let preview = s.changes()?;
+        assert_eq!(preview[0].id, "legacy");
+        assert!(!serde_json::to_string(&preview).unwrap().contains(fake));
+        assert!(s.undo_change("legacy").is_err());
+        assert_eq!(get(&s.db, &a.id)?, a);
+        assert!(get(&s.db, &good.id).optional()?.is_none());
+        assert!(get(&s.db, &bad.id).optional()?.is_none());
+        assert_eq!(s.changes()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn old_configs_and_endpoint_switches_do_not_grant_unmatched() -> Result<()> {
+        let s = store();
+        let first = "https://first.invalid/v1";
+        let second = "https://second.invalid/v1";
+        let legacy = json!({"enabled":true,"endpoint_url":first,"model":"demo"});
+        s.db.execute(
+            "INSERT INTO memory_meta VALUES('embedding',?1)",
+            [legacy.to_string()],
+        )?;
+        assert_eq!(s.embedding_config()?["allowUnmatched"], false);
+        assert!(
+            s.set_embedding_config(&json!({"allowUnmatched":true}))
+                .is_err()
+        );
+        assert!(
+            s.set_embedding_config(&json!({"allowUnmatched":1}))
+                .is_err()
+        );
+        s.set_embedding_config(&json!({"endpointUrl":first,"allowUnmatched":true}))?;
+        assert_eq!(s.embedding_config()?["allowUnmatched"], true);
+        let changed = s.set_embedding_config(
+            &json!({"endpointUrl":second,"enabled":true,"allowUnmatched":true}),
+        )?;
+        assert_eq!(changed["allowUnmatched"], false);
+        assert_eq!(s.embedding_config()?["allowUnmatched"], false);
+        s.set_embedding_config(&json!({"endpointUrl":second,"allowUnmatched":true}))?;
+        assert_eq!(s.embedding_config()?["allowUnmatched"], true);
+        s.set_embedding_config(&json!({"enabled":false}))?;
+        s.set_embedding_config(&json!({"enabled":true}))?;
+        assert_eq!(s.embedding_config()?["allowUnmatched"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn clear_log_includes_unlisted_rows_but_preserves_current_data() -> Result<()> {
+        let mut s = store();
+        let current = s.remember("surviving note", "user", true)?;
+        let cfg = s.set_embedding_config(
+            &json!({"endpointUrl":"https://fixture.invalid","enabled":true,"apiKey":"fixture-only"}),
+        )?;
+        let vec = 1.0_f32.to_le_bytes().to_vec();
+        s.db.execute(
+            "INSERT INTO memory_vectors VALUES('fixture',?1,?2)",
+            params![hash(&current.text), vec],
+        )?;
+        let mut head = String::new();
+        for i in 0..105 {
+            let item = s.remember(&format!("old note {i}"), "agent", false)?;
+            head = s.forget(&item.id)?;
+        }
+        let preview = s.changes()?;
+        assert_eq!(preview.len(), 100);
+        assert_eq!(preview[0].id, head);
+        assert_eq!(s.clear_log(&head)?, 105);
+        assert!(s.changes()?.is_empty());
+        assert_eq!(get(&s.db, &current.id)?, current);
+        assert_eq!(s.embedding_config()?, cfg);
+        assert_eq!(s.settings()?.api_key, "fixture-only");
+        let saved: Vec<u8> = s.db.query_row(
+            "SELECT vector FROM memory_vectors WHERE profile='fixture' AND digest=?1",
+            [hash(&current.text)],
+            |r| r.get(0),
+        )?;
+        assert_eq!(saved, vec);
+        assert!(matches!(
+            s.clear_log(&head),
+            Err(rusqlite::Error::QueryReturnedNoRows)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn clear_log_rejects_another_connections_new_change() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("loom-clear-preview-{}", Uuid::new_v4()));
+        let mut owner = MemoryStore::open(&dir)?;
+        let mut writer = MemoryStore::open(&dir)?;
+        let a = owner.remember("old note", "agent", false)?;
+        owner.forget(&a.id)?;
+        let preview = owner.changes()?.remove(0).id;
+        let b = writer.remember("new note", "agent", false)?;
+        let new_head = writer.forget(&b.id)?;
+        assert!(matches!(
+            owner.clear_log(" "),
+            Err(rusqlite::Error::InvalidQuery)
+        ));
+        assert!(matches!(
+            owner.clear_log(&preview),
+            Err(rusqlite::Error::QueryReturnedNoRows)
+        ));
+        assert_eq!(writer.changes()?.len(), 2);
+        assert_eq!(owner.clear_log(&new_head)?, 2);
+        drop(writer);
+        drop(owner);
+        std::fs::remove_dir_all(dir).map_err(|_| invalid())
+    }
+
+    #[tokio::test]
+    async fn sensitive_query_stays_local_even_after_an_explicit_grant() -> Result<()> {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let s = store();
+        s.set_embedding_config(&json!({"endpointUrl":endpoint,"enabled":true}))?;
+        s.set_embedding_config(&json!({"endpointUrl":endpoint,"allowUnmatched":true}))?;
+        let safe = s.remember("password rotation instructions", "agent", false)?;
+        let hits = s.search_hybrid("password: synthetic test value", 1).await?;
+        assert_eq!(hits, vec![safe]);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cached_unmatched_item_ranks_without_transmitting_its_text() -> Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let responder = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut io = BufReader::new(socket);
+            let mut len = None;
+            loop {
+                let mut line = String::new();
+                assert!(io.read_line(&mut line).await.unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':')
+                    && k.eq_ignore_ascii_case("content-length")
+                {
+                    len = Some(v.trim().parse::<usize>().unwrap());
+                }
+            }
+            let mut bytes = vec![0; len.unwrap()];
+            io.read_exact(&mut bytes).await.unwrap();
+            let request: Value = serde_json::from_slice(&bytes).unwrap();
+            let body = r#"{"data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[0,1]}]}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            io.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            request
+        });
+        let s = store();
+        s.set_embedding_config(&json!({"endpointUrl":endpoint,"enabled":true,"model":"demo"}))?;
+        let lexical = s.remember("shuttle bulletin", "agent", false)?;
+        let cached = s.remember("orbit commute", "agent", false)?;
+        let unrelated = s.remember("orchard picnic", "agent", false)?;
+        let vec: Vec<u8> = [1.0_f32, 0.0]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        s.db.execute(
+            "INSERT INTO memory_vectors VALUES(?1,?2,?3)",
+            params![hash(&format!("{endpoint}\ndemo")), hash(&cached.text), vec],
+        )?;
+        let hits = s.search_hybrid("shuttle", 8).await?;
+        assert!(hits.contains(&cached));
+        assert!(hits.contains(&lexical));
+        assert!(!hits.contains(&unrelated));
+        let request = tokio::time::timeout(Duration::from_secs(3), responder)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(request["input"], json!(["shuttle", "shuttle bulletin"]));
+        Ok(())
+    }
+
     #[test]
     fn reopen_private_owner_settings() -> Result<()> {
         let data = std::env::temp_dir().join(format!("loom-memory-{}", Uuid::new_v4().simple()));

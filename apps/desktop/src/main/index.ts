@@ -387,6 +387,7 @@ const allowedMethods = new Set<CoreMethod>([
   'action.grants.add',
   'action.grants.revoke',
   'memory.muse.log',
+  'memory.muse.clear_log',
   'memory.muse.undo',
   'memory.muse.tidy',
   'memory.muse.embedding_config',

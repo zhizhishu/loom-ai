@@ -2290,6 +2290,7 @@ fn muse_method<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<St
             | "action.grants.add"
             | "action.grants.revoke"
             | "memory.muse.log"
+            | "memory.muse.clear_log"
             | "memory.muse.undo"
             | "memory.muse.tidy"
             | "memory.muse.embedding_config"
@@ -2302,26 +2303,42 @@ fn muse_method<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<St
     }
 }
 
+fn owner_muse_method(
+    operation: &str,
+    role: Option<UserRole>,
+    cloud_owner: bool,
+) -> std::result::Result<&'static str, Response> {
+    if role != Some(UserRole::Owner) || !cloud_owner {
+        return Err(error(StatusCode::FORBIDDEN, "owner_only"));
+    }
+    Ok(match operation {
+        "action.grants.list" => "action.grants.list",
+        "action.grants.add" => "action.grants.add",
+        "action.grants.revoke" => "action.grants.revoke",
+        "memory.muse.log" => "memory.muse.log",
+        "memory.muse.clear_log" => "memory.muse.clear_log",
+        "memory.muse.undo" => "memory.muse.undo",
+        "memory.muse.tidy" => "memory.muse.tidy",
+        "memory.muse.embedding_config" => "memory.muse.embedding_config",
+        "chat.muse.fastloop" => "chat.muse.fastloop",
+        "chat.muse.inbox" => "chat.muse.inbox",
+        _ => return Err(error(StatusCode::BAD_REQUEST, "operation_not_admitted")),
+    })
+}
+
 async fn owner_muse_request(
     state: &WebState,
     session: &Arc<Session>,
     body: MuseRequest,
 ) -> Response {
     let _guard = state.multiuser.identity_transition.read().await;
-    if session_role(state, session) != Some(UserRole::Owner) || !session.is_cloud_owner() {
-        return error(StatusCode::FORBIDDEN, "owner_only");
-    }
-    let method = match body.operation.as_str() {
-        "action.grants.list" => "action.grants.list",
-        "action.grants.add" => "action.grants.add",
-        "action.grants.revoke" => "action.grants.revoke",
-        "memory.muse.log" => "memory.muse.log",
-        "memory.muse.undo" => "memory.muse.undo",
-        "memory.muse.tidy" => "memory.muse.tidy",
-        "memory.muse.embedding_config" => "memory.muse.embedding_config",
-        "chat.muse.fastloop" => "chat.muse.fastloop",
-        "chat.muse.inbox" => "chat.muse.inbox",
-        _ => return error(StatusCode::BAD_REQUEST, "operation_not_admitted"),
+    let method = match owner_muse_method(
+        &body.operation,
+        session_role(state, session),
+        session.is_cloud_owner(),
+    ) {
+        Ok(method) => method,
+        Err(denial) => return denial,
     };
     if method.starts_with("action.grants.") || method.starts_with("chat.muse.") {
         let Some(id) = body.params["threadId"]
@@ -2354,11 +2371,24 @@ async fn owner_muse_request(
     )
     .await
     {
-        Ok(Ok(reply)) if state.sessions.is_live(session) && reply.error.is_none() => {
-            Json(json!({"result":reply.result,"error":null})).into_response()
-        }
+        Ok(Ok(reply)) if state.sessions.is_live(session) => match reply.error {
+            None => Json(json!({"result":reply.result,"error":null})).into_response(),
+            Some(failure) => owner_muse_failure(method, &failure),
+        },
         _ => error(StatusCode::UNPROCESSABLE_ENTITY, "owner_request_rejected"),
     }
+}
+
+fn owner_muse_failure(method: &str, failure: &Value) -> Response {
+    // Core uses a fixed conflict message inside its generic request-failure envelope.
+    // Project that one conflict, never the original error or its details.
+    if method == "memory.muse.clear_log"
+        && failure["code"].as_str() == Some("CORE_REQUEST_FAILED")
+        && failure["message"].as_str() == Some("memory_log_changed")
+    {
+        return error(StatusCode::CONFLICT, "memory_log_changed");
+    }
+    error(StatusCode::UNPROCESSABLE_ENTITY, "owner_request_rejected")
 }
 
 #[derive(Deserialize)]
@@ -5201,6 +5231,88 @@ mod tests {
             assert_eq!(denied.status(), axum::http::StatusCode::NOT_FOUND);
             assert!(!super::member_operation_allowed(method, &params));
             assert!(!super::tenant_core_operation_allowed(method, &params));
+        }
+    }
+
+    #[test]
+    fn clearing_muse_history_requires_a_live_owner_before_core_dispatch() {
+        use super::UserRole::{Member, Owner};
+        let wire = "memory.muse.clear_log";
+        let params = json!({"expectedLatestChangeId": "change-1"});
+        let parsed: super::BrowserRequest =
+            serde_json::from_value(json!({"operation": wire, "params": params})).unwrap();
+        let super::BrowserRequest::Muse(request) = parsed else {
+            panic!("clear history must go through Owner admission")
+        };
+        assert_eq!(request.params, params);
+        assert_eq!(
+            super::owner_muse_method(&request.operation, Some(Owner), true).unwrap(),
+            wire
+        );
+        for (role, owner_session) in [
+            (Some(Member), false),
+            (Some(Member), true),
+            (Some(Owner), false),
+            (None, true),
+        ] {
+            let denial =
+                super::owner_muse_method(&request.operation, role, owner_session).unwrap_err();
+            assert_eq!(denial.status(), axum::http::StatusCode::FORBIDDEN);
+        }
+        assert!(!super::member_operation_allowed(wire, &params));
+        assert!(!super::tenant_core_operation_allowed(wire, &params));
+    }
+
+    #[tokio::test]
+    async fn only_clear_history_conflicts_project_a_fixed_web_error() {
+        let conflict = json!({
+            "kind": "infrastructure_failure",
+            "code": "CORE_REQUEST_FAILED",
+            "message": "memory_log_changed",
+            "retryable": false,
+            "details": {"private": "never return this"}
+        });
+        for (method, failure, status, code) in [
+            (
+                "memory.muse.clear_log",
+                conflict.clone(),
+                axum::http::StatusCode::CONFLICT,
+                "memory_log_changed",
+            ),
+            (
+                "memory.muse.undo",
+                conflict.clone(),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "owner_request_rejected",
+            ),
+            (
+                "memory.muse.clear_log",
+                json!({"code":"CORE_REQUEST_FAILED","message":"memory_log_changed: private"}),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "owner_request_rejected",
+            ),
+            (
+                "memory.muse.clear_log",
+                json!({"code":"CORE_REQUEST_FAILED","message":"memory_log_clear_failed"}),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "owner_request_rejected",
+            ),
+            (
+                "memory.muse.clear_log",
+                json!({"code":"other","message":"memory_log_changed"}),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "owner_request_rejected",
+            ),
+        ] {
+            let response = super::owner_muse_failure(method, &failure);
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                json!({"error":{"code":code}})
+            );
         }
     }
 

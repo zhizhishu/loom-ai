@@ -349,7 +349,7 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
         {!feed.length && <div className="ln-mem-empty">{filtered ? <>
           <h3><UiText zh="没找到相关记忆" /></h3><button type="button" className="ln-action" onClick={() => { setOwner('all'); setLifecycle('all'); setSearch('') }}><UiText zh="清除筛选" /></button>
         </> : <>
-          <h3><UiText zh="还没有让助手记住的习惯" /></h3><p><UiText zh="写下一句你的偏好或工作约定，助手每次对话都会照着做。" /></p>
+          <h3><UiText zh="还没有让助手记住的习惯" /></h3><p><UiText zh="写下你的偏好或工作约定，供这个助手在相关对话中参考。" /></p>
           <button type="button" className="ln-action" disabled={blocked || !activeAgents.length} onClick={openCreate}><span aria-hidden="true">+</span> <UiText zh="记第一条" /></button>
         </>}</div>}
       </div>

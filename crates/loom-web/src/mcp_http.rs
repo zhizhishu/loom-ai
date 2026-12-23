@@ -210,7 +210,7 @@ fn specs(worker: bool) -> Vec<Value> {
         let (description,mut properties,mut required)=match name {
             "memory_recall"=>("查找相关记忆",json!({"query":text,"limit":{"type":"integer","minimum":1,"maximum":50}}),vec!["query"]),
             "memory_remember"=>("记下一件事",json!({"text":text,"source":{"enum":["user","project"]}}),vec!["text"]),
-            "memory_forget"=>("删除指定记忆",json!({"id":text}),vec!["id"]),
+            "memory_forget"=>("从随身记忆移除，可撤销",json!({"id":text}),vec!["id"]),
             "memory_undo"=>("撤销一次记忆变更",json!({"changeId":text}),vec!["changeId"]),
             "report"=>("报告进度",json!({"text":text}),vec!["text"]),
             "ask"=>("向用户提问",json!({"question":text,"options":{"type":"array","items":text},"context":text}),vec!["question"]),
@@ -496,6 +496,66 @@ mod tests {
             &json!({"title":"x","kind":"html","content":"x","threadId":"t","file_path":"other"})
         ));
     }
+    #[tokio::test]
+    async fn external_memory_tools_keep_reversible_remove_but_never_clear_history() {
+        for worker in [false, true] {
+            let response = handshake("tools/list", &Value::Null, worker).unwrap();
+            let tools = response["tools"].as_array().unwrap();
+            let names: Vec<_> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+            for name in ["memory_clear_log", "memory.muse.clear_log"] {
+                assert!(!names.contains(&name));
+                assert!(!allowed_args(
+                    name,
+                    worker,
+                    &json!({"expectedLatestChangeId":"test"})
+                ));
+            }
+            let memory_names: Vec<_> = names
+                .into_iter()
+                .filter(|n| n.starts_with("memory"))
+                .collect();
+            if worker {
+                assert!(memory_names.is_empty());
+            } else {
+                assert_eq!(
+                    memory_names,
+                    [
+                        "memory_recall",
+                        "memory_remember",
+                        "memory_forget",
+                        "memory_undo"
+                    ]
+                );
+                let remove = tools.iter().find(|t| t["name"] == "memory_forget").unwrap();
+                assert!(remove["description"].as_str().unwrap().contains("可撤销"));
+            }
+        }
+        let dir = std::env::temp_dir().join(new_token().unwrap());
+        let item = memory(
+            &dir,
+            "memory_remember",
+            &json!({"text":"synthetic orchard umbrella"}),
+        )
+        .await
+        .unwrap();
+        let removed = memory(&dir, "memory_forget", &json!({"id":item["id"]}))
+            .await
+            .unwrap();
+        let restored = memory(
+            &dir,
+            "memory_undo",
+            &json!({"changeId":removed["changeId"]}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(restored, json!({"restored":true}));
+        let found = memory(&dir, "memory_recall", &json!({"query":"orchard"}))
+            .await
+            .unwrap();
+        assert_eq!(found[0]["id"], item["id"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn owner_token_and_memory_round_trip() {
         let t = Tokens {

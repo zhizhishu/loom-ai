@@ -3533,7 +3533,7 @@ fn active_exact_memory_exists(
 
 /// A source-scoped lookup must never return a locator from a different workspace.
 fn active_companion(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     agent_id: &str,
     camp_id: &str,
     body: &str,
@@ -3570,12 +3570,7 @@ fn companion_candidate_for(
     }
 }
 
-fn private_pending_digest(
-    tx: &Transaction<'_>,
-    agent: &str,
-    camp: &str,
-    body: &str,
-) -> Result<String> {
+fn private_pending_digest(tx: &Connection, agent: &str, camp: &str, body: &str) -> Result<String> {
     let directory = directory_binding(tx, camp)?;
     let scope = match directory.as_deref() {
         Some(path) => json!({"directory": path}),
@@ -3583,6 +3578,80 @@ fn private_pending_digest(
     };
     canonical_json_digest(&json!({"domain":"loom.memory.companion.pending.v1",
         "agent":agent, "scope":scope, "canonicalBody":body}))
+}
+
+// Both existing cards and new inference must still have the named run, thread and assistant.
+const PRIVATE_SOURCES: &str = "SELECT r.id AS run, r.execution_epoch AS epoch,
+    c.agent_id AS agent, c.camp_id AS camp, r.status, r.invocation_kind, r.a2a_parent_agent_run_id,
+    CASE WHEN src.project_binding_kind='directory' THEN src.project_path END AS directory
+    FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
+    JOIN camp src ON src.id=c.camp_id AND src.deletion_operation_id IS NULL
+    LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
+    JOIN camp_member m ON m.camp_id=c.camp_id AND m.agent_id=c.agent_id
+    JOIN agent_profile a ON a.id=c.agent_id
+    WHERE r.execution_epoch>=1 AND c.kind='camp_member' AND COALESCE(r.camp_id,t.camp_id)=c.camp_id
+      AND m.status='active' AND m.leave_requested_at IS NULL
+      AND a.profile_status='present' AND a.removed_at IS NULL";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CompanionCandidateState {
+    New,
+    Pending {
+        review_item_id: String,
+        source_camp_id: String,
+        source_agent_run_id: String,
+        source_execution_epoch: i64,
+    },
+    Effective {
+        memory_id: String,
+        revision_id: String,
+    },
+    Full,
+}
+
+pub(crate) fn companion_candidate_state(
+    db: &Connection,
+    agent: &str,
+    camp: &str,
+    body: &str,
+) -> Result<CompanionCandidateState> {
+    if let Some((memory_id, revision_id)) = active_companion(db, agent, camp, body)? {
+        return Ok(CompanionCandidateState::Effective {
+            memory_id,
+            revision_id,
+        });
+    }
+    let digest = private_pending_digest(db, agent, camp, body)?;
+    let mut query = db.prepare(&format!(
+        "SELECT h.id,h.source_camp_id,h.source_agent_run_id,h.source_execution_epoch,
+                h.pending_key_digest=?2 AND h.candidate_body=?3
+         FROM hearth_review_item h JOIN ({PRIVATE_SOURCES}) s
+           ON (s.agent,s.camp,s.run,s.epoch) =
+              (h.source_agent_id,h.source_camp_id,h.source_agent_run_id,h.source_execution_epoch)
+         WHERE h.status='pending' AND h.requested_action='add' AND h.source_agent_id=?1
+         ORDER BY h.created_at,h.id"
+    ))?;
+    let mut rows = query.query(params![agent, digest, body])?;
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        count += 1;
+        if row.get::<_, bool>(4)? {
+            let source_camp_id: String = row.get(1)?;
+            if memory_source_matches_workspace(db, camp, Some(&source_camp_id))? {
+                return Ok(CompanionCandidateState::Pending {
+                    review_item_id: row.get(0)?,
+                    source_camp_id,
+                    source_agent_run_id: row.get(2)?,
+                    source_execution_epoch: row.get(3)?,
+                });
+            }
+        }
+    }
+    Ok(if count >= PRIVATE_PENDING_MAX_COUNT {
+        CompanionCandidateState::Full
+    } else {
+        CompanionCandidateState::New
+    })
 }
 
 enum Proposal {
@@ -3606,22 +3675,20 @@ fn private_proposal(
         .source_agent_run_id
         .as_deref()
         .context("missing source Run")?;
-    if let Some((id, rev)) = active_companion(tx, agent, camp, &candidate.body)? {
-        return Ok(Proposal::Effective(id, rev));
+    match companion_candidate_state(tx, agent, camp, &candidate.body)? {
+        CompanionCandidateState::Effective {
+            memory_id,
+            revision_id,
+        } => {
+            return Ok(Proposal::Effective(memory_id, revision_id));
+        }
+        CompanionCandidateState::Pending { review_item_id, .. } => {
+            return Ok(Proposal::Pending(review_item_id));
+        }
+        CompanionCandidateState::Full => return Ok(Proposal::Full),
+        CompanionCandidateState::New => {}
     }
     let digest = private_pending_digest(tx, agent, camp, &candidate.body)?;
-    if let Some(id) = tx.query_row(
-        "SELECT id FROM hearth_review_item WHERE status='pending' AND source_agent_id=?1 AND pending_key_digest=?2",
-        params![agent, digest], |r| r.get(0)
-    ).optional()? { return Ok(Proposal::Pending(id)) }
-    let count: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM hearth_review_item WHERE status='pending' AND source_agent_id=?1",
-        [agent],
-        |r| r.get(0),
-    )?;
-    if count >= PRIVATE_PENDING_MAX_COUNT {
-        return Ok(Proposal::Full);
-    }
     enforce_agent_mutation_quota(tx, run)?;
     let id = Uuid::new_v4().to_string();
     tx.execute(
@@ -3657,35 +3724,38 @@ fn clear_matching_private_pending(
 ) -> Result<()> {
     let digest = private_pending_digest(tx, agent, camp, body)?;
     tx.execute(
-        "UPDATE hearth_review_item SET status='invalidated',candidate_kind=NULL,candidate_body=NULL,
+        &format!("UPDATE hearth_review_item SET status='invalidated',candidate_kind=NULL,candidate_body=NULL,
             candidate_body_utf8_bytes=NULL,candidate_retrieval_keys_json=NULL,pending_key_digest=NULL,
             invalidation_reason='exact_candidate_published',candidate_cleared_at=?3,resolved_at=?3,version=version+1
-         WHERE status='pending' AND source_agent_id=?1 AND pending_key_digest=?2",
-        params![agent,digest,now]
+         WHERE status='pending' AND requested_action='add' AND source_agent_id=?1
+           AND pending_key_digest=?2 AND candidate_body=?6
+           AND EXISTS (SELECT 1 FROM ({PRIVATE_SOURCES}) s
+               WHERE (s.agent,s.camp,s.run,s.epoch) =
+                 (source_agent_id,source_camp_id,source_agent_run_id,source_execution_epoch)
+                 AND (s.camp=?4 OR s.directory=?5))"),
+        params![agent, digest, now, camp, directory_binding(tx, camp)?, body],
     )?;
     Ok(())
 }
 
 fn private_source_matches(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     agent: &str,
     camp: &str,
     run: &str,
     epoch: i64,
     finished_only: bool,
 ) -> Result<bool> {
-    let matches: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
-           JOIN camp source ON source.id=c.camp_id AND source.deletion_operation_id IS NULL
-           LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
-           WHERE r.id=?1 AND r.execution_epoch=?2 AND r.execution_epoch>=1 AND c.agent_id=?3
-             AND c.kind='camp_member' AND c.camp_id=?4 AND COALESCE(r.camp_id,t.camp_id)=?4
-             AND (?5=0 OR (r.status='succeeded' AND r.invocation_kind IN ('direct','batch')
-                           AND r.a2a_parent_agent_run_id IS NULL)))",
+    Ok(tx.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM ({PRIVATE_SOURCES}) s
+            WHERE (s.run,s.epoch,s.agent,s.camp)=(?1,?2,?3,?4)
+              AND (?5=0 OR (s.status='succeeded' AND s.invocation_kind IN ('direct','batch')
+                            AND s.a2a_parent_agent_run_id IS NULL)))"
+        ),
         params![run, epoch, agent, camp, finished_only],
         |r| r.get(0),
-    )?;
-    Ok(matches && is_current_camp_member(tx, camp, agent)?)
+    )?)
 }
 
 fn source_revision_actor(agent: &str, camp: &str, run: &str, epoch: i64) -> RevisionActor {
@@ -4645,6 +4715,15 @@ fn hearth_review_view(
                 }),
             _ => true,
         }
+    } else if record.status == "pending" && record.action == "add" {
+        !private_source_matches(
+            connection,
+            &record.source_agent_id,
+            &record.source_camp_id,
+            &record.source_agent_run_id,
+            record.source_execution_epoch,
+            false,
+        )?
     } else {
         false
     };
@@ -6203,6 +6282,236 @@ pub(crate) fn s0a2_seed_memories(db: &mut Database, agents: usize, per_agent: us
     }
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod companion_suggestion_tests {
+    use super::*;
+    use crate::{application::user_command_envelope, test_support::seeded_runtime_database_owned};
+    use CompanionCandidateState::{Effective, Full, New, Pending};
+
+    const AGENT: &str = "agent_1";
+
+    fn source(db: &Database, camp: &str) -> Result<()> {
+        let c = db.connection();
+        let t = "2026-01-01T00:00:00Z";
+        c.execute(
+            "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
+            VALUES (?1,'Source','directory','/shared',?2,?2)",
+            params![camp, t],
+        )?;
+        c.execute(
+            "INSERT INTO camp_member(camp_id,agent_id,status,joined_at)
+            VALUES (?1,?2,'active',?3)",
+            params![camp, AGENT, t],
+        )?;
+        c.execute(
+            "INSERT INTO conversation(id,camp_id,agent_id,created_at,updated_at)
+            VALUES (?1,?1,?2,?3,?3)",
+            params![camp, AGENT, t],
+        )?;
+        c.execute("INSERT INTO camp_turn(id,camp_id,trigger_type,trigger_id,status,created_at,updated_at,ended_at)
+            VALUES (?1,?1,'system_event',?1,'completed',?2,?2,?2)", params![camp,t])?;
+        c.execute("INSERT INTO agent_run(id,camp_turn_id,conversation_id,initial_camp_context_through_sequence,
+            initial_conversation_context_through_sequence,responsibility_key,start_reason,purpose,completion_role,
+            effective_config_json,status,idempotency_key,execution_epoch,created_at,updated_at,ended_at)
+            VALUES (?1,?1,?1,0,0,?1,'initial','reply','required','{}','succeeded',?1,1,?2,?2,?2)",
+            params![camp,t])?;
+        Ok(())
+    }
+
+    fn state(db: &Database, camp: &str, body: &str) -> Result<CompanionCandidateState> {
+        companion_candidate_state(db.connection(), AGENT, camp, body)
+    }
+
+    fn propose(db: &mut Database, camp: &str, body: &str) -> Result<Option<String>> {
+        MemoryService::default().propose_companion_candidate(
+            db,
+            AGENT,
+            camp,
+            camp,
+            1,
+            MemoryKind::Preference,
+            body,
+        )
+    }
+
+    fn accept(db: &mut Database, id: &str, edit: Option<&str>) -> Result<String> {
+        Ok(MemoryService::default()
+            .accept_hearth_review_item(
+                db,
+                &user_command_envelope(
+                    Uuid::new_v4().to_string(),
+                    AcceptHearthReviewItemCommand {
+                        review_item_id: id.to_owned(),
+                        expected_review_item_version: 1,
+                        final_body: edit.map(str::to_owned),
+                        final_retrieval_keys: None,
+                    },
+                ),
+            )?
+            .result
+            .code)
+    }
+
+    fn item(db: &Database, id: &str) -> Result<HearthReviewItemView> {
+        MemoryService::default()
+            .list_hearth_review_items(db)?
+            .into_iter()
+            .find(|item| item.review_item_id == id)
+            .context("expected review item")
+    }
+
+    #[test]
+    fn full_queue_distinguishes_first_repeat_and_effective_and_releases_orphan_slots() -> Result<()>
+    {
+        let mut db = seeded_runtime_database_owned();
+        for camp in ["a", "b", "c", "d"] {
+            source(&db, camp)?;
+        }
+        let effective = "I prefer amber";
+        let published = propose(&mut db, "d", effective)?.unwrap();
+        assert_eq!(
+            accept(&mut db, &published, None)?,
+            "hearth_review_item_accepted"
+        );
+        for camp in ["a", "b", "c"] {
+            for n in 0..4 {
+                let body = format!("Notebook {camp} entry {n}");
+                assert!(propose(&mut db, camp, &body)?.is_some());
+            }
+        }
+        assert_eq!(state(&db, "d", "Unseen candidate")?, Full);
+        assert!(propose(&mut db, "d", "Unseen candidate")?.is_none());
+        assert!(matches!(state(&db, "d", "Notebook a entry 0")?, Pending {
+            source_camp_id, source_agent_run_id, source_execution_epoch: 1, ..
+        } if source_camp_id == "a" && source_agent_run_id == "a"));
+        assert!(propose(&mut db, "d", "Notebook a entry 0")?.is_none());
+        assert!(matches!(state(&db, "d", effective)?, Effective { .. }));
+        db.connection().execute(
+            "UPDATE camp SET deletion_operation_id='delete-a' WHERE id='a'",
+            [],
+        )?;
+        assert_eq!(state(&db, "d", "Unseen candidate")?, New);
+        assert_eq!(state(&db, "d", "Notebook a entry 0")?, New);
+        assert!(propose(&mut db, "d", "Unseen candidate")?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn deleted_thread_orphan_stays_dismissible_after_reproposal_and_publication() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        source(&db, "old")?;
+        source(&db, "new")?;
+        let body = "I prefer cobalt";
+        let orphan = propose(&mut db, "old", body)?.unwrap();
+        // Review rows deliberately outlive their source objects.
+        db.connection().execute_batch(
+            "DELETE FROM agent_run WHERE id='old';
+            DELETE FROM camp_turn WHERE id='old'; DELETE FROM conversation WHERE id='old';
+            DELETE FROM camp_member WHERE camp_id='old'; DELETE FROM camp WHERE id='old';",
+        )?;
+        assert_eq!(state(&db, "new", body)?, New);
+        let stale = item(&db, &orphan)?;
+        assert!(stale.stale && stale.status == "pending" && stale.invalidation_reason.is_none());
+        assert_eq!(accept(&mut db, &orphan, None)?, "memory.unavailable");
+        let fresh = propose(&mut db, "new", body)?.unwrap();
+        assert_ne!(fresh, orphan);
+        assert!(!item(&db, &fresh)?.stale);
+        assert_eq!(
+            accept(&mut db, &fresh, None)?,
+            "hearth_review_item_accepted"
+        );
+        assert_eq!(item(&db, &orphan)?.version, 1);
+        let dismiss = MemoryService::default().reject_hearth_review_item(
+            &mut db,
+            &user_command_envelope(
+                Uuid::new_v4().to_string(),
+                RejectHearthReviewItemCommand {
+                    review_item_id: orphan.clone(),
+                    expected_review_item_version: 1,
+                },
+            ),
+        )?;
+        assert_eq!(dismiss.result.code, "hearth_review_item_rejected");
+        assert_eq!(item(&db, &orphan)?.status, "rejected");
+        Ok(())
+    }
+
+    #[test]
+    fn removing_proposing_assistant_marks_card_stale_without_fabricating_rejection() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        source(&db, "source")?;
+        let body = "I prefer green";
+        let id = propose(&mut db, "source", body)?.unwrap();
+        db.connection().execute(
+            "UPDATE agent_profile SET profile_status='removed',removed_at=?1 WHERE id=?2",
+            params!["2026-01-02T00:00:00Z", AGENT],
+        )?;
+        assert_eq!(state(&db, "source", body)?, New);
+        assert_eq!(accept(&mut db, &id, None)?, "memory.member_not_found");
+        let view = item(&db, &id)?;
+        assert!(view.stale && view.status == "pending" && view.invalidation_reason.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn edited_approval_settles_only_edited_body_and_original_can_be_proposed_again() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        source(&db, "first")?;
+        source(&db, "second")?;
+        let original = "I prefer black tea";
+        let edited = "I prefer green tea";
+        let id = propose(&mut db, "first", original)?.unwrap();
+        assert_eq!(
+            accept(&mut db, &id, Some(edited))?,
+            "hearth_review_item_accepted"
+        );
+        assert_eq!(item(&db, &id)?.edited_before_acceptance, Some(true));
+        assert!(matches!(state(&db, "second", edited)?, Effective { .. }));
+        assert_eq!(state(&db, "second", original)?, New);
+        assert_ne!(propose(&mut db, "second", original)?.unwrap(), id);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_approval_at_memory_capacity_keeps_original_pending_card_and_version() -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        source(&db, "source")?;
+        let body = "Keep project notes concise";
+        let id = propose(&mut db, "source", body)?.unwrap();
+        for n in 0..COMPANION_MAX_COUNT {
+            let cmd = CreateMemoryCommand {
+                scope: MemoryScopeKind::Companion,
+                kind: MemoryKind::Agreement,
+                body: format!("Saved agreement number {n}"),
+                retrieval_keys: vec![format!("agreement {n}")],
+                companion_agent_id: Some(AGENT.to_owned()),
+                relationship_agent_ids: vec![],
+                direction: None,
+                directed_actor_agent_id: None,
+                review_after: None,
+            };
+            assert_eq!(
+                MemoryService::default()
+                    .create(
+                        &mut db,
+                        &user_command_envelope(Uuid::new_v4().to_string(), cmd)
+                    )?
+                    .result
+                    .code,
+                "memory_created"
+            );
+        }
+        assert_eq!(accept(&mut db, &id, None)?, "memory.capacity_exceeded");
+        let card = item(&db, &id)?;
+        assert!(!card.stale && card.status == "pending" && card.version == 1);
+        assert_eq!(card.candidate_body.as_deref(), Some(body));
+        assert!(
+            matches!(state(&db, "source", body)?, Pending { review_item_id, .. } if review_item_id == id)
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]
