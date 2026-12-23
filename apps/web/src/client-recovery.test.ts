@@ -239,7 +239,29 @@ describe('global Web connection recovery', () => {
     unsubscribe(); streams[1].close(); client.clear()
   })
 
-  it('parks a displaced hidden tab and waits the reconnect spread after a wake', async () => {
+  it('requests events again within two seconds of a visible stream closing, without a wake', async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    const client = new ConsoleClient(origin, async url => {
+      if (String(url).endsWith('/login')) return Response.json(identity)
+      expect(String(url)).toBe(origin + '/api/v1/events')
+      return new Response(new ReadableStream({ start(controller) { streams.push(controller) } }))
+    })
+    let stop: (() => void) | undefined
+    try {
+      await client.login('test')
+      vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }))
+      stop = client.subscribe(() => undefined, () => undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(streams).toHaveLength(1)
+      streams[0]!.close()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(streams).toHaveLength(2)
+    } finally { stop?.(); vi.unstubAllGlobals(); client.clear(); random.mockRestore(); vi.useRealTimers() }
+  })
+
+  it('parks a displaced hidden tab and waits the first retry delay after a wake', async () => {
     vi.useFakeTimers()
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
     const streams: ReadableStreamDefaultController<Uint8Array>[] = []
@@ -266,7 +288,7 @@ describe('global Web connection recovery', () => {
           page.dispatchEvent(new Event('visibilitychange'))
         } else if (wake === 'online') events.dispatchEvent(new Event('online'))
         else client.wakeLive()
-        await vi.advanceTimersByTimeAsync(7499)
+        await vi.advanceTimersByTimeAsync(749)
         expect(streams).toHaveLength(index + 1)
         await vi.advanceTimersByTimeAsync(1)
         expect(streams).toHaveLength(index + 2)
