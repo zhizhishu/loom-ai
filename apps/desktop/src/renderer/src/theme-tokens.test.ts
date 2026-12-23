@@ -281,7 +281,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.camp-workspace\s*\{[^}]*background: var\(--conversation-surface\)[^}]*\}/)
     expect(css).toContain('border-left: 1px solid var(--conversation-inspector-line)')
     expect(css).toContain('background: var(--inspector-surface)')
-    expect(css).toContain('.new-conversation-workspace { background: var(--home-surface); }')
     expect(css).toContain('background: var(--brand-soft)')
     expect(css).toMatch(/\.final-copy\s*\{[^}]*color: var\(--ink\)[^}]*\}/)
     expect(css).not.toMatch(/\.final-copy\s*\{[^}]*background:/)
