@@ -180,14 +180,15 @@ try {
   const ffmpeg = (...args) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { cwd: tmp, stdio: 'inherit' })
   for (const clip of clips) {
     ffmpeg('-framerate', '10', '-start_number', '1', '-i', clip.prefix + '-%05d.png', '-an',
-      '-vf', 'pad=1440:900:(ow-iw)/2:(oh-ih)/2:color=0x202126,setsar=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      '-vf', 'scale=960:600:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad=960:600:(ow-iw)/2:(oh-ih)/2:color=0x202126,setsar=1',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
       '-preset', 'veryfast', '-crf', '18', clip.prefix + '.mp4')
   }
   await writeFile(join(tmp, 'views.txt'), clips.map(c => "file '" + c.prefix + ".mp4'").join('\n') + '\n')
   ffmpeg('-f', 'concat', '-safe', '1', '-i', 'views.txt', '-c', 'copy', '-movflags', '+faststart', 'wave17.mp4')
   for (const rate of [10, 8, 6, 4]) {
     ffmpeg('-i', 'wave17.mp4', '-filter_complex',
-      'fps=' + rate + ',scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer',
+      'fps=' + rate + ',split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer',
       '-loop', '0', 'wave17.gif')
     const bytes = (await stat(join(tmp, 'wave17.gif'))).size
     console.log('GIF: ' + rate + ' fps, ' + bytes + ' bytes')
