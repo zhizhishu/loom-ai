@@ -3533,7 +3533,7 @@ fn active_exact_memory_exists(
 
 /// A source-scoped lookup must never return a locator from a different workspace.
 fn active_companion(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     agent_id: &str,
     camp_id: &str,
     body: &str,
@@ -3571,7 +3571,7 @@ fn companion_candidate_for(
 }
 
 fn private_pending_digest(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     agent: &str,
     camp: &str,
     body: &str,
@@ -3583,6 +3583,73 @@ fn private_pending_digest(
     };
     canonical_json_digest(&json!({"domain":"loom.memory.companion.pending.v1",
         "agent":agent, "scope":scope, "canonicalBody":body}))
+}
+
+// Both existing cards and new inference must still have the named run, thread and assistant.
+const PRIVATE_SOURCES: &str = "SELECT r.id AS run, r.execution_epoch AS epoch,
+    c.agent_id AS agent, c.camp_id AS camp, r.status, r.invocation_kind, r.a2a_parent_agent_run_id
+    FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
+    JOIN camp src ON src.id=c.camp_id AND src.deletion_operation_id IS NULL
+    LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
+    JOIN camp_member m ON m.camp_id=c.camp_id AND m.agent_id=c.agent_id
+    JOIN agent_profile a ON a.id=c.agent_id
+    WHERE r.execution_epoch>=1 AND c.kind='camp_member' AND COALESCE(r.camp_id,t.camp_id)=c.camp_id
+      AND m.status='active' AND m.leave_requested_at IS NULL
+      AND a.profile_status='present' AND a.removed_at IS NULL";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CompanionCandidateState {
+    New,
+    Pending {
+        review_item_id: String,
+        source_camp_id: String,
+        source_agent_run_id: String,
+        source_execution_epoch: i64,
+    },
+    Effective { memory_id: String, revision_id: String },
+    Full,
+}
+
+pub(crate) fn companion_candidate_state(
+    db: &Connection,
+    agent: &str,
+    camp: &str,
+    body: &str,
+) -> Result<CompanionCandidateState> {
+    if let Some((memory_id, revision_id)) = active_companion(db, agent, camp, body)? {
+        return Ok(CompanionCandidateState::Effective { memory_id, revision_id });
+    }
+    let digest = private_pending_digest(db, agent, camp, body)?;
+    let mut query = db.prepare(&format!(
+        "SELECT h.id,h.source_camp_id,h.source_agent_run_id,h.source_execution_epoch,
+                h.pending_key_digest=?2 AND h.candidate_body=?3
+         FROM hearth_review_item h JOIN ({PRIVATE_SOURCES}) s
+           ON (s.agent,s.camp,s.run,s.epoch) =
+              (h.source_agent_id,h.source_camp_id,h.source_agent_run_id,h.source_execution_epoch)
+         WHERE h.status='pending' AND h.requested_action='add' AND h.source_agent_id=?1
+         ORDER BY h.created_at,h.id"
+    ))?;
+    let mut rows = query.query(params![agent, digest, body])?;
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        count += 1;
+        if row.get::<_, bool>(4)? {
+            let source_camp_id: String = row.get(1)?;
+            if memory_source_matches_workspace(db, camp, Some(&source_camp_id))? {
+                return Ok(CompanionCandidateState::Pending {
+                    review_item_id: row.get(0)?,
+                    source_camp_id,
+                    source_agent_run_id: row.get(2)?,
+                    source_execution_epoch: row.get(3)?,
+                });
+            }
+        }
+    }
+    Ok(if count >= PRIVATE_PENDING_MAX_COUNT {
+        CompanionCandidateState::Full
+    } else {
+        CompanionCandidateState::New
+    })
 }
 
 enum Proposal {
@@ -3606,22 +3673,17 @@ fn private_proposal(
         .source_agent_run_id
         .as_deref()
         .context("missing source Run")?;
-    if let Some((id, rev)) = active_companion(tx, agent, camp, &candidate.body)? {
-        return Ok(Proposal::Effective(id, rev));
+    match companion_candidate_state(tx, agent, camp, &candidate.body)? {
+        CompanionCandidateState::Effective { memory_id, revision_id } => {
+            return Ok(Proposal::Effective(memory_id, revision_id));
+        }
+        CompanionCandidateState::Pending { review_item_id, .. } => {
+            return Ok(Proposal::Pending(review_item_id));
+        }
+        CompanionCandidateState::Full => return Ok(Proposal::Full),
+        CompanionCandidateState::New => {}
     }
     let digest = private_pending_digest(tx, agent, camp, &candidate.body)?;
-    if let Some(id) = tx.query_row(
-        "SELECT id FROM hearth_review_item WHERE status='pending' AND source_agent_id=?1 AND pending_key_digest=?2",
-        params![agent, digest], |r| r.get(0)
-    ).optional()? { return Ok(Proposal::Pending(id)) }
-    let count: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM hearth_review_item WHERE status='pending' AND source_agent_id=?1",
-        [agent],
-        |r| r.get(0),
-    )?;
-    if count >= PRIVATE_PENDING_MAX_COUNT {
-        return Ok(Proposal::Full);
-    }
     enforce_agent_mutation_quota(tx, run)?;
     let id = Uuid::new_v4().to_string();
     tx.execute(
