@@ -650,6 +650,22 @@ fn validate_view_input(input: &MemoryViewInput) -> Result<()> {
     Ok(())
 }
 
+// Every retrieval statement binds the current Thread at ?2 and aliases its source revision as r.
+// Splice the same predicate into the batch selectors so authorization stays inside SQLite.
+macro_rules! workspace_scoped_sql {
+    ($before:literal, $after:literal) => {
+        concat!($before, r#"
+            (r.source_camp_id IS NULL OR r.source_camp_id = ?2 OR EXISTS (
+                SELECT 1 FROM camp current_camp JOIN camp source ON source.id = r.source_camp_id
+                 WHERE current_camp.id = ?2
+                   AND current_camp.project_binding_kind = 'directory' AND source.project_binding_kind = 'directory'
+                   AND trim(current_camp.project_path) <> '' AND trim(source.project_path) <> ''
+                   AND current_camp.project_path COLLATE BINARY = source.project_path
+            ))
+        "#, $after)
+    };
+}
+
 fn load_view_items(
     connection: &Connection,
     scope: MemoryScopeKind,
@@ -680,27 +696,17 @@ fn load_view_items(
             Vec::new(),
         ),
         MemoryScopeKind::Companion => (
-            r#"
+            workspace_scoped_sql!(r#"
             SELECT memory.id, memory.current_revision_id, memory.kind,
-                   memory.relationship_direction, revision.body,
-                   revision.body_utf8_bytes
+                   memory.relationship_direction, r.body,
+                   r.body_utf8_bytes
             FROM memory
-            JOIN memory_revision AS revision
-              ON revision.id = memory.current_revision_id
+            JOIN memory_revision AS r
+              ON r.id = memory.current_revision_id
             WHERE memory.lifecycle_status = 'active'
               AND memory.scope_kind = 'companion'
               AND memory.companion_agent_id = ?1
-              AND (
-                revision.source_camp_id IS NULL
-                OR EXISTS (
-                    SELECT 1
-                    FROM camp AS source_camp
-                    JOIN camp AS current_camp
-                      ON current_camp.project_path = source_camp.project_path
-                    WHERE source_camp.id = revision.source_camp_id
-                      AND current_camp.id = ?2
-                )
-              )
+              AND "#, r#"
             ORDER BY CASE memory.kind
                          WHEN 'agreement' THEN 0
                          WHEN 'preference' THEN 1
@@ -708,7 +714,7 @@ fn load_view_items(
                          ELSE 3
                      END,
                      memory.id
-            "#,
+            "#),
             vec![agent_id, camp_id],
         ),
         MemoryScopeKind::Relationship => {
@@ -720,30 +726,20 @@ fn load_view_items(
                 (counterparty, agent_id)
             };
             (
-                r#"
+                workspace_scoped_sql!(r#"
                 SELECT memory.id, memory.current_revision_id, memory.kind,
-                       memory.relationship_direction, revision.body,
-                       revision.body_utf8_bytes
+                       memory.relationship_direction, r.body,
+                       r.body_utf8_bytes
                 FROM memory
-                JOIN memory_revision AS revision
-                  ON revision.id = memory.current_revision_id
+                JOIN memory_revision AS r
+                  ON r.id = memory.current_revision_id
                 WHERE memory.lifecycle_status = 'active'
                   AND memory.scope_kind = 'relationship'
-                  AND memory.relationship_agent_low_id = ?1
-                  AND memory.relationship_agent_high_id = ?2
-                  AND (
-                    revision.source_camp_id IS NULL
-                    OR EXISTS (
-                        SELECT 1
-                        FROM camp AS source_camp
-                        JOIN camp AS current_camp
-                          ON current_camp.project_path = source_camp.project_path
-                        WHERE source_camp.id = revision.source_camp_id
-                          AND current_camp.id = ?4
-                    )
-                  )
+                  AND memory.relationship_agent_low_id = ?3
+                  AND memory.relationship_agent_high_id = ?4
+                  AND "#, r#"
                   AND memory.relationship_direction = 'directed'
-                  AND memory.directed_actor_agent_id = ?3
+                  AND memory.directed_actor_agent_id = ?1
                 ORDER BY CASE memory.relationship_direction
                              WHEN 'directed' THEN 0
                              WHEN 'mutual' THEN 1
@@ -755,8 +751,8 @@ fn load_view_items(
                              ELSE 2
                          END,
                          memory.id
-                "#,
-                vec![low, high, agent_id, camp_id],
+                "#),
+                vec![agent_id, camp_id, low, high],
             )
         }
     };
@@ -1017,7 +1013,7 @@ pub(crate) fn scoped_current_memories(
     agent_id: &str,
     camp_id: &str,
 ) -> Result<Vec<ScopedCurrentMemory>> {
-    let mut statement = connection.prepare_cached(
+    let mut statement = connection.prepare_cached(workspace_scoped_sql!(
         r#"
         WITH candidates(id, counterparty) AS MATERIALIZED (
             SELECT m.id, NULL
@@ -1042,16 +1038,10 @@ pub(crate) fn scoped_current_memories(
           JOIN memory m ON m.id = c.id
           JOIN memory_revision r ON r.id = m.current_revision_id
           LEFT JOIN memory_revision_retrieval_key k ON k.revision_id = r.id
-         WHERE r.source_camp_id IS NULL OR r.source_camp_id = ?2 OR EXISTS (
-            SELECT 1 FROM camp current_camp JOIN camp source ON source.id = r.source_camp_id
-             WHERE current_camp.id = ?2
-               AND current_camp.project_binding_kind = 'directory' AND source.project_binding_kind = 'directory'
-               AND trim(current_camp.project_path) <> '' AND trim(source.project_path) <> ''
-               AND current_camp.project_path COLLATE BINARY = source.project_path
-         )
+         WHERE "#, r#"
          ORDER BY m.created_at DESC, m.id, k.position
-        "#,
-    )?;
+        "#
+    ))?;
     let mut rows = statement.query(params![agent_id, camp_id])?;
     let mut result = Vec::<ScopedCurrentMemory>::new();
     while let Some(row) = rows.next()? {
@@ -1339,6 +1329,18 @@ fn lexical_matches(
         .collect()
 }
 
+fn source_in_read_workspace(
+    connection: &Connection,
+    camp_id: &str,
+    source_camp_id: Option<&str>,
+) -> Result<bool> {
+    let mut statement = connection.prepare_cached(workspace_scoped_sql!(
+        "WITH r(source_camp_id) AS (VALUES (?1)) SELECT ",
+        " FROM r"
+    ))?;
+    Ok(statement.query_row(params![source_camp_id, camp_id], |row| row.get(0))?)
+}
+
 fn memory_accessible(
     database: &Database,
     run: &AuthenticatedTeamToolRun,
@@ -1348,7 +1350,7 @@ fn memory_accessible(
         Some(MemoryScopeKind::Hearth) => Ok(false),
         Some(MemoryScopeKind::Companion) => Ok(memory.companion_agent_id.as_deref()
             == Some(run.agent_id.as_str())
-            && crate::memory::memory_source_matches_workspace(
+            && source_in_read_workspace(
                 database.connection(),
                 &run.camp_id,
                 memory.current_source_camp_id.as_deref(),
@@ -1386,7 +1388,7 @@ fn memory_accessible(
                 |row| row.get(0),
             )?;
             Ok(present
-                && crate::memory::memory_source_matches_workspace(
+                && source_in_read_workspace(
                     database.connection(),
                     &run.camp_id,
                     memory.current_source_camp_id.as_deref(),
