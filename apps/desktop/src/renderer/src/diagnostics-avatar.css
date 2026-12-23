@@ -1,3 +1,4 @@
+@layer components {
 .ln-diagnostics { font-variant-numeric: tabular-nums; }
 .ln-diagnostics-summary .ln-settings-section-action {
   margin-inline-start: auto;
@@ -346,4 +347,5 @@ details.ln-recent-errors {
   .ln-diagnostics-results .ln-segment-tabs button,
   :is(.ln-recent-errors, .ln-error-trace, .diagnostics-details) > summary,
   :is(.ln-recent-errors, .ln-error-trace, .diagnostics-details) > summary::before { transition: none; }
+}
 }

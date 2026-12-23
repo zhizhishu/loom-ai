@@ -1,3 +1,4 @@
+@layer components {
 /* Confirmations can open above an existing editor. Keep both layers above it. */
 .ln-portal .ln-confirm-backdrop { z-index: var(--ln-z-nested-backdrop) }
 .ln-surface-dialog.ln-confirm-dialog {
@@ -38,3 +39,4 @@
 .ln-page-titlebar{display:flex;align-items:center;gap:14px;min-width:0}
 .ln-page-back{display:inline-flex;align-items:center;gap:4px;min-height:34px;padding:5px 9px 5px 4px;border:0;border-radius:9px;background:transparent;color:var(--ln-muted);font-size:12px;cursor:pointer}
 .ln-page-back:hover{background:var(--ln-soft-fill);color:var(--ln-text)}
+}

@@ -1,3 +1,4 @@
+@layer components {
 .notification-push { min-width: 0; }
 .notification-push-note { margin: 0; color: var(--ln-muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
 .notification-push-bark { display: grid; gap: 12px; }
@@ -15,3 +16,4 @@
 .notification-push-list span { color: var(--ln-text); }
 .notification-push-list small { color: var(--ln-muted); font-size: 11px; }
 .notification-push-detail { overflow-wrap: anywhere; user-select: text; }
+}

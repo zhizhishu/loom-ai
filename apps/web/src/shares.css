@@ -1,3 +1,4 @@
+@layer components {
 /* 公开分享页（/s/<token>）自足样式：不依赖登录后界面的 CSS，访客无需任何应用 token；
    浅色为基底，暗色随系统。几何沿用 LOOM 的圆角与间距尺度。 */
 .public-share{min-height:100vh;display:flex;flex-direction:column;background:#f7f6f4;color:#22262d;
@@ -42,3 +43,4 @@
   .public-share-retry{border-color:rgba(255,255,255,.2)}
 }
 .public-share-retry:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+}

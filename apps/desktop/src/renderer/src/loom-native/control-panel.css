@@ -1,3 +1,4 @@
+@layer components {
 /* LOOM 自动接力范围：只排文本与间距，颜色全部来自 native.css / product.css 的 ln token。 */
 
 .ln-control{display:flex;flex-direction:column;gap:10px;margin:16px 0 0;padding:14px;border-radius:14px;background:var(--ln-card);border:1px solid var(--ln-soft-line)}
@@ -48,3 +49,4 @@
 .ln-cap-run-details>.ln-action{margin-top:8px}
 .ln-cap-run-issues{display:flex;flex-direction:column;gap:4px;margin:8px 0 0;padding:0;list-style:none;font-size:11px;line-height:1.6;color:var(--ln-muted)}
 .ln-cap-run-issues strong{font-weight:550;color:var(--ln-text);margin-right:8px}
+}

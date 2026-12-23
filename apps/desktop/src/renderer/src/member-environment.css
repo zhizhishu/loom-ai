@@ -1,3 +1,4 @@
+@layer components {
 .member-environment-json { display: block; box-sizing: border-box; width: 100%; resize: none; min-height: 104px; max-height: min(360px, 45vh); overflow-y: auto; border: 1px solid var(--settings-field-line); border-radius: 6px; background: var(--input); color: var(--ink); padding: 10px 12px; font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; caret-color: var(--ink); }
 .member-environment-json::placeholder { color: var(--muted); opacity: 1; }
 .member-environment-json[aria-invalid=true] { border-color: var(--danger); }
@@ -25,4 +26,5 @@
 @media (max-width: 767px) {
   .common-environment-section { margin-top: 16px; padding-top: 16px; }
   .common-environment-help { width: 44px; height: 44px; }
+}
 }

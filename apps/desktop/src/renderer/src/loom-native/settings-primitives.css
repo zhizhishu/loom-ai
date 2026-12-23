@@ -1,3 +1,4 @@
+@layer components {
 .ln-settings-section{
   display:flex;
   flex-direction:column;
@@ -41,7 +42,7 @@
 .ln-settings-rows{
   min-width:0;
   border:1px solid var(--ln-soft-line);
-  border-radius:14px;
+  border-radius:var(--ln-radius-surface);
   background:color-mix(in srgb,var(--ln-card) 60%,var(--ln-bg));
 }
 .ln-settings-row{
@@ -135,4 +136,5 @@
 }
 @media(max-width:520px){
   .ln-settings-row-control button:not(.ln-toggle){min-height:44px}
+}
 }

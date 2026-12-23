@@ -1,3 +1,4 @@
+@layer components {
 /* 新建助手一页表单与「+」弹窗共用：8/12/16/20/24 的间距，1px 低对比边框。 */
 .ln-qc-form{display:flex;flex-direction:column;gap:20px}
 .ln-qc-form .ln-field{margin:0}
@@ -50,7 +51,7 @@
 .ln-qc-workspace{display:flex;flex-direction:column;gap:8px}
 .ln-qc-workspace-line{display:flex;align-items:center;gap:8px;margin:0;font-size:12px;min-width:0;flex-wrap:wrap}
 .ln-qc-workspace-line>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.ln-qc-workspace-line .ln-text-action{font-size:12px;padding:4px 0!important;flex:0 0 auto}
+.ln-qc-workspace-line .ln-text-action{font-size:12px;padding:4px 0;flex:0 0 auto}
 .ln-qc-workspace-menu{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--ln-soft-line);border-radius:var(--ln-radius-md,8px)}
 .ln-qc-workspace-menu-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .ln-qc-projects{display:flex;flex-direction:column;gap:4px}
@@ -58,3 +59,4 @@
 .ln-qc-project:hover{background:var(--ln-soft-fill)}
 .ln-qc-project.is-selected{border-color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg))}
 .ln-qc-add{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;padding:8px 0;color:var(--ln-blue);font-size:12px}
+}

@@ -31,6 +31,8 @@ function resolve(file,spec,files) {
   for(const suffix of ['','.tsx','.ts','.jsx','.js','.mjs','/index.tsx','/index.ts','/index.jsx','/index.js'])if(files.has(base+suffix))return base+suffix
 }
 const tests=/\.(?:test|spec)\.[cm]?[jt]sx?$/
+// Layers determine precedence, not whether a rule applies at this viewport.
+const conditions = ctx => ctx.filter(at => !/^@layer(?:\s|$)/i.test(at))
 export function inspect(files,buttons,entry=entries,deadReport) {
   const findings=Object.fromEntries(Array.from({length:10},(_,i)=>['R'+(i+1),[]]))
   const report=(r,file,line,subject,issue)=>findings['R'+r].push({file,line,subject,issue})
@@ -101,7 +103,7 @@ export function inspect(files,buttons,entry=entries,deadReport) {
   const dead=collectDeadRules(files,css,nodes,live)
   if(deadReport)Object.assign(deadReport,dead)
   for(const f of dead.files)for(const r of [...f.rules,...f.mixed])for(const arm of r.deadSelectors){
-    report(10,f.file,r.line,[...r.context,arm.selector].join(' | '),arm.selector+' | unproduced: '+arm.missing.join(', '))
+    report(10,f.file,r.line,[...conditions(r.context),arm.selector].join(' | '),arm.selector+' | unproduced: '+arm.missing.join(', '))
   }
   for(const [f,n] of nodes)for(const [name,locations] of n.uses??[])for(const line of locations)if(name.startsWith('ln-')&&!defs.has(name))report(2,f,line,'.'+name,'no CSS selector for .'+name)
   for(const [file,c] of css)if(!live.has(file))report(6,file,1,'stylesheet','stylesheet unreachable from UI entries')
@@ -124,7 +126,7 @@ export function inspect(files,buttons,entry=entries,deadReport) {
           const k=JSON.stringify([ctx,sel,d.property]),prev=effective.get(k)
           if(!prev?.important||d.important)effective.set(k,d)
         }
-        if(!ctx.length&&buttons.includes(sel)){
+        if(!conditions(ctx).length&&buttons.includes(sel)){
           if(!base.has(sel))base.set(sel,new Map())
           const byFile=base.get(sel)
           if(!byFile.has(file))byFile.set(file,{line,values:new Map()})
@@ -162,7 +164,7 @@ export function inspect(files,buttons,entry=entries,deadReport) {
     for(let j=1;j<all.length;j++)for(let i=0;i<j;i++){
       const a=all[i],b=all[j]
       if(a.value===b.value)continue
-      report(5,b.file,b.line,[...ctx,sel,prop,a.file].join(' | '),[...ctx,sel,prop].join(' | ')+': '+b.value+' differs from '+a.file+' ('+a.value+')')
+      report(5,b.file,b.line,[...conditions(ctx),sel,prop,a.file].join(' | '),[...ctx,sel,prop].join(' | ')+': '+b.value+' differs from '+a.file+' ('+a.value+')')
     }
   }
   return Object.fromEntries(Object.entries(findings).map(([r,m])=>[r,m.sort((a,b)=>cmp(a.file,b.file)||cmp(a.subject,b.subject)||a.line-b.line)]))

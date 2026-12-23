@@ -1,3 +1,4 @@
+@layer components {
 /* Workspace-native review surfaces. All selectors stay within these components. */
 .ln-permission-wrap { position: relative; display: inline-flex; flex: none; max-width: 100%; }
 .ln-permission-chip { white-space: nowrap; flex: none; }
@@ -110,4 +111,5 @@
 @media (prefers-reduced-motion: reduce) {
   .ln-review-dock, .ln-permission-wrap [aria-busy=true] svg { animation: none; }
   :is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button { transition: none; }
+}
 }

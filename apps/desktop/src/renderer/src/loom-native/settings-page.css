@@ -1,3 +1,4 @@
+@layer components {
 /* 设置页布局与内嵌旧面板；共享行与分区由 SettingsPrimitives 自带。 */
 
 /* ───────────────────────── 双栏骨架 ─────────────────────────
@@ -730,4 +731,5 @@
   .ln-settings .about-update-actions>.ln-action.is-primary{
     order:-1;
   }
+}
 }

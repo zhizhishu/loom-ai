@@ -1,3 +1,4 @@
+@layer components {
 .ln-automation-workspace{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;background:var(--ln-bg);color:var(--ln-text);overflow:hidden}
 .ln-automation-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 24px 14px;border-bottom:1px solid var(--ln-soft-line)}
 .ln-automation-body{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);flex:1;min-height:0;overflow:hidden}
@@ -33,3 +34,4 @@ fieldset.ln-automation-field legend{padding:0;margin-bottom:6px}
 .ln-automation-run{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:10px 12px;border-radius:var(--ln-radius-lg);background:var(--ln-soft-fill);overflow-wrap:anywhere}
 .ln-automation-run-state{font-size:12px;font-weight:500}
 @media(max-width:820px){.ln-automation-body{grid-template-columns:minmax(0,1fr)}.ln-automation-list{border-right:0;border-bottom:1px solid var(--ln-soft-line);max-height:42vh}}
+}

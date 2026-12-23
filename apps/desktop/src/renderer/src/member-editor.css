@@ -1,3 +1,4 @@
+@layer legacy {
 .member-runtime-glyph {
   display: inline-grid;
   width: 22px;
@@ -41,4 +42,5 @@
   height: 100%;
   border-radius: inherit;
   overflow: hidden;
+}
 }
