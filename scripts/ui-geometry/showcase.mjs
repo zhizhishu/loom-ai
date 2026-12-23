@@ -104,7 +104,10 @@ try {
       if (!el) return null
       const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2
       const hit = document.elementFromPoint(x, y)
-      return { x, y, target: describe(el), hit: describe(hit), ready: r.width > 0 && r.height > 0 && el.contains(hit) }
+      const vv = window.visualViewport
+      return { x, y, rect: r.toJSON(), dpr: window.devicePixelRatio,
+        visualViewport: vv && { offsetLeft: vv.offsetLeft, offsetTop: vv.offsetTop, scale: vv.scale, width: vv.width, height: vv.height },
+        target: describe(el), hit: describe(hit), ready: r.width > 0 && r.height > 0 && el.contains(hit) }
     }
     const events = [], types = ['pointerdown', 'pointerup', 'click']
     const record = e => events.push({ type: e.type, pointer: e.pointerType, x: e.clientX, y: e.clientY,
@@ -131,9 +134,11 @@ try {
         await browser.evaluate(q(target) + '.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"})')
         const point = 'window.showcaseSettingsEntry.point(' + JSON.stringify(target) + ')'
         await browser.wait(point + '?.ready')
-        const { x, y, ready } = await browser.evaluate(point)
-        if (!ready) throw Error('Settings touch target moved: ' + target)
-        await browser.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+        const selected = await browser.evaluate(point)
+        if (!selected?.ready) throw Error('Settings touch target moved: ' + target)
+        const params = { type: 'touchStart', touchPoints: [{ x: selected.x, y: selected.y }] }
+        console.log(scene + ' Input.dispatchTouchEvent ' + JSON.stringify({ selector: target, selected, params }))
+        await browser.send('Input.dispatchTouchEvent', params)
         await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
       }
       await wait('.ln-settings-body'); opened = true
