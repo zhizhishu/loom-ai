@@ -282,14 +282,6 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 .ln-approval-result>em{font-style:normal;color:var(--ln-text);white-space:nowrap}
 .ln-approval-result[data-state="denied"]>em,.ln-approval-result[data-state="expired"]>em{color:#b63730}
 
-/* 「会话活动」行：名字 + 「工作了 2 分 3 秒 · 失败」+ 原因 + 重试。 */
-.ln-activity-row{align-items:flex-start!important;gap:10px!important}
-.ln-activity-who{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px}
-.ln-activity-who>small{font-size:11px;line-height:1.6;color:var(--ln-muted);overflow-wrap:anywhere}
-.ln-activity-state{font-size:12px;color:var(--ln-muted);white-space:nowrap}
-.ln-activity-row[data-state="failed"] .ln-activity-state{color:var(--ln-danger)}
-.ln-activity-row>.ln-action{font-size:11px;padding:4px 9px}
-
 /* 失败块里的「怎么装」：复用 RuntimeInstallationGuide，折叠在原因下面。 */
 .ln-question-request form{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 .ln-question-request input,.ln-question-request textarea{box-sizing:border-box;width:100%;max-width:100%;padding:8px;border:1px solid var(--ln-soft-line);border-radius:9px;background:var(--ln-bg);color:var(--ln-text);font:inherit}
