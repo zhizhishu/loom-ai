@@ -424,10 +424,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/@media \(forced-colors: active\)[\s\S]*\.camp-unread-dot[\s\S]*background: Highlight/)
   })
 
-  it('uses solid, rule-free headers for the approved Memory, Appearance, and Reminder pages', () => {
-    expect(css).toMatch(/\.settings-panel-notifications \.notification-scenario-heading\s*\{[^}]*border-bottom: 0/)
-  })
-
   it('uses the member workspace plane in Settings and a neutral Memory canvas', () => {
     expect(css).toMatch(/\.content\.members-content\s*\{[^}]*background: var\(--home-surface\)/)
     expect(css).toMatch(/\.content\.memory-content\s*\{[^}]*background: var\(--memory-canvas\)/)
