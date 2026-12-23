@@ -8,8 +8,6 @@ import { AboutUpdatesSettingsView } from '@renderer/AboutUpdatesSettings'
 import { changeInterfaceLanguage, useInterfaceLanguage } from '@renderer/interface-language'
 import { ThreadClientProvider } from '@renderer/camp-client'
 import '@renderer/loom-native/settings-page.css'
-import '@renderer/styles.css'
-import '../../../apps/web/src/mobile.css'
 
 const notes = (version, label) => `# LOOM v${version}
 

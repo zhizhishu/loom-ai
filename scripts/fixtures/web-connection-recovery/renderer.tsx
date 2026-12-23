@@ -9,9 +9,6 @@ import { changeInterfaceLanguage } from '../../../apps/desktop/src/renderer/src/
 import { DEFAULT_GENERAL_PREFERENCES } from '../../../apps/desktop/src/shared/general-preferences-model'
 import type { GeneralPreferencesApi, ThreadReadInvalidation } from '@contracts'
 import '../../../apps/web/src/native-entry.css'
-import '../../../apps/desktop/src/renderer/src/styles.css'
-import '../../../apps/web/src/styles.css'
-import '../../../apps/web/src/mobile.css'
 
 // Real production transport, reconnect bar and theme CSS. The small form is an
 // acceptance fixture, not a substitute implementation of Camp/Composer.
