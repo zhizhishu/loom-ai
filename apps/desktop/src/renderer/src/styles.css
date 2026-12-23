@@ -1653,12 +1653,11 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 .diagnostics-details > summary::-webkit-details-marker { display: none; }
 .diagnostics-details > summary svg { width: 14px; height: 14px; transition: transform 180ms cubic-bezier(.16, 1, .3, 1); }
 .diagnostics-details[open] > summary svg { transform: rotate(180deg); }
-.diagnostics-details dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; overflow: hidden; margin: 9px 0 0; border: 1px solid var(--evidence-line); border-radius: 7px; background: var(--evidence-surface); }
-.diagnostics-details dl > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; padding: 7px 9px; border-bottom: 1px solid var(--evidence-line); }
+.diagnostics-details dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; overflow: hidden; }
+.diagnostics-details dl > div { grid-template-columns: 104px minmax(0, 1fr); padding: 7px 9px; border-bottom: 1px solid var(--evidence-line); }
 .diagnostics-details dl > div:nth-child(odd) { border-right: 1px solid var(--evidence-line); }
-.diagnostics-details dt { color: var(--evidence-muted); font-size: 10px; }
-.diagnostics-details dd { min-width: 0; margin: 0; color: var(--evidence-ink); font-size: 10px; overflow-wrap: anywhere; }
-.diagnostics-details code { font: inherit; }
+.diagnostics-details dt { font-size: 10px; }
+.diagnostics-details dd { color: var(--evidence-ink); font-size: 10px; overflow-wrap: anywhere; }
 .diagnostics-details > p { margin: 8px 0 0; padding: 8px 9px; color: var(--evidence-muted); background: var(--evidence-canvas); font-size: 10.5px; line-height: 1.6; }
 .diagnostics-details > p strong { color: var(--evidence-ink); }
 .diagnostics-results { display: grid; gap: 8px; overflow: visible; border: 0; border-radius: 0; background: transparent; }
