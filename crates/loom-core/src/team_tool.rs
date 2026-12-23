@@ -1889,6 +1889,13 @@ mod tests {
         }
 
         fn with_members(member_agent_ids: &[&str]) -> Self {
+            Self::with_binding(member_agent_ids, crate::collaboration::ProjectBindingKind::Directory)
+        }
+
+        fn with_binding(
+            member_agent_ids: &[&str],
+            project_binding_kind: crate::collaboration::ProjectBindingKind,
+        ) -> Self {
             let mut database = crate::test_support::seeded_runtime_database_owned();
             let directory = database.directory().to_path_buf();
             let workspace = directory.join("workspace");
@@ -1900,11 +1907,14 @@ mod tests {
                     &user_envelope(
                         "create-team-camp",
                         None,
-                        CreateThreadCommand::for_test_with_members(
-                            workspace.to_string_lossy().to_string(),
-                            member_agent_ids,
-                            "agent_1",
-                        ),
+                        CreateThreadCommand {
+                            project_binding_kind,
+                            ..CreateThreadCommand::for_test_with_members(
+                                workspace.to_string_lossy().to_string(),
+                                member_agent_ids,
+                                "agent_1",
+                            )
+                        },
                     ),
                 )
                 .expect("Camp should be created");
@@ -7360,6 +7370,41 @@ mod tests {
                 .all(|memory| memory.target.as_ref().unwrap().direction
                     == Some(RelationshipDirection::Directed))
         );
+    }
+
+    #[test]
+    fn b5_quick_chat_view_keeps_its_own_full_companion_entry() {
+        let mut fixture = Fixture::with_binding(
+            &["agent_1"],
+            crate::collaboration::ProjectBindingKind::QuickChat,
+        );
+        let view = || MemoryViewInput {
+            scope: MemoryScopeKind::Companion,
+            counterparty_agent_id: None,
+        };
+        assert!(fixture.memory_view("b5-before", view()).unwrap().items.is_empty());
+        let body = "I prefer ceramic cups for the studio.";
+        let saved = fixture.memory_write(
+            "b5-save-own",
+            MemoryWriteToolInput {
+                action: "add".into(),
+                scope: Some(MemoryScopeKind::Companion),
+                kind: Some(MemoryKind::Preference),
+                body: body.into(),
+                retrieval_keys: vec!["ceramic cups".into()],
+                counterparty_agent_id: None,
+                direction: None,
+                target: None,
+            },
+        ).unwrap();
+        assert_eq!(saved.result.status, CommandResultStatus::Applied);
+        let result = fixture.memory_view("b5-after", view()).unwrap();
+        assert!(result.complete);
+        assert_eq!(result.item_count, 1);
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].target.memory_id, saved.result.payload["memoryId"].as_str().unwrap());
+        assert_eq!(result.items[0].body, body);
+        assert_eq!(result.total_body_bytes, body.len());
     }
 
     #[cfg(feature = "slow-tests")]
