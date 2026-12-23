@@ -42,7 +42,9 @@ jobs:
         run: pnpm exec vite build --config scripts/ui-geometry/vite.config.mjs
       - name: Record showcase
         if: github.event_name == 'workflow_dispatch' && inputs.showcase
-        run: CHROME_PATH="$(command -v google-chrome)" node scripts/ui-geometry/showcase.mjs
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg; }
+          CHROME_PATH="$(command -v google-chrome)" node scripts/ui-geometry/showcase.mjs
       - name: Upload showcase
         if: github.event_name == 'workflow_dispatch' && inputs.showcase
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

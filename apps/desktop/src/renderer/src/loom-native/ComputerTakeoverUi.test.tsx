@@ -97,7 +97,7 @@ describe('local computer availability', () => {
     // The local choice is built only when the gate allows it, and the target row (and so the
     // panel under it) waits for the answer instead of painting a local default first.
     expect(workspace).toContain("[...(localAllowed?[{value:'local'")
-    expect(workspace).toContain("{localGate==='loading'?<p className=\"ln-muted\">")
+    expect(workspace).toContain("{localGate==='loading'?<p className=\"ln-native-help\">")
   })
 })
 
