@@ -56,10 +56,10 @@ function status(overrides: Partial<PushStatusSnapshot> = {}): PushStatusSnapshot
   }
 }
 
-function revokeButton(markup: string): string {
-  const match = markup.match(/<button[^>]*class="[^"]*notification-push-revoke[^"]*"[^>]*>/u)
-  if (!match) throw new Error('the revoke button is missing from the markup')
-  return match[0]
+function actionButton(markup: string): string {
+  const buttons = markup.match(/<button\b[^>]*>/gu) ?? []
+  expect(buttons).toHaveLength(1)
+  return buttons[0]!
 }
 
 describe('push status contract', () => {
@@ -192,9 +192,9 @@ describe('vapid revoke presentation (markup)', () => {
   it('offers the revoke when the Host stores the triple itself', () => {
     const markup = row(status())
 
-    expect(markup).toContain('服务端推送密钥</strong>')
+    expect(markup.split('<button')[0]).toContain('>服务端推送密钥<')
     expect(markup).toContain('服务端已保存推送密钥（非环境变量）')
-    expect(revokeButton(markup)).not.toContain('disabled')
+    expect(actionButton(markup)).not.toContain('disabled')
     expect(markup).toContain('清除服务端推送密钥')
     // The copy promises exactly the Host's own clear, and says nothing else is possible.
     expect(markup).toContain('撤销服务端保存的 VAPID 密钥')
@@ -205,7 +205,7 @@ describe('vapid revoke presentation (markup)', () => {
     const markup = row(status({ vapidSource: 'env' }))
 
     expect(markup).toContain('服务端已由环境变量配置推送密钥')
-    expect(revokeButton(markup)).toContain('disabled')
+    expect(actionButton(markup)).toContain('disabled')
     // The disclaimer is the point: clearing cannot remove the operator's variables.
     expect(markup).toContain('当前推送密钥来自环境变量，服务端无法从设置页删除')
     expect(markup).toContain('环境变量完整时仍会优先使用，浏览器推送仍然可用')
@@ -216,13 +216,13 @@ describe('vapid revoke presentation (markup)', () => {
     const markup = row(status({ webPushEnabled: false, applicationServerKey: null }))
 
     expect(markup).toContain('服务端尚未配置推送密钥')
-    expect(revokeButton(markup)).toContain('disabled')
+    expect(actionButton(markup)).toContain('disabled')
     expect(markup).toContain('服务端尚未保存推送密钥，无需清除')
   })
 
   it('disables the gesture while a revoke is already running', () => {
-    expect(revokeButton(row(status(), true))).toContain('disabled')
-    expect(revokeButton(row(status(), true))).toContain('aria-busy="true"')
+    expect(actionButton(row(status(), true))).toContain('disabled')
+    expect(actionButton(row(status(), true))).toContain('aria-busy="true"')
   })
 
   it('never renders a VAPID field and never echoes the public key', () => {
@@ -231,7 +231,7 @@ describe('vapid revoke presentation (markup)', () => {
     // The triple is a Host secret with no read path: no key, no input, no echo.
     expect(markup).not.toContain('AQAB')
     expect(markup).not.toContain('<input')
-    expect(markup).toContain('notification-push-revoke')
+    expect(markup).toContain('清除服务端推送密钥</button>')
   })
 })
 
@@ -306,18 +306,12 @@ describe('vapid generation presentation (markup)', () => {
   const row = (snapshot: PushStatusSnapshot, busy = false): string =>
     renderToStaticMarkup(createElement(VapidGenerateRow, { status: snapshot, busy, onGenerate: () => undefined }))
 
-  function generateButton(markup: string): string {
-    const match = markup.match(/<button[^>]*class="[^"]*notification-push-generate[^"]*"[^>]*>/u)
-    if (!match) throw new Error('the generate button is missing from the markup')
-    return match[0]
-  }
-
   it('offers 「生成推送密钥」before anything is stored', () => {
     const markup = row(status({ webPushEnabled: false, applicationServerKey: null, vapidStored: false }))
 
-    expect(markup).toContain('生成推送密钥</strong>')
+    expect(markup.split('<button')[0]).toContain('>生成推送密钥<')
     expect(markup).toContain('由这台机器生成 Web Push 所需的 VAPID 密钥对。')
-    expect(generateButton(markup)).not.toContain('disabled')
+    expect(actionButton(markup)).not.toContain('disabled')
     expect(markup).toContain('>生成推送密钥</button>')
     // The copy promises secrecy: the private half is never displayed.
     expect(markup).toContain('私钥只在服务端生成并以密文保存')
@@ -340,7 +334,7 @@ describe('vapid generation presentation (markup)', () => {
 
     expect(markup).toContain('当前推送密钥来自环境变量，环境变量完整时仍然优先')
     expect(markup).toContain('这里生成的是服务端自己保存的副本，环境变量移除后才会生效')
-    expect(generateButton(markup)).not.toContain('disabled')
+    expect(actionButton(markup)).not.toContain('disabled')
   })
 
   it('offers no gesture at all to a caller the Host did not call the owner', () => {
@@ -349,8 +343,8 @@ describe('vapid generation presentation (markup)', () => {
   })
 
   it('disables the gesture while a generation is already running', () => {
-    expect(generateButton(row(status(), true))).toContain('disabled')
-    expect(generateButton(row(status(), true))).toContain('aria-busy="true"')
+    expect(actionButton(row(status(), true))).toContain('disabled')
+    expect(actionButton(row(status(), true))).toContain('aria-busy="true"')
   })
 
   it('never renders the public key and never an input', () => {

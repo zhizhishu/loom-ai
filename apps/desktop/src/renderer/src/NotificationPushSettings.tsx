@@ -148,7 +148,7 @@ export function VapidGenerateRow({ status, busy, onGenerate }: {
         : <UiText zh={"由这台机器生成 Web Push 所需的 VAPID 密钥对。"} />}
       note={note}
     >
-      <button type="button" className="ln-action notification-push-generate"
+      <button type="button" className="ln-action"
         disabled={busy}
         aria-busy={busy || undefined}
         onClick={onGenerate}>
@@ -182,7 +182,7 @@ export function VapidRevokeRow({ status, busy, onRevoke }: {
       summary={vapidKeyLabel(status)}
       note={note}
     >
-      <button type="button" className="ln-action is-danger notification-push-revoke"
+      <button type="button" className="ln-action is-danger"
         disabled={busy || !revocable}
         aria-busy={busy || undefined}
         onClick={onRevoke}>

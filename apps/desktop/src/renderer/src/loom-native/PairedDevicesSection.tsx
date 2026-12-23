@@ -285,7 +285,7 @@ export function LoginDeviceList<T extends LoginDevice>({ rows, currentId, busy: 
           {eligible.length > 0 && <div className="ln-login-tools" data-selected={chosen.length > 0}>
             <button type="button" className="ln-action" disabled={busy}
               onClick={() => setSelected(all ? [] : eligible.map(row => row.deviceId))}>{all ? uiAttribute('取消全选') : uiAttribute('全选')}</button>
-            <button type="button" className="ln-action ln-login-revoke" disabled={busy || !chosen.length}
+            <button type="button" className="ln-action is-danger" disabled={busy || !chosen.length}
               onClick={() => setPending(chosen.map(row => row.deviceId))}>{uiAttribute('撤销已选（{0}）', chosen.length)}</button>
             <button type="button" className="ln-text-action" disabled={busy}
               onClick={() => setPending(eligible.map(row => row.deviceId))}>{uiAttribute('退出其他全部设备')}</button>

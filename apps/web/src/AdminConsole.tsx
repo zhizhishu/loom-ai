@@ -295,7 +295,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
       <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
     </SettingRow>}
     {tab === '成员' && !readError && <>
-    <section className="ln-settings-rows ln-admin-members" aria-label={t('成员')}>
+    <section className="ln-settings-rows" aria-label={t('成员')}>
       {users === null
         ? port.users ? <SettingsLoading label={t('正在加载成员…')} rows={3}/> : <FormMessage>{t('暂时无法查看成员列表')}</FormMessage>
         : users.length === 0 ? <div className="ln-native-empty"><Icon name="people" size={28}/><strong>{t('还没有其他成员')}</strong></div>
