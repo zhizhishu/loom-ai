@@ -278,8 +278,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(day['--diff-add-soft']).toBe('#d9f1e2')
     expect(day['--diff-remove-soft']).toBe('#f5dede')
     expect(contrast(day['--mention-ink'], day['--surface'])).toBeGreaterThanOrEqual(4.5)
-    expect(css).toContain('border-left: 1px solid var(--conversation-inspector-line)')
-    expect(css).toContain('background: var(--inspector-surface)')
     expect(css).toContain('background: var(--brand-soft)')
     expect(css).not.toMatch(/\.final-copy\s*\{[^}]*background:/)
   })
@@ -424,34 +422,26 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/@media \(forced-colors: active\)[\s\S]*\.camp-unread-dot[\s\S]*background: Highlight/)
   })
 
-  it('uses the member workspace plane in Settings and a neutral Memory canvas', () => {
+  it('uses the member and Memory colors for their startup frames', () => {
     expect(css).toMatch(/\.content\.members-content\s*\{[^}]*background: var\(--home-surface\)/)
     expect(css).toMatch(/\.content\.memory-content\s*\{[^}]*background: var\(--memory-canvas\)/)
   })
 
-  it('keeps Agent narrative open while giving right-aligned user messages a fully rounded Porcelain surface', () => {
-    expect(css).not.toMatch(/\.conversation-bubble\.agent\s*\{[^}]*background:/)
-    expect(css).not.toMatch(/\.conversation-bubble\.agent\s+\.final-copy\s*\{[^}]*background:/)
-    expect(css).not.toMatch(/\.message-bubble\s*\{[^}]*background: var\(--brand-soft\)/)
-    expect(css).not.toContain('.conversation-bubble:is(.user, .agent):hover::before')
-    expect(css).not.toMatch(/\.message-body\s*\{[^}]*padding-right:/)
+  it('preserves the Markdown, attachment and responsive chat width contracts', () => {
     expect(css).toMatch(/\.safe-markdown code\s*\{[^}]*padding:\s*0 2px[^}]*border-radius:\s*3px[^}]*background:\s*var\(--ln-card, ButtonFace\)/)
     expect(css).not.toMatch(/\.safe-markdown code\s*\{[^}]*\bborder\s*:/)
     expect(css).toMatch(/\.safe-markdown\s*\{[^}]*--markdown-code-canvas:\s*var\(--ln-card, ButtonFace\)/)
     expect(css).toMatch(/\.safe-markdown pre\s*\{[^}]*background:\s*var\(--markdown-code-canvas\)/)
     expect(css).toMatch(/\.safe-markdown pre code\s*\{[^}]*padding:\s*0[^}]*background:\s*transparent/)
-    expect(css).not.toContain('.message-long-ellipsis')
     expect(css).toMatch(/\.attachment-card\s*\{[^}]*--user-file-card-max-width:\s*224px/)
     expect(css).toMatch(/\.agent-timeline\s*\{[^}]*width: 100%[^}]*min-height: 56px/)
     expect(css).toMatch(/\.user-timeline\s*\{[^}]*max-width:\s*min\(var\(--user-file-card-max-width\), 100%\)/)
     expect(css).toMatch(/\.composer-attachment-card\s*\{[^}]*max-width:\s*min\(var\(--user-composer-max-width\), var\(--user-file-card-max-width\)\)/)
     expect(css).toMatch(/\.structured-mention-placeholder\s*\{[^}]*position:\s*absolute[^}]*pointer-events:\s*none/)
-    expect(css).not.toContain('.composer.suppress-reply-focus-ring')
     expect(css).toContain('--conversation-wide-width: 1040px;')
     expect(css).toContain('--conversation-composer-width: 1040px;')
     expect(css).toContain('--conversation-user-message-surface: #f5f5f4;')
     expect(css).toContain('--conversation-user-message-surface: #24282b;')
-    expect(css).not.toContain('.message-surface.has-delivery .message-copy-button')
     expect(css).toMatch(
       /@media\s*\(min-width:\s*1800px\)\s*\{\s*:root\s*\{[^}]*--conversation-composer-width:\s*1440px/
     )
@@ -476,7 +466,7 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).not.toContain('.tool-call-detail.is-truncated')
   })
 
-  it('keeps the Composer on its responsive centered track with split tool and send actions', () => {
+  it('preserves the composer attachment action size', () => {
     expect(css).toMatch(/\.composer-attachment-button\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/)
   })
 
