@@ -436,25 +436,25 @@ describe('console transport', () => {
     // A server that never sends ids keeps no cursor: the reconnect is
     // byte-for-byte the legacy request and still receives its own resync.
     streams[0].close()
-    await vi.waitFor(() => expect(streams).toHaveLength(2), { timeout: 4000 })
+    await vi.waitFor(() => { client.wakeLive(); expect(streams).toHaveLength(2) })
     expect(headers).toEqual([null, null])
     // A legacy bare id is echoed as the same bare number, never re-encoded.
     streams[1].enqueue(new TextEncoder().encode('id: 41\nevent: invalidate\ndata: {"tasksChanged":true}\n\n'))
     await vi.waitFor(() => expect(changes).toEqual([{ tasksChanged: true }]))
     streams[1].close()
-    await vi.waitFor(() => expect(streams).toHaveLength(3), { timeout: 4000 })
+    await vi.waitFor(() => { client.wakeLive(); expect(streams).toHaveLength(3) })
     expect(headers).toEqual([null, null, '41'])
     // An epoch cursor travels unchanged, so the host can compare epochs first.
     streams[2].enqueue(new TextEncoder().encode(`id: ${epoch}:7\nevent: invalidate\ndata: {}\n\n`))
     await vi.waitFor(() => expect(changes).toHaveLength(2))
     streams[2].close()
-    await vi.waitFor(() => expect(streams).toHaveLength(4), { timeout: 4000 })
+    await vi.waitFor(() => { client.wakeLive(); expect(streams).toHaveLength(4) })
     expect(headers).toEqual([null, null, '41', `${epoch}:7`])
     // A resync frame moves no cursor, so it never shortens the next request.
     streams[3].enqueue(new TextEncoder().encode('id: other:1\nevent: resync\ndata: {"epoch":"other","revision":0}\n\n'))
     await vi.waitFor(() => expect(changes).toHaveLength(3))
     streams[3].close()
-    await vi.waitFor(() => expect(streams).toHaveLength(5), { timeout: 4000 })
+    await vi.waitFor(() => { client.wakeLive(); expect(streams).toHaveLength(5) })
     expect(headers.at(-1)).toBe(`${epoch}:7`)
     // Logging out forgets the cursor; the next session never resumes an old one.
     unsubscribe(); streams[4].close(); client.clear()
@@ -531,10 +531,12 @@ describe('console transport', () => {
     })
     const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
     await client.login('b'.repeat(64))
-    const unsubscribe = client.subscribe(() => undefined, () => undefined)
+    const states: string[] = []
+    const unsubscribe = client.subscribe(() => undefined, state => states.push(state))
     await vi.waitFor(() => expect(streams).toHaveLength(1))
     streams[0].close()
-    await vi.waitFor(() => expect(client.connectionState).toBe('offline'))
+    await vi.waitFor(() => expect(states).toContain('reconnecting'))
+    expect(client.connectionState).toBe('live')
     await expect(client.listDevices()).resolves.toMatchObject({ devices: [{ deviceId }] })
     await expect(client.revokeDevice(deviceId)).resolves.toEqual({ deviceId, revokedAt: 3 })
     expect(seen).toEqual([`GET /api/v1/devices`, `POST /api/v1/devices/${deviceId}/revoke`])
