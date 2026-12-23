@@ -357,7 +357,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
       }
     }
     expect(css).toMatch(/\.agent-artifact-icon\.type-generic\s*\{[^}]*color: var\(--attachment-generic\)/)
-    expect(css).toMatch(/\.agent-output-file-grid\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/)
   })
 
   it('keeps file references underline-free and shared resource glyphs at one stroke weight', () => {
@@ -401,7 +400,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\*::-webkit-scrollbar-track,\s*\*::-webkit-scrollbar-corner\s*\{[^}]*background: transparent/)
     expect(css).toMatch(/\*::-webkit-scrollbar-thumb\s*\{[^}]*border: var\(--scrollbar-thumb-inset\) solid transparent[^}]*border-radius: 999px[^}]*background: var\(--scrollbar-thumb\)/)
     expect(css).not.toContain('scrollbar-width: thin')
-    expect(css).toContain('.run-pulse-inspector .run-pulse-list::-webkit-scrollbar { display: none; }')
   })
 
   it('gives every page a controlled drag region and compacts only the Windows sidebar inset', () => {
@@ -483,8 +481,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.message-actions\s*\{[^}]*align-self: flex-end[^}]*gap: 0[^}]*margin-top: 3px/)
     expect(css).toMatch(/\.conversation-bubble\.agent \.message-actions\s*\{[^}]*width: fit-content[^}]*align-self: flex-start[^}]*justify-content: flex-start[^}]*margin-left: -5px/)
     expect(css).toMatch(/\.copy-feedback\s*\{[^}]*position: absolute[^}]*clip-path: inset\(50%\)/)
-    expect(css).toMatch(/\.agent-message-output > \.agent-message-output-actions\s*\{[^}]*width: fit-content[^}]*justify-content: flex-start[^}]*margin: 3px 0 0 37px/)
-    expect(css).toContain('.agent-message-output:hover > .message-actions')
     expect(css).toContain('.message-actions.is-persistent')
     expect(css).toMatch(/\.message-copy-button,\s*\.message-reply-button,\s*\.message-withdraw-button\s*\{[^}]*width: 28px[^}]*height: 28px/)
     expect(css).toMatch(/\.message-copy-button svg,\s*\.message-reply-button svg,\s*\.message-withdraw-button svg\s*\{[^}]*width: 17px[^}]*height: 17px/)
@@ -499,7 +495,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.attachment-card\s*\{[^}]*--user-file-card-max-width:\s*224px/)
     expect(css).toMatch(/\.single-chat-message-attachments \.user-timeline\s*\{[^}]*width: fit-content[^}]*max-width: min\(var\(--user-file-card-max-width\), 100%\)/)
     expect(css).toMatch(/\.agent-timeline\s*\{[^}]*width: 100%[^}]*min-height: 56px/)
-    expect(css).toMatch(/\.agent-output-files\s*\{[^}]*width: min\(620px, 100%\)/)
     expect(css).toMatch(/\.user-timeline\s*\{[^}]*max-width:\s*min\(var\(--user-file-card-max-width\), 100%\)/)
     expect(css).toMatch(/\.composer-attachment-card\s*\{[^}]*max-width:\s*min\(var\(--user-composer-max-width\), var\(--user-file-card-max-width\)\)/)
     expect(css).toMatch(
@@ -515,16 +510,10 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.composer-route-rail\s*\{[^}]*width:\s*min\(var\(--conversation-composer-width\), 100%\)[^}]*min-height:\s*34px/)
     expect(css).not.toContain('.message-surface.has-delivery .message-copy-button')
     expect(css).toMatch(
-      /@media\s*\(min-width:\s*1800px\)[\s\S]*?\.timeline-track\s*\{[^}]*width:\s*min\(var\(--conversation-wide-width\), 100%\)/
-    )
-    expect(css).toMatch(
       /@media\s*\(min-width:\s*1800px\)\s*\{\s*:root\s*\{[^}]*--conversation-composer-width:\s*1440px/
     )
     expect(css).toMatch(
       /\.conversation-bubble\.agent \.safe-markdown > :where\(pre, \.markdown-code-frame, table\)\s*\{[^}]*width:\s*min\(var\(--conversation-artifact-width\), 100%\)/
-    )
-    expect(css).toMatch(
-      /@media\s*\(min-width:\s*1800px\)[\s\S]*?\.timeline-event-card:not\(\.task-event-card\)\s*\{[^}]*width:\s*min\(var\(--conversation-artifact-width\), 100%\)/
     )
     expect(css).toMatch(
       /@media\s*\(min-width:\s*1800px\)[\s\S]*?\.runtime-recovery-dock\s*\{[^}]*width:\s*min\(var\(--conversation-wide-width\), calc\(100% - 54px\)\)/
@@ -532,19 +521,12 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('shares Mist Gray Markdown code layers across Thread reading surfaces', () => {
-    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown code,\s*\.execution-drawer \.safe-markdown code\s*\{[^}]*padding:\s*1px 4px[^}]*border-radius:\s*6px[^}]*background:\s*var\(--conversation-inline-code-canvas\)[^}]*box-decoration-break:\s*clone/)
-    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown pre,\s*\.execution-drawer \.safe-markdown pre\s*\{[^}]*padding:\s*11px 12px/)
-    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown,\s*\.execution-drawer \.safe-markdown\s*\{[^}]*--markdown-code-line:\s*var\(--conversation-code-line\)[^}]*--markdown-code-canvas:\s*var\(--conversation-code-block-canvas\)[^}]*--markdown-code-radius:\s*8px/)
     expect(css).toMatch(/\.markdown-code-frame\s*\{[^}]*border:\s*1px solid var\(--markdown-code-line\)[^}]*border-radius:\s*var\(--markdown-code-radius\)[^}]*background:\s*var\(--markdown-code-canvas\)/)
     expect(css).toMatch(/\.safe-markdown \.markdown-code-frame > pre\s*\{[^}]*border:\s*0[^}]*background:\s*transparent/)
-    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown pre code,\s*\.execution-drawer \.safe-markdown pre code\s*\{[^}]*padding:\s*0[^}]*border-radius:\s*0[^}]*background:\s*transparent/)
   })
 
   it('keeps AgentRun disclosure in a fixed trailing SVG track', () => {
     expect(css).toMatch(/\.execution-disclosure\.worked > summary\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0, 1fr\) 24px/)
-    expect(css).toMatch(/\.process-disclosure-slot\s*\{[^}]*width:\s*24px[^}]*height:\s*24px/)
-    expect(css).toMatch(/\.process-disclosure-slot svg\s*\{[^}]*width:\s*14px[^}]*height:\s*14px[^}]*stroke-width:\s*1\.55/)
-    expect(css).toMatch(/\.execution-disclosure\.worked:not\(\[open\]\) \.process-disclosure-slot svg\s*\{[^}]*transform:\s*rotate\(-90deg\)/)
   })
 
   it('keeps complete Tool results in the full-width, keyboard-scrollable surface', () => {
@@ -589,8 +571,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('keeps Thread details on a themed popover with row-level member menus', () => {
-    expect(css).toMatch(/\.task-action-row\s*\{[^}]*position:\s*sticky/)
-    expect(css).toMatch(/\.task-state-dot\.state-in_progress\s*\{[^}]*border-color:\s*var\(--brand\)/)
     expect(css).toMatch(/\.camp-members-summary\s*\{[^}]*position:\s*sticky/)
     expect(css).not.toContain('.camp-lead-picker {')
     expect(css).not.toContain('.context-card {')
@@ -610,20 +590,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.skill-picker-menu button\s*\{[^}]*min-height:\s*46px[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\) auto/)
     expect(css).toMatch(/\.skill-identity-mark\.is-compact\s*\{[^}]*width:\s*28px[^}]*height:\s*28px[^}]*border-radius:\s*7px/)
     expect(css).toMatch(/\.skill-picker-enter\s*\{[^}]*color:\s*var\(--faint\)/)
-  })
-
-  it('keeps the LAN execution disclosure centered in a stable SVG slot', () => {
-    expect(css).toMatch(
-      /\.execution-web-settings > summary\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\) max-content 28px[^}]*align-items:\s*center/
-    )
-    expect(css).toMatch(
-      /\.execution-web-disclosure\s*\{[^}]*width:\s*28px[^}]*height:\s*28px[^}]*place-items:\s*center/
-    )
-    expect(css).toMatch(
-      /\.execution-web-disclosure svg\s*\{[^}]*width:\s*14px[^}]*height:\s*14px/
-    )
-    expect(css).not.toContain('.execution-web-settings > summary::after')
-    expect(css).not.toContain('.channel-binding-diagnostics')
   })
 
   it('renders A2A recipients as blue interactive mentions', () => {
