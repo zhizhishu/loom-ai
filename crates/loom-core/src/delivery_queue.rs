@@ -1307,7 +1307,8 @@ pub fn claim_waiting_delivery_batches_with_sources(
                 a2a_depth: 0,
                 camp_message_boundary_sequence: camp_public_tail,
                 conversation_message_boundary_sequence: conversation_tail,
-                trigger_camp_message_id: None,
+                // Every admissible FIFO prefix contains this recipient's first input.
+                trigger_camp_message_id: Some(&waiting[0].message_id),
                 trigger_message_delivery_id: "",
                 effective_config: effective_config.clone(),
                 workspace: serde_json::to_value(workspace.as_ref().cloned().unwrap_or_else(
