@@ -267,6 +267,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     stage = 'owner revokes the phone'
     await owner.click(`[...document.querySelectorAll('.ln-paired-device')].find(row => row.dataset.deviceId === ${JSON.stringify(phoneDeviceId)})?.querySelector('.ln-action')`)
     await owner.wait(`document.querySelector('.ln-room-dialog') !== null`)
+    const beforeRevoke = phone.responses.length
     await owner.click(`[...document.querySelectorAll('.ln-room-dialog .ln-action.is-danger')].find(button => button.textContent.includes('撤销登录'))`)
     await owner.wait(`(() => {
       const row = [...document.querySelectorAll('.ln-paired-device')].find(row => row.dataset.deviceId === ${JSON.stringify(phoneDeviceId)})
@@ -276,9 +277,11 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
 
     stage = 'phone SSE closes and the next request is 401'
     await phone.wait(`document.querySelector('.web-login-overlay') !== null`, 25_000)
-    const unauthorized = phone.responses.filter(response => response.status === 401)
-    assert.ok(unauthorized.length > 0, 'the revoked phone receives a 401, not a silent stale UI')
-    assert.ok(unauthorized.some(response => response.path === '/api/v1/events'), 'the revoked SSE stream is rejected with 401')
+    const afterRevoke = phone.responses.slice(beforeRevoke)
+    assert.ok(afterRevoke.some(response => response.status === 401), 'the revoked phone receives a 401, not a silent stale UI')
+    // Reads no longer wait for the live stream, so any request may meet the 401 first;
+    // what must hold is that the revoked session never opens another live stream.
+    assert.ok(!afterRevoke.some(response => response.path === '/api/v1/events' && response.status === 200), 'a revoked session cannot reopen the SSE stream')
     await phone.capture(join(output, 'phone-390x844-revoked-login.png'))
 
     stage = 'phone signs in once with a fresh ticket'
