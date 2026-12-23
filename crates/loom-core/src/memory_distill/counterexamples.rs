@@ -37,7 +37,7 @@ async fn b5_old_review_count_without_a_card_requires_a_new_review() -> Result<()
         .await?;
     assert_eq!(outcome["appliedCount"], 0);
     assert_eq!(outcome["proposedCount"], 1);
-    assert_eq!(counts(&db.lock().await)?, (1, 0));
+    assert_eq!(counts(&*db.lock().await)?, (1, 0));
     let item: (String, String) = db.lock().await.connection().query_row(
         "SELECT candidate_body,source_camp_id FROM hearth_review_item WHERE status='pending'",
         [],
