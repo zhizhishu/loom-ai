@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { liveReconnectDelay, liveRetryDelay, retryAfterMs, retryableLiveStatus } from './live-retry'
+import { liveRetryDelay, retryAfterMs, retryableLiveStatus } from './live-retry'
 
 describe('live stream retry policy', () => {
   it('retries network failures, timeouts, capacity and server failures only', () => {
@@ -24,9 +24,5 @@ describe('live stream retry policy', () => {
     expect(liveRetryDelay(1, undefined, 0.5)).toBe(1500)
     expect(liveRetryDelay(1, 90_000, 1)).toBe(90_000)
     expect(liveRetryDelay(1, 0, 1)).toBe(2000)
-  })
-
-  it('spreads reopened streams over the full 0–15s window', () => {
-    expect([0, 0.5, 1].map(liveReconnectDelay)).toEqual([0, 7500, 15000])
   })
 })

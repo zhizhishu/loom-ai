@@ -11,7 +11,7 @@ import { browserDeviceLabel, browserDeviceStorage, validDeviceId, validDeviceLab
 import { browserEditingRecovery } from './editing-recovery'
 import { RECOVERY_KEY, type RecoveryStorage } from './tab-recovery'
 import { fileDigest } from './file-digest'
-import { liveReconnectDelay, liveRetryDelay, retryableLiveStatus, retryAfterMs } from './live-retry'
+import { liveRetryDelay, retryableLiveStatus, retryAfterMs } from './live-retry'
 import { uploadRequest } from './upload-request'
 import { newCommandId } from '../../desktop/src/shared/command-id'
 import { recoverLocalThreadSend } from '../../desktop/src/renderer/src/camp-composer-send-recovery'
@@ -2568,7 +2568,7 @@ export class ConsoleClient {
         streamState = 'reconnecting'
         report()
         if (signal.aborted) return
-        const delay = reader ? liveReconnectDelay(Math.random()) : liveRetryDelay(failures++, requested, Math.random())
+        const delay = liveRetryDelay(reader ? 0 : failures++, requested, Math.random())
         await new Promise<void>((resolve) => {
           // A displaced background tab must not keep evicting the tab in front.
           const hiddenPage = reader && typeof document !== 'undefined' && document.visibilityState === 'hidden' ? document : null

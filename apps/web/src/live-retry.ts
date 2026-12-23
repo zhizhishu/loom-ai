@@ -14,7 +14,3 @@ export function liveRetryDelay(failures: number, requested: number | undefined, 
   const base = Math.min(15_000, 1000 * 2 ** failures)
   return requested === undefined ? Math.round(base - sample * base / 2) : Math.max(base, requested)
 }
-
-export function liveReconnectDelay(sample: number): number {
-  return Math.round(sample * 15_000)
-}
