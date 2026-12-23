@@ -43,7 +43,6 @@
 .ln-studio-identity{padding-top:14px}
 .ln-studio-content{padding-inline:15px}
 }
-.ln-capability-panel.is-compact .ln-cap-list{padding-bottom:12px}
 .ln-capability-panel.is-compact .ln-form-actions{box-shadow:0 -7px 12px var(--ln-glass-raised)}
 .ln-onboarding-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 18px}
 .ln-onboarding-section-head h3{font-size:15px;font-weight:600;margin:0}
