@@ -334,9 +334,10 @@ function WebEntry() {
   useEffect(() => {
     if (!authenticated) return
     return transport.subscribe(change => {
-      if (adapter && adapterRef.current === adapter && sessionScope() === adapter.scope) adapter.invalidate(change)
+      const current = adapterRef.current
+      if (current && sessionScope() === current.scope) current.invalidate(change)
     }, setConnection)
-  }, [authenticated, authGeneration, adapter])
+  }, [authenticated, authGeneration])
   useEffect(() => {
     if (authenticated && !authMailLink) return
     let active = true
@@ -506,6 +507,7 @@ function WebEntry() {
       {authenticated && !current && (workspaceFailed
         ? <button type="button" onClick={() => { setError(null); void openWorkspace().catch(() => setError('读取账号信息失败。')) }}>{t('重试')}</button>
         : <span role="status">{t('正在加载…')}</span>)}
+      {authenticated && connection === 'reconnecting' && <div className="ln-notice" role="status">{t('实时更新重连中…')}</div>}
       {authenticated && <UploadStatus transport={transport} />}
       {authenticated && error && <div className="web-recovery-error" role="alert">{t(error)}<button type="button" className="quiet-button compact" onClick={() => setError(null)}>{t('关闭')}</button></div>}
       {workspaceChoice && <HostWorkspacePicker transport={transport} onSelect={finishWorkspace} />}
