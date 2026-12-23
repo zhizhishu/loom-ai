@@ -4,6 +4,7 @@
   gap:8px;
   min-width:0;
 }
+.ln-settings-subsection{gap:24px}
 .ln-settings-section-head{
   display:flex;
   flex-wrap:wrap;

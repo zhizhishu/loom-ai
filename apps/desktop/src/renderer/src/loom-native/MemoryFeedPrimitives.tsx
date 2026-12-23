@@ -8,6 +8,7 @@ import { SurfaceDialog } from './Controls'
 import { Icon } from './icons'
 import { formatMemoryRelativeTime } from './memory-feed-model'
 import { isUnassignedMemory, memoryOwnerId } from './memory-ownership'
+import './memory-native.css'
 
 const kinds = ['preference', 'agreement', 'lesson'] as const
 const tooLong = (body: string) => new TextEncoder().encode(body.trim()).length > 2048

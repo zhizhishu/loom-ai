@@ -30,6 +30,7 @@ import type { AgentProfile } from './types'
 import { ChoiceMenu, UnsavedNotice, type Choice } from './Controls'
 import { SettingRow, SettingsLoading, SettingsSaveError, SettingsSection } from './SettingsPrimitives'
 import { ComposerSendPreference } from './ComposerSendPreference'
+import './settings-primitives.css'
 
 // Keep the current lazy type for the lifetime of this section (including Suspense retries).
 // A failed type stays rejected for the error boundary; its fresh mount gets a new type.
