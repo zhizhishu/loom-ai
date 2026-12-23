@@ -96,11 +96,11 @@ export function measure(phase, viewportWidth) {
 
   if (phase === 'chat') {
     const bubble = need('[data-message-id="answer"] .ln-message-with-thinking')
-    const thought = need('.ln-thinking-chevron', bubble), tool = need('.ln-chat-tools-glyph', bubble), p = need('.ln-markdown p', bubble)
+    const thought = need('.ln-thinking-chevron svg', bubble), tool = need('.ln-chat-tools-glyph svg', bubble), p = need('.ln-markdown p', bubble)
     align('reply-left', [rect(thought).left, rect(tool).left, firstText(p)])
     const mid = e => (rect(e).top + rect(e).bottom) / 2
     align('thinking-chevron-center', [mid(thought), mid(need('.ln-thinking-title', bubble))], 1)
-    align('tools-chevron-center', [mid(need('.ln-chat-tools-chevron', bubble)), mid(need('.ln-chat-tools-label', bubble))], 1)
+    align('tools-chevron-center', [mid(need('.ln-chat-tools-chevron svg', bubble)), mid(need('.ln-chat-tools-label', bubble))], 1)
     if (style(p).boxShadow !== 'none') fail('G3', 'nested-paragraph-shadow', style(p).boxShadow)
     need('[data-message-id="answer"] .ln-message-avatar .ln-avatar'); need('[data-message-id="answer"] .ln-message-header')
     for (const message of all('.ln-message')) {
