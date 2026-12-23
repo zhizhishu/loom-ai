@@ -2,9 +2,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { launchAcceptanceBrowser } from '../lib/host-web-browser.mjs'
 import { measure } from './measure.mjs'
+import { checkLiveFixture } from './live-reload.mjs'
 
 const root = resolve(import.meta.dirname, '../..'), args = process.argv.slice(2)
 const assertions = { G1:'CJK wrapping (L4)', G2:'clipping / frame width (L4)', G3:'left edges / nested reply (L2,L3)', G4:'avatar top (L3)', G5:'cold overlays (L1,L4)', G6:'mobile overflow / targets (L3,L4)', G7:'navigation-order computed styles (L2)' }
+const liveScene = '1440x900-default-day-cold'
+assertions.G8 = 'live stream failures preserve reads and chat; same-tab reload preserves conversation rows'
 const stages = ['chat','profile','history','inspector','review','back','mcp','settings','devices']
 const scenes = []
 for (const [width,height] of [[1440,900],[1024,768],[820,1180],[390,844],[360,740]])
@@ -12,7 +15,7 @@ for (const [width,height] of [[1440,900],[1024,768],[820,1180],[390,844],[360,74
     scenes.push({ id: [width+'x'+height,panel,theme,order].join('-'), width, height, panel, theme, order })
 
 if (args.some(a => !['--list','--capture'].includes(a))) throw Error('Usage: node scripts/ui-geometry/run.mjs [--list | --capture]')
-if (args.includes('--list')) console.log(JSON.stringify({ assertions, stages, scenes }, null, 2))
+if (args.includes('--list')) console.log(JSON.stringify({ assertions, stages, oneOffStages: { G8: liveScene }, scenes }, null, 2))
 else await run()
 
 async function run() {
@@ -146,6 +149,9 @@ async function run() {
             e?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && e.getBoundingClientRect().width > 0)
         })()`)
         await record('devices')
+        if (s.id === liveScene) {
+          stage = 'G8'; row.phases.G8 = await checkLiveFixture(browser, origin)
+        }
       } catch (err) {
         const error = String(err?.stack ?? err)
         report.errors.push({scene:s.id,stage,error}); console.error(s.id+' / '+stage+': '+error.slice(0,350))

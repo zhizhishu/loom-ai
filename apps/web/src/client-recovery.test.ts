@@ -228,7 +228,8 @@ describe('global Web connection recovery', () => {
     streams[0].enqueue(new TextEncoder().encode('event: invalidate\ndata: {"teamsChanged":true,"referencesChanged":true}\n\nevent: invalidate\ndata: {"messages":[]}\n\n'))
     await vi.waitFor(() => expect(changes).toEqual([{ resync: false, teamsChanged: true, referencesChanged: true, messages: [] }]))
     streams[0].close()
-    await vi.waitFor(() => expect(states.at(-1)).toBe('offline'))
+    await vi.waitFor(() => expect(states).toContain('reconnecting'))
+    expect(client.connectionState).toBe('live')
     await client.retryPending()
     await vi.waitFor(() => expect(streams).toHaveLength(2))
     expect(states.at(-1)).toBe('live')
@@ -236,6 +237,69 @@ describe('global Web connection recovery', () => {
     await vi.waitFor(() => expect(changes.at(-1)?.resync).toBe(true))
     expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/request')).map(([, init]) => rpc(init).operation)).toEqual(['app.info'])
     unsubscribe(); streams[1].close(); client.clear()
+  })
+
+  it('requests events again within two seconds of a visible stream closing, without a wake', async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    const client = new ConsoleClient(origin, async url => {
+      if (String(url).endsWith('/login')) return Response.json(identity)
+      expect(String(url)).toBe(origin + '/api/v1/events')
+      return new Response(new ReadableStream({ start(controller) { streams.push(controller) } }))
+    })
+    let stop: (() => void) | undefined
+    try {
+      await client.login('test')
+      vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }))
+      stop = client.subscribe(() => undefined, () => undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(streams).toHaveLength(1)
+      streams[0]!.close()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(streams).toHaveLength(2)
+    } finally { stop?.(); vi.unstubAllGlobals(); client.clear(); random.mockRestore(); vi.useRealTimers() }
+  })
+
+  it('parks a displaced hidden tab and waits the first retry delay after a wake', async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
+    const events = new EventTarget()
+    const client = new ConsoleClient(origin, async url => String(url).endsWith('/login') ? Response.json(identity)
+      : new Response(new ReadableStream({ start(controller) { streams.push(controller) } })))
+    let stop: (() => void) | undefined
+    try {
+      await client.login('test')
+      vi.stubGlobal('document', page)
+      vi.stubGlobal('window', events)
+      stop = client.subscribe(() => undefined, () => undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      for (const [index, wake] of ['visible', 'online', 'manual'].entries()) {
+        page.visibilityState = 'hidden'
+        streams[index]!.close()
+        await vi.advanceTimersByTimeAsync(0)
+        page.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(streams).toHaveLength(index + 1)
+        if (wake === 'visible') {
+          page.visibilityState = 'visible'
+          page.dispatchEvent(new Event('visibilitychange'))
+        } else if (wake === 'online') events.dispatchEvent(new Event('online'))
+        else client.wakeLive()
+        await vi.advanceTimersByTimeAsync(749)
+        expect(streams).toHaveLength(index + 1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(streams).toHaveLength(index + 2)
+      }
+      streams[3]!.close()
+      await vi.advanceTimersByTimeAsync(0)
+      stop()
+      events.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(streams).toHaveLength(4)
+    } finally { stop?.(); vi.unstubAllGlobals(); client.clear(); random.mockRestore(); vi.useRealTimers() }
   })
 
   it('opens recovery when a successful HTTP response loses its body', async () => {
@@ -248,21 +312,56 @@ describe('global Web connection recovery', () => {
     client.clear()
   })
 
-  it('keeps new operations blocked while an automatic SSE reconnect is still opening', async () => {
+  it('keeps ordinary reads available through a 429 and does not bypass Retry-After on wake', async () => {
+    vi.useFakeTimers()
     let attempts = 0
-    let first: ReadableStreamDefaultController<Uint8Array> | undefined
+    const states: string[] = []
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).endsWith('/login')) return Response.json(identity)
+      if (String(url).endsWith('/events')) {
+        attempts++
+        return attempts === 1 ? new Response(null, { status: 429, headers: { 'Retry-After': '75' } })
+          : new Response(null, { status: 403 })
+      }
+      expect(rpc(init).operation).toBe('app.info')
+      return Response.json({ result: { reachable: true } })
+    })
+    const client = new ConsoleClient(origin, fetcher)
+    let stop: (() => void) | undefined
+    try {
+      await client.login('test')
+      stop = client.subscribe(() => undefined, state => states.push(state))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(states.at(-1)).toBe('reconnecting')
+      expect(client.connectionState).toBe('live')
+      await expect(client.request('app.info')).resolves.toEqual({ reachable: true })
+      client.wakeLive()
+      await vi.advanceTimersByTimeAsync(74_999)
+      expect(attempts).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(attempts).toBe(2)
+      client.wakeLive()
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(attempts).toBe(2)
+      expect(client.connectionState).toBe('live')
+      expect(states.at(-1)).not.toBe('reconnecting')
+    } finally { stop?.(); client.clear(); vi.useRealTimers() }
+  })
+
+  it('keeps new operations blocked after an events fetch network error until an HTTP response arrives', async () => {
+    let attempts = 0
     let second: ReadableStreamDefaultController<Uint8Array> | undefined
     let open: ((response: Response) => void) | undefined
     const fetcher = vi.fn<typeof fetch>(async url => {
       if (String(url).endsWith('/login')) return Response.json(identity)
-      if (++attempts === 1) return new Response(new ReadableStream({ start(controller) { first = controller } }))
+      if (++attempts === 1) throw new TypeError('network offline')
       return new Promise(resolve => { open = resolve })
     })
     const client = new ConsoleClient(origin, fetcher)
     await client.login('test')
     const unsubscribe = client.subscribe(() => undefined, () => undefined)
-    await vi.waitFor(() => expect(first).toBeDefined())
-    first!.close()
+    await vi.waitFor(() => expect(client.connectionState).toBe('offline'))
+    client.wakeLive()
     await vi.waitFor(() => expect(open).toBeDefined(), { timeout: 2000 })
     expect(client.connectionState).toBe('offline')
     await expect(client.request('threads.create', command())).rejects.toThrow('恢复连接')

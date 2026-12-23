@@ -3369,6 +3369,23 @@ fn invalidation_payload(
     payload
 }
 
+fn event_stream_response(
+    stream: impl futures_util::Stream<Item = Result<Event, Infallible>> + Send + 'static,
+    evicted: oneshot::Receiver<()>,
+) -> Response {
+    use futures_util::StreamExt;
+
+    // Cancellation must also interrupt replay and its frame pacing, not just live.recv().
+    let stream = stream.take_until(async move {
+        if evicted.await.is_ok() {
+            eprintln!("loom-web: replaced oldest session event stream");
+        }
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
+        .into_response()
+}
+
 async fn events(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -3381,9 +3398,7 @@ async fn events(
         Some(UserRole::Owner) => {}
         None => return error(StatusCode::UNAUTHORIZED, "session_required"),
     }
-    let Ok(permit) = session.streams.clone().try_acquire_owned() else {
-        return error(StatusCode::TOO_MANY_REQUESTS, "subscription_capacity");
-    };
+    let evicted = session.open_event_stream();
     // Subscribe before snapshotting. Everything the snapshot already accounts
     // for is dropped by the watermark; everything later arrives on `live`.
     let mut live = state.events.subscribe();
@@ -3392,7 +3407,6 @@ async fn events(
     let mut revoked = session.revoked.subscribe();
     let mut expiry = session.expires_at.subscribe();
     let stream = async_stream::stream! {
-        let _permit = permit;
         let mut watermark = replay.watermark;
         // Invalidation stream, not a replay of raw internal Core events. A stream
         // that cannot continue from the client's id starts with an authorized
@@ -3439,9 +3453,7 @@ async fn events(
             }
         }
     };
-    Sse::new(stream)
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
-        .into_response()
+    event_stream_response(stream, evicted)
 }
 
 /// The member invalidation stream. It subscribes to the member's **own** tenant
@@ -3449,9 +3461,6 @@ async fn events(
 /// identity on every tick so a disabled or deleted account loses its long-lived
 /// connection instead of streaming until the Session expires.
 async fn member_events(state: WebState, session: Arc<Session>, headers: HeaderMap) -> Response {
-    let Ok(permit) = session.streams.clone().try_acquire_owned() else {
-        return error(StatusCode::TOO_MANY_REQUESTS, "subscription_capacity");
-    };
     let tenant = match state.tenants.get_or_open(&session.cloud_user_id).await {
         Ok(tenant) => tenant,
         Err(failure) => {
@@ -3462,6 +3471,7 @@ async fn member_events(state: WebState, session: Arc<Session>, headers: HeaderMa
             return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable");
         }
     };
+    let evicted = session.open_event_stream();
     let log = tenant.events.clone();
     let epoch = log.epoch.clone();
     let mut live = log.subscribe();
@@ -3474,7 +3484,6 @@ async fn member_events(state: WebState, session: Arc<Session>, headers: HeaderMa
     let mut revoked = session.revoked.subscribe();
     let mut expiry = session.expires_at.subscribe();
     let stream = async_stream::stream! {
-        let _permit = permit;
         let mut watermark = replay.watermark;
         if replay.resync {
             yield Ok::<_, Infallible>(resync_frame(&epoch));
@@ -3516,9 +3525,7 @@ async fn member_events(state: WebState, session: Arc<Session>, headers: HeaderMa
             }
         }
     };
-    Sse::new(stream)
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
-        .into_response()
+    event_stream_response(stream, evicted)
 }
 
 async fn index(State(state): State<WebState>) -> Response {
