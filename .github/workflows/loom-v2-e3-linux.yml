@@ -29,6 +29,7 @@ on:
       - 'scripts/lib/host-test-client.mjs'
       - 'scripts/lib/runtime-missing-hint.test.mjs'
       - 'scripts/lib/host-web-paired-device.test.mjs'
+      - 'scripts/lib/muse-memory-privacy.test.mjs'
       - 'apps/desktop/src/renderer/src/loom-native/**'
       - 'scripts/fixtures/runtime-missing-hint/**'
       - 'scripts/node/Connect-LoomNode.sh'
@@ -240,6 +241,16 @@ jobs:
             echo "::error::The node pairing TLS TAP carries credential-shaped output; it stays in this log and is not uploaded" >&2
             exit 1
           fi
+
+      # Owner-only Muse history clearing over the real Host RPC and Web listener (Wave 17.2).
+      - name: Verify Owner-only Muse memory management
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x target/debug/loom-host
+          LOOM_HOST_BIN="$PWD/target/debug/loom-host" NODE_OPTIONS='--test-reporter=tap' \
+            node --test --test-force-exit scripts/lib/muse-memory-privacy.test.mjs | tee "${RUNNER_TEMP}/muse-memory-privacy-tap.txt"
+          grep -Eq '^# skipped 0$' "${RUNNER_TEMP}/muse-memory-privacy-tap.txt" || { echo "::error::The Muse memory privacy test was skipped" >&2; exit 1; }
 
       - name: Upload node pairing TLS evidence
         if: success()
