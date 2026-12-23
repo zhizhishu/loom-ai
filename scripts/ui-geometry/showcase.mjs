@@ -40,8 +40,19 @@ try {
     await pause(1000); await still(prefix + '-profile-open')
     await browser.key('Escape'); await browser.wait('!' + q('.ln-profile-menu'))
   }
-  async function dragTo(target) {
-    const handle = '[role="separator"][aria-label="调整右侧工作栏宽度"]'
+  const handle = '[role="separator"][aria-label="调整右侧工作栏宽度"]'
+  async function traceSplit(stage) {
+    const state = await browser.evaluate(`(() => {
+      const frame = document.querySelector('.ln-frame'), rect = s => document.querySelector(s)?.getBoundingClientRect().width ?? null
+      return { innerWidth, frameClasses: frame ? [...frame.classList] : null,
+        overlay: frame?.hasAttribute('data-inspector-overlay') ?? null, frameWidth: rect('.ln-frame'), frameClientWidth: frame?.clientWidth ?? null,
+        conversationWidth: rect('.ln-conversation'), inspectorWidth: rect('.ln-inspector'), sidebarWidth: rect('.ln-sidebar'),
+        inspectorPreference: document.querySelector(${JSON.stringify(handle)})?.getAttribute('aria-valuenow') ?? null,
+        expanded: !!document.querySelector('.ln-app.ln-inspector-expanded') }
+    })()`)
+    console.log('03-overlay ' + stage + ': ' + JSON.stringify(state))
+  }
+  async function dragTo(target, traceRelease = false) {
     await wait(handle)
     const { x, y, right } = await browser.evaluate('(() => {const r=' + q(handle) + '.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,right:' + q('.ln-frame') + '.getBoundingClientRect().right}})()')
     await mouse('mouseMoved', { x, y }); await mouse('mousePressed', { button: 'left', buttons: 1, clickCount: 1, x, y })
@@ -49,7 +60,9 @@ try {
     for (let step = 1; step <= 12; step++) {
       await mouse('mouseMoved', { button: 'left', buttons: 1, x: Math.round(x + (to - x) * step / 12), y }); await pause(65)
     }
+    if (traceRelease) await traceSplit('before-mouseup')
     await mouse('mouseReleased', { button: 'left', clickCount: 1, x: to, y })
+    if (traceRelease) await traceSplit('after-mouseup')
     await browser.wait('Math.abs(' + q('.ln-inspector') + '.getBoundingClientRect().width - ' + target + ') <= 1')
   }
   async function section(label) {
@@ -110,10 +123,20 @@ try {
     const original = Math.round(await browser.evaluate(q('.ln-inspector') + '.getBoundingClientRect().width'))
     if (original <= 245) throw Error('Expected default, not minimum Inspector width')
     await dragTo(245); await pause(1000); await still('02-inspector-min')
-    await dragTo(original); await end('02-inspector-restored')
-    for (const width of [1360, 1280, 1200, 1120, 1024]) { await viewport(width, 900); await pause(200) }
-    await wait('.ln-frame[data-inspector-overlay] > .ln-inspector')
-    await browser.wait(q('.ln-conversation') + '.getBoundingClientRect().width >= 480')
+    try {
+      await dragTo(original, true); await end('02-inspector-restored')
+      await traceSplit('before-release-check')
+      // The panel can already have its restored width during pointermove, before pointerup commits it.
+      await browser.wait(q('.ln-frame:not(.ln-is-resizing) > ' + handle + '[aria-valuenow="' + original + '"]') + ' !== null')
+      await traceSplit('before-shrink')
+      for (const width of [1360, 1280, 1200, 1120, 1024]) { await viewport(width, 900); await pause(200) }
+      await traceSplit('requested-1024')
+      await wait('.ln-frame[data-inspector-overlay] > .ln-inspector')
+      await browser.wait(q('.ln-conversation') + '.getBoundingClientRect().width >= 480')
+    } catch (error) {
+      await traceSplit('failure').catch(diagnostic => console.error('Could not inspect split:', diagnostic))
+      throw error
+    }
     await end('03-overlay-1024')
     await settingsTour('04-day'); await end('04-day-memory')
     await click('.ln-rail [aria-label="对话"]'); await wait('.ln-conversation')
