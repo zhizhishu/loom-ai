@@ -2035,9 +2035,6 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 .camp-action-dialog [data-radix-dialog-description] { margin: 0 0 16px; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .inline-error { margin-top: 12px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 7px; color: var(--danger); background: var(--danger-soft); font-size: 12px; }
 /* Members and local runtimes */
-.member-page-error { display: flex; gap: 8px; align-items: baseline; margin: 0 auto 14px; }
-.member-page-error span { color: var(--danger); font-weight: 500; }
-.member-list { min-width: 0; padding: 10px; border-right: 1px solid var(--line); background: var(--surface-subtle); }
 .member-avatar {
   position: relative;
   display: inline-grid;
@@ -2083,30 +2080,6 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 @keyframes member-avatar-loading {
   from { background-position: 180% 0; }
   to { background-position: -80% 0; }
-}
-.member-trait-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
-.member-trait-list > span { padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--brand-ink); background: var(--brand-soft); font-size: 10px; font-weight: 700; }
-.runtime-installation-summary { display: flex; min-height: 34px; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 9px; color: var(--muted); font-size: 10.5px; }
-.runtime-installation-summary code { overflow-wrap: anywhere; color: var(--muted); font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.runtime-installation-summary small, .field-help { color: var(--faint); font-size: 10px; font-weight: 500; }
-.runtime-installation-summary.status-authentication_required,
-.runtime-installation-summary.status-version_unsupported,
-.runtime-installation-summary.status-unavailable {
-  margin-top: 12px;
-  padding: 9px 10px;
-  border: 1px solid color-mix(in srgb, var(--attention) 40%, var(--line));
-  border-radius: 7px;
-  color: var(--attention);
-  background: var(--attention-soft);
-}
-.runtime-installation-summary.status-not_installed,
-.runtime-installation-summary.status-not_qualified,
-.runtime-installation-summary.status-unsupported {
-  margin-top: 12px;
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--neutral-soft);
 }
 .member-runtime-parameters { --runtime-parameter-control-height: 44px; margin-top: 9px; padding-top: 20px; border-top: 1px solid var(--line); background: transparent; }
 .member-runtime-parameters-heading { display: grid; min-width: 0; gap: 4px; }
@@ -2272,27 +2245,7 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
 .runtime-parameter-switch input:checked::after { background: var(--conversation-action-contrast); transform: translateX(14px); }
 .runtime-parameter-switch input:disabled { cursor: not-allowed; opacity: .55; }
 .field-label > code { width: fit-content; color: var(--muted); font: 10px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.membership-list { display: grid; margin-top: 12px; border-top: 1px solid var(--line); }
-.membership-list > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 42px; border-bottom: 1px solid var(--line); }
-.membership-list code { min-width: 0; overflow: hidden; color: var(--ink); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
-.membership-list span { color: var(--muted); font-size: 10px; }
 .field-label > small { color: var(--faint); font-size: 9px; font-weight: 500; line-height: 1.45; }
-.member-identity-advanced { margin-top: 14px; border-top: 1px solid var(--line); }
-.member-identity-advanced > summary { display: flex; min-height: 46px; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; }
-.member-identity-advanced > summary::-webkit-details-marker { display: none; }
-.member-identity-advanced > summary > span { display: flex; align-items: baseline; gap: 8px; }
-.member-identity-advanced > summary strong { font-size: 12px; }
-.member-identity-advanced > summary small { color: var(--muted); font-size: 10px; }
-.member-identity-advanced > summary i { color: var(--muted); font-size: 15px; font-style: normal; transition: transform 140ms ease; }
-.member-identity-advanced[open] > summary i { transform: rotate(180deg); }
-.member-preset-list {
-  display: grid;
-  max-height: 300px;
-  gap: 7px;
-  overflow-y: auto;
-  padding-right: 3px;
-}
-.member-avatar-preset-list { grid-template-columns: 1fr 1fr; max-height: none; }
 .avatar-crop-editor { display: grid; min-width: 0; gap: 12px; }
 .avatar-crop-stage {
   position: relative;
@@ -2382,17 +2335,6 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
 
 
 /* v0.29 Member workbench */
-.member-sidebar-error {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 7px 14px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  background: var(--surface-subtle);
-  font-size: 9.5px;
-  line-height: 1.45;
-}
-.member-sidebar-error { color: var(--danger); background: var(--danger-soft); }
 
 .content.members-content {
   display: flex;
@@ -2436,15 +2378,6 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
 
 
 
-.member-runtime-help { margin-top: -7px; line-height: 1.5; }
-.runtime-product-list {
-  display: grid;
-  gap: 5px;
-  padding: 7px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--workspace-surface-subtle);
-}
 .runtime-product-logo {
   display: grid;
   width: 40px;
@@ -2547,7 +2480,6 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
   .app-dialog-fact-grid { grid-template-columns: minmax(0, 1fr); }
   .app-dialog-fact { border-right: 0; border-bottom: 1px solid var(--line); }
   .app-dialog-fact:last-child { border-bottom: 0; }
-  .member-avatar-preset-list { grid-template-columns: minmax(0, 1fr); }
   .bootstrap-shell-main {
     width: min(560px, calc(100% - 28px));
     grid-template-columns: minmax(0, 1fr);
@@ -2693,7 +2625,6 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
 :root .app-dialog-choice > span { display:none; }
 :root .app-dialog-choice strong { min-width:0; font-weight:400; font-size:12px; line-height:1.6; }
 :root .app-dialog-choice-list { gap:0; }
-:root .member-avatar-preset-list { grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
 :root .command-palette { width:min(540px,calc(100vw - 48px)); border:1px solid var(--line-strong); border-radius:12px; }
 :root .command-palette-input { padding:11px 16px 14px; font-size:14px; font-weight:400; border-bottom:0; caret-color:var(--ink); }
 :root .command-palette-item { min-height:42px; padding:8px 10px; }
