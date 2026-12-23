@@ -1,9 +1,8 @@
 import './current-user-profile-editor.css'
 import { useThreadClient } from './camp-client'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { currentUserDisplayName, currentUserNameError, type CurrentUserProfile, type MemberAvatarCrop } from '@contracts'
+import { currentUserNameError, type CurrentUserProfile, type MemberAvatarCrop } from '@contracts'
 import { CurrentUserAvatar, useCurrentUserProfile } from './CurrentUserProfile'
-import { useMemberRosterLayout } from './MemberRosterLayout'
 import { DialogControlIcon } from './AppDialog'
 import { AvatarCropDialog } from './AvatarCropDialog'
 import { normalizeMemberAvatarSource, deriveMemberAvatarIcon, type NormalizedMemberAvatarSource } from './member-avatar-image'
@@ -146,16 +145,3 @@ export const CurrentUserProfileEditor = forwardRef<CurrentUserProfileEditorHandl
     {cropSource && <AvatarCropDialog source={cropSource} onClose={() => setCropSource(null)} onConfirm={applyCrop} />}
   </section></div></div>
 })
-
-
-export function CurrentUserRosterEntry({ dirty, selected, onSelect }: { dirty: boolean, selected: boolean, onSelect(): void }) {
-  const { profile } = useCurrentUserProfile()
-  const { collapsed } = useMemberRosterLayout()
-  const displayName = currentUserDisplayName(profile)
-  return <div className="personal-roster-entry">
-    <button type="button" className={`personal-roster-button ${selected ? 'is-selected' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={uiAttribute("你的资料，{0}{1}", String(displayName), String(dirty ? uiAttribute("，有未保存更改") : ''))} title={collapsed ? uiAttribute("{0} · 你的资料", String(displayName)) : undefined} onClick={onSelect}>
-      <span className="personal-roster-avatar"><CurrentUserAvatar profile={profile} size={40}/>{dirty && <i className="personal-dirty-dot" aria-hidden="true"/>}</span>
-      <span className="personal-roster-copy"><span className="personal-roster-name"><span className="personal-roster-display">{displayName}</span></span><span><UiText zh={"个人资料"} /></span></span>
-    </button>
-  </div>
-}
