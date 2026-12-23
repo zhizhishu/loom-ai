@@ -202,7 +202,7 @@ describe('authoritative Thread navigation windows', () => {
     expect(h.visibleRows()[5].marker).toBe('none')
     expect(h.visibleRows().every(row => row.marker === 'none')).toBe(true)
     // The unrelated Quick Chat group retains its previous loading state.
-    expect(h.markup()).toContain('camp-marker-loading')
+    expect(h.markup()).toMatch(/data-status="loading(?:-unread)?"/)
     expect(h.markup(true)).toContain('对话 15')
     h.reader.dispose()
   })

@@ -1264,7 +1264,7 @@ function ThreadRow({
         </span>
         <span className="camp-status-cluster" data-status={status} aria-hidden="true">
           {showDot && <span className="camp-status-slot"><i className="camp-unread-dot" /></span>}
-          {loadingStatus && <span className="camp-status-slot"><span className={`camp-loading-spinner ${opening ? 'camp-open-spinner' : 'camp-marker-loading'}`} /></span>}
+          {loadingStatus && <span className="camp-status-slot"><span className={opening ? 'camp-loading-spinner camp-open-spinner' : 'camp-loading-spinner'} /></span>}
         </span>
       </button>
       <SidebarActionMenu
