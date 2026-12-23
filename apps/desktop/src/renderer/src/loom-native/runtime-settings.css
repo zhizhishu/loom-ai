@@ -1,4 +1,7 @@
 @layer components {
+.runtime-startup-result { min-width: 0; color: var(--success); font-size: 12px; overflow-wrap: anywhere; }
+.runtime-startup-result.is-warning { color: var(--attention); }
+.runtime-startup-result.is-error { color: var(--danger); }
 .member-editor-save-row {
   display: flex;
   min-height: 38px;

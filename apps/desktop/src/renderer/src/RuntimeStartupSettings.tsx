@@ -277,8 +277,8 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
         <p>{conflict.label}<UiText zh={"也在别处修改过。请选择要保留的版本，其他更改不会丢失。"} /></p>
         <p className="runtime-conflict-value"><UiText zh={"另一处的修改："} />{conflictValue(conflict)}</p>
         <div className="runtime-conflict-actions">
-          <button className="quiet-button runtime-conflict-use-mine" type="button" disabled={locked} onClick={() => resolveConflict(conflict, true)}><UiText zh={"保留我的修改"} /></button>
-          <button className="quiet-button runtime-conflict-use-external" type="button" disabled={locked} onClick={() => resolveConflict(conflict, false)}><UiText zh={"采用另一处的修改"} /></button>
+          <button className="quiet-button" data-runtime-conflict-choice="mine" type="button" disabled={locked} onClick={() => resolveConflict(conflict, true)}><UiText zh={"保留我的修改"} /></button>
+          <button className="quiet-button" data-runtime-conflict-choice="external" type="button" disabled={locked} onClick={() => resolveConflict(conflict, false)}><UiText zh={"采用另一处的修改"} /></button>
         </div>
       </div>)}
       <footer className="runtime-startup-actions member-editor-save-row">

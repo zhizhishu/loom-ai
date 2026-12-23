@@ -79,9 +79,6 @@
 .runtime-startup-form input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .runtime-startup-form input[aria-invalid="true"] { border-color: var(--danger); }
 .runtime-startup-inspection { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; }
-.runtime-startup-result { min-width: 0; color: var(--success); font-size: 12px; overflow-wrap: anywhere; }
-.runtime-startup-result.is-warning { color: var(--attention); }
-.runtime-startup-result.is-error { color: var(--danger); }
 .runtime-startup-version { margin-left: 10px; color: var(--muted); font-size: 11px; }
 .runtime-startup-actions { padding-top: 24px; margin-top: 28px; border-top: 1px solid var(--line); }
 .runtime-startup-actions .member-editor-save { color: var(--ink); background: var(--surface-muted); }
