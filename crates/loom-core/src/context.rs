@@ -4025,6 +4025,8 @@ fn trigger_memory_query<R: ContextReadConnection>(
     let db = database.context_connection();
     // New claims carry the FIFO head before agent_run_input exists. An older, unfrozen
     // batch may instead have its last input as the run trigger; use its first ordinal.
+    // A continuation also starts from its source Run's first input. Its original
+    // message delivery proves the recipient; a continuation delivery has no message_id.
     let message = db.query_row(
         r#"
         SELECT m.id, m.body, m.structured_content_json
@@ -4033,9 +4035,19 @@ fn trigger_memory_query<R: ContextReadConnection>(
                    WHERE agent_run_id = ?1 AND ?6 = 'batch' ORDER BY ordinal LIMIT 1), ?2)
           AND m.camp_id = ?3 AND m.sequence <= ?4
           AND m.tombstoned_at IS NULL AND m.recall_state <> 'withdrawn'
-          AND (EXISTS (SELECT 1 FROM json_each(m.effective_recipient_ids_json) WHERE value = ?5)
-               OR EXISTS (SELECT 1 FROM message_delivery d WHERE d.id = ?7
-                          AND d.camp_id = m.camp_id AND d.message_id = m.id AND d.recipient_agent_id = ?5))
+          AND (
+              (?6 = 'batch' AND EXISTS (
+                  SELECT 1 FROM camp_message_delivery d
+                  WHERE d.camp_id = m.camp_id AND d.message_id = m.id
+                    AND d.recipient_agent_id = ?5 AND d.source_kind = 'message'
+              ))
+              OR (?6 <> 'batch' AND (
+                  EXISTS (SELECT 1 FROM json_each(m.effective_recipient_ids_json) WHERE value = ?5)
+                  OR EXISTS (SELECT 1 FROM message_delivery d WHERE d.id = ?7
+                             AND d.camp_id = m.camp_id AND d.message_id = m.id
+                             AND d.recipient_agent_id = ?5)
+              ))
+          )
         "#,
         params![
             snapshot.agent_run_id, snapshot.trigger_camp_message_id, snapshot.camp_id,
@@ -17028,7 +17040,7 @@ mod slow_tests {
         ).unwrap();
         db.execute(
             "UPDATE camp_message SET author_type=?2, author_id=?3, origin_kind=?4, body=?5,
-             structured_content_json=?6 WHERE id=?1",
+             structured_content_json=?6, effective_recipient_ids_json='[]' WHERE id=?1",
             params![first, author, author_id, origin, topic, json!([{"kind":"text","text":topic}]).to_string()],
         ).unwrap();
         db.execute(
@@ -17040,6 +17052,13 @@ mod slow_tests {
                 datetime('now'),datetime('now'))"#,
             [&fixture.camp_id],
         ).unwrap();
+        db.execute(
+            r#"INSERT INTO camp_message_delivery(id,camp_id,message_id,source_kind,recipient_agent_id,
+                recipient_membership_version_at_admission,queue_sequence,created_at,updated_at)
+                VALUES('unrelated-tail-delivery',?1,'unrelated-tail','message','agent_2',
+                1,1,datetime('now'),datetime('now'))"#,
+            [&fixture.camp_id],
+        ).unwrap();
         let mut snapshot = load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch)
             .unwrap().unwrap();
         snapshot.camp_message_boundary_sequence = 2;
@@ -17047,8 +17066,15 @@ mod slow_tests {
         // A materialized batch uses its first actual input, not its legacy last-message anchor.
         assert_eq!(trigger_memory_query(&fixture.database, &snapshot).unwrap(), topic);
         snapshot.agent_run_id = "before-input-rows-exist".into();
+        snapshot.trigger_message_delivery_id = Some(String::new());
+        assert!(trigger_memory_query(&fixture.database, &snapshot).unwrap().is_empty());
+        fixture.database.connection().execute(
+            "UPDATE camp_message SET effective_recipient_ids_json='[\"agent_1\"]' WHERE id='unrelated-tail'",
+            [],
+        ).unwrap();
         assert!(trigger_memory_query(&fixture.database, &snapshot).unwrap().is_empty());
         snapshot.trigger_camp_message_id = Some(first);
+        assert_eq!(trigger_memory_query(&fixture.database, &snapshot).unwrap(), topic);
         let (text, indexed, _) = build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
         assert_eq!(indexed[0]["memoryId"].as_str(), Some(wanted.as_str()));
         let (_, content) = text.split_once("### Memory content\n\n").unwrap();
