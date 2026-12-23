@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use crate::memory_secret::contains_secret;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,6 +22,12 @@ pub struct MemoryItem {
     pub pinned: bool,
     pub created_at: i64,
 }
+impl MemoryItem {
+    fn contains_credential(&self) -> bool {
+        contains_secret(&self.text) || contains_secret(&self.source)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct MemoryChange {
     pub id: String,
@@ -224,6 +231,9 @@ fn new_item(text: &str, source: &str, pinned: bool) -> MemoryItem {
     }
 }
 fn insert(db: &Connection, item: &MemoryItem) -> Result<()> {
+    if item.contains_credential() {
+        return Err(invalid());
+    }
     db.execute(
         "INSERT INTO memories(id,text,source,pinned,created_at) VALUES(?1,?2,?3,?4,?5)",
         params![
@@ -240,8 +250,9 @@ fn all(db: &Connection) -> Result<Vec<MemoryItem>> {
     let mut stmt = db.prepare(
         "SELECT id,text,source,pinned,created_at FROM memories ORDER BY created_at DESC,rowid DESC",
     )?;
-    let items = stmt.query_map([], row)?.collect();
-    items
+    let mut items = stmt.query_map([], row)?.collect::<Result<Vec<_>>>()?;
+    items.retain(|m| !m.contains_credential());
+    Ok(items)
 }
 fn get(db: &Connection, id: &str) -> Result<MemoryItem> {
     db.query_row(
@@ -269,6 +280,9 @@ fn record(
     before: &[MemoryItem],
     after: Option<&MemoryItem>,
 ) -> Result<String> {
+    if before.iter().chain(after).any(MemoryItem::contains_credential) {
+        return Err(invalid());
+    }
     let id = format!("change_{}", Uuid::new_v4().simple());
     db.execute(
         "INSERT INTO memory_log(id,op,before,after) VALUES(?1,?2,?3,?4)",
@@ -366,8 +380,17 @@ impl MemoryStore {
         let mut s = self
             .db
             .prepare("SELECT id,op,before,after FROM memory_log ORDER BY rowid DESC LIMIT 100")?;
-        let rows = s.query_map([], change)?.collect();
-        rows
+        let mut rows = s.query_map([], change)?.collect::<Result<Vec<_>>>()?;
+        // Keep the actual history head for confirmation without exposing a legacy credential.
+        for c in &mut rows {
+            for m in c.before.iter_mut().chain(c.after.iter_mut()) {
+                if m.contains_credential() {
+                    m.text = "[redacted]".into();
+                    m.source = "[redacted]".into();
+                }
+            }
+        }
+        Ok(rows)
     }
     pub fn clear_log(&mut self, expected_latest_change_id: &str) -> Result<usize> {
         if expected_latest_change_id.is_empty()
@@ -404,6 +427,9 @@ impl MemoryStore {
             [id],
             change,
         )?;
+        if c.before.iter().chain(c.after.as_ref()).any(MemoryItem::contains_credential) {
+            return Err(invalid());
+        }
         if let Some(item) = c.after {
             if get(&tx, &item.id)? != item {
                 return Err(invalid());
@@ -459,7 +485,7 @@ impl MemoryStore {
                 .map(|id| get(&tx, id).optional())
                 .collect::<Result<Option<Vec<_>>>>()?;
             let Some(before) = before else { continue };
-            if before.iter().any(|m| m.pinned || m.source == "user") {
+            if before.iter().any(|m| m.pinned || m.source == "user" || m.contains_credential()) {
                 continue;
             }
             if duplicates_only
@@ -472,7 +498,7 @@ impl MemoryStore {
                 continue;
             }
             let after = if merge {
-                if op.text.len() > 32_768 || !no_new_words(&op.text, &before) {
+                if op.text.len() > 32_768 || contains_secret(&op.text) || !no_new_words(&op.text, &before) {
                     continue;
                 }
                 Some(new_item(op.text.trim(), "tidy", false))
@@ -591,6 +617,7 @@ impl MemoryStore {
             && !items.is_empty()
             && !query.trim().is_empty()
             && query.len() <= 4096
+            && !contains_secret(query)
             && limit > 0
         {
             let profile = hash(&format!("{}\n{}", cfg.endpoint_url, cfg.model));
@@ -599,7 +626,7 @@ impl MemoryStore {
             let mut slots = Vec::new();
             let mut vectors = BTreeMap::new();
             let mut visited = BTreeSet::new();
-            for i in lexical.iter().copied().chain(0..items.len()) {
+            for (i, matched) in lexical.iter().map(|&i| (i, true)).chain((0..items.len()).map(|i| (i, false))) {
                 if !visited.insert(i) {
                     continue;
                 }
@@ -618,13 +645,13 @@ impl MemoryStore {
                     .optional()?;
                 if let Some(v) = cached.and_then(|raw| decode_vector(&raw)) {
                     vectors.insert(i, v);
-                } else if bytes + m.text.len() <= 32_768 {
+                } else if (matched || cfg.allow_unmatched) && bytes + m.text.len() <= 32_768 {
                     bytes += m.text.len();
                     batch.push(m.text.clone());
                     slots.push((i, digest));
                 }
             }
-            if visited.is_empty() || slots.is_empty() && vectors.is_empty() {
+            if (slots.is_empty() && vectors.is_empty()) || self.settings()? != cfg {
                 return self.search_idf(query, limit);
             }
             if let Some(response) = fetch_vectors(&cfg, &batch).await {
@@ -666,7 +693,9 @@ impl MemoryStore {
             if out.len() >= limit {
                 break;
             }
-            if let Some(current) = get(&self.db, &items[i].id).optional()? {
+            if let Some(current) = get(&self.db, &items[i].id).optional()?
+                && !current.contains_credential()
+            {
                 out.push(current);
             }
         }
