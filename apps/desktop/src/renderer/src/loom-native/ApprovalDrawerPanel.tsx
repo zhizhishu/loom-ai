@@ -105,7 +105,7 @@ function ApprovalItem({ a, agent, now, busy, counts, onResolve, onBatch, onGrant
       onClick={() => setDetails(!details)}>
       <Icon name={details ? 'down' : 'right'} size={13}/>{en ? 'Exactly what will run' : '查看将执行的具体内容'}</button>
     {details && <Inputs input={a.canonicalInput} en={en}/>}
-    <div className="ln-review-card-controls" onKeyDown={e => {
+    <div onKeyDown={e => {
       if (menu && e.key === 'Escape') { e.stopPropagation(); setMenu(false); toggle.current?.focus() }
     }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}>
       <div className="ln-review-actions">

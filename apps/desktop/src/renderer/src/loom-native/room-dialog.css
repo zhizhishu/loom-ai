@@ -1,4 +1,6 @@
 @layer components {
+.ln-name-count, .ln-name-limit { display: block; }
+.ln-name-count { font-variant-numeric: tabular-nums; }
 .ln-room-people{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:18px}.ln-room-person{display:flex;gap:10px;cursor:pointer;min-width:0}.ln-room-person>span:not(.ln-avatar){min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}.ln-room-person strong{font-size:12px;font-weight:550}.ln-room-person small{font-size:10px;color:var(--ln-muted)}
 .ln-room-summary{padding:13px 0;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--ln-soft-line);margin-bottom:16px}.ln-room-summary>div{display:flex;gap:8px;align-items:center;font-size:12px}.ln-room-summary small{margin-left:auto;font-size:10px;color:var(--ln-muted)}
 /* 第一个勾选的成员负责回复：徽标放在选项上，而不是另给一个下拉（Mikka new-group-dialog.tsx:143-145）。 */
