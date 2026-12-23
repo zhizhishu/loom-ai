@@ -11,7 +11,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentProfile, MemoryLibraryView, MemoryRecord, StoredCommandResult } from '@contracts'
+import type { AgentProfile, HearthReviewItem, MemoryLibraryView, MemoryRecord, StoredCommandResult } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { BotMemoryTab, botMemorySections } from './BotMemoryTab'
 
@@ -120,6 +120,48 @@ describe('挂载后的独立记忆 Tab', () => {
     expect(host.textContent).not.toContain('已遗忘的正文')
     expect(host.querySelector('[data-testid="bot-memory-unassigned"]')?.textContent).toContain('任何助手都不能读取')
     expect(host.querySelector('[data-testid="bot-memory-own"]')?.textContent).toContain('这个助手自己的偏好')
+  })
+
+  it('编辑时来源失效，保留草稿但禁止批准，忽略只提交当前版本', async () => {
+    const card: HearthReviewItem = {
+      reviewItemId: 'source-gone', requestedAction: 'add', status: 'pending', stale: false, version: 1,
+      candidateKind: 'preference', candidateBody: '合成偏好', candidateRetrievalKeys: ['合成'],
+      sourceAgentId: bot.agentId, sourceThreadId: 'thread-fixture', sourceAgentRunId: 'run-fixture', sourceExecutionEpoch: 1,
+      targetMemoryId: null, baseRevisionId: null, acceptedMemoryId: null, acceptedRevisionId: null,
+      resolvedByUserId: null, invalidationReason: null, editedBeforeAcceptance: null, createdAt: at, resolvedAt: null
+    }
+    const reject = 'memory.hearthReviewItems.reject'
+    let stale = false, dismissed = false
+    const request = vi.fn(async (method: string, params?: unknown) => {
+      if (method === 'memory.list') return library
+      if (method === 'memory.hearthReviewItems.list') return dismissed ? [] : [{ ...card, stale, version: stale ? 2 : 1 }]
+      if (method === reject) {
+        dismissed = true
+        return { ...applied(method), commandId: (params as { commandId: string }).commandId, payload: { reviewItemId: card.reviewItemId, status: 'rejected' } }
+      }
+      return applied(method)
+    })
+    const host = await mount(request)
+    await click(host, 'memory-suggestion-edit-source-gone')
+    const input = host.querySelector<HTMLTextAreaElement>('[aria-label="编辑提议内容"]')!
+    expect(input.disabled).toBe(false)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '合成草稿')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    stale = true
+    await click(host, 'bot-memory-refresh')
+    const row = host.querySelector<HTMLElement>('[data-testid="memory-suggestion-source-gone"]')!
+    expect(row.querySelector('textarea')?.value).toBe('合成草稿')
+    expect(row.querySelector('textarea')?.disabled).toBe(true)
+    expect(row.querySelector<HTMLButtonElement>('[data-testid="memory-suggestion-accept-source-gone"]')?.disabled).toBe(true)
+    expect(row.querySelector<HTMLButtonElement>('[data-testid="memory-suggestion-reject-source-gone"]')?.disabled).toBe(false)
+    await click(host, 'memory-suggestion-accept-source-gone')
+    await click(host, 'memory-suggestion-reject-source-gone')
+    expect(request.mock.calls.filter(([m]) => m === reject || m === 'memory.hearthReviewItems.accept')).toEqual([
+      [reject, { commandId: expect.any(String), command: { reviewItemId: card.reviewItemId, expectedReviewItemVersion: 2 } }]
+    ])
+    expect(host.querySelector('[data-testid="memory-suggestion-source-gone"]')).toBeNull()
   })
 
   it('暂停沿用只提交 memoryId 与 expectedVersion', async () => {

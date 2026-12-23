@@ -470,7 +470,7 @@ function BotMemoryFeed({ environment, agent }: BotMemoryProps) {
   const ambientClient = useOptionalThreadClient()
   const content = <section className="ln-bot-memory ln-mem-feed-page" aria-label={uiAttribute('记忆')} aria-busy={working} data-bot-memory={agent.agentId}>
     <header className="ln-mem-header">
-      <p><UiText zh="这个助手的记忆不会共享给其他助手。" /></p>
+      <p><UiText zh="这个助手可在相关对话中参考自己的记忆，不会把记忆共享给其他助手。" /></p>
       <div className="ln-member-row-actions">
         <button type="button" className="ln-action" data-testid="bot-memory-refresh" disabled={working}
           onClick={() => { void (assignment ? reconcileAssignment() : refresh()) }}><Icon name="refresh" size={14}/><UiText zh="刷新" /></button>
