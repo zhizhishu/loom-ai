@@ -1023,11 +1023,6 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 
 
 
-.composer.single-chat-composer { flex: 0 0 auto; padding: 10px 12px 11px; border-top: 1px solid var(--line); background: var(--inspector-surface); }
-.single-chat-composer textarea { max-height: min(180px, 26vh); font-family: inherit; }
-.single-chat-composer textarea::placeholder { color: var(--faint); opacity: 1; }
-.single-chat-composer textarea:disabled { cursor: default; }
-.single-chat-composer .composer-attachment-strip { --user-composer-min-width: 154px; --user-composer-max-width: 278px; }
 
 @keyframes file-preview-tab-arrive {
   from { opacity: .55; transform: translateX(6px); }
@@ -1151,7 +1146,6 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 
 
 
-.tab-scroll { min-height: 0; overflow: auto; }
 @keyframes conversation-find-enter { from { opacity: .72; filter: blur(2px); transform: translateY(-4px); } }
 @keyframes conversation-find-spin { to { transform: rotate(360deg); } }
 @keyframes camp-world-map-route-flow { to { stroke-dashoffset: -32; } }
@@ -1233,10 +1227,6 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 .message-mention-token.is-unavailable {
   text-decoration: underline wavy var(--attention);
   text-underline-offset: 2px;
-}
-.message-mention-token.current-user {
-  color: var(--mention-ink);
-  cursor: text;
 }
 .message-mention-token.is-interactive { cursor: pointer; }
 .message-mention-token.is-interactive:hover,
@@ -1425,7 +1415,6 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 /* The bottom console and approval surface share the full conversation column. */
 
 
-.tab-scroll { flex: 1 1 auto; }
 
 /* Neutral controls belong to the conversation surfaces, not semantic status or global brand. */
 :is(.unified-sidebar, .sidebar-action-menu, .camp-action-dialog, .composer, .camp-detail-popover, .execution-drawer, .camp-fast-control, .camp-member-menu, .camp-member-dialog, .task-editor-dialog, .task-cancel-dialog) { --focus: var(--conversation-focus); }
