@@ -89,6 +89,7 @@ export function parseModule(file,source) {
   function producer(n){
     if(!n||marked.has(n))return
     marked.add(n)
+    if(ts.isShorthandPropertyAssignment(n))note(n.name.text)
     if(ts.isIdentifier(n)){producer(bindings.get(n.text));return}
     if(ts.isTemplateExpression(n)||ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.PlusToken)note(shape(n),true)
     if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&n.expression.name.text==='join'&&ts.isArrayLiteralExpression(n.expression.expression)&&n.arguments[0]&&ts.isStringLiteralLike(n.arguments[0]))
@@ -97,8 +98,8 @@ export function parseModule(file,source) {
   }
   function walk(n){
     const parent=n.parent
-    if(ts.isStringLiteralLike(n)&&!ts.isLiteralTypeNode(parent)){
-      // DOM IDs, labels and titles aren't class sources, even when they look exactly like a class.
+    if(ts.isStringLiteralLike(n)){
+      // Prop unions may feed a className verbatim. DOM IDs, labels and titles cannot.
       const attr=ts.isJsxAttribute(parent)?parent:ts.isJsxExpression(parent)&&ts.isJsxAttribute(parent.parent)?parent.parent:null
       if(!attr||attr.name.getText(ast)==='className'||!/^[a-z]/.test(attr.parent.parent.tagName.getText(ast)))note(n.text)
       for(const m of n.text.matchAll(/\bclass\s*=\s*["']([^"']*)["']/g))note(m[1])
@@ -118,7 +119,7 @@ export function parseModule(file,source) {
     if(ts.isCallExpression(n)&&ts.isIdentifier(n.expression)&&['cls','clsx','cx','cn','classNames','classnames'].includes(n.expression.text))n.arguments.forEach(producer)
     // Another live module can use a helper return, data-map entry or custom prop as its className.
     const possibleData=parent&&(ts.isReturnStatement(parent)||ts.isArrowFunction(parent)||
-      ts.isPropertyAssignment(parent)||ts.isArrayLiteralExpression(parent)||ts.isVariableDeclaration(parent)&&parent.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)||
+      ts.isPropertyAssignment(parent)||ts.isArrayLiteralExpression(parent)||ts.isVariableDeclaration(parent)&&parent.parent.parent?.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)||
       ts.isJsxExpression(parent)&&ts.isJsxAttribute(parent.parent)&&!/^[a-z]/.test(parent.parent.parent.parent.tagName.getText(ast)))
     if((ts.isTemplateExpression(n)||ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.PlusToken)&&
        possibleData&&/(?:^[\w]+-[\w-]*\*|\*-[\w-]+$)/.test(shape(n)))producer(n)

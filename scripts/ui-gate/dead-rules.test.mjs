@@ -45,6 +45,10 @@ test('R10 retains prefixed values passed through custom props, returned helpers 
     'map.ts':"export const choices=[{value:`from-table-\${key}`}]; export const helper=v=>`from-helper-\${v}`"}
   assert.deepEqual(scan('.indirect-on,.from-table-off,.from-helper-ready{}',src).R10,[])
 })
+test('R10 keeps enumerated prop values used directly in a className',()=>{
+  const src={'web.tsx':"function Attachment({presentation}:{presentation:'composer'|'user-timeline'}){ return <b className={`card \${presentation==='composer'?'compose':presentation}`}/> }"}
+  assert.deepEqual(scan('.user-timeline,.compose,.not-a-presentation{}',src).R10.map(r=>r.subject),['.not-a-presentation'])
+})
 test('R10 baseline keys ignore line moves, reject new debt, and require removing stale debt',()=>{
   const before=budget(scan('@media print{.lost{}}'))
   const delta=css=>differences({R10:scan(css).R10},{R10:before.R10})
