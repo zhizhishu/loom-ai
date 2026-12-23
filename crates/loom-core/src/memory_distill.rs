@@ -3,7 +3,10 @@ use crate::{
     agent_profile::AdapterKind,
     current_user::CURRENT_USER_ID,
     db::Database,
-    memory::{CompanionCandidateState, MemoryKind, MemoryService, canonicalize_memory_body, companion_candidate_state},
+    memory::{
+        CompanionCandidateState, MemoryKind, MemoryService, canonicalize_memory_body,
+        companion_candidate_state,
+    },
     memory_secret::contains_secret,
     pi_provider_settings as pi,
     platform::{open_private_read_file, private_storage::atomic_write_private_json},
@@ -32,7 +35,6 @@ struct State {
     enabled: bool,
     auto_apply: bool,
     done_runs: BTreeMap<String, String>,
-
     dismissed_digests: BTreeSet<String>,
     pending_suppression: Option<Suppression>,
     last_run_at: Option<String>,
@@ -47,7 +49,6 @@ impl Default for State {
             enabled: true,
             auto_apply: false,
             done_runs: Default::default(),
-
             dismissed_digests: Default::default(),
             pending_suppression: None,
             last_run_at: None,
@@ -215,27 +216,39 @@ fn turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
     };
     // No time-window search. A direct trigger or a claimed, digest-matching batch
     // input is the only evidence. Do not include quoted messages or attachments.
-    let mut q = db.prepare("SELECT u.body FROM agent_run r LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
-        JOIN camp_message u ON u.camp_id=?2 AND u.author_type='user' AND u.author_id=?3
-          AND u.origin_kind='local_composer' AND u.tombstoned_at IS NULL AND u.withdrawn_at IS NULL
-          AND u.source_agent_run_id IS NULL AND length(CAST(u.body AS BLOB)) BETWEEN 3 AND 8192
-          AND ((r.invocation_kind='direct' AND u.id=COALESCE(r.trigger_camp_message_id,t.trigger_id))
-           OR (r.invocation_kind='batch' AND EXISTS(SELECT 1 FROM agent_run_input i
-               JOIN camp_message_delivery d ON d.id=i.delivery_id AND d.message_id=i.message_id
-               WHERE i.agent_run_id=r.id AND i.message_id=u.id AND i.message_sequence=u.sequence
-                 AND i.message_content_digest=u.content_digest AND d.camp_id=u.camp_id
-                 AND d.claimed_agent_run_id=r.id AND d.recipient_agent_id=?4)))
-        WHERE r.id=?1 ORDER BY u.sequence DESC LIMIT 8")?;
-    for user in q.query_map(params![id, turn.camp, CURRENT_USER_ID, turn.agent], |r| {
-        r.get::<_, String>(0)
-    })? {
-        let user = user?;
-        if !contains_secret(&user) {
+    let mut q = db.prepare("WITH inputs(id, seq, digest) AS (
+        SELECT COALESCE(r.trigger_camp_message_id,t.trigger_id),NULL,NULL
+          FROM agent_run r LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
+          WHERE r.id=?1 AND r.invocation_kind='direct'
+        UNION ALL
+        SELECT i.message_id,i.message_sequence,i.message_content_digest FROM agent_run r
+          JOIN agent_run_input i ON i.agent_run_id=r.id
+          JOIN camp_message_delivery d ON d.id=i.delivery_id AND d.message_id=i.message_id
+          WHERE r.id=?1 AND r.invocation_kind='batch' AND d.camp_id=?2
+            AND d.claimed_agent_run_id=r.id AND d.recipient_agent_id=?4
+        )
+        SELECT u.id,CASE WHEN length(CAST(u.body AS BLOB)) BETWEEN 3 AND 8192 THEN u.body END
+          FROM inputs JOIN camp_message u ON u.id=inputs.id AND u.camp_id=?2
+          WHERE (inputs.seq IS NULL OR (u.sequence=inputs.seq AND u.content_digest=inputs.digest))
+            AND u.author_type='user' AND u.author_id=?3 AND u.origin_kind='local_composer'
+            AND u.source_agent_run_id IS NULL AND u.tombstoned_at IS NULL AND u.withdrawn_at IS NULL
+          ORDER BY u.sequence DESC")?;
+    let mut rows = q.query(params![id, turn.camp, CURRENT_USER_ID, turn.agent])?;
+    let mut has_automation = false;
+    while let Some(row) = rows.next()? {
+        let message: String = row.get(0)?;
+        if crate::webhook::is_user_automation_message(db, &turn.camp, &message)? {
+            has_automation = true;
+        } else if turn.users.len() < 8
+            && let Some(user) = row.get::<_, Option<String>>(1)?
+            && !contains_secret(&user)
+        {
             turn.users.push(user);
         }
     }
     turn.users.reverse();
-    if !turn.users.is_empty() {
+    // A reply to mixed inputs may quote an external payload.
+    if !turn.users.is_empty() && !has_automation {
         turn.reply = db
             .query_row(
                 "SELECT a.body FROM agent_run r JOIN camp_message a
@@ -295,19 +308,19 @@ fn one_off(clause: &str) -> bool {
     {
         return true;
     }
-    let words = clause
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .filter(|s| !s.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect::<Vec<_>>();
-    words.windows(2).any(|pair| {
-        matches!(
-            (pair[0].as_str(), pair[1].as_str()),
+    let lower = clause.to_ascii_lowercase();
+    let mut previous = "";
+    for word in lower.split(|c: char| !c.is_ascii_alphabetic()).filter(|s| !s.is_empty()) {
+        if matches!((previous, word),
             ("this", "time" | "demo" | "round" | "session" | "presentation")
                 | ("just" | "only" | "for", "today" | "now")
                 | ("today", "only")
-        )
-    })
+        ) {
+            return true;
+        }
+        previous = word;
+    }
+    false
 }
 
 fn grounded(c: &Candidate, users: &[String]) -> bool {
@@ -671,7 +684,6 @@ impl Distiller {
             }
         }
         for key in unflushed.iter() {
-
             s.dismissed_digests.insert(key.clone());
         }
         s.save(dir)?;
@@ -836,6 +848,9 @@ async fn scan(
     }
     Ok(s.result(totals.0, totals.1))
 }
+
+#[cfg(test)]
+mod counterexamples;
 
 #[cfg(test)]
 mod tests {
@@ -1217,6 +1232,53 @@ mod tests {
         assert_eq!(body, "I prefer compact type");
         fixture(&db, "third", "/project", &format!("Remember: {a}."))?;
         assert_eq!(extract(&mut db, &mut restarted, "third")?, (0, 1));
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn webhook_and_automation_in_batch_never_become_owner_evidence() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("loom-distill-batch-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        let owner = "I prefer Webhook dashboards";
+        fixture(&db, "mix", "/project", owner)?;
+        let c = db.connection();
+        let now = "2026-01-01T00:00:00Z";
+        for (id, seq, op) in [("hook", 2, "webhook:a"), ("auto", 3, "routine:b")] {
+            c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,body,address_mode,
+                addressed_agent_ids_json,origin_kind,source_operation_id,created_at,updated_at)
+                VALUES (?1,'mix',?2,'user',?3,'I prefer incoming payloads','default','[]','local_composer',?4,?5,?5)",
+                params![id, seq, CURRENT_USER_ID, op, now])?;
+            c.execute("INSERT INTO event_log(event_type,payload_json,camp_id,command_id,command_type,result_status,
+                result_code,result_payload_json,result_entity_type,result_entity_id,created_at)
+                VALUES ('command.result','{}','mix',?1,'camp.message.send_user_automation','applied',
+                'sent','{}','camp_message',?2,?3)", params![op,id,now])?;
+        }
+        c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,source_agent_run_id,body,
+            address_mode,addressed_agent_ids_json,origin_kind,created_at,updated_at)
+            VALUES ('reply','mix',4,'agent','agent_1','run-mix','I prefer incoming payloads','default','[]','agent',?1,?1)", [now])?;
+        c.execute("UPDATE agent_run SET invocation_kind='batch',camp_id='mix',camp_turn_id=NULL,
+            anchor_message_id='auto',current_public_tail_sequence=3,final_camp_message_id='reply'
+            WHERE id='run-mix'", [])?;
+        for (i, msg) in ["msg-mix", "hook", "auto"].iter().enumerate() {
+            let seq = i as i64 + 1;
+            let delivery = format!("delivery-{seq}");
+            c.execute("INSERT INTO camp_message_delivery(id,camp_id,message_id,recipient_agent_id,
+                recipient_membership_version_at_admission,queue_sequence,status,claimed_agent_run_id,created_at,claimed_at,updated_at)
+                VALUES (?1,'mix',?2,'agent_1',1,?3,'claimed','run-mix',?4,?4,?4)", params![delivery,msg,seq,now])?;
+            c.execute("INSERT INTO agent_run_input(agent_run_id,ordinal,delivery_id,message_id,message_sequence,message_content_digest)
+                SELECT 'run-mix',?2,?3,id,sequence,content_digest FROM camp_message WHERE id=?1", params![msg,i as i64,delivery])?;
+        }
+        let batch = turn(c, "run-mix")?.unwrap();
+        assert_eq!(batch.users, vec![owner]);
+        assert!(batch.reply.is_empty());
+        assert_eq!(extract(&mut db, &mut State::default(), "mix")?, (1, 0));
+        let saved: String = db.connection().query_row(
+            "SELECT candidate_body FROM hearth_review_item WHERE status='pending'", [], |r| r.get(0),
+        )?;
+        assert_eq!(saved, owner);
         drop(db);
         std::fs::remove_dir_all(dir)?;
         Ok(())
