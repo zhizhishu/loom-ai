@@ -420,8 +420,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).not.toContain('.memory-page-kicker')
     expect(css).toMatch(/\.member-detail-scroll\s*\{[^}]*padding: 30px 26px 48px/)
     expect(css).toMatch(/\.member-detail-header\s*\{(?![^}]*-webkit-app-region: drag)[^}]*\}/)
-    expect(css).toMatch(/\.member-sidebar-actions\s*\{[^}]*position: relative[^}]*z-index: 3[^}]*-webkit-app-region: no-drag/)
-    expect(css).toMatch(/\.member-detail-actions\s*\{[^}]*position: relative[^}]*z-index: 3/)
     expect(css).toMatch(/\.unified-sidebar-drag\s*\{[^}]*flex: 0 0 38px[^}]*-webkit-app-region: drag/)
     expect(css).toMatch(/html\[data-loom-platform="win32"\] \.unified-sidebar-drag\s*\{[^}]*flex: 0 0 8px/)
     expect(css).not.toContain('html[data-loom-platform="win32"] *')
