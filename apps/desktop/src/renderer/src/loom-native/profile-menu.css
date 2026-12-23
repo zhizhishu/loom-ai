@@ -8,7 +8,7 @@
   max-width:min(280px,calc(100vw - 24px));
   padding:5px;
   border:1px solid var(--ln-glass-line);
-  border-radius:13px;
+  border-radius:var(--ln-radius-surface);
   background:var(--ln-glass-raised);
   backdrop-filter:blur(var(--ln-material-blur));
   -webkit-backdrop-filter:blur(var(--ln-material-blur));
