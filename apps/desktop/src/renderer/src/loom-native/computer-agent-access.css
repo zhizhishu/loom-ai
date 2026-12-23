@@ -1,0 +1,41 @@
+@layer components {
+.ln-device-sharing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 15px;
+  border-block-start: 1px solid var(--ln-soft-line);
+  overflow-wrap: anywhere;
+}
+.ln-device-sharing > header, .ln-device-share-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ln-device-sharing > header > span, .ln-device-share-row > span:first-child {
+  display: grid; flex: 1 1 10rem; min-width: 0; gap: 4px;
+}
+.ln-device-sharing small { color: var(--ln-muted); font-size: 12px; }
+.ln-device-sharing pre { white-space: pre-wrap; }
+.ln-share-rows, .ln-share-new, .ln-share-members, .ln-share-member-list {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+}
+.ln-device-share-row { padding-block: 12px; border-block-end: 1px solid var(--ln-soft-line); }
+.ln-share-scopes { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ln-share-scope {
+  max-width: 100%; padding: 4px 8px; border-radius: var(--ln-radius-control);
+  background: var(--ln-soft-fill); color: var(--ln-text); font-size: 12px;
+}
+.ln-device-share-status { font-size: 12px; color: var(--ln-muted); }
+.ln-device-share-status.is-active { color: var(--ln-success); }
+.ln-share-member {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; min-width: 0;
+  padding-block: 8px; border-radius: var(--ln-radius-control); text-align: start;
+}
+.ln-share-member > span { flex: 1; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.ln-share-member > svg { flex: none; color: var(--ln-muted); }
+.ln-share-member[aria-pressed=true] { background: var(--ln-soft-fill); }
+.ln-share-audit ul { display: grid; gap: 8px; padding: 0; list-style: none; }
+.ln-share-audit small { display: block; }
+.ln-share-new > button, .ln-share-members > button { justify-self: start; }
+@container inspector (max-width: 360px) {
+  .ln-device-share-row > span:first-child, .ln-device-sharing > header > span { flex-basis: 100%; }
+  .ln-device-sharing button, .ln-device-sharing summary { min-height: 44px; }
+}
+}
