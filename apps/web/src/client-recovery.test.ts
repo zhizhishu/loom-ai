@@ -239,6 +239,47 @@ describe('global Web connection recovery', () => {
     unsubscribe(); streams[1].close(); client.clear()
   })
 
+  it('parks a displaced hidden tab and waits the reconnect spread after a wake', async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
+    const events = new EventTarget()
+    const client = new ConsoleClient(origin, async url => String(url).endsWith('/login') ? Response.json(identity)
+      : new Response(new ReadableStream({ start(controller) { streams.push(controller) } })))
+    let stop: (() => void) | undefined
+    try {
+      await client.login('test')
+      vi.stubGlobal('document', page)
+      vi.stubGlobal('window', events)
+      stop = client.subscribe(() => undefined, () => undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      for (const [index, wake] of ['visible', 'online', 'manual'].entries()) {
+        page.visibilityState = 'hidden'
+        streams[index]!.close()
+        await vi.advanceTimersByTimeAsync(0)
+        page.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(streams).toHaveLength(index + 1)
+        if (wake === 'visible') {
+          page.visibilityState = 'visible'
+          page.dispatchEvent(new Event('visibilitychange'))
+        } else if (wake === 'online') events.dispatchEvent(new Event('online'))
+        else client.wakeLive()
+        await vi.advanceTimersByTimeAsync(7499)
+        expect(streams).toHaveLength(index + 1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(streams).toHaveLength(index + 2)
+      }
+      streams[3]!.close()
+      await vi.advanceTimersByTimeAsync(0)
+      stop()
+      events.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(streams).toHaveLength(4)
+    } finally { stop?.(); vi.unstubAllGlobals(); client.clear(); random.mockRestore(); vi.useRealTimers() }
+  })
+
   it('opens recovery when a successful HTTP response loses its body', async () => {
     const fetcher = vi.fn<typeof fetch>(async url => String(url).endsWith('/login') ? Response.json(identity)
       : new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('truncated body')) } })))

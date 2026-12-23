@@ -2508,9 +2508,13 @@ export class ConsoleClient {
         }
         this.#wakeReconnect = wakeActive
         try {
+          // Starting another fetch neither proves availability nor invalidates
+          // the successful login. Keep an existing offline gate until it opens.
           const lastEventId = this.#lastEventId
           const response = await this.#authorized('events', {
             signal: AbortSignal.any([signal, attempt.signal]),
+            // The host compares the cursor's epoch before its sequence, so the
+            // cursor travels unchanged; no cursor means a full snapshot.
             ...(lastEventId ? { headers: { 'Last-Event-ID': lastEventId } } : {})
           })
           if (signal.aborted || attempt.signal.aborted) {
@@ -2541,6 +2545,8 @@ export class ConsoleClient {
                 void this.reconcilePending()
               }
               if (frames.push(decoder.decode(value, { stream: true }))) {
+                // A frame that frames no cursor (resync, id-less invalidate) leaves
+                // the resume point this connection already knows untouched.
                 const cursor = frames.cursor()
                 if (cursor) this.#lastEventId = cursor
                 const changes = frames.takeChanges()
@@ -2561,15 +2567,26 @@ export class ConsoleClient {
         if (woken) { failures = 0; continue }
         streamState = 'reconnecting'
         report()
+        if (signal.aborted) return
         const delay = reader ? liveReconnectDelay(Math.random()) : liveRetryDelay(failures++, requested, Math.random())
         await new Promise<void>((resolve) => {
+          // A displaced background tab must not keep evicting the tab in front.
+          const hiddenPage = reader && typeof document !== 'undefined' && document.visibilityState === 'hidden' ? document : null
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const visible = (): void => { if (hiddenPage?.visibilityState === 'visible') wake() }
           const wake = (): void => {
-            clearTimeout(timer); signal.removeEventListener('abort', wake)
+            hiddenPage?.removeEventListener('visibilitychange', visible)
             if (typeof window !== 'undefined') window.removeEventListener('online', wake)
             if (this.#wakeReconnect === wake) this.#wakeReconnect = null
+            if (hiddenPage && timer === undefined && !signal.aborted) {
+              timer = setTimeout(wake, delay)
+              return
+            }
+            clearTimeout(timer); signal.removeEventListener('abort', wake)
             resolve()
           }
-          const timer = setTimeout(wake, delay)
+          if (hiddenPage) hiddenPage.addEventListener('visibilitychange', visible)
+          else timer = setTimeout(wake, delay)
           signal.addEventListener('abort', wake, { once: true })
           // Foreground/online wakes may shorten local backoff, never a server's Retry-After.
           if (!requested) {
