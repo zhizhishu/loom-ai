@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import type { ThreadMessageAttachmentView, LocalAttachmentAvailability, LocalAttachmentOwnerLocator } from '@contracts'
-import { useOptionalFilePreview } from './FilePreviewContext'
+import { useOptionalFilePreview } from './file-preview-access'
 import { formatByteSize } from './ui-model'
 import {
   AgentArtifactIcon, FileExtensionLabel, UserFileIcon,

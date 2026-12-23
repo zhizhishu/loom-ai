@@ -6,7 +6,7 @@ import type { AgentRunExecutionBlock, AgentRunExecutionEvidenceView, AgentRunVie
 import { useExecutionGroupWindow } from './useExecutionGroupWindow'
 import { RunningText } from './RunningText'
 import { ExecutionStatusGlyph } from './ExecutionStatusGlyph'
-import { useOptionalFilePreview } from './FilePreviewContext'
+import { useOptionalFilePreview } from './file-preview-access'
 import { exactMutationDiffLines, inlineDiffLines } from './file-changes-presentation'
 import { CompactSplitDiff } from './CompactSplitDiff'
 import { openAgentRunActivityFilePreview, runFileOperationEvidencePath } from './agent-run-file-preview'
