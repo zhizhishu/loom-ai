@@ -56,3 +56,50 @@ jobs:
             _artifacts/ui-geometry/*/*.png
           retention-days: 7
           if-no-files-found: ignore
+
+  css-budget:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 11.20.0
+          run_install: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Read pinned budget source
+        id: policy
+        run: |
+          node -e 'const {baselineCommit, limits} = require("./scripts/ui-geometry/css-budget.json"); if (!/^[0-9a-f]{40}$/.test(baselineCommit)) throw Error("Expected baseline SHA"); console.log("ref=" + baselineCommit); console.log("bootstrap=" + (limits === null))' >> "$GITHUB_OUTPUT"
+      - name: Check out reference until measured ceilings have been recorded
+        if: steps.policy.outputs.bootstrap == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ steps.policy.outputs.ref }}
+          path: _artifacts/css-budget-base
+          persist-credentials: false
+      - name: Build reference Web assets
+        if: steps.policy.outputs.bootstrap == 'true'
+        working-directory: _artifacts/css-budget-base
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run build:web --manifest
+      - name: Build candidate Web assets
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run build:web --manifest
+      - name: Enforce production CSS budgets
+        run: node scripts/ui-geometry/css-budget.mjs
+      - name: Upload CSS measurements and bootstrap limits
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ui-css-budget
+          path: _artifacts/ui-geometry/css-budget*.json
+          retention-days: 7
+          if-no-files-found: warn
