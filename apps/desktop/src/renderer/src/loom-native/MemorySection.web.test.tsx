@@ -165,7 +165,7 @@ function assertLegalKeys(value: unknown): void {
   expect(total).toBeLessThanOrEqual(48)
 }
 
-async function mountSettings(request: ReturnType<typeof fixture>): Promise<HTMLElement> {
+async function mountSettings(request: ReturnType<typeof fixture>, readySelector = '[data-testid="memory-row-own-1"]'): Promise<HTMLElement> {
   const client = memoryClient(request)
   const host = await mount(
     <ThreadClientProvider client={client}>
@@ -173,11 +173,17 @@ async function mountSettings(request: ReturnType<typeof fixture>): Promise<HTMLE
         theme="day" onTheme={() => {}} onConnections={() => {}} onRuntime={() => {}} />
     </ThreadClientProvider>
   )
-  await waitFor(() => Boolean(id(host, 'memory-row-own-1')))
+  await waitFor(() => Boolean(host.querySelector(readySelector)))
   return host
 }
 
 describe('Memory settings: single-column feed', () => {
+  it('offers an empty library as a reference, not a promise to follow memory in every chat', async () => {
+    const host = await mountSettings(fixture(method => method === 'memory.list' ? { memories: [], capacities: [] } : undefined), '.ln-mem-empty')
+    expect(host.querySelector('.ln-mem-empty')?.textContent).toContain('在相关对话中参考')
+    expect(host.textContent).not.toContain('每次对话都会照着做')
+  })
+
   it('filters by assistant, preselects the filtered owner and creates from the body alone', async () => {
     const request = fixture()
     const host = await mountSettings(request)
@@ -248,6 +254,35 @@ describe('Per-assistant suggestions (fixture receipts)', () => {
   } })
   const foreign = { ...reviewItem, reviewItemId: 'foreign', sourceAgentId: otherAgent.agentId }
   for (const surface of ['settings', 'assistant'] as const) {
+    it(`${surface}: a pending add with a stale source can only be dismissed`, async () => {
+      let dismissed = false
+      const request = fixture((method, params) => {
+        if (method === listReviews) return dismissed ? [] : [{ ...reviewItem, stale: true }]
+        if (method === rejectReview) {
+          dismissed = true
+          return { ...applied(method), commandId: params.commandId, payload: { reviewItemId: reviewItem.reviewItemId, status: 'rejected' } }
+        }
+      })
+      const host = surface === 'settings' ? await mountSettings(request)
+        : await mount(<BotMemoryTab environment={{ client: memoryClient(request) } as BusinessEnvironment} agent={agent} />)
+      const row = id(host, 'memory-suggestion-review-1')!
+      expect(row.textContent).toContain('提议来源不可用')
+      for (const action of ['accept', 'edit'] as const) {
+        const button = id(row, `memory-suggestion-${action}-review-1`) as HTMLButtonElement
+        expect(button.disabled).toBe(true)
+        await clickElement(button)
+      }
+      expect(row.querySelector('textarea')).toBeNull()
+      expect(writes(request.mock.calls)).toHaveLength(0)
+      const dismiss = id(row, 'memory-suggestion-reject-review-1') as HTMLButtonElement
+      expect(dismiss.disabled).toBe(false)
+      await clickElement(dismiss)
+      await waitFor(() => !id(host, 'memory-suggestion-review-1'))
+      expect(writes(request.mock.calls)).toEqual([[rejectReview, {
+        commandId: expect.any(String), command: { reviewItemId: reviewItem.reviewItemId, expectedReviewItemVersion: reviewItem.version }
+      }]])
+    })
+
     for (const action of ['accept', 'edit', 'reject'] as const) {
       it(`${surface} / ${action}: scopes suggestions and settles the displayed card with a single RPC`, async () => {
         let saved: MemoryRecord | null = null, resolved = false
@@ -405,6 +440,16 @@ describe('Per-assistant suggestions (fixture receipts)', () => {
 
 describe('Automatic distillation (fixture RPCs)', () => {
   const defaults = { enabled: true, autoApply: false, lastRunAt: null, lastProposedCount: 0, lastAppliedCount: 0, lastError: null }
+  it('shows the same promotion conditions in Settings and the assistant tab', async () => {
+    const request = fixture(method => method === 'memory.distill.get' ? defaults : undefined)
+    const settings = await mountSettings(request)
+    const assistant = await mount(<BotMemoryTab environment={{ client: memoryClient(request) } as BusinessEnvironment} agent={agent} />)
+    const rule = (host: HTMLElement) => [...host.querySelectorAll('.ln-mem-distill-bar p')]
+      .map(node => node.textContent).find(text => text?.includes('提议仍有效'))
+    expect(rule(settings)).toMatch(/同一项目目录的另一段对话.*同一助手.*相同的原话.*才可能自动记住/)
+    expect(rule(assistant)).toBe(rule(settings))
+  })
+
   it('saves each switch or mode change and loads newly proposed rows from the host', async () => {
     let settings = { ...defaults }, ran = false
     const request = fixture((method, params) => {
