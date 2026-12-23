@@ -403,7 +403,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\*::-webkit-scrollbar-track,\s*\*::-webkit-scrollbar-corner\s*\{[^}]*background: transparent/)
     expect(css).toMatch(/\*::-webkit-scrollbar-thumb\s*\{[^}]*border: var\(--scrollbar-thumb-inset\) solid transparent[^}]*border-radius: 999px[^}]*background: var\(--scrollbar-thumb\)/)
     expect(css).not.toContain('scrollbar-width: thin')
-    expect(css).toContain('.file-preview-tab-strip::-webkit-scrollbar { display: none; }')
     expect(css).toContain('.run-pulse-inspector .run-pulse-list::-webkit-scrollbar { display: none; }')
   })
 
@@ -537,14 +536,12 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('shares Mist Gray Markdown code layers across Thread reading surfaces', () => {
-    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown code,\s*\.execution-drawer \.safe-markdown code,\s*\.file-preview-markdown \.safe-markdown code\s*\{[^}]*padding:\s*1px 4px[^}]*border-radius:\s*6px[^}]*background:\s*var\(--conversation-inline-code-canvas\)[^}]*box-decoration-break:\s*clone/)
-    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown pre,\s*\.execution-drawer \.safe-markdown pre,\s*\.file-preview-markdown \.safe-markdown pre\s*\{[^}]*padding:\s*11px 12px/)
-    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown,\s*\.execution-drawer \.safe-markdown,\s*\.file-preview-markdown \.safe-markdown\s*\{[^}]*--markdown-code-line:\s*var\(--conversation-code-line\)[^}]*--markdown-code-canvas:\s*var\(--conversation-code-block-canvas\)[^}]*--markdown-code-radius:\s*8px/)
+    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown code,\s*\.execution-drawer \.safe-markdown code\s*\{[^}]*padding:\s*1px 4px[^}]*border-radius:\s*6px[^}]*background:\s*var\(--conversation-inline-code-canvas\)[^}]*box-decoration-break:\s*clone/)
+    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown pre,\s*\.execution-drawer \.safe-markdown pre\s*\{[^}]*padding:\s*11px 12px/)
+    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown,\s*\.execution-drawer \.safe-markdown\s*\{[^}]*--markdown-code-line:\s*var\(--conversation-code-line\)[^}]*--markdown-code-canvas:\s*var\(--conversation-code-block-canvas\)[^}]*--markdown-code-radius:\s*8px/)
     expect(css).toMatch(/\.markdown-code-frame\s*\{[^}]*border:\s*1px solid var\(--markdown-code-line\)[^}]*border-radius:\s*var\(--markdown-code-radius\)[^}]*background:\s*var\(--markdown-code-canvas\)/)
     expect(css).toMatch(/\.safe-markdown \.markdown-code-frame > pre\s*\{[^}]*border:\s*0[^}]*background:\s*transparent/)
-    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown pre code,\s*\.execution-drawer \.safe-markdown pre code,\s*\.file-preview-markdown \.safe-markdown pre code\s*\{[^}]*padding:\s*0[^}]*border-radius:\s*0[^}]*background:\s*transparent/)
-    expect(css).toMatch(/\.file-preview-metadata\s*\{[^}]*border:\s*1px solid var\(--conversation-code-line\)[^}]*border-radius:\s*8px[^}]*color:\s*var\(--evidence-ink\)[^}]*background:\s*var\(--conversation-code-block-canvas\)/)
-    expect(css).toMatch(/@container file-preview-pane \(max-width:\s*330px\)[\s\S]*?\.file-preview-metadata-row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/)
+    expect(css).toMatch(/\.conversation-bubble :is\(\.final-copy, \.message-bubble\) \.safe-markdown pre code,\s*\.execution-drawer \.safe-markdown pre code\s*\{[^}]*padding:\s*0[^}]*border-radius:\s*0[^}]*background:\s*transparent/)
   })
 
   it('keeps AgentRun disclosure in a fixed trailing SVG track', () => {
@@ -677,7 +674,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect([...missing]).toEqual([])
   })
 })
-
 
 describe.each(['horizon', 'classic-red', 'ember'])('%s palette', theme => {
   const tokens = tokenBlock(`:root[data-theme-id="${theme}"]`)
