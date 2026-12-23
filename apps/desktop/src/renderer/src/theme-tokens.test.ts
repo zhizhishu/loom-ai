@@ -462,10 +462,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.safe-markdown \.markdown-code-frame > pre\s*\{[^}]*border:\s*0[^}]*background:\s*transparent/)
   })
 
-  it('keeps AgentRun disclosure in a fixed trailing SVG track', () => {
-    expect(css).toMatch(/\.execution-disclosure\.worked > summary\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0, 1fr\) 24px/)
-  })
-
   it('keeps complete Tool results in the full-width, keyboard-scrollable surface', () => {
     expect(css).toMatch(/\.tool-call-summary\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*16px minmax\(0, 1fr\) 20px/)
     expect(css).toMatch(/\.tool-call-icon svg\s*\{[^}]*width:\s*16px[^}]*height:\s*16px[^}]*fill:\s*none/)

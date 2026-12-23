@@ -995,7 +995,6 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 }
 .camp-topbar:not(.has-file-preview) .topbar-conversation-context { padding-right: 58px; }
 
-.workspace-grid.is-file-preview-resizing .timeline-pane { min-width: 0; overflow: hidden; }
 
 .camp-topbar.is-file-preview-snapping,
 .workspace-grid.is-file-preview-snapping { transition: grid-template-columns 160ms ease-out; }
@@ -1145,37 +1144,13 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
   min-height: 0;
 }
 .workspace-grid.inspector-collapsed { grid-template-columns: minmax(0, 1fr); }
-.timeline-pane { min-width: 0; min-height: 0; overflow: hidden; }
-.timeline-pane { display: flex; grid-column: 1; grid-row: 1; flex-direction: column; background: var(--conversation-surface); }
 .execution-preview-host { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; overflow: hidden; background: var(--execution-surface); }
-.execution-drawer-body { --execution-body-top-inset: 12px; overflow-anchor: none; min-height: 0; overflow: auto; padding: 0 20px 18px; overscroll-behavior: contain; scroll-behavior: auto; scroll-padding-block: 60px 16px; }
-.execution-drawer-body > :first-child { padding-top: var(--execution-body-top-inset); }
-.execution-process-card :is(button, summary, [tabindex]) { scroll-margin-block: 60px 16px; }
-.execution-process-card { min-width: 0; padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--execution-surface); }
 /* Clip long evidence without creating a scroll container that would disable sticky titles. */
-.execution-process-card { overflow: clip; padding: 0; }
-.execution-run-card-header { position: sticky; top: 0; z-index: 4; display: flex; min-width: 0; min-height: 46px; align-items: center; border-radius: 7px; background: var(--execution-surface); }
-.execution-process-card:has(> div:not([hidden])) > .execution-run-card-header { border-bottom: 1px solid var(--line); border-radius: 7px 7px 0 0; }
-.execution-run-summary { min-width: 0; overflow: hidden; font-size: 12.5px; font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
-.status-queued .execution-run-summary { font-weight: 550; }
-:is(.process-content, .single-chat-agent-response).is-stopping .running-text { animation: none; background: none; color: var(--muted); -webkit-text-fill-color: currentColor; }
-:is(.process-content, .single-chat-agent-response).is-stopping .tool-group-copy::after { animation: none; }
 :is(.process-content, .single-chat-agent-response, .tool-activity-group).is-stopping :is(.tool-group-current, .tool-group-state.status-running, .tool-group-state.status-waiting, .tool-call-state.status-running, .tool-call-state.status-waiting) { color: var(--muted); }
 :is(.process-content, .single-chat-agent-response, .tool-activity-group).is-stopping :is(.tool-group-state, .tool-call-state, .tool-call-icon) svg { animation: none; }
-.execution-process-card > [id^="execution-run-content-"] { padding: 12px 10px 10px; }
-.execution-process-card .execution-disclosure { margin-top: 0; }
-:root:not([data-mobile-web="true"]) .execution-process-card > [id^="execution-run-content-"] { padding: 8px 10px; }
-:root:not([data-mobile-web="true"]) .execution-process-card > [id^="execution-run-content-"] > .execution-disclosure { margin: 0; }
-.execution-process-card .execution-disclosure { max-width: none; margin-top: 0; }
 
 
-@media (max-width: 1040px) {
-  .execution-drawer-body { padding-right: 14px; padding-left: 14px; }
-}
 
-@media (max-width: 1040px) and (max-height: 760px) {
-  .execution-drawer-body { --execution-body-top-inset: 10px; padding-bottom: 12px; }
-}
 .tab-scroll { min-height: 0; overflow: auto; }
 @keyframes conversation-find-enter { from { opacity: .72; filter: blur(2px); transform: translateY(-4px); } }
 @keyframes conversation-find-spin { to { transform: rotate(360deg); } }
@@ -1302,34 +1277,6 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 .changed-file-option svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .changed-file-empty { padding: 15px; margin: 0; color: var(--muted); font-size: 11px; text-align: center; }
 
-.execution-disclosure { min-width: 0; max-width: 690px; color: var(--ink); }
-.execution-disclosure.is-cancelling {
-  color: var(--muted);
-}
-.execution-disclosure.is-cancelling .tool-call-state.status-running {
-  color: var(--muted);
-}
-.execution-disclosure.is-cancelling .tool-call-state.status-running svg circle:last-of-type { display: none; }
-.execution-disclosure.is-cancelling .tool-group-state.status-running { color: var(--muted); }
-.execution-disclosure.worked { margin: 1px 0 12px; }
-.execution-disclosure.worked > summary {
-  display: grid;
-  min-width: 0;
-  min-height: 34px;
-  grid-template-columns: minmax(0, 1fr) 24px;
-  align-items: center;
-  column-gap: 8px;
-  padding: 5px 2px 7px 0;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-  font-size: 11.5px;
-  font-weight: 500;
-}
-.execution-disclosure.worked > summary::-webkit-details-marker { display: none; }
-.execution-disclosure.worked > summary::marker { display: none; content: ""; }
 /* Keep adjacent activity rows compact within the wider narrative rhythm. */
 .process-action.current.is-phase-feedback { font-size: 12.5px; line-height: var(--process-copy-line-height, 1.68); }
 .process-action { min-width: 0; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
@@ -1475,28 +1422,7 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 .tool-result-spinner { width: 11px; height: 11px; flex: 0 0 11px; border: 1.5px solid var(--line-strong); border-top-color: var(--evidence-muted); border-radius: 50%; animation: camp-marker-spin 900ms linear infinite; }
 
 
-.approval-dock {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  z-index: 12;
-  max-height: min(360px, 45vh);
-  margin: 0 auto 8px;
-  overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-radius: 11px;
-  background: var(--surface-raised);
-}
 /* The bottom console and approval surface share the full conversation column. */
-.approval-dock { width: 100%; }
-.approval-dock > header { display: flex; min-height: 36px; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 9px 6px 13px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--attention-soft) 55%, var(--surface-raised)); }
-.approval-dock > header span { overflow: hidden; color: var(--muted); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
-.approval-dock > header nav { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
-.approval-dock > header nav button { display: grid; width: 24px; height: 24px; place-items: center; border: 0; border-radius: 5px; color: var(--attention); background: transparent; cursor: pointer; }
-.approval-dock > header nav button:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--attention) 10%, transparent); }
-.approval-dock > header nav button[aria-disabled="true"] { cursor: default; opacity: .36; }
-.approval-dock.is-collapsed > header { border-bottom: 0; }
-.approval-dock :is(.runtime-option, .approval-dock-scroll > pre):focus-visible { outline: 2px solid var(--conversation-focus); outline-offset: -2px; }
 
 
 .tab-scroll { flex: 1 1 auto; }
@@ -2130,7 +2056,6 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 
   .composer { padding-right: 12px; padding-left: 12px; }
 
-  .approval-dock > header { gap: 6px; }
 }
 
 
@@ -2326,7 +2251,6 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 
 
 /* Live processes keep their children mounted; elapsed summaries belong to terminal Runs. */
-.execution-disclosure > summary[hidden] { display: none; }
 
 /* Local reading preferences change prose, never navigation or metadata typography. */
 :root { --chat-font-size: 13px; --document-preview-font-size: 15px; --code-preview-font-size: 14px; --reading-leading: 1.65; --reading-paragraph-gap: 9px; --reading-gap-scale: 1; }
