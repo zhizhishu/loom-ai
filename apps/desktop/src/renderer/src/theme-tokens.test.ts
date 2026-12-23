@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 const css = [
   '../../../../../packages/ui/src/theme.css',
-  './styles.css'
+  './styles.css',
+  './safe-markdown.css'
 ].map((path) => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n').replace(/\r\n/g, '\n')
 const requiredTokens = [
   '--canvas',
@@ -362,16 +363,19 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   })
 
   it('keeps file references underline-free and shared resource glyphs at one stroke weight', () => {
-    expect(css).toMatch(/\.safe-markdown \.markdown-file-reference,[\s\S]*?\.message-file-reference\s*\{[^}]*text-decoration: none/)
-    expect(css).toMatch(/\.safe-markdown \.markdown-file-reference:hover,[\s\S]*?\.message-file-reference:active\s*\{[^}]*text-decoration: none/)
+    expect(css).toMatch(/\.message-file-reference\s*\{[^}]*text-decoration: none/)
+    expect(css).toMatch(/\.markdown-web-reference\s*\{[^}]*text-decoration: none/)
+    expect(css).toMatch(/\.message-file-reference:active\s*\{[^}]*text-decoration: none/)
     expect(css).not.toMatch(/\.inline-code-file-reference:hover \.file-reference-label\s*\{[^}]*text-decoration-(?:line|style): underline/)
     expect(css).toMatch(/\.file-preview-tab-icon\s*\{[^}]*stroke-width: 1\.7[^}]*opacity: \.9/)
     expect(css).toMatch(/\.resource-reference-icon\s*\{[^}]*stroke-width: 1\.7/)
   })
 
   it('uses conditional logical margins for file references beside body text', () => {
-    expect(css).toMatch(/\.markdown-file-reference\.has-adjacent-text-before,[\s\S]*?\.message-file-reference\.has-adjacent-text-before\s*\{[^}]*margin-inline-start: 2px/)
-    expect(css).toMatch(/\.markdown-file-reference\.has-adjacent-text-after,[\s\S]*?\.message-file-reference\.has-adjacent-text-after\s*\{[^}]*margin-inline-end: 2px/)
+    for (const reference of ['markdown-file-reference', 'message-file-reference']) {
+      expect(css).toMatch(new RegExp(`\\.${reference}\\.has-adjacent-text-before\\s*\\{[^}]*margin-inline-start: 2px`))
+      expect(css).toMatch(new RegExp(`\\.${reference}\\.has-adjacent-text-after\\s*\\{[^}]*margin-inline-end: 2px`))
+    }
     expect(css).not.toMatch(/has-adjacent-text-(?:before|after)\s*\{[^}]*(?:margin-left|margin-right):/)
   })
 
@@ -476,9 +480,9 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).toMatch(/\.message-body\s*\{[^}]*position: relative[^}]*display: flex/)
     expect(css).not.toMatch(/\.message-body\s*\{[^}]*padding-right:/)
     expect(css).toMatch(/\.message-surface\s*\{[^}]*position: relative[^}]*display: flex/)
-    expect(css).toMatch(/\.safe-markdown code\s*\{[^}]*padding:\s*0 2px[^}]*border-radius:\s*3px[^}]*background:\s*var\(--inline-code-canvas\)/)
+    expect(css).toMatch(/\.safe-markdown code\s*\{[^}]*padding:\s*0 2px[^}]*border-radius:\s*3px[^}]*background:\s*var\(--ln-card, ButtonFace\)/)
     expect(css).not.toMatch(/\.safe-markdown code\s*\{[^}]*\bborder\s*:/)
-    expect(css).toMatch(/\.safe-markdown\s*\{[^}]*--markdown-code-canvas:\s*var\(--code-block-canvas\)/)
+    expect(css).toMatch(/\.safe-markdown\s*\{[^}]*--markdown-code-canvas:\s*var\(--ln-card, ButtonFace\)/)
     expect(css).toMatch(/\.safe-markdown pre\s*\{[^}]*background:\s*var\(--markdown-code-canvas\)/)
     expect(css).toMatch(/\.safe-markdown pre code\s*\{[^}]*padding:\s*0[^}]*background:\s*transparent/)
     expect(css).toContain('.conversation-bubble:hover .message-actions')

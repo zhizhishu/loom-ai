@@ -150,8 +150,6 @@
   cursor:progress;
 }
 
-.ln-settings-subsection{gap:24px}
-
 /* 读屏专用文本（视觉隐藏，保留在无障碍树里）。 */
 .ln-sr-only{
   position:absolute;

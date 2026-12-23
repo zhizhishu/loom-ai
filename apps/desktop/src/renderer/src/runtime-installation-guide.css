@@ -1,0 +1,44 @@
+.runtime-install-guide { grid-column: 2 / -1; min-width: 0; margin-right: 8px; padding: 16px 0 8px; border-top: 1px solid var(--ln-line, ButtonBorder); }
+.runtime-install-guide h3 { margin: 0; font-size: 14px; font-weight: 550; }
+.runtime-install-guide p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--ln-muted, GrayText); }
+.runtime-guide-step { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; }
+.runtime-guide-step + .runtime-guide-step { margin-top: 17px; }
+.runtime-guide-number { display: grid; place-items: center; width: 19px; height: 19px; margin-top: 1px; border: 1px solid var(--ln-line, ButtonBorder); border-radius: 50%; color: var(--ln-muted, GrayText); font-size: 10px; }
+.runtime-guide-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; color: var(--ln-muted, GrayText); font-size: 14px; }
+.runtime-guide-heading h3 { color: var(--ln-text, CanvasText); }
+.runtime-guide-link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; color: var(--ln-muted, GrayText); font-size: 14px; }
+.runtime-guide-link:hover { color: var(--ln-blue, LinkText); }
+.runtime-guide-command { position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 42px; padding: 4px 5px 4px 12px; border: 1px solid var(--ln-line, ButtonBorder); border-radius: 9px; background: var(--ln-card, ButtonFace); }
+.runtime-guide-command > span:first-child { color: var(--ln-muted, GrayText); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; user-select: none; }
+.runtime-guide-command code { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ln-text, CanvasText); font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; user-select: text; }
+.runtime-guide-copy { flex: 0 0 58px; align-self: stretch; min-height: 32px; padding: 4px; border: 1px solid transparent; border-radius: 4px; color: var(--ln-muted, GrayText); background: transparent; font-size: 14px; }
+.runtime-guide-copy:hover { border-color: var(--ln-line, ButtonBorder); background: var(--ln-card, ButtonFace); color: var(--ln-text, CanvasText); }
+.runtime-guide-alternatives { margin-top: 5px; }
+.runtime-guide-alternatives > summary { display: flex; align-items: center; gap: 4px; width: fit-content; min-height: 28px; border-radius: 3px; color: var(--ln-muted, GrayText); font-size: 14px; cursor: pointer; list-style: none; }
+.runtime-guide-alternatives > summary::-webkit-details-marker { display: none; }
+.runtime-guide-alternatives svg { width: 12px; height: 12px; }
+.runtime-guide-alternatives[open] > summary svg { transform: rotate(180deg); }
+.runtime-guide-alternative { margin-top: 9px; }
+.runtime-guide-login { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.runtime-guide-login .runtime-guide-command { width: min(176px, 100%); min-height: 34px; padding-block: 0; }
+.runtime-guide-login .runtime-guide-copy { flex-basis: 48px; }
+.runtime-guide-download { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.runtime-guide-download > div { min-width: 0; }
+.runtime-guide-download p { margin: 6px 0 0; }
+.runtime-guide-download .runtime-guide-command { margin-top: 12px; }
+.runtime-guide-download > a { flex-shrink: 0; }
+.runtime-guide-footer { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 18px 0 0 30px; }
+.runtime-guide-footer button { flex-shrink: 0; }
+.runtime-guide-footer button[aria-disabled="true"] { opacity: .6; cursor: default; }
+.runtime-guide-download ~ .runtime-guide-footer { margin-left: 0; }
+.runtime-guide-feedback { grid-column: 2 / -1; margin: 0; color: var(--ln-muted, GrayText); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.runtime-install-guide .runtime-guide-feedback { margin-top: 14px; }
+.runtime-guide-feedback.is-error { color: var(--ln-danger, #b33540); }
+@media (max-width: 800px) {
+  .runtime-install-guide { grid-column: 1 / -1; margin-inline: 6px; }
+  .runtime-guide-footer { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .runtime-guide-footer button { align-self: flex-end; }
+  .runtime-guide-download { flex-direction: column; gap: 12px; }
+  .runtime-guide-heading { flex-wrap: wrap; gap: 4px 12px; }
+  .runtime-guide-link, .runtime-guide-copy, .runtime-guide-alternatives > summary, .runtime-guide-footer button { min-width: 44px; min-height: 44px; }
+}

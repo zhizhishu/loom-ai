@@ -1,0 +1,67 @@
+.safe-markdown .markdown-file-reference, .safe-markdown .markdown-web-reference {
+  display: inline-flex; max-width: 100%; min-width: 0; align-items: baseline; gap: .28em; padding: 0; border: 0;
+  color: var(--ln-blue, LinkText); background: transparent; font: inherit; text-decoration: none; overflow-wrap: anywhere; vertical-align: baseline; cursor: pointer;
+}
+:where(.markdown-file-reference, .markdown-web-reference) > svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.markdown-file-reference.has-adjacent-text-before { margin-inline-start: 2px; }
+.markdown-file-reference.has-adjacent-text-after { margin-inline-end: 2px; }
+.markdown-file-reference:focus-visible, .markdown-web-reference:focus-visible { outline: 2px solid var(--ln-focus, Highlight); outline-offset: 2px; }
+.safe-markdown { --markdown-code-line: var(--ln-line, ButtonBorder); --markdown-code-canvas: var(--ln-card, ButtonFace); --markdown-code-radius: 9px; min-width: 0; overflow-wrap: anywhere; color: inherit; font-size: 14px; line-height: 1.65; }
+.safe-markdown > :first-child { margin-top: 0; }
+.safe-markdown > :last-child { margin-bottom: 0; }
+.safe-markdown p { margin: 0 0 9px; white-space: normal; }
+.safe-markdown h3, .safe-markdown h4 { margin: 14px 0 7px; color: var(--ln-text, CanvasText); font-size: 13px; line-height: 1.4; }
+.safe-markdown ul, .safe-markdown ol { margin: 7px 0 10px; padding-left: 21px; }
+.safe-markdown li + li { margin-top: 3px; }
+.safe-markdown blockquote { margin: 8px 0; padding: 3px 10px; border-left: 3px solid var(--ln-line, ButtonBorder); color: var(--ln-muted, GrayText); }
+.safe-markdown pre { max-width: 100%; margin: 9px 0; overflow: auto; padding: 9px 10px; border: 1px solid var(--markdown-code-line); border-radius: var(--markdown-code-radius); color: var(--ln-text, CanvasText); background: var(--markdown-code-canvas); font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+.safe-markdown code { padding: 0 2px; border-radius: 3px; color: var(--ln-text, CanvasText); background: var(--ln-card, ButtonFace); font: .9em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.safe-markdown .markdown-file-reference code { color: inherit; }
+.safe-markdown pre code { padding: 0; background: transparent; font-size: inherit; }
+.safe-markdown table { display: block; width: 100%; margin: 9px 0; overflow-x: auto; border-spacing: 0; border-collapse: collapse; font-size: 11px; }
+.safe-markdown th, .safe-markdown td { padding: 6px 8px; border: 1px solid var(--ln-line, ButtonBorder); text-align: left; vertical-align: top; }
+.safe-markdown th { background: var(--ln-card, ButtonFace); font-weight: 700; }
+.safe-markdown a { color: var(--ln-blue, LinkText); text-decoration: underline; text-underline-offset: 2px; }
+.safe-markdown a:hover { color: var(--ln-blue, LinkText); }
+.safe-markdown.is-document { font-size: 15px; line-height: 1.7; }
+.safe-markdown.is-document p { margin: 0 0 14px; }
+.safe-markdown.is-document h1,
+.safe-markdown.is-document h2,
+.safe-markdown.is-document h3,
+.safe-markdown.is-document h4,
+.safe-markdown.is-document h5,
+.safe-markdown.is-document h6 { color: var(--ln-text, CanvasText); font-weight: 680; }
+.safe-markdown.is-document h1 { margin: 0 0 19px; font-size: 26px; line-height: 1.24; }
+.safe-markdown.is-document h2 { margin: 34px 0 14px; font-size: 21px; line-height: 1.3; }
+.safe-markdown.is-document h3 { margin: 27px 0 11px; font-size: 17px; line-height: 1.38; }
+.safe-markdown.is-document h4 { margin: 22px 0 9px; font-size: 15px; line-height: 1.42; }
+.safe-markdown.is-document h5 { margin: 19px 0 8px; font-size: 14px; line-height: 1.45; }
+.safe-markdown.is-document h6 { margin: 17px 0 7px; color: var(--ln-muted, GrayText); font-size: 13px; line-height: 1.45; }
+.safe-markdown.is-document ul,
+.safe-markdown.is-document ol { margin: 9px 0 16px; padding-left: 24px; }
+.safe-markdown.is-document li + li { margin-top: 4px; }
+.safe-markdown.is-document blockquote { margin: 15px 0 17px; padding: 5px 13px; }
+.safe-markdown.is-document pre { margin: 16px 0 19px; padding: 13px 14px; font-size: 13px; line-height: 1.65; }
+/* The copy gutter stays outside the code's horizontal scroll area. */
+.markdown-code-frame { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; min-width: 0; max-width: 100%; margin: 9px 0; border: 1px solid var(--markdown-code-line); border-radius: var(--markdown-code-radius); background: var(--markdown-code-canvas); }
+.safe-markdown.is-document .markdown-code-frame { margin: 16px 0 19px; }
+.safe-markdown > .markdown-code-frame:first-child { margin-top: 0; }
+.safe-markdown > .markdown-code-frame:last-child { margin-bottom: 0; }
+.safe-markdown .markdown-code-frame > pre { min-width: 0; margin: 0; border: 0; background: transparent; }
+.markdown-code-corner { display: flex; flex-direction: column; position: sticky; top: 8px; align-self: start; margin-top: 7px; padding-right: 7px; user-select: none; }
+.markdown-code-copy { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 5px; color: var(--ln-muted, GrayText); background: transparent; cursor: pointer; }
+.markdown-code-copy svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.markdown-code-copy:hover, .markdown-code-copy:focus-visible { color: var(--ln-text, CanvasText); background: var(--ln-selected, ButtonFace); }
+.markdown-code-copy:focus-visible { outline: 2px solid var(--ln-muted, GrayText); outline-offset: 2px; }
+.markdown-code-copy[data-copy-state="copied"] { color: var(--ln-text, CanvasText); }
+.markdown-code-copy:disabled { cursor: wait; }
+.markdown-code-manual textarea { width: 100%; box-sizing: border-box; height: min(300px, 40vh); height: min(300px, 40dvh); resize: vertical; padding: 10px 12px; border: 1px solid var(--ln-line, ButtonBorder); border-radius: 6px; color: var(--ln-text, CanvasText); background: var(--ln-card, ButtonFace); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+@media (hover: none), (pointer: coarse) {
+  .markdown-code-copy { width: 44px; height: 44px; }
+}
+.safe-markdown.is-document .markdown-table-scroll { max-width: 100%; margin: 17px 0 20px; overflow-x: auto; overscroll-behavior-x: contain; }
+.safe-markdown.is-document .markdown-table-scroll > table { display: table; width: max-content; min-width: 100%; margin: 0; overflow: visible; font-size: 14px; line-height: 1.55; }
+.safe-markdown.is-document th,
+.safe-markdown.is-document td { padding: 8px 10px; overflow-wrap: normal; word-break: normal; }
+.safe-markdown.is-document hr { margin: 28px 0; border: 0; border-top: 1px solid var(--ln-line, ButtonBorder); }
+.markdown-inert-link { cursor: text; }

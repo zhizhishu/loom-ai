@@ -31,8 +31,8 @@ function resolve(file,spec,files) {
 }
 const tests=/\.(?:test|spec)\.[cm]?[jt]sx?$/
 export function inspect(files,buttons,entry=entries) {
-  const findings=Object.fromEntries(Array.from({length:9},(_,i)=>['R'+(i+1),new Map()]))
-  const report=(r,file,line,issue)=>{const m=findings['R'+r],key=file+'\0'+issue;if(!m.has(key))m.set(key,{file,line,issue})}
+  const findings=Object.fromEntries(Array.from({length:9},(_,i)=>['R'+(i+1),[]]))
+  const report=(r,file,line,subject,issue)=>findings['R'+r].push({file,line,subject,issue})
   const css=new Map(), defs=new Map(), nodes=new Map(), reads=[]
   const insert=(map,key,value)=>{if(!map.has(key))map.set(key,new Set());map.get(key).add(value)}
   for(const [file,source] of [...files].sort(([a],[b])=>cmp(a,b))){
@@ -56,31 +56,56 @@ export function inspect(files,buttons,entry=entries) {
   const live=new Set()
   for(const [platform,root] of Object.entries(entry)){
     if(!nodes.has(root))throw Error('Missing UI entry: '+root)
-    const first=close(root),whole=close(root,true)
-    for(const f of whole)live.add(f)
+    const whole=close(root,true), roots=new Set([root]), owners=new Map(), parents=new Map()
+    const own=new Map(), guaranteed=new Map(), available=new Set([...whole].filter(f=>css.has(f)))
+    for(const f of whole){
+      live.add(f)
+      for(const dest of nodes.get(f)?.lazy??[])roots.add(dest)
+    }
+    for(const r of roots){
+      const chunk=close(r)
+      own.set(r,new Set([...chunk].filter(f=>css.has(f))))
+      guaranteed.set(r,r===root?own.get(r):new Set(available))
+      for(const f of chunk){
+        insert(owners,f,r)
+        for(const dest of nodes.get(f)?.lazy??[])insert(parents,dest,r)
+      }
+    }
+    // Descend from all reachable CSS: a lazy cycle may inherit CSS from its first real caller.
+    // The platform entry starts cold, even if a later chunk imports it again.
+    let changed
+    do {
+      changed=false
+      for(const r of roots)if(r!==root){
+        for(const sheet of guaranteed.get(r)){
+          if(!own.get(r).has(sheet)&&[...parents.get(r)].some(p=>!guaranteed.get(p).has(sheet))){
+            guaranteed.get(r).delete(sheet);changed=true
+          }
+        }
+      }
+    }while(changed)
     for(const f of whole){
       const uses=nodes.get(f)?.uses
       if(!uses?.size)continue
-      const own=first.has(f)?first:close(f)
-      for(const [name,line] of uses){
+      const chunks=[...owners.get(f)]
+      for(const [name,locations] of uses)for(const line of locations){
         const options=[...(defs.get(name)??[])]
-        if(!options.some(c=>first.has(c)||own.has(c)))report(1,f,line,platform+': .'+name+' absent from component + initial CSS')
-        if(platform==='web'&&!options.some(c=>whole.has(c)))report(9,f,line,'web never loads .'+name)
+        if(!options.some(c=>chunks.every(r=>guaranteed.get(r).has(c))))report(1,f,line,platform+' .'+name,platform+': .'+name+' absent from guaranteed chunk CSS')
+        if(platform==='web'&&!options.some(c=>whole.has(c)))report(9,f,line,'.'+name,'web never loads .'+name)
       }
     }
   }
-  for(const [f,n] of nodes)for(const [name,line] of n.uses??[])if(name.startsWith('ln-')&&!defs.has(name))report(2,f,line,'no CSS selector for .'+name)
-  for(const [file,c] of css)if(!live.has(file))report(6,file,1,'stylesheet unreachable from UI entries')
-  for(const {file,line,target} of reads)if(!live.has(target))report(7,file,line,'test reads unreachable CSS: '+target)
+  for(const [f,n] of nodes)for(const [name,locations] of n.uses??[])for(const line of locations)if(name.startsWith('ln-')&&!defs.has(name))report(2,f,line,'.'+name,'no CSS selector for .'+name)
+  for(const [file,c] of css)if(!live.has(file))report(6,file,1,'stylesheet','stylesheet unreachable from UI entries')
+  for(const {file,line,target} of reads)if(!live.has(target))report(7,file,line,target,'test reads unreachable CSS: '+target)
 
   const bodies=new Map(),same=new Map(),base=new Map()
   for(const [file,c] of css){
-    let count=0
     const effective=new Map()
     for(const {selectors,ctx,line,decls} of c.rules){
       for(const d of decls){
-        if(d.important)report(3,file,d.line,'!important #'+(++count))
-        if(!valid(d.property,d.value))report(8,file,d.line,selectors.join(',')+' | '+d.property+': '+d.value)
+        if(d.important)report(3,file,d.line,'!important','!important: '+d.property)
+        if(!valid(d.property,d.value))report(8,file,d.line,[...ctx,selectors.join(','),d.property].join(' | '),selectors.join(',')+' | '+d.property+': '+d.value)
       }
       for(const sel of selectors){
         if(/^\.-?[_a-zA-Z][\w-]*$/.test(sel)){
@@ -111,17 +136,17 @@ export function inspect(files,buttons,entry=entries) {
   }
   for(const sel of buttons.map(selectorKey)){
     const rules=base.get(sel)
-    if(!rules){report(4,'scripts/ui-gate/text-buttons.json',buttons.indexOf(sel)+2,sel+' missing base rule');continue}
+    if(!rules){report(4,'scripts/ui-gate/text-buttons.json',buttons.indexOf(sel)+2,sel+' | base',sel+' missing base rule');continue}
     // Allow a base to be split in one sheet. Competing definitions in separate sheets are R5 debt.
     for(const [property,value] of [['white-space','nowrap'],['flex-shrink','0']]){
       const claims=[...rules].filter(([,r])=>r.values.has(property))
-      if(!claims.length){const [f,r]=rules.entries().next().value;report(4,f,r.line,sel+' missing '+property+':'+value)}
-      for(const [f,r] of claims){const d=r.values.get(property);if(d.value!==value)report(4,f,d.line,sel+' needs '+property+':'+value)}
+      if(!claims.length){const [f,r]=rules.entries().next().value;report(4,f,r.line,sel+' | '+property,sel+' missing '+property+':'+value)}
+      for(const [f,r] of claims){const d=r.values.get(property);if(d.value!==value)report(4,f,d.line,sel+' | '+property,sel+' needs '+property+':'+value)}
     }
   }
   for(const [sel,by] of bodies){
     const list=[...by].sort(([a],[b])=>cmp(a,b))
-    for(let j=1;j<list.length;j++)for(let i=0;i<j;i++)report(5,list[j][0],list[j][1],sel+' base also in '+list[i][0])
+    for(let j=1;j<list.length;j++)for(let i=0;i<j;i++)report(5,list[j][0],list[j][1],sel+' | base | '+list[i][0],sel+' base also in '+list[i][0])
   }
   for(const [key,all] of same){
     const [ctx,sel,prop]=JSON.parse(key)
@@ -129,9 +154,9 @@ export function inspect(files,buttons,entry=entries) {
     for(let j=1;j<all.length;j++)for(let i=0;i<j;i++){
       const a=all[i],b=all[j]
       if(a.value===b.value)continue
-      report(5,b.file,b.line,[...ctx,sel,prop].join(' | ')+': '+b.value+' differs from '+a.file+' ('+a.value+')')
+      report(5,b.file,b.line,[...ctx,sel,prop,a.file].join(' | '),[...ctx,sel,prop].join(' | ')+': '+b.value+' differs from '+a.file+' ('+a.value+')')
     }
   }
-  return Object.fromEntries(Object.entries(findings).map(([r,m])=>[r,[...m.values()].sort((a,b)=>cmp(a.file,b.file)||cmp(a.issue,b.issue))]))
+  return Object.fromEntries(Object.entries(findings).map(([r,m])=>[r,m.sort((a,b)=>cmp(a.file,b.file)||cmp(a.subject,b.subject)||a.line-b.line)]))
 }
 const cmp=(a,b)=>a<b?-1:a>b?1:0

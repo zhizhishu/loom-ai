@@ -1,3 +1,4 @@
+import './current-user-profile-editor.css'
 import { useThreadClient } from './camp-client'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { currentUserDisplayName, currentUserNameError, type CurrentUserProfile, type MemberAvatarCrop } from '@contracts'

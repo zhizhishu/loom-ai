@@ -1,3 +1,4 @@
+import './runtime-failure-notice.css'
 import type { RuntimeFailureView } from '@contracts'
 import { uiAttribute } from './interface-language'
 import { adapterLabel } from './runtime-products'

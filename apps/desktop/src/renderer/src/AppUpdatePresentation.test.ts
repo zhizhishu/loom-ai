@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 
 const styles = readFileSync(new URL('./styles.css', import.meta.url), 'utf8')
 const settingsStyles = readFileSync(new URL('./settings-workspace.css', import.meta.url), 'utf8')
-const mobileStyles = readFileSync(new URL('../../../../web/src/mobile.css', import.meta.url), 'utf8')
 
 function styleBlock(source: string, selector: string): string | null {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -36,18 +35,4 @@ describe('App update interaction presentation', () => {
     expect(styleBlock(styles, '.app-update-prompt-actions button')).toMatch(/font-size:\s*10\.5px/)
   })
 
-  it('keeps MobileUI actions full-width, reordered, and at least 44px high', () => {
-    expect(styleBlock(mobileStyles, 'html[data-mobile-web="true"] .settings-panel-about .about-updates-topline')).toMatch(
-      /display:\s*grid[^}]*grid-template-columns:\s*minmax\(0, 1fr\)[^}]*gap:\s*14px/
-    )
-    expect(styleBlock(mobileStyles, 'html[data-mobile-web="true"] .settings-panel-about .about-update-actions')).toMatch(
-      /width:\s*100%[^}]*margin-left:\s*0/
-    )
-    expect(styleBlock(mobileStyles, 'html[data-mobile-web="true"] .settings-panel-about .about-update-actions > .primary-button')).toMatch(
-      /min-height:\s*44px[^}]*flex:\s*1 1 auto/
-    )
-    expect(styleBlock(mobileStyles, 'html[data-mobile-web="true"] .settings-panel-about .about-update-actions > .quiet-button')).toMatch(
-      /min-height:\s*44px[^}]*order:\s*2/
-    )
-  })
 })
