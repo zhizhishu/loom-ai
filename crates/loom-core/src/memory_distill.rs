@@ -3,7 +3,7 @@ use crate::{
     agent_profile::AdapterKind,
     current_user::CURRENT_USER_ID,
     db::Database,
-    memory::{MemoryKind, MemoryService, canonicalize_memory_body},
+    memory::{CompanionCandidateState, MemoryKind, MemoryService, canonicalize_memory_body, companion_candidate_state},
     memory_secret::contains_secret,
     pi_provider_settings as pi,
     platform::{open_private_read_file, private_storage::atomic_write_private_json},
@@ -32,7 +32,7 @@ struct State {
     enabled: bool,
     auto_apply: bool,
     done_runs: BTreeMap<String, String>,
-    seen_candidates: BTreeMap<String, Vec<String>>,
+
     dismissed_digests: BTreeSet<String>,
     pending_suppression: Option<Suppression>,
     last_run_at: Option<String>,
@@ -47,7 +47,7 @@ impl Default for State {
             enabled: true,
             auto_apply: false,
             done_runs: Default::default(),
-            seen_candidates: Default::default(),
+
             dismissed_digests: Default::default(),
             pending_suppression: None,
             last_run_at: None,
@@ -311,24 +311,24 @@ fn one_off(clause: &str) -> bool {
 }
 
 fn grounded(c: &Candidate, users: &[String]) -> bool {
-    let quote = c.quote.trim();
-    let body = c.body.trim();
-    if body.chars().filter(|c| c.is_alphanumeric()).take(3).count() < 3
-        || contains_secret(body)
-        || one_off(quote)
-        || !(body == quote || remember_remainder(quote) == Some(body))
-    {
+    grounded_in(c.body.trim(), Some(c.quote.trim()), users)
+}
+
+fn grounded_in(body: &str, quote: Option<&str>, users: &[String]) -> bool {
+    if body.chars().filter(|c| c.is_alphanumeric()).take(3).count() < 3 || contains_secret(body) {
         return false;
     }
-    // A quote may omit its actual terminal delimiter, but may never start
-    // mid-clause, omit internal punctuation, or invent a different ending.
     users.iter().any(|user| {
         user.split_inclusive(CLAUSE_END).any(|raw| {
             let clause = raw.trim();
-            clause == quote
-                || clause
-                    .strip_suffix(CLAUSE_END)
-                    .is_some_and(|s| s.trim_end() == quote)
+            // Only the actual terminal delimiter may be omitted. Previous and current
+            // evidence may have different imperative prefixes but must support the same body.
+            [Some(clause), clause.strip_suffix(CLAUSE_END).map(str::trim_end)]
+                .into_iter().flatten().any(|text| {
+                    quote.is_none_or(|q| q == text)
+                        && (body == text || remember_remainder(text) == Some(body))
+                        && !one_off(text)
+                })
         })
     })
 }
@@ -671,7 +671,7 @@ impl Distiller {
             }
         }
         for key in unflushed.iter() {
-            s.seen_candidates.remove(key);
+
             s.dismissed_digests.insert(key.clone());
         }
         s.save(dir)?;
@@ -704,48 +704,41 @@ fn apply(
         {
             continue;
         }
-        let seen = state.seen_candidates.entry(key).or_default();
-        if seen.len() < 2 && !seen.contains(&turn.camp) {
-            seen.push(turn.camp.clone());
-        }
         let svc = MemoryService::default();
-        if state.auto_apply || seen.len() >= 2 {
-            // upsert returns an existing ID for an exact duplicate. Report *new* memories only.
-            let existing: bool = db.connection().query_row("SELECT EXISTS(SELECT 1 FROM memory m
-                JOIN memory_revision r ON r.id=m.current_revision_id LEFT JOIN camp src ON src.id=r.source_camp_id
-                JOIN camp cur ON cur.id=?2 WHERE m.lifecycle_status='active' AND m.scope_kind='companion'
-                AND m.companion_agent_id=?1 AND r.body=?3 AND (r.source_camp_id IS NULL
-                OR r.source_camp_id=cur.id OR (src.project_binding_kind='directory'
-                    AND cur.project_binding_kind='directory' AND trim(src.project_path)<>'' AND src.project_path=cur.project_path)))",
-                params![turn.agent,turn.camp,body], |r|r.get(0))?;
-            if svc
-                .upsert_inferred_companion_memory(
-                    db,
-                    &turn.agent,
-                    &turn.camp,
-                    &turn.id,
-                    turn.epoch,
-                    c.kind,
-                    &body,
-                )?
-                .is_some()
-                && !existing
-            {
-                counts.1 += 1;
+        let existing = companion_candidate_state(db.connection(), &turn.agent, &turn.camp, &body)?;
+        match existing {
+            CompanionCandidateState::Effective { .. } => continue,
+            _ if state.auto_apply => {}
+            CompanionCandidateState::New => {
+                if svc.propose_companion_candidate(
+                    db, &turn.agent, &turn.camp, &turn.id, turn.epoch, c.kind, &body,
+                )?.is_some() {
+                    counts.0 += 1;
+                }
+                continue;
             }
-        } else if svc
-            .propose_companion_candidate(
-                db,
-                &turn.agent,
-                &turn.camp,
-                &turn.id,
-                turn.epoch,
-                c.kind,
-                &body,
-            )?
-            .is_some()
-        {
-            counts.0 += 1;
+            CompanionCandidateState::Full => continue,
+            CompanionCandidateState::Pending {
+                source_camp_id, source_agent_run_id, source_execution_epoch, ..
+            } => {
+                if source_camp_id == turn.camp {
+                    continue;
+                }
+                // A pending card can also be an assistant's explicit proposal.
+                // Only the originating owner's own surviving words count as a first mention.
+                let prior = self::turn(db.connection(), &source_agent_run_id)?;
+                if !prior.is_some_and(|p| {
+                    p.agent == turn.agent && p.camp == source_camp_id && p.scope == turn.scope
+                        && p.epoch == source_execution_epoch && grounded_in(&body, None, &p.users)
+                }) {
+                    continue;
+                }
+            }
+        }
+        if svc.upsert_inferred_companion_memory(
+            db, &turn.agent, &turn.camp, &turn.id, turn.epoch, c.kind, &body,
+        )?.is_some() {
+            counts.1 += 1;
         }
     }
     Ok(counts)
@@ -948,7 +941,7 @@ mod tests {
                     }
                 }
             }
-            assert!(state.seen_candidates.is_empty());
+            assert!(serde_json::to_value(&state)?.get("seen_candidates").is_none());
             assert_eq!(counts(&db)?, before);
         }
         for (clause, body) in [
@@ -1136,23 +1129,113 @@ mod tests {
     fn fixture(db: &Database, id: &str, path: &str, body: &str) -> Result<()> {
         let c = db.connection();
         let now = "2026-01-01T00:00:00Z";
-        let user = format!("msg-{id}");
-        let turn = format!("turn-{id}");
         let cv = format!("conv-{id}");
         c.execute("INSERT INTO camp(id,title,collaboration_mode,project_binding_kind,project_path,created_at,updated_at)
             VALUES (?1,'Thread','peer','directory',?2,?3,?3)",params![id,path,now])?;
         c.execute("INSERT INTO camp_member(camp_id,agent_id,status,joined_at) VALUES(?1,'agent_1','active',?2)",params![id,now])?;
         c.execute("INSERT INTO conversation(id,camp_id,agent_id,created_at,updated_at) VALUES(?1,?2,'agent_1',?3,?3)",params![cv,id,now])?;
+        another_turn(db, id, id, 1, body)
+    }
+
+    fn another_turn(db: &Database, camp: &str, id: &str, seq: i64, body: &str) -> Result<()> {
+        let c = db.connection();
+        let now = "2026-01-01T00:00:00Z";
+        let user = format!("msg-{id}");
+        let turn = format!("turn-{id}");
+        let cv = format!("conv-{camp}");
         let structured = json!([{"kind":"text","text":body}]).to_string();
         c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,body,structured_content_json,address_mode,addressed_agent_ids_json,
-            origin_kind,created_at,updated_at) VALUES(?1,?2,1,'user',?3,?4,?5,'default','[]','local_composer',?6,?6)",params![user,id,CURRENT_USER_ID,body,structured,now])?;
+            origin_kind,created_at,updated_at) VALUES(?1,?2,?7,'user',?3,?4,?5,'default','[]','local_composer',?6,?6)",params![user,camp,CURRENT_USER_ID,body,structured,now,seq])?;
         c.execute("INSERT INTO camp_turn(id,camp_id,trigger_type,trigger_id,status,created_at,updated_at,ended_at)
-            VALUES(?1,?2,'camp_message',?3,'completed',?4,?4,?4)",params![turn,id,user,now])?;
+            VALUES(?1,?2,'camp_message',?3,'completed',?4,?4,?4)",params![turn,camp,user,now])?;
         c.execute("INSERT INTO agent_run(id,camp_turn_id,conversation_id,trigger_camp_message_id,
             initial_camp_context_through_sequence,initial_conversation_context_through_sequence,responsibility_key,start_reason,
             purpose,completion_role,effective_config_json,status,idempotency_key,execution_epoch,created_at,updated_at,ended_at)
-            VALUES(?1,?2,?3,?4,1,0,?1,'initial','reply','required','{}','succeeded',?1,1,?5,?5,?5)",
-            params![format!("run-{id}"),turn,cv,user,now])?;
+            VALUES(?1,?2,?3,?4,?6,0,?1,'initial','reply','required','{}','succeeded',?1,1,?5,?5,?5)",
+            params![format!("run-{id}"),turn,cv,user,now,seq])?;
+        Ok(())
+    }
+
+    fn extract(db: &mut Database, state: &mut State, id: &str) -> Result<(usize, usize)> {
+        let t = turn(db.connection(), &format!("run-{id}"))?.unwrap();
+        apply(db, state, &t, rules(&t.users))
+    }
+
+    #[test]
+    fn full_queue_cannot_promote_across_chats_without_a_card() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("loom-distill-full-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        let mut state = State::default();
+        for n in 0..12 {
+            let id = format!("fill-{n}");
+            fixture(&db, &id, "/project", &format!("I prefer shade {n}."))?;
+            assert_eq!(extract(&mut db, &mut state, &id)?, (1, 0));
+        }
+        for id in ["first", "second"] {
+            fixture(&db, id, "/project", "I prefer large type.")?;
+            assert_eq!(extract(&mut db, &mut state, id)?, (0, 0));
+        }
+        let count: i64 = db.connection().query_row("SELECT COUNT(*) FROM memory", [], |r| r.get(0))?;
+        assert_eq!(count, 0);
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn edited_card_and_legacy_counts_do_not_authorize_original_body() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("loom-distill-edited-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        let a = "I prefer large type";
+        fixture(&db, "first", "/project", a)?;
+        assert_eq!(extract(&mut db, &mut State::default(), "first")?, (1, 0));
+        let (item, version) = db.connection().query_row(
+            "SELECT id,version FROM hearth_review_item WHERE status='pending'", [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let edit = crate::memory::AcceptHearthReviewItemCommand {
+            review_item_id: item, expected_review_item_version: version,
+            final_body: Some("I prefer compact type".into()), final_retrieval_keys: None,
+        };
+        let applied = MemoryService::default().accept_hearth_review_item(
+            &mut db, &crate::application::user_command_envelope("approve-edit".into(), edit),
+        )?;
+        assert_eq!(applied.result.status, crate::command::CommandResultStatus::Applied);
+        let key = digest("agent_1", "directory:/project", a);
+        atomic_write_private_json(&dir.join(FILE), &json!({"seen_candidates":{(key):["first"]}}))?;
+        let mut restarted = State::read(&dir)?;
+        fixture(&db, "second", "/project", a)?;
+        assert_eq!(extract(&mut db, &mut restarted, "second")?, (1, 0));
+        another_turn(&db, "second", "repeat", 2, a)?;
+        assert_eq!(extract(&mut db, &mut restarted, "repeat")?, (0, 0));
+        let body: String = db.connection().query_row(
+            "SELECT r.body FROM memory m JOIN memory_revision r ON r.id=m.current_revision_id", [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(body, "I prefer compact type");
+        fixture(&db, "third", "/project", &format!("Remember: {a}."))?;
+        assert_eq!(extract(&mut db, &mut restarted, "third")?, (0, 1));
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn pending_assistant_claim_is_not_a_previous_user_mention() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("loom-distill-claim-{}", uuid::Uuid::new_v4()));
+        let mut db = fresh_schema_database_fast_at(&dir);
+        seed_test_members(&db)?;
+        let body = "I prefer large type";
+        fixture(&db, "first", "/project", "Please check the schedule.")?;
+        assert!(MemoryService::default().propose_companion_candidate(
+            &mut db, "agent_1", "first", "run-first", 1, MemoryKind::Preference, body,
+        )?.is_some());
+        fixture(&db, "second", "/project", body)?;
+        assert_eq!(extract(&mut db, &mut State::default(), "second")?, (0, 0));
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
