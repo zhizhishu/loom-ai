@@ -1,30 +1,4 @@
-/* LOOM 设置工作台的样式（loom-native 自有实现，本文件是设置页唯一的页级样式表）。
- *
- * 作用域：除 .ln-sr-only 工具类之外，所有规则都挂在 .ln-settings（设置页根）、设置内嵌
- * 业务面板的既有类名，或 .ln-memory-library / .ln-paired-device 这些设置自有组件根之下。
- * 不新增全局 native/product/theme 规则，不影响其它工作区。
- *
- * 视觉基准：native.css 的 --ln-* token 与 product.css 的控件家族（.ln-action、.ln-toggle、
- * .ln-choice-menu、.ln-form-message、.ln-cap-search 等）；字号与间距按根 DESIGN.md 的体系
- * 推导（正文 14px、控件圆角 9px、表面 14px，间距 4/8/12/16/24）。
- *
- * 行为接线（与 TSX 的约定，改动任何一条都要同步 SettingsSidebar/SettingsPage）：
- * - 手机（≤760px，与 SettingsSidebar 的 PHONE_QUERY 同值）分区面板默认收起：TSX 挂
- *   `hidden`，下面的 `[data-open="false"]` 兜住首帧；两者一起把面板移出 Tab 顺序与无障碍树。
- * - `.ln-settings-panel[hidden]` 保证 `[hidden]` 压过本文件的 display。
- * - 记忆列表在窄屏下的换行与触控尺寸由 memory-native.css 负责。
- * - 设置内仍按旧类名挂载的既有业务面板（关于与更新、通知状态过滤、个人资料编辑器、
- *   记忆库、窗口关闭）只做本页内的局部桥接：让它们在设置里沿用 --ln-* 的可读布局，
- *   不重建它们的交互，也不改它们在别处的样式。
- * - 桌面第一栏 240px 是本页布局与窄屏契约（phone-layout.test）共用的固定值；分区行组
- *   采用 Pi 连接设置同族的成品卡片：一张安静容器装连续行，行与行之间只用发丝线分区。
- * - 格式说明：本文件不是整体紧凑格式。仍保持紧凑单行的只有被静态契约测试逐字匹配的
- *   4 条——`.ln-settings-current{display:none}`、`.ln-settings-panel[hidden]{display:none}`、
- *   `.ln-settings-panel[data-open="false"]{display:none}`、`.ln-settings-group{display:contents}`
- *   （phone-layout.test）；settings-entry.test 另要求 `.ln-settings-list{` 与
- *   `.ln-settings-body{` 保持“选择器后紧跟左花括号”的写法。其余规则都按可读格式展开；
- *   动这些选择器前先读两个测试。
- */
+/* 设置页布局与内嵌旧面板；共享行与分区由 SettingsPrimitives 自带。 */
 
 /* ───────────────────────── 双栏骨架 ─────────────────────────
  * 桌面（≥761px）：左侧固定分区列 + 右侧内部滚动的正文；全页只有正文顶部一个 h1。 */
@@ -43,14 +17,13 @@
   padding:32px 40px 60px;
 }
 
-/* 正文阅读列：760px 居中轨道；28px 的分区节奏与 shortcut-settings.css 共用。 */
 .ln-settings-content{
   width:100%;
   max-width:760px;
   margin:0 auto;
   display:flex;
   flex-direction:column;
-  gap:28px;
+  gap:24px;
 }
 
 /* 全页唯一的 h1：当前分区名。 */
@@ -168,163 +141,6 @@
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
-}
-
-/* ───────────────────────── 分区与设置行 ─────────────────────────
- * 区：无卡片、无描边，行与行之间只有发丝线（brief：open content rows + fine separators）。 */
-.ln-settings-section{
-  display:flex;
-  flex-direction:column;
-  gap:8px;
-  min-width:0;
-}
-.ln-settings-section-head{
-  display:flex;
-  align-items:flex-end;
-  justify-content:space-between;
-  gap:12px;
-  padding:0 2px;
-}
-.ln-settings-section-copy{
-  display:flex;
-  min-width:0;
-  flex-direction:column;
-  gap:2px;
-}
-.ln-settings-section-title{
-  font-size:13px;
-  font-weight:600;
-  color:var(--ln-text);
-}
-.ln-settings-section-description{
-  font-size:12px;
-  line-height:1.6;
-  color:var(--ln-muted);
-}
-.ln-settings-section-action{
-  display:flex;
-  flex:0 0 auto;
-  align-items:center;
-  gap:8px;
-}
-
-/* 行组：PiBot bot-settings 的 Section/Card 口径——一张安静卡片装连续行；
- * 行本身不再各自带底色，分隔只留在行与行之间。 */
-.ln-settings-rows,
-.ln-settings-block,
-.ln-settings .about-updates-overview,
-.ln-settings .about-release-section,
-.ln-settings .member-detail-page{
-  border:1px solid var(--ln-soft-line);
-  border-radius:var(--ln-radius-xl);
-  background:color-mix(in srgb,var(--ln-card) 60%,var(--ln-bg));
-  box-shadow:0 1px 2px #00000005;
-}
-.ln-settings :is(.ln-settings-rows,.ln-settings-block) :is(.ln-settings-rows,.ln-settings-block,.member-detail-page){
-  border:0;
-  border-radius:var(--ln-radius-lg);
-  background:transparent;
-  box-shadow:none;
-}
-.ln-settings-rows{
-  display:flex;
-  flex-direction:column;
-  min-width:0;
-  overflow:hidden;
-}
-.ln-settings-row{
-  position:relative;
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:18px;
-  min-height:54px;
-  padding:13px 15px;
-}
-.ln-settings-rows>.ln-settings-block:has(>.notification-status-filter){
-  position:relative;
-  padding:0;
-}
-.ln-settings-rows>:is(.ln-settings-row,.ln-settings-block)+:is(.ln-settings-row,.ln-settings-block:has(>.notification-status-filter))::before{
-  content:"";
-  position:absolute;
-  inset:0 15px auto;
-  height:1px;
-  background:var(--ln-soft-line);
-}
-.ln-settings-row-copy{
-  display:flex;
-  align-items:center;
-  gap:10px;
-  min-width:0;
-}
-.ln-settings-row-copy>svg{
-  flex:0 0 auto;
-  color:var(--ln-muted);
-}
-.ln-settings-row-copy>div{
-  display:flex;
-  min-width:0;
-  flex-direction:column;
-  gap:3px;
-}
-.ln-settings-row-title{
-  overflow-wrap:anywhere;
-  font-size:13px;
-  font-weight:500;
-  line-height:1.5;
-  color:var(--ln-text);
-}
-/* 长节点 ID / 错误 / URL 一律在说明列内换行，不撑出横向滚动。 */
-.ln-settings-row-description{
-  font-size:12px;
-  line-height:1.65;
-  color:var(--ln-muted);
-  overflow-wrap:anywhere;
-}
-.ln-settings-row-control{
-  font-variant-numeric:tabular-nums;
-  flex:0 0 auto;
-  display:flex;
-  align-items:center;
-  gap:8px;
-  font-size:12px;
-}
-.ln-settings-row.is-loading{
-  opacity:.6;
-}
-
-/* 读取骨架：安静填色的一条，不承载任何真实值。 */
-.ln-settings-skeleton{
-  display:block;
-  width:150px;
-  height:12px;
-  border-radius:6px;
-  background:var(--ln-soft-fill);
-}
-.ln-settings-skeleton.is-short{
-  width:52px;
-}
-
-/* 只读值（“正在读取…”、“保存中…”、“此连接没有提供刷新入口。”）。 */
-.ln-settings-value{
-  font-variant-numeric:tabular-nums;
-  font-size:12px;
-  color:var(--ln-muted);
-}
-
-/* 保存失败：一句实话 + 同一次重试；沿用 product.css 里 .ln-form-message.is-error 的
- * 失败配色（--ln-danger），状态语义由 TSX 的 role="alert" 承载，不靠颜色单独表达。 */
-.ln-settings-save-error{
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:12px;
-  padding:10px 13px;
-  border-radius:10px;
-  background:color-mix(in srgb,var(--ln-danger) 7%,transparent);
-  font-size:12px;
-  color:var(--ln-danger);
 }
 
 /* 开关的“这次保存还在飞”（SettingSwitch 的 busy）：aria-disabled 不移出 Tab 顺序，
@@ -619,24 +435,8 @@
     padding:18px 14px 40px;
     min-height:0;
   }
-  /* 窄屏的行：控件允许换行收口，标题与说明不被挤出。 */
-  .ln-settings-section-head{
-    flex-wrap:wrap;
-    align-items:flex-start;
-  }
-  .ln-settings-row{
-    gap:12px;
-  }
   .ln-settings-language label{
     min-height:44px;
-  }
-  .ln-settings-row:has(.ln-settings-language){
-    flex-wrap:wrap;
-  }
-  .ln-settings-row-control{
-    flex-wrap:wrap;
-    justify-content:flex-end;
-    max-width:100%;
   }
 }
 
@@ -1147,26 +947,4 @@
   .ln-settings .about-update-actions>.ln-action.is-primary{
     order:-1;
   }
-}
-
-.ln-mcp-badges,
-.ln-mcp-badges>span{
-  display:flex;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:4px;
-}
-.ln-mcp-badges{margin-top:4px}
-.ln-mcp-badges>span{
-  min-height:24px;
-  padding:0 8px;
-  border-radius:var(--ln-radius-md);
-  background:var(--ln-soft-fill);
-  color:var(--ln-muted);
-  font-size:12px;
-}
-.ln-mcp-connections .ln-native-resource-copy{overflow-wrap:anywhere}
-@media(max-width:520px){
-  .ln-mcp-connections :is(.ln-panel-title,.ln-form-actions){flex-wrap:wrap}
-  .ln-mcp-connections :is(.ln-choice,.ln-action){min-height:44px}
 }

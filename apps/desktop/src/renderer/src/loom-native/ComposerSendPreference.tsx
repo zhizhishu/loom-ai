@@ -3,7 +3,8 @@ import type { ShortcutPreferences } from '@contracts'
 import { useShortcuts } from '../ShortcutProvider'
 import { uiAttribute, useUiText } from '../interface-language'
 import { SettingRow, SettingSwitch } from './SettingsPrimitives'
-import './m9-3.css'
+import { FormMessage } from './Controls'
+import './composer-send-preference.css'
 
 /**
  * 「发送消息」的偏好：回车发送（默认，与现有行为一致）或 Ctrl/⌘ + Enter 发送。
@@ -181,11 +182,11 @@ export function ComposerSendPreference(): React.JSX.Element {
   const description = sendMode === 'enter'
     ? t('Enter 发送，Shift + Enter 换行')
     : t('Enter 换行，{0} 发送', composerPrimaryEnterLabel(platform))
-  return <div className="ln-composer-preference" data-slot="composer-send-preference">
+  return <div className="ln-settings-rows ln-composer-preference" data-slot="composer-send-preference">
     <SettingRow title={t('回车发送')} description={description}>
       <SettingSwitch checked={on} disabled={loading} busy={saving} label={t('回车发送')}
         onChange={() => { void setSendMode(toggleComposerSendMode(sendMode)) }}/>
     </SettingRow>
-    {error && <p className="ln-composer-preference-error" role="alert">{error}</p>}
+    {error && <FormMessage error>{error}</FormMessage>}
   </div>
 }

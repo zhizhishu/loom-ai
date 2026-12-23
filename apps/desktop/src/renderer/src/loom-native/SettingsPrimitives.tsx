@@ -1,10 +1,6 @@
-// LOOM 设置页的行与开关原语（自有实现）。
-//
-// 职责只有“画结构”：一处分区 = 一个分组标题 + 一条连续的行列，一行设置 = 左侧标题/说明 +
-// 右侧控件。本文件不读 Host、不持有保存状态、不写内联样式，值、忙碌、失败和重试都由调用方
-// 掌握；视觉全部来自 settings-page.css 的 `.ln-settings-*`，开关沿用 product.css 里已有的
-// `.ln-toggle`（与输入框「回车发送」同一个控件外观），所以这里不引入新的颜色、字号或间距。
 import type { ReactNode } from 'react'
+import './settings-primitives.css'
+import { FormMessage } from './Controls'
 import { Icon, type IconName } from './icons'
 
 /**
@@ -138,8 +134,8 @@ export function SettingSwitch({ checked, disabled = false, busy = false, label, 
  * 重试按钮复用的是这次提交本身，所以不会产生第二条身份不同的写入。
  */
 export function SettingsSaveError({ message, retryLabel, onRetry }: { message: string; retryLabel: string; onRetry(): void }) {
-  return <div className="ln-settings-save-error" role="alert">
+  return <FormMessage error>
     <span>{message}</span>
     <button type="button" className="ln-action" onClick={onRetry}>{retryLabel}</button>
-  </div>
+  </FormMessage>
 }

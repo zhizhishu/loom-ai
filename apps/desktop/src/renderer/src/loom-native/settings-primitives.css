@@ -1,0 +1,132 @@
+.ln-settings-section{
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  min-width:0;
+}
+.ln-settings-section-head{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:flex-end;
+  justify-content:space-between;
+  gap:12px;
+  padding:0 15px;
+}
+.ln-settings-section-copy{
+  display:flex;
+  min-width:0;
+  flex-direction:column;
+  gap:2px;
+}
+.ln-settings-section-title{
+  font-size:13px;
+  font-weight:600;
+  color:var(--ln-text);
+}
+.ln-settings-section-description{
+  font-size:12px;
+  line-height:1.6;
+  color:var(--ln-muted);
+}
+.ln-settings-section-action{
+  display:flex;
+  flex-wrap:wrap;
+  max-width:100%;
+  align-items:center;
+  gap:8px;
+}
+
+.ln-settings-rows{
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  border:1px solid var(--ln-soft-line);
+  border-radius:14px;
+  background:color-mix(in srgb,var(--ln-card) 60%,var(--ln-bg));
+}
+.ln-settings-row{
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:8px 16px;
+  min-height:54px;
+  padding:12px 15px;
+}
+.ln-settings-rows>*+.ln-settings-row::before{
+  content:"";
+  position:absolute;
+  inset:0 15px auto;
+  height:1px;
+  background:var(--ln-soft-line);
+}
+.ln-settings-row-copy{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+}
+.ln-settings-row-copy>svg{
+  flex:0 0 auto;
+  color:var(--ln-muted);
+}
+.ln-settings-row-copy>div{
+  display:flex;
+  min-width:0;
+  flex-direction:column;
+  gap:4px;
+}
+.ln-settings-row-title{
+  overflow-wrap:anywhere;
+  font-size:13px;
+  font-weight:500;
+  line-height:1.5;
+  color:var(--ln-text);
+}
+/* 长节点 ID / 错误 / URL 一律在说明列内换行，不撑出横向滚动。 */
+.ln-settings-row-description{
+  font-size:12px;
+  line-height:1.65;
+  color:var(--ln-muted);
+  overflow-wrap:anywhere;
+}
+.ln-settings-row-control{
+  font-variant-numeric:tabular-nums;
+  max-width:100%;
+  min-width:0;
+  flex-wrap:wrap;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  font-size:12px;
+}
+.ln-settings-row.is-loading{
+  opacity:.6;
+}
+
+/* 读取骨架：安静填色的一条，不承载任何真实值。 */
+.ln-settings-skeleton{
+  display:block;
+  width:150px;
+  height:12px;
+  border-radius:6px;
+  background:var(--ln-soft-fill);
+}
+.ln-settings-skeleton.is-short{
+  width:52px;
+}
+
+/* 只读值（“正在读取…”、“保存中…”、“此连接没有提供刷新入口。”）。 */
+.ln-settings-value{
+  font-variant-numeric:tabular-nums;
+  font-size:12px;
+  color:var(--ln-muted);
+}
+
+.ln-settings-row-control:empty{display:none}
+.ln-settings-row-control :where(button,select){max-width:100%}
+.ln-settings-inset{padding:12px 15px;min-width:0}
+@media(max-width:760px){
+  .ln-settings-row-control :where(button,select){min-height:44px;min-width:44px}
+}
