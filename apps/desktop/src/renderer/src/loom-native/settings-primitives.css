@@ -133,3 +133,6 @@
 @media(max-width:760px){
   .ln-settings-row-control :where(button:not(.ln-toggle),select){min-height:44px;min-width:44px}
 }
+@media(max-width:520px){
+  .ln-settings-row-control button:not(.ln-toggle){min-height:44px}
+}

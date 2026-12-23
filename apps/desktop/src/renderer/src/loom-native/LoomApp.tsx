@@ -336,7 +336,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (!frame) return
     const fit = () => {
       if (frame.classList.contains('ln-is-resizing')) return
-      const overlay = window.innerWidth <= 800 || (!expanded && inspectorOpen && inspectorNeedsOverlay(frame.clientWidth,sidebarOpen))
+      const overlay = window.innerWidth <= 800 || (!expanded && inspectorOpen && inspectorNeedsOverlay(frame.clientWidth,panelWidths,sidebarOpen))
       frame.toggleAttribute('data-inspector-overlay',overlay)
       const sizes = fittedPanelWidths(frame.clientWidth,panelWidths,sidebarOpen,inspectorOpen && !overlay)
       frame.style.setProperty('--ln-sidebar-width',String(sizes.sidebar)+'px')

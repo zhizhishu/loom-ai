@@ -120,6 +120,15 @@ async function run() {
         await wait('.ln-account-tabs [role=tab]')
         await browser.click(button('.ln-account-tabs [role=tab]','登录设备'))
         await click('.ln-login-fold')
+        // An expanded trigger can precede the visible rows during the fold's transition.
+        await browser.wait(`(() => {
+          const card = document.querySelector('[aria-labelledby="settings-auth-devices"]')
+          const other = card?.querySelector('.ln-collapse[data-open=true]:not([inert])')
+          const local = card?.querySelector('.ln-settings-rows > .ln-settings-row .ln-settings-row-title')
+          const remote = other?.querySelector('.ln-settings-row-title')
+          return other?.querySelector('.ln-login-check input') && [local,remote].every(e =>
+            e?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && e.getBoundingClientRect().width > 0)
+        })()`)
         await record('devices')
       } catch (err) {
         const error = String(err?.stack ?? err)

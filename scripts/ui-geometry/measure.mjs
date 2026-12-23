@@ -83,7 +83,14 @@ export function measure(phase, viewportWidth) {
     if (phase === 'settings') need('#notification-push-bark-server')
     else {
       need('.ln-login-fold[aria-expanded=true]')
-      if (!q('.ln-login-check input') || all('.ln-settings-row-title').filter(shown).length < 2) throw Error('Missing local and other device rows')
+      const card = need('[aria-labelledby="settings-auth-devices"]')
+      const local = need('.ln-settings-rows > .ln-settings-row', card)
+      const remote = need('.ln-collapse[data-open=true] .ln-settings-row:has(.ln-login-check input)', card)
+      observations.devices = [local,remote].map(row => {
+        const title = need('.ln-settings-row-title', row), desc = need('.ln-settings-row-description', row)
+        if (!shown(title) || !shown(desc)) throw Error('Device row not visible: ' + title.textContent)
+        return { label: title.textContent, titleLeft: firstText(title), descriptionLeft: firstText(desc) }
+      })
     }
     for (const card of all('.ln-settings-rows,.ln-settings-block')) {
       const labels = all('.ln-settings-row-title,.ln-settings-row-description,.notification-push-copy strong,.notification-push-copy small,.notification-push-note,.notification-push-field:first-child label', card)
@@ -96,11 +103,11 @@ export function measure(phase, viewportWidth) {
 
   if (phase === 'chat') {
     const bubble = need('[data-message-id="answer"] .ln-message-with-thinking')
-    const thought = need('.ln-thinking-chevron', bubble), tool = need('.ln-chat-tools-glyph', bubble), p = need('.ln-markdown p', bubble)
+    const thought = need('.ln-thinking-chevron svg', bubble), tool = need('.ln-chat-tools-glyph svg', bubble), p = need('.ln-markdown p', bubble)
     align('reply-left', [rect(thought).left, rect(tool).left, firstText(p)])
     const mid = e => (rect(e).top + rect(e).bottom) / 2
     align('thinking-chevron-center', [mid(thought), mid(need('.ln-thinking-title', bubble))], 1)
-    align('tools-chevron-center', [mid(need('.ln-chat-tools-chevron', bubble)), mid(need('.ln-chat-tools-label', bubble))], 1)
+    align('tools-chevron-center', [mid(need('.ln-chat-tools-chevron svg', bubble)), mid(need('.ln-chat-tools-label', bubble))], 1)
     if (style(p).boxShadow !== 'none') fail('G3', 'nested-paragraph-shadow', style(p).boxShadow)
     need('[data-message-id="answer"] .ln-message-avatar .ln-avatar'); need('[data-message-id="answer"] .ln-message-header')
     for (const message of all('.ln-message')) {
@@ -133,12 +140,19 @@ export function measure(phase, viewportWidth) {
   }
   if (phase === 'history') snapshot('activity-row', need('[data-run-id="run"]'))
   if (phase === 'review') { need('.ln-review-item'); need('.ln-review-grants summary') }
-  if (phase === 'profile' || phase === 'mcp' || phase === 'back') {
-    const e = phase === 'profile' ? root : need(phase === 'mcp' ? '.ln-mcp-probe [role=status] > span' : '[data-testid=surface-dialog-back]')
+  const popovers = {
+    profile: { matches: m => m.filled && Math.min(...m.padding) >= 4 },
+    back: { selector: '[data-testid=surface-dialog-back]', matches: m => m.display === 'flex' && m.horizontal >= 4 && m.height >= 32 },
+    mcp: { selector: '.ln-mcp-probe [role=status] > span', matches: m => m.filled && m.horizontal >= 4 && m.height >= 18 }
+  }
+  const target = popovers[phase]
+  if (target) {
+    const e = target.selector ? need(target.selector) : root
     const css = style(e), padding = ['paddingTop','paddingRight','paddingBottom','paddingLeft'].map(k => px(css[k]))
     const transparent = css.backgroundColor === 'transparent' || /(?:,\s*0(?:\.0+)?\)|\/\s*0%?\))$/.test(css.backgroundColor)
-    const ok = !transparent && Math.min(...padding) >= 4 && (phase !== 'back' || css.display.includes('flex'))
-    if (!ok) fail('G5', phase, { background: css.backgroundColor, display: css.display, padding })
+    const metrics = { background: css.backgroundColor, filled: !transparent, display: css.display, padding,
+      horizontal: Math.min(padding[1], padding[3]), height: rect(e).height }
+    if (!target.matches(metrics)) fail('G5', phase, metrics)
     snapshot(phase,e)
   }
   if (viewportWidth <= 520) {

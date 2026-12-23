@@ -223,7 +223,7 @@
 .ln-login-result strong { display: block; color: var(--ln-danger); font-weight: 500 }
 
 .ln-paired-devices { overflow-wrap:anywhere }
-.ln-paired-device-copy { min-width:0; font-size:13px }
+.ln-paired-device-copy { min-width:0; overflow-wrap:anywhere; font-size:13px }
 .ln-paired-device-copy p, .ln-paired-device-copy small { color:var(--ln-muted); font-size:12px }
 .ln-paired-device[data-device-state="revoked"] { opacity:.72 }
 .ln-settings-row:has(.ln-login-check :checked) { background:color-mix(in srgb,var(--ln-blue) 5%,transparent) }

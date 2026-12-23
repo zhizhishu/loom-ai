@@ -670,9 +670,9 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       </nav>
       {error && <FormMessage error>{error}</FormMessage>}
       {notice && <FormMessage>{notice}</FormMessage>}
-      {discoveryError && <FormMessage>{catalog
+      {discoveryError && <FormMessage><span className="ln-discovery-note">{catalog
         ? t('暂时读不到客户端配置，先显示上次的结果：{0}', discoveryError)
-        : t('暂时读不到客户端配置：{0}', discoveryError)}</FormMessage>}
+        : t('暂时读不到客户端配置：{0}', discoveryError)}</span></FormMessage>}
       {loading && !catalog && <p className="ln-inspector-empty" aria-busy="true">{t('正在查找客户端里的技能和工具…')}</p>}
       {kind === 'hook' && <FormMessage error>{hookRiskWarning()}</FormMessage>}
       {(!loading || catalog) && <>

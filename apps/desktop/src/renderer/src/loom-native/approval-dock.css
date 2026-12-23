@@ -30,7 +30,7 @@
 }
 .ln-permission-confirm > span:not(.ln-review-actions) { color: var(--ln-muted); }
 .ln-review-dock {
-  display: flex; align-items: center; gap: .5rem; width: 100%; min-width: 0; box-sizing: border-box;
+  container-type: inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; width: 100%; min-width: 0; box-sizing: border-box;
   margin-block: .4rem; padding: .42rem .55rem; border-radius: 17px;
   border: 1px solid color-mix(in srgb, #bd812b 27%, var(--ln-line));
   background: color-mix(in srgb, #d79d46 7%, var(--ln-bg)); color: var(--ln-text);
@@ -44,7 +44,8 @@
 .ln-review-mark, .ln-review-risk { background: color-mix(in srgb, #c98a30 13%, var(--ln-bg)); color: color-mix(in srgb, #bb7820 53%, var(--ln-text)); }
 .ln-review-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 11px; }
 .ln-review-lead { flex: 1; display: grid; min-width: 0; font-size: 13px; }
-.ln-review-lead > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ln-muted); font-size: 12px; }
+.ln-review-lead > strong, .ln-review-lead > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ln-review-lead > span { color: var(--ln-muted); font-size: 12px; }
 .ln-review-link { display: inline-flex; align-items: center; gap: .24rem; color: var(--ln-blue); font-size: 12px; font-weight: 600; }
 .ln-review-drawer { min-width: 0; max-width: 100%; width: 100%; box-sizing: border-box; padding: 1rem; color: var(--ln-text); }
 .ln-review-toolbar, .ln-review-item header, .ln-review-byline,
@@ -95,11 +96,12 @@
 :is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button:disabled { opacity: .57; cursor: default; }
 :is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button:focus-visible { outline: 2px solid var(--ln-focus); outline-offset: 2px; }
 .ln-review-actions button:enabled:active, .ln-permission-chip:enabled:active { transform: translateY(1px); }
+@container (max-width: 420px) {
+  .ln-review-dock .ln-review-open { flex-basis: 100%; }
+  .ln-review-dock-actions { margin-inline-start: auto; }
+}
 @media (max-width: 620px) {
   .ln-permission-chip { min-height: 44px; }
-  .ln-review-dock { flex-wrap: wrap; }
-  .ln-review-dock .ln-review-open { flex-basis: 100%; }
-  .ln-review-dock .ln-batch-reject { margin-inline-start: auto; }
   .ln-review-drawer { padding: .7rem; }
   .ln-review-item { padding: .75rem; }
 }
