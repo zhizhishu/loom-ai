@@ -1,28 +1,11 @@
-/* 思考块与其助手气泡的局部样式（per-feature CSS，先例 ArtifactView.tsx 引 './artifact-ux.css'）。
- * 展开/收起照 Mikka components/ai-elements/reasoning.tsx：一行按钮（`aria-expanded`）控制正文，
- * 运行中展开、收尾自动折叠；颜色一律用 --ln-* 令牌，不新增主题、不改 native.css / product.css。 */
-
-.ln-message.is-assistant .ln-message-content.ln-message-with-thinking {
+.ln-message-with-thinking {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
   width: fit-content;
-  padding: 11px 16px;
-  border-radius: 18px;
+  padding: 12px 16px;
+  border-radius: 14px;
   background: var(--ln-bubble);
-}
-
-/* 原助手背景画在各段 p 上；含思考时改由外层一次绘制，避免两张独立卡片。 */
-.ln-message.is-assistant .ln-message-content.ln-message-with-thinking .ln-markdown > p {
-  width: auto;
-  margin: 0 0 10px;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.ln-message.is-assistant .ln-message-content.ln-message-with-thinking .ln-markdown > p:last-child {
-  margin-bottom: 0;
 }
 
 .ln-thinking-bubble {
@@ -30,13 +13,9 @@
   min-width: 0;
   max-width: 100%;
   margin: 0 0 var(--ln-space-2);
-  border: 0;
-  border-radius: 0;
-  background: transparent;
   font-size: 13px;
+  line-height: 20px;
   color: var(--ln-muted);
-  /* 不在这里裁切：overflow:hidden 会把按钮的 focus-visible 焦点环一起裁掉（键盘可达性）。
-     溢出裁切只落在正文 pre（max-height + overflow-y:auto）上。 */
 }
 
 /* 工具卡自己带 margin-top：思考块紧贴它时不要再叠一份间距。 */
@@ -44,97 +23,9 @@
   margin-bottom: 0;
 }
 
-.ln-thinking-toggle {
-  display: grid;
-  width: fit-content;
-  max-width: 100%;
-  min-width: 0;
-  min-height: 34px;
-  grid-template-columns: 14px minmax(0, 1fr);
-  align-items: center;
-  gap: var(--ln-space-2);
-  box-sizing: border-box;
-  padding: 0 var(--ln-space-2);
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ln-muted);
-  font: inherit;
-  font-size: 13px;
-  line-height: 20px;
-  text-align: left;
-  user-select: none;
-  cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-}
-
-.ln-thinking-toggle[aria-expanded="true"] {
-  color: var(--ln-text);
-}
-
-.ln-thinking-toggle:hover {
-  background: var(--ln-state-hover);
-  color: var(--ln-text);
-}
-
-.ln-thinking-toggle:active {
-  background: var(--ln-state-press);
-}
-
-.ln-thinking-toggle:focus-visible {
-  outline: 2px solid var(--ln-focus);
-  outline-offset: 2px;
-}
-
-/* 折叠指示是内联 svg chevron：收起朝右（-90deg），展开朝下（0）。 */
-.ln-thinking-bubble svg {
-  display: block;
-  width: 14px;
-  height: 14px;
-  max-width: 14px;
-  max-height: 14px;
-  flex: none;
-}
-
-.ln-thinking-chevron {
-  display: grid;
-  width: 14px;
-  height: 14px;
-  place-items: center;
-  color: var(--ln-muted);
-  transition: color var(--dur-fast) var(--ease-out);
-}
-
-.ln-thinking-chevron svg {
-  display: block;
-  width: 14px;
-  height: 14px;
-  flex: none;
-  transform: rotate(-90deg);
-  transition: transform 180ms var(--ease-enter);
-}
-
-.ln-thinking-toggle[aria-expanded="true"] .ln-thinking-chevron,
-.ln-thinking-toggle:hover .ln-thinking-chevron,
-.ln-thinking-toggle:focus-visible .ln-thinking-chevron {
-  color: var(--ln-text);
-}
-
-.ln-thinking-toggle[aria-expanded="true"] .ln-thinking-chevron svg {
-  transform: rotate(0);
-}
-
 .ln-thinking-pulse {
   min-width: 0;
   max-width: 100%;
-}
-
-.ln-thinking-title {
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .ln-message-with-thinking > .ln-thinking-bubble:last-child {
@@ -183,7 +74,6 @@
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 /* 截断只报事实，不给「查看完整内容」之类出口（Core 不再提供按需读取完整证据）。 */
@@ -193,9 +83,6 @@
   color: var(--ln-muted);
   font-size: 12px;
   line-height: 1.5;
-}
-@media (hover: none), (pointer: coarse) {
-  .ln-thinking-toggle { min-height: 44px; }
 }
 
 /* 减少动画：折叠退化为就地淡入淡出，chevron 立即到位；ThinkingLoader 的脉冲继续跑。 */
@@ -207,10 +94,6 @@
   .ln-app .ln-thinking-body[hidden] {
     transition: opacity 140ms var(--ease-out), visibility 0s linear 140ms;
   }
-
-  .ln-thinking-chevron svg {
-    transition: none;
-  }
 }
 
 :root[data-motion-preference="reduce"] .ln-app .ln-thinking-body {
@@ -219,8 +102,4 @@
 
 :root[data-motion-preference="reduce"] .ln-app .ln-thinking-body[hidden] {
   transition: opacity 140ms var(--ease-out), visibility 0s linear 140ms;
-}
-
-:root[data-motion-preference="reduce"] .ln-thinking-chevron svg {
-  transition: none;
 }

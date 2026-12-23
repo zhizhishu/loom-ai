@@ -7,6 +7,7 @@ import { uiAttribute } from '../interface-language'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
 import { manualRetryUx } from './retry-ux'
+import './run-status.css'
 
 /*
  * 搬运自 Mikka `components/ui/thinking-loader-clean.tsx`（affectUI thinking loader，
