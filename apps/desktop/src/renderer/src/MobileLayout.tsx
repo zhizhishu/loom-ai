@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type Ref } from 'react'
 import { NavigationIcon } from './NavigationIcon'
 import { PanelToggleIcon } from './PanelToggleIcon'
 import { uiAttribute } from './interface-language'
@@ -33,28 +33,6 @@ export function useMobilePageTransition(mobile: boolean, page: string) {
 }
 
 export function MobileLayoutProvider({ value, children }: { value: boolean; children: ReactNode }): React.JSX.Element {
-  useEffect(() => {
-    if (!value) return
-    const root = document.documentElement
-    root.dataset.mobileWeb = 'true'
-    const update = (): void => {
-      if (window.visualViewport && window.visualViewport.scale !== 1) return
-      root.style.setProperty('--mobile-viewport-height', `${window.visualViewport?.height ?? window.innerHeight}px`)
-      root.style.setProperty('--mobile-viewport-top', `${window.visualViewport?.offsetTop ?? 0}px`)
-    }
-    update()
-    window.visualViewport?.addEventListener('resize', update)
-    window.visualViewport?.addEventListener('scroll', update)
-    window.addEventListener('resize', update)
-    return () => {
-      delete root.dataset.mobileWeb
-      root.style.removeProperty('--mobile-viewport-height')
-      root.style.removeProperty('--mobile-viewport-top')
-      window.visualViewport?.removeEventListener('resize', update)
-      window.visualViewport?.removeEventListener('scroll', update)
-      window.removeEventListener('resize', update)
-    }
-  }, [value])
   return <MobileLayout.Provider value={value}>{children}</MobileLayout.Provider>
 }
 
