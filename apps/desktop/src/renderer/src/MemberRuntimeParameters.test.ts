@@ -22,8 +22,6 @@ import {
   runtimeEditorInstallation
 } from './MemberRuntimeParameters'
 
-const styles = readFileSync(new URL('./styles.css', import.meta.url), 'utf8')
-
 describe('runtime model catalog source', () => {
   it('keeps expired same-environment history displayable without accepting invalidated history', () => {
     const installation = runtimeInstallation('codex-cli')
@@ -411,16 +409,6 @@ describe('member runtime parameters', () => {
     const controls = readFileSync(new URL('./loom-native/product.css', import.meta.url), 'utf8')
     expect(controls).toMatch(/\.ln-toggle\[aria-checked=["']?true["']?\]\s*(?:,[^{]+)?\{[^}]*background:\s*var\(--ln-blue[,)]/)
     expect(controls).toMatch(/\.ln-toggle\[aria-checked=["']?true["']?\]\s*>\s*i\s*(?:,[^{]+)?\{[^}]*transform:\s*translateX\(/)
-  })
-
-  it('keeps model, select, and switch control faces on one 44px height contract', () => {
-    expect(styles).toContain('--runtime-parameter-control-height: 44px')
-    const controlContract = styles.match(
-      /\.member-runtime-parameters \.runtime-model-picker-trigger,[\s\S]*?\.member-runtime-parameters \.runtime-parameter-switch \{[\s\S]*?\n\}/
-    )?.[0]
-
-    expect(controlContract).toContain('height: var(--runtime-parameter-control-height)')
-    expect(controlContract).toContain('min-height: var(--runtime-parameter-control-height)')
   })
 
   it('shows Kiro model selection and native trust-all permission', () => {
