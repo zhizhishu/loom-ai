@@ -1,18 +1,18 @@
 {
   "baselineCommit": "09a002c4a2c599b1ae2abe6fa4d9a3be8f7a91b4",
-  "measurementRun": "51335227384",
+  "measurementRun": "51344848507",
   "referenceGzipBytes": {
     "firstScreen": 47780
   },
   "limits": {
     "firstScreen": {
-      "bytes": 256428,
-      "rules": 2369
+      "bytes": 257143,
+      "rules": 2381
     },
     "total": {
-      "bytes": 427865,
-      "rules": 4071
+      "bytes": 428580,
+      "rules": 4083
     }
   },
-  "note": "Raised in wave17 phase 3: previously unstyled Web surfaces (project tree, workspace picker, computer sharing, thread navigation, artifact reader, shared controls) now ship their own CSS. First screen is still 280,375 -> 256,428 bytes vs the pre-wave17 build."
+  "note": "Raised in wave17 phase 3: previously unstyled Web surfaces (project tree, workspace picker, computer sharing, thread navigation, artifact reader, shared controls) now ship their own CSS. First screen is still 280,375 -> 256,428 bytes vs the pre-wave17 build. Re-pinned again for the one-row phone composer toolbar (+715 bytes, +12 rules)."
 }
