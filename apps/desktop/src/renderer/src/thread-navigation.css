@@ -1,0 +1,14 @@
+@layer components {
+.mm-topsearch { grid-area: jump; min-width: 0; }
+.mm-row-main { display: grid; flex: 1; min-width: 0; text-align: start; }
+.mm-row-primary { min-width: 0; font-weight: 500; }
+.mm-row-sub { color: var(--ln-muted, var(--muted)); font-size: 12px; }
+.mobile-navigation-heading, .mobile-navigation-heading > div { display: flex; align-items: center; }
+.mobile-navigation-heading { justify-content: space-between; gap: 8px; }
+.mobile-navigation-heading h2 { margin: 0; font-size: 14px; }
+.mobile-icon-button, .mobile-context-trigger { min-width: 44px; min-height: 44px; }
+.mobile-icon-button { display: inline-grid; place-items: center; padding: 0; }
+.mobile-icon-button svg, .team-memory-review-shortcut svg { width: 16px; height: 16px; }
+.team-memory-review-shortcut { display: inline-flex; align-items: center; gap: 4px; }
+.team-memory-count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+}

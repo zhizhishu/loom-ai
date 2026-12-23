@@ -1,3 +1,4 @@
+import './thread-navigation.css'
 import { TeamGlyph } from './MissionDefinitionEditor'
 import { MemberAvatar } from './MemberAvatar'
 import { useShortcutAction, useShortcutLabel, useShortcuts } from './ShortcutProvider'
@@ -413,7 +414,7 @@ export function ThreadNavigation({
   return (
     <>
       {globalSearchHost && createPortal(searchTrigger, globalSearchHost)}
-      <aside id={navigationId} className={`unified-sidebar ${view === 'settings' && !mobile ? 'settings-navigation-mode' : ''}${navigationCollapsed ? ' is-collapsed' : ''}`} inert={disabled || navigationCollapsed} aria-label={view === 'settings' && !mobile ? uiAttribute("设置分类") : uiAttribute("全局导航")}>
+      <aside id={navigationId} className={`unified-sidebar${navigationCollapsed ? ' is-collapsed' : ''}`} inert={disabled || navigationCollapsed} aria-label={view === 'settings' && !mobile ? uiAttribute("设置分类") : uiAttribute("全局导航")}>
         <div className="unified-sidebar-drag" aria-hidden="true" />
         <div className="unified-brand">
           <span className="rail-logo" role="img" aria-label="LOOM">
@@ -445,7 +446,7 @@ export function ThreadNavigation({
           : (
               <>
                 <nav className="unified-primary-nav" aria-label={uiAttribute("主要页面")}>
-                  <button className={`rail-button new-conversation-button ${view === 'compose' ? 'active' : ''}`} type="button" data-testid="nav-new-conversation" aria-label={uiAttribute("新对话")} title={uiAttribute("新对话")} onClick={onNewConversation} disabled={state !== 'ready' || creatingConversation}>
+                  <button className={`rail-button ${view === 'compose' ? 'active' : ''}`} type="button" data-testid="nav-new-conversation" aria-label={uiAttribute("新对话")} title={uiAttribute("新对话")} onClick={onNewConversation} disabled={state !== 'ready' || creatingConversation}>
                     <span className="rail-glyph" aria-hidden="true"><NavigationIcon name="square-pen" /></span><span className="rail-label"><UiText zh={"新对话"} /></span>
                   </button>
                   <button className={`rail-button ${view === 'members' ? 'active' : ''}`} type="button" aria-current={view === 'members' ? 'page' : undefined} data-testid="nav-members" aria-label={uiAttribute("队员")} title={uiAttribute("队员")} onClick={onMembers}>
@@ -463,7 +464,7 @@ export function ThreadNavigation({
                     onClick={onMissions}
                   >
                     <span className="rail-glyph" aria-hidden="true"><MissionIcon /></span><span className="rail-label"><UiText zh={"使命板"} /></span>
-                    {unreadMissionCount > 0 && <i className="mission-rail-badge-dot" aria-hidden="true" />}
+                    {unreadMissionCount > 0 && <i className="camp-unread-dot" aria-hidden="true" />}
                   </button>
                   <button className={`rail-button ${view === 'automations' ? 'active' : ''}`} type="button" aria-current={view === 'automations' ? 'page' : undefined} data-testid="nav-automations" aria-label={uiAttribute("定时任务")} title={uiAttribute("定时任务")} onClick={onAutomations}>
                     <span className="rail-glyph" aria-hidden="true"><NavigationIcon name="calendar-clock" /></span><span className="rail-label"><UiText zh={"定时任务"} /></span>
@@ -473,8 +474,8 @@ export function ThreadNavigation({
 
       <div className="navigation-scroll">
         {missions.length > 0 && (
-          <section className="sidebar-agents sidebar-missions" aria-label={uiAttribute('使命')}>
-            <div className="sidebar-group-title navigation-section-title">
+          <section className="sidebar-agents" aria-label={uiAttribute('使命')}>
+            <div className="navigation-section-title">
               <span><UiText zh={"使命"} /></span>
             </div>
             {missions.map(mission => (
@@ -494,7 +495,7 @@ export function ThreadNavigation({
         )}
         {agents.length > 0 && (
           <section className="sidebar-agents" aria-label={uiAttribute('队员')}>
-            <div className="sidebar-group-title navigation-section-title">
+            <div className="navigation-section-title">
               <span><UiText zh={"队员"} /></span>
             </div>
             {agents.map(agent => (
@@ -519,7 +520,7 @@ export function ThreadNavigation({
         </div></header>}
         {(pinnedThreads.length > 0 || pinnedProjects.length > 0) && (
           <section className="pinned-navigation" aria-labelledby="pinned-heading">
-            <div className="sidebar-group-title navigation-section-title">
+            <div className="navigation-section-title">
               <span id="pinned-heading"><UiText zh={"置顶"} /></span>
             </div>
             {pinnedThreads.map((thread) => (
@@ -581,7 +582,7 @@ export function ThreadNavigation({
           </section>
         )}
         <section className="navigation-projects" aria-labelledby="projects-heading">
-          <div className="sidebar-group-title navigation-section-title"><span id="projects-heading"><UiText zh={"项目"} /></span><button className="section-create-button" type="button" aria-label={uiAttribute("选择工作目录")} title={uiAttribute("选择工作目录")} onClick={onOpenProject} disabled={state !== 'ready'}>＋</button></div>
+          <div className="navigation-section-title"><span id="projects-heading"><UiText zh={"项目"} /></span><button className="section-create-button" type="button" aria-label={uiAttribute("选择工作目录")} title={uiAttribute("选择工作目录")} onClick={onOpenProject} disabled={state !== 'ready'}>＋</button></div>
           {navigation?.projects.map((project) => {
             const groupKey = projectKey(project)
             if (pins.some((pin) => pin.kind === 'project' && pin.targetKey === project.projectKey)) return null
@@ -1241,7 +1242,7 @@ function ThreadRow({
     onSelect: () => onAction('delete', thread)
   })
   return (
-    <div className={`camp-nav-row${active ? ' selected' : ''}${opening ? ' opening' : ''}`} data-thread-id={thread.id} data-menu-open={pressMenu.open || undefined}
+    <div className={`camp-nav-row${active ? ' selected' : ''}`} data-thread-id={thread.id} data-menu-open={pressMenu.open || undefined}
       onContextMenu={(event) => { if (!event.defaultPrevented) pressMenu.rowProps.onContextMenu?.(event) }}>
       <button
         {...pressMenu.rowProps}
@@ -1264,7 +1265,7 @@ function ThreadRow({
         </span>
         <span className="camp-status-cluster" data-status={status} aria-hidden="true">
           {showDot && <span className="camp-status-slot"><i className="camp-unread-dot" /></span>}
-          {loadingStatus && <span className="camp-status-slot"><span className={opening ? 'camp-loading-spinner camp-open-spinner' : 'camp-loading-spinner'} /></span>}
+          {loadingStatus && <span className="camp-status-slot"><span className="camp-loading-spinner" /></span>}
         </span>
       </button>
       <SidebarActionMenu
