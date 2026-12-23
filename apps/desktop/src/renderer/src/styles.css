@@ -1850,17 +1850,6 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 }
 .member-detail-scroll [role="tabpanel"] { min-width: 0; }
 
-.runtime-product-logo {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  overflow: hidden;
-  border: 1px solid var(--workspace-line);
-  border-radius: 10px;
-  background: var(--runtime-logo-surface);
-}
-.runtime-product-logo img { display: block; width: 27px; height: 27px; object-fit: contain; }
 
 /* Notification attention */
 :is(.about-update-actions, .app-update-prompt-actions) button:focus-visible { outline: 2px solid var(--muted); outline-offset: 3px; }
@@ -1886,9 +1875,6 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 
 }
 
-@media (max-width: 560px) {
-  .runtime-product-logo { grid-row: 1 / span 3; align-self: start; }
-}
 
 @media (max-height: 760px) {
   .dialog-content { padding: 16px 22px; }
