@@ -551,6 +551,7 @@
   stroke-linecap:round;
   stroke-linejoin:round;
 }
+.about-release-section{overflow-wrap:anywhere}
 .ln-settings .about-release-heading{
   margin-bottom:10px;
 }

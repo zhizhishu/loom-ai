@@ -12,6 +12,7 @@ import { runtimeAvailabilityPresentation, runtimeStartupStatus } from './runtime
 import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
 import { FormMessage, SurfaceDialog } from './loom-native/Controls'
+import './loom-native/runtime-settings.css'
 
 const EMPTY: RuntimeStartupConfiguration = { programPath: null, environment: [] }
 const INSPECTION_LABELS: Record<RuntimeStartupInspection['status'], string> = {

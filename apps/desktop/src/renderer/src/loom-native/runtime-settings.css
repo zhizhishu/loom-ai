@@ -1,5 +1,8 @@
 .ln-runtime-settings{width:min(720px,calc(100vw - 32px));--ink:var(--ln-text);--muted:var(--ln-muted);--line:var(--ln-line);--line-strong:var(--ln-line);--input:var(--ln-card);--surface:var(--ln-bg);--surface-muted:var(--ln-card);--danger:var(--ln-danger)}
 .ln-runtime-settings .runtime-startup-page{min-width:0;padding:0}
+.runtime-startup-heading{display:flex;align-items:center;gap:12px;margin-block:24px}
+.runtime-startup-heading h1{margin:0;font-size:20px;font-weight:600;line-height:1.4}
+.runtime-startup-heading p{margin:4px 0 0;color:var(--ln-muted,var(--muted));font-size:12px}
 .ln-runtime-settings .runtime-startup-form{display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
 .ln-runtime-settings .runtime-startup-section + .runtime-startup-section{margin-top:0;padding-top:0;border-top:0}
 .ln-runtime-settings .runtime-startup-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:13px;font-weight:600}
