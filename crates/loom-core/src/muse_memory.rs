@@ -369,6 +369,25 @@ impl MemoryStore {
         let rows = s.query_map([], change)?.collect();
         rows
     }
+    pub fn clear_log(&mut self, expected_latest_change_id: &str) -> Result<usize> {
+        if expected_latest_change_id.is_empty()
+            || expected_latest_change_id.len() > 128
+            || expected_latest_change_id.trim() != expected_latest_change_id
+            || expected_latest_change_id.contains(char::is_control)
+        {
+            return Err(invalid());
+        }
+        let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let latest: String = tx.query_row(
+            "SELECT id FROM memory_log ORDER BY rowid DESC LIMIT 1", [], |r| r.get(0),
+        )?;
+        if latest != expected_latest_change_id {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        let cleared = tx.execute("DELETE FROM memory_log", [])?;
+        tx.commit()?;
+        Ok(cleared)
+    }
     /// An explicit Owner request may forget a protected item. Automatic tidy may not.
     pub fn forget(&mut self, id: &str) -> Result<String> {
         let tx = self.db.transaction()?;
@@ -490,17 +509,23 @@ impl MemoryStore {
         let obj = patch.as_object().ok_or_else(invalid)?;
         if obj
             .keys()
-            .any(|k| !matches!(k.as_str(), "endpointUrl" | "enabled" | "apiKey" | "model"))
+            .any(|k| !matches!(k.as_str(), "endpointUrl" | "enabled" | "apiKey" | "model" | "allowUnmatched"))
         {
             return Err(invalid());
         }
+        // Bind the grant to the persisted endpoint under the same write lock as its update.
+        let tx = rusqlite::Transaction::new_unchecked(&self.db, rusqlite::TransactionBehavior::Immediate)?;
         let mut cfg = self.settings()?;
+        let mut endpoint_changed = false;
+        let previously_enabled = cfg.enabled;
         if let Some(val) = obj.get("endpointUrl") {
             let endpoint = val.as_str().ok_or_else(invalid)?.trim();
             if !endpoint.is_empty() && embedding_url(endpoint).is_none() {
                 return Err(invalid());
             }
             if cfg.endpoint_url != endpoint {
+                endpoint_changed = true;
+                cfg.allow_unmatched = false;
                 cfg.api_key.clear();
                 cfg.enabled = false;
             }
@@ -524,14 +549,23 @@ impl MemoryStore {
         if let Some(v) = obj.get("enabled") {
             cfg.enabled = v.as_bool().ok_or_else(invalid)?;
         }
+        if let Some(v) = obj.get("allowUnmatched") {
+            let grant = v.as_bool().ok_or_else(invalid)?;
+            if grant && !obj.contains_key("endpointUrl") {
+                return Err(invalid());
+            }
+            cfg.allow_unmatched = grant && previously_enabled && !endpoint_changed;
+        }
         if cfg.endpoint_url.is_empty() {
             cfg.enabled = false;
             cfg.api_key.clear();
         }
+        if !cfg.enabled {
+            cfg.allow_unmatched = false;
+        }
         if !cfg.api_key.is_empty() {
             verify_private_store(&self.db)?;
         }
-        let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO memory_meta(key,value) VALUES('embedding',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             [serde_json::to_string(&cfg).map_err(|_|invalid())?])?;
         tx.execute("DELETE FROM memory_meta WHERE key='embedding_api_key'", [])?;
@@ -643,6 +677,8 @@ impl MemoryStore {
 #[derive(PartialEq, Serialize, Deserialize)]
 struct EmbeddingSettings {
     enabled: bool,
+    #[serde(default, rename = "allowUnmatched")]
+    allow_unmatched: bool,
     endpoint_url: String,
     #[serde(skip)]
     api_key: String,
@@ -652,6 +688,7 @@ impl Default for EmbeddingSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            allow_unmatched: false,
             endpoint_url: String::new(),
             api_key: String::new(),
             model: "text-embedding-3-small".into(),
@@ -660,7 +697,7 @@ impl Default for EmbeddingSettings {
 }
 impl EmbeddingSettings {
     fn public(&self) -> Value {
-        json!({"enabled":self.enabled,"endpointUrl":self.endpoint_url,"hasApiKey":!self.api_key.is_empty(),"model":self.model})
+        json!({"enabled":self.enabled,"allowUnmatched":self.allow_unmatched,"endpointUrl":self.endpoint_url,"hasApiKey":!self.api_key.is_empty(),"model":self.model})
     }
 }
 fn is_loopback(u: &reqwest::Url) -> bool {
