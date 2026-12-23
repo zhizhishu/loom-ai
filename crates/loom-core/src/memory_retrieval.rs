@@ -2273,7 +2273,10 @@ mod tests {
                 .create_camp(&mut db, &user_command(command))?
                 .result;
             assert_eq!(result.status, CommandResultStatus::Applied);
-            camps.insert(label, result.payload["threadId"].as_str().unwrap().to_owned());
+            camps.insert(
+                label,
+                result.payload["threadId"].as_str().unwrap().to_owned(),
+            );
         }
         let mut records = BTreeMap::new();
         for source in [None, Some("quick-a"), Some("quick-b"), Some("dir-a")] {
