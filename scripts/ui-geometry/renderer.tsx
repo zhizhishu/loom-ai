@@ -4,7 +4,7 @@ import { ThreadClientProvider } from '@/camp-client'
 import { LoomApp } from '@/loom-native/LoomApp'
 import { SurfaceDialog } from '@/loom-native/Controls'
 import { initializeInterfaceLanguage } from '@/interface-language'
-import { client, environment, showPendingApproval } from './fixture'
+import { client, environment, installLiveHost, showPendingApproval } from './fixture'
 
 const query = new URLSearchParams(location.search)
 const theme = query.get('theme') === 'night' ? 'night' : 'day'
@@ -27,4 +27,7 @@ function Fixture() {
     </div>}
   </ThreadClientProvider>
 }
-createRoot(document.getElementById('root')!).render(<Fixture/>)
+if (location.pathname === '/g8') {
+  installLiveHost()
+  void import('../../apps/web/src/main')
+} else createRoot(document.getElementById('root')!).render(<Fixture/>)

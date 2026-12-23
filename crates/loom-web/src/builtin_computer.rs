@@ -474,7 +474,7 @@ pub(super) async fn vnc(
     Extension(a): Extension<Admission>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let Ok(permit) = a.session.streams.clone().try_acquire_owned() else {
+    let Ok(permit) = a.session.vnc_streams.clone().try_acquire_owned() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "subscription_capacity");
     };
     let Some(target) = s.target(a.generation) else {
