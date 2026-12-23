@@ -405,7 +405,7 @@ export function CloudAccountsSection({ environment, theme }: { environment: Busi
   const users = list.users ?? []
   const selfId = port.current?.id ?? ''
   const busy = creating || removing !== null
-  return <section className="ln-settings-block ln-cloud-accounts" aria-label="云账号">
+  return <section className="ln-settings-rows ln-settings-inset ln-cloud-accounts" aria-label="云账号">
     <div className="ln-panel-title">
       <div><h3>云账号</h3><small>只有所有者能新建或移除账号；新建后的一次性口令只显示一次。</small></div>
       <button type="button" className="ln-action" disabled={busy} onClick={() => { void read() }}>重新读取</button>

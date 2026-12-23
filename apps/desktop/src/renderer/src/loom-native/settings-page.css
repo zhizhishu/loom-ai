@@ -151,14 +151,6 @@
 }
 
 .ln-settings-subsection{gap:24px}
-/* 机器/运行分区的成品卡片：与 runtime-settings.css 的 Pi 连接设置同一族，
- * 外层用浅底，内部列表/动作保持连续行。 */
-.ln-settings-block{
-  display:flex;
-  flex-direction:column;
-  min-width:0;
-  padding:17px;
-}
 
 /* 分区级错误边界：一个分区抛错只影响这一区；“重试”按钮是 .ln-action。 */
 .ln-settings-error{
@@ -241,50 +233,6 @@
 }
 @media (forced-colors:active){
   .ln-settings-language label.selected{border:1px solid Highlight}
-}
-
-/* ───────────────────────── 登录设备行 ─────────────────────────
- * 行结构来自 PairedDevicesSection（.ln-native-resource 之外补的设备事实）：
- * 标签重复或为默认标签时用设备 id 短尾区分；“本机”徽标只在 Host 回传的 deviceId
- * 命中这一行时出现（data-device-current 由 TSX 写）。 */
-.ln-paired-device .ln-paired-device-name{
-  display:flex;
-  align-items:center;
-  gap:7px;
-  min-width:0;
-  flex-wrap:wrap;
-}
-.ln-paired-device .ln-paired-device-name>strong{
-  display:block;
-  min-width:0;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  font-size:13px;
-  font-weight:550;
-}
-.ln-paired-device .ln-paired-device-tail{
-  margin-left:6px;
-  font-size:11.5px;
-  font-weight:500;
-  color:var(--ln-muted);
-  font-variant-numeric:tabular-nums;
-  white-space:nowrap;
-}
-.ln-paired-device .ln-paired-device-current{
-  display:inline-flex;
-  align-items:center;
-  padding:1px 7px;
-  border-radius:999px;
-  background:var(--ln-soft-fill);
-  color:var(--ln-muted);
-  font-size:10.5px;
-  font-weight:500;
-  white-space:nowrap;
-}
-.ln-paired-device[data-device-current="true"] .ln-paired-device-current{
-  background:var(--ln-selected);
-  color:var(--ln-text);
 }
 
 /* ───────────────────────── 手机 ≤760px：导航收成一条 ─────────────────────────
@@ -434,65 +382,6 @@
   }
 }
 
-/* ───────────────────────── 登录设备：≤700px 单列行 ─────────────────────────
- * 390px 宽下每行只有身份/时间一列，撤销按钮落到第二行并保持 44px 触达高度；
- * 长设备名只在文案列内换行。 */
-@media(max-width:700px){
-  .ln-settings .ln-paired-devices{
-    min-width:0;
-    overflow-wrap:anywhere;
-  }
-  .ln-settings .ln-paired-devices .ln-panel-title{
-    align-items:flex-start;
-  }
-  .ln-settings .ln-paired-devices .ln-panel-title small{
-    font-size:12px;
-    line-height:1.65;
-  }
-  .ln-settings .ln-paired-device{
-    display:grid;
-    grid-template-columns:32px minmax(0,1fr);
-    align-items:start;
-    column-gap:10px;
-    row-gap:6px;
-    min-width:0;
-    padding:12px 0;
-  }
-  .ln-settings .ln-paired-device .ln-native-type{
-    grid-column:1;
-    grid-row:1;
-  }
-  .ln-settings .ln-paired-device .ln-native-resource-copy{
-    grid-column:2;
-    grid-row:1;
-    min-width:0;
-  }
-  .ln-settings .ln-paired-device .ln-native-resource-copy>p,
-  .ln-settings .ln-paired-device .ln-native-resource-copy>small{
-    overflow-wrap:anywhere;
-  }
-  .ln-settings .ln-paired-device>.ln-action{
-    grid-column:2;
-    grid-row:2;
-    justify-self:start;
-    min-width:0;
-    max-width:100%;
-    min-height:44px;
-    padding:10px 14px;
-    font-size:12px;
-    white-space:normal;
-  }
-  .ln-settings .ln-paired-device[data-device-state="revoked"]{
-    opacity:.72;
-  }
-  .ln-settings .ln-paired-devices .ln-native-empty{
-    padding:32px 12px;
-  }
-  .ln-settings .ln-paired-devices .ln-native-help{
-    margin:10px 0;
-  }
-}
-
 /* ═══════════════════ 设置内嵌既有业务面板的局部桥接 ═══════════════════
  * 下面这些面板不是本页重建的对象：它们带着自己的类名挂进分区，全局样式表
  * （styles.css 等）也认识这些类名。这里的规则只把它们在 .ln-settings 里
@@ -613,8 +502,6 @@
  * within a bounded region）。 */
 .ln-settings .about-updates-settings{
   display:grid;
-  width:min(760px,100%);
-  max-width:760px;
   min-width:0;
   padding-bottom:20px;
   color:var(--ln-text);
@@ -622,10 +509,7 @@
 .ln-settings .about-updates-body{
   display:grid;
   min-width:0;
-  gap:16px;
-}
-.ln-settings .about-updates-overview{
-  padding:17px;
+  gap:24px;
 }
 .ln-settings .about-updates-topline{
   display:flex;
@@ -685,17 +569,8 @@
   stroke-linecap:round;
   stroke-linejoin:round;
 }
-.ln-settings .about-release-section{
-  margin-top:0;
-  padding:17px;
-}
 .ln-settings .about-release-heading{
   margin-bottom:10px;
-}
-.ln-settings .about-release-heading h2{
-  margin:0;
-  font-size:15px;
-  font-weight:600;
 }
 .ln-settings .about-release-version,
 .ln-settings .about-release-tabs button{
@@ -774,51 +649,6 @@
   text-align:right;
 }
 
-/* 记忆列表的布局与窄屏换行由 memory-native.css 负责。 */
-.ln-settings .ln-memory-library{
-  display:grid;
-  width:100%;
-  min-width:0;
-  gap:16px;
-  color:var(--ln-text);
-}
-/* 设置正文已有留白，记忆列表不再叠加内边距。 */
-.ln-settings .ln-memory-library.memory-library{
-  padding:0;
-}
-/* 记忆列表轨的底色：product.css 的 `.ln-native-nav` 引用了未定义的 `--ln-sidebar`
- * （侧栏 token 实际叫 `--ln-side`，native.css 定义、夜间自动换深色），整条 background
- * 声明失效后轨道一直透明。只在设置范围把背景补回同一配方，不动 product.css 与全局 token。 */
-.ln-settings .ln-native-nav{
-  background:color-mix(in srgb,var(--ln-side) 78%,transparent);
-}
-/* 记忆搜索框里的手绘图标：补描边基线（无属性的内联 svg 默认会按实心黑块渲染）。 */
-.ln-settings .ln-memory-library .ln-cap-search svg{
-  flex:0 0 auto;
-  fill:none;
-  stroke:currentColor;
-  stroke-width:1.7;
-  stroke-linecap:round;
-  stroke-linejoin:round;
-}
-/* 分区动作槽里的裸 svg（AppDialogGlyph 的修订铅笔：无 class、无 width/height 属性，也没有
- * fill/stroke 属性）没有固有尺寸，会按替换元素默认尺寸把「修订」这类主按钮撑高。只给这类
- * 无尺寸图标补 16px 方寸、flex 基线，以及 native.css/icons.tsx 同族的描边基线：没有属性的
- * <svg> 默认按 fill:black 实心渲染，落在夜间蓝底上读不出来；改成描边后跟随按钮的
- * currentColor（主按钮是白字，日间蓝底/夜间加深蓝底都读得清）。自带 width/height 属性或
- * class 的图标（Icon、dialog-glyph、更多按钮的点阵）都被 :not 排除，全局 svg 组件与其它
- * 分区一概不动。 */
-.ln-settings .ln-memory-library .ln-settings-section-action .ln-action>svg:not([class]):not([width]){
-  flex:0 0 auto;
-  width:16px;
-  height:16px;
-  fill:none;
-  stroke:currentColor;
-  stroke-width:1.65;
-  stroke-linecap:round;
-  stroke-linejoin:round;
-}
-
 /* 个人资料编辑器（旧类名挂进账户分区）：只对齐布局与输入的外观。 */
 .ln-settings .personal-detail-scroll{
   width:100%;
@@ -883,30 +713,6 @@
   color:#fff;
 }
 
-
-/* 设置内的运行端列表：沿用 Pi 连接设置卡片层级。外层已是一张卡片，引擎卡改为安静的
- * 软填充行卡，状态、事实和动作都能在一格里读完。 */
-.ln-settings .ln-runtime-cards{
-  gap:12px;
-}
-.ln-settings .ln-runtime-card{
-  border-color:transparent;
-  border-radius:var(--ln-radius-lg);
-  background:var(--ln-soft-fill);
-  box-shadow:none;
-}
-.ln-settings .ln-runtime-card.is-ready{
-  background:color-mix(in srgb,var(--ln-soft-fill),var(--ln-success) 3%);
-}
-.ln-settings .ln-runtime-facts{
-  border-top-color:var(--ln-soft-line);
-}
-.ln-settings .ln-settings-block>.ln-panel-title{
-  margin-bottom:14px;
-}
-.ln-settings .ln-settings-block .ln-native-next{
-  margin-bottom:0;
-}
 
 /* 账户编辑器嵌入卡片后的内部节奏：头像/输入/保存条仍在同一容器，不再额外套卡。 */
 .ln-settings .member-detail-page{

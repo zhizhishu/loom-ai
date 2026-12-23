@@ -61,16 +61,15 @@
 .ln-runtime-settings .pi-provider-field input:focus{border-color:color-mix(in srgb,var(--ln-blue) 30%,transparent);background:var(--ln-bg)}
 .ln-runtime-settings .pi-provider-field input:focus-visible{outline:2px solid var(--ln-blue);outline-offset:2px}
 .ln-runtime-settings .pi-provider-field small{font-size:12px;line-height:1.55;color:var(--ln-muted)}
-.ln-runtime-settings .pi-provider-secret-card{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:14px;border-radius:12px;background:var(--ln-soft-fill)}
+.ln-runtime-settings .pi-provider-secret-card{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.ln-runtime-settings .pi-provider-secret-card>:where(header,.pi-provider-secret-grid,.pi-provider-key-hint,.pi-preset-group){margin-inline:15px}
 .ln-runtime-settings .pi-provider-secret-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .ln-runtime-settings .pi-provider-secret-card>header strong{font-size:13px;font-weight:600;flex:none}
 .ln-runtime-settings .pi-provider-secret-card>header span{font-size:10px;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ln-runtime-settings .pi-provider-secret-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 .ln-runtime-settings .pi-provider-secret-card .pi-provider-field input{background:var(--ln-bg)}
 .ln-runtime-settings .pi-provider-key-hint{margin:0;font-size:12px;line-height:1.6;color:var(--ln-muted)}
-.ln-runtime-settings .pi-provider-secret-card .ln-settings-row{min-height:44px;padding:0;border:0}
 .ln-runtime-settings .pi-advanced,.ln-runtime-settings .runtime-startup-advanced{background:var(--ln-soft-fill);border-radius:12px}
-.ln-runtime-settings .pi-advanced .pi-provider-secret-card{padding-top:4px;background:transparent}
 .ln-runtime-settings .pi-advanced>.inline-error{padding:0 14px 12px}
 .ln-runtime-settings .pi-advanced-trigger,.ln-runtime-settings .runtime-startup-advanced>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:10px 14px;text-align:left;border-radius:12px;color:var(--ln-muted);cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
 .ln-runtime-settings .pi-advanced-trigger:hover,.ln-runtime-settings .runtime-startup-advanced>summary:hover{background:var(--ln-state-hover)}
@@ -100,7 +99,6 @@
 }
 @media(max-width:420px){
   .ln-runtime-settings .pi-preset-group button{font-size:11px;padding:3px 1px}
-  .ln-runtime-settings .pi-provider-secret-card{padding:12px}
   .ln-runtime-settings .runtime-startup-actions>div{flex:1;flex-flow:column-reverse}
 }
 @media(prefers-reduced-motion:reduce){
@@ -110,18 +108,12 @@
 :root[data-motion-preference=reduce] .ln-runtime-settings .runtime-startup-advanced>summary::before{transition:none}
 
 /* Settings cards and the embedded assistant picker share the same connection rows. */
-.ln-settings .ln-runtime-cards .ln-runtime-card{border:none;border-radius:12px;padding:14px}
-.ln-settings .ln-runtime-card .ln-runtime-install-hint{padding:0;background:transparent}
-.ln-settings .ln-runtime-card .ln-runtime-facts{border:0;padding-top:0;font-variant-numeric:tabular-nums}
 .ln-settings .ln-runtime-actions{flex-wrap:wrap}
-.ln-settings .ln-runtime-card .ln-runtime-state{overflow-wrap:anywhere}
 .ln-settings .ln-runtime-card-top>div{min-width:0}
 .ln-settings .ln-native-source,.ln-assistant-cap-picker .ln-cap-detail{overflow-wrap:anywhere}
 .ln-assistant-cap-picker .ln-cap-detail{margin-left:0}
 .ln-assistant-cap-picker .ln-picker-row.is-selected{background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg))}
 .ln-mcp-connections .ln-native-create{background:var(--ln-soft-fill);border-radius:12px;padding:14px}
-.ln-mcp-connections .ln-native-resource,.ln-settings-block .ln-native-resource{border-bottom-color:var(--ln-soft-line)}
-.ln-mcp-connections .ln-native-resource:last-child{border-bottom:0}
 .ln-mcp-probe{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:6px;font-variant-numeric:tabular-nums}
 @media(max-width:520px){
   .ln-settings .ln-runtime-actions .ln-action,.ln-mcp-connections .ln-action{min-height:44px}

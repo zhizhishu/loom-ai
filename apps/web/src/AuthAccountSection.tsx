@@ -294,7 +294,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
           </>}
     </SettingsSection>}
     {view !== 'devices' && editingPassword && <SettingsSection id="settings-auth-password" title={t('设置新密码')} description={t('密码只发给当前连接的 LOOM，页面不会保存或显示密码')}>
-      <form onSubmit={event => { void submitPassword(event) }}>
+      <form className="ln-settings-inset ln-password-form" onSubmit={event => { void submitPassword(event) }}>
         <label className="ln-field">
           <span>{t('登录账号')}</span>
           <input autoComplete="username" spellCheck={false} autoCapitalize="off" value={identifier} disabled={writing !== null}
