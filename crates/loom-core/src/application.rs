@@ -14365,11 +14365,7 @@ impl Core {
                     .unwrap_or(&configured_model);
                 let mem_refs: Vec<&str> = mem_texts.iter().map(String::as_str).collect();
                 let inbox = loom_core::muse_fastloop::thread_inbox(thread.as_str());
-                let mut history = p
-                    .get("history")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let mut history = loom_core::muse_fastloop::safe_chat_history(p.get("history"));
                 history.push(json!({"role": "user", "content": prompt}));
                 let public_reasoning =
                     effort.as_deref() != Some("off") && effort.as_deref() != Some("none");
