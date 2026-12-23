@@ -4,6 +4,9 @@ export const MIN_SIDEBAR_WIDTH = 190
 export const MAX_SIDEBAR_WIDTH = 510
 export const MIN_INSPECTOR_WIDTH = 245
 export const MAX_INSPECTOR_WIDTH = 720
+export function inspectorNeedsOverlay(frameWidth: number, sidebarOpen: boolean): boolean {
+  return frameWidth < MIN_CONVERSATION_WIDTH + MIN_INSPECTOR_WIDTH + 8 + (sidebarOpen ? MIN_SIDEBAR_WIDTH + 8 : 0)
+}
 export type PanelSide = 'sidebar' | 'inspector'
 export type PanelWidths = { sidebar: number; inspector: number }
 export function clampPanelWidth(side: PanelSide, wanted: number, frameWidth: number,

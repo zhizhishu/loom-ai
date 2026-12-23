@@ -1,0 +1,62 @@
+import type { BusinessEnvironment } from '@/business-environment'
+import type { ThreadClient } from '@/camp-client'
+
+const at = '2026-01-01T10:00:00Z', end = '2026-01-01T10:01:00Z'
+const agents = ['绘图助手', '审阅助手'].map((displayName, i) => ({
+  displayName, agentId: 'agent-' + i, teamRole: i ? '审阅' : '主助手', memberOrder: i,
+  avatarRef: null, accent: null, presence: 'present', removedAt: null, createdAt: at, updatedAt: at, version: 1,
+  professionalResponsibilities: '', personalityTraits: [], workingPrinciples: '', growthTopic: '', defaultCapabilities: [],
+  runtimeConfiguration: null, runtimeReadiness: { status: 'runtime_not_configured', blockers: [] }
+}))
+const thread = { id: 'team', title: '产品设计群聊', projectPath: '/workspace', projectBindingKind: 'directory', defaultLeadAgentId: agents[0].agentId, version: 1 }
+const members = agents.map((a, i) => ({ ...a, profilePresence: 'present', membershipStatus: 'active', isDefaultLead: !i, leaveRequestedAt: null }))
+const run = { id: 'run', agentId: agents[0].agentId, conversationId: thread.id, status: 'succeeded', executionEpoch: 1,
+  executionEvidenceCount: 2, executionToolCount: 1, executionEvidenceChangeSequence: 2, anchorMessageId: 'question',
+  createdAt: at, startedAt: at, endedAt: end, updatedAt: end, version: 1, taskId: null, threadTurnId: null, cancelRequestedAt: null }
+const column = 'long_unbroken_cell_'.repeat(9)
+const markdown = ['检查结果如下。', '', '| 项目 | 编号 | 日期 | 作者 | 校对 | 版本 | 状态 | 记录 |', '| --- | --- | --- | --- | --- | --- | --- | --- |', '| 宽列 | A1 | 12月 | 小林 | 小夏 | 3 | 就绪 | ' + column + ' |', '', '```text', 'geometry_'.repeat(36), '```'].join('\n')
+const messages = [
+  { id: 'question', sequence: 1, authorType: 'user', authorId: 'user', body: '请帮我检查这份记录。', createdAt: at, sourceAgentRunId: null,
+    attachments: [{ id: 'file', displayName: '检查记录.txt', kind: 'file', mediaType: 'text/plain', byteSize: 48, previewKind: 'none', availability: 'available' }] },
+  { id: 'answer', sequence: 2, authorType: 'agent', authorId: agents[0].agentId, sourceAgentRunId: run.id, body: markdown, createdAt: end, attachments: [] }
+].map(m => ({ ...m, version: 1, withdrawn: false }))
+const approval = { id: 'approval', threadId: thread.id, agentRunId: 'pending-run', agentId: agents[1].agentId, actionKind: 'file_read',
+  actionSummary: '读取检查记录', status: 'pending', version: 1, requestedAt: new Date(Date.now() - 300_000).toISOString(), options: [
+    { kind: 'allow_once', optionId: 'core.allow_once', label: '允许一次' }, { kind: 'deny', optionId: 'core.deny', label: '拒绝' }] }
+const snapshot = { schemaVersion: 9, throughGlobalSequence: 6, thread, members, messages, agentRuns: [run], approvals: [approval],
+  executionEvidence: [{ agentRunId: run.id, executionEpoch: 1, sequence: 1, occurredAt: at, eventType: 'agent.thought.block', payload: { itemId: 'visible-summary', text: '核对了表格的列宽。' } }],
+  tasksEnabled: false, tasks: [], membershipReconciliations: [], memberCreations: [], messageDeliveries: [], turns: [], agentRunFileChanges: [], agentRunImages: [] }
+
+let pendingApproval = true
+export function showPendingApproval(value: boolean) {
+  pendingApproval = value
+  window.dispatchEvent(new Event('focus'))
+}
+const request = async (method: string) => {
+  switch (method) {
+    case 'members.list': return agents
+    case 'navigation.snapshot': return { schemaVersion: 3, projects: [], quickChat: { recentThreads: [{ ...thread, defaultLead: agents[0], lastActivityAt: end }], totalThreadCount: 1 } }
+    case 'threads.open': return { ...snapshot, approvals: pendingApproval ? [approval] : [] }
+    case 'camps.memberTimeline': return [{ eventId: 'joined', eventType: 'camp.member_added', payload: { agentId: agents[1].agentId }, createdAt: at, globalSequence: 2 }]
+    case 'threads.hiddenList': case 'thread.workspace.files': case 'missions.list': case 'pi.extensionUi.pending': case 'runtime.installations.list': return []
+    case 'action.grants.list': return { grants: [{ id: 'pass', threadId: thread.id, actionKind: 'file_read', target: null, scope: 'session', grantedAt: 1, expiresAt: null }] }
+    case 'preferences.tasks.get': return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
+    case 'notifications.preference.get': return { headsUpEnabled: true, approvalHeadsUpEnabled: true, userMentionHeadsUpEnabled: true, turnCompletedHeadsUpEnabled: true, turnIncompleteHeadsUpEnabled: true, singleChatHeadsUpEnabled: true, missionNeedsYouHeadsUpEnabled: true, missionStatusHeadsUpEnabled: true, taskStatusHeadsUpEnabled: true, missionStatuses: [], taskStatuses: [], version: 1, updatedAt: at }
+    case 'mcp.config.get': return { exists: true, configDigest: 'fixture-revision', path: '', permissionIssue: false, servers: [{
+      serverId: 'fixture', name: 'Fixture', enabled: true, assignedAgentIds: [], source: 'manual', riskLevel: 'standard', riskAcknowledged: false,
+      executionLocation: 'host', transport: 'streamable_http', endpoint: 'https://fixture.invalid/', definitionJson: '{}' }] }
+    case 'mcp.servers.probe': return { status: 'reachable', classification: 'mcp_discover', latencyMs: 5, httpStatus: 200 }
+    default: throw Error('Not provided by geometry fixture: ' + method)
+  }
+}
+export const client = { request, platform: 'linux', attachments: { kind: 'download' }, composerAttachments: {},
+  onEvent: () => () => {}, pushNotifications: { status: async () => ({ webPushEnabled: false, applicationServerKey: null, subscriptionCount: 0,
+    thisDeviceSubscribed: false, keyManagementAllowed: true, vapidStored: false, vapidSource: 'settings', browserSupportsPush: false,
+    bark: { server: null, keyConfigured: false, source: 'settings' } }) }
+} as unknown as ThreadClient
+const account = {
+  load: async () => ({ user: { userId: 'fixture-user', account: 'fixture', displayName: '检查员', role: 'owner', status: 'active' }, credentials: [],
+    devices: ['本机电脑','另一台电脑'].map((label,i) => ({ deviceId:'device-'+i, label, current:i===0, revokedAt:null, pairedAt:1, lastUsedAt:2 })) }),
+  revokeDevice: async () => { throw Error('Read-only fixture') }
+}
+export const environment = { client, account, preferences: { generalPreferences: { get: async () => ({ ownerPermissions: {} }) } } } as unknown as BusinessEnvironment

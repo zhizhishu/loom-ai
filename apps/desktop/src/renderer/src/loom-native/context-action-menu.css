@@ -1,8 +1,8 @@
-.ln-context-backdrop { position: fixed; inset: 0; z-index: 220; }
+.ln-context-backdrop { position: fixed; inset: 0; z-index: var(--ln-z-menu-backdrop); }
 .ln-context-backdrop.is-sheet { background: rgb(10 18 30 / 28%); }
 .ln-context-action-menu {
   position: fixed;
-  z-index: 221;
+  z-index: var(--ln-z-menu);
   width: min(224px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
   overflow: auto;

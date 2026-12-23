@@ -1,6 +1,7 @@
 /* Workspace-native review surfaces. All selectors stay within these components. */
-.ln-permission-wrap { position: relative; display: inline-flex; max-width: 100%; }
-.ln-permission-wrap .ln-permission-chip,
+.ln-permission-wrap { position: relative; display: inline-flex; flex: none; max-width: 100%; }
+.ln-permission-chip { white-space: nowrap; flex: none; }
+.ln-permission-chip,
 .ln-review-actions button, .ln-review-toolbar .ln-batch-reject,
 .ln-review-dock .ln-batch-reject, .ln-review-toolbar .ln-batch-approve,
 .ln-review-dock .ln-batch-approve {
@@ -95,6 +96,7 @@
 :is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button:focus-visible { outline: 2px solid var(--ln-focus); outline-offset: 2px; }
 .ln-review-actions button:enabled:active, .ln-permission-chip:enabled:active { transform: translateY(1px); }
 @media (max-width: 620px) {
+  .ln-permission-chip { min-height: 44px; }
   .ln-review-dock { flex-wrap: wrap; }
   .ln-review-dock .ln-review-open { flex-basis: 100%; }
   .ln-review-dock .ln-batch-reject { margin-inline-start: auto; }

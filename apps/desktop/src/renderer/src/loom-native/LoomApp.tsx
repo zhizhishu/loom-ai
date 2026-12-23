@@ -7,7 +7,7 @@ import { attentionFactsFromApprovals, summarizeAttention } from './attention'
 import { BotBoard } from './BotBoard'
 import { PendingInbox } from './PendingInbox'
 import type { AgentRunView, ActionApprovalView, LocalAttachmentOwnerLocator, StoredCommandResult,WorkspaceSelection } from '@contracts'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type { BusinessEnvironment } from '../business-environment'
 import type { ArtifactSelection, ConversationItem, InspectorTab, InspectorMode, WorkItem } from './types'
@@ -23,7 +23,6 @@ import { Avatar } from './Avatar'
 import { Icon, IconButton } from './icons'
 import './native.css'
 import './product.css'
-import './mobile-polish-wave8.css'
 import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
 import { panelFor, modeFor, readPanelPreference } from './workspace-panel'
 import { searchWorkspace } from './workspace-search'
@@ -36,7 +35,7 @@ import { ProfileMenu } from './ProfileMenu'
 import { readStoredSettingsSection, type SettingsSectionId } from './settings-sections'
 import { RunStatusDialog } from './RunStatusDialog'
 import { RunActivityHistory } from './RunningActivity'
-import { storedPanelWidth, fittedPanelWidths, type PanelSide, type PanelWidths } from './panel-resize'
+import { storedPanelWidth, fittedPanelWidths, inspectorNeedsOverlay, type PanelSide, type PanelWidths } from './panel-resize'
 import { SetupChecklist } from './SetupChecklist'
 import { readWorkspaceDefault } from './workspace-defaults'
 import { readMcpConnections } from './mcp-service'
@@ -320,6 +319,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     narrow.addEventListener('change', collapseForNarrow)
     return () => narrow.removeEventListener('change', collapseForNarrow)
   }, [])
+  const [expanded, setExpanded] = useState(false)
   const frameRef = useRef<HTMLElement>(null)
   const [panelWidths, setPanelWidths] = useState<PanelWidths>(() => {
     try { return { sidebar: storedPanelWidth(localStorage.getItem('loom.panel.sidebar'),264,'sidebar'), inspector: storedPanelWidth(localStorage.getItem('loom.panel.inspector'),470,'inspector') } }
@@ -331,24 +331,25 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   // RDP/UU virtual monitors can change dimensions during a session. Observe
   // the actual browser frame, never assume the Windows monitor identity or DPI.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const frame = frameRef.current
     if (!frame) return
     const fit = () => {
       if (frame.classList.contains('ln-is-resizing')) return
-      const sizes = fittedPanelWidths(frame.clientWidth,panelWidths,sidebarOpen,inspectorOpen)
+      const overlay = window.innerWidth <= 800 || (!expanded && inspectorOpen && inspectorNeedsOverlay(frame.clientWidth,sidebarOpen))
+      frame.toggleAttribute('data-inspector-overlay',overlay)
+      const sizes = fittedPanelWidths(frame.clientWidth,panelWidths,sidebarOpen,inspectorOpen && !overlay)
       frame.style.setProperty('--ln-sidebar-width',String(sizes.sidebar)+'px')
-      frame.style.setProperty('--ln-inspector-width',String(sizes.inspector)+'px')
+      frame.style.setProperty('--ln-inspector-width',String(overlay ? (expanded ? frame.clientWidth : panelWidths.inspector) : sizes.inspector)+'px')
     }
     fit()
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null
     observer?.observe(frame)
     window.addEventListener('resize',fit)
     return () => { observer?.disconnect();window.removeEventListener('resize',fit) }
-  },[panelWidths,sidebarOpen,inspectorOpen])
+  },[panelWidths,sidebarOpen,inspectorOpen,expanded])
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>(() => { try { return modeFor(readPanelPreference(sessionStorage.getItem('loom.workspace.panel'))) } catch { return 'work' } })
   const [tab, setTab] = useState<InspectorTab>('details')
-  const [expanded, setExpanded] = useState(false)
   const [theme, setTheme] = useState<'day' | 'night'>(() => sessionStorage.getItem('loom.native.theme') === 'night' ? 'night' : 'day')
   const [modal, setModal] = useState<'search' | 'history' | null>(null)
   const [newRoom, setNewRoom] = useState(false)
@@ -839,7 +840,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       <IconButton icon="files" label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
       <RailBottom>{pendingCount>0&&<><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/><small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small></>}{environment.admin && <IconButton icon="lock" label={t('用户与权限')} active={settingsSection === 'users'} onClick={() => leaveSettings(() => openSettings('users'))}/>}<UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
     </nav>
-      <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')} style={{ '--ln-sidebar-width': `${panelWidths.sidebar}px`, '--ln-inspector-width': `${panelWidths.inspector}px` } as React.CSSProperties}>
+      <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')}>
         {settingsSection ? <Suspense fallback={surfaceLoading}><SettingsPage section={settingsSection} onLeaveGuard={registerSettingsLeave} onSection={setSettingsSection} environment={environment} agents={data.agents} theme={theme} onTheme={setTheme} threadId={active?.threadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }} onManageAssistants={() => manageAssistant(activeAgent?.agentId)} onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={onCapabilitiesChanged}/></Suspense>
         : canvasOpen ? <Suspense fallback={surfaceLoading}><InfiniteCanvasWorkspace environment={environment} theme={theme}/></Suspense>
         : <>{sidebarOpen && <Sidebar firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={openThread} onCreate={() => leaveAutomations(beginConversation)} onCollapse={() => setSidebarOpen(false)} onEditAssistant={manageAssistant}
@@ -906,7 +907,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       updateComposer({ type: 'edit', key: threadId, patch: { quote } })
       openConversationById(threadId)
     }} onClose={() => setArtifact(null)} onRefresh={data.refresh}/></Suspense>}
-    <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open) setModal(null) }}><Dialog.Portal><div className="ln-portal" data-theme={theme}><Dialog.Overlay className="ln-modal-backdrop"/><Dialog.Content className={`ln-dialog${modal === 'search' ? ' ln-search-dialog' : ''}`} aria-describedby={undefined}
+    <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open) setModal(null) }}><Dialog.Portal><div className="ln-portal" data-theme={theme}><Dialog.Overlay className="ln-modal-backdrop ln-nested-backdrop"/><Dialog.Content className={`ln-dialog${modal === 'search' ? ' ln-search-dialog' : ''}`} aria-describedby={undefined}
       onOpenAutoFocus={event => { if (searchInput.current) { event.preventDefault(); searchInput.current.focus() } }}><header><Dialog.Title>{modal === 'search' ? t('搜索') : t('会话活动')}</Dialog.Title><Dialog.Close asChild><button type="button" className="ln-icon-button" aria-label={t('关闭')}><Icon name="close"/></button></Dialog.Close></header>
       {modal === 'search' && searchResults && <WorkspaceSearch inputRef={searchInput} results={searchResults} query={query} onQuery={setQuery} onClose={() => setModal(null)}
         onDestination={openDestination} onConversation={openThread} onAssistant={manageAssistant}
