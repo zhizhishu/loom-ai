@@ -2290,6 +2290,7 @@ fn muse_method<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<St
             | "action.grants.add"
             | "action.grants.revoke"
             | "memory.muse.log"
+            | "memory.muse.clear_log"
             | "memory.muse.undo"
             | "memory.muse.tidy"
             | "memory.muse.embedding_config"
@@ -2302,26 +2303,42 @@ fn muse_method<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<St
     }
 }
 
+fn owner_muse_method(
+    operation: &str,
+    role: Option<UserRole>,
+    cloud_owner: bool,
+) -> std::result::Result<&'static str, Response> {
+    if role != Some(UserRole::Owner) || !cloud_owner {
+        return Err(error(StatusCode::FORBIDDEN, "owner_only"));
+    }
+    Ok(match operation {
+        "action.grants.list" => "action.grants.list",
+        "action.grants.add" => "action.grants.add",
+        "action.grants.revoke" => "action.grants.revoke",
+        "memory.muse.log" => "memory.muse.log",
+        "memory.muse.clear_log" => "memory.muse.clear_log",
+        "memory.muse.undo" => "memory.muse.undo",
+        "memory.muse.tidy" => "memory.muse.tidy",
+        "memory.muse.embedding_config" => "memory.muse.embedding_config",
+        "chat.muse.fastloop" => "chat.muse.fastloop",
+        "chat.muse.inbox" => "chat.muse.inbox",
+        _ => return Err(error(StatusCode::BAD_REQUEST, "operation_not_admitted")),
+    })
+}
+
 async fn owner_muse_request(
     state: &WebState,
     session: &Arc<Session>,
     body: MuseRequest,
 ) -> Response {
     let _guard = state.multiuser.identity_transition.read().await;
-    if session_role(state, session) != Some(UserRole::Owner) || !session.is_cloud_owner() {
-        return error(StatusCode::FORBIDDEN, "owner_only");
-    }
-    let method = match body.operation.as_str() {
-        "action.grants.list" => "action.grants.list",
-        "action.grants.add" => "action.grants.add",
-        "action.grants.revoke" => "action.grants.revoke",
-        "memory.muse.log" => "memory.muse.log",
-        "memory.muse.undo" => "memory.muse.undo",
-        "memory.muse.tidy" => "memory.muse.tidy",
-        "memory.muse.embedding_config" => "memory.muse.embedding_config",
-        "chat.muse.fastloop" => "chat.muse.fastloop",
-        "chat.muse.inbox" => "chat.muse.inbox",
-        _ => return error(StatusCode::BAD_REQUEST, "operation_not_admitted"),
+    let method = match owner_muse_method(
+        &body.operation,
+        session_role(state, session),
+        session.is_cloud_owner(),
+    ) {
+        Ok(method) => method,
+        Err(denial) => return denial,
     };
     if method.starts_with("action.grants.") || method.starts_with("chat.muse.") {
         let Some(id) = body.params["threadId"]
@@ -5195,6 +5212,35 @@ mod tests {
             assert!(!super::member_operation_allowed(method, &params));
             assert!(!super::tenant_core_operation_allowed(method, &params));
         }
+    }
+
+    #[test]
+    fn clearing_muse_history_requires_a_live_owner_before_core_dispatch() {
+        use super::UserRole::{Member, Owner};
+        let wire = "memory.muse.clear_log";
+        let params = json!({"expectedLatestChangeId": "change-1"});
+        let parsed: super::BrowserRequest =
+            serde_json::from_value(json!({"operation": wire, "params": params})).unwrap();
+        let super::BrowserRequest::Muse(request) = parsed else {
+            panic!("clear history must go through Owner admission")
+        };
+        assert_eq!(request.params, params);
+        assert_eq!(
+            super::owner_muse_method(&request.operation, Some(Owner), true).unwrap(),
+            wire
+        );
+        for (role, owner_session) in [
+            (Some(Member), false),
+            (Some(Member), true),
+            (Some(Owner), false),
+            (None, true),
+        ] {
+            let denial = super::owner_muse_method(&request.operation, role, owner_session)
+                .unwrap_err();
+            assert_eq!(denial.status(), axum::http::StatusCode::FORBIDDEN);
+        }
+        assert!(!super::member_operation_allowed(wire, &params));
+        assert!(!super::tenant_core_operation_allowed(wire, &params));
     }
 
     #[test]
