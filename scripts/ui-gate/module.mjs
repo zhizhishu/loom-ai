@@ -13,7 +13,8 @@ export function parseModule(file,source) {
     ts.forEachChild(n,remember)
   }
   remember(ast)
-  const words=(v,n)=>{for(const name of v.split(/\s+/)) if(/^-?[_a-zA-Z][\w-]*$/.test(name)&&!uses.has(name)) uses.set(name,line(n))}
+  let site
+  const words=v=>{for(const name of v.split(/\s+/))if(/^-?[_a-zA-Z][\w-]*$/.test(name))site.add(name)}
   function names(n,seen=new Set()){
     if(!n||seen.has(n))return
     seen.add(n)
@@ -72,7 +73,9 @@ export function parseModule(file,source) {
         const target=readPath(n.arguments[0]);if(target?.endsWith('.css'))reads.push({target,line:line(n)})
       }
     } else if(ts.isJsxAttribute(n)&&n.name.getText(ast)==='className'&&n.initializer){
+      site=new Set()
       names(ts.isJsxExpression(n.initializer)?n.initializer.expression:n.initializer)
+      for(const name of site){if(!uses.has(name))uses.set(name,[]);uses.get(name).push(line(n))}
     }
     ts.forEachChild(n,walk)
   }

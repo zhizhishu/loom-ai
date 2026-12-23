@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {inspect} from './rules.mjs'
-import {differences} from './check.mjs'
+import {budget,differences} from './check.mjs'
 const sample=JSON.parse(readFileSync(new URL('./fixtures/project.json',import.meta.url),'utf8'))
 const entry={web:'web/main.tsx',desktop:'desktop/main.tsx'}
 const scan=(over={})=>inspect(new Map(Object.entries({...sample,...over})),['.ln-text-action'],entry)
@@ -12,7 +12,7 @@ for(const [rule,title,change,fragment] of [
     'web/settings.css':'.ln-profile-menu {position:fixed}'
   },'web: .ln-profile-menu'],
   ['R2','TSX ln class undefined',{'web/Detached.tsx':"export const El=()=> <i className='ln-unowned'/>"},'.ln-unowned'],
-  ['R3','important counted by declaration',{'web/app.css':"@import './shared.css'; /* !important */ .badge{content:'!important';color:red ! important}"},'!important #1'],
+  ['R3','important counted by declaration',{'web/app.css':"@import './shared.css'; /* !important */ .badge{content:'!important';color:red ! important}"},'!important:'],
   ['R4','remove nowrap from text action',{'web/shared.css':'.ln-text-action{flex:none}.parent .ln-text-action{white-space:nowrap}@media(max-width:900px){.ln-text-action{white-space:nowrap}}'},'white-space:nowrap'],
   ['R4','shrunk action despite nowrap',{'web/shared.css':'.ln-text-action{white-space:nowrap;flex-shrink:0;flex:1}'},'flex-shrink:0'],
   ['R5','duplicated base (even equal declaration)',{'web/settings.css':'.ln-text-action{flex:none}'},'base also in'],
@@ -41,9 +41,19 @@ test('R5 scope, selector, and media context must match for a value conflict',()=
 test('R8 accepts variables, CSS-wide and multi-keyword syntax',()=>{
   assert.deepEqual(scan({'web/settings.css':'.x{display:inline flow-root;position:var(--p);overflow:hidden auto;white-space:preserve nowrap}.y{display:revert-layer}'}).R8,[])
 })
-test('baseline rejects both new and stale findings, not line-only moves',()=>{
-  assert.deepEqual(differences({R3:['x.css:7 | !important #1','x.css:9 | !important #2'],R6:[]},{R3:['x.css:1 | !important #1'],R6:['old.css:1 | dead']}),
-    {added:['R3 x.css:9 | !important #2'],stale:['R6 old.css:1 | dead']})
+test('baseline keys survive line moves; repeated actual JSX sites must not increase',()=>{
+  const key='web/Repeat.tsx',make=n=>({[key]:'export const Items=()=> <>'+Array(n).fill("<i className='ln-gap ln-gap'/>").join('\n')+'</>'})
+  const original=scan(make(2))
+  assert.deepEqual(budget(original).R2,[[key,'.ln-gap',2]])
+  assert.deepEqual(differences(scan({[key]:'\n\n'+make(2)[key]}),budget(original)),{added:[],stale:[]})
+  assert.match(differences(scan(make(3)),budget(original)).added.join('\n'),/ln-gap \[2 -> 3\]/)
+  assert.match(differences(scan(make(1)),budget(original)).stale.join('\n'),/ln-gap \[2 -> 1\]/)
+})
+test('line numbers and CSS values are diagnostics, not selector/property identity',()=>{
+  const b=budget(scan({'web/settings.css':'.tag { position:middle; position:wrong }'}))
+  assert.deepEqual(b.R8,[['web/settings.css','.tag | position',2]])
+  assert.deepEqual(differences(scan({'web/settings.css':'\n.tag{position:incorrect;position:bad}'}),b),{added:[],stale:[]})
+  assert.match(differences(scan({'web/settings.css':'.tag{position:fixed}'}),b).stale.join('\n'),/R8 web\/settings.css \| .tag \| position \[2 -> 0\]/)
 })
 
 test('R1 lazy shell guarantees its static CSS through descendants and nested lazy cycles',()=>{

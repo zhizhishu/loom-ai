@@ -3,7 +3,7 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {inspect} from './rules.mjs'
 
-const here=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'../..')
+const here=path.dirname(fileURLToPath(import.meta.url)),root=process.cwd()
 const baselineFile=path.join(here,'baseline.json')
 const buttonFile=path.join(here,'text-buttons.json')
 function sources(){
@@ -19,31 +19,51 @@ function sources(){
   }
   return files
 }
-export function differences(now,baseline){
+function grouped(rows){
+  const map=new Map()
+  for(const row of rows){
+    const key=JSON.stringify([row.file,row.subject])
+    if(!map.has(key))map.set(key,{row,count:0})
+    map.get(key).count++
+  }
+  return map
+}
+export function budget(found){
+  return Object.fromEntries(Object.entries(found).map(([r,rows])=>[r,[...grouped(rows).values()].map(({row,count})=>[row.file,row.subject,count])]))
+}
+const location=row=>row.file+':'+row.line+' | '+row.issue
+export function differences(found,baseline){
   const added=[],stale=[]
-  const id=x=>x.replace(/:\d+ \| /,' | ')
-  for(const rule of Object.keys(now)){
-    const a=new Map(now[rule].map(x=>[id(x),x])),b=new Map((baseline[rule]??[]).map(x=>[id(x),x]))
-    for(const [k,line] of a)if(!b.has(k))added.push(rule+' '+line)
-    for(const [k,line] of b)if(!a.has(k))stale.push(rule+' '+line)
+  for(const [rule,rows] of Object.entries(found)){
+    const current=grouped(rows)
+    const before=new Map((baseline[rule]??[]).map(([file,subject,n])=>[JSON.stringify([file,subject]),n]))
+    for(const [key,{row,count}] of current){
+      const n=before.get(key)??0
+      if(count>n)added.push(rule+' '+location(row)+' ['+n+' -> '+count+']')
+    }
+    for(const [key,n] of before){
+      const seen=current.get(key),count=seen?.count??0
+      if(count<n)stale.push(rule+' '+(seen?location(seen.row):JSON.parse(key).join(' | '))+' ['+n+' -> '+count+']')
+    }
   }
   return {added,stale}
 }
 function main(args){
-  const found=inspect(sources(),JSON.parse(readFileSync(buttonFile,'utf8')))
-  const now=Object.fromEntries(Object.entries(found).map(([r,arr])=>[r,arr.map(x=>x.file+':'+x.line+' | '+x.issue)]))
-  const baseline=existsSync(baselineFile)?JSON.parse(readFileSync(baselineFile,'utf8')):null
-  const delta=differences(now,baseline??{})
   const writing=args.includes('--write-baseline')
+  if(writing&&path.resolve(root)!==path.resolve(here,'../..'))throw Error('Only inspect other worktrees; write the baseline from this checkout.')
+  const found=inspect(sources(),JSON.parse(readFileSync(buttonFile,'utf8')))
+  const baseline=existsSync(baselineFile)?JSON.parse(readFileSync(baselineFile,'utf8')):null
+  const delta=differences(found,baseline??{})
   const fail=writing?Boolean(baseline&&delta.added.length):!baseline||Boolean(delta.added.length||delta.stale.length)
   if(writing&&!fail){
-    const body=Object.entries(now).map(([key,rows])=>'  "'+key+'": ['+(rows.length?'\n'+rows.map(v=>'    '+JSON.stringify(v)).join(',\n')+'\n  ':'')+']').join(',\n')
+    const body=Object.entries(budget(found)).map(([key,rows])=>'  "'+key+'": ['+(rows.length?'\n'+rows.map(v=>'    '+JSON.stringify(v)).join(',\n')+'\n  ':'')+']').join(',\n')
     writeFileSync(baselineFile,'{\n'+body+'\n}\n')
   }
+  const now=Object.fromEntries(Object.entries(found).map(([r,arr])=>[r,arr.map(location)]))
   if(args.includes('--json'))console.log(JSON.stringify({findings:now,...delta,ok:!fail}))
   else{
     const count=Object.entries(now).map(([r,rows])=>r+'='+rows.length).join(' ')
-    console.log('UI gate: '+count)
+    console.log('UI gate (occurrences): '+count)
     if(args.includes('--all'))for(const [rule,rows] of Object.entries(now))for(const row of rows)console.log(rule+' '+row)
     if(fail){
       for(const v of delta.added)console.error('NEW '+v)
