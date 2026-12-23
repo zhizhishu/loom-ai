@@ -1923,26 +1923,15 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 
 
 
-.skill-page-error { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; margin-top: 14px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 7px; color: var(--danger); background: var(--danger-soft); font-size: 11px; }
-.skill-page-error span { min-width: 0; overflow-wrap: anywhere; }
 
-.import-candidate-list { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
 
 /* MCP Library */
-.mcp-config-path { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--evidence-muted); background: var(--evidence-canvas); font: 500 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.mcp-config-path code { overflow-wrap: anywhere; color: var(--evidence-ink); font: inherit; }
 .compact-dialog [data-radix-dialog-title] { margin: 0; font-size: 18px; line-height: 1.3; }
 .compact-dialog [data-radix-dialog-description] { margin: 7px 0 16px; color: var(--muted); font-size: 11px; line-height: 1.55; }
 
 /* MCP JSON + Assignment, v0.37 */
 
 
-.mcp-server-list { --mcp-assignees-width: 142px; display: grid; min-width: 0; gap: 5px; padding: 7px; border: 0; border-radius: 12px; background: var(--surface-subtle); }
-.mcp-json-help { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 9px; color: var(--muted); font-size: 9px; }
-.mcp-json-help code { color: var(--ink); font: inherit; }
-@media (max-width: 1180px) {
-  .mcp-server-list { --mcp-assignees-width: 126px; }
-}
 
 
 
@@ -2679,24 +2668,9 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
 
 
 /* Capability settings share a quiet, resizable library/detail workspace. */
-.capability-save { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; }
 /* Keep header controls above the shared window drag strip without covering its blank space. */
-.capability-error button { position: relative; z-index: 3; -webkit-app-region: no-drag; }
-.capability-item-name { flex: 1; overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.capability-item-summary { overflow: hidden; color: var(--muted); font-size: 11px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 
-.capability-save { flex-wrap: wrap; margin-top: 16px; }
-.capability-save .primary-button { min-height: 32px; padding: 6px 13px; border-radius: 7px; font-size: 12px; }
-.capability-error { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; padding: 10px 12px; border-radius: 7px; color: var(--attention); background: var(--workspace-attention-soft); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.capability-import-other-name { min-width: 0; max-width: 100%; color: var(--ink); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 
-.skill-file-current-path { display: flex; min-width: 0; align-items: baseline; gap: 7px; }
-.skill-file-directory-list { max-height: min(266px, 35dvh); overflow-y: auto; overscroll-behavior: contain; }
-.skill-file-entry-name { min-width: 0; overflow-wrap: anywhere; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.skill-file-search-path { min-width: 0; max-width: 55%; margin-left: auto; color: var(--muted); overflow-wrap: anywhere; font-size: 10.5px; }
-@container capability-detail (max-width: 570px) {
-  .skill-file-current-path { gap: 5px; }
-}
 
 .automation-schedule-error { margin: 7px 0 0; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
 .automation-schedule-error { color: var(--danger); }
