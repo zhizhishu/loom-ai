@@ -1553,7 +1553,6 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 .attachment-lightbox-close { position: absolute; top: 9px; right: 11px; width: 28px; height: 28px; border: 0; border-radius: 50%; color: var(--lightbox-ink); background: var(--lightbox-control); font-size: 20px; }
 /* Diagnostics and dialog */
 .diagnostics-summary { display: grid; grid-template-columns: minmax(230px, .92fr) minmax(0, 1.65fr); gap: 8px; padding: 8px; border: 0; border-radius: 12px; background: var(--workspace-surface-subtle); }
-.diagnostics-issue { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 13px 14px; border-radius: 9px; background: var(--workspace-surface-raised); }
 .diagnostics-issue-mark { display: grid; width: 30px; height: 30px; place-items: center; color: var(--attention); }
 .diagnostics-issue-copy { display: grid; min-width: 0; gap: 5px; }
 .diagnostics-issue-copy > div { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
@@ -1578,7 +1577,6 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 
 @media (max-width: 1180px) {
   .diagnostics-summary { grid-template-columns: minmax(0, 1fr); }
-  .diagnostics-issue { grid-template-columns: 34px minmax(0, 1fr); }
   .diagnostics-issue-action { grid-column: 2; justify-self: start; }
 }
 
