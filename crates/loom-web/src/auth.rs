@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 
 pub const SESSION_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const RENEWAL_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -520,7 +520,8 @@ pub struct Session {
     pub device_id: String,
     pub expires_at: watch::Sender<u64>,
     pub revoked: watch::Sender<bool>,
-    pub streams: Arc<Semaphore>,
+    event_streams: Mutex<VecDeque<oneshot::Sender<()>>>,
+    pub vnc_streams: Arc<Semaphore>,
     pub downloads: Arc<Semaphore>,
     last_used_at: AtomicU64,
 }
@@ -538,11 +539,27 @@ impl Session {
             device_id,
             expires_at: watch::channel(expires_at).0,
             revoked: watch::channel(false).0,
-            streams: Arc::new(Semaphore::new(2)),
+            event_streams: Mutex::new(VecDeque::with_capacity(2)),
+            vnc_streams: Arc::new(Semaphore::new(2)),
             downloads: Arc::new(Semaphore::new(2)),
             last_used_at: AtomicU64::new(last_used_at),
         })
     }
+    pub(super) fn open_event_stream(&self) -> oneshot::Receiver<()> {
+        let mut streams = self
+            .event_streams
+            .lock()
+            .expect("event stream table poisoned");
+        streams.retain(|stream| !stream.is_closed());
+        if streams.len() == 2 {
+            let oldest = streams.pop_front().expect("two event streams");
+            let _ = oldest.send(());
+        }
+        let (evict, evicted) = oneshot::channel();
+        streams.push_back(evict);
+        evicted
+    }
+
     pub fn is_cloud_owner(&self) -> bool {
         self.cloud_user_id == CLOUD_OWNER_ID
     }
