@@ -288,11 +288,34 @@ fn remember_remainder(clause: &str) -> Option<&str> {
     None
 }
 
+fn one_off(clause: &str) -> bool {
+    if ["这次", "本次", "本轮", "这回", "仅今天", "仅限今天", "只在今天", "今天先"]
+        .iter()
+        .any(|marker| clause.contains(*marker))
+    {
+        return true;
+    }
+    let words = clause
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+    words.windows(2).any(|pair| {
+        matches!(
+            (pair[0].as_str(), pair[1].as_str()),
+            ("this", "time" | "demo" | "round" | "session" | "presentation")
+                | ("just" | "only" | "for", "today" | "now")
+                | ("today", "only")
+        )
+    })
+}
+
 fn grounded(c: &Candidate, users: &[String]) -> bool {
     let quote = c.quote.trim();
     let body = c.body.trim();
     if body.chars().filter(|c| c.is_alphanumeric()).take(3).count() < 3
         || contains_secret(body)
+        || one_off(quote)
         || !(body == quote || remember_remainder(quote) == Some(body))
     {
         return false;
@@ -321,6 +344,7 @@ fn rules(users: &[String]) -> Vec<Candidate> {
                 "记住",
                 "以后都",
                 "以后一律",
+                "从今天开始都",
                 "我喜欢",
                 "我偏好",
                 "我习惯",
@@ -343,7 +367,7 @@ fn rules(users: &[String]) -> Vec<Candidate> {
             if body.is_empty() || body.len() > 512 {
                 continue;
             }
-            let kind = if ["以后都", "以后一律", "always ", "不要用", "别再用"]
+            let kind = if ["以后都", "以后一律", "从今天开始都", "always ", "不要用", "别再用"]
                 .iter()
                 .any(|p| lower.starts_with(p))
             {
@@ -824,6 +848,28 @@ async fn scan(
 mod tests {
     use super::*;
     use crate::test_support::{fresh_schema_database_fast_at, seed_test_members};
+
+    #[test]
+    fn both_extractors_keep_durable_negation_but_not_one_off_requests() {
+        for (text, keep) in [
+            ("记住这次演示用大字", false),
+            ("记住本轮不要用小字", false),
+            ("I prefer large type for this demo", false),
+            ("Remember: do not use small type today only", false),
+            ("从今天开始都用大字", true),
+            ("记住我不喜欢小字", true),
+            ("Remember: I do not like small type", true),
+        ] {
+            let users = vec![text.to_owned()];
+            let body = remember_remainder(text).unwrap_or(text);
+            let json = json!([{"kind":"preference","body":body,"quote":text}]).to_string();
+            for candidates in [model_candidates(&json).unwrap(), rules(&users)] {
+                assert_eq!(candidates.len(), 1, "{text}");
+                assert_eq!(grounded(&candidates[0], &users), keep, "{text}");
+                assert_eq!(candidates[0].body, body);
+            }
+        }
+    }
 
     #[test]
     fn model_output_is_extractive_and_cannot_reverse_a_negative() {
