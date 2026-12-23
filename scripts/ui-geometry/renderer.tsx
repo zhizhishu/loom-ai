@@ -4,7 +4,7 @@ import { ThreadClientProvider } from '@/camp-client'
 import { LoomApp } from '@/loom-native/LoomApp'
 import { SurfaceDialog } from '@/loom-native/Controls'
 import { initializeInterfaceLanguage } from '@/interface-language'
-import { client, environment } from './fixture'
+import { client, environment, showPendingApproval } from './fixture'
 
 const query = new URLSearchParams(location.search)
 const theme = query.get('theme') === 'night' ? 'night' : 'day'
@@ -17,14 +17,13 @@ initializeInterfaceLanguage({ interfaceLanguage: 'zh-CN', interfaceLanguagePrefe
 
 // Probe these real components without warming SettingsPage or AssistantStudio.
 const Mcp = lazy(() => import('@/loom-native/McpConnections').then(m => ({ default: m.McpConnections })))
-const Row = lazy(() => import('@/loom-native/SettingsPrimitives').then(m => ({ default: m.SettingRow })))
 function Fixture() {
   const [probe, setProbe] = useState<'mcp' | 'back' | null>(null)
-  Object.assign(window, { geometryProbe: setProbe })
+  Object.assign(window, { geometryProbe: setProbe, geometryPending: showPendingApproval })
   return <ThreadClientProvider client={client}>{probe !== 'mcp' && <LoomApp environment={environment}/>}
     {probe === 'back' && <SurfaceDialog open presentation="page" title="检查连接" theme={theme} onClose={() => setProbe(null)}><span>检查记录</span></SurfaceDialog>}
     {probe === 'mcp' && <div className="ln-portal" data-theme={theme} id="geometry-mcp">
-      <Suspense><Row title="连接" description="检查服务地址"/><Mcp client={client} theme={theme} onChanged={() => {}}/></Suspense>
+      <Suspense><Mcp client={client} theme={theme} onChanged={() => {}}/></Suspense>
     </div>}
   </ThreadClientProvider>
 }

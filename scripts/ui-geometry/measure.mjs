@@ -1,7 +1,7 @@
 // Runs inside Chrome, not jsdom. Keep the IDs tied to the audited failures.
 export function measure(phase) {
-  const area = { chat: '.ln-app', inspector: '.ln-inspector', review: '.ln-review-drawer', settings: '.ln-settings',
-    profile: '.ln-profile-menu', back: '.ln-page-dialog', mcp: '#geometry-mcp' }[phase]
+  const area = { chat: '.ln-app', inspector: '.ln-inspector', review: '.ln-review-drawer', settings: '.ln-settings', devices: '.ln-account-tabs [role=tabpanel][data-state=active]',
+    profile: '.ln-profile-menu', history: '.ln-dialog-results', back: '.ln-page-dialog', mcp: '#geometry-mcp' }[phase]
   const root = document.querySelector(area)
   if (!root) throw Error('Fixture did not mount ' + area)
   const q = (selector, parent = root) => parent.querySelector(selector)
@@ -78,11 +78,15 @@ export function measure(phase) {
   const align = (target, values, limit = 1) => {
     if (Math.max(...values) - Math.min(...values) > limit) fail('G3', target, values)
   }
-  if (phase === 'settings') {
+  if (phase === 'settings' || phase === 'devices') {
     need('.ln-settings-row-title')
-    need('#notification-push-bark-server')
+    if (phase === 'settings') need('#notification-push-bark-server')
+    else {
+      need('.ln-login-fold[aria-expanded=true]')
+      if (!q('.ln-login-check input') || all('.ln-settings-row-title').filter(shown).length < 2) throw Error('Missing local and other device rows')
+    }
     for (const card of all('.ln-settings-rows,.ln-settings-block')) {
-      const labels = all('.ln-settings-row-title,.ln-settings-row-description,.notification-push-note,.notification-push-field:first-child label', card)
+      const labels = all('.ln-settings-row-title,.ln-settings-row-description,.notification-push-copy strong,.notification-push-copy small,.notification-push-note,.notification-push-field:first-child label', card)
         .filter(e => e.closest('.ln-settings-rows,.ln-settings-block') === card && shown(e) && e.textContent.trim())
       const heading = card.parentElement.querySelector(':scope > .ln-settings-section-head .ln-settings-section-title')
       if (heading && shown(heading)) labels.unshift(heading)
@@ -98,8 +102,9 @@ export function measure(phase) {
     align('thinking-chevron-center', [mid(thought), mid(need('.ln-thinking-title', bubble))], 1)
     align('tools-chevron-center', [mid(need('.ln-chat-tools-chevron', bubble)), mid(need('.ln-chat-tools-label', bubble))], 1)
     if (style(p).boxShadow !== 'none') fail('G3', 'nested-paragraph-shadow', style(p).boxShadow)
+    need('[data-message-id="answer"] .ln-message-avatar .ln-avatar'); need('[data-message-id="answer"] .ln-message-header')
     for (const message of all('.ln-message')) {
-      const avatar = q('.ln-message-avatar:not(.is-placeholder)', message), name = q('.ln-message-header', message)
+      const avatar = q('.ln-message-avatar .ln-avatar,.ln-message-user-avatar', message), name = q('.ln-message-header', message)
       if (avatar && name && shown(avatar) && shown(name) && Math.abs(rect(avatar).top - rect(name).top) > 2)
         fail('G4', key(message), [rect(avatar).top, rect(name).top])
     }
@@ -126,17 +131,15 @@ export function measure(phase) {
     need('.ln-inspector-header-actions button')
     observations.inspectorWidth = rect(root).width
   }
+  if (phase === 'history') snapshot('activity-row', need('[data-run-id="run"]'))
   if (phase === 'review') { need('.ln-review-item'); need('.ln-review-grants summary') }
   if (phase === 'profile' || phase === 'mcp' || phase === 'back') {
     const e = phase === 'profile' ? root : need(phase === 'mcp' ? '.ln-mcp-probe [role=status] > span' : '[data-testid=surface-dialog-back]')
     const css = style(e), padding = ['paddingTop','paddingRight','paddingBottom','paddingLeft'].map(k => px(css[k]))
     const transparent = css.backgroundColor === 'transparent' || /(?:,\s*0(?:\.0+)?\)|\/\s*0%?\))$/.test(css.backgroundColor)
-    // Badges are compact vertically; the page back is intentionally transparent.
-    const ok = phase === 'back' ? css.display.includes('flex') && Math.min(padding[1],padding[3]) >= 4
-      : !transparent && (phase === 'profile' ? Math.min(...padding) >= 4 : Math.min(padding[1],padding[3]) >= 4)
+    const ok = !transparent && Math.min(...padding) >= 4 && (phase !== 'back' || css.display.includes('flex'))
     if (!ok) fail('G5', phase, { background: css.backgroundColor, display: css.display, padding })
     snapshot(phase,e)
-    if (phase === 'mcp') snapshot('setting-row', need('.ln-settings-row'))
   }
   if (innerWidth <= 520) {
     if (document.scrollingElement.scrollWidth > innerWidth) fail('G6','document-width',[document.scrollingElement.scrollWidth,innerWidth])
@@ -146,6 +149,8 @@ export function measure(phase) {
       let w = b.width, h = b.height
       // Count a real, pointer-enabled extension only when positioned on the control.
       if (css.content !== 'none' && css.content !== 'normal' && css.position === 'absolute' && css.pointerEvents !== 'none' && style(e).position !== 'static') {
+        if (css.width.endsWith('px')) w = Math.max(w,px(css.width))
+        if (css.height.endsWith('px')) h = Math.max(h,px(css.height))
         if (css.left.endsWith('px') && css.right.endsWith('px')) w = Math.max(w,b.width - px(css.left) - px(css.right))
         if (css.top.endsWith('px') && css.bottom.endsWith('px')) h = Math.max(h,b.height - px(css.top) - px(css.bottom))
       }

@@ -5,7 +5,7 @@ import { measure } from './measure.mjs'
 
 const root = resolve(import.meta.dirname, '../..'), args = process.argv.slice(2)
 const assertions = { G1:'CJK wrapping (L4)', G2:'clipping / frame width (L4)', G3:'left edges / nested reply (L2,L3)', G4:'avatar top (L3)', G5:'cold overlays (L1,L4)', G6:'mobile overflow / targets (L3,L4)', G7:'navigation-order computed styles (L2)' }
-const stages = ['chat','profile','inspector','review','back','mcp','settings']
+const stages = ['chat','profile','history','inspector','review','back','mcp','settings','devices']
 const scenes = []
 for (const [width,height] of [[1440,900],[1024,768],[820,1180],[390,844],[360,740]])
   for (const panel of ['default','min']) for (const theme of ['day','night']) for (const order of ['cold','warm'])
@@ -90,12 +90,18 @@ async function run() {
         await browser.evaluate(sel('[data-message-id="answer"] .ln-thinking-toggle')+'.scrollIntoView({block:"center",behavior:"instant"})')
         await record('chat')
         stage='profile'; await click('.ln-user-button'); await wait('.ln-profile-menu'); await record('profile')
-        await browser.key('Escape'); await browser.wait('!'+sel('.ln-profile-menu'))
+        stage='history'; await click('.ln-profile-menu [role=menuitem]:not([aria-keyshortcuts])')
+        await wait('.ln-dialog-results [data-run-id="run"]'); await record('history')
+        await click('.ln-dialog [aria-label="关闭"]'); await browser.wait('!'+sel('.ln-dialog-results'))
         stage='inspector'
         if (!await browser.evaluate('!!'+sel('.ln-inspector'))) await click('.ln-chat-work-toggle')
-        await wait('.ln-inspector-header-actions .ln-text-action')
+        const action = '.ln-inspector-header-actions .ln-text-action'
+        await browser.evaluate('window.geometryPending(false)')
+        await browser.wait(sel(action)+'?.textContent.includes("通行证 · 1")')
         await record('inspector')
-        stage='review'; await click('.ln-inspector-header-actions .ln-text-action')
+        stage='review'; await browser.evaluate('window.geometryPending(true)')
+        await browser.wait(sel(action)+'?.textContent.includes("待审核")')
+        await click(action)
         await wait('.ln-review-grants summary'); await click('.ln-review-grants summary'); await record('review')
         stage='back'; await browser.evaluate('window.geometryProbe("back")'); await wait('[data-testid=surface-dialog-back]'); await record('back')
         await click('[data-testid=surface-dialog-back]'); await browser.wait('!'+sel('.ln-page-dialog'))
@@ -107,6 +113,14 @@ async function run() {
           await browser.evaluate(sel('#notification-push-bark-server')+'.scrollIntoView({block:"center",behavior:"instant"})')
           await settle(); await capture(s,'settings-push')
         }
+        stage = 'devices'
+        if (await browser.evaluate(sel('.ln-settings-panel')+'?.hidden')) await click('.ln-settings-toggle')
+        const button = (selector,label) => '[...document.querySelectorAll('+JSON.stringify(selector)+')].find(e=>e.textContent.trim()==='+JSON.stringify(label)+')'
+        await browser.click(button('.ln-settings-item','账户'))
+        await wait('.ln-account-tabs [role=tab]')
+        await browser.click(button('.ln-account-tabs [role=tab]','登录设备'))
+        await click('.ln-login-fold')
+        await record('devices')
       } catch (err) {
         const error = String(err?.stack ?? err)
         report.errors.push({scene:s.id,stage,error}); console.error(s.id+' / '+stage+': '+error.slice(0,350))
