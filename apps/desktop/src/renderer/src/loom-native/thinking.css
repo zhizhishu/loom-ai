@@ -8,6 +8,10 @@
   background: var(--ln-bubble);
 }
 
+.ln-message-with-thinking .ln-markdown > p:last-child {
+  margin-bottom: 0;
+}
+
 .ln-thinking-bubble {
   box-sizing: border-box;
   min-width: 0;
