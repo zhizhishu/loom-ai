@@ -1,4 +1,4 @@
-import {readdirSync,readFileSync,writeFileSync,existsSync} from 'node:fs'
+import {readdirSync,readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {inspect} from './rules.mjs'
@@ -51,7 +51,20 @@ export function differences(found,baseline){
 function main(args){
   const writing=args.includes('--write-baseline')
   if(writing&&path.resolve(root)!==path.resolve(here,'../..'))throw Error('Only inspect other worktrees; write the baseline from this checkout.')
-  const found=inspect(sources(),JSON.parse(readFileSync(buttonFile,'utf8')))
+  const dead={}
+  const found=inspect(sources(),JSON.parse(readFileSync(buttonFile,'utf8')),undefined,dead)
+  if(args.includes('--dead-report')){
+    if(path.resolve(root)!==path.resolve(here,'../..'))throw Error('Write the report only in this checkout.')
+    const dest=path.join(root,'_artifacts/ui-gate')
+    mkdirSync(dest,{recursive:true})
+    writeFileSync(path.join(dest,'dead-rules.json'),JSON.stringify(dead,null,2)+'\n')
+    for(const f of dead.files){
+      console.log(f.file+' '+f.deadLines+'/'+f.totalLines+' whole physical lines ('+f.percent+'%); '+f.rules.length+' dead rules, '+f.mixed.length+' mixed')
+      for(const r of f.rules)console.log('  '+f.file+':'+r.line+'-'+r.endLine+' | '+r.selector)
+      for(const r of f.mixed)console.log('  '+f.file+':'+r.line+' | arm only: '+r.deadSelectors.map(a=>a.selector).join(', '))
+    }
+    return
+  }
   const baseline=existsSync(baselineFile)?JSON.parse(readFileSync(baselineFile,'utf8')):null
   const delta=differences(found,baseline??{})
   const fail=writing?Boolean(baseline&&delta.added.length):!baseline||Boolean(delta.added.length||delta.stale.length)

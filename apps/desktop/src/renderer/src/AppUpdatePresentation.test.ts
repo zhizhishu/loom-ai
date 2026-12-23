@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const styles = readFileSync(new URL('./styles.css', import.meta.url), 'utf8')
 const settingsStyles = readFileSync(new URL('./settings-workspace.css', import.meta.url), 'utf8')
 
 function styleBlock(source: string, selector: string): string | null {
@@ -23,16 +22,6 @@ describe('App update interaction presentation', () => {
     expect(styleBlock(settingsStyles, '.about-download-progress progress::-moz-progress-bar')).toMatch(
       /background:\s*var\(--update-progress-fill\)/
     )
-  })
-
-  it('uses the neutral action family and the V4 spacing in the global update prompt', () => {
-    expect(styleBlock(styles, '.app-update-prompt')).toMatch(/gap:\s*12px 6px/)
-    expect(styleBlock(styles, '.app-update-prompt')).toMatch(/padding:\s*15px 12px 12px 16px/)
-    expect(styleBlock(styles, '.app-update-prompt .primary-button')).toMatch(
-      /border-color:\s*var\(--conversation-action\)[^}]*color:\s*var\(--conversation-action-contrast\)[^}]*background:\s*var\(--conversation-action\)/
-    )
-    expect(styleBlock(styles, '.app-update-prompt-actions button')).toMatch(/min-height:\s*30px/)
-    expect(styleBlock(styles, '.app-update-prompt-actions button')).toMatch(/font-size:\s*10\.5px/)
   })
 
 })

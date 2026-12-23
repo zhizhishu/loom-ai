@@ -6,6 +6,7 @@
  * Copyright (c) 2026 Aspectly Labs and Mikka contributors, MIT.
  * Mikka's bot / cloud machine / event triggers / webhook fields are not ported.
  */
+import './automation-workspace.css'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type {
   AutomationListPage,

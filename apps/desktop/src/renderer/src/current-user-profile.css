@@ -1,3 +1,2 @@
 .profile-portrait { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--ln-line, ButtonBorder); border-radius: 50%; background: var(--ln-card, ButtonFace); color: var(--ln-muted, GrayText); font-weight: 550; line-height: 1; }
 .profile-portrait img { width: 100%; height: 100%; object-fit: cover; }
-.local-message-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }

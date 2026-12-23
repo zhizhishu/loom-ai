@@ -1,5 +1,6 @@
 import path from 'node:path'
 import {parseCss,classesIn,selectorKey} from './css.mjs'
+import {collectDeadRules} from './dead-rules.mjs'
 import {parseModule} from './module.mjs'
 
 export const entries={web:'apps/web/src/main.tsx',desktop:'apps/desktop/src/renderer/src/main.tsx'}
@@ -30,8 +31,8 @@ function resolve(file,spec,files) {
   for(const suffix of ['','.tsx','.ts','.jsx','.js','.mjs','/index.tsx','/index.ts','/index.jsx','/index.js'])if(files.has(base+suffix))return base+suffix
 }
 const tests=/\.(?:test|spec)\.[cm]?[jt]sx?$/
-export function inspect(files,buttons,entry=entries) {
-  const findings=Object.fromEntries(Array.from({length:9},(_,i)=>['R'+(i+1),[]]))
+export function inspect(files,buttons,entry=entries,deadReport) {
+  const findings=Object.fromEntries(Array.from({length:10},(_,i)=>['R'+(i+1),[]]))
   const report=(r,file,line,subject,issue)=>findings['R'+r].push({file,line,subject,issue})
   const css=new Map(), defs=new Map(), nodes=new Map(), reads=[]
   const insert=(map,key,value)=>{if(!map.has(key))map.set(key,new Set());map.get(key).add(value)}
@@ -96,6 +97,11 @@ export function inspect(files,buttons,entry=entries) {
         if(platform==='web'&&!options.some(c=>whole.has(c)))report(9,f,line,'.'+name,'web never loads .'+name)
       }
     }
+  }
+  const dead=collectDeadRules(files,css,nodes,live)
+  if(deadReport)Object.assign(deadReport,dead)
+  for(const f of dead.files)for(const r of [...f.rules,...f.mixed])for(const arm of r.deadSelectors){
+    report(10,f.file,r.line,[...r.context,arm.selector].join(' | '),arm.selector+' | unproduced: '+arm.missing.join(', '))
   }
   for(const [f,n] of nodes)for(const [name,locations] of n.uses??[])for(const line of locations)if(name.startsWith('ln-')&&!defs.has(name))report(2,f,line,'.'+name,'no CSS selector for .'+name)
   for(const [file,c] of css)if(!live.has(file))report(6,file,1,'stylesheet','stylesheet unreachable from UI entries')

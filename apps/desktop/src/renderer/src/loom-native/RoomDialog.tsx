@@ -1,3 +1,4 @@
+import './room-dialog.css'
 import { createTrackedWork, newWorkAttempt, WorkCommandUnknown, WorkCommandRejected, WorkStartFailed, type ResumableWorkAttempt, type TrackedWorkDraft } from './work-service'
 import { UiText, uiAttribute, useInterfaceLanguage } from '../interface-language'
 import { displayAgentName, displayAgentRole } from '../seed-copy'

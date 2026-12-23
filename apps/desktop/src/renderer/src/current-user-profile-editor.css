@@ -1,3 +1,43 @@
+.member-editor-member-header {
+  margin-bottom: 8px;
+  padding-bottom: 18px;
+}
+.member-editor-member-header .member-detail-heading h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+.member-editor-member-header .member-detail-heading p {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.member-editor-section {
+  padding: 0 0 24px;
+}
+.member-editor-section h2 {
+  margin: 0 0 18px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 550;
+}
+.member-editor-section + .member-editor-section {
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.member-editor-primary {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.member-editor-primary:disabled {
+  opacity: 0.46;
+}
+
 .profile-form { width: 100%; max-width: 520px; min-width: 0; }
 .profile-avatar-row { display: flex; gap: 16px; align-items: center; }
 .profile-avatar-button { position: relative; flex: 0 0 64px; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 50%; color: var(--ln-text, CanvasText); background: transparent; cursor: pointer; }

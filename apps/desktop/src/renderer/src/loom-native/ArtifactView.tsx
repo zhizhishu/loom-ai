@@ -1,3 +1,4 @@
+import './artifact-view.css'
 import { HtmlSandboxViewer } from './HtmlSandboxViewer'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'

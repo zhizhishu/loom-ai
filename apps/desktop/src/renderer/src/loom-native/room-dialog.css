@@ -1,0 +1,49 @@
+.ln-room-people{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:18px}.ln-room-person{display:flex;gap:10px;cursor:pointer;min-width:0}.ln-room-person>span:not(.ln-avatar){min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}.ln-room-person strong{font-size:12px;font-weight:550}.ln-room-person small{font-size:10px;color:var(--ln-muted)}
+.ln-room-summary{padding:13px 0;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--ln-soft-line);margin-bottom:16px}.ln-room-summary>div{display:flex;gap:8px;align-items:center;font-size:12px}.ln-room-summary small{margin-left:auto;font-size:10px;color:var(--ln-muted)}
+/* 第一个勾选的成员负责回复：徽标放在选项上，而不是另给一个下拉（Mikka new-group-dialog.tsx:143-145）。 */
+.ln-room-person>span.ln-room-lead-badge{flex:0 0 auto;display:inline-flex;flex-direction:row;font-size:10px;color:var(--ln-muted);background:var(--ln-bg);border-radius:9px;padding:2px 6px;white-space:nowrap}
+/* Work starts only after the user chooses it; role and workspace stay visible. */
+.ln-work-start-choice { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:13px 14px; margin-top:18px; border-radius:var(--ln-radius-lg); background:var(--ln-soft-fill); cursor:pointer; }
+.ln-work-start-choice>span:first-child { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.ln-work-start-choice .ln-toggle>.sr-only { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; z-index:1; cursor:pointer; clip:auto; clip-path:none; }
+.ln-work-start-choice .ln-toggle:has(>input:focus-visible) { outline:2px solid var(--ln-focus); outline-offset:3px; }
+.ln-work-start-choice .ln-toggle:has(>input:disabled) { opacity:.48; }
+.ln-work-start-choice:has(input:disabled),.ln-work-start-choice .ln-toggle>input:disabled { cursor:not-allowed; }
+.ln-work-start-choice strong { font-size:13px; font-weight:600; }
+.ln-work-start-choice small { color:var(--ln-muted); line-height:1.55; }
+/* Members polish: Mikka 成员页 / PiBot 成员列表的行结构——头像、名字、运行端徽标、
+   状态与动作在同一行；分组卡片只组织事实，不新增数据语义。 */
+.ln-member-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.ln-member-copy strong{font-size:13px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ln-text)}
+.ln-member-copy>small{margin-left:0;font-size:11px;line-height:1.35;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-member-runtime-line{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;min-width:0;margin-top:2px}
+.ln-member-runtime-badge{display:inline-flex;align-items:center;gap:4px;max-width:112px;min-height:20px;padding:1px 6px 1px 2px;border-radius:999px;background:var(--ln-soft-fill);color:var(--ln-muted);font-size:10px;line-height:16px;white-space:nowrap}
+.ln-member-runtime-badge i{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--ln-bg);font-style:normal;font-size:10px;font-weight:700;color:var(--ln-muted)}
+.ln-member-runtime-badge b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.ln-member-runtime-badge.is-claude-code-cli i{color:#b46b48}.ln-member-runtime-badge.is-codex-cli i{color:var(--ln-text)}.ln-member-runtime-badge.is-deepseek-harness i{color:#416acb}.ln-member-runtime-badge.is-pi i{color:#8c6aa9}
+.ln-member-state{font-style:normal;font-size:10px;line-height:16px;color:var(--ln-muted);white-space:nowrap}
+.ln-member-state.is-ready{color:var(--ln-success)}
+.ln-member-state.is-attention{color:var(--ln-danger)}
+.ln-member-state.is-missing,.ln-member-state.is-unverified{color:#8a5317}
+.ln-portal[data-theme=night] .ln-member-state.is-missing,.ln-portal[data-theme=night] .ln-member-state.is-unverified{color:#c58a45}
+.ln-room-person{align-items:center;min-height:66px;padding:12px;border:1px solid transparent;border-radius:var(--ln-radius-lg);background:var(--ln-soft-fill)}
+.ln-room-person:hover:not(:has(input:disabled)){background:var(--ln-state-press)}
+.ln-room-person:has(input:checked){border-color:color-mix(in srgb,var(--ln-blue) 18%,transparent);background:color-mix(in srgb,var(--ln-blue) 8%,var(--ln-bg))}
+.ln-room-person:has(input:disabled){cursor:not-allowed}
+.ln-member-group{margin-bottom:17px}
+.ln-member-group>.ln-panel-title{margin-bottom:9px}
+.ln-room-summary{gap:0;padding:0;margin:0 0 17px;overflow:hidden;border:1px solid var(--ln-soft-line);border-radius:var(--ln-radius-xl);background:var(--ln-bg)}
+.ln-member-row{display:flex;align-items:center;gap:11px;min-height:66px;padding:11px 13px;border-bottom:1px solid var(--ln-soft-line)}
+.ln-member-row:last-child{border-bottom:0}
+.ln-member-subhead{padding:7px 13px;border-bottom:1px solid var(--ln-soft-line);background:var(--ln-soft-fill);color:var(--ln-muted);font-size:11px;font-weight:600}
+.ln-room-person>span.ln-room-lead-badge,.ln-member-row-actions>.ln-room-lead-badge{display:inline-flex;flex-direction:row;align-items:center;flex:0 0 auto;font-size:10px;line-height:16px;color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 9%,transparent);border-radius:999px;padding:2px 7px;white-space:nowrap}
+.ln-member-row-actions .ln-room-more{flex:none;width:34px;height:34px;color:var(--ln-muted)}
+.ln-member-row-actions .ln-room-more:is(:hover,[aria-expanded=true]){background:var(--ln-soft-fill);color:var(--ln-text)}
+.ln-members-quick-add{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;color:var(--ln-muted)}
+.ln-room-actions>.ln-text-action{margin-right:auto}
+@media(max-width:640px){
+.ln-room-people{grid-template-columns:minmax(0,1fr)}
+.ln-room-content .ln-member-copy{flex:1 1 112px}.ln-member-runtime-badge{max-width:96px}
+.ln-member-row-actions .ln-room-more{width:44px;height:44px}
+  .ln-room-content .ln-room-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ln-room-content .ln-room-actions>button{min-height:44px;min-width:0;margin-inline:0;justify-content:center;white-space:normal}.ln-room-actions>button:last-child:nth-child(odd){grid-column:1 / -1}
+}

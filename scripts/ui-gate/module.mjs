@@ -6,6 +6,7 @@ const p=path.posix
 export function parseModule(file,source) {
   const ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true)
   const eager=[],lazy=[],uses=new Map(),reads=[],bindings=new Map()
+  const literals=new Set(),patterns=new Set()
   const line=n=>ast.getLineAndCharacterOfPosition(n.getStart(ast)).line+1
   function remember(n){
     if(ts.isVariableDeclaration(n)&&ts.isIdentifier(n.name)&&n.initializer&&n.parent.flags&ts.NodeFlags.Const)
@@ -61,7 +62,67 @@ export function parseModule(file,source) {
       if(parts.every(a=>a!==undefined))return p.join(...parts)
     }
   }
+  // Indirect class props, lookup tables and helpers may be defined in another live module.
+  // Retain class-shaped data values rather than treating an untraced value as a deletion proof.
+  const note=(v,dynamic=false)=>{
+    for(const name of v.split(/\s+/)){
+      if(/^-?[_a-zA-Z][\w-]*$/.test(name))literals.add(name)
+      else if(dynamic&&name.includes('*')&&/^[\w*-]+$/.test(name)&&/[a-zA-Z]/.test(name))patterns.add(name.replace(/\*+/g,'*'))
+    }
+  }
+  const shape=(n,seen=new Set())=>{
+    if(!n||seen.has(n))return '*'
+    seen=new Set(seen).add(n)
+    if(ts.isStringLiteralLike(n))return n.text
+    if(ts.isIdentifier(n))return shape(bindings.get(n.text),seen)
+    if(ts.isConditionalExpression(n)){
+      const yes=shape(n.whenTrue,seen),no=shape(n.whenFalse,seen)
+      if(yes===no)return yes
+      if([yes,no].every(s=>!s||/^\s/.test(s)))return ' '
+    }
+    if(ts.isParenthesizedExpression(n)||ts.isAsExpression(n))return shape(n.expression,seen)
+    if(ts.isTemplateExpression(n))return n.head.text+n.templateSpans.map(s=>shape(s.expression,seen)+s.literal.text).join('')
+    if(ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.PlusToken)return shape(n.left,seen)+shape(n.right,seen)
+    return '*'
+  }
+  const marked=new Set()
+  function producer(n){
+    if(!n||marked.has(n))return
+    marked.add(n)
+    if(ts.isShorthandPropertyAssignment(n))note(n.name.text)
+    if(ts.isIdentifier(n)){producer(bindings.get(n.text));return}
+    if(ts.isTemplateExpression(n)||ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.PlusToken)note(shape(n),true)
+    if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&n.expression.name.text==='join'&&ts.isArrayLiteralExpression(n.expression.expression)&&n.arguments[0]&&ts.isStringLiteralLike(n.arguments[0]))
+      note(n.expression.expression.elements.map(e=>shape(e)).join(n.arguments[0].text),true)
+    ts.forEachChild(n,producer)
+  }
   function walk(n){
+    const parent=n.parent
+    if(ts.isStringLiteralLike(n)){
+      // Prop unions may feed a className verbatim. DOM IDs, labels and titles cannot.
+      const attr=ts.isJsxAttribute(parent)?parent:ts.isJsxExpression(parent)&&ts.isJsxAttribute(parent.parent)?parent.parent:null
+      if(!attr||attr.name.getText(ast)==='className'||!/^[a-z]/.test(attr.parent.parent.tagName.getText(ast)))note(n.text)
+      for(const m of n.text.matchAll(/\bclass\s*=\s*["']([^"']*)["']/g))note(m[1])
+    }
+    if(ts.isJsxAttribute(n)&&/class(?:name)?$/i.test(n.name.getText(ast)))producer(n.initializer)
+    if(ts.isPropertyAssignment(n)){
+      if(ts.isIdentifier(n.name))literals.add(n.name.text)
+      if(/class(?:name)?$/i.test(n.name.text??''))producer(n.initializer)
+    }
+    if(ts.isBinaryExpression(n)&&ts.isPropertyAccessExpression(n.left)&&n.left.name.text==='className')producer(n.right)
+    if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)){
+      const target=n.expression
+      if(ts.isPropertyAccessExpression(target.expression)&&target.expression.name.text==='classList'&&['add','toggle','replace'].includes(target.name.text))
+        n.arguments.forEach(producer)
+      if(target.name.text==='setAttribute'&&n.arguments[0]&&ts.isStringLiteralLike(n.arguments[0])&&n.arguments[0].text==='class')producer(n.arguments[1])
+    }
+    if(ts.isCallExpression(n)&&ts.isIdentifier(n.expression)&&['cls','clsx','cx','cn','classNames','classnames'].includes(n.expression.text))n.arguments.forEach(producer)
+    // Another live module can use a helper return, data-map entry or custom prop as its className.
+    const possibleData=parent&&(ts.isReturnStatement(parent)||ts.isArrowFunction(parent)||
+      ts.isPropertyAssignment(parent)||ts.isArrayLiteralExpression(parent)||ts.isVariableDeclaration(parent)&&parent.parent.parent?.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)||
+      ts.isJsxExpression(parent)&&ts.isJsxAttribute(parent.parent)&&!/^[a-z]/.test(parent.parent.parent.parent.tagName.getText(ast)))
+    if((ts.isTemplateExpression(n)||ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.PlusToken)&&
+       possibleData&&/(?:^[\w]+-[\w-]*\*|\*-[\w-]+$)/.test(shape(n)))producer(n)
     if(ts.isImportDeclaration(n)||ts.isExportDeclaration(n)){
       const clause=ts.isImportDeclaration(n)?n.importClause:n.exportClause
       const named=clause?.namedBindings??clause
@@ -80,5 +141,5 @@ export function parseModule(file,source) {
     ts.forEachChild(n,walk)
   }
   walk(ast)
-  return {eager,lazy,uses,reads}
+  return {eager,lazy,uses,reads,literals,patterns,imports:[...eager,...lazy]}
 }
