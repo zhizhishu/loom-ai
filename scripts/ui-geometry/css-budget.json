@@ -1,4 +1,9 @@
 {
   "baselineCommit": "09a002c4a2c599b1ae2abe6fa4d9a3be8f7a91b4",
-  "limits": null
+  "measurementRun": "51323970941",
+  "referenceGzipBytes": { "firstScreen": 47780 },
+  "limits": {
+    "firstScreen": { "bytes": 244656, "rules": 2242 },
+    "total": { "bytes": 412061, "rules": 3905 }
+  }
 }
