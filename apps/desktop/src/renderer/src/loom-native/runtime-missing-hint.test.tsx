@@ -118,7 +118,7 @@ describe('missing runtime installation hint', () => {
   })
 
   it('wraps long hints at 390px without widening the card', () => {
-    const css = readFileSync(new URL('./product.css', import.meta.url), 'utf8')
+    const css = readFileSync(new URL('./settings-machine.css', import.meta.url), 'utf8')
     const base = css.match(/\.ln-runtime-install-hint\{[^}]*\}/)?.[0] ?? ''
     expect(base).toContain('overflow-wrap:anywhere')
     expect(base).toContain('min-width:0')
