@@ -1,3 +1,4 @@
+@layer components {
 .ln-admin {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -113,4 +114,5 @@
   .ln-admin .ln-field :is(input, select) { min-height: 44px; font-size: 16px }
   .ln-admin-issued .ln-form-actions { flex-direction: column-reverse; align-items: stretch }
   .ln-admin-issued .ln-form-actions small { order: 1 }
+}
 }

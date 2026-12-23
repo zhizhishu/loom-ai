@@ -1,3 +1,4 @@
+@layer components {
 /* 分享（线 S·S2）的少量补样式：几何与颜色沿用 native.css/product.css 的 --ln-* token 与
    .ln-action / .ln-icon-button 控件家族，不建第二套视觉；浅暗主题随 data-theme 自动生效。 */
 
@@ -38,3 +39,4 @@
 .ln-share-badge[data-state="active"]{color:var(--ln-blue)}
 .ln-share-row-meta{font-size:12px;color:var(--ln-muted);display:flex;gap:8px;flex-wrap:wrap;min-width:0;font-variant-numeric:tabular-nums}
 .ln-share-row-actions{display:flex;justify-content:flex-end}
+}

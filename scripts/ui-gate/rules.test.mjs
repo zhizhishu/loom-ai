@@ -79,3 +79,13 @@ test('R1 intersects all static owners and all importers of a shared lazy root',(
   assert.ok(bad.some(x=>x.file==='web/Leaf.tsx'&&x.issue.includes('web: .ln-profile-menu')))
   assert.deepEqual(scan({...over,'web/B.tsx':"import './app.css';"+over['web/B.tsx']}).R1,[])
 })
+
+test('layers are unconditional for button bases, but do not erase media or create same-tier conflicts',()=>{
+  const wrapped={'web/shared.css':'@layer components{.ln-text-action{white-space:nowrap;flex:none}.host .tag{color:blue}}','web/settings.css':'@layer legacy{.host .tag{color:red}}'}
+  assert.deepEqual(scan(wrapped).R4,[])
+  assert.deepEqual(scan(wrapped).R5.filter(x=>x.issue.includes('color:')),[])
+  assert.ok(scan({...wrapped,'web/settings.css':'@layer components{.host .tag{color:red}}'}).R5.some(x=>x.issue.includes('color:')))
+  assert.ok(scan({...wrapped,'web/shared.css':'@layer components{@media print{.ln-text-action{white-space:nowrap;flex:none}}}'}).R4.length)
+  const subject=css=>scan({'web/settings.css':css}).R10.map(r=>r.subject)
+  assert.deepEqual(subject('@layer components{@media print{.unproduced-layer-test{color:red}}}'),subject('@media print{.unproduced-layer-test{color:red}}'))
+})

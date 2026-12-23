@@ -1,3 +1,4 @@
+@layer components {
 .ln-device-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -271,4 +272,5 @@
 .ln-paired-device[data-device-current="true"] .ln-paired-device-current{
   background:var(--ln-selected);
   color:var(--ln-text);
+}
 }

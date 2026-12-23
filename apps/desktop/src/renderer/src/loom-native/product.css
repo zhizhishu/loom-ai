@@ -1,6 +1,9 @@
+@layer tokens {
 /* Product surfaces: one selected Mikka direction, quiet macOS-like materials. */
 .ln-app,.ln-portal{--ln-glass:rgba(249,250,252,.78);--ln-glass-raised:rgba(255,255,255,.92);--ln-glass-line:rgba(255,255,255,.76);--ln-soft-line:rgba(47,54,70,.08);--ln-soft-fill:rgba(77,88,114,.055);--ln-elevation:0 1px 2px #00000012,0 12px 28px -6px #0000001f;--ln-material-blur:12px;--ln-danger:#b33540;--ln-success:#297c5b;--ln-green:var(--ln-success);--ln-accent:var(--ln-blue);--ln-border:var(--ln-line);--ln-panel:var(--ln-bg);--ln-panel-strong:var(--ln-card);--ln-soft:var(--ln-soft-fill);--ln-sidebar:var(--ln-side)}
 .ln-app[data-theme=night],.ln-portal[data-theme=night]{--ln-glass:rgba(35,38,44,.84);--ln-glass-raised:rgba(44,48,55,.95);--ln-glass-line:rgba(255,255,255,.09);--ln-soft-line:rgba(255,255,255,.09);--ln-soft-fill:rgba(219,227,246,.055);--ln-elevation:0 1px 2px #0000003d,0 14px 32px -8px #00000073;--ln-danger:#fa8b94;--ln-success:#76c6a1}
+}
+@layer components {
 /* 窗口与三栏用中性格子（--ln-bg / --ln-side）直接铺色：不再铺装饰渐变，
    也不给常驻面板挂 backdrop-filter；只有真正浮在内容上的浮层保留一层薄模糊。 */
 .ln-topbar{background:var(--ln-side)}
@@ -185,9 +188,9 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 /* Keep opaque long-lived panes responsive; glass remains on transient overlays. */
 
 
-.ln-chat-root{display:inline-flex;gap:5px;align-items:center;min-width:0;max-width:min(26vw,230px);padding:6px 8px!important;border-radius:8px!important;background:var(--ln-soft-fill)!important;color:var(--ln-muted)!important;font-size:11px!important}
+.ln-chat-root{display:inline-flex;gap:5px;align-items:center;min-width:0;max-width:min(26vw,230px);padding:6px 8px;border-radius:8px;background:var(--ln-soft-fill);color:var(--ln-muted);font-size:11px}
 .ln-chat-root span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-chat-root:hover{color:var(--ln-blue)!important}
+.ln-chat-root:hover{color:var(--ln-blue)}
 @media(max-width:920px){.ln-chat-root{max-width:110px}}
 
 /* 空状态：Mikka `components/ui/empty.tsx` 的结构在 `EmptyState.tsx`，样式在这里。
@@ -294,4 +297,5 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
   .ln-room-content{min-width:0;padding-inline:16px;overflow-wrap:anywhere}.ln-room-content :is(.ln-member-row,.ln-room-person){flex-wrap:wrap;gap:4px 8px}
   .ln-room-content .ln-member-row-actions{flex-wrap:wrap;max-width:100%;margin-inline-start:auto;gap:4px}
   .ln-member-row-actions button,.ln-members-quick-add button{min-width:44px;min-height:44px;justify-content:center}
+}
 }

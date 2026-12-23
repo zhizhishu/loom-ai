@@ -1,3 +1,4 @@
+@layer components {
 .ln-runtime-card-top{display:flex;align-items:center;gap:10px}.ln-runtime-card-top>div{flex:1}.ln-runtime-card-top h3{margin:0 0 3px;font-size:14px;font-weight:650}
 .ln-runtime-state{font-size:11px;color:var(--ln-muted)}
 .ln-runtime-install-hint{display:flex;flex-direction:column;align-items:flex-start;gap:6px;box-sizing:border-box;min-width:0;max-width:100%;margin:0 0 13px;padding:10px 11px;border-radius:10px;background:var(--ln-soft-fill);color:var(--ln-muted);overflow-wrap:anywhere}
@@ -18,3 +19,4 @@
 .ln-workspace-registered-row strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
 .ln-workspace-registered-row small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--ln-muted);font-size:11px}
 @media(max-width:720px){.ln-workspace-registered-row{flex-wrap:wrap}.ln-workspace-registered-row>div{flex-basis:calc(100% - 40px)}}
+}

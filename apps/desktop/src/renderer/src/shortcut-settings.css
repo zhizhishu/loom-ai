@@ -1,3 +1,4 @@
+@layer components {
 /* 快捷键页：loom-native 的分区/行（SettingsSection/SettingRow）之外，本页只补键帽、侧键、
    录制对话框与保存提示。全部取 --ln-* token，不再依赖旧壳 .general-settings /
    .settings-panel-shortcuts / --settings-* 变量；作用域只有 .ln-shortcut-settings 与两个
@@ -8,18 +9,18 @@
 
 /* 按键区：键帽 + 清除 + 侧键 + 恢复默认，全部排在行右。 */
 .ln-shortcut-settings .shortcut-bindings { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
-.ln-shortcut-settings .shortcut-binding { min-height: 30px; padding: 5px 9px !important; border-radius: 8px !important; gap: 4px; }
+.ln-shortcut-settings .shortcut-binding { min-height: 30px; padding: 5px 9px ; border-radius: 8px ; gap: 4px; }
 .ln-shortcut-settings .shortcut-binding[data-edit] { min-width: 64px; }
 .ln-shortcut-settings .shortcut-mouse-control { display: inline-flex; align-items: center; gap: 2px; }
-.ln-shortcut-settings .shortcut-mouse-binding { padding: 5px 8px !important; }
+.ln-shortcut-settings .shortcut-mouse-binding { padding: 5px 8px ; }
 .ln-shortcut-settings .shortcut-keycaps { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .ln-shortcut-settings .shortcut-keycaps kbd { display: inline-flex; min-width: 22px; height: 22px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 6px; background: var(--ln-bg); box-shadow: inset 0 0 0 1px var(--ln-line); color: var(--ln-text); font: 500 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .ln-shortcut-settings .shortcut-unbound { color: var(--ln-muted); font-size: 12px; }
 .ln-shortcut-settings .shortcut-mouse-key { color: var(--ln-text); font-size: 12px; white-space: nowrap; }
 .ln-shortcut-settings .shortcut-clear { display: grid; width: 24px; height: 24px; flex: 0 0 24px; place-items: center; border-radius: 6px; color: var(--ln-muted); }
 .ln-shortcut-settings .shortcut-clear:hover:not(:disabled) { background: var(--ln-hover); color: var(--ln-text); }
-.ln-shortcut-settings .shortcut-restore { min-height: 28px; padding: 4px 8px !important; font-size: 11.5px !important; }
-.ln-shortcut-settings .shortcut-restore:hover:not(:disabled) { background: var(--ln-hover) !important; }
+.ln-shortcut-settings .shortcut-restore { min-height: 28px; padding: 4px 8px ; font-size: 11.5px ; }
+.ln-shortcut-settings .shortcut-restore:hover:not(:disabled) { background: var(--ln-hover) ; }
 
 /* 发送方式：原生 select 只换外观，语义与键盘行为不变。 */
 .ln-shortcut-settings .shortcut-select { min-height: 32px; max-width: 220px; padding: 5px 9px; border: 1px solid var(--ln-line); border-radius: 9px; background: var(--ln-soft-fill); color: var(--ln-text); font-size: 12px; }
@@ -43,4 +44,5 @@
 @media (max-width: 700px) {
   .ln-shortcut-settings .shortcut-bindings { justify-content: flex-start; }
   .ln-shortcut-settings .shortcut-select { max-width: 100%; min-height: 44px; }
+}
 }

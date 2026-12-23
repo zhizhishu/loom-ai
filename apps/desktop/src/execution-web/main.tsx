@@ -1,3 +1,4 @@
+import '../renderer/src/loom-native/layers.css'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import brandMark from '../renderer/src/loom-native/assets/loom-brand-user-approved-256.webp'
 import { createRoot } from 'react-dom/client'

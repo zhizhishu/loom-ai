@@ -1,3 +1,4 @@
+@layer legacy {
 :root .settings-sidebar-menu button.active {
   color: var(--ink);
   background: var(--neutral-selected);
@@ -115,3 +116,4 @@
 .runtime-conflict-value { color: var(--muted); overflow-wrap: anywhere; }
 .runtime-conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .runtime-conflict-actions .quiet-button { min-height: 32px; }
+}

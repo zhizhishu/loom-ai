@@ -1,3 +1,4 @@
+@layer components {
 /* Scoped to the online/offline office readers; never style user HTML or the app shell. */
 .ln-reader{--reader-line:var(--ln-border,#dce1eb);--reader-bg:var(--ln-card,#fff);--reader-ink:var(--ln-text,#233044);--reader-accent:var(--ln-accent,#4265bf);color:var(--reader-ink);background:var(--reader-bg);min-width:0;max-width:100%;border:1px solid var(--reader-line);border-radius:14px;overflow:hidden;box-sizing:border-box}
 .ln-reader:focus-visible,.ln-reader :is(button,input,pre):focus-visible{outline:2px solid var(--reader-accent);outline-offset:-2px}
@@ -44,3 +45,4 @@
 .ln-reader .ln-artifact-pdf-pages-scroll{box-sizing:border-box;height:min(65vh,740px);position:relative;min-height:120px;max-width:100%;align-items:flex-start;background:color-mix(in srgb,var(--reader-ink) 6%,var(--reader-bg));scrollbar-gutter:stable}
 .ln-reader .ln-artifact-pdf-page{margin-inline:auto}
 @media (max-width:540px){.ln-reader-toolbar{gap:2px}.ln-reader-toolbar button{padding-inline:6px}.ln-slide-strip button{flex-basis:58px}}
+}

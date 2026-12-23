@@ -1,3 +1,4 @@
+@layer components {
 .splitter-feedback {
   position: fixed;
   z-index: 180;
@@ -12,4 +13,5 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   pointer-events: none;
+}
 }

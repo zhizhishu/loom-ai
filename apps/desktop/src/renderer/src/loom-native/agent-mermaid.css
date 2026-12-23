@@ -1,3 +1,4 @@
+@layer components {
 /* Mermaid diagrams (Mikka components/workspace/agent-mermaid.tsx, components/agents/mermaid-surface.tsx and
    app/globals.css:209-213; MIT, a7d2d4c8932a09993ccf1daa88065df73b000746).
    Upstream's diagram tokens are declared here, scoped to the diagram, instead of in the global sheet: the
@@ -39,3 +40,4 @@
 .ln-mermaid-source>summary:hover{background:var(--ln-hover);color:var(--ln-text)}
 .ln-mermaid-source .ln-agent-code{margin-top:8px}
 @media (prefers-reduced-motion:reduce){.ln-mermaid-source>summary::before{transition:none}}
+}
