@@ -153,6 +153,9 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
   .ln-dock-tabs,.ln-dock-context{margin-inline:8px}.ln-dock-tabs>button{gap:4px;padding-inline:4px}.ln-dock-context{flex-wrap:wrap;justify-content:flex-start}
   .ln-inspector-header select{min-width:0;max-width:100%}
 }
+@container inspector (width < 320px){
+  .ln-dock-tabs>button>span{position:absolute;width:1px;height:1px;padding:0;clip-path:inset(50%)}
+}
 @container inspector (max-height:440px){.ln-dock-hero{flex-direction:row;min-height:0;padding:8px}}
 
 
