@@ -3587,7 +3587,8 @@ fn private_pending_digest(
 
 // Both existing cards and new inference must still have the named run, thread and assistant.
 const PRIVATE_SOURCES: &str = "SELECT r.id AS run, r.execution_epoch AS epoch,
-    c.agent_id AS agent, c.camp_id AS camp, r.status, r.invocation_kind, r.a2a_parent_agent_run_id
+    c.agent_id AS agent, c.camp_id AS camp, r.status, r.invocation_kind, r.a2a_parent_agent_run_id,
+    CASE WHEN src.project_binding_kind='directory' THEN src.project_path END AS directory
     FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
     JOIN camp src ON src.id=c.camp_id AND src.deletion_operation_id IS NULL
     LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
@@ -3719,35 +3720,36 @@ fn clear_matching_private_pending(
 ) -> Result<()> {
     let digest = private_pending_digest(tx, agent, camp, body)?;
     tx.execute(
-        "UPDATE hearth_review_item SET status='invalidated',candidate_kind=NULL,candidate_body=NULL,
+        &format!("UPDATE hearth_review_item SET status='invalidated',candidate_kind=NULL,candidate_body=NULL,
             candidate_body_utf8_bytes=NULL,candidate_retrieval_keys_json=NULL,pending_key_digest=NULL,
             invalidation_reason='exact_candidate_published',candidate_cleared_at=?3,resolved_at=?3,version=version+1
-         WHERE status='pending' AND source_agent_id=?1 AND pending_key_digest=?2",
-        params![agent,digest,now]
+         WHERE status='pending' AND requested_action='add' AND source_agent_id=?1
+           AND pending_key_digest=?2 AND candidate_body=?6
+           AND EXISTS (SELECT 1 FROM ({PRIVATE_SOURCES}) s
+               WHERE (s.agent,s.camp,s.run,s.epoch) =
+                 (source_agent_id,source_camp_id,source_agent_run_id,source_execution_epoch)
+                 AND (s.camp=?4 OR s.directory=?5))"),
+        params![agent, digest, now, camp, directory_binding(tx, camp)?, body],
     )?;
     Ok(())
 }
 
 fn private_source_matches(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     agent: &str,
     camp: &str,
     run: &str,
     epoch: i64,
     finished_only: bool,
 ) -> Result<bool> {
-    let matches: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
-           JOIN camp source ON source.id=c.camp_id AND source.deletion_operation_id IS NULL
-           LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
-           WHERE r.id=?1 AND r.execution_epoch=?2 AND r.execution_epoch>=1 AND c.agent_id=?3
-             AND c.kind='camp_member' AND c.camp_id=?4 AND COALESCE(r.camp_id,t.camp_id)=?4
-             AND (?5=0 OR (r.status='succeeded' AND r.invocation_kind IN ('direct','batch')
-                           AND r.a2a_parent_agent_run_id IS NULL)))",
+    Ok(tx.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM ({PRIVATE_SOURCES}) s
+            WHERE (s.run,s.epoch,s.agent,s.camp)=(?1,?2,?3,?4)
+              AND (?5=0 OR (s.status='succeeded' AND s.invocation_kind IN ('direct','batch')
+                            AND s.a2a_parent_agent_run_id IS NULL)))"),
         params![run, epoch, agent, camp, finished_only],
         |r| r.get(0),
-    )?;
-    Ok(matches && is_current_camp_member(tx, camp, agent)?)
+    )?)
 }
 
 fn source_revision_actor(agent: &str, camp: &str, run: &str, epoch: i64) -> RevisionActor {
@@ -4707,6 +4709,15 @@ fn hearth_review_view(
                 }),
             _ => true,
         }
+    } else if record.status == "pending" && record.action == "add" {
+        !private_source_matches(
+            connection,
+            &record.source_agent_id,
+            &record.source_camp_id,
+            &record.source_agent_run_id,
+            record.source_execution_epoch,
+            false,
+        )?
     } else {
         false
     };
