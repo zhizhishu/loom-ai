@@ -70,7 +70,8 @@ export function collectDeadRules(files,css,nodes,live){
     }
     report.push({file,totalLines,deadLines,percent:totalLines?Number((100*deadLines/totalLines).toFixed(2)):0,rules,mixed})
   }
-  return {version:1,liveModules:[...live].filter(f=>nodes.get(f)?.uses).length,
+  const liveFiles=[...live].filter(f=>nodes.get(f)?.uses).sort()
+  return {version:2,liveModules:liveFiles.length,liveFiles,
     basis:'Reachable runtime imports (desktop + web, eager + lazy). rules: whole rule. mixed: deadSelectors only, preserve the body and all other arms. deadLines: physical lines with no other code.',
     files:report}
 }
