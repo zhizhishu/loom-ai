@@ -85,8 +85,3 @@ export function authMailError(cause: unknown): string {
   if (cause instanceof TypeError || code === 'auth_mail_connection') return '暂时无法连接，请检查网络后重试。'
   return '请求未完成，请稍后重试。'
 }
-
-export function newPasswordProblem(password: string, confirmation: string): string {
-  if (Array.from(password).length < 12 || new TextEncoder().encode(password).length > 256) return '新密码至少 12 个字符，最多 256 个 UTF-8 字节。'
-  return password === confirmation ? '' : '两次输入的密码不一致。'
-}

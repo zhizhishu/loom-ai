@@ -2,7 +2,8 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { LoomMark } from '../../desktop/src/renderer/src/loom-native/Avatar'
 import type { AuthMailLink } from './EmailRequestPage'
-import { authMailError, newPasswordProblem, useAuthMailText } from './auth-mail-copy'
+import { authMailError, useAuthMailText } from './auth-mail-copy'
+import { newPasswordProblem } from './password-rules'
 
 export function ResetPasswordPage({ link, reset, onLogin, onRequest }: {
   link: AuthMailLink
