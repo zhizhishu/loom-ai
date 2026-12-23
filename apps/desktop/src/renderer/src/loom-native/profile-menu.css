@@ -2,7 +2,7 @@
  * 菜单挂在常驻左侧轨道上，首屏就能打开；样式必须跟 ProfileMenu.tsx 同块加载，
  * 不能放进懒加载的 settings-page.css（否则没进过设置页时菜单完全没有样式）。 */
 .ln-portal .ln-profile-menu{
-  z-index:210;
+  z-index:var(--ln-z-menu);
   min-width:196px;
   max-width:min(280px,calc(100vw - 24px));
   padding:5px;
