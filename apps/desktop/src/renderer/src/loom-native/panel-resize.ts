@@ -1,23 +1,24 @@
 /** User-owned split sizes. Never reduce the conversation below a readable width. */
 export const MIN_CONVERSATION_WIDTH = 320
+export const MIN_DOCKED_CHAT_WIDTH = 480
 export const MIN_SIDEBAR_WIDTH = 190
 export const MAX_SIDEBAR_WIDTH = 510
 export const MIN_INSPECTOR_WIDTH = 245
 export const MAX_INSPECTOR_WIDTH = 720
-export function inspectorNeedsOverlay(frameWidth: number, sidebarOpen: boolean): boolean {
-  return frameWidth < MIN_CONVERSATION_WIDTH + MIN_INSPECTOR_WIDTH + 8 + (sidebarOpen ? MIN_SIDEBAR_WIDTH + 8 : 0)
-}
 export type PanelSide = 'sidebar' | 'inspector'
 export type PanelWidths = { sidebar: number; inspector: number }
+export function inspectorNeedsOverlay(frameWidth: number, widths: PanelWidths, sidebarOpen: boolean): boolean {
+  const chatWidth = frameWidth - widths.inspector - 8 - (sidebarOpen ? widths.sidebar + 8 : 0)
+  return chatWidth < MIN_DOCKED_CHAT_WIDTH
+}
 export function clampPanelWidth(side: PanelSide, wanted: number, frameWidth: number,
   widths: PanelWidths, sidebarOpen: boolean, inspectorOpen: boolean): number {
   const other = side === 'sidebar' ? (inspectorOpen ? widths.inspector + 8 : 0)
     : (sidebarOpen ? widths.sidebar + 8 : 0)
   const min = side === 'sidebar' ? MIN_SIDEBAR_WIDTH : MIN_INSPECTOR_WIDTH
   const max = side === 'sidebar' ? MAX_SIDEBAR_WIDTH : MAX_INSPECTOR_WIDTH
-  // When two panels and the conversation cannot all fit, keep the current
-  // live widths rather than crossing over and making a zero-width composer.
-  return Math.min(max, Math.max(min, Math.min(wanted, frameWidth - MIN_CONVERSATION_WIDTH - other - 8)))
+  const chatWidth = inspectorOpen ? MIN_DOCKED_CHAT_WIDTH : MIN_CONVERSATION_WIDTH
+  return Math.min(max, Math.max(min, Math.min(wanted, frameWidth - chatWidth - other - 8)))
 }
 export function storedPanelWidth(value: string | null, fallback: number, side: PanelSide): number {
   const numeric = value === null ? NaN : Number(value)
