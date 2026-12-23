@@ -23,13 +23,14 @@ function measure(root) {
     if (matches.length !== 1) throw Error('Expected one manifest entry for ' + suffix)
     return matches[0]
   }
-  const loomRoots = keys.filter(key => {
+  const dynamicLoom = keys.filter(key => {
     const { isDynamicEntry, src } = manifest[key]
     return isDynamicEntry === true && src?.endsWith('loom-native/LoomApp.tsx')
   })
+  const loomRoots = dynamicLoom.length ? dynamicLoom : keys.filter(key => /^_LoomApp-[^/]+\.js$/.test(key))
   if (loomRoots.length !== 1) {
     const related = keys.filter(key => key.includes('LoomApp') || manifest[key].src?.includes('LoomApp'))
-    throw Error(`Expected one dynamic LoomApp entry, found ${loomRoots.length}; related manifest keys: ${JSON.stringify(related)}`)
+    throw Error(`Expected one LoomApp chunk, found ${loomRoots.length}; related manifest keys: ${JSON.stringify(related)}`)
   }
   const [loom] = loomRoots
   const adapter = find('/src/camp-adapter.ts')
