@@ -650,6 +650,22 @@ fn validate_view_input(input: &MemoryViewInput) -> Result<()> {
     Ok(())
 }
 
+// Every retrieval statement binds the current Thread at ?2 and aliases its source revision as r.
+// Splice the same predicate into the batch selectors so authorization stays inside SQLite.
+macro_rules! workspace_scoped_sql {
+    ($before:literal, $after:literal) => {
+        concat!($before, r#"
+            (r.source_camp_id IS NULL OR r.source_camp_id = ?2 OR EXISTS (
+                SELECT 1 FROM camp current_camp JOIN camp source ON source.id = r.source_camp_id
+                 WHERE current_camp.id = ?2
+                   AND current_camp.project_binding_kind = 'directory' AND source.project_binding_kind = 'directory'
+                   AND trim(current_camp.project_path) <> '' AND trim(source.project_path) <> ''
+                   AND current_camp.project_path COLLATE BINARY = source.project_path
+            ))
+        "#, $after)
+    };
+}
+
 fn load_view_items(
     connection: &Connection,
     scope: MemoryScopeKind,
@@ -680,27 +696,17 @@ fn load_view_items(
             Vec::new(),
         ),
         MemoryScopeKind::Companion => (
-            r#"
+            workspace_scoped_sql!(r#"
             SELECT memory.id, memory.current_revision_id, memory.kind,
-                   memory.relationship_direction, revision.body,
-                   revision.body_utf8_bytes
+                   memory.relationship_direction, r.body,
+                   r.body_utf8_bytes
             FROM memory
-            JOIN memory_revision AS revision
-              ON revision.id = memory.current_revision_id
+            JOIN memory_revision AS r
+              ON r.id = memory.current_revision_id
             WHERE memory.lifecycle_status = 'active'
               AND memory.scope_kind = 'companion'
               AND memory.companion_agent_id = ?1
-              AND (
-                revision.source_camp_id IS NULL
-                OR EXISTS (
-                    SELECT 1
-                    FROM camp AS source_camp
-                    JOIN camp AS current_camp
-                      ON current_camp.project_path = source_camp.project_path
-                    WHERE source_camp.id = revision.source_camp_id
-                      AND current_camp.id = ?2
-                )
-              )
+              AND "#, r#"
             ORDER BY CASE memory.kind
                          WHEN 'agreement' THEN 0
                          WHEN 'preference' THEN 1
@@ -708,7 +714,7 @@ fn load_view_items(
                          ELSE 3
                      END,
                      memory.id
-            "#,
+            "#),
             vec![agent_id, camp_id],
         ),
         MemoryScopeKind::Relationship => {
@@ -720,30 +726,20 @@ fn load_view_items(
                 (counterparty, agent_id)
             };
             (
-                r#"
+                workspace_scoped_sql!(r#"
                 SELECT memory.id, memory.current_revision_id, memory.kind,
-                       memory.relationship_direction, revision.body,
-                       revision.body_utf8_bytes
+                       memory.relationship_direction, r.body,
+                       r.body_utf8_bytes
                 FROM memory
-                JOIN memory_revision AS revision
-                  ON revision.id = memory.current_revision_id
+                JOIN memory_revision AS r
+                  ON r.id = memory.current_revision_id
                 WHERE memory.lifecycle_status = 'active'
                   AND memory.scope_kind = 'relationship'
-                  AND memory.relationship_agent_low_id = ?1
-                  AND memory.relationship_agent_high_id = ?2
-                  AND (
-                    revision.source_camp_id IS NULL
-                    OR EXISTS (
-                        SELECT 1
-                        FROM camp AS source_camp
-                        JOIN camp AS current_camp
-                          ON current_camp.project_path = source_camp.project_path
-                        WHERE source_camp.id = revision.source_camp_id
-                          AND current_camp.id = ?4
-                    )
-                  )
+                  AND memory.relationship_agent_low_id = ?3
+                  AND memory.relationship_agent_high_id = ?4
+                  AND "#, r#"
                   AND memory.relationship_direction = 'directed'
-                  AND memory.directed_actor_agent_id = ?3
+                  AND memory.directed_actor_agent_id = ?1
                 ORDER BY CASE memory.relationship_direction
                              WHEN 'directed' THEN 0
                              WHEN 'mutual' THEN 1
@@ -755,8 +751,8 @@ fn load_view_items(
                              ELSE 2
                          END,
                          memory.id
-                "#,
-                vec![low, high, agent_id, camp_id],
+                "#),
+                vec![agent_id, camp_id, low, high],
             )
         }
     };
@@ -1017,7 +1013,7 @@ pub(crate) fn scoped_current_memories(
     agent_id: &str,
     camp_id: &str,
 ) -> Result<Vec<ScopedCurrentMemory>> {
-    let mut statement = connection.prepare_cached(
+    let mut statement = connection.prepare_cached(workspace_scoped_sql!(
         r#"
         WITH candidates(id, counterparty) AS MATERIALIZED (
             SELECT m.id, NULL
@@ -1042,16 +1038,10 @@ pub(crate) fn scoped_current_memories(
           JOIN memory m ON m.id = c.id
           JOIN memory_revision r ON r.id = m.current_revision_id
           LEFT JOIN memory_revision_retrieval_key k ON k.revision_id = r.id
-         WHERE r.source_camp_id IS NULL OR r.source_camp_id = ?2 OR EXISTS (
-            SELECT 1 FROM camp current_camp JOIN camp source ON source.id = r.source_camp_id
-             WHERE current_camp.id = ?2
-               AND current_camp.project_binding_kind = 'directory' AND source.project_binding_kind = 'directory'
-               AND trim(current_camp.project_path) <> '' AND trim(source.project_path) <> ''
-               AND current_camp.project_path COLLATE BINARY = source.project_path
-         )
+         WHERE "#, r#"
          ORDER BY m.created_at DESC, m.id, k.position
-        "#,
-    )?;
+        "#
+    ))?;
     let mut rows = statement.query(params![agent_id, camp_id])?;
     let mut result = Vec::<ScopedCurrentMemory>::new();
     while let Some(row) = rows.next()? {
@@ -1339,6 +1329,18 @@ fn lexical_matches(
         .collect()
 }
 
+fn source_in_read_workspace(
+    connection: &Connection,
+    camp_id: &str,
+    source_camp_id: Option<&str>,
+) -> Result<bool> {
+    let mut statement = connection.prepare_cached(workspace_scoped_sql!(
+        "WITH r(source_camp_id) AS (VALUES (?1)) SELECT ",
+        " FROM r"
+    ))?;
+    Ok(statement.query_row(params![source_camp_id, camp_id], |row| row.get(0))?)
+}
+
 fn memory_accessible(
     database: &Database,
     run: &AuthenticatedTeamToolRun,
@@ -1348,7 +1350,7 @@ fn memory_accessible(
         Some(MemoryScopeKind::Hearth) => Ok(false),
         Some(MemoryScopeKind::Companion) => Ok(memory.companion_agent_id.as_deref()
             == Some(run.agent_id.as_str())
-            && crate::memory::memory_source_matches_workspace(
+            && source_in_read_workspace(
                 database.connection(),
                 &run.camp_id,
                 memory.current_source_camp_id.as_deref(),
@@ -1386,7 +1388,7 @@ fn memory_accessible(
                 |row| row.get(0),
             )?;
             Ok(present
-                && crate::memory::memory_source_matches_workspace(
+                && source_in_read_workspace(
                     database.connection(),
                     &run.camp_id,
                     memory.current_source_camp_id.as_deref(),
@@ -1708,7 +1710,14 @@ mod tests {
             .list(db)?
             .memories
             .into_iter()
-            .filter(|m| m.lifecycle == "active" && memory_accessible(db, run, m).unwrap_or(false))
+            .filter(|m| {
+                let source = m.current_source_camp_id.as_deref();
+                assert_eq!(
+                    source_in_read_workspace(db.connection(), &run.camp_id, source).unwrap(),
+                    crate::memory::memory_source_matches_workspace(db.connection(), &run.camp_id, source).unwrap(),
+                );
+                m.lifecycle == "active" && memory_accessible(db, run, m).unwrap_or(false)
+            })
             .map(|m| {
                 let revision_id = m.current_revision_id.context("no current revision")?;
                 let revision_created_at = db.connection().query_row(
@@ -2226,6 +2235,135 @@ mod tests {
             .unwrap()
             .is_empty()
         );
+    }
+
+    fn assert_workspace_retrieval(scope: MemoryScopeKind) -> Result<()> {
+        let mut db = seeded_runtime_database_owned();
+        let agent = "agent_1";
+        let peer = (scope == MemoryScopeKind::Relationship).then_some("agent_2");
+        for (camp, binding, path) in [
+            ("quick-a", "quick_chat", "/workspace/quick-chat"),
+            ("quick-b", "quick_chat", "/workspace/quick-chat"),
+            ("dir-a", "directory", "/workspace/quick-chat"),
+            ("dir-b", "directory", "/workspace/quick-chat"),
+            ("dir-c", "directory", "/workspace/elsewhere"),
+        ] {
+            db.connection().execute(
+                "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
+                 VALUES (?1,?1,?2,?3,'now','now')",
+                params![camp, binding, path],
+            )?;
+            for member in [agent, "agent_2"] {
+                db.connection().execute(
+                    "INSERT INTO camp_member(camp_id,agent_id,status,joined_at)
+                     VALUES (?1,?2,'active','now')",
+                    params![camp, member],
+                )?;
+            }
+        }
+        let mut records = BTreeMap::new();
+        for source in [None, Some("quick-a"), Some("quick-b"), Some("dir-a")] {
+            let label = source.unwrap_or("global");
+            let result = MemoryService::default()
+                .create(
+                    &mut db,
+                    &user_command(CreateMemoryCommand {
+                        scope,
+                        kind: MemoryKind::Agreement,
+                        body: format!("Workspace note for {label}."),
+                        retrieval_keys: vec!["workspace".into(), label.into()],
+                        companion_agent_id: peer.is_none().then(|| agent.into()),
+                        relationship_agent_ids: peer
+                            .map_or_else(Vec::new, |p| vec![agent.into(), p.into()]),
+                        direction: peer.map(|_| RelationshipDirection::Directed),
+                        directed_actor_agent_id: peer.map(|_| agent.into()),
+                        review_after: None,
+                    }),
+                )?
+                .result;
+            assert_eq!(result.status, CommandResultStatus::Applied);
+            let id = result.payload["memoryId"].as_str().unwrap().to_owned();
+            if let Some(source) = source {
+                db.connection().execute(
+                    "UPDATE memory_revision SET actor_kind='agent', actor_id=?1,
+                     source_camp_id=?2, source_agent_run_id='fixture-run', source_execution_epoch=1
+                     WHERE memory_id=?3",
+                    params![agent, source, id],
+                )?;
+            }
+            records.insert(label, MemoryService::default().get(&db, &id)?.unwrap());
+        }
+
+        for (camp, local) in [
+            ("quick-a", Some("quick-a")),
+            ("quick-b", Some("quick-b")),
+            ("dir-a", Some("dir-a")),
+            ("dir-b", Some("dir-a")),
+            ("dir-c", None),
+        ] {
+            let run = authenticated_run(camp);
+            let expected: BTreeSet<_> = std::iter::once("global")
+                .chain(local)
+                .map(|label| records[label].id.clone())
+                .collect();
+            let view = load_view_items(db.connection(), scope, agent, camp, peer)?;
+            let view_ids: BTreeSet<_> = view.iter().map(|v| v.target.memory_id.clone()).collect();
+            assert_eq!(view_ids, expected, "{scope:?} view in {camp}");
+            for item in view {
+                let original = records
+                    .values()
+                    .find(|m| m.id == item.target.memory_id)
+                    .unwrap();
+                assert_eq!(Some(&item.body), original.current_body.as_ref());
+                assert_eq!(item.retrieval_keys, original.current_retrieval_keys);
+            }
+            let recalled: BTreeSet<_> = scoped_current_memories(db.connection(), agent, camp)?
+                .into_iter()
+                .map(|m| m.id)
+                .collect();
+            assert_eq!(recalled, expected, "{scope:?} recall in {camp}");
+            for m in records.values() {
+                let readable = memory_accessible(&db, &run, m)?;
+                assert_eq!(readable, expected.contains(&m.id), "{scope:?} read in {camp}");
+                assert_eq!(
+                    readable,
+                    crate::memory::memory_source_matches_workspace(
+                        db.connection(),
+                        camp,
+                        m.current_source_camp_id.as_deref(),
+                    )?
+                );
+            }
+            let identity = ReadIdentity {
+                run,
+                native_binding_id: "fixture-binding".into(),
+                native_binding_generation: 1,
+            };
+            let found: BTreeSet<_> = MemoryRetrievalService::search_for_identity(
+                &db,
+                &identity,
+                &MemorySearchInput {
+                    query: "workspace".into(),
+                    limit: None,
+                },
+            )?
+            .results
+            .into_iter()
+            .map(|m| m.memory_id)
+            .collect();
+            assert_eq!(found, expected, "{scope:?} search in {camp}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn companion_retrieval_uses_thread_or_bound_directory() -> Result<()> {
+        assert_workspace_retrieval(MemoryScopeKind::Companion)
+    }
+
+    #[test]
+    fn relationship_retrieval_uses_thread_or_bound_directory() -> Result<()> {
+        assert_workspace_retrieval(MemoryScopeKind::Relationship)
     }
 
     #[test]
