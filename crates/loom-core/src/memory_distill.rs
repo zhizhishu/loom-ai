@@ -1246,19 +1246,22 @@ mod tests {
         fixture(&db, "mix", "/project", owner)?;
         let c = db.connection();
         let now = "2026-01-01T00:00:00Z";
+        let payload = "I prefer incoming payloads";
+        let structured = json!([{"kind":"text","text":payload}]).to_string();
         for (id, seq, op) in [("hook", 2, "webhook:a"), ("auto", 3, "routine:b")] {
-            c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,body,address_mode,
+            c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,body,structured_content_json,address_mode,
                 addressed_agent_ids_json,origin_kind,source_operation_id,created_at,updated_at)
-                VALUES (?1,'mix',?2,'user',?3,'I prefer incoming payloads','default','[]','local_composer',?4,?5,?5)",
-                params![id, seq, CURRENT_USER_ID, op, now])?;
+                VALUES (?1,'mix',?2,'user',?3,?4,?5,'default','[]','local_composer',?6,?7,?7)",
+                params![id, seq, CURRENT_USER_ID, payload, structured, op, now])?;
             c.execute("INSERT INTO event_log(event_type,payload_json,camp_id,command_id,command_type,result_status,
                 result_code,result_payload_json,result_entity_type,result_entity_id,created_at)
                 VALUES ('command.result','{}','mix',?1,'camp.message.send_user_automation','applied',
                 'sent','{}','camp_message',?2,?3)", params![op,id,now])?;
         }
-        c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,source_agent_run_id,body,
+        c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,source_agent_run_id,body,structured_content_json,
             address_mode,addressed_agent_ids_json,origin_kind,created_at,updated_at)
-            VALUES ('reply','mix',4,'agent','agent_1','run-mix','I prefer incoming payloads','default','[]','agent',?1,?1)", [now])?;
+            VALUES ('reply','mix',4,'agent','agent_1','run-mix',?1,?2,'default','[]','agent',?3,?3)",
+            params![payload, structured, now])?;
         c.execute("UPDATE agent_run SET invocation_kind='batch',camp_id='mix',camp_turn_id=NULL,
             anchor_message_id='auto',current_public_tail_sequence=3,final_camp_message_id='reply'
             WHERE id='run-mix'", [])?;
@@ -1268,8 +1271,9 @@ mod tests {
             c.execute("INSERT INTO camp_message_delivery(id,camp_id,message_id,recipient_agent_id,
                 recipient_membership_version_at_admission,queue_sequence,status,claimed_agent_run_id,created_at,claimed_at,updated_at)
                 VALUES (?1,'mix',?2,'agent_1',1,?3,'claimed','run-mix',?4,?4,?4)", params![delivery,msg,seq,now])?;
-            c.execute("INSERT INTO agent_run_input(agent_run_id,ordinal,delivery_id,message_id,message_sequence,message_content_digest)
-                SELECT 'run-mix',?2,?3,id,sequence,content_digest FROM camp_message WHERE id=?1", params![msg,i as i64,delivery])?;
+            c.execute("INSERT INTO agent_run_input(agent_run_id,ordinal,delivery_id,message_id,message_sequence,message_content_digest,context_manifest_version)
+                SELECT 'run-mix',?2,?3,id,sequence,content_digest,?4 FROM camp_message WHERE id=?1",
+                params![msg,i as i64,delivery,crate::context_contract::PUBLIC_CAMP_BATCH_CONTEXT_MANIFEST_VERSION])?;
         }
         let batch = turn(c, "run-mix")?.unwrap();
         assert_eq!(batch.users, vec![owner]);
