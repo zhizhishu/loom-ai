@@ -1956,8 +1956,7 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
     background: Highlight;
     border: 1px solid CanvasText;
   }
-  .app-update-badge,
-  .about-update-fallback { border: 1px solid CanvasText; }
+  .app-update-badge { border: 1px solid CanvasText; }
   .tool-group-state,
   .tool-call-state { color: CanvasText !important; }
   .member-avatar {
