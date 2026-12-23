@@ -67,7 +67,7 @@ describe('ConfirmDialog', () => {
       </SurfaceDialog>)
     })
     expect(dialog()!.querySelector('h2')?.textContent).toBe('改动还没保存')
-    expect(document.querySelectorAll('.ln-unsaved-notice button')).toHaveLength(2)
+    expect(document.querySelectorAll('[role="alertdialog"] button')).toHaveLength(2)
     const [cancel, accept] = buttons()
     expect(cancel.textContent).toBe('继续编辑')
     expect(cancel.classList.contains('is-primary')).toBe(true)

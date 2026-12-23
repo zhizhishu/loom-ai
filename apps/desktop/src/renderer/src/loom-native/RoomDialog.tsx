@@ -102,8 +102,8 @@ export function GroupNameField({ name, disabled, onChange }: {
   return <>
     <input aria-label={uiAttribute('群聊名称')} placeholder={uiAttribute('不填就用成员的名字')} maxLength={GROUP_NAME_MAX_LENGTH}
       disabled={disabled} value={name ?? ''} onChange={event => onChange(event.target.value)}/>
-    <small className="ln-name-count" style={{ display: 'block' }}>{counter.shown}</small>
-    <small className="ln-name-limit" style={{ display: 'block' }} aria-live="polite">{counter.atLimit ? GROUP_NAME_LIMIT_NOTICE : ''}</small>
+    <small className="ln-name-count">{counter.shown}</small>
+    <small className="ln-name-limit" aria-live="polite">{counter.atLimit ? GROUP_NAME_LIMIT_NOTICE : ''}</small>
   </>
 }
 
@@ -422,7 +422,7 @@ export function CloudPeopleSection({ users, memberUserIds, busyUserId, disabled,
 }) {
   const rows = cloudPeopleRows(users, memberUserIds)
   const locked = !!disabled || busyUserId !== null
-  return <section className="ln-cloud-people" aria-label={uiAttribute('人员')}>
+  return <section data-cloud-people aria-label={uiAttribute('人员')}>
     <div className="ln-panel-title"><h3>{uiAttribute('人员')}</h3><small>{uiAttribute('来自服务端，不参与助手分工')}</small></div>
     <div className="ln-room-people">
       {rows.map(({ user, inCamp }) => {

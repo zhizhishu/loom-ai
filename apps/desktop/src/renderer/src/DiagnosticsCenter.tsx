@@ -405,7 +405,7 @@ export function DiagnosticsCenter({
       <SettingsSection className="ln-diagnostics ln-diagnostics-issues" id="diagnostics-issues" title={issues.length ? uiAttribute("需要处理") : uiAttribute("旧配置")}>
         {issues.map((check) => (
             check.subjectKind === 'legacy_runtime_environment'
-              ? <div key={check.id} className="ln-env-migration">
+              ? <div key={check.id}>
                   <LegacyEnvironmentIssue check={check} disabled={disabled} onHandled={async () => setReport(await readReport(client))} />
                 </div>
               : <DiagnosticIssue

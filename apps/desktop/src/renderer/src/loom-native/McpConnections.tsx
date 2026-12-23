@@ -8,6 +8,7 @@ import { Icon, IconButton } from './icons'
 import { uiAttribute, useUiText } from '../interface-language'
 import { ExternalMcpSettingsCard } from './ExternalMcpSettingsCard'
 import './plugin-marketplace.css'
+import './mcp-connections.css'
 
 export function McpLocationField({ value, theme, onChange, disabled, testId }: {
   value: McpExecutionLocation; theme: 'day' | 'night'; disabled: boolean

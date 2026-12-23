@@ -261,7 +261,7 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
     {onBack && <button className="quiet-button runtime-startup-back" type="button" disabled={busy === 'save' || pi.saving}
       onClick={() => { void requestLeave().then(allowed => { if (allowed) onBack() }) }}><DialogControlIcon name="back" />{backLabel ?? uiAttribute('智能体')}</button>}
     {!nativeTheme && <header className="runtime-startup-heading">
-      <span className="runtime-product-logo" aria-hidden="true"><img src={PRODUCT_RUNTIME_LOGOS[runtimeKind]} alt="" /></span>
+      <span className="ln-runtime-mark" aria-hidden="true"><img src={PRODUCT_RUNTIME_LOGOS[runtimeKind]} width={27} height={27} alt="" /></span>
       <div><h1>{label}</h1><p><UiText zh={"启动设置"} /></p></div>
     </header>}
     {busy === 'load' && <p role="status"><UiText zh={"正在读取…"} /></p>}
@@ -277,8 +277,8 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
         <p>{conflict.label}<UiText zh={"也在别处修改过。请选择要保留的版本，其他更改不会丢失。"} /></p>
         <p className="runtime-conflict-value"><UiText zh={"另一处的修改："} />{conflictValue(conflict)}</p>
         <div className="runtime-conflict-actions">
-          <button className="quiet-button runtime-conflict-use-mine" type="button" disabled={locked} onClick={() => resolveConflict(conflict, true)}><UiText zh={"保留我的修改"} /></button>
-          <button className="quiet-button runtime-conflict-use-external" type="button" disabled={locked} onClick={() => resolveConflict(conflict, false)}><UiText zh={"采用另一处的修改"} /></button>
+          <button className="quiet-button" data-runtime-conflict-choice="mine" type="button" disabled={locked} onClick={() => resolveConflict(conflict, true)}><UiText zh={"保留我的修改"} /></button>
+          <button className="quiet-button" data-runtime-conflict-choice="external" type="button" disabled={locked} onClick={() => resolveConflict(conflict, false)}><UiText zh={"采用另一处的修改"} /></button>
         </div>
       </div>)}
       <footer className="runtime-startup-actions member-editor-save-row">
@@ -293,7 +293,7 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
   </section></Activity>
     {nativeTheme ? <SurfaceDialog open={confirmLeave} title={uiAttribute('放弃更改？')} description={uiAttribute('连接设置还没保存')} theme={nativeTheme} onClose={() => finishLeave(false)} className="ln-room-dialog"><div className="ln-room-content"><footer className="ln-form-actions"><button type="button" className="ln-action" onClick={() => finishLeave(false)}>{uiAttribute('继续编辑')}</button><button type="button" className="ln-action is-primary" onClick={() => finishLeave(true)}>{uiAttribute('放弃更改')}</button></footer></div></SurfaceDialog> : <Dialog.Root open={confirmLeave} onOpenChange={(open) => { if (!open) finishLeave(false) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay app-dialog-overlay" /><AppDialogContent width="compact" tone="attention">
       <AppDialogHeader title={uiAttribute("放弃更改？")} description={uiAttribute("启动设置还没保存")} />
-      <AppDialogFooter><button className="quiet-button" data-dialog-autofocus onClick={() => finishLeave(false)}><UiText zh={"继续编辑"} /></button><button className="danger-button" onClick={() => finishLeave(true)}><UiText zh={"放弃更改"} /></button></AppDialogFooter>
+      <AppDialogFooter><button className="quiet-button" data-dialog-autofocus onClick={() => finishLeave(false)}><UiText zh={"继续编辑"} /></button><button className="ln-action is-danger" onClick={() => finishLeave(true)}><UiText zh={"放弃更改"} /></button></AppDialogFooter>
     </AppDialogContent></Dialog.Portal></Dialog.Root>}
   </>
 }

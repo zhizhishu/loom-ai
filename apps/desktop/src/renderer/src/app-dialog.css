@@ -1,4 +1,15 @@
 @layer components {
 .app-dialog-title { overflow-wrap: anywhere; }
 .app-dialog-close { flex: none; }
+.compact-close {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0;
+  border-radius: var(--ln-radius-control, 9px); color: var(--ln-muted, var(--wp-muted, var(--muted)));
+  background: transparent; cursor: pointer;
+}
+.compact-close:hover { color: var(--ln-text, var(--wp-ink, var(--ink))); background: var(--ln-hover, var(--wp-hover, var(--surface-hover))); }
+.compact-close .dialog-glyph { width: 17px; height: 17px; }
+.app-dialog-footer-copy { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; color: var(--ln-muted, var(--wp-muted, var(--muted))); font-size: 12px; line-height: 1.6; }
+@media (max-width: 520px), (pointer: coarse) {
+  .compact-close { min-width: 44px; min-height: 44px; }
+}
 }

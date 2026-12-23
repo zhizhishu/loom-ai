@@ -253,7 +253,8 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
   it('thins the glass layer on phones instead of keeping desktop backdrop cost', () => {
     const at390 = phoneApplicableCss(nativeCss) + '\n' + phoneApplicableCss(productCss)
     expect(at390).not.toMatch(/\.ln-(?:sidebar|inspector)\s*(?:,[^{]*)?\{[^}]*backdrop-filter:\s*blur\(/)
-    expect(phone).toMatch(/\.ln-surface-dialog\{background:var\(--ln-bg\);backdrop-filter:none;/)
+    const controls = phoneApplicableCss(read('apps/desktop/src/renderer/src/loom-native/controls.css'))
+    expect(controls).toMatch(/\.ln-surface-dialog\s*\{[^}]*background:\s*var\(--ln-bg\);[^}]*backdrop-filter:\s*none;/)
     expect(phone).toMatch(/\.ln-composer\{backdrop-filter:blur\(12px\);/)
   })
 

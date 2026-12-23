@@ -23,23 +23,11 @@
 .about-update-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 8px; }
 .about-update-status { display: flex; gap: 8px; align-items: start; margin: 20px 0 0 47px; color: var(--muted); }
 .about-update-status > div { min-width: 0; }
-.about-update-status-icon { width: 15px; height: 15px; flex: 0 0 15px; margin-top: 3px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .about-update-status strong { font-size: 13px; line-height: 1.7; font-weight: 500; color: var(--ink); }
 .about-update-status p { font-size: 12px; line-height: 1.65; margin: 5px 0 0; color: var(--muted); max-width: 66ch; }
 .about-update-status.is-error,
 .about-update-status.is-error strong { color: var(--danger); }
 .about-update-status.is-success > svg { color: var(--success); }
-.about-download-progress { display: grid; gap: 8px; margin: 16px 0 0 47px; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.about-download-progress-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.about-download-progress strong { font-size: 12px; font-weight: 550; color: var(--ink); }
-.about-download-speed { justify-self: end; }
-.about-download-progress progress { width: 100%; display: block; height: 5px; appearance: none; border: 0; border-radius: 4px; background: var(--surface-muted); accent-color: var(--update-progress-fill); overflow: hidden; }
-.about-download-progress progress::-webkit-progress-bar { background: var(--surface-muted); border-radius: 4px; }
-.about-download-progress progress::-webkit-progress-value { background: var(--update-progress-fill); border-radius: 4px; }
-.about-download-progress progress::-moz-progress-bar { background: var(--update-progress-fill); border-radius: 4px; }
-.about-update-fallback { display: flex; flex-wrap: wrap; gap: 16px; margin: 12px 0 0 70px; }
-.about-update-fallback a { font-size: 11.5px; color: var(--muted); text-underline-offset: 3px; }
-.about-update-fallback a:hover { color: var(--ink); }
 .about-updates-settings .about-release-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 18px; }
 .about-updates-settings .about-release-heading h2 { font-size: 15px; margin: 0; line-height: 1.5; font-weight: 600; }
 .about-release-tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; }
@@ -47,7 +35,6 @@
 .about-release-tabs button:hover { color: var(--ink); }
 .about-release-tabs button[aria-selected="true"] { color: var(--ink); background: var(--neutral-selected); font-weight: 550; }
 .about-release-tabs button span { font-variant-numeric: tabular-nums; margin-left: 4px; }
-.about-release-panel[hidden] { display: none; }
 .about-release-version { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .about-release-body { display: grid; min-width: 0; gap: 18px; }
 .about-release-header p { margin: 0; font-size: 11px; line-height: 1.45; color: var(--muted); }
@@ -58,27 +45,18 @@
 .about-updates-settings .about-release-notes :where(pre, table) { max-width: 100%; }
 .about-updates-settings .about-release-notes pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .about-release-empty { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
-.about-history { border-top: 1px solid var(--line); padding-top: 10px; color: var(--muted); }
-.about-history summary { min-height: 32px; display: flex; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 11.5px; }
-.about-history summary::-webkit-details-marker { display: none; }
-.about-history summary svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.about-history[open] summary svg { transform: rotate(180deg); }
 .about-facts { display: grid; gap: 10px; font-size: 11.5px; margin: 12px 0; }
 .about-facts > div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; }
 .about-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .about-updates-settings :is(button,summary,a):focus-visible { text-decoration: underline; text-underline-offset: 3px; }
-.about-update-spinner { width: 11px; height: 11px; border: 1.5px solid color-mix(in srgb, currentColor 36%, transparent); border-top-color: currentColor; border-radius: 50%; animation: about-update-spin 650ms linear infinite; }
-@keyframes about-update-spin { to { transform: rotate(360deg); } }
 @media (max-width: 920px) {
   .about-updates-topline { align-items: flex-start; flex-wrap: wrap; }
   .about-update-actions { margin-left: 47px; flex-wrap: wrap; justify-content: flex-start; }
 }
 @media (max-width: 600px) {
   .about-identity strong { font-size: 18px; }
-  .about-update-status, .about-download-progress, .about-update-actions { margin-left: 0; }
-  .about-update-fallback { margin-left: 23px; }
+  .about-update-status, .about-update-actions { margin-left: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .about-update-spinner { animation: none; } }
 
 @media (max-width: 600px) {
   .about-identity { gap: 12px; }
@@ -101,9 +79,6 @@
 .runtime-startup-form input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .runtime-startup-form input[aria-invalid="true"] { border-color: var(--danger); }
 .runtime-startup-inspection { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; }
-.runtime-startup-result { min-width: 0; color: var(--success); font-size: 12px; overflow-wrap: anywhere; }
-.runtime-startup-result.is-warning { color: var(--attention); }
-.runtime-startup-result.is-error { color: var(--danger); }
 .runtime-startup-version { margin-left: 10px; color: var(--muted); font-size: 11px; }
 .runtime-startup-actions { padding-top: 24px; margin-top: 28px; border-top: 1px solid var(--line); }
 .runtime-startup-actions .member-editor-save { color: var(--ink); background: var(--surface-muted); }

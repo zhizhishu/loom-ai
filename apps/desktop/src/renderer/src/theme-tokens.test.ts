@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 const css = [
   '../../../../../packages/ui/src/theme.css',
   './styles.css',
+  './file-preview-tab-icon.css',
   './safe-markdown.css'
 ].map((path) => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n').replace(/\r\n/g, '\n')
 const requiredTokens = [

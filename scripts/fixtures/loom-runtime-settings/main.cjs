@@ -207,7 +207,7 @@ app.whenReady().then(async () => {
     await wait("!!document.querySelector('.runtime-save-conflict')")
     assert(await js(`document.querySelector('${save}').disabled`))
     assert.equal(await js("document.querySelector('.runtime-startup-path input').value"), 'C:/LOOM-QA/local-codex.exe')
-    await click('.runtime-conflict-use-mine')
+    await click('[data-runtime-conflict-choice="mine"]')
     await click(save)
     await wait("document.querySelector('.member-editor-save-status')?.textContent.includes('已保存')")
     const rebased = await js('runtimeSettingsQA.writes[2]')

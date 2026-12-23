@@ -1,0 +1,16 @@
+@layer components {
+.file-preview-tab-icon { width: 14px; height: 14px; flex: 0 0 14px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; opacity: .9; }
+.resource-reference-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  align-self: baseline;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+  transform: translateY(2px);
+  opacity: .84;
+}
+}

@@ -1,3 +1,4 @@
+import './capability-hub-panels.css'
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import type { ThreadClient } from '../camp-client'
 import { uiAttribute, useUiText } from '../interface-language'

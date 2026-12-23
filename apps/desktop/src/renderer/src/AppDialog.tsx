@@ -117,27 +117,6 @@ export function AppDialogFooter({ children, note, leading }: {
   )
 }
 
-export function AppDialogFactGrid({ children }: { children: ReactNode }): React.JSX.Element {
-  return <dl className="app-dialog-fact-grid">{children}</dl>
-}
-
-export function AppDialogFact({ label, children }: { label: ReactNode; children: ReactNode }): React.JSX.Element {
-  return <div className="app-dialog-fact"><dt>{label}</dt><dd>{children}</dd></div>
-}
-
-export function AppDialogImpactList({ children }: { children: ReactNode }): React.JSX.Element {
-  return <ul className="app-dialog-impact-list">{children}</ul>
-}
-
-export function AppDialogImpact({ tone = 'neutral', label, children }: {
-  tone?: 'neutral' | 'delete' | 'keep' | 'warning'
-  icon?: AppDialogIconName
-  label: ReactNode
-  children: ReactNode
-}): React.JSX.Element {
-  return <li className={`app-dialog-impact is-${tone}`}><span>{label}</span><p>{children}</p></li>
-}
-
 export function DialogControlIcon({ name }: { name: 'close' | 'chevron' | 'plus' | 'check' | 'save' | 'refresh' | 'settings' | 'eye' | 'eye-off' | 'back' | 'folder' | 'trash' }): React.JSX.Element {
   return <svg className="dialog-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {name === 'settings' ? <><path d="m8 3-.5 2-1.8 1-2-.5-1.5 2.6 1.4 1.5v2L2.2 13l1.5 2.6 2-.5 1.8 1L8 18h3l.6-1.9 1.8-1 2 .5L17 13l-1.4-1.4v-2L17 8.1l-1.6-2.6-2 .5-1.8-1L11 3Z" /><circle cx="9.6" cy="10.5" r="2.3" /></>

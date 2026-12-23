@@ -117,7 +117,7 @@ describe('RoomMembersDialog', () => {
       current: owner, users: async () => [owner, { id: 'u', role: 'member', displayName: '来宾' }],
       campMembers: async () => ['o', 'u'], removeCampMember
     })
-    const menus = document.querySelectorAll<HTMLButtonElement>('.ln-cloud-people .ln-room-more')
+    const menus = document.querySelectorAll<HTMLButtonElement>('[data-cloud-people] .ln-room-more')
     expect(menus).toHaveLength(1)
     await click(menus[0])
     await click(button('移出群聊', '[role="menu"]'))
