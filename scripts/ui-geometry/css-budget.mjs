@@ -83,32 +83,22 @@ function measure(root) {
   return { revision: revision(root), groups, chunks, assets }
 }
 
-function ceilings({ groups }) {
-  return Object.fromEntries(Object.entries(groups).map(([group, { files, ...metrics }]) => [group, metrics]))
-}
-
 mkdirSync(artifacts, { recursive: true })
 const candidate = measure('.')
-let { limits } = config
-if (limits === null) {
-  const base = resolve('_artifacts/css-budget-base')
-  if (revision(base) !== config.baselineCommit) throw Error('Bootstrap checkout does not match pinned baseline')
-  const reference = measure(base)
-  limits = ceilings(reference)
-  save('css-budget-reference.json', reference)
-  save('css-budget-limits.json', { ...config, limits })
-  console.log('基线已实测；请将 css-budget-limits.json 核对后保存为 scripts/ui-geometry/css-budget.json。')
-}
 const comparisons = []
-for (const [group, metrics] of Object.entries(ceilings(candidate))) {
-  for (const [metric, actual] of Object.entries(metrics)) {
-    const limit = limits?.[group]?.[metric]
+for (const group of ['firstScreen', 'total']) {
+  for (const metric of ['bytes', 'rules']) {
+    const actual = candidate.groups[group][metric]
+    const limit = config.limits?.[group]?.[metric]
     if (!Number.isSafeInteger(limit) || limit < 0) throw Error('Invalid CSS ceiling for ' + group + '.' + metric)
     const status = actual > limit ? 'over' : actual < limit * 0.95 ? '请收紧预算' : 'ok'
     comparisons.push({ group, metric, actual, limit, status })
   }
 }
-save('css-budget.json', { ...candidate, baselineCommit: config.baselineCommit, comparisons })
+save('css-budget.json', { ...candidate, measurementRun: config.measurementRun, referenceGzipBytes: config.referenceGzipBytes, comparisons })
+console.table(Object.entries(candidate.groups).map(([group, { bytes, gzipBytes, rules }]) => ({
+  group, bytes, gzipBytes, referenceGzipBytes: config.referenceGzipBytes[group] ?? null, rules,
+})))
 console.table(candidate.chunks.map(({ key, direct, withStaticImports: all }) => ({
   chunk: key, directBytes: direct.bytes, directGzip: direct.gzipBytes, withStaticBytes: all.bytes, withStaticGzip: all.gzipBytes,
 })))

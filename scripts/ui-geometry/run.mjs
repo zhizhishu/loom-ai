@@ -42,8 +42,24 @@ async function run() {
       await browser.send('Input.dispatchKeyEvent',{type:'keyDown',...p}); await browser.send('Input.dispatchKeyEvent',{type:'keyUp',...p})
     }
     const settings = async () => { await shortcut(',', 'Comma',188); await wait('#notification-push-bark-server') }
-    const settle = () => browser.evaluate('document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)))))')
-    const capture = (s, stage) => browser.capture(join(out,s.id+'-'+stage+'.png'))
+    const settle = async row => {
+      const timedOut = await browser.evaluate(`(async () => {
+        await document.fonts.ready
+        let timer
+        const expired = await Promise.race([
+          Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))).then(() => false),
+          new Promise(r => { timer = setTimeout(() => r(true), 1500) })
+        ])
+        clearTimeout(timer)
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+        return expired
+      })()`)
+      if (timedOut) row.animationsTimedOut = true
+    }
+    const capture = async (row, stage) => {
+      await settle(row)
+      await browser.capture(join(out,row.id+'-'+stage+'.png'))
+    }
     for (const s of scenes) {
       const row = { ...s, phases:{} }; report.scenes.push(row)
       const pair = s.id.slice(0,s.id.lastIndexOf('-'))
@@ -64,7 +80,7 @@ async function run() {
           }
         }
         async function record(p) {
-          stage = p; await settle()
+          stage = p; await settle(row)
           const result = await browser.evaluate('('+measure.toString()+')('+JSON.stringify(p)+','+s.width+')')
           if (browser.errors.length) throw Error(browser.errors.join('\n'))
           if (p === 'inspector' && s.width >= 1024 && s.panel === 'min' && Math.abs(result.observations.inspectorWidth-245)>1)
@@ -84,7 +100,7 @@ async function run() {
             found.add(f.key)
           }
           row.phases[p] = result
-          if (args.includes('--capture') || result.failures.length) await capture(s,p)
+          if (args.includes('--capture') || result.failures.length) await capture(row,p)
         }
         stage='chat'
         await browser.evaluate(sel('[data-message-id="answer"] .ln-thinking-toggle')+'.scrollIntoView({block:"center",behavior:"instant"})')
@@ -111,7 +127,7 @@ async function run() {
         await settings(); await record('settings')
         if (args.includes('--capture')) {
           await browser.evaluate(sel('#notification-push-bark-server')+'.scrollIntoView({block:"center",behavior:"instant"})')
-          await settle(); await capture(s,'settings-push')
+          await capture(row,'settings-push')
         }
         stage = 'devices'
         if (await browser.evaluate(sel('.ln-settings-panel')+'?.hidden')) await click('.ln-settings-toggle')
@@ -133,7 +149,7 @@ async function run() {
       } catch (err) {
         const error = String(err?.stack ?? err)
         report.errors.push({scene:s.id,stage,error}); console.error(s.id+' / '+stage+': '+error.slice(0,350))
-        await capture(s,stage+'-error').catch(()=>{})
+        await capture(row,stage+'-error').catch(()=>{})
       }
     }
   } catch (err) { report.errors.push({ stage:'launch', error:String(err?.stack ?? err) }) }
