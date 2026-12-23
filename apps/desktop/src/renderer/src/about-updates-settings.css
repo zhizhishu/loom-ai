@@ -1,0 +1,23 @@
+@layer components {
+.about-update-status-icon { width: 16px; height: 16px; flex: none; margin-top: 4px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.about-download-progress { display: grid; min-width: 0; gap: 8px; margin-block-start: 16px; color: var(--ln-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.about-download-progress-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.about-download-progress strong { color: var(--ln-text); font-weight: 550; }
+.about-download-speed { justify-self: end; }
+.about-download-progress progress { width: 100%; display: block; height: 4px; appearance: none; border: 0; border-radius: 4px; background: var(--ln-card); accent-color: var(--update-progress-fill, var(--ln-blue)); overflow: hidden; }
+.about-download-progress progress::-webkit-progress-bar { background: var(--ln-card); }
+.about-download-progress progress::-webkit-progress-value { background: var(--update-progress-fill, var(--ln-blue)); }
+.about-download-progress progress::-moz-progress-bar { background: var(--update-progress-fill, var(--ln-blue)); }
+.about-update-fallback { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; }
+.about-update-fallback a { color: var(--ln-muted); font-size: 12px; text-underline-offset: 3px; }
+.about-update-fallback a:hover { color: var(--ln-text); }
+.about-release-panel[hidden] { display: none; }
+.about-history { border-top: 1px solid var(--ln-line); padding-top: 12px; color: var(--ln-muted); }
+.about-history summary { min-height: 44px; display: flex; gap: 8px; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 12px; }
+.about-history summary::-webkit-details-marker { display: none; }
+.about-history summary svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.about-history[open] summary svg { transform: rotate(180deg); }
+.about-update-spinner { width: 12px; height: 12px; border: 1.5px solid color-mix(in srgb, currentColor 36%, transparent); border-top-color: currentColor; border-radius: 50%; animation: about-update-spin 650ms linear infinite; }
+@keyframes about-update-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .about-update-spinner { animation: none; } }
+}

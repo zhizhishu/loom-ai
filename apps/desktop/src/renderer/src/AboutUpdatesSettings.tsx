@@ -19,6 +19,7 @@ import { FormMessage } from './loom-native/Controls'
 import type { AppUpdateActionError, AppUpdatesController } from './useAppUpdates'
 import { UiText, uiAttribute, useInterfaceLanguage } from './interface-language'
 import './loom-native/settings-page.css'
+import './about-updates-settings.css'
 
 export function AboutUpdatesSettings({
   updates
