@@ -2,7 +2,6 @@
 .ln-runtime-card-top>div{flex:1}
 .ln-runtime-card-top h3{margin:0 0 3px;font-size:14px;font-weight:650}
 .ln-runtime-state{font-size:11px;color:var(--ln-muted)}
-.ln-runtime-card.is-ready .ln-runtime-state,.ln-runtime-card.is-ready .ln-runtime-card-top>svg{color:#328363}
 .ln-runtime-install-hint{display:flex;flex-direction:column;align-items:flex-start;gap:6px;box-sizing:border-box;min-width:0;max-width:100%;margin:0 0 13px;padding:10px 11px;border-radius:10px;background:var(--ln-soft-fill);color:var(--ln-muted);overflow-wrap:anywhere}
 .ln-runtime-install-hint p{margin:0;min-width:0;max-width:100%;font-size:11px;line-height:1.7;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
 .ln-runtime-install-hint .ln-runtime-install-guide-link{max-width:100%;font-size:11px;line-height:1.7;color:var(--ln-blue);white-space:normal;overflow-wrap:anywhere;word-break:break-word}
