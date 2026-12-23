@@ -5,6 +5,7 @@ import { useCurrentUserProfile } from '../CurrentUserProfile'
 import type { CloudUser } from '../business-environment'
 import { useUiText } from '../interface-language'
 import { Icon } from './icons'
+import './profile-menu.css'
 
 /**
  * The account menu behind the rail's avatar, in the style of Mikka's workspace menu:

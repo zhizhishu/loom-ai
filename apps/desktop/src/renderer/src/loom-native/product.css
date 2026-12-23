@@ -173,6 +173,8 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 
 /* A single contextual workspace; readable materials instead of repeated drawers. */
 .ln-workspace-dock .ln-inspector-header{height:62px;flex-basis:62px;gap:12px;padding:8px 16px}
+/* 窄面板时让标题让位（省略号截断），右侧动作整组不压缩；「通行证 · N」不许被挤成一字一行。 */
+.ln-workspace-dock .ln-dock-heading{flex:1 1 auto}.ln-inspector-header-actions{flex:0 0 auto}.ln-inspector-header-actions>.ln-text-action{white-space:nowrap;flex:0 0 auto}
 .ln-dock-heading{display:flex;flex-direction:column;gap:2px;min-width:0}.ln-dock-heading strong{font-size:14px;font-weight:650}.ln-dock-heading small{font-size:12px;color:var(--ln-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
 /* Current-conversation identity sits above the dock, so the workspace heading
    and the four tabs begin about one third of the visible panel height lower.

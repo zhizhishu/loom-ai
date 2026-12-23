@@ -1,7 +1,6 @@
 /* LOOM 设置工作台的样式（loom-native 自有实现，本文件是设置页唯一的页级样式表）。
  *
- * 作用域：除 .ln-sr-only 工具类与头像菜单（Portal 里的 .ln-profile-menu*——它是设置的唯一
- * 入口菜单，只此一处被样式化）之外，所有规则都挂在 .ln-settings（设置页根）、设置内嵌
+ * 作用域：除 .ln-sr-only 工具类之外，所有规则都挂在 .ln-settings（设置页根）、设置内嵌
  * 业务面板的既有类名，或 .ln-memory-library / .ln-paired-device 这些设置自有组件根之下。
  * 不新增全局 native/product/theme 规则，不影响其它工作区。
  *
@@ -432,66 +431,6 @@
 }
 @media (forced-colors:active){
   .ln-settings-language label.selected{border:1px solid Highlight}
-}
-
-/* ───────────────────────── 头像菜单（设置的唯一入口） ─────────────────────────
- * 轨道头像向上弹的菜单。Portal 挂在 .ln-portal 下，视觉沿用 product.css 的菜单家族
- * （.ln-choice-menu 的玻璃材料、13px 圆角、35px 行高）。 */
-.ln-portal .ln-profile-menu{
-  z-index:210;
-  min-width:196px;
-  max-width:min(280px,calc(100vw - 24px));
-  padding:5px;
-  border:1px solid var(--ln-glass-line);
-  border-radius:13px;
-  background:var(--ln-glass-raised);
-  backdrop-filter:blur(var(--ln-material-blur));
-  -webkit-backdrop-filter:blur(var(--ln-material-blur));
-  box-shadow:var(--ln-elevation);
-}
-.ln-profile-menu-label{
-  padding:7px 9px 5px;
-  font-size:11px;
-  color:var(--ln-muted);
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.ln-profile-menu-item{
-  display:flex;
-  align-items:center;
-  gap:9px;
-  min-height:35px;
-  padding:7px 10px;
-  border-radius:8px;
-  font-size:13px;
-  color:var(--ln-text);
-  cursor:pointer;
-  outline:none;
-}
-.ln-profile-menu-item[data-highlighted]{
-  background:var(--ln-state-hover,var(--ln-soft-fill));
-}
-.ln-profile-menu-item:focus-visible{
-  background:var(--ln-state-hover,var(--ln-soft-fill));
-  outline:2px solid var(--ln-focus);
-  outline-offset:-2px;
-}
-.ln-profile-menu-item>span{
-  flex:1;
-  min-width:0;
-}
-.ln-profile-menu-item>kbd{
-  font-size:11px;
-  color:var(--ln-muted);
-}
-.ln-profile-menu-item.is-danger{
-  color:var(--ln-danger);
-}
-.ln-profile-menu-separator{
-  height:1px;
-  margin:5px 4px;
-  background:var(--ln-soft-line);
 }
 
 /* ───────────────────────── 登录设备行 ─────────────────────────
