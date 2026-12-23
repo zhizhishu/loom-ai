@@ -5,7 +5,7 @@
 /* 窗口与三栏用中性格子（--ln-bg / --ln-side）直接铺色：不再铺装饰渐变，
    也不给常驻面板挂 backdrop-filter；只有真正浮在内容上的浮层保留一层薄模糊。 */
 .ln-topbar{background:var(--ln-side)}
-.ln-frame{background:var(--ln-bg);border:1px solid var(--ln-glass-line);box-shadow:0 1px 2px #0000000a}
+.ln-frame{background:var(--ln-bg);border:1px solid var(--ln-glass-line);box-shadow:var(--ln-shadow)}
 .ln-sidebar{background:var(--ln-side)}
 .ln-conversation{background:var(--ln-bg)}
 .ln-app .ln-choice,.ln-portal .ln-choice{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;max-width:100%;padding:4px 8px;border:0;border-radius:var(--ln-radius-md);background:var(--ln-soft-fill);box-shadow:none;font-size:12px;white-space:nowrap;text-align:left}
@@ -176,7 +176,7 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 .ln-dock-hero-copy strong{font-size:14px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ln-dock-hero-copy small{font-size:12px;color:var(--ln-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.ln-dock-tabs{display:flex;gap:4px;margin:0 16px 12px;padding:4px;background:var(--ln-soft-fill);border-radius:12px;flex:0 0 auto}.ln-dock-tabs>button{display:flex;flex:1;min-width:0;align-items:center;justify-content:center;gap:7px;height:34px;padding:5px 8px;color:var(--ln-muted);border-radius:9px;font-size:13px;white-space:nowrap}.ln-dock-tabs>button.is-selected{color:var(--ln-text);background:var(--ln-glass-raised);box-shadow:0 1px 4px #0000000a}.ln-dock-tabs>button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ln-dock-tabs i{font-style:normal;font-size:10px;line-height:16px;min-width:16px;border-radius:8px;background:#155dff0f;color:var(--ln-blue);font-variant-numeric:tabular-nums}
+.ln-dock-tabs{display:flex;gap:4px;margin:0 16px 12px;padding:4px;background:var(--ln-soft-fill);border-radius:12px;flex:0 0 auto}.ln-dock-tabs>button{display:flex;flex:1;min-width:0;align-items:center;justify-content:center;gap:7px;height:34px;padding:5px 8px;color:var(--ln-muted);border-radius:9px;font-size:13px;white-space:nowrap}.ln-dock-tabs>button.is-selected{color:var(--ln-text);background:var(--ln-glass-raised);box-shadow:var(--ln-shadow)}.ln-dock-tabs>button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ln-dock-tabs i{font-style:normal;font-size:10px;line-height:16px;min-width:16px;border-radius:8px;background:#155dff0f;color:var(--ln-blue);font-variant-numeric:tabular-nums}
 .ln-dock-context{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 16px 14px;min-height:28px}.ln-dock-context .ln-choice-trigger{background:transparent;font-size:12px;min-width:0;max-width:100%;white-space:nowrap;flex:none}.ln-dock-context .ln-choice-trigger:hover{background:var(--ln-soft-fill)}
 .ln-dock-view-switch{display:flex;gap:3px}.ln-dock-view-switch>button{white-space:nowrap;flex:none;font-size:12px;padding:4px 8px;border-radius:7px;color:var(--ln-muted)}.ln-dock-view-switch>button[aria-pressed=true]{background:var(--ln-soft-fill);color:var(--ln-text)}
 .ln-dock-empty{display:flex;flex-direction:column;align-items:center;gap:12px;padding:46px 24px;color:var(--ln-muted);text-align:center}.ln-dock-empty>svg{opacity:.55}.ln-dock-empty strong{font-size:14px;color:var(--ln-text);font-weight:550}.ln-dock-empty p{max-width:290px;font-size:13px;line-height:1.8}.ln-dock-empty .ln-action{margin-top:3px}
