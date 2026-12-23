@@ -215,7 +215,7 @@ export function ArtifactWorkspacePreviewEntry({ threadId, reference, onOpened = 
       disabled={opening} aria-busy={opening} onClick={() => { void open() }}
     >{opening ? '正在打开当前工作区网页…' : '当前工作区网页预览'}</button>
     <p className="ln-artifact-fact-note">同名当前文件，不是归档；任务若在独立工作目录生成，此处可能没有该文件。</p>
-    {failure !== null && <p className="ln-artifact-error" role="alert">{failure}</p>}
+    {failure !== null && <div className="ln-artifact-error" role="alert">{failure}</div>}
   </div>
 }
 
@@ -635,8 +635,10 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
           {!contextAvailable && <div className="ln-artifact-state" role="alert">{uiAttribute("工作记录已更新，请刷新后再验收。")}<button type="button" className="ln-artifact-retry" onClick={()=>{void onRefresh().catch(error=>setFailure(readErrorMessage(error, uiAttribute("刷新失败"))))}}>{uiAttribute("刷新记录")}</button></div>}
           <div className="ln-artifact-body">
             <div className="ln-artifact-document">
-              <h2 className="ln-artifact-doc-title">{documentTitle}</h2>
-              <p className="ln-artifact-doc-meta">{bundle.mission.title} · {new Date(artifact.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} {uiAttribute("更新")}</p>
+              <header className="ln-artifact-doc-heading">
+                <h2 className="ln-artifact-doc-title">{documentTitle}</h2>
+                <small className="ln-artifact-doc-meta">{bundle.mission.title} · {new Date(artifact.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} {uiAttribute("更新")}</small>
+              </header>
               <div ref={documentText} className="ln-artifact-selectable">{documentBody}</div>
             </div>
 
@@ -775,13 +777,13 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                     {pending ? uiAttribute("正在核对…") : attempt !== null ? uiAttribute("核对上次提交") : draft.verdict === 'accepted' ? uiAttribute("确认接受") : uiAttribute("确认退回")}
                   </button>
                   <button
-                    type="button" className="ln-artifact-cancel" disabled={pending || attempt !== null}
+                    type="button" disabled={pending || attempt !== null}
                     onClick={() => { saveDraft(null); setFailure(null) }}
                   >{uiAttribute("取消")}</button>
                 </div>
               </form>}
 
-              {failure !== null && <p className="ln-artifact-error" role="alert">{failure}</p>}
+              {failure !== null && <div className="ln-artifact-error" role="alert">{failure}</div>}
             </aside>
           </div>
         </Dialog.Content>

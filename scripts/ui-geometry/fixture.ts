@@ -35,6 +35,8 @@ export function showPendingApproval(value: boolean) {
 const request = async (method: string) => {
   switch (method) {
     case 'members.list': return agents
+    case 'memory.list': return { memories: [], capacities: [] }
+    case 'memory.hearthReviewItems.list': return []
     case 'navigation.snapshot': return { schemaVersion: 3, projects: [], quickChat: { recentThreads: [{ ...thread, defaultLead: agents[0], lastActivityAt: end }], totalThreadCount: 1 } }
     case 'threads.open': return { ...snapshot, approvals: pendingApproval ? [approval] : [] }
     case 'camps.memberTimeline': return [{ eventId: 'joined', eventType: 'camp.member_added', payload: { agentId: agents[1].agentId }, createdAt: at, globalSequence: 2 }]

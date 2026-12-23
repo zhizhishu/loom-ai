@@ -8,6 +8,10 @@ on:
         description: Save screenshots of successful scenes as well
         type: boolean
         default: false
+      showcase:
+        description: Record the six showcase scenes (MP4, GIF and PNG)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,6 +40,20 @@ jobs:
           fi
       - name: Build production fixture
         run: pnpm exec vite build --config scripts/ui-geometry/vite.config.mjs
+      - name: Record showcase
+        if: github.event_name == 'workflow_dispatch' && inputs.showcase
+        run: CHROME_PATH="$(command -v google-chrome)" node scripts/ui-geometry/showcase.mjs
+      - name: Upload showcase
+        if: github.event_name == 'workflow_dispatch' && inputs.showcase
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ui-showcase
+          path: |
+            _artifacts/ui-geometry/showcase/wave17.mp4
+            _artifacts/ui-geometry/showcase/wave17.gif
+            _artifacts/ui-geometry/showcase/*.png
+          retention-days: 7
+          if-no-files-found: error
       - name: Inspect rendered pages
         env:
           CAPTURE: ${{ inputs.capture }}
@@ -54,6 +72,7 @@ jobs:
           path: |
             _artifacts/ui-geometry/*/report.json
             _artifacts/ui-geometry/*/*.png
+            !_artifacts/ui-geometry/showcase/**
           retention-days: 7
           if-no-files-found: ignore
 

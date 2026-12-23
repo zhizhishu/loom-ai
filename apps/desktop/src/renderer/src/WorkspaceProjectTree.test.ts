@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
+  WorkspaceProjectPane,
   workspaceTreeModelFromHostFailure,
   workspaceTreeModelFromHostPage,
   workspaceTreeVisible
@@ -89,9 +92,7 @@ describe('Desktop project tree wiring stays on one fixed read-only channel', () 
     expect(entry).toContain('}, { preserveTabbedPreview: true })')
   })
 
-  it('avoids the CSS rule that hides the tabbed preview pane', () => {
-    // styles.css hides `.file-preview-pane` only for a *direct* `.workspace-project-pane`
-    // child, so Desktop wraps the pane in `.workspace-project-slot`.
+  it('keeps the desktop slot separate from the directly mounted Web tree', () => {
     const tree = source('./WorkspaceProjectTree.tsx')
     expect(tree).toContain('className="workspace-project-slot"')
     expect(tree).toContain('{pane}</div>')
@@ -101,4 +102,15 @@ describe('Desktop project tree wiring stays on one fixed read-only channel', () 
   it('still reaches the tree through the existing preview pane mount', () => {
     expect(source('./FilePreviewContext.tsx')).toContain('<LiveWorkspaceProjectTree threadId={session.threadId}')
   })
+})
+
+it('keeps the complete nested filename available when its visible row is ellipsized', () => {
+  const name = '长文件名'.repeat(20) + '.txt'
+  const markup = renderToStaticMarkup(createElement(WorkspaceProjectPane, {
+    ownerName: 'desk', online: true, everLoaded: true, selected: 'src/' + name,
+    entries: [{ kind: 'dir', name: 'src', children: [{ kind: 'file', name }] }]
+  }))
+  expect(markup).toContain('aria-expanded="true"')
+  expect(markup).toContain('aria-current="true"')
+  expect(markup).toContain(`title="${name}">${name}</span>`)
 })
