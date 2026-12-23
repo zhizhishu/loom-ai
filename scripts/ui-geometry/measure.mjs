@@ -133,12 +133,19 @@ export function measure(phase, viewportWidth) {
   }
   if (phase === 'history') snapshot('activity-row', need('[data-run-id="run"]'))
   if (phase === 'review') { need('.ln-review-item'); need('.ln-review-grants summary') }
-  if (phase === 'profile' || phase === 'mcp' || phase === 'back') {
-    const e = phase === 'profile' ? root : need(phase === 'mcp' ? '.ln-mcp-probe [role=status] > span' : '[data-testid=surface-dialog-back]')
+  const popovers = {
+    profile: { matches: m => m.filled && Math.min(...m.padding) >= 4 },
+    back: { selector: '[data-testid=surface-dialog-back]', matches: m => m.display === 'flex' && m.horizontal >= 4 && m.height >= 32 },
+    mcp: { selector: '.ln-mcp-probe [role=status] > span', matches: m => m.filled && m.horizontal >= 4 && m.height >= 18 }
+  }
+  const target = popovers[phase]
+  if (target) {
+    const e = target.selector ? need(target.selector) : root
     const css = style(e), padding = ['paddingTop','paddingRight','paddingBottom','paddingLeft'].map(k => px(css[k]))
     const transparent = css.backgroundColor === 'transparent' || /(?:,\s*0(?:\.0+)?\)|\/\s*0%?\))$/.test(css.backgroundColor)
-    const ok = !transparent && Math.min(...padding) >= 4 && (phase !== 'back' || css.display.includes('flex'))
-    if (!ok) fail('G5', phase, { background: css.backgroundColor, display: css.display, padding })
+    const metrics = { background: css.backgroundColor, filled: !transparent, display: css.display, padding,
+      horizontal: Math.min(padding[1], padding[3]), height: rect(e).height }
+    if (!target.matches(metrics)) fail('G5', phase, metrics)
     snapshot(phase,e)
   }
   if (viewportWidth <= 520) {
