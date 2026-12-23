@@ -93,9 +93,56 @@ try {
     await browser.click(button)
     await browser.wait(q('.ln-settings-title') + '?.textContent === ' + JSON.stringify(label))
   }
-  async function preferences() {
-    await click('.ln-user-button'); await click('.ln-profile-menu [aria-keyshortcuts]')
-    await wait('.ln-settings-body'); await section('偏好设置'); await wait('#notification-push-bark-server')
+  function observeSettingsEntry() {
+    const describe = e => {
+      if (!(e instanceof Element)) return null
+      const control = e.closest('button,[role=menuitem]')
+      return { tag: e.localName, classes: [...e.classList], control: control?.getAttribute('aria-label') || control?.textContent.trim().slice(0, 48) || null }
+    }
+    const point = selector => {
+      const el = document.querySelector(selector)
+      if (!el) return null
+      const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2
+      const hit = document.elementFromPoint(x, y)
+      return { x, y, target: describe(el), hit: describe(hit), ready: r.width > 0 && r.height > 0 && el.contains(hit) }
+    }
+    const events = [], types = ['pointerdown', 'pointerup', 'click']
+    const record = e => events.push({ type: e.type, pointer: e.pointerType, x: e.clientX, y: e.clientY,
+      target: describe(e.target), hit: describe(document.elementFromPoint(e.clientX, e.clientY)) })
+    for (const type of types) window.addEventListener(type, record, { capture: true, passive: true })
+    window.showcaseSettingsEntry = { point, finish(selector) {
+      for (const type of types) window.removeEventListener(type, record, true)
+      delete window.showcaseSettingsEntry
+      const frame = document.querySelector('.ln-frame')
+      return { viewport: [innerWidth, innerHeight], events, lastPoint: point(selector),
+        overlay: frame?.hasAttribute('data-inspector-overlay') ?? null,
+        children: [...(frame?.children || [])].map(e => ({ ...describe(e), width: e.getBoundingClientRect().width })),
+        bodyWidth: document.querySelector('.ln-settings-body')?.getBoundingClientRect().width ?? null,
+        section: document.querySelector('.ln-settings-title')?.textContent ?? null, savedSection: localStorage.getItem('loom.settings.section') }
+    } }
+  }
+  async function preferences(scene) {
+    await browser.evaluate('(' + observeSettingsEntry.toString() + ')()')
+    let target, opened = false
+    try {
+      for (target of ['.ln-user-button', '.ln-profile-menu [role=menuitem][aria-keyshortcuts]']) {
+        if (view.width > 520) { await click(target); continue }
+        await wait(target)
+        await browser.evaluate(q(target) + '.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"})')
+        const point = 'window.showcaseSettingsEntry.point(' + JSON.stringify(target) + ')'
+        await browser.wait(point + '?.ready')
+        const { x, y, ready } = await browser.evaluate(point)
+        if (!ready) throw Error('Settings touch target moved: ' + target)
+        await browser.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+        await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      }
+      await wait('.ln-settings-body'); opened = true
+    } finally {
+      const result = await browser.evaluate('window.showcaseSettingsEntry.finish(' + JSON.stringify(target) + ')')
+        .catch(error => ({ diagnosticError: String(error) }))
+      console.log(scene + ' settings entry ' + (opened ? 'opened: ' : 'failed: ') + JSON.stringify(result))
+    }
+    await section('偏好设置'); await wait('#notification-push-bark-server')
     await pause(700)
   }
   async function pushRows() {
@@ -113,7 +160,7 @@ try {
     await pause(1000)
   }
   async function settingsTour(prefix) {
-    await preferences(); await pushRows(); await still(prefix + '-device-push')
+    await preferences(prefix); await pushRows(); await still(prefix + '-device-push')
     await section('记忆'); await wait('.ln-mem-list')
   }
 
@@ -168,7 +215,8 @@ try {
     await wait('.ln-review-dock'); await pause(1000); await still('05-phone-approval')
     await click('.ln-review-open'); await wait('.ln-review-item'); await pause(900)
     await click('.ln-inspector [aria-label="关闭右侧面板"]')
-    await preferences(); await pushRows(); await end('05-phone-settings')
+    await browser.wait('!' + q('.ln-inspector'))
+    await preferences('05-phone'); await pushRows(); await end('05-phone-settings')
   })
   // A fresh document mounts the shell before settings imports its lazy styles, also at night.
   await open('night')
