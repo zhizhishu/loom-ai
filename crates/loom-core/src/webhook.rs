@@ -114,8 +114,7 @@ fn payload_recall_text(body: &str) -> Option<String> {
         return None;
     }
     let payload: Value = serde_json::from_str(payload).ok()?;
-    let fields = payload.as_object()?;
-    let mut out = String::new();
+    payload.as_object()?;
     fn append(value: &Value, depth: usize, out: &mut String) {
         const LIMIT: usize = 2048;
         if depth > 8 || out.len() >= LIMIT {
@@ -155,14 +154,12 @@ fn payload_recall_text(body: &str) -> Option<String> {
         }
     }
     fn id_key(key: &str) -> bool {
-        key.eq_ignore_ascii_case("id") || key.ends_with("Id") || key.ends_with("ID")
-            || key.ends_with("_id") || key.ends_with("_ids") || key.ends_with("Ids")
+        key.eq_ignore_ascii_case("id")
+            || key.eq_ignore_ascii_case("ids")
+            || ["Id", "ID", "_id", "_ids", "Ids", "IDs"].iter().any(|suffix| key.ends_with(*suffix))
     }
-    for (key, value) in fields {
-        if !id_key(key) {
-            append(value, 1, &mut out);
-        }
-    }
+    let mut out = String::new();
+    append(&payload, 0, &mut out);
     (!out.is_empty()).then_some(out)
 }
 
@@ -311,6 +308,27 @@ pub fn load_receipt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_or_unparseable_payload_falls_back_without_inventing_event_words() {
+        let body = webhook_body("orders", "check orders", &json!({
+            "orderId":"ord-red", "number":382, "items":[true, "１２３", {"id":"blue"}]
+        })).unwrap();
+        assert_eq!(payload_recall_text(&body), None);
+        let broken = format!("header\n\n{WEBHOOK_PAYLOAD_HEADER}\n\n{{broken");
+        assert_eq!(payload_recall_text(&broken), None);
+    }
+
+    #[test]
+    fn webhook_recall_bounds_utf8_and_ignores_template_text() {
+        let body = webhook_body("unrelated route", "unrelated instruction", &json!({
+            "content": "界".repeat(3000), "userId": ["ignore"]
+        })).unwrap();
+        let query = payload_recall_text(&body).unwrap();
+        assert_eq!(query, "界".repeat(2048 / 3));
+        let oversized = webhook_body("route", "instruction", &json!({"text":"x".repeat(33_000)})).unwrap();
+        assert_eq!(payload_recall_text(&oversized), None);
+    }
 
     #[test]
     fn webhook_body_marks_payload_as_untrusted_data() {
