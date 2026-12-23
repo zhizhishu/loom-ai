@@ -14615,8 +14615,12 @@ impl Core {
                     let mut store = loom_core::muse_memory::MemoryStore::open(&self.data_dir)
                         .map_err(|_| anyhow::anyhow!("memory_log_clear_failed"))?;
                     let cleared = store.clear_log(expected).map_err(|error| match error {
-                        rusqlite::Error::InvalidQuery => anyhow::anyhow!("invalid_clear_log_request"),
-                        rusqlite::Error::QueryReturnedNoRows => anyhow::anyhow!("memory_log_changed"),
+                        rusqlite::Error::InvalidQuery => {
+                            anyhow::anyhow!("invalid_clear_log_request")
+                        }
+                        rusqlite::Error::QueryReturnedNoRows => {
+                            anyhow::anyhow!("memory_log_changed")
+                        }
                         _ => anyhow::anyhow!("memory_log_clear_failed"),
                     })?;
                     return Ok(json!({"cleared": cleared}));
@@ -44331,7 +44335,12 @@ for line in sys.stdin:
         );
         let reply = response_for_request(&core, &denied, Instant::now()).await;
         assert_eq!(reply.error.unwrap().message, "owner_required");
-        assert!(!core.data_dir.join("loom-sidecar/muse-memory.sqlite").exists());
+        assert!(
+            !core
+                .data_dir
+                .join("loom-sidecar/muse-memory.sqlite")
+                .exists()
+        );
         for invalid in [
             Value::Null,
             json!({}),
@@ -44356,8 +44365,16 @@ for line in sys.stdin:
         let preview = json!({"expectedLatestChangeId":latest});
         for (owner, params, message) in [
             (false, preview.clone(), "owner_required"),
-            (true, json!({"expectedLatestChangeId":old}), "memory_log_changed"),
-            (true, json!({"expectedLatestChangeId":fake_value}), "memory_log_changed"),
+            (
+                true,
+                json!({"expectedLatestChangeId":old}),
+                "memory_log_changed",
+            ),
+            (
+                true,
+                json!({"expectedLatestChangeId":fake_value}),
+                "memory_log_changed",
+            ),
         ] {
             let rejected = clear(web.clone(), owner, params);
             let reply = response_for_request(&core, &rejected, Instant::now()).await;
@@ -44372,7 +44389,11 @@ for line in sys.stdin:
         assert_eq!(reply.error.unwrap().message, "memory_log_changed");
         let next = store.remember("synthetic notebook", "user", false).unwrap();
         let id = store.forget(&next.id).unwrap();
-        let desktop = clear(DraftClient::default(), false, json!({"expectedLatestChangeId":id}));
+        let desktop = clear(
+            DraftClient::default(),
+            false,
+            json!({"expectedLatestChangeId":id}),
+        );
         let reply = response_for_request(&core, &desktop, Instant::now()).await;
         assert_eq!(reply.result, Some(json!({"cleared":1})));
         assert!(store.changes().unwrap().is_empty());
@@ -44419,9 +44440,12 @@ for line in sys.stdin:
         let saved = reply.result.unwrap();
         assert_eq!(saved["enabled"], true);
         assert_eq!(saved["allowUnmatched"], false);
-        let on = patch(true, json!({
-            "endpointUrl":saved["endpointUrl"],"allowUnmatched":true
-        }));
+        let on = patch(
+            true,
+            json!({
+                "endpointUrl":saved["endpointUrl"],"allowUnmatched":true
+            }),
+        );
         let reply = response_for_request(&core, &on, Instant::now()).await;
         assert_eq!(reply.result.unwrap()["allowUnmatched"], true);
         let read = patch(true, json!({}));

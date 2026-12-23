@@ -9707,7 +9707,9 @@ mod tests {
         for key in ["pulsar", "turbine"] {
             let command = CommandEnvelope {
                 command_id: format!("recall-{key}"),
-                actor: ActorRef::User { user_id: "local_user".into() },
+                actor: ActorRef::User {
+                    user_id: "local_user".into(),
+                },
                 camp_id: Some(f.camp_id.clone()),
                 execution_epoch: None,
                 expected_versions: vec![],
@@ -9724,20 +9726,28 @@ mod tests {
                 },
             };
             let result = crate::memory::MemoryService::default()
-                .create(&mut f.database, &command).unwrap().result;
+                .create(&mut f.database, &command)
+                .unwrap()
+                .result;
             assert!(result.payload["memoryId"].is_string());
         }
     }
 
     fn assert_first_anchor(f: &mut Fixture, message_id: &str) {
         claim_waiting_delivery_batches(&mut f.database, 1).unwrap();
-        let (id, entrypoint): (String, String) = f.database.connection().query_row(
-            "SELECT i.message_id, json_extract(c.context_json, '$.bootstrap.memoryEntrypoint')
+        let (id, entrypoint): (String, String) = f
+            .database
+            .connection()
+            .query_row(
+                "SELECT i.message_id, json_extract(c.context_json, '$.bootstrap.memoryEntrypoint')
              FROM agent_run_input i JOIN agent_run_claim_context c ON c.agent_run_id=i.agent_run_id
              JOIN agent_run r ON r.id=i.agent_run_id JOIN conversation cv ON cv.id=r.conversation_id
              WHERE cv.camp_id=?1 AND cv.agent_id='agent_1'
-             ORDER BY i.ordinal LIMIT 1", [&f.camp_id], |r| Ok((r.get(0)?, r.get(1)?))
-        ).unwrap();
+             ORDER BY i.ordinal LIMIT 1",
+                [&f.camp_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
         assert_eq!(id, message_id);
         assert!(entrypoint.find("pulsar").unwrap() < entrypoint.find("turbine").unwrap());
     }
@@ -9747,17 +9757,25 @@ mod tests {
         use crate::collaboration::{ProjectBindingKind, ScheduledAutomationAdmissionInput};
         let mut f = Fixture::new();
         let tx = f.database.connection_mut().transaction().unwrap();
-        let scheduled = CollaborationService::default().admit_scheduled_automation(
-            &tx, ScheduledAutomationAdmissionInput {
-                automation_run_id: "scheduled-pulsar-run".into(),
-                automation_name: "daily".into(),
-                prompt: "pulsar".into(),
-                member_id: "agent_1".into(),
-                project_binding_kind: ProjectBindingKind::Directory,
-                project_path: f._directory.join("workspace").to_string_lossy().into_owned(),
-                now: chrono::Utc::now().to_rfc3339(),
-            },
-        ).unwrap().unwrap();
+        let scheduled = CollaborationService::default()
+            .admit_scheduled_automation(
+                &tx,
+                ScheduledAutomationAdmissionInput {
+                    automation_run_id: "scheduled-pulsar-run".into(),
+                    automation_name: "daily".into(),
+                    prompt: "pulsar".into(),
+                    member_id: "agent_1".into(),
+                    project_binding_kind: ProjectBindingKind::Directory,
+                    project_path: f
+                        ._directory
+                        .join("workspace")
+                        .to_string_lossy()
+                        .into_owned(),
+                    now: chrono::Utc::now().to_rfc3339(),
+                },
+            )
+            .unwrap()
+            .unwrap();
         tx.commit().unwrap();
         f.camp_id = scheduled.camp_id;
         seed_recall_pair(&mut f);
@@ -9770,10 +9788,14 @@ mod tests {
         let mut f = Fixture::with_members(&["agent_1", "agent_2"]);
         seed_recall_pair(&mut f);
         f.enqueue("peer-handoff", "pulsar");
-        f.database.connection().execute(
-            "UPDATE camp_message SET author_type='agent', author_id='agent_2',
-             origin_kind='agent', recall_state='ineligible' WHERE id='peer-handoff'", [],
-        ).unwrap();
+        f.database
+            .connection()
+            .execute(
+                "UPDATE camp_message SET author_type='agent', author_id='agent_2',
+             origin_kind='agent', recall_state='ineligible' WHERE id='peer-handoff'",
+                [],
+            )
+            .unwrap();
         f.enqueue("later-user", "turbine");
         assert_first_anchor(&mut f, "peer-handoff");
     }
@@ -9795,47 +9817,82 @@ mod tests {
         f.enqueue("fits-first", "pulsar");
         f.enqueue("waits-next", &"turbine ".repeat(40_000));
         assert_first_anchor(&mut f, "fits-first");
-        let status: String = f.database.connection().query_row(
-            "SELECT status FROM camp_message_delivery WHERE message_id='waits-next'", [],
-            |row| row.get(0),
-        ).unwrap();
+        let status: String = f
+            .database
+            .connection()
+            .query_row(
+                "SELECT status FROM camp_message_delivery WHERE message_id='waits-next'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(status, "waiting");
     }
 
     #[test]
     fn ordinary_message_cannot_borrow_webhook_text_or_another_messages_receipt() {
-        use crate::webhook::{is_user_automation_message, webhook_body, webhook_command_id, webhook_recall_text};
+        use crate::webhook::{
+            is_user_automation_message, webhook_body, webhook_command_id, webhook_recall_text,
+        };
         let mut f = Fixture::new();
-        let body = webhook_body("nightly", "owner instructions", &json!({
-            "issueId": "skip-this", "data": {"subject": "修复构建", "count": 42}
-        })).unwrap();
+        let body = webhook_body(
+            "nightly",
+            "owner instructions",
+            &json!({
+                "issueId": "skip-this", "data": {"subject": "修复构建", "count": 42}
+            }),
+        )
+        .unwrap();
         let operation = webhook_command_id("agent_1", "source-test");
-        let outcome = CollaborationService::default().send_user_automation_camp_message(
-            &mut f.database,
-            &CommandEnvelope {
-                command_id: operation.clone(),
-                actor: ActorRef::User { user_id: "local_user".into() },
-                camp_id: Some(f.camp_id.clone()),
-                expected_versions: vec![],
-                execution_epoch: None,
-                payload: crate::collaboration::SendUserAutomationThreadMessageCommand {
-                    camp_id: f.camp_id.clone(), agent_id: "agent_1".into(), body: body.clone(),
-                    execution: None,
+        let outcome = CollaborationService::default()
+            .send_user_automation_camp_message(
+                &mut f.database,
+                &CommandEnvelope {
+                    command_id: operation.clone(),
+                    actor: ActorRef::User {
+                        user_id: "local_user".into(),
+                    },
+                    camp_id: Some(f.camp_id.clone()),
+                    expected_versions: vec![],
+                    execution_epoch: None,
+                    payload: crate::collaboration::SendUserAutomationThreadMessageCommand {
+                        camp_id: f.camp_id.clone(),
+                        agent_id: "agent_1".into(),
+                        body: body.clone(),
+                        execution: None,
+                    },
                 },
-            },
-        ).unwrap();
+            )
+            .unwrap();
         let genuine = outcome.result.payload["threadMessageId"].as_str().unwrap();
         f.enqueue("composer-copy", &body);
         let db = f.database.connection();
-        let rendered: String = db.query_row("SELECT body FROM camp_message WHERE id=?1", [genuine],
-            |r| r.get(0)).unwrap();
+        let rendered: String = db
+            .query_row(
+                "SELECT body FROM camp_message WHERE id=?1",
+                [genuine],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert!(is_user_automation_message(db, &f.camp_id, genuine).unwrap());
-        assert_eq!(webhook_recall_text(db, &f.camp_id, genuine, &rendered).unwrap().as_deref(), Some("修复构建"));
+        assert_eq!(
+            webhook_recall_text(db, &f.camp_id, genuine, &rendered)
+                .unwrap()
+                .as_deref(),
+            Some("修复构建")
+        );
         assert!(!is_user_automation_message(db, "other-camp", genuine).unwrap());
         assert!(!is_user_automation_message(db, &f.camp_id, "composer-copy").unwrap());
-        db.execute("UPDATE camp_message SET source_operation_id=?1 WHERE id='composer-copy'", [&operation]).unwrap();
+        db.execute(
+            "UPDATE camp_message SET source_operation_id=?1 WHERE id='composer-copy'",
+            [&operation],
+        )
+        .unwrap();
         assert!(!is_user_automation_message(db, &f.camp_id, "composer-copy").unwrap());
-        assert_eq!(webhook_recall_text(db, &f.camp_id, "composer-copy", &body).unwrap(), None);
+        assert_eq!(
+            webhook_recall_text(db, &f.camp_id, "composer-copy", &body).unwrap(),
+            None
+        );
     }
 
     #[test]

@@ -26,9 +26,12 @@ fn b5_final_utf8_budget_preserves_whole_punctuation_heavy_entries() {
         assert_eq!(start, end, "entry {i} must be complete");
         assert!(start <= 1);
         if start == 1 {
-            assert!(evidence.iter().any(|entry|
-                entry["memoryId"] == row.memory_id && entry["revisionId"] == row.revision_id
-            ));
+            assert!(
+                evidence
+                    .iter()
+                    .any(|entry| entry["memoryId"] == row.memory_id
+                        && entry["revisionId"] == row.revision_id)
+            );
             shown += 1;
         }
     }
@@ -46,16 +49,31 @@ fn b5_literal_delimiter_names_stay_data_in_body_key_and_display_name() {
             revision_id: "b5-revision".into(),
             revision_created_at: None,
             kind: crate::memory::MemoryKind::Preference,
-            retrieval_keys: vec![if field == "key" { label.clone() } else { "glaze".into() }],
-            body: if field == "body" { label.clone() } else { "Celadon".into() },
-            counterparty: Some(if field == "name" { label.clone() } else { "Studio".into() }),
+            retrieval_keys: vec![if field == "key" {
+                label.clone()
+            } else {
+                "glaze".into()
+            }],
+            body: if field == "body" {
+                label.clone()
+            } else {
+                "Celadon".into()
+            },
+            counterparty: Some(if field == "name" {
+                label.clone()
+            } else {
+                "Studio".into()
+            }),
             counterparty_order: 0,
         };
-        let (inner, seen) =
-            format_memory_entrypoint(&[], &[], &[row], &[], &BTreeMap::new(), 1);
+        let (inner, seen) = format_memory_entrypoint(&[], &[], &[row], &[], &BTreeMap::new(), 1);
         let delivered = format!("{MEMORY_ENTRYPOINT_OPEN}{inner}{MEMORY_ENTRYPOINT_CLOSE}");
         assert_eq!(seen.len(), 1);
         assert!(delivered.contains("Glaze") && delivered.contains("chart"));
-        assert_eq!(delivered.matches(MEMORY_ENTRYPOINT_CLOSE.trim()).count(), 1, "{field}");
+        assert_eq!(
+            delivered.matches(MEMORY_ENTRYPOINT_CLOSE.trim()).count(),
+            1,
+            "{field}"
+        );
     }
 }

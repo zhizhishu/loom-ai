@@ -519,7 +519,12 @@ mod tests {
             } else {
                 assert_eq!(
                     memory_names,
-                    ["memory_recall", "memory_remember", "memory_forget", "memory_undo"]
+                    [
+                        "memory_recall",
+                        "memory_remember",
+                        "memory_forget",
+                        "memory_undo"
+                    ]
                 );
                 let remove = tools.iter().find(|t| t["name"] == "memory_forget").unwrap();
                 assert!(remove["description"].as_str().unwrap().contains("可撤销"));
@@ -536,9 +541,13 @@ mod tests {
         let removed = memory(&dir, "memory_forget", &json!({"id":item["id"]}))
             .await
             .unwrap();
-        let restored = memory(&dir, "memory_undo", &json!({"changeId":removed["changeId"]}))
-            .await
-            .unwrap();
+        let restored = memory(
+            &dir,
+            "memory_undo",
+            &json!({"changeId":removed["changeId"]}),
+        )
+        .await
+        .unwrap();
         assert_eq!(restored, json!({"restored":true}));
         let found = memory(&dir, "memory_recall", &json!({"query":"orchard"}))
             .await

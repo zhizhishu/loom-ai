@@ -696,7 +696,8 @@ fn load_view_items(
             Vec::new(),
         ),
         MemoryScopeKind::Companion => (
-            workspace_scoped_sql!(r#"
+            workspace_scoped_sql!(
+                r#"
             SELECT memory.id, memory.current_revision_id, memory.kind,
                    memory.relationship_direction, r.body,
                    r.body_utf8_bytes
@@ -706,7 +707,8 @@ fn load_view_items(
             WHERE memory.lifecycle_status = 'active'
               AND memory.scope_kind = 'companion'
               AND memory.companion_agent_id = ?1
-              AND "#, r#"
+              AND "#,
+                r#"
             ORDER BY CASE memory.kind
                          WHEN 'agreement' THEN 0
                          WHEN 'preference' THEN 1
@@ -714,7 +716,8 @@ fn load_view_items(
                          ELSE 3
                      END,
                      memory.id
-            "#),
+            "#
+            ),
             vec![agent_id, camp_id],
         ),
         MemoryScopeKind::Relationship => {
@@ -726,7 +729,8 @@ fn load_view_items(
                 (counterparty, agent_id)
             };
             (
-                workspace_scoped_sql!(r#"
+                workspace_scoped_sql!(
+                    r#"
                 SELECT memory.id, memory.current_revision_id, memory.kind,
                        memory.relationship_direction, r.body,
                        r.body_utf8_bytes
@@ -737,7 +741,8 @@ fn load_view_items(
                   AND memory.scope_kind = 'relationship'
                   AND memory.relationship_agent_low_id = ?3
                   AND memory.relationship_agent_high_id = ?4
-                  AND "#, r#"
+                  AND "#,
+                    r#"
                   AND memory.relationship_direction = 'directed'
                   AND memory.directed_actor_agent_id = ?1
                 ORDER BY CASE memory.relationship_direction
@@ -751,7 +756,8 @@ fn load_view_items(
                              ELSE 2
                          END,
                          memory.id
-                "#),
+                "#
+                ),
                 vec![agent_id, camp_id, low, high],
             )
         }
@@ -1038,7 +1044,8 @@ pub(crate) fn scoped_current_memories(
           JOIN memory m ON m.id = c.id
           JOIN memory_revision r ON r.id = m.current_revision_id
           LEFT JOIN memory_revision_retrieval_key k ON k.revision_id = r.id
-         WHERE "#, r#"
+         WHERE "#,
+        r#"
          ORDER BY m.created_at DESC, m.id, k.position
         "#
     ))?;
@@ -1714,7 +1721,12 @@ mod tests {
                 let source = m.current_source_camp_id.as_deref();
                 assert_eq!(
                     source_in_read_workspace(db.connection(), &run.camp_id, source).unwrap(),
-                    crate::memory::memory_source_matches_workspace(db.connection(), &run.camp_id, source).unwrap(),
+                    crate::memory::memory_source_matches_workspace(
+                        db.connection(),
+                        &run.camp_id,
+                        source
+                    )
+                    .unwrap(),
                 );
                 m.lifecycle == "active" && memory_accessible(db, run, m).unwrap_or(false)
             })
@@ -2324,7 +2336,11 @@ mod tests {
             assert_eq!(recalled, expected, "{scope:?} recall in {camp}");
             for m in records.values() {
                 let readable = memory_accessible(&db, &run, m)?;
-                assert_eq!(readable, expected.contains(&m.id), "{scope:?} read in {camp}");
+                assert_eq!(
+                    readable,
+                    expected.contains(&m.id),
+                    "{scope:?} read in {camp}"
+                );
                 assert_eq!(
                     readable,
                     crate::memory::memory_source_matches_workspace(

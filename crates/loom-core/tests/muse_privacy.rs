@@ -309,7 +309,9 @@ async fn clear_history_checks_the_preview_then_removes_only_the_full_undo_log() 
     let count = || {
         fixture
             .sql()
-            .query_row("SELECT COUNT(*) FROM memory_log", [], |r| r.get::<_, i64>(0))
+            .query_row("SELECT COUNT(*) FROM memory_log", [], |r| {
+                r.get::<_, i64>(0)
+            })
             .unwrap()
     };
     assert_eq!(count(), 102);

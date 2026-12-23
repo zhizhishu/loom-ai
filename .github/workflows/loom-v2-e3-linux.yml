@@ -242,6 +242,15 @@ jobs:
             exit 1
           fi
 
+      - name: Upload node pairing TLS evidence
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: loom-v2-e3-linux-node-pair-tls-${{ env.LOOM_SOURCE_COMMIT }}
+          path: ${{ runner.temp }}/loom-v2-e3/node-pair-tls-tap.txt
+          if-no-files-found: error
+          retention-days: 7
+
       # Owner-only Muse history clearing over the real Host RPC and Web listener (Wave 17.2).
       - name: Verify Owner-only Muse memory management
         shell: bash
@@ -251,15 +260,6 @@ jobs:
           LOOM_HOST_BIN="$PWD/target/debug/loom-host" NODE_OPTIONS='--test-reporter=tap' \
             node --test --test-force-exit scripts/lib/muse-memory-privacy.test.mjs | tee "${RUNNER_TEMP}/muse-memory-privacy-tap.txt"
           grep -Eq '^# skipped 0$' "${RUNNER_TEMP}/muse-memory-privacy-tap.txt" || { echo "::error::The Muse memory privacy test was skipped" >&2; exit 1; }
-
-      - name: Upload node pairing TLS evidence
-        if: success()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: loom-v2-e3-linux-node-pair-tls-${{ env.LOOM_SOURCE_COMMIT }}
-          path: ${{ runner.temp }}/loom-v2-e3/node-pair-tls-tap.txt
-          if-no-files-found: error
-          retention-days: 7
 
       - name: Package the standalone Linux Node kit
         shell: bash

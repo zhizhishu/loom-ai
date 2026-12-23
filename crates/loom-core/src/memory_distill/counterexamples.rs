@@ -6,10 +6,8 @@ async fn b5_old_review_count_without_a_card_requires_a_new_review() -> Result<()
     let project = dir.join("b5-glaze");
     std::fs::create_dir_all(&project)?;
     let preference = "I prefer blue porcelain";
-    let (earlier_camp, earlier_run) =
-        b5_owner_turn(&mut db, &project, "earlier", preference)?;
-    let (current_camp, current_run) =
-        b5_owner_turn(&mut db, &project, "current", preference)?;
+    let (earlier_camp, earlier_run) = b5_owner_turn(&mut db, &project, "earlier", preference)?;
+    let (current_camp, current_run) = b5_owner_turn(&mut db, &project, "current", preference)?;
     assert_ne!(earlier_camp, current_camp);
     let earlier = turn(db.connection(), &earlier_run)?.unwrap();
     let current = turn(db.connection(), &current_run)?.unwrap();
@@ -21,7 +19,8 @@ async fn b5_old_review_count_without_a_card_requires_a_new_review() -> Result<()
         db.connection().query_row(
             "SELECT (SELECT COUNT(*) FROM hearth_review_item WHERE status='pending'),
                     (SELECT COUNT(*) FROM memory WHERE lifecycle_status='active')",
-            [], |r| Ok((r.get(0)?, r.get(1)?)),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
     };
     assert_eq!(counts(&db)?, (0, 0), "no review was actually created");
@@ -33,13 +32,16 @@ async fn b5_old_review_count_without_a_card_requires_a_new_review() -> Result<()
     legacy["seen_candidates"] = json!({(key): [earlier_camp]});
     atomic_write_private_json(&dir.join(FILE), &legacy)?;
     let db = Arc::new(Mutex::new(db));
-    let outcome = Distiller::default().run(&db, &dir, Some(&current_run)).await?;
+    let outcome = Distiller::default()
+        .run(&db, &dir, Some(&current_run))
+        .await?;
     assert_eq!(outcome["appliedCount"], 0);
     assert_eq!(outcome["proposedCount"], 1);
     assert_eq!(counts(&db.lock().await)?, (1, 0));
     let item: (String, String) = db.lock().await.connection().query_row(
         "SELECT candidate_body,source_camp_id FROM hearth_review_item WHERE status='pending'",
-        [], |r| Ok((r.get(0)?, r.get(1)?)),
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     assert_eq!(item, (preference.to_owned(), current_camp));
     drop(db);
@@ -57,31 +59,43 @@ fn b5_owner_turn(
         application::user_command_envelope,
         camp_attachment_view::ThreadAttachmentViewStore,
         collaboration::{
-            CollaborationService, CreateThreadCommand, ExecutionRequest,
-            TestThreadMessageAddress, TestThreadMessageCommand,
+            CollaborationService, CreateThreadCommand, ExecutionRequest, TestThreadMessageAddress,
+            TestThreadMessageCommand,
         },
         command::CommandResultStatus,
     };
     let service = CollaborationService::default();
-    let created = service.create_camp(db, &user_command_envelope(
-        format!("b5-create-{name}"),
-        CreateThreadCommand::for_test_with_members(
-            project.to_string_lossy().into_owned(), &["agent_1"], "agent_1",
+    let created = service.create_camp(
+        db,
+        &user_command_envelope(
+            format!("b5-create-{name}"),
+            CreateThreadCommand::for_test_with_members(
+                project.to_string_lossy().into_owned(),
+                &["agent_1"],
+                "agent_1",
+            ),
         ),
-    ))?;
+    )?;
     assert_eq!(created.result.status, CommandResultStatus::Applied);
-    let camp = created.result.payload["threadId"].as_str().unwrap().to_owned();
+    let camp = created.result.payload["threadId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     ThreadAttachmentViewStore::for_test(db)?.ensure_empty_camp_ready(db, &camp)?;
     let mut message = user_command_envelope(
         format!("b5-send-{name}"),
         TestThreadMessageCommand {
-            camp_id: camp.clone(), draft_revision: None,
-            body: body.into(), prepared_attachment_ids: vec![],
+            camp_id: camp.clone(),
+            draft_revision: None,
+            body: body.into(),
+            prepared_attachment_ids: vec![],
             address: TestThreadMessageAddress::Default,
             reply_to_camp_message_id: None,
             execution: Some(ExecutionRequest {
-                task_id: None, purpose: "Discuss glaze".into(),
-                completion_role: "required".into(), budget: None,
+                task_id: None,
+                purpose: "Discuss glaze".into(),
+                completion_role: "required".into(),
+                budget: None,
             }),
         },
     );
@@ -155,7 +169,9 @@ fn b5_mixed_fixture(phrase: &str) -> Result<(Database, std::path::PathBuf, Strin
         &user_command_envelope(
             "b5-camp".into(),
             CreateThreadCommand::for_test_with_members(
-                workspace.to_string_lossy().into_owned(), &["agent_1"], "agent_1",
+                workspace.to_string_lossy().into_owned(),
+                &["agent_1"],
+                "agent_1",
             ),
         ),
     )?;
@@ -163,28 +179,43 @@ fn b5_mixed_fixture(phrase: &str) -> Result<(Database, std::path::PathBuf, Strin
     let camp = made.result.payload["threadId"].as_str().unwrap().to_owned();
     crate::camp_attachment_view::ThreadAttachmentViewStore::for_test(&db)?
         .ensure_empty_camp_ready(&mut db, &camp)?;
-    let run_request = || Some(ExecutionRequest {
-        task_id: None, purpose: "Kiln status".into(), completion_role: "required".into(), budget: None,
-    });
+    let run_request = || {
+        Some(ExecutionRequest {
+            task_id: None,
+            purpose: "Kiln status".into(),
+            completion_role: "required".into(),
+            budget: None,
+        })
+    };
     let mut notice = user_command_envelope(
         crate::webhook::webhook_command_id("agent_1", "b5-kiln"),
         SendUserAutomationThreadMessageCommand {
-            camp_id: camp.clone(), agent_id: "agent_1".into(),
-            body: crate::webhook::webhook_body("kiln", "Report the gauge", &json!({"state":"cool"}))?,
+            camp_id: camp.clone(),
+            agent_id: "agent_1".into(),
+            body: crate::webhook::webhook_body(
+                "kiln",
+                "Report the gauge",
+                &json!({"state":"cool"}),
+            )?,
             execution: run_request(),
         },
     );
     notice.camp_id = Some(camp.clone());
     let delivered = service.send_user_automation_camp_message(&mut db, &notice)?;
     assert_eq!(delivered.result.status, CommandResultStatus::Accepted);
-    let notice_id = delivered.result.payload["threadMessageId"].as_str().unwrap();
+    let notice_id = delivered.result.payload["threadMessageId"]
+        .as_str()
+        .unwrap();
     let mut owner = user_command_envelope(
         "b5-composer".into(),
         TestThreadMessageCommand {
-            camp_id: camp.clone(), draft_revision: None,
+            camp_id: camp.clone(),
+            draft_revision: None,
             body: phrase.into(),
-            prepared_attachment_ids: vec![], address: TestThreadMessageAddress::Default,
-            reply_to_camp_message_id: None, execution: run_request(),
+            prepared_attachment_ids: vec![],
+            address: TestThreadMessageAddress::Default,
+            reply_to_camp_message_id: None,
+            execution: run_request(),
         },
     );
     owner.camp_id = Some(camp);
@@ -202,7 +233,9 @@ fn b5_mixed_fixture(phrase: &str) -> Result<(Database, std::path::PathBuf, Strin
     )?;
     assert_eq!(inputs, 2, "both messages must actually be in this claim");
     let owner_body: String = connection.query_row(
-        "SELECT body FROM camp_message WHERE id=?1", [owner_id], |r| r.get(0),
+        "SELECT body FROM camp_message WHERE id=?1",
+        [owner_id],
+        |r| r.get(0),
     )?;
     // The source classifier operates only on finished turns; no adapter or provider is needed.
     connection.execute(

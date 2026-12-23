@@ -2371,12 +2371,10 @@ async fn owner_muse_request(
     )
     .await
     {
-        Ok(Ok(reply)) if state.sessions.is_live(session) => {
-            match reply.error {
-                None => Json(json!({"result":reply.result,"error":null})).into_response(),
-                Some(failure) => owner_muse_failure(method, &failure),
-            }
-        }
+        Ok(Ok(reply)) if state.sessions.is_live(session) => match reply.error {
+            None => Json(json!({"result":reply.result,"error":null})).into_response(),
+            Some(failure) => owner_muse_failure(method, &failure),
+        },
         _ => error(StatusCode::UNPROCESSABLE_ENTITY, "owner_request_rejected"),
     }
 }
@@ -5250,8 +5248,8 @@ mod tests {
             (Some(Owner), false),
             (None, true),
         ] {
-            let denial = super::owner_muse_method(&request.operation, role, owner_session)
-                .unwrap_err();
+            let denial =
+                super::owner_muse_method(&request.operation, role, owner_session).unwrap_err();
             assert_eq!(denial.status(), axum::http::StatusCode::FORBIDDEN);
         }
         assert!(!super::member_operation_allowed(wire, &params));
@@ -5301,7 +5299,9 @@ mod tests {
         ] {
             let response = super::owner_muse_failure(method, &failure);
             assert_eq!(response.status(), status);
-            let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
                 json!({"error":{"code":code}})

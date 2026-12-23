@@ -522,13 +522,18 @@ mod tests {
         ]);
         let mut history = safe_chat_history(Some(&old));
         let inbox = FastloopInbox::default();
-        inbox.push(IncomingUserMessage { text: "orchard".into() });
+        inbox.push(IncomingUserMessage {
+            text: "orchard".into(),
+        });
         let input = FastloopStep {
             endpoint: "",
             api_key: None,
             model: "",
             system: "base",
-            memory: &["orchard\npassword: synthetic-secret-fixture", "orchard has apples"],
+            memory: &[
+                "orchard\npassword: synthetic-secret-fixture",
+                "orchard has apples",
+            ],
             memory_budget_bytes: 4096,
             tools: &[],
             effort: None,
@@ -536,7 +541,12 @@ mod tests {
             public_reasoning: false,
         };
         let out = messages_for_step(&input, &inbox, &mut history);
-        assert!(out[0]["content"].as_str().unwrap().contains("orchard has apples"));
+        assert!(
+            out[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("orchard has apples")
+        );
         assert_eq!(out[1], old[0]);
         assert_eq!(out[2], old[4]);
         assert_eq!(out[3], json!({"role":"user","content":"orchard"}));

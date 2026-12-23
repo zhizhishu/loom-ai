@@ -280,7 +280,11 @@ fn record(
     before: &[MemoryItem],
     after: Option<&MemoryItem>,
 ) -> Result<String> {
-    if before.iter().chain(after).any(MemoryItem::contains_credential) {
+    if before
+        .iter()
+        .chain(after)
+        .any(MemoryItem::contains_credential)
+    {
         return Err(invalid());
     }
     let id = format!("change_{}", Uuid::new_v4().simple());
@@ -400,9 +404,13 @@ impl MemoryStore {
         {
             return Err(invalid());
         }
-        let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let latest: String = tx.query_row(
-            "SELECT id FROM memory_log ORDER BY rowid DESC LIMIT 1", [], |r| r.get(0),
+            "SELECT id FROM memory_log ORDER BY rowid DESC LIMIT 1",
+            [],
+            |r| r.get(0),
         )?;
         if latest != expected_latest_change_id {
             return Err(rusqlite::Error::QueryReturnedNoRows);
@@ -427,7 +435,11 @@ impl MemoryStore {
             [id],
             change,
         )?;
-        if c.before.iter().chain(c.after.as_ref()).any(MemoryItem::contains_credential) {
+        if c.before
+            .iter()
+            .chain(c.after.as_ref())
+            .any(MemoryItem::contains_credential)
+        {
             return Err(invalid());
         }
         if let Some(item) = c.after {
@@ -485,7 +497,10 @@ impl MemoryStore {
                 .map(|id| get(&tx, id).optional())
                 .collect::<Result<Option<Vec<_>>>>()?;
             let Some(before) = before else { continue };
-            if before.iter().any(|m| m.pinned || m.source == "user" || m.contains_credential()) {
+            if before
+                .iter()
+                .any(|m| m.pinned || m.source == "user" || m.contains_credential())
+            {
                 continue;
             }
             if duplicates_only
@@ -498,7 +513,10 @@ impl MemoryStore {
                 continue;
             }
             let after = if merge {
-                if op.text.len() > 32_768 || contains_secret(&op.text) || !no_new_words(&op.text, &before) {
+                if op.text.len() > 32_768
+                    || contains_secret(&op.text)
+                    || !no_new_words(&op.text, &before)
+                {
                     continue;
                 }
                 Some(new_item(op.text.trim(), "tidy", false))
@@ -533,14 +551,19 @@ impl MemoryStore {
     }
     pub fn set_embedding_config(&self, patch: &Value) -> Result<Value> {
         let obj = patch.as_object().ok_or_else(invalid)?;
-        if obj
-            .keys()
-            .any(|k| !matches!(k.as_str(), "endpointUrl" | "enabled" | "apiKey" | "model" | "allowUnmatched"))
-        {
+        if obj.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "endpointUrl" | "enabled" | "apiKey" | "model" | "allowUnmatched"
+            )
+        }) {
             return Err(invalid());
         }
         // Bind the grant to the persisted endpoint under the same write lock as its update.
-        let tx = rusqlite::Transaction::new_unchecked(&self.db, rusqlite::TransactionBehavior::Immediate)?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let mut cfg = self.settings()?;
         let mut endpoint_changed = false;
         let previously_enabled = cfg.enabled;
@@ -643,9 +666,9 @@ impl MemoryStore {
                 if !matched && !cfg.allow_unmatched {
                     // Probe the profile index once, not once per unrelated local memory.
                     if cached_digests.is_none() {
-                        let mut stmt = self.db.prepare(
-                            "SELECT digest FROM memory_vectors WHERE profile=?1",
-                        )?;
+                        let mut stmt = self
+                            .db
+                            .prepare("SELECT digest FROM memory_vectors WHERE profile=?1")?;
                         let keys = stmt
                             .query_map([&profile], |r| r.get(0))?
                             .collect::<Result<BTreeSet<String>>>()?;
@@ -654,7 +677,10 @@ impl MemoryStore {
                         }
                         cached_digests = Some(keys);
                     }
-                    if !cached_digests.as_ref().is_some_and(|keys| keys.contains(&digest)) {
+                    if !cached_digests
+                        .as_ref()
+                        .is_some_and(|keys| keys.contains(&digest))
+                    {
                         continue;
                     }
                 }
@@ -875,11 +901,14 @@ mod tests {
         let a = s.remember("mentions password", "agent", false)?;
         let b = s.remember("synthetic placeholder sample", "agent", false)?;
         assert!(no_new_words(fake, &[a.clone(), b.clone()]));
-        assert!(s.tidy(&[TidyOp {
-            op: "merge".into(),
-            ids: vec![a.id.clone(), b.id.clone()],
-            text: fake.into(),
-        }])?.is_empty());
+        assert!(
+            s.tidy(&[TidyOp {
+                op: "merge".into(),
+                ids: vec![a.id.clone(), b.id.clone()],
+                text: fake.into(),
+            }])?
+            .is_empty()
+        );
         assert_eq!(get(&s.db, &a.id)?, a);
         assert_eq!(get(&s.db, &b.id)?, b);
         assert!(s.changes()?.is_empty());
@@ -890,9 +919,14 @@ mod tests {
             params![old.id, old.text],
         )?;
         assert!(!s.search_idf("", 10)?.iter().any(|m| m.id == old.id));
-        assert!(s.tidy(&[TidyOp {
-            op: "drop".into(), ids: vec![old.id.clone()], text: String::new(),
-        }])?.is_empty());
+        assert!(
+            s.tidy(&[TidyOp {
+                op: "drop".into(),
+                ids: vec![old.id.clone()],
+                text: String::new(),
+            }])?
+            .is_empty()
+        );
         assert!(s.forget(&old.id).is_err());
         assert!(s.changes()?.is_empty());
         assert_eq!(get(&s.db, &old.id)?.text, fake);
@@ -921,10 +955,19 @@ mod tests {
         let first = "https://first.invalid/v1";
         let second = "https://second.invalid/v1";
         let legacy = json!({"enabled":true,"endpoint_url":first,"model":"demo"});
-        s.db.execute("INSERT INTO memory_meta VALUES('embedding',?1)", [legacy.to_string()])?;
+        s.db.execute(
+            "INSERT INTO memory_meta VALUES('embedding',?1)",
+            [legacy.to_string()],
+        )?;
         assert_eq!(s.embedding_config()?["allowUnmatched"], false);
-        assert!(s.set_embedding_config(&json!({"allowUnmatched":true})).is_err());
-        assert!(s.set_embedding_config(&json!({"allowUnmatched":1})).is_err());
+        assert!(
+            s.set_embedding_config(&json!({"allowUnmatched":true}))
+                .is_err()
+        );
+        assert!(
+            s.set_embedding_config(&json!({"allowUnmatched":1}))
+                .is_err()
+        );
         s.set_embedding_config(&json!({"endpointUrl":first,"allowUnmatched":true}))?;
         assert_eq!(s.embedding_config()?["allowUnmatched"], true);
         let changed = s.set_embedding_config(
@@ -967,10 +1010,14 @@ mod tests {
         assert_eq!(s.settings()?.api_key, "fixture-only");
         let saved: Vec<u8> = s.db.query_row(
             "SELECT vector FROM memory_vectors WHERE profile='fixture' AND digest=?1",
-            [hash(&current.text)], |r| r.get(0),
+            [hash(&current.text)],
+            |r| r.get(0),
         )?;
         assert_eq!(saved, vec);
-        assert!(matches!(s.clear_log(&head), Err(rusqlite::Error::QueryReturnedNoRows)));
+        assert!(matches!(
+            s.clear_log(&head),
+            Err(rusqlite::Error::QueryReturnedNoRows)
+        ));
         Ok(())
     }
 
@@ -984,8 +1031,14 @@ mod tests {
         let preview = owner.changes()?.remove(0).id;
         let b = writer.remember("new note", "agent", false)?;
         let new_head = writer.forget(&b.id)?;
-        assert!(matches!(owner.clear_log(" "), Err(rusqlite::Error::InvalidQuery)));
-        assert!(matches!(owner.clear_log(&preview), Err(rusqlite::Error::QueryReturnedNoRows)));
+        assert!(matches!(
+            owner.clear_log(" "),
+            Err(rusqlite::Error::InvalidQuery)
+        ));
+        assert!(matches!(
+            owner.clear_log(&preview),
+            Err(rusqlite::Error::QueryReturnedNoRows)
+        ));
         assert_eq!(writer.changes()?.len(), 2);
         assert_eq!(owner.clear_log(&new_head)?, 2);
         drop(writer);
@@ -1004,14 +1057,19 @@ mod tests {
         let safe = s.remember("password rotation instructions", "agent", false)?;
         let hits = s.search_hybrid("password: synthetic test value", 1).await?;
         assert_eq!(hits, vec![safe]);
-        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
         Ok(())
     }
 
     #[tokio::test]
     async fn cached_unmatched_item_ranks_without_transmitting_its_text() -> Result<()> {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let responder = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
@@ -1020,7 +1078,9 @@ mod tests {
             loop {
                 let mut line = String::new();
                 assert!(io.read_line(&mut line).await.unwrap() > 0);
-                if line == "\r\n" { break; }
+                if line == "\r\n" {
+                    break;
+                }
                 if let Some((k, v)) = line.split_once(':')
                     && k.eq_ignore_ascii_case("content-length")
                 {
@@ -1031,7 +1091,10 @@ mod tests {
             io.read_exact(&mut bytes).await.unwrap();
             let request: Value = serde_json::from_slice(&bytes).unwrap();
             let body = r#"{"data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[0,1]}]}"#;
-            let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
             io.get_mut().write_all(reply.as_bytes()).await.unwrap();
             request
         });
@@ -1040,7 +1103,10 @@ mod tests {
         let lexical = s.remember("shuttle bulletin", "agent", false)?;
         let cached = s.remember("orbit commute", "agent", false)?;
         let unrelated = s.remember("orchard picnic", "agent", false)?;
-        let vec: Vec<u8> = [1.0_f32, 0.0].into_iter().flat_map(f32::to_le_bytes).collect();
+        let vec: Vec<u8> = [1.0_f32, 0.0]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
         s.db.execute(
             "INSERT INTO memory_vectors VALUES(?1,?2,?3)",
             params![hash(&format!("{endpoint}\ndemo")), hash(&cached.text), vec],
@@ -1049,7 +1115,10 @@ mod tests {
         assert!(hits.contains(&cached));
         assert!(hits.contains(&lexical));
         assert!(!hits.contains(&unrelated));
-        let request = tokio::time::timeout(Duration::from_secs(3), responder).await.unwrap().unwrap();
+        let request = tokio::time::timeout(Duration::from_secs(3), responder)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(request["input"], json!(["shuttle", "shuttle bulletin"]));
         Ok(())
     }

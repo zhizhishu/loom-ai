@@ -216,7 +216,8 @@ fn turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
     };
     // No time-window search. A direct trigger or a claimed, digest-matching batch
     // input is the only evidence. Do not include quoted messages or attachments.
-    let mut q = db.prepare("WITH inputs(id, seq, digest) AS (
+    let mut q = db.prepare(
+        "WITH inputs(id, seq, digest) AS (
         SELECT COALESCE(r.trigger_camp_message_id,t.trigger_id),NULL,NULL
           FROM agent_run r LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
           WHERE r.id=?1 AND r.invocation_kind='direct'
@@ -232,7 +233,8 @@ fn turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
           WHERE (inputs.seq IS NULL OR (u.sequence=inputs.seq AND u.content_digest=inputs.digest))
             AND u.author_type='user' AND u.author_id=?3 AND u.origin_kind='local_composer'
             AND u.source_agent_run_id IS NULL AND u.tombstoned_at IS NULL AND u.withdrawn_at IS NULL
-          ORDER BY u.sequence DESC")?;
+          ORDER BY u.sequence DESC",
+    )?;
     let mut rows = q.query(params![id, turn.camp, CURRENT_USER_ID, turn.agent])?;
     let mut has_automation = false;
     while let Some(row) = rows.next()? {
@@ -302,18 +304,33 @@ fn remember_remainder(clause: &str) -> Option<&str> {
 }
 
 fn one_off(clause: &str) -> bool {
-    if ["这次", "本次", "本轮", "这回", "仅今天", "仅限今天", "只在今天", "今天先"]
-        .iter()
-        .any(|marker| clause.contains(*marker))
+    if [
+        "这次",
+        "本次",
+        "本轮",
+        "这回",
+        "仅今天",
+        "仅限今天",
+        "只在今天",
+        "今天先",
+    ]
+    .iter()
+    .any(|marker| clause.contains(*marker))
     {
         return true;
     }
     let lower = clause.to_ascii_lowercase();
     let mut previous = "";
-    for word in lower.split(|c: char| !c.is_ascii_alphabetic()).filter(|s| !s.is_empty()) {
-        if matches!((previous, word),
-            ("this", "time" | "demo" | "round" | "session" | "presentation")
-                | ("just" | "only" | "for", "today" | "now")
+    for word in lower
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|s| !s.is_empty())
+    {
+        if matches!(
+            (previous, word),
+            (
+                "this",
+                "time" | "demo" | "round" | "session" | "presentation"
+            ) | ("just" | "only" | "for", "today" | "now")
                 | ("today", "only")
         ) {
             return true;
@@ -336,12 +353,17 @@ fn grounded_in(body: &str, quote: Option<&str>, users: &[String]) -> bool {
             let clause = raw.trim();
             // Only the actual terminal delimiter may be omitted. Previous and current
             // evidence may have different imperative prefixes but must support the same body.
-            [Some(clause), clause.strip_suffix(CLAUSE_END).map(str::trim_end)]
-                .into_iter().flatten().any(|text| {
-                    quote.is_none_or(|q| q == text)
-                        && (body == text || remember_remainder(text) == Some(body))
-                        && !one_off(text)
-                })
+            [
+                Some(clause),
+                clause.strip_suffix(CLAUSE_END).map(str::trim_end),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|text| {
+                quote.is_none_or(|q| q == text)
+                    && (body == text || remember_remainder(text) == Some(body))
+                    && !one_off(text)
+            })
         })
     })
 }
@@ -380,9 +402,16 @@ fn rules(users: &[String]) -> Vec<Candidate> {
             if body.is_empty() || body.len() > 512 {
                 continue;
             }
-            let kind = if ["以后都", "以后一律", "从今天开始都", "always ", "不要用", "别再用"]
-                .iter()
-                .any(|p| lower.starts_with(p))
+            let kind = if [
+                "以后都",
+                "以后一律",
+                "从今天开始都",
+                "always ",
+                "不要用",
+                "别再用",
+            ]
+            .iter()
+            .any(|p| lower.starts_with(p))
             {
                 MemoryKind::Agreement
             } else {
@@ -722,16 +751,28 @@ fn apply(
             CompanionCandidateState::Effective { .. } => continue,
             _ if state.auto_apply => {}
             CompanionCandidateState::New => {
-                if svc.propose_companion_candidate(
-                    db, &turn.agent, &turn.camp, &turn.id, turn.epoch, c.kind, &body,
-                )?.is_some() {
+                if svc
+                    .propose_companion_candidate(
+                        db,
+                        &turn.agent,
+                        &turn.camp,
+                        &turn.id,
+                        turn.epoch,
+                        c.kind,
+                        &body,
+                    )?
+                    .is_some()
+                {
                     counts.0 += 1;
                 }
                 continue;
             }
             CompanionCandidateState::Full => continue,
             CompanionCandidateState::Pending {
-                source_camp_id, source_agent_run_id, source_execution_epoch, ..
+                source_camp_id,
+                source_agent_run_id,
+                source_execution_epoch,
+                ..
             } => {
                 if source_camp_id == turn.camp {
                     continue;
@@ -740,16 +781,28 @@ fn apply(
                 // Only the originating owner's own surviving words count as a first mention.
                 let prior = self::turn(db.connection(), &source_agent_run_id)?;
                 if !prior.is_some_and(|p| {
-                    p.agent == turn.agent && p.camp == source_camp_id && p.scope == turn.scope
-                        && p.epoch == source_execution_epoch && grounded_in(&body, None, &p.users)
+                    p.agent == turn.agent
+                        && p.camp == source_camp_id
+                        && p.scope == turn.scope
+                        && p.epoch == source_execution_epoch
+                        && grounded_in(&body, None, &p.users)
                 }) {
                     continue;
                 }
             }
         }
-        if svc.upsert_inferred_companion_memory(
-            db, &turn.agent, &turn.camp, &turn.id, turn.epoch, c.kind, &body,
-        )?.is_some() {
+        if svc
+            .upsert_inferred_companion_memory(
+                db,
+                &turn.agent,
+                &turn.camp,
+                &turn.id,
+                turn.epoch,
+                c.kind,
+                &body,
+            )?
+            .is_some()
+        {
             counts.1 += 1;
         }
     }
@@ -956,7 +1009,11 @@ mod tests {
                     }
                 }
             }
-            assert!(serde_json::to_value(&state)?.get("seen_candidates").is_none());
+            assert!(
+                serde_json::to_value(&state)?
+                    .get("seen_candidates")
+                    .is_none()
+            );
             assert_eq!(counts(&db)?, before);
         }
         for (clause, body) in [
@@ -1191,7 +1248,9 @@ mod tests {
             fixture(&db, id, "/project", "I prefer large type.")?;
             assert_eq!(extract(&mut db, &mut state, id)?, (0, 0));
         }
-        let count: i64 = db.connection().query_row("SELECT COUNT(*) FROM memory", [], |r| r.get(0))?;
+        let count: i64 = db
+            .connection()
+            .query_row("SELECT COUNT(*) FROM memory", [], |r| r.get(0))?;
         assert_eq!(count, 0);
         drop(db);
         std::fs::remove_dir_all(dir)?;
@@ -1200,33 +1259,45 @@ mod tests {
 
     #[test]
     fn edited_card_and_legacy_counts_do_not_authorize_original_body() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("loom-distill-edited-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("loom-distill-edited-{}", uuid::Uuid::new_v4()));
         let mut db = fresh_schema_database_fast_at(&dir);
         seed_test_members(&db)?;
         let a = "I prefer large type";
         fixture(&db, "first", "/project", a)?;
         assert_eq!(extract(&mut db, &mut State::default(), "first")?, (1, 0));
         let (item, version) = db.connection().query_row(
-            "SELECT id,version FROM hearth_review_item WHERE status='pending'", [],
+            "SELECT id,version FROM hearth_review_item WHERE status='pending'",
+            [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let edit = crate::memory::AcceptHearthReviewItemCommand {
-            review_item_id: item, expected_review_item_version: version,
-            final_body: Some("I prefer compact type".into()), final_retrieval_keys: None,
+            review_item_id: item,
+            expected_review_item_version: version,
+            final_body: Some("I prefer compact type".into()),
+            final_retrieval_keys: None,
         };
         let applied = MemoryService::default().accept_hearth_review_item(
-            &mut db, &crate::application::user_command_envelope("approve-edit".into(), edit),
+            &mut db,
+            &crate::application::user_command_envelope("approve-edit".into(), edit),
         )?;
-        assert_eq!(applied.result.status, crate::command::CommandResultStatus::Applied);
+        assert_eq!(
+            applied.result.status,
+            crate::command::CommandResultStatus::Applied
+        );
         let key = digest("agent_1", "directory:/project", a);
-        atomic_write_private_json(&dir.join(FILE), &json!({"seen_candidates":{(key):["first"]}}))?;
+        atomic_write_private_json(
+            &dir.join(FILE),
+            &json!({"seen_candidates":{(key):["first"]}}),
+        )?;
         let mut restarted = State::read(&dir)?;
         fixture(&db, "second", "/project", a)?;
         assert_eq!(extract(&mut db, &mut restarted, "second")?, (1, 0));
         another_turn(&db, "second", "repeat", 2, a)?;
         assert_eq!(extract(&mut db, &mut restarted, "repeat")?, (0, 0));
         let body: String = db.connection().query_row(
-            "SELECT r.body FROM memory m JOIN memory_revision r ON r.id=m.current_revision_id", [],
+            "SELECT r.body FROM memory m JOIN memory_revision r ON r.id=m.current_revision_id",
+            [],
             |r| r.get(0),
         )?;
         assert_eq!(body, "I prefer compact type");
@@ -1259,9 +1330,12 @@ mod tests {
         c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,source_agent_run_id,body,
             address_mode,addressed_agent_ids_json,origin_kind,created_at,updated_at)
             VALUES ('reply','mix',4,'agent','agent_1','run-mix','I prefer incoming payloads','default','[]','agent',?1,?1)", [now])?;
-        c.execute("UPDATE agent_run SET invocation_kind='batch',camp_id='mix',camp_turn_id=NULL,
+        c.execute(
+            "UPDATE agent_run SET invocation_kind='batch',camp_id='mix',camp_turn_id=NULL,
             anchor_message_id='auto',current_public_tail_sequence=3,final_camp_message_id='reply'
-            WHERE id='run-mix'", [])?;
+            WHERE id='run-mix'",
+            [],
+        )?;
         for (i, msg) in ["msg-mix", "hook", "auto"].iter().enumerate() {
             let seq = i as i64 + 1;
             let delivery = format!("delivery-{seq}");
@@ -1276,7 +1350,9 @@ mod tests {
         assert!(batch.reply.is_empty());
         assert_eq!(extract(&mut db, &mut State::default(), "mix")?, (1, 0));
         let saved: String = db.connection().query_row(
-            "SELECT candidate_body FROM hearth_review_item WHERE status='pending'", [], |r| r.get(0),
+            "SELECT candidate_body FROM hearth_review_item WHERE status='pending'",
+            [],
+            |r| r.get(0),
         )?;
         assert_eq!(saved, owner);
         drop(db);
@@ -1291,9 +1367,19 @@ mod tests {
         seed_test_members(&db)?;
         let body = "I prefer large type";
         fixture(&db, "first", "/project", "Please check the schedule.")?;
-        assert!(MemoryService::default().propose_companion_candidate(
-            &mut db, "agent_1", "first", "run-first", 1, MemoryKind::Preference, body,
-        )?.is_some());
+        assert!(
+            MemoryService::default()
+                .propose_companion_candidate(
+                    &mut db,
+                    "agent_1",
+                    "first",
+                    "run-first",
+                    1,
+                    MemoryKind::Preference,
+                    body,
+                )?
+                .is_some()
+        );
         fixture(&db, "second", "/project", body)?;
         assert_eq!(extract(&mut db, &mut State::default(), "second")?, (0, 0));
         drop(db);
