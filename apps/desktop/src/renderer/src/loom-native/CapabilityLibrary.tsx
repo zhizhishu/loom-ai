@@ -1,3 +1,4 @@
+import './capability-library.css'
 import './plugin-marketplace.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SkillImportInspection } from '@contracts'
