@@ -6,13 +6,13 @@
   },
   "limits": {
     "firstScreen": {
-      "bytes": 257143,
-      "rules": 2381
+      "bytes": 257583,
+      "rules": 2383
     },
     "total": {
-      "bytes": 428580,
-      "rules": 4083
+      "bytes": 429020,
+      "rules": 4085
     }
   },
-  "note": "Raised in wave17 phase 3: previously unstyled Web surfaces (project tree, workspace picker, computer sharing, thread navigation, artifact reader, shared controls) now ship their own CSS. First screen is still 280,375 -> 256,428 bytes vs the pre-wave17 build. Re-pinned again for the one-row phone composer toolbar (+715 bytes, +12 rules)."
+  "note": "Raised in wave17 phase 3: previously unstyled Web surfaces (project tree, workspace picker, computer sharing, thread navigation, artifact reader, shared controls) now ship their own CSS. First screen is still 280,375 -> 256,428 bytes vs the pre-wave17 build. Re-pinned again for the one-row phone composer toolbar (+715 bytes, +12 rules). Wave 17.1: +440 bytes / +2 rules for the entry-chunk live reconnect hint."
 }

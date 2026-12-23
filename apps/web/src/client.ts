@@ -11,6 +11,7 @@ import { browserDeviceLabel, browserDeviceStorage, validDeviceId, validDeviceLab
 import { browserEditingRecovery } from './editing-recovery'
 import { RECOVERY_KEY, type RecoveryStorage } from './tab-recovery'
 import { fileDigest } from './file-digest'
+import { liveRetryDelay, retryableLiveStatus, retryAfterMs } from './live-retry'
 import { uploadRequest } from './upload-request'
 import { newCommandId } from '../../desktop/src/shared/command-id'
 import { recoverLocalThreadSend } from '../../desktop/src/renderer/src/camp-composer-send-recovery'
@@ -400,7 +401,7 @@ const RECONCILABLE_COMMANDS = new Set<WebOperation>([
   'messageQuotes.mutateDraft'
 ])
 
-export type ConnectionState = 'connecting' | 'live' | 'offline' | 'expired'
+export type ConnectionState = 'connecting' | 'reconnecting' | 'live' | 'offline' | 'expired'
 export type RequestResult<T> = { result: T; source: 'direct' | 'recovery' }
 type PendingCommand = { operation: WebOperation; params: unknown; resolve(value: unknown, source?: RequestResult<unknown>['source']): void; reject(error: unknown): void }
 export type UploadProgress = { id: string; name: string; phase: 'hashing' | 'transferring' | 'binding' | 'unknown' | 'received'; percent: number; cancelled: boolean }
@@ -2470,6 +2471,8 @@ export class ConsoleClient {
       if (body?.error?.code === 'device_revoked') await this.#forgetDevice()
       await this.#forgetAuthentication(); throw new SessionRequired()
     }
+    // A refused stream can still serve ordinary reads; its status and Retry-After belong to the subscriber.
+    if (path === 'events') return response
     if (!response.ok) {
       const error = await this.#readResponse(() => response.json().catch(error => {
         if (error instanceof SyntaxError) return {}
@@ -2485,14 +2488,16 @@ export class ConsoleClient {
 
   subscribe(invalidate: (change: ThreadReadInvalidation) => void, status: (state: ConnectionState) => void): () => void {
     const controller = new AbortController()
-    const lifetime = this.#lifetime.signal
-    const signal = AbortSignal.any([controller.signal, lifetime])
-    const unsubscribe = this.onConnectionChanged(() => status(this.connectionState))
-    status(this.connectionState)
+    const signal = AbortSignal.any([controller.signal, this.#lifetime.signal])
+    let streamState: ConnectionState = 'connecting'
+    const report = (): void => status(this.connectionState === 'live' ? streamState : this.connectionState)
+    const unsubscribe = this.onConnectionChanged(report)
+    report()
     const run = async (): Promise<void> => {
-      let retry = 1000
+      let failures = 0
       while (!signal.aborted) {
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+        let requested: number | undefined
         const attempt = new AbortController()
         let woken = false
         const wakeActive = (): void => {
@@ -2512,55 +2517,83 @@ export class ConsoleClient {
             // cursor travels unchanged; no cursor means a full snapshot.
             ...(lastEventId ? { headers: { 'Last-Event-ID': lastEventId } } : {})
           })
-          if (signal.aborted) { await response.body?.cancel(); return }
-          if (!response.body) throw new Error('实时连接不可用。')
-          reader = response.body.getReader()
-          const decoder = new TextDecoder()
-          const frames = new InvalidationDecoder()
-          this.#setConnection('live')
-          void this.reconcilePending()
-          retry = 1000
-          for (;;) {
-            const { value, done } = await reader.read()
-            if (done) break
-            if (this.#connection === 'offline') {
-              this.#setConnection('live')
-              void this.reconcilePending()
-            }
-            if (frames.push(decoder.decode(value, { stream: true }))) {
-              // A frame that frames no cursor (resync, id-less invalidate) leaves
-              // the resume point this connection already knows untouched.
-              const cursor = frames.cursor()
-              if (cursor) this.#lastEventId = cursor
-              const changes = frames.takeChanges()
-              invalidate({ resync: changes.some(change => change.resync), ...(changes.some(change => change.referencesChanged) ? { referencesChanged: true } : {}), ...(changes.some(change => change.notificationsChanged) ? { notificationsChanged: true } : {}), ...(changes.some(change => change.tasksChanged) ? { tasksChanged: true } : {}), ...(changes.some(change => change.teamsChanged) ? { teamsChanged: true } : {}), messages: changes.flatMap(change => change.messages ?? []) })
-              void this.reconcilePending()
+          if (signal.aborted || attempt.signal.aborted) {
+            await response.body?.cancel()
+            if (signal.aborted) return
+            continue
+          }
+          if (!response.ok || !response.body) {
+            const retry = response.ok || retryableLiveStatus(response.status)
+            streamState = retry ? 'reconnecting' : 'offline'
+            this.#setConnection('live')
+            requested = retryAfterMs(response.headers.get('Retry-After'), this.#now())
+            await response.body?.cancel().catch(() => undefined)
+            if (!retry) return
+          } else {
+            reader = response.body.getReader()
+            const decoder = new TextDecoder()
+            const frames = new InvalidationDecoder()
+            streamState = 'live'
+            this.#setConnection('live')
+            void this.reconcilePending()
+            failures = 0
+            for (;;) {
+              const { value, done } = await reader.read()
+              if (done || signal.aborted || attempt.signal.aborted) break
+              if (this.#connection === 'offline') {
+                this.#setConnection('live')
+                void this.reconcilePending()
+              }
+              if (frames.push(decoder.decode(value, { stream: true }))) {
+                // A frame that frames no cursor (resync, id-less invalidate) leaves
+                // the resume point this connection already knows untouched.
+                const cursor = frames.cursor()
+                if (cursor) this.#lastEventId = cursor
+                const changes = frames.takeChanges()
+                invalidate({ resync: changes.some(change => change.resync), ...(changes.some(change => change.referencesChanged) ? { referencesChanged: true } : {}), ...(changes.some(change => change.notificationsChanged) ? { notificationsChanged: true } : {}), ...(changes.some(change => change.tasksChanged) ? { tasksChanged: true } : {}), ...(changes.some(change => change.teamsChanged) ? { teamsChanged: true } : {}), messages: changes.flatMap(change => change.messages ?? []) })
+                void this.reconcilePending()
+              }
             }
           }
         } catch (error) {
-          if (error instanceof SessionRequired) { this.#setConnection('expired'); return }
           if (signal.aborted) return
+          if (error instanceof SessionRequired) { this.#setConnection('expired'); return }
         } finally {
           if (this.#wakeReconnect === wakeActive) this.#wakeReconnect = null
           await reader?.cancel().catch(() => undefined)
           reader?.releaseLock()
         }
         if (signal.aborted) return
-        if (woken) { retry = 1000; continue }
-        this.#setConnection('offline')
+        if (woken) { failures = 0; continue }
+        streamState = 'reconnecting'
+        report()
+        if (signal.aborted) return
+        const delay = liveRetryDelay(reader ? 0 : failures++, requested, Math.random())
         await new Promise<void>((resolve) => {
+          // A displaced background tab must not keep evicting the tab in front.
+          const hiddenPage = reader && typeof document !== 'undefined' && document.visibilityState === 'hidden' ? document : null
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const visible = (): void => { if (hiddenPage?.visibilityState === 'visible') wake() }
           const wake = (): void => {
-            clearTimeout(timer); signal.removeEventListener('abort', wake)
+            hiddenPage?.removeEventListener('visibilitychange', visible)
             if (typeof window !== 'undefined') window.removeEventListener('online', wake)
             if (this.#wakeReconnect === wake) this.#wakeReconnect = null
+            if (hiddenPage && timer === undefined && !signal.aborted) {
+              timer = setTimeout(wake, delay)
+              return
+            }
+            clearTimeout(timer); signal.removeEventListener('abort', wake)
             resolve()
           }
-          const timer = setTimeout(wake, retry)
-          this.#wakeReconnect = wake
+          if (hiddenPage) hiddenPage.addEventListener('visibilitychange', visible)
+          else timer = setTimeout(wake, delay)
           signal.addEventListener('abort', wake, { once: true })
-          if (typeof window !== 'undefined') window.addEventListener('online', wake, { once: true })
+          // Foreground/online wakes may shorten local backoff, never a server's Retry-After.
+          if (!requested) {
+            this.#wakeReconnect = wake
+            if (typeof window !== 'undefined') window.addEventListener('online', wake, { once: true })
+          }
         })
-        retry = Math.min(retry * 2, 30_000)
       }
     }
     void run()

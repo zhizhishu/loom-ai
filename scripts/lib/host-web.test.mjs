@@ -594,7 +594,11 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       assert.match(new TextDecoder().decode((await waitFor(reader.read(), 'sse-quota-reader-resync')).value), /event: resync/)
       otherReaders.push(reader)
     }
-    assert.equal((await authorized(first, 'events')).status, 429, 'a third stream must exceed only this session quota')
+    // A session now holds four streams and replaces its oldest; the Rust test
+    // crates/loom-web/tests/session_event_streams.rs covers the replacement.
+    const third = await authorized(first, 'events')
+    assert.equal(third.status, 200, 'a third stream fits this session quota')
+    await third.body?.cancel()
     // Reconnects are gapless. A stream presenting its last id continues the same
     // process-wide sequence instead of taking a new snapshot.
     const sseReader = reader => {

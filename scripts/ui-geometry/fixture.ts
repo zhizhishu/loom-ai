@@ -61,4 +61,64 @@ const account = {
     devices: ['本机电脑','另一台电脑'].map((label,i) => ({ deviceId:'device-'+i, label, current:i===0, revokedAt:null, pairedAt:1, lastUsedAt:2 })) }),
   revokeDevice: async () => { throw Error('Read-only fixture') }
 }
+
+/** Only the Host is synthetic: the Web entry owns login, restoration, its
+ * subscription effect, backoff and navigation reads exactly as in production. */
+export function installLiveHost(): void {
+  const injectFailures = location.hash.startsWith('#login-ticket=')
+  const session = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'c'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'geometry' }
+  const live = { attempts: 0, statuses: [] as number[], navigationReads: 0, sessions: 0, reply: null as (() => void) | null }
+  let mount!: () => void
+  const identity = new Promise<void>(resolve => { mount = resolve })
+  Object.assign(window, { geometryLive: live, geometryMountAdapter: mount })
+  const original = window.fetch.bind(window)
+  window.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href)
+    if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return original(input, init)
+    switch (url.pathname) {
+      case '/api/v1/auth/status':
+        return Response.json({ providers: { github: false, google: false }, bootstrapLocked: true, ownerGithubRequired: false, ownerGithubBound: false, allowMemberLogin: true })
+      case '/api/v1/auth/me':
+        // Hold WebEntry.openWorkspace at its final identity read until the
+        // first real SSE fetch is in flight, even on machines with warm chunks.
+        if (injectFailures) await identity
+        return Response.json(await account.load())
+      case '/api/v1/session': live.sessions++; return Response.json(session)
+      case '/api/v1/login-ticket': return Response.json(session)
+      case '/api/v1/request': {
+        const { operation } = JSON.parse(String(init?.body))
+        try {
+          const result = await request(operation)
+          if (operation === 'navigation.snapshot') live.navigationReads++
+          return Response.json({ result })
+        } catch { return Response.json({ error: { code: 'geometry_not_provided' } }) }
+      }
+      case '/api/v1/events': {
+        const attempt = ++live.attempts
+        const signal = init?.signal
+        if (injectFailures && attempt <= 3) {
+          await new Promise<void>((resolve, reject) => {
+            const abort = () => reject(new DOMException('Subscription closed', 'AbortError'))
+            if (signal?.aborted) return abort()
+            signal?.addEventListener('abort', abort, { once: true })
+            live.reply = () => { signal?.removeEventListener('abort', abort); live.reply = null; resolve() }
+          })
+        }
+        if (injectFailures && attempt <= 2) {
+          live.statuses.push(429)
+          return Response.json({ error: { code: 'subscription_capacity' } }, { status: 429, headers: { 'Retry-After': '1' } })
+        }
+        live.statuses.push(200)
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('event: resync\ndata: {}\n\n'))
+            signal?.addEventListener('abort', () => controller.close(), { once: true })
+          }
+        }), { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      default: return Response.json({ error: { code: 'geometry_not_provided' } }, { status: 404 })
+    }
+  }
+}
+
 export const environment = { client, account, preferences: { generalPreferences: { get: async () => ({ ownerPermissions: {} }) } } } as unknown as BusinessEnvironment
