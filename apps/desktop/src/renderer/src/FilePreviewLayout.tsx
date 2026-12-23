@@ -250,16 +250,6 @@ export function useOptionalFilePreviewLayout(): FilePreviewLayoutValue | null {
   return useContext(FilePreviewLayoutContext)
 }
 
-export function FilePreviewWorkspace({ children, hidden }: { children: ReactNode; hidden?: boolean }): React.JSX.Element {
-  const layout = useOptionalFilePreviewLayout()
-  return <div
-    ref={layout?.workspaceRef}
-    className={`workspace-grid inspector-collapsed${layout?.visible ? ` file-preview-open ${layout.className}` : ''}`}
-    style={layout?.visible ? layout.style : undefined}
-    hidden={hidden}
-  >{children}</div>
-}
-
 export function FilePreviewResizeHandle({ onClose }: { onClose(): void }): React.JSX.Element | null {
   const layout = useOptionalFilePreviewLayout()
   const hintId = useId()
