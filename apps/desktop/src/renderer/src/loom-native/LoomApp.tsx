@@ -7,7 +7,7 @@ import { attentionFactsFromApprovals, summarizeAttention } from './attention'
 import { BotBoard } from './BotBoard'
 import { PendingInbox } from './PendingInbox'
 import type { AgentRunView, ActionApprovalView, LocalAttachmentOwnerLocator, StoredCommandResult,WorkspaceSelection } from '@contracts'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type { BusinessEnvironment } from '../business-environment'
 import type { ArtifactSelection, ConversationItem, InspectorTab, InspectorMode, WorkItem } from './types'
@@ -319,6 +319,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     narrow.addEventListener('change', collapseForNarrow)
     return () => narrow.removeEventListener('change', collapseForNarrow)
   }, [])
+  const [expanded, setExpanded] = useState(false)
   const frameRef = useRef<HTMLElement>(null)
   const [panelWidths, setPanelWidths] = useState<PanelWidths>(() => {
     try { return { sidebar: storedPanelWidth(localStorage.getItem('loom.panel.sidebar'),264,'sidebar'), inspector: storedPanelWidth(localStorage.getItem('loom.panel.inspector'),470,'inspector') } }
@@ -330,26 +331,25 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   // RDP/UU virtual monitors can change dimensions during a session. Observe
   // the actual browser frame, never assume the Windows monitor identity or DPI.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const frame = frameRef.current
     if (!frame) return
     const fit = () => {
       if (frame.classList.contains('ln-is-resizing')) return
-      const overlay = window.innerWidth <= 800 || (inspectorOpen && inspectorNeedsOverlay(frame.clientWidth,sidebarOpen))
+      const overlay = window.innerWidth <= 800 || (!expanded && inspectorOpen && inspectorNeedsOverlay(frame.clientWidth,sidebarOpen))
       frame.toggleAttribute('data-inspector-overlay',overlay)
       const sizes = fittedPanelWidths(frame.clientWidth,panelWidths,sidebarOpen,inspectorOpen && !overlay)
       frame.style.setProperty('--ln-sidebar-width',String(sizes.sidebar)+'px')
-      frame.style.setProperty('--ln-inspector-width',String(overlay ? panelWidths.inspector : sizes.inspector)+'px')
+      frame.style.setProperty('--ln-inspector-width',String(overlay ? (expanded ? frame.clientWidth : panelWidths.inspector) : sizes.inspector)+'px')
     }
     fit()
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null
     observer?.observe(frame)
     window.addEventListener('resize',fit)
     return () => { observer?.disconnect();window.removeEventListener('resize',fit) }
-  },[panelWidths,sidebarOpen,inspectorOpen])
+  },[panelWidths,sidebarOpen,inspectorOpen,expanded])
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>(() => { try { return modeFor(readPanelPreference(sessionStorage.getItem('loom.workspace.panel'))) } catch { return 'work' } })
   const [tab, setTab] = useState<InspectorTab>('details')
-  const [expanded, setExpanded] = useState(false)
   const [theme, setTheme] = useState<'day' | 'night'>(() => sessionStorage.getItem('loom.native.theme') === 'night' ? 'night' : 'day')
   const [modal, setModal] = useState<'search' | 'history' | null>(null)
   const [newRoom, setNewRoom] = useState(false)
