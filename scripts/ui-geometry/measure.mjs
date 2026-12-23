@@ -27,7 +27,8 @@ export function measure(phase, viewportWidth) {
   const fail = (rule, target, actual) => failures.push({ rule, target, actual })
   const snapshot = (label, e) => {
     const css = style(e)
-    styles[label] = [css.padding, css.borderTop, css.borderRight, css.borderBottom, css.borderLeft, css.backgroundColor, css.backgroundImage, css.fontSize, css.display, css.justifyContent, css.gap]
+    styles[label] = [css.padding, css.borderTop, css.borderRight, css.borderBottom, css.borderLeft, css.backgroundColor, css.backgroundImage, css.fontSize, css.display, css.justifyContent, css.gap,
+      ...['font-weight', 'letter-spacing', 'font-family', 'font-synthesis', 'text-rendering', '-webkit-font-smoothing'].map(prop => css.getPropertyValue(prop))]
   }
   const symbols = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let t; (t = symbols.nextNode());) {
@@ -80,8 +81,11 @@ export function measure(phase, viewportWidth) {
   }
   if (phase === 'settings' || phase === 'devices') {
     need('.ln-settings-row-title')
-    if (phase === 'settings') need('#notification-push-bark-server')
-    else {
+    if (phase === 'settings') {
+      need('#notification-push-bark-server')
+      const appearance = need('[aria-labelledby="settings-appearance"]')
+      for (const selector of ['.ln-settings-section-title', '.ln-settings-row-title']) snapshot(selector, need(selector, appearance))
+    } else {
       need('.ln-login-fold[aria-expanded=true]')
       const card = need('[aria-labelledby="settings-auth-devices"]')
       const local = need('.ln-settings-rows > .ln-settings-row', card)
@@ -138,7 +142,10 @@ export function measure(phase, viewportWidth) {
     need('.ln-inspector-header-actions button')
     observations.inspectorWidth = rect(root).width
   }
-  if (phase === 'history') snapshot('activity-row', need('[data-run-id="run"]'))
+  if (phase === 'history') {
+    snapshot('activity-row', need('[data-run-id="run"]'))
+    snapshot('.ln-dialog header h2', need('header h2', root.closest('.ln-dialog')))
+  }
   if (phase === 'review') { need('.ln-review-item'); need('.ln-review-grants summary') }
   const popovers = {
     profile: { matches: m => m.filled && Math.min(...m.padding) >= 4 },
