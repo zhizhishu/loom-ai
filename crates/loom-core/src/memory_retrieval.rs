@@ -1545,6 +1545,7 @@ fn sha256(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::{
+        collaboration::{CollaborationService, CreateThreadCommand, ProjectBindingKind},
         command::CommandResultStatus,
         memory::{
             CreateMemoryCommand, MemoryVersionRef, RetireMemoryCommand, ReviseMemoryCommand,
@@ -2253,25 +2254,26 @@ mod tests {
         let mut db = seeded_runtime_database_owned();
         let agent = "agent_1";
         let peer = (scope == MemoryScopeKind::Relationship).then_some("agent_2");
-        for (camp, binding, path) in [
-            ("quick-a", "quick_chat", "/workspace/quick-chat"),
-            ("quick-b", "quick_chat", "/workspace/quick-chat"),
-            ("dir-a", "directory", "/workspace/quick-chat"),
-            ("dir-b", "directory", "/workspace/quick-chat"),
-            ("dir-c", "directory", "/workspace/elsewhere"),
+        let mut camps = BTreeMap::new();
+        for (label, binding, path) in [
+            ("quick-a", ProjectBindingKind::QuickChat, "quick-chat"),
+            ("quick-b", ProjectBindingKind::QuickChat, "quick-chat"),
+            ("dir-a", ProjectBindingKind::Directory, "quick-chat"),
+            ("dir-b", ProjectBindingKind::Directory, "quick-chat"),
+            ("dir-c", ProjectBindingKind::Directory, "elsewhere"),
         ] {
-            db.connection().execute(
-                "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
-                 VALUES (?1,?1,?2,?3,'now','now')",
-                params![camp, binding, path],
-            )?;
-            for member in [agent, "agent_2"] {
-                db.connection().execute(
-                    "INSERT INTO camp_member(camp_id,agent_id,status,joined_at)
-                     VALUES (?1,?2,'active','now')",
-                    params![camp, member],
-                )?;
-            }
+            let mut command = CreateThreadCommand::for_test_with_members(
+                db.directory().join(path).to_string_lossy().into_owned(),
+                &[agent, "agent_2"],
+                agent,
+            );
+            command.name = Some(label.into());
+            command.project_binding_kind = binding;
+            let result = CollaborationService::default()
+                .create_camp(&mut db, &user_command(command))?
+                .result;
+            assert_eq!(result.status, CommandResultStatus::Applied);
+            camps.insert(label, result.payload["threadId"].as_str().unwrap().to_owned());
         }
         let mut records = BTreeMap::new();
         for source in [None, Some("quick-a"), Some("quick-b"), Some("dir-a")] {
@@ -2300,19 +2302,20 @@ mod tests {
                     "UPDATE memory_revision SET actor_kind='agent', actor_id=?1,
                      source_camp_id=?2, source_agent_run_id='fixture-run', source_execution_epoch=1
                      WHERE memory_id=?3",
-                    params![agent, source, id],
+                    params![agent, camps[source], id],
                 )?;
             }
             records.insert(label, MemoryService::default().get(&db, &id)?.unwrap());
         }
 
-        for (camp, local) in [
+        for (label, local) in [
             ("quick-a", Some("quick-a")),
             ("quick-b", Some("quick-b")),
             ("dir-a", Some("dir-a")),
             ("dir-b", Some("dir-a")),
             ("dir-c", None),
         ] {
+            let camp = camps[label].as_str();
             let run = authenticated_run(camp);
             let expected: BTreeSet<_> = std::iter::once("global")
                 .chain(local)
