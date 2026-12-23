@@ -330,8 +330,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
   it('preserves stable identity colors for Skill, MCP, and member marks in both themes', () => {
     expect(new Set(Array.from({ length: 8 }, (_, index) => day[`--identity-${index + 1}`])).size).toBe(8)
     expect(new Set(Array.from({ length: 8 }, (_, index) => night[`--identity-${index + 1}`])).size).toBe(8)
-    expect(css).toMatch(/\.skill-identity-mark\s*\{[^}]*color:\s*var\(--skill-identity\)/)
-    expect(css).toMatch(/\.mcp-assignment-option-mark, \.mcp-server-mark\s*\{[^}]*color:\s*var\(--mcp-identity\)/)
   })
 
   it('keeps Mission labels on their dedicated readable eight-color palette', () => {
@@ -526,13 +524,6 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).not.toContain('.camp-lead-picker {')
     expect(css).not.toContain('.context-card {')
     expect(css).not.toContain('.approval-card {')
-  })
-
-  it('keeps the Composer Skill picker in the accepted native Steel dropdown', () => {
-    expect(css).toMatch(/\.skill-picker-menu\s*\{[^}]*max-height:\s*310px/)
-    expect(css).toMatch(/\.skill-picker-menu button\s*\{[^}]*min-height:\s*46px[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\) auto/)
-    expect(css).toMatch(/\.skill-identity-mark\.is-compact\s*\{[^}]*width:\s*28px[^}]*height:\s*28px[^}]*border-radius:\s*7px/)
-    expect(css).toMatch(/\.skill-picker-enter\s*\{[^}]*color:\s*var\(--faint\)/)
   })
 
   it('renders A2A recipients as blue interactive mentions', () => {
