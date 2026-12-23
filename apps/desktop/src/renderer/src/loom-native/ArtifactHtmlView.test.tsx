@@ -34,7 +34,7 @@ const hoisted = vi.hoisted(() => ({
 
 // 只替换真正发 RPC / 打文件预览的那两个端口：预览回执与打开结果由测试给出，渲染链路保持原样。
 vi.mock('../camp-client', () => ({ useThreadClient: () => hoisted.client }))
-vi.mock('../FilePreviewContext', () => ({ useOptionalFilePreview: () => hoisted.filePreview }))
+vi.mock('../file-preview-access', () => ({ useOptionalFilePreview: () => hoisted.filePreview }))
 vi.mock('./artifact-service', async importOriginal => ({
   ...(await importOriginal<typeof import('./artifact-service')>()),
   readArtifactPreview: hoisted.readArtifactPreview

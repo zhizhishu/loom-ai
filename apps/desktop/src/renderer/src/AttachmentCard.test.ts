@@ -6,7 +6,7 @@ import { AttachmentCard } from './AttachmentCard'
 import { changeInterfaceLanguage } from './interface-language'
 import { languageTestApi } from './interface-language-test-api'
 
-vi.mock('./FilePreviewContext', () => ({
+vi.mock('./file-preview-access', () => ({
   useOptionalFilePreview: () => ({ open: vi.fn() })
 }))
 
