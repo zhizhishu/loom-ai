@@ -1,3 +1,4 @@
+@layer components {
 .window-close-select { width: min(210px,100%); max-width: 100%; min-height: 34px; border-radius: 9px; font-size: 12px; }
 .window-close-dialog {
   --brand: var(--conversation-action);
@@ -13,4 +14,5 @@
 @media (forced-colors: active) {
   .window-close-select { appearance: auto; }
   .window-close-dialog :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
 }

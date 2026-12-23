@@ -1,3 +1,4 @@
+@layer components {
 .ln-settings-section{
   display:flex;
   flex-direction:column;
@@ -135,4 +136,5 @@
 }
 @media(max-width:520px){
   .ln-settings-row-control button:not(.ln-toggle){min-height:44px}
+}
 }

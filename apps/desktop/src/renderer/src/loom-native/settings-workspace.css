@@ -1,3 +1,4 @@
+@layer components {
 /* Settings-only: four compact engine rows and the six capability views. */
 .ln-external-heading,.ln-discovery-actions,.ln-capability-tabs.ln-segment-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .ln-external-heading{justify-content:space-between}
@@ -19,4 +20,5 @@
   .ln-capability-tabs.ln-segment-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
   .ln-capability-tabs.ln-segment-tabs>button{min-height:44px;padding-inline:4px}
   .ln-discovery-home .ln-form-actions{flex-wrap:wrap}
+}
 }

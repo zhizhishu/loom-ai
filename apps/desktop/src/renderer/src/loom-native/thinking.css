@@ -1,3 +1,4 @@
+@layer components {
 .ln-message-with-thinking {
   box-sizing: border-box;
   min-width: 0;
@@ -106,4 +107,5 @@
 
 :root[data-motion-preference="reduce"] .ln-app .ln-thinking-body[hidden] {
   transition: opacity 140ms var(--ease-out), visibility 0s linear 140ms;
+}
 }

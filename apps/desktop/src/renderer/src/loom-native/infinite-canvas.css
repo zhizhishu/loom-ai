@@ -1,3 +1,4 @@
+@layer components {
 /*
  * Infinite canvas surface. Scoped under `.ln-canvas` (and `.ln-portal` for its
  * dialogs) so the host shell's native.css keeps owning every other screen.
@@ -924,4 +925,5 @@
 @media (prefers-reduced-motion: reduce) {
   .ln-canvas *,
   .ln-portal .ln-canvas-ai * { transition: none !important; animation: none !important }
+}
 }

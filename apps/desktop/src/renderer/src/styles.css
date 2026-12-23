@@ -1,9 +1,11 @@
 @import '../../../../../packages/ui/src/theme.css';
 @import './settings-workspace.css';
-
+@layer tokens {
 :root {
   --memory-control-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 10px 26px -6px rgba(0, 0, 0, .12);
 }
+}
+@layer legacy {
 /* Shared controls in the memory feed, editor and startup surface inherit the memory palette. */
 :is(.memory-content, .memory-workspace, .memory-editor-dialog) {
   --ink: var(--memory-ink);
@@ -42,7 +44,8 @@
   --dialog-field-line: var(--memory-input-line);
   --dialog-field-line-hover: var(--memory-muted);
 }
-
+}
+@layer base {
 * {
   box-sizing: border-box;
   scrollbar-color: var(--scrollbar-thumb) transparent;
@@ -88,11 +91,15 @@ button, summary, [role="tab"] { -webkit-tap-highlight-color: transparent; }
 input, textarea, select { color: var(--ink); caret-color: var(--brand); }
 input::placeholder, textarea::placeholder { color: var(--faint); }
 ::selection { color: var(--ink); background: var(--brand-soft); }
-
+}
+@layer legacy {
 /* The legacy press nudge stays on the legacy tree; the native .ln-app / .ln-portal tree owns its press feedback in motion.css. */
 button:where(:not(.ln-app *):not(.ln-portal *)):active:not(:disabled) { transform: translateY(1px); }
+}
+@layer base {
 button:disabled { opacity: 0.52; cursor: default; }
-
+}
+@layer legacy {
 .windows-application-menu { display: none; }
 
 html[data-loom-platform="win32"] #root {
@@ -168,11 +175,16 @@ html:not([data-loom-platform="win32"]) .navigation-collapsed > .content:is(.comp
 .navigation-resizing, .navigation-resizing * { cursor: col-resize !important; user-select: none !important; }
 html:not([data-loom-platform="win32"]) .navigation-resize-handle { top: 38px; }
 html:not([data-loom-platform="win32"]) .navigation-resize-handle::after { top: -38px; }
-@media (forced-colors: active) {
-  :root, :root[data-theme="night"] { --resize-line: ButtonText; }
-  .navigation-resize-handle:focus-visible { outline: 1px solid Highlight; outline-offset: -1px; }
 }
-
+@media (forced-colors: active) {
+@layer tokens {
+:root, :root[data-theme="night"] { --resize-line: ButtonText; }
+}
+@layer legacy {
+.navigation-resize-handle:focus-visible { outline: 1px solid Highlight; outline-offset: -1px; }
+}
+}
+@layer legacy {
 .authoritative-workspace { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
 .authoritative-workspace > .app-shell { flex: 1; min-height: 0; height: auto; }
 html[data-loom-platform="win32"] .authoritative-workspace { grid-row: 2; height: auto; }
@@ -1038,7 +1050,11 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 .message-web-reference > .web-reference-icon { margin-inline-end: .28em; user-select: none; }
 .message-web-reference:hover { color: var(--resource-link-hover); }
 .message-web-reference:focus-visible { outline: 1px solid var(--resource-link); outline-offset: 2px; }
+}
+@layer base {
 ::highlight(loom-composer-web-link) { color: var(--resource-link); text-decoration: underline; }
+}
+@layer legacy {
 .composer-web-link-actions {
   z-index: 100;
   width: max-content;
@@ -1143,9 +1159,12 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
   border-radius: 50%;
   animation: camp-marker-spin 900ms linear infinite;
 }
-
+}
+@layer base {
 ::highlight(conversation-find-match) { color: var(--ink); background-color: var(--conversation-find-match); }
 ::highlight(conversation-find-current) { color: var(--ink); background-color: var(--conversation-find-current); text-decoration: underline var(--conversation-find-line); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+}
+@layer legacy {
 .message-mention-token {
   display: inline;
   max-width: 100%;
@@ -1321,8 +1340,11 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 :is(.unified-sidebar, .sidebar-action-menu, .camp-action-dialog, .composer, .camp-detail-popover, .execution-drawer, .camp-fast-control, .camp-member-menu, .camp-member-dialog, .task-editor-dialog, .task-cancel-dialog) { --focus: var(--conversation-focus); }
 .conversation-primary-button { border-color: var(--conversation-action); color: var(--conversation-action-contrast); background: var(--conversation-action); }
 .conversation-primary-button:hover:not(:disabled) { border-color: var(--conversation-action-hover); background: var(--conversation-action-hover); }
-
+}
+@layer base {
 details summary { min-height: 28px; padding: 5px 0; color: var(--muted); font-size: 11px; cursor: pointer; }
+}
+@layer legacy {
 .composer { position: relative; flex: 0 0 auto; margin: 0; padding: 0 27px 14px; background: var(--conversation-surface); }
 .composer.is-dragging-attachments { z-index: 10; }
 .mention-menu { position: absolute; z-index: 30; right: 0; bottom: calc(100% + 7px); left: 0; max-height: 280px; overflow: auto; padding: 5px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface-raised); box-shadow: var(--shadow-menu); }
@@ -1524,11 +1546,15 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
   .agent-timeline { transition: none; }
   .agent-timeline:hover { transform: none; }
 }
+}
+@layer tokens {
 @media (min-width: 1800px) {
   :root {
     --conversation-composer-width: 1440px;
   }
 }
+}
+@layer legacy {
 .attachment-lightbox-overlay { position: fixed; inset: 0; z-index: 80; background: var(--lightbox-overlay); backdrop-filter: blur(4px); }
 .attachment-lightbox { position: fixed; z-index: 81; inset: 50% auto auto 50%; display: grid; width: min(900px, calc(100vw - 72px)); max-height: calc(100vh - 72px); padding: 42px 18px 18px; transform: translate(-50%, -50%); border: 1px solid var(--lightbox-line); border-radius: 10px; background: var(--lightbox-surface); box-shadow: var(--lightbox-shadow); }
 .attachment-lightbox h2 { position: absolute; top: 14px; left: 18px; right: 56px; margin: 0; overflow: hidden; color: var(--lightbox-ink); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -1853,15 +1879,19 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 
 /* Notification attention */
 :is(.about-update-actions, .app-update-prompt-actions) button:focus-visible { outline: 2px solid var(--muted); outline-offset: 3px; }
-
+}
 @media (max-width: 1080px) {
-  :root { --conversation-user-message-width-offset: 18.667px; }
-  .topbar { padding-right: 12px; }
+@layer tokens {
+:root { --conversation-user-message-width-offset: 18.667px; }
+}
+@layer legacy {
+.topbar { padding-right: 12px; }
   .content { padding: 24px 28px 48px; }
   .content.task-content { padding: 0; }
   .composer { padding-right: 14px; padding-left: 14px; }
 }
-
+}
+@layer legacy {
 /* Both rows occupy the same conversation column. Containment keeps compact
    reflow tied to that column without replacing the timeline or draft editor. */
 
@@ -1919,11 +1949,13 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 
 /* Preserve native dragging without intercepting clicks on the controls below. */
 .window-drag-strip-automations { pointer-events: none; }
-
+}
+@layer components {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
-
+}
+@layer legacy {
 @media (forced-colors: active) {
   :where(
     .rail-button[aria-current="page"],
@@ -1973,7 +2005,11 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 
 @keyframes compact-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 5px)); } }
 @media (prefers-reduced-motion: reduce) { .compact-dialog { animation: none; } }
+}
+@layer tokens {
 @media (prefers-contrast: more) { :root, :root[data-theme="night"] { --dialog-field-label: var(--ink); --dialog-field-line: var(--control-line); --dialog-field-line-hover: var(--control-line); } }
+}
+@layer legacy {
 @media (forced-colors: active) { .compact-dialog { --dialog-field-label: CanvasText; --dialog-field-line: ButtonBorder; --dialog-field-line-hover: Highlight; } }
 @media (max-width: 560px) { .compact-header { padding: 20px 18px 17px; } .compact-body { padding-inline: 18px; } .compact-footer { padding: 20px 18px; } .compact-dialog { width: calc(100vw - 28px); max-height: calc(100vh - 28px); }    .compact-menu { min-width: 270px; }  }
 
@@ -2020,32 +2056,46 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 :root .attachment-lightbox.composer-image-lightbox > h2 { position: relative; inset: auto; color: var(--muted); }
 .composer-image-lightbox > img:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 :root .attachment-lightbox-close { border:0; background:var(--surface-raised); color:var(--muted); border-radius:7px; box-shadow:none; }
-
+}
+@layer tokens {
 @media (prefers-contrast:more) { :root { --dialog-field-line:var(--control-line); --dialog-field-label:var(--ink); } }
+}
+@layer base {
 @media (forced-colors:active) { :root :is(input,textarea,select,button) { border-color:ButtonBorder; } }
-
+}
+@layer legacy {
 .app-dialog-header { display:block; }
 .dialog-glyph { width:20px; height:20px; flex:0 0 auto; }
-
+}
+@layer base {
 /* File-local find: independent state and focus routing, aligned with conversation find. */
 ::highlight(loom-file-find-match) { color: var(--ink); background-color: var(--conversation-find-match); }
 ::highlight(loom-file-find-current) { color: var(--ink); background-color: var(--conversation-find-current); text-decoration: underline; text-decoration-color: var(--conversation-find-line); }
-
+}
+@layer tokens {
 /* Local reading preferences change prose, never navigation or metadata typography. */
 :root { --chat-font-size: 13px; --document-preview-font-size: 15px; --code-preview-font-size: 14px; --reading-leading: 1.65; --reading-paragraph-gap: 9px; --reading-gap-scale: 1; }
 :root[data-reading-density="relaxed"] { --reading-leading: 1.85; --reading-paragraph-gap: 14px; --reading-gap-scale: 1.5; }
+}
+@layer legacy {
 .composer textarea, .structured-mention-editor, .structured-mention-placeholder { font-size: var(--chat-font-size); }
+}
+@layer components {
 :root[data-motion-preference="reduce"] *,
 :root[data-motion-preference="reduce"] *::before,
 :root[data-motion-preference="reduce"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+@layer legacy {
 :root[data-motion-preference="reduce"] :is(.shutdown-progress-track, .bootstrap-migration-progress) i { left: 31%; }
 
 .command-palette-title { margin:0; padding:14px 16px 0; color:var(--muted); font-size:11px; font-weight:500; }
 .command-palette-footer { display:flex; gap:20px; border-top:1px solid var(--line); padding:10px 16px; color:var(--muted); font-size:11px; }
 .command-palette-footer kbd { font:inherit; }
-
+}
+@layer base {
 [data-quote-located]:focus { outline: none; }
-
+}
+@layer legacy {
 .workspace-project-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); color: var(--ink); }
 .workspace-offline-banner { flex: none; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface-subtle); color: var(--ink); font-size: 12px; line-height: 1.5; }
 .workspace-project-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
@@ -2154,3 +2204,4 @@ body:has(.composer-image-attachment[data-context-open="true"]) .image-action-not
 .sidebar-agents .camp-nav-row { min-height: 36px; border: 0; background: none; }
 .sidebar-agents .camp-nav-row:hover { background: var(--surface-muted); }
 .sidebar-agents .camp-nav-open { min-height: 36px; padding: 4px 8px; gap: 9px; font-size: 13px; }
+}

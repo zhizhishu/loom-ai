@@ -1,3 +1,4 @@
+@layer components {
 .member-editor-member-header {
   margin-bottom: 8px;
   padding-bottom: 18px;
@@ -84,3 +85,4 @@
 .personal-editor-page .profile-avatar-actions .quiet-button { min-height: 30px; font-size: 11.5px; }
 .profile-load-state { color: var(--ln-muted, GrayText); display: flex; gap: 12px; align-items: center; }
 @media (prefers-reduced-motion: reduce) { .profile-section * { transition: none; animation: none; } }
+}

@@ -1,3 +1,4 @@
+@layer components {
 .runtime-install-guide { grid-column: 2 / -1; min-width: 0; margin-right: 8px; padding: 16px 0 8px; border-top: 1px solid var(--ln-line, ButtonBorder); }
 .runtime-install-guide h3 { margin: 0; font-size: 14px; font-weight: 550; }
 .runtime-install-guide p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--ln-muted, GrayText); }
@@ -41,4 +42,5 @@
   .runtime-guide-download { flex-direction: column; gap: 12px; }
   .runtime-guide-heading { flex-wrap: wrap; gap: 4px 12px; }
   .runtime-guide-link, .runtime-guide-copy, .runtime-guide-alternatives > summary, .runtime-guide-footer button { min-width: 44px; min-height: 44px; }
+}
 }

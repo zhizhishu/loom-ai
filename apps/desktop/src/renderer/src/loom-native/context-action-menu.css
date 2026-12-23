@@ -1,3 +1,4 @@
+@layer components {
 .ln-context-backdrop { position: fixed; inset: 0; z-index: var(--ln-z-menu-backdrop); }
 .ln-context-backdrop.is-sheet { background: rgb(10 18 30 / 28%); }
 .ln-context-action-menu {
@@ -99,3 +100,4 @@
 }
 :root[data-motion-preference="reduce"] .ln-context-action-menu.is-sheet { animation: none; }
 :root[data-motion-preference="reduce"] .ln-sidebar .ln-conversation-row[data-dragging] { transform: none; }
+}

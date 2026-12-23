@@ -1,3 +1,4 @@
+@layer components {
 .ln-market {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -205,3 +206,4 @@
   font-size:12px;
 }
 .ln-mcp-connections .ln-native-resource-copy{overflow-wrap:anywhere}
+}

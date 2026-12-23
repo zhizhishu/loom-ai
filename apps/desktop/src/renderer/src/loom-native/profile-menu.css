@@ -1,3 +1,4 @@
+@layer components {
 /* 头像菜单（ProfileMenu）的样式。
  * 菜单挂在常驻左侧轨道上，首屏就能打开；样式必须跟 ProfileMenu.tsx 同块加载，
  * 不能放进懒加载的 settings-page.css（否则没进过设置页时菜单完全没有样式）。 */
@@ -57,4 +58,5 @@
   height:1px;
   margin:5px 4px;
   background:var(--ln-soft-line);
+}
 }

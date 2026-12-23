@@ -1,3 +1,4 @@
+@layer components {
 /* Scope this refinement to the existing LOOM material/theme tokens. */
 .ln-run-dialog{width:min(760px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100dvh - 48px);overflow:auto}
 .ln-run-panel{padding:4px 22px 24px;min-width:0;overflow-wrap:anywhere}
@@ -198,3 +199,4 @@ button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offs
 :root[data-motion-preference="reduce"] .ln-app .ln-chat-tools-body[hidden]{transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
 :root[data-motion-preference="reduce"] :is(.ln-run-diagnostics,.ln-run-failure-code,.ln-run-failure-guide,.ln-send-diagnostics,.ln-system-records)>summary::before,
 :root[data-motion-preference="reduce"] :is(.ln-thinking-chevron svg,.ln-chat-tools-chevron svg,.ln-chat-tools .tool-group-disclosure svg,.ln-chat-tools .tool-call-disclosure-slot svg,.ln-chat-tools .command-expand-cue svg){transition:none}
+}
