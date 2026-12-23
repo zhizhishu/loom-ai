@@ -2371,11 +2371,26 @@ async fn owner_muse_request(
     )
     .await
     {
-        Ok(Ok(reply)) if state.sessions.is_live(session) && reply.error.is_none() => {
-            Json(json!({"result":reply.result,"error":null})).into_response()
+        Ok(Ok(reply)) if state.sessions.is_live(session) => {
+            match reply.error {
+                None => Json(json!({"result":reply.result,"error":null})).into_response(),
+                Some(failure) => owner_muse_failure(method, &failure),
+            }
         }
         _ => error(StatusCode::UNPROCESSABLE_ENTITY, "owner_request_rejected"),
     }
+}
+
+fn owner_muse_failure(method: &str, failure: &Value) -> Response {
+    // Core uses a fixed conflict message inside its generic request-failure envelope.
+    // Project that one conflict, never the original error or its details.
+    if method == "memory.muse.clear_log"
+        && failure["code"].as_str() == Some("CORE_REQUEST_FAILED")
+        && failure["message"].as_str() == Some("memory_log_changed")
+    {
+        return error(StatusCode::CONFLICT, "memory_log_changed");
+    }
+    error(StatusCode::UNPROCESSABLE_ENTITY, "owner_request_rejected")
 }
 
 #[derive(Deserialize)]
@@ -5241,6 +5256,57 @@ mod tests {
         }
         assert!(!super::member_operation_allowed(wire, &params));
         assert!(!super::tenant_core_operation_allowed(wire, &params));
+    }
+
+    #[tokio::test]
+    async fn only_clear_history_conflicts_project_a_fixed_web_error() {
+        let conflict = json!({
+            "kind": "infrastructure_failure",
+            "code": "CORE_REQUEST_FAILED",
+            "message": "memory_log_changed",
+            "retryable": false,
+            "details": {"private": "never return this"}
+        });
+        for (method, failure, status, code) in [
+            (
+                "memory.muse.clear_log",
+                conflict.clone(),
+                axum::http::StatusCode::CONFLICT,
+                "memory_log_changed",
+            ),
+            (
+                "memory.muse.undo",
+                conflict.clone(),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "owner_request_rejected",
+            ),
+            (
+                "memory.muse.clear_log",
+                json!({"code":"CORE_REQUEST_FAILED","message":"memory_log_changed: private"}),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "owner_request_rejected",
+            ),
+            (
+                "memory.muse.clear_log",
+                json!({"code":"CORE_REQUEST_FAILED","message":"memory_log_clear_failed"}),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "owner_request_rejected",
+            ),
+            (
+                "memory.muse.clear_log",
+                json!({"code":"other","message":"memory_log_changed"}),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "owner_request_rejected",
+            ),
+        ] {
+            let response = super::owner_muse_failure(method, &failure);
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                json!({"error":{"code":code}})
+            );
+        }
     }
 
     #[test]
