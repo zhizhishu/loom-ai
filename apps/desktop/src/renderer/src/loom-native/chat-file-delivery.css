@@ -1,3 +1,4 @@
+@layer components {
 .ln-cfd-card,.ln-cfd-drawer,.ln-cfd-dialog{
   --cfd-surface:var(--ln-card,Canvas);--cfd-ink:var(--ln-text,CanvasText);--cfd-dim:var(--ln-muted,GrayText);
   --cfd-line:color-mix(in srgb,var(--cfd-ink) 13%,transparent);--cfd-tint:var(--ln-blue,#3d76ac);
@@ -22,9 +23,14 @@
 .ln-cfd-drawer-content{min-height:0;flex:1;overflow:auto;padding:.65rem;overscroll-behavior:contain}
 .ln-cfd-grip{position:absolute;inset:0 auto 0 0;width:6px;padding:0;border:0;background:transparent;cursor:col-resize;touch-action:none;z-index:2}
 .ln-cfd-grip:focus-visible,.ln-cfd-grip:hover{background:color-mix(in srgb,var(--cfd-tint) 38%,transparent)}
-.ln-cfd-dialog[open]{display:block;position:fixed;inset:0;margin:0;padding:0;border:0;width:100vw;max-width:none;height:100dvh;max-height:none;z-index:120}
+.ln-cfd-dialog[open]{display:block;position:fixed;inset:0;margin:0;padding:0;border:0;width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;z-index:120}
 .ln-cfd-dialog[open][data-floating=true]{inset:0 0 0 auto;width:min(34rem,96vw);max-width:100vw;border-inline-start:1px solid var(--cfd-line);box-shadow:-12px 0 46px #18283922}
 .ln-cfd-dialog::backdrop{background:#172331cc}.ln-cfd-dialog .ln-cfd-drawer{height:100%;width:100%}
 .ln-cfd-code,.ln-cfd-md{margin:0;padding:1rem;line-height:1.6;overflow:auto;font-size:.85rem}
-.ln-cfd-code{tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere}.ln-cfd-md{overflow-wrap:anywhere}.ln-cfd-md pre{overflow-x:auto}.ln-cfd-md table{border-collapse:collapse}.ln-cfd-md td,.ln-cfd-md th{border:1px solid var(--cfd-line);padding:.35rem .55rem}
+.ln-cfd-code{tab-size:4;white-space:pre}.ln-cfd-md{overflow-wrap:anywhere}.ln-cfd-md pre,.ln-cfd-md table{max-width:100%;overflow-x:auto}.ln-cfd-md table{display:block;border-collapse:collapse}.ln-cfd-md td,.ln-cfd-md th{border:1px solid var(--cfd-line);padding:.35rem .55rem}
 @container(max-width:310px){.ln-cfd-actions button{padding-inline:.37rem}.ln-cfd-meta{padding:.65rem}.ln-cfd-header{gap:.35rem}.ln-cfd-header .ln-cfd-fileglyph{display:none}}
+@media(max-width:520px),(pointer:coarse){
+  .ln-cfd-actions button,.ln-cfd-tools button,.ln-cfd-state button{min-width:44px;min-height:44px;white-space:nowrap;flex:none}
+  .ln-cfd-drawer-content{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+}
+}

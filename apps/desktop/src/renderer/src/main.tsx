@@ -1,3 +1,4 @@
+import './loom-native/layers.css'
 import './runtime-error-log'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

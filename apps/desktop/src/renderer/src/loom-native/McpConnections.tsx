@@ -8,6 +8,7 @@ import { Icon, IconButton } from './icons'
 import { uiAttribute, useUiText } from '../interface-language'
 import { ExternalMcpSettingsCard } from './ExternalMcpSettingsCard'
 import './plugin-marketplace.css'
+import './mcp-connections.css'
 
 export function McpLocationField({ value, theme, onChange, disabled, testId }: {
   value: McpExecutionLocation; theme: 'day' | 'night'; disabled: boolean
@@ -60,7 +61,7 @@ function ProbeAddress({ port, serverId, configDigest, disabled, onReload }: {
       title={t('只检查地址是否支持 MCP，不发送密钥，也不调用工具')}>{result === 'pending' ? t('正在检测地址…') : t('检测地址')}</button>{' '}
     <span role="status">
       {result === 'failed' && <span className="ln-native-warning">{t('暂时没收到检测结果')}</span>}
-      {report && <><span className="ln-status-pill">{t(report.messageKey)}</span>{' '}
+      {report && <><span className="ln-mcp-probe-result">{t(report.messageKey)}</span>{' '}
         {report.httpStatus !== undefined ? <small>{t('HTTP {0} · {1} 毫秒', report.httpStatus, report.latencyMs)}</small>
           : report.status === 'unreachable' && <small>{t('{0} 毫秒', report.latencyMs)}</small>}
       </>}

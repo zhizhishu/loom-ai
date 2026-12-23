@@ -1,3 +1,4 @@
+import './execution-tool-group.css'
 import { useThreadClient } from './camp-client'
 import { ExecutionContentContext, ExecutionVirtualList, useExecutionRetainedState } from './ExecutionVirtualList'
 import { createContext, useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
@@ -5,7 +6,7 @@ import type { AgentRunExecutionBlock, AgentRunExecutionEvidenceView, AgentRunVie
 import { useExecutionGroupWindow } from './useExecutionGroupWindow'
 import { RunningText } from './RunningText'
 import { ExecutionStatusGlyph } from './ExecutionStatusGlyph'
-import { useOptionalFilePreview } from './FilePreviewContext'
+import { useOptionalFilePreview } from './file-preview-access'
 import { exactMutationDiffLines, inlineDiffLines } from './file-changes-presentation'
 import { CompactSplitDiff } from './CompactSplitDiff'
 import { openAgentRunActivityFilePreview, runFileOperationEvidencePath } from './agent-run-file-preview'
@@ -13,19 +14,14 @@ import { readErrorMessage } from './error-message'
 import {
   activityStatusForAgentRun,
   executionEvidenceResultText,
-  runtimeCompactionDetailText,
-  runtimeCompactionIsExpandable,
-  runtimeCompactionTitle,
   selectCompleteExecutionEvidence,
   buildLiveExecutionProgress,
   liveRuntimeEventFromExecutionEvidence,
   type ActivityIconKind,
   type LiveExecutionProgress,
-  type RuntimeCompactionDisplayItem,
   type RuntimeDiagnostic
 } from './ui-model'
 import {
-  runtimeCompactionActivityStatus,
   toolActivityGroupPresentation,
   type ToolProgressItem
 } from './execution-tool-grouping'
@@ -620,85 +616,6 @@ export function CommandExpandCue(): JSX.Element {
   </span>
 }
 
-function CompactionEventIcon(): JSX.Element {
-  return (
-    <span className="tool-call-icon" data-icon-domain="compaction" aria-hidden="true">
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" focusable="false">
-        <path d="M3 2.5h10M3 13.5h10" />
-        <path d="M8 3.75v3M6.25 5.25 8 7l1.75-1.75" />
-        <path d="M8 12.25v-3M6.25 10.75 8 9l1.75 1.75" />
-      </svg>
-    </span>
-  )
-}
-
-export function CompactionEventRow({
-  threadId,
-  compaction,
-  runId,
-  runStatus,
-  completeEvidence
-}: {
-  threadId: string
-  compaction: RuntimeCompactionDisplayItem
-  runId: string
-  runStatus: AgentRunView['status']
-  completeEvidence?: PresentableExecutionEvidence
-}): JSX.Element {
-  const translate = useUiText()
-  const [expanded, setExpanded] = useExecutionRetainedState(`compaction-expanded:${runId}:${compaction.id}`, false)
-  const [activated, setActivated] = useExecutionRetainedState(`compaction-activated:${runId}:${compaction.id}`, false)
-  const summaryRef = useRef<HTMLElement>(null)
-  const title = runtimeCompactionTitle(compaction, translate)
-  const detail = runtimeCompactionDetailText(compaction, translate) ?? ''
-  const expandable = runtimeCompactionIsExpandable(compaction)
-  const status = runtimeCompactionActivityStatus(compaction, runStatus)
-  const summary = (
-    <>
-      <CompactionEventIcon />
-      <span className="command-copy">
-        <RunningText className="tool-call-title" active={status === 'running' && runStatus !== 'waiting' && !expanded} text={title} />
-        {expandable && <CommandExpandCue />}
-      </span>
-      <ToolCallState status={status} />
-    </>
-  )
-
-  if (!expandable) {
-    return (
-      <div data-execution-item-key={`compaction:${compaction.id}`} className={`process-action tool-call-summary tool-call-static compaction-event status-${status}`}>
-        {summary}
-      </div>
-    )
-  }
-
-  return (
-    <details
-      className={`process-action tool-call-disclosure compaction-event status-${status}`}
-      data-execution-item-key={`compaction:${compaction.id}`}
-      open={expanded}
-      onToggle={(event) => {
-        const nextExpanded = event.currentTarget.open
-        setExpanded(nextExpanded)
-        if (nextExpanded) setActivated(true)
-      }}
-    >
-      <summary ref={summaryRef} aria-expanded={expanded} className="tool-call-summary">{summary}</summary>
-      {activated && (
-        <ToolCallDetail
-          threadId={threadId}
-          detail={detail}
-          completeEvidence={completeEvidence}
-          expanded={expanded}
-          resultKey={`${runId}:compaction:${compaction.id}`}
-          title={title}
-          summaryRef={summaryRef}
-        />
-      )}
-    </details>
-  )
-}
-
 function ToolActivityGroupIcon(): JSX.Element {
   return (
     <span className="tool-group-icon" aria-hidden="true">
@@ -890,7 +807,7 @@ export function ToolActivityGroup({
 function ExecutionGroupBoundary({ root, newer = false, loading, error, onLoad }: {
   root: RefObject<HTMLDivElement | null>; newer?: boolean; loading: boolean; error?: string | null; onLoad(): void
 }): JSX.Element {
-  return <div ref={root} className={`camp-history-loader execution-history-loader execution-group-loader${error ? ' is-error' : ''}`}
+  return <div ref={root} className={`camp-history-loader execution-group-loader${error ? ' is-error' : ''}`}
     role={error ? 'alert' : 'status'} aria-atomic="true">
     {error && <span><UiText zh={"执行记录暂时没有加载"} /></span>}
     <button className="camp-history-text-button" type="button" disabled={loading} onClick={onLoad}>

@@ -1,3 +1,4 @@
+@layer components {
 /* Scope this refinement to the existing LOOM material/theme tokens. */
 .ln-run-dialog{width:min(760px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100dvh - 48px);overflow:auto}
 .ln-run-panel{padding:4px 22px 24px;min-width:0;overflow-wrap:anywhere}
@@ -34,26 +35,39 @@
 .ln-run-completion .ln-run-criteria{margin:8px 0 0;padding-left:18px}.ln-run-completion .ln-run-criteria li{margin:5px 0;line-height:1.6}.ln-run-completion .ln-text-action{margin:4px 8px 0 8px}
 .ln-run-completion .ln-run-commands{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:5px}.ln-run-completion .ln-run-commands li{display:flex;gap:8px;align-items:baseline;line-height:1.5}.ln-run-completion .ln-run-commands code{font-size:12px;overflow-wrap:anywhere}.ln-run-completion .ln-run-commands span{color:var(--ln-muted);font-size:12px;white-space:nowrap}
 
+.ln-running-status,.ln-run-activity,.ln-run-event-line,.ln-member-system-line,.ln-subagent-line,.ln-wake-restore{
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:8px 0;margin:0;
+  min-width:0;color:var(--ln-muted);font-size:12px;line-height:20px;text-align:center;overflow-wrap:anywhere
+}
+.ln-run-event-chip{max-width:min(100%,16rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offset:3px}
+.ln-subagent-pulse,.ln-subagent-state,.ln-subagent-detail{min-width:0;max-width:100%}
+.ln-subagent-detail{font:inherit}
+
+.ln-activity-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 12px;padding:12px 16px;border-bottom:1px solid var(--ln-line);font-size:14px}
+.ln-activity-who{display:grid;flex:1 1 12ch;min-width:0;gap:4px;overflow-wrap:anywhere}
+.ln-activity-who small,.ln-activity-state{max-width:100%;color:var(--ln-muted);font-size:12px;overflow-wrap:anywhere}
+.ln-activity-row[data-state="failed"] .ln-activity-state{color:var(--ln-danger)}
+
 /* Chat tool activity: one quiet line collapsed, a container-low panel opened.
    Every .tool-* rule is scoped under .ln-chat-tools so the legacy desktop tree keeps its own CSS. */
-.ln-chat-tools-shell{min-width:0;max-width:100%;margin:var(--ln-space-2) 0 0;border:0;background:transparent}
-.ln-chat-tools-toggle{display:grid;width:fit-content;max-width:100%;min-width:0;min-height:34px;grid-template-columns:16px minmax(0,1fr) 16px;align-items:center;gap:var(--ln-space-2);padding:0 var(--ln-space-2);border:0;border-radius:999px;background:transparent;color:var(--ln-muted);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
-.ln-chat-tools-toggle[aria-expanded=true]{color:var(--ln-text)}
-.ln-chat-tools-toggle:hover{background:var(--ln-state-hover);color:var(--ln-text)}
-.ln-chat-tools-toggle:active{background:var(--ln-state-press)}
-.ln-chat-tools-toggle:focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
-.ln-chat-tools-glyph{display:grid;width:16px;height:16px;place-items:center;color:var(--ln-muted)}
+.ln-chat-tools-shell{min-width:0;max-width:100%;margin:var(--ln-space-2) 0 0;font-size:13px;line-height:20px;color:var(--ln-muted)}
+.ln-thinking-toggle,.ln-chat-tools-toggle{display:grid;width:fit-content;max-width:100%;min-width:0;min-height:32px;grid-template-columns:16px minmax(0,1fr);grid-auto-flow:column;grid-auto-columns:16px;align-items:center;gap:var(--ln-space-2);padding:0;border:0;border-radius:9px;background:transparent;font:inherit;text-align:start;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.ln-thinking-toggle[aria-expanded=true],.ln-chat-tools-toggle[aria-expanded=true]{color:var(--ln-text)}
+.ln-thinking-toggle:hover,.ln-chat-tools-toggle:hover{background:var(--ln-state-hover);color:var(--ln-text)}
+.ln-thinking-toggle:active,.ln-chat-tools-toggle:active{background:var(--ln-state-press)}
+.ln-thinking-toggle:focus-visible,.ln-chat-tools-toggle:focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
+.ln-thinking-chevron,.ln-chat-tools-chevron,.ln-chat-tools-glyph{display:grid;width:16px;height:16px;align-items:center}
+.ln-thinking-chevron,.ln-chat-tools-glyph{justify-items:start}
+.ln-chat-tools-chevron{justify-items:center}
 .ln-chat-tools-glyph[data-state="running"]{color:var(--ln-blue)}
 .ln-chat-tools-glyph[data-state="running"] svg{transform-box:fill-box;transform-origin:center;animation:ln-spin 900ms linear infinite}
 .ln-chat-tools-glyph[data-state="completed"]{color:var(--ln-success)}
 .ln-chat-tools-glyph[data-state="failed"]{color:var(--ln-danger)}
-.ln-chat-tools-glyph[data-state="waiting"],.ln-chat-tools-glyph[data-state="stopped"],.ln-chat-tools-glyph[data-state="queued"]{color:var(--ln-muted)}
-.ln-chat-tools-label{font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-chat-tools-chevron{display:grid;width:16px;height:16px;place-items:center;color:var(--ln-muted)}
-.ln-chat-tools-chevron svg,.ln-chat-tools .tool-group-disclosure svg,.ln-chat-tools .tool-call-disclosure-slot svg{stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transform:rotate(-90deg);transition:transform 180ms var(--ease-enter)}
-.ln-chat-tools-toggle:hover .ln-chat-tools-chevron,.ln-chat-tools-toggle:focus-visible .ln-chat-tools-chevron{color:var(--ln-text)}
-.ln-chat-tools-toggle[aria-expanded="true"] .ln-chat-tools-chevron svg{transform:rotate(0)}
-.ln-chat-tools-shell svg,.ln-chat-tools svg{display:block;width:14px;height:14px;max-width:14px;max-height:14px;flex:none}
+.ln-thinking-title,.ln-chat-tools-label{font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-thinking-chevron svg,.ln-chat-tools-chevron svg,.ln-chat-tools .tool-group-disclosure svg,.ln-chat-tools .tool-call-disclosure-slot svg{stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transform:rotate(-90deg);transition:transform 180ms var(--ease-enter)}
+.ln-thinking-toggle[aria-expanded=true] .ln-thinking-chevron svg,.ln-chat-tools-toggle[aria-expanded=true] .ln-chat-tools-chevron svg{transform:rotate(0)}
+.ln-thinking-chevron svg,.ln-chat-tools-shell svg,.ln-chat-tools svg{display:block;width:14px;height:14px;max-width:14px;max-height:14px;flex:none}
 .ln-chat-tools-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr;opacity:1;visibility:visible;transition:grid-template-rows 200ms var(--ease-enter),opacity 160ms var(--ease-out),visibility 0s}
 .ln-app .ln-chat-tools-body[hidden]{display:grid!important;grid-template-rows:0fr;opacity:0;visibility:hidden;pointer-events:none;transition:grid-template-rows 180ms var(--ease-out),opacity 140ms var(--ease-out),visibility 0s linear 180ms}
 .ln-chat-tools-body>.ln-collapse-inner{min-height:0;overflow:hidden}
@@ -145,7 +159,7 @@
 .ln-chat-tools .modified-file-diff.is-exact-mutation .modified-file-diff-line.is-metadata code{padding:2px var(--ln-space-2);border-left:0}
 
 /* Expanded detail: a body INDENTED past the row icon, results in a low scroll well. */
-.ln-chat-tools .tool-call-detail{position:relative;min-width:0;padding:var(--ln-space-1) var(--ln-space-2) var(--ln-space-2) clamp(8px,5%,28px)}
+.ln-chat-tools .tool-call-detail{position:relative;min-width:0;padding:var(--ln-space-1) var(--ln-space-2) var(--ln-space-2) var(--ln-space-3)}
 .ln-chat-tools .tool-call-detail pre,.ln-chat-tools .tool-call-result-scroll{box-sizing:border-box;width:100%;max-width:100%;max-height:220px;margin:0;padding:var(--ln-space-2);overflow:auto;overscroll-behavior:contain;border:0;border-radius:var(--ln-radius-md);background:var(--ln-bg);color:var(--ln-text);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .ln-chat-tools .tool-call-detail :is(pre,.tool-call-result-scroll):focus-visible{outline:2px solid var(--ln-focus);outline-offset:-2px}
 .ln-chat-tools .tool-result-truncation-note{margin:var(--ln-space-1) 0 0;color:var(--ln-muted);font-size:12px;line-height:1.5}
@@ -170,17 +184,19 @@
 .ln-chat-tools .camp-history-spinner{width:12px;height:12px;flex:none;border:1.5px solid color-mix(in srgb,var(--ln-muted) 30%,transparent);border-top-color:var(--ln-muted);border-radius:50%;animation:ln-spin .9s linear infinite}
 
 /* Keep the label readable on touch-sized rows. */
-@media (hover:none),(pointer:coarse){
-  .ln-chat-tools-toggle,.ln-chat-tools summary:is(.tool-call-summary,.tool-group-summary,.modified-file-summary),:is(.ln-run-diagnostics,.ln-run-failure-code,.ln-run-failure-guide,.ln-send-diagnostics,.ln-system-records)>summary{min-height:44px}
+@media (max-width:520px),(hover:none),(pointer:coarse){
+  .ln-thinking-toggle,.ln-chat-tools-toggle,.ln-chat-tools summary:is(.tool-call-summary,.tool-group-summary,.modified-file-summary),:is(.ln-run-diagnostics,.ln-run-failure-code,.ln-run-failure-guide,.ln-send-diagnostics,.ln-system-records)>summary{min-height:44px}
+  button.ln-run-event-chip{min-width:44px;min-height:44px}
   .ln-chat-tools .command-expand-cue{opacity:1}
 }
 /* Reduced motion: collapse becomes an in-place fade; chevrons snap; spinners keep spinning. */
 @media (prefers-reduced-motion:reduce){
 .ln-app .ln-chat-tools-body{transition:opacity 140ms var(--ease-out),visibility 0s linear 0s}
 .ln-app .ln-chat-tools-body[hidden]{transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
-:is(.ln-run-diagnostics,.ln-run-failure-code,.ln-run-failure-guide,.ln-send-diagnostics,.ln-system-records)>summary::before,.ln-chat-tools-chevron svg,.ln-chat-tools .tool-group-disclosure svg,.ln-chat-tools .tool-call-disclosure-slot svg,.ln-chat-tools .command-expand-cue svg{transition:none}
+:is(.ln-run-diagnostics,.ln-run-failure-code,.ln-run-failure-guide,.ln-send-diagnostics,.ln-system-records)>summary::before,.ln-thinking-chevron svg,.ln-chat-tools-chevron svg,.ln-chat-tools .tool-group-disclosure svg,.ln-chat-tools .tool-call-disclosure-slot svg,.ln-chat-tools .command-expand-cue svg{transition:none}
 }
 :root[data-motion-preference="reduce"] .ln-app .ln-chat-tools-body{transition:opacity 140ms var(--ease-out),visibility 0s linear 0s}
 :root[data-motion-preference="reduce"] .ln-app .ln-chat-tools-body[hidden]{transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
 :root[data-motion-preference="reduce"] :is(.ln-run-diagnostics,.ln-run-failure-code,.ln-run-failure-guide,.ln-send-diagnostics,.ln-system-records)>summary::before,
-:root[data-motion-preference="reduce"] :is(.ln-chat-tools-chevron svg,.ln-chat-tools .tool-group-disclosure svg,.ln-chat-tools .tool-call-disclosure-slot svg,.ln-chat-tools .command-expand-cue svg){transition:none}
+:root[data-motion-preference="reduce"] :is(.ln-thinking-chevron svg,.ln-chat-tools-chevron svg,.ln-chat-tools .tool-group-disclosure svg,.ln-chat-tools .tool-call-disclosure-slot svg,.ln-chat-tools .command-expand-cue svg){transition:none}
+}

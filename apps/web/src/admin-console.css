@@ -1,13 +1,14 @@
+@layer components {
 .ln-admin {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: 24px;
   min-width: 0;
   color: var(--ln-text);
   overflow-wrap: anywhere;
   container-type: inline-size;
 }
-.ln-admin :is(section, form, fieldset, .ln-native-resource-copy, .ln-field, input, select, .ln-action) {
+.ln-admin :is(section, form, fieldset, .ln-field, input, select, .ln-action) {
   min-width: 0;
   max-width: 100%;
 }
@@ -15,12 +16,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--ln-text) 7%, transparent);
-  border-radius: var(--ln-radius-xl);
-  background: color-mix(in srgb, var(--ln-glass-raised) 85%, var(--ln-bg));
 }
-.ln-admin-panel h3, .ln-admin-panel p { margin: 0; font-size: 14px }
+.ln-admin-panel h3 { margin:0; font-size:13px; font-weight:600 }
+.ln-admin-panel p { margin:0; font-size:14px }
 .ln-admin-panel small { font-size: 12px; line-height: 1.6; color: var(--ln-muted) }
 .ln-admin-hero, .ln-admin-test { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
 .ln-admin-hero h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 4px }
@@ -41,8 +39,7 @@
   border-radius: var(--ln-radius-md);
   padding: 4px;
   font-size: 13px;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .ln-admin-tabs button:hover:not(:disabled) { background: var(--ln-state-hover); color: var(--ln-text) }
 .ln-admin .ln-admin-tabs button:is([aria-selected="true"], [aria-pressed="true"]) {
@@ -51,23 +48,13 @@
   color: var(--ln-text);
   font-weight: 600;
 }
-.ln-admin .ln-native-resource { border-bottom-color: var(--ln-soft-line) }
-.ln-admin .ln-native-resource:last-child { border-bottom: none }
-.ln-admin .ln-native-resource-copy :is(strong, p, small) { white-space: normal; overflow-wrap: anywhere }
-.ln-admin :is(.ln-native-resource-copy, .ln-settings-row-description, input[type="number"]) { font-variant-numeric: tabular-nums }
-.ln-admin-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px }
+.ln-admin :is(.ln-settings-row-description, input[type="number"]) { font-variant-numeric: tabular-nums }
+.ln-admin-actions { justify-content:flex-end }
 .ln-admin-actions .is-danger { margin-inline-end: auto; background: transparent !important }
 .ln-admin-actions .is-danger + .ln-action { margin-inline-start: 10px }
 .ln-admin-actions .is-danger:hover:enabled { background: color-mix(in srgb, var(--ln-danger) 8%, transparent) !important }
-.ln-admin .ln-admin-inspect, .ln-admin .ln-admin-invites {
-  gap: 14px;
-  padding: 0;
-  border: none;
-  background: none;
-  box-shadow: none;
-}
+.ln-admin-inspect, .ln-admin-invites { display:grid; min-width:0; gap:24px }
 .ln-admin .ln-admin-inspect > .ln-panel-title, .ln-admin-inspect .ln-review-card { margin: 0 }
-.ln-admin-inspect details.ln-review-card { padding: 4px; background: none }
 .ln-admin .ln-admin-exports {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -88,11 +75,11 @@
 .ln-admin-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
 }
 .ln-admin fieldset { margin: 0; border: 0; padding: 0 }
 .ln-admin-wide, .ln-admin-form > .ln-form-message { grid-column: 1 / -1 }
-.ln-admin .ln-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0 }
+.ln-admin .ln-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0 }
 .ln-admin .ln-field :is(input, select) {
   width: 100%;
   min-height: 40px;
@@ -119,16 +106,13 @@
 }
 .ln-admin-badge[data-active="true"] { color: var(--ln-success); background: color-mix(in srgb, var(--ln-success) 8%, transparent) }
 @container (max-width: 640px) {
-  .ln-admin-members .ln-native-resource { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px }
-  .ln-admin-actions { grid-column: 1 / -1 }
-  .ln-admin-actions .ln-action { padding-inline: 9px !important }
-  .ln-admin .ln-action, .ln-admin .ln-admin-tabs button { min-height: 44px; white-space: normal }
+  .ln-admin .ln-action, .ln-admin .ln-admin-tabs button { min-height: 44px }
 }
 @container (max-width: 480px) {
-  .ln-admin-panel, .ln-admin .ln-admin-members { padding: 12px }
   .ln-admin-form, .ln-admin-test { grid-template-columns: minmax(0, 1fr) }
   .ln-admin .ln-admin-tabs button { font-size: 12px; padding-inline: 2px }
   .ln-admin .ln-field :is(input, select) { min-height: 44px; font-size: 16px }
   .ln-admin-issued .ln-form-actions { flex-direction: column-reverse; align-items: stretch }
   .ln-admin-issued .ln-form-actions small { order: 1 }
+}
 }

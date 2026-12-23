@@ -3,6 +3,8 @@ import * as Dialog from '@radix-ui/react-dialog'
 import type { WindowCloseApi, WindowCloseBehavior, WindowCloseResponse, WindowCloseSnapshot } from '@contracts'
 import { AppDialogBody, AppDialogContent, AppDialogFooter, AppDialogHeader } from './AppDialog'
 import { useInterfaceLanguage } from './interface-language'
+import { SettingRow } from './loom-native/SettingsPrimitives'
+import { FormMessage } from './loom-native/Controls'
 import './window-close.css'
 
 function useCloseState(api: WindowCloseApi) {
@@ -44,7 +46,7 @@ function CloseError({ error, transport, prompt = false }: { error: WindowCloseSn
         : text('未能保存关闭选项，原选项仍然生效。请重试。', 'Could not save the close preference. Your previous choice is still active. Please retry.'))
         : error === 'quit_failed' ? text('退出准备未完成，窗口已保留。请重试。', 'Quit preparation failed. Your window is still open. Please retry.')
           : error === 'load_failed' ? text('未能读取关闭选项，暂时每次询问。可重新选择并保存。', 'Could not read the close preference. Asking each time until you save a new choice.') : null
-  return message ? <p className="general-inline-status is-error" role="alert">{message}</p> : null
+  return message ? <FormMessage error>{message}</FormMessage> : null
 }
 
 export function WindowCloseSettings({ api }: { api: WindowCloseApi }): React.JSX.Element {
@@ -55,28 +57,24 @@ export function WindowCloseSettings({ api }: { api: WindowCloseApi }): React.JSX
     setRetryBehavior(behavior)
     void run(() => api.setBehavior(behavior))
   }
-  return <div className="general-section-body window-close-setting">
-    <label className="general-world-map-setting" htmlFor="window-close-behavior">
-      <span>
-        <strong>{text('窗口关闭行为', 'When closing the window')}</strong>
-        <small id="window-close-description">{snapshot?.behavior === 'tray'
+  return <>
+    <SettingRow title={text('窗口关闭行为', 'When closing the window')} description={<span id="window-close-description">{snapshot?.behavior === 'tray'
           ? text('关闭窗口后后台任务继续运行，可从系统托盘重新打开或退出。', 'Background tasks keep running. Reopen or quit from the system tray.')
           : snapshot?.behavior === 'exit'
             ? text('关闭窗口时执行正常退出，完成保存和清理。', 'Save and clean up before quitting the app.')
-            : text('每次关闭窗口时，选择最小化到托盘或退出应用。', 'Choose whether to minimize to the tray or quit each time.')}</small>
-      </span>
-      <select id="window-close-behavior" aria-describedby="window-close-description" value={snapshot?.behavior ?? 'ask'}
+            : text('每次关闭窗口时，选择最小化到托盘或退出应用。', 'Choose whether to minimize to the tray or quit each time.')}</span>}>
+      <select className="window-close-select" id="window-close-behavior" aria-label={text('窗口关闭行为', 'When closing the window')} aria-describedby="window-close-description" value={snapshot?.behavior ?? 'ask'}
         disabled={!snapshot || busy || snapshot.promptId !== null} onChange={event => change(event.target.value as WindowCloseBehavior)}>
         <option value="ask">{text('每次询问', 'Ask every time')}</option>
         <option value="tray">{text('最小化到系统托盘', 'Minimize to system tray')}</option>
         <option value="exit">{text('退出 LOOM', 'Quit LOOM')}</option>
       </select>
-    </label>
-    {busy && <p className="general-inline-status" role="status">{text('正在保存…', 'Saving…')}</p>}
+    </SettingRow>
+    {busy && <FormMessage>{text('正在保存…', 'Saving…')}</FormMessage>}
     <CloseError error={snapshot?.error ?? null} transport={transportError} />
-    {(transportError || snapshot?.error) && <button className="quiet-button compact" type="button" disabled={busy}
+    {(transportError || snapshot?.error) && <button className="ln-action" type="button" disabled={busy}
       onClick={() => retryBehavior ? change(retryBehavior) : void load()}>{text('重试', 'Retry')}</button>}
-  </div>
+  </>
 }
 
 export function WindowCloseDialog({ api }: { api: WindowCloseApi }): React.JSX.Element | null {

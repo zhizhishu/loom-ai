@@ -1,6 +1,6 @@
 import { Icon } from './icons'
 import type { MentionMember } from './mention-completion'
-import './m9-3.css'
+import './mention-popup.css'
 
 /**
  * @ 补全候选列表。只负责显示和点选：键盘（↑↓ / Enter / Tab / Esc）由 ConversationView 的

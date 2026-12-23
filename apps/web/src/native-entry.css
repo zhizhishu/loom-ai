@@ -1,5 +1,5 @@
 @import './web-portal-compat.css';
-
+@layer components {
 /* Login and reconnection chrome; the native application owns its own geometry. */
 /* Login is displayed before the themed app shell exists. */
 .web-login-overlay {
@@ -7,8 +7,16 @@
   --login-line: color-mix(in srgb, var(--ink) 14%, transparent);
   --login-fill: color-mix(in srgb, var(--ink) 5%, transparent);
   --login-link: #155bd6;
+  --surface-raised: #fff;
+  --ink: #181818;
   --muted: #626974;
-  --surface: var(--surface-raised);
+  --input: #fff;
+  --rail-logo: var(--ink);
+  --danger: #b5352e;
+  --line-strong: #d5d5d5;
+  --conversation-action: #155dff;
+  --conversation-action-hover: #0d4fe2;
+  --conversation-action-contrast: #fff;
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -22,11 +30,11 @@ html[data-theme="night"] .web-login-overlay {
   --input: #1d1e21;
   --ink: #f2f2f3;
   --muted: #b4b7bf;
-  --rail-logo: var(--ink);
   --login-link: #93b9ff;
   --danger: #ff9890;
   --line-strong: #585b62;
 }
+.web-login-overlay * { box-sizing: border-box; }
 .web-login-stage { min-height: calc(100% - 64px); display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 20px 20px 60px; }
 .web-login {
   width: min(100%, 404px);
@@ -76,7 +84,7 @@ html[data-theme="night"] .web-login-overlay {
 .web-login .web-login-provider { margin-top: 0; background: var(--surface-raised); color: var(--ink); border: 1px solid var(--login-line); }
 .web-login-provider + .web-login-provider { margin-top: 8px; }
 .web-login .web-login-provider:hover:not(:disabled) { background: var(--login-fill); }
-.web-login .web-login-submit:disabled { cursor: default; }
+.web-login .web-login-submit:disabled { opacity: .5; cursor: default; }
 .web-login-help { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; text-align: center; }
 p.web-login-help button { border: 0; padding: 0 6px; min-height: 36px; color: var(--login-link); background: transparent; font: inherit; }
 p.web-login-help button:hover:not(:disabled) { text-decoration: underline; }
@@ -110,21 +118,13 @@ p.web-login-help button:hover:not(:disabled) { text-decoration: underline; }
 .web-login-pending { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); min-height: 80px; }
 .web-login-spinner { width: 14px; height: 14px; border: 1.5px solid var(--line-strong); border-top-color: var(--ink); border-radius: 50%; animation: web-login-spin .8s linear infinite; }
 @keyframes web-login-spin { to { transform: rotate(360deg); } }
-.web-login-overlay .web-login-language { position: static; padding: 14px 20px 0; text-align: right; }
+.web-login-language { padding: 16px 20px 0; text-align: right; }
 .web-login-language .onboarding-language { display: inline-flex; align-items: center; max-width: 100%; padding: 3px; border-radius: 14px; background: var(--login-fill); }
 .web-login-language label { position: relative; padding: 8px 12px; border-radius: 11px; color: var(--muted); font-size: 12px; }
 .web-login-language label.selected { color: var(--ink); background: var(--surface-raised); box-shadow: 0 1px 3px #11182712; }
 .web-login-language input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .web-login-language label:has(input:disabled) { opacity: .6; }
 .web-login-language input:disabled { cursor: default; }
-@media (max-width: 480px) {
-  .web-login-stage { padding: 16px 12px 24px; }
-  .web-login { padding: 18px; border-radius: 18px; }
-  .web-login-overlay .web-login-language { padding-inline: 12px; text-align: center; }
-  .web-login-language label { min-height: 44px; display: inline-flex; align-items: center; padding-inline: 9px; }
-  .web-login-field input, .web-login-code { font-size: 16px; }
-  p.web-login-help button { min-height: 44px; }
-}
 @media (max-height: 560px) {
   .web-login-identity { margin-bottom: 14px; }
   .web-login-mark { margin-bottom: 6px; }
@@ -152,13 +152,22 @@ html[data-motion-preference="reduce"] .web-login summary::before { transition: n
 }
 html[data-theme="day"] .web-live-bar { --live-bar-bg: #fff; --live-bar-ink: #222; --live-bar-muted: #666; --live-bar-line: #e5e5e5; --live-bar-action: #2b2b2c; --live-bar-action-ink: #fff; --live-bar-shadow: #00000024; }
 html[data-theme="night"] .web-live-bar { --live-bar-bg: #26272a; --live-bar-ink: #f0f0f1; --live-bar-muted: #a6a7aa; --live-bar-line: #3a3b3f; --live-bar-action: #e5e5e7; --live-bar-action-ink: #1c1c1e; --live-bar-shadow: #00000059; }
-@media (max-width: 480px) {
-  .web-live-bar { top: max(8px, env(safe-area-inset-top)); width: calc(100vw - 16px); flex-wrap: wrap; gap: 8px; padding: 10px; }
+}
+@layer base {
+html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+}
+@layer components {
+.language-bootstrap{position:fixed;inset:0;background:#fff}.web-authenticated-shell{display:contents}.web-authenticated-shell[hidden]{display:none}
+.web-recovery-error{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:1010;box-sizing:border-box;width:max-content;max-width:calc(100% - 32px);overflow-wrap:anywhere;padding:12px 16px;border:1px solid #efc7c3;border-radius:12px;background:#fff6f4;color:#a83830;font-size:13px}.web-recovery-error button{border:0;background:none;color:inherit;cursor:pointer;margin-left:15px}
+@media (max-width: 520px) {
+  .web-login-stage { padding: 16px 12px max(24px, env(safe-area-inset-bottom)); }
+  .web-login { padding: 16px; border-radius: 14px; }
+  .web-login-language { padding-inline: 12px; text-align: center; }
+  .web-login-language label { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding-inline: 8px; }
+  .web-login-field input, .web-login-code { font-size: 16px; }
+  p.web-login-help button, .web-live-bar-retry, .web-live-bar-dismiss, .web-recovery-error button { min-width: 44px; min-height: 44px; }
+  .web-live-bar { top: max(8px, env(safe-area-inset-top)); width: calc(100% - 16px); flex-wrap: wrap; gap: 8px; padding: 8px; }
   .web-live-bar-copy { flex: 1 1 100%; }
   .web-live-bar-retry { flex: 1 1 auto; }
-  .web-live-bar-retry, .web-live-bar-dismiss { min-height: 36px; }
 }
-
-html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
-.language-bootstrap{position:fixed;inset:0;background:#fff}.web-authenticated-shell{display:contents}.web-authenticated-shell[hidden]{display:none}
-.web-recovery-error{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:1010;max-width:calc(100vw - 40px);padding:12px 16px;border:1px solid #efc7c3;border-radius:12px;background:#fff6f4;color:#a83830;font-size:13px}.web-recovery-error button{border:0;background:none;color:inherit;cursor:pointer;margin-left:15px}
+}

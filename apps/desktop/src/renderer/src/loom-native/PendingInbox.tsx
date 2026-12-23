@@ -79,7 +79,7 @@ export function PendingInboxList({rows,errors={},busy=false,loadError='',onActio
     {row.state==='pending'&&<><button type="button" disabled={busy} onClick={()=>onAction(row,'send')}>发送</button><button type="button" disabled={busy} onClick={()=>onAction(row,'delete')}>删除</button></>}
     {['unconfirmed','rejected'].includes(row.state)&&<button type="button" disabled={busy} onClick={()=>onAction(row,'check')}>{row.state==='rejected'?'再检查一次':'检查是否送达'}</button>}
     {errors[key(row)]&&<p role="alert">{errors[key(row)]}</p>}</article>
-  return <section className="ln-pending-inbox" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>{loadError&&<><p role="alert">{loadError}</p>{onRetry&&<button type="button" disabled={busy} onClick={onRetry}>{uiAttribute("重试读取")}</button>}</>}
+  return <section className="ln-pending-inbox">{loadError&&<><p role="alert">{loadError}</p>{onRetry&&<button type="button" disabled={busy} onClick={onRetry}>{uiAttribute("重试读取")}</button>}</>}
       {!rows.length&&!loadError&&<Empty><EmptyHeader><EmptyMedia variant="icon"><Icon name="inbox" size={18}/></EmptyMedia><EmptyTitle>没有待发送的消息</EmptyTitle><EmptyDescription>离线时发出的消息会暂存在这里，联网后可以继续发送。</EmptyDescription></EmptyHeader></Empty>}
       <p>不会自动重发。附件不能稍后自动重发，请重新选择文件。</p>
       {rows.filter(r=>r.state!=='accepted').map(card)}

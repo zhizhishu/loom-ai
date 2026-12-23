@@ -1,0 +1,23 @@
+@layer components {
+.runtime-retry-notice { display: grid; min-width: 0; gap: 4px; padding: 8px 12px; border-radius: 9px; color: light-dark(#81530a, #f0c778); background: color-mix(in srgb, currentColor 10%, transparent); }
+.runtime-retry-notice > strong { color: inherit; font-size: 14px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.runtime-retry-notice > p { margin: 0; color: var(--ln-text, CanvasText); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.tool-activity-group.status-running > summary,
+.tool-call-disclosure.status-running > summary, .tool-call-summary.tool-call-static.status-running {
+  border-color: color-mix(in srgb, var(--ln-blue, LinkText) 35%, var(--ln-line, ButtonBorder));
+  background: color-mix(in srgb, var(--ln-blue, LinkText) 10%, var(--ln-bg, Canvas));
+}
+.tool-activity-group.status-failed > summary,
+.tool-call-disclosure.status-failed > summary, .tool-call-summary.tool-call-static.status-failed {
+  border-color: color-mix(in srgb, var(--ln-danger, #b33540) 35%, var(--ln-line, ButtonBorder));
+  background: color-mix(in srgb, var(--ln-danger, #b33540) 10%, var(--ln-bg, Canvas));
+}
+.tool-call-disclosure.status-waiting > summary, .tool-call-summary.tool-call-static.status-waiting {
+  border-color: color-mix(in srgb, light-dark(#81530a, #f0c778) 35%, var(--ln-line, ButtonBorder));
+  background: color-mix(in srgb, light-dark(#81530a, #f0c778) 10%, var(--ln-bg, Canvas));
+}
+.file-operation-row > :where(.file-operation-title) { gap: 4px; }
+.file-operation-title > span { flex: none; }
+.tool-result-retry { flex: none; white-space: nowrap; }
+.execution-group-loader { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 0; max-width: 100%; flex-wrap: wrap; white-space: normal; }
+}

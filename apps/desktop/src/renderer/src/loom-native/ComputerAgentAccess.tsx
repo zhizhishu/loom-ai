@@ -9,6 +9,7 @@ import { readMcpConnections } from './mcp-service'
 import { Avatar } from './Avatar'
 import { FormMessage, SurfaceDialog } from './Controls'
 import { Icon } from './icons'
+import './computer-agent-access.css'
 
 /** 成员目录的一行（登录态、租户内部）：`tenantId` 就是设备共享 ACL 已经认的那个租户值，
  *  `username` 已由 Host 打码，可能缺失。邮箱、手机号、令牌等其余字段一概不在这里。 */
@@ -164,13 +165,13 @@ export function ComputerAgentAccess({ port, client, agent, device, theme }: {
     <p>{uiAttribute('单独授权后，助手才能使用电脑。五分钟后、退出登录或撤销时结束。')}</p>
     {error && <><FormMessage error>{uiAttribute(presentErrorMessage(error))}</FormMessage>{presentErrorMessage(error) !== error && <details><summary>{uiAttribute('诊断详情')}</summary><pre>{error}</pre></details>}</>}
     {notice && <FormMessage>{notice}</FormMessage>}
-    {!port || catalog?.limits.configured === false ? <p className="ln-muted">{uiAttribute('这台电脑尚未启用助手操作。')}</p> : <>
+    {!port || catalog?.limits.configured === false ? <p className="ln-native-help">{uiAttribute('这台电脑尚未启用助手操作。')}</p> : <>
       {owned.map(item => <div key={item.grantId} className="ln-computer-grant-row"><span><strong>{item.scope === 'control' ? uiAttribute('查看与点击、输入') : uiAttribute('仅查看屏幕')}</strong><small>{item.state === 'active' && item.expiresAt > now ? uiAttribute("剩余约 {0} 秒", Math.ceil((item.expiresAt - now) / 1000)) : uiAttribute('已失效，可清理')}</small></span><button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void revoke(item) }}>{uiAttribute('撤销')}</button></div>)}
       {port.modeStatus && <ComputerAgentModeControls mode={mode} modeReady={modeReady} busy={busy} onChoose={next => { void chooseMode(next) }}/>}
       <ComputerAgentApprovalCards approvals={approvals} busy={busy} onDecide={(item, decision, scope) => { void decide(item, decision, scope) }}/>
-      {!runtime && <p className="ln-muted">{uiAttribute('先为助手选择 AI 引擎。')}</p>}
-      {!!runtime && !runtimeSupported && <p className="ln-muted">{uiAttribute('这个助手当前的 AI 引擎暂不支持电脑操作。')}</p>}
-      {needsCleanup && <p className="ln-muted">{uiAttribute('先撤销上方已过期的授权，再重新授权。')}</p>}
+      {!runtime && <p className="ln-native-help">{uiAttribute('先为助手选择 AI 引擎。')}</p>}
+      {!!runtime && !runtimeSupported && <p className="ln-native-help">{uiAttribute('这个助手当前的 AI 引擎暂不支持电脑操作。')}</p>}
+      {needsCleanup && <p className="ln-native-help">{uiAttribute('先撤销上方已过期的授权，再重新授权。')}</p>}
       <div className="ln-computer-actions"><button type="button" className="ln-action" disabled={busy || !catalog?.limits.configured || !device || active || needsCleanup || !runtimeSupported} onClick={() => { void prepare('view') }}>{uiAttribute('授权查看')}</button><button type="button" className="ln-action" disabled={busy || !catalog?.limits.configured || !device || active || needsCleanup || !runtimeSupported} onClick={() => { void prepare('control') }}>{uiAttribute('授权电脑操作')}</button></div>
     </>}
     <SurfaceDialog open={review !== null} title={review?.scope === 'control' ? uiAttribute('允许助手操作这台电脑？') : uiAttribute('允许助手查看这台电脑？')} theme={theme} onClose={() => { if (!busy) setReview(null) }} className="ln-room-dialog"><div className="ln-room-content"><p>{uiAttribute('{0} 将可以使用这台电脑的{1}工具。屏幕内容会随截图发送给这个助手使用的模型。', agent.displayName, review?.scope === 'control' ? uiAttribute('截图、点击、按键和文字输入') : uiAttribute('截图'))}</p><p className="ln-settings-copy">{uiAttribute('授权最长五分钟，可随时撤销。请先关闭不希望助手看到的内容，再发消息安排任务。')}</p><div className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setReview(null)}>{uiAttribute('取消')}</button><button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void grant() }}>{busy ? uiAttribute('正在授权…') : uiAttribute('允许本次')}</button></div></div></SurfaceDialog>
@@ -187,7 +188,7 @@ export function ComputerShareScopeBadges({ scopes, english }: { scopes: readonly
   const text = (scope: ComputerShareScope): string => scope === 'computer.control' ? copy.control : scope === 'computer.agent_control' ? copy.agent : copy.view
   if (issued.length === 0) return null
   return <div className="ln-share-scopes" aria-label={copy.scopes}>
-    {issued.map(scope => <span key={scope} className={`ln-share-scope is-${scope === 'computer.control' ? 'control' : scope === 'computer.agent_control' ? 'agent' : 'view'}`}>{text(scope)}</span>)}
+    {issued.map(scope => <span key={scope} className="ln-share-scope">{text(scope)}</span>)}
   </div>
 }
 
@@ -336,33 +337,33 @@ export function DeviceSharing({ sharing, nodeId, displayName, directory }: { sha
   const shares = listing?.shares ?? []
   const audit = listing?.audit ?? []
   return <section className="ln-device-sharing" aria-label={`${copy.deviceSharing} · ${displayName}`}>
-    <header><strong>{copy.deviceSharing}</strong><small>{displayName}</small><button type="button" className="ln-text-action" disabled={busy} onClick={() => { void reload() }}>{copy.refresh}</button></header>
-    <p className="ln-muted">{copy.independent}</p>
+    <header><span><strong>{copy.deviceSharing}</strong><small>{displayName}</small></span><button type="button" className="ln-text-action" disabled={busy} onClick={() => { void reload() }}>{copy.refresh}</button></header>
+    <p className="ln-native-help">{copy.independent}</p>
     {error && <><FormMessage error>{uiAttribute(presentErrorMessage(error))}</FormMessage>{presentErrorMessage(error) !== error && <details><summary>{uiAttribute('诊断详情')}</summary><pre>{error}</pre></details>}</>}
     {notice && <FormMessage>{notice}</FormMessage>}
-    {shares.length === 0 ? <p className="ln-muted">{copy.noGrants}</p> : <div className="ln-share-rows">{shares.map(item => {
+    {shares.length === 0 ? <p className="ln-native-help">{copy.noGrants}</p> : <div className="ln-share-rows">{shares.map(item => {
       const expired = item.expiresAt !== null && item.expiresAt <= now
       const state = item.revokedAt !== null ? copy.revoked : expired ? copy.expired : copy.active
-      return <div key={item.grantId} className="ln-share-row">
+      return <div key={item.grantId} className="ln-device-share-row">
         <span><strong>{item.granteeTenantId}</strong><small>{copy.tenant} · {item.expiresAt === null ? copy.noExpiry : new Date(item.expiresAt).toLocaleString()}</small></span>
         <ComputerShareScopeBadges scopes={item.scopes} english={english}/>
-        <small className={`ln-share-state${item.revokedAt === null && !expired ? ' is-active' : ''}`}>{state}</small>
+        <small className={`ln-device-share-status${item.revokedAt === null && !expired ? ' is-active' : ''}`}>{state}</small>
         {item.revokedAt === null && <button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void revoke(item) }}>{copy.revoke}</button>}
       </div>
     })}</div>}
     <div className="ln-share-new">
       {directory && <div className="ln-share-members" role="group" aria-label={uiAttribute('搜索队员')}>
-        <label className="ln-share-field"><span>{uiAttribute('搜索队员')}</span><input value={memberQuery} onChange={event => setMemberQuery(event.target.value)} maxLength={64} autoComplete="off" placeholder={uiAttribute('搜索队员…')} disabled={busy}/></label>
-        {memberBusy && <p className="ln-muted">{uiAttribute('搜索中…')}</p>}
+        <label className="ln-field"><span>{uiAttribute('搜索队员')}</span><input value={memberQuery} onChange={event => setMemberQuery(event.target.value)} maxLength={64} autoComplete="off" placeholder={uiAttribute('搜索队员…')} disabled={busy}/></label>
+        {memberBusy && <p className="ln-native-help">{uiAttribute('搜索中…')}</p>}
         {memberError && <FormMessage error>{uiAttribute(presentErrorMessage(memberError))}</FormMessage>}
-        {!memberBusy && !memberError && memberQuery.trim() !== '' && members.length === 0 && <p className="ln-muted">{uiAttribute('没有匹配的队员。')}</p>}
+        {!memberBusy && !memberError && memberQuery.trim() !== '' && members.length === 0 && <p className="ln-native-help">{uiAttribute('没有匹配的队员。')}</p>}
         {members.length > 0 && <div className="ln-share-member-list">{members.map(row => {
           const selected = row.tenantId === grantee.trim()
-          return <button key={row.userId} type="button" className={selected ? 'ln-share-member is-selected' : 'ln-share-member'} aria-pressed={selected} disabled={busy} onClick={() => chooseMember(row)}><strong>{row.displayName}</strong>{row.username && row.username !== row.displayName && <small>{row.username}</small>}</button>
+          return <button key={row.userId} type="button" className="ln-share-member" aria-pressed={selected} disabled={busy} onClick={() => chooseMember(row)}><Icon name="user" size={20}/><span><strong>{row.displayName}</strong>{row.username && row.username !== row.displayName && <small>{row.username}</small>}</span>{selected && <Icon name="check" size={16}/>}</button>
         })}</div>}
         {memberNext !== null && members.length > 0 && members.length < MEMBER_MAX && <button type="button" className="ln-text-action" disabled={busy || memberBusy} onClick={() => { void moreMembers() }}>{uiAttribute('加载更多')}</button>}
       </div>}
-      <label className="ln-share-field"><span>{copy.tenantId}</span><input value={grantee} onChange={event => setGrantee(event.target.value)} maxLength={128} autoComplete="off" placeholder={copy.tenantId} disabled={busy}/></label>
+      <label className="ln-field"><span>{copy.tenantId}</span><input value={grantee} onChange={event => setGrantee(event.target.value)} maxLength={128} autoComplete="off" placeholder={copy.tenantId} disabled={busy}/></label>
       <fieldset className="ln-share-choices" aria-label={copy.selectedScopes}>
         {([['computer.view', copy.view], ['computer.control', copy.control], ['computer.agent_control', copy.agent]] as ReadonlyArray<readonly [ComputerShareScope, string]>).map(([scope, label]) => <label key={scope}><input type="checkbox" checked={scopes.includes(scope)} disabled={busy} onChange={event => toggle(scope, event.target.checked)}/><span>{label}</span></label>)}
       </fieldset>

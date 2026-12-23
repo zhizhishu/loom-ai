@@ -1,3 +1,4 @@
+import './runtime-installation-guide.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { DialogControlIcon } from './AppDialog'
 import { writeClipboardText } from './clipboard'

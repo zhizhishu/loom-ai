@@ -14,12 +14,11 @@ type Submission = {
 const unresolved = new WeakMap<ThreadClient, Map<string, Submission>>()
 
 /** Submission state belongs to this action, never to the terminal source Run. */
-export function ContinueAgentRunButton({ threadId, agentRunId, onError, appearance = 'icon', actionLabel, onApplied }: {
+export function ContinueAgentRunButton({ threadId, agentRunId, onError, actionLabel, onApplied }: {
   threadId: string
   agentRunId: string
   onError: (message: string) => void
-  appearance?: 'icon' | 'retry' | 'action'
-  actionLabel?: string
+  actionLabel: string
   onApplied?: () => void
 }): React.JSX.Element {
   const client = useThreadClient()
@@ -51,22 +50,18 @@ export function ContinueAgentRunButton({ threadId, agentRunId, onError, appearan
       // Transport failure is not proof of rejection. The next click reconciles
       // this exact authorization; it must not create a second request.
       setUncertain(true)
-      onError(uiAttribute(appearance === 'retry' ? '连接暂时不可用，请稍后重试。' : '未确认提交结果，请再次点击核对。'))
+      onError(uiAttribute('未确认提交结果，请再次点击核对。'))
     } finally {
       submitting.current = false
       setBusy(false)
     }
   }
 
-  const label = actionLabel !== undefined
-    ? uiAttribute(busy ? '正在提交…' : uncertain ? '确认提交结果' : actionLabel)
-    : appearance === 'retry' ? uiAttribute(busy ? '正在提交…' : '重试')
-      : uiAttribute(busy ? '正在提交' : uncertain ? '确认提交结果' : '继续执行')
-  const className = appearance === 'retry' ? 'run-presence-retry' : appearance === 'action' ? 'ln-action' : 'execution-continue'
-  return <button className={className} type="button" title={label}
+  const label = uiAttribute(busy ? '正在提交…' : uncertain ? '确认提交结果' : actionLabel)
+  return <button className="ln-action" type="button" title={label}
     aria-label={label} aria-busy={busy || undefined} disabled={busy}
     onClick={() => void submit()}>
     <DialogControlIcon name="refresh" />
-    {appearance !== 'icon' && <span>{label}</span>}
+    <span>{label}</span>
   </button>
 }

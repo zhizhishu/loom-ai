@@ -1,3 +1,4 @@
+@layer components {
 /*
  * LOOM OpenUI report blocks — table, metric, tabs, callout, badge.
  * Ports of Mikka `components/motion/table/*` (sortable header, 44px rows), `components/workspace/agent-ui-library.tsx`
@@ -18,6 +19,7 @@
 .ln-openui-table-empty{padding:14px 12px!important;color:var(--ln-muted);text-align:center;font-size:12px}
 
 .ln-openui-separator{height:8px}
+.ln-openui-plain{overflow-wrap:anywhere}
 
 /* agent-ui-library.tsx:47-58 — label 12/16 muted, value 20/28 semi-bold, unit muted. */
 .ln-openui-metric{gap:2px}
@@ -28,8 +30,8 @@
 
 /* The app's one tab list: `.ln-segment-tabs` (product.css:38-39) with Radix state on each trigger. */
 .ln-openui-tabs{display:flex;min-width:0;flex-direction:column;gap:10px;margin-top:4px}
-.ln-openui-tabs button[data-state=active]{background:var(--ln-glass-raised,#fff);color:var(--ln-text);box-shadow:0 1px 3px #0000000b}
-.ln-openui-tabs button:focus-visible{outline:2px solid var(--ln-blue);outline-offset:2px}
+.ln-openui-tab[data-state=active]{background:var(--ln-glass-raised,#fff);color:var(--ln-text);box-shadow:0 1px 3px #0000000b}
+.ln-openui-tab:focus-visible{outline:2px solid var(--ln-blue);outline-offset:2px}
 .ln-openui-tab-panel{display:flex;min-width:0;flex-direction:column;gap:10px;outline:none}
 
 /* motion/alert.tsx:43-48 VARIANT_CLASS as LOOM tones: a tinted surface, one text colour per variant. */
@@ -50,3 +52,4 @@
 .ln-openui-badge[data-tone=success]{background:color-mix(in srgb,var(--ln-success,#297c5b) 13%,transparent);color:var(--ln-success,#297c5b)}
 .ln-openui-badge[data-tone=warning]{background:color-mix(in srgb,var(--ln-chart-warning,#b7791f) 16%,transparent);color:var(--ln-chart-warning,#8a5a12)}
 .ln-openui-badge[data-tone=destructive]{background:color-mix(in srgb,var(--ln-danger,#b33540) 12%,transparent);color:var(--ln-danger)}
+}

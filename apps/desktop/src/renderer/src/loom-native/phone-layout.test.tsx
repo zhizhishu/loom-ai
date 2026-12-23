@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ActionApprovalView, ThreadMessageAttachmentView } from '@contracts'
 import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
 import { ConversationView } from './ConversationView'
+import { PairedDeviceRow, type PairedDeviceView } from './PairedDevicesSection'
 
 vi.mock('../MemberAvatar', async () => {
   const { createElement: h } = await import('react')
@@ -30,6 +31,7 @@ const read = (relative: string): string => readFileSync(new URL(relative, root),
 const nativeCss = read('apps/desktop/src/renderer/src/loom-native/native.css')
 const productCss = read('apps/desktop/src/renderer/src/loom-native/product.css')
 const settingsCss = read('apps/desktop/src/renderer/src/loom-native/settings-page.css')
+const primitivesCss = read('apps/desktop/src/renderer/src/loom-native/settings-primitives.css')
 
 /** 只抽 `@media(max-width:520px)` 这一层，避免用「全文件出现过」冒充「窄屏生效」。 */
 function phoneBlocks(css: string): string {
@@ -138,7 +140,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
   it('keeps one overlay column instead of squeezing three panes below 800px', () => {
     const narrow = nativeCss.slice(nativeCss.indexOf('@media(max-width:800px)'))
     expect(narrow).toMatch(/\.ln-sidebar\{position:absolute/)
-    expect(narrow).toMatch(/\.ln-inspector\{position:absolute/)
+    expect(nativeCss).toMatch(/\.ln-frame\[data-inspector-overlay\]\s*>\s*\.ln-inspector\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0 0 0 auto/)
     // 手机层只是在覆盖显示之上补宽度，不新增第二套三栏。
     expect(phoneBlocks(nativeCss)).not.toContain('.ln-inspector{width:var(--ln-inspector)')
   })
@@ -148,13 +150,14 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(nativeCss).toMatch(/\.ln-app\{[^}]*overflow:hidden[^}]*min-width:0/)
     expect(nativeCss).toMatch(/\.ln-frame\{[^}]*min-width:0;min-height:0;overflow:hidden/)
     expect(nativeCss).toMatch(/\.ln-conversation\{[^}]*min-width:0;min-height:0[^}]*overflow:hidden/)
-    expect(phone).toMatch(/\.ln-transcript\{padding:4px 13px 16px;gap:14px\}/)
-    expect(phone).toMatch(/\.ln-message\.is-user\{max-width:90%\}/)
+    expect(phone).toMatch(/\.ln-transcript\s*\{[^}]*padding:\s*4px 12px 16px[^}]*--ln-message-gap:\s*16px/)
+    expect(nativeCss).toMatch(/\.ln-transcript\s*\{[^}]*gap:\s*var\(--ln-message-gap\)/)
+    expect(phone).toMatch(/\.ln-message\.is-user\s*\{(?=[^}]*max-width:\s*90%)(?=[^}]*margin-inline-start:\s*auto)/)
 
     // 设置：760px 以下改上下两段，正文自己滚动；行 copy 可收缩，不把 390 撑宽。
     expect(settingsCss).toMatch(/\.ln-settings\{[^}]*min-width:0/)
     expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*min-width:0;[^}]*overflow:auto/)
-    expect(settingsCss).toMatch(/\.ln-settings-row-copy\{[^}]*min-width:0/)
+    expect(primitivesCss).toMatch(/\.ln-settings-row-copy\s*\{[^}]*min-width:\s*0/)
     expect(settingsPhone).toMatch(/\.ln-settings\{[^}]*flex-direction:column/)
     // 旧的 38vh 竖列表封顶已退役：手机收起态只占一行，设置根能在窗口里收缩，
     // 正文仍是唯一的独立滚动区，不是整页跟着内容滚。
@@ -180,7 +183,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
   })
 
   it('rejects a 500px fixed minimum in any rule that applies to a 390px phone', () => {
-    const fixedMinWidths = (css: string): number[] => [...css.matchAll(/min-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)].map(match => Number(match[1]))
+    const fixedMinWidths = (css: string): number[] => [...css.matchAll(/(?:^|[;{])\s*min-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)].map(match => Number(match[1]))
     // Synthetic proof: an unconditional rule and a spaced narrow-media declaration are both caught.
     expect(fixedMinWidths(phoneApplicableCss('.ln-phone{min-width: 500px}'))).toEqual([500])
     expect(fixedMinWidths(phoneApplicableCss('@media(max-width:700px){.ln-phone{min-width: 500px}}'))).toEqual([500])
@@ -190,7 +193,8 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // A desktop-only layer must not create a false positive.
     expect(fixedMinWidths(phoneApplicableCss('@media(min-width:801px){.ln-phone{min-width: 500px}}'))).toEqual([])
     expect(fixedMinWidths(phoneApplicableCss('@media(min-width:500.5px){.ln-phone{min-width: 500.5px}}'))).toEqual([])
-    const sheets = [nativeCss, productCss, settingsCss, read('apps/desktop/src/renderer/src/loom-native/memory-native.css'), read('apps/desktop/src/renderer/src/loom-native/bot-board.css')]
+    expect(fixedMinWidths('@container (min-width:500px){.ln-panel{gap:8px}}')).toEqual([])
+    const sheets = [nativeCss, productCss, settingsCss, primitivesCss, read('apps/desktop/src/renderer/src/loom-native/memory-native.css'), read('apps/desktop/src/renderer/src/loom-native/bot-board.css')]
     for (const sheet of sheets) {
       for (const width of fixedMinWidths(phoneApplicableCss(sheet))) expect(width).toBeLessThanOrEqual(390)
     }
@@ -215,17 +219,19 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
 
   it('covers 看群 / 任务进度 / 发指令 / 批准 / 看附件 in the 520px layer', () => {
     // 看群：身份胶囊能把标题让出去（不撑破 340px 的群头），工作根在手机只留图标。
-    expect(phone).toMatch(/\.ln-identity-pill\{flex:0 1 auto;min-width:0;padding-right:9px!important\}/)
-    expect(phone).toMatch(/\.ln-chat-root\{max-width:32px;padding:5px 7px!important;justify-content:center\}/)
-    expect(phone).toMatch(/\.ln-chat-root span\{display:none\}/)
+    expect(phone).toMatch(/\.ln-identity-pill\s*\{[^}]*flex:\s*0 1 auto[^}]*min-width:\s*0/)
+    const at390 = phoneApplicableCss(nativeCss) + '\n' + phoneApplicableCss(productCss)
+    expect(at390).toMatch(/\.ln-chat-root[^{}]*\{(?=[^}]*\bwidth:\s*44px)(?=[^}]*\bheight:\s*44px)/)
+    expect(at390).toMatch(/\.ln-chat-root\s+span[^{}]*\{[^}]*display:\s*none/)
     // 任务进度：任务卡按内容长高，标题和时间可换行，不再被 60px 固定高裁掉。
     expect(phone).toMatch(/\.ln-task-card\{height:auto;min-height:56px\}/)
     expect(phone).toMatch(/\.ln-task-firstline\{flex-wrap:wrap;row-gap:2px\}/)
     // 覆盖层只留一层：准备清单封顶高度，抽屉打开时整块让位。
     expect(phone).toMatch(/\.ln-setup-checklist\{width:calc\(100% - 24px\);top:8px;max-height:min\(60dvh,420px\);overflow:auto\}/)
     expect(phone).toMatch(/\.ln-frame:has\(\.ln-sidebar\) \.ln-setup-checklist,\.ln-frame:has\(\.ln-inspector\) \.ln-setup-checklist\{display:none\}/)
-    // 发指令：输入区贴着 home bar 之上（安全区由 .ln-app 让出），本身只留呼吸。
-    expect(phone).toMatch(/\.ln-composer-area\{padding-bottom:8px\}/)
+    // 输入区底边至少留 8px；Home 条更高时取安全区。
+    expect(at390).toMatch(/\.ln-app:has\(\.ln-composer-area\)\s*\{[^}]*padding-bottom:\s*0/)
+    expect(at390).toMatch(/\.ln-composer-area\s*\{[^}]*padding(?:-bottom)?:[^}]*max\(\s*8px\s*,\s*env\(safe-area-inset-bottom/)
     expect(phone).toMatch(/\.ln-send-error\{position:absolute/)
     expect(phone).toMatch(/\.ln-send-error\{[^}]*bottom:calc\(100% - 4px\)/)
     const appSource = read('apps/desktop/src/renderer/src/loom-native/LoomApp.tsx')
@@ -245,8 +251,10 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
   })
 
   it('thins the glass layer on phones instead of keeping desktop backdrop cost', () => {
-    expect(phone).toMatch(/\.ln-sidebar\{backdrop-filter:blur\(14px\) saturate\(1\.06\);/)
-    expect(phone).toMatch(/\.ln-surface-dialog\{background:var\(--ln-bg\);backdrop-filter:none;/)
+    const at390 = phoneApplicableCss(nativeCss) + '\n' + phoneApplicableCss(productCss)
+    expect(at390).not.toMatch(/\.ln-(?:sidebar|inspector)\s*(?:,[^{]*)?\{[^}]*backdrop-filter:\s*blur\(/)
+    const controls = phoneApplicableCss(read('apps/desktop/src/renderer/src/loom-native/controls.css'))
+    expect(controls).toMatch(/\.ln-surface-dialog\s*\{[^}]*background:\s*var\(--ln-bg\);[^}]*backdrop-filter:\s*none;/)
     expect(phone).toMatch(/\.ln-composer\{backdrop-filter:blur\(12px\);/)
   })
 
@@ -265,8 +273,8 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*min-width:0/)
     expect(settingsPhone).toMatch(/\.ln-settings-group\{display:contents\}/)
     expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*flex:0 0 auto/)
-    expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*min-height:40px/)
-    expect(settingsPhone).toMatch(/\.ln-settings-search\{[^}]*min-height:36px/)
+    expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*min-height:44px/)
+    expect(settingsPhone).toMatch(/\.ln-settings-search\{[^}]*min-height:44px/)
     // 收起后面板整块 display:none：不在 Tab 顺序里，也不进无障碍树。
     expect(settingsPhone).toMatch(/\.ln-settings-panel\[data-open="false"\]\{display:none\}/)
     // 同一个面板在桌面上仍要显示，所以 `hidden` 只在手机上生效；base 里的 [hidden] 规则负责让它压过 display。
@@ -280,19 +288,26 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*overflow:auto/)
   })
 
-  it('keeps the paired-device list single-column and its revoke action reachable at 390x844', () => {
-    // 登录设备块在设置页自己的 ≤700px 层排版；每行由图标列 + 可收缩的文案列组成。
-    expect(settingsCss).toContain('.ln-settings .ln-paired-device')
-    expect(settingsCss).toMatch(/\.ln-paired-device\{[^}]*grid-template-columns:32px minmax\(0,1fr\)/)
-    expect(settingsCss).toMatch(/\.ln-paired-device\{[^}]*min-width:0/)
-    // 撤销按钮换到第二行仍是 44px 触达，长设备名只在文案列内换行。
-    expect(settingsCss).toMatch(/\.ln-paired-device>\.ln-action\{[^}]*min-height:44px/)
-    expect(settingsCss).toMatch(/\.ln-paired-device>\.ln-action\{[^}]*max-width:100%/)
-    expect(settingsCss).toMatch(/\.ln-paired-device[^}]*\.ln-native-resource-copy>p[^}]*overflow-wrap:anywhere/)
-    expect(settingsCss).toMatch(/\.ln-paired-device\[data-device-state="revoked"\]\{[^}]*opacity/)
-    // 没有任何超过触达尺寸的固定 min-width 能把 390px 视图撑出横向滚动。
-    const fixedWidths = [...settingsCss.matchAll(/\.ln-paired-device[^}]*min-width:(\d+)px/g)].map(match => Number(match[1]))
-    expect(fixedWidths.every(width => width <= 44)).toBe(true)
+  it('keeps a long device label separate from its accessible revoke action', () => {
+    const device: PairedDeviceView = { deviceId: 'a'.repeat(64), label: '手机设备'.repeat(20),
+      cloudUserId: 'test', pairedAt: 1, lastUsedAt: 2, revokedAt: null }
+    const render = (row: PairedDeviceView) => renderToStaticMarkup(createElement(PairedDeviceRow, {
+      device: row, busy: false, onRevoke: () => {}
+    }))
+    const active = render(device)
+    expect(active).toContain(device.label)
+    expect(active).toMatch(/class="ln-settings-row-control"[^>]*>\s*<button[^>]*aria-label="撤销 [^"]+ 的登录"/)
+    expect(active).not.toMatch(/<button[^>]* disabled/)
+    const revoked = render({ ...device, revokedAt: 3 })
+    expect(revoked).toContain('data-device-state="revoked"')
+    expect(revoked).toMatch(/<button[^>]* disabled/)
+
+    const deviceCss = read('apps/desktop/src/renderer/src/loom-native/plan-a-devices.css')
+    expect(deviceCss).toMatch(/\.ln-paired-device-copy\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/)
+    expect(primitivesCss).toMatch(/\.ln-settings-row\s*\{[^}]*flex-wrap:\s*wrap/)
+    expect(primitivesCss).toMatch(/\.ln-settings-row-control\s*\{[^}]*max-width:\s*100%/)
+    expect(mediaBlocks(primitivesCss, '@media(max-width:760px)')).toMatch(
+      /\.ln-settings-row-control\s+:where\(button:not\(\.ln-toggle\),\s*select\)\s*\{(?=[^}]*min-height:\s*44px)(?=[^}]*min-width:\s*44px)/)
   })
 
   it('never reintroduces the retired shell selectors into the native sheets', () => {

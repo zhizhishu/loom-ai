@@ -161,13 +161,13 @@ describe('workspace search', () => {
       expect(combobox()).toBeNull()
     }
     const decide = async (label: string) => {
-      const button = Array.from(document.querySelectorAll<HTMLButtonElement>('.ln-unsaved-notice button')).find(el => el.textContent === label)
+      const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')).find(el => el.textContent === label)
       expect(button).toBeDefined()
       await act(async () => { button!.click() })
     }
 
     await jump('mcp', 'metaKey') // Already here: keep the draft without a discard prompt.
-    expect(document.querySelector('.ln-unsaved-notice')).toBeNull()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
     for (const query of ['automation', 'unlisted']) {
       await jump(query, 'ctrlKey')
       expect(onSection.mock.calls).toEqual([['connections']])

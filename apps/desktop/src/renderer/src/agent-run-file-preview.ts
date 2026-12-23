@@ -1,5 +1,5 @@
 import type { AgentRunExecutionEvidenceView, AgentRunFileChangesView } from '@contracts'
-import type { FilePreviewContextValue } from './FilePreviewContext'
+import type { FilePreviewContextValue } from './file-preview-controller'
 
 const CURRENT_FILE_OPEN_ERROR = '无法打开该文件'
 

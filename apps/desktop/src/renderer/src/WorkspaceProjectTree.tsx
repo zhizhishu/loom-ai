@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { UiText, uiAttribute } from './interface-language'
+import './workspace-project-tree.css'
 
 export interface WorkspaceTreeEntry {
   name: string
@@ -157,7 +158,7 @@ export function WorkspaceProjectPane({
           <strong><UiText zh="项目" /></strong>
           {ownerName && <span className="workspace-owner-chip">
             <span className={`workspace-owner-dot${online ? ' is-online' : ''}`} aria-hidden="true" />
-            {ownerName}
+            <span title={ownerName}>{ownerName}</span>
           </span>}
           <button className="workspace-refresh" type="button" aria-label={uiAttribute('重新读取')} onClick={() => onRefresh?.()}>
             <UiText zh="刷新" />
@@ -194,18 +195,17 @@ function TreeEntries({ entries, prefix, depth, selected, onOpen, onToggle }: {
         <button
           type="button"
           className={`workspace-tree-row${current ? ' is-selected' : ''}`}
-          style={{ paddingLeft: 8 + depth * 16 }}
           aria-current={current ? 'true' : undefined}
           aria-expanded={entry.kind === 'dir' ? expanded : undefined}
           onClick={() => entry.kind === 'dir' ? onToggle?.(path) : onOpen?.(path)}
         >
           {entry.kind === 'dir' ? <Chevron expanded={expanded} /> : <span className="workspace-tree-chevron-spacer" />}
           {entry.kind === 'dir' ? <FolderIcon /> : <FileIcon />}
-          <span className="workspace-tree-name">{entry.name}</span>
+          <span className="workspace-tree-name" title={entry.name}>{entry.name}</span>
         </button>
         {entry.kind === 'dir' && expanded && <>
           <TreeEntries entries={entry.children ?? []} prefix={path} depth={depth + 1} selected={selected} onOpen={onOpen} onToggle={onToggle} />
-          {entry.truncated && <p className="workspace-tree-truncated" style={{ paddingLeft: 8 + (depth + 1) * 16 }}><UiText zh="已截断，只显示前 200 项" /></p>}
+          {entry.truncated && <p className="workspace-tree-truncated"><UiText zh="已截断，只显示前 200 项" /></p>}
         </>}
       </li>
     })}
@@ -340,10 +340,9 @@ export function LiveWorkspaceProjectTree({ threadId, onOpen }: {
     onToggle={toggle}
     onRefresh={reload}
   />
-  // Desktop：包一层不带 workspace-project-pane 的元素，让 styles.css 的
-  // `:has(> .workspace-project-pane)` 规则不命中——既有标签页预览不会被隐藏。
+  // Keep the desktop tree in its own slot next to the existing tabbed preview.
   if (!loaderPreservesTabbedPreview) return pane
-  return <div className="workspace-project-slot" style={{ display: 'flex', flex: 1, minWidth: 0, minHeight: 0 }}>{pane}</div>
+  return <div className="workspace-project-slot">{pane}</div>
 }
 
 function findEntry(entries: WorkspaceTreeEntry[], path: string, prefix = ''): WorkspaceTreeEntry | undefined {

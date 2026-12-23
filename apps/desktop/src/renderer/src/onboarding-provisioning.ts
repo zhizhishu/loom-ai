@@ -13,7 +13,7 @@ import type {
 import {
   runtimeEditorInstallation,
   runtimeModelSelectionAvailable
-} from './MemberRuntimeParameters'
+} from './runtime-installation-selection'
 import { FIRST_RUN_CAMP_TITLE } from './camp-title'
 
 export { FIRST_RUN_CAMP_TITLE } from './camp-title'

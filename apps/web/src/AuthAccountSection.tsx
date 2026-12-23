@@ -5,7 +5,7 @@ import { FormMessage } from '../../desktop/src/renderer/src/loom-native/Controls
 import { SettingRow, SettingsLoading, SettingsSection } from '../../desktop/src/renderer/src/loom-native/SettingsPrimitives'
 import { deviceDisplayLabel, formatDeviceTime, LoginDeviceList, revokeOtherDevices } from '../../desktop/src/renderer/src/loom-native/PairedDevicesSection'
 // 新密码的长度/确认规则与重置页共用一条：服务端只认 12 字符起、256 字节内。
-import { newPasswordProblem } from './ResetPasswordPage'
+import { newPasswordProblem } from './password-rules'
 import { errorNotice, type ErrorNotice } from './error-notice'
 
 /* 「我的账号」：身份、登录方式绑定、密码、本机登录设备，以及一句数据可被管理员审阅的实话。
@@ -294,7 +294,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
           </>}
     </SettingsSection>}
     {view !== 'devices' && editingPassword && <SettingsSection id="settings-auth-password" title={t('设置新密码')} description={t('密码只发给当前连接的 LOOM，页面不会保存或显示密码')}>
-      <form onSubmit={event => { void submitPassword(event) }}>
+      <form className="ln-settings-inset ln-password-form" onSubmit={event => { void submitPassword(event) }}>
         <label className="ln-field">
           <span>{t('登录账号')}</span>
           <input autoComplete="username" spellCheck={false} autoCapitalize="off" value={identifier} disabled={writing !== null}

@@ -5,6 +5,7 @@ import { FilePreviewProvider, useFilePreview } from '../../../apps/desktop/src/r
 import { FilePreviewTabs } from '../../../apps/desktop/src/renderer/src/FilePreviewTabs'
 import { FilePreviewPane } from '../../../apps/desktop/src/renderer/src/FilePreviewPane'
 import '../../../apps/desktop/src/renderer/src/styles.css'
+import './preview.css'
 
 const bridge = (window as unknown as { previewFixture: { call(method: string, args: unknown): Promise<unknown> } }).previewFixture
 const api = Object.fromEntries(['updateRetention', 'bindThread', 'open', 'restore', 'reopen', 'readText', 'readPage', 'resolveLine', 'readBinary', 'prepareHtml', 'prepareHtmlSite', 'releaseHtmlSite', 'reload', 'release', 'openInSystem', 'revealInFolder', 'copyPath', 'chooseAuthorizedRoot'].map(method => [method, (args: unknown) => bridge.call(method, args)])) as unknown as FilePreviewApi

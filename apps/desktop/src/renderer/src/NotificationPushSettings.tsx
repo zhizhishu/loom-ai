@@ -111,20 +111,13 @@ function vapidKeyLabel(status: PushStatusSnapshot): string {
  * 不会某一行把说明挤到动作右边去。
  */
 function PushActionRow({ name, summary, note, children }: {
-  name: ReactNode
+  name: string
   summary: ReactNode
   note: ReactNode
   children: ReactNode
 }): React.JSX.Element {
   return (
-    <div className="notification-push-row notification-push-vapid">
-      <div className="notification-push-copy">
-        <strong>{name}</strong>
-        <small>{summary}</small>
-      </div>
-      <div className="notification-push-actions">{children}</div>
-      <p className="notification-push-note">{note}</p>
-    </div>
+    <SettingRow title={name} description={<>{summary}<p>{note}</p></>}>{children}</SettingRow>
   )
 }
 
@@ -149,13 +142,13 @@ export function VapidGenerateRow({ status, busy, onGenerate }: {
 
   return (
     <PushActionRow
-      name={<UiText zh={"生成推送密钥"} />}
+      name={uiAttribute("生成推送密钥")}
       summary={replacing
         ? <UiText zh={"已生成过服务端推送密钥，可重新生成。"} />
         : <UiText zh={"由这台机器生成 Web Push 所需的 VAPID 密钥对。"} />}
       note={note}
     >
-      <button type="button" className="ln-action notification-push-generate"
+      <button type="button" className="ln-action"
         disabled={busy}
         aria-busy={busy || undefined}
         onClick={onGenerate}>
@@ -185,11 +178,11 @@ export function VapidRevokeRow({ status, busy, onRevoke }: {
 
   return (
     <PushActionRow
-      name={<UiText zh={"服务端推送密钥"} />}
+      name={uiAttribute("服务端推送密钥")}
       summary={vapidKeyLabel(status)}
       note={note}
     >
-      <button type="button" className="ln-action notification-push-revoke"
+      <button type="button" className="ln-action is-danger"
         disabled={busy || !revocable}
         aria-busy={busy || undefined}
         onClick={onRevoke}>
@@ -429,7 +422,9 @@ function PushStatus({ push, status }: { push: PushSection; status: PushStatusSna
 
   return (
     <>
-      <SettingRow title={uiAttribute("浏览器推送")} description={subscriptionLabel(status)}>
+      <SettingRow title={uiAttribute("浏览器推送")} description={<>{subscriptionLabel(status)}
+        {!canSubscribe && !subscribed && <p><UiText zh={"浏览器推送需要 HTTPS、站点通知权限，且服务端已配置推送密钥。"} /></p>}
+      </>}>
         {subscribed ? (
           <button type="button" className="ln-action" disabled={push.busy !== null}
             aria-busy={push.busy === 'unsubscribe' || undefined}
@@ -444,11 +439,6 @@ function PushStatus({ push, status }: { push: PushSection; status: PushStatusSna
           </button>
         )}
       </SettingRow>
-      {!canSubscribe && !subscribed && (
-        <p className="notification-push-note">
-          <UiText zh={"浏览器推送需要 HTTPS、站点通知权限，且服务端已配置推送密钥。"} />
-        </p>
-      )}
 
       <VapidGenerateRow status={status} busy={push.busy === 'generate'} onGenerate={push.generateVapid} />
       <VapidRevokeRow status={status} busy={push.busy !== null} onRevoke={push.revokeVapid} />
@@ -460,7 +450,7 @@ function PushStatus({ push, status }: { push: PushSection; status: PushStatusSna
           : uiAttribute("填写自建或官方 Bark 服务器与设备 key。")}
       />
 
-      <div className="notification-push-bark">
+      <div className="ln-settings-inset notification-push-bark">
         <div className="notification-push-field">
           <label htmlFor="notification-push-bark-server"><UiText zh={"服务器地址"} /></label>
           <input id="notification-push-bark-server" type="url" inputMode="url" autoComplete="off"
@@ -487,7 +477,7 @@ function PushStatus({ push, status }: { push: PushSection; status: PushStatusSna
         </div>
       </div>
 
-      <div className="notification-push-row notification-push-actions-row">
+      <div className="ln-settings-row">
         <div className="notification-push-actions">
           <button type="button" className="ln-action" disabled={push.busy !== null}
             aria-busy={push.busy === 'test' || undefined} onClick={() => void push.sendTest()}>
@@ -509,7 +499,7 @@ function PushStatus({ push, status }: { push: PushSection; status: PushStatusSna
 /** 测试发送的逐通道结果：跳过/已发送/失败都照 Host 的说法写，不合并成一个总成败。 */
 function TestResultList({ outcome }: { outcome: PushTestOutcome }): React.JSX.Element {
   return (
-    <ul className="notification-push-list" aria-label={uiAttribute("测试发送结果")}>
+    <ul className="ln-settings-inset notification-push-list" aria-label={uiAttribute("测试发送结果")}>
       {outcome.results.map((result, index) => (
         <li key={`${result.channel ?? 'push'}-${index}`}>
           <span>{channelLabel(result.channel)}</span>
@@ -526,10 +516,10 @@ function TestResultList({ outcome }: { outcome: PushTestOutcome }): React.JSX.El
 /** 最近投递：真实的时间、事件、通道与结果；空列表说实话，不画占位行。 */
 function DeliveryLedger({ entries }: { entries: readonly PushDeliveryEntry[] }): React.JSX.Element {
   if (entries.length === 0) {
-    return <p className="notification-push-note"><UiText zh={"最近没有投递记录。"} /></p>
+    return <p className="ln-settings-inset notification-push-note"><UiText zh={"最近没有投递记录。"} /></p>
   }
   return (
-    <ul className="notification-push-list" aria-label={uiAttribute("最近投递记录")}>
+    <ul className="ln-settings-inset notification-push-list" aria-label={uiAttribute("最近投递记录")}>
       {entries.map((entry, index) => (
         <li key={`${entry.at}-${index}`}>
           <span>{eventLabel(entry.event)}</span>

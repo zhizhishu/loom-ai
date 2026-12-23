@@ -7,15 +7,12 @@ import { uiAttribute } from '../interface-language'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
 import { manualRetryUx } from './retry-ux'
+import './run-status.css'
+import './running-activity.css'
 
 /*
  * 搬运自 Mikka `components/ui/thinking-loader-clean.tsx`（affectUI thinking loader，
- * https://www.affectui.com/components/thinking-loader，MIT）。算法、时序、内联样式与无障碍属性不改；
- * 只有三处搬运适配：
- * 1. 词表由调用方传入（Mikka 的英文 DEFAULT_PHASES 在本壳换成 LOOM 自己的「正在处理」）。
- * 2. useLayoutEffect 换成 isomorphic 版本：本仓 loom-native 测试用 renderToStaticMarkup
- *    服务端渲染，没有布局阶段；客户端仍走 useLayoutEffect，量宽行为不变。
- * 3. 样式照旧内联注入，React 19 会把同一个 <style> 提到 <head> 一次，不新增 CSS 文件。
+ * https://www.affectui.com/components/thinking-loader，MIT）。标签由调用端传入，服务端渲染跳过量宽。
  *
  * MIT License. Copyright (c) 2026 Florian Höller (adfects).
  * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -166,11 +163,6 @@ export function ThinkingLoader({
       role="status"
       aria-live="polite"
     >
-      {/* React 19 hoists this into <head> once, no matter how many loaders render */}
-      <style href="ui-thinking-loader-clean" precedence="default">
-        {css}
-      </style>
-
       <span className="ui-tlc__icon" aria-hidden="true">
         <svg className="ui-tlc__spinner" viewBox="0 0 16 16">
           {RAYS.map((i) => (
@@ -217,11 +209,7 @@ export function ThinkingLoader({
   )
 }
 
-/**
- * Mikka `components/agents/agent-activity/index.tsx:198-212` 的 working 行：固定 28px 高、
- * `role="status"` 的一行，内容是 `ThinkingLoader size="sm" phases={[liveLabel]}`。
- * 位置沿用本壳既有的 `ln-running-status`（ConversationView 里 run 正在跑的那一格）。
- */
+/** Working rows use the same quiet transcript line as terminal events. */
 export function RunningActivity({ label, className, stopping = false, onStop }: {
   label: string
   className?: string
@@ -229,12 +217,12 @@ export function RunningActivity({ label, className, stopping = false, onStop }: 
   onStop?(): void
 }) {
   return (
-    <div
+    <p
       className={['ln-running-status', className].filter(Boolean).join(' ')}
       data-state={stopping ? 'stopping' : 'working'}
       aria-busy="true"
     >
-      <ThinkingLoader size="sm" phases={[label]}/>
+      <ThinkingLoader size="sm" variant="plain" phases={[label]}/>
       {onStop && <button
         type="button"
         className="ln-action is-danger"
@@ -243,7 +231,7 @@ export function RunningActivity({ label, className, stopping = false, onStop }: 
         disabled={stopping}
         onClick={onStop}
       >{stopping ? uiAttribute('正在停止…') : uiAttribute('停止')}</button>}
-    </div>
+    </p>
   )
 }
 
@@ -297,9 +285,9 @@ export function RunActivityLine({ run, now }: {
   now?: string
 }) {
   return (
-    <div className="ln-run-activity" data-state={run.status} data-run-id={run.id}>
+    <p className="ln-run-activity" data-state={run.status} data-run-id={run.id}>
       <span role="status">{runActivitySummary(run, now)}</span>
-    </div>
+    </p>
   )
 }
 
@@ -322,197 +310,10 @@ export function RunActivityHistory({ runs, agents, sending = false, onRetry }: {
     const presentation = agentRunPresentation(run)
     const terminal = ['succeeded', 'failed', 'cancelled'].includes(run.status)
     const reason = run.status === 'failed' && run.failure ? runtimeFailureMessage(run.failure) : null
-    return <div className="ln-settings-row ln-activity-row" key={run.id} data-state={run.status} data-run-id={run.id}>
+    return <div className="ln-activity-row" key={run.id} data-state={run.status} data-run-id={run.id}>
       <span className="ln-activity-who"><strong>{agents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}</strong>{reason && <small>{reason}</small>}</span>
       <span className="ln-activity-state">{terminal ? runActivitySummary(run) : presentation.label}</span>
       {run.status === 'failed' && onRetry && (() => { const ux = manualRetryUx(run, runs); return ux !== 'hidden' && <button type="button" className="ln-action" disabled={sending || ux === 'automatic'} title={ux === 'automatic' ? uiAttribute('自动重试最多 3 次，全部失败后才需要手动重试。') : uiAttribute('重试前先检查已有成果，不重复外部操作。')} onClick={onRetry}>{sending ? uiAttribute('正在重试…') : ux === 'automatic' ? uiAttribute('自动重试中') : uiAttribute('重试')}</button> })()}
     </div>
   })}</>
 }
-
-const css = /* css */ `
-.ui-tlc {
-  --ui-tlc-ink: rgba(0, 0, 0, 0.88);
-  --ui-tlc-text: rgba(0, 0, 0, 0.61);
-  --ui-tlc-accent: rgba(0, 96, 226, 0.765);
-  --ui-tlc-bg: #ffffff;
-  --ui-tlc-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-tlc-shine: rgba(255, 255, 255, 0.82);
-  --ui-tlc-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --ui-tlc-h: 32px;
-  --ui-tlc-font: 13px;
-  --ui-tlc-lh: 20px;
-  --ui-tlc-icon: 16px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  box-sizing: border-box;
-  height: var(--ui-tlc-h);
-  padding: 0 10px 0 8px;
-  border-radius: 8px;
-  background: var(--ui-tlc-bg);
-  box-shadow: var(--ui-tlc-shadow);
-  color: var(--ui-tlc-text);
-  font-family: "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: var(--ui-tlc-font);
-  font-weight: 500;
-  line-height: var(--ui-tlc-lh);
-  letter-spacing: -0.003em;
-  max-width: 100%;
-  vertical-align: middle;
-  -webkit-font-smoothing: antialiased;
-}
-.ui-tlc[data-size="sm"] {
-  --ui-tlc-h: 26px;
-  --ui-tlc-font: 12px;
-  --ui-tlc-lh: 16px;
-  --ui-tlc-icon: 14px;
-  gap: 5px;
-  padding: 0 8px 0 6px;
-  border-radius: 6px;
-}
-.ui-tlc[data-variant="plain"] {
-  height: auto;
-  padding: 0;
-  background: none;
-  box-shadow: none;
-}
-
-/* Spinner and check share one square and swap with a little scale */
-.ui-tlc__icon {
-  position: relative;
-  flex: none;
-  width: var(--ui-tlc-icon);
-  height: var(--ui-tlc-icon);
-}
-.ui-tlc__icon svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  transition: opacity 240ms ease, transform 420ms var(--ui-tlc-ease);
-}
-/* Thin rays in the accent blue – they fade one after another, so the spinner turns without rotating */
-.ui-tlc__spinner line {
-  stroke: var(--ui-tlc-accent);
-  stroke-width: 1.1;
-  stroke-linecap: round;
-  opacity: 0.2;
-  animation: ui-tlc-ray 800ms linear infinite;
-}
-.ui-tlc__check {
-  opacity: 0;
-  transform: scale(0.6);
-  fill: none;
-  stroke: var(--ui-tlc-accent);
-  stroke-width: 1.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.ui-tlc__check path {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-}
-.ui-tlc[data-done] .ui-tlc__spinner {
-  opacity: 0;
-  transform: scale(0.6) rotate(-45deg);
-}
-.ui-tlc[data-done] .ui-tlc__check {
-  opacity: 1;
-  transform: none;
-}
-.ui-tlc[data-done] .ui-tlc__check path {
-  animation: ui-tlc-draw 360ms var(--ui-tlc-ease) 120ms forwards;
-}
-
-/* The text box glides to the width of the incoming label; labels roll through it */
-/* min-width 0: in a narrow container the box gives way and the label ends in "…" */
-.ui-tlc__text {
-  position: relative;
-  display: block;
-  min-width: 0;
-  height: var(--ui-tlc-lh);
-  overflow: hidden;
-  transition: width 460ms var(--ui-tlc-ease);
-}
-.ui-tlc__label {
-  position: absolute;
-  top: 0;
-  left: 0;
-  line-height: var(--ui-tlc-lh);
-  white-space: nowrap;
-}
-.ui-tlc[data-cut] .ui-tlc__label {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ui-tlc[data-done] .ui-tlc__label {
-  color: var(--ui-tlc-ink);
-}
-.ui-tlc__label--in {
-  animation: ui-tlc-in 460ms var(--ui-tlc-ease) both;
-}
-.ui-tlc__label--out {
-  animation: ui-tlc-out 320ms var(--ui-tlc-ease) both;
-}
-
-/* A darker band sweeping through the gray label while it works */
-.ui-tlc__shine::after {
-  content: attr(data-text);
-  content: attr(data-text) / "";
-  position: absolute;
-  inset: 0;
-  white-space: nowrap;
-  color: transparent;
-  background: linear-gradient(90deg, transparent 38%, var(--ui-tlc-shine) 50%, transparent 62%) 100% 0 / 300% 100% no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: ui-tlc-sweep 1.6s linear infinite;
-  pointer-events: none;
-}
-
-@keyframes ui-tlc-ray {
-  0% { opacity: 1; }
-  100% { opacity: 0.2; }
-}
-@keyframes ui-tlc-in {
-  from { opacity: 0; transform: translateY(70%); filter: blur(3px); }
-  to { opacity: 1; transform: none; filter: none; }
-}
-@keyframes ui-tlc-out {
-  from { opacity: 1; transform: none; filter: none; }
-  to { opacity: 0; transform: translateY(-70%); filter: blur(3px); }
-}
-@keyframes ui-tlc-draw {
-  to { stroke-dashoffset: 0; }
-}
-@keyframes ui-tlc-sweep {
-  from { background-position: 100% 0; }
-  to { background-position: 0% 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-tlc *,
-  .ui-tlc *::after {
-    animation-duration: 1ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
-  }
-  .ui-tlc__spinner line { opacity: 0.6; }
-  .ui-tlc__shine::after { display: none; }
-  .ui-tlc__check path { stroke-dashoffset: 0; }
-}
-
-/* Dark mode: Mikka 认 .dark 或 data-theme="dark"；本壳的主题值是 day/night，选择器跟着换。 */
-:where(.dark, [data-theme="dark"], [data-theme="night"]) .ui-tlc {
-  --ui-tlc-ink: rgba(255, 255, 255, 0.9);
-  --ui-tlc-text: rgba(255, 255, 255, 0.62);
-  --ui-tlc-accent: #4d8dff;
-  --ui-tlc-bg: #1c1c1e;
-  --ui-tlc-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-tlc-shine: #ffffff;
-}
-`

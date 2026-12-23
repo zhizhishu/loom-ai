@@ -1,0 +1,62 @@
+@layer components {
+/* 头像菜单（ProfileMenu）的样式。
+ * 菜单挂在常驻左侧轨道上，首屏就能打开；样式必须跟 ProfileMenu.tsx 同块加载，
+ * 不能放进懒加载的 settings-page.css（否则没进过设置页时菜单完全没有样式）。 */
+.ln-portal .ln-profile-menu{
+  z-index:var(--ln-z-menu);
+  min-width:196px;
+  max-width:min(280px,calc(100vw - 24px));
+  padding:5px;
+  border:1px solid var(--ln-glass-line);
+  border-radius:var(--ln-radius-surface);
+  background:var(--ln-glass-raised);
+  backdrop-filter:blur(var(--ln-material-blur));
+  -webkit-backdrop-filter:blur(var(--ln-material-blur));
+  box-shadow:var(--ln-elevation);
+}
+.ln-profile-menu-label{
+  padding:7px 9px 5px;
+  font-size:11px;
+  color:var(--ln-muted);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.ln-profile-menu-item{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-height:35px;
+  padding:7px 10px;
+  border-radius:8px;
+  font-size:13px;
+  color:var(--ln-text);
+  cursor:pointer;
+  outline:none;
+}
+@media(max-width:520px),(pointer:coarse){.ln-profile-menu-item{min-height:44px}}
+.ln-profile-menu-item[data-highlighted]{
+  background:var(--ln-state-hover,var(--ln-soft-fill));
+}
+.ln-profile-menu-item:focus-visible{
+  background:var(--ln-state-hover,var(--ln-soft-fill));
+  outline:2px solid var(--ln-focus);
+  outline-offset:-2px;
+}
+.ln-profile-menu-item>span{
+  flex:1;
+  min-width:0;
+}
+.ln-profile-menu-item>kbd{
+  font-size:11px;
+  color:var(--ln-muted);
+}
+.ln-profile-menu-item.is-danger{
+  color:var(--ln-danger);
+}
+.ln-profile-menu-separator{
+  height:1px;
+  margin:5px 4px;
+  background:var(--ln-soft-line);
+}
+}

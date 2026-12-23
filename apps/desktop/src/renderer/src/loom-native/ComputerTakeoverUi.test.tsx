@@ -97,7 +97,7 @@ describe('local computer availability', () => {
     // The local choice is built only when the gate allows it, and the target row (and so the
     // panel under it) waits for the answer instead of painting a local default first.
     expect(workspace).toContain("[...(localAllowed?[{value:'local'")
-    expect(workspace).toContain("{localGate==='loading'?<p className=\"ln-muted\">")
+    expect(workspace).toContain("{localGate==='loading'?<p className=\"ln-native-help\">")
   })
 })
 
@@ -283,7 +283,6 @@ function sharingPort(overrides: Partial<ComputerSharingPort> = {}): ComputerShar
 describe('device sharing in the computer panel', () => {
   it('shows one badge per issued scope and never one for a scope that was not issued', () => {
     const view = renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.view'], english: false }))
-    expect(view).toContain('ln-share-scope is-view')
     expect(view).toContain('查看')
     expect(view).not.toContain('人工控制')
     expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.control'], english: false })))
@@ -295,10 +294,8 @@ describe('device sharing in the computer panel', () => {
     expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: [], english: false }))).toBe('')
     // An unknown scope is dropped, never drawn as the view badge.
     expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.root'] as unknown as ComputerShareScope[], english: false }))).toBe('')
-    expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.view', 'computer.view'], english: false })))
-      .toContain('ln-share-scope is-view')
     expect(renderToStaticMarkup(createElement(ComputerShareScopeBadges, { scopes: ['computer.view', 'computer.view'], english: false }))
-      .match(/ln-share-scope is-view/g)).toHaveLength(1)
+      .match(/>查看<\/span>/g)).toHaveLength(1)
   })
 
   it('lists devices other tenants shared under the product label, with their scopes', () => {

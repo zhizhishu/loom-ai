@@ -2,7 +2,6 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { AgentImage } from './AgentImage'
-import { AgentImageCard } from './AgentImageCard'
 import { ImageGeneration } from './ImageGeneration'
 import { AgentMarkdown } from './AgentMarkdown'
 import { imageCredit, imageSourceInMessage, plainText } from './agent-images'
@@ -85,32 +84,6 @@ describe('image generation state card', () => {
     expect(html).toContain('role="alert"')
     expect(html).toContain('生成失败')
     expect(html).toContain('ln-image-generation-retry')
-  })
-})
-
-describe('agent image card', () => {
-  const card = { title: '需求工作坊', description: '梳理问题、边界与交付物。', src: picture, tags: ['需求', '设计'] }
-
-  it('stacks picture, title, description and tags in upstream order', () => {
-    const html = render(createElement(AgentImageCard, card))
-    expect(html).toContain('role="group"')
-    expect(html).toContain('aria-label="需求工作坊"')
-    expect(html.indexOf('ln-agent-image-media')).toBeLessThan(html.indexOf('<h3>需求工作坊</h3>'))
-    expect(html).toContain('<p>梳理问题、边界与交付物。</p>')
-    expect(html).toContain('<li>需求</li>')
-    expect(html).toContain('<li>设计</li>')
-  })
-
-  it('keeps the ask button disabled until a host can send the prompt', () => {
-    const withoutHost = render(createElement(AgentImageCard, { ...card, prompt: '演示：了解需求工作坊' }))
-    expect(withoutHost).toContain('继续了解')
-    expect(withoutHost).toContain('disabled')
-    const withHost = render(createElement(AgentImageCard, { ...card, prompt: '演示：了解需求工作坊', onPrompt: () => {} }))
-    expect(withHost).not.toContain('disabled')
-  })
-
-  it('renders no footer when the card carries no prompt', () => {
-    expect(render(createElement(AgentImageCard, card))).not.toContain('ln-agent-image-card-foot')
   })
 })
 

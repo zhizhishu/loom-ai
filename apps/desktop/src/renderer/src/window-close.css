@@ -1,5 +1,5 @@
-.window-close-setting { margin-bottom: 22px; }
-.window-close-setting select { width: 210px; max-width: 100%; min-height: 34px; border-radius: 6px; font-size: 12px; }
+@layer components {
+.window-close-select { width: min(210px,100%); max-width: 100%; min-height: 34px; border-radius: 9px; font-size: 12px; }
 .window-close-dialog {
   --brand: var(--conversation-action);
   --brand-hover: var(--conversation-action-hover);
@@ -12,6 +12,7 @@
 .window-close-dialog button:focus-visible { background-color: var(--neutral-hover); }
 .window-close-dialog .primary-button:focus-visible { background-color: var(--conversation-action-hover); }
 @media (forced-colors: active) {
-  .window-close-setting select { appearance: auto; }
+  .window-close-select { appearance: auto; }
   .window-close-dialog :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
 }

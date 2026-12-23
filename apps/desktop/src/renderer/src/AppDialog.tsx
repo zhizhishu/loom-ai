@@ -1,3 +1,4 @@
+import './app-dialog.css'
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 
@@ -114,27 +115,6 @@ export function AppDialogFooter({ children, note, leading }: {
       <div className="dialog-actions">{children}</div>
     </footer>
   )
-}
-
-export function AppDialogFactGrid({ children }: { children: ReactNode }): React.JSX.Element {
-  return <dl className="app-dialog-fact-grid">{children}</dl>
-}
-
-export function AppDialogFact({ label, children }: { label: ReactNode; children: ReactNode }): React.JSX.Element {
-  return <div className="app-dialog-fact"><dt>{label}</dt><dd>{children}</dd></div>
-}
-
-export function AppDialogImpactList({ children }: { children: ReactNode }): React.JSX.Element {
-  return <ul className="app-dialog-impact-list">{children}</ul>
-}
-
-export function AppDialogImpact({ tone = 'neutral', label, children }: {
-  tone?: 'neutral' | 'delete' | 'keep' | 'warning'
-  icon?: AppDialogIconName
-  label: ReactNode
-  children: ReactNode
-}): React.JSX.Element {
-  return <li className={`app-dialog-impact is-${tone}`}><span>{label}</span><p>{children}</p></li>
 }
 
 export function DialogControlIcon({ name }: { name: 'close' | 'chevron' | 'plus' | 'check' | 'save' | 'refresh' | 'settings' | 'eye' | 'eye-off' | 'back' | 'folder' | 'trash' }): React.JSX.Element {

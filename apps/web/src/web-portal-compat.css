@@ -1,3 +1,4 @@
+@layer tokens {
 /* Web does not load the historical desktop shell. Style only its bare body portals;
    native .ln-portal dialogs/menus have their own geometry and material. */
 :where(:root) {
@@ -23,7 +24,8 @@
   --wp-shadow: 0 12px 40px rgb(0 0 0 / 40%);
   --wp-scheme: dark;
 }
-
+}
+@layer components {
 :where(body > .dialog-overlay, body > .app-dialog-overlay, body > .attachment-lightbox-overlay) {
   position: fixed;
   inset: 0;
@@ -149,22 +151,7 @@ body > [data-radix-popper-content-wrapper] > :where(.ref-popover, .runtime-model
   border-radius: 8px; background: var(--wp-panel); color: var(--wp-ink); box-shadow: var(--wp-shadow); pointer-events: none;
 }
 
-.markdown-code-frame { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-width: 0; max-width: 100%; }
-.markdown-code-frame > pre { min-width: 0; overflow: auto; }
-.markdown-code-corner { display: flex; flex-direction: column; align-self: start; }
-.markdown-code-copy {
-  display: inline-grid; place-items: center; min-width: 34px; min-height: 34px; padding: 4px;
-  border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer;
-}
-.markdown-code-copy svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.markdown-code-copy:is(:hover,:focus-visible) { background: var(--wp-hover); }
-.markdown-code-copy:focus-visible { outline: 2px solid var(--wp-focus); }
-.markdown-code-manual textarea {
-  box-sizing: border-box; width: 100%; height: min(300px, 40dvh); resize: vertical; padding: 9px;
-  border: 1px solid var(--wp-line); border-radius: 6px; color: var(--wp-ink); background: var(--wp-panel);
-  font: 13px/1.5 ui-monospace, monospace; white-space: pre;
-}
 @media (pointer: coarse) {
-  .markdown-code-copy, .attachment-context-menu-item { min-height: 44px; }
-  .markdown-code-copy { min-width: 44px; }
+  .attachment-context-menu-item { min-height: 44px; }
+}
 }

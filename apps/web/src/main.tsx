@@ -1,3 +1,4 @@
+import '../../desktop/src/renderer/src/loom-native/layers.css'
 import '../../desktop/src/renderer/src/runtime-error-log'
 import { browserAuthStorage } from './auth-storage'
 import { acquireTabRecovery } from './tab-recovery'
@@ -206,6 +207,23 @@ type Workspace = ReturnType<typeof import('./camp-adapter').createThreadAdapter>
 }
 
 function WebEntry() {
+  useEffect(() => {
+    const root = document.documentElement
+    const viewport = window.visualViewport
+    const update = (): void => {
+      if (viewport && viewport.scale !== 1) return
+      root.style.setProperty('--ln-visual-viewport-height', `${viewport?.height ?? window.innerHeight}px`)
+    }
+    update()
+    viewport?.addEventListener('resize', update)
+    window.addEventListener('resize', update)
+    return () => {
+      viewport?.removeEventListener('resize', update)
+      window.removeEventListener('resize', update)
+      root.style.removeProperty('--ln-visual-viewport-height')
+    }
+  }, [])
+
   const t = useUiText()
   const [authMailLink, setAuthMailLink] = useState<AuthMailLink | null>(startupAuthMail)
   const authMailRef = useRef(authMailLink)

@@ -1,0 +1,88 @@
+@layer components {
+.member-editor-member-header {
+  margin-bottom: 8px;
+  padding-bottom: 18px;
+}
+.member-editor-member-header .member-detail-heading h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+.member-editor-member-header .member-detail-heading p {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.member-editor-section {
+  padding: 0 0 24px;
+}
+.member-editor-section h2 {
+  margin: 0 0 18px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 550;
+}
+.member-editor-section + .member-editor-section {
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.member-editor-primary {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.member-editor-primary:disabled {
+  opacity: 0.46;
+}
+
+.profile-form { width: 100%; max-width: 520px; min-width: 0; }
+.profile-avatar-row { display: flex; gap: 16px; align-items: center; }
+.profile-avatar-button { position: relative; flex: 0 0 64px; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 50%; color: var(--ln-text, CanvasText); background: transparent; cursor: pointer; }
+.profile-avatar-edit { position: absolute; bottom: -1px; right: -2px; display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--ln-line, ButtonBorder); border-radius: 50%; background: var(--ln-bg, Field); }
+.profile-avatar-edit svg { width: 13px; height: 13px; }
+.profile-avatar-button:hover .profile-avatar-edit { background: var(--ln-hover, ButtonFace); }
+.profile-avatar-copy { display: grid; gap: 6px; }
+.profile-field-label { color: var(--ln-text, CanvasText); font-size: 12px; font-weight: 550; }
+.profile-avatar-actions { display: flex; align-items: center; gap: 12px; }
+.profile-avatar-copy small, .profile-name-field>small { color: var(--ln-muted, GrayText); font-size: 11px; line-height: 1.6; }
+.profile-name-field { display: grid; gap: 7px; margin-top: 22px; }
+.profile-name-control { display: flex; align-items: center; min-height: 44px; overflow: hidden; border: 1px solid var(--ln-line, ButtonBorder); border-radius: 9px; background: var(--ln-bg, Field); }
+.profile-name-control:hover { border-color: var(--ln-muted, ButtonBorder); }
+.profile-name-control.is-invalid { border-color: var(--ln-danger, #b33540); }
+.profile-name-control input { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 0; background: transparent; color: var(--ln-text, CanvasText); font: inherit; font-size: 13px; }
+.profile-name-control input::placeholder { color: var(--ln-muted, GrayText); }
+.profile-name-control>span { flex-shrink: 0; padding: 0 10px 0 4px; color: var(--ln-muted, GrayText); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.profile-error { margin: 6px 0 0; color: var(--ln-danger, #b33540); font-size: 11px; line-height: 1.5; }
+.profile-error:empty { display: none; }
+.profile-save-row { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 34px; margin-top: 16px; }
+.profile-save-state { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: var(--ln-muted, GrayText); font-size: 11px; line-height: 1.5; }
+.profile-save-state svg { width: 14px; height: 14px; }
+.profile-save-state.is-error { color: var(--ln-danger, #b33540); }
+.profile-text-button { display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; min-height: 28px; padding: 0 3px; border: 0; background: transparent; color: var(--ln-muted, GrayText); font: inherit; font-size: 11px; cursor: pointer; }
+.profile-text-button:hover:not(:disabled) { color: var(--ln-text, CanvasText); }
+.profile-text-button:disabled { opacity: .5; cursor: default; }
+.personal-detail-scroll { height: 100%; }
+.member-sidebar.is-collapsed .personal-roster-entry { margin: 0 7px; padding: 12px 0; }
+.member-sidebar.is-collapsed .personal-roster-button { padding: 6px; justify-content: center; min-height: 52px; }
+.member-sidebar.is-collapsed .personal-roster-copy { display: none; }
+.personal-detail-header { margin-bottom: 24px; }
+.personal-detail-header .member-detail-heading { gap: 13px; }
+.personal-detail-header .member-detail-heading h1 { font-size: 24px; letter-spacing: -.02em; }
+.personal-detail-header .member-detail-heading p { margin: 8px 0 0; color: var(--ln-muted, GrayText); }
+.personal-editor-page .profile-section { padding: 0; }
+.personal-editor-page .profile-field-label { font-size: 12px; font-weight: 400; color: var(--ln-text, CanvasText); }
+.personal-editor-page .profile-name-control > span { visibility: hidden; }
+.personal-editor-page .profile-name-control:focus-within > span,
+.personal-editor-page .profile-name-control.is-invalid > span { visibility: visible; }
+.personal-editor-page .profile-name-field { margin-top: 26px; }
+.personal-editor-page .profile-save-row { border-top: 1px solid var(--ln-line, ButtonBorder); margin-top: 24px; padding-top: 16px; flex-wrap: wrap; }
+.personal-editor-page .profile-save-row .profile-text-button { font-size: 11.5px; }
+.personal-editor-page .profile-save-state { flex: 1 1 120px; }
+.personal-editor-page .profile-avatar-actions .quiet-button { min-height: 30px; font-size: 11.5px; }
+.profile-load-state { color: var(--ln-muted, GrayText); display: flex; gap: 12px; align-items: center; }
+@media (prefers-reduced-motion: reduce) { .profile-section * { transition: none; animation: none; } }
+}

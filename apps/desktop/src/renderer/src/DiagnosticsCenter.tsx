@@ -365,7 +365,7 @@ export function DiagnosticsCenter({
   }
 
   return <>
-    <SettingsSection id="diagnostics-summary" title={uiAttribute("健康总览")}
+    <SettingsSection className="ln-diagnostics ln-diagnostics-summary" id="diagnostics-summary" title={uiAttribute("健康总览")}
       description={report ? `${diagnosticsSummaryTitle(report, recoveryError !== null)} · ${formatTimestamp(report.checkedAt)}` : undefined}
       action={<>
         <button className="ln-action" type="button" onClick={() => void exportDiagnostics()} disabled={disabled}>
@@ -402,10 +402,10 @@ export function DiagnosticsCenter({
     </SettingsSection>
 
     {report && (issues.length > 0 || report.checks.some(check => check.subjectKind === 'legacy_runtime_environment' && check.status === 'ok')) &&
-      <SettingsSection id="diagnostics-issues" title={issues.length ? uiAttribute("需要处理") : uiAttribute("旧配置")}>
+      <SettingsSection className="ln-diagnostics ln-diagnostics-issues" id="diagnostics-issues" title={issues.length ? uiAttribute("需要处理") : uiAttribute("旧配置")}>
         {issues.map((check) => (
             check.subjectKind === 'legacy_runtime_environment'
-              ? <div key={check.id} className="ln-env-migration">
+              ? <div key={check.id}>
                   <LegacyEnvironmentIssue check={check} disabled={disabled} onHandled={async () => setReport(await readReport(client))} />
                 </div>
               : <DiagnosticIssue
@@ -491,7 +491,7 @@ function DiagnosticsResults({
   onAction(check: DiagnosticCheck): void
 }): React.JSX.Element {
   const visible = diagnosticChecksForFilter(report.checks, filter)
-  return <SettingsSection id="diagnostics-results" title={uiAttribute("完整检查结果")}>
+  return <SettingsSection className="ln-diagnostics ln-diagnostics-results" id="diagnostics-results" title={uiAttribute("完整检查结果")}>
     <div className="ln-native-filter">
       <div className="ln-segment-tabs" role="group" aria-label={uiAttribute("筛选检查结果")}>
         {([['all', '全部'], ['attention', '需要处理'], ['ok', '正常'], ['unknown', '暂时无法确认']] as const).map(([value, label]) => (

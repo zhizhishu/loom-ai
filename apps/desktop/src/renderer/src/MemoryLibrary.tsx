@@ -359,7 +359,7 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
     <ConfirmDialog open={Boolean(forgetTarget)} theme={theme} danger busy={Boolean(busy)} title={uiAttribute('永久遗忘这条记忆？')}
       description={uiAttribute('将清除正文、检索词与受控候选内容，且无法恢复。')} confirmLabel={uiAttribute('永久遗忘')}
       onCancel={() => setForgetTarget(null)} onConfirm={() => { if (forgetTarget) forget(forgetTarget) }}/>
-    <SurfaceDialog open={Boolean(assignment)} theme={theme} className="ln-mem-create-dialog ln-mem-assign-dialog" title={uiAttribute('交给某个助手')}
+    <SurfaceDialog open={Boolean(assignment)} theme={theme} className="ln-mem-create-dialog" title={uiAttribute('交给某个助手')}
       description={uiAttribute('只有选中的助手能读取这条记忆。版本、来源和沿用状态不变。')}
       onClose={() => { if (!busy && !assignmentNeedsRefresh && !assignment?.commandId) setAssignment(null) }}
       onCloseAutoFocus={event => { if (assignTrigger.current?.isConnected) { event.preventDefault(); assignTrigger.current.focus() } }}>

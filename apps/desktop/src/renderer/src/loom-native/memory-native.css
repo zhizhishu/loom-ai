@@ -1,3 +1,4 @@
+@layer tokens {
 /* Memory is a reading surface. Keep the same palette in Settings, Studio and body portals. */
 :root,
 :is(.ln-app, .ln-portal, .memory-forget-confirm)[data-theme="day"] {
@@ -28,23 +29,25 @@ html:has(.ln-app[data-theme="night"]),
   --mem-danger: #f5a4ad;
   --mem-scheme: dark;
 }
-
-.ln-memory-library.memory-workspace.ln-mem-feed-page,
+}
+@layer components {
+.memory-library,
 .ln-bot-memory {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 16px;
+  gap: 24px;
   width: 100%;
-  max-width: 840px;
   min-width: 0;
-  margin-inline: auto;
+
   color: var(--mem-ink);
   overflow-wrap: anywhere;
   color-scheme: var(--mem-scheme);
 }
+.memory-library.startup-feedback-suppressed { visibility: hidden; }
 .content.memory-content > .ln-memory-library.memory-workspace.ln-mem-feed-page {
-  max-width: 840px;
+  flex: 1 1 auto;
+  padding: 24px 15px;
   min-height: 0;
   overflow: auto;
 }
@@ -145,7 +148,7 @@ html:has(.ln-app[data-theme="night"]),
 .ln-mem-list { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
 .ln-mem-card, .ln-mem-empty, .ln-mem-suggestions {
   min-width: 0;
-  padding: 20px;
+  padding: 12px 15px;
   border: 1px solid var(--mem-line);
   border-radius: 14px;
   background: var(--mem-paper);
@@ -224,10 +227,10 @@ html:has(.ln-app[data-theme="night"]),
   background: color-mix(in srgb, var(--mem-danger) 9%, var(--mem-paper)) !important;
 }
 
-.ln-mem-empty { display: grid; justify-items: start; gap: 8px; margin: 0; padding: 24px; }
+.ln-mem-empty { display: grid; justify-items: start; gap: 8px; margin: 0; }
 .ln-mem-empty :is(h2, h3, strong), .ln-mem-section-head h3, .ln-mem-suggestions-head :is(h2, h3, strong) {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
 }
@@ -299,7 +302,6 @@ textarea.ln-mem-inline-input { min-height: 88px; resize: vertical; }
 @media (max-width: 640px) {
   .ln-mem-toolbar { align-items: stretch; }
   .ln-mem-toolbar .ln-cap-search, .ln-mem-toolbar .ln-mem-owner-pills { flex: 1 1 100%; }
-  .ln-mem-card, .ln-mem-suggestions, .ln-mem-empty { padding: 16px; }
   .ln-mem-create-form { padding: 12px 16px 16px; }
   .ln-mem-create-dialog .ln-surface-title { padding: 12px 16px; }
 }
@@ -332,3 +334,4 @@ textarea.ln-mem-inline-input { min-height: 88px; resize: vertical; }
 .ln-mem-switch[aria-checked="true"] span { transform: translateX(16px); }
 @media (prefers-reduced-motion: no-preference) { .ln-mem-switch span { transition: transform 140ms ease-out; } }
 @media (max-width: 440px) { .ln-mem-distill-bar { padding: 12px; } .ln-mem-distill-actions { flex-basis: 100%; } }
+}

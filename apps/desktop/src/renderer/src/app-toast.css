@@ -1,0 +1,24 @@
+@layer components {
+.app-toast {
+  position: fixed; z-index: var(--ln-z-toast, 140);
+  inset-inline-end: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 8px; max-inline-size: min(420px, calc(100vw - 32px));
+  box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--ln-line, var(--wp-line, var(--line-strong)));
+  border-radius: var(--ln-radius-surface, 14px); color: var(--ln-text, var(--wp-ink, var(--ink)));
+  background: var(--ln-bg, var(--wp-panel, var(--surface))); box-shadow: var(--ln-elevation, var(--wp-shadow, var(--shadow-float)));
+  color-scheme: var(--wp-scheme, inherit); font-size: 14px; line-height: 1.6;
+}
+.app-toast.is-danger { color: var(--ln-danger, var(--danger, light-dark(#b33540, #fa8b94))); border-color: currentColor; }
+.app-toast > span { min-width: 0; overflow-wrap: anywhere; }
+.app-toast-action, .app-toast .icon-button {
+  flex: none; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--ln-radius-control, 9px);
+  color: inherit; background: transparent; font: inherit; cursor: pointer;
+}
+.app-toast-action { font-weight: 600; }
+.app-toast .icon-button { width: 32px; padding: 0; }
+.app-toast button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.app-toast button:focus-visible { outline: 2px solid currentColor; }
+@media (max-width: 520px), (pointer: coarse) {
+  .app-toast-action, .app-toast .icon-button { min-width: 44px; min-height: 44px; }
+}
+}

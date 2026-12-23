@@ -1,3 +1,4 @@
+@layer components {
 .ln-device-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -6,11 +7,6 @@
 }
 .ln-device-tools { display: flex; justify-content: flex-end }
 .ln-device-card {
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--ln-text) 7%, transparent);
-  border-radius: var(--ln-radius-xl);
-  background: var(--ln-glass-raised);
   color: var(--ln-text);
   overflow-wrap: anywhere;
   transition: border-color var(--dur-fast) var(--ease-out);
@@ -74,7 +70,7 @@
   color: var(--ln-success);
   background: color-mix(in srgb, var(--ln-success) 10%, transparent);
 }
-.ln-device-card summary, .ln-settings .ln-login-fold {
+.ln-device-card summary, .ln-login-fold {
   gap: 9px;
   color: var(--ln-text);
   cursor: pointer;
@@ -91,7 +87,7 @@
   transition: transform var(--dur-fast) var(--ease-out);
 }
 .ln-device-card details[open] > summary::before, .ln-login-fold[aria-expanded="true"]::before { transform: rotate(45deg) }
-.ln-device-card summary:hover, .ln-settings .ln-login-fold:hover { background: var(--ln-state-hover) }
+.ln-device-card summary:hover, .ln-login-fold:hover { background: var(--ln-state-hover) }
 .ln-device-caps details[open] { flex-basis: 100%; min-width: 0 }
 .ln-device-caps p { margin: 8px 0; font-size: 13px }
 .ln-device-meta { margin-top: 10px; color: var(--ln-muted); font-size: 12px; font-variant-numeric: tabular-nums }
@@ -141,12 +137,11 @@
 @media (max-width: 600px) {
   .ln-device-tabs.ln-segment-tabs { width: 100% }
   .ln-device-tabs button { flex: 1 }
-  .ln-device-card { padding: 12px }
   .ln-device-card > header { gap: 8px }
   .ln-device-value { grid-template-columns: minmax(0, 1fr) }
   .ln-device-value .is-code { text-align: center }
   .ln-device-steps .ln-segment-tabs button { padding-inline: 4px }
-  .ln-device-list .ln-action, .ln-device-tabs button, .ln-device-steps button { min-height: 44px; white-space: normal }
+  .ln-device-list .ln-action, .ln-device-tabs button, .ln-device-steps button { min-height: 44px }
 }
 @media (prefers-reduced-motion: reduce) {
   .ln-device-dot[data-online="true"]::after { animation: none; opacity: 0 }
@@ -157,7 +152,7 @@
 .ln-account-tabs, .ln-account-tabs > [role="tabpanel"]:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -185,54 +180,36 @@
   box-shadow: var(--ln-shadow);
   font-weight: 600;
 }
-.ln-account-tabs :is(.ln-settings-row-control, .ln-action) { min-width: 0; max-width: 100%; overflow-wrap: anywhere }
-[aria-labelledby="settings-auth-account"] .ln-settings-row-control { flex-wrap: wrap; justify-content: flex-end; max-width: 48% }
-[aria-labelledby="settings-auth-password"] form { padding: 16px }
-[aria-labelledby="settings-auth-password"] .ln-form-actions { border: none; margin: 0; padding: 0 }
+.ln-password-form .ln-form-actions { border: none; margin: 0; padding: 0 }
 .ln-account-tabs .ln-unsaved-notice { justify-content: flex-end; border: none; border-radius: var(--ln-radius-lg) }
-.ln-settings .ln-login-fold {
+.ln-login-fold {
   display: flex;
   align-items: center;
   width: 100%;
   min-height: 44px;
-  padding: 6px 15px;
+  padding: 8px 15px;
   border-radius: var(--ln-radius-md);
   font-size: 13px;
   font-weight: 500;
   text-align: start;
   font-variant-numeric: tabular-nums;
 }
-.ln-settings .ln-login-fold:focus-visible { outline-offset: -3px }
+.ln-login-fold:focus-visible { outline-offset: -3px }
 .ln-login-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
   min-width: 0;
-  padding: 6px;
+  padding: 8px 15px;
   border-radius: var(--ln-radius-lg);
   background: var(--ln-soft-fill);
   font-variant-numeric: tabular-nums;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .ln-login-tools[data-selected="true"] { background: color-mix(in srgb, var(--ln-blue) 8%, transparent) }
-.ln-settings-rows .ln-login-tools { margin-inline: 8px }
-.ln-login-tools button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal }
-.ln-login-tools .ln-action { padding-inline: 9px !important; background: transparent !important }
-.ln-login-tools .ln-action:enabled:hover { background: var(--ln-state-hover) !important }
-.ln-login-tools .ln-login-revoke:enabled {
-  color: var(--ln-danger);
-  background: var(--ln-glass-raised) !important;
-  font-weight: 550;
-}
-.ln-login-tools .ln-text-action {
-  margin-inline-start: auto;
-  color: var(--ln-danger);
-  padding-inline: 6px;
-  border-radius: var(--ln-radius-md);
-  font-size: 12px;
-}
-.ln-login-tools .ln-text-action:enabled:hover { background: color-mix(in srgb, var(--ln-danger) 8%, transparent) }
+.ln-login-tools button { white-space: nowrap; flex: none }
+.ln-login-tools .ln-text-action { margin-inline-start:auto }
 .ln-login-tools button:disabled { color: var(--ln-muted); opacity: .65 }
 .ln-login-check {
   display: grid;
@@ -246,67 +223,54 @@
 .ln-settings-rows :is(.ln-login-result, .ln-native-help) { padding-inline: 15px }
 .ln-login-result strong { display: block; color: var(--ln-danger); font-weight: 500 }
 
-/* Both lists pin the checkbox, copy and action to a single grid row. The
-   account list's SettingRow nests the checkbox inside its control wrapper. */
-.ln-settings .ln-paired-devices .ln-paired-device,
-[aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check) {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) fit-content(34%);
-  align-items: center;
-  min-width: 0;
-  column-gap: 8px;
-  padding-block: 10px;
-  border-bottom-color: var(--ln-soft-line);
-  font-variant-numeric: tabular-nums;
-}
-[aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check) .ln-settings-row-control { display: contents }
-.ln-settings .ln-paired-device .ln-native-type, .ln-login-check { grid-area: 1 / 1; justify-self: center }
-.ln-settings .ln-paired-device .ln-native-resource-copy,
-[aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check) .ln-settings-row-copy { grid-area: 1 / 2 }
-.ln-settings .ln-paired-devices .ln-paired-device > .ln-action,
-[aria-labelledby="settings-auth-devices"] .ln-settings-row .ln-action {
-  grid-area: 1 / 3;
-  justify-self: end;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 44px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.ln-settings .ln-paired-device .ln-paired-device-name > strong { white-space: normal; overflow-wrap: anywhere }
-.ln-settings .ln-paired-device .ln-native-resource-copy > small { font-size: 11px }
-.ln-settings .ln-paired-device .ln-native-resource-copy > p { font-size: 12px }
-.ln-settings .ln-paired-device:has(.ln-login-check :checked),
-[aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check :checked) {
-  background: color-mix(in srgb, var(--ln-blue) 5%, transparent);
-}
-[aria-labelledby="settings-auth-devices"] .ln-settings-row-title { overflow-wrap: anywhere }
-[aria-labelledby="settings-auth-devices"] .ln-settings-row-description { font-variant-numeric: tabular-nums }
-@media (max-width: 700px) {
-  .ln-account-tabs > .ln-segment-tabs button, .ln-login-tools button, .ln-account-tabs .ln-action,
-  .ln-login-dialog .ln-action, .ln-device-card summary { min-height: 44px }
-  .ln-account-tabs > .ln-segment-tabs button { padding-inline: 2px; font-size: 12px }
-  .ln-settings .ln-paired-devices { padding-inline: 12px }
-  /* Keep the name level with the check and button. Long dates use the space below both. */
-  .ln-settings .ln-paired-devices .ln-paired-device,
-  [aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check) { row-gap: 0 }
-  .ln-settings .ln-paired-device .ln-native-resource-copy,
-  [aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check) .ln-settings-row-copy,
-  [aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check) .ln-settings-row-copy > div { display: contents }
-  .ln-paired-device-name,
-  [aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check) .ln-settings-row-title { grid-area: 1 / 2 }
-  .ln-paired-device .ln-native-resource-copy > :is(p, small),
-  [aria-labelledby="settings-auth-devices"] .ln-settings-row:has(.ln-login-check) .ln-settings-row-description {
-    grid-column: 2 / -1;
-    min-width: 0;
-    margin: 2px 0 0;
-  }
-  [aria-labelledby="settings-auth-devices"] .ln-settings-row { padding-inline: 10px }
-  [aria-labelledby="settings-auth-account"] .ln-settings-row { flex-wrap: wrap; gap: 8px }
-  [aria-labelledby="settings-auth-account"] .ln-settings-row-control { margin-inline-start: auto; max-width: 100% }
-  [aria-labelledby="settings-auth-password"] input { font-size: 16px }
+.ln-paired-devices { overflow-wrap:anywhere }
+.ln-paired-device-copy { min-width:0; overflow-wrap:anywhere; font-size:13px }
+.ln-paired-device-copy p, .ln-paired-device-copy small { color:var(--ln-muted); font-size:12px }
+.ln-paired-device[data-device-state="revoked"] { opacity:.72 }
+.ln-settings-row:has(.ln-login-check :checked) { background:color-mix(in srgb,var(--ln-blue) 5%,transparent) }
+@media (max-width:700px) {
+  .ln-account-tabs > .ln-segment-tabs button, .ln-login-tools button, .ln-login-dialog .ln-action, .ln-device-card summary { min-height:44px }
+  .ln-password-form input { font-size:16px }
 }
 @media (prefers-reduced-motion: reduce) {
   .ln-device-card summary::before, .ln-login-fold::before { transition: none }
 }
 :root[data-motion-preference="reduce"] :is(.ln-device-card summary, .ln-login-fold)::before { transition: none }
+
+.ln-paired-device-name{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  min-width:0;
+  flex-wrap:wrap;
+}
+.ln-paired-device-name>strong{
+  display:block;
+  min-width:0;
+  font-size:13px;
+  font-weight:550;
+}
+.ln-paired-device-tail{
+  margin-left:6px;
+  font-size:11.5px;
+  font-weight:500;
+  color:var(--ln-muted);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.ln-paired-device-current{
+  display:inline-flex;
+  align-items:center;
+  padding:1px 7px;
+  border-radius:999px;
+  background:var(--ln-soft-fill);
+  color:var(--ln-muted);
+  font-size:10.5px;
+  font-weight:500;
+  white-space:nowrap;
+}
+.ln-paired-device[data-device-current="true"] .ln-paired-device-current{
+  background:var(--ln-selected);
+  color:var(--ln-text);
+}
+}

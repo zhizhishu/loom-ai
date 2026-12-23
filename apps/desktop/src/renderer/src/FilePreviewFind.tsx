@@ -1,3 +1,4 @@
+import { isFileFindTarget } from './file-find-target'
 import { useShortcutAction, useShortcutLabel, useShortcuts } from './ShortcutProvider'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { EMPTY_FILE_FIND, type FileFindDocument, type FileFindMatch, type FileFindOptions, type FileFindResult } from './file-find'
@@ -34,9 +35,6 @@ export function useOptionalFileFind(): FindRegistry | null { return useContext(R
 export function useFileFindAdapter(adapter: FileFindAdapter | null): void {
   const register = useContext(AdapterContext)
   useEffect(() => adapter && register ? register(adapter) : undefined, [adapter, register])
-}
-export function isFileFindTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && Boolean(target.closest('.file-preview-pane,.file-preview-tabs,.file-preview-find-trigger,.changed-file-popover'))
 }
 
 export function FileFindProvider({ activeTabId, visible, children }: { activeTabId: string | null; visible: boolean; children: ReactNode }): React.JSX.Element {

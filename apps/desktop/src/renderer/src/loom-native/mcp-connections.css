@@ -1,0 +1,3 @@
+@layer components {
+.ln-native-warning { color: var(--ln-danger); overflow-wrap: anywhere; }
+}

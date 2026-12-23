@@ -30,6 +30,7 @@ import type { AgentProfile } from './types'
 import { ChoiceMenu, UnsavedNotice, type Choice } from './Controls'
 import { SettingRow, SettingsLoading, SettingsSaveError, SettingsSection } from './SettingsPrimitives'
 import { ComposerSendPreference } from './ComposerSendPreference'
+import './settings-primitives.css'
 
 // Keep the current lazy type for the lifetime of this section (including Suspense retries).
 // A failed type stays rejected for the error boundary; its fresh mount gets a new type.
@@ -89,7 +90,7 @@ function LazyPanel({ label, rows, children }: { label: string; rows: number; chi
 /** 偏好设置里的子分区：嵌进来的整块面板自带卡片，所以这里只重复 `SettingsSection` 的 h2 标题
  *  与 4px 的标题/内容间距，不再套一层行卡片（两层卡片会互相描边）。 */
 function SettingsSubsection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return <section className="ln-settings-section" aria-labelledby={id}>
+  return <section className="ln-settings-section ln-settings-subsection" aria-labelledby={id}>
     <header className="ln-settings-section-head">
       <div className="ln-settings-section-copy"><h2 id={id} className="ln-settings-section-title">{title}</h2></div>
     </header>
@@ -233,7 +234,7 @@ export function PreferencesSection(props: SettingsPersonalProps) {
     </SettingsSection>
     <OwnerPermissionsSection theme={theme} permissions={permissions}/>
     {windowClose && <SettingsSection id="settings-window" title={t('窗口')}>
-      <div className="ln-settings-surface"><WindowCloseSettings api={windowClose}/></div>
+      <WindowCloseSettings api={windowClose}/>
     </SettingsSection>}
     <ComposerSendPreference/>
     {/* 通知与快捷键并进偏好设置：各自带一条子分区标题，全页仍然只有 SettingsPage 画的那一个 h1。 */}

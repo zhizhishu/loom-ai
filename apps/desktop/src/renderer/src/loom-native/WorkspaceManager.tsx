@@ -107,8 +107,8 @@ export function WorkspaceManager({open=true,embedded=false,environment,theme,onC
       <p className="ln-native-help">{uiAttribute('这里的「移除」仅管理项目列表，不删除文件，也不撤销已有原生 CLI 运行中的工具权限。真正跨根运行必须明确设定目标根或单独通过 AI 引擎权限审批。')}</p>
       {!embedded&&<footer className="ln-form-actions"><button className="ln-action" type="button" disabled={busy} onClick={onClose}>关闭</button></footer>}
     </div>
-  if(embedded)return <section className="ln-workspace-manager is-embedded" aria-label="工作目录">{content}</section>
-  return <SurfaceDialog open={open} title="工作目录" description={uiAttribute('管理默认运行根和多个项目；跨目录访问仍需目标 AI 引擎单独批准。')} theme={theme} onClose={()=>{if(!busy)onClose()}} className="ln-room-dialog ln-workspace-manager">
+  if(embedded)return <section aria-label="工作目录">{content}</section>
+  return <SurfaceDialog open={open} title="工作目录" description={uiAttribute('管理默认运行根和多个项目；跨目录访问仍需目标 AI 引擎单独批准。')} theme={theme} onClose={()=>{if(!busy)onClose()}} className="ln-room-dialog">
     {content}
   </SurfaceDialog>
 }

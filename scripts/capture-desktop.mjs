@@ -642,7 +642,7 @@ try {
         if (process.env.LOOM_CAPTURE_DELETE_AFTER_RUN === '1') {
           await waitForExpression(cdp, `(() => {
             const row = document.querySelector('.camp-nav-row.selected')
-            return Boolean(row) && !row.querySelector('.camp-marker-loading') && !document.querySelector('.runtime-loading-mark')
+            return Boolean(row) && !row.querySelector('[data-status^="loading"]') && !document.querySelector('.runtime-loading-mark')
           })()`, 30_000)
           await capture(cdp, `${outputPrefix}-stopped.png`)
           capturedStoppedRun = true
@@ -746,7 +746,7 @@ try {
 async function deleteSelectedCampWhenQuiescent(cdp) {
   await waitForExpression(cdp, `(() => {
     const row = document.querySelector('.camp-nav-row.selected')
-    return Boolean(row) && !row.querySelector('.camp-marker-loading') && !document.querySelector('.runtime-loading-mark')
+    return Boolean(row) && !row.querySelector('[data-status^="loading"]') && !document.querySelector('.runtime-loading-mark')
   })()`, 120_000)
 
   await openSelectedCampMenuItem(cdp, '删除')

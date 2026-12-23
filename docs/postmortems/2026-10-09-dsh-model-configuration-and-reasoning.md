@@ -182,7 +182,7 @@ Linux、macOS x64，以及用户实际 Windows 安装包＋DeepSeek v4.1 的完�
 | --- | --- | --- |
 | 配置准备统一、原生优先、补充失败局部化 | 已完成 | PR #679；[配置 smoke](../../scripts/smoke-dsh-model-configuration.mjs)、[availability smoke](../../scripts/smoke-dsh-model-availability.mjs) |
 | 档位只归属目标模型，执行前按原生返回校验 | 已完成 | PR #681；[ACP 执行](../../crates/loom-core/src/acp.rs)、[目录适配](../../crates/loom-core/src/agent_runtime_adapter.rs) |
-| 逐模型合并、时间独立、空能力缓存、未命中继续读取 | 已完成 | PR #683／#684；[目录存储与选择](../../crates/loom-core/src/agent_profile.rs)、[前端参数](../../apps/desktop/src/renderer/src/MemberRuntimeParameters.tsx) |
+| 逐模型合并、时间独立、空能力缓存、未命中继续读取 | 已完成 | PR #683／#684；[目录存储与选择](../../crates/loom-core/src/agent_profile.rs)、前端参数（`apps/desktop/src/renderer/src/MemberRuntimeParameters.tsx`，已于 Wave 17 作为未挂载组件退役） |
 | Windows 路径在摘要入口统一 | 已完成 | PR #685；程序／配置／环境变化仍失效的回归 |
 | 两路响应都遵守观测时间，不覆盖更新结果 | 已完成 | PR #686；Runtime picker 原生交互夹具（`scripts/fixtures/runtime-model-picker/main.cjs`，已于 bb49b56d 退役） |
 | 补齐安装版 Windows 的同场景交互 | 待补充证据 | Desktop／发布验收范围；需要记录构建、DSH 和目标模型身份，不以 Chrome 通过代替 |

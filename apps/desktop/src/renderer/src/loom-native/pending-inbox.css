@@ -1,1 +1,18 @@
-.ln-pending-inbox{padding:16px;max-width:680px;color:var(--ln-text);font-variant-numeric:tabular-nums}.ln-pending-inbox article{padding:12px;margin:8px 0;border:1px solid var(--ln-line);border-radius:10px;background:var(--ln-card)}.ln-pending-inbox p{white-space:pre-wrap;overflow-wrap:anywhere}.ln-pending-inbox small{color:var(--ln-muted)}.ln-pending-inbox button{margin:8px;padding:6px;border:1px solid var(--ln-line);border-radius:6px;background:var(--ln-card);color:var(--ln-text)}
+@layer components {
+.ln-pending-inbox{
+  display:grid;align-content:start;gap:12px;min-width:0;min-height:0;max-width:680px;
+  overflow-y:auto;overscroll-behavior:contain;padding:16px;color:var(--ln-text);font-variant-numeric:tabular-nums
+}
+.ln-pending-inbox article{
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px;
+  border:1px solid var(--ln-line);border-radius:14px;background:var(--ln-card)
+}
+.ln-pending-inbox details article{margin-top:8px}
+.ln-pending-inbox p{min-width:0;flex-basis:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.ln-pending-inbox small{min-width:0;margin-inline-end:auto;color:var(--ln-muted);overflow-wrap:anywhere}
+.ln-pending-inbox button{
+  justify-self:start;flex:none;min-width:44px;min-height:44px;padding:4px 12px;border:1px solid var(--ln-line);
+  border-radius:9px;background:var(--ln-bg);color:var(--ln-text);white-space:nowrap
+}
+.ln-pending-inbox summary{width:fit-content;min-height:44px;padding-block:12px;cursor:pointer}
+}
