@@ -1,5 +1,5 @@
 // Runs inside Chrome, not jsdom. Keep the IDs tied to the audited failures.
-export function measure(phase) {
+export function measure(phase, viewportWidth) {
   const area = { chat: '.ln-app', inspector: '.ln-inspector', review: '.ln-review-drawer', settings: '.ln-settings', devices: '.ln-account-tabs [role=tabpanel][data-state=active]',
     profile: '.ln-profile-menu', history: '.ln-dialog-results', back: '.ln-page-dialog', mcp: '#geometry-mcp' }[phase]
   const root = document.querySelector(area)
@@ -112,7 +112,7 @@ export function measure(phase) {
       need(selector)
     for (const selector of ['.ln-identity-pill','.ln-composer','.ln-message-with-thinking','.ln-chat-tools-toggle','.ln-thinking-toggle','.ln-run-event-line','.ln-member-system-line'])
       snapshot(selector, need(selector))
-    if (innerWidth <= 520) {
+    if (viewportWidth <= 520) {
       const user = need('[data-message-id="question"]'), transcript = need('.ln-transcript')
       const edge = rect(transcript).left + transcript.clientLeft + transcript.clientWidth - px(style(transcript).paddingRight)
       if (Math.abs(rect(user).right - edge) > 1) fail('G6','user-right',[rect(user).right, edge])
@@ -141,8 +141,8 @@ export function measure(phase) {
     if (!ok) fail('G5', phase, { background: css.backgroundColor, display: css.display, padding })
     snapshot(phase,e)
   }
-  if (innerWidth <= 520) {
-    if (document.scrollingElement.scrollWidth > innerWidth) fail('G6','document-width',[document.scrollingElement.scrollWidth,innerWidth])
+  if (viewportWidth <= 520) {
+    if (document.scrollingElement.scrollWidth > Math.min(innerWidth,viewportWidth)) fail('G6','document-width',{scroll:document.scrollingElement.scrollWidth, innerWidth, viewportWidth})
     for (const e of all('.ln-rail button,.ln-composer button,.ln-review-open,.ln-inspector-header button,.ln-page-back,.ln-profile-menu-item,.ln-settings-row-control button')) {
       if (!shown(e)) continue
       const b = rect(e), css = style(e, '::after')

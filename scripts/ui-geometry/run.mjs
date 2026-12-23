@@ -65,7 +65,7 @@ async function run() {
         }
         async function record(p) {
           stage = p; await settle()
-          const result = await browser.evaluate('('+measure.toString()+')('+JSON.stringify(p)+')')
+          const result = await browser.evaluate('('+measure.toString()+')('+JSON.stringify(p)+','+s.width+')')
           if (browser.errors.length) throw Error(browser.errors.join('\n'))
           if (p === 'inspector' && s.width >= 1024 && s.panel === 'min' && Math.abs(result.observations.inspectorWidth-245)>1)
             throw Error('Inspector minimum was not exercised: '+result.observations.inspectorWidth)
