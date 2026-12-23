@@ -35,7 +35,7 @@ export function inspect(files,buttons,entry=entries) {
   const report=(r,file,line,issue)=>{const m=findings['R'+r],key=file+'\0'+issue;if(!m.has(key))m.set(key,{file,line,issue})}
   const css=new Map(), defs=new Map(), nodes=new Map(), reads=[]
   const insert=(map,key,value)=>{if(!map.has(key))map.set(key,new Set());map.get(key).add(value)}
-  for(const [file,source] of files){
+  for(const [file,source] of [...files].sort(([a],[b])=>cmp(a,b))){
     if(file.endsWith('.css')){
       const c=parseCss(source);css.set(file,c)
       nodes.set(file,{eager:c.imports.map(s=>resolve(file,s.startsWith('.')?s:'./'+s,files)).filter(Boolean),lazy:[]})

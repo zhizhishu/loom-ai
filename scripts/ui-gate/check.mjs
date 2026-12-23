@@ -44,6 +44,7 @@ function main(args){
   else{
     const count=Object.entries(now).map(([r,rows])=>r+'='+rows.length).join(' ')
     console.log('UI gate: '+count)
+    if(args.includes('--all'))for(const [rule,rows] of Object.entries(now))for(const row of rows)console.log(rule+' '+row)
     if(fail){
       for(const v of delta.added)console.error('NEW '+v)
       for(const v of delta.stale)console.error('REMOVE FROM BASELINE '+v)
