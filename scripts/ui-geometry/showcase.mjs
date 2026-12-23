@@ -18,7 +18,34 @@ try {
       ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--user-data-dir=' + join(tmp, 'profile'), '--remote-debugging-port=0', 'about:blank'] })
   const q = s => 'document.querySelector(' + JSON.stringify(s) + ')'
   const wait = s => browser.wait(q(s) + '?.getBoundingClientRect().width > 0')
-  const click = async s => { await wait(s); await browser.click(q(s)) }
+  async function clickElement(expression, dispatch = () => browser.click(expression)) {
+    await browser.evaluate(`(() => {
+      const intended = ${expression}
+      const name = e => e instanceof Element ? { tag: e.localName, classes: [...e.classList],
+        control: e.closest('button,[role=menuitem]')?.getAttribute('aria-label') ?? null } : null
+      const aim = () => {
+        const r = intended.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2
+        return { center: [x, y], centerHit: name(document.elementFromPoint(x, y)) }
+      }
+      const row = { intended: name(intended), ...aim(), pointerdown: null, click: null }
+      const record = e => {
+        if (e.type === 'pointerdown') Object.assign(row, aim())
+        row[e.type] = { point: [e.clientX, e.clientY], pointer: e.pointerType, target: name(e.target),
+          hit: name(document.elementFromPoint(e.clientX, e.clientY)) }
+      }
+      for (const type of ['pointerdown', 'click']) window.addEventListener(type, record, { capture: true, passive: true })
+      window.finishShowcaseClick = () => {
+        for (const type of ['pointerdown', 'click']) window.removeEventListener(type, record, true)
+        delete window.finishShowcaseClick
+        return row
+      }
+    })()`)
+    try { await dispatch() } finally {
+      const witness = await browser.evaluate('window.finishShowcaseClick()').catch(error => ({ diagnosticError: String(error) }))
+      console.log('click-hit ' + JSON.stringify({ expression, ...witness }))
+    }
+  }
+  const click = async s => { await wait(s); await clickElement(q(s)) }
   let view, imageStep = Promise.resolve()
   // The recorder and scene driver share the same CDP viewport; a failed change must stop all subsequent captures.
   const orderedImageStep = action => (imageStep = imageStep.then(action))
@@ -39,7 +66,7 @@ try {
   const end = async name => { await pause(1000); await still(name); console.log(name) }
   const mouse = (type, fields) => browser.send('Input.dispatchMouseEvent', { type, ...fields })
   const viewport = (width, height) => orderedImageStep(async () => {
-    const mobile = width <= 520, requested = { width, height, deviceScaleFactor: mobile ? 2 : 1 }
+    const mobile = width <= 520, requested = { width, height, deviceScaleFactor: 1 }
     await browser.send('Emulation.setDeviceMetricsOverride', { ...requested, mobile })
     await browser.send('Emulation.setTouchEmulationEnabled', { enabled: mobile })
     await checkView(requested)
@@ -90,7 +117,7 @@ try {
   async function section(label) {
     if (await browser.evaluate(q('.ln-settings-panel') + '.hidden')) await click('.ln-settings-toggle')
     const button = '[...document.querySelectorAll(".ln-settings-item")].find(e => e.textContent.trim() === ' + JSON.stringify(label) + ')'
-    await browser.click(button)
+    await clickElement(button)
     await browser.wait(q('.ln-settings-title') + '?.textContent === ' + JSON.stringify(label))
   }
   function observeSettingsEntry() {
@@ -134,12 +161,14 @@ try {
         await browser.evaluate(q(target) + '.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"})')
         const point = 'window.showcaseSettingsEntry.point(' + JSON.stringify(target) + ')'
         await browser.wait(point + '?.ready')
-        const selected = await browser.evaluate(point)
-        if (!selected?.ready) throw Error('Settings touch target moved: ' + target)
-        const params = { type: 'touchStart', touchPoints: [{ x: selected.x, y: selected.y }] }
-        console.log(scene + ' Input.dispatchTouchEvent ' + JSON.stringify({ selector: target, selected, params }))
-        await browser.send('Input.dispatchTouchEvent', params)
-        await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await clickElement(q(target), async () => {
+          const selected = await browser.evaluate(point)
+          if (!selected?.ready) throw Error('Settings touch target moved: ' + target)
+          const params = { type: 'touchStart', touchPoints: [{ x: selected.x, y: selected.y }] }
+          console.log(scene + ' Input.dispatchTouchEvent ' + JSON.stringify({ selector: target, selected, params }))
+          await browser.send('Input.dispatchTouchEvent', params)
+          await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        })
       }
       await wait('.ln-settings-body'); opened = true
     } finally {
