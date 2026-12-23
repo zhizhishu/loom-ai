@@ -7430,6 +7430,109 @@ mod tests {
         assert_eq!(replay.manifest_id, first.manifest_id);
     }
 
+    #[cfg(feature = "slow-tests")]
+    #[test]
+    fn b5_two_quick_chat_threads_keep_independent_view_results() {
+        use crate::collaboration::ProjectBindingKind;
+
+        let mut f = Fixture::with_binding(&["agent_1"], ProjectBindingKind::QuickChat);
+        let first_camp = f.camp_id.clone();
+        let save = |f: &mut Fixture, call: &str, body: &str| {
+            let saved = f
+                .memory_write(call, MemoryWriteToolInput {
+                    action: "add".into(),
+                    scope: Some(MemoryScopeKind::Companion),
+                    kind: Some(MemoryKind::Preference),
+                    body: body.into(),
+                    retrieval_keys: vec!["studio pottery".into()],
+                    counterparty_agent_id: None,
+                    direction: None,
+                    target: None,
+                })
+                .unwrap();
+            assert_eq!(saved.result.status, CommandResultStatus::Applied);
+            saved.result.payload["memoryId"].as_str().unwrap().to_owned()
+        };
+        let view = |f: &mut Fixture, call: &str| {
+            f.memory_view(call, MemoryViewInput {
+                scope: MemoryScopeKind::Companion,
+                counterparty_agent_id: None,
+            }).unwrap()
+        };
+        let first_body = "Studio cup is celadon.";
+        let second_body = "Studio plate is ivory.";
+        let first_id = save(&mut f, "b5-first-pottery", first_body);
+        let first_view = view(&mut f, "b5-first-view");
+        assert!(first_view.complete);
+        assert_eq!(first_view.item_count, 1);
+        assert_eq!(first_view.items[0].target.memory_id, first_id);
+        assert_eq!(first_view.items[0].body, first_body);
+
+        let source_run = f.source_run_id.clone();
+        let source_epoch = f.source_epoch;
+        f.succeed_run(&source_run, source_epoch, "Recorded the studio cup.");
+
+        let project_path: String = f.database.connection().query_row(
+            "SELECT project_path FROM camp WHERE id=?1 AND project_binding_kind='quick_chat'",
+            [&first_camp], |r| r.get(0),
+        ).unwrap();
+        let service = CollaborationService::default();
+        let created = service.create_camp(
+            &mut f.database,
+            &user_envelope("b5-create-second-quick-chat", None, CreateThreadCommand {
+                project_binding_kind: ProjectBindingKind::QuickChat,
+                ..CreateThreadCommand::for_test_with_members(
+                    project_path.clone(), &["agent_1"], "agent_1",
+                )
+            }),
+        ).unwrap();
+        assert_eq!(created.result.status, CommandResultStatus::Applied);
+        f.camp_id = created.result.payload["threadId"].as_str().unwrap().to_owned();
+        assert_ne!(f.camp_id, first_camp);
+        let second_path: String = f.database.connection().query_row(
+            "SELECT project_path FROM camp WHERE id=?1 AND project_binding_kind='quick_chat'",
+            [&f.camp_id], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(second_path, project_path);
+        ThreadAttachmentViewStore::for_test(&f.database).unwrap()
+            .ensure_empty_camp_ready(&mut f.database, &f.camp_id).unwrap();
+        let sent = service.send_test_camp_message(
+            &mut f.database,
+            &user_envelope("b5-second-quick-chat", Some(&f.camp_id), TestThreadMessageCommand {
+                camp_id: f.camp_id.clone(),
+                draft_revision: None,
+                body: "Discuss the studio plate.".into(),
+                prepared_attachment_ids: vec![],
+                address: TestThreadMessageAddress::Default,
+                reply_to_camp_message_id: None,
+                execution: Some(ExecutionRequest {
+                    task_id: None,
+                    purpose: "Discuss pottery".into(),
+                    completion_role: "required".into(),
+                    budget: None,
+                }),
+            }),
+        ).unwrap();
+        assert_eq!(sent.result.status, CommandResultStatus::Accepted);
+        let runs = sent.result.payload["agentRunIds"].as_array().unwrap();
+        assert_eq!(runs.len(), 1);
+        let run = runs[0].as_str().unwrap();
+        let (_, binding) = f.claim_bind_and_issue(run, "b5-second-pottery-session");
+        f.credential = binding;
+        let second_id = save(&mut f, "b5-second-pottery", second_body);
+        assert_ne!(first_id, second_id);
+        let second_view = view(&mut f, "b5-second-view");
+        assert!(second_view.complete);
+        assert_eq!(second_view.item_count, 1);
+        assert_eq!(second_view.items.len(), 1);
+        assert_eq!(second_view.items[0].target.memory_id, second_id);
+        assert_eq!(second_view.items[0].body, second_body);
+        assert_eq!(second_view.total_body_bytes, second_body.len());
+        assert!(second_view.items.iter().all(|entry| {
+            entry.target.memory_id != first_id && entry.body != first_body
+        }));
+    }
+
     #[test]
     fn b5_quick_chat_view_keeps_its_own_full_companion_entry() {
         let mut fixture = Fixture::with_binding(
