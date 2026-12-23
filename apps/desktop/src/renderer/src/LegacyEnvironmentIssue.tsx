@@ -1,3 +1,4 @@
+import './legacy-environment-issue.css'
 import { useRef, useState } from 'react'
 import type { AdapterKind, DiagnosticCheck } from '@contracts'
 import { useThreadClient } from './camp-client'
