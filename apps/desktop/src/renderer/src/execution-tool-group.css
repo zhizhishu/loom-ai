@@ -15,5 +15,7 @@
   border-color: color-mix(in srgb, light-dark(#81530a, #f0c778) 35%, var(--ln-line, ButtonBorder));
   background: color-mix(in srgb, light-dark(#81530a, #f0c778) 10%, var(--ln-bg, Canvas));
 }
+.file-operation-row > :where(.file-operation-title) { gap: 4px; }
+.file-operation-title > span { flex: none; }
 .tool-result-retry { flex: none; white-space: nowrap; }
 .execution-group-loader { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 0; max-width: 100%; flex-wrap: wrap; white-space: normal; }

@@ -18,6 +18,7 @@ import { LoomMark } from './loom-native/Avatar'
 import { FormMessage } from './loom-native/Controls'
 import type { AppUpdateActionError, AppUpdatesController } from './useAppUpdates'
 import { UiText, uiAttribute, useInterfaceLanguage } from './interface-language'
+import './loom-native/settings-page.css'
 
 export function AboutUpdatesSettings({
   updates
@@ -164,7 +165,7 @@ export function AboutUpdatesSettingsView({
   return (
     <div className="about-updates-settings" data-update-read-only={readOnly}>
       <div className="about-updates-body">
-        <section className="ln-settings-rows ln-settings-inset about-updates-overview" aria-label={uiAttribute("版本与更新")}>
+        <section className="ln-settings-rows ln-settings-inset" aria-label={uiAttribute("版本与更新")}>
           {/* 标识行只写产品名和真实版本：页头（分区标题）由设置页负责，这里不再画自己的 h1。 */}
           <div className="about-updates-topline">
             <div className="about-identity">

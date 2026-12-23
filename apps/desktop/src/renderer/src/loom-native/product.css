@@ -184,7 +184,7 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 @container inspector (max-width:360px){
   .ln-workspace-dock .ln-inspector-header{flex-wrap:wrap;height:auto;flex:none;gap:4px;padding:8px}.ln-dock-heading{min-width:min(100%,8ch)}
   .ln-dock-tabs,.ln-dock-context{margin-inline:8px}.ln-dock-tabs>button{gap:4px;padding-inline:4px}.ln-dock-context{flex-wrap:wrap;justify-content:flex-start}
-  .ln-inspector-scroll{padding-inline:8px}.ln-inspector-header select{min-width:0;max-width:100%}
+  .ln-inspector-header select{min-width:0;max-width:100%}
 }
 @container inspector (max-height:440px){.ln-dock-hero{flex-direction:row;min-height:0;padding:8px}}
 

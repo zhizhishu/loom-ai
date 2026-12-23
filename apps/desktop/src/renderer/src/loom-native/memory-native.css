@@ -29,7 +29,7 @@ html:has(.ln-app[data-theme="night"]),
   --mem-scheme: dark;
 }
 
-.ln-memory-library.memory-workspace.ln-mem-feed-page,
+.memory-library,
 .ln-bot-memory {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -42,7 +42,10 @@ html:has(.ln-app[data-theme="night"]),
   overflow-wrap: anywhere;
   color-scheme: var(--mem-scheme);
 }
+.memory-library.startup-feedback-suppressed { visibility: hidden; }
 .content.memory-content > .ln-memory-library.memory-workspace.ln-mem-feed-page {
+  flex: 1 1 auto;
+  padding: 24px 15px;
   min-height: 0;
   overflow: auto;
 }

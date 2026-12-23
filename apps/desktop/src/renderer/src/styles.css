@@ -43,15 +43,6 @@
   --dialog-field-line-hover: var(--memory-muted);
 }
 
-@media (min-width: 1536px) {
-  .memory-library.memory-workspace { padding: 40px clamp(32px, 2vw, 48px) 28px; }
-}
-@media (max-width: 1150px) {
-  .memory-library.memory-workspace { padding-inline: 22px; }
-}
-@media (max-width: 767px) {
-  html[data-mobile-web="true"] .memory-library.memory-workspace { gap: 0; padding: 20px 16px; }
-}
 
 /* Each split owner receives this value directly. Keep drag updates out of the
    inherited styles of every message, tab and editor below those owners. */
@@ -1078,14 +1069,12 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 .empty-inline { margin: 12px; padding: 20px 16px; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--muted); font-size: 12px; line-height: 1.55; text-align: center; }
 
 /* User-governed long-term Memory */
-.memory-library { display: grid; gap: 16px; padding-bottom: 24px; }
-.memory-library.startup-feedback-suppressed { visibility: hidden; }
 .memory-library-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 16px; border-bottom: 0; }
 .memory-library-header h2 { margin: 5px 0 7px; font: 650 25px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; }
 .memory-library-header p:not(.eyebrow) { max-width: 680px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .memory-header-actions { display: flex; flex: 0 0 auto; gap: 8px; }
 /* Neutral workspace actions; runtime configuration dropdowns retain their own tokens. */
-:is(.memory-library, .memory-editor-dialog, .memory-review-dialog, .automation-workspace, .automation-schedule-popover, .automation-menu) {
+:is(.memory-editor-dialog, .memory-review-dialog, .automation-workspace, .automation-schedule-popover, .automation-menu) {
   --brand: var(--conversation-action);
   --brand-hover: var(--conversation-action-hover);
   --brand-contrast: var(--conversation-action-contrast);
@@ -1106,8 +1095,6 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 /* Long-term memory workbench */
 .content.memory-content { display: flex; min-height: 0; flex-direction: column; overflow: hidden; padding: 0; border-top: 0; background: var(--memory-canvas); }
 .content.memory-content > * { max-width: none; }
-.content.memory-content > .memory-library { width: min(1136px, 100%); margin: 0 auto; }
-.memory-library { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: 10px; overflow: hidden; padding: 34px 28px 24px; }
 .memory-library-header {
   display: flex;
   flex: 0 0 auto;
@@ -1154,7 +1141,6 @@ html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 
 @media (max-width: 900px) {
   .content.memory-content { overflow-y: auto; }
-  .memory-library { overflow: visible; }
   .memory-catalog { max-height: 340px; border: 0; }
   .memory-detail { overflow: visible; }
 }
@@ -1851,8 +1837,7 @@ html.file-preview-resizing .file-preview-pane { pointer-events: none; }
 .message-web-reference { color: var(--resource-link); overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 2px; }
 .message-web-reference > .web-reference-icon { margin-inline-end: .28em; user-select: none; }
 .message-web-reference:hover { color: var(--resource-link-hover); }
-.message-web-reference:focus-visible,
-.markdown-web-reference:focus-visible { outline: 1px solid var(--resource-link); outline-offset: 2px; }
+.message-web-reference:focus-visible { outline: 1px solid var(--resource-link); outline-offset: 2px; }
 ::highlight(loom-composer-web-link) { color: var(--resource-link); text-decoration: underline; }
 .composer-web-link-actions {
   z-index: 100;
@@ -4007,9 +3992,7 @@ p.run-completion-artifacts-count { margin: 0; color: var(--muted); font-size: 11
   .tool-group-state.status-running svg,
   .tool-call-state.status-running svg { animation: none; }
 }
-.file-operation-title > span,
 .modified-file-title > span { flex: 0 0 auto; }
-.file-operation-title { gap: 5px; }
 .modified-file-stats { display: flex; gap: 6px; font: 10px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
 .diff-addition { color: var(--diff-add); }
 .diff-deletion { color: var(--diff-remove); }
