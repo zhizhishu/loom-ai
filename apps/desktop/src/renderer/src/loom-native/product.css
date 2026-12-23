@@ -69,10 +69,6 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 
 .ln-inspector-header .ln-choice{min-width:133px;min-height:32px;padding:4px 8px;background:rgba(68,79,103,.065);font-size:13px}
 .ln-capability-panel.is-compact .ln-cap-list{padding-bottom:12px}
-.ln-workspace-browser .ln-room-content{display:flex;flex-direction:column;min-height:0;max-height:calc(100dvh - 180px)}
-.ln-workspace-location{display:flex;align-items:center;gap:8px;margin-bottom:12px;padding:6px;background:var(--ln-soft-fill);border-radius:11px}.ln-workspace-location strong{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-workspace-path{display:flex;align-items:flex-end;gap:8px;margin-bottom:12px}.ln-workspace-path .ln-field{flex:1;margin:0}.ln-workspace-path>.ln-action{height:40px}.ln-workspace-roots{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
-.ln-workspace-directories{overflow:auto;min-height:120px;max-height:380px}.ln-workspace-directory{display:flex;align-items:center;gap:10px;width:100%;padding:11px 10px!important;border-radius:9px!important;text-align:left;font-size:13px}.ln-workspace-directory:hover{background:var(--ln-soft-fill)!important}.ln-workspace-directory>span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ln-workspace-directory>svg{color:var(--ln-muted)}.ln-workspace-current-path{overflow-wrap:anywhere;max-width:55%}
 
 /* Portraits are fixed-size identities, never the flexible text track of a row. */
 .ln-room-person>.ln-avatar,.ln-choice-item>.ln-avatar{flex:0 0 var(--ln-avatar-size);width:var(--ln-avatar-size);height:var(--ln-avatar-size);min-width:var(--ln-avatar-size);max-width:var(--ln-avatar-size);display:inline-flex;flex-direction:row}
