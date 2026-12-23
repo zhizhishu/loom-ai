@@ -56,7 +56,9 @@ button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offs
 .ln-thinking-toggle:hover,.ln-chat-tools-toggle:hover{background:var(--ln-state-hover);color:var(--ln-text)}
 .ln-thinking-toggle:active,.ln-chat-tools-toggle:active{background:var(--ln-state-press)}
 .ln-thinking-toggle:focus-visible,.ln-chat-tools-toggle:focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
-.ln-thinking-chevron,.ln-chat-tools-chevron,.ln-chat-tools-glyph{display:grid;width:16px;height:16px;place-items:center}
+.ln-thinking-chevron,.ln-chat-tools-chevron,.ln-chat-tools-glyph{display:grid;width:16px;height:16px;align-items:center}
+.ln-thinking-chevron,.ln-chat-tools-glyph{justify-items:start}
+.ln-chat-tools-chevron{justify-items:center}
 .ln-chat-tools-glyph[data-state="running"]{color:var(--ln-blue)}
 .ln-chat-tools-glyph[data-state="running"] svg{transform-box:fill-box;transform-origin:center;animation:ln-spin 900ms linear infinite}
 .ln-chat-tools-glyph[data-state="completed"]{color:var(--ln-success)}
