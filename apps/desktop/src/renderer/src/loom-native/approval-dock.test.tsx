@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApprovalDockBar, batchDenyOption, decisionsForApprovals, type BatchDirection } from './ApprovalDockBar'
 import { grantPendingApproval } from './LoomApp'
 import { ApprovalDrawerPanel, type ApprovalGrant, type GrantScope } from './ApprovalDrawerPanel'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import type { ComputerAgentPort } from './host-services'
 import { FullPermissionToggle } from './FullPermissionToggle'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -45,23 +47,56 @@ function Queue({ approvals, busy = false, grants = [] }: { approvals: ActionAppr
   </>
 }
 
-describe('real permission modes', () => {
-  const toggle = vi.fn(), retry = vi.fn()
-  const props = { ready: true, busy: false, error: false, agentName: '小青', onToggle: toggle, onRetry: retry }
-  beforeEach(() => { toggle.mockClear(); retry.mockClear() })
-  it('shows unambiguous labels and toggles cleanly in one click', () => {
-    render(<FullPermissionToggle {...props} mode="ask"/>)
-    expect(button('需审批')?.getAttribute('aria-pressed')).toBe('false')
-    click(button('需审批')); expect(toggle).toHaveBeenCalledTimes(1)
-    render(<FullPermissionToggle {...props} mode="full"/>)
-    expect(button('全权限已开')?.getAttribute('aria-pressed')).toBe('true')
-    click(button('全权限已开')); expect(toggle).toHaveBeenCalledTimes(2)
+describe('assistant permissions in the engine context menu', () => {
+  const open = async (port: ComputerAgentPort, agentId = 'a') => {
+    await act(async () => { root.render(<Menu.Root open>
+      <Menu.Trigger>模型</Menu.Trigger><Menu.Content>
+        <FullPermissionToggle key={agentId} port={port} agentId={agentId}/>
+      </Menu.Content></Menu.Root>) })
+  }
+  const optionFor = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find(row => row.textContent?.includes(name))!
+  const choose = async (name: string) => { await act(async () => { optionFor(name).click() }) }
+
+  it('only marks a mode after confirmation and blocks duplicate writes', async () => {
+    let finish!: (v: { assistantId: string; mode: string }) => void
+    const setMode = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ assistantId: 'a', mode: 'ask' })
+    const port = { modeStatus: vi.fn().mockResolvedValue({ assistantId: 'a', mode: 'ask' }), setMode } as unknown as ComputerAgentPort
+    await open(port)
+    expect(optionFor('需审批').getAttribute('aria-checked')).toBe('true')
+    await choose('全权限')
+    expect(optionFor('全权限').hasAttribute('data-disabled')).toBe(true)
+    expect(host.textContent).toContain('正在更改权限…')
+    await choose('全权限')
+    expect(setMode).toHaveBeenCalledTimes(1)
+    expect(setMode).toHaveBeenCalledWith('a', 'full')
+    await act(async () => { finish({ assistantId: 'a', mode: 'full' }) })
+    expect(optionFor('全权限').getAttribute('aria-checked')).toBe('true')
+    await choose('需审批')
+    expect(setMode).toHaveBeenLastCalledWith('a', 'ask')
+    expect(optionFor('需审批').getAttribute('aria-checked')).toBe('true')
   })
-  it('disables while loading/busy and retries on error without toggling', () => {
-    render(<FullPermissionToggle {...props} mode={null} ready={false}/>); expect(button('正在读取权限…')?.disabled).toBe(true)
-    render(<FullPermissionToggle {...props} mode="full" busy/>); expect(button('正在更改权限…')?.disabled).toBe(true)
-    render(<FullPermissionToggle {...props} mode="full" error/>); click(button('状态未知 · 重试'))
-    expect(retry).toHaveBeenCalledTimes(1); expect(toggle).not.toHaveBeenCalled()
+  it('never reuses stale status and only rereads after a mismatched write receipt', async () => {
+    let slow!: (v: { assistantId: string; mode: string }) => void
+    const modeStatus = vi.fn().mockImplementationOnce(() => new Promise(resolve => { slow = resolve }))
+      .mockResolvedValue({ assistantId: 'b', mode: 'ask' })
+    const setMode = vi.fn().mockResolvedValue({ assistantId: 'a', mode: 'full' })
+    const port = { modeStatus, setMode } as unknown as ComputerAgentPort
+    await open(port)
+    expect(host.textContent).toContain('正在读取权限…')
+    expect(optionFor('全权限')).toBeUndefined()
+    await open(port, 'b')
+    await act(async () => { slow({ assistantId: 'a', mode: 'full' }) })
+    expect(optionFor('需审批').getAttribute('aria-checked')).toBe('true')
+    await choose('全权限')
+    expect(setMode).toHaveBeenCalledWith('b', 'full')
+    expect(host.textContent).toContain('权限状态未知，重新读取')
+    await act(async () => { host.querySelector<HTMLElement>('[role="menuitem"]')!.click() })
+    expect(modeStatus).toHaveBeenCalledTimes(3)
+    expect(modeStatus).toHaveBeenLastCalledWith('b')
+    expect(setMode).toHaveBeenCalledTimes(1)
+    expect(optionFor('需审批').getAttribute('aria-checked')).toBe('true')
   })
 })
 

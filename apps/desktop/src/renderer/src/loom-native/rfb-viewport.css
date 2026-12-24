@@ -1,0 +1,21 @@
+@layer components {
+.ln-rfb[data-expanded=true] {
+  margin:0; border:0; z-index:var(--ln-z-nested-dialog); position:fixed; inset:0; width:100vw; height:100dvh; max-width:none; max-height:none;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  display:flex; flex-direction:column; background:#111317; color:#f6f7f9; overflow:hidden;
+}
+.ln-rfb[data-expanded=true] .ln-computer-screen {
+  flex:1 1 0; min-height:0; width:100%; max-width:none; aspect-ratio:auto; overflow:auto;
+  overscroll-behavior:contain; border-radius:0; align-items:flex-start; justify-content:flex-start;
+}
+.ln-rfb[data-expanded=true] .ln-computer-screen canvas { flex:none; margin:auto; }
+.ln-rfb[data-expanded=true] .ln-computer-actions { flex:none; order:-1; margin:0; padding:6px 8px; background:#202329; gap:6px; }
+.ln-rfb-zoom { display:flex; align-items:center; }
+.ln-rfb[data-expanded=true] button { display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  color:inherit; background:#ffffff10; padding:0 10px; min-height:38px; min-width:38px; font-size:13px; white-space:nowrap; }
+.ln-rfb-zoom button[aria-pressed=true], .ln-rfb[data-expanded=true] button:hover { background:#4366ac; }
+@media(max-width:700px),(pointer:coarse) {
+  .ln-rfb .ln-computer-actions button { min-width:44px; min-height:44px; }
+  .ln-rfb-zoom { order:1; flex-basis:100%; justify-content:center; }
+}
+}

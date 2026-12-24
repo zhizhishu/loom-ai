@@ -34,8 +34,10 @@ export function ComputerAgentApprovalCards({ approvals, busy, onDecide }: { appr
 
 /** Assistant control is a separate, explicit, revocable permission. Neither
  * looking at this panel nor starting a user screen view grants tools to a model. */
-export function ComputerAgentAccess({ port, client, agent, device, theme }: {
-  port?: ComputerAgentPort; client: ThreadClient; agent: AgentProfile | null
+export function ComputerAgentAccess({ port, client, agent, device, theme, allowModeChange = false }: {
+  // Only a paired node may need its own tenant-scoped route. The local policy
+  // belongs to a single assistant's engine menu, not the screen grant controls.
+  allowModeChange?: boolean; port?: ComputerAgentPort; client: ThreadClient; agent: AgentProfile | null
   device: ComputerDevice | null; theme: 'day' | 'night'
 }) {
   const [catalog, setCatalog] = useState<ComputerAgentGrants | null>(null)
@@ -48,6 +50,8 @@ export function ComputerAgentAccess({ port, client, agent, device, theme }: {
   const [modeReady, setModeReady] = useState(false)
   const [approvals, setApprovals] = useState<ComputerAgentApproval[]>([])
   const generation = useRef(0)
+  const modeRead = useRef(0)
+  const approvalsRead = useRef(0)
   const reload = useCallback(async () => {
     if (!port) return
     const ticket = ++generation.current
@@ -57,23 +61,32 @@ export function ComputerAgentAccess({ port, client, agent, device, theme }: {
     } catch (cause) { if (ticket === generation.current) setError(hostFeatureError(cause)) }
   }, [port])
   const reloadMode = useCallback(async () => {
-    if (!port?.modeStatus || !agent) { setModeReady(false); return }
+    const ticket = ++modeRead.current
+    if (!allowModeChange || !port?.modeStatus || !agent) { setModeReady(false); return }
     try {
       const result = await port.modeStatus(agent.agentId)
+      if (ticket !== modeRead.current) return
       if (result.assistantId === agent.agentId && (result.mode === 'ask' || result.mode === 'full')) { setMode(result.mode); setModeReady(true) }
-    } catch { setModeReady(false) }
-  }, [port, agent])
+    } catch { if (ticket === modeRead.current) setModeReady(false) }
+  }, [port, agent?.agentId, allowModeChange])
   const reloadApprovals = useCallback(async () => {
+    const ticket = ++approvalsRead.current
     if (!port?.approvalsList || !agent) { setApprovals([]); return }
     try {
       const result = await port.approvalsList(agent.agentId)
-      setApprovals(result.items.filter(item => item.assistantId === agent.agentId && item.status === 'pending'))
-    } catch { setApprovals([]) }
-  }, [port, agent])
+      if (ticket !== approvalsRead.current) return
+      const seen = new Set<string>()
+      setApprovals(result.items.filter(item => {
+        if (item.assistantId !== agent.agentId || item.status !== 'pending' || seen.has(item.approvalId)) return false
+        seen.add(item.approvalId)
+        return true
+      }))
+    } catch { if (ticket === approvalsRead.current) setApprovals([]) }
+  }, [port, agent?.agentId])
   useEffect(() => {
     setCatalog(null); setReview(null); setNotice(''); setMode('ask'); setModeReady(false); setApprovals([])
     void reload(); void reloadMode(); void reloadApprovals()
-    return () => { generation.current++ }
+    return () => { generation.current++; modeRead.current++; approvalsRead.current++ }
   }, [reload, reloadMode, reloadApprovals, agent?.agentId])
   useEffect(() => {
     if (!port?.approvalsList || !agent) return
@@ -88,7 +101,7 @@ export function ComputerAgentAccess({ port, client, agent, device, theme }: {
   // shown as) authority over another. The device id is the one the panel is currently
   // reviewing, so a remote node's consent never inherits a local screen's grant.
   const owned = catalog?.grants.filter(grant => grant.assistantId === agent?.agentId
-    && (device === null || grant.deviceId === device.deviceId)) ?? []
+    && device !== null && grant.deviceId === device.deviceId) ?? []
   const active = owned.some(grant => grant.state === 'active' && grant.expiresAt > now)
   const needsCleanup = owned.some(grant => grant.state !== 'revoked' && grant.expiresAt <= now)
   const runtime = agent?.runtimeConfiguration?.adapterKind
@@ -139,22 +152,25 @@ export function ComputerAgentAccess({ port, client, agent, device, theme }: {
     finally { setBusy(false) }
   }
   const chooseMode = async (next: ComputerAgentMode) => {
-    if (!port?.setMode || !agent || busy || next === mode) return
+    if (!allowModeChange || !port?.setMode || !agent || !modeReady || busy || next === mode) return
+    const ticket = ++modeRead.current
     setBusy(true); setError('')
     try {
       const result = await port.setMode(agent.agentId, next)
+      if (ticket !== modeRead.current) return
       if (result.assistantId !== agent.agentId || result.mode !== next) throw new Error(uiAttribute('审批模式尚未确认，请刷新检查。'))
       setMode(next); setModeReady(true)
-    } catch (cause) { setError(hostFeatureError(cause)) }
+    } catch (cause) { if (ticket === modeRead.current) setError(hostFeatureError(cause)) }
     finally { setBusy(false) }
   }
   const decide = async (item: ComputerAgentApproval, decision: 'approve' | 'deny', scope: 'once' | 'run') => {
-    if (!port?.decideApproval || busy) return
+    if (!port?.decideApproval || busy || !agent || item.assistantId !== agent.agentId || item.status !== 'pending') return
     setBusy(true); setError('')
     try {
       const result = await port.decideApproval(item.approvalId, decision, scope, item.digest)
       const expected = decision === 'approve' ? 'approved' : 'denied'
       if (result.approvalId !== item.approvalId || result.status !== expected) throw new Error(uiAttribute('审批结果尚未确认，请刷新检查。'))
+      ++approvalsRead.current // a poll started before this receipt cannot re-open the card
       setApprovals(current => current.filter(value => value.approvalId !== item.approvalId))
     } catch (cause) { setError(hostFeatureError(cause)); void reloadApprovals() }
     finally { setBusy(false) }
@@ -167,8 +183,8 @@ export function ComputerAgentAccess({ port, client, agent, device, theme }: {
     {notice && <FormMessage>{notice}</FormMessage>}
     {!port || catalog?.limits.configured === false ? <p className="ln-native-help">{uiAttribute('这台电脑尚未启用助手操作。')}</p> : <>
       {owned.map(item => <div key={item.grantId} className="ln-computer-grant-row"><span><strong>{item.scope === 'control' ? uiAttribute('查看与点击、输入') : uiAttribute('仅查看屏幕')}</strong><small>{item.state === 'active' && item.expiresAt > now ? uiAttribute("剩余约 {0} 秒", Math.ceil((item.expiresAt - now) / 1000)) : uiAttribute('已失效，可清理')}</small></span><button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void revoke(item) }}>{uiAttribute('撤销')}</button></div>)}
-      {port.modeStatus && <ComputerAgentModeControls mode={mode} modeReady={modeReady} busy={busy} onChoose={next => { void chooseMode(next) }}/>}
-      <ComputerAgentApprovalCards approvals={approvals} busy={busy} onDecide={(item, decision, scope) => { void decide(item, decision, scope) }}/>
+      {allowModeChange && port.modeStatus && port.setMode && <ComputerAgentModeControls mode={mode} modeReady={modeReady} busy={busy} onChoose={next => { void chooseMode(next) }}/>}
+      <ComputerAgentApprovalCards approvals={approvals.filter(item => item.assistantId === agent.agentId)} busy={busy} onDecide={(item, decision, scope) => { void decide(item, decision, scope) }}/>
       {!runtime && <p className="ln-native-help">{uiAttribute('先为助手选择 AI 引擎。')}</p>}
       {!!runtime && !runtimeSupported && <p className="ln-native-help">{uiAttribute('这个助手当前的 AI 引擎暂不支持电脑操作。')}</p>}
       {needsCleanup && <p className="ln-native-help">{uiAttribute('先撤销上方已过期的授权，再重新授权。')}</p>}

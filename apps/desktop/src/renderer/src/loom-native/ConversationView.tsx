@@ -1,4 +1,3 @@
-import { FullPermissionToggle } from './FullPermissionToggle'
 import { ApprovalDockBar } from './ApprovalDockBar'
 import { ChatFileDeliveryCard } from './ChatFileDeliveryCard'
 import { loadThreadWorkspaceFiles, deliveredFilesByMessage, type ChatDeliveredFile } from './chat-file-delivery'
@@ -18,7 +17,7 @@ import { Avatar } from './Avatar'
 import { GroupAvatar } from './GroupAvatar'
 import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { useSortableList } from './useSortableList'
-import { ALL_MEMBERS_MENTION, composerRecipients, mentionRecipient } from './group-mentions'
+import { composerRecipients, mentionRecipient } from './group-mentions'
 import { MentionPopup } from './MentionPopup'
 import { completeMention, liveMentionQuery, mentionOptions, mentionQuery, mentionScope, type MentionMember, type MentionQuery } from './mention-completion'
 import { useComposerSendPreference } from './ComposerSendPreference'
@@ -56,7 +55,7 @@ import { adapterLabel } from '../runtime-products'
 import { hasThreadResults, resultStatusLabel, threadResultEntries, type ThreadSegment } from './thread-artifacts'
 import { ThreadResults } from './ThreadResults'
 import { ThreadFindBar } from './ThreadFindBar'
-import type { ComputerAgentMode, ComputerAgentPort } from './host-services'
+import type { ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
 import type { SendThreadMessageInput } from './service'
@@ -549,12 +548,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const pendingCaret = useRef<number | null>(null)
   const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
   const activeAgent = displayAgents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
-  const [fullMode, setFullMode] = useState<ComputerAgentMode>('ask')
-  const [modeOwner, setModeOwner] = useState<string | null>(null)
-  const [fullModeBusy, setFullModeBusy] = useState(false)
-  const [modeError, setModeError] = useState(false)
-  const [modeRefresh, setModeRefresh] = useState(0)
-  const modeVersion = useRef(0)
   const messages = useMemo(() => snapshot?.messages.filter(message => !message.withdrawn) ?? [], [snapshot?.messages])
   const visibleMessages = useMemo(() => messages.filter(message => message.authorType !== 'system'), [messages])
   const systemMessages = useMemo(() => messages.filter(message => message.authorType === 'system'), [messages])
@@ -576,7 +569,11 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const resolvedApproval = useMemo(() => {
     const resolved = (snapshot?.approvals ?? []).filter(approval => approval.status !== 'pending')
       .sort((left, right) => (left.resolvedAt ?? left.requestedAt).localeCompare(right.resolvedAt ?? right.requestedAt))
-    return resolved[resolved.length - 1] ?? null
+    const last = resolved[resolved.length - 1]
+    // Automatic grants remain in the audit history, not above each new draft.
+    if (last?.status === 'approved' && (last.resolutionCode === 'bot_full_permission' ||
+      last.resolutionCode === 'scoped_workspace_grant' || last.resolutionCode?.startsWith('muse_grant:'))) return null
+    return last ?? null
   }, [snapshot?.approvals])
   const rawActiveMembers = useMemo(() => snapshot
     ? agents.filter(agent => snapshot.members.some(member => member.agentId === agent.agentId && member.membershipStatus === 'active'))
@@ -591,15 +588,16 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     storageName: agent.displayName
   })), [rawActiveMembers, displayAgents])
   // 两位以上在册成员才算群聊。群的称呼挂在群上，不挂在其中某一位助手身上。
-  const isGroup = (snapshot?.members.filter(member => member.membershipStatus === 'active').length ?? 0) > 1
-  const composerAgentId = isGroup
-    ? mentionRecipient(draft, rawActiveMembers) ?? activeAgent?.agentId
-    : activeAgent?.agentId
-  const fullModeReady = Boolean(composerAgentId && modeOwner === composerAgentId)
+  const members = snapshot?.members.filter(member => member.membershipStatus === 'active') ?? []
+  const isGroup = members.length > 1
+  const composerAgentId = isGroup ? mentionRecipient(draft, rawActiveMembers) : activeAgent?.agentId
   const composerAgent = displayAgents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
-  // The model pill edits exactly one saved assistant, never every mentioned recipient.
-  const groupLeadId = snapshot?.thread.defaultLeadAgentId ?? activeAgent?.agentId
-  const modelAgent = isGroup ? activeMembers.find(agent => agent.agentId === groupLeadId) : activeAgent
+  // A group routes messages; it never edits a member's saved settings. During a
+  // thread switch wait for a matching snapshot and the sole member's identity.
+  const canConfigure = item?.threadId
+    ? snapshot?.thread.id === item.threadId && members.length === 1 && members[0].agentId === activeAgent?.agentId
+    : !snapshot && Boolean(item?.agentId)
+  const modelAgent = canConfigure ? activeAgent : undefined
   const installation = runtimeCatalog?.status === 'ready' && modelAgent?.runtimeConfiguration
     ? runtimeCatalog.installations.find(row => row.adapterKind === modelAgent.runtimeConfiguration?.adapterKind && row.installationClass === 'managed_default' && row.authScope === 'default') : null
   const modelCatalog: ComposerModelCatalog = !runtimeCatalog ? { status: 'loading', models: [] }
@@ -745,31 +743,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     onLongPressMenu: (id, point) => setChatMenu({ id, point })
   })
   useEffect(() => { setChatMenu(null) }, [item?.id, snapshot?.thread.id, segment])
-  useEffect(() => {
-    const version = ++modeVersion.current
-    setFullMode('ask'); setModeOwner(null); setFullModeBusy(false); setModeError(false)
-    if (!computerAgents?.modeStatus || !composerAgentId) return
-    void computerAgents.modeStatus(composerAgentId).then(result => {
-      if (version !== modeVersion.current) return
-      if (result.assistantId !== composerAgentId || (result.mode !== 'full' && result.mode !== 'ask')) throw new Error('mode mismatch')
-      setFullMode(result.mode)
-      setModeOwner(composerAgentId)
-    }).catch(() => { if (version === modeVersion.current) setModeError(true) })
-    return () => { ++modeVersion.current }
-  }, [computerAgents, composerAgentId, modeRefresh])
-  const chooseFullMode = (mode: ComputerAgentMode): void => {
-    if (!computerAgents?.setMode || !composerAgentId || !fullModeReady || fullModeBusy || mode === fullMode) return
-    const version = modeVersion.current
-    setFullModeBusy(true)
-    void computerAgents.setMode(composerAgentId, mode).then(result => {
-      if (version !== modeVersion.current) return
-      if (result.assistantId !== composerAgentId || result.mode !== mode) throw new Error('mode mismatch')
-      setFullMode(mode)
-      setModeOwner(composerAgentId)
-    }).catch(() => {
-      if (version === modeVersion.current) { setModeOwner(null); setModeError(true) }
-    }).finally(() => { if (version === modeVersion.current) setFullModeBusy(false) })
-  }
   // 补全后把光标放回正文：受控 textarea 要等新值渲染完再设区间。
   useEffect(() => {
     if (pendingCaret.current === null || !input.current) return
@@ -1106,12 +1079,14 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
               event.currentTarget.form?.requestSubmit()
             }
           }}/>
-        {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">{t('用 @名字 指定一位或多位助手，{0} 通知全群。不点名时由主答助手回复。', ALL_MEMBERS_MENTION)} {t('可以提及：{0}', activeMembers.map(agent => agent.displayName).join(t('、')))}</p>}
-        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && computerAgents.modeStatus && composerAgent && <FullPermissionToggle key={composerAgentId} mode={fullModeReady ? fullMode : null} ready={fullModeReady} busy={fullModeBusy}
-            error={modeError} agentName={composerAgent.displayName} onRetry={()=>setModeRefresh(v=>v+1)}
-            onToggle={()=>chooseFullMode(fullMode==='full'?'ask':'full')}/>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={() => insertMention()}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
-          {client && modelAgent && onRuntimeSaved && onModelCatalogRetry && (!item?.threadId || snapshot?.thread.id === item.threadId) &&
-            <ComposerModelPicker key={modelAgent.agentId} client={client} agent={modelAgent} group={isGroup} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}</div><button className="ln-send-button" type="submit" aria-label={sendLabel} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : sendLabel} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        <footer className="ln-composer-footer"><div className="ln-composer-left">
+          {isGroup && activeMembers.length > 0 && <IconButton icon="at" label={t('提及助手')} onClick={() => insertMention()}/>}
+          <input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/>
+          <IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
+          {client && modelAgent && onRuntimeSaved && onModelCatalogRetry &&
+            <ComposerModelPicker key={JSON.stringify([item?.threadId ?? item?.id, modelAgent.agentId])} client={client} agent={modelAgent}
+              permissions={computerAgents} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}
+        </div><button className="ln-send-button" type="submit" aria-label={sendLabel} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : sendLabel} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}

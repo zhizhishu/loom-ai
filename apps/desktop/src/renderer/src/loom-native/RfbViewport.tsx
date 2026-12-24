@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useViewerFullscreen } from './viewer-fullscreen'
+import { Icon } from './icons'
+import './rfb-viewport.css'
 import { uiAttribute } from '../interface-language'
 import type { BuiltinComputerPort } from './host-services'
 
@@ -175,12 +178,44 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
   port: BuiltinComputerPort; canControl: boolean; onDisconnect?(): void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const viewport = useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = useState<number | null>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
   const [connection,setConnection] = useState<'waiting'|'ready'|'closed'>('waiting')
   const [controlling,setControlling] = useState(false)
   const [attempt,setAttempt] = useState(0)
   const owner = useRef(false)
   const release = useRef<() => void>(()=>{})
   const take = useRef<() => void>(()=>{})
+  const giveBack = useCallback(() => {
+    if (!owner.current) return false
+    release.current()
+    return true
+  }, [])
+  // Fullscreen and its top-layer fallback keep the same canvas, stream and listeners.
+  const screen = useViewerFullscreen(giveBack)
+  const expanded = screen.full
+  const expand = () => { release.current(); setZoom(null); screen.open() }
+  const wasExpanded = useRef(false)
+  useLayoutEffect(() => {
+    // A browser may handle Escape itself and emit only fullscreenchange.
+    if (wasExpanded.current && !expanded) release.current()
+    wasExpanded.current = expanded
+  }, [expanded])
+  const restore = () => { release.current(); screen.close() }
+  const changeZoom = (factor: number) => {
+    const box = viewport.current
+    if (!box || connection !== 'ready' || !size.width || !size.height) return
+    const fit = Math.min(box.clientWidth / size.width, box.clientHeight / size.height)
+    setZoom(scale => Math.max(0.05, Math.min(4, (scale ?? fit) * factor)))
+  }
+  useLayoutEffect(() => {
+    const box = viewport.current
+    if (!box || !expanded) return
+    if (zoom === null) { box.scrollTop = box.scrollLeft = 0; return }
+    box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2
+    box.scrollTop = (box.scrollHeight - box.clientHeight) / 2
+  }, [expanded, zoom, size])
   const notify = useRef(onDisconnect)
   useEffect(()=>{ notify.current = onDisconnect },[onDisconnect])
   useEffect(()=>{
@@ -207,7 +242,7 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
     release.current = yieldInput
     take.current = () => {
       if (!canControl || closed || !ready || document.visibilityState === 'hidden') return
-      owner.current = true; setControlling(true); el.focus()
+      owner.current = true; setControlling(true); el.focus({ preventScroll: true })
     }
     let timer: ReturnType<typeof setTimeout>
     const close = (report = true) => {
@@ -215,7 +250,7 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
       closed = true; ready = false; clearTimeout(timer); yieldInput(); stream.abort()
       el.width = 1; el.height = 1 // discard the last desktop image on close or unmount
       if (socket) { socket.onmessage = socket.onerror = socket.onclose = null; socket.close() }
-      if (report) { setConnection('closed'); notify.current?.() }
+      if (report) { setZoom(null); setSize({width:0,height:0}); setConnection('closed'); notify.current?.() }
     }
     const hide = () => { if (document.visibilityState === 'hidden') close() }
     const leave = () => close()
@@ -227,8 +262,8 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
     const buttonMask = (buttons: number) => (buttons & 1) | ((buttons & 4) >> 1) | ((buttons & 2) << 1)
     const down = (e: PointerEvent) => {
       if (closed || !ready || e.button > 2 || !e.isPrimary || !update(e)) return
-      if (!owner.current) return // a click may take over, but the gesture itself never reaches the desktop
-      activePointer = e.pointerId; el.setPointerCapture?.(e.pointerId); el.focus()
+      if (!owner.current) return // expanding a preview must never send a click
+      activePointer = e.pointerId; el.setPointerCapture?.(e.pointerId); el.focus({ preventScroll: true })
       mask = buttonMask(e.buttons); pointer(mask); e.preventDefault()
     }
     const move = (e: PointerEvent) => {
@@ -248,6 +283,7 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
     }
     const key = (e: KeyboardEvent) => {
       if (!owner.current || e.isComposing) return
+      e.stopPropagation()
       if (e.key === 'Escape') { e.preventDefault(); yieldInput(); return }
       const id = e.code || e.key
       const sym = held.get(id) ?? keySym(e.key,e.location)
@@ -262,7 +298,7 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
     el.addEventListener('pointercancel',cancel); el.addEventListener('lostpointercapture',cancel)
     el.addEventListener('keydown',key); el.addEventListener('keyup',key); el.addEventListener('blur',yieldInput)
     window.addEventListener('blur',yieldInput); window.addEventListener('pagehide',leave); document.addEventListener('visibilitychange',hide)
-    setConnection('waiting'); yieldInput()
+    setConnection('waiting'); setZoom(null); setSize({width:0,height:0}); yieldInput()
     timer = setTimeout(leave,15_000)
     if (document.visibilityState === 'hidden') close()
     else void port.connect(stream.signal).then(ws=>{
@@ -271,7 +307,7 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
       const ctx = el.getContext('2d', { alpha:false })
       if (!ctx) { close(); return }
       const decoder = new RfbDecoder(send,{
-        resize(w,h) { el.width = w; el.height = h },
+        resize(w,h) { el.width = w; el.height = h; setSize({ width: w, height: h }) },
         raw(x,y,w,h,data) {
           const img = ctx.createImageData(w,h); img.data.set(data); ctx.putImageData(img,x,y)
           if (!ready) { ready = true; clearTimeout(timer); setConnection('ready') }
@@ -294,16 +330,47 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
       window.removeEventListener('blur',yieldInput); window.removeEventListener('pagehide',leave); document.removeEventListener('visibilitychange',hide)
     }
   },[port,attempt,canControl])
-  return <>
-    <div className={`ln-computer-screen${controlling ? ' is-controlled' : ''}`}>
-      <canvas ref={canvas} tabIndex={controlling ? 0 : -1} aria-label={uiAttribute("所选电脑实时屏幕")}
-        onClick={e=>{ if (e.detail > 0 && !owner.current) take.current() }}/>
+  const status = connection === 'waiting' ? uiAttribute('正在连接屏幕…') : connection === 'closed' ? uiAttribute('屏幕连接已断开。')
+    : controlling ? uiAttribute('由你控制') : uiAttribute('仅观看')
+  const zoomReady = connection === 'ready' && size.width > 0
+  const scaled = expanded && zoom !== null && zoomReady
+  return <div ref={screen.host} className="ln-rfb" tabIndex={-1} data-expanded={expanded}
+    role={expanded ? 'dialog' : 'group'} aria-label={uiAttribute('内置云电脑（沙箱桌面）')}
+    onKeyDown={event => {
+      if (!expanded) return
+      event.stopPropagation()
+      // Non-modal popover fallback: Tab should not jump to the chat behind it.
+      // During takeover the canvas sends Tab to the remote desktop instead.
+      if (event.key !== 'Tab' || owner.current) return
+      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled,[tabindex="0"]')
+      const first = controls[0], last = controls[controls.length - 1]
+      if (event.target === event.currentTarget || event.target === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        const next = event.shiftKey ? last : first
+        next?.focus({ preventScroll: true })
+      }
+    }}>
+    <div ref={viewport} tabIndex={expanded && !controlling ? 0 : undefined} className={controlling ? 'ln-computer-screen is-controlled' : 'ln-computer-screen'}>
+      <canvas ref={canvas} tabIndex={controlling ? 0 : -1} aria-label={uiAttribute('所选电脑实时屏幕')}
+        style={scaled ? { width: size.width * zoom, height: size.height * zoom, maxWidth: 'none' } : undefined}
+        onClick={event => { if (!expanded && !owner.current && event.detail > 0) expand() }}/>
     </div>
     <div className="ln-computer-actions">
-      <span role="status">{uiAttribute(connection==='waiting'?'正在连接屏幕…':connection==='closed'?'屏幕连接已断开。':controlling?'由你控制':'仅观看')}</span>
-      {connection==='closed'?<button className="ln-action" type="button" onClick={()=>setAttempt(n=>n+1)}>{uiAttribute("重新连接")}</button>
-        :controlling?<button className="ln-action" type="button" onPointerDown={e=>e.preventDefault()} onClick={()=>release.current()}>{uiAttribute("交还助手")}</button>
-        :<button className="ln-action" type="button" disabled={!canControl||connection!=='ready'} onClick={()=>take.current()}>{uiAttribute("接管操作")}</button>}
+      <span role="status">{status}</span>
+      {expanded && <div className="ln-rfb-zoom" role="group" aria-label={uiAttribute('缩放')}
+        onPointerDown={event => event.preventDefault()}>
+        <button type="button" aria-label={uiAttribute('缩小')} disabled={!zoomReady || (zoom !== null && zoom <= 0.05)} onClick={() => changeZoom(0.8)}><Icon name="minus"/></button>
+        <button type="button" aria-label={uiAttribute('适应')} title={uiAttribute('适应')} disabled={!zoomReady} aria-pressed={zoom === null} onClick={() => setZoom(null)}>{zoom === null ? uiAttribute('适应') : Math.round(zoom * 100) + '%'}</button>
+        <button type="button" aria-label={uiAttribute('放大')} disabled={!zoomReady || (zoom !== null && zoom >= 4)} onClick={() => changeZoom(1.25)}><Icon name="plus"/></button>
+        <button type="button" aria-label={uiAttribute('原始尺寸')} title={uiAttribute('原始尺寸')} disabled={!zoomReady} aria-pressed={zoom === 1} onClick={() => setZoom(1)}>1:1</button>
+      </div>}
+      {connection==='closed'?<button className="ln-action" type="button" onClick={()=>setAttempt(n=>n+1)}>{uiAttribute('重新连接')}</button>
+        :controlling?<button className="ln-action" type="button" onPointerDown={e=>e.preventDefault()} onClick={()=>release.current()}>{uiAttribute('交还助手')}</button>
+        :<button className="ln-action" type="button" disabled={!canControl||connection!=='ready'} onClick={()=>take.current()}>{uiAttribute('接管操作')}</button>}
+      <button type="button" className="ln-action" onClick={expanded ? restore : expand}
+        aria-label={expanded ? uiAttribute('退出全屏') : uiAttribute('全屏查看')}>
+        <Icon name={expanded ? 'close' : 'expand'} size={16}/>{expanded ? uiAttribute('退出全屏') : uiAttribute('全屏查看')}
+      </button>
     </div>
-  </>
+  </div>
 }

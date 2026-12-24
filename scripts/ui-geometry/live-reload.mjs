@@ -56,6 +56,25 @@ export async function checkLiveFixture(browser, origin) {
     assert.deepEqual(await browser.evaluate('window.geometryLive.statuses'), [200], 'G8: reload opened duplicate streams')
     reloadRows.push(before.length)
   }
+  // Start each successive reload as soon as the next document subscribes.
+  // No settle delay. A marker proves Chrome didn't coalesce reload requests.
+  const burst = []
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await browser.evaluate('window.geometryOldDocument = true')
+    await browser.send('Page.reload')
+    await browser.wait('!window.geometryOldDocument && window.geometryLive?.sessions > 0 && window.geometryLive.attempts > 0')
+    const statuses = await browser.evaluate('window.geometryLive.statuses')
+    assert.deepEqual(statuses, [200], 'G8: rapid reload did not restore exactly one stream')
+    burst.push(statuses)
+  }
+  await browser.wait(ready)
+  assert.deepEqual(await browser.evaluate(rowExpression), before, 'G8: rapid reload changed conversation rows')
+  const recovered = await browser.evaluate(`(() => {
+    const text = id => document.querySelector('[data-message-id="' + id + '"]')?.innerText ?? ''
+    return window.geometryLive.attempts === 1 && text('question').includes('请帮我检查这份记录。') &&
+      text('answer').includes('检查结果如下。') && !/服务连接已中断|service connection (?:has been |was )?(?:lost|interrupted)/i.test(document.body.innerText)
+  })()`)
+  assert.equal(recovered, true, 'G8: missing chat, duplicate stream or disconnected after burst')
   if (browser.errors.length) throw Error(browser.errors.join('\n'))
-  return { statuses: result.statuses, beforeRows: before.length, readsAfter429: reads, reloadRows }
+  return { statuses: result.statuses, beforeRows: before.length, readsAfter429: reads, reloadRows, burst }
 }

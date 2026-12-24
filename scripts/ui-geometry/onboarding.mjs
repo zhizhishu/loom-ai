@@ -24,6 +24,9 @@ export function measureOnboarding(width, height, theme) {
   if (!shown(guide) || !shown(transcript)) throw Error('G9: first-visit checklist or transcript not rendered')
   const guideBox=visibleBox(guide), transcriptBox=visibleBox(transcript)
   const transcriptArea=area(transcriptBox), coveredArea=area(intersect(guideBox,transcriptBox))
+  // Phones start with the guide folded into a single compact bar so it never crowds the composer.
+  const guideInitialHeight=rect(guide).height, compactHeightLimit=72
+  const initialHeightOk=width>767 || guideInitialHeight<=compactHeightLimit
 
   const input=q('.ln-composer textarea'), close=guide.querySelector('header button[aria-label="关闭引导"]')
   const inputRect=input && rect(input), closeRect=close && rect(close)
@@ -52,11 +55,13 @@ export function measureOnboarding(width, height, theme) {
     input:{fullyInView:inputFullyInView,checklistOverlapPx2:inputGuideOverlap,hitTestsPassed:inputHits,unobscured:inputUnobscured},
     close:{visible:closeVisible,clickable:closeClickable,boxWidth:closeRect?.width ?? 0,boxHeight:closeRect?.height ?? 0,
       targetWidth,targetHeight,targetAtLeast44:targetWidth>=44 && targetHeight>=44},
+    checklist:{initialHeightPx:guideInitialHeight,compactHeightLimitPx:compactHeightLimit,initialHeightOk},
     page:{scrollWidth:pageWidth,layoutWidth,viewportWidth:viewport.width,viewportHeight:viewport.height,horizontalOverflow:pageWidth>Math.min(width,layoutWidth)}
   }
   const failures=[]
   if (!inputUnobscured) failures.push({rule:'G9',target:'composer-input',actual:observations.input})
   if (!closeClickable) failures.push({rule:'G9',target:'dismiss-button',actual:observations.close})
+  if (!initialHeightOk) failures.push({rule:'G9',target:'checklist-initial-height',actual:observations.checklist})
   if (observations.page.horizontalOverflow) failures.push({rule:'G9',target:'document-width',actual:observations.page})
   return {observations,failures}
 }

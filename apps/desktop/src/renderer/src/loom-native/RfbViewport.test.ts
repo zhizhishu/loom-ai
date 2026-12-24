@@ -54,6 +54,11 @@ describe('RFB 3.8 viewport',()=>{
     expect(framebufferPoint(rect,1280,800,205,87)).toBeNull()
     expect(framebufferPoint({left:0,top:0,width:200,height:100},10,10,49,50)).toBeNull()
   })
+  it('picks the same remote pixel in fit, 1:1 and zoomed/scrolled views',()=>{
+    expect(framebufferPoint({left:8,top:10,width:640,height:400},1280,800,328,210)).toEqual({x:640,y:400})
+    expect(framebufferPoint({left:-400,top:-240,width:1280,height:800},1280,800,240,160)).toEqual({x:640,y:400})
+    expect(framebufferPoint({left:-1040,top:-640,width:2560,height:1600},1280,800,240,160)).toEqual({x:640,y:400})
+  })
   it('maps printable Unicode, Latin-1, navigation, modifiers, function keys and the keypad',()=>{
     expect(keySym('中')).toBe(0x01004e2d); expect(keySym('é')).toBe(233)
     expect(keySym('F12')).toBe(0xffc9); expect(keySym('Control',2)).toBe(0xffe4)

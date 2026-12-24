@@ -1,0 +1,70 @@
+import { useState } from 'react'
+import { ThreadClientProvider } from '@/camp-client'
+import { ConversationView } from '@/loom-native/ConversationView'
+import { RfbViewport } from '@/loom-native/RfbViewport'
+import type { BuiltinComputerPort, ComputerAgentMode, ComputerAgentPort } from '@/loom-native/host-services'
+import type { RuntimeSetupRead } from '@/loom-native/runtime-setup-service'
+import type { AgentProfile, ThreadSnapshot } from '@/loom-native/types'
+import { client } from './fixture'
+
+// Supply real components with isolated, synthetic receipts. No live account, host or socket.
+const sample = 'deepseek-v4.1-flash'
+const agent = { agentId:'solo', displayName:'测试助手', presence:'present', teamRole:'助手',
+  runtimeConfiguration:{adapterKind:'pi', model:{mode:'runtime_default'}},
+  runtimeReadiness:{status:'ready', blockers:[]}, version:1 } as unknown as AgentProfile
+const snapshot = { thread:{ id:'one', title:'单聊测试', defaultLeadAgentId:'solo', version:1 },
+  members:[{...agent, membershipStatus:'active', profilePresence:'present'}], messages:[], approvals:[],
+  turns:[], agentRuns:[], tasks:[], executionEvidence:[], membershipReconciliations:[],
+  memberCreations:[], agentRunImages:[], agentRunFileChanges:[], messageDeliveries:[], throughGlobalSequence:1
+} as unknown as ThreadSnapshot
+const catalog = {status:'ready',installations:[{adapterKind:'pi',installationClass:'managed_default',authScope:'default',
+  enabled:true,pathState:'valid',snapshot:{models:[{id:'pi://runtime-default',displayName:'Pi native default',isDefault:true,options:[]},
+    {id:'pi://model?provider=loom&id='+sample,displayName:sample,isDefault:false,options:[]}]}}]} as unknown as RuntimeSetupRead
+const stats = { connects:0, writes:0, clicks:[] as number[][] }
+let mode: ComputerAgentMode = 'ask'
+const permissions = {
+  modeStatus: async (assistantId:string) => ({assistantId, mode}),
+  setMode: async (assistantId:string, next:ComputerAgentMode) => { stats.writes++; mode=next; return {assistantId,mode} }
+} as unknown as ComputerAgentPort
+const port = {
+  async connect(signal: AbortSignal) {
+    stats.connects++
+    const socket = { readyState:WebSocket.OPEN, close() {}, onmessage:null as ((packet:{data:ArrayBuffer})=>void)|null,
+      send(buffer:ArrayBuffer) {
+        const b = new Uint8Array(buffer)
+        if (b[0]===5 && b[1]===1) stats.clicks.push([b[2]*256+b[3],b[4]*256+b[5]])
+      } }
+    // 960 x 600 in-memory RFB frame with an unambiguous centre target.
+    setTimeout(()=>{
+      if (signal.aborted) return
+      const source=document.createElement('canvas'); source.width=960; source.height=600
+      const ctx=source.getContext('2d')!
+      ctx.fillStyle='#e8edf5'; ctx.fillRect(0,0,960,600)
+      ctx.fillStyle='#1f304b'; ctx.font='24px sans-serif'; ctx.fillText('LOOM · 云电脑操作测试',32,52)
+      ctx.fillStyle='#275de0'; ctx.fillRect(420,270,120,60)
+      ctx.fillStyle='white'; ctx.textAlign='center'; ctx.fillText('中心',480,308)
+      const header=[...new TextEncoder().encode('RFB 003.008\n'),1,1,0,0,0,0,3,192,2,88,...Array<number>(20).fill(0),
+        0,0,0,1, 0,0,0,0, 3,192,2,88, 0,0,0,0]
+      const pixels=ctx.getImageData(0,0,960,600).data
+      const data=new Uint8Array(header.length+pixels.length);data.set(header);data.set(pixels,header.length)
+      socket.onmessage?.({data:data.buffer})
+    },0)
+    return socket as unknown as WebSocket
+  }
+} satisfies Pick<BuiltinComputerPort, 'connect'>
+const noop = () => {}
+export function ControlsFixture() {
+  const [desktop, setDesktop] = useState(false)
+  Object.assign(window, { controlStats:stats, showDesktop:()=>setDesktop(true) })
+  return <ThreadClientProvider client={client}><div className="ln-app" data-theme="day"><section className="ln-frame">
+    {desktop ? <aside className="ln-inspector" style={{width:410,maxWidth:'100%',flex:'0 1 410px'}}>
+      <div className="ln-inspector-scroll"><div className="ln-computer-panel">
+        <RfbViewport port={port as BuiltinComputerPort} canControl onDisconnect={noop}/>
+      </div></div></aside> : <ConversationView item={{id:'one',threadId:'one',agentId:'solo',missionId:null,title:'单聊测试',subtitle:'',unread:false,updatedAt:null}}
+      snapshot={snapshot} client={client} agents={[agent]} bundles={[]} computerAgents={permissions} runtimeCatalog={catalog}
+      onRuntimeSaved={async()=>{ throw Error('unexpected runtime save') }} onModelCatalogRetry={noop}
+      loading={false} sending={false} draft="" files={[]} error={null} onDraft={noop} onFiles={noop} onSend={noop}
+      onProfile={noop} onArtifact={noop} onShowSidebar={noop} sidebarHidden={false} onShowWork={noop} inspectorHidden={false}
+      onAttachment={noop} onResolveApproval={noop} approvalBusy={false}/>}
+  </section></div></ThreadClientProvider>
+}

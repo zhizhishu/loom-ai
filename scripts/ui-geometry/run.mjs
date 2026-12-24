@@ -4,12 +4,15 @@ import { launchAcceptanceBrowser } from '../lib/host-web-browser.mjs'
 import { measure } from './measure.mjs'
 import { checkLiveFixture } from './live-reload.mjs'
 import { measureOnboarding } from './onboarding.mjs'
+import { checkControls } from './engine-desktop.mjs'
 
 const root = resolve(import.meta.dirname, '../..'), args = process.argv.slice(2)
 const assertions = { G1:'CJK wrapping (L4)', G2:'clipping / frame width (L4)', G3:'left edges / nested reply (L2,L3)', G4:'avatar top (L3)', G5:'cold overlays (L1,L4)', G6:'mobile overflow / targets (L3,L4)', G7:'navigation-order computed styles (L2)' }
 const liveScene = '1440x900-default-day-cold'
 assertions.G8 = 'live stream failures preserve reads and chat; same-tab reload preserves conversation rows'
 assertions.G9 = 'first-visit phone checklist: composer, dismiss target and page width; transcript coverage is informational'
+assertions.G10 = 'single engine, contextual permissions, fullscreen, zoom and remote pointer mapping'
+const controlScenes = [[1440,900], [390,844]]
 const stages = ['chat','profile','history','inspector','review','back','mcp','settings','devices']
 const scenes = []
 for (const [width,height] of [[1440,900],[1024,768],[820,1180],[390,844],[360,740]])
@@ -19,7 +22,7 @@ for (const [width,height] of [[1440,900],[1024,768],[820,1180],[390,844],[360,74
 const onboardingScenes = scenes.filter(s => [390,360].includes(s.width) && s.panel === 'default' && s.order === 'cold')
 
 if (args.some(a => !['--list','--capture'].includes(a))) throw Error('Usage: node scripts/ui-geometry/run.mjs [--list | --capture]')
-if (args.includes('--list')) console.log(JSON.stringify({ assertions, stages, oneOffStages: { G8: liveScene, G9: onboardingScenes.map(s => s.id) }, scenes }, null, 2))
+if (args.includes('--list')) console.log(JSON.stringify({ assertions, stages, oneOffStages: { G8: liveScene, G9: onboardingScenes.map(s => s.id), G10: controlScenes }, scenes }, null, 2))
 else await run()
 
 async function run() {
@@ -27,7 +30,7 @@ async function run() {
   await mkdir(out,{recursive:true})
   const baseline = JSON.parse(await readFile(new URL('./baseline.json',import.meta.url),'utf8'))
   if (!Array.isArray(baseline) || !baseline.every(k => typeof k === 'string') || new Set(baseline).size !== baseline.length) throw Error('Invalid geometry baseline')
-  const report = { assertions, scenes: [], onboarding: [], errors: [], newFailures: [], staleBaseline: [] }
+  const report = { assertions, scenes: [], onboarding: [], controls: [], errors: [], newFailures: [], staleBaseline: [] }
   const known = new Set(baseline), found = new Set(), cold = new Map()
   let server, browser, profile
   try {
@@ -183,6 +186,15 @@ async function run() {
         const error = String(err?.stack ?? err)
         report.errors.push({scene:id,stage:'G9',error}); console.error(id+' / G9: '+error.slice(0,350))
         await browser.capture(join(out,id+'-G9-error.png')).catch(()=>{})
+      }
+    }
+    for (const [width,height] of controlScenes) {
+      browser.errors.length = 0
+      try { report.controls.push(await checkControls(browser, origin, out, width, height)) }
+      catch (err) {
+        const error = String(err?.stack ?? err)
+        report.errors.push({scene:width+'x'+height,stage:'G10',error}); console.error('G10: '+error.slice(0,350))
+        await browser.capture(join(out,width+'-G10-error.png')).catch(()=>{})
       }
     }
   } catch (err) { report.errors.push({ stage:'launch', error:String(err?.stack ?? err) }) }

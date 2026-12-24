@@ -50,7 +50,7 @@ export function BuiltinComputerPanel({ port, agentPort, client, agent, theme }: 
     {live && status ? <>
       <RfbViewport port={port} canControl={status.canControl === true} onDisconnect={refreshOnClose}/>
       <div className="ln-computer-actions"><button type="button" className="ln-action" disabled={busy} onClick={()=>void run('stop')}>{uiAttribute("关闭")}</button></div>
-      {client && <ComputerAgentAccess port={agentPort} client={client} agent={agent} device={builtinDevice} theme={theme}/>}
+      {client && <ComputerAgentAccess key={agent?.agentId} port={agentPort} client={client} agent={agent} device={builtinDevice} theme={theme}/>}
     </> : <>
       {status?.state==='stopped'&&<p className="ln-computer-scope">{uiAttribute("默认关闭不占内存，闲置 {0} 分钟自动休眠。", Math.round(status.idleTimeoutSeconds/60 * 10)/10)}</p>}
       <div className="ln-computer-actions">
