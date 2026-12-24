@@ -9,7 +9,8 @@ import { client, environment, installLiveHost, showPendingApproval } from './fix
 const query = new URLSearchParams(location.search)
 const theme = query.get('theme') === 'night' ? 'night' : 'day'
 sessionStorage.setItem('loom.native.theme', theme)
-localStorage.setItem('loom.setup.checklist.dismissed.v1', '1')
+if (location.pathname === '/g9') localStorage.removeItem('loom.setup.checklist.dismissed.v1')
+else localStorage.setItem('loom.setup.checklist.dismissed.v1', '1')
 localStorage.setItem('loom.settings.section', 'preferences')
 if (query.get('panel') === 'min') localStorage.setItem('loom.panel.inspector', '245')
 else localStorage.removeItem('loom.panel.inspector')
