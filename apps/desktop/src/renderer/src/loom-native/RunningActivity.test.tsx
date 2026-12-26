@@ -289,6 +289,14 @@ describe('approval request (Mikka approval-card)', () => {
     expect(html).toContain('data-state="pending"')
     expect(html).toContain('等待你的选择')
   })
+  it.each(['bot_full_permission', 'muse_grant:session', 'scoped_workspace_grant'])('keeps automatic %s receipts out of the composer, not pending requests', resolutionCode => {
+    const html = conversation({ snapshot: { approvals: [approval({ id: 'pending' }), approval({
+      status: 'approved', resolvedByType: 'system', resolutionCode, resolvedAt: '2026-11-22T00:01:00.000Z'
+    })] } })
+    expect(html).not.toContain('ln-approval-result')
+    expect(html).toContain('ln-approval-request')
+    expect(html).toContain('允许一次')
+  })
   it('keeps a resolved request as a conclusion line instead of dropping the whole block', () => {
     const html = conversation({ snapshot: { approvals: [approval({
       status: 'approved', resolvedByType: 'user', resolvedById: 'local_user', resolvedAt: '2026-11-22T00:01:00.000Z'

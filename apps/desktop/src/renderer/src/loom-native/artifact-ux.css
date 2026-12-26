@@ -18,13 +18,6 @@
 .ln-artifact-image-hint{margin:0;font-size:12px;color:var(--ln-muted)}
 
 .ln-artifact-pdf{display:flex;flex-direction:column;gap:10px;min-width:0;max-width:100%}
-.ln-artifact-pdf-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ln-muted)}
-.ln-artifact-pdf-pages{font-variant-numeric:tabular-nums}
-.ln-artifact-pdf-actions{display:flex;align-items:center;gap:4px;margin-left:auto}
-.ln-artifact-pdf-actions button{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 7px;border-radius:8px;font-size:12px;color:var(--ln-muted)}
-.ln-artifact-pdf-actions button:hover:not(:disabled){background:var(--ln-hover);color:var(--ln-text)}
-.ln-artifact-pdf-actions button[data-active=true]{background:var(--ln-card);color:var(--ln-text)}
-.ln-artifact-pdf-zoom{min-width:42px;text-align:center;font-variant-numeric:tabular-nums}
 .ln-artifact-pdf-pages-scroll{display:flex;flex-direction:column;align-items:center;gap:14px;max-height:min(70vh,760px);overflow:auto;padding:4px;scrollbar-width:thin;overscroll-behavior:contain}
 .ln-artifact-pdf-page{position:relative;flex:0 0 auto;overflow:hidden;border-radius:10px;background:#fff;box-shadow:0 1px 6px #0000001f}
 .ln-artifact-pdf-page canvas{display:block}
@@ -41,7 +34,6 @@
 .ln-artifact-lightbox-close:hover{background:var(--ln-hover);color:var(--ln-text)}
 
 @media(max-width:800px){
- .ln-artifact-pdf-actions{margin-left:0}
  .ln-artifact-lightbox{width:calc(100vw - 24px);height:calc(100dvh - 24px);padding:42px 10px 10px}
 }
 
@@ -51,10 +43,5 @@
 
 .ln-artifact-video{display:block;width:100%;max-height:62vh;border-radius:12px;background:#000}
 
-.ln-artifact-pptx { display:grid; gap:14px; }
-.ln-artifact-pptx-slide { margin:0; display:grid; gap:6px; }
-.ln-artifact-pptx-slide img, .ln-artifact-pptx-hidden { width:100%; aspect-ratio:16/9; display:block; border:1px solid var(--ln-border); border-radius:10px; background:#f0f0f0; object-fit:contain; }
-.ln-artifact-pptx-hidden { background-image:linear-gradient(45deg,transparent 48%,#c8c8c8 49%,#c8c8c8 51%,transparent 52%),linear-gradient(-45deg,transparent 48%,#c8c8c8 49%,#c8c8c8 51%,transparent 52%); }
-.ln-artifact-pptx-slide figcaption { font-size:12px; color:var(--ln-muted); }
 .ln-artifact-retry{display:flex;align-items:center;width:fit-content;max-width:100%;min-height:44px;padding:4px 12px;border-radius:var(--ln-radius-control);background:var(--ln-soft-fill);color:var(--ln-blue)}
 }

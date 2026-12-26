@@ -16,6 +16,7 @@ import type { ThreadClient } from '../camp-client'
 import { ThreadClientProvider } from '../camp-client'
 import { ExecutionToolGroupStateContext } from '../ExecutionToolGroup'
 import { ConversationView } from './ConversationView'
+import type { ComputerAgentPort } from './host-services'
 import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
 
 // React 19 的 `act` 需要这个全局声明（与 AgentChart.test.tsx 同一做法）。
@@ -182,6 +183,57 @@ async function render(element: ReactElement): Promise<Mounted> {
 
 const executionReads = (request: ReturnType<typeof fakeClient>['request']): unknown[][] =>
   request.mock.calls.filter(call => String(call[0]).startsWith('agentRunExecution.'))
+
+describe('composer controls follow a single assistant, never a group lead', () => {
+  it('drops old menus on thread changes; no duplicated permission controls or group writes', async () => {
+    const { client, request } = fakeClient()
+    const modeStatus = vi.fn(async (assistantId: string) => ({ assistantId, mode: 'ask' as const }))
+    const setMode = vi.fn(), saved = vi.fn()
+    const port = { modeStatus, setMode } as unknown as ComputerAgentPort
+    const agents = [nova, agent('a2', 'Luna')]
+    const screen = (ids: string[], threadId = ids.join('-'), loadedId = threadId) => {
+      const thread = snapshot({ agentRuns: [] })
+      const state = { ...thread, thread: { ...thread.thread, id: loadedId, defaultLeadAgentId: ids[0] },
+        members: ids.map(id => member(id, id === 'a1' ? 'Nova' : 'Luna')) } as unknown as ThreadSnapshot
+      return <ThreadClientProvider client={client}><ConversationView client={client} item={item({ id: threadId, threadId, agentId: ids[0] })}
+        snapshot={state} agents={agents} bundles={[]} loading={false} sending={false} computerAgents={port}
+        onRuntimeSaved={saved} onModelCatalogRetry={vi.fn()} draft={ids.length > 1 ? '@Luna' : ''} files={[]}
+        error={null} onDraft={vi.fn()} onFiles={vi.fn()} onSend={vi.fn()} onProfile={vi.fn()} onArtifact={vi.fn()}
+        onShowSidebar={vi.fn()} sidebarHidden={false} onShowWork={vi.fn()} inspectorHidden={false}
+        onAttachment={vi.fn()} onResolveApproval={vi.fn()} approvalBusy={false}/></ThreadClientProvider>
+    }
+    const { host, rerender, unmount } = await render(screen(['a1']))
+    const expectToolbar = (single: boolean) => {
+      expect(host.querySelectorAll('[data-testid="composer-model"]')).toHaveLength(single ? 1 : 0)
+      expect(host.querySelectorAll('[data-testid="composer-thinking"]')).toHaveLength(single ? 1 : 0)
+      expect(host.querySelector('.ln-composer-footer .ln-permission-chip')).toBeNull()
+      expect(host.querySelectorAll('.ln-send-button')).toHaveLength(1)
+    }
+    try {
+      for (const id of ['a1', 'a2', 'a1', 'a2', 'a1']) { await rerender(screen([id])); expectToolbar(true) }
+      expect(modeStatus).not.toHaveBeenCalled()
+      await act(async () => { host.querySelector('[data-testid="composer-model"]')!.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })) })
+      expect(modeStatus).toHaveBeenCalledWith('a1')
+      expect(document.querySelector('[role="menu"]')?.textContent).toContain('需审批')
+      await rerender(screen(['a1'], 'new-thread-for-same-assistant'))
+      expectToolbar(true)
+      expect(document.querySelector('[role="menu"]')).toBeNull()
+      await rerender(screen(['a1'], 'group', 'a1'))
+      expectToolbar(false)
+      expect(document.querySelector('[role="menu"]')).toBeNull()
+      await rerender(screen(['a1', 'a2'], 'group'))
+      expectToolbar(false)
+      expect(host.querySelector('[aria-label="提及助手"]')).not.toBeNull()
+      expect(modeStatus).toHaveBeenCalledTimes(1)
+      expect(setMode).not.toHaveBeenCalled()
+      expect(saved).not.toHaveBeenCalled()
+      expect(request.mock.calls.some(([name]) => name === 'members.runtime.set')).toBe(false)
+      await rerender(screen(['a2']))
+      expectToolbar(true)
+    } finally { unmount() }
+  })
+})
 
 describe('chat tool rows reuse the existing paged execution API', () => {
   it('运行中的 run 自动可见：tailOnly 读最后一块并渲染既有 ToolActivityGroup', async () => {

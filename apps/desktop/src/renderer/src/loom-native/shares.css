@@ -14,8 +14,6 @@
 .ln-share-error{margin:0;font-size:12px;color:var(--ln-danger,var(--ln-muted));line-height:1.6}
 .ln-share-state{display:flex;flex-direction:column;gap:8px}
 .ln-share-state p{margin:0;font-size:13px}
-.ln-share-existing{display:flex;flex-direction:column;gap:8px}
-.ln-share-existing p{margin:0;font-size:13px}
 .ln-share-actions{display:flex;justify-content:flex-end;gap:8px}
 .ln-share-picker{display:flex;flex-direction:column;gap:8px;border:1px solid var(--ln-soft-line);border-radius:14px;padding:12px;background:var(--ln-card)}
 .ln-share-picker-path{display:flex;align-items:center;gap:8px;min-width:0}

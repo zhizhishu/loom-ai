@@ -7,6 +7,7 @@ import type { BusinessEnvironment, CloudUser } from '../business-environment'
 import type { AgentProfile, ThreadSnapshot } from './types'
 import type { NavigationSnapshot, ThreadCreationPreflight, WorkspaceSelection } from '@contracts'
 import { Avatar } from './Avatar'
+import { modelShortName } from './composer-model-label'
 import { Icon } from './icons'
 import { readWorkspaceDefault,validateWorkspaceDefault } from './workspace-defaults'
 import { ConfirmDialog, FormMessage, SurfaceDialog, UnsavedNotice, type ConfirmDialogProps } from './Controls'
@@ -85,6 +86,8 @@ function memberRuntimeFacts(agent: AgentProfile | undefined): { kind: string | n
 
 function MemberRuntimeLine({ agent }: { agent: AgentProfile | undefined }) {
   const facts = memberRuntimeFacts(agent)
+  const selection = agent?.runtimeConfiguration?.model
+  const model = selection && (modelShortName(selection) ?? uiAttribute('引擎默认'))
   const meta = facts.kind ? MEMBER_RUNTIME_META[facts.kind] : undefined
   return <span className="ln-member-runtime-line">
     <span className={`ln-member-runtime-badge${facts.kind ? ` is-${facts.kind}` : ' is-missing'}`} aria-label={uiAttribute('AI 引擎：{0}', facts.runtimeLabel)}>
@@ -92,6 +95,7 @@ function MemberRuntimeLine({ agent }: { agent: AgentProfile | undefined }) {
       <b>{facts.runtimeLabel}</b>
     </span>
     <em className={`ln-member-state is-${facts.state}`}>{facts.stateLabel}</em>
+    {model && <small title={model}>{model}</small>}
   </span>
 }
 

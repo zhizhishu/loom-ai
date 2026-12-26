@@ -20,6 +20,7 @@
 .ln-member-copy strong{font-size:13px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ln-text)}
 .ln-member-copy>small{margin-left:0;font-size:11px;line-height:1.35;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ln-member-runtime-line{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;min-width:0;margin-top:2px}
+.ln-member-runtime-line>small{max-width:100%;font-size:11px;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ln-member-runtime-badge{display:inline-flex;align-items:center;gap:4px;max-width:112px;min-height:20px;padding:1px 6px 1px 2px;border-radius:999px;background:var(--ln-soft-fill);color:var(--ln-muted);font-size:10px;line-height:16px;white-space:nowrap}
 .ln-member-runtime-badge i{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--ln-bg);font-style:normal;font-size:10px;font-weight:700;color:var(--ln-muted)}
 .ln-member-runtime-badge b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
