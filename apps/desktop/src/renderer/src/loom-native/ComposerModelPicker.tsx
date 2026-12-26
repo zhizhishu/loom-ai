@@ -8,7 +8,7 @@ import { Icon } from './icons'
 import { useSortableList } from './useSortableList'
 import { FullPermissionToggle } from './FullPermissionToggle'
 import type { ComputerAgentPort } from './host-services'
-import { defaultModel, isExplicitModel, modelChoices, modelDisplayName, modelShortName } from './composer-model-label'
+import { defaultModel, isExplicitModel, modelChoices, modelDisplayName, modelShortName, modelSourceLabel } from './composer-model-label'
 
 export type ComposerModelCatalog = { status: 'loading' | 'error' | 'ready'; models: readonly ModelDescriptor[]; error?: string }
 export type RuntimeSaved = (agentId: string, runtime: MemberRuntimeConfiguration, version: number) => Promise<void>
@@ -41,11 +41,11 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
   const pending = useRef(false)
   const runtime = agent.runtimeConfiguration
   const selection = runtime?.model
-  const explicit = isExplicitModel(selection) ? selection : null
-  const models = modelChoices(catalog.models)
+  const explicit = isExplicitModel(selection, runtime?.adapterKind) ? selection : null
+  const models = modelChoices(catalog.models, runtime?.adapterKind)
   const selected = explicit && models.find(row => row.id === explicit.modelId && (!explicit.dshSource || sourceOf(row) === explicit.dshSource))
   const effectiveModel = explicit ? selected : defaultModel(catalog.models, models)
-  const label = effectiveModel ? modelDisplayName(effectiveModel) : modelShortName(explicit ?? undefined) ?? t('引擎默认')
+  const label = effectiveModel ? [modelDisplayName(effectiveModel, runtime?.adapterKind), modelSourceLabel(effectiveModel, models, runtime?.adapterKind)].filter(Boolean).join(' · ') : modelShortName(explicit ?? undefined, runtime?.adapterKind) ?? t('引擎默认')
   const target = t('模型') + ' · ' + label + (!explicit && effectiveModel ? ' · ' + t('跟随引擎默认') : '')
   const [menu, setMenu] = useState<'model' | 'access' | null>(null)
   const access = permissions?.modeStatus && permissions.setMode ? permissions : null
@@ -118,12 +118,14 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
           <Menu.RadioItem className="ln-choice-item" value="__default" disabled={disabled} onSelect={event => {
             event.preventDefault(); if (explicit) void save({ mode: 'runtime_default' })
           }}><strong>{t('跟随引擎默认')}</strong><Menu.ItemIndicator className="ln-choice-check"><Icon name="check" size={14}/></Menu.ItemIndicator></Menu.RadioItem>
-          {models.map(row => <Menu.RadioItem className="ln-choice-item" key={modelMenuValue(row)} value={modelMenuValue(row)} disabled={disabled}
+          {models.map(row => {
+            const source = modelSourceLabel(row, models, runtime?.adapterKind)
+            return <Menu.RadioItem className="ln-choice-item" key={modelMenuValue(row)} value={modelMenuValue(row)} disabled={disabled}
             onSelect={event => {
               event.preventDefault(); if (selected === row) return
               void save(explicitModelSelection(row))
-            }}><span><strong>{modelDisplayName(row)}</strong>{sourceOf(row) && <small>{sourceOf(row)}</small>}</span>
-            <Menu.ItemIndicator className="ln-choice-check"><Icon name="check" size={14}/></Menu.ItemIndicator></Menu.RadioItem>)}
+            }}><span><strong>{modelDisplayName(row, runtime?.adapterKind)}</strong>{source && <small>{source}</small>}</span>
+            <Menu.ItemIndicator className="ln-choice-check"><Icon name="check" size={14}/></Menu.ItemIndicator></Menu.RadioItem>})}
         </Menu.RadioGroup>
         {explicit && !selected && <small>{hint}</small>}
         </>}

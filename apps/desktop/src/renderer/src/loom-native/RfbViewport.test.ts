@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { framebufferPoint, keySym, RfbDecoder } from './RfbViewport'
+import { anchoredScroll, framebufferPoint, keySym, RfbDecoder, viewportAnchor } from './RfbViewport'
 
 const banner = [...new TextEncoder().encode('RFB 003.008\n')]
 const serverInit = [0,4,0,2, ...Array<number>(16).fill(0), 0,0,0,1,65]
@@ -58,6 +58,24 @@ describe('RFB 3.8 viewport',()=>{
     expect(framebufferPoint({left:8,top:10,width:640,height:400},1280,800,328,210)).toEqual({x:640,y:400})
     expect(framebufferPoint({left:-400,top:-240,width:1280,height:800},1280,800,240,160)).toEqual({x:640,y:400})
     expect(framebufferPoint({left:-1040,top:-640,width:2560,height:1600},1280,800,240,160)).toEqual({x:640,y:400})
+  })
+  it('keeps the watched framebuffer point under the viewport centre across zoom changes',()=>{
+    const frame = { width:1280, height:800 }
+    const fit = { clientWidth:1000, clientHeight:500, scrollLeft:0, scrollTop:0 }
+    expect(viewportAnchor(fit,frame,null)).toEqual({ x:0.5, y:0.5 })
+    // Fit letterboxes the frame; 1:1 keeps the whole image centred in the scroll box.
+    expect(anchoredScroll({ clientWidth:1000, clientHeight:500 },frame,1,{ x:0.5, y:0.5 })).toEqual({ left:140, top:150 })
+    const zoomed = { clientWidth:1000, clientHeight:700, scrollLeft:280, scrollTop:100 }
+    const anchor = viewportAnchor(zoomed,frame,1)
+    const next = anchoredScroll(zoomed,frame,2,anchor)
+    expect(next).toEqual({ left:1060, top:550 })
+    // Viewport centre addresses the same remote pixel before and after zooming in.
+    const before = framebufferPoint({ left:-280, top:-100, width:1280, height:800 },1280,800,500,350)
+    const after = framebufferPoint({ left:-next.left, top:-next.top, width:2560, height:1600 },1280,800,500,350)
+    expect(before).toEqual({ x:780, y:450 }); expect(after).toEqual(before)
+    // Zooming out below the viewport size and edge anchors clamp without overflow.
+    expect(anchoredScroll({ clientWidth:1000, clientHeight:700 },frame,0.5,{ x:0.2, y:0.8 })).toEqual({ left:0, top:0 })
+    expect(anchoredScroll({ clientWidth:1000, clientHeight:700 },frame,2,{ x:0, y:1 })).toEqual({ left:0, top:900 })
   })
   it('maps printable Unicode, Latin-1, navigation, modifiers, function keys and the keypad',()=>{
     expect(keySym('中')).toBe(0x01004e2d); expect(keySym('é')).toBe(233)

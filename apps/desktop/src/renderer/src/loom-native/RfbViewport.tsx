@@ -144,6 +144,43 @@ export function framebufferPoint(rect: { left: number; top: number; width: numbe
   return x >= 0 && x < w && y >= 0 && y < h ? { x,y } : null
 }
 
+/** The framebuffer rectangle actually visible inside the fullscreen scroll box. */
+function frameRect(box: { clientWidth: number; clientHeight: number }, frame: { width: number; height: number }, zoom: number | null) {
+  if (zoom === null) {
+    // Fit mode paints object-fit:contain inside a canvas that fills the box.
+    const scale = Math.min(box.clientWidth / frame.width, box.clientHeight / frame.height)
+    const width = frame.width * scale, height = frame.height * scale
+    return { left: (box.clientWidth - width) / 2, top: (box.clientHeight - height) / 2, width, height }
+  }
+  // A zoomed canvas has the framebuffer's own aspect ratio and is centred by auto margins
+  // while it fits, or starts at the scroll origin once it overflows.
+  const width = frame.width * zoom, height = frame.height * zoom
+  return { left: Math.max(0, (box.clientWidth - width) / 2), top: Math.max(0, (box.clientHeight - height) / 2), width, height }
+}
+
+/** Framebuffer-normalised point under the viewport centre (0..1) at a given zoom. */
+export function viewportAnchor(box: { clientWidth: number; clientHeight: number; scrollLeft: number; scrollTop: number },
+  frame: { width: number; height: number }, zoom: number | null) {
+  const rect = frameRect(box, frame, zoom)
+  if (!(rect.width > 0 && rect.height > 0)) return { x: 0.5, y: 0.5 }
+  const clamp = (n: number) => Math.max(0, Math.min(1, n))
+  return {
+    x: clamp((box.scrollLeft + box.clientWidth / 2 - rect.left) / rect.width),
+    y: clamp((box.scrollTop + box.clientHeight / 2 - rect.top) / rect.height)
+  }
+}
+
+/** Scroll offsets that keep the same framebuffer point centred after changing zoom. */
+export function anchoredScroll(box: { clientWidth: number; clientHeight: number },
+  frame: { width: number; height: number }, zoom: number, anchor: { x: number; y: number }) {
+  const rect = frameRect(box, frame, zoom)
+  const clamp = (n: number, max: number) => Math.max(0, Math.min(max, n))
+  return {
+    left: clamp(rect.left + anchor.x * rect.width - box.clientWidth / 2, Math.max(0, frame.width * zoom - box.clientWidth)),
+    top: clamp(rect.top + anchor.y * rect.height - box.clientHeight / 2, Math.max(0, frame.height * zoom - box.clientHeight))
+  }
+}
+
 const named: Record<string, number> = {
   Backspace:0xff08, Tab:0xff09, Clear:0xff0b, Enter:0xff0d, Pause:0xff13, ScrollLock:0xff14, Escape:0xff1b,
   Home:0xff50, ArrowLeft:0xff51, ArrowUp:0xff52, ArrowRight:0xff53, ArrowDown:0xff54, PageUp:0xff55,
@@ -187,6 +224,7 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
   const owner = useRef(false)
   const release = useRef<() => void>(()=>{})
   const take = useRef<() => void>(()=>{})
+  const focal = useRef<{ x: number; y: number } | null>(null)
   const giveBack = useCallback(() => {
     if (!owner.current) return false
     release.current()
@@ -203,16 +241,32 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
     wasExpanded.current = expanded
   }, [expanded])
   const restore = () => { release.current(); screen.close() }
+  const zoomTo = (next: number | null) => {
+    if (next === zoom) return
+    const box = viewport.current
+    if (box && expanded && next !== null) {
+      // Fit always shows the whole centred frame; a zoomed view keeps its current centre.
+      focal.current = zoom === null ? { x: 0.5, y: 0.5 } : viewportAnchor(box, size, zoom)
+    } else focal.current = null
+    setZoom(next)
+  }
   const changeZoom = (factor: number) => {
     const box = viewport.current
     if (!box || connection !== 'ready' || !size.width || !size.height) return
     const fit = Math.min(box.clientWidth / size.width, box.clientHeight / size.height)
-    setZoom(scale => Math.max(0.05, Math.min(4, (scale ?? fit) * factor)))
+    zoomTo(Math.max(0.05, Math.min(4, (zoom ?? fit) * factor)))
   }
   useLayoutEffect(() => {
     const box = viewport.current
-    if (!box || !expanded) return
-    if (zoom === null) { box.scrollTop = box.scrollLeft = 0; return }
+    if (!box || !expanded) { focal.current = null; return }
+    if (zoom === null) { focal.current = null; box.scrollTop = box.scrollLeft = 0; return }
+    const anchor = focal.current
+    focal.current = null
+    if (anchor) {
+      const next = anchoredScroll(box, size, zoom, anchor)
+      box.scrollLeft = next.left; box.scrollTop = next.top
+      return
+    }
     box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2
     box.scrollTop = (box.scrollHeight - box.clientHeight) / 2
   }, [expanded, zoom, size])
@@ -342,7 +396,7 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
       // Non-modal popover fallback: Tab should not jump to the chat behind it.
       // During takeover the canvas sends Tab to the remote desktop instead.
       if (event.key !== 'Tab' || owner.current) return
-      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled,[tabindex="0"]')
+      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex="0"]')
       const first = controls[0], last = controls[controls.length - 1]
       if (event.target === event.currentTarget || event.target === (event.shiftKey ? first : last)) {
         event.preventDefault()
@@ -360,9 +414,9 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
       {expanded && <div className="ln-rfb-zoom" role="group" aria-label={uiAttribute('缩放')}
         onPointerDown={event => event.preventDefault()}>
         <button type="button" aria-label={uiAttribute('缩小')} disabled={!zoomReady || (zoom !== null && zoom <= 0.05)} onClick={() => changeZoom(0.8)}><Icon name="minus"/></button>
-        <button type="button" aria-label={uiAttribute('适应')} title={uiAttribute('适应')} disabled={!zoomReady} aria-pressed={zoom === null} onClick={() => setZoom(null)}>{zoom === null ? uiAttribute('适应') : Math.round(zoom * 100) + '%'}</button>
+        <button type="button" aria-label={uiAttribute('适应')} title={uiAttribute('适应')} disabled={!zoomReady} aria-pressed={zoom === null} onClick={() => zoomTo(null)}>{zoom === null ? uiAttribute('适应') : Math.round(zoom * 100) + '%'}</button>
         <button type="button" aria-label={uiAttribute('放大')} disabled={!zoomReady || (zoom !== null && zoom >= 4)} onClick={() => changeZoom(1.25)}><Icon name="plus"/></button>
-        <button type="button" aria-label={uiAttribute('原始尺寸')} title={uiAttribute('原始尺寸')} disabled={!zoomReady} aria-pressed={zoom === 1} onClick={() => setZoom(1)}>1:1</button>
+        <button type="button" aria-label={uiAttribute('原始尺寸')} title={uiAttribute('原始尺寸')} disabled={!zoomReady} aria-pressed={zoom === 1} onClick={() => zoomTo(1)}>1:1</button>
       </div>}
       {connection==='closed'?<button className="ln-action" type="button" onClick={()=>setAttempt(n=>n+1)}>{uiAttribute('重新连接')}</button>
         :controlling?<button className="ln-action" type="button" onPointerDown={e=>e.preventDefault()} onClick={()=>release.current()}>{uiAttribute('交还助手')}</button>

@@ -12,19 +12,30 @@ const sample = 'deepseek-v4.1-flash'
 const agent = { agentId:'solo', displayName:'测试助手', presence:'present', teamRole:'助手',
   runtimeConfiguration:{adapterKind:'pi', model:{mode:'runtime_default'}},
   runtimeReadiness:{status:'ready', blockers:[]}, version:1 } as unknown as AgentProfile
-const snapshot = { thread:{ id:'one', title:'单聊测试', defaultLeadAgentId:'solo', version:1 },
-  members:[{...agent, membershipStatus:'active', profilePresence:'present'}], messages:[], approvals:[],
+const duo = { agentId:'duo', displayName:'二号助手', presence:'present', teamRole:'助手',
+  runtimeConfiguration:{adapterKind:'pi', model:{mode:'runtime_default'}},
+  runtimeReadiness:{status:'ready', blockers:[]}, version:1 } as unknown as AgentProfile
+const makeSnapshot = (id: string, target: AgentProfile, title: string) => ({
+  thread:{ id, title, defaultLeadAgentId:target.agentId, version:1 },
+  members:[{...target, membershipStatus:'active', profilePresence:'present'}], messages:[], approvals:[],
   turns:[], agentRuns:[], tasks:[], executionEvidence:[], membershipReconciliations:[],
   memberCreations:[], agentRunImages:[], agentRunFileChanges:[], messageDeliveries:[], throughGlobalSequence:1
-} as unknown as ThreadSnapshot
+} as unknown as ThreadSnapshot)
+const threadCases = [
+  { item:{id:'one',threadId:'one',agentId:'solo',missionId:null,title:'单聊测试',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one',agent,'单聊测试') },
+  { item:{id:'two',threadId:'two',agentId:'duo',missionId:null,title:'二号单聊',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('two',duo,'二号单聊') },
+  { item:{id:'one-b',threadId:'one-b',agentId:'solo',missionId:null,title:'单聊二窗',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one-b',agent,'单聊二窗') },
+  { item:{id:'two',threadId:'two',agentId:'duo',missionId:null,title:'二号单聊',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('two',duo,'二号单聊') },
+  { item:{id:'one',threadId:'one',agentId:'solo',missionId:null,title:'单聊测试',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one',agent,'单聊测试') }
+]
 const catalog = {status:'ready',installations:[{adapterKind:'pi',installationClass:'managed_default',authScope:'default',
   enabled:true,pathState:'valid',snapshot:{models:[{id:'pi://runtime-default',displayName:'Pi native default',isDefault:true,options:[]},
     {id:'pi://model?provider=loom&id='+sample,displayName:sample,isDefault:false,options:[]}]}}]} as unknown as RuntimeSetupRead
 const stats = { connects:0, writes:0, clicks:[] as number[][] }
-let mode: ComputerAgentMode = 'ask'
+const modes: Record<string, ComputerAgentMode> = { solo: 'ask', duo: 'ask' }
 const permissions = {
-  modeStatus: async (assistantId:string) => ({assistantId, mode}),
-  setMode: async (assistantId:string, next:ComputerAgentMode) => { stats.writes++; mode=next; return {assistantId,mode} }
+  modeStatus: async (assistantId:string) => ({assistantId, mode: modes[assistantId] ?? 'ask'}),
+  setMode: async (assistantId:string, next:ComputerAgentMode) => { stats.writes++; modes[assistantId]=next; return {assistantId,mode:next} }
 } as unknown as ComputerAgentPort
 const port = {
   async connect(signal: AbortSignal) {
@@ -55,13 +66,19 @@ const port = {
 const noop = () => {}
 export function ControlsFixture() {
   const [desktop, setDesktop] = useState(false)
-  Object.assign(window, { controlStats:stats, showDesktop:()=>setDesktop(true) })
+  const [threadIndex, setThreadIndex] = useState(0)
+  const active = threadCases[threadIndex] ?? threadCases[0]
+  Object.assign(window, {
+    controlStats:stats,
+    showDesktop:()=>setDesktop(true),
+    switchThread:(index:number)=>setThreadIndex(index % threadCases.length)
+  })
   return <ThreadClientProvider client={client}><div className="ln-app" data-theme="day"><section className="ln-frame">
     {desktop ? <aside className="ln-inspector" style={{width:410,maxWidth:'100%',flex:'0 1 410px'}}>
       <div className="ln-inspector-scroll"><div className="ln-computer-panel">
         <RfbViewport port={port as BuiltinComputerPort} canControl onDisconnect={noop}/>
-      </div></div></aside> : <ConversationView item={{id:'one',threadId:'one',agentId:'solo',missionId:null,title:'单聊测试',subtitle:'',unread:false,updatedAt:null}}
-      snapshot={snapshot} client={client} agents={[agent]} bundles={[]} computerAgents={permissions} runtimeCatalog={catalog}
+      </div></div></aside> : <ConversationView item={active.item}
+      snapshot={active.snapshot} client={client} agents={[agent, duo]} bundles={[]} computerAgents={permissions} runtimeCatalog={catalog}
       onRuntimeSaved={async()=>{ throw Error('unexpected runtime save') }} onModelCatalogRetry={noop}
       loading={false} sending={false} draft="" files={[]} error={null} onDraft={noop} onFiles={noop} onSend={noop}
       onProfile={noop} onArtifact={noop} onShowSidebar={noop} sidebarHidden={false} onShowWork={noop} inspectorHidden={false}

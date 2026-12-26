@@ -128,6 +128,91 @@ describe('composer model selection through the actual menu and assistant save se
     expect(request).not.toHaveBeenCalled()
   })
 
+  it('keeps all five Pi source routes distinguishable and sends the untouched selected ID', async () => {
+    const providers = ['provider a', 'provider b', 'provider c', 'provider d', 'provider e']
+    const rows = providers.map(provider => ({
+      ...model, id: 'pi://model?' + new URLSearchParams({ provider, id: 'flash' }), displayName: 'Flash'
+    }))
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { trigger, thinking } = await mount(request, profile, { status: 'ready', models: [
+      { ...model, id: 'pi://runtime-default', displayName: 'Pi native default', isDefault: true }, ...rows
+    ] })
+    expect(thinking.disabled).toBe(true)
+    expect(trigger.textContent).toContain('引擎默认')
+    const menu = document.querySelector('[role="menu"]')!
+    expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(6)
+    for (const provider of providers) expect(item(provider).textContent).toContain('Flash')
+    expect(menu.textContent).not.toMatch(/pi:\/\/|provider\+/)
+    expect(request).not.toHaveBeenCalled()
+    await click(item('provider d'))
+    expect(request).toHaveBeenCalledExactlyOnceWith('members.runtime.set', expect.objectContaining({
+      command: expect.objectContaining({ model: { mode: 'explicit', modelId: rows[3].id, options: { reasoning_effort: 'low' } } })
+    }))
+    expect(item('provider d').getAttribute('aria-checked')).toBe('true')
+    expect(item('provider b').getAttribute('aria-checked')).toBe('false')
+    expect(trigger.textContent).toContain('Flash · provider d')
+  })
+
+  it('distinguishes matching names within one Pi source without exposing the URI', async () => {
+    const rows = ['flash/v1', 'flash/v2'].map(id => ({
+      ...model, id: 'pi://model?' + new URLSearchParams({ provider: 'same source', id }), displayName: 'Flash'
+    }))
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { trigger } = await mount(request, profile, { status: 'ready', models: rows })
+    expect(item('flash/v1').textContent).toContain('same source')
+    expect(item('flash/v2').textContent).toContain('same source')
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('pi://')
+    await click(item('flash/v2'))
+    expect(request.mock.calls[0][1].command.model.modelId).toBe(rows[1].id)
+    expect(trigger.textContent).toContain('same source · flash/v2')
+  })
+
+  it.each([
+    ['claude-code-cli', 'claude-code://runtime-default'],
+    ['antigravity-app', 'antigravity://runtime-default'],
+    ['cline-cli', 'cline-cli://runtime-default'],
+    ['codex-cli', 'codex-cli://runtime-default']
+  ] as const)('only removes %s internal default and preserves real route IDs', async (kind, sentinel) => {
+    const config: MemberRuntimeConfiguration = {
+      adapterKind: kind, model: { mode: 'explicit', modelId: sentinel, options: {} },
+      permissions: { adapterKind: kind, schemaVersion: 1, values: {} }
+    }
+    const rows = [
+      { ...model, id: sentinel, displayName: 'Internal default', isDefault: true, options: [] },
+      { ...model, id: 'providerA/flash', displayName: 'providerA/flash' },
+      { ...model, id: 'providerB/flash', displayName: 'providerB/flash' },
+      { ...model, id: 'provider/runtime-default', displayName: 'provider/runtime-default' }
+    ]
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { trigger } = await mount(request, { ...profile, runtimeConfiguration: config }, { status: 'ready', models: rows })
+    expect(trigger.textContent).toContain('引擎默认')
+    expect(item('跟随引擎默认').getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(4)
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toMatch(/Internal default|provider[AB]\/flash/)
+    expect(item('providerA').textContent).toContain('flash')
+    expect(item('providerB').textContent).toContain('flash')
+    expect(item('runtime-default').textContent).toContain('runtime-default')
+    expect(request).not.toHaveBeenCalled()
+    await click(item('providerB'))
+    expect(request.mock.calls[0][1].command.model.modelId).toBe(rows[2].id)
+    expect(item('providerB').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('distinguishes DSH providers inside web and preserves the whole JSON route and source', async () => {
+    const dsh: MemberRuntimeConfiguration = { adapterKind: 'deepseek-harness', model: { mode: 'runtime_default' },
+      permissions: { adapterKind: 'deepseek-harness', schemaVersion: 1, values: {} } }
+    const rows = ['a/web', 'b/web'].map(provider => ({
+      ...model, id: JSON.stringify([provider, 'flash']), displayName: 'Flash', runtimeMetadata: { dshSource: 'web' }
+    }))
+    const request = vi.fn().mockResolvedValue(applied(4))
+    await mount(request, { ...profile, runtimeConfiguration: dsh }, { status: 'ready', models: rows })
+    expect(item('a/web').textContent).toContain('web')
+    expect(item('b/web').textContent).toContain('web')
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain(rows[1].id)
+    await click(item('b/web'))
+    expect(request.mock.calls[0][1].command.model).toMatchObject({ modelId: rows[1].id, dshSource: 'web' })
+  })
+
   it('waits for the Core receipt; reasoning uses the next revision and preserves policy and persona', async () => {
     let finish!: (result: ReturnType<typeof applied>) => void
     const request = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))

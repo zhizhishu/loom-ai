@@ -71,6 +71,39 @@ describe('built-in desktop and inspector',()=>{
     expect(port.stop).toHaveBeenCalledTimes(1); expect(socket.close).toHaveBeenCalledTimes(1)
     expect(element.querySelector('canvas')).toBeNull(); expect(button('启动内置云电脑')).toBeTruthy()
   })
+  it('keeps the reading position while zooming and does not pan or send input when taking over',async()=>{
+    const {port,socket} = adapter()
+    const ctx = { createImageData:(w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}), putImageData:vi.fn(), drawImage:vi.fn() }
+    vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation(()=>ctx as unknown as CanvasRenderingContext2D)
+    vi.stubGlobal('WebSocket',class { static OPEN = 1 })
+    const r = mount()
+    await act(async()=>{ r.render(<BuiltinComputerPanel port={port} agent={null} theme="day"/>) })
+    const button = (label:string) => [...element.querySelectorAll('button')].find(b=>b.textContent===uiAttribute(label))!
+    await act(async()=>{ button('启动内置云电脑').click() })
+    await act(async()=>{
+      const banner = [...new TextEncoder().encode('RFB 003.008\n')]
+      const init = [0,100,0,80,...Array<number>(20).fill(0)]
+      const raw = [0,0,0,1, 0,0,0,0, 0,100,0,80, 0,0,0,0, ...Array<number>(100*80*4).fill(0)]
+      socket.onmessage!({ data:Uint8Array.from([...banner,1,1,0,0,0,0,...init,...raw]).buffer })
+    })
+    const screen = element.querySelector<HTMLElement>('.ln-computer-screen')!
+    Object.defineProperty(screen,'clientWidth',{ configurable:true, value:80 })
+    Object.defineProperty(screen,'clientHeight',{ configurable:true, value:60 })
+    let left = 0, top = 0
+    Object.defineProperty(screen,'scrollLeft',{ configurable:true, get:()=>left, set:(value:number)=>{ left = value } })
+    Object.defineProperty(screen,'scrollTop',{ configurable:true, get:()=>top, set:(value:number)=>{ top = value } })
+    const canvas = element.querySelector('canvas')!
+    const inputs = () => socket.send.mock.calls.map(c=>[...new Uint8Array(c[0] as ArrayBuffer)]).filter(bytes=>bytes[0]===4||bytes[0]===5)
+    await act(async()=>{ button('全屏查看').click() })
+    await act(async()=>{ button('1:1').click() })
+    expect(canvas.style.width).toBe('100px'); expect(screen.scrollLeft).toBe(10); expect(screen.scrollTop).toBe(10)
+    screen.scrollLeft = 20; screen.scrollTop = 10
+    await act(async()=>{ element.querySelector<HTMLButtonElement>('[aria-label="放大"]')!.click() })
+    expect(canvas.style.width).toBe('125px'); expect(screen.scrollLeft).toBe(35); expect(screen.scrollTop).toBe(20)
+    await act(async()=>{ button('接管操作').click() })
+    expect(inputs()).toEqual([])
+    expect(canvas.style.width).toBe('125px'); expect(screen.scrollLeft).toBe(35); expect(screen.scrollTop).toBe(20)
+  })
   it('disables the fullscreen zoom tools while no framebuffer is available',async()=>{
     const {port, socket} = adapter()
     port.status.mockResolvedValue(running)
