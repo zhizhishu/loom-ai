@@ -306,6 +306,39 @@ describe('composer model selection through the actual menu and assistant save se
     expect(item('native').getAttribute('aria-checked')).toBe('false')
     expect(item('web').getAttribute('aria-checked')).toBe('true')
   })
+
+  it('saves runtime_default when the default row is clicked on an old explicit runtime-default placeholder', async () => {
+    const config: MemberRuntimeConfiguration = {
+      adapterKind: 'cline-cli', model: { mode: 'explicit', modelId: 'cline-cli://runtime-default', options: {} },
+      permissions: { adapterKind: 'cline-cli', schemaVersion: 1, values: {} }
+    }
+    const rows = [{ ...model, id: 'cline-cli://runtime-default', displayName: 'Internal default', isDefault: true, options: [] }, model]
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { trigger } = await mount(request, { ...profile, runtimeConfiguration: config }, { status: 'ready', models: rows })
+    expect(item('跟随引擎默认').getAttribute('aria-checked')).toBe('true')
+    await click(item('跟随引擎默认'))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][1].command.model).toEqual({ mode: 'runtime_default' })
+    expect(trigger.textContent).toContain('引擎默认')
+    await openMenu(trigger)
+    await click(item('跟随引擎默认'))
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an old DSH selection without dshSource as native, and clicking web saves web', async () => {
+    const dsh: MemberRuntimeConfiguration = { adapterKind: 'deepseek-harness',
+      model: { mode: 'explicit', modelId: model.id, options: {} },
+      permissions: { adapterKind: 'deepseek-harness', schemaVersion: 1, values: {} } }
+    const rows = ['web', 'native'].map(dshSource => ({ ...model, runtimeMetadata: { dshSource } }))
+    const request = vi.fn().mockResolvedValue(applied(4))
+    await mount(request, { ...profile, runtimeConfiguration: dsh }, { status: 'ready', models: rows })
+    expect(item('native').getAttribute('aria-checked')).toBe('true')
+    expect(item('web').getAttribute('aria-checked')).toBe('false')
+    await click(item('web'))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][1].command.model).toMatchObject({ modelId: model.id, dshSource: 'web' })
+    expect(item('web').getAttribute('aria-checked')).toBe('true')
+  })
 })
 
 describe('composer steer delivery', () => {

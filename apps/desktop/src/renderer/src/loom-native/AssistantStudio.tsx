@@ -287,13 +287,15 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   }
   const explicitModel = runtime && isExplicitModel(runtime.model, runtime.adapterKind) ? runtime.model : null
   const selectableModels = modelChoices(option?.models ?? [], runtime?.adapterKind)
-  const selectedModel = option?.models.find(model => model.id === explicitModel?.modelId && (!explicitModel?.dshSource || model.runtimeMetadata?.dshSource === explicitModel.dshSource)) ?? null
+  const selectedModel = option?.models.find(model => model.id === explicitModel?.modelId && (runtime?.adapterKind === 'deepseek-harness'
+    ? (model.runtimeMetadata?.dshSource ?? 'native') === (explicitModel.dshSource ?? 'native') : !explicitModel?.dshSource || model.runtimeMetadata?.dshSource === explicitModel.dshSource)) ?? null
   const savedRuntime = latest?.runtimeConfiguration
   const savedKind = savedRuntime?.adapterKind
   const savedSelection = savedRuntime?.model
   const savedModels = modelChoices(options.find(value => value.kind === savedKind)?.models ?? [], savedKind)
   const savedModel = isExplicitModel(savedSelection, savedKind)
-    ? savedModels.find(model => model.id === savedSelection.modelId && (!savedSelection.dshSource || model.runtimeMetadata?.dshSource === savedSelection.dshSource))
+    ? savedModels.find(model => model.id === savedSelection.modelId && (savedKind === 'deepseek-harness'
+      ? (model.runtimeMetadata?.dshSource ?? 'native') === (savedSelection.dshSource ?? 'native') : !savedSelection.dshSource || model.runtimeMetadata?.dshSource === savedSelection.dshSource))
     : undefined
   const savedModelLabel = savedModel
     ? [modelDisplayName(savedModel, savedKind), modelSourceLabel(savedModel, savedModels, savedKind)].filter(Boolean).join(' · ')

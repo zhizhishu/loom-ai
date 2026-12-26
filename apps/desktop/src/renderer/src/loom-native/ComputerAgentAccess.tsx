@@ -52,6 +52,7 @@ export function ComputerAgentAccess({ port, client, agent, device, theme, allowM
   const generation = useRef(0)
   const modeRead = useRef(0)
   const approvalsRead = useRef(0)
+  const approvalsInFlight = useRef(0)
   const reload = useCallback(async () => {
     if (!port) return
     const ticket = ++generation.current
@@ -70,8 +71,11 @@ export function ComputerAgentAccess({ port, client, agent, device, theme, allowM
     } catch { if (ticket === modeRead.current) setModeReady(false) }
   }, [port, agent?.agentId, allowModeChange])
   const reloadApprovals = useCallback(async () => {
+    if (!port?.approvalsList || !agent) { approvalsRead.current++; setApprovals([]); return }
+    // One poll at a time per identity: a slow response must not be voided by the next 2s tick.
+    if (approvalsInFlight.current !== 0 && approvalsInFlight.current === approvalsRead.current) return
     const ticket = ++approvalsRead.current
-    if (!port?.approvalsList || !agent) { setApprovals([]); return }
+    approvalsInFlight.current = ticket
     try {
       const result = await port.approvalsList(agent.agentId)
       if (ticket !== approvalsRead.current) return
@@ -82,6 +86,7 @@ export function ComputerAgentAccess({ port, client, agent, device, theme, allowM
         return true
       }))
     } catch { if (ticket === approvalsRead.current) setApprovals([]) }
+    finally { if (approvalsInFlight.current === ticket) approvalsInFlight.current = 0 }
   }, [port, agent?.agentId])
   useEffect(() => {
     setCatalog(null); setReview(null); setNotice(''); setMode('ask'); setModeReady(false); setApprovals([])

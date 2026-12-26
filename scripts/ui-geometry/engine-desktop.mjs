@@ -68,15 +68,32 @@ export async function checkControls(browser, origin, out, width, height) {
   await save('models')
   await browser.key('Escape')
   await browser.wait('!document.querySelector("[role=menu]")')
+  // Steps 1..5 visit two -> one-b -> two -> one -> one-b: five real, adjacent-distinct switches.
+  const steps = [
+    { title: '二号单聊', assistant: 'duo' }, { title: '单聊二窗', assistant: 'solo' }, { title: '二号单聊', assistant: 'duo' },
+    { title: '单聊测试', assistant: 'solo' }, { title: '单聊二窗', assistant: 'solo' }
+  ]
+  const title = 'document.querySelector(".ln-identity-pill strong")?.textContent'
+  let previous = await browser.evaluate(title)
+  assert.equal(previous, '单聊测试')
   for (let step = 1; step <= 5; step++) {
+    const target = steps[step - 1]
+    // Step 2 switches while the previous thread's access menu is still open.
+    const menuOpenBefore = step === 2
+    if (menuOpenBefore) assert.equal(await browser.evaluate('document.querySelectorAll(".ln-permission-chip").length'), 2)
     await browser.evaluate(`window.switchThread(${step}); true`)
-    await browser.wait('!!' + engine + ' && !document.querySelector("[role=menu]")')
+    await browser.wait(title + ' === ' + JSON.stringify(target.title) + ' && !!' + engine + ' && !document.querySelector("[role=menu]")')
+    assert.notEqual(target.title, previous)
+    previous = target.title
+    if (menuOpenBefore) assert.equal(await browser.evaluate('document.querySelectorAll(".ln-permission-chip").length'), 0)
     assert.equal(await browser.evaluate('document.querySelectorAll(".ln-composer-footer .ln-permission-chip").length'), 0)
     await openAccessMenu()
     await browser.wait('document.querySelectorAll(".ln-permission-chip").length === 2')
+    assert.equal(await browser.evaluate(title), target.title)
+    assert.equal(await browser.evaluate('window.controlStats.reads.at(-1)'), target.assistant)
     assert.equal(await browser.evaluate('document.querySelectorAll(".ln-composer-footer .ln-permission-chip").length'), 0)
     assert.equal(await browser.evaluate('window.controlStats.writes'), 0)
-    if (step < 5) {
+    if (step !== 1 && step < 5) {
       await browser.key('Escape')
       await browser.wait('document.querySelectorAll(".ln-permission-chip").length === 0')
     }
@@ -85,6 +102,7 @@ export async function checkControls(browser, origin, out, width, height) {
   await click('.ln-permission-chip[data-state="unchecked"]')
   await browser.wait('document.querySelector(".ln-permission-chip[data-state=checked]")?.textContent.includes("全权限")')
   assert.equal(await browser.evaluate('window.controlStats.writes'), 1)
+  assert.deepEqual(await browser.evaluate('window.controlStats.written'), ['solo'])
   await browser.key('Escape')
   await browser.wait('!document.querySelector("[role=menu]") && document.querySelectorAll(".ln-permission-chip").length === 0')
   await browser.evaluate('window.showDesktop()')

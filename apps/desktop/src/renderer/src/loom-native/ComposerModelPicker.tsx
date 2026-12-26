@@ -43,7 +43,8 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
   const selection = runtime?.model
   const explicit = isExplicitModel(selection, runtime?.adapterKind) ? selection : null
   const models = modelChoices(catalog.models, runtime?.adapterKind)
-  const selected = explicit && models.find(row => row.id === explicit.modelId && (!explicit.dshSource || sourceOf(row) === explicit.dshSource))
+  const selected = explicit && models.find(row => row.id === explicit.modelId && (runtime?.adapterKind === 'deepseek-harness'
+    ? (sourceOf(row) ?? 'native') === (explicit.dshSource ?? 'native') : !explicit.dshSource || sourceOf(row) === explicit.dshSource))
   const effectiveModel = explicit ? selected : defaultModel(catalog.models, models)
   const label = effectiveModel ? [modelDisplayName(effectiveModel, runtime?.adapterKind), modelSourceLabel(effectiveModel, models, runtime?.adapterKind)].filter(Boolean).join(' · ') : modelShortName(explicit ?? undefined, runtime?.adapterKind) ?? t('引擎默认')
   const target = t('模型') + ' · ' + label + (!explicit && effectiveModel ? ' · ' + t('跟随引擎默认') : '')
@@ -116,7 +117,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
         : catalog.status === 'error' ? <><small>{catalog.error || t('模型目录暂不可用')}</small><Menu.Item className="ln-choice-item" onSelect={event => { event.preventDefault(); onRetry() }}>{t('重新读取')}</Menu.Item></>
         : <><Menu.RadioGroup value={explicit ? (selected ? modelMenuValue(selected) : '__missing') : '__default'}>
           <Menu.RadioItem className="ln-choice-item" value="__default" disabled={disabled} onSelect={event => {
-            event.preventDefault(); if (explicit) void save({ mode: 'runtime_default' })
+            event.preventDefault(); if (selection && selection.mode !== 'runtime_default') void save({ mode: 'runtime_default' })
           }}><strong>{t('跟随引擎默认')}</strong><Menu.ItemIndicator className="ln-choice-check"><Icon name="check" size={14}/></Menu.ItemIndicator></Menu.RadioItem>
           {models.map(row => {
             const source = modelSourceLabel(row, models, runtime?.adapterKind)

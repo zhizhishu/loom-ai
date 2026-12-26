@@ -98,6 +98,23 @@ describe('assistant permissions in the engine context menu', () => {
     expect(setMode).toHaveBeenCalledTimes(1)
     expect(optionFor('需审批').getAttribute('aria-checked')).toBe('true')
   })
+  it('reconciles a write that finished after the menu closed and reopened', async () => {
+    let finish!: (v: { assistantId: string; mode: string }) => void
+    let saved = 'ask'
+    const modeStatus = vi.fn(async () => ({ assistantId: 'a', mode: saved }))
+    const setMode = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const port = { modeStatus, setMode } as unknown as ComputerAgentPort
+    const closed = async () => { await act(async () => { root.render(<Menu.Root open={false}><Menu.Trigger>模型</Menu.Trigger></Menu.Root>) }) }
+    await open(port)
+    await choose('全权限')
+    await closed()
+    await open(port)
+    expect(host.textContent).toContain('正在读取权限…')
+    await act(async () => { saved = 'full'; finish({ assistantId: 'a', mode: 'full' }) })
+    expect(optionFor('全权限').getAttribute('aria-checked')).toBe('true')
+    await choose('需审批')
+    expect(setMode).toHaveBeenLastCalledWith('a', 'ask')
+  })
 })
 
 describe('review queue', () => {

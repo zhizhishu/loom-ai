@@ -5,6 +5,10 @@ import type { ComputerAgentMode, ComputerAgentPort } from './host-services'
 import { Icon } from './icons'
 import './approval-dock.css'
 
+// Writes outlive the menu that started them: a reopened menu waits for the same
+// assistant's pending write before reading, so it never shows the pre-write mode.
+const pendingWrites = new Map<string, Promise<unknown>>()
+
 /** Only mounted inside the engine's context menu. Read the current assistant's
  * saved policy on each open, including changes made in the computer pane. */
 export function FullPermissionToggle({ port, agentId }: { port: ComputerAgentPort; agentId: string }) {
@@ -21,7 +25,11 @@ export function FullPermissionToggle({ port, agentId }: { port: ComputerAgentPor
     pending.current = false
     setMode(null); setError(false); setBusy(false)
     if (!port.modeStatus) return
-    void port.modeStatus(agentId).then(result => {
+    const read = async () => {
+      await pendingWrites.get(agentId)?.catch(() => {})
+      return port.modeStatus!(agentId)
+    }
+    void read().then(result => {
       if (ticket !== generation.current) return
       if (result.assistantId !== agentId || (result.mode !== 'full' && result.mode !== 'ask')) throw Error('mode mismatch')
       setMode(result.mode)
@@ -34,7 +42,10 @@ export function FullPermissionToggle({ port, agentId }: { port: ComputerAgentPor
     const ticket = generation.current
     pending.current = true; setBusy(true)
     try {
-      const result = await port.setMode(agentId, next)
+      const write = port.setMode(agentId, next)
+      pendingWrites.set(agentId, write)
+      void write.catch(() => {}).then(() => { if (pendingWrites.get(agentId) === write) pendingWrites.delete(agentId) })
+      const result = await write
       if (ticket !== generation.current) return
       if (result.assistantId !== agentId || result.mode !== next) throw Error('mode mismatch')
       setMode(next)

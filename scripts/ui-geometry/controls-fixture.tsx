@@ -26,16 +26,17 @@ const threadCases = [
   { item:{id:'two',threadId:'two',agentId:'duo',missionId:null,title:'二号单聊',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('two',duo,'二号单聊') },
   { item:{id:'one-b',threadId:'one-b',agentId:'solo',missionId:null,title:'单聊二窗',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one-b',agent,'单聊二窗') },
   { item:{id:'two',threadId:'two',agentId:'duo',missionId:null,title:'二号单聊',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('two',duo,'二号单聊') },
-  { item:{id:'one',threadId:'one',agentId:'solo',missionId:null,title:'单聊测试',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one',agent,'单聊测试') }
+  { item:{id:'one',threadId:'one',agentId:'solo',missionId:null,title:'单聊测试',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one',agent,'单聊测试') },
+  { item:{id:'one-b',threadId:'one-b',agentId:'solo',missionId:null,title:'单聊二窗',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one-b',agent,'单聊二窗') }
 ]
 const catalog = {status:'ready',installations:[{adapterKind:'pi',installationClass:'managed_default',authScope:'default',
   enabled:true,pathState:'valid',snapshot:{models:[{id:'pi://runtime-default',displayName:'Pi native default',isDefault:true,options:[]},
     {id:'pi://model?provider=loom&id='+sample,displayName:sample,isDefault:false,options:[]}]}}]} as unknown as RuntimeSetupRead
-const stats = { connects:0, writes:0, clicks:[] as number[][] }
+const stats = { connects:0, writes:0, reads:[] as string[], written:[] as string[], clicks:[] as number[][] }
 const modes: Record<string, ComputerAgentMode> = { solo: 'ask', duo: 'ask' }
 const permissions = {
-  modeStatus: async (assistantId:string) => ({assistantId, mode: modes[assistantId] ?? 'ask'}),
-  setMode: async (assistantId:string, next:ComputerAgentMode) => { stats.writes++; modes[assistantId]=next; return {assistantId,mode:next} }
+  modeStatus: async (assistantId:string) => { stats.reads.push(assistantId); return {assistantId, mode: modes[assistantId] ?? 'ask'} },
+  setMode: async (assistantId:string, next:ComputerAgentMode) => { stats.writes++; stats.written.push(assistantId); modes[assistantId]=next; return {assistantId,mode:next} }
 } as unknown as ComputerAgentPort
 const port = {
   async connect(signal: AbortSignal) {
